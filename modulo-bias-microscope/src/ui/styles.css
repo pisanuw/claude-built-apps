@@ -1,6 +1,7 @@
 /* Colours: light on :root; dark twice, for the switch (data-theme on <html>, set
    before the first paint) and for the device setting when scripts do not run
-   (platform/src/theme/README.md). test/theme.test.ts keeps the two the same. */
+   (platform/src/theme/README.md). test/theme.test.ts keeps the two the same.
+   Both are for the screen only: paper gets the light set. */
 :root {
   --bg: #f6f5f2;
   --panel: #ffffff;
@@ -30,32 +31,34 @@
   --mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   color-scheme: light;
 }
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #111317;
-  --panel: #1a1d23;
-  --ink: #e8e9ec;
-  --muted: #9ea4b0;
-  --line: #2d313a;
-  --accent: #fb923c;
-  --accent-ink: #1c0d03;
-  --good: #4ade80;
-  --good-bg: #132a1b;
-  --bad: #f87171;
-  --bad-bg: #351b1d;
-  --warn: #fbbf24;
-  --warn-bg: #30270e;
-  --over: #fb923c;
-  --under: #38bdf8;
-  --over-text: #fb923c;
-  --under-text: #38bdf8;
-  --heat-max: 45%;
-  --alien: #e879f9;
-  --tick: #f3f4f6;
-  --code-bg: #14161b;
-  --field-border: #707379;
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111317;
+    --panel: #1a1d23;
+    --ink: #e8e9ec;
+    --muted: #9ea4b0;
+    --line: #2d313a;
+    --accent: #fb923c;
+    --accent-ink: #1c0d03;
+    --good: #4ade80;
+    --good-bg: #132a1b;
+    --bad: #f87171;
+    --bad-bg: #351b1d;
+    --warn: #fbbf24;
+    --warn-bg: #30270e;
+    --over: #fb923c;
+    --under: #38bdf8;
+    --over-text: #fb923c;
+    --under-text: #38bdf8;
+    --heat-max: 45%;
+    --alien: #e879f9;
+    --tick: #f3f4f6;
+    --code-bg: #14161b;
+    --field-border: #707379;
+  }
 }
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --bg: #111317;
@@ -91,6 +94,8 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 syste
 .title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
 /* Hold the switch's place until hw-theme.js draws it. */
 hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
+/* Not on paper. */
+@media print { hw-theme-toggle { display: none !important; } }
 .site-header h1 { margin: 0; display: flex; align-items: center; gap: 12px; font-size: 1.75rem; letter-spacing: -0.01em; }
 .logo { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--ink); color: var(--over); font: 700 1.4rem var(--mono); }
 .lede { margin: 0; max-width: 72ch; color: var(--muted); }

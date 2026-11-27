@@ -68,6 +68,19 @@ describe('the palette', () => {
     expect(block(/:root:not\(\[data-theme="light"\]\)\s*\{([^}]*)\}/)).toBe(attr);
   });
 
+  it('keeps both dark blocks to the screen, so paper gets the light set', () => {
+    expect(css).toMatch(/@media screen\s*\{\s*:root\[data-theme="dark"\]\s*\{[^}]*\}\s*\}/);
+    expect(css).toMatch(/@media screen and \(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{[^}]*\}\s*\}/);
+    // Nothing else sets the dark set.
+    expect(css.match(/:root\[data-theme="dark"\]/g)).toHaveLength(1);
+    expect(css.match(/:root:not\(\[data-theme="light"\]\)/g)).toHaveLength(1);
+  });
+
+  it('leaves the switch off paper', () => {
+    const print = [...css.matchAll(/@media print\s*\{((?:[^{}]*\{[^{}]*\})*[^{}]*)\}/g)].map((m) => m[1]).join('\n');
+    expect(print).toMatch(/(?:^|[}\s])hw-theme-toggle\s*\{[^}]*display:\s*none\s*!important/);
+  });
+
   it('sets every colour the light theme sets', () => {
     expect(Object.keys(dark).sort()).toEqual(Object.keys(light).sort());
     expect(Object.keys(light)).toHaveLength(22);
@@ -131,8 +144,9 @@ describe('the palette', () => {
   it('writes no colour outside the token blocks', () => {
     const ALLOWED: [string, string][] = [];
     const rest = css
-      .replace(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{[^}]*\}\s*\}/g, '')
-      .replace(/:root(\[data-theme="dark"\])?\s*\{[^}]*\}/g, '');
+      .replace(/@media screen and \(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{[^}]*\}\s*\}/g, '')
+      .replace(/@media screen\s*\{\s*:root\[data-theme="dark"\]\s*\{[^}]*\}\s*\}/g, '')
+      .replace(/:root\s*\{[^}]*\}/g, '');
     const COLOUR =
       /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black|red|green|blue|gray|grey|silver|yellow|orange|purple|pink|navy|teal|maroon)(?![\w-])/gi;
     const found: string[] = [];
@@ -158,6 +172,21 @@ describe('the palette', () => {
     expect(charts).toMatch(/color-mix\(in srgb, var\(\$\{[^}]+\}\) calc\(\$\{[^}]+\} \* var\(--heat-max\)\), transparent\)/);
   });
 });
+
+// Every rule whose selector matches the element, media queries included.
+const rulesFor = (el: Element): string =>
+  [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)]
+    .filter(([, s]) =>
+      s.split(',').some((x) => {
+        try {
+          return el.matches(x.trim());
+        } catch {
+          return false; // keyframe stops and selectors jsdom does not take
+        }
+      }),
+    )
+    .map((m) => m[2])
+    .join(';');
 
 // A box that scrolls sideways must be reachable by keyboard (axe: scrollable-region-focusable):
 // either it holds something focusable, or it is a focusable region with a name.
@@ -225,13 +254,16 @@ describe('the switch in the header', () => {
     const row = toggle.parentElement!;
     expect(row.classList.contains('title-row')).toBe(true);
     expect(row.lastElementChild).toBe(toggle);
-    // Every rule for the row and the switch, media queries included.
-    const rules = (selector: string): string[] =>
-      [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].filter(([, s]) => s.split(',').some((x) => x.trim() === selector)).map((m) => m[2]);
-    expect(rules('.title-row').join(';')).toMatch(/display:\s*flex/);
-    expect(rules('.title-row').join(';')).toMatch(/justify-content:\s*space-between/);
-    expect(rules('.title-row').join(';')).not.toMatch(/flex-wrap:\s*wrap|flex-flow:[^;]*\bwrap\b|display:\s*(block|grid)/);
-    expect(rules('hw-theme-toggle:not([hidden])').join(';')).toMatch(/flex:\s*none/);
+    const own = rulesFor(row);
+    expect(own).toMatch(/display:\s*flex/);
+    expect(own).toMatch(/justify-content:\s*space-between/);
+    expect(own).not.toMatch(/flex-wrap:\s*wrap|flex-flow:[^;]*\bwrap\b|display:\s*(block|grid)/);
+    // In a header that is itself a wrapping flex row, the title row must take the whole line,
+    // or the switch ends up in the middle of the header.
+    const parent = rulesFor(row.parentElement!);
+    if (/display:\s*flex/.test(parent) && /flex-wrap:\s*wrap|flex-flow:[^;]*\bwrap\b/.test(parent)) expect(own).toMatch(/flex(?:-basis)?:\s*(?:1 1 )?100%/);
+    const reserve = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].filter(([, sel]) => sel.trim() === 'hw-theme-toggle:not([hidden])').map((m) => m[2]).join(';');
+    expect(reserve).toMatch(/flex:\s*none/);
   });
 
   it('switches the page at once and remembers the choice', () => {

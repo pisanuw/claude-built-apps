@@ -1,6 +1,7 @@
 /* Colours: light on :root; dark twice, for the switch (data-theme on <html>, set
    before the first paint) and for the device setting when scripts do not run
-   (platform/src/theme/README.md). test/theme.test.ts keeps the two the same. */
+   (platform/src/theme/README.md). test/theme.test.ts keeps the two the same.
+   Both are for the screen only: paper gets the light set. */
 :root {
   color-scheme: light;
   --bg: #f5f4ef;
@@ -26,29 +27,31 @@
   --field-border: #8d8b85;
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #121317;
-  --card: #1b1d23;
-  --fg: #e7e8eb;
-  --muted: #9ca1ab;
-  --border: #2d3039;
-  --grid: #2a2d35;
-  --accent: #a08bff;
-  --accent-fg: #121317;
-  --good: #4cc27f;
-  --bad: #ff6b60;
-  --hit: #ff6b60;
-  --miss: #4cc27f;
-  --band: rgba(160, 139, 255, 0.16);
-  --run: #ff6b60;
-  --roll: #f0b04a;
-  --exp: #6b6e77;
-  --on-mark: #121317;
-  --field-border: #686a70;
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #121317;
+    --card: #1b1d23;
+    --fg: #e7e8eb;
+    --muted: #9ca1ab;
+    --border: #2d3039;
+    --grid: #2a2d35;
+    --accent: #a08bff;
+    --accent-fg: #121317;
+    --good: #4cc27f;
+    --bad: #ff6b60;
+    --hit: #ff6b60;
+    --miss: #4cc27f;
+    --band: rgba(160, 139, 255, 0.16);
+    --run: #ff6b60;
+    --roll: #f0b04a;
+    --exp: #6b6e77;
+    --on-mark: #121317;
+    --field-border: #686a70;
+  }
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --bg: #121317;
@@ -108,6 +111,12 @@ hw-theme-toggle:not([hidden]) {
   flex: none;
   width: var(--hw-theme-toggle-size, 44px);
   height: var(--hw-theme-toggle-size, 44px);
+}
+/* Not on paper. */
+@media print {
+  hw-theme-toggle {
+    display: none !important;
+  }
 }
 h2 {
   font-size: 1.2rem;
