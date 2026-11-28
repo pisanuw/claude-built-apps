@@ -564,7 +564,7 @@ const doc = (title: string, kids: SNode[], extra: Partial<FixtureDoc> = {}): Fix
 /** "Hello world" in Hebrew, logical order. */
 export const HEBREW_LINE = 'שלום עולם';
 
-/** big-tree's paragraph count: both trees together just under the 200,000-node cap (set from the spike, DECISIONS.md). */
+/** big-tree's paragraph count: both trees together just under the 24,700-node cap (24,630 nodes; CR-3, DECISIONS.md D-17). */
 export const BIG_TREE_PARAGRAPHS = 4_100;
 /** stress.pdf's figure size: 60 pages and just under 10 MB in all. */
 export const STRESS_IMAGE = { width: 230, height: 230 };
