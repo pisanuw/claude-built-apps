@@ -3,7 +3,7 @@ import { chownSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, w
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AuthUnavailable, bearer, supabaseVerifier } from '../src/auth.ts';
+import { AuthUnavailable, bearer, supabaseVerifier, tokenExpiry } from '../src/auth.ts';
 import { ConfigError, LIMITS, loadConfig, LOCAL_ORIGIN, PRODUCTION_ORIGIN } from '../src/config.ts';
 import { clean, createLogger } from '../src/log.ts';
 import { MESSAGES, pagesNote } from '../src/messages.ts';
@@ -90,6 +90,8 @@ describe('the log', () => {
 
 describe('the sign-in check (AC-16)', () => {
   const USER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  /** A JWT-shaped token whose payload carries `exp` (seconds); the signature is Supabase's to check. */
+  const jwt = (exp: number | undefined, tag = 'x') => `${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub: tag, ...(exp === undefined ? {} : { exp }) })).toString('base64url')}.sig-${tag}`;
   it('reads a bearer token and nothing else', () => {
     expect(bearer('Bearer abcdefghijk')).toBe('abcdefghijk');
     expect(bearer('Bearer short')).toBeNull();
@@ -99,9 +101,10 @@ describe('the sign-in check (AC-16)', () => {
   });
   it('asks Supabase with the anon key, keeps the answer a minute, and refuses wrong and expired tokens', async () => {
     let t = 0;
+    const GOOD = jwt(3_600, 'good');
     const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
       const auth = (init?.headers as Record<string, string>).authorization;
-      if (auth === 'Bearer good-token-1') return new Response(JSON.stringify({ id: USER }), { status: 200 });
+      if (auth === `Bearer ${GOOD}`) return new Response(JSON.stringify({ id: USER }), { status: 200 });
       if (auth === 'Bearer expired-tok') return new Response('{}', { status: 401 });
       if (auth === 'Bearer forbidden-t') return new Response('{}', { status: 403 });
       if (auth === 'Bearer not-a-uuid1') return new Response(JSON.stringify({ id: 'x' }), { status: 200 });
@@ -109,12 +112,12 @@ describe('the sign-in check (AC-16)', () => {
       return new Response('{}', { status: 500 });
     });
     const verify = supabaseVerifier('https://auth.example', 'anon', fetchFn as unknown as typeof fetch, () => t);
-    expect(await verify('good-token-1')).toBe(USER);
-    expect(await verify('good-token-1')).toBe(USER);
+    expect(await verify(GOOD)).toBe(USER);
+    expect(await verify(GOOD)).toBe(USER);
     expect(fetchFn).toHaveBeenCalledTimes(1);
     expect((fetchFn.mock.calls[0][1]?.headers as Record<string, string>).apikey).toBe('anon');
     t = 61_000;
-    expect(await verify('good-token-1')).toBe(USER);
+    expect(await verify(GOOD)).toBe(USER);
     expect(fetchFn).toHaveBeenCalledTimes(2);
     expect(await verify('expired-tok')).toBeNull();
     expect(await verify('forbidden-t')).toBeNull();
@@ -122,13 +125,44 @@ describe('the sign-in check (AC-16)', () => {
     await expect(verify('no-json-tok')).rejects.toBeInstanceOf(AuthUnavailable);
     await expect(verify('server-down')).rejects.toBeInstanceOf(AuthUnavailable);
     const unreachable = supabaseVerifier('https://a', 'k', (async () => Promise.reject(new Error('down'))) as unknown as typeof fetch);
-    await expect(unreachable('good-token-1')).rejects.toThrow(/unreachable/);
+    await expect(unreachable(GOOD)).rejects.toThrow(/unreachable/);
   });
+
+  it('never keeps an answer past the token\'s own exp: a token checked 10 s before it expires is asked again after (Manager\'s AC-16 probe, D-49)', async () => {
+    let t = 1_000_000_000_000;
+    const exp = t / 1000 + 10;
+    const token = jwt(exp, 'soon');
+    let expired = false;
+    const fetchFn = vi.fn(async () => (expired ? new Response('{}', { status: 401 }) : new Response(JSON.stringify({ id: USER }), { status: 200 })));
+    const verify = supabaseVerifier('https://a', 'k', fetchFn as unknown as typeof fetch, () => t);
+    expect(await verify(token)).toBe(USER);
+    t += 9_000;
+    expect(await verify(token)).toBe(USER);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    // 15 s after its expiry (Manager's probe): asked again, and Supabase refuses it.
+    t += 16_000;
+    expired = true;
+    expect(await verify(token)).toBeNull();
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    // A token with no readable exp is never kept, and one already expired is not kept either.
+    expired = false;
+    for (const odd of ['no-dots-at-all', jwt(undefined, 'noexp'), 'a.!!!notbase64.c', `a.${Buffer.from('[1]').toString('base64url')}.c`, jwt(t / 1000 - 1, 'past')]) {
+      const before = fetchFn.mock.calls.length;
+      await verify(odd);
+      await verify(odd);
+      expect(fetchFn.mock.calls.length, odd).toBe(before + 2);
+    }
+    expect(tokenExpiry(jwt(123))).toBe(123_000);
+    expect(tokenExpiry(`a.${'A'.repeat(5000)}.c`)).toBeNull();
+  });
+
   it('keeps at most 500 answers', async () => {
     const fetchFn = vi.fn(async () => new Response(JSON.stringify({ id: USER }), { status: 200 }));
-    const verify = supabaseVerifier('https://a', 'k', fetchFn as unknown as typeof fetch);
-    for (let i = 0; i < 501; i++) await verify(`token-number-${i}`);
-    await verify('token-number-0');
+    const verify = supabaseVerifier('https://a', 'k', fetchFn as unknown as typeof fetch, () => 0);
+    for (let i = 0; i < 501; i++) await verify(jwt(3_600, `n${i}`));
+    await verify(jwt(3_600, 'n0'));
+    expect(fetchFn).toHaveBeenCalledTimes(502);
+    await verify(jwt(3_600, 'n500'));
     expect(fetchFn).toHaveBeenCalledTimes(502);
   });
 });
