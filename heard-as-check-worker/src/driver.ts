@@ -214,11 +214,16 @@ export function runCollect(
   cwd: string,
   deadline: number,
   limit: number,
-  stop: () => void = () => undefined,
-): Promise<{ code: number | null; timedOut: boolean; stdout: string }> {
+  stop: () => unknown = () => undefined,
+): Promise<{ code: number | null; timedOut: boolean; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+    const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     const chunks: Buffer[] = [];
+    // The last 4 kB of stderr, to tell a command that could not start (D-57).
+    let stderr = '';
+    child.stderr?.on('data', (b: Buffer) => {
+      stderr = (stderr + b.toString('utf8')).slice(-4096);
+    });
     let size = 0;
     let timedOut = false;
     const kill = () => {
@@ -232,7 +237,7 @@ export function runCollect(
     const timer = setTimeout(() => {
       timedOut = true;
       try {
-        stop();
+        void Promise.resolve(stop()).catch(() => undefined);
       } catch {
         /* the group kill below still runs */
       }
@@ -247,14 +252,19 @@ export function runCollect(
       clearTimeout(timer);
       if (backstop) clearTimeout(backstop);
       kill();
-      resolve({ code, timedOut, stdout: Buffer.concat(chunks).toString('utf8') });
+      resolve({ code, timedOut, stdout: Buffer.concat(chunks).toString('utf8'), stderr });
     });
   });
 }
 
-async function verapdf(a: DriverArgs, declared: number | null): Promise<{ v: Validation | null; err: 'timeout' | 'failed' | null }> {
+/** Whether veraPDF's stderr says it never started (setpriv could not exec java, e.g. RLIMIT_NPROC, D-57). Pure. */
+export function couldNotStart(stderr: string): boolean {
+  return /failed to execute|Resource temporarily unavailable/.test(stderr);
+}
+
+async function verapdf(a: DriverArgs, declared: number | null): Promise<{ v: Validation | null; err: 'timeout' | 'failed' | null; cause: 'could-not-start' | null }> {
   // At least 2 seconds must be left for veraPDF to be worth starting.
-  if (a.deadline - Date.now() < 2_000) return { v: null, err: 'timeout' };
+  if (a.deadline - Date.now() < 2_000) return { v: null, err: 'timeout', cause: null };
   const tmp = path.join(a.jobDir, 'tmp');
   const argv = [
     'prlimit',
@@ -269,9 +279,9 @@ async function verapdf(a: DriverArgs, declared: number | null): Promise<{ v: Val
   argv.unshift('perl', '-e', REAPER);
   const env = { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: a.jobDir, LANG: 'C.UTF-8' };
   const r = await runCollect(argv, env, a.jobDir, a.deadline - 500, 8 * 1024 * 1024, () => killJobUser(a.uid, a.gid));
-  if (r.timedOut) return { v: null, err: 'timeout' };
+  if (r.timedOut) return { v: null, err: 'timeout', cause: null };
   const v = parseReport(r.stdout, declared);
-  return { v, err: v ? null : 'failed' };
+  return { v, err: v ? null : 'failed', cause: !v && couldNotStart(r.stderr) ? 'could-not-start' : null };
 }
 
 /**
@@ -308,6 +318,16 @@ function startChrome(a: DriverArgs): { proc: ChildProcess; stderr: () => string;
   return { proc, stderr: () => err, exited };
 }
 
+/** Kills the job user's processes from inside the uid and by pid as root (R2.1-2, D-56). */
+export async function killJobUser(uid: number, gid: number): Promise<number> {
+  try {
+    await killAsUser(uid, gid);
+  } catch {
+    /* no setpriv: the kill by pid still runs */
+  }
+  return killUid(uid);
+}
+
 /**
  * Ends Chromium (D-44): the job user's processes are killed and the reaper,
  * which runs as the driver's user, is left to reap them and end, so none is
@@ -315,19 +335,15 @@ function startChrome(a: DriverArgs): { proc: ChildProcess; stderr: () => string;
  * processes as zombies of the hub. A process started meanwhile is killed on
  * the next pass; the reaper is killed only if it has not ended after three.
  */
-/** Kills the job user's processes from inside the uid and by pid as root (R2.1-2). */
-export function killJobUser(uid: number, gid: number): number {
-  try {
-    killAsUser(uid, gid);
-  } catch {
-    /* no setpriv: the kill by pid still runs */
-  }
-  return killUid(uid);
-}
-
-export async function stopChrome(chrome: { proc: Pick<ChildProcess, 'kill'>; exited: Promise<void> }, uid: number, gid: number, kill: (uid: number, gid: number) => number = killJobUser, waitMs = 2_000): Promise<void> {
+export async function stopChrome(
+  chrome: { proc: Pick<ChildProcess, 'kill'>; exited: Promise<void> },
+  uid: number,
+  gid: number,
+  kill: (uid: number, gid: number) => number | Promise<number> = killJobUser,
+  waitMs = 2_000,
+): Promise<void> {
   for (let i = 0; i < 3; i++) {
-    kill(uid, gid);
+    await kill(uid, gid);
     const ended = await Promise.race([chrome.exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), waitMs).unref())]);
     if (ended) return;
   }
@@ -374,9 +390,10 @@ export async function runDriver(a: DriverArgs): Promise<void> {
   await stopChrome(chrome, a.uid, a.gid);
   let v: Validation | null = null;
   let err: 'timeout' | 'failed' | null = null;
+  let cause: 'could-not-start' | null = null;
   if (a.verapdf) {
     await send({ type: 'stage', stage: 'validating' });
-    ({ v, err } = await verapdf(a, captured.opened.declaredUa));
+    ({ v, err, cause } = await verapdf(a, captured.opened.declaredUa));
   }
   const out = assemble(captured, file, v, err);
   const summary = {
@@ -395,6 +412,8 @@ export async function runDriver(a: DriverArgs): Promise<void> {
     structCut: captured.structCut,
     verapdf: v ? v.compliant : null,
     verapdfError: err,
+    // Not in the job's output (payloadVersion 1 is frozen): for the log and the self-test (D-57).
+    verapdfCause: cause,
     // For the self-test (AC-23): a heading, and its text heard (pdf.js's aria-owns into a `display: contents` span is not followed, D-39).
     heading: a.expect ? hasHeading(captured.heard, a.expect) : undefined,
   };

@@ -44,6 +44,7 @@ export class Cdp {
         try {
           msg = JSON.parse(buf.subarray(0, i).toString('utf8'));
         } catch {
+          buf = Buffer.alloc(0);
           this.close(new CdpError('unreadable message from chromium'));
           return;
         }

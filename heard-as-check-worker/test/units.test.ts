@@ -8,7 +8,7 @@ import { ConfigError, LIMITS, loadConfig, LOCAL_ORIGIN, PRODUCTION_ORIGIN } from
 import { clean, createLogger } from '../src/log.ts';
 import { MESSAGES, pagesNote } from '../src/messages.ts';
 import { ALL_LIMIT_MESSAGE, PERSON_LIMIT_MESSAGE, Quota } from '../src/quota.ts';
-import { asUser, killAsUser, killUid, liveProcessesOf, liveTaskOf, pidsOf, stopUid, sweepOwned } from '../src/sandbox.ts';
+import { asUser, KILL_ALL_ARGV, killAsUser, runAsync, killUid, liveProcessesOf, liveTaskOf, pidsOf, stopUid, sweepOwned } from '../src/sandbox.ts';
 import { flavour, JAVA_FLAGS, JAVA_NO_NETWORK, parseReport, verapdfArgs } from '../src/verapdf.ts';
 
 const dirs: string[] = [];
@@ -274,14 +274,30 @@ describe('the job user\'s processes and files (AC-14)', () => {
     expect(await stopUid(999_999, 999_999, { killAs: () => calls.push('never') })).toEqual({ clear: true, killed: 0, passes: 0 });
   });
 
-  it('kills as the job user with kill -1 under setpriv, limited in time; never as root or the checker\'s user (R2.1-2)', () => {
+  it('kills as the job user with kill -9 -- -1 under setpriv, asynchronously and limited in time; never as root or the checker\'s user (R2.1-2, R2.2-1, R2.2-3)', async () => {
     const seen: unknown[][] = [];
-    killAsUser(10002, 10003, ((cmd: string, args: string[], opts: unknown) => (seen.push([cmd, args, opts]), {})) as never);
+    const code = await killAsUser(10002, 10003, async (cmd, args, opts) => (seen.push([cmd, args, opts]), 0));
+    expect(code).toBe(0);
     expect(seen[0][0]).toBe('setpriv');
-    expect(seen[0][1]).toEqual(['--reuid=10002', '--regid=10003', '--clear-groups', '--', 'kill', '-s', 'KILL', '--', '-1']);
+    // The one form procps-ng 4.0.7 accepts for -1; the image test checks it really kills (D-56).
+    expect(seen[0][1]).toEqual(['--reuid=10002', '--regid=10003', '--clear-groups', '--', 'kill', '-9', '--', '-1']);
+    expect(KILL_ALL_ARGV).toEqual(['kill', '-9', '--', '-1']);
     expect(seen[0][2]).toMatchObject({ timeout: 2_000, killSignal: 'SIGKILL' });
-    expect(() => killAsUser(0, 0)).toThrow(/refusing/);
-    expect(() => killAsUser(10001, 10001)).toThrow(/refusing/);
+    await expect(killAsUser(0, 0)).rejects.toThrow(/refusing/);
+    await expect(killAsUser(10001, 10001)).rejects.toThrow(/refusing/);
+  });
+
+  it.runIf(process.platform === 'linux')('runs the helper without holding the thread, reads its exit code, and kills it at its time limit (R2.2-3)', async () => {
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 5);
+    expect(await runAsync('sh', ['-c', 'exit 0'], { timeout: 2_000, killSignal: 'SIGKILL' })).toBe(0);
+    expect(await runAsync('sh', ['-c', 'exit 3'], { timeout: 2_000, killSignal: 'SIGKILL' })).toBe(3);
+    // A helper that hangs (stopped by the job user, say) is killed at the limit, and the thread ran meanwhile.
+    const before = ticks;
+    expect(await runAsync('sh', ['-c', 'sleep 5'], { timeout: 100, killSignal: 'SIGKILL' })).toBeNull();
+    expect(ticks - before).toBeGreaterThan(3);
+    expect(await runAsync('/nonexistent/helper', [], { timeout: 100, killSignal: 'SIGKILL' })).toBeNull();
+    clearInterval(timer);
   });
 
   it.runIf(process.getuid?.() === 0)('sweeps only the job user\'s entries from /tmp, /var/tmp and /dev/shm stand-ins, never the checker\'s or root\'s', () => {

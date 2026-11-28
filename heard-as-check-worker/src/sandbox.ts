@@ -5,7 +5,7 @@
  * killed and its files directly in /tmp, /var/tmp and /dev/shm are removed;
  * the checker does the same for uid 10001 only, so neither touches the other.
  */
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
@@ -88,21 +88,41 @@ export function liveProcessesOf(uid: number, procRoot = '/proc'): number[] {
   return out;
 }
 
+/** The in-uid kill's argv after `setpriv ... --`: procps-ng 4.0.7 (the image's) accepts only this form for -1 (R2.2-1). */
+export const KILL_ALL_ARGV = ['kill', '-9', '--', '-1'];
+
+/** Runs a command, resolving with its exit code (null when killed or not started). */
+export type RunAsync = (cmd: string, args: string[], opts: { timeout: number; killSignal: NodeJS.Signals }) => Promise<number | null>;
+
+export const runAsync: RunAsync = (cmd, args, opts) =>
+  new Promise((resolve) => {
+    const child = execFile(cmd, args, { ...opts, windowsHide: true }, (err) => {
+      if (!err) return resolve(0);
+      const code = (err as NodeJS.ErrnoException & { code?: unknown }).code;
+      resolve(typeof code === 'number' ? code : null);
+    });
+    child.stdin?.end();
+  });
+
 /**
- * Kills every process of `uid` from inside the uid: `kill -KILL -1` run as
+ * Kills every process of `uid` from inside the uid: `kill -9 -- -1` run as
  * that user reaches every process it may signal, children forked a moment
- * ago included, which a scan of /proc from outside can miss (R2.1-2,
- * D-48). The helper runs at most 2 s and is killed by root if it hangs.
+ * ago included, which a scan of /proc from outside can miss (R2.1-2, D-48,
+ * D-56). Asynchronous, so a helper that the uid stops or slows never holds
+ * the hub's thread (R2.2-3); root kills it after 2 s. Resolves with kill's
+ * exit code: 0 when it signalled something, 1 when the uid had nothing else
+ * (or, as in round 2's bug, when kill refused its arguments: the image test
+ * checks that it really kills).
  */
-export function killAsUser(uid: number, gid: number, run: typeof spawnSync = spawnSync): void {
+export async function killAsUser(uid: number, gid: number, run: RunAsync = runAsync): Promise<number | null> {
   if (uid === 0 || uid === 10001) throw new Error('refusing to kill root\'s or the checker\'s processes');
-  run('setpriv', [`--reuid=${uid}`, `--regid=${gid}`, '--clear-groups', '--', 'kill', '-s', 'KILL', '--', '-1'], { stdio: 'ignore', timeout: 2_000, killSignal: 'SIGKILL' });
+  return run('setpriv', [`--reuid=${uid}`, `--regid=${gid}`, '--clear-groups', '--', ...KILL_ALL_ARGV], { timeout: 2_000, killSignal: 'SIGKILL' });
 }
 
 export interface StopDeps {
   procRoot?: string;
   /** Kills from inside the uid (killAsUser). */
-  killAs?: (uid: number, gid: number) => void;
+  killAs?: (uid: number, gid: number) => unknown;
   /** Kills one pid as root. */
   kill?: (pid: number) => void;
   pause?: (ms: number) => Promise<void>;
@@ -128,7 +148,7 @@ export async function stopUid(uid: number, gid: number, d: StopDeps = {}): Promi
     const live = liveProcessesOf(uid, procRoot);
     if (live.length === 0) return { clear: true, killed, passes: pass };
     try {
-      killAs(uid, gid);
+      await killAs(uid, gid);
     } catch {
       /* no setpriv: the kill by pid below still runs */
     }
