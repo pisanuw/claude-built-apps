@@ -172,10 +172,18 @@ function finish() {
   };
 }
 
+// pdf.js's own links from the structure layer to the text (CR-4): each element's aria-owns, in document order,
+// with the same selector the driver uses over CDP to join them to the heard nodes (capture.ts OWNS_SELECTOR).
+const OWNS_SELECTOR = '.structTree[aria-owns], .structTree [aria-owns]';
+function owns() {
+  return Array.from(document.querySelectorAll(OWNS_SELECTOR), (el) => el.getAttribute('aria-owns') ?? '');
+}
+
 const guard = (f) => (...a) => f(...a).catch((e) => ({ error: String((e && e.stack) || e).slice(0, 2000) }));
 window.__open = guard(open);
 window.__page = guard(renderPage);
 window.__finish = guard(async () => finish());
+window.__owns = owns;
 // A slice of the output for one CDP answer, never ending inside a surrogate pair.
 window.__slice = (from, n) => {
   const s = window.__output;

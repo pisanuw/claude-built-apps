@@ -79,6 +79,7 @@ interface AxValue {
 }
 interface AxNode {
   nodeId: string;
+  backendDOMNodeId?: number;
   ignored?: boolean;
   role?: AxValue;
   name?: AxValue;
@@ -88,8 +89,16 @@ interface AxNode {
   childIds?: string[];
 }
 
-/** One node of the heard tree as the job returns it: page, id, role, name, description, value, ignored, children, kept properties. Pure. */
-export function axRecord(page: number, node: AxNode): string {
+/**
+ * The structure layer's elements that carry pdf.js's `aria-owns` (CR-4): the
+ * same selector in the page (which reads the ids) and over CDP (which finds
+ * the same elements, in the same document order, to join them to the heard
+ * nodes by their DOM node).
+ */
+export const OWNS_SELECTOR = '.structTree[aria-owns], .structTree [aria-owns]';
+
+/** One node of the heard tree as the job returns it: page, id, role, name, description, value, ignored, children, kept properties, and `owns` (pdf.js's links, CR-4). Pure. */
+export function axRecord(page: number, node: AxNode, owns?: string[]): string {
   const out: Record<string, unknown> = { p: page, i: node.nodeId, r: node.role?.value ?? null };
   const str = (v: AxValue | undefined) => (v && v.value !== undefined && v.value !== '' ? String(v.value) : undefined);
   const n = str(node.name);
@@ -103,7 +112,33 @@ export function axRecord(page: number, node: AxNode): string {
   const props: Record<string, unknown> = {};
   for (const p of node.properties ?? []) if (KEPT_PROPERTIES.has(p.name) && p.value?.value !== undefined) props[p.name] = p.value.value;
   if (Object.keys(props).length) out.pr = props;
+  if (owns && owns.length) out.owns = owns;
   return JSON.stringify(out);
+}
+
+/**
+ * For each backend DOM node id, the ids of its aria-owns as the page read
+ * them, or null for a node without; null in all when the page's list and the
+ * DOM's elements do not line up (counted as a failed read). The page's list
+ * and the DOM query use OWNS_SELECTOR, so both are in document order.
+ */
+async function ownsByNode(
+  s: <T = Record<string, unknown>>(m: string, p?: Record<string, unknown>) => Promise<T>,
+  ownsList: string[],
+  backendIds: number[],
+): Promise<(string[] | null)[] | null> {
+  try {
+    const { root } = await s<{ root: { nodeId: number } }>('DOM.getDocument', { depth: 0 });
+    const { nodeIds: carriers } = await s<{ nodeIds: number[] }>('DOM.querySelectorAll', { nodeId: root.nodeId, selector: OWNS_SELECTOR });
+    if (carriers.length !== ownsList.length) return null;
+    const byNode = new Map<number, string[]>();
+    carriers.forEach((id, k) => byNode.set(id, String(ownsList[k]).split(/\s+/).filter(Boolean)));
+    if (!backendIds.length) return [];
+    const { nodeIds } = await s<{ nodeIds: number[] }>('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: backendIds });
+    return nodeIds.map((id) => byNode.get(id) ?? null);
+  } catch {
+    return null;
+  }
 }
 
 /** Runs one capture in an attached page session. Throws CaptureFailure. */
@@ -181,6 +216,8 @@ export async function capture(cdp: Browser, input: CaptureInput): Promise<Captur
     const { nodes: rootNodes } = await s<{ nodes: AxNode[] }>('Accessibility.getFullAXTree', { depth: 1 });
     const seen = new Set<string>();
     const queue: string[] = [];
+    // This page's nodes with a DOM node, and where their record is, for `owns` below.
+    const withDom: { node: AxNode; at: number }[] = [];
     const add = (node: AxNode) => {
       if (seen.has(node.nodeId)) return;
       seen.add(node.nodeId);
@@ -188,6 +225,7 @@ export async function capture(cdp: Browser, input: CaptureInput): Promise<Captur
       const rec = axRecord(n, node);
       axBytes += Buffer.byteLength(rec, 'utf8') + 1;
       heard.push(rec);
+      if (typeof node.backendDOMNodeId === 'number') withDom.push({ node, at: heard.length - 1 });
       if (node.childIds?.length) queue.push(node.nodeId);
     };
     rootNodes.forEach(add);
@@ -206,6 +244,23 @@ export async function capture(cdp: Browser, input: CaptureInput): Promise<Captur
     }
     if (overNodes()) throw new CaptureFailure('tree-cap');
     if (overOutput()) throw new CaptureFailure('output-cap');
+    // pdf.js's own links (CR-4): the ids in each structure element's aria-owns, read in the page, joined to the
+    // heard nodes by DOM node. They count toward the output cap, not as nodes.
+    const ownsList = await call<string[]>('window.__owns()');
+    if (Array.isArray(ownsList) && ownsList.length) {
+      const owned = await ownsByNode(s, ownsList, withDom.map((w) => w.node.backendDOMNodeId as number));
+      if (!owned) failedReads++;
+      else {
+        withDom.forEach((w, k) => {
+          const ids = owned[k];
+          if (!ids) return;
+          const rec = axRecord(n, w.node, ids);
+          axBytes += Buffer.byteLength(rec, 'utf8') - Buffer.byteLength(heard[w.at], 'utf8');
+          heard[w.at] = rec;
+        });
+      }
+      if (overOutput()) throw new CaptureFailure('output-cap');
+    }
   }
 
   const summary = await call<{ outputBytes: number; outputChars: number; capped: string | null; structNodes: number; structCut: boolean; tagged: boolean }>(

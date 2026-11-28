@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Cdp, CdpError, type CdpEvent } from '../src/cdp.ts';
-import { axRecord, capture, CaptureFailure, type Browser } from '../src/capture.ts';
+import { axRecord, capture, CaptureFailure, OWNS_SELECTOR, type Browser } from '../src/capture.ts';
 import { assemble, notesFor } from '../src/output.ts';
 
 interface Page {
@@ -17,7 +17,10 @@ interface Page {
   structNodes: number;
   outputBytes: number;
   capped?: string | null;
-  ax: Record<string, { nodeId: string; childIds?: string[]; role?: { value: string }; name?: { value: string }; ignored?: boolean }>;
+  ax: Record<string, { nodeId: string; backendDOMNodeId?: number; childIds?: string[]; role?: { value: string }; name?: { value: string }; ignored?: boolean }>;
+  /** What the page reads from aria-owns, and the DOM nodes (backend ids) that carry them, in document order (CR-4). */
+  owns?: string[];
+  carriers?: number[];
 }
 
 /** A Chromium that answers the capture's calls from a script. */
@@ -30,6 +33,7 @@ function fakeBrowser(o: {
   requests?: string[];
   failChild?: string[];
   sliceStuck?: boolean;
+  domFails?: boolean;
 }): Browser & { calls: string[]; continued: string[]; failed: string[] } {
   const handlers: ((e: CdpEvent) => void)[] = [];
   const calls: string[] = [];
@@ -66,6 +70,14 @@ function fakeBrowser(o: {
           handlers.forEach((h) => h({ method: 'Fetch.requestPaused', sessionId: 'other', params: { requestId: 'x', request: { url: 'https://evil.example/' } } }));
           handlers.forEach((h) => h({ method: 'Page.loadEventFired', sessionId }));
           return r({});
+        case 'DOM.getDocument':
+          if (o.domFails) throw new CdpError('no document');
+          return r({ root: { nodeId: 1 } });
+        case 'DOM.querySelectorAll':
+          // Node ids are the backend ids plus 1000, as Chromium gives its own numbers.
+          return r({ nodeIds: (o.pages[page - 1].carriers ?? []).map((b) => b + 1000) });
+        case 'DOM.pushNodesByBackendIdsToFrontend':
+          return r({ nodeIds: (params.backendNodeIds as number[]).map((b) => b + 1000) });
         case 'Accessibility.getFullAXTree': {
           const ax = o.pages[page - 1].ax;
           return r({ nodes: [ax.root] });
@@ -87,6 +99,7 @@ function fakeBrowser(o: {
             const p = o.pages[page - 1];
             return r({ result: { value: { capped: p.capped ?? null, elements: p.elements, structNodes: p.structNodes, outputBytes: p.outputBytes } } });
           }
+          if (e === 'window.__owns()') return r({ result: { value: o.pages[page - 1].owns ?? [] } });
           if (e === 'window.__finish()') {
             const last = o.pages.at(-1) as Page;
             return r({ result: { value: { outputBytes: Buffer.byteLength(own), outputChars: own.length, capped: null, structNodes: last?.structNodes ?? 0, structCut: false, tagged: true, ...o.finish } } });
@@ -119,6 +132,47 @@ function flatPage(n: number, extra: Partial<Page> = {}): Page {
 }
 
 describe('capture', () => {
+  it('records pdf.js\'s aria-owns on the heard nodes of the structure layer, in order, counted in the output and not as nodes (CR-4)', async () => {
+    const pg = flatPage(2);
+    pg.ax.root.backendDOMNodeId = 5;
+    pg.ax.n0.backendDOMNodeId = 10;
+    pg.ax.n1.backendDOMNodeId = 11;
+    pg.owns = ['p1R_mc0', 'p1R_mc1  p1R_mc2'];
+    pg.carriers = [11, 10];
+    const b = fakeBrowser({ pages: [pg] });
+    const c = await capture(b, input());
+    const recs = c.heard.map((h) => JSON.parse(h));
+    expect(recs.find((x) => x.i === 'n1').owns).toEqual(['p1R_mc0']);
+    expect(recs.find((x) => x.i === 'n0').owns).toEqual(['p1R_mc1', 'p1R_mc2']);
+    expect(recs.find((x) => x.i === 'root').owns).toBeUndefined();
+    expect(c.axNodes).toBe(3);
+    expect(c.outputBytes).toBe(Buffer.byteLength(c.own) + c.heard.reduce((a, h) => a + Buffer.byteLength(h) + 1, 0));
+    expect(c.failedReads).toBe(0);
+    // A page whose list and DOM do not line up, or a DOM that cannot be read: no owns, one failed read each.
+    const odd = flatPage(1);
+    odd.ax.n0.backendDOMNodeId = 3;
+    odd.owns = ['a', 'b'];
+    odd.carriers = [3];
+    const c2 = await capture(fakeBrowser({ pages: [odd] }), input());
+    expect(c2.heard.some((h) => h.includes('"owns"'))).toBe(false);
+    expect(c2.failedReads).toBe(1);
+    const c3 = await capture(fakeBrowser({ pages: [{ ...pg }], domFails: true }), input());
+    expect(c3.failedReads).toBe(1);
+    // The links count toward the output cap.
+    const big = flatPage(1);
+    big.ax.n0.backendDOMNodeId = 3;
+    big.owns = [Array.from({ length: 50 }, (_, i) => `p1R_mc${i}`).join(' ')];
+    big.carriers = [3];
+    const plain = await capture(fakeBrowser({ pages: [flatPage(1)] }), input());
+    await expect(capture(fakeBrowser({ pages: [big] }), input({ outputCap: plain.outputBytes + 100 }))).rejects.toMatchObject({ reason: 'output-cap' });
+  });
+
+  it('uses one selector for aria-owns in the page and over CDP (CR-4)', () => {
+    const page = readFileSync(path.join(import.meta.dirname, '..', 'static', 'capture.mjs'), 'utf8');
+    expect(page).toContain(`const OWNS_SELECTOR = '${OWNS_SELECTOR}';`);
+    expect(page).toContain('window.__owns = owns;');
+  });
+
   it('reads every page\'s tree in parts, then the page\'s own output in slices', async () => {
     const own = '"structTrees":[{"p":1,"tree":null}],"runs":[{"p":1,"text":"שלום"}]';
     const b = fakeBrowser({ pages: [flatPage(3), flatPage(130)], own, readyAfter: 2 });
