@@ -1,10 +1,10 @@
 /** The driver's parts that need no Chromium: the loopback server, Chromium's flags, the sandbox facts (AC-14, AC-15). */
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chromeArgs, chromeArgv, hasHeading, readJobFile, REAPER, resolveStatic, sandboxFacts, staticServer, stopChrome } from '../src/driver.ts';
+import { chromeArgs, chromeArgv, hasHeading, readJobFile, REAPER, resolveStatic, runCollect, sandboxFacts, staticServer, stopChrome } from '../src/driver.ts';
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -135,6 +135,20 @@ describe('the reaper (D-44)', () => {
     expect(r.stdout.split('\n').filter(Boolean).sort()).toEqual(['child', 'grandchild']);
   });
 
+  it.runIf(process.platform === 'linux' && process.arch === 'x64')('at the deadline stops the job user\'s command first and lets the reaper end, collecting what it wrote (D-50)', async () => {
+    const dir = tmp();
+    const pidFile = path.join(dir, 'pid');
+    let stopped = 0;
+    const r = await runCollect(['perl', '-e', REAPER, 'sh', '-c', `echo started; echo $$ > ${pidFile}; exec sleep 30`], { PATH: process.env.PATH ?? '/usr/bin:/bin' }, dir, Date.now() + 300, 1000, () => {
+      stopped++;
+      process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL');
+    });
+    expect(r).toMatchObject({ timedOut: true, stdout: 'started\n' });
+    expect(stopped).toBe(1);
+    const quick = await runCollect(['sh', '-c', 'echo done'], { PATH: process.env.PATH ?? '/usr/bin:/bin' }, dir, Date.now() + 60_000, 2);
+    expect(quick).toMatchObject({ code: 0, timedOut: false, stdout: 'do' });
+  });
+
   it.runIf(process.platform === 'linux' && process.arch === 'x64')('refuses to run without a subreaper: a failed prctl ends it before the command starts', () => {
     const broken = REAPER.replace('syscall($n, 36, 1)', 'syscall($n, 9999, 1)');
     const r = spawnSync('perl', ['-e', broken, 'sh', '-c', 'echo ran'], { encoding: 'utf8' });
@@ -175,9 +189,13 @@ describe('the sandbox facts', () => {
 
   it('finds the self-test\'s heading as a heading\'s name or as text beside a heading (D-39)', () => {
     const r = (o: object) => JSON.stringify(o);
-    expect(hasHeading([r({ r: 'heading', n: 'Heard-As self-test' })], 'Heard-As self-test')).toBe(true);
-    expect(hasHeading([r({ r: 'heading' }), r({ r: 'StaticText', n: 'Heard-As self-test' })], 'Heard-As self-test')).toBe(true);
+    const h1 = { r: 'heading', pr: { level: 1 } };
+    expect(hasHeading([r({ ...h1, n: 'Heard-As self-test' })], 'Heard-As self-test')).toBe(true);
+    expect(hasHeading([r(h1), r({ r: 'StaticText', n: 'Heard-As self-test' })], 'Heard-As self-test')).toBe(true);
     expect(hasHeading([r({ r: 'paragraph' }), r({ r: 'StaticText', n: 'Heard-As self-test' })], 'Heard-As self-test')).toBe(false);
-    expect(hasHeading([r({ r: 'heading' }), r({ r: 'StaticText', n: 'Other' })], 'Heard-As self-test')).toBe(false);
+    expect(hasHeading([r(h1), r({ r: 'StaticText', n: 'Other' })], 'Heard-As self-test')).toBe(false);
+    // AC-23 (CR-4): the heading must be at level 1.
+    expect(hasHeading([r({ r: 'heading', pr: { level: 2 } }), r({ r: 'StaticText', n: 'Heard-As self-test' })], 'Heard-As self-test')).toBe(false);
+    expect(hasHeading([r({ r: 'heading' }), r({ r: 'StaticText', n: 'Heard-As self-test' })], 'Heard-As self-test')).toBe(false);
   });
 });

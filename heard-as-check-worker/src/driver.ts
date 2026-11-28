@@ -202,8 +202,20 @@ function send(msg: DriverMessage): Promise<void> {
   return new Promise((r) => (process.send ? process.send(msg, () => r()) : r()));
 }
 
-/** Runs argv as the job user under rlimits, collecting at most `limit` bytes of stdout, killed at `deadline`. */
-function runCollect(argv: string[], env: Record<string, string>, cwd: string, deadline: number, limit: number): Promise<{ code: number | null; timedOut: boolean; stdout: string }> {
+/**
+ * Runs argv (the job user's command under the reaper), collecting at most
+ * `limit` bytes of stdout. At `deadline` the job user's processes are
+ * stopped first (`stop`), so the reaper reaps them and ends; its group is
+ * killed only if it has not ended 2 s later (D-50).
+ */
+export function runCollect(
+  argv: string[],
+  env: Record<string, string>,
+  cwd: string,
+  deadline: number,
+  limit: number,
+  stop: () => void = () => undefined,
+): Promise<{ code: number | null; timedOut: boolean; stdout: string }> {
   return new Promise((resolve) => {
     const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
     const chunks: Buffer[] = [];
@@ -216,9 +228,15 @@ function runCollect(argv: string[], env: Record<string, string>, cwd: string, de
         /* gone */
       }
     };
+    let backstop: NodeJS.Timeout | null = null;
     const timer = setTimeout(() => {
       timedOut = true;
-      kill();
+      try {
+        stop();
+      } catch {
+        /* the group kill below still runs */
+      }
+      backstop = setTimeout(kill, 2_000);
     }, Math.max(0, deadline - Date.now()));
     child.stdout?.on('data', (b: Buffer) => {
       if (size < limit) chunks.push(b.subarray(0, limit - size));
@@ -227,6 +245,7 @@ function runCollect(argv: string[], env: Record<string, string>, cwd: string, de
     child.on('error', () => undefined);
     child.on('close', (code) => {
       clearTimeout(timer);
+      if (backstop) clearTimeout(backstop);
       kill();
       resolve({ code, timedOut, stdout: Buffer.concat(chunks).toString('utf8') });
     });
@@ -246,8 +265,10 @@ async function verapdf(a: DriverArgs, declared: number | null): Promise<{ v: Val
     '--',
     ...asUser(verapdfArgs(a.file, tmp, a.jobDir, a.verapdfHome, declared), a.uid, a.gid, true),
   ];
+  // veraPDF below the same reaper as Chromium (D-50): anything it leaves is reaped, never a zombie of the hub.
+  argv.unshift('perl', '-e', REAPER);
   const env = { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: a.jobDir, LANG: 'C.UTF-8' };
-  const r = await runCollect(argv, env, a.jobDir, a.deadline - 500, 8 * 1024 * 1024);
+  const r = await runCollect(argv, env, a.jobDir, a.deadline - 500, 8 * 1024 * 1024, () => killJobUser(a.uid, a.gid));
   if (r.timedOut) return { v: null, err: 'timeout' };
   const v = parseReport(r.stdout, declared);
   return { v, err: v ? null : 'failed' };
@@ -386,8 +407,9 @@ export function hasHeading(heard: string[], expect: string): boolean {
   let heading = false;
   let text = false;
   for (const h of heard) {
-    const n = JSON.parse(h) as { r?: string; n?: string };
-    if (n.r === 'heading') heading = true;
+    const n = JSON.parse(h) as { r?: string; n?: string; pr?: { level?: unknown } };
+    // AC-23 (CR-4): a heading node at level 1, and the heading's words heard (in the text layer on the pinned pair).
+    if (n.r === 'heading' && Number(n.pr?.level) === 1) heading = true;
     if (n.n === expect && (n.r === 'heading' || n.r === 'StaticText')) text = true;
   }
   return heading && text;
