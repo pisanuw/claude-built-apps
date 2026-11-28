@@ -24,7 +24,7 @@ const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const TOKENS: Record<string, string> = { 'token-of-person-a': A, 'token-of-person-b': B };
 const PDF = Buffer.from('%PDF-1.7\n% a stand-in\n');
 const summary = (driver: Record<string, unknown> | null = null) => ({ ms: 1, peakJobBytes: 0, peakContainerBytes: 0, monitorMaxGapMs: 0, monitorSamples: 1, driver });
-const GOOD_SELF_TEST = summary({ heading: true, sandbox: { processes: 7, seccomp: 7, namespaced: 3 } });
+const GOOD_SELF_TEST = summary({ heading: true, verapdf: true, sandbox: { processes: 7, seccomp: 7, namespaced: 3 } });
 
 /** A runner whose jobs end when the test says, with the outcome it gives. */
 class StandInRunner implements Runner {
@@ -37,7 +37,7 @@ class StandInRunner implements Runner {
   }
   run(req: RunRequest): Promise<RunOutcome> {
     this.seen.push(req);
-    if (!req.verapdf) return Promise.resolve(this.selfTest);
+    if (req.expect) return Promise.resolve(this.selfTest);
     return new Promise((resolve) => {
       const entry = { req, end: resolve };
       this.pending.push(entry);
@@ -117,7 +117,8 @@ describe('health and the self-test (AC-23)', () => {
     const h = await json(await m.call('/api/health'));
     expect(h).toMatchObject({ status: 'ok', capture: true, payloadVersion: 1, pdfjs: '6.5.438', chromium: '158.0.8127.36', verapdf: 'veraPDF 1.30.4', busy: false, selfTest: { ok: true, reason: 'ok', sandbox: { processes: 7, seccomp: 7, namespaced: 3 } } });
     // The self-test took the lock and released it, and ran no veraPDF.
-    expect(m.runner.seen[0].verapdf).toBe(false);
+    // With veraPDF since D-57, and the bundled heading to find.
+    expect(m.runner.seen[0]).toMatchObject({ verapdf: true, expect: 'Heard-As self-test' });
     expect(m.heavy.held).toBeNull();
     expect((await m.call('/api/health', { method: 'POST' })).status).toBe(405);
   });
@@ -140,6 +141,8 @@ describe('health and the self-test (AC-23)', () => {
     expect(judge({ ok: true, output: Buffer.alloc(0), summary: summary({ heading: true }) })).toMatchObject({ ok: false, reason: 'no-sandbox' });
     expect(judge({ ok: true, output: Buffer.alloc(0), summary: summary({ heading: true, sandbox: { processes: 0, seccomp: 0, namespaced: 0 } }) })).toMatchObject({ ok: false, reason: 'no-sandbox' });
     expect(judge({ ok: true, output: Buffer.alloc(0), summary: GOOD_SELF_TEST })).toMatchObject({ ok: true, reason: 'ok' });
+    // veraPDF gave no result on the bundled file (it could not start, R2.2-5): not ok (D-57).
+    expect(judge({ ok: true, output: Buffer.alloc(0), summary: summary({ heading: true, verapdf: null, sandbox: { processes: 7, seccomp: 7, namespaced: 3 } }) })).toMatchObject({ ok: false, reason: 'verapdf-failed' });
   });
 
   it('waits for the lock and gives up after its attempts; fails cleanly when the bundled file is missing', async () => {
@@ -175,7 +178,7 @@ describe('a self-test that failed, and a job user that could not be stopped (R2.
     runner.selfTest = { ok: true, output: Buffer.from('{}'), summary: GOOD_SELF_TEST };
     await until(async () => (await json(await m.call('/api/health'))).capture === true);
     expect(await json(await m.call('/api/health'))).toMatchObject({ capture: true, selfTest: { ok: true } });
-    expect(runner.seen.filter((r) => !r.verapdf).length).toBeGreaterThanOrEqual(2);
+    expect(runner.seen.filter((r) => r.expect).length).toBeGreaterThanOrEqual(2);
     expect(m.heavy.held).toBeNull();
     expect((await m.call('/api/jobs', post())).status).toBe(202);
     (await m.runner.next()).end({ ok: true, output: Buffer.from('{}'), summary: summary() });
@@ -188,7 +191,7 @@ describe('a self-test that failed, and a job user that could not be stopped (R2.
     const m = await mount({ runner, selfTestRetryMs: 1 });
     // A retry would be due within a millisecond; give it twenty.
     await new Promise((r) => setTimeout(r, 20));
-    expect(runner.seen.filter((r) => !r.verapdf)).toHaveLength(1);
+    expect(runner.seen.filter((r) => r.expect)).toHaveLength(1);
     expect(await json(await m.call('/api/health'))).toMatchObject({ capture: false, selfTest: { reason: 'no-sandbox' } });
     m.cap.stop();
   });
@@ -212,6 +215,55 @@ describe('a self-test that failed, and a job user that could not be stopped (R2.
     expect(refused.status).toBe(503);
     expect((await json(refused)).error).toBe('The checker is not available.');
     m.cap.stop();
+  });
+
+  it('refuses an upload that finishes after the mount failed closed: nothing moved, handed over, counted or kept (R2.2-2)', async () => {
+    const m = await mount();
+    let push: (b: Uint8Array | null) => void = () => undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        push = (b) => (b ? c.enqueue(b) : c.close());
+      },
+    });
+    const pending = m.call('/api/jobs', { method: 'POST', body, token: 'token-of-person-b', headers: { 'content-type': 'application/pdf' }, duplex: 'half' } as RequestInit & { token: string });
+    push(PDF.subarray(0, 8));
+    // While the body arrives, the job user cannot be stopped after another person's job: the mount fails closed.
+    await until(async () => readdirSync(m.root).some((f) => f.startsWith('upload-')));
+    m.runner.closed = true;
+    push(PDF.subarray(8));
+    push(null);
+    const r = await pending;
+    expect(r.status).toBe(503);
+    expect((await json(r)).error).toBe('The checker is not available.');
+    expect(readdirSync(m.root)).toEqual([]);
+    expect(m.runner.seen.filter((x) => !x.expect)).toHaveLength(0);
+    expect(m.heavy.held).toBeNull();
+    m.runner.closed = false;
+    // Not counted: B's first accepted check still leaves 19.
+    const ok = await m.call('/api/jobs', post(PDF, 'token-of-person-b'));
+    expect(ok.status).toBe(202);
+    expect((await json(ok)).checksLeft).toBe(19);
+    (await m.runner.next()).end({ ok: true, output: Buffer.from('{}'), summary: summary() });
+    m.cap.stop();
+  });
+
+  it('does not move or hand over the file of a job its runner refuses before it starts (R2.2-2)', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'hac-refuse-'));
+    roots.push(root);
+    const runner = new StandInRunner();
+    const prepared: string[] = [];
+    (runner as unknown as { prepare: (id: string) => Promise<boolean> }).prepare = async (id) => (prepared.push(id), false);
+    const jobs = new Jobs({ root, runner, log: createLogger(() => undefined), jobUid: process.getuid?.() ?? null, jobGid: process.getgid?.() ?? null, keepMs: 600_000, heldBytes: 40 * 2 ** 20 });
+    const upload = jobs.uploadPath();
+    writeFileSync(upload, PDF, { mode: 0o600 });
+    let released = 0;
+    const job = jobs.start(A, upload, () => released++);
+    await jobs.idle();
+    expect(prepared).toEqual([job.id]);
+    expect(job).toMatchObject({ status: 'failed', failure: { reason: 'internal' } });
+    expect(runner.seen).toHaveLength(0);
+    expect(readdirSync(root)).toEqual([]);
+    expect(released).toBe(1);
   });
 
   it('leaves old folders alone while a job runs', async () => {
@@ -306,7 +358,7 @@ describe('the upload (AC-17)', () => {
       expect(r.status).toBe(400);
       expect((await json(r)).error).toBe('This does not look like a PDF.');
     }
-    expect(m.runner.seen.filter((s) => s.verapdf)).toEqual([]);
+    expect(m.runner.seen.filter((s) => !s.expect)).toEqual([]);
   });
 
   it('says the password and no-tags sentences from the job (the capture page reads them, D-35)', () => {

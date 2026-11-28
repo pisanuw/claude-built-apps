@@ -59,6 +59,8 @@ export type RunOutcome =
 
 export interface Runner {
   run(req: RunRequest): Promise<RunOutcome>;
+  /** The check before a job, run before the job's file is handed to the job user: false refuses the job (R2.2-2). */
+  prepare?(id: string): Promise<boolean>;
   /** True once a process of the job user could not be stopped: no job runs again in this process (R2.1-2, D-48). */
   unsafe?(): boolean;
 }
@@ -125,10 +127,21 @@ export class DriverRunner implements Runner {
    * then removes its files outside the job (AC-14, R2.1-2). When one is
    * left, nothing is deleted and the runner fails closed.
    */
-  async cleanup(): Promise<Cleanup> {
+  async cleanup(decide = true): Promise<Cleanup> {
     const c = this.o.cleanup ? await this.o.cleanup() : await this.stopAndSweep();
-    if (c.clear === false) this.failedClosed = true;
+    // Only a clean-up with nothing of the job meant to be running decides (R2.2-1): the one a kill starts at
+    // once runs while Chromium is still being torn down.
+    if (c.clear === false && decide) this.failedClosed = true;
     return c;
+  }
+
+  /** The check before a job: every process of the job user stopped, or the runner fails closed (R2.1-2, R2.2-2). */
+  async prepare(id: string): Promise<boolean> {
+    if (this.failedClosed) return false;
+    const before = await this.cleanup();
+    if (before.killed || before.removed) this.o.log.log('cleanup', { job: id, killed: before.killed, removed: before.removed });
+    if (before.clear === false) this.o.log.log('job-user-alive', { job: id });
+    return before.clear !== false && !this.failedClosed;
   }
 
   private async stopAndSweep(): Promise<Cleanup> {
@@ -150,10 +163,8 @@ export class DriverRunner implements Runner {
   async run(req: RunRequest): Promise<RunOutcome> {
     const t0 = Date.now();
     // Before the job: no process of the job user may be alive, or the new file would be within its reach (R2.1-2).
-    const before = this.failedClosed ? { killed: 0, removed: 0, clear: false } : await this.cleanup();
-    if (before.killed || before.removed) this.o.log.log('cleanup', { job: req.id, killed: before.killed, removed: before.removed });
-    if (before.clear === false || this.failedClosed) {
-      this.o.log.log('job-user-alive', { job: req.id });
+    // Jobs calls prepare() before it hands the file over; this second check costs one read of /proc.
+    if (!(await this.prepare(req.id))) {
       return {
         ok: false,
         reason: 'internal',
@@ -203,7 +214,7 @@ export class DriverRunner implements Runner {
         // The job user's processes first: their memory comes back at once, and Chromium's reaper, still
         // the driver's child, reaps them and ends, so nothing is left a zombie of the hub (D-44). The
         // driver then ends by itself; if it has not within the wind-down, its group is killed.
-        void this.cleanup();
+        void this.cleanup(false);
         const stop = () => {
           try {
             if (child.pid) process.kill(-child.pid, 'SIGKILL');
@@ -281,6 +292,7 @@ export class DriverRunner implements Runner {
         if (f) return resolve(no(f.reason, f.detail));
         const d = done as { bytes: number } | null;
         const output = Buffer.concat(chunks);
+        if ((summary.driver as { verapdfCause?: unknown } | null)?.verapdfCause === 'could-not-start') this.o.log.log('verapdf-failed', { job: req.id, reason: 'could-not-start' });
         if (d && d.bytes === output.length) return resolve({ ok: true, output, summary, clean });
         resolve(no('internal', 'the driver ended without its output'));
       };

@@ -108,10 +108,18 @@ export class Jobs {
     this.running = job;
     const dir = this.dir(id);
     const file = path.join(dir, 'in.pdf');
-    let started: Promise<void>;
     // False when a process of the job user outlived the job: its folder is then left alone (R2.1-2).
     let clean = true;
-    try {
+    // The check before the job comes first: the file is moved into the job user's folder only when no process of
+    // the job user is alive (R2.2-2). Refused, the upload stays in the root's folder and is deleted below.
+    const ready = this.o.runner.prepare ? this.o.runner.prepare(id) : Promise.resolve(true);
+    const started: Promise<void> = ready.then((ok) => {
+      if (!ok) {
+        clean = false;
+        job.status = 'failed';
+        job.failure = { reason: 'internal', message: 'The checker had an internal error. Try again.' };
+        return;
+      }
       mkdirSync(dir, { mode: 0o700 });
       for (const d of ['profile', 'tmp']) mkdirSync(path.join(dir, d), { mode: 0o700 });
       renameSync(upload, file);
@@ -119,7 +127,7 @@ export class Jobs {
       if (this.o.jobUid !== null && this.o.jobGid !== null) {
         for (const p of [dir, path.join(dir, 'profile'), path.join(dir, 'tmp'), file]) chownSync(p, this.o.jobUid, this.o.jobGid);
       }
-      started = this.o.runner
+      return this.o.runner
         .run({ id, file, jobDir: dir, verapdf: opts.verapdf, expect: opts.expect, signal: job.abort.signal, onStage: (stage) => this.stage(job, stage) })
         .then((out) => {
           job.summary = out.summary;
@@ -133,12 +141,7 @@ export class Jobs {
             job.failure = { reason: out.reason, message: out.message };
           }
         });
-    } catch {
-      started = Promise.resolve().then(() => {
-        job.status = 'failed';
-        job.failure = { reason: 'internal', message: 'The checker had an internal error. Try again.' };
-      });
-    }
+    });
     this.o.log.log('job-started', { job: id });
     void started
       .catch(() => {
@@ -149,6 +152,7 @@ export class Jobs {
         // A recursive delete as root, while a process of the job user could swap a folder for a link, could
         // delete outside the job (R2.1-2): only when every process of the job user is gone.
         if (clean && !this.o.runner.unsafe?.()) rmSync(dir, { recursive: true, force: true });
+        // The upload, if never moved, is still in the root's own folder (0711, the server user's): always deleted.
         rmSync(upload, { force: true });
         job.finishedAt = this.now();
         job.stage = null;

@@ -54,6 +54,13 @@ describe('the runner', () => {
     expect(cleanup).toHaveBeenCalled();
   });
 
+  it('logs a veraPDF that could not start, the job still done (R2.2-5, D-57)', async () => {
+    const lines: string[] = [];
+    const { r } = runner(`await send({type:'done',bytes:2,summary:{verapdfCause:'could-not-start'}}); await out('{}');`, { log: createLogger((l) => lines.push(l)) });
+    expect(await r.run({ id: 'c'.repeat(32), file: '/f', jobDir: '/j', verapdf: true })).toMatchObject({ ok: true });
+    expect(lines.some((l) => l.includes('"event":"verapdf-failed"') && l.includes('"reason":"could-not-start"'))).toBe(true);
+  });
+
   it('reports the driver\'s own failure with its words', async () => {
     const { r } = runner(`await send({type:'fail',reason:'password'});`);
     const res = await r.run({ id: 'a'.repeat(32), file: '/f', jobDir: '/j', verapdf: true });
@@ -211,6 +218,14 @@ describe('the runner', () => {
     expect(await r.run({ id: 'w', file: '/f', jobDir: '/j', verapdf: true })).toMatchObject({ ok: false, reason: 'internal', clean: false });
     expect(spawned).toBe(before);
     expect(lines.some((l) => l.includes('"event":"job-user-alive"'))).toBe(true);
+  });
+
+  it('lets only the clean-up after the driver ended decide: one a kill starts at once, mid tear-down, does not close the runner (R2.2-1)', async () => {
+    let calls = 0;
+    const { r } = runner(`await new Promise(()=>{});`, { cfg: { ...cfg, jobMs: 1 }, cleanup: () => ({ killed: 1, removed: 0, clear: ++calls !== 2 }) });
+    expect(await r.run({ id: 'x', file: '/f', jobDir: '/j', verapdf: true })).toMatchObject({ ok: false, reason: 'timeout', clean: true });
+    expect(calls).toBe(3);
+    expect(r.unsafe()).toBe(false);
   });
 
   it('marks a job not clean when the clean-up after it finds the job user still alive (R2.1-2)', async () => {

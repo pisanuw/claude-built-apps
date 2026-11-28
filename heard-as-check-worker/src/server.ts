@@ -219,10 +219,14 @@ export function createHandler(d: ServerDeps) {
       if (uploading >= uploadsAtOnce) throw busy();
       uploading++;
       const file = d.jobs.uploadPath();
+      // Once the job has started, the upload is the job's: Jobs moves it, or deletes it if the job is refused.
+      let handed = false;
       try {
         await receiveBody(req, file, uploadBytes, bodyMs);
         if (!startsAsPdf(file)) throw new HttpError(400, MESSAGES.notPdf, 'not-pdf');
-        // Checked again: the state may have changed while the body arrived.
+        // Checked again: the state may have changed while the body arrived. The mount may have failed
+        // closed meanwhile (R2.2-2): then nothing is moved, counted or handed to the job user.
+        if (!d.selfTest().ok) throw new HttpError(503, MESSAGES.unavailable, 'unavailable');
         const q2 = d.quota.check(userId);
         if (!q2.ok) throw new HttpError(429, q2.message, q2.reason, { 'retry-after': String(q2.retryAfter) });
         if (d.jobs.full()) throw busy('held-full');
@@ -234,13 +238,18 @@ export function createHandler(d: ServerDeps) {
           got.release();
           throw busy();
         }
+        if (!d.selfTest().ok) {
+          got.release();
+          throw new HttpError(503, MESSAGES.unavailable, 'unavailable');
+        }
         d.quota.count(userId);
         const job = d.jobs.start(userId, file, got.release);
+        handed = true;
         send(res, 202, { ...publicJob(job), checksLeft: d.quota.left(userId) }, { ...cors, location: `${base}/api/jobs/${job.id}` });
         return 'jobs';
       } finally {
         uploading--;
-        rmSync(file, { force: true });
+        if (!handed) rmSync(file, { force: true });
       }
     }
 
