@@ -5,7 +5,8 @@
  * clock but the polling of a job's status (D-31).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { fixture, freshToken, Hub, MB, sampler, socketsOf, TOKEN_A, TOKEN_B } from './harness.ts';
+import { passwordPdf } from '../../../heard-as-check/test/fixtures/generate.ts';
+import { docker, fixture, freshToken, Hub, MB, sampler, socketsOf, TOKEN_A, TOKEN_B } from './harness.ts';
 
 let hub: Hub;
 beforeAll(async () => {
@@ -43,7 +44,32 @@ async function pollingHealth<T>(work: () => Promise<T>): Promise<{ value: T; sta
   }
 }
 
-const heard = (r: Record<string, any>) => r.heard as { r: string; n?: string; pr?: { level?: number }; c: string[]; i: string; g?: number }[];
+const heard = (r: Record<string, any>) => r.heard as { r: string; n?: string; pr?: { level?: number }; c: string[]; i: string; g?: number; owns?: string[] }[];
+
+/** Part 1's content ids (the structure tree's `content` leaves). */
+function contentIds(r: Record<string, any>): Set<string> {
+  const ids = new Set<string>();
+  const walk = (n: any) => {
+    if (!n) return;
+    if (n.t) {
+      if (n.t === 'content') ids.add(n.id);
+      return;
+    }
+    (n.k ?? []).forEach(walk);
+  };
+  for (const p of r.structTrees) walk(p.tree);
+  return ids;
+}
+
+/** Ids in any `owns` that are not content ids of part 1 (CR-4: DECISIONS.md lists them if any). */
+const ownsOutside: Record<string, string[]> = {};
+function checkOwns(name: string, r: Record<string, any>): number {
+  const ids = contentIds(r);
+  const all = heard(r).flatMap((n) => n.owns ?? []);
+  ownsOutside[name] = all.filter((id) => !ids.has(id));
+  return all.length;
+}
+afterAll(() => console.log(JSON.stringify({ ownsOutside })));
 
 describe('AC-23: the self-test and health', () => {
   it('passes in the image: health says capture true with the installed versions and payloadVersion 1', async () => {
@@ -61,15 +87,35 @@ describe('AC-12: what a job returns', () => {
     expect(r.payloadVersion).toBe(1);
     expect(r.viewer).toEqual({ pdfjs: '6.5.438', chromium: '158.0.8127.36' });
     const nodes = heard(r).filter((n) => !n.g);
+    const byId = new Map(heard(r).map((n) => [n.i, n]));
+    const below = (n: { c: string[] }): { r: string; n?: string }[] => n.c.flatMap((id) => { const k = byId.get(id); return k ? [k, ...below(k)] : []; });
+    // AC-12 (CR-4, D-39): the structure layer, each element but the figure with no name and no text inside it.
     const heading = nodes.find((n) => n.r === 'heading');
     expect(heading?.pr?.level).toBe(1);
-    // The heading's text is heard, as text after the structure: pdf.js's aria-owns into a `display: contents` span is not followed (D-39).
-    expect(nodes.some((n) => n.r === 'StaticText' && n.n === 'Quarterly sales')).toBe(true);
+    const paragraph = nodes.find((n) => n.r === 'paragraph');
+    expect(paragraph).toBeDefined();
     const table = nodes.find((n) => n.r === 'table');
     expect(table?.c).toHaveLength(3);
     expect(nodes.filter((n) => n.r === 'row')).toHaveLength(3);
     expect(nodes.filter((n) => n.r === 'columnheader')).toHaveLength(2);
+    expect(nodes.filter((n) => n.r === 'cell')).toHaveLength(4);
     expect(nodes.some((n) => n.r === 'figure' && n.n === 'Chart of sales')).toBe(true);
+    for (const el of [heading, paragraph, table, ...nodes.filter((n) => ['row', 'columnheader', 'cell'].includes(n.r))]) {
+      expect(el?.n, el?.r).toBeUndefined();
+      expect(below(el as { c: string[] }).filter((k) => k.r === 'StaticText'), el?.r).toEqual([]);
+    }
+    // And, in a separate branch, the text layer: every word as plain text, in reading order.
+    const words = nodes.filter((n) => n.r === 'StaticText').map((n) => n.n ?? '');
+    let at = -1;
+    for (const w of ['Quarterly sales', 'Sales by region for the third quarter.', 'Region', 'Sales', 'North', '120']) {
+      const k = words.indexOf(w, at + 1);
+      expect(k, w).toBeGreaterThan(at);
+      at = k;
+    }
+    // pdf.js's own links (CR-4): the heading owns its text, and every owned id is a content id of part 1.
+    expect(heading?.owns?.length).toBeGreaterThan(0);
+    expect(checkOwns('basic', r)).toBeGreaterThan(0);
+    expect(ownsOutside.basic).toEqual([]);
     expect(r.verapdf).toMatchObject({ compliant: true, version: 'veraPDF 1.30.4', declared: true, failedRules: 0 });
     expect(r.verapdf.profile).toMatch(/PDF\/UA-1/);
     expect(r.file).toMatchObject({ pages: 1, pagesRead: 1, bytes: fixture('basic').length });
@@ -94,6 +140,7 @@ describe('AC-12: what a job returns', () => {
       (n.k ?? []).forEach(walk);
     };
     for (const p of (result as Record<string, any>).structTrees) walk(p.tree);
+    checkOwns('roles', result as Record<string, any>);
     for (const r of ['H1', 'H2', 'H3', 'P', 'L', 'LI', 'Lbl', 'LBody', 'Link', 'Table', 'TR', 'TH', 'TD', 'Figure']) expect(roles, r).toContain(r);
     expect(figures).toEqual([{ alt: 'A bar chart of the two values' }, { alt: undefined }]);
     expect(scope).toBe(2);
@@ -136,14 +183,32 @@ describe('AC-17: the upload', () => {
     const r = await hub.submit(big, freshToken());
     expect(r.status).toBe(413);
     expect(((await r.json()) as { error: string }).error).toContain('10 MB');
-    const z = await hub.submit(Buffer.from('PK\u0003\u0004 not a pdf'), freshToken());
+    const token = freshToken();
+    const z = await hub.submit(Buffer.from('PK\u0003\u0004 not a pdf'), token);
     expect(z.status).toBe(400);
     expect(((await z.json()) as { error: string }).error).toBe('This does not look like a PDF.');
+    expect((await hub.submit(big, token)).status).toBe(413);
+    // Neither counted as a check (AC-17, AC-25): the person's first job still leaves 19.
+    const ok = await hub.submit(fixture('basic'), token);
+    expect(ok.status).toBe(202);
+    const { id, checksLeft } = (await ok.json()) as { id: string; checksLeft: number };
+    expect(checksLeft).toBe(19);
+    await hub.waitFor(id, token);
   });
 
   it('says a password-protected PDF needs its password removed, and reads a PDF with no tags with the sentence', async () => {
     const pw = await hub.run(fixture('password'));
     expect(pw.job).toMatchObject({ status: 'failed', failure: { reason: 'password', message: 'This PDF is password protected. Remove the password and try again.' } });
+    // The password job counted as one of the person's checks (AC-17, CR-6): the next leaves 18.
+    const after = await hub.submit(fixture('basic'), pw.token);
+    expect(after.status).toBe(202);
+    const a = (await after.json()) as { id: string; checksLeft: number };
+    expect(a.checksLeft).toBe(18);
+    await hub.waitFor(a.id, pw.token);
+    // A file encrypted with an empty user password is read like any other.
+    const open = await hub.run(passwordPdf(''));
+    expect(open.job.status).toBe('done');
+    expect(open.result?.file).toMatchObject({ pages: 1 });
     const nt = await hub.run(fixture('no-tags'));
     expect(nt.job.status).toBe('done');
     expect((nt.result as Record<string, any>).tagged).toBe(false);
@@ -280,7 +345,46 @@ describe('AC-20: the memory kill', () => {
     // Nothing of the job is left running, and nothing is left a zombie of the hub (D-44).
     expect(hub.exec(['sh', '-c', 'ps -eo uid,pid,ppid,stat,args | grep -E "^ *10002 |<defunct>" | grep -v grep || true']).trim()).toBe('');
     const killed = hub.events('job-killed').at(-1);
+    // AC-20 (CR-5): every job so far logged its monitor's largest gap, each under 250 ms.
+    const gaps = hub.events('job-finished').map((e) => (e as { gapMs?: number }).gapMs);
+    expect(gaps.length).toBeGreaterThan(0);
+    for (const g of gaps) expect(g).toBeLessThan(250);
     console.log(JSON.stringify({ memoryBomb: { containerPeakMB: +(c.peak / MB).toFixed(1), samplerMaxGapMs: c.maxGap, killed } }));
+  });
+});
+
+describe('R2.1-2: a process of the job user that tries to stay', () => {
+  it('a fork-hopper started as uid 10002 during a job is stopped when the job ends; the next job runs and capture stays on', async () => {
+    const token = freshToken();
+    const sub = await hub.submit(fixture('stress'), token);
+    const { id } = (await sub.json()) as { id: string };
+    let sawChrome = '';
+    for (let i = 0; i < 200 && !sawChrome; i++) {
+      sawChrome = hub.exec(['sh', '-c', 'ps -eo uid,args | grep -E "^ *10002 .*chrome-headless-shell" | grep -v grep | head -1 || true']).trim();
+      if (!sawChrome) await new Promise((r) => setTimeout(r, 200));
+    }
+    expect(sawChrome).toContain('chrome-headless-shell');
+    // The reviewer's probe: 30 chains, each process forks a child and exits, for ever. It runs as uid 10002 below
+    // a root reaper, as anything of the job user does in the mount (Chromium and veraPDF, D-44, D-50), so its
+    // orphans are reaped; started bare by docker exec they would be zombies of the hub. The container's pids
+    // limit (harness.ts) bounds it either way.
+    const hop = 'for (1..29) { last unless fork(); } while (1) { my $p = fork(); next unless defined $p; exit 0 if $p > 0; }';
+    const reaper = (await import('../../src/driver.ts')).REAPER;
+    docker(['exec', '-d', hub.name, 'perl', '-e', reaper, 'setpriv', '--reuid=10002', '--regid=10002', '--clear-groups', '--', 'perl', '-e', hop]);
+    const live = () => hub.exec(['sh', '-c', 'ps -eo uid,stat,args | awk \'$1 == 10002 && $2 !~ /^Z/\' || true']).trim();
+    for (let i = 0; i < 50 && !live().includes('perl'); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(live()).toContain('perl');
+    const job = await hub.waitFor(id, token);
+    expect(['done', 'failed']).toContain(job.status);
+    // Nothing of the job user is alive, and nothing is left a zombie.
+    expect(live()).toBe('');
+    for (let i = 0; i < 50 && hub.exec(['sh', '-c', 'ps -eo stat | grep -c "^Z" || true']).trim() !== '0'; i++) await new Promise((r) => setTimeout(r, 100));
+    expect(hub.exec(['sh', '-c', 'ps -eo stat | grep -c "^Z" || true']).trim()).toBe('0');
+    expect(hub.exec(['sh', '-c', `ls /hac-jobs`]).trim()).toBe('');
+    const h = await hub.health();
+    expect(h).toMatchObject({ capture: true });
+    const next = await hub.run(fixture('basic'));
+    expect(next.job.status).toBe('done');
   });
 });
 

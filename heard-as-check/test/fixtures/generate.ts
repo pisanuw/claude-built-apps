@@ -517,15 +517,17 @@ const md5 = (...parts: Buffer[]) => createHash('md5').update(Buffer.concat(parts
  * password.pdf (AC-17): one page, encrypted with the Standard security
  * handler, revision 2 (40-bit RC4), user password "user", owner password
  * "owner". A viewer must ask for the password before it can read anything.
+ * With `user` set to "" it opens without asking, and is read like any other
+ * file (AC-17, CR-6; made by the image test, not a fixture of its own).
  */
-export function passwordPdf(): Buffer {
+export function passwordPdf(user = 'user'): Buffer {
   const pad = (pw: string) => Buffer.concat([Buffer.from(pw, 'latin1'), PDF_PAD]).subarray(0, 32);
   const id = createHash('sha256').update('password.pdf').digest().subarray(0, 16);
-  const O = rc4(md5(pad('owner')).subarray(0, 5), pad('user'));
+  const O = rc4(md5(pad('owner')).subarray(0, 5), pad(user));
   const P = -44;
   const p = Buffer.alloc(4);
   p.writeInt32LE(P);
-  const key = md5(pad('user'), O, p, id).subarray(0, 5);
+  const key = md5(pad(user), O, p, id).subarray(0, 5);
   const U = rc4(key, PDF_PAD);
   const objKey = (n: number) => md5(key, Buffer.from([n & 255, (n >> 8) & 255, (n >> 16) & 255, 0, 0])).subarray(0, 10);
   const content = rc4(objKey(4), Buffer.from('BT /F1 12 Tf 72 720 Td (This text needs the password.) Tj ET', 'latin1'));

@@ -40,6 +40,9 @@ export function fixture(name: string): Buffer {
   return readFileSync(file);
 }
 
+/** Every test container's pids limit (D-50). */
+export const PIDS_LIMIT = '1024';
+
 export function docker(args: string[], input?: string): string {
   return execFileSync('docker', args, { encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024 });
 }
@@ -96,6 +99,8 @@ export class Hub {
     if (opts.coldCache) dropCaches();
     h.id = docker([
       'run', '-d', '--name', h.name, '--network', 'host', '--memory', '512m', '--memory-swap', '512m', '--cpus', opts.cpus ?? '0.5',
+      // A pids limit, so a test that forks without end (R2.1-2) cannot fill the host's process table (D-50).
+      '--pids-limit', PIDS_LIMIT,
       '--security-opt', `seccomp=${SECCOMP}`,
       ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
       IMAGE,

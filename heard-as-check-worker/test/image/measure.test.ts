@@ -76,6 +76,8 @@ describe('AC-1 on the mount, in the real image, cold page cache', () => {
         expect(r.row.containerNonReclaimableMB, r.row.name).toBeLessThan(450);
         // A file within the limits is never killed: the monitor's measure stays under its 300 MB threshold.
         expect(r.row.monitorJobMB ?? 0, r.row.name).toBeLessThan(300);
+        // AC-20 (CR-5): the monitor's largest gap, logged with every job, under 250 ms.
+        expect(r.row.monitorMaxGapMs, r.row.name).toBeLessThan(250);
       }
       expect(a.row.wallMs).toBeLessThan(30_000);
       expect(b.row.wallMs).toBeLessThan(90_000);
