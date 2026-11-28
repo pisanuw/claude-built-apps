@@ -388,6 +388,36 @@ describe('R2.1-2: a process of the job user that tries to stay', () => {
   });
 });
 
+describe('R2.2-1: the kill from inside the uid really kills, in the image', () => {
+  const node = (code: string) =>
+    hub.exec(['node', '--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `const m = await import('/app/heard-as-check-worker/src/sandbox.ts'); ${code}`]).trim();
+  const live = () => hub.exec(['sh', '-c', 'ps -eo uid,stat,args | awk \'$1 == 10002 && $2 !~ /^Z/\' || true']).trim();
+
+  it('killAsUser alone ends a sleep of uid 10002 (the helper\'s exit code 0)', async () => {
+    docker(['exec', '-d', hub.name, 'setpriv', '--reuid=10002', '--regid=10002', '--clear-groups', '--', 'sleep', '300']);
+    for (let i = 0; i < 50 && !live().includes('sleep'); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(live()).toContain('sleep 300');
+    expect(node('console.log(await m.killAsUser(10002, 10002));')).toBe('0');
+    for (let i = 0; i < 20 && live() !== ''; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(live()).toBe('');
+  });
+
+  it('stopUid clears a fork-hopper within 2 passes with the kill by pid turned off', async () => {
+    const hop = 'for (1..29) { last unless fork(); } while (1) { my $p = fork(); next unless defined $p; exit 0 if $p > 0; }';
+    const reaper = (await import('../../src/driver.ts')).REAPER;
+    docker(['exec', '-d', hub.name, 'perl', '-e', reaper, 'setpriv', '--reuid=10002', '--regid=10002', '--clear-groups', '--', 'perl', '-e', hop]);
+    for (let i = 0; i < 50 && !live().includes('perl'); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(live()).toContain('perl');
+    const s = JSON.parse(node('console.log(JSON.stringify(await m.stopUid(10002, 10002, { kill: () => {} })));')) as { clear: boolean; passes: number };
+    expect(s.clear).toBe(true);
+    expect(s.passes).toBeLessThanOrEqual(2);
+    expect(live()).toBe('');
+    // The checker's user is never touched: refused outright.
+    expect(node('try { await m.stopUid(10001, 10001); console.log("ran"); } catch (e) { console.log(String(e.message)); }')).toMatch(/refusing/);
+    expect((await hub.health()).capture).toBe(true);
+  });
+});
+
 describe('AC-22: a restart', () => {
   it('drops held results: the page is told the check was interrupted', async () => {
     const token = freshToken();

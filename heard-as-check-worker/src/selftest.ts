@@ -17,12 +17,14 @@ export const SELF_TEST_HEADING = 'Heard-As self-test';
 
 /** Judges a self-test capture. Pure. */
 export function judge(out: RunOutcome): Pick<SelfTestView, 'ok' | 'reason' | 'sandbox'> {
-  const d = (out.summary.driver ?? {}) as { headings?: string[]; heading?: boolean; sandbox?: { processes: number; seccomp: number; namespaced: number } };
+  const d = (out.summary.driver ?? {}) as { headings?: string[]; heading?: boolean; sandbox?: { processes: number; seccomp: number; namespaced: number }; verapdf?: boolean | null };
   const sandbox = d.sandbox ?? null;
   if (!out.ok) return { ok: false, reason: out.reason, sandbox };
   // Chromium's namespace sandbox: its renderer runs in a PID namespace of its own (D-38).
   if (!sandbox || sandbox.processes === 0 || !(sandbox.namespaced > 0)) return { ok: false, reason: 'no-sandbox', sandbox };
   if (!d.heading) return { ok: false, reason: 'no-heading', sandbox };
+  // veraPDF must give a result on the bundled file (AC-12 asks for veraPDF's result; R2.2-5, D-57).
+  if (d.verapdf !== true && d.verapdf !== false) return { ok: false, reason: 'verapdf-failed', sandbox };
   return { ok: true, reason: 'ok', sandbox };
 }
 
@@ -51,7 +53,8 @@ export async function runSelfTest(d: SelfTestDeps): Promise<SelfTestView> {
         got.release();
         return { ok: false, reason: 'internal', checkedAt: new Date(now()).toISOString(), ms: now() - t0, sandbox: null };
       }
-      const job = d.jobs.start('self-test', upload, got.release, { verapdf: false, expect: SELF_TEST_HEADING });
+      // With veraPDF (D-57): a veraPDF that cannot start shows in health, not only in every job's result.
+      const job = d.jobs.start('self-test', upload, got.release, { verapdf: true, expect: SELF_TEST_HEADING });
       await d.jobs.idle();
       const out: RunOutcome =
         job.status === 'done' && job.result

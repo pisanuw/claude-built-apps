@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chromeArgs, chromeArgv, hasHeading, readJobFile, REAPER, resolveStatic, runCollect, sandboxFacts, staticServer, stopChrome } from '../src/driver.ts';
+import { chromeArgs, chromeArgv, couldNotStart, hasHeading, readJobFile, REAPER, resolveStatic, runCollect, sandboxFacts, staticServer, stopChrome } from '../src/driver.ts';
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -155,6 +155,14 @@ describe('the reaper (D-44)', () => {
     expect(r.status).not.toBe(0);
     expect(r.stdout).toBe('');
     expect(r.stderr).toContain('no subreaper');
+  });
+});
+
+describe('veraPDF that could not start (R2.2-5, D-57)', () => {
+  it('is told apart by setpriv\'s words, as Manager\'s re-check saw them', () => {
+    expect(couldNotStart('setpriv: failed to execute java: Resource temporarily unavailable\n')).toBe(true);
+    expect(couldNotStart('Exception in thread "main" java.lang.OutOfMemoryError\n')).toBe(false);
+    expect(couldNotStart('')).toBe(false);
   });
 });
 
