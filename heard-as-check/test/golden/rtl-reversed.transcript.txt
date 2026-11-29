@@ -1,0 +1,13 @@
+Document language: not declared
+Structure:
+heading level 1
+paragraph
+paragraph
+paragraph
+Text:
+A Hebrew greeting
+The next line is Hebrew, stored in visual order with no ActualText.
+[language: he]
+שלום עולם
+[language: not declared]
+End of the document.

@@ -1,0 +1,10 @@
+Document language: en
+Structure:
+heading level 1
+paragraph
+figure, no description
+paragraph
+Text:
+Visitors by month
+The chart below shows visitors by month.
+End of the document.
