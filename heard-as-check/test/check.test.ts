@@ -151,6 +151,27 @@ describe('runCheck', () => {
     expect(c.cancel).toHaveBeenCalledTimes(1);
   });
 
+  it('R3.2-4: a blip while a finished result downloads is tried again; four in a row give up and delete; a 409 is not retried', async () => {
+    const withResult = (outcomes: (string | CheckError)[]) => {
+      const api = Object.assign(fakeApi([{ status: 'done' }]), { cancel: vi.fn(async () => {}) });
+      let k = 0;
+      api.result = async () => {
+        const o = outcomes[Math.min(k++, outcomes.length - 1)];
+        if (o instanceof CheckError) throw o;
+        return o;
+      };
+      return api;
+    };
+    const one = withResult([new CheckError(MOUNT_WORDS.network, 0), 'the result']);
+    expect(await runCheck(one, pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).toBe('the result');
+    expect(one.cancel).not.toHaveBeenCalled();
+    const four = withResult([new CheckError('x', 502)]);
+    await expect(runCheck(four, pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).rejects.toThrow('x');
+    expect(four.cancel).toHaveBeenCalledWith('j', 't');
+    const conflict = withResult([new CheckError('The check has not finished.', 409), 'never']);
+    await expect(runCheck(conflict, pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).rejects.toThrow('The check has not finished.');
+  });
+
   it('a job that ended on the mount (failed, or done and fetched) is not deleted', async () => {
     const failed = Object.assign(fakeApi([{ status: 'failed', failure: { reason: 'r', message: 'm' } }]), { cancel: vi.fn(async () => {}) });
     await expect(runCheck(failed, pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).rejects.toThrow('m');

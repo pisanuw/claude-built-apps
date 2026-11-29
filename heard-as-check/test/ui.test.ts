@@ -463,3 +463,87 @@ describe('R3.1-10: download addresses are freed when the result is replaced', ()
     expect(made).toEqual([]);
   });
 });
+
+describe('R3.2-2: "Ask again" keeps focus and changes the words of one status line', () => {
+  it('a second capture: false keeps focus on the button, in the same status line, which says "Asking…" in between; the box then takes focus', async () => {
+    const api = fakeApi();
+    let answer: (h: { capture: boolean; payloadVersion: number }) => void = () => {};
+    api.health.mockImplementation(() => new Promise((r) => (answer = r)));
+    mount(root, { client: fakeAuth(annSession).client, api });
+    await until(() => api.health.mock.calls.length === 1);
+    answer({ capture: false, payloadVersion: 1 });
+    await until(() => root.querySelector('#check-area button') !== null);
+    const status = root.querySelector('#check-area [role="status"]') as HTMLElement;
+    const button = root.querySelector('#check-area button') as HTMLButtonElement;
+    expect(status.textContent).toBe(MOUNT_WORDS.unavailable);
+    button.focus();
+    button.click();
+    expect(status.textContent).toBe('Asking whether the checker is ready…');
+    answer({ capture: false, payloadVersion: 1 });
+    await until(() => status.textContent === MOUNT_WORDS.unavailable);
+    expect(root.querySelector('#check-area [role="status"]')).toBe(status);
+    expect(root.querySelectorAll('#check-area button').length).toBe(1);
+    expect(document.activeElement).toBe(button);
+    button.click();
+    answer({ capture: true, payloadVersion: 1 });
+    await until(() => root.querySelector('input[type="file"]') !== null);
+    expect(document.activeElement).toBe(root.querySelector('input[type="file"]'));
+  });
+
+  it('a first answer that opens the box moves no focus, and another version still says "The checker is not available yet."', async () => {
+    mount(root, { client: fakeAuth(annSession).client, api: fakeApi() });
+    await until(() => root.querySelector('input[type="file"]') !== null);
+    expect(document.activeElement).not.toBe(root.querySelector('input[type="file"]'));
+    document.body.innerHTML = '<div id="app"></div>';
+    root = document.getElementById('app') as HTMLElement;
+    const api = fakeApi();
+    api.health.mockResolvedValueOnce({ capture: false, payloadVersion: 1 }).mockResolvedValueOnce({ capture: true, payloadVersion: 2 });
+    mount(root, { client: fakeAuth(annSession).client, api });
+    await until(() => root.querySelector('#check-area button') !== null);
+    (root.querySelector('#check-area button') as HTMLButtonElement).click();
+    await until(() => root.querySelector('#check-area .notice')?.textContent === NOT_AVAILABLE);
+    expect(root.querySelector('#check-area button')).toBeNull();
+  });
+});
+
+describe('R3.2-5: no listener of an ended check stays on the screen\'s signal; the page\'s clean-up stops a check', () => {
+  it('removes each check\'s abort listener when the check ends', async () => {
+    const ac = new AbortController();
+    const add = vi.spyOn(ac.signal, 'addEventListener');
+    const remove = vi.spyOn(ac.signal, 'removeEventListener');
+    const card = uploadScreen(document, { api: fakeApi(), token: async () => 't', announce: () => {}, onResult: () => {}, signal: ac.signal, sleep: async () => {} });
+    document.body.append(card);
+    await until(() => card.querySelector('input[type="file"]') !== null);
+    const input = card.querySelector('input[type="file"]') as HTMLInputElement;
+    for (let k = 0; k < 3; k++) {
+      Object.defineProperty(input, 'files', { value: [pdfFile()], configurable: true });
+      input.dispatchEvent(new Event('change'));
+      await until(() => remove.mock.calls.length === k + 1);
+    }
+    expect(add.mock.calls.length).toBe(3);
+    expect(remove.mock.calls.map((c) => c[1])).toEqual(add.mock.calls.map((c) => c[1]));
+  });
+
+  it('the clean-up mount returns aborts a running check (its job deleted) and frees the result\'s addresses', async () => {
+    const api = fakeApi({ jobs: [{ stage: 'reading' }] });
+    let release: () => void = () => {};
+    const cleanup = mount(root, { client: fakeAuth(annSession).client, api, sleep: () => new Promise<void>((r) => (release = r)) });
+    await until(() => root.querySelector('input[type="file"]') !== null);
+    choose(pdfFile());
+    await until(() => api.job.mock.calls.length > 0);
+    cleanup();
+    release();
+    await until(() => api.cancel.mock.calls.length === 1);
+    const revoked: string[] = [];
+    document.body.innerHTML = '<div id="app"></div>';
+    root = document.getElementById('app') as HTMLElement;
+    const end = mount(root, { client: null, result: { objectUrl: () => 'blob:x', revokeUrl: (u) => void revoked.push(u) } });
+    (root.querySelector('[data-sample="no-alt"]') as HTMLButtonElement).click();
+    await until(() => root.querySelector('details.downloads') !== null);
+    const d = root.querySelector('details.downloads') as HTMLDetailsElement;
+    d.open = true;
+    d.dispatchEvent(new Event('toggle'));
+    end();
+    expect(revoked).toEqual(['blob:x', 'blob:x']);
+  });
+});

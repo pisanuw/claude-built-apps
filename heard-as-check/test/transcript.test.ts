@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { checkPayload, type HeardRecord, type Payload, type StructNode } from '../src/core/payload';
-import { buildTranscript, LANG_WINDOW, languageSpans, structureLines, textLines, topLanguage, transcriptText, unplacedNote, withLanguages } from '../src/core/transcript';
+import { buildTranscript, edgeAt, fold, LANG_WINDOW, languageSpans, structureLines, textLines, topLanguage, transcriptText, unplacedNote, withLanguages } from '../src/core/transcript';
 
 const capture = (name: string): Payload => checkPayload(JSON.parse(fs.readFileSync(`test/captures/${name}.json`, 'utf8')));
 const golden = (name: string) => fs.readFileSync(`test/golden/${name}.transcript.txt`, 'utf8');
@@ -317,6 +317,48 @@ describe('languages', () => {
     const filler = 'z'.repeat(LANG_WINDOW + 100);
     // The span is drawn after the filler but heard before it (another reading order).
     expect(withLanguages(['target', filler], one('es'), page([filler, 'target'], [1]), 'en').lines).toEqual(['[language: es]', 'target', '[language: en]', filler]);
+  });
+
+  it('R3.2-1: a span inside Chinese, Japanese or Thai text is placed: a change of script, and each character of a script without spaces, is an edge', () => {
+    const at = (lines: string[], lang: string, drawn: string[], span: number[]) => withLanguages(lines, one(lang), page(drawn, span), 'ja');
+    expect(at(['これはPDFファイルです。', '終わり'], 'en', ['これは', 'PDF', 'ファイルです。', '終わり'], [1])).toEqual({ lines: ['[language: en]', 'これはPDFファイルです。', '[language: en]', '終わり'], unplaced: 0 });
+    expect(at(['我喜欢Python编程。', '结束'], 'en', ['我喜欢', 'Python', '编程。', '结束'], [1]).unplaced).toBe(0);
+    expect(at(['ฉันชอบPythonมาก', 'จบ'], 'en', ['ฉันชอบ', 'Python', 'มาก', 'จบ'], [1]).lines).toEqual(['[language: en]', 'ฉันชอบPythonมาก', '[language: en]', 'จบ']);
+    expect(at(['日本語の中に中文があります', '終'], 'zh', ['日本語の中に', '中文', 'があります', '終'], [1]).lines).toEqual(['[language: zh]', '日本語の中に中文があります', '[language: en]', '終']);
+    // The control the old rule got right: a spaced sentence around a Japanese word.
+    expect(withLanguages(['He said こんにちは to me.', 'End'], one('ja'), page(['He said', 'こんにちは', 'to me.', 'End'], [1]), 'en').lines).toEqual(['[language: ja]', 'He said こんにちは to me.', '[language: en]', 'End']);
+    // A script change alone is an edge in spaced scripts too: Greek in Latin with no space.
+    expect(withLanguages(['xyzλόγοςabc'], one('el'), page(['xyz', 'λόγος', 'abc'], [1]), 'en').unplaced).toBe(0);
+  });
+
+  it('R3.2-1 keeps what the edge rule got right: "a" is not inside "cat", Latin words inside Latin words are not edges, French "on" is not "no"', () => {
+    expect(withLanguages(['cat'], one('es'), page(['cat'], []).concat([{ p: 1, mcid: 9, tag: null, tags: [], text: 'a' }]), 'en')).toEqual({ lines: ['cat'], unplaced: 1 });
+    expect(withLanguages(['There is no way'], one('fr'), page(['There is no way'], []).concat([{ p: 1, mcid: 9, tag: null, tags: [], text: 'on' }]), 'en').unplaced).toBe(1);
+    // Digits beside letters, and a combining mark, are no edge.
+    expect(edgeAt({ text: 'abc1', gap: [true, false, false, false] }, 3)).toBe(false);
+    expect(edgeAt({ text: 'éa', gap: [true, false, false] }, 1)).toBe(false);
+    expect(edgeAt({ text: 'aב', gap: [true, false] }, 1)).toBe(true);
+  });
+
+  it('R3.2-1: presentation forms and ligatures in the drawn text equal the heard letters (NFKC)', () => {
+    // The drawn Arabic lam-alef ligature (U+FEFB) and a drawn "ﬁ" ligature.
+    expect(withLanguages(['قال لا', 'End'], one('ar'), page(['قال ', 'ﻻ', 'End'], [1]), 'en').lines).toEqual(['[language: ar]', 'قال لا', '[language: en]', 'End']);
+    expect(withLanguages(['The word fine', 'End'], one('fr'), page(['The word', 'ﬁne', 'End'], [1]), 'en').unplaced).toBe(0);
+    expect(fold('ﬁ ne\u00a0x')).toBe('finex');
+  });
+
+  it('R3.2-3: the fallback after the last match also runs when the expected place is far behind it', () => {
+    const filler = 'z'.repeat(5000);
+    const runs = [
+      { p: 1, mcid: 2, tag: null, tags: [], text: 'Hola amigos' },
+      { p: 1, mcid: 0, tag: null, tags: [], text: filler },
+      { p: 1, mcid: 1, tag: null, tags: [], text: 'Bonjour' },
+    ];
+    const spans = [{ lang: 'fr', previous: 'en', mcids: [1] }, { lang: 'es', previous: 'en', mcids: [2] }];
+    expect(withLanguages([filler, 'Bonjour', 'Hola amigos'], spans, runs, 'en')).toEqual({
+      lines: [filler, '[language: fr]', 'Bonjour', '[language: en]', '[language: es]', 'Hola amigos', '[language: en]'],
+      unplaced: 0,
+    });
   });
 
   it('R3.1-11: the work grows linearly: twice the spans and lines take about twice the steps', () => {
