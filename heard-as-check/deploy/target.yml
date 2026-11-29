@@ -13,6 +13,14 @@
 #
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
+#
+# Milestone 3 (2026-11-29): a page-only release (the transcript, the recorded
+# examples, the upload and the result screen). It changes no build-filter path,
+# so it does not redeploy backend-hub. The page shows the upload box only when
+# the mount's GET /api/health says payloadVersion 1. Before milestone 2's hub
+# release (no /heard-as-check route: a 404 without CORS) and whenever the hub
+# runs its stand-in (payloadVersion null), it says "The checker is not available
+# yet.", so it is safe to release before or after the hub.
 
 provider: netlify
 projectName: heard-as-check
