@@ -336,3 +336,130 @@ describe('AC-34: "Download report" gives a JSON file and a Markdown file', () =>
     expect(blobs.length).toBe(2);
   });
 });
+
+describe('R3.1-4: a check still running when the person changes draws nothing for the next', () => {
+  async function heldCheck(next: (f: ReturnType<typeof fakeAuth>) => void) {
+    const api = fakeApi({ jobs: [{ status: 'done', stage: null }] });
+    let release: () => void = () => {};
+    api.result.mockImplementation(() => new Promise<string>((r) => (release = () => r(basicText))));
+    const f = fakeAuth(annSession);
+    mount(root, { client: f.client, api, sleep: async () => {} });
+    f.emit('SIGNED_IN', annSession);
+    await until(() => root.querySelector('input[type="file"]') !== null);
+    choose(pdfFile('ann-private.pdf'));
+    await until(() => api.result.mock.calls.length === 1);
+    next(f);
+    release();
+    await until(() => api.cancel.mock.calls.length === 1);
+    return api;
+  }
+
+  it('signed out while the result downloads: no reading, no words, and the job is deleted with Ann\'s last token', async () => {
+    const api = await heldCheck((f) => f.emit('SIGNED_OUT', null));
+    expect(root.querySelector('#result-heading')).toBeNull();
+    expect(root.textContent).not.toContain('ann-private.pdf');
+    expect(live().textContent).toBe('');
+    expect(api.cancel).toHaveBeenCalledWith('j', 'tok-ann');
+  });
+
+  it('Bob signs in while Ann\'s result downloads: Bob\'s page shows none of it', async () => {
+    await heldCheck((f) => f.emit('SIGNED_IN', bobSession));
+    expect(root.querySelector('#result-heading')).toBeNull();
+    expect(root.textContent).not.toContain('ann-private.pdf');
+    expect(live().textContent).not.toBe(READING_SHOWN);
+  });
+
+  it('the opposite case: the tab shown again (SIGNED_IN for Ann once more) does not stop Ann\'s check', async () => {
+    const api = fakeApi({ jobs: [{ status: 'done', stage: null }] });
+    let release: () => void = () => {};
+    api.result.mockImplementation(() => new Promise<string>((r) => (release = () => r(basicText))));
+    const f = fakeAuth(annSession);
+    mount(root, { client: f.client, api, sleep: async () => {} });
+    f.emit('SIGNED_IN', annSession);
+    await until(() => root.querySelector('input[type="file"]') !== null);
+    choose(pdfFile('ann-private.pdf'));
+    await until(() => api.result.mock.calls.length === 1);
+    f.emit('SIGNED_IN', annSession);
+    release();
+    await until(() => root.querySelector('#result-heading')?.textContent === 'Reading of ann-private.pdf');
+    expect(api.cancel).not.toHaveBeenCalled();
+    expect(live().textContent).toBe(READING_SHOWN);
+  });
+});
+
+describe('R3.1-8: the mount is there but its self-test has not passed', () => {
+  it('says "The checker is not available." with no box and a way to ask again; once it passes, the box shows', async () => {
+    const api = fakeApi();
+    api.health.mockResolvedValueOnce({ capture: false, payloadVersion: 1 });
+    mount(root, { client: fakeAuth(annSession).client, api });
+    await until(() => root.querySelector('#check-area .notice') !== null);
+    expect(root.querySelector('#check-area .notice')?.textContent).toBe(MOUNT_WORDS.unavailable);
+    expect(root.querySelector('input[type="file"]')).toBeNull();
+    (root.querySelector('#check-area button') as HTMLButtonElement).click();
+    await until(() => root.querySelector('input[type="file"]') !== null);
+    expect(api.health).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('R3.1-9: the last thing asked for owns the result area', () => {
+  it('an example opened first but loaded last is not drawn over the one opened last', async () => {
+    const waits = new Map<string, (s: Sample) => void>();
+    const loadSample = (name: string) => new Promise<Sample>((r) => waits.set(name, r));
+    mount(root, { client: null, loadSample });
+    const sample = (name: string): Sample => ({ name, fileName: `${name}.pdf`, recordedAt: '2026-11-29', payload: JSON.parse(basicText) });
+    (root.querySelector('[data-sample="good-table"]') as HTMLButtonElement).click();
+    (root.querySelector('[data-sample="no-alt"]') as HTMLButtonElement).click();
+    waits.get('no-alt')!(sample('no-alt'));
+    await until(() => root.querySelector('#result-heading')?.textContent === 'Example: A figure with no description');
+    waits.get('good-table')!(sample('good-table'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(root.querySelector('#result-heading')?.textContent).toBe('Example: A figure with no description');
+  });
+
+  it('an example still loading when a check\'s result arrives is not drawn over it; one example alone still is', async () => {
+    let resolve: (s: Sample) => void = () => {};
+    const api = fakeApi();
+    mount(root, { client: fakeAuth(annSession).client, api, sleep: async () => {}, loadSample: () => new Promise<Sample>((r) => (resolve = r)) });
+    await until(() => root.querySelector('input[type="file"]') !== null);
+    (root.querySelector('[data-sample="no-alt"]') as HTMLButtonElement).click();
+    choose(pdfFile());
+    await until(() => root.querySelector('#result-heading')?.textContent === 'Reading of basic.pdf');
+    resolve({ name: 'no-alt', fileName: 'no-alt.pdf', recordedAt: '2026-11-29', payload: JSON.parse(basicText) });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(root.querySelector('#result-heading')?.textContent).toBe('Reading of basic.pdf');
+    (root.querySelector('[data-sample="no-alt"]') as HTMLButtonElement).click();
+    resolve({ name: 'no-alt', fileName: 'no-alt.pdf', recordedAt: '2026-11-29', payload: JSON.parse(basicText) });
+    await until(() => root.querySelector('#result-heading')?.textContent === 'Example: A figure with no description');
+  });
+});
+
+describe('R3.1-10: download addresses are freed when the result is replaced', () => {
+  it('revokes both addresses of the old view, and none of a view never opened', async () => {
+    const made: string[] = [];
+    const revoked: string[] = [];
+    const result = { objectUrl: () => `blob:${made.push('x')}`, revokeUrl: (u: string) => void revoked.push(u) };
+    mount(root, { client: null, result });
+    (root.querySelector('[data-sample="no-alt"]') as HTMLButtonElement).click();
+    await until(() => root.querySelector('details.downloads') !== null);
+    const d = root.querySelector('details.downloads') as HTMLDetailsElement;
+    d.open = true;
+    d.dispatchEvent(new Event('toggle'));
+    expect(made.length).toBe(2);
+    (root.querySelector('[data-sample="good-table"]') as HTMLButtonElement).click();
+    await until(() => root.querySelector('#result-heading')?.textContent === 'Example: A table tagged with header cells');
+    expect(revoked).toEqual(['blob:1', 'blob:2']);
+    (root.querySelector('[data-sample="rtl-reversed"]') as HTMLButtonElement).click();
+    await until(() => (root.querySelector('#result-heading')?.textContent ?? '').includes('Hebrew'));
+    expect(revoked).toEqual(['blob:1', 'blob:2']);
+  });
+
+  it('a disposed view makes no address when its disclosure opens late', () => {
+    const made: string[] = [];
+    const view = resultView(document, { payload: basic, fileName: 'b.pdf' }, { objectUrl: () => `blob:${made.push('x')}`, revokeUrl: () => {} });
+    view.dispose();
+    const d = view.el.querySelector('details') as HTMLDetailsElement;
+    d.open = true;
+    d.dispatchEvent(new Event('toggle'));
+    expect(made).toEqual([]);
+  });
+});

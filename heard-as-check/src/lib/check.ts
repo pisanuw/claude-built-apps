@@ -111,39 +111,75 @@ export type Stage = 'uploading' | 'reading' | 'validating';
 
 export interface RunOptions {
   onStage: (stage: Stage) => void;
+  /** Ends the check: the person cancelled, or the screen it belongs to is gone (a change of person, R3.1-4). */
   signal?: AbortSignal;
   /** Waits between polls of the job (a real wait in the page; tests pass their own). */
   sleep?: (ms: number) => Promise<void>;
   pollMs?: number;
 }
 
+/** A poll that fails on the network or with a 5xx is tried again this many times before the check gives up (R3.1-6). */
+export const POLL_RETRIES = 3;
+
 /**
  * One check: upload, follow the job's stages, fetch the result's text.
- * Cancelling (the signal) deletes the job and ends with "The check was
- * cancelled.". The token is asked for before each call, so a refreshed
- * session is used.
+ * The signal is checked after every wait, the result's download included;
+ * when it ends the check, the job is deleted and the check ends with "The
+ * check was cancelled.". The token is asked for before each call, so a
+ * refreshed session is used. Whenever the check ends without the job having
+ * ended on the mount (cancelled, a failed poll, an ended session), the job
+ * is deleted, best effort, with the last token used: the template's sign-out
+ * is local, so that token still works (knowledge, 2026-11-23; R3.1-4, R3.1-6).
  */
 export async function runCheck(api: CheckApi, file: Blob, token: () => Promise<string | null>, o: RunOptions): Promise<string> {
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const pollMs = o.pollMs ?? 1000;
+  let last: string | null = null;
   const need = async () => {
     const t = await token();
     if (!t) throw new CheckError(SESSION_ENDED, 401);
+    last = t;
     return t;
   };
-  const cancelled = () => new CheckError(MOUNT_WORDS.cancelled);
+  const stop = () => {
+    if (o.signal?.aborted) throw new CheckError(MOUNT_WORDS.cancelled);
+  };
   o.onStage('uploading');
   const { id } = await api.submit(file, await need());
-  let last: Stage = 'uploading';
-  for (;;) {
-    if (o.signal?.aborted) {
-      await api.cancel(id, await need());
-      throw cancelled();
+  let ended = false;
+  try {
+    let stage: Stage = 'uploading';
+    let fails = 0;
+    for (;;) {
+      stop();
+      let j: JobView;
+      try {
+        j = await api.job(id, await need());
+        fails = 0;
+      } catch (e) {
+        if (e instanceof CheckError && (e.status === 0 || e.status >= 500) && ++fails <= POLL_RETRIES) {
+          await sleep(pollMs);
+          continue;
+        }
+        throw e;
+      }
+      stop();
+      if (j.status === 'done') {
+        const text = await api.result(id, await need());
+        stop();
+        ended = true;
+        return text;
+      }
+      if (j.status !== 'running') {
+        ended = true;
+        throw new CheckError(j.failure?.message || MOUNT_WORDS.internal);
+      }
+      const now: Stage = j.stage === 'validating' ? 'validating' : 'reading';
+      if (now !== stage) o.onStage((stage = now));
+      await sleep(pollMs);
     }
-    const j = await api.job(id, await need());
-    if (j.status === 'done') return api.result(id, await need());
-    if (j.status !== 'running') throw new CheckError(j.failure?.message || MOUNT_WORDS.internal);
-    const stage: Stage = j.stage === 'validating' ? 'validating' : 'reading';
-    if (stage !== last) o.onStage((last = stage));
-    await sleep(o.pollMs ?? 1000);
+  } catch (e) {
+    if (!ended && last) await api.cancel(id, last);
+    throw e;
   }
 }

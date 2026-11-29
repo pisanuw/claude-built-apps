@@ -206,7 +206,7 @@ function send(msg: DriverMessage): Promise<void> {
  * Runs argv (the job user's command under the reaper), collecting at most
  * `limit` bytes of stdout. At `deadline` the job user's processes are
  * stopped first (`stop`), so the reaper reaps them and ends; its group is
- * killed only if it has not ended 2 s later (D-50).
+ * killed only if it has not ended 2 s after `stop` settled (D-50, R2.3-3).
  */
 export function runCollect(
   argv: string[],
@@ -234,14 +234,16 @@ export function runCollect(
       }
     };
     let backstop: NodeJS.Timeout | null = null;
+    let closed = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      try {
-        void Promise.resolve(stop()).catch(() => undefined);
-      } catch {
-        /* the group kill below still runs */
-      }
-      backstop = setTimeout(kill, 2_000);
+      // The 2 s start only once the job user's processes have been stopped: `stop` is asynchronous, and a
+      // group kill before it ends could orphan one of them to the hub (R2.3-3, D-50). None once it has closed.
+      void new Promise<unknown>((r) => r(stop()))
+        .catch(() => undefined)
+        .finally(() => {
+          if (!closed) backstop = setTimeout(kill, 2_000);
+        });
     }, Math.max(0, deadline - Date.now()));
     child.stdout?.on('data', (b: Buffer) => {
       if (size < limit) chunks.push(b.subarray(0, limit - size));
@@ -249,6 +251,7 @@ export function runCollect(
     });
     child.on('error', () => undefined);
     child.on('close', (code) => {
+      closed = true;
       clearTimeout(timer);
       if (backstop) clearTimeout(backstop);
       kill();
@@ -257,9 +260,14 @@ export function runCollect(
   });
 }
 
-/** Whether veraPDF's stderr says it never started (setpriv could not exec java, e.g. RLIMIT_NPROC, D-57). Pure. */
+/**
+ * Whether veraPDF's stderr says it never started: setpriv (or prlimit) could
+ * not exec the next program, e.g. java under RLIMIT_NPROC (D-57). Only the
+ * starter's own line counts, at the start of a line: a JVM that started and
+ * then could not make a thread prints the same errno words (R2.3-5). Pure.
+ */
 export function couldNotStart(stderr: string): boolean {
-  return /failed to execute|Resource temporarily unavailable/.test(stderr);
+  return /^(?:setpriv|prlimit): failed to execute /m.test(stderr);
 }
 
 async function verapdf(a: DriverArgs, declared: number | null): Promise<{ v: Validation | null; err: 'timeout' | 'failed' | null; cause: 'could-not-start' | null }> {

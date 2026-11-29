@@ -128,7 +128,8 @@ export class Jobs {
         for (const p of [dir, path.join(dir, 'profile'), path.join(dir, 'tmp'), file]) chownSync(p, this.o.jobUid, this.o.jobGid);
       }
       return this.o.runner
-        .run({ id, file, jobDir: dir, verapdf: opts.verapdf, expect: opts.expect, signal: job.abort.signal, onStage: (stage) => this.stage(job, stage) })
+        // prepared: the check before the job has just run above, so run() does not run it again (R2.3-5).
+        .run({ id, file, jobDir: dir, verapdf: opts.verapdf, expect: opts.expect, signal: job.abort.signal, onStage: (stage) => this.stage(job, stage), prepared: !!this.o.runner.prepare })
         .then((out) => {
           job.summary = out.summary;
           if (out.clean === false) clean = false;

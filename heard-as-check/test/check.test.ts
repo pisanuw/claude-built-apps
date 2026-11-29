@@ -126,6 +126,65 @@ describe('runCheck', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it('R3.1-6: a poll that fails on the network or with a 5xx is tried again; a check that gives up deletes its job with the last token', async () => {
+    const flaky = (errors: CheckError[]) => {
+      const api = fakeApi([{ status: 'done' }], 'ok');
+      const job = api.job;
+      let k = 0;
+      api.job = async (id, t) => {
+        if (k < errors.length) throw errors[k++];
+        return job(id, t);
+      };
+      return Object.assign(api, { cancel: vi.fn(async () => {}) });
+    };
+    // One blip, then three more: still under the retries.
+    const a = flaky([new CheckError(MOUNT_WORDS.network, 0), new CheckError('x', 503), new CheckError('x', 500)]);
+    expect(await runCheck(a, pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).toBe('ok');
+    expect(a.cancel).not.toHaveBeenCalled();
+    // Four in a row: it gives up, and deletes the job.
+    const b = flaky([0, 0, 0, 0].map(() => new CheckError(MOUNT_WORDS.network, 0)));
+    await expect(runCheck(b, pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).rejects.toThrow(MOUNT_WORDS.network);
+    expect(b.cancel).toHaveBeenCalledWith('j', 't');
+    // A 404 (the job lost to a restart) is not tried again.
+    const c = flaky([new CheckError(MOUNT_WORDS.interrupted, 404)]);
+    await expect(runCheck(c, pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).rejects.toThrow(MOUNT_WORDS.interrupted);
+    expect(c.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('a job that ended on the mount (failed, or done and fetched) is not deleted', async () => {
+    const failed = Object.assign(fakeApi([{ status: 'failed', failure: { reason: 'r', message: 'm' } }]), { cancel: vi.fn(async () => {}) });
+    await expect(runCheck(failed, pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).rejects.toThrow('m');
+    expect(failed.cancel).not.toHaveBeenCalled();
+    const done = Object.assign(fakeApi([{ status: 'done' }], 'x'), { cancel: vi.fn(async () => {}) });
+    await runCheck(done, pdf, async () => 't', { onStage: () => {} });
+    expect(done.cancel).not.toHaveBeenCalled();
+  });
+
+  it('R3.1-4 and R3.1-6: a session that ends during the check, or a cancel after it ended, deletes the job with the last token used', async () => {
+    const api = Object.assign(fakeApi([{ stage: 'reading' }]), { cancel: vi.fn(async () => {}) });
+    let calls = 0;
+    const token = async () => (++calls <= 2 ? 'tok-1' : null);
+    await expect(runCheck(api, pdf, token, { onStage: () => {}, sleep: async () => {} })).rejects.toThrow(SESSION_ENDED);
+    expect(api.cancel).toHaveBeenCalledWith('j', 'tok-1');
+    const ac = new AbortController();
+    const api2 = Object.assign(fakeApi([{ stage: 'reading' }]), { cancel: vi.fn(async () => {}) });
+    let n = 0;
+    const p = runCheck(api2, pdf, async () => (++n <= 2 ? 'tok-2' : null), { onStage: () => {}, signal: ac.signal, sleep: async () => ac.abort() });
+    await expect(p).rejects.toThrow(MOUNT_WORDS.cancelled);
+    expect(api2.cancel).toHaveBeenCalledWith('j', 'tok-2');
+  });
+
+  it('R3.1-4: an abort while the result downloads gives no result, and deletes the job', async () => {
+    const ac = new AbortController();
+    const api = Object.assign(fakeApi([{ status: 'done' }], 'the result'), { cancel: vi.fn(async () => {}) });
+    api.result = async () => {
+      ac.abort();
+      return 'the result';
+    };
+    await expect(runCheck(api, pdf, async () => 't', { onStage: () => {}, signal: ac.signal })).rejects.toThrow(MOUNT_WORDS.cancelled);
+    expect(api.cancel).toHaveBeenCalledWith('j', 't');
+  });
+
   it('waits a second between polls by default', async () => {
     vi.useFakeTimers();
     try {

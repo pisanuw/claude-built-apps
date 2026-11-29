@@ -86,25 +86,40 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   const api = deps.api !== undefined ? deps.api : deps.checkUrl ? checkApi(deps.checkUrl) : null;
   const loadSample = deps.loadSample ?? defaultLoadSample;
 
+  // What the result area shows is replaced only through here: the old view's download addresses are freed (R3.1-10).
+  let dispose: () => void = () => {};
+  const replaceResult = (...nodes: Node[]) => {
+    dispose();
+    dispose = () => {};
+    resultArea.replaceChildren(...nodes);
+  };
   const showResult = (input: ResultInput) => {
-    const { el: view } = resultView(doc, input, deps.result);
-    resultArea.replaceChildren(view);
-    (view.querySelector('#result-heading') as HTMLElement | null)?.focus();
+    const view = resultView(doc, input, deps.result);
+    replaceResult(view.el);
+    dispose = view.dispose;
+    (view.el.querySelector('#result-heading') as HTMLElement | null)?.focus();
   };
   const showError = (words: string) => {
-    resultArea.replaceChildren(el(doc, 'p', { class: 'notice error', role: 'alert' }, words));
+    replaceResult(el(doc, 'p', { class: 'notice error', role: 'alert' }, words));
   };
 
+  // The last thing asked for owns the result area: an example opened earlier, or one overtaken by a check's result, is not drawn (R3.1-9).
+  let ticket = 0;
   const openSample = (name: string) => {
+    const mine = ++ticket;
     loadSample(name)
       .then((s) => {
+        if (mine !== ticket) return;
         const title = SAMPLES.find((x) => x.name === name)?.title ?? name;
         showResult({ payload: checkPayload(s.payload), fileName: s.fileName, recordedAt: s.recordedAt, title: `Example: ${title}` });
       })
-      .catch(() => showError(EXAMPLE_FAILED));
+      .catch(() => {
+        if (mine === ticket) showError(EXAMPLE_FAILED);
+      });
   };
 
   const onResult = (text: string, fileName: string) => {
+    ticket++;
     try {
       showResult({ payload: parsePayload(text), fileName });
       announce(READING_SHOWN);
@@ -125,14 +140,19 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   };
 
   let shown: string | null | undefined;
+  let screen = new AbortController();
   const show = (user: User | null) => {
     const id = user?.id ?? null;
     // The sign-in library repeats SIGNED_IN when the tab is shown again: redraw only on a change of person.
     if (id === shown) return;
     shown = id;
-    // A result fetched for one person is not left on the page for the next (an example stays).
-    if (resultArea.querySelector('.result:not(.example)')) resultArea.replaceChildren();
-    area.replaceChildren(id ? uploadScreen(doc, { api, token, announce, onResult, sleep: deps.sleep }) : signedOutCard(doc));
+    // A check still running for the last person stops and draws nothing (R3.1-4); its job is deleted.
+    screen.abort();
+    screen = new AbortController();
+    // A result fetched for one person is not left on the page for the next (an example stays), nor the words of their check.
+    if (resultArea.querySelector('.result:not(.example), [role="alert"]')) replaceResult();
+    announce('');
+    area.replaceChildren(id ? uploadScreen(doc, { api, token, announce, onResult, sleep: deps.sleep, signal: screen.signal }) : signedOutCard(doc));
   };
 
   if (!deps.client) {

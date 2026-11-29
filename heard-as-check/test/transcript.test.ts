@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { checkPayload, type HeardRecord, type Payload, type StructNode } from '../src/core/payload';
-import { buildTranscript, findLines, languageSpans, structureLines, textLines, topLanguage, transcriptText, withLanguages } from '../src/core/transcript';
+import { buildTranscript, LANG_WINDOW, languageSpans, structureLines, textLines, topLanguage, transcriptText, unplacedNote, withLanguages } from '../src/core/transcript';
 
 const capture = (name: string): Payload => checkPayload(JSON.parse(fs.readFileSync(`test/captures/${name}.json`, 'utf8')));
 const golden = (name: string) => fs.readFileSync(`test/golden/${name}.transcript.txt`, 'utf8');
@@ -83,6 +83,11 @@ describe('AC-31: lang-span.pdf', () => {
     // Without the structure tree's lang there is no language line.
     const noLang = JSON.parse(JSON.stringify(p.structTrees).replace('"lang":"ar",', '')) as Payload['structTrees'];
     expect(transcriptText(buildTranscript({ ...p, structTrees: noLang }).lines)).not.toContain('[language: ar]');
+    expect(buildTranscript(p).languagesUnplaced).toBe(0);
+    // A span whose words are not in the heard text: no language line, and counted (R3.1-2).
+    const unheard = buildTranscript({ ...p, runs: p.runs.map((r) => (r.tag === 'Span' ? { ...r, text: 'xyz' } : r)) });
+    expect(transcriptText(unheard.lines)).not.toContain('[language: ar]');
+    expect(unheard.languagesUnplaced).toBe(1);
   });
 });
 
@@ -172,6 +177,29 @@ describe('structure lines', () => {
   });
 });
 
+describe('R3.1-3: what a list, a table or a row holds besides its items, rows and cells', () => {
+  it('announces a caption in a table where it stands', () => {
+    const nodes = page(rec('root', 'RootWebArea', ['t']), rec('t', 'table', ['cap', 'r1', 'r2']), rec('cap', 'caption', [], { n: 'Sales' }), rec('r1', 'row', ['h1']), rec('h1', 'columnheader', []), rec('r2', 'row', ['c1']), rec('c1', 'cell', []));
+    expect(structureLines(nodes, 'root')).toEqual(['table, 2 rows, 1 column', 'caption: Sales', 'column header, row 1 column 1', 'row 2 column 1', 'end of table']);
+  });
+
+  it('announces a list placed directly in a list, and a figure in a list, in their places', () => {
+    const nested = page(rec('root', 'RootWebArea', ['l']), rec('l', 'list', ['i1', 'l2']), rec('i1', 'listitem', []), rec('l2', 'list', ['i2', 'i3']), rec('i2', 'listitem', []), rec('i3', 'listitem', []));
+    expect(structureLines(nested, 'root')).toEqual(['list, 1 item', 'bullet', 'list, 2 items', 'bullet', 'bullet', 'end of list', 'end of list']);
+    const fig = page(rec('root', 'RootWebArea', ['l']), rec('l', 'list', ['i1', 'f']), rec('i1', 'listitem', []), rec('f', 'figure', [], { n: 'Logo' }));
+    expect(structureLines(fig, 'root')).toEqual(['list, 1 item', 'bullet', 'figure: Logo', 'end of list']);
+  });
+
+  it('keeps something other than a cell inside a row in its place, without counting it as a column', () => {
+    const nodes = page(rec('root', 'RootWebArea', ['t']), rec('t', 'table', ['r']), rec('r', 'row', ['c1', 'n', 'c2']), rec('c1', 'cell', []), rec('n', 'note', [], { n: 'see below' }), rec('c2', 'cell', []));
+    expect(structureLines(nodes, 'root')).toEqual(['table, 1 row, 2 columns', 'row 1 column 1', 'note: see below', 'row 1 column 2', 'end of table']);
+  });
+
+  it('leaves the transcripts that had no such children byte for byte as they were (their golden files)', () => {
+    for (const n of ['roles', 'table-3x2', 'basic', 'good-table', 'multi-page']) expect(text(n), n).toBe(golden(n));
+  });
+});
+
 describe('text lines', () => {
   it('joins the pieces of a block, collapses whitespace, leaves out empty blocks and ignored text, and breaks a block at anything else', () => {
     const nodes = page(
@@ -216,32 +244,96 @@ describe('languages', () => {
     expect(languageSpans(null, 'en')).toEqual([]);
   });
 
-  it('finds a span\'s lines by its words, stored or reversed, and over several lines', () => {
-    const lines = ['A heading', 'one two', 'three', 'four'];
-    expect(findLines(lines, ['two', 'three'])).toEqual([1, 2]);
-    expect(findLines(lines, ['owt'])).toEqual([1, 1]);
-    expect(findLines(lines, ['absent'])).toBeNull();
-    expect(findLines(lines, [])).toBeNull();
-    expect(findLines(lines, ['A'], 1)).toBeNull();
+  /** A page whose drawn text is `drawn` (one run each, in order); the runs named in `span` carry the span's marked-content id 9. */
+  const page = (drawn: string[], span: number[]) => drawn.map((text, k) => ({ p: 1, mcid: span.includes(k) ? 9 : k, tag: null, tags: [], text }));
+  const one = (lang: string) => [{ lang, previous: 'en', mcids: [9] }];
+
+  it('R3.1-1: a span is found by its whole text at word edges, not by one word an earlier line shares', () => {
+    expect(withLanguages(['I have a cat', 'She said a la playa', 'End.'], one('es'), page(['I have a cat', 'She said', 'a la playa', 'End.'], [2]), 'en').lines).toEqual([
+      'I have a cat',
+      '[language: es]',
+      'She said a la playa',
+      '[language: en]',
+      'End.',
+    ]);
+    // French "on" is not English "no" reversed: only right-to-left text is matched reversed.
+    expect(withLanguages(['There is no way', 'Il dit: on y va', 'End.'], one('fr'), page(['There is no way', 'Il dit:', 'on y va', 'End.'], [2]), 'en').lines).toEqual([
+      'There is no way',
+      '[language: fr]',
+      'Il dit: on y va',
+      '[language: en]',
+      'End.',
+    ]);
+    // "a" is not found inside "cat".
+    expect(withLanguages(['cat', 'a'], one('es'), page(['cat', 'a'], [1]), 'en').lines).toEqual(['cat', '[language: es]', 'a', '[language: en]']);
+    // A span of one common word: the match nearest its place in the drawn text wins.
+    expect(withLanguages(['a b', 'x a'], one('es'), page(['a b', 'x', 'a'], [2]), 'en').lines).toEqual(['a b', '[language: es]', 'x a', '[language: en]']);
   });
 
-  it('places the language lines, falls back to the document language, and skips a span whose words are not heard', () => {
-    const runs = [
+  it('R3.1-2: a word drawn by two show-text strings, or words spaced by offsets, are still found', () => {
+    const lines = ['The Arabic word', 'سلام', 'means peace.'];
+    const want = ['The Arabic word', '[language: ar]', 'سلام', '[language: en]', 'means peace.'];
+    // The stored (visual-order) word split in two strings of one marked-content sequence, and of two.
+    expect(withLanguages(lines, one('ar'), page(['The Arabic word', 'ما', 'لس', 'means peace.'], [1, 2]), 'en').lines).toEqual(want);
+    const twoIds = [{ p: 1, mcid: 0, tag: null, tags: [], text: 'The Arabic word' }, { p: 1, mcid: 4, tag: null, tags: [], text: 'ما' }, { p: 1, mcid: 5, tag: null, tags: [], text: 'لس' }];
+    expect(withLanguages(lines, [{ lang: 'ar', previous: 'en', mcids: [4, 5] }], twoIds, 'en').lines).toEqual(want);
+    expect(withLanguages(['Intro', 'hola mundo', 'End'], one('es'), page(['Intro', 'holamundo', 'End'], [1]), 'en').lines).toEqual(['Intro', '[language: es]', 'hola mundo', '[language: en]', 'End']);
+  });
+
+  it('keeps what the old rule got right: one word in visual order, two Hebrew words in visual order, a span over two lines', () => {
+    expect(withLanguages(['The Arabic word', 'سلام', 'means peace.'], one('ar'), page(['The Arabic word', 'مالس', 'means peace.'], [1]), 'en').lines).toEqual([
+      'The Arabic word',
+      '[language: ar]',
+      'سلام',
+      '[language: en]',
+      'means peace.',
+    ]);
+    expect(withLanguages(['Before', 'שלום עולם', 'After'], one('he'), page(['Before', 'םלוע םולש', 'After'], [1]), 'en').lines).toEqual(['Before', '[language: he]', 'שלום עולם', '[language: en]', 'After']);
+    expect(withLanguages(['A heading', 'one two', 'three', 'four'], one('fr'), page(['A heading', 'one', 'two three', 'four'], [2]), 'en').lines).toEqual([
+      'A heading',
+      '[language: fr]',
+      'one two',
+      'three',
+      '[language: en]',
+      'four',
+    ]);
+  });
+
+  it('counts a span whose words are not heard, places nothing for it, and falls back to the document language', () => {
+    const r = withLanguages(['one', 'two', 'three'], [{ lang: 'fr', previous: null, mcids: [1] }, { lang: 'de', previous: 'en', mcids: [5] }, { lang: 'it', previous: 'en', mcids: [7] }], [
       { p: 1, mcid: 1, tag: 'Span', tags: [], text: 'two' },
       { p: 1, mcid: 5, tag: 'Span', tags: [], text: 'missing' },
-    ];
-    const out = withLanguages(
-      ['one', 'two', 'three'],
-      [
-        { lang: 'fr', previous: null, mcids: [1] },
-        { lang: 'de', previous: 'en', mcids: [5] },
-      ],
-      runs,
-      'en',
-    );
-    expect(out).toEqual(['one', '[language: fr]', 'two', '[language: en]', 'three']);
-    expect(withLanguages(['x'], [{ lang: 'fr', previous: null, mcids: [1] }], [{ p: 1, mcid: 1, tag: null, tags: [], text: 'x' }], null)).toEqual(['[language: fr]', 'x', '[language: not declared]']);
-    expect(withLanguages(['x'], [], [], null)).toEqual(['x']);
+    ], 'en');
+    // mcid 7 has no run at all: nothing to look for, so not counted.
+    expect(r).toEqual({ lines: ['one', '[language: fr]', 'two', '[language: en]', 'three'], unplaced: 1 });
+    expect(withLanguages(['x'], [{ lang: 'fr', previous: null, mcids: [1] }], [{ p: 1, mcid: 1, tag: null, tags: [], text: 'x' }], null).lines).toEqual(['[language: fr]', 'x', '[language: not declared]']);
+    expect(withLanguages(['x'], [], [], null)).toEqual({ lines: ['x'], unplaced: 0 });
+    expect(unplacedNote(0)).toBeNull();
+    expect(unplacedNote(1)).toMatch(/^The structure tree marks 1 change of language whose words were not found/);
+    expect(unplacedNote(3)).toMatch(/marks 3 changes of language/);
+  });
+
+  it('looks beyond the window from the last match when the expected place is far off', () => {
+    const filler = 'z'.repeat(LANG_WINDOW + 100);
+    // The span is drawn after the filler but heard before it (another reading order).
+    expect(withLanguages(['target', filler], one('es'), page([filler, 'target'], [1]), 'en').lines).toEqual(['[language: es]', 'target', '[language: en]', filler]);
+  });
+
+  it('R3.1-11: the work grows linearly: twice the spans and lines take about twice the steps', () => {
+    const steps = (n: number) => {
+      const lines = Array.from({ length: 5 * n }, (_, k) => `line number ${k} of the page`);
+      const spans = Array.from({ length: n }, (_, k) => ({ lang: 'fr', previous: 'en', mcids: [100000 + k] }));
+      const runs = [...lines.map((text, k) => ({ p: 1, mcid: k, tag: null, tags: [], text })), ...spans.map((s, k) => ({ p: 1, mcid: s.mcids[0], tag: null, tags: [], text: `absent${k}` }))];
+      const stats = { steps: 0 };
+      const r = withLanguages(lines, spans, runs, 'en', stats);
+      expect(r.unplaced).toBe(n);
+      return stats.steps;
+    };
+    const a = steps(1000);
+    const b = steps(2000);
+    const c = steps(4000);
+    expect(b / a).toBeLessThan(2.3);
+    expect(c / b).toBeLessThan(2.3);
   });
 });
 

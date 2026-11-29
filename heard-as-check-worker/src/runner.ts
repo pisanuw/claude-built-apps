@@ -41,6 +41,8 @@ export interface RunRequest {
   expect?: string;
   onStage?: (stage: 'reading' | 'validating') => void;
   signal?: AbortSignal;
+  /** True when the caller ran prepare() for this job just before (Jobs does): run() then does not check again (R2.3-5). */
+  prepared?: boolean;
 }
 
 export interface RunSummary {
@@ -103,7 +105,8 @@ export interface DriverRunnerOptions {
   spawnDriver?: (args: DriverArgs) => ChildProcess;
   read?: { job: () => number; container: () => number | null };
   limits?: Partial<Record<'killJobBytes' | 'killContainerBytes' | 'outputBytes' | 'treeNodes' | 'maxPages' | 'sampleMs' | 'windDownMs', number>>;
-  cleanup?: () => Cleanup | Promise<Cleanup>;
+  /** For tests: the clean-up instead of stopUid and the sweep; `sweep` is false on the kill path (R2.3-4). */
+  cleanup?: (o: { sweep: boolean }) => Cleanup | Promise<Cleanup>;
 }
 
 export class DriverRunner implements Runner {
@@ -122,33 +125,48 @@ export class DriverRunner implements Runner {
     return this.failedClosed;
   }
 
+  /** The clean-ups, one at a time (R2.3-4). */
+  private cleanups: Promise<unknown> = Promise.resolve();
+
   /**
    * Stops every process of the job user, checks that none is left, and only
    * then removes its files outside the job (AC-14, R2.1-2). When one is
-   * left, nothing is deleted and the runner fails closed.
+   * left, nothing is deleted and the runner fails closed. Clean-ups run one
+   * at a time, so no clean-up counts another's in-uid helper as a live task
+   * of the job user (R2.3-4). With `decide` false (the kill path, while the
+   * driver may still start veraPDF as the job user) it only kills: no sweep,
+   * and its result never closes the runner (R2.2-1, R2.3-4).
    */
-  async cleanup(decide = true): Promise<Cleanup> {
-    const c = this.o.cleanup ? await this.o.cleanup() : await this.stopAndSweep();
-    // Only a clean-up with nothing of the job meant to be running decides (R2.2-1): the one a kill starts at
-    // once runs while Chromium is still being torn down.
+  cleanup(decide = true): Promise<Cleanup> {
+    const next = this.cleanups.then(() => this.cleanupNow(decide));
+    this.cleanups = next.catch(() => undefined);
+    return next;
+  }
+
+  private async cleanupNow(decide: boolean): Promise<Cleanup> {
+    const c = this.o.cleanup ? await this.o.cleanup({ sweep: decide }) : await this.stopAndSweep(decide);
     if (c.clear === false && decide) this.failedClosed = true;
     return c;
   }
 
   /** The check before a job: every process of the job user stopped, or the runner fails closed (R2.1-2, R2.2-2). */
   async prepare(id: string): Promise<boolean> {
-    if (this.failedClosed) return false;
+    if (this.failedClosed) {
+      // Every refused job is logged, not only the first (R2.3-5).
+      this.o.log.log('job-user-alive', { job: id });
+      return false;
+    }
     const before = await this.cleanup();
     if (before.killed || before.removed) this.o.log.log('cleanup', { job: id, killed: before.killed, removed: before.removed });
     if (before.clear === false) this.o.log.log('job-user-alive', { job: id });
     return before.clear !== false && !this.failedClosed;
   }
 
-  private async stopAndSweep(): Promise<Cleanup> {
+  private async stopAndSweep(sweep: boolean): Promise<Cleanup> {
     const { jobUid, jobGid, sweepDirs } = this.o.cfg;
     const s = await stopUid(jobUid, jobGid);
     // A recursive delete as root while the job user can still swap a folder for a link is what R2.1-2 forbids.
-    return { killed: s.killed, removed: s.clear ? sweepOwned(sweepDirs, jobUid) : 0, clear: s.clear };
+    return { killed: s.killed, removed: s.clear && sweep ? sweepOwned(sweepDirs, jobUid) : 0, clear: s.clear };
   }
 
   private spawnDriver(args: DriverArgs): ChildProcess {
@@ -163,8 +181,14 @@ export class DriverRunner implements Runner {
   async run(req: RunRequest): Promise<RunOutcome> {
     const t0 = Date.now();
     // Before the job: no process of the job user may be alive, or the new file would be within its reach (R2.1-2).
-    // Jobs calls prepare() before it hands the file over; this second check costs one read of /proc.
-    if (!(await this.prepare(req.id))) {
+    // Jobs runs that check (prepare()) before it hands the file over and says so; a second one would be a whole
+    // clean-up again (stopUid's passes and the sweep), so run() checks itself only when the caller did not (R2.3-5).
+    let ready: boolean;
+    if (req.prepared) {
+      ready = !this.failedClosed;
+      if (!ready) this.o.log.log('job-user-alive', { job: req.id });
+    } else ready = await this.prepare(req.id);
+    if (!ready) {
       return {
         ok: false,
         reason: 'internal',
@@ -213,7 +237,8 @@ export class DriverRunner implements Runner {
         killed = why;
         // The job user's processes first: their memory comes back at once, and Chromium's reaper, still
         // the driver's child, reaps them and ends, so nothing is left a zombie of the hub (D-44). The
-        // driver then ends by itself; if it has not within the wind-down, its group is killed.
+        // driver then ends by itself; if it has not within the wind-down, its group is killed. This
+        // clean-up only kills (no sweep while the driver lives), and finish()'s waits for it (R2.3-4).
         void this.cleanup(false);
         const stop = () => {
           try {

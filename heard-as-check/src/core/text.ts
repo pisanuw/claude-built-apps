@@ -41,6 +41,9 @@ export const STAGE_WORDS = {
 /** What the live region says when the reading is shown (the verdict takes its place in milestone 5; D-67). */
 export const READING_SHOWN = 'The check is done. The reading is shown below.';
 
+/** AC-54's words (milestone 5 shows them on screen); the Markdown report says them now when veraPDF did not run (R3.1-7). */
+export const VERAPDF_NOT_RUN = 'veraPDF could not run. The reading is shown without it.';
+
 /** Section 4: the Example screen's error. */
 export const EXAMPLE_FAILED = 'This example could not be shown.';
 

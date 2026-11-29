@@ -46,6 +46,10 @@ test('AC-13 and AC-36: the stages in a polite live region, in order, then the re
   await page.goto('/');
   const live = page.locator('#check-status');
   await expect(live).toHaveAttribute('aria-live', 'polite');
+  // Manager's minor (acceptance/m3.md): before any check the progress row, with "Cancel", is not shown.
+  const cancel = page.locator('.progress').getByRole('button', { name: 'Cancel', exact: true });
+  await expect(page.locator('input[type="file"]')).toBeVisible();
+  await expect(cancel).toBeHidden();
   await page.locator('input[type="file"]').setInputFiles({ name: 'basic.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n') });
   const heard: string[] = [];
   const read = async (words: string) => {
@@ -53,6 +57,8 @@ test('AC-13 and AC-36: the stages in a polite live region, in order, then the re
     heard.push((await live.ariaSnapshot()).replace(/^- paragraph: /, ''));
   };
   await read('Uploading the file.');
+  // While a check runs, "Cancel" is there.
+  await expect(cancel).toBeVisible();
   releaseUpload();
   await read('Reading the file with pdf.js in Chromium.');
   stage = 'validating';
@@ -66,6 +72,7 @@ test('AC-13 and AC-36: the stages in a polite live region, in order, then the re
   await expect(result.locator('.transcript li').nth(2)).toHaveText(/p\. 1\s*heading level 1/);
   await expect(result.locator('.transcript-note')).toContainText('On this viewer pair no tag is heard with its text');
   await expect(page.locator('#result-heading')).toBeFocused();
+  await expect(cancel).toBeHidden();
 });
 
 test('AC-35: more than 5000 lines are cut, each line shows its page, and Copy transcript copies the shown text', async ({ page }) => {
