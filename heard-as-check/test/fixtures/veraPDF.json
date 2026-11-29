@@ -345,5 +345,27 @@
     "compliant": true,
     "failedRules": 0,
     "failedClauses": []
+  },
+  "header-bdc": {
+    "sha256": "2c393bd0f8697806e175621513e1390d86f38630ab5ae2110129beff830b1937",
+    "bytes": 8290,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "header-bmc": {
+    "sha256": "7ed0f8dbe59cfd1d82b686383db4545d76f254df99fed18620f2797f0dfe8368",
+    "bytes": 8251,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
   }
 }

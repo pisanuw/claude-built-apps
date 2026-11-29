@@ -949,6 +949,18 @@ export const FIXTURES: Fixture[] = [
     doc: () =>
       docEn('A title said twice', [{ role: 'H1', alt: 'Annual report 2026', kids: [t('Annual report 2026')] }, P('The report covers the whole year.'), P('End of the document.')]),
   },
+  // ---- Milestone 4's review fixes (AC-40, D-99): a running header drawn as an artifact, first in the content
+  // stream, that repeats the heading, as /Artifact BDC (its tag reaches the page) and /Artifact BMC (lost, SI-7).
+  // From the Manager's acceptance probes (acceptance/m4/probes/generate-probe.diff).
+  ...(['BDC', 'BMC'] as const).map((kind) => ({
+    name: `header-${kind.toLowerCase()}`,
+    mustPass: true,
+    doc: () =>
+      docEn('A packing list', [H(1, 'A packing list'), P('Two lists, the second with a list inside one of its items.'), list(['Passport', 'Tickets']), P('End of the document.')], {
+        extra: () => ({ pageOps: `${kind === 'BDC' ? '/Artifact <</Type /Pagination /Subtype /Header>> BDC' : '/Artifact BMC'} BT /F1 9 Tf 54 770 Td (A packing list) Tj ET EMC` }),
+        reorder: (ops: string[]) => [ops[ops.length - 1], ...ops.slice(0, -1)],
+      }),
+  })),
 ];
 
 function controlRowspan(): FixtureDoc {

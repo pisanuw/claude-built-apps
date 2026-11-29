@@ -24,6 +24,9 @@ export const RECORDED = [
   'lang-missing',
   'table-shape',
   'repeated-title',
+  // Milestone 4's review fixes: a hidden running header that repeats the heading (AC-40, D-99).
+  'header-bdc',
+  'header-bmc',
 ] as const;
 
 /** AC-32's five fixtures, each captured twice with a mount restart between. */

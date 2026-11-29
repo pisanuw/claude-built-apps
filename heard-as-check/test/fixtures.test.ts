@@ -18,7 +18,9 @@ const M2_SET = ['selftest', 'seventy-five-pages', 'no-tags', 'password', 'hostil
 const M3_SET = ['table-3x2', 'lang-span', 'multi-page', 'good-table', 'no-alt'];
 /** Milestone 4's fixtures (the known-good files and one per fault class): SPEC section 4, AC-39 to AC-48. */
 const M4_SET = ['good-lists', 'good-figures', 'good-multilang', 'order-swap', 'untagged-text', 'two-figures-no-alt', 'lang-missing', 'table-shape', 'repeated-title'];
-const ALL = [...SPIKE_SET, ...M2_SET, ...M3_SET, ...M4_SET];
+/** Milestone 4's review fixes: a running header drawn as an artifact that repeats the heading (AC-40, D-99). */
+const M4_FIX_SET = ['header-bdc', 'header-bmc'];
+const ALL = [...SPIKE_SET, ...M2_SET, ...M3_SET, ...M4_SET, ...M4_FIX_SET];
 const vera = JSON.parse(fs.readFileSync('test/fixtures/veraPDF.json', 'utf8')) as Record<string, { sha256: string; bytes: number; pages: number; mustPass: boolean; compliant: boolean; profile: string; verapdf: string; failedClauses: string[]; note?: string }>;
 
 let first: Made[];
