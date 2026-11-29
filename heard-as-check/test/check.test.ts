@@ -172,6 +172,51 @@ describe('runCheck', () => {
     await expect(runCheck(conflict, pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).rejects.toThrow('The check has not finished.');
   });
 
+  it('R3.2-4 (round 3): a body cut off while it arrives is tried again, for the result and for a poll; a whole body that is not JSON is not (D-109)', async () => {
+    const broken = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new TextEncoder().encode('{"partial":'));
+            c.error(new TypeError('network error'));
+          },
+        }),
+        { status: 200 },
+      );
+    const hub = (plan: { job: (() => Response)[]; result: (() => Response)[] }) => {
+      const calls: string[] = [];
+      let j = 0;
+      let r = 0;
+      const f = async (url: string, init: RequestInit = {}) => {
+        const m = init.method ?? 'GET';
+        calls.push(`${m} ${url.replace(/^h/, '')}`);
+        if (m === 'POST') return json(202, { id: 'j' });
+        if (m === 'DELETE') return new Response(null, { status: 204 });
+        if (url.endsWith('/result')) return plan.result[Math.min(r++, plan.result.length - 1)]();
+        return plan.job[Math.min(j++, plan.job.length - 1)]();
+      };
+      return { api: checkApi('h', f as unknown as typeof fetch), calls };
+    };
+    const done = () => json(200, { status: 'done' });
+    const ok = () => new Response('the result', { status: 200 });
+    const run = (api: CheckApi) => runCheck(api, pdf, async () => 't', { onStage: () => {}, sleep: async () => {} });
+    const a = hub({ job: [done], result: [broken, ok] });
+    expect(await run(a.api)).toBe('the result');
+    expect(a.calls).toEqual(['POST /api/jobs', 'GET /api/jobs/j', 'GET /api/jobs/j/result', 'GET /api/jobs/j/result']);
+    const b = hub({ job: [broken, done], result: [ok] });
+    expect(await run(b.api)).toBe('the result');
+    expect(b.calls.filter((c) => c === 'GET /api/jobs/j').length).toBe(2);
+    expect(b.calls).not.toContain('DELETE /api/jobs/j');
+    const c = hub({ job: [done], result: [broken] });
+    await expect(run(c.api)).rejects.toThrow(MOUNT_WORDS.network);
+    expect(c.calls.filter((x) => x === 'GET /api/jobs/j/result').length).toBe(4);
+    expect(c.calls.at(-1)).toBe('DELETE /api/jobs/j');
+    const d = hub({ job: [() => new Response('{"status":', { status: 200 }), done], result: [ok] });
+    await expect(run(d.api)).rejects.toThrow(MOUNT_WORDS.internal);
+    expect(d.calls.filter((x) => x === 'GET /api/jobs/j').length).toBe(1);
+    expect(d.calls.at(-1)).toBe('DELETE /api/jobs/j');
+  });
+
   it('a job that ended on the mount (failed, or done and fetched) is not deleted', async () => {
     const failed = Object.assign(fakeApi([{ status: 'failed', failure: { reason: 'r', message: 'm' } }]), { cancel: vi.fn(async () => {}) });
     await expect(runCheck(failed, pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).rejects.toThrow('m');

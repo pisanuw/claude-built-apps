@@ -66,6 +66,14 @@ export function checkApi(base: string, fetchFn: typeof fetch = (...a) => fetch(.
       throw new CheckError(MOUNT_WORDS.network, 0);
     }
   };
+  // A body cut off after the headers is a blip on the network too, tried again like a failed fetch (R3.2-4, D-109).
+  const body = async (r: Response): Promise<string> => {
+    try {
+      return await r.text();
+    } catch {
+      throw new CheckError(MOUNT_WORDS.network, 0);
+    }
+  };
   const auth = (token: string) => ({ authorization: `Bearer ${token}` });
   return {
     async health() {
@@ -94,12 +102,18 @@ export function checkApi(base: string, fetchFn: typeof fetch = (...a) => fetch(.
     async job(id, token) {
       const r = await call(`/api/jobs/${encodeURIComponent(id)}`, { headers: auth(token) });
       if (!r.ok) throw await failure(r);
-      return (await r.json()) as JobView;
+      const t = await body(r);
+      try {
+        return JSON.parse(t) as JobView;
+      } catch {
+        // A whole body that is not JSON is no blip: it is not tried again.
+        throw new CheckError(MOUNT_WORDS.internal, r.status);
+      }
     },
     async result(id, token) {
       const r = await call(`/api/jobs/${encodeURIComponent(id)}/result`, { headers: auth(token) });
       if (!r.ok) throw await failure(r);
-      return r.text();
+      return body(r);
     },
     async cancel(id, token) {
       await call(`/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE', headers: auth(token) }).catch(() => undefined);
