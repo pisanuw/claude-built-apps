@@ -5,6 +5,7 @@
  * - src/samples/<name>.json: the three recorded examples a visitor opens
  *   (good-table, rtl-reversed, no-alt), with the date they were recorded;
  * and reports each transcript that differs from its committed golden file.
+ * Fixture names after the options capture only those fixtures.
  * Golden files are the grammar and change only by a change request (AC-29):
  * they are rewritten only with --write-goldens.
  *
@@ -28,9 +29,12 @@ const APP = fileURLToPath(new URL('../../', import.meta.url));
 const args = process.argv.slice(2);
 const local = args.includes('--local');
 const writeGoldens = args.includes('--write-goldens');
+/** Names given on the command line capture only those fixtures (each must be in RECORDED). */
+const named = args.filter((a) => !a.startsWith('--'));
+for (const n of named) if (!(RECORDED as readonly string[]).includes(n)) throw new Error(`${n} is not a recorded fixture (test/samples/names.ts)`);
 
 async function captureAll(): Promise<Map<string, Record<string, unknown>>> {
-  const made = generateAll(OUT_DIR, [...RECORDED]);
+  const made = generateAll(OUT_DIR, named.length ? named : [...RECORDED]);
   const out = new Map<string, Record<string, unknown>>();
   if (local) {
     const { captureLocally } = await import('./local-capture.ts');
