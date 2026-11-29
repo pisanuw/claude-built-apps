@@ -185,5 +185,62 @@
     "failedRules": 0,
     "failedClauses": [],
     "note": "not validated: Exception: OutOfMemory caught when validating item caused by exception: Java heap space"
+  },
+  "table-3x2": {
+    "sha256": "b5f625d98fc822498a0ae3ce0c8c24650e04972e371d6ec497683e4ea02af6cc",
+    "bytes": 8216,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "lang-span": {
+    "sha256": "9f55047b31c125f1fb4280676b406a3a32ead5b097d2396dfd93afbd5f06ac84",
+    "bytes": 8966,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "multi-page": {
+    "sha256": "6ca2280285a2d8613c53a162d449f3d1de7cdd43404d37ee8bb896b7c74c263b",
+    "bytes": 11196,
+    "pages": 3,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "good-table": {
+    "sha256": "e0ae74fc1fcbb7b1fa43b148ef799497eba81cb2d712649e8dac0a06641aa10c",
+    "bytes": 9448,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "no-alt": {
+    "sha256": "bf7f9e96feb553c0e5a6a4b0fb359ebed9f1bd9cce8db044d0e7fa4ce4a95070",
+    "bytes": 26068,
+    "pages": 1,
+    "mustPass": false,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": false,
+    "failedRules": 1,
+    "failedClauses": [
+      "7.3-1"
+    ]
   }
 }
