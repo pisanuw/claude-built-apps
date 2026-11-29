@@ -318,6 +318,12 @@ const SCRIPTS = [
 ].map((name) => ({ name, re: new RegExp(`\\p{Script=${name}}`, 'u') }));
 /** Scripts written without spaces between words: each of their characters is a word's edge on both sides. */
 const SPACELESS = new Set(['Han', 'Hiragana', 'Katakana', 'Thai', 'Lao', 'Khmer', 'Myanmar']);
+/**
+ * Letters of the Common script used only in Chinese and Japanese text, such as
+ * the long-vowel mark "ー" (U+30FC) and the kana repeat marks U+3031 to U+3035:
+ * their Script_Extensions name Han, Hiragana or Katakana, so they are spaceless too (D-105).
+ */
+const SPACELESS_X = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u;
 const scriptCache = new Map<string, string | null>();
 function scriptOf(ch: string): string | null {
   let s = scriptCache.get(ch);
@@ -331,8 +337,8 @@ function scriptOf(ch: string): string | null {
 /**
  * True when a word's edge lies before position `p` of the flattened text: at
  * its ends, at a gap, between a letter or digit and anything else, between two
- * scripts, or next to a character of a script written without spaces (D-71,
- * D-78). So "a" is not inside "cat", but "PDF" is a word in "これはPDFです".
+ * scripts, or next to a character of a script written without spaces, by
+ * its Script_Extensions (D-71, D-78, D-105). So "a" is not inside "cat", but "PDF" is a word in "これはPDFです".
  */
 export function edgeAt(f: Pick<Flat, 'text' | 'gap'>, p: number): boolean {
   if (p <= 0 || p >= f.text.length || f.gap[p]) return true;
@@ -341,7 +347,7 @@ export function edgeAt(f: Pick<Flat, 'text' | 'gap'>, p: number): boolean {
   if (!WORD.test(a) || !WORD.test(b)) return true;
   const sa = scriptOf(a);
   const sb = scriptOf(b);
-  if ((sa && SPACELESS.has(sa)) || (sb && SPACELESS.has(sb))) return true;
+  if ((sa && SPACELESS.has(sa)) || (sb && SPACELESS.has(sb)) || SPACELESS_X.test(a) || SPACELESS_X.test(b)) return true;
   return sa !== null && sb !== null && sa !== sb;
 }
 

@@ -331,6 +331,22 @@ describe('languages', () => {
     expect(withLanguages(['xyzλόγοςabc'], one('el'), page(['xyz', 'λόγος', 'abc'], [1]), 'en').unplaced).toBe(0);
   });
 
+  it('R3.2-1 (round 3): a Latin term right after the long-vowel mark "ー" or a kana repeat mark is placed (Script_Extensions, D-105)', () => {
+    const at = (lines: string[], drawn: string[]) => withLanguages(lines, one('en'), page(drawn, [1]), 'ja');
+    expect(at(['ユーザーIDを入力', '終'], ['ユーザー', 'ID', 'を入力', '終'])).toEqual({ lines: ['[language: en]', 'ユーザーIDを入力', '[language: en]', '終'], unplaced: 0 });
+    expect(at(['データーPDFです', '終'], ['データー', 'PDF', 'です', '終']).unplaced).toBe(0);
+    // Halfwidth "ｰ" folds to "ー" (NFKC); the heard text keeps the halfwidth forms.
+    expect(at(['ﾕｰｻﾞｰIDを入力', '終'], ['ﾕｰｻﾞｰ', 'ID', 'を入力', '終']).unplaced).toBe(0);
+    // A kana repeat mark (U+3031) before a Latin term.
+    expect(at(['か〱OKです', '終'], ['か〱', 'OK', 'です', '終']).unplaced).toBe(0);
+    expect(edgeAt({ text: 'ーI', gap: [true, false] }, 1)).toBe(true);
+    // The control the round-2 rule already got right: no "ー" before the term.
+    expect(at(['データPDFです', '終'], ['データ', 'PDF', 'です', '終']).unplaced).toBe(0);
+    // Punctuation that names Han in its Script_Extensions was an edge already, and stays one; letters of other scripts are untouched.
+    expect(edgeAt({ text: '。A', gap: [true, false] }, 1)).toBe(true);
+    expect(edgeAt({ text: 'ab', gap: [true, false] }, 1)).toBe(false);
+  });
+
   it('R3.2-1 keeps what the edge rule got right: "a" is not inside "cat", Latin words inside Latin words are not edges, French "on" is not "no"', () => {
     expect(withLanguages(['cat'], one('es'), page(['cat'], []).concat([{ p: 1, mcid: 9, tag: null, tags: [], text: 'a' }]), 'en')).toEqual({ lines: ['cat'], unplaced: 1 });
     expect(withLanguages(['There is no way'], one('fr'), page(['There is no way'], []).concat([{ p: 1, mcid: 9, tag: null, tags: [], text: 'on' }]), 'en').unplaced).toBe(1);
