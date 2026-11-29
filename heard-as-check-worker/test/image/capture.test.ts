@@ -4,6 +4,8 @@
  * job are what AC-18, AC-21 and AC-24 ask for; nothing else waits on the
  * clock but the polling of a job's status (D-31).
  */
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { passwordPdf } from '../../../heard-as-check/test/fixtures/generate.ts';
 import { docker, fixture, freshToken, Hub, MB, sampler, socketsOf, TOKEN_A, TOKEN_B } from './harness.ts';
@@ -419,8 +421,12 @@ describe('R2.2-1: the kill from inside the uid really kills, in the image', () =
 });
 
 describe('R2.3-1 and R2.3-2: the in-uid kill runs first, leaks nothing, and a one-chain hopper never gets a false clear', () => {
-  /** Runs `code` in the image's own Node, as root, with the image's sandbox.ts as `m` and REAPER, `asJob` and `scan` defined; returns its last line as JSON. */
-  const probe = (code: string, env: Record<string, string> = {}): Record<string, any> => {
+  /**
+   * Runs `code` in the image's own Node, as root, with the image's sandbox.ts as `m` and REAPER, `asJob` and `scan`
+   * defined; returns its last line as JSON. Asynchronous: a probe of a minute and more must not hold the test
+   * worker's thread (vitest's own messages time out after 60 s).
+   */
+  const probe = async (code: string, env: Record<string, string> = {}): Promise<Record<string, any>> => {
     const prelude = `
       const m = await import('/app/heard-as-check-worker/src/sandbox.ts');
       const { REAPER } = await import('/app/heard-as-check-worker/src/driver.ts');
@@ -436,7 +442,9 @@ describe('R2.3-1 and R2.3-2: the in-uid kill runs first, leaks nothing, and a on
       const scan = async () => { let seen = 0; for (let i = 0; i < 10; i++) { seen = Math.max(seen, m.liveProcessesOf(10002).length); await tick(20); } return seen; };
       const waitLive = async () => { for (let i = 0; i < 200 && m.liveProcessesOf(10002).length === 0; i++) await tick(10); };
     `;
-    const out = hub.exec(['env', ...Object.entries(env).map(([k, v]) => `${k}=${v}`), 'node', '--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `${prelude}\n${code}`]).trim().split('\n');
+    const argv = ['exec', hub.name, 'env', ...Object.entries(env).map(([k, v]) => `${k}=${v}`), 'node', '--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `${prelude}\n${code}`];
+    const { stdout } = await promisify(execFile)('docker', argv, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    const out = stdout.trim().split('\n');
     return JSON.parse(out[out.length - 1]) as Record<string, any>;
   };
   const live = () => hub.exec(['sh', '-c', 'ps -eo uid,stat,args | awk \'$1 == 10002 && $2 !~ /^Z/\' || true']).trim();
@@ -447,7 +455,7 @@ describe('R2.3-1 and R2.3-2: the in-uid kill runs first, leaks nothing, and a on
 
   it('the job user reads nothing of the hub\'s environment from the helper, which still ends it; a helper it stops gives no clear on its own (R2.3-1)', async () => {
     hub.exec(['sh', '-c', 'rm -rf /leak && mkdir /leak && chown 10002:10002 /leak && chmod 700 /leak']);
-    const r = probe(`
+    const r = await probe(`
       const WATCH = ${JSON.stringify(WATCH)};
       const read = () => { try { return fs.readFileSync('/leak/out', 'utf8'); } catch { return ''; } };
       const watcher = async (stop) => {
@@ -492,7 +500,7 @@ describe('R2.3-1 and R2.3-2: the in-uid kill runs first, leaks nothing, and a on
   });
 
   it('stopUid never returns clear while a one-chain fork-hopper lives: 150 calls, each on a freshly started hopper (R2.3-2)', async () => {
-    const r = probe(`
+    const r = await probe(`
       const HOP = 'while (1) { my $p = fork(); next unless defined $p; exit 0 if $p > 0; }';
       const calls = { n: 0, clear: 0, falseClear: 0, notClear: 0, maxPasses: 0, emptyFirstScan: 0 };
       for (let i = 0; i < 150; i++) {
@@ -520,10 +528,7 @@ describe('R2.3-1 and R2.3-2: the in-uid kill runs first, leaks nothing, and a on
     expect(r.maxPasses).toBeLessThanOrEqual(3);
     console.log(JSON.stringify({ hop1: r }));
     expect(live()).toBe('');
-    // After a minute and a half without a request, the pooled connection can be one the hub has just closed
-    // ("other side closed", seen once): a connection error is asked once more, an answer is never retried.
-    const health = await hub.health().catch(() => hub.health());
-    expect(health.capture).toBe(true);
+    expect((await hub.health()).capture).toBe(true);
   });
 });
 
