@@ -6,10 +6,12 @@
  * its stdin or runs until killed (D-31).
  */
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../src/log.ts';
 import { DriverRunner, messageFor, type Reason } from '../src/runner.ts';
 import { MESSAGES } from '../src/messages.ts';
+import { PERL } from '../src/sandbox.ts';
 
 const cfg = { jobUid: 10002, jobGid: 10002, chrome: '/c', verapdfHome: '/v', pdfjsDir: '/p', sweepDirs: [], cgroupDir: '/nonexistent', jobMs: 90_000 };
 
@@ -187,10 +189,13 @@ describe('the runner', () => {
     ]);
   });
 
-  it('cleans up with the real functions by default (nothing of the job user runs here)', async () => {
+  it.runIf(process.platform === 'linux' && existsSync(PERL))('cleans up with the real functions by default: clear as root, and failed closed where the helper cannot become the job user (R2.3-2)', async () => {
     const r = new DriverRunner({ cfg: { ...cfg, jobUid: 999_999, jobGid: 999_999 }, staticDir: '/s', driverPath: '/d', log: createLogger(() => undefined) });
-    expect(await r.cleanup()).toEqual({ killed: 0, removed: 0, clear: true });
-    expect(r.unsafe()).toBe(false);
+    const root = process.getuid?.() === 0;
+    // Nothing of uid 999,999 runs here. As root the helper runs and proves it; as another user (CI) it cannot drop
+    // privileges, so there is no proof and the runner fails closed, as the mount would without root.
+    expect(await r.cleanup()).toEqual({ killed: 0, removed: 0, clear: root });
+    expect(r.unsafe()).toBe(!root);
   });
 
   it('fails closed when a process of the job user outlives the clean-up: the job is not clean, and no job runs again (R2.1-2)', async () => {

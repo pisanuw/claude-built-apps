@@ -1,5 +1,6 @@
 /** The small modules: settings, log, sign-in check, daily caps, the job user's processes and files, veraPDF, messages. */
-import { chownSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { chownSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +9,7 @@ import { ConfigError, LIMITS, loadConfig, LOCAL_ORIGIN, PRODUCTION_ORIGIN } from
 import { clean, createLogger } from '../src/log.ts';
 import { MESSAGES, pagesNote } from '../src/messages.ts';
 import { ALL_LIMIT_MESSAGE, PERSON_LIMIT_MESSAGE, Quota } from '../src/quota.ts';
-import { asUser, KILL_ALL_ARGV, killAsUser, runAsync, killUid, liveProcessesOf, liveTaskOf, pidsOf, stopUid, sweepOwned } from '../src/sandbox.ts';
+import { asUser, KILL_HELPER, killAsUser, PERL, runAsync, killUid, liveProcessesOf, liveTaskOf, pidsOf, stopUid, sweepOwned } from '../src/sandbox.ts';
 import { flavour, JAVA_FLAGS, JAVA_NO_NETWORK, parseReport, verapdfArgs } from '../src/verapdf.ts';
 
 const dirs: string[] = [];
@@ -256,33 +257,68 @@ describe('the job user\'s processes and files (AC-14)', () => {
     const s = await stopUid(10002, 10002, {
       procRoot: root,
       pause: async () => undefined,
-      killAs: (u, g) => calls.push(`as ${u}:${g}`),
+      killAs: (u, g) => (calls.push(`as ${u}:${g}`), 0),
       kill: (pid) => {
         rmSync(path.join(root, String(pid)), { recursive: true });
         if (births-- > 0) add(100 + births);
       },
     });
-    expect(s).toEqual({ clear: true, killed: 3, passes: 3 });
-    expect(calls).toEqual(['as 10002:10002', 'as 10002:10002', 'as 10002:10002']);
-    // One that cannot be killed: not clear, after every pass.
+    expect(s).toEqual({ clear: true, killed: 3, passes: 4 });
+    expect(calls).toEqual(['as 10002:10002', 'as 10002:10002', 'as 10002:10002', 'as 10002:10002']);
+    // One that cannot be killed: not clear, after every pass, even with helpers that say they killed.
     add(50);
-    const stuck = await stopUid(10002, 10002, { procRoot: root, pause: async () => undefined, killAs: () => { throw new Error('no setpriv'); }, kill: () => { throw new Error('EPERM'); }, passes: 4 });
+    const stuck = await stopUid(10002, 10002, { procRoot: root, pause: async () => undefined, killAs: () => 0, kill: () => { throw new Error('EPERM'); }, passes: 4 });
     expect(stuck).toEqual({ clear: false, killed: 0, passes: 4 });
     await expect(stopUid(10001, 10001)).rejects.toThrow(/refusing/);
     await expect(stopUid(0, 0)).rejects.toThrow(/refusing/);
-    // Nothing of the uid: clear at once (999,999 has no process here).
-    expect(await stopUid(999_999, 999_999, { killAs: () => calls.push('never') })).toEqual({ clear: true, killed: 0, passes: 0 });
   });
 
-  it('kills as the job user with kill -9 -- -1 under setpriv, asynchronously and limited in time; never as root or the checker\'s user (R2.1-2, R2.2-1, R2.2-3)', async () => {
+  it('runs the in-uid kill before it scans, so a hopper no scan sees is still killed, and clears only after a helper that ran to its end (R2.3-2)', async () => {
+    const empty = tmp();
+    // The scans see nothing (a one-chain hopper between two forks), yet the helper must run, and its exit 0 is the proof.
+    const calls: string[] = [];
+    expect(await stopUid(10002, 10002, { procRoot: empty, pause: async () => undefined, killAs: (u, g) => (calls.push(`as ${u}:${g}`), 0) })).toEqual({ clear: true, killed: 0, passes: 1 });
+    expect(calls).toEqual(['as 10002:10002']);
+    // A helper that proves nothing: stopped or killed by the uid (null), could not become the job user (2), anything
+    // but 0, or no helper at all. The empty scan then never counts, and the loop fails closed after its passes.
+    for (const code of [null, 2, 1, 126, 255]) {
+      let n = 0;
+      const r = await stopUid(10002, 10002, { procRoot: empty, pause: async () => undefined, killAs: () => (n++, code), passes: 5 });
+      expect(r, `helper exit ${code}`).toEqual({ clear: false, killed: 0, passes: 5 });
+      expect(n).toBe(5);
+    }
+    const thrown = await stopUid(10002, 10002, { procRoot: empty, pause: async () => undefined, killAs: () => { throw new Error('no perl'); }, passes: 3 });
+    expect(thrown).toEqual({ clear: false, killed: 0, passes: 3 });
+    // A helper the uid stopped once, then one that ran: clear at the second pass.
+    const codes: (number | null)[] = [null, 0];
+    expect(await stopUid(10002, 10002, { procRoot: empty, pause: async () => undefined, killAs: async () => codes.shift() ?? null })).toEqual({ clear: true, killed: 0, passes: 2 });
+    // The case the old code got right: a live process the helper kills is gone at the scan that follows it.
+    const root = tmp();
+    mkdirSync(path.join(root, '60'));
+    writeFileSync(path.join(root, '60', 'status'), 'State:\tS\nUid:\t10002\t10002\t10002\t10002\n');
+    const byHelper = await stopUid(10002, 10002, { procRoot: root, pause: async () => undefined, killAs: () => (rmSync(path.join(root, '60'), { recursive: true }), 0), kill: () => { throw new Error('never'); } });
+    expect(byHelper).toEqual({ clear: true, killed: 0, passes: 1 });
+    // A live process with a helper that proves nothing is killed by pid as root, and still not clear without proof.
+    mkdirSync(path.join(root, '61'));
+    writeFileSync(path.join(root, '61', 'status'), 'State:\tS\nUid:\t10002\t10002\t10002\t10002\n');
+    const byRoot = await stopUid(10002, 10002, { procRoot: root, pause: async () => undefined, killAs: () => 2, kill: (pid) => rmSync(path.join(root, String(pid)), { recursive: true }), passes: 3 });
+    expect(byRoot).toEqual({ clear: false, killed: 1, passes: 3 });
+  });
+
+  it('kills as the job user with a Perl helper that drops privileges itself, from an empty environment, asynchronously and limited in time; never as root or the checker\'s user (R2.2-3, R2.3-1)', async () => {
     const seen: unknown[][] = [];
     const code = await killAsUser(10002, 10003, async (cmd, args, opts) => (seen.push([cmd, args, opts]), 0));
     expect(code).toBe(0);
-    expect(seen[0][0]).toBe('setpriv');
-    // The one form procps-ng 4.0.7 accepts for -1; the image test checks it really kills (D-56).
-    expect(seen[0][1]).toEqual(['--reuid=10002', '--regid=10003', '--clear-groups', '--', 'kill', '-9', '--', '-1']);
-    expect(KILL_ALL_ARGV).toEqual(['kill', '-9', '--', '-1']);
-    expect(seen[0][2]).toMatchObject({ timeout: 2_000, killSignal: 'SIGKILL' });
+    expect(seen[0][0]).toBe(PERL);
+    expect(PERL).toBe('/usr/bin/perl');
+    expect(seen[0][1]).toEqual(['-e', KILL_HELPER, '10002', '10003']);
+    // Nothing of the hub's environment: an empty one, given explicitly.
+    expect(seen[0][2]).toEqual({ timeout: 2_000, killSignal: 'SIGKILL', env: {} });
+    // Privileges dropped in the process itself, each checked, and no exec after it (an exec would make it dumpable again).
+    expect(KILL_HELPER).toContain('POSIX::setgid($g) or exit 2; POSIX::setuid($u) or exit 2;');
+    expect(KILL_HELPER).toContain('($< == $u && $> == $u && $( == $g && $) == $g) or exit 2');
+    expect(KILL_HELPER).toContain('kill("KILL", -1); exit 0;');
+    expect(KILL_HELPER).not.toMatch(/\bexec\b|system|`/);
     await expect(killAsUser(0, 0)).rejects.toThrow(/refusing/);
     await expect(killAsUser(10001, 10001)).rejects.toThrow(/refusing/);
   });
@@ -290,14 +326,56 @@ describe('the job user\'s processes and files (AC-14)', () => {
   it.runIf(process.platform === 'linux')('runs the helper without holding the thread, reads its exit code, and kills it at its time limit (R2.2-3)', async () => {
     let ticks = 0;
     const timer = setInterval(() => ticks++, 5);
-    expect(await runAsync('sh', ['-c', 'exit 0'], { timeout: 2_000, killSignal: 'SIGKILL' })).toBe(0);
-    expect(await runAsync('sh', ['-c', 'exit 3'], { timeout: 2_000, killSignal: 'SIGKILL' })).toBe(3);
+    expect(await runAsync('/bin/sh', ['-c', 'exit 0'], { timeout: 2_000, killSignal: 'SIGKILL' })).toBe(0);
+    expect(await runAsync('/bin/sh', ['-c', 'exit 3'], { timeout: 2_000, killSignal: 'SIGKILL' })).toBe(3);
     // A helper that hangs (stopped by the job user, say) is killed at the limit, and the thread ran meanwhile.
     const before = ticks;
-    expect(await runAsync('sh', ['-c', 'sleep 5'], { timeout: 100, killSignal: 'SIGKILL' })).toBeNull();
+    expect(await runAsync('/bin/sh', ['-c', 'sleep 5'], { timeout: 100, killSignal: 'SIGKILL' })).toBeNull();
     expect(ticks - before).toBeGreaterThan(3);
+    // Killed by anyone (here by itself): no exit code of its own.
+    expect(await runAsync('/bin/sh', ['-c', 'kill -9 $$'], { timeout: 2_000, killSignal: 'SIGKILL' })).toBeNull();
     expect(await runAsync('/nonexistent/helper', [], { timeout: 100, killSignal: 'SIGKILL' })).toBeNull();
     clearInterval(timer);
+  });
+
+  it.runIf(process.platform === 'linux')('gives a helper only the environment it is handed, never the hub\'s (R2.3-1)', async () => {
+    process.env.HAC_TEST_SECRET = 'hub-secret-value';
+    try {
+      // The hub's environment holds the secret; the helper sees none of it.
+      expect(await runAsync('/bin/sh', ['-c', 'test -z "$HAC_TEST_SECRET" && test -z "$HOME"'], { timeout: 2_000, killSignal: 'SIGKILL' })).toBe(0);
+      expect(await runAsync('/bin/sh', ['-c', 'test -z "$HAC_TEST_SECRET"'], { timeout: 2_000, killSignal: 'SIGKILL', env: {} })).toBe(0);
+      // What it is handed, it gets.
+      expect(await runAsync('/bin/sh', ['-c', 'test "$X" = given'], { timeout: 2_000, killSignal: 'SIGKILL', env: { X: 'given' } })).toBe(0);
+    } finally {
+      delete process.env.HAC_TEST_SECRET;
+    }
+  });
+
+  it.runIf(process.platform === 'linux' && existsSync(PERL))('the helper exits 2 when it cannot become the job user, and for root as the target (R2.3-1, R2.3-2)', async () => {
+    const asNobody = process.getuid?.() === 0 ? ['setpriv', ['--reuid=65534', '--regid=65534', '--clear-groups', '--', PERL]] as const : [PERL, []] as const;
+    const run = (u: string, g: string) => runAsync(asNobody[0], [...asNobody[1], '-e', KILL_HELPER, u, g], { timeout: 5_000, killSignal: 'SIGKILL' });
+    expect(await run('999998', '999998')).toBe(2);
+    expect(await run('0', '0')).toBe(2);
+    expect(await run('x', '999998')).toBe(2);
+  });
+
+  it.runIf(process.platform === 'linux' && process.getuid?.() === 0 && existsSync(PERL))('the real helper kills every process of the uid, nothing of another uid, and stopUid then clears (as root)', async () => {
+    const uid = 999_990 + (process.pid % 7);
+    const victim = spawn('setpriv', [`--reuid=${uid}`, `--regid=${uid}`, '--clear-groups', '--', 'sleep', '30'], { stdio: 'ignore' });
+    const bystander = spawn('setpriv', [`--reuid=${uid + 1}`, `--regid=${uid + 1}`, '--clear-groups', '--', 'sleep', '30'], { stdio: 'ignore' });
+    const gone = (p: typeof victim) => new Promise<string | null>((r) => p.once('exit', (_c, sig) => r(sig)));
+    const victimGone = gone(victim);
+    try {
+      await vi.waitFor(() => expect(liveProcessesOf(uid)).toHaveLength(1));
+      expect(await killAsUser(uid, uid)).toBe(0);
+      expect(await victimGone).toBe('SIGKILL');
+      expect(bystander.exitCode).toBeNull();
+      expect(liveProcessesOf(uid + 1)).toHaveLength(1);
+      expect(await stopUid(uid, uid)).toEqual({ clear: true, killed: 0, passes: 1 });
+    } finally {
+      victim.kill('SIGKILL');
+      bystander.kill('SIGKILL');
+    }
   });
 
   it.runIf(process.getuid?.() === 0)('sweeps only the job user\'s entries from /tmp, /var/tmp and /dev/shm stand-ins, never the checker\'s or root\'s', () => {
