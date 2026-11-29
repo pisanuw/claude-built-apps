@@ -56,8 +56,17 @@ export function uploadScreen(doc: Document, deps: UploadDeps): HTMLElement {
     void api.health().then((h) => {
       if (deps.signal?.aborted) return;
       if (!matches(h)) {
-        again?.remove();
-        return say(NOT_AVAILABLE, true);
+        say(NOT_AVAILABLE, true);
+        // No answer (a network error) may pass: the button stays, with its focus, so the person can ask again (D-108).
+        if (h === null || !again) return;
+        // Another version is a real "no": the button goes, and focus it had moves to the status line, not to the page (R3.2-2).
+        if (doc.activeElement === again) {
+          status.setAttribute('tabindex', '-1');
+          status.focus();
+        }
+        again.remove();
+        again = null;
+        return;
       }
       if (h && !h.capture) {
         // The mount is there but its self-test has not passed: no upload that would be refused (R3.1-8, D-75).
