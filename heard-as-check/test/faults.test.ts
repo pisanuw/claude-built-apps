@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import classes from '../src/core/data/fault-classes.json';
 import quirks from '../src/core/data/quirks.json';
 import { COMPARED_NOTE, diff, hunks, STEP_FACTOR } from '../src/core/diff';
-import { CLASS_ORDER, compareFaults, FAULT_CLASSES, faultKey, findFaults, FIRST_PAGE_TOO_LONG, MARKED_CONTENT_READ, NO_TAGS_TO_COMPARE, storedVisually, STRUCTURE_TOO_DIFFERENT, tableProblem, TOO_DIFFERENT, type Fault } from '../src/core/faults';
+import { CLASS_ORDER, compareFaults, FAULT_CLASSES, faultKey, findFaults, FIRST_PAGE_TOO_LONG, alignNote, MARKED_CONTENT_READ, NO_TAGS_TO_COMPARE, storedVisually, STRUCTURE_TOO_DIFFERENT, tableProblem, TOO_DIFFERENT, type Fault } from '../src/core/faults';
 import { ariaRole, buildIntended } from '../src/core/intended';
 import { buildResult } from '../src/core/report';
 import { checkPayload, type HeardRecord, type Payload, type Run, type StructNode } from '../src/core/payload';
@@ -253,7 +253,8 @@ describe('AC-40 and D-83: artifacts and untagged text that repeat the page\'s wo
   /** A capture with a run that is not owned added at the start or the end of page 1, as the Manager's probe does. */
   const withRun = (fixture: string, text: string, where: 'start' | 'end', tag: 'BDC' | 'BMC' | 'untagged') => {
     const p = clone(cap(fixture));
-    const r: Run = tag === 'BDC' ? { p: 1, mcid: null, tag: 'Artifact', tags: ['Artifact'], text } : { p: 1, mcid: null, tag: null, tags: [], text };
+    // As the capture records them since SI-7's fix (D-95): BDC gives the tag and its list, BMC the list only.
+    const r: Run = tag === 'BDC' ? { p: 1, mcid: null, tag: 'Artifact', tags: ['Artifact'], text } : tag === 'BMC' ? { p: 1, mcid: null, tag: null, tags: ['Artifact'], text } : { p: 1, mcid: null, tag: null, tags: [], text };
     if (where === 'start') p.runs.unshift(r);
     else p.runs.push(r);
     return p;
@@ -287,7 +288,7 @@ describe('AC-40 and D-83: artifacts and untagged text that repeat the page\'s wo
       expect(only(p), n).toEqual([]);
     }
     expect(cap('header-bdc').runs[0].tags).toContain('Artifact');
-    expect(cap('header-bmc').runs[0]).toMatchObject({ mcid: null, tag: null, tags: [] });
+    expect(cap('header-bmc').runs[0]).toMatchObject({ mcid: null, tag: null, tags: ['Artifact'] });
   });
 
   it('what the one-step alignment got right, kept: untagged "9 to 5" is found once; good-lists\' footer gives no fault', () => {
@@ -358,7 +359,8 @@ describe('R4.1-5: a page whose show-text strings hold one glyph each (D-99, D-10
     const p = synthetic(300, (i) => `w${i}`, (i) => `h${i}`);
     p.runs.push({ p: 1, mcid: null, tag: null, tags: [], text: 'Open 9 to 5' });
     const f = findFaults(p);
-    expect(f.notes).toContain('On page 1 the heard text could not be matched to the file\'s text strings, so untagged text was not checked there.');
+    expect(f.notes).toContain(alignNote(1));
+    expect(alignNote(1)).toBe('On page 1 the heard text could not be matched to the file\'s text strings, so heard text outside the structure tree may also be counted there as a reading difference.');
   });
 });
 
@@ -367,6 +369,19 @@ describe('AC-41: untagged-content', () => {
     const f = only(cap('untagged-text'));
     expect(f).toHaveLength(1);
     expect(f[0]).toMatchObject({ class: 'untagged-content', kind: 'file', severity: 'error', page: 1, heard: '9 to 5' });
+  });
+
+  it('D-104: untagged text is found from the file alone, whether or not it is heard (D-83\'s heard condition dropped)', () => {
+    // Heard (the case D-83 found too).
+    expect(only(cap('untagged-text')).map((f) => [f.class, f.heard])).toEqual([['untagged-content', '9 to 5']]);
+    // Not heard: pdf.js left it out of its text layer (drawn off the page, say). Before D-104 this was missed.
+    const p = clone(cap('untagged-text'));
+    for (const h of p.heard) if (['47', '51', '55'].includes(h.i)) h.n = '';
+    expect(only(p).filter((f) => f.class === 'untagged-content').map((f) => f.heard)).toEqual(['9 to 5']);
+    // A capture made before SI-7's fix, with a BMC footer's tag lost, now reports it: such captures must be recorded again.
+    const old = clone(cap('good-lists'));
+    old.runs.find((r) => r.text === 'Page 1 of 1')!.tags = [];
+    expect(only(old).map((f) => [f.class, f.heard])).toEqual([['untagged-content', 'Page 1 of 1']]);
   });
 
   it('clips the text at 60 characters', () => {
@@ -395,10 +410,10 @@ describe('AC-41: untagged-content', () => {
     expect(only(p)).toEqual([]);
   });
 
-  it('text pdf.js hides as an artifact is not untagged, though payloadVersion 1 loses the tag of /Artifact BMC (D-83, SI-7)', () => {
+  it('an /Artifact BMC footer is an artifact by its tag, recorded since SI-7\'s fix (D-95, D-104)', () => {
     const p = cap('good-lists');
     const footer = p.runs.find((r) => r.text === 'Page 1 of 1')!;
-    expect(footer).toMatchObject({ mcid: null, tag: null, tags: [] });
+    expect(footer).toMatchObject({ mcid: null, tag: null, tags: ['Artifact'] });
     expect(only(p)).toEqual([]);
     // A tagged artifact (BDC) is left out by its tag.
     const q = clone(cap('untagged-text'));

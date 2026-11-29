@@ -78,7 +78,7 @@ export const STRUCTURE_TOO_DIFFERENT = 'The heard structure differs too much fro
 /** The note when the first page alone has more than 5000 lines (AC-38, D-96). */
 export const FIRST_PAGE_TOO_LONG = 'The first page has more than 5000 lines; its reading was not compared.';
 /** The note when a page's heard text could not be matched to the file's strings within the budget (R4.1-5, D-83). */
-export const alignNote = (page: number) => `On page ${page} the heard text could not be matched to the file's text strings, so untagged text was not checked there.`;
+export const alignNote = (page: number) => `On page ${page} the heard text could not be matched to the file's text strings, so heard text outside the structure tree may also be counted there as a reading difference.`;
 
 /** The part of a key that stands for an element: the first 60 characters of its normalised text (AC-48). */
 const keyText = (s: string) => [...normalise(s)].slice(0, 60).join('');
@@ -249,13 +249,13 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
 
   // ---- Heard text against the file's strings, page by page (D-83, D-99): first against the strings the structure
   // tree owns, then what is left against the other strings (artifacts, untagged text, ids the tree does not reach).
-  // Heard words that only the second step pairs leave the comparison; an untagged string whose text is heard there
-  // is untagged content. Compared in characters without spaces, so a word split over several strings still pairs.
+  // Heard words that only the second step pairs leave the comparison, so text outside the tree that is heard is not
+  // also a reading difference (it is untagged-content, below). Compared in characters without spaces, so a word
+  // split over several strings still pairs.
   const owned = intended.owned;
   const category = (r: Run): Category => (isArtifact(r) ? 'artifact' : r.mcid === null ? 'untagged' : owned.get(r.p)?.has(r.mcid) ? 'owned' : 'orphan');
   const hWords = heardWords(tx.a);
   const keep = new Array<boolean>(hWords.length).fill(true);
-  const runHeard = new Array<boolean>(payload.runs.length).fill(false);
   const hByPage = new Map<number, number[]>();
   hWords.forEach((w, i) => {
     const list = hByPage.get(w.page);
@@ -275,17 +275,14 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
     const side = (want: (c: Category) => boolean) => {
       const ws: string[] = [];
       const segs: number[] = [];
-      const run: number[] = [];
       for (const ri of rByPage.get(p) ?? []) {
         if (!want(category(payload.runs[ri]))) continue;
         for (const w of words(payload.runs[ri].text)) {
           ws.push(w);
           segs.push(ri);
-          run.push(ri);
         }
       }
-      const toks = tokens(ws, segs);
-      return { toks, chars: charsOf(toks), run };
+      return { chars: charsOf(tokens(ws, segs)) };
     };
     const ownedSide = side((c) => c === 'owned');
     const first = diff(h.chars, ownedSide.chars.chars);
@@ -297,12 +294,7 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
     const second = diff(left.map((k) => h.chars[k]), other.chars.chars);
     if (!first.exact || !second.exact) notes.push(alignNote(p));
     const pairedSecond = new Array<boolean>(h.chars.length).fill(false);
-    const runChars = new Map<number, number>();
-    for (const [a, b] of second.pairs) {
-      pairedSecond[left[a]] = true;
-      const ri = other.run[other.toks[other.chars.tok[b]].from];
-      runChars.set(ri, (runChars.get(ri) ?? 0) + 1);
-    }
+    for (const [a] of second.pairs) pairedSecond[left[a]] = true;
     // A heard token leaves the comparison when every character of it was paired in the second step.
     const all = new Array<boolean>(hT.length).fill(true);
     const any = new Array<boolean>(hT.length).fill(false);
@@ -313,14 +305,10 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
     hT.forEach((t, k) => {
       if (any[k] && all[k]) for (let w = t.from; w <= t.to; w++) keep[hIdx[w]] = false;
     });
-    // An untagged string is heard when at least half of its characters were paired.
-    for (const [ri, n] of runChars) {
-      const size = payload.runs[ri].text.replace(/\s+/g, '').length;
-      if (n * 2 >= size) runHeard[ri] = true;
-    }
   }
 
-  // ---- untagged-content (AC-41): runs outside the structure tree, not artifacts, that are heard (D-83).
+  // ---- untagged-content (AC-41): runs outside the structure tree that are not artifacts, from the file alone
+  // (D-104: the capture now records an Artifact tag opened by BMC as well as by BDC, so D-83's heard condition is gone).
   let group: { runs: number[]; page: number } | null = null;
   const flush = () => {
     if (!group) return;
@@ -330,7 +318,7 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
   };
   payload.runs.forEach((r, i) => {
     const cat = category(r);
-    const counts = (cat === 'untagged' || (cat === 'orphan' && !payload.structCut)) && runHeard[i];
+    const counts = cat === 'untagged' || (cat === 'orphan' && !payload.structCut);
     if (!counts) {
       if (cat !== 'artifact') flush();
       return;
