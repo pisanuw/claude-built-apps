@@ -520,7 +520,10 @@ describe('R2.3-1 and R2.3-2: the in-uid kill runs first, leaks nothing, and a on
     expect(r.maxPasses).toBeLessThanOrEqual(3);
     console.log(JSON.stringify({ hop1: r }));
     expect(live()).toBe('');
-    expect((await hub.health()).capture).toBe(true);
+    // After a minute and a half without a request, the pooled connection can be one the hub has just closed
+    // ("other side closed", seen once): a connection error is asked once more, an answer is never retried.
+    const health = await hub.health().catch(() => hub.health());
+    expect(health.capture).toBe(true);
   });
 });
 
