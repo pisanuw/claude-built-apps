@@ -9,7 +9,7 @@
  * built yet and are null, never an empty list that would read as "none found"
  * (DECISIONS.md D-65). Pure: no DOM.
  */
-import { FAULT_CLASSES, findFaults, type Fault, type Findings } from './faults';
+import { FAULT_CLASSES, findFaults, NO_TAGS_TO_COMPARE, type Fault, type Findings } from './faults';
 import type { Payload, VeraPdf } from './payload';
 import { NO_DIFFERENCES, NO_TAG_TEXT_NOTE, SIMULATED_LABEL, VERAPDF_NOT_RUN } from './text';
 import { unplacedNote, type Line, type Transcript } from './transcript';
@@ -24,10 +24,10 @@ export interface ResultObject {
   /** The sentences the job returned for this file (pages read, no tags, a cut tree; AC-17, AC-18, AC-21), then the engine's (language changes not placed, R3.1-2). */
   notes: string[];
   transcript: { lines: Line[]; note: string | null };
-  /** The intended reading, joined (AC-37). */
-  intended: Line[];
-  /** Every fault found, by page (AC-39 to AC-49); `quirk` is false for all until milestone 5. */
-  faults: Fault[];
+  /** The intended reading, joined (AC-37); null for a PDF with no tags (R4.1-4). */
+  intended: Line[] | null;
+  /** Every fault found, by page (AC-39 to AC-49); `quirk` is false for all until milestone 5; null for a PDF with no tags (R4.1-4). */
+  faults: Fault[] | null;
   quirks: null;
   verapdf: Omit<VeraPdf, 'declared'> | null;
   /** Why `verapdf` is null when the job tried it: 'timeout' or 'failed' (R3.1-7). */
@@ -47,7 +47,7 @@ export function buildResult(payload: Payload, transcript: Transcript, fileName: 
     file: { name: fileName, sha256: payload.file.sha256, bytes: payload.file.bytes, pages: payload.file.pages, pagesRead: payload.file.pagesRead },
     notes: [...payload.notes, ...[unplacedNote(transcript.languagesUnplaced)].filter((n): n is string => n !== null), ...findings.notes],
     transcript: { lines: transcript.lines, note: transcript.noTagText ? NO_TAG_TEXT_NOTE : null },
-    intended: findings.intended.lines,
+    intended: findings.faults === null ? null : findings.intended.lines,
     faults: findings.faults,
     quirks: null,
     verapdf: v ? { profile: v.profile, version: v.version, compliant: v.compliant, failedRules: v.failedRules, clauses: v.clauses } : null,
@@ -123,10 +123,12 @@ export function toMarkdown(r: ResultObject): string {
   const f = fence(body);
   out.push(f, body, f, '');
   out.push('## Differences', '');
-  if (!r.faults.length) out.push(md(NO_DIFFERENCES), '');
+  const faults = r.faults ?? [];
+  if (r.faults === null) out.push(md(NO_TAGS_TO_COMPARE), '');
+  else if (!faults.length) out.push(md(NO_DIFFERENCES), '');
   for (const [title, kind] of [['File faults', 'file'], ['Reading differences', 'reading']] as const) {
-    const list = r.faults.filter((x) => x.kind === kind);
-    if (!r.faults.length) continue;
+    const list = faults.filter((x) => x.kind === kind);
+    if (!faults.length) continue;
     out.push(`### ${title}`, '');
     if (!list.length) out.push('None found.', '');
     for (const x of list) {

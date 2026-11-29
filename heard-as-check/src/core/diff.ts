@@ -138,8 +138,3 @@ export function hunks(pairs: readonly [number, number][], n: number, m: number):
   }
   return out;
 }
-
-/** Cuts two lists to MAX_COMPARED lines each; `cut` says whether either was longer (AC-38). */
-export function cutLists<A, B>(a: readonly A[], b: readonly B[], max = MAX_COMPARED): { a: A[]; b: B[]; cut: boolean } {
-  return { a: a.slice(0, max), b: b.slice(0, max), cut: a.length > max || b.length > max };
-}

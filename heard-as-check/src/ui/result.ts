@@ -85,12 +85,12 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
   // The tabs (Transcript and Differences; milestone 5 adds veraPDF and Not covered).
   const tabs = el(doc, 'div', { role: 'tablist', 'aria-label': 'Result' });
   const tab = el(doc, 'button', { type: 'button', role: 'tab', id: 'tab-transcript', 'aria-selected': 'true', 'aria-controls': 'panel-transcript', tabindex: '0' }, 'Transcript');
-  const counted = result.faults.length;
+  const counted = result.faults?.length ?? 0;
   const diffTab = el(doc, 'button', { type: 'button', role: 'tab', id: 'tab-differences', 'aria-selected': 'false', 'aria-controls': 'panel-differences', tabindex: '-1' }, counted ? `Differences (${counted})` : 'Differences');
   tabs.append(tab, diffTab);
   const panel = el(doc, 'div', { role: 'tabpanel', id: 'panel-transcript', 'aria-labelledby': 'tab-transcript', tabindex: '0' });
   const diffPanel = el(doc, 'div', { role: 'tabpanel', id: 'panel-differences', 'aria-labelledby': 'tab-differences', tabindex: '0', hidden: '' });
-  diffPanel.append(differencesPanel(doc, result, !input.payload.tagged));
+  diffPanel.append(differencesPanel(doc, result));
   const pairs: [HTMLButtonElement, HTMLElement][] = [
     [tab, panel],
     [diffTab, diffPanel],

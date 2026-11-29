@@ -5,7 +5,7 @@
  * sentence on why it matters (src/core/data/fault-classes.json). Everything
  * is text; nothing is said by colour alone.
  */
-import { FAULT_CLASSES, type Fault } from '../core/faults';
+import { FAULT_CLASSES, NO_TAGS_TO_COMPARE, type Fault } from '../core/faults';
 import type { ResultObject } from '../core/report';
 import { NO_DIFFERENCES } from '../core/text';
 
@@ -43,13 +43,14 @@ function faultItem(doc: Document, f: Fault): HTMLLIElement {
 }
 
 /** The panel's content for a result. */
-export function differencesPanel(doc: Document, result: ResultObject, noTags: boolean): DocumentFragment {
+export function differencesPanel(doc: Document, result: ResultObject): DocumentFragment {
   const frag = doc.createDocumentFragment();
-  if (noTags) {
-    frag.append(el(doc, 'p', { class: 'notice' }, 'This PDF has no tags, so there is no intended reading to compare with what is heard.'));
+  if (result.faults === null) {
+    frag.append(el(doc, 'p', { class: 'notice' }, NO_TAGS_TO_COMPARE));
     return frag;
   }
-  if (!result.faults.length) {
+  const faults = result.faults;
+  if (!faults.length) {
     frag.append(el(doc, 'p', { class: 'notice' }, NO_DIFFERENCES));
     return frag;
   }
@@ -58,7 +59,7 @@ export function differencesPanel(doc: Document, result: ResultObject, noTags: bo
     ['Reading differences', 'reading', 'Places where what is heard differs from the intended reading.'],
   ] as const;
   for (const [title, kind, about] of groups) {
-    const list = result.faults.filter((f) => f.kind === kind);
+    const list = faults.filter((f) => f.kind === kind);
     const id = `group-${kind}`;
     const section = el(doc, 'section', { class: 'fault-group', 'aria-labelledby': id });
     section.append(el(doc, 'h3', { id }, `${title} (${list.length})`), el(doc, 'p', { class: 'muted' }, about));

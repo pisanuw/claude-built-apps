@@ -89,7 +89,7 @@ const wanted = (es: Entry[]): HeardRecord[] => es.flatMap((e) => ('want' in e ? 
 /**
  * One announced element of the structure layer, in reading order. The lines
  * of the grammar are rendered from these (structureLines), and milestone 4's
- * diff compares their shape without names (src/core/compare.ts). `id` is the
+ * diff compares their shape without names (src/core/faults.ts). `id` is the
  * heard record's id (or the structure element's, for the intended reading).
  */
 export type StructItem =
@@ -205,7 +205,7 @@ export function structureItems(nodes: Page, root: string): StructItem[] {
       out.push({ kind: 'table', id: h.i, rows: rowCount, columns, headers, name });
       seq.push({ item: { kind: 'end', of: 'table' } });
       for (let k = seq.length - 1; k >= 0; k--) work.push(seq[k]);
-    } else if (OTHER_ANNOUNCED[role]) {
+    } else if (Object.hasOwn(OTHER_ANNOUNCED, role)) {
       out.push({ kind: 'other', id: h.i, word: OTHER_ANNOUNCED[role], name });
       kids(h);
     } else {

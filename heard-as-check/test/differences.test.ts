@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { FAULT_CLASSES } from '../src/core/faults';
+import { FAULT_CLASSES, NO_TAGS_TO_COMPARE } from '../src/core/faults';
 import { checkPayload, type Payload } from '../src/core/payload';
 import { buildResult, toJson, toMarkdown } from '../src/core/report';
 import { NO_DIFFERENCES } from '../src/core/text';
@@ -85,7 +85,25 @@ describe('AC-49: the Differences tab', () => {
 
   it('says there is nothing to compare for a PDF with no tags', () => {
     const { el } = view({ ...cap('basic'), tagged: false });
+    expect(el.querySelector('#panel-differences')!.textContent).toBe(NO_TAGS_TO_COMPARE);
     expect(el.querySelector('#panel-differences')!.textContent).toMatch(/no tags, so there is no intended reading/);
+  });
+
+  it('R4.1-4: the downloads agree with the screen for a PDF with no tags: faults and intended are null, the Markdown says there is nothing to compare, once', () => {
+    const p = { ...cap('basic'), tagged: false };
+    const r = buildResult(p, buildTranscript(p), 'x.pdf');
+    expect(r.faults).toBeNull();
+    expect(r.intended).toBeNull();
+    expect(JSON.parse(toJson(r))).toMatchObject({ faults: null, intended: null });
+    const md = toMarkdown(r);
+    expect(md).toContain(NO_TAGS_TO_COMPARE);
+    expect(md).not.toContain(NO_DIFFERENCES);
+    expect(md.split(NO_TAGS_TO_COMPARE)).toHaveLength(2);
+    expect(r.notes).not.toContain(NO_TAGS_TO_COMPARE);
+    // A tagged file with no fault keeps section 4's sentence and an empty list.
+    const good = buildResult(cap('good-table'), buildTranscript(cap('good-table')), 'x.pdf');
+    expect(good.faults).toEqual([]);
+    expect(toMarkdown(good)).toContain(NO_DIFFERENCES);
   });
 
   it('every control is reachable and operable by keyboard: the tabs follow the ARIA pattern', () => {

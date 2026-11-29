@@ -8,9 +8,10 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import classes from '../src/core/data/fault-classes.json';
 import quirks from '../src/core/data/quirks.json';
-import { COMPARED_NOTE, cutLists, diff, hunks, MAX_COMPARED, STEP_FACTOR } from '../src/core/diff';
-import { CLASS_ORDER, compareFaults, FAULT_CLASSES, faultKey, findFaults, MARKED_CONTENT_READ, NO_TAGS_TO_COMPARE, storedVisually, tableProblem, TOO_DIFFERENT, type Fault } from '../src/core/faults';
+import { COMPARED_NOTE, diff, hunks, STEP_FACTOR } from '../src/core/diff';
+import { CLASS_ORDER, compareFaults, FAULT_CLASSES, faultKey, findFaults, FIRST_PAGE_TOO_LONG, MARKED_CONTENT_READ, NO_TAGS_TO_COMPARE, storedVisually, STRUCTURE_TOO_DIFFERENT, tableProblem, TOO_DIFFERENT, type Fault } from '../src/core/faults';
 import { ariaRole, buildIntended } from '../src/core/intended';
+import { buildResult } from '../src/core/report';
 import { checkPayload, type HeardRecord, type Payload, type Run, type StructNode } from '../src/core/payload';
 import { buildTranscript, pagesOf, renderItem, structureItems, transcriptText } from '../src/core/transcript';
 import { clip, firstWords, rtlKey, scriptOf, scriptsOfLanguage, tokens, words } from '../src/core/words';
@@ -19,7 +20,7 @@ const load = (file: string): Payload => checkPayload(JSON.parse(fs.readFileSync(
 const cap = (name: string) => load(`test/captures/${name}.json`);
 const caseOf = (name: string) => load(`test/cases/${name}.json`);
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
-const only = (p: Payload) => findFaults(p).faults;
+const only = (p: Payload) => findFaults(p).faults ?? [];
 const classesOf = (fs_: Fault[]) => fs_.map((f) => f.class);
 
 describe('AC-37: the intended reading', () => {
@@ -135,24 +136,46 @@ describe('AC-38: the bounded diff', () => {
     expect(tight.steps).toBeLessThanOrEqual(60);
   });
 
-  it('cuts lists over 5000 lines with "Compared the first 5000 lines."', () => {
+  it('cuts lists over 5000 lines with "Compared the first 5000 lines.", at the last page every list reaches in full (D-96)', () => {
     expect(COMPARED_NOTE).toBe('Compared the first 5000 lines.');
-    const cut = cutLists([...a, 'x'], b);
-    expect(cut.cut).toBe(true);
-    expect(cut.a.length).toBe(MAX_COMPARED);
-    expect(cutLists(a, b).cut).toBe(false);
-    const big = synthetic(5001, (i) => `w${i}`);
+    // The case the old cut by entries got right: one heard line per block, both sides cut at the same place.
+    const big = synthetic(5001, (i) => `w${i}`, undefined, 1000);
     const f = findFaults(big);
     expect(f.notes).toContain(COMPARED_NOTE);
     expect(f.faults).toEqual([]);
-    expect(findFaults(synthetic(5000, (i) => `w${i}`)).notes).not.toContain(COMPARED_NOTE);
+    expect(findFaults(synthetic(5000, (i) => `w${i}`, undefined, 1000)).notes).not.toContain(COMPARED_NOTE);
+  });
+
+  it('R4.1-1: a correct file whose paragraphs are each heard as two lines gives no fault past the cut, since both sides are cut at one page', () => {
+    const para = (i: number) => `alpha${i} beta${i} gamma${i} delta${i}`;
+    const probe = twoLinesEach(synthetic(3000, para, undefined, 50));
+    expect(probe.heard.filter((h) => h.r === 'StaticText')).toHaveLength(6000);
+    const f = findFaults(probe);
+    expect(f.notes).toContain(COMPARED_NOTE);
+    expect(f.faults).toEqual([]);
+    // Under the cut, 2400 paragraphs heard as 4800 lines: compared in full, no note.
+    expect(findFaults(twoLinesEach(synthetic(2400, para, undefined, 50)))).toMatchObject({ faults: [], notes: [] });
+  });
+
+  it('R4.1-1: a word lost before the cut is still one heard-differs; one lost after it is not compared', () => {
+    const para = (i: number) => `alpha${i} beta${i} gamma${i} delta${i}`;
+    const lost = (k: number) => (i: number) => (i === k ? `alpha${i} gamma${i} delta${i}` : para(i));
+    const before = findFaults(twoLinesEach(synthetic(3000, para, lost(10), 50))).faults!;
+    expect(before.map((x) => [x.class, x.heard, x.intended])).toEqual([['heard-differs', '', 'beta10']]);
+    expect(findFaults(twoLinesEach(synthetic(3000, para, lost(2900), 50))).faults).toEqual([]);
+  });
+
+  it('a first page of more than 5000 lines is not compared, and says so, rather than cut part way (D-96)', () => {
+    const f = findFaults(synthetic(5001, (i) => `w${i}`));
+    expect(f).toMatchObject({ faults: [], notes: [FIRST_PAGE_TOO_LONG] });
+    expect(FIRST_PAGE_TOO_LONG).toBe('The first page has more than 5000 lines; its reading was not compared.');
   });
 
   it('reports two 5000-line texts that share nothing as one difference, within the budget', () => {
     const p = synthetic(5000, (i) => `w${i}`, (i) => `h${i}`);
     const f = findFaults(p);
     expect(f.notes).toContain(TOO_DIFFERENT);
-    expect(f.faults.filter((x) => x.class === 'heard-differs')).toHaveLength(1);
+    expect(f.faults!.filter((x) => x.class === 'heard-differs')).toHaveLength(1);
   });
 });
 
@@ -226,6 +249,119 @@ describe('AC-40: heard-differs', () => {
   });
 });
 
+describe('AC-40 and D-83: artifacts and untagged text that repeat the page\'s words (D-99)', () => {
+  /** A capture with a run that is not owned added at the start or the end of page 1, as the Manager's probe does. */
+  const withRun = (fixture: string, text: string, where: 'start' | 'end', tag: 'BDC' | 'BMC' | 'untagged') => {
+    const p = clone(cap(fixture));
+    const r: Run = tag === 'BDC' ? { p: 1, mcid: null, tag: 'Artifact', tags: ['Artifact'], text } : { p: 1, mcid: null, tag: null, tags: [], text };
+    if (where === 'start') p.runs.unshift(r);
+    else p.runs.push(r);
+    return p;
+  };
+  const cases: [string, string, 'start' | 'end'][] = [
+    ['good-lists', 'A packing list', 'start'],
+    ['good-lists', 'A', 'start'],
+    ['good-lists', 'Acme Ltd', 'start'],
+    ['good-table', 'Opening hours', 'start'],
+    ['repeated-title', 'Annual report 2026', 'start'],
+    ['basic', 'Quarterly sales', 'start'],
+    ['basic', 'Quarterly sales report, page 1', 'start'],
+    ['basic', 'Page 1', 'end'],
+  ];
+
+  it('a hidden running header (BDC or BMC) that repeats the first words gives no fault, in all sixteen of the Manager\'s cases', () => {
+    for (const tag of ['BDC', 'BMC'] as const) {
+      for (const [fixture, text, where] of cases) {
+        const own = classesOf(only(cap(fixture)));
+        expect(classesOf(only(withRun(fixture, text, where, tag))), `${fixture} + ${tag} ${text} at ${where}`).toEqual(own);
+      }
+    }
+    expect(classesOf(only(cap('repeated-title')))).toEqual(['repeated-text']);
+  });
+
+  it('the committed header-bdc and header-bmc captures (the Manager\'s probe files, captured on the pinned pair) give no fault', () => {
+    for (const n of ['header-bdc', 'header-bmc']) {
+      const p = cap(n);
+      expect(p.runs[0].text, n).toBe('A packing list');
+      expect(p.runs.filter((r) => r.text === 'A packing list'), n).toHaveLength(2);
+      expect(only(p), n).toEqual([]);
+    }
+    expect(cap('header-bdc').runs[0].tags).toContain('Artifact');
+    expect(cap('header-bmc').runs[0]).toMatchObject({ mcid: null, tag: null, tags: [] });
+  });
+
+  it('what the one-step alignment got right, kept: untagged "9 to 5" is found once; good-lists\' footer gives no fault', () => {
+    expect(only(cap('untagged-text')).map((f) => [f.class, f.heard])).toEqual([['untagged-content', '9 to 5']]);
+    expect(only(cap('good-lists'))).toEqual([]);
+  });
+
+  it('an untagged run that is heard and repeats owned text is still found once, wherever it is on the page', () => {
+    for (const where of ['start', 'end'] as const) {
+      const p = withRun('good-lists', 'A packing list', where, 'untagged');
+      // Heard as its own line, beside the heading's.
+      addHeardText(p, 'A packing list');
+      expect(only(p).map((f) => [f.class, f.heard]), where).toEqual([['untagged-content', 'A packing list']]);
+    }
+  });
+
+  it('a heard word that no string of the page holds is still a difference beside a header that repeats the heading', () => {
+    const p = withRun('basic', 'Quarterly sales report, page 1', 'start', 'BDC');
+    p.heard.find((h) => h.r === 'StaticText' && h.n === 'Quarterly sales')!.n = 'Quarterly sales summary';
+    expect(only(p).map((f) => [f.class, f.heard, f.intended])).toEqual([['heard-differs', 'summary', '']]);
+    // A heard word that only an artifact or untagged string holds leaves the comparison (D-83's limit, D-99).
+    p.heard.find((h) => h.r === 'StaticText' && h.n === 'Quarterly sales summary')!.n = 'Quarterly sales report';
+    expect(only(p)).toEqual([]);
+  });
+});
+
+describe('R4.1-5: a page whose show-text strings hold one glyph each (D-99, D-100)', () => {
+  /** n paragraphs, each "word<i> other<i>" drawn one glyph per string, with untagged "Open 9 to 5" heard after paragraph `at`. */
+  const glyphPage = (n: number, at: number, heardText = (i: number) => `word${i} other${i}`) => {
+    const p = synthetic(n, (i) => `word${i} other${i}`, heardText);
+    const runs: Run[] = [];
+    for (const r of p.runs) {
+      for (const ch of [...r.text]) if (ch !== ' ') runs.push({ ...r, text: ch });
+      if (r.mcid === at) runs.push({ p: 1, mcid: null, tag: null, tags: [], text: 'Open 9 to 5' });
+    }
+    const root = p.heard.find((h) => h.r === 'RootWebArea')!;
+    p.heard.push({ p: 1, i: 'xg', r: 'generic', c: ['xt'] }, { p: 1, i: 'xt', r: 'StaticText', n: 'Open 9 to 5', c: [] });
+    root.c.splice(root.c.indexOf(`g${at}`) + 1, 0, 'xg');
+    return { ...p, runs };
+  };
+
+  it('untagged text in the middle is found as untagged-content, with no heard-differs and no note', () => {
+    for (const n of [10, 200]) {
+      const f = findFaults(glyphPage(n, Math.floor(n / 2)));
+      expect(f.faults!.map((x) => [x.class, x.heard]), `n=${n}`).toEqual([['untagged-content', 'Open 9 to 5']]);
+      expect(f.notes, `n=${n}`).toEqual([]);
+    }
+  });
+
+  it('what the old alignment got right, kept: untagged text last in content order is found too, and so it is with whole-word strings', () => {
+    expect(only(glyphPage(10, 9)).map((x) => x.class)).toEqual(['untagged-content']);
+    const whole = synthetic(10, (i) => `word${i} other${i}`);
+    whole.runs.splice(5, 0, { p: 1, mcid: null, tag: null, tags: [], text: 'Open 9 to 5' });
+    addHeardText(whole, 'Open 9 to 5');
+    expect(only(whole).map((x) => x.class)).toEqual(['untagged-content']);
+  });
+
+  it('a real difference on such a page is that word alone, not a page-wide block', () => {
+    const f = findFaults(glyphPage(200, 100, (i) => (i === 40 ? 'word40' : `word${i} other${i}`)));
+    expect(f.faults!.map((x) => [x.class, x.heard, x.intended])).toEqual([
+      ['untagged-content', 'Open 9 to 5', ''],
+      ['heard-differs', '', 'o t h e r 4 0'],
+    ]);
+    expect(f.notes).toEqual([]);
+  });
+
+  it('says so when the heard text cannot be matched to the page\'s strings within the budget', () => {
+    const p = synthetic(300, (i) => `w${i}`, (i) => `h${i}`);
+    p.runs.push({ p: 1, mcid: null, tag: null, tags: [], text: 'Open 9 to 5' });
+    const f = findFaults(p);
+    expect(f.notes).toContain('On page 1 the heard text could not be matched to the file\'s text strings, so untagged text was not checked there.');
+  });
+});
+
 describe('AC-41: untagged-content', () => {
   it('untagged-text.pdf: one untagged-content fault with that text and its page', () => {
     const f = only(cap('untagged-text'));
@@ -277,7 +413,33 @@ describe('AC-42: missing-alt', () => {
     expect(f).toHaveLength(1);
     expect(f[0]).toMatchObject({ class: 'missing-alt', kind: 'file', severity: 'error', heard: 'figure, no description', page: 1 });
     const noHeard = { ...clone(cap('no-alt')), heard: [] as HeardRecord[] };
-    expect(classesOf(findFaults(noHeard).faults)).toContain('missing-alt');
+    expect(classesOf(findFaults(noHeard).faults ?? [])).toContain('missing-alt');
+  });
+});
+
+describe('R4.1-7: a figure inside replaced content, and the structure\'s own note', () => {
+  it('a Figure with no alternative under an element whose ActualText replaces its content still gets missing-alt (D-104)', () => {
+    const p = clone(cap('no-alt'));
+    const doc = p.structTrees[0].tree!.k[0] as StructNode;
+    const fig = doc.k[2] as StructNode;
+    doc.k[2] = { r: 'Span', alt: 'A chart of sales', k: [fig] } as StructNode;
+    expect(classesOf(only(p))).toContain('missing-alt');
+    // The other classes stay skipped under replaced content: a reversed run inside it is not judged.
+    const q = clone(cap('rtl-reversed'));
+    const qd = q.structTrees[0].tree!.k[0] as StructNode;
+    const i = qd.k.findIndex((k) => (k as StructNode).r === 'P' && JSON.stringify(k).includes('mc2'));
+    qd.k[i] = { r: 'Div', alt: 'Hello world', k: [qd.k[i]] } as StructNode;
+    expect(classesOf(only(q))).not.toContain('reversed-rtl');
+  });
+
+  it('a structure diff that runs out of steps says so in a sentence about the structure, not the text', () => {
+    const p = synthetic(400, (i) => `w${i}`);
+    for (const h of p.heard) if (h.r === 'paragraph') h.r = 'heading';
+    const f = findFaults(p);
+    expect(f.notes).toContain(STRUCTURE_TOO_DIFFERENT);
+    expect(f.notes).not.toContain(TOO_DIFFERENT);
+    expect(STRUCTURE_TOO_DIFFERENT).toMatch(/structure/);
+    expect(findFaults(synthetic(400, (i) => `w${i}`)).notes).toEqual([]);
   });
 });
 
@@ -291,6 +453,29 @@ describe('AC-43: reversed-rtl', () => {
     expect(only(cap('good-rtl'))).toEqual([]);
   });
 
+  it('R4.1-2: a visual-order line that holds a number or a Latin word gives only the warning; a word lost from it is still one heard-differs (D-97)', () => {
+    const mixed = (stored: string, heard: string) => {
+      const p = clone(cap('rtl-reversed'));
+      p.runs.find((r) => r.text === 'םלוע םולש')!.text = stored;
+      p.heard.find((h) => h.n === 'שלום עולם')!.n = heard;
+      return only(p).map((x) => [x.class, x.severity, x.heard, x.intended]);
+    };
+    expect(mixed('םלוע 2024 םולש', 'שלום 2024 עולם')).toEqual([['reversed-rtl', 'warning', 'שלום 2024 עולם', 'םלוע 2024 םולש']]);
+    expect(mixed('םלוע Acme םולש', 'שלום Acme עולם')).toEqual([['reversed-rtl', 'warning', 'שלום Acme עולם', 'םלוע Acme םולש']]);
+    expect(mixed('םלוע 2024 ₪ םולש', 'שלום ₪ 2024 עולם')).toEqual([['reversed-rtl', 'warning', 'שלום ₪ 2024 עולם', 'םלוע 2024 ₪ םולש']]);
+    // What the old code got right, kept: a word lost from such a line is one counted difference, beside the warning.
+    // The span is one unit, so the difference names the whole span (D-97).
+    expect(mixed('םלוע 2024 םולש', 'שלום 2024')).toEqual([
+      ['reversed-rtl', 'warning', '', 'םלוע 2024 םולש'],
+      ['heard-differs', 'error', 'שלום 2024', 'םלוע 2024 םולש'],
+    ]);
+    expect(mixed('םלוע Acme םולש', 'שלום Acme')).toHaveLength(2);
+    // A number heard where the file has another is a difference too: digits are kept as they are in the key.
+    expect(mixed('םלוע 2024 םולש', 'שלום 2025 עולם').map((x) => x[0])).toEqual(['reversed-rtl', 'heard-differs']);
+    for (const n of ['good-rtl', 'lang-span', 'good-multilang']) expect(only(cap(n)), n).toEqual([]);
+    expect(classesOf(only(cap('rtl-reversed')))).toEqual(['reversed-rtl']);
+  });
+
   it('judges order inside one show-text string from the letters that only end (or only start) a word', () => {
     expect(storedVisually('םלוע םולש')).toBe(true);
     expect(storedVisually('שלום עולם')).toBe(false);
@@ -300,6 +485,15 @@ describe('AC-43: reversed-rtl', () => {
     expect(storedVisually('باتكلا')).toBe(true); // الكتاب reversed
     expect(storedVisually('الكتاب')).toBe(false);
     expect(storedVisually('Hello')).toBe(false);
+  });
+
+  it('R4.1-6: judges Arabic stored as presentation forms and Hebrew with points, in both orders, as their plain letters', () => {
+    // المكتبة (the library) as presentation forms (U+FE8D … U+FE94), and שלום (peace) with points.
+    expect(storedVisually('ﺔﺒﺘﻜﻤﻟﺍ')).toBe(true);
+    expect(storedVisually('ﺍﻟﻤﻜﺘﺒﺔ')).toBe(false);
+    expect(storedVisually('םוֹלשָׁ')).toBe(true);
+    expect(storedVisually('שָׁלוֹם')).toBe(false);
+    expect(storedVisually('ﺔﺒﺘﻜﻤﻟﺍ'.normalize('NFKC'))).toBe(true);
   });
 
   it('skips runs inside ReversedChars and runs under an element with alt (ActualText) that is not a Figure', () => {
@@ -384,9 +578,36 @@ describe('AC-47: known-good files', () => {
     expect(classesOf(only(cap('roles')))).toEqual(['missing-alt']);
   });
 
-  it('a PDF with no tags has nothing to compare', () => {
+  it('a PDF with no tags has nothing to compare: faults are null, not an empty list, and no note is added (the report says it once; R4.1-4)', () => {
     const p = { ...clone(cap('basic')), tagged: false };
-    expect(findFaults(p)).toMatchObject({ faults: [], notes: [NO_TAGS_TO_COMPARE] });
+    expect(findFaults(p)).toMatchObject({ faults: null, notes: [] });
+    expect(NO_TAGS_TO_COMPARE).toMatch(/no tags/);
+  });
+});
+
+describe('R4.1-3: names that are also object properties', () => {
+  it('constructor, __proto__ and toString as a language, a structure type or a heard role neither throw nor give a fault (D-98)', () => {
+    for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      const asLang = clone(cap('basic'));
+      (asLang.structTrees[0].tree!.k[0] as StructNode).lang = name;
+      expect(() => buildResult(asLang, buildTranscript(asLang), 'x.pdf'), `lang ${name}`).not.toThrow();
+      expect(classesOf(only(asLang)), `lang ${name}`).toEqual([]);
+      expect(scriptsOfLanguage(name), name).toBeNull();
+      expect(scriptsOfLanguage(`${name}-Latn`), name).toEqual(['Latin']);
+
+      const asRole = clone(cap('basic'));
+      const p = (asRole.structTrees[0].tree!.k[0] as StructNode).k.find((k) => (k as StructNode).r === 'P') as StructNode;
+      p.r = name;
+      expect(ariaRole({ r: name, k: [] }, []), name).toBeNull();
+      const f = only(asRole);
+      expect(f.every((x) => typeof x.intended === 'string' && typeof x.heard === 'string'), `role ${name}`).toBe(true);
+      expect(classesOf(f).filter((c) => c !== 'heard-differs'), `role ${name}`).toEqual([]);
+
+      const heardRole = clone(cap('basic'));
+      heardRole.heard.find((h) => h.r === 'paragraph')!.r = name;
+      expect(() => buildTranscript(heardRole), `heard role ${name}`).not.toThrow();
+      expect(() => buildResult(heardRole, buildTranscript(heardRole), 'x.pdf'), `heard role ${name}`).not.toThrow();
+    }
   });
 });
 
@@ -470,7 +691,7 @@ describe('the whole pass grows linearly with the input (compared at two sizes, n
     };
     const small = make(1200);
     const large = make(4800);
-    const fs1 = findFaults(small).faults;
+    const fs1 = findFaults(small).faults ?? [];
     expect(fs1.filter((f) => f.class === 'heard-differs').length).toBeGreaterThan(300);
     expect(fs1.filter((f) => f.class === 'language').length).toBeGreaterThan(300);
     best(small);
@@ -487,6 +708,16 @@ describe('words', () => {
     expect(rtlKey('ab')).toBe('ab');
     expect(clip('abc', 60)).toBe('abc');
     expect(firstWords('one two three four five')).toBe('one two three four');
+  });
+
+  it('D-97: a span runs from a right-to-left word to the last one of its segment, taking digits and Latin words between; never across segments', () => {
+    const t = (s: string, segs?: number[]) => tokens(words(s), segs).map((x) => x.text);
+    expect(t('a שלום 2024 עולם b')).toEqual(['a', 'שלום 2024 עולם', 'b']);
+    expect(t('שלום 2024')).toEqual(['שלום', '2024']);
+    expect(tokens(words('םלוע 2024 םולש'))[0].key).toBe(tokens(words('שלום 2024 עולם'))[0].key);
+    expect(tokens(words('םלוע 2024 םולש'))[0].key).not.toBe(tokens(words('שלום 2025 עולם'))[0].key);
+    expect(t('שלום x עולם', [0, 0, 1])).toEqual(['שלום', 'x', 'עולם']);
+    expect(t('שלום עולם', [0, 1])).toEqual(['שלום', 'עולם']);
   });
 });
 
@@ -518,6 +749,32 @@ function synthetic(n: number, text: (i: number) => string, heardText = text, per
     structTrees.push({ p: pg, tree: { r: 'Root', k: [{ r: 'Document', lang: 'en', k }] } });
   }
   return { ...base, heard, runs, structTrees, file: { ...base.file, pages, pagesRead: pages } };
+}
+
+/** Splits each heard paragraph of a synthetic() capture into two text-layer lines, as pdf.js does for a paragraph of two lines. */
+function twoLinesEach(p: Payload): Payload {
+  const heard: HeardRecord[] = [];
+  const root = new Map<number, HeardRecord>();
+  for (const h of p.heard) {
+    if (h.r === 'StaticText' || h.r === 'generic') continue;
+    const copy = h.r === 'RootWebArea' ? { ...h, c: [] } : h;
+    if (h.r === 'RootWebArea') root.set(h.p, copy);
+    heard.push(copy);
+  }
+  for (const h of p.heard) {
+    if (h.r === 'RootWebArea') for (const c of h.c) if (c.startsWith('e')) root.get(h.p)!.c.push(c);
+  }
+  for (const h of p.heard) {
+    if (h.r !== 'StaticText') continue;
+    const ws = (h.n ?? '').split(' ');
+    const halves = [ws.slice(0, Math.ceil(ws.length / 2)), ws.slice(Math.ceil(ws.length / 2))];
+    halves.forEach((part, k) => {
+      const id = `${h.i}-${k}`;
+      heard.push({ p: h.p, i: `g${id}`, r: 'generic', c: [id] }, { p: h.p, i: id, r: 'StaticText', n: part.join(' '), c: [] });
+      root.get(h.p)!.c.push(`g${id}`);
+    });
+  }
+  return { ...p, heard };
 }
 
 /** Adds a heard text block to page 1 of a capture. */

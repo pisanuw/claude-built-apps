@@ -20,7 +20,7 @@
  */
 import type { HeardRecord, Payload, Run, StructNode } from './payload';
 import { renderItem, structureItems, topLanguage, type Line, type Page, type StructItem } from './transcript';
-import { normalise, words as wordsOf } from './words';
+import { normalise, own, words as wordsOf } from './words';
 
 /** One structure element, as the fault classes need it. */
 export interface Element {
@@ -56,11 +56,12 @@ export interface Element {
   heading: string | null;
 }
 
-/** A word of the intended text, with its page and the announced element it belongs to. */
+/** A word of the intended text, with its page, the announced element it belongs to and its segment (one show-text string, or one `alt`). */
 export interface IntendedWord {
   text: string;
   page: number;
   unit: string;
+  seg: number;
 }
 
 export interface Intended {
@@ -92,7 +93,7 @@ const HEADING = /^H(\d+)$/;
 /** The ARIA role pdf.js gives a structure element, as its struct tree layer decides it. */
 export function ariaRole(node: StructNode, parents: StructNode[]): string | null {
   if (HEADING.test(node.r)) return 'heading';
-  let role = PDF_TO_ARIA[node.r] ?? null;
+  let role = own(PDF_TO_ARIA, node.r) ?? null;
   if (node.r === 'TH') {
     if (node.scope === 'Row') role = 'rowheader';
     else if (node.scope === 'Column') role = 'columnheader';
@@ -122,7 +123,9 @@ export function buildIntended(payload: Pick<Payload, 'structTrees' | 'runs'>): I
     if (list) list.push(r);
     else runsAt.set(key, [r]);
   }
+  // Runs of one id are joined with a space: the payload has no glyph positions to tell a split word from two words (D-100).
   const runText = (page: number, mcid: number) => (runsAt.get(`${page}:${mcid}`) ?? []).map((r) => r.text).join(' ');
+  let seg = 0;
 
   const elements: Element[] = [];
   const byId = new Map<string, Element>();
@@ -203,20 +206,24 @@ export function buildIntended(payload: Pick<Payload, 'structTrees' | 'runs'>): I
       el.text = replaced(el) ? normalise(el.alt ?? '') : normalise(text.join(' '));
     }
     // Pass 3: the second projection (words in tree order) and the nearest heading.
-    type Work = { node: StructNode; el: Element } | { ws: string[]; unit: string };
+    type Work = { node: StructNode; el: Element } | { ws: string[][]; unit: string };
     const kidsOf = new Map(order.map((o) => [o.el.id, o]));
     const walk: Work[] = [order[0]];
     while (walk.length) {
       const w = walk.pop()!;
       if ('ws' in w) {
-        for (const x of w.ws) words.push({ text: x, page: p, unit: w.unit });
+        for (const run of w.ws) {
+          seg++;
+          for (const x of run) words.push({ text: x, page: p, unit: w.unit, seg });
+        }
         continue;
       }
       const { node, el } = w;
       el.heading = heading;
       if (el.aria === 'heading' && el.text) heading = el.text;
       if (replaced(el)) {
-        for (const x of wordsOf(el.alt ?? '')) words.push({ text: x, page: p, unit: el.unit });
+        seg++;
+        for (const x of wordsOf(el.alt ?? '')) words.push({ text: x, page: p, unit: el.unit, seg });
         continue;
       }
       const todo: Work[] = [];
@@ -226,7 +233,7 @@ export function buildIntended(payload: Pick<Payload, 'structTrees' | 'runs'>): I
         if (isElement(k)) todo.push(kidsOf.get(el.kids[kid++])!);
         else if (k.t === 'content') {
           const m = mcidOf(k.id);
-          if (m !== null) todo.push({ ws: wordsOf(runText(p, m)), unit: el.unit });
+          if (m !== null) todo.push({ ws: (runsAt.get(`${p}:${m}`) ?? []).map((r) => wordsOf(r.text)), unit: el.unit });
         }
       }
       for (let j = todo.length - 1; j >= 0; j--) walk.push(todo[j]);

@@ -2,12 +2,15 @@
  * Words and scripts for the diff and the fault classes (milestone 4). Pure:
  * no DOM.
  *
- * Text is compared in words, whitespace collapsed (AC-40). A run of words in a
- * right-to-left script (Hebrew or Arabic) is one token whose key is the same
- * whether the run is in logical or in visual order: pdf.js's text layer puts
- * such a run in logical order, while the file may store it in visual order;
- * whether the file stores it the wrong way round is the `reversed-rtl` file
- * fault's question, not a reading difference (DECISIONS.md D-82).
+ * Text is compared in words, whitespace collapsed (AC-40). A span of words
+ * that begins and ends with a word in a right-to-left script (Hebrew or
+ * Arabic), with the numbers, punctuation and other words between them, inside
+ * one segment (one heard line, one show-text string), is one token whose key
+ * is the same whether the span is in logical or in visual order: pdf.js's text
+ * layer puts such a span in logical order and keeps digits left to right,
+ * while the file may store it in visual order; whether the file stores it the
+ * wrong way round is the `reversed-rtl` file fault's question, not a reading
+ * difference (DECISIONS.md D-82, D-97).
  */
 
 /** Hebrew (U+0590 to U+05FF) and Arabic (U+0600 to U+06FF, U+0750 to U+077F, U+08A0 to U+08FF, presentation forms) letters. */
@@ -29,6 +32,11 @@ export function words(s: string): string[] {
 
 const reverse = (s: string) => [...s].reverse().join('');
 
+/** A table's own entry for a key, never one inherited from Object (`constructor`, `__proto__`, `toString`; R4.1-3). */
+export function own<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
 /** The key of a right-to-left run: the same for the run and the run reversed character by character. */
 export function rtlKey(run: string): string {
   const r = reverse(run);
@@ -43,15 +51,32 @@ export interface Token {
   to: number;
 }
 
-/** Tokens of a list of words: consecutive right-to-left words become one token (see above). */
-export function tokens(ws: string[]): Token[] {
+/** The key of a right-to-left span: its words' keys (each the same in either order), sorted, so the span's two orders match. */
+export function spanKey(ws: string[]): string {
+  return `\u0001${ws.map((w) => (isRtlWord(w) ? rtlKey(w) : w)).sort().join(' ')}`;
+}
+
+/**
+ * Tokens of a list of words (see above). `segs`, when given, holds each word's
+ * segment; a right-to-left span never crosses a segment's end. Linear: each
+ * span ends at the last right-to-left word of its segment.
+ */
+export function tokens(ws: string[], segs?: readonly number[]): Token[] {
   const out: Token[] = [];
+  const seg = (i: number) => (segs ? segs[i] : 0);
+  // The last right-to-left word of each segment, found from the end.
+  const lastRtl = new Array<number>(ws.length).fill(-1);
+  let last = -1;
+  for (let i = ws.length - 1; i >= 0; i--) {
+    if (i === ws.length - 1 || seg(i) !== seg(i + 1)) last = -1;
+    if (last < 0 && isRtlWord(ws[i])) last = i;
+    lastRtl[i] = last;
+  }
   for (let i = 0; i < ws.length; ) {
     if (isRtlWord(ws[i])) {
-      let j = i;
-      while (j + 1 < ws.length && isRtlWord(ws[j + 1])) j++;
-      const text = ws.slice(i, j + 1).join(' ');
-      out.push({ key: `\u0001${rtlKey(text)}`, text, from: i, to: j });
+      const j = lastRtl[i];
+      const span = ws.slice(i, j + 1);
+      out.push({ key: spanKey(span), text: span.join(' '), from: i, to: j });
       i = j + 1;
     } else {
       out.push({ key: ws[i], text: ws[i], from: i, to: i });
@@ -126,8 +151,8 @@ export function scriptsOfLanguage(tag: string): Script[] | null {
   const sub = parts.slice(1).find((p) => /^[A-Za-z]{4}$/.test(p));
   if (sub) {
     const map: Record<string, Script> = { latn: 'Latin', arab: 'Arabic', hebr: 'Hebrew', cyrl: 'Cyrillic', grek: 'Greek', hans: 'Han', hant: 'Han', deva: 'Devanagari', thai: 'Thai' };
-    const s = map[sub.toLowerCase()];
+    const s = own(map, sub.toLowerCase());
     return s ? [s] : null;
   }
-  return LANG_SCRIPTS[parts[0].toLowerCase()] ?? null;
+  return own(LANG_SCRIPTS, parts[0].toLowerCase()) ?? null;
 }

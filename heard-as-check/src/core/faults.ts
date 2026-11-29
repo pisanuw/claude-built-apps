@@ -17,8 +17,8 @@
  * (AC-38). Keys never hold a page (AC-48).
  */
 import classes from './data/fault-classes.json';
-import { COMPARED_NOTE, cutLists, diff, hunks, type Hunk } from './diff';
-import { buildIntended, type Element, type Intended } from './intended';
+import { COMPARED_NOTE, diff, hunks, MAX_COMPARED, type Hunk } from './diff';
+import { buildIntended, type Element, type Intended, type IntendedWord } from './intended';
 import type { Payload, Run } from './payload';
 import { pagesOf, renderItem, structureItems, textLines, type StructItem } from './transcript';
 import { clip, firstWords, normalise, scriptOf, scriptsOfLanguage, tokens, words, type Token } from './words';
@@ -63,15 +63,22 @@ export interface Fault {
 
 export interface Findings {
   intended: Intended;
-  faults: Fault[];
+  /** Null for a PDF with no tags: there is no intended reading to compare (R4.1-4). */
+  faults: Fault[] | null;
   /** Sentences about the comparison itself (a cut, a comparison that ran out of steps, no tags). */
   notes: string[];
 }
 
 /** The note when there is nothing to compare. */
 export const NO_TAGS_TO_COMPARE = 'This PDF has no tags, so there is no intended reading to compare with what is heard.';
-/** The note when a diff ran out of steps (D-81). */
+/** The note when a text comparison ran out of steps (D-81). */
 export const TOO_DIFFERENT = 'The heard text differs too much from the intended text to compare word by word; the rest is one difference.';
+/** The note when a structure comparison ran out of steps (R4.1-7). */
+export const STRUCTURE_TOO_DIFFERENT = 'The heard structure differs too much from the structure tree to compare element by element; the rest is one difference.';
+/** The note when the first page alone has more than 5000 lines (AC-38, D-96). */
+export const FIRST_PAGE_TOO_LONG = 'The first page has more than 5000 lines; its reading was not compared.';
+/** The note when a page's heard text could not be matched to the file's strings within the budget (R4.1-5, D-83). */
+export const alignNote = (page: number) => `On page ${page} the heard text could not be matched to the file's text strings, so untagged text was not checked there.`;
 
 /** The part of a key that stands for an element: the first 60 characters of its normalised text (AC-48). */
 const keyText = (s: string) => [...normalise(s)].slice(0, 60).join('');
@@ -110,6 +117,8 @@ interface HeardWord {
   text: string;
   page: number;
   line: string;
+  /** The heard line's index: a right-to-left span never crosses it. */
+  seg: number;
 }
 
 interface Heard {
@@ -187,16 +196,36 @@ const shapesOf = (structure: { page: number; items: StructItem[] }[]): Shape[] =
 
 type Category = 'owned' | 'artifact' | 'untagged' | 'orphan';
 
-interface RunWord {
-  text: string;
-  run: number;
-}
-
 const isArtifact = (r: Run) => r.tag === 'Artifact' || r.tags.includes('Artifact');
 
-/** The heard words of a list of text lines, with their page and line. */
+/** The heard words of a list of text lines, with their page, line and segment. */
 function heardWords(lines: { page: number; text: string }[]): HeardWord[] {
-  return lines.flatMap((l) => words(l.text).map((w) => ({ text: w, page: l.page, line: l.text })));
+  return lines.flatMap((l, k) => words(l.text).map((w) => ({ text: w, page: l.page, line: l.text, seg: k })));
+}
+
+/** Characters of tokens' keys, spaces left out, each with its token's index: the alignment compares these (D-99). */
+function charsOf(toks: Token[]): { chars: string[]; tok: number[] } {
+  const chars: string[] = [];
+  const tok: number[] = [];
+  toks.forEach((t, k) => {
+    for (const c of t.key) {
+      if (c === ' ') continue;
+      chars.push(c);
+      tok.push(k);
+    }
+  });
+  return { chars, tok };
+}
+
+/**
+ * Cuts the compared lists at a page that all of them reach in full (AC-38, R4.1-1): the heard lines and
+ * the intended blocks are different units, so a cut at 5000 entries each would land on different pages.
+ * Returns the last page kept (Infinity when nothing is cut), or 0 when not even the first page fits.
+ */
+function lastWholePage(lists: readonly (readonly { page: number }[])[]): number {
+  let last = Infinity;
+  for (const l of lists) if (l.length > MAX_COMPARED) last = Math.min(last, l[MAX_COMPARED].page - 1);
+  return last;
 }
 
 // ---- The whole check --------------------------------------------------------------
@@ -205,47 +234,89 @@ function heardWords(lines: { page: number; text: string }[]): HeardWord[] {
 export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'runs' | 'file' | 'tagged' | 'structCut'>): Findings {
   const intended = buildIntended(payload);
   const notes: string[] = [];
-  if (!payload.tagged) return { intended, faults: [], notes: [NO_TAGS_TO_COMPARE] };
+  if (!payload.tagged) return { intended, faults: null, notes };
   const heard = heardSide(payload);
   const faults: Fault[] = [];
 
-  // AC-38: each compared list is cut at 5000 lines.
+  // AC-38: the compared lists are cut at the last page that every one of them reaches within 5000 lines.
   const iBlocks = blocksOf(intended);
-  const sh = cutLists(shapesOf(heard.structure), shapesOf(intended.structure));
-  const tx = cutLists(heard.lines, iBlocks);
-  if (sh.cut || tx.cut) notes.push(COMPARED_NOTE);
+  const lists = { hs: shapesOf(heard.structure), is: shapesOf(intended.structure), hl: heard.lines, ib: iBlocks };
+  const keepUpTo = lastWholePage([lists.hs, lists.is, lists.hl, lists.ib]);
+  if (keepUpTo !== Infinity) notes.push(keepUpTo >= 1 ? COMPARED_NOTE : FIRST_PAGE_TOO_LONG);
+  const upTo = <T extends { page: number }>(l: T[]) => (keepUpTo === Infinity ? l : l.filter((x) => x.page <= keepUpTo));
+  const sh = { a: upTo(lists.hs), b: upTo(lists.is) };
+  const tx = { a: upTo(lists.hl), b: upTo(lists.ib) };
 
-  // ---- Heard words against every run's words, page by page: which heard words are artifacts or untagged text.
+  // ---- Heard text against the file's strings, page by page (D-83, D-99): first against the strings the structure
+  // tree owns, then what is left against the other strings (artifacts, untagged text, ids the tree does not reach).
+  // Heard words that only the second step pairs leave the comparison; an untagged string whose text is heard there
+  // is untagged content. Compared in characters without spaces, so a word split over several strings still pairs.
   const owned = intended.owned;
   const category = (r: Run): Category => (isArtifact(r) ? 'artifact' : r.mcid === null ? 'untagged' : owned.get(r.p)?.has(r.mcid) ? 'owned' : 'orphan');
   const hWords = heardWords(tx.a);
   const keep = new Array<boolean>(hWords.length).fill(true);
   const runHeard = new Array<boolean>(payload.runs.length).fill(false);
-  // Grouped by page once, so the whole pass stays linear in the input.
   const hByPage = new Map<number, number[]>();
   hWords.forEach((w, i) => {
     const list = hByPage.get(w.page);
     if (list) list.push(i);
     else hByPage.set(w.page, [i]);
   });
-  const rByPage = new Map<number, RunWord[]>();
+  const rByPage = new Map<number, number[]>();
   payload.runs.forEach((r, ri) => {
     if (!hByPage.has(r.p)) return;
-    const list = rByPage.get(r.p) ?? [];
-    rByPage.set(r.p, list);
-    for (const w of words(r.text)) list.push({ text: w, run: ri });
+    const list = rByPage.get(r.p);
+    if (list) list.push(ri);
+    else rByPage.set(r.p, [ri]);
   });
   for (const [p, hIdx] of hByPage) {
-    const rWords = rByPage.get(p) ?? [];
-    const hT = tokens(hIdx.map((i) => hWords[i].text));
-    const rT = tokens(rWords.map((w) => w.text));
-    const d = diff(hT.map((t) => t.key), rT.map((t) => t.key));
-    for (const [a, b] of d.pairs) {
-      const run = rWords[rT[b].from].run;
-      const cat = category(payload.runs[run]);
-      if (cat === 'owned') continue;
-      if (cat === 'untagged' || cat === 'orphan') for (let k = rT[b].from; k <= rT[b].to; k++) runHeard[rWords[k].run] = true;
-      for (let k = hT[a].from; k <= hT[a].to; k++) keep[hIdx[k]] = false;
+    const hT = tokens(hIdx.map((i) => hWords[i].text), hIdx.map((i) => hWords[i].seg));
+    const h = charsOf(hT);
+    const side = (want: (c: Category) => boolean) => {
+      const ws: string[] = [];
+      const segs: number[] = [];
+      const run: number[] = [];
+      for (const ri of rByPage.get(p) ?? []) {
+        if (!want(category(payload.runs[ri]))) continue;
+        for (const w of words(payload.runs[ri].text)) {
+          ws.push(w);
+          segs.push(ri);
+          run.push(ri);
+        }
+      }
+      const toks = tokens(ws, segs);
+      return { toks, chars: charsOf(toks), run };
+    };
+    const ownedSide = side((c) => c === 'owned');
+    const first = diff(h.chars, ownedSide.chars.chars);
+    const pairedFirst = new Array<boolean>(h.chars.length).fill(false);
+    for (const [a] of first.pairs) pairedFirst[a] = true;
+    const left: number[] = [];
+    pairedFirst.forEach((done, k) => !done && left.push(k));
+    const other = side((c) => c !== 'owned');
+    const second = diff(left.map((k) => h.chars[k]), other.chars.chars);
+    if (!first.exact || !second.exact) notes.push(alignNote(p));
+    const pairedSecond = new Array<boolean>(h.chars.length).fill(false);
+    const runChars = new Map<number, number>();
+    for (const [a, b] of second.pairs) {
+      pairedSecond[left[a]] = true;
+      const ri = other.run[other.toks[other.chars.tok[b]].from];
+      runChars.set(ri, (runChars.get(ri) ?? 0) + 1);
+    }
+    // A heard token leaves the comparison when every character of it was paired in the second step.
+    const all = new Array<boolean>(hT.length).fill(true);
+    const any = new Array<boolean>(hT.length).fill(false);
+    h.tok.forEach((t, k) => {
+      if (!pairedSecond[k]) all[t] = false;
+      else any[t] = true;
+    });
+    hT.forEach((t, k) => {
+      if (any[k] && all[k]) for (let w = t.from; w <= t.to; w++) keep[hIdx[w]] = false;
+    });
+    // An untagged string is heard when at least half of its characters were paired.
+    for (const [ri, n] of runChars) {
+      const size = payload.runs[ri].text.replace(/\s+/g, '').length;
+      if (n * 2 >= size) runHeard[ri] = true;
     }
   }
 
@@ -347,7 +418,7 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
     const a = shH.get(p) ?? [];
     const b = shI.get(p) ?? [];
     const shapeDiff = diff(a.map((s) => s.key), b.map((s) => s.key));
-    if (!shapeDiff.exact) notes.push(TOO_DIFFERENT);
+    if (!shapeDiff.exact) notes.push(STRUCTURE_TOO_DIFFERENT);
     for (const h of hunks(shapeDiff.pairs, a.length, b.length)) {
       const hs = a.slice(h.aFrom, h.aTo);
       const is = b.slice(h.bFrom, h.bTo);
@@ -375,12 +446,12 @@ function byPage<T extends { page: number }>(list: readonly T[]): Map<number, T[]
 }
 
 /** The intended text in blocks: consecutive words of one announced element on one page (a block is a "line" for the cut of AC-38). */
-function blocksOf(intended: Intended): { page: number; unit: string; words: { text: string; page: number }[] }[] {
-  const out: { page: number; unit: string; words: { text: string; page: number }[] }[] = [];
+function blocksOf(intended: Intended): { page: number; unit: string; words: IntendedWord[] }[] {
+  const out: { page: number; unit: string; words: IntendedWord[] }[] = [];
   for (const w of intended.words) {
     const last = out[out.length - 1];
-    if (last && last.unit === w.unit && last.page === w.page) last.words.push({ text: w.text, page: w.page });
-    else out.push({ page: w.page, unit: w.unit, words: [{ text: w.text, page: w.page }] });
+    if (last && last.unit === w.unit && last.page === w.page) last.words.push(w);
+    else out.push({ page: w.page, unit: w.unit, words: [w] });
   }
   return out;
 }
@@ -478,7 +549,10 @@ export function tableProblem(intended: Intended, table: Element): string | null 
 export function storedVisually(text: string): boolean {
   let visual = 0;
   let logical = 0;
-  for (const w of text.match(/[א-ת]{2,}|[ؠ-ي]{2,}/gu) ?? []) {
+  // Presentation forms (often stored for Arabic) read as their base letters, and points and other marks
+  // (Hebrew niqqud, Arabic harakat) are dropped, so that they neither hide a word nor split it (R4.1-6).
+  const letters = text.normalize('NFKC').replace(/\p{Mn}/gu, '');
+  for (const w of letters.match(/[א-ת]{2,}|[ؠ-ي]{2,}/gu) ?? []) {
     const first = w[0];
     const last = w[w.length - 1];
     if (/[ךםןףץ]/u.test(first)) visual++;
@@ -493,17 +567,19 @@ export function storedVisually(text: string): boolean {
 }
 
 /**
- * The heard text against the intended text: one fault per changed block; a
- * block of the intended text that is heard elsewhere, word for word, is one
- * `reading-order` fault naming the first words of the two blocks and their
- * pages (AC-39); a change only in spacing is none (D-81). One page at a time:
- * every word here is on `page`.
+ * The heard text against the intended text, one page at a time (every word
+ * here is on `page`). A block of the intended text that is heard elsewhere,
+ * word for word, is one `reading-order` fault naming the first words of the
+ * two blocks and their pages (AC-39). Every other changed block is compared
+ * again in characters without spaces, and only the words whose characters
+ * differ make a `heard-differs` fault: a change only in spacing is none, and a
+ * page whose strings split words (a glyph per string) still shows only what
+ * differs (D-81, D-99).
  */
-function textDifferences(heard: HeardWord[], intended: { text: string; page: number }[], notes: string[], page: number): Fault[] {
-  const hT = tokens(heard.map((w) => w.text));
-  const iT = tokens(intended.map((w) => w.text));
+function textDifferences(heard: HeardWord[], intended: { text: string; page: number; seg: number }[], notes: string[], page: number): Fault[] {
+  const hT = tokens(heard.map((w) => w.text), heard.map((w) => w.seg));
+  const iT = tokens(intended.map((w) => w.text), intended.map((w) => w.seg));
   const d = diff(hT.map((t) => t.key), iT.map((t) => t.key));
-  if (!d.exact) notes.push(TOO_DIFFERENT);
   const all = hunks(d.pairs, hT.length, iT.length).filter((h) => !spacingOnly(h, hT, iT));
   const sameKeys = (a: Token[], b: Token[]) => a.length > 0 && a.length === b.length && a.every((t, i) => t.key === b[i].key);
   // The heard parts of the hunks, by their keys, so each deleted part finds its moved copy in one look-up.
@@ -542,9 +618,11 @@ function textDifferences(heard: HeardWord[], intended: { text: string; page: num
     return lo < d.pairs.length ? d.pairs[lo][1] : iT.length;
   };
   const out: Fault[] = [];
+  const differs = (hs: Token[], is: Token[]) => {
+    for (const r of refine(hs, is, notes)) out.push(fault('heard-differs', 'text', text(r.is) || text(r.hs), page, text(r.hs), text(r.is)));
+  };
   all.forEach((h, i) => {
     const move = moves.get(i);
-    const wasIns = insOf.has(i);
     const hs = hT.slice(h.aFrom, h.aTo);
     const is = iT.slice(h.bFrom, h.bTo);
     if (move) {
@@ -559,16 +637,49 @@ function textDifferences(heard: HeardWord[], intended: { text: string; page: num
       const intendedOrder = later ? [a, b] : [b, a];
       out.push(fault('reading-order', 'text', moved, a.page, heardOrder.map((x) => x.words).join(' … '), intendedOrder.map((x) => x.words).join(' … '), { blocks: heardOrder }));
       // What else changed in the same place.
-      if (h.aTo > h.aFrom) out.push(fault('heard-differs', 'text', text(hs), page, text(hs), ''));
+      if (hs.length) differs(hs, []);
       return;
     }
-    if (wasIns) {
-      if (is.length) out.push(fault('heard-differs', 'text', text(is), page, '', text(is)));
+    if (insOf.has(i)) {
+      if (is.length) differs([], is);
       return;
     }
-    out.push(fault('heard-differs', 'text', text(is) || text(hs), page, text(hs), text(is)));
+    differs(hs, is);
   });
   return out;
+}
+
+/**
+ * The parts of a changed block whose characters differ, each widened to whole
+ * tokens on both sides. When even this comparison runs out of steps, the
+ * block is one difference and the result says so.
+ */
+function refine(hs: Token[], is: Token[], notes: string[]): { hs: Token[]; is: Token[] }[] {
+  if (!hs.length || !is.length) return [{ hs, is }];
+  const a = charsOf(hs);
+  const b = charsOf(is);
+  const d = diff(a.chars, b.chars);
+  if (!d.exact) {
+    notes.push(TOO_DIFFERENT);
+    return [{ hs, is }];
+  }
+  // A side's token range for a character range; an empty range inside a token takes that token.
+  const range = (from: number, to: number, tok: number[], n: number): [number, number] => {
+    if (to > from) return [tok[from], tok[to - 1] + 1];
+    if (from > 0 && from < tok.length && tok[from - 1] === tok[from]) return [tok[from], tok[from] + 1];
+    const at = from < tok.length ? tok[from] : n;
+    return [at, at];
+  };
+  const parts: { h: [number, number]; i: [number, number] }[] = [];
+  for (const c of hunks(d.pairs, a.chars.length, b.chars.length)) {
+    const part = { h: range(c.aFrom, c.aTo, a.tok, hs.length), i: range(c.bFrom, c.bTo, b.tok, is.length) };
+    const last = parts[parts.length - 1];
+    if (last && (last.h[1] > part.h[0] || last.i[1] > part.i[0])) {
+      last.h[1] = Math.max(last.h[1], part.h[1]);
+      last.i[1] = Math.max(last.i[1], part.i[1]);
+    } else parts.push(part);
+  }
+  return parts.map((x) => ({ hs: hs.slice(x.h[0], x.h[1]), is: is.slice(x.i[0], x.i[1]) })).filter((x) => x.hs.length || x.is.length);
 }
 
 /** A hunk whose two sides are the same text once spaces are taken out (words split or joined differently). */
