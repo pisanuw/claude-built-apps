@@ -6,4 +6,4 @@ import { getSupabase, hasSupabase } from './lib/supabase';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('index.html needs <div id="app">');
-mount(root, { client: hasSupabase() ? getSupabase() : null });
+mount(root, { client: hasSupabase() ? getSupabase() : null, checkUrl: (import.meta.env.VITE_CHECK_URL as string | undefined) || null });

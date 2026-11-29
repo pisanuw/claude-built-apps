@@ -81,6 +81,10 @@ const isNode = (k: SNode | Leaf): k is SNode => (k as SNode).role !== undefined;
 const HEBREW_FIRST = 0x05d0;
 const HEBREW_COUNT = 27;
 const HEBREW_CODE = 160;
+/** Arabic letters U+0621 to U+064A (milestone 3, lang-span.pdf). Only a document that draws one gets these glyphs, so the earlier fixtures keep their bytes. */
+const ARABIC_FIRST = 0x0621;
+const ARABIC_COUNT = 42;
+const ARABIC_CODE = 192;
 
 /** Character code of a Unicode character in the fixture font, or an error. */
 export function codeOf(ch: string): number {
@@ -88,16 +92,19 @@ export function codeOf(ch: string): number {
   if (u >= 32 && u <= 126) return u;
   if (u >= HEBREW_FIRST && u < HEBREW_FIRST + HEBREW_COUNT) return HEBREW_CODE + (u - HEBREW_FIRST);
   if (u === 0x2022) return 127; // bullet
+  if (u >= ARABIC_FIRST && u < ARABIC_FIRST + ARABIC_COUNT) return ARABIC_CODE + (u - ARABIC_FIRST);
   throw new Error(`The fixture font has no glyph for U+${u.toString(16).toUpperCase().padStart(4, '0')}`);
 }
 
 function unicodeOf(code: number): number {
   if (code === 127) return 0x2022;
+  if (code >= ARABIC_CODE) return ARABIC_FIRST + (code - ARABIC_CODE);
   if (code >= HEBREW_CODE) return HEBREW_FIRST + (code - HEBREW_CODE);
   return code;
 }
 
-const CODES = [...Array.from({ length: 96 }, (_, i) => 32 + i), ...Array.from({ length: HEBREW_COUNT }, (_, i) => HEBREW_CODE + i)];
+const BASE_CODES = [...Array.from({ length: 96 }, (_, i) => 32 + i), ...Array.from({ length: HEBREW_COUNT }, (_, i) => HEBREW_CODE + i)];
+const ARABIC_CODES = Array.from({ length: ARABIC_COUNT }, (_, i) => ARABIC_CODE + i);
 const GLYPH_WIDTH = 600;
 
 // ---- PDF syntax helpers ---------------------------------------------------------
@@ -194,9 +201,11 @@ export function writePdf(doc: FixtureDoc): Buffer {
   };
   const x0 = () => MARGIN + col * colWidth;
 
+  let arabic = false;
   const encodeLine = (leaf: TextLeaf) => {
     const chars = [...leaf.text];
     if (leaf.visual) chars.reverse();
+    if (chars.some((c) => codeOf(c) >= ARABIC_CODE)) arabic = true;
     return `<${chars.map((c) => codeOf(c).toString(16).toUpperCase().padStart(2, '0')).join('')}>`;
   };
 
@@ -368,6 +377,7 @@ export function writePdf(doc: FixtureDoc): Buffer {
   bodies.set(METADATA, Buffer.concat([Buffer.from(`<< /Type /Metadata /Subtype /XML /Length ${xmp.length} >>\nstream\n`, 'latin1'), xmp, Buffer.from('\nendstream', 'latin1')]));
 
   // The font.
+  const CODES = arabic ? [...BASE_CODES, ...ARABIC_CODES] : BASE_CODES;
   const box = Buffer.from(`${GLYPH_WIDTH} 0 40 0 560 700 d1\n40 0 520 700 re f`, 'latin1');
   bodies.set(GLYPH_BOX, Buffer.concat([Buffer.from(`<< /Length ${box.length} >>\nstream\n`, 'latin1'), box, Buffer.from('\nendstream', 'latin1')]));
   const space = Buffer.from(`${GLYPH_WIDTH} 0 d0`, 'latin1');
@@ -562,6 +572,12 @@ const figure = (alt: string | undefined, seed: number, width = 96, height = 64, 
   kids: [{ image: { width, height, seed, drawWidth } }],
 });
 const doc = (title: string, kids: SNode[], extra: Partial<FixtureDoc> = {}): FixtureDoc => ({ title, lang: 'en', root: { role: 'Document', kids }, ...extra });
+
+/** As doc(), with the language also on the Document element (milestone 3's fixtures). */
+const docEn = (title: string, kids: SNode[]): FixtureDoc => ({ title, lang: 'en', root: { role: 'Document', lang: 'en', kids } });
+
+/** "Peace" in Arabic, logical order. */
+export const ARABIC_WORD = 'سلام';
 
 /** "Hello world" in Hebrew, logical order. */
 export const HEBREW_LINE = 'שלום עולם';
@@ -761,6 +777,51 @@ export const FIXTURES: Fixture[] = [
     name: 'many-glyphs',
     mustPass: false,
     doc: () => manyGlyphsDoc(60, MANY_GLYPHS_PER_PAGE),
+  },
+  // ---- Milestone 3 (the transcript and the recorded examples) ----
+  // Each declares its language on the Document element as well as in the catalog: payloadVersion 1 carries
+  // the structure tree's Lang, not the catalog's (DECISIONS.md D-63; HANDOFF.md, Spec issues, SI-6).
+  {
+    name: 'table-3x2',
+    mustPass: true,
+    doc: () => docEn('A table of three rows', [H(1, 'Opening hours'), table(['Day', 'Hours'], [['Monday', '9 to 5'], ['Saturday', '10 to 2']])]),
+  },
+  {
+    name: 'lang-span',
+    // The Arabic word is stored in visual order with ActualText in logical order on its Span, as good-rtl.pdf does for Hebrew.
+    mustPass: true,
+    doc: () =>
+      docEn('A word in Arabic', [
+        H(1, 'A word in Arabic'),
+        { role: 'P', kids: [t('The Arabic word'), { role: 'Span', lang: 'ar', actualText: ARABIC_WORD, kids: [{ text: ARABIC_WORD, visual: true }] }, t('means peace.')] },
+        P('End of the document.'),
+      ]),
+  },
+  {
+    name: 'multi-page',
+    mustPass: true,
+    doc: () =>
+      docEn('Three pages', [
+        H(1, 'Three pages'),
+        ...[1, 2, 3].flatMap((n): SNode[] => [H(2, `Part ${n}`, n > 1), P(`Part ${n} has one paragraph and a list.`), list([`Step ${n}.1`, `Step ${n}.2`])]),
+      ]),
+  },
+  {
+    name: 'good-table',
+    mustPass: true,
+    doc: () =>
+      docEn('Moons of the inner planets', [
+        H(1, 'Moons of the inner planets'),
+        P('How many moons each inner planet has.'),
+        table(['Planet', 'Moons'], [['Mercury', '0'], ['Venus', '0'], ['Earth', '1'], ['Mars', '2']]),
+        P('Only Earth and Mars have moons.'),
+      ]),
+  },
+  {
+    name: 'no-alt',
+    // A Figure with neither Alt nor ActualText fails PDF/UA-1 (7.3); that is the fault it shows.
+    mustPass: false,
+    doc: () => docEn('A chart without a description', [H(1, 'Visitors by month'), P('The chart below shows visitors by month.'), figure(undefined, 31), P('End of the document.')]),
   },
 ];
 

@@ -1,0 +1,46 @@
+Document language: not declared
+Structure:
+heading level 1
+paragraph
+heading level 2
+list, 3 items
+bullet
+bullet
+bullet
+end of list
+paragraph
+link: https://example.org/project
+heading level 3
+table, 3 rows, 2 columns
+column header, row 1 column 1
+column header, row 1 column 2
+row 2 column 1
+row 2 column 2
+row 3 column 1
+row 3 column 2
+end of table
+heading level 2
+figure: A bar chart of the two values
+figure, no description
+paragraph
+Text:
+Roles in a tagged PDF
+This file has one of each structure the transcript names.
+Lists and links
+•
+First item
+•
+Second item
+•
+Third item
+Read more on
+the project page
+A table
+Name
+Value
+Alpha
+1
+Beta
+2
+Figures
+End of the document.

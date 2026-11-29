@@ -1,19 +1,32 @@
 /**
- * The page of milestone 1 (SPEC section 4, Home): the promise, the
- * "Simulated" line and sign-in for a visitor; for a signed-in person, the
- * upload screen, which says "The checker is not available yet." and has no
- * upload box, because no capture service answers for this page (AC-11). The
- * page asks the capture service nothing in this milestone (DECISIONS.md D-2).
+ * The page (SPEC section 4): Home with the promise, the "Simulated" line,
+ * "See an example" (three recorded results, AC-27) and sign-in; for a
+ * signed-in person the upload screen, which shows the upload box only when
+ * the capture mount's payload version is this page's (AC-13), and the Check
+ * screen's stages in a polite live region (AC-36); then the result screen
+ * (src/ui/result.ts). A visitor's page asks the capture service nothing.
  */
 import type { User } from '@supabase/supabase-js';
 import { mountSignIn as defaultMountSignIn, onAuth as defaultOnAuth, type AuthCallback, type AuthClient } from '../lib/auth';
-import { APP_NAME, NOT_AVAILABLE, PROMISE, SIMULATED_LABEL } from '../core/text';
+import { APP_NAME, EXAMPLE_FAILED, PROMISE, READING_SHOWN, SIMULATED_LABEL } from '../core/text';
+import { checkPayload, parsePayload, UNREADABLE_RESULT } from '../core/payload';
+import { checkApi, type CheckApi } from '../lib/check';
+import { loadSample as defaultLoadSample, SAMPLES, type Sample } from '../samples';
+import { uploadScreen } from './check';
+import { resultView, type ResultDeps, type ResultInput } from './result';
 
 export interface AppDeps {
   /** The sign-in client, or null in preview mode (a build without Supabase values). */
   client: AuthClient | null;
   mountSignIn?: (el: HTMLElement, opts: { client: AuthClient }) => () => void;
   onAuth?: (callback: AuthCallback, client: AuthClient) => () => void;
+  /** The capture mount's address (VITE_CHECK_URL); none: the checker is not available. */
+  checkUrl?: string | null;
+  /** The mount's API (tests); built from checkUrl when absent. */
+  api?: CheckApi | null;
+  loadSample?: (name: string) => Promise<Sample>;
+  result?: ResultDeps;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export const PREVIEW_NOTE = 'Sign-in appears once VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are set.';
@@ -25,7 +38,7 @@ function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs:
   return e;
 }
 
-/** The signed-out card: what a visitor can do (sign in; the examples come in milestone 3). */
+/** The signed-out card: what a visitor can do. */
 export function signedOutCard(doc: Document): HTMLElement {
   const card = el(doc, 'section', { class: 'card', 'aria-labelledby': 'check-heading' });
   card.append(
@@ -36,10 +49,22 @@ export function signedOutCard(doc: Document): HTMLElement {
   return card;
 }
 
-/** The upload screen of milestone 1: no upload box while no capture service answers. */
-export function uploadScreen(doc: Document): HTMLElement {
-  const card = el(doc, 'section', { class: 'card', 'aria-labelledby': 'check-heading' });
-  card.append(el(doc, 'h2', { id: 'check-heading' }, 'Check a tagged PDF'), el(doc, 'p', { class: 'notice', role: 'status' }, NOT_AVAILABLE));
+/** "See an example": the three recorded results. */
+export function examplesCard(doc: Document, open: (name: string) => void): HTMLElement {
+  const card = el(doc, 'section', { class: 'card', 'aria-labelledby': 'examples-heading' });
+  card.append(
+    el(doc, 'h2', { id: 'examples-heading' }, 'See an example'),
+    el(doc, 'p', { class: 'muted' }, 'Results recorded from three test files. Opening one sends nothing to the checker.'),
+  );
+  const list = el(doc, 'ul', { class: 'examples' });
+  for (const s of SAMPLES) {
+    const b = el(doc, 'button', { type: 'button', class: 'secondary', 'data-sample': s.name }, s.title);
+    b.addEventListener('click', () => open(s.name));
+    const li = el(doc, 'li', {});
+    li.append(b);
+    list.append(li);
+  }
+  card.append(list);
   return card;
 }
 
@@ -52,22 +77,97 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   header.append(el(doc, 'h1', {}, APP_NAME), el(doc, 'hw-theme-toggle'), signin);
   const main = el(doc, 'main');
   const area = el(doc, 'div', { id: 'check-area' });
-  main.append(el(doc, 'p', { class: 'promise' }, PROMISE), el(doc, 'p', { class: 'label' }, SIMULATED_LABEL), area);
+  // The Check screen's words (AC-36): one polite live region, present from the start so each change is read.
+  const live = el(doc, 'p', { id: 'check-status', class: 'live', 'aria-live': 'polite', 'aria-atomic': 'true' });
+  const resultArea = el(doc, 'div', { id: 'result-area' });
+  const announce = (words: string) => {
+    live.textContent = words;
+  };
+  const api = deps.api !== undefined ? deps.api : deps.checkUrl ? checkApi(deps.checkUrl) : null;
+  const loadSample = deps.loadSample ?? defaultLoadSample;
+
+  // What the result area shows is replaced only through here: the old view's download addresses are freed (R3.1-10).
+  let dispose: () => void = () => {};
+  const replaceResult = (...nodes: Node[]) => {
+    dispose();
+    dispose = () => {};
+    resultArea.replaceChildren(...nodes);
+  };
+  const showResult = (input: ResultInput) => {
+    const view = resultView(doc, input, deps.result);
+    replaceResult(view.el);
+    dispose = view.dispose;
+    (view.el.querySelector('#result-heading') as HTMLElement | null)?.focus();
+  };
+  const showError = (words: string) => {
+    replaceResult(el(doc, 'p', { class: 'notice error', role: 'alert' }, words));
+  };
+
+  // The last thing asked for owns the result area: an example opened earlier, or one overtaken by a check's result, is not drawn (R3.1-9).
+  let ticket = 0;
+  const openSample = (name: string) => {
+    const mine = ++ticket;
+    loadSample(name)
+      .then((s) => {
+        if (mine !== ticket) return;
+        const title = SAMPLES.find((x) => x.name === name)?.title ?? name;
+        showResult({ payload: checkPayload(s.payload), fileName: s.fileName, recordedAt: s.recordedAt, title: `Example: ${title}` });
+      })
+      .catch(() => {
+        if (mine === ticket) showError(EXAMPLE_FAILED);
+      });
+  };
+
+  const onResult = (text: string, fileName: string) => {
+    ticket++;
+    try {
+      showResult({ payload: parsePayload(text), fileName });
+      announce(READING_SHOWN);
+    } catch {
+      // A result that is too large, not JSON or not payloadVersion 1's shape (PayloadError).
+      showError(UNREADABLE_RESULT);
+      announce(UNREADABLE_RESULT);
+    }
+  };
+
+  main.append(el(doc, 'p', { class: 'promise' }, PROMISE), el(doc, 'p', { class: 'label' }, SIMULATED_LABEL), area, live, examplesCard(doc, openSample), resultArea);
   root.append(header, main);
 
+  const token = async (): Promise<string | null> => {
+    if (!deps.client) return null;
+    const { data } = await deps.client.auth.getSession();
+    return data.session?.access_token ?? null;
+  };
+
   let shown: string | null | undefined;
+  let screen = new AbortController();
   const show = (user: User | null) => {
     const id = user?.id ?? null;
     // The sign-in library repeats SIGNED_IN when the tab is shown again: redraw only on a change of person.
     if (id === shown) return;
     shown = id;
-    area.replaceChildren(id ? uploadScreen(doc) : signedOutCard(doc));
+    // A check still running for the last person stops and draws nothing (R3.1-4); its job is deleted.
+    screen.abort();
+    screen = new AbortController();
+    // A result fetched for one person is not left on the page for the next (an example stays), nor the words of their check.
+    if (resultArea.querySelector('.result:not(.example), [role="alert"]')) replaceResult();
+    announce('');
+    area.replaceChildren(id ? uploadScreen(doc, { api, token, announce, onResult, sleep: deps.sleep, signal: screen.signal }) : signedOutCard(doc));
   };
 
+  // The page's clean-up stops a running check and frees the shown result's download addresses (R3.2-5).
+  // After it, nothing more is drawn: an example still loading is dropped, and the upload box goes (R3.3-3, D-110).
+  const end = () => {
+    ticket++;
+    screen.abort();
+    dispose();
+    dispose = () => {};
+    area.replaceChildren();
+  };
   if (!deps.client) {
     signin.textContent = PREVIEW_NOTE;
     show(null);
-    return () => {};
+    return end;
   }
   show(null);
   const unmountSignIn = (deps.mountSignIn ?? defaultMountSignIn)(signin, { client: deps.client });
@@ -75,5 +175,6 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   return () => {
     unsubscribe();
     unmountSignIn();
+    end();
   };
 }

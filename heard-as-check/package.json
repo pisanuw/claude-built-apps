@@ -18,7 +18,9 @@
     "lint": "eslint src test e2e",
     "e2e": "playwright test",
     "fixtures": "node test/fixtures/generate.ts",
-    "fixtures:verapdf": "node test/fixtures/verapdf.ts"
+    "fixtures:verapdf": "node test/fixtures/verapdf.ts",
+    "samples": "node test/samples/record.ts",
+    "test:image": "vitest run --config vitest.image.config.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0"

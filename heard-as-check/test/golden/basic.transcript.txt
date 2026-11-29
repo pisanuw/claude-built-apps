@@ -1,0 +1,22 @@
+Document language: not declared
+Structure:
+heading level 1
+paragraph
+table, 3 rows, 2 columns
+column header, row 1 column 1
+column header, row 1 column 2
+row 2 column 1
+row 2 column 2
+row 3 column 1
+row 3 column 2
+end of table
+figure: Chart of sales
+Text:
+Quarterly sales
+Sales by region for the third quarter.
+Region
+Sales
+North
+120
+South
+95

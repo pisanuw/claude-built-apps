@@ -1,0 +1,45 @@
+Document language: en
+Structure:
+heading level 1
+heading level 2
+paragraph
+list, 2 items
+bullet
+bullet
+end of list
+Text:
+Three pages
+Part 1
+Part 1 has one paragraph and a list.
+•
+Step 1.1
+•
+Step 1.2
+Structure:
+heading level 2
+paragraph
+list, 2 items
+bullet
+bullet
+end of list
+Text:
+Part 2
+Part 2 has one paragraph and a list.
+•
+Step 2.1
+•
+Step 2.2
+Structure:
+heading level 2
+paragraph
+list, 2 items
+bullet
+bullet
+end of list
+Text:
+Part 3
+Part 3 has one paragraph and a list.
+•
+Step 3.1
+•
+Step 3.2
