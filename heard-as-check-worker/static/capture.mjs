@@ -14,6 +14,7 @@
 // below (D-33).
 import * as pdfjsLib from './pdfjs/build/pdf.mjs';
 import * as pdfjsWorker from './pdfjs/build/pdf.worker.mjs';
+import { readRuns } from './runs.mjs';
 
 const params = new URLSearchParams(location.search);
 const MAX_PAGES = Number(params.get('maxPages') || 60);
@@ -132,22 +133,8 @@ async function renderPage(n) {
     state.structTrees.push(count(JSON.stringify({ p: n, tree: walkStruct(tree, 0, state.stats) })));
     // Part 2: the page's own content (no annotation appearances, S3-5), glyph by glyph in storage order.
     const ops = await page.getOperatorList({ annotationMode: pdfjsLib.AnnotationMode.DISABLE });
-    const stack = [];
-    const O = pdfjsLib.OPS;
-    for (let i = 0; i < ops.fnArray.length; i++) {
-      const fn = ops.fnArray[i];
-      const a = ops.argsArray[i];
-      if (fn === O.beginMarkedContentProps) stack.push({ tag: a[0], mcid: Number.isInteger(a[1]) ? a[1] : null });
-      else if (fn === O.beginMarkedContent) stack.push({ tag: a[0], mcid: null });
-      else if (fn === O.endMarkedContent) stack.pop();
-      else if (fn === O.showText || fn === O.showSpacedText || fn === O.nextLineShowText || fn === O.nextLineSetSpacingShowText) {
-        const glyphs = (fn === O.nextLineSetSpacingShowText ? a[2] : a[0]) || [];
-        const text = glyphs.map((g) => (typeof g === 'object' && g ? (g.unicode ?? '') : '')).join('');
-        const mc = [...stack].reverse().find((x) => x.mcid !== null) ?? null;
-        const tags = stack.map((x) => x.tag).filter((t) => t === 'Artifact' || t === 'ReversedChars');
-        state.runs.push(count(JSON.stringify({ p: n, mcid: mc ? mc.mcid : null, tag: mc ? mc.tag : null, tags, text })));
-      }
-    }
+    // A BMC tag arrives as a Name object, a BDC tag as a string: runs.mjs reads both by name (SI-7, D-95).
+    readRuns(ops, pdfjsLib.OPS, n, (run) => state.runs.push(count(JSON.stringify(run))));
   } catch (e) {
     if (!(e instanceof Cap)) throw e;
     state.capped = 'output';
