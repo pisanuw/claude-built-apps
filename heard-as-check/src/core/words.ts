@@ -4,13 +4,15 @@
  *
  * Text is compared in words, whitespace collapsed (AC-40). A span of words
  * that begins and ends with a word in a right-to-left script (Hebrew or
- * Arabic), with the numbers, punctuation and other words between them, inside
- * one segment (one heard line, one show-text string), is one token whose key
- * is the same whether the span is in logical or in visual order: pdf.js's text
- * layer puts such a span in logical order and keeps digits left to right,
- * while the file may store it in visual order; whether the file stores it the
- * wrong way round is the `reversed-rtl` file fault's question, not a reading
- * difference (DECISIONS.md D-82, D-97).
+ * Arabic), with at most four other words (numbers, punctuation, Latin words)
+ * in each gap, is one token whose key is the same whether the span is in
+ * logical or in visual order: pdf.js's text layer puts such a span in logical
+ * order and keeps digits left to right, while the file may store it in visual
+ * order; whether the file stores it the wrong way round is the `reversed-rtl`
+ * file fault's question, not a reading difference. The span is found from the
+ * words alone, never from where a line or a show-text string ends, so the
+ * heard side (one text-layer line) and the intended side (one or many strings)
+ * cut it in the same place (DECISIONS.md D-82, D-97, D-111).
  */
 
 /** Hebrew (U+0590 to U+05FF) and Arabic (U+0600 to U+06FF, U+0750 to U+077F, U+08A0 to U+08FF, presentation forms) letters. */
@@ -51,37 +53,43 @@ export interface Token {
   to: number;
 }
 
-/** The key of a right-to-left span: its words' keys (each the same in either order), sorted, so the span's two orders match. */
-export function spanKey(ws: string[]): string {
-  return `\u0001${ws.map((w) => (isRtlWord(w) ? rtlKey(w) : w)).sort().join(' ')}`;
-}
+/** A word's own key: a right-to-left word by `rtlKey`, any other as it is. */
+export const wordKey = (w: string): string => (isRtlWord(w) ? rtlKey(w) : w);
 
 /**
- * Tokens of a list of words (see above). `segs`, when given, holds each word's
- * segment; a right-to-left span never crosses a segment's end. Linear: each
- * span ends at the last right-to-left word of its segment.
+ * The key of a right-to-left span: its characters without spaces, sorted, so
+ * that its two orders match, and so does the same span drawn as one string,
+ * several, or one glyph per string (D-111).
  */
-export function tokens(ws: string[], segs?: readonly number[]): Token[] {
+export function spanKey(ws: string[]): string {
+  return `\u0001${[...ws.join('')].sort().join('')}`;
+}
+
+/** The most words that are not right-to-left a span takes between two right-to-left words (D-111). */
+export const MAX_BETWEEN = 4;
+
+/**
+ * Tokens of a list of words (see above). Linear: a span's end is found by one
+ * scan forward, and words after it are scanned again only up to MAX_BETWEEN.
+ */
+export function tokens(ws: string[]): Token[] {
   const out: Token[] = [];
-  const seg = (i: number) => (segs ? segs[i] : 0);
-  // The last right-to-left word of each segment, found from the end.
-  const lastRtl = new Array<number>(ws.length).fill(-1);
-  let last = -1;
-  for (let i = ws.length - 1; i >= 0; i--) {
-    if (i === ws.length - 1 || seg(i) !== seg(i + 1)) last = -1;
-    if (last < 0 && isRtlWord(ws[i])) last = i;
-    lastRtl[i] = last;
-  }
   for (let i = 0; i < ws.length; ) {
-    if (isRtlWord(ws[i])) {
-      const j = lastRtl[i];
-      const span = ws.slice(i, j + 1);
-      out.push({ key: spanKey(span), text: span.join(' '), from: i, to: j });
-      i = j + 1;
-    } else {
+    if (!isRtlWord(ws[i])) {
       out.push({ key: ws[i], text: ws[i], from: i, to: i });
       i++;
+      continue;
     }
+    let j = i;
+    for (let k = i + 1, gap = 0; k < ws.length; k++) {
+      if (isRtlWord(ws[k])) {
+        j = k;
+        gap = 0;
+      } else if (++gap > MAX_BETWEEN) break;
+    }
+    const span = ws.slice(i, j + 1);
+    out.push({ key: spanKey(span), text: span.join(' '), from: i, to: j });
+    i = j + 1;
   }
   return out;
 }

@@ -56,12 +56,11 @@ export interface Element {
   heading: string | null;
 }
 
-/** A word of the intended text, with its page, the announced element it belongs to and its segment (one show-text string, or one `alt`). */
+/** A word of the intended text, with its page and the announced element it belongs to. */
 export interface IntendedWord {
   text: string;
   page: number;
   unit: string;
-  seg: number;
 }
 
 export interface Intended {
@@ -89,6 +88,18 @@ const PDF_TO_ARIA: Record<string, string | null> = {
 const ANNOUNCED = new Set(['heading', 'paragraph', 'link', 'figure', 'list', 'listitem', 'table', 'row', 'cell', 'columnheader', 'rowheader', 'article', 'blockquote', 'note', 'caption', 'form']);
 
 const HEADING = /^H(\d+)$/;
+
+/**
+ * The level a heading is heard at (R4.2-1, D-112): pdf.js 6.5.438 writes
+ * `aria-level` only for `H<n>`, and Chromium reports a heading with no valid
+ * level (1 to 9) at level 2, the ARIA default: so `H`, `H0` and `H10` and
+ * deeper are heard at level 2.
+ */
+export function headingLevel(role: string): number {
+  const lv = HEADING.exec(role);
+  const n = lv ? Number(lv[1]) : 0;
+  return n >= 1 && n <= 9 ? n : 2;
+}
 
 /** The ARIA role pdf.js gives a structure element, as its struct tree layer decides it. */
 export function ariaRole(node: StructNode, parents: StructNode[]): string | null {
@@ -125,7 +136,6 @@ export function buildIntended(payload: Pick<Payload, 'structTrees' | 'runs'>): I
   }
   // Runs of one id are joined with a space: the payload has no glyph positions to tell a split word from two words (D-100).
   const runText = (page: number, mcid: number) => (runsAt.get(`${page}:${mcid}`) ?? []).map((r) => r.text).join(' ');
-  let seg = 0;
 
   const elements: Element[] = [];
   const byId = new Map<string, Element>();
@@ -212,18 +222,14 @@ export function buildIntended(payload: Pick<Payload, 'structTrees' | 'runs'>): I
     while (walk.length) {
       const w = walk.pop()!;
       if ('ws' in w) {
-        for (const run of w.ws) {
-          seg++;
-          for (const x of run) words.push({ text: x, page: p, unit: w.unit, seg });
-        }
+        for (const run of w.ws) for (const x of run) words.push({ text: x, page: p, unit: w.unit });
         continue;
       }
       const { node, el } = w;
       el.heading = heading;
       if (el.aria === 'heading' && el.text) heading = el.text;
       if (replaced(el)) {
-        seg++;
-        for (const x of wordsOf(el.alt ?? '')) words.push({ text: x, page: p, unit: el.unit, seg });
+        for (const x of wordsOf(el.alt ?? '')) words.push({ text: x, page: p, unit: el.unit });
         continue;
       }
       const todo: Work[] = [];
@@ -243,9 +249,8 @@ export function buildIntended(payload: Pick<Payload, 'structTrees' | 'runs'>): I
     const root = `root${p}`;
     nodes.set(root, { p, i: root, r: 'RootWebArea', c: [order[0].el.id] });
     for (const { el } of order) {
-      const lv = HEADING.exec(el.role);
       const rec: HeardRecord = { p, i: el.id, r: el.aria ?? 'generic', c: el.kids, n: el.role === 'Figure' ? (el.alt ?? '') : el.unit === el.id ? el.text : '' };
-      if (lv) rec.pr = { level: Number(lv[1]) };
+      if (el.aria === 'heading') rec.pr = { level: headingLevel(el.role) };
       nodes.set(el.id, rec);
     }
     const items = structureItems(nodes, root);

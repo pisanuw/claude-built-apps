@@ -10,11 +10,11 @@ import classes from '../src/core/data/fault-classes.json';
 import quirks from '../src/core/data/quirks.json';
 import { COMPARED_NOTE, diff, hunks, STEP_FACTOR } from '../src/core/diff';
 import { CLASS_ORDER, compareFaults, FAULT_CLASSES, faultKey, findFaults, FIRST_PAGE_TOO_LONG, alignNote, MARKED_CONTENT_READ, NO_TAGS_TO_COMPARE, storedVisually, STRUCTURE_TOO_DIFFERENT, tableProblem, TOO_DIFFERENT, type Fault } from '../src/core/faults';
-import { ariaRole, buildIntended } from '../src/core/intended';
+import { ariaRole, buildIntended, headingLevel } from '../src/core/intended';
 import { buildResult } from '../src/core/report';
 import { checkPayload, type HeardRecord, type Payload, type Run, type StructNode } from '../src/core/payload';
 import { buildTranscript, pagesOf, renderItem, structureItems, transcriptText } from '../src/core/transcript';
-import { clip, firstWords, rtlKey, scriptOf, scriptsOfLanguage, tokens, words } from '../src/core/words';
+import { clip, firstWords, MAX_BETWEEN, rtlKey, scriptOf, scriptsOfLanguage, tokens, wordKey, words } from '../src/core/words';
 
 const load = (file: string): Payload => checkPayload(JSON.parse(fs.readFileSync(file, 'utf8')));
 const cap = (name: string) => load(`test/captures/${name}.json`);
@@ -168,7 +168,17 @@ describe('AC-38: the bounded diff', () => {
   it('a first page of more than 5000 lines is not compared, and says so, rather than cut part way (D-96)', () => {
     const f = findFaults(synthetic(5001, (i) => `w${i}`));
     expect(f).toMatchObject({ faults: [], notes: [FIRST_PAGE_TOO_LONG] });
-    expect(FIRST_PAGE_TOO_LONG).toBe('The first page has more than 5000 lines; its reading was not compared.');
+    expect(FIRST_PAGE_TOO_LONG).toBe('The first page with text has more than 5000 lines; its reading was not compared.');
+  });
+
+  it('R4.2-3: when the pages before the long one hold nothing, nothing is compared and the note says so, not "Compared the first 5000 lines."', () => {
+    const p = synthetic(5001, (i) => `w${i}`);
+    for (const x of [...p.heard, ...p.runs, ...p.structTrees]) x.p = 3;
+    p.structTrees.unshift({ p: 1, tree: null }, { p: 2, tree: null });
+    p.file = { ...p.file, pages: 3, pagesRead: 3 };
+    expect(findFaults(p)).toMatchObject({ faults: [], notes: [FIRST_PAGE_TOO_LONG] });
+    // Beside it, D-96's case with something before the cut keeps "Compared the first 5000 lines.".
+    expect(findFaults(synthetic(5001, (i) => `w${i}`, undefined, 1000)).notes).toEqual([COMPARED_NOTE]);
   });
 
   it('reports two 5000-line texts that share nothing as one difference, within the budget', () => {
@@ -364,6 +374,27 @@ describe('R4.1-5: a page whose show-text strings hold one glyph each (D-99, D-10
   });
 });
 
+describe('R4.2-1: headings pdf.js gives no valid aria-level (D-112)', () => {
+  it('heading-h (structure type H) and heading-deep (H1 to H11), captured on the pinned pair, are heard at level 2 where pdf.js gives no valid level, and give no fault', () => {
+    const levels = (n: string) => cap(n).heard.filter((h) => h.r === 'heading').map((h) => h.pr?.level);
+    expect(levels('heading-h')).toEqual([2, 2]);
+    expect(levels('heading-deep')).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 2, 2]);
+    expect(only(cap('heading-h'))).toEqual([]);
+    expect(only(cap('heading-deep'))).toEqual([]);
+    expect([headingLevel('H'), headingLevel('H0'), headingLevel('H1'), headingLevel('H9'), headingLevel('H10'), headingLevel('H42')]).toEqual([2, 2, 1, 9, 2, 2]);
+  });
+
+  it('what the old code got right, kept: H1 heard at level 1 gives none, and a heading heard at another level is still one difference', () => {
+    expect(only(cap('basic'))).toEqual([]);
+    const p = clone(cap('heading-deep'));
+    p.heard.filter((h) => h.r === 'heading')[2].pr = { level: 4 };
+    expect(only(p).map((f) => [f.class, f.heard, f.intended])).toEqual([['heard-differs', 'heading level 4', 'heading level 3']]);
+    const q = clone(cap('heading-h'));
+    q.heard.filter((h) => h.r === 'heading')[0].pr = { level: 1 };
+    expect(only(q).map((f) => [f.class, f.heard, f.intended])).toEqual([['heard-differs', 'heading level 1', 'heading level 2']]);
+  });
+});
+
 describe('AC-41: untagged-content', () => {
   it('untagged-text.pdf: one untagged-content fault with that text and its page', () => {
     const f = only(cap('untagged-text'));
@@ -374,14 +405,15 @@ describe('AC-41: untagged-content', () => {
   it('D-104: untagged text is found from the file alone, whether or not it is heard (D-83\'s heard condition dropped)', () => {
     // Heard (the case D-83 found too).
     expect(only(cap('untagged-text')).map((f) => [f.class, f.heard])).toEqual([['untagged-content', '9 to 5']]);
-    // Not heard: pdf.js left it out of its text layer (drawn off the page, say). Before D-104 this was missed.
+    // Not heard: pdf.js left it out of its text layer (drawn off the page, say). Before D-104 this was missed. Its
+    // "Heard" is empty, so the page says "Nothing is heard here." rather than claim it is heard (Manager's note 1, D-115).
     const p = clone(cap('untagged-text'));
     for (const h of p.heard) if (['47', '51', '55'].includes(h.i)) h.n = '';
-    expect(only(p).filter((f) => f.class === 'untagged-content').map((f) => f.heard)).toEqual(['9 to 5']);
+    expect(only(p).filter((f) => f.class === 'untagged-content').map((f) => [f.key, f.heard])).toEqual([['untagged-content|none|9 to 5', '']]);
     // A capture made before SI-7's fix, with a BMC footer's tag lost, now reports it: such captures must be recorded again.
     const old = clone(cap('good-lists'));
     old.runs.find((r) => r.text === 'Page 1 of 1')!.tags = [];
-    expect(only(old).map((f) => [f.class, f.heard])).toEqual([['untagged-content', 'Page 1 of 1']]);
+    expect(only(old).map((f) => [f.key, f.heard])).toEqual([['untagged-content|none|Page 1 of 1', '']]);
   });
 
   it('clips the text at 60 characters', () => {
@@ -478,11 +510,15 @@ describe('AC-43: reversed-rtl', () => {
     expect(mixed('םלוע 2024 םולש', 'שלום 2024 עולם')).toEqual([['reversed-rtl', 'warning', 'שלום 2024 עולם', 'םלוע 2024 םולש']]);
     expect(mixed('םלוע Acme םולש', 'שלום Acme עולם')).toEqual([['reversed-rtl', 'warning', 'שלום Acme עולם', 'םלוע Acme םולש']]);
     expect(mixed('םלוע 2024 ₪ םולש', 'שלום ₪ 2024 עולם')).toEqual([['reversed-rtl', 'warning', 'שלום ₪ 2024 עולם', 'םלוע 2024 ₪ םולש']]);
-    // What the old code got right, kept: a word lost from such a line is one counted difference, beside the warning.
-    // The span is one unit, so the difference names the whole span (D-97).
+    // What the old code got right, kept: a word lost from such a line is one counted difference, beside the warning,
+    // naming the lost word (D-111); the warning's "Heard" is the line that is heard (R4.2-4).
     expect(mixed('םלוע 2024 םולש', 'שלום 2024')).toEqual([
-      ['reversed-rtl', 'warning', '', 'םלוע 2024 םולש'],
-      ['heard-differs', 'error', 'שלום 2024', 'םלוע 2024 םולש'],
+      ['reversed-rtl', 'warning', 'שלום 2024', 'םלוע 2024 םולש'],
+      ['heard-differs', 'error', '', 'םלוע'],
+    ]);
+    expect(mixed('םלוע 2024 םולש', 'שלום 2025 עולם')).toEqual([
+      ['reversed-rtl', 'warning', 'שלום 2025 עולם', 'םלוע 2024 םולש'],
+      ['heard-differs', 'error', '2025', '2024'],
     ]);
     expect(mixed('םלוע Acme םולש', 'שלום Acme')).toHaveLength(2);
     // A number heard where the file has another is a difference too: digits are kept as they are in the key.
@@ -497,9 +533,52 @@ describe('AC-43: reversed-rtl', () => {
     expect(storedVisually('כלמ')).toBe(true); // מלך stored reversed: a non-final kaf ends it
     expect(storedVisually('ةسردم')).toBe(true); // مدرسة reversed
     expect(storedVisually('مدرسة')).toBe(false);
-    expect(storedVisually('باتكلا')).toBe(true); // الكتاب reversed
+    expect(storedVisually('باتكلا')).toBe(false); // الكتاب reversed: its only sign was the لا ending, dropped (R4.2-2, D-113)
     expect(storedVisually('الكتاب')).toBe(false);
     expect(storedVisually('Hello')).toBe(false);
+  });
+
+  it('R4.1-2 reopened: right-to-left text drawn as several show-text strings in one element, heard as one line, gives no fault (D-111)', () => {
+    /** One paragraph whose marked content is drawn as `strings`, heard as `heard` (one line, or several). */
+    const drawn = (strings: string[], heard: string | string[]) => {
+      const lines = typeof heard === 'string' ? [heard] : heard;
+      const p = synthetic(1, () => strings.join(''), () => lines[0]);
+      p.runs = strings.map((text) => ({ p: 1, mcid: 0, tag: 'P', tags: [], text }));
+      const root = p.heard.find((h) => h.r === 'RootWebArea')!;
+      lines.slice(1).forEach((n, k) => {
+        p.heard.push({ p: 1, i: `xg${k}`, r: 'generic', c: [`xt${k}`] }, { p: 1, i: `xt${k}`, r: 'StaticText', n, c: [] });
+        root.c.push(`xg${k}`);
+      });
+      // synthetic() declares English, so the language warning is beside the point here.
+      return only(p).filter((x) => x.class !== 'language').map((x) => [x.class, x.severity, x.heard, x.intended]);
+    };
+    // The Reviewer's rows: no fault, or only the warning for the visual-order row.
+    expect(drawn(['שלום עולם'], 'שלום עולם')).toEqual([]);
+    expect(drawn(['שלום', 'עולם'], 'שלום עולם')).toEqual([]);
+    expect(drawn(['שלום ', '2024', ' עולם'], 'שלום 2024 עולם')).toEqual([]);
+    expect(drawn(['אחד', 'שתיים', 'שלוש'], 'אחד שתיים שלוש')).toEqual([]);
+    expect(drawn(['مرحبا', 'بالعالم'], 'مرحبا بالعالم')).toEqual([]);
+    expect(drawn(['Version ', 'שלום ', 'עולם'], 'Version שלום עולם')).toEqual([]);
+    expect(drawn(['םלוע', 'םולש'], 'שלום עולם').map((x) => x[0])).toEqual(['reversed-rtl']);
+    expect(drawn([...'שלוםעולם'], 'שלום עולם')).toEqual([]);
+    // The opposite cases, which the round-2 code got right and must keep.
+    expect(drawn(['שלום עולם', 'אחד שתיים'], ['שלום עולם', 'אחד שתיים'])).toEqual([]);
+    expect(drawn(['שלום', 'עולם'], 'שלום')).toEqual([['heard-differs', 'error', '', 'עולם']]);
+    expect(drawn(['שלום 2024 עולם'], 'שלום 2025 עולם')).toEqual([['heard-differs', 'error', '2025', '2024']]);
+    // And a Latin word lost beside a right-to-left span is still that word.
+    expect(drawn(['Version ', 'שלום ', 'עולם'], 'שלום עולם')).toEqual([['heard-differs', 'error', '', 'Version']]);
+  });
+
+  it('R4.2-2: correct Arabic with a common word ending in لا is not taken for visual order (D-113)', () => {
+    for (const w of ['مثلا', 'مثلاً', 'أولا', 'قليلا', 'فعلا', 'كاملا', 'هذا مثلا', 'جميلا جدا', 'شكرا جزيلا']) expect(storedVisually(w), w).toBe(false);
+    // The other visual-order signs still count.
+    expect(storedVisually('ةبتكملا')).toBe(true);
+    expect(storedVisually('ةسردم')).toBe(true);
+    expect(storedVisually('םלוע םולש')).toBe(true);
+    const p = clone(cap('rtl-reversed'));
+    p.runs.find((r) => r.text === 'םלוע םולש')!.text = 'أولا،';
+    p.heard.find((h) => h.n === 'שלום עולם')!.n = 'أولا،';
+    expect(classesOf(only(p))).not.toContain('reversed-rtl');
   });
 
   it('R4.1-6: judges Arabic stored as presentation forms and Hebrew with points, in both orders, as their plain letters', () => {
@@ -725,14 +804,20 @@ describe('words', () => {
     expect(firstWords('one two three four five')).toBe('one two three four');
   });
 
-  it('D-97: a span runs from a right-to-left word to the last one of its segment, taking digits and Latin words between; never across segments', () => {
-    const t = (s: string, segs?: number[]) => tokens(words(s), segs).map((x) => x.text);
+  it('D-97, D-111: a span runs from a right-to-left word to the last one with at most four other words in each gap, found from the words alone', () => {
+    const t = (s: string) => tokens(words(s)).map((x) => x.text);
     expect(t('a שלום 2024 עולם b')).toEqual(['a', 'שלום 2024 עולם', 'b']);
     expect(t('שלום 2024')).toEqual(['שלום', '2024']);
     expect(tokens(words('םלוע 2024 םולש'))[0].key).toBe(tokens(words('שלום 2024 עולם'))[0].key);
     expect(tokens(words('םלוע 2024 םולש'))[0].key).not.toBe(tokens(words('שלום 2025 עולם'))[0].key);
-    expect(t('שלום x עולם', [0, 0, 1])).toEqual(['שלום', 'x', 'עולם']);
-    expect(t('שלום עולם', [0, 1])).toEqual(['שלום', 'עולם']);
+    // Four words between are taken; five end the span.
+    expect(t('שלום a b c d עולם')).toEqual(['שלום a b c d עולם']);
+    expect(t('שלום a b c d e עולם')).toEqual(['שלום', 'a', 'b', 'c', 'd', 'e', 'עולם']);
+    expect(MAX_BETWEEN).toBe(4);
+    // The same span drawn one glyph per string (joined with spaces, D-100), or as two strings, has the same key.
+    expect(tokens(words('ש ל ו ם ע ו ל ם'))[0].key).toBe(tokens(words('שלום עולם'))[0].key);
+    expect(wordKey('םולש')).toBe(wordKey('שלום'));
+    expect(wordKey('Acme')).toBe('Acme');
   });
 });
 
