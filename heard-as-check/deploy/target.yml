@@ -21,6 +21,12 @@
 # release (no /heard-as-check route: a 404 without CORS) and whenever the hub
 # runs its stand-in (payloadVersion null), it says "The checker is not available
 # yet.", so it is safe to release before or after the hub.
+#
+# Milestone 4 (2026-11-29): a page-only release (the intended reading, the
+# diff of the heard tree's two layers and the eight fault classes, the
+# Differences tab). The engine is in src/core/, which is not in backend-hub's
+# build filter until milestone 6, so this release does not redeploy the hub;
+# it reads payloadVersion 1 as milestone 3 does and needs no new migration.
 
 provider: netlify
 projectName: heard-as-check
