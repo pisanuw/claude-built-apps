@@ -1,0 +1,139 @@
+/** The page's side of the mount (src/lib/check.ts): the health gate of AC-13, the upload, the job's stages, every failure's words. */
+import { describe, expect, it, vi } from 'vitest';
+import { checkApi, CheckError, matches, runCheck, type CheckApi, type JobView } from '../src/lib/check';
+import { MOUNT_WORDS, SESSION_ENDED } from '../src/core/text';
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+const pdf = new Blob(['%PDF-1.7 x'], { type: 'application/pdf' });
+
+describe('matches: the upload shows only for this page\'s payload version (AC-13)', () => {
+  it('is true for payloadVersion 1 alone', () => {
+    expect(matches({ capture: true, payloadVersion: 1 })).toBe(true);
+    expect(matches({ capture: false, payloadVersion: 1 })).toBe(true);
+    expect(matches({ capture: true, payloadVersion: 2 })).toBe(false);
+    expect(matches({ capture: false, payloadVersion: null })).toBe(false);
+    expect(matches(null)).toBe(false);
+  });
+});
+
+describe('checkApi', () => {
+  it('reads health without a token, and gives null for a failed or unreadable answer', async () => {
+    const f = vi.fn(async () => json(200, { capture: true, payloadVersion: 1, pdfjs: '6.5.438', chromium: '158.0.8127.36' }));
+    const api = checkApi('https://hub.example/heard-as-check/', f as unknown as typeof fetch);
+    expect(await api.health()).toEqual({ capture: true, payloadVersion: 1, pdfjs: '6.5.438', chromium: '158.0.8127.36' });
+    expect(f).toHaveBeenCalledWith('https://hub.example/heard-as-check/api/health', expect.objectContaining({ cache: 'no-store' }));
+    expect((f.mock.calls[0] as unknown[])[1]).not.toHaveProperty('headers');
+    expect(await checkApi('h', (async () => json(200, { capture: 'yes' })) as unknown as typeof fetch).health()).toEqual({ capture: false, payloadVersion: null, pdfjs: undefined, chromium: undefined });
+    expect(await checkApi('h', (async () => json(503, {})) as unknown as typeof fetch).health()).toBeNull();
+    expect(await checkApi('h', (async () => new Response('not json')) as unknown as typeof fetch).health()).toBeNull();
+    expect(await checkApi('h', (async () => Promise.reject(new TypeError('offline'))) as unknown as typeof fetch).health()).toBeNull();
+  });
+
+  it('sends the file with the token, and gives the job\'s id', async () => {
+    const f = vi.fn(async () => json(202, { id: 'a'.repeat(32), status: 'running' }));
+    const api = checkApi('https://hub.example/heard-as-check', f as unknown as typeof fetch);
+    expect(await api.submit(pdf, 'tok')).toEqual({ id: 'a'.repeat(32) });
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://hub.example/heard-as-check/api/jobs');
+    expect(init).toMatchObject({ method: 'POST', body: pdf, headers: { authorization: 'Bearer tok', 'content-type': 'application/pdf' } });
+  });
+
+  it('refuses a file over 10 MB before sending it, and passes on the mount\'s words for every refusal', async () => {
+    const f = vi.fn();
+    await expect(checkApi('h', f as unknown as typeof fetch).submit(new Blob([new Uint8Array(10 * 1024 * 1024 + 1)]), 't')).rejects.toThrow(MOUNT_WORDS.tooLargeUpload);
+    expect(f).not.toHaveBeenCalled();
+    // Exactly 10 MB is sent.
+    const ok = vi.fn(async () => json(202, { id: 'x' }));
+    await checkApi('h', ok as unknown as typeof fetch).submit(new Blob([new Uint8Array(10 * 1024 * 1024)]), 't');
+    expect(ok).toHaveBeenCalled();
+    const answer = (r: Response) => checkApi('h', (async () => r) as unknown as typeof fetch);
+    await expect(answer(json(429, { error: 'You have used today\'s 20 checks. They reset at midnight UTC.' })).submit(pdf, 't')).rejects.toThrow('You have used today\'s 20 checks. They reset at midnight UTC.');
+    await expect(answer(json(503, { error: MOUNT_WORDS.busy }, { 'retry-after': '60' })).submit(pdf, 't')).rejects.toThrow(MOUNT_WORDS.busy);
+    await expect(answer(new Response('', { status: 503 })).submit(pdf, 't')).rejects.toThrow(MOUNT_WORDS.unavailable);
+    await expect(answer(json(400, { error: 'This does not look like a PDF.' })).submit(pdf, 't')).rejects.toThrow('This does not look like a PDF.');
+    await expect(answer(json(500, { error: 7 })).submit(pdf, 't')).rejects.toThrow(MOUNT_WORDS.internal);
+    await expect(answer(json(202, { id: 7 })).submit(pdf, 't')).rejects.toThrow(MOUNT_WORDS.internal);
+    // An ended session is the page's words (section 4, Result), not the mount's.
+    const e = await answer(json(401, { error: 'Sign in to use the checker.' })).submit(pdf, 't').catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(CheckError);
+    expect((e as CheckError).message).toBe(SESSION_ENDED);
+    expect((e as CheckError).status).toBe(401);
+    await expect(checkApi('h', (async () => Promise.reject(new TypeError('offline'))) as unknown as typeof fetch).submit(pdf, 't')).rejects.toThrow(MOUNT_WORDS.network);
+  });
+
+  it('reads a job, its result, cancels it; a lost job says it was interrupted', async () => {
+    const calls: string[] = [];
+    const f = vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? 'GET'} ${url}`);
+      if (url.endsWith('/result')) return new Response('{"payloadVersion":1}', { status: 200 });
+      if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+      if (url.endsWith('/lost')) return new Response('', { status: 404 });
+      return json(200, { id: 'j', status: 'running', stage: 'reading', failure: null });
+    });
+    const api = checkApi('h', f as unknown as typeof fetch);
+    expect((await api.job('j', 't')).stage).toBe('reading');
+    expect(await api.result('j', 't')).toBe('{"payloadVersion":1}');
+    await api.cancel('j', 't');
+    await expect(api.job('lost', 't')).rejects.toThrow(MOUNT_WORDS.interrupted);
+    expect(calls).toEqual(['GET h/api/jobs/j', 'GET h/api/jobs/j/result', 'DELETE h/api/jobs/j', 'GET h/api/jobs/lost']);
+    await expect(checkApi('h', (async () => json(409, { error: 'The check has not finished.' })) as unknown as typeof fetch).result('j', 't')).rejects.toThrow('The check has not finished.');
+    await expect(checkApi('h', (async () => Promise.reject(new Error('x'))) as unknown as typeof fetch).cancel('j', 't')).resolves.toBeUndefined();
+  });
+});
+
+function fakeApi(jobs: Partial<JobView>[], result = '{}'): CheckApi & { cancelled: number } {
+  let k = 0;
+  const api = {
+    cancelled: 0,
+    health: async () => ({ capture: true, payloadVersion: 1 }),
+    submit: async () => ({ id: 'j' }),
+    job: async () => ({ id: 'j', status: 'running', stage: 'reading', failure: null, ...jobs[Math.min(k++, jobs.length - 1)] }) as JobView,
+    result: async () => result,
+    cancel: async () => {
+      api.cancelled++;
+    },
+  };
+  return api;
+}
+
+describe('runCheck', () => {
+  it('announces uploading, reading, validating once each, in order, and returns the result', async () => {
+    const stages: string[] = [];
+    const api = fakeApi([{ stage: 'reading' }, { stage: 'reading' }, { stage: 'validating' }, { status: 'done', stage: null }], '{"r":1}');
+    const sleep = vi.fn(async () => {});
+    expect(await runCheck(api, pdf, async () => 't', { onStage: (s) => stages.push(s), sleep })).toBe('{"r":1}');
+    expect(stages).toEqual(['uploading', 'reading', 'validating']);
+    expect(sleep).toHaveBeenCalledWith(1000);
+  });
+
+  it('a failed job ends with its own words; a job without them with the internal error', async () => {
+    await expect(runCheck(fakeApi([{ status: 'failed', failure: { reason: 'tree-cap', message: 'This file is too large to read.' } }]), pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).rejects.toThrow('This file is too large to read.');
+    await expect(runCheck(fakeApi([{ status: 'failed', failure: null }]), pdf, async () => 't', { onStage: () => {}, sleep: async () => {} })).rejects.toThrow(MOUNT_WORDS.internal);
+  });
+
+  it('cancelling deletes the job and says so', async () => {
+    const api = fakeApi([{ stage: 'reading' }]);
+    const ac = new AbortController();
+    const p = runCheck(api, pdf, async () => 't', { onStage: () => {}, signal: ac.signal, sleep: async () => ac.abort() });
+    await expect(p).rejects.toThrow(MOUNT_WORDS.cancelled);
+    expect(api.cancelled).toBe(1);
+  });
+
+  it('an ended session stops before anything is sent', async () => {
+    const api = fakeApi([{ status: 'done' }]);
+    const submit = vi.spyOn(api, 'submit');
+    await expect(runCheck(api, pdf, async () => null, { onStage: () => {} })).rejects.toThrow(SESSION_ENDED);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('waits a second between polls by default', async () => {
+    vi.useFakeTimers();
+    try {
+      const p = runCheck(fakeApi([{ stage: 'reading' }, { status: 'done' }], 'x'), pdf, async () => 't', { onStage: () => {} });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await p).toBe('x');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
