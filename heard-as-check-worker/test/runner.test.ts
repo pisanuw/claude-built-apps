@@ -6,7 +6,9 @@
  * its stdin or runs until killed (D-31).
  */
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { chownSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../src/log.ts';
 import { DriverRunner, messageFor, type Reason } from '../src/runner.ts';
@@ -196,6 +198,111 @@ describe('the runner', () => {
     // privileges, so there is no proof and the runner fails closed, as the mount would without root.
     expect(await r.cleanup()).toEqual({ killed: 0, removed: 0, clear: root });
     expect(r.unsafe()).toBe(!root);
+  });
+
+  it.runIf(process.platform === 'linux' && process.getuid?.() === 0 && existsSync(PERL))('the kill path\'s clean-up only kills: it never sweeps the job user\'s files; the deciding one does (R2.3-4, as root)', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'hac-sweep-'));
+    try {
+      writeFileSync(path.join(dir, 'left'), 'x');
+      chownSync(path.join(dir, 'left'), 999_999, 999_999);
+      const r = new DriverRunner({ cfg: { ...cfg, jobUid: 999_999, jobGid: 999_999, sweepDirs: [dir] }, staticDir: '/s', driverPath: '/d', log: createLogger(() => undefined) });
+      expect(await r.cleanup(false)).toEqual({ killed: 0, removed: 0, clear: true });
+      expect(readdirSync(dir)).toEqual(['left']);
+      expect(await r.cleanup()).toEqual({ killed: 0, removed: 1, clear: true });
+      expect(readdirSync(dir)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('runs clean-ups one at a time: a second starts only when the first has ended (R2.3-4)', async () => {
+    const order: string[] = [];
+    const gates: (() => void)[] = [];
+    let n = 0;
+    const { r } = runner(`await new Promise(()=>{});`, {
+      cleanup: async ({ sweep }) => {
+        const k = ++n;
+        order.push(`start ${k} sweep=${sweep}`);
+        await new Promise<void>((g) => gates.push(g));
+        order.push(`end ${k}`);
+        return { killed: 0, removed: 0, clear: true };
+      },
+    });
+    const a = r.cleanup(false);
+    const b = r.cleanup();
+    while (!gates.length) await new Promise((x) => setImmediate(x));
+    for (let i = 0; i < 5; i++) await new Promise((x) => setImmediate(x));
+    expect(order).toEqual(['start 1 sweep=false']);
+    gates.shift()?.();
+    await a;
+    while (!gates.length) await new Promise((x) => setImmediate(x));
+    gates.shift()?.();
+    await b;
+    expect(order).toEqual(['start 1 sweep=false', 'end 1', 'start 2 sweep=true', 'end 2']);
+    // One that throws does not stop the next.
+    const c = new DriverRunner({ cfg, staticDir: '/s', driverPath: '/d', log: createLogger(() => undefined), cleanup: () => { throw new Error('boom'); } });
+    await expect(c.cleanup()).rejects.toThrow('boom');
+    const d = new DriverRunner({ cfg, staticDir: '/s', driverPath: '/d', log: createLogger(() => undefined), cleanup: (() => { let i = 0; return () => { if (i++ === 0) throw new Error('boom'); return { killed: 0, removed: 0, clear: true }; }; })() });
+    await expect(d.cleanup()).rejects.toThrow('boom');
+    expect(await d.cleanup()).toEqual({ killed: 0, removed: 0, clear: true });
+  });
+
+  it('on a kill, the deciding clean-up after the driver ends waits for the kill\'s own, which never sweeps (R2.3-4)', async () => {
+    const order: string[] = [];
+    let closed = false;
+    const { r } = runner(`await new Promise(()=>{});`, {
+      cfg: { ...cfg, jobMs: 1 },
+      spawnDriver: () => {
+        const p = standIn(`await new Promise(()=>{});`)();
+        p.once('close', () => (closed = true));
+        return p;
+      },
+      cleanup: async ({ sweep }) => {
+        order.push(`start sweep=${sweep}`);
+        if (!sweep) {
+          // A slow kill-path clean-up: still running when the driver has closed and finish() has asked for its own.
+          while (!closed) await new Promise((x) => setImmediate(x));
+          for (let i = 0; i < 5; i++) await new Promise((x) => setImmediate(x));
+        }
+        order.push(`end sweep=${sweep}`);
+        return { killed: 0, removed: 0, clear: true };
+      },
+    });
+    expect(await r.run({ id: 'x', file: '/f', jobDir: '/j', verapdf: true })).toMatchObject({ ok: false, reason: 'timeout', clean: true });
+    // The check before the job, the kill's (kill only), then finish()'s, which starts after the kill's has ended.
+    expect(order).toEqual(['start sweep=true', 'end sweep=true', 'start sweep=false', 'end sweep=false', 'start sweep=true', 'end sweep=true']);
+  });
+
+  it('checks before a job only once when the caller just did (prepared), and still refuses once failed closed; logs every refusal (R2.3-5)', async () => {
+    const lines: string[] = [];
+    let clear = true;
+    const seen: boolean[] = [];
+    const { r } = runner(`await send({type:'fail',reason:'unreadable'});`, {
+      log: createLogger((l) => lines.push(l)),
+      cleanup: ({ sweep }) => (seen.push(sweep), { killed: 0, removed: 0, clear }),
+    });
+    // Prepared by the caller: only the clean-up after the job runs.
+    expect(await r.prepare('p')).toBe(true);
+    seen.length = 0;
+    expect(await r.run({ id: 'p', file: '/f', jobDir: '/j', verapdf: true, prepared: true })).toMatchObject({ ok: false, reason: 'unreadable', clean: true });
+    expect(seen).toEqual([true]);
+    // Not prepared (a caller that did not check): run() checks itself, as before.
+    seen.length = 0;
+    expect(await r.run({ id: 'q', file: '/f', jobDir: '/j', verapdf: true })).toMatchObject({ ok: false, reason: 'unreadable', clean: true });
+    expect(seen).toEqual([true, true]);
+    // The clean-up after a job finds the job user alive: the runner closes, and a prepared job is refused too.
+    clear = false;
+    expect(await r.run({ id: 's', file: '/f', jobDir: '/j', verapdf: true, prepared: true })).toMatchObject({ clean: false });
+    expect(r.unsafe()).toBe(true);
+    const alive = () => lines.filter((l) => l.includes('"event":"job-user-alive"')).length;
+    const at = alive();
+    seen.length = 0;
+    expect(await r.run({ id: 't', file: '/f', jobDir: '/j', verapdf: true, prepared: true })).toMatchObject({ ok: false, reason: 'internal', clean: false });
+    // Two more refusals, through prepare() and through run(): each one logged.
+    expect(await r.prepare('u')).toBe(false);
+    expect(await r.run({ id: 'v', file: '/f', jobDir: '/j', verapdf: true })).toMatchObject({ ok: false, reason: 'internal' });
+    expect(alive() - at).toBe(3);
+    expect(seen).toEqual([]);
   });
 
   it('fails closed when a process of the job user outlives the clean-up: the job is not clean, and no job runs again (R2.1-2)', async () => {

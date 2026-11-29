@@ -266,6 +266,30 @@ describe('a self-test that failed, and a job user that could not be stopped (R2.
     expect(released).toBe(1);
   });
 
+  it('tells the runner the check before the job has just run, so it is not run twice; a runner without that check is not told so (R2.3-5)', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'hac-prepared-'));
+    roots.push(root);
+    const runner = new StandInRunner();
+    let prepared = 0;
+    (runner as unknown as { prepare: (id: string) => Promise<boolean> }).prepare = async () => (prepared++, true);
+    const jobs = new Jobs({ root, runner, log: createLogger(() => undefined), jobUid: null, jobGid: null, keepMs: 600_000, heldBytes: 40 * 2 ** 20 });
+    const upload = jobs.uploadPath();
+    writeFileSync(upload, PDF, { mode: 0o600 });
+    jobs.start(A, upload, () => undefined);
+    (await runner.next()).end({ ok: true, output: Buffer.from('{}'), summary: summary() });
+    await jobs.idle();
+    expect(prepared).toBe(1);
+    expect(runner.seen[0].prepared).toBe(true);
+    const plain = new StandInRunner();
+    const jobs2 = new Jobs({ root, runner: plain, log: createLogger(() => undefined), jobUid: null, jobGid: null, keepMs: 600_000, heldBytes: 40 * 2 ** 20 });
+    const upload2 = jobs2.uploadPath();
+    writeFileSync(upload2, PDF, { mode: 0o600 });
+    jobs2.start(A, upload2, () => undefined);
+    (await plain.next()).end({ ok: true, output: Buffer.from('{}'), summary: summary() });
+    await jobs2.idle();
+    expect(plain.seen[0].prepared).toBe(false);
+  });
+
   it('leaves old folders alone while a job runs', async () => {
     let t = 1_000_000;
     const m = await mount({ now: () => t });
