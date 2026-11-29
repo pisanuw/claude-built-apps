@@ -106,7 +106,8 @@ function dropBox(doc: Document, api: CheckApi, deps: UploadDeps): HTMLElement {
   cancel.addEventListener('click', () => running?.abort());
 
   const start = async (file: File) => {
-    if (running) return;
+    // A box kept after its screen ended sends nothing (R3.3-3).
+    if (running || !current()) return;
     error.hidden = true;
     if (file.size > UPLOAD_BYTES) {
       error.textContent = MOUNT_WORDS.tooLargeUpload;

@@ -567,6 +567,32 @@ describe('R3.2-5: no listener of an ended check stays on the screen\'s signal; t
     expect(remove.mock.calls.map((c) => c[1])).toEqual(add.mock.calls.map((c) => c[1]));
   });
 
+  it('R3.3-3: after the clean-up, an example still loading draws nothing and makes no address, and the upload box is gone (D-110)', async () => {
+    let resolve: (s: Sample) => void = () => {};
+    const made: string[] = [];
+    const end = mount(root, { client: null, loadSample: () => new Promise<Sample>((r) => (resolve = r)), result: { objectUrl: () => (made.push('blob:y'), 'blob:y'), revokeUrl: () => {} } });
+    (root.querySelector('[data-sample="no-alt"]') as HTMLButtonElement).click();
+    end();
+    resolve({ name: 'no-alt', fileName: 'no-alt.pdf', recordedAt: '2026-11-29', payload: JSON.parse(basicText) });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(root.querySelector('#result-heading')).toBeNull();
+    expect(made).toEqual([]);
+    expect(root.querySelector('#check-area')?.childElementCount).toBe(0);
+    // Signed in: the box is gone, and a box kept from before the clean-up sends nothing.
+    document.body.innerHTML = '<div id="app"></div>';
+    root = document.getElementById('app') as HTMLElement;
+    const api = fakeApi();
+    const cleanup = mount(root, { client: fakeAuth(annSession).client, api });
+    await until(() => root.querySelector('input[type="file"]') !== null);
+    const input = root.querySelector('input[type="file"]') as HTMLInputElement;
+    cleanup();
+    expect(root.querySelector('input[type="file"]')).toBeNull();
+    Object.defineProperty(input, 'files', { value: [pdfFile()], configurable: true });
+    input.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(api.submit).not.toHaveBeenCalled();
+  });
+
   it('the clean-up mount returns aborts a running check (its job deleted) and frees the result\'s addresses', async () => {
     const api = fakeApi({ jobs: [{ stage: 'reading' }] });
     let release: () => void = () => {};
