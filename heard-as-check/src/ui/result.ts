@@ -25,6 +25,8 @@ export interface ResultDeps {
   copy?: (text: string) => Promise<void>;
   /** Makes an address for a download (URL.createObjectURL in the page). */
   objectUrl?: (blob: Blob) => string;
+  /** Frees it (URL.revokeObjectURL in the page). */
+  revokeUrl?: (url: string) => void;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
@@ -40,8 +42,8 @@ export function shownText(lines: Line[], total: number): string {
   return `${lines.map((l) => `p. ${l.page}  ${l.text}`).join('\n')}${cut ? `\n${cut}` : ''}\n`;
 }
 
-/** Draws the result for `input`; returns the element and the result object it shows. */
-export function resultView(doc: Document, input: ResultInput, deps: ResultDeps = {}): { el: HTMLElement; result: ResultObject } {
+/** Draws the result for `input`; returns the element, the result object it shows, and `dispose`, which frees its download addresses (R3.1-10). */
+export function resultView(doc: Document, input: ResultInput, deps: ResultDeps = {}): { el: HTMLElement; result: ResultObject; dispose: () => void } {
   const transcript = buildTranscript(input.payload);
   const result = buildResult(input.payload, transcript, input.fileName, input.recordedAt);
   const section = el(doc, 'section', { class: input.recordedAt ? 'card result example' : 'card result', 'aria-labelledby': 'result-heading' });
@@ -63,10 +65,14 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
     ['JSON file', reportName(input.fileName, 'json'), toJson(result), 'application/json'],
     ['Markdown file', reportName(input.fileName, 'md'), toMarkdown(result), 'text/markdown'],
   ];
+  const made: string[] = [];
+  let disposed = false;
   dl.addEventListener('toggle', () => {
-    if (!dl.open || links.childElementCount) return;
+    if (!dl.open || links.childElementCount || disposed) return;
     for (const [what, name, body, type] of files) {
-      const a = el(doc, 'a', { href: objectUrl(new Blob([body], { type })), download: name, class: 'button-link' }, `${what}: ${name}`);
+      const href = objectUrl(new Blob([body], { type }));
+      made.push(href);
+      const a = el(doc, 'a', { href, download: name, class: 'button-link' }, `${what}: ${name}`);
       links.append(a, doc.createTextNode(' '));
     }
   });
@@ -105,5 +111,10 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
   list.append(frag);
   panel.append(list);
   section.append(tabs, panel);
-  return { el: section, result };
+  const revoke = deps.revokeUrl ?? ((u: string) => URL.revokeObjectURL(u));
+  const dispose = () => {
+    disposed = true;
+    for (const u of made.splice(0)) revoke(u);
+  };
+  return { el: section, result, dispose };
 }
