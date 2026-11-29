@@ -156,9 +156,13 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   };
 
   // The page's clean-up stops a running check and frees the shown result's download addresses (R3.2-5).
+  // After it, nothing more is drawn: an example still loading is dropped, and the upload box goes (R3.3-3, D-110).
   const end = () => {
+    ticket++;
     screen.abort();
     dispose();
+    dispose = () => {};
+    area.replaceChildren();
   };
   if (!deps.client) {
     signin.textContent = PREVIEW_NOTE;
