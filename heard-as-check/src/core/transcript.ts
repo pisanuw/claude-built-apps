@@ -267,11 +267,22 @@ export interface LangStats {
   steps: number;
 }
 
-/** A page's text lines without whitespace, with each character's line and whether a gap (a space or a line's start) comes before it. */
+/** A page's text lines without whitespace, each character folded (NFKC), with its line and whether a gap (a space or a line's start) comes before it. */
 interface Flat {
   text: string;
   line: number[];
   gap: boolean[];
+}
+
+/**
+ * A text as the language search compares it (D-78): each character folded
+ * to NFKC on its own (presentation forms and ligatures to their letters, so a
+ * drawn "ﻼ" equals a heard "لا"), whitespace removed.
+ */
+export function fold(s: string): string {
+  let out = '';
+  for (const ch of s) for (const c of ch.normalize('NFKC')) if (!SPACE.test(c)) out += c;
+  return out;
 }
 
 function flatten(lines: string[], stats?: LangStats): Flat {
@@ -280,37 +291,68 @@ function flatten(lines: string[], stats?: LangStats): Flat {
   const gap: boolean[] = [];
   lines.forEach((l, i) => {
     let g = true;
-    for (let k = 0; k < l.length; k++) {
-      const ch = l[k];
-      if (SPACE.test(ch)) {
-        g = true;
-        continue;
+    for (const ch of l) {
+      for (const c of ch.normalize('NFKC')) {
+        if (SPACE.test(c)) {
+          g = true;
+          continue;
+        }
+        // A character outside the basic plane is two code units; both carry its line.
+        for (let u = 0; u < c.length; u++) {
+          chars.push(c[u]);
+          line.push(i);
+          gap.push(g && u === 0);
+        }
+        g = false;
       }
-      chars.push(ch);
-      line.push(i);
-      gap.push(g);
-      g = false;
     }
   });
   if (stats) stats.steps += chars.length;
   return { text: chars.join(''), line, gap };
 }
 
-/** True when a match may begin at `p`, or end before `e`: at a gap, or between a letter or digit and anything else. */
-function startsWord(f: Flat, p: number): boolean {
-  return p === 0 || f.gap[p] || !WORD.test(f.text[p - 1]) || !WORD.test(f.text[p]);
-}
-function endsWord(f: Flat, e: number): boolean {
-  return e >= f.text.length || f.gap[e] || !WORD.test(f.text[e]) || !WORD.test(f.text[e - 1]);
+/** Scripts told apart at a word's edge (D-78). A character of none of them (digits, marks, punctuation) never makes a script edge. */
+const SCRIPTS = [
+  'Latin', 'Greek', 'Cyrillic', 'Armenian', 'Georgian', 'Hebrew', 'Arabic', 'Syriac', 'Thaana', 'Devanagari', 'Bengali', 'Gurmukhi', 'Gujarati', 'Oriya', 'Tamil',
+  'Telugu', 'Kannada', 'Malayalam', 'Sinhala', 'Thai', 'Lao', 'Tibetan', 'Myanmar', 'Khmer', 'Mongolian', 'Ethiopic', 'Hangul', 'Hiragana', 'Katakana', 'Han',
+].map((name) => ({ name, re: new RegExp(`\\p{Script=${name}}`, 'u') }));
+/** Scripts written without spaces between words: each of their characters is a word's edge on both sides. */
+const SPACELESS = new Set(['Han', 'Hiragana', 'Katakana', 'Thai', 'Lao', 'Khmer', 'Myanmar']);
+const scriptCache = new Map<string, string | null>();
+function scriptOf(ch: string): string | null {
+  let s = scriptCache.get(ch);
+  if (s === undefined) {
+    s = SCRIPTS.find((x) => x.re.test(ch))?.name ?? null;
+    if (scriptCache.size < 4096) scriptCache.set(ch, s);
+  }
+  return s;
 }
 
 /**
- * Where a span's text is heard: the span's whole text (whitespace removed),
- * as stored, or reversed when it holds right-to-left letters (stored in
- * visual order, heard in logical order), beginning and ending on a word's
+ * True when a word's edge lies before position `p` of the flattened text: at
+ * its ends, at a gap, between a letter or digit and anything else, between two
+ * scripts, or next to a character of a script written without spaces (D-71,
+ * D-78). So "a" is not inside "cat", but "PDF" is a word in "これはPDFです".
+ */
+export function edgeAt(f: Pick<Flat, 'text' | 'gap'>, p: number): boolean {
+  if (p <= 0 || p >= f.text.length || f.gap[p]) return true;
+  const a = f.text[p - 1];
+  const b = f.text[p];
+  if (!WORD.test(a) || !WORD.test(b)) return true;
+  const sa = scriptOf(a);
+  const sb = scriptOf(b);
+  if ((sa && SPACELESS.has(sa)) || (sb && SPACELESS.has(sb))) return true;
+  return sa !== null && sb !== null && sa !== sb;
+}
+
+/**
+ * Where a span's text is heard: the span's whole text (folded, whitespace
+ * removed), as stored, or reversed when it holds right-to-left letters (stored
+ * in visual order, heard in logical order), beginning and ending on a word's
  * edge, from `cursor` on. Of the matches within LANG_WINDOW of `hint` (the
  * span's place in the page's drawn text), the nearest wins; with none there,
- * the first after `cursor` within the window. Null when it is not heard.
+ * the first within LANG_WINDOW after `cursor` (D-71, R3.2-3). Null when it is
+ * not heard.
  */
 export function findSpan(f: Flat, key: string, hint: number, cursor: number, stats?: LangStats): [number, number] | null {
   if (!key) return null;
@@ -323,7 +365,7 @@ export function findSpan(f: Flat, key: string, hint: number, cursor: number, sta
       if (stats) stats.steps += win.length;
       for (let q = win.indexOf(k); q !== -1; q = win.indexOf(k, q + 1)) {
         const p = lo + q;
-        if (!startsWord(f, p) || !endsWord(f, p + k.length)) continue;
+        if (!edgeAt(f, p) || !edgeAt(f, p + k.length)) continue;
         if (best === null || (nearest ? Math.abs(p - hint) < Math.abs(best - hint) : p < best)) best = p;
         if (!nearest) break;
       }
@@ -331,8 +373,11 @@ export function findSpan(f: Flat, key: string, hint: number, cursor: number, sta
     return best;
   };
   const lo = Math.max(cursor, hint - LANG_WINDOW);
-  let at = scan(lo, Math.min(f.text.length, hint + LANG_WINDOW + key.length), true);
-  if (at === null && lo > cursor) at = scan(cursor, Math.min(f.text.length, cursor + LANG_WINDOW + key.length), false);
+  const hi = Math.min(f.text.length, hint + LANG_WINDOW + key.length);
+  let at = scan(lo, hi, true);
+  // The fallback runs whenever the first window did not already cover the stretch after the last match (R3.2-3).
+  const end = Math.min(f.text.length, cursor + LANG_WINDOW + key.length);
+  if (at === null && !(lo <= cursor && hi >= end)) at = scan(cursor, end, false);
   return at === null ? null : [at, at + key.length];
 }
 
@@ -343,7 +388,7 @@ export function withLanguages(text: string[], spans: LangSpan[], runs: Run[], do
   const byMcid = new Map<number, { text: string; at: number; first: number }>();
   let pos = 0;
   runs.forEach((r, k) => {
-    const t = r.text.replace(/\s+/g, '');
+    const t = fold(r.text);
     if (r.mcid !== null) {
       const e = byMcid.get(r.mcid);
       if (e) e.text += t;
