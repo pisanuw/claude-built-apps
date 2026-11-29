@@ -10,8 +10,8 @@
  * (DECISIONS.md D-65). Pure: no DOM.
  */
 import type { Payload, VeraPdf } from './payload';
-import { NO_TAG_TEXT_NOTE, SIMULATED_LABEL } from './text';
-import type { Line, Transcript } from './transcript';
+import { NO_TAG_TEXT_NOTE, SIMULATED_LABEL, VERAPDF_NOT_RUN } from './text';
+import { unplacedNote, type Line, type Transcript } from './transcript';
 import { viewerLabel } from './viewer';
 
 export const RESULT_SCHEMA = 1;
@@ -20,13 +20,15 @@ export interface ResultObject {
   schema: 1;
   viewer: { pdfjs: string; chromium: string; label: string };
   file: { name: string; sha256: string; bytes: number; pages: number; pagesRead: number };
-  /** The sentences the job returned for this file (pages read, no tags, a cut tree; AC-17, AC-18, AC-21). */
+  /** The sentences the job returned for this file (pages read, no tags, a cut tree; AC-17, AC-18, AC-21), then the engine's (language changes not placed, R3.1-2). */
   notes: string[];
   transcript: { lines: Line[]; note: string | null };
   intended: null;
   faults: null;
   quirks: null;
   verapdf: Omit<VeraPdf, 'declared'> | null;
+  /** Why `verapdf` is null when the job tried it: 'timeout' or 'failed' (R3.1-7). */
+  verapdfError: 'timeout' | 'failed' | null;
   verdict: null;
   label: string;
   notCovered: null;
@@ -40,12 +42,13 @@ export function buildResult(payload: Payload, transcript: Transcript, fileName: 
     schema: RESULT_SCHEMA,
     viewer: { pdfjs: payload.viewer.pdfjs, chromium: payload.viewer.chromium, label: viewerLabel(payload.viewer) },
     file: { name: fileName, sha256: payload.file.sha256, bytes: payload.file.bytes, pages: payload.file.pages, pagesRead: payload.file.pagesRead },
-    notes: [...payload.notes],
+    notes: [...payload.notes, ...[unplacedNote(transcript.languagesUnplaced)].filter((n): n is string => n !== null)],
     transcript: { lines: transcript.lines, note: transcript.noTagText ? NO_TAG_TEXT_NOTE : null },
     intended: null,
     faults: null,
     quirks: null,
     verapdf: v ? { profile: v.profile, version: v.version, compliant: v.compliant, failedRules: v.failedRules, clauses: v.clauses } : null,
+    verapdfError: v ? null : payload.verapdfError,
     verdict: null,
     label: SIMULATED_LABEL,
     notCovered: null,
@@ -81,6 +84,27 @@ function md(s: string): string {
   return s.replace(/\s+/g, ' ').replace(/([\\`*_[\]<>#|])/g, '\\$1');
 }
 
+/**
+ * veraPDF's result for the Markdown report (R3.1-5), every fact of the JSON's
+ * `verapdf`, in words that claim no compliance of the file (AC-52).
+ */
+function verapdfLines(r: ResultObject): string[] {
+  const out = ['## veraPDF', ''];
+  const v = r.verapdf;
+  if (!v) {
+    const why = r.verapdfError === 'timeout' ? ' (it ran out of time)' : r.verapdfError === 'failed' ? ' (it failed)' : '';
+    out.push(r.verapdfError ? `${VERAPDF_NOT_RUN.replace('could not run.', `could not run${why}.`)}` : "veraPDF's result is not in this result.");
+    return out;
+  }
+  out.push(`- Validator: ${md(v.version)}`, `- Profile: ${md(v.profile)}`);
+  out.push(`- Result: ${v.compliant ? 'passes' : 'does not pass'} the profile's rules, ${v.failedRules} ${v.failedRules === 1 ? 'rule' : 'rules'} failed`);
+  if (v.clauses.length) {
+    out.push('- Most frequent failed clauses:');
+    for (const c of v.clauses) out.push(`  - ${md(c.specification)} clause ${md(c.clause)}, test ${c.testNumber}, ${c.failedChecks} failed ${c.failedChecks === 1 ? 'check' : 'checks'}: ${md(c.description)}`);
+  }
+  return out;
+}
+
 export function toMarkdown(r: ResultObject): string {
   const out: string[] = [];
   out.push(`# Heard-As Check: ${md(r.file.name)}`, '');
@@ -90,7 +114,7 @@ export function toMarkdown(r: ResultObject): string {
   out.push(`- File: ${md(r.file.name)}, ${r.file.bytes} bytes, sha256 ${r.file.sha256}`);
   out.push(`- Pages: ${r.file.pages}, read ${r.file.pagesRead}`);
   for (const n of r.notes) out.push(`- ${md(n)}`);
-  out.push('', '## Transcript', '');
+  out.push('', ...verapdfLines(r), '', '## Transcript', '');
   if (r.transcript.note) out.push(md(r.transcript.note), '');
   const body = r.transcript.lines.map((l) => `p. ${l.page}  ${l.text}`).join('\n');
   const f = fence(body);

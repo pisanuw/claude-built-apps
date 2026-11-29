@@ -29,6 +29,8 @@ export interface Transcript {
    * tab then shows the note of section 4 (NO_TAG_TEXT_NOTE).
    */
   noTagText: boolean;
+  /** Language changes of the structure tree whose words were not found in the heard text (no language line; the result says so). */
+  languagesUnplaced: number;
 }
 
 /** Roles the grammar does not name but a screen reader announces; written in words, with the name when heard (D-64). */
@@ -54,9 +56,17 @@ function pagesOf(heard: HeardRecord[]): Map<number, { nodes: Page; root: string 
   return out;
 }
 
-/** The nodes below `start` of a role in `want`, looking through pass-through containers and ignored nodes only. */
-function collect(nodes: Page, start: HeardRecord, want: (r: string) => boolean, seen: Set<string>): HeardRecord[] {
-  const found: HeardRecord[] = [];
+/** A child found below a list, a table or a row: one of the wanted role, or any other node, kept in its place (R3.1-3). */
+type Entry = { want: HeardRecord } | { other: string };
+
+/**
+ * The children of `start`, looking through pass-through containers and
+ * ignored nodes: each node of a role in `want` (marked seen), and in its
+ * place, in tree order, every other node (a caption, a nested list, a
+ * figure), which the caller walks as an ordinary node.
+ */
+function collect(nodes: Page, start: HeardRecord, want: (r: string) => boolean, seen: Set<string>): Entry[] {
+  const found: Entry[] = [];
   const stack = [...start.c].reverse();
   while (stack.length) {
     const id = stack.pop() as string;
@@ -64,14 +74,16 @@ function collect(nodes: Page, start: HeardRecord, want: (r: string) => boolean, 
     if (!h || seen.has(id)) continue;
     if (h.r && want(h.r) && !h.g) {
       seen.add(id);
-      found.push(h);
+      found.push({ want: h });
     } else if (h.g || PASS_THROUGH.has(h.r ?? 'none')) {
       seen.add(id);
       for (let k = h.c.length - 1; k >= 0; k--) stack.push(h.c[k]);
-    }
+    } else found.push({ other: id });
   }
   return found;
 }
+
+const wanted = (es: Entry[]): HeardRecord[] => es.flatMap((e) => ('want' in e ? [e.want] : []));
 
 /** The structure lines of one page, in reading order. */
 export function structureLines(nodes: Page, root: string): string[] {
@@ -110,30 +122,45 @@ export function structureLines(nodes: Page, root: string): string[] {
     } else if (role === 'figure') {
       out.push(clean(h.n) ? `figure: ${clean(h.n)}` : 'figure, no description');
     } else if (role === 'list') {
-      const items = collect(nodes, h, (r) => r === 'listitem', seen);
-      out.push(named(`list, ${count(items.length, 'item', 'items')}`, h));
-      work.push({ line: 'end of list' });
-      for (let k = items.length - 1; k >= 0; k--) {
-        kids(items[k]);
-        work.push({ line: named('bullet', items[k]) });
+      const entries = collect(nodes, h, (r) => r === 'listitem', seen);
+      out.push(named(`list, ${count(wanted(entries).length, 'item', 'items')}`, h));
+      const seq: Work[] = [];
+      for (const e of entries) {
+        if ('other' in e) seq.push({ id: e.other });
+        else seq.push({ line: named('bullet', e.want) }, ...e.want.c.map((id) => ({ id })));
       }
+      seq.push({ line: 'end of list' });
+      for (let k = seq.length - 1; k >= 0; k--) work.push(seq[k]);
     } else if (role === 'listitem') {
       out.push(named('bullet', h));
       kids(h);
     } else if (role === 'table') {
-      const rows = collect(nodes, h, (r) => r === 'row', seen).map((row) => collect(nodes, row, (r) => CELL_ROLES.has(r), seen));
-      const columns = rows.reduce((m, r) => Math.max(m, r.length), 0);
-      out.push(named(`table, ${count(rows.length, 'row', 'rows')}, ${count(columns, 'column', 'columns')}`, h));
-      work.push({ line: 'end of table' });
-      for (let r = rows.length - 1; r >= 0; r--) {
-        for (let c = rows[r].length - 1; c >= 0; c--) {
-          const cell = rows[r][c];
-          kids(cell);
-          const where = `row ${r + 1} column ${c + 1}`;
+      const rowEntries = collect(nodes, h, (r) => r === 'row', seen).map((e) => ('want' in e ? { row: e.want, cells: collect(nodes, e.want, (r) => CELL_ROLES.has(r), seen) } : e));
+      const rowCount = rowEntries.filter((e) => 'row' in e).length;
+      const columns = rowEntries.reduce((m, e) => ('row' in e ? Math.max(m, wanted(e.cells).length) : m), 0);
+      out.push(named(`table, ${count(rowCount, 'row', 'rows')}, ${count(columns, 'column', 'columns')}`, h));
+      const seq: Work[] = [];
+      let r = 0;
+      for (const e of rowEntries) {
+        if (!('row' in e)) {
+          seq.push({ id: e.other });
+          continue;
+        }
+        r++;
+        let c = 0;
+        for (const ce of e.cells) {
+          if ('other' in ce) {
+            seq.push({ id: ce.other });
+            continue;
+          }
+          const cell = ce.want;
+          const where = `row ${r} column ${++c}`;
           const base = cell.r === 'columnheader' ? `column header, ${where}` : cell.r === 'rowheader' ? `row header, ${where}` : where;
-          work.push({ line: named(base, cell) });
+          seq.push({ line: named(base, cell) }, ...cell.c.map((id) => ({ id })));
         }
       }
+      seq.push({ line: 'end of table' });
+      for (let k = seq.length - 1; k >= 0; k--) work.push(seq[k]);
     } else if (OTHER_ANNOUNCED[role]) {
       out.push(named(OTHER_ANNOUNCED[role], h));
       kids(h);
@@ -228,78 +255,158 @@ export function languageSpans(tree: StructNode | null, inForce: string | null): 
 }
 
 const reverse = (w: string) => [...w].reverse().join('');
+const RTL = /[\u0590-\u08ff]/;
+const WORD = /[\p{L}\p{N}\p{M}]/u;
+const SPACE = /\s/;
 
-/**
- * The first and last text line (from `from`) that hold a span's words: a word
- * matches a line's word as stored or reversed (right-to-left text is stored in
- * visual order and heard in logical order). Null when no line holds them.
- */
-export function findLines(lines: string[], words: string[], from = 0): [number, number] | null {
-  if (!words.length) return null;
-  const has = (line: string, w: string) => line.split(' ').some((t) => t === w || t === reverse(w));
-  let a = -1;
-  for (let i = from; i < lines.length; i++) {
-    if (words.some((w) => has(lines[i], w))) {
-      a = i;
-      break;
-    }
-  }
-  if (a < 0) return null;
-  const left = new Set(words);
-  let b = a;
-  for (let i = a; i < lines.length && left.size; i++) {
-    const hit = [...left].filter((w) => has(lines[i], w));
-    if (!hit.length) break;
-    for (const w of hit) left.delete(w);
-    b = i;
-  }
-  return [a, b];
+/** How far from a span's expected place its words are looked for, in characters of heard text (D-71). */
+export const LANG_WINDOW = 4096;
+
+/** Work counters for the language search (tests compare two sizes; R3.1-11). */
+export interface LangStats {
+  steps: number;
 }
 
-/** The text lines of one page with the language lines placed around the lines that hold each span's words. */
-export function withLanguages(text: string[], spans: LangSpan[], runs: Run[], docLang: string | null): string[] {
-  if (!spans.length) return text;
+/** A page's text lines without whitespace, with each character's line and whether a gap (a space or a line's start) comes before it. */
+interface Flat {
+  text: string;
+  line: number[];
+  gap: boolean[];
+}
+
+function flatten(lines: string[], stats?: LangStats): Flat {
+  const chars: string[] = [];
+  const line: number[] = [];
+  const gap: boolean[] = [];
+  lines.forEach((l, i) => {
+    let g = true;
+    for (let k = 0; k < l.length; k++) {
+      const ch = l[k];
+      if (SPACE.test(ch)) {
+        g = true;
+        continue;
+      }
+      chars.push(ch);
+      line.push(i);
+      gap.push(g);
+      g = false;
+    }
+  });
+  if (stats) stats.steps += chars.length;
+  return { text: chars.join(''), line, gap };
+}
+
+/** True when a match may begin at `p`, or end before `e`: at a gap, or between a letter or digit and anything else. */
+function startsWord(f: Flat, p: number): boolean {
+  return p === 0 || f.gap[p] || !WORD.test(f.text[p - 1]) || !WORD.test(f.text[p]);
+}
+function endsWord(f: Flat, e: number): boolean {
+  return e >= f.text.length || f.gap[e] || !WORD.test(f.text[e]) || !WORD.test(f.text[e - 1]);
+}
+
+/**
+ * Where a span's text is heard: the span's whole text (whitespace removed),
+ * as stored, or reversed when it holds right-to-left letters (stored in
+ * visual order, heard in logical order), beginning and ending on a word's
+ * edge, from `cursor` on. Of the matches within LANG_WINDOW of `hint` (the
+ * span's place in the page's drawn text), the nearest wins; with none there,
+ * the first after `cursor` within the window. Null when it is not heard.
+ */
+export function findSpan(f: Flat, key: string, hint: number, cursor: number, stats?: LangStats): [number, number] | null {
+  if (!key) return null;
+  const keys = RTL.test(key) && reverse(key) !== key ? [key, reverse(key)] : [key];
+  const scan = (lo: number, hi: number, nearest: boolean): number | null => {
+    let best: number | null = null;
+    // Only the window is searched: indexOf on the whole text would run to its end when the key is absent.
+    const win = f.text.slice(lo, Math.max(lo, hi));
+    for (const k of keys) {
+      if (stats) stats.steps += win.length;
+      for (let q = win.indexOf(k); q !== -1; q = win.indexOf(k, q + 1)) {
+        const p = lo + q;
+        if (!startsWord(f, p) || !endsWord(f, p + k.length)) continue;
+        if (best === null || (nearest ? Math.abs(p - hint) < Math.abs(best - hint) : p < best)) best = p;
+        if (!nearest) break;
+      }
+    }
+    return best;
+  };
+  const lo = Math.max(cursor, hint - LANG_WINDOW);
+  let at = scan(lo, Math.min(f.text.length, hint + LANG_WINDOW + key.length), true);
+  if (at === null && lo > cursor) at = scan(cursor, Math.min(f.text.length, cursor + LANG_WINDOW + key.length), false);
+  return at === null ? null : [at, at + key.length];
+}
+
+/** The text lines of one page with the language lines placed around the lines that hold each span's words (D-71). */
+export function withLanguages(text: string[], spans: LangSpan[], runs: Run[], docLang: string | null, stats?: LangStats): { lines: string[]; unplaced: number } {
+  if (!spans.length) return { lines: text, unplaced: 0 };
+  // Each marked-content id's text, in content order, and where it begins in the page's drawn text (whitespace removed).
+  const byMcid = new Map<number, { text: string; at: number; first: number }>();
+  let pos = 0;
+  runs.forEach((r, k) => {
+    const t = r.text.replace(/\s+/g, '');
+    if (r.mcid !== null) {
+      const e = byMcid.get(r.mcid);
+      if (e) e.text += t;
+      else byMcid.set(r.mcid, { text: t, at: pos, first: k });
+    }
+    pos += t.length;
+  });
+  const f = flatten(text, stats);
   const before = text.map(() => [] as string[]);
   const after = text.map(() => [] as string[]);
-  let from = 0;
+  let cursor = 0;
+  let unplaced = 0;
   for (const s of spans) {
-    const ids = new Set(s.mcids);
-    const words = clean(runs.filter((r) => r.mcid !== null && ids.has(r.mcid)).map((r) => r.text).join(' '))
-      .split(' ')
-      .filter(Boolean);
-    const at = findLines(text, words, from);
-    if (!at) continue;
-    before[at[0]].push(`[language: ${s.lang}]`);
-    after[at[1]].unshift(`[language: ${s.previous ?? docLang ?? 'not declared'}]`);
-    from = at[0];
+    const parts = s.mcids.map((m) => byMcid.get(m)).filter((e) => e !== undefined).sort((x, y) => x.first - y.first);
+    if (stats) stats.steps += parts.length + 1;
+    const key = parts.map((e) => e.text).join('');
+    const found = findSpan(f, key, parts.length ? parts[0].at : cursor, cursor, stats);
+    if (!found) {
+      if (key) unplaced++;
+      continue;
+    }
+    before[f.line[found[0]]].push(`[language: ${s.lang}]`);
+    after[f.line[found[1] - 1]].unshift(`[language: ${s.previous ?? docLang ?? 'not declared'}]`);
+    cursor = found[0];
   }
-  return text.flatMap((t, i) => [...before[i], t, ...after[i]]);
+  return { lines: text.flatMap((t, i) => [...before[i], t, ...after[i]]), unplaced };
+}
+
+/** The sentence for language changes whose words are not heard (R3.1-2): they get no language line, and the result says so. */
+export function unplacedNote(n: number): string | null {
+  if (!n) return null;
+  return n === 1
+    ? 'The structure tree marks 1 change of language whose words were not found in the heard text; it has no language line.'
+    : `The structure tree marks ${n} changes of language whose words were not found in the heard text; they have no language line.`;
 }
 
 /** The whole transcript of a capture (SPEC section 4). */
-export function buildTranscript(payload: Pick<Payload, 'heard' | 'structTrees' | 'runs' | 'file'>): Transcript {
+export function buildTranscript(payload: Pick<Payload, 'heard' | 'structTrees' | 'runs' | 'file'>, stats?: LangStats): Transcript {
   const pages = pagesOf(payload.heard);
   const trees = new Map<number, StructPage>();
   for (const s of payload.structTrees) if (!trees.has(s.p)) trees.set(s.p, s);
+  const runsByPage = new Map<number, Run[]>();
+  for (const r of payload.runs) {
+    const list = runsByPage.get(r.p);
+    if (list) list.push(r);
+    else runsByPage.set(r.p, [r]);
+  }
   const docLang = topLanguage(trees.get(1)?.tree ?? payload.structTrees[0]?.tree ?? null);
   const texts: { page: number; text: string }[] = [{ page: 1, text: `Document language: ${docLang ?? 'not declared'}` }];
   const pageCount = Math.max(payload.file.pagesRead, 0);
+  let unplaced = 0;
   for (let p = 1; p <= pageCount; p++) {
     const pg = pages.get(p);
     const structure = pg && pg.root !== null ? structureLines(pg.nodes, pg.root) : [];
-    let text = pg && pg.root !== null ? textLines(pg.nodes, pg.root) : [];
+    const plain = pg && pg.root !== null ? textLines(pg.nodes, pg.root) : [];
     const tree = trees.get(p)?.tree ?? null;
     const spans = languageSpans(tree, topLanguage(tree) ?? docLang);
-    text = withLanguages(
-      text,
-      spans,
-      payload.runs.filter((r) => r.p === p),
-      docLang,
-    );
-    texts.push({ page: p, text: 'Structure:' }, ...structure.map((t) => ({ page: p, text: t })), { page: p, text: 'Text:' }, ...text.map((t) => ({ page: p, text: t })));
+    const placed = withLanguages(plain, spans, runsByPage.get(p) ?? [], docLang, stats);
+    unplaced += placed.unplaced;
+    texts.push({ page: p, text: 'Structure:' }, ...structure.map((t) => ({ page: p, text: t })), { page: p, text: 'Text:' }, ...placed.lines.map((t) => ({ page: p, text: t })));
   }
   const noTagText = payload.heard.some((h) => !h.g && Array.isArray(h.owns) && h.owns.length > 0 && !clean(h.n));
-  return { lines: texts.map((t, k) => ({ n: k + 1, page: t.page, text: t.text })), noTagText };
+  return { lines: texts.map((t, k) => ({ n: k + 1, page: t.page, text: t.text })), noTagText, languagesUnplaced: unplaced };
 }
 
 /** The transcript as plain text, one line each, as the golden files hold it. */
