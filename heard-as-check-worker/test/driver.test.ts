@@ -20,6 +20,7 @@ describe('the loopback server', () => {
   it('serves only the page, the listed pdf.js files and the job\'s file, under a secret path', () => {
     expect(resolveStatic('capture.html', '/s', '/p')).toBe('/s/capture.html');
     expect(resolveStatic('capture.mjs', '/s', '/p')).toBe('/s/capture.mjs');
+    expect(resolveStatic('runs.mjs', '/s', '/p')).toBe('/s/runs.mjs');
     expect(resolveStatic('pdfjs/build/pdf.mjs', '/s', '/p')).toBe('/p/build/pdf.mjs');
     expect(resolveStatic('pdfjs/cmaps/UniJIS-UCS2-H.bcmap', '/s', '/p')).toBe('/p/cmaps/UniJIS-UCS2-H.bcmap');
     for (const bad of ['pdfjs/build/pdf.sandbox.mjs', 'pdfjs/cmaps/', 'pdfjs/../package.json', 'pdfjs/cmaps/../../x', '../etc/passwd', 'selftest.pdf', 'pdfjs//build/pdf.mjs', 'a b', 'pdfjs/./build/pdf.mjs']) {

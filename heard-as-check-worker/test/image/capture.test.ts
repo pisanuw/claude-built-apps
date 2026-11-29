@@ -532,6 +532,58 @@ describe('R2.3-1 and R2.3-2: the in-uid kill runs first, leaks nothing, and a on
   });
 });
 
+describe('SI-7: a marked-content tag opened with BMC or with BDC is recorded by its name (AC-12 part 2)', () => {
+  it('a file with /Artifact and /ReversedChars opened both ways: every such run carries its tag, and the structure\'s own runs keep their id and tag', async () => {
+    const { writePdf } = await import('../../../heard-as-check/test/fixtures/generate.ts');
+    // A tagged heading and paragraph from the fixture generator, and beside them, drawn with its font /F1, the four
+    // forms: Artifact and ReversedChars, each opened with BMC (a Name object in pdf.js's operator list) and with BDC
+    // (a string), and the two nested.
+    const pdf = writePdf({
+      title: 'Marked content tags',
+      lang: 'en',
+      root: { role: 'Document', kids: [{ role: 'H1', kids: [{ text: 'Marked content tags' }] }, { role: 'P', kids: [{ text: 'A paragraph of the structure.' }] }] },
+      extra: () => ({
+        pageOps: [
+          '/Artifact BMC BT /F1 9 Tf 54 40 Td (Footer drawn as BMC) Tj ET EMC',
+          '/Artifact <</Type /Pagination /Subtype /Header>> BDC BT /F1 9 Tf 54 770 Td (Header drawn as BDC) Tj ET EMC',
+          '/ReversedChars BMC BT /F1 12 Tf 54 400 Td (olleh) Tj ET EMC',
+          '/ReversedChars <<>> BDC BT /F1 12 Tf 54 380 Td (dlrow) Tj ET EMC',
+          '/Artifact BMC /ReversedChars BMC BT /F1 12 Tf 54 360 Td (both) Tj ET EMC EMC',
+        ].join('\n'),
+      }),
+    });
+    const made = await hub.run(pdf);
+    expect(made.job.status).toBe('done');
+    const r = made.result as Record<string, any>;
+    expect(r.payloadVersion).toBe(1);
+    const runs = r.runs as { p: number; mcid: number | null; tag: string | null; tags: string[]; text: string }[];
+    const run = (text: string) => runs.filter((x) => x.text === text);
+    // The case SI-7 found (tags [] before the fix), beside the BDC form the old code got right: the same record.
+    expect(run('Footer drawn as BMC')).toEqual([{ p: 1, mcid: null, tag: null, tags: ['Artifact'], text: 'Footer drawn as BMC' }]);
+    expect(run('Header drawn as BDC')).toEqual([{ p: 1, mcid: null, tag: null, tags: ['Artifact'], text: 'Header drawn as BDC' }]);
+    expect(run('olleh')).toEqual([{ p: 1, mcid: null, tag: null, tags: ['ReversedChars'], text: 'olleh' }]);
+    expect(run('dlrow')).toEqual([{ p: 1, mcid: null, tag: null, tags: ['ReversedChars'], text: 'dlrow' }]);
+    expect(run('both')).toEqual([{ p: 1, mcid: null, tag: null, tags: ['Artifact', 'ReversedChars'], text: 'both' }]);
+    // The structure's own marked content: its id and tag, no kept tag.
+    const heading = run('Marked content tags');
+    expect(heading).toHaveLength(1);
+    expect(heading[0]).toMatchObject({ p: 1, tag: 'H1', tags: [] });
+    expect(Number.isInteger(heading[0].mcid)).toBe(true);
+    expect(run('A paragraph of the structure.')[0]).toMatchObject({ p: 1, tag: 'P', tags: [] });
+    // Every run keeps payloadVersion 1's shape.
+    for (const x of runs) expect(Object.keys(x)).toEqual(['p', 'mcid', 'tag', 'tags', 'text']);
+  });
+
+  it('hostile.pdf\'s /Artifact BMC line (drawn with its own embedded font) is tagged Artifact', async () => {
+    const made = await hub.run(fixture('hostile'));
+    expect(made.job.status).toBe('done');
+    const runs = (made.result as Record<string, any>).runs as { tags: string[]; text: string; mcid: number | null }[];
+    const line = runs.filter((x) => x.text === 'drawn with an embedded font program');
+    expect(line).toHaveLength(1);
+    expect(line[0]).toMatchObject({ mcid: null, tags: ['Artifact'] });
+  });
+});
+
 describe('AC-22: a restart', () => {
   it('drops held results: the page is told the check was interrupted', async () => {
     const token = freshToken();
