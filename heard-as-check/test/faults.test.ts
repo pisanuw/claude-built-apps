@@ -418,7 +418,7 @@ describe('AC-42: missing-alt', () => {
 });
 
 describe('R4.1-7: a figure inside replaced content, and the structure\'s own note', () => {
-  it('a Figure with no alternative under an element whose ActualText replaces its content still gets missing-alt (D-104)', () => {
+  it('a Figure with no alternative under an element whose ActualText replaces its content still gets missing-alt (D-103)', () => {
     const p = clone(cap('no-alt'));
     const doc = p.structTrees[0].tree!.k[0] as StructNode;
     const fig = doc.k[2] as StructNode;
