@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Request } from '@playwright/test';
 
 // The main-flow walkthrough (AC-78 grows it milestone by milestone). It runs
 // against `vite preview` built without Supabase values (playwright.config.ts),
@@ -8,4 +8,56 @@ test('the page renders the promise and the Simulated line', async ({ page }) => 
   await expect(page.getByRole('heading', { level: 1, name: 'Heard-As Check' })).toBeVisible();
   await expect(page.getByText('Simulated from pdf.js in Chromium; evaluation, not certification.')).toBeVisible();
   await page.getByRole('button', { name: 'Switch to dark mode' }).or(page.getByRole('button', { name: 'Switch to light mode' })).click();
+});
+
+// AC-27: a visitor opens each recorded example; the page shows the result
+// screen, "Recorded on <date> with pdf.js <version> in Chromium <version>"
+// and the Transcript tab's note, and makes no request to the capture
+// service (every request is recorded: only the page's own origin is asked).
+test('AC-27: the three recorded examples, with no request to the capture service', async ({ page, baseURL }) => {
+  const own = new URL(baseURL!).origin;
+  const asked: string[] = [];
+  page.on('request', (r: Request) => {
+    const u = new URL(r.url());
+    if (u.protocol === 'http:' || u.protocol === 'https:') asked.push(u.origin);
+  });
+  await page.goto('/');
+  const examples = page.getByRole('region', { name: 'See an example' });
+  for (const title of ['A table tagged with header cells', 'Hebrew stored in visual order, with no ActualText', 'A figure with no description']) {
+    await examples.getByRole('button', { name: title, exact: true }).click();
+    const result = page.locator('#result-area .result');
+    await expect(result.locator('#result-heading')).toHaveText(`Example: ${title}`);
+    await expect(result.locator('.viewer')).toHaveText(/^Recorded on \d{4}-\d{2}-\d{2} with pdf\.js 6\.5\.438 in Chromium 158\.0\.8127\.36$/);
+    await expect(result.getByRole('tabpanel', { name: 'Transcript' }).locator('.transcript-note')).toHaveText(
+      'On this viewer pair no tag is heard with its text: headings, list items and table cells are announced first, and their words follow as plain text. This is how the viewer reads the file, not a fault in it.',
+    );
+    await expect(result.locator('.transcript li').first()).toContainText('Document language');
+  }
+  await expect(page.locator('#result-area .transcript')).toContainText('figure, no description');
+  expect([...new Set(asked)]).toEqual([own]);
+});
+
+// AC-34 and AC-35 on an example: the two downloads, and Copy transcript with a clipboard stub.
+test('AC-34 and AC-35: Download report gives two files; Copy transcript copies the shown lines', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __copied: string[] }).__copied = [];
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void (window as unknown as { __copied: string[] }).__copied.push(t) }, configurable: true });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'A table tagged with header cells', exact: true }).click();
+  const result = page.locator('#result-area .result');
+  await result.locator('summary', { hasText: 'Download report' }).click();
+  for (const [link, name] of [['JSON file: good-table.heard-as.json', 'good-table.heard-as.json'], ['Markdown file: good-table.heard-as.md', 'good-table.heard-as.md']]) {
+    const [download] = await Promise.all([page.waitForEvent('download'), result.getByRole('link', { name: link, exact: true }).click()]);
+    expect(download.suggestedFilename()).toBe(name);
+    const body = await (await download.createReadStream()).toArray();
+    const text = Buffer.concat(body as Buffer[]).toString('utf8');
+    expect(text).toContain('pdf.js 6.5.438 in Chromium 158.0.8127.36');
+    expect(text).toContain('Simulated from pdf.js in Chromium; evaluation, not certification.');
+    if (name.endsWith('.json')) expect(JSON.parse(text)).toMatchObject({ schema: 1, file: { name: 'good-table.pdf' }, recordedAt: expect.any(String) });
+  }
+  await result.getByRole('button', { name: 'Copy transcript', exact: true }).click();
+  const copied = await page.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
+  const shown = await result.locator('.transcript li').evaluateAll((lis) => lis.map((li) => `${li.querySelector('.page')?.textContent}  ${li.querySelector('.line')?.textContent}`));
+  expect(copied).toEqual([`${shown.join('\n')}\n`]);
 });
