@@ -34,7 +34,7 @@ function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs:
   return e;
 }
 
-/** The text "Copy transcript" puts on the clipboard: the shown lines as shown, with their pages (D-65). */
+/** The text "Copy transcript" puts on the clipboard: the shown lines as shown, with their pages (D-66). */
 export function shownText(lines: Line[], total: number): string {
   const cut = cutNote(total);
   return `${lines.map((l) => `p. ${l.page}  ${l.text}`).join('\n')}${cut ? `\n${cut}` : ''}\n`;
@@ -54,7 +54,7 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
     section.append(ul);
   }
 
-  // Download report (AC-34): the JSON file and the Markdown file, each a link of its own (D-65).
+  // Download report (AC-34): the JSON file and the Markdown file, each a link of its own (D-66).
   const dl = el(doc, 'details', { class: 'downloads' });
   dl.append(el(doc, 'summary', {}, 'Download report'));
   const links = el(doc, 'p', {});

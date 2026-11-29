@@ -34,7 +34,7 @@ describe('AC-34: the downloads', () => {
     const t = json.transcript as { lines: { n: number; page: number; text: string }[]; note: string };
     expect(t.lines[0]).toEqual({ n: 1, page: 1, text: 'Document language: not declared' });
     expect(t.note).toBe(NO_TAG_TEXT_NOTE);
-    // Not built yet: null, never an empty list that would read as "none found" (D-64).
+    // Not built yet: null, never an empty list that would read as "none found" (D-65).
     for (const k of ['intended', 'faults', 'quirks', 'verdict', 'notCovered']) expect(json[k], k).toBeNull();
     expect(json.verapdf).toMatchObject({ profile: 'PDF/UA-1 validation profile', compliant: true, failedRules: 0 });
   });

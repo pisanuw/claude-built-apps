@@ -38,7 +38,7 @@ export const STAGE_WORDS = {
   validating: 'Validating the file with veraPDF.',
 } as const;
 
-/** What the live region says when the reading is shown (the verdict takes its place in milestone 5; D-66). */
+/** What the live region says when the reading is shown (the verdict takes its place in milestone 5; D-67). */
 export const READING_SHOWN = 'The check is done. The reading is shown below.';
 
 /** Section 4: the Example screen's error. */

@@ -7,7 +7,7 @@
  * Milestone 3 builds the transcript; the intended reading (M4), the faults
  * and quirks (M4, M5), the verdict and the "Not covered" list (M5) are not
  * built yet and are null, never an empty list that would read as "none found"
- * (DECISIONS.md D-64). Pure: no DOM.
+ * (DECISIONS.md D-65). Pure: no DOM.
  */
 import type { Payload, VeraPdf } from './payload';
 import { NO_TAG_TEXT_NOTE, SIMULATED_LABEL } from './text';
@@ -54,7 +54,7 @@ export function buildResult(payload: Payload, transcript: Transcript, fileName: 
   return r;
 }
 
-/** The download's base name: the file's name without its folder, control characters or a trailing ".pdf" (D-64). */
+/** The download's base name: the file's name without its folder, control characters or a trailing ".pdf" (D-65). */
 export function reportBase(fileName: string): string {
   const base = fileName.split(/[\\/]/).pop() ?? '';
   // eslint-disable-next-line no-control-regex

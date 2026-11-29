@@ -1,12 +1,12 @@
 /**
- * A capture outside the hub's image, for recording (DECISIONS.md D-60): the
+ * A capture outside the hub's image, for recording (DECISIONS.md D-61): the
  * mount's own capture page, capture code and output assembly
  * (heard-as-check-worker/src, static/, read and never changed), run against a
  * local Chrome for Testing headless shell of the pinned version and the
  * pinned pdf.js from the worker's node_modules, with veraPDF 1.30.4 when
  * VERAPDF_HOME names an install. Chromium runs without its sandbox here (a
  * session's root cannot start it otherwise); the sandbox does not change the
- * accessibility tree. The image test (test/image/samples.image.ts) is the
+ * accessibility tree. The image test (test/image/transcripts.image.ts) is the
  * record that counts (AC-28, AC-32).
  *
  *   CHROME=<chrome-headless-shell> [VERAPDF_HOME=<veraPDF install>] npm run samples -- --local

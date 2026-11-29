@@ -780,7 +780,7 @@ export const FIXTURES: Fixture[] = [
   },
   // ---- Milestone 3 (the transcript and the recorded examples) ----
   // Each declares its language on the Document element as well as in the catalog: payloadVersion 1 carries
-  // the structure tree's Lang, not the catalog's (DECISIONS.md D-61; HANDOFF.md, Spec issues, SI-6).
+  // the structure tree's Lang, not the catalog's (DECISIONS.md D-63; HANDOFF.md, Spec issues, SI-6).
   {
     name: 'table-3x2',
     mustPass: true,

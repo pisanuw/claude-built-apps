@@ -12,7 +12,7 @@
  * (Docker, backend-hub:dev or HUB_IMAGE, and SECCOMP: see
  * heard-as-check-worker/test/image/harness.ts). With --local it uses a local
  * Chrome for Testing headless shell of the pinned version (CHROME) and
- * veraPDF 1.30.4 (VERAPDF_HOME), DECISIONS.md D-60.
+ * veraPDF 1.30.4 (VERAPDF_HOME), DECISIONS.md D-61.
  */
 import fs from 'node:fs';
 import path from 'node:path';

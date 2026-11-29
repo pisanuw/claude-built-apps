@@ -31,7 +31,7 @@ export interface Transcript {
   noTagText: boolean;
 }
 
-/** Roles the grammar does not name but a screen reader announces; written in words, with the name when heard (D-63). */
+/** Roles the grammar does not name but a screen reader announces; written in words, with the name when heard (D-64). */
 const OTHER_ANNOUNCED: Record<string, string> = { article: 'article', blockquote: 'block quote', note: 'note', caption: 'caption', form: 'form', image: 'image' };
 const CELL_ROLES = new Set(['cell', 'gridcell', 'columnheader', 'rowheader']);
 /** Containers that hold a list's items, a table's rows or a row's cells without being announced. */
