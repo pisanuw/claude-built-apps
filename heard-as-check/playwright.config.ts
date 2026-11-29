@@ -12,23 +12,27 @@ const LIVE_ENV = [
   'VITE_CHECK_URL=https://backend-hub-wk2e.onrender.com/heard-as-check',
 ].join(' ');
 
+// Ports of their own for a run beside another session's (knowledge/README.md, 2026-11-20): HAC_PREVIEW_PORT and HAC_LIVE_PORT.
+const PREVIEW = Number(process.env.HAC_PREVIEW_PORT ?? 4173);
+const LIVE = Number(process.env.HAC_LIVE_PORT ?? 4174);
+
 export default defineConfig({
   testDir: 'e2e',
   timeout: 30_000,
   projects: [
-    { name: 'preview', testIgnore: /(hosts|check)\.spec\.ts/, use: { baseURL: 'http://localhost:4173' } },
-    { name: 'live-build', testMatch: /(hosts|check)\.spec\.ts/, use: { baseURL: 'http://localhost:4174' } },
+    { name: 'preview', testIgnore: /(hosts|check)\.spec\.ts/, use: { baseURL: `http://localhost:${PREVIEW}` } },
+    { name: 'live-build', testMatch: /(hosts|check)\.spec\.ts/, use: { baseURL: `http://localhost:${LIVE}` } },
   ],
   webServer: [
     {
-      command: 'npm run build && npm run preview -- --port 4173 --strictPort',
-      url: 'http://localhost:4173',
+      command: `npm run build && npm run preview -- --port ${PREVIEW} --strictPort`,
+      url: `http://localhost:${PREVIEW}`,
       reuseExistingServer: true,
       timeout: 120_000,
     },
     {
-      command: `env ${LIVE_ENV} npx vite build --outDir dist-live && npx vite preview --outDir dist-live --port 4174 --strictPort`,
-      url: 'http://localhost:4174',
+      command: `env ${LIVE_ENV} npx vite build --outDir dist-live && npx vite preview --outDir dist-live --port ${LIVE} --strictPort`,
+      url: `http://localhost:${LIVE}`,
       reuseExistingServer: true,
       timeout: 120_000,
     },

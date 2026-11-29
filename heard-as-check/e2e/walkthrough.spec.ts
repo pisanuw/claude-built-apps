@@ -61,3 +61,35 @@ test('AC-34 and AC-35: Download report gives two files; Copy transcript copies t
   const shown = await result.locator('.transcript li').evaluateAll((lis) => lis.map((li) => `${li.querySelector('.page')?.textContent}  ${li.querySelector('.line')?.textContent}`));
   expect(copied).toEqual([`${shown.join('\n')}\n`]);
 });
+
+// AC-49: the Differences tab of an example, reached and read by keyboard alone: the result's heading takes focus,
+// Tab reaches the selected tab, the arrow key selects Differences, and Tab enters its panel.
+test('AC-49: the Differences tab by keyboard alone, with its two labelled groups', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'A figure with no description', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  const result = page.locator('#result-area .result');
+  await expect(result.locator('#result-heading')).toBeFocused();
+  for (let i = 0; i < 6 && !(await result.locator('#tab-transcript').evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press('Tab');
+  await expect(result.locator('#tab-transcript')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  const tab = result.getByRole('tab', { name: 'Differences (1)', exact: true });
+  await expect(tab).toBeFocused();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(result.locator('#panel-transcript')).toBeHidden();
+  await page.keyboard.press('Tab');
+  const panel = result.getByRole('tabpanel', { name: 'Differences (1)' });
+  await expect(panel).toBeFocused();
+  await expect(panel.getByRole('region', { name: 'File faults (1)' }).locator('.fault-head')).toHaveText('Figure with no description (error), page 1');
+  await expect(panel.getByRole('region', { name: 'File faults (1)' }).locator('dd').first()).toHaveText('figure, no description');
+  await expect(panel.getByRole('region', { name: 'Reading differences (0)' })).toContainText('None found.');
+  // The Hebrew example: a warning, said in words; no sentence says the line is read backwards (AC-50).
+  await page.getByRole('button', { name: 'Hebrew stored in visual order, with no ActualText', exact: true }).click();
+  await result.getByRole('tab', { name: 'Differences (1)', exact: true }).click();
+  await expect(result.locator('#panel-differences .fault-head')).toHaveText('Right-to-left text stored reversed (warning), page 1');
+  await expect(result.locator('#panel-differences')).not.toContainText(/backward/i);
+  // The table example: nothing found, in the words of section 4.
+  await page.getByRole('button', { name: 'A table tagged with header cells', exact: true }).click();
+  await result.getByRole('tab', { name: 'Differences', exact: true }).click();
+  await expect(result.locator('#panel-differences')).toHaveText('No differences found. This does not mean a listener hears the file as intended: see Not covered.');
+});
