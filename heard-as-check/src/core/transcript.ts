@@ -37,13 +37,14 @@ const CELL_ROLES = new Set(['cell', 'gridcell', 'columnheader', 'rowheader']);
 /** Containers that hold a list's items, a table's rows or a row's cells without being announced. */
 const PASS_THROUGH = new Set(['none', 'generic', 'group', 'rowgroup', 'presentation']);
 
-const clean = (s: string | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim();
-const named = (base: string, h: HeardRecord): string => (clean(h.n) ? `${base}: ${clean(h.n)}` : base);
+export const clean = (s: string | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim();
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-type Page = Map<string, HeardRecord>;
+/** One page of the heard tree (or of a tree built like it): records by id. */
+export type Page = Map<string, HeardRecord>;
 
-function pagesOf(heard: HeardRecord[]): Map<number, { nodes: Page; root: string | null }> {
+/** The heard records by page, with each page's root (its RootWebArea). */
+export function pagesOf(heard: HeardRecord[]): Map<number, { nodes: Page; root: string | null }> {
   const out = new Map<number, { nodes: Page; root: string | null }>();
   for (const h of heard) {
     let pg = out.get(h.p);
@@ -73,19 +74,62 @@ function collect(nodes: Page, start: HeardRecord, want: (r: string) => boolean, 
   return found;
 }
 
-/** The structure lines of one page, in reading order. */
-export function structureLines(nodes: Page, root: string): string[] {
-  const out: string[] = [];
+/**
+ * One announced element of the structure layer, in reading order. The lines
+ * of the grammar are rendered from these (structureLines), and milestone 4's
+ * diff compares their shape without names (src/core/compare.ts). `id` is the
+ * heard record's id (or the structure element's, for the intended reading).
+ */
+export type StructItem =
+  | { kind: 'heading'; id: string; level: number | null; name: string }
+  | { kind: 'paragraph' | 'link' | 'bullet'; id: string; name: string }
+  | { kind: 'figure'; id: string; name: string }
+  | { kind: 'list'; id: string; items: number; name: string }
+  | { kind: 'table'; id: string; rows: number; columns: number; headers: string[]; name: string }
+  | { kind: 'cell'; id: string; row: number; column: number; header: 'column' | 'row' | null; name: string }
+  | { kind: 'end'; of: 'list' | 'table' }
+  | { kind: 'other'; id: string; word: string; name: string };
+
+/** The line of the grammar for one item (SPEC section 4). */
+export function renderItem(it: StructItem): string {
+  const withName = (base: string, name: string) => (name ? `${base}: ${name}` : base);
+  switch (it.kind) {
+    case 'heading':
+      return withName(it.level !== null ? `heading level ${it.level}` : 'heading', it.name);
+    case 'paragraph':
+    case 'link':
+    case 'bullet':
+      return withName(it.kind, it.name);
+    case 'figure':
+      return it.name ? `figure: ${it.name}` : 'figure, no description';
+    case 'list':
+      return withName(`list, ${count(it.items, 'item', 'items')}`, it.name);
+    case 'table':
+      return withName(`table, ${count(it.rows, 'row', 'rows')}, ${count(it.columns, 'column', 'columns')}`, it.name);
+    case 'cell': {
+      const where = `row ${it.row} column ${it.column}`;
+      return withName(it.header === 'column' ? `column header, ${where}` : it.header === 'row' ? `row header, ${where}` : where, it.name);
+    }
+    case 'end':
+      return `end of ${it.of}`;
+    case 'other':
+      return withName(it.word, it.name);
+  }
+}
+
+/** The announced elements of one page's structure layer, in reading order. */
+export function structureItems(nodes: Page, root: string): StructItem[] {
+  const out: StructItem[] = [];
   const seen = new Set<string>();
-  type Work = { id: string } | { line: string };
+  type Work = { id: string } | { item: StructItem };
   const work: Work[] = [{ id: root }];
   const kids = (h: HeardRecord) => {
     for (let k = h.c.length - 1; k >= 0; k--) work.push({ id: h.c[k] });
   };
   while (work.length) {
     const w = work.pop() as Work;
-    if ('line' in w) {
-      out.push(w.line);
+    if ('item' in w) {
+      out.push(w.item);
       continue;
     }
     const h = nodes.get(w.id);
@@ -97,51 +141,57 @@ export function structureLines(nodes: Page, root: string): string[] {
       kids(h);
       continue;
     }
+    const name = clean(h.n);
     if (role === 'heading') {
       const level = Number(h.pr?.level);
-      out.push(named(Number.isInteger(level) && level > 0 ? `heading level ${level}` : 'heading', h));
+      out.push({ kind: 'heading', id: h.i, level: Number.isInteger(level) && level > 0 ? level : null, name });
       kids(h);
-    } else if (role === 'paragraph') {
-      out.push(named('paragraph', h));
-      kids(h);
-    } else if (role === 'link') {
-      out.push(named('link', h));
+    } else if (role === 'paragraph' || role === 'link') {
+      out.push({ kind: role, id: h.i, name });
       kids(h);
     } else if (role === 'figure') {
-      out.push(clean(h.n) ? `figure: ${clean(h.n)}` : 'figure, no description');
+      out.push({ kind: 'figure', id: h.i, name });
     } else if (role === 'list') {
       const items = collect(nodes, h, (r) => r === 'listitem', seen);
-      out.push(named(`list, ${count(items.length, 'item', 'items')}`, h));
-      work.push({ line: 'end of list' });
+      out.push({ kind: 'list', id: h.i, items: items.length, name });
+      work.push({ item: { kind: 'end', of: 'list' } });
       for (let k = items.length - 1; k >= 0; k--) {
         kids(items[k]);
-        work.push({ line: named('bullet', items[k]) });
+        work.push({ item: { kind: 'bullet', id: items[k].i, name: clean(items[k].n) } });
       }
     } else if (role === 'listitem') {
-      out.push(named('bullet', h));
+      out.push({ kind: 'bullet', id: h.i, name });
       kids(h);
     } else if (role === 'table') {
       const rows = collect(nodes, h, (r) => r === 'row', seen).map((row) => collect(nodes, row, (r) => CELL_ROLES.has(r), seen));
       const columns = rows.reduce((m, r) => Math.max(m, r.length), 0);
-      out.push(named(`table, ${count(rows.length, 'row', 'rows')}, ${count(columns, 'column', 'columns')}`, h));
-      work.push({ line: 'end of table' });
+      const headers: string[] = [];
+      rows.forEach((r, ri) => r.forEach((cell, ci) => {
+        if (cell.r === 'columnheader' || cell.r === 'rowheader') headers.push(`${cell.r === 'columnheader' ? 'column' : 'row'} ${ri + 1}-${ci + 1}`);
+      }));
+      out.push({ kind: 'table', id: h.i, rows: rows.length, columns, headers, name });
+      work.push({ item: { kind: 'end', of: 'table' } });
       for (let r = rows.length - 1; r >= 0; r--) {
         for (let c = rows[r].length - 1; c >= 0; c--) {
           const cell = rows[r][c];
           kids(cell);
-          const where = `row ${r + 1} column ${c + 1}`;
-          const base = cell.r === 'columnheader' ? `column header, ${where}` : cell.r === 'rowheader' ? `row header, ${where}` : where;
-          work.push({ line: named(base, cell) });
+          const header = cell.r === 'columnheader' ? 'column' : cell.r === 'rowheader' ? 'row' : null;
+          work.push({ item: { kind: 'cell', id: cell.i, row: r + 1, column: c + 1, header, name: clean(cell.n) } });
         }
       }
     } else if (OTHER_ANNOUNCED[role]) {
-      out.push(named(OTHER_ANNOUNCED[role], h));
+      out.push({ kind: 'other', id: h.i, word: OTHER_ANNOUNCED[role], name });
       kids(h);
     } else {
       kids(h);
     }
   }
   return out;
+}
+
+/** The structure lines of one page, in reading order. */
+export function structureLines(nodes: Page, root: string): string[] {
+  return structureItems(nodes, root).map(renderItem);
 }
 
 /** The text layer's blocks of one page: the heard text pieces under one node, joined, whitespace collapsed, empty blocks left out. */

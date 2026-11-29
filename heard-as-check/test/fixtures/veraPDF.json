@@ -68,8 +68,8 @@
     "failedClauses": []
   },
   "good-rtl": {
-    "sha256": "119c11ef5c0cbfb1d3f3617914c447ff8de13896f0817183f5f74bf852282a9f",
-    "bytes": 7621,
+    "sha256": "429153814c558f07e34afbf59543d81eac1b516bf60bf901c29c124afa502063",
+    "bytes": 7571,
     "pages": 1,
     "mustPass": true,
     "profile": "PDF/UA-1",

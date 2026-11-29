@@ -89,3 +89,12 @@ button.secondary, .button-link, [role="tab"] { min-height: 44px; min-width: 44px
 .transcript .page { color: var(--muted); }
 .transcript .line { overflow-wrap: anywhere; white-space: pre-wrap; }
 .error { margin-top: 0.75rem; }
+.fault-group { margin-top: 1rem; }
+.fault-group h3 { margin: 0 0 0.25rem; font-size: 1.0625rem; }
+.faults { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.fault { border-left: 4px solid var(--line); padding: 0.5rem 0 0.5rem 0.75rem; margin-bottom: 0.75rem; }
+.fault.severity-error { border-left-color: var(--accent); }
+.fault-head { margin: 0 0 0.25rem; }
+.fault-detail { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.75rem; margin: 0; }
+.fault-detail dt { color: var(--muted); }
+.fault-detail dd { margin: 0; overflow-wrap: anywhere; }

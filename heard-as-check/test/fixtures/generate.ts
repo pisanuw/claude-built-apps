@@ -714,7 +714,8 @@ export const FIXTURES: Fixture[] = [
     doc: () =>
       doc('Right to left, with ActualText', [
         H(1, 'A Hebrew greeting'),
-        P('The next line is Hebrew, stored in visual order, with ActualText in logical order on its paragraph.'),
+        // Shortened in milestone 4 (DECISIONS.md D-87): the first wording ran past the page's right edge, and its last words were never heard.
+        P('Hebrew in visual order, with ActualText in logical order on its paragraph.'),
         { role: 'P', lang: 'he', actualText: HEBREW_LINE, kids: [{ text: HEBREW_LINE, visual: true }] },
         P('End of the document.'),
       ]),

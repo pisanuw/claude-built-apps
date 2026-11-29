@@ -60,3 +60,6 @@ export const MOUNT_WORDS = {
 
 /** The upload limit (AC-17; D-4: binary MB, as the mount's). */
 export const UPLOAD_BYTES = 10 * 1024 * 1024;
+
+/** The Differences tab when nothing is found (SPEC section 4, Result: empty). */
+export const NO_DIFFERENCES = 'No differences found. This does not mean a listener hears the file as intended: see Not covered.';

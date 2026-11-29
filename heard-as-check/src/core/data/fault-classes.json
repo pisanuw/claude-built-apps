@@ -1,0 +1,51 @@
+{
+  "missing-alt": {
+    "title": "Figure with no description",
+    "kind": "file",
+    "severity": "error",
+    "why": "The figure has neither Alt nor ActualText, so a listener is told only that there is a figure and never what it shows."
+  },
+  "untagged-content": {
+    "title": "Text outside the tags",
+    "kind": "file",
+    "severity": "error",
+    "why": "This text is drawn outside every structure element and is not marked as an artifact, so it has no place in the intended reading and a listener cannot tell what it belongs to."
+  },
+  "table": {
+    "title": "Table without fitting headers",
+    "kind": "file",
+    "severity": "error",
+    "why": "Without header cells that fit its rows and columns, a listener moving through the table hears each value without the heading that says what it is."
+  },
+  "reversed-rtl": {
+    "title": "Right-to-left text stored reversed",
+    "kind": "file",
+    "severity": "error",
+    "severityWithoutMarkedContent": "warning",
+    "why": "These Hebrew or Arabic letters are stored in visual order with no ActualText, so a tool that takes the file's text as stored, such as search, copy or another reader, gets the word in the wrong order; on this viewer pair pdf.js happens to put the letters in logical order."
+  },
+  "language": {
+    "title": "Language not declared",
+    "kind": "file",
+    "severity": "warning",
+    "why": "The text is in another script than the language in force and no Lang says so, so a screen reader may speak it with the wrong voice and rules."
+  },
+  "repeated-text": {
+    "title": "Text said twice",
+    "kind": "file",
+    "severity": "warning",
+    "why": "The element's Alt or ActualText repeats its own text; on this viewer pair the element is heard first with that text as its name and its words follow as plain text, so a listener hears it twice."
+  },
+  "reading-order": {
+    "title": "Heard in another order",
+    "kind": "reading",
+    "severity": "error",
+    "why": "The viewer gives this text in another order than the structure tree, so a listener hears the blocks in an order the file did not intend."
+  },
+  "heard-differs": {
+    "title": "Heard differently",
+    "kind": "reading",
+    "severity": "error",
+    "why": "What the viewer gives differs from the intended reading here: text lost or added, a role changed, or a table's shape changed. On this viewer an element is heard first and its words follow as plain text; that alone is never counted, so this is something more."
+  }
+}

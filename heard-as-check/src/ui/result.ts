@@ -2,14 +2,17 @@
  * The result screen as milestone 3 builds it (SPEC section 4, Result): the
  * file, the viewer pair ("pdf.js <version> in Chromium <version>", AC-13,
  * AC-33), the "Simulated" sentence, the job's notes, "Download report"
- * (AC-34) and the Transcript tab (AC-35, with the note of section 4 when the
- * viewer joined no tag to its text). The Differences, veraPDF and Not covered
- * tabs, the verdict and "Save to history" come in milestones 4 and 5.
+ * (AC-34), the Transcript tab (AC-35, with the note of section 4 when the
+ * viewer joined no tag to its text) and the Differences tab (AC-49). The
+ * veraPDF and Not covered tabs, the verdict and "Save to history" come in
+ * milestone 5. The tabs follow the ARIA tabs pattern: arrow keys, Home and
+ * End move between them, and only the selected tab is in the tab order.
  */
 import { buildResult, reportName, toJson, toMarkdown, type ResultObject } from '../core/report';
 import { cutNote, SHOWN_LINES } from '../core/text';
 import type { Payload } from '../core/payload';
 import { buildTranscript, type Line } from '../core/transcript';
+import { differencesPanel } from './differences';
 
 export interface ResultInput {
   payload: Payload;
@@ -73,11 +76,36 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
   dl.append(links);
   section.append(dl);
 
-  // The tabs (the Transcript tab now; milestones 4 and 5 add theirs).
+  // The tabs (Transcript and Differences; milestone 5 adds veraPDF and Not covered).
   const tabs = el(doc, 'div', { role: 'tablist', 'aria-label': 'Result' });
-  const tab = el(doc, 'button', { type: 'button', role: 'tab', id: 'tab-transcript', 'aria-selected': 'true', 'aria-controls': 'panel-transcript' }, 'Transcript');
-  tabs.append(tab);
+  const tab = el(doc, 'button', { type: 'button', role: 'tab', id: 'tab-transcript', 'aria-selected': 'true', 'aria-controls': 'panel-transcript', tabindex: '0' }, 'Transcript');
+  const counted = result.faults.length;
+  const diffTab = el(doc, 'button', { type: 'button', role: 'tab', id: 'tab-differences', 'aria-selected': 'false', 'aria-controls': 'panel-differences', tabindex: '-1' }, counted ? `Differences (${counted})` : 'Differences');
+  tabs.append(tab, diffTab);
   const panel = el(doc, 'div', { role: 'tabpanel', id: 'panel-transcript', 'aria-labelledby': 'tab-transcript', tabindex: '0' });
+  const diffPanel = el(doc, 'div', { role: 'tabpanel', id: 'panel-differences', 'aria-labelledby': 'tab-differences', tabindex: '0', hidden: '' });
+  diffPanel.append(differencesPanel(doc, result, !input.payload.tagged));
+  const pairs: [HTMLButtonElement, HTMLElement][] = [
+    [tab, panel],
+    [diffTab, diffPanel],
+  ];
+  const select = (i: number, focus: boolean) => {
+    pairs.forEach(([t, p], k) => {
+      t.setAttribute('aria-selected', String(k === i));
+      t.tabIndex = k === i ? 0 : -1;
+      p.hidden = k !== i;
+    });
+    if (focus) pairs[i][0].focus();
+  };
+  pairs.forEach(([t], i) => {
+    t.addEventListener('click', () => select(i, false));
+    t.addEventListener('keydown', (e) => {
+      const to = e.key === 'ArrowRight' ? (i + 1) % pairs.length : e.key === 'ArrowLeft' ? (i - 1 + pairs.length) % pairs.length : e.key === 'Home' ? 0 : e.key === 'End' ? pairs.length - 1 : -1;
+      if (to < 0) return;
+      e.preventDefault();
+      select(to, true);
+    });
+  });
   if (result.transcript.note) panel.append(el(doc, 'p', { class: 'notice transcript-note' }, result.transcript.note));
   const total = transcript.lines.length;
   const shown = transcript.lines.slice(0, SHOWN_LINES);
@@ -104,6 +132,6 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
   }
   list.append(frag);
   panel.append(list);
-  section.append(tabs, panel);
+  section.append(tabs, panel, diffPanel);
   return { el: section, result };
 }

@@ -6,7 +6,7 @@ paragraph
 paragraph
 Text:
 A Hebrew greeting
-The next line is Hebrew, stored in visual order, with ActualText in logical order on
+Hebrew in visual order, with ActualText in logical order on its paragraph.
 [language: he]
 שלום עולם
 [language: not declared]
