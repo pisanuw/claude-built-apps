@@ -20,7 +20,9 @@ const M3_SET = ['table-3x2', 'lang-span', 'multi-page', 'good-table', 'no-alt'];
 const M4_SET = ['good-lists', 'good-figures', 'good-multilang', 'order-swap', 'untagged-text', 'two-figures-no-alt', 'lang-missing', 'table-shape', 'repeated-title'];
 /** Milestone 4's review fixes: a running header drawn as an artifact that repeats the heading (AC-40, D-99). */
 const M4_FIX_SET = ['header-bdc', 'header-bmc'];
-const ALL = [...SPIKE_SET, ...M2_SET, ...M3_SET, ...M4_SET, ...M4_FIX_SET];
+/** Milestone 4's round-2 fixes: headings with no valid aria-level (R4.2-1, D-112). */
+const M4_FIX2_SET = ['heading-h', 'heading-deep'];
+const ALL = [...SPIKE_SET, ...M2_SET, ...M3_SET, ...M4_SET, ...M4_FIX_SET, ...M4_FIX2_SET];
 const vera = JSON.parse(fs.readFileSync('test/fixtures/veraPDF.json', 'utf8')) as Record<string, { sha256: string; bytes: number; pages: number; mustPass: boolean; compliant: boolean; profile: string; verapdf: string; failedClauses: string[]; note?: string }>;
 
 let first: Made[];

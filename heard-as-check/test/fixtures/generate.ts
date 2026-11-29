@@ -961,6 +961,24 @@ export const FIXTURES: Fixture[] = [
         reorder: (ops: string[]) => [ops[ops.length - 1], ...ops.slice(0, -1)],
       }),
   })),
+  // ---- Milestone 4's round-2 fixes (R4.2-1, D-112): headings pdf.js gives no valid aria-level.
+  {
+    // Unnumbered H headings, each first in its Sect (PDF/UA-1 allows H, but not mixed with H<n>).
+    name: 'heading-h',
+    mustPass: true,
+    doc: () =>
+      docEn('Unnumbered headings', [
+        { role: 'Sect', kids: [{ role: 'H', kids: [t('Opening times')] }, P('The shop opens at nine.')] },
+        { role: 'Sect', kids: [{ role: 'H', kids: [t('Prices')] }, P('Every item costs one coin.')] },
+      ]),
+  },
+  {
+    // Numbered headings from H1 to H11, none skipped: H10 and H11 are past the levels Chromium accepts. Not PDF/UA:
+    // H7 and deeper are not standard types and have no role map (7.1-5), as files with deep headings often have.
+    name: 'heading-deep',
+    mustPass: false,
+    doc: () => docEn('Deep headings', [...Array.from({ length: 11 }, (_, k) => H(k + 1, `Level ${k + 1}`)), P('End of the document.')]),
+  },
 ];
 
 function controlRowspan(): FixtureDoc {
