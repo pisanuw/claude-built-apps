@@ -255,8 +255,12 @@ export function languageSpans(tree: StructNode | null, inForce: string | null): 
 }
 
 const reverse = (w: string) => [...w].reverse().join('');
+/** Right-to-left letters. A key is folded first, so presentation forms are tested as their letters (D-106). */
 const RTL = /[\u0590-\u08ff]/;
 const WORD = /[\p{L}\p{N}\p{M}]/u;
+const MARK = /\p{M}/u;
+const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
 const SPACE = /\s/;
 
 /** How far from a span's expected place its words are looked for, in characters of heard text (D-71). */
@@ -341,9 +345,14 @@ function scriptOf(ch: string): string | null {
  * its Script_Extensions (D-71, D-78, D-105). So "a" is not inside "cat", but "PDF" is a word in "これはPDFです".
  */
 export function edgeAt(f: Pick<Flat, 'text' | 'gap'>, p: number): boolean {
-  if (p <= 0 || p >= f.text.length || f.gap[p]) return true;
-  const a = f.text[p - 1];
-  const b = f.text[p];
+  const t = f.text;
+  if (p <= 0 || p >= t.length || f.gap[p]) return true;
+  // Whole characters on both sides: never an edge between the two halves of a character outside the basic plane (D-107).
+  if (isLow(t.charCodeAt(p)) && isHigh(t.charCodeAt(p - 1))) return false;
+  const a = p >= 2 && isLow(t.charCodeAt(p - 1)) && isHigh(t.charCodeAt(p - 2)) ? t.slice(p - 2, p) : t[p - 1];
+  const b = String.fromCodePoint(t.codePointAt(p) as number);
+  // A mark belongs to the character before it, also in a script written without spaces (D-107).
+  if (MARK.test(b)) return false;
   if (!WORD.test(a) || !WORD.test(b)) return true;
   const sa = scriptOf(a);
   const sb = scriptOf(b);
@@ -354,17 +363,19 @@ export function edgeAt(f: Pick<Flat, 'text' | 'gap'>, p: number): boolean {
 /**
  * Where a span's text is heard: the span's whole text (folded, whitespace
  * removed), as stored, or reversed when it holds right-to-left letters (stored
- * in visual order, heard in logical order), beginning and ending on a word's
+ * in visual order, heard in logical order): the folded text reversed, and the
+ * drawn text `raw` reversed and then folded, so a ligature in visual order
+ * gives its letters in logical order (D-106). Beginning and ending on a word's
  * edge, from `cursor` on. Of the matches within LANG_WINDOW of `hint` (the
  * span's place in the page's drawn text), the nearest wins; with none there,
  * the first within LANG_WINDOW after `cursor` (D-71, R3.2-3). Null when it is
  * not heard.
  */
-export function findSpan(f: Flat, key: string, hint: number, cursor: number, stats?: LangStats): [number, number] | null {
+export function findSpan(f: Flat, key: string, hint: number, cursor: number, stats?: LangStats, raw: string = key): [number, number] | null {
   if (!key) return null;
-  const keys = RTL.test(key) && reverse(key) !== key ? [key, reverse(key)] : [key];
-  const scan = (lo: number, hi: number, nearest: boolean): number | null => {
-    let best: number | null = null;
+  const keys = RTL.test(key) ? [...new Set([key, reverse(key), fold(reverse(raw))])] : [key];
+  const scan = (lo: number, hi: number, nearest: boolean): [number, number] | null => {
+    let best: [number, number] | null = null;
     // Only the window is searched: indexOf on the whole text would run to its end when the key is absent.
     const win = f.text.slice(lo, Math.max(lo, hi));
     for (const k of keys) {
@@ -372,7 +383,7 @@ export function findSpan(f: Flat, key: string, hint: number, cursor: number, sta
       for (let q = win.indexOf(k); q !== -1; q = win.indexOf(k, q + 1)) {
         const p = lo + q;
         if (!edgeAt(f, p) || !edgeAt(f, p + k.length)) continue;
-        if (best === null || (nearest ? Math.abs(p - hint) < Math.abs(best - hint) : p < best)) best = p;
+        if (best === null || (nearest ? Math.abs(p - hint) < Math.abs(best[0] - hint) : p < best[0])) best = [p, p + k.length];
         if (!nearest) break;
       }
     }
@@ -384,21 +395,23 @@ export function findSpan(f: Flat, key: string, hint: number, cursor: number, sta
   // The fallback runs whenever the first window did not already cover the stretch after the last match (R3.2-3).
   const end = Math.min(f.text.length, cursor + LANG_WINDOW + key.length);
   if (at === null && !(lo <= cursor && hi >= end)) at = scan(cursor, end, false);
-  return at === null ? null : [at, at + key.length];
+  return at;
 }
 
 /** The text lines of one page with the language lines placed around the lines that hold each span's words (D-71). */
 export function withLanguages(text: string[], spans: LangSpan[], runs: Run[], docLang: string | null, stats?: LangStats): { lines: string[]; unplaced: number } {
   if (!spans.length) return { lines: text, unplaced: 0 };
   // Each marked-content id's text, in content order, and where it begins in the page's drawn text (whitespace removed).
-  const byMcid = new Map<number, { text: string; at: number; first: number }>();
+  const byMcid = new Map<number, { text: string; raw: string; at: number; first: number }>();
   let pos = 0;
   runs.forEach((r, k) => {
     const t = fold(r.text);
     if (r.mcid !== null) {
       const e = byMcid.get(r.mcid);
-      if (e) e.text += t;
-      else byMcid.set(r.mcid, { text: t, at: pos, first: k });
+      if (e) {
+        e.text += t;
+        e.raw += r.text;
+      } else byMcid.set(r.mcid, { text: t, raw: r.text, at: pos, first: k });
     }
     pos += t.length;
   });
@@ -411,7 +424,8 @@ export function withLanguages(text: string[], spans: LangSpan[], runs: Run[], do
     const parts = s.mcids.map((m) => byMcid.get(m)).filter((e) => e !== undefined).sort((x, y) => x.first - y.first);
     if (stats) stats.steps += parts.length + 1;
     const key = parts.map((e) => e.text).join('');
-    const found = findSpan(f, key, parts.length ? parts[0].at : cursor, cursor, stats);
+    const raw = parts.map((e) => e.raw).join('');
+    const found = findSpan(f, key, parts.length ? parts[0].at : cursor, cursor, stats, raw);
     if (!found) {
       if (key) unplaced++;
       continue;

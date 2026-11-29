@@ -363,6 +363,33 @@ describe('languages', () => {
     expect(fold('ﬁ ne\u00a0x')).toBe('finex');
   });
 
+  it('R3.3-1: an Arabic span in visual order holding a lam-alef ligature is placed: the drawn text is reversed before it is folded (D-106)', () => {
+    // pdf.js reverses a right-to-left chunk and leaves U+FE70 to U+FEFF unfolded: the heard text keeps the ligature, in logical order.
+    expect(withLanguages(['قال سﻼم', 'End'], one('ar'), page(['قال ', 'مﻼس', 'End'], [1]), 'en')).toEqual({ lines: ['[language: ar]', 'قال سﻼم', '[language: en]', 'End'], unplaced: 0 });
+    // A fully shaped word in visual order, ligature included.
+    expect(withLanguages(['قال سلام', 'End'], one('ar'), page(['قال ', 'ﻢﻼﺳ', 'End'], [1]), 'en').unplaced).toBe(0);
+    // Beside them, what already held: a lone ligature, Hebrew in visual order with punctuation, and a span stored in logical order.
+    expect(withLanguages(['قال لا', 'End'], one('ar'), page(['قال ', 'ﻻ', 'End'], [1]), 'en').unplaced).toBe(0);
+    expect(withLanguages(['Before', 'שלום!', 'After'], one('he'), page(['Before', '!םולש', 'After'], [1]), 'en').lines).toEqual(['Before', '[language: he]', 'שלום!', '[language: en]', 'After']);
+    expect(withLanguages(['قال سلام', 'End'], one('ar'), page(['قال ', 'سلام', 'End'], [1]), 'en').unplaced).toBe(0);
+  });
+
+  it('R3.3-2: no edge inside one character: before a mark, or between the halves of a letter outside the basic plane (D-107)', () => {
+    expect(edgeAt({ text: 'กั', gap: [true, false] }, 1)).toBe(false);
+    expect(edgeAt({ text: '𞤀𞤁', gap: [true, false, false, false] }, 2)).toBe(false);
+    expect(edgeAt({ text: '𞤀𞤁', gap: [true, false, false, false] }, 1)).toBe(false);
+    const thai = (heard: string) => withLanguages([heard], one('th'), page(['xx'], []).concat([{ p: 1, mcid: 9, tag: null, tags: [], text: 'ก' }]), 'en').unplaced;
+    expect(thai('xx กัน yy')).toBe(1);
+    expect(thai('xx ก yy')).toBe(0);
+    const adlam = (heard: string) => withLanguages([heard], one('ff'), page(['xx'], []).concat([{ p: 1, mcid: 9, tag: null, tags: [], text: '𞤀' }]), 'en').unplaced;
+    expect(adlam('xx 𞤀𞤁𞤂 yy')).toBe(1);
+    expect(adlam('xx 𞤀 yy')).toBe(0);
+    // Beside them, what already held: a Thai consonant before another consonant is an edge, a gap before a letter outside the basic plane is one, "é" stays whole.
+    expect(edgeAt({ text: 'กน', gap: [true, false] }, 1)).toBe(true);
+    expect(edgeAt({ text: 'a𞤀', gap: [true, true, false] }, 1)).toBe(true);
+    expect(edgeAt({ text: 'e\u0301a', gap: [true, false, false] }, 1)).toBe(false);
+  });
+
   it('R3.2-3: the fallback after the last match also runs when the expected place is far behind it', () => {
     const filler = 'z'.repeat(5000);
     const runs = [
