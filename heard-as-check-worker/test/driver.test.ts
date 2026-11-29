@@ -1,8 +1,8 @@
 /** The driver's parts that need no Chromium: the loopback server, Chromium's flags, the sandbox facts (AC-14, AC-15). */
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { chromeArgs, chromeArgv, couldNotStart, hasHeading, readJobFile, REAPER, resolveStatic, runCollect, sandboxFacts, staticServer, stopChrome } from '../src/driver.ts';
 
@@ -149,6 +149,55 @@ describe('the reaper (D-44)', () => {
     expect(quick).toMatchObject({ code: 0, timedOut: false, stdout: 'do' });
   });
 
+  it.runIf(process.platform === 'linux')('at the deadline kills the group only 2 s after the asynchronous stop has settled, and not at all once the command has ended (R2.3-3)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const kills = vi.spyOn(process, 'kill');
+    const groupKills = () => kills.mock.calls.filter(([p]) => typeof p === 'number' && p < 0).length;
+    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin' };
+    try {
+      // A stop that the job user holds up (its helper stopped until root's own limit): the group kill waits for it.
+      let release: () => void = () => undefined;
+      let stops = 0;
+      const held = runCollect(['sh', '-c', 'exec sleep 30'], env, tmp(), Date.now() + 50, 100, () => {
+        stops++;
+        return new Promise<void>((r) => (release = r));
+      });
+      await vi.advanceTimersByTimeAsync(60);
+      expect(stops).toBe(1);
+      // Before the fix the backstop fired 2 s after the deadline, whatever stop was doing.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(groupKills()).toBe(0);
+      release();
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(groupKills()).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(groupKills()).toBe(1);
+      expect(await held).toMatchObject({ timedOut: true });
+
+      // The command ends (its stop killed it) before the stop settles: no backstop is armed after it.
+      kills.mockClear();
+      let release2: () => void = () => undefined;
+      const dir = tmp();
+      const pidFile = path.join(dir, 'pid');
+      const ended = runCollect(['sh', '-c', `echo $$ > ${pidFile}.tmp; mv ${pidFile}.tmp ${pidFile}; exec sleep 30`], env, dir, Date.now() + 50, 100, () => {
+        process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL');
+        return new Promise<void>((r) => (release2 = r));
+      });
+      // Waits for the child's own write (a condition, through the event loop; the fake clock does not move).
+      while (!existsSync(pidFile)) await new Promise((r) => setImmediate(r));
+      await vi.advanceTimersByTimeAsync(60);
+      expect(await ended).toMatchObject({ timedOut: true });
+      // close's own clean-up of the group is the one group kill.
+      expect(groupKills()).toBe(1);
+      release2();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(groupKills()).toBe(1);
+    } finally {
+      kills.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it.runIf(process.platform === 'linux' && process.arch === 'x64')('refuses to run without a subreaper: a failed prctl ends it before the command starts', () => {
     const broken = REAPER.replace('syscall($n, 36, 1)', 'syscall($n, 9999, 1)');
     const r = spawnSync('perl', ['-e', broken, 'sh', '-c', 'echo ran'], { encoding: 'utf8' });
@@ -163,6 +212,15 @@ describe('veraPDF that could not start (R2.2-5, D-57)', () => {
     expect(couldNotStart('setpriv: failed to execute java: Resource temporarily unavailable\n')).toBe(true);
     expect(couldNotStart('Exception in thread "main" java.lang.OutOfMemoryError\n')).toBe(false);
     expect(couldNotStart('')).toBe(false);
+    // Another starter on the same line form, and the line after other output.
+    expect(couldNotStart('prlimit: failed to execute setpriv: Resource temporarily unavailable\n')).toBe(true);
+    expect(couldNotStart('some earlier line\nsetpriv: failed to execute java: No such file or directory\n')).toBe(true);
+  });
+  it('is not a JVM that started and then could not make a thread, though it prints the same errno words (R2.3-5)', () => {
+    expect(couldNotStart('[0.015s][warning][os,thread] Failed to start thread "GC Thread#0" - pthread_create failed (EAGAIN) for attributes: stacksize: 1024k, guardsize: 4k, detached.\nError occurred during initialization of VM\njava.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached\n')).toBe(false);
+    expect(couldNotStart('Exception in thread "main" java.lang.OutOfMemoryError: unable to create native thread: Resource temporarily unavailable\n')).toBe(false);
+    // The starter's words inside another line (a message that quotes them) do not count.
+    expect(couldNotStart('WARN: the file says "setpriv: failed to execute java"\n')).toBe(false);
   });
 });
 

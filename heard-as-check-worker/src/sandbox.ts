@@ -88,41 +88,61 @@ export function liveProcessesOf(uid: number, procRoot = '/proc'): number[] {
   return out;
 }
 
-/** The in-uid kill's argv after `setpriv ... --`: procps-ng 4.0.7 (the image's) accepts only this form for -1 (R2.2-1). */
-export const KILL_ALL_ARGV = ['kill', '-9', '--', '-1'];
+/**
+ * The in-uid kill (R2.3-1, R2.3-2, D-59). Perl, started as root with an empty
+ * environment, drops to the job user inside its own process and never execs
+ * afterwards: supplementary groups, then the real, effective and saved gid,
+ * then the real, effective and saved uid, each checked. A process whose uid
+ * changed this way is not dumpable, so the job user can neither read its
+ * /proc/<pid>/environ nor ptrace it (and it has no environment to read). It
+ * then sends SIGKILL to -1: every process the job user may signal in this PID
+ * namespace, children forked a moment ago included, but not itself. Exit 0
+ * once the kill has been sent; 2 when it could not become the job user.
+ * Anything else (killed, stopped until root's time limit) is no proof.
+ */
+export const KILL_HELPER =
+  'use POSIX (); my ($u, $g) = map { int } @ARGV; ($u > 0 && $g > 0) or exit 2; $) = "$g $g"; POSIX::setgid($g) or exit 2; POSIX::setuid($u) or exit 2; ($< == $u && $> == $u && $( == $g && $) == $g) or exit 2; for (split / /, $)) { $_ == $g or exit 2 } kill("KILL", -1); exit 0;';
 
-/** Runs a command, resolving with its exit code (null when killed or not started). */
-export type RunAsync = (cmd: string, args: string[], opts: { timeout: number; killSignal: NodeJS.Signals }) => Promise<number | null>;
+/** Perl by absolute path: the helper's environment is empty, so nothing is looked up in a PATH. */
+export const PERL = '/usr/bin/perl';
 
+/** Runs a command, resolving with its exit code (null when killed, timed out or not started). */
+export type RunAsync = (cmd: string, args: string[], opts: { timeout: number; killSignal: NodeJS.Signals; env?: Record<string, string> }) => Promise<number | null>;
+
+/**
+ * Runs a command asynchronously, so a helper that is stopped or slow never
+ * holds the hub's thread (R2.2-3). The child gets `opts.env` and nothing
+ * else: an empty environment when none is given, never the hub's own, which
+ * holds its secrets (R2.3-1).
+ */
 export const runAsync: RunAsync = (cmd, args, opts) =>
   new Promise((resolve) => {
-    const child = execFile(cmd, args, { ...opts, windowsHide: true }, (err) => {
+    const child = execFile(cmd, args, { timeout: opts.timeout, killSignal: opts.killSignal, env: { ...opts.env }, windowsHide: true }, (err) => {
       if (!err) return resolve(0);
-      const code = (err as NodeJS.ErrnoException & { code?: unknown }).code;
-      resolve(typeof code === 'number' ? code : null);
+      const e = err as NodeJS.ErrnoException & { code?: unknown; killed?: boolean; signal?: unknown };
+      // Killed (by root's time limit or by anyone else) is no exit code of the command's own.
+      if (e.killed || e.signal) return resolve(null);
+      resolve(typeof e.code === 'number' ? e.code : null);
     });
     child.stdin?.end();
   });
 
 /**
- * Kills every process of `uid` from inside the uid: `kill -9 -- -1` run as
- * that user reaches every process it may signal, children forked a moment
- * ago included, which a scan of /proc from outside can miss (R2.1-2, D-48,
- * D-56). Asynchronous, so a helper that the uid stops or slows never holds
- * the hub's thread (R2.2-3); root kills it after 2 s. Resolves with kill's
- * exit code: 0 when it signalled something, 1 when the uid had nothing else
- * (or, as in round 2's bug, when kill refused its arguments: the image test
- * checks that it really kills).
+ * Kills every process of `uid` from inside the uid (KILL_HELPER), which
+ * reaches children forked a moment ago that a scan of /proc from outside can
+ * miss (R2.1-2, R2.3-2). Asynchronous; root kills the helper after 2 s.
+ * Resolves with the helper's exit code: 0 only when it became the job user
+ * and sent the kill (the image tests check that it really kills).
  */
 export async function killAsUser(uid: number, gid: number, run: RunAsync = runAsync): Promise<number | null> {
   if (uid === 0 || uid === 10001) throw new Error('refusing to kill root\'s or the checker\'s processes');
-  return run('setpriv', [`--reuid=${uid}`, `--regid=${gid}`, '--clear-groups', '--', ...KILL_ALL_ARGV], { timeout: 2_000, killSignal: 'SIGKILL' });
+  return run(PERL, ['-e', KILL_HELPER, String(uid), String(gid)], { timeout: 2_000, killSignal: 'SIGKILL', env: {} });
 }
 
 export interface StopDeps {
   procRoot?: string;
-  /** Kills from inside the uid (killAsUser). */
-  killAs?: (uid: number, gid: number) => unknown;
+  /** Kills from inside the uid (killAsUser); its result is the helper's exit code. */
+  killAs?: (uid: number, gid: number) => Promise<number | null> | number | null;
   /** Kills one pid as root. */
   kill?: (pid: number) => void;
   pause?: (ms: number) => Promise<void>;
@@ -131,10 +151,14 @@ export interface StopDeps {
 
 /**
  * Stops every process of the job user and checks that none is left
- * (R2.1-2, D-48): each pass kills from inside the uid and by pid as root,
- * then reads every task again. `clear` is false when a live task of the uid
- * is still there after the last pass: the caller then fails closed (no
- * delete of the user's folders, no further job).
+ * (R2.1-2, R2.3-2, D-48, D-59). Each pass runs the in-uid kill first,
+ * whatever a scan would see, then reads every task, and kills by pid as root
+ * whatever that scan still finds. A scan that sees no live task proves the
+ * uid empty only when it follows an in-uid kill that ended by itself with
+ * exit code 0: a helper that the uid stopped or killed, or one that could not
+ * become the job user, proves nothing, and the loop goes on. `clear` is false
+ * when no pass gave that proof: the caller then fails closed (no delete of
+ * the user's folders, no further job). `passes` is how many passes ran.
  */
 export async function stopUid(uid: number, gid: number, d: StopDeps = {}): Promise<{ clear: boolean; killed: number; passes: number }> {
   if (uid === 0 || uid === 10001) throw new Error('refusing to kill root\'s or the checker\'s processes');
@@ -145,13 +169,14 @@ export async function stopUid(uid: number, gid: number, d: StopDeps = {}): Promi
   const passes = d.passes ?? 10;
   let killed = 0;
   for (let pass = 0; pass < passes; pass++) {
-    const live = liveProcessesOf(uid, procRoot);
-    if (live.length === 0) return { clear: true, killed, passes: pass };
+    let proof = false;
     try {
-      await killAs(uid, gid);
+      proof = (await killAs(uid, gid)) === 0;
     } catch {
-      /* no setpriv: the kill by pid below still runs */
+      /* no helper: no proof; the kill by pid below still runs */
     }
+    const live = liveProcessesOf(uid, procRoot);
+    if (live.length === 0 && proof) return { clear: true, killed, passes: pass + 1 };
     for (const pid of live) {
       try {
         kill(pid);
@@ -162,7 +187,7 @@ export async function stopUid(uid: number, gid: number, d: StopDeps = {}): Promi
     }
     await pause(50);
   }
-  return { clear: liveProcessesOf(uid, procRoot).length === 0, killed, passes };
+  return { clear: false, killed, passes };
 }
 
 /** Removes every entry owned by `uid` directly inside each of `dirs`. Returns how many. */
