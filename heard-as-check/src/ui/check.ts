@@ -38,25 +38,41 @@ export function uploadScreen(doc: Document, deps: UploadDeps): HTMLElement {
   card.append(el(doc, 'h2', { id: 'check-heading' }, 'Check a tagged PDF'));
   const body = el(doc, 'div', { class: 'check-body' });
   card.append(body);
-  const notAvailable = () => body.replaceChildren(el(doc, 'p', { class: 'notice', role: 'status' }, NOT_AVAILABLE));
+  // One status line that keeps its place: "Ask again" changes its words, so the change is read and focus stays (R3.2-2).
+  const status = el(doc, 'p', { role: 'status' });
+  const say = (words: string, notice: boolean) => {
+    status.className = notice ? 'notice' : 'muted';
+    status.textContent = words;
+  };
+  body.append(status);
   if (!deps.api) {
-    notAvailable();
+    say(NOT_AVAILABLE, true);
     return card;
   }
   const api = deps.api;
+  let again: HTMLButtonElement | null = null;
   const ask = () => {
-    body.replaceChildren(el(doc, 'p', { class: 'muted' }, 'Asking whether the checker is ready…'));
+    say('Asking whether the checker is ready…', false);
     void api.health().then((h) => {
       if (deps.signal?.aborted) return;
-      if (!matches(h)) return notAvailable();
+      if (!matches(h)) {
+        again?.remove();
+        return say(NOT_AVAILABLE, true);
+      }
       if (h && !h.capture) {
         // The mount is there but its self-test has not passed: no upload that would be refused (R3.1-8, D-75).
-        const again = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Ask again');
-        again.addEventListener('click', ask);
-        const p = el(doc, 'p', { class: 'notice', role: 'status' }, MOUNT_WORDS.unavailable);
-        return body.replaceChildren(p, again);
+        say(MOUNT_WORDS.unavailable, true);
+        if (!again) {
+          again = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Ask again');
+          again.addEventListener('click', ask);
+          body.append(again);
+        }
+        return;
       }
-      body.replaceChildren(dropBox(doc, api, deps));
+      const hadFocus = again !== null && doc.activeElement === again;
+      const box = dropBox(doc, api, deps);
+      body.replaceChildren(box);
+      if (hadFocus) (box.querySelector('input[type="file"]') as HTMLInputElement | null)?.focus();
     });
   };
   ask();
@@ -91,7 +107,8 @@ function dropBox(doc: Document, api: CheckApi, deps: UploadDeps): HTMLElement {
     }
     running = new AbortController();
     const mine = running;
-    deps.signal?.addEventListener('abort', () => mine.abort(), { once: true });
+    const follow = () => mine.abort();
+    deps.signal?.addEventListener('abort', follow, { once: true });
     input.disabled = true;
     label.classList.add('busy');
     progress.hidden = false;
@@ -115,6 +132,8 @@ function dropBox(doc: Document, api: CheckApi, deps: UploadDeps): HTMLElement {
       error.hidden = false;
       deps.announce(words);
     } finally {
+      // The screen's signal keeps no listener of a check that has ended (R3.2-5).
+      deps.signal?.removeEventListener('abort', follow);
       stop();
       running = null;
       input.disabled = false;

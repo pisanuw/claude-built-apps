@@ -149,23 +149,27 @@ export async function runCheck(api: CheckApi, file: Blob, token: () => Promise<s
   let ended = false;
   try {
     let stage: Stage = 'uploading';
-    let fails = 0;
+    // A call that fails on the network (status 0) or with a 5xx is tried again, a poll period apart (R3.1-6, R3.2-4).
+    const retried = async <T>(call: () => Promise<T>): Promise<T> => {
+      for (let fails = 0; ; ) {
+        try {
+          return await call();
+        } catch (e) {
+          if (e instanceof CheckError && (e.status === 0 || e.status >= 500) && ++fails <= POLL_RETRIES) {
+            await sleep(pollMs);
+            stop();
+            continue;
+          }
+          throw e;
+        }
+      }
+    };
     for (;;) {
       stop();
-      let j: JobView;
-      try {
-        j = await api.job(id, await need());
-        fails = 0;
-      } catch (e) {
-        if (e instanceof CheckError && (e.status === 0 || e.status >= 500) && ++fails <= POLL_RETRIES) {
-          await sleep(pollMs);
-          continue;
-        }
-        throw e;
-      }
+      const j: JobView = await retried(async () => api.job(id, await need()));
       stop();
       if (j.status === 'done') {
-        const text = await api.result(id, await need());
+        const text = await retried(async () => api.result(id, await need()));
         stop();
         ended = true;
         return text;

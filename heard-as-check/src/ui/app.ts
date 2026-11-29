@@ -155,10 +155,15 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     area.replaceChildren(id ? uploadScreen(doc, { api, token, announce, onResult, sleep: deps.sleep, signal: screen.signal }) : signedOutCard(doc));
   };
 
+  // The page's clean-up stops a running check and frees the shown result's download addresses (R3.2-5).
+  const end = () => {
+    screen.abort();
+    dispose();
+  };
   if (!deps.client) {
     signin.textContent = PREVIEW_NOTE;
     show(null);
-    return () => {};
+    return end;
   }
   show(null);
   const unmountSignIn = (deps.mountSignIn ?? defaultMountSignIn)(signin, { client: deps.client });
@@ -166,5 +171,6 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   return () => {
     unsubscribe();
     unmountSignIn();
+    end();
   };
 }
