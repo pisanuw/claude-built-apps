@@ -455,6 +455,31 @@ describe('AC-50: the fault-class data', () => {
   });
 });
 
+describe('the whole pass grows linearly with the input (compared at two sizes, not timed against a limit)', () => {
+  it('four times the paragraphs, each with a lost word and a word in another script, takes well under sixteen times as long', () => {
+    // Every other paragraph loses a word in the heard text (one hunk each) and every third is Hebrew under English (a language fault each).
+    const make = (n: number) => synthetic(n, (i) => (i % 3 ? `alpha ${i} beta` : `שלום ${i}`), (i) => (i % 3 ? (i % 2 ? `alpha ${i}` : `alpha ${i} beta`) : `שלום ${i}`), 50);
+    const best = (p: Payload) => {
+      let t = Infinity;
+      for (let k = 0; k < 3; k++) {
+        const s0 = performance.now();
+        findFaults(p);
+        t = Math.min(t, performance.now() - s0);
+      }
+      return t;
+    };
+    const small = make(1200);
+    const large = make(4800);
+    const fs1 = findFaults(small).faults;
+    expect(fs1.filter((f) => f.class === 'heard-differs').length).toBeGreaterThan(300);
+    expect(fs1.filter((f) => f.class === 'language').length).toBeGreaterThan(300);
+    best(small);
+    expect(findFaults(large).notes).toEqual([]);
+    const ratio = best(large) / best(small);
+    expect(ratio).toBeLessThan(8);
+  }, 60_000);
+});
+
 describe('words', () => {
   it('tokens join a right-to-left run whatever its order; clip and firstWords', () => {
     expect(tokens(words('a שלום עולם b')).map((t) => t.text)).toEqual(['a', 'שלום עולם', 'b']);
@@ -467,19 +492,32 @@ describe('words', () => {
 
 // ---- Synthetic captures ------------------------------------------------------------
 
-/** A one-page capture with n paragraphs: the intended text `text(i)`, the heard text `heardText(i)` (the same by default), each in its own block. */
-function synthetic(n: number, text: (i: number) => string, heardText = text): Payload {
+/**
+ * A capture with n paragraphs, `perPage` to a page: the intended text `text(i)`, the heard text `heardText(i)`
+ * (the same by default), each in its own block.
+ */
+function synthetic(n: number, text: (i: number) => string, heardText = text, perPage = n): Payload {
   const base = cap('basic');
-  const k: StructNode[] = Array.from({ length: n }, (_, i) => ({ r: 'P', k: [{ t: 'content', id: `p10R_mc${i}` } as unknown as StructNode] }));
-  const runs: Run[] = Array.from({ length: n }, (_, i) => ({ p: 1, mcid: i, tag: 'P', tags: [], text: text(i) }));
-  const heard: HeardRecord[] = [{ p: 1, i: 'root', r: 'RootWebArea', c: [] }];
-  const root = heard[0];
-  for (let i = 0; i < n; i++) {
-    heard.push({ p: 1, i: `e${i}`, r: 'paragraph', c: [] }, { p: 1, i: `g${i}`, r: 'generic', c: [`t${i}`] }, { p: 1, i: `t${i}`, r: 'StaticText', n: heardText(i), c: [] });
-    root.c.push(`e${i}`);
+  const pages = Math.max(1, Math.ceil(n / perPage));
+  const heard: HeardRecord[] = [];
+  const runs: Run[] = [];
+  const structTrees: Payload['structTrees'] = [];
+  for (let pg = 1; pg <= pages; pg++) {
+    const k: StructNode[] = [];
+    const root: HeardRecord = { p: pg, i: 'root', r: 'RootWebArea', c: [] };
+    heard.push(root);
+    const from = (pg - 1) * perPage;
+    const to = Math.min(n, from + perPage);
+    for (let i = from; i < to; i++) {
+      k.push({ r: 'P', k: [{ t: 'content', id: `p10R_mc${i}` } as unknown as StructNode] });
+      runs.push({ p: pg, mcid: i, tag: 'P', tags: [], text: text(i) });
+      heard.push({ p: pg, i: `e${i}`, r: 'paragraph', c: [] }, { p: pg, i: `g${i}`, r: 'generic', c: [`t${i}`] }, { p: pg, i: `t${i}`, r: 'StaticText', n: heardText(i), c: [] });
+      root.c.push(`e${i}`);
+    }
+    for (let i = from; i < to; i++) root.c.push(`g${i}`);
+    structTrees.push({ p: pg, tree: { r: 'Root', k: [{ r: 'Document', lang: 'en', k }] } });
   }
-  for (let i = 0; i < n; i++) root.c.push(`g${i}`);
-  return { ...base, heard, runs, structTrees: [{ p: 1, tree: { r: 'Root', k: [{ r: 'Document', k }] } }] };
+  return { ...base, heard, runs, structTrees, file: { ...base.file, pages, pagesRead: pages } };
 }
 
 /** Adds a heard text block to page 1 of a capture. */

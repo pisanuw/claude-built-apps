@@ -221,14 +221,22 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
   const hWords = heardWords(tx.a);
   const keep = new Array<boolean>(hWords.length).fill(true);
   const runHeard = new Array<boolean>(payload.runs.length).fill(false);
-  const pagesWithText = [...new Set(hWords.map((w) => w.page))];
-  for (const p of pagesWithText) {
-    const hIdx: number[] = [];
-    hWords.forEach((w, i) => w.page === p && hIdx.push(i));
-    const rWords: RunWord[] = [];
-    payload.runs.forEach((r, ri) => {
-      if (r.p === p) for (const w of words(r.text)) rWords.push({ text: w, run: ri });
-    });
+  // Grouped by page once, so the whole pass stays linear in the input.
+  const hByPage = new Map<number, number[]>();
+  hWords.forEach((w, i) => {
+    const list = hByPage.get(w.page);
+    if (list) list.push(i);
+    else hByPage.set(w.page, [i]);
+  });
+  const rByPage = new Map<number, RunWord[]>();
+  payload.runs.forEach((r, ri) => {
+    if (!hByPage.has(r.p)) return;
+    const list = rByPage.get(r.p) ?? [];
+    rByPage.set(r.p, list);
+    for (const w of words(r.text)) list.push({ text: w, run: ri });
+  });
+  for (const [p, hIdx] of hByPage) {
+    const rWords = rByPage.get(p) ?? [];
     const hT = tokens(hIdx.map((i) => hWords[i].text));
     const rT = tokens(rWords.map((w) => w.text));
     const d = diff(hT.map((t) => t.key), rT.map((t) => t.key));
@@ -266,12 +274,12 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
 
   // ---- File faults from the structure tree.
   const items = itemIndex(intended, heard);
+  // The first heard text line of each page that holds a token, by the token's key.
+  const lineOf = new Map<string, string>();
+  for (const l of heard.lines) for (const t of tokens(words(l.text))) if (!lineOf.has(`${l.page}\u0002${t.key}`)) lineOf.set(`${l.page}\u0002${t.key}`, l.text);
   const heardLineFor = (page: number, text: string): string => {
     const t = tokens(words(text));
-    if (!t.length) return '';
-    const want = t[0].key;
-    const hit = heard.lines.find((l) => l.page === page && tokens(words(l.text)).some((x) => x.key === want));
-    return hit?.text ?? '';
+    return t.length ? (lineOf.get(`${page}\u0002${t[0].key}`) ?? '') : '';
   };
   const ownText = (el: Element) => el.text || captionOf(intended, el) || el.heading || '';
   const replacedAbove = (el: Element): boolean => {
@@ -282,7 +290,15 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
     return false;
   };
   const docScript = scriptOf(intended.words.map((w) => w.text).join(' '));
-  const runsOf = (el: Element) => payload.runs.filter((r) => r.p === el.page && r.mcid !== null && el.mcids.includes(r.mcid) && !isArtifact(r));
+  const runsAt = new Map<string, Run[]>();
+  for (const r of payload.runs) {
+    if (r.mcid === null || isArtifact(r)) continue;
+    const k = `${r.p}:${r.mcid}`;
+    const list = runsAt.get(k);
+    if (list) list.push(r);
+    else runsAt.set(k, [r]);
+  }
+  const runsOf = (el: Element) => el.mcids.flatMap((m) => runsAt.get(`${el.page}:${m}`) ?? []);
 
   for (const el of intended.elements) {
     // missing-alt (AC-42): a Figure with neither Alt nor ActualText.
@@ -319,24 +335,43 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
     }
   }
 
-  // ---- Reading differences: the structure.
-  const shapeDiff = diff(sh.a.map((s) => s.key), sh.b.map((s) => s.key));
-  if (!shapeDiff.exact) notes.push(TOO_DIFFERENT);
-  for (const h of hunks(shapeDiff.pairs, sh.a.length, sh.b.length)) {
-    const hs = sh.a.slice(h.aFrom, h.aTo);
-    const is = sh.b.slice(h.bFrom, h.bTo);
-    const first = is[0] ?? hs[0];
-    faults.push(fault('heard-differs', first.kind, is.map((s) => s.text).join('; ') || hs.map((s) => s.text).join('; '), first.page, hs.map((s) => s.text).join('; '), is.map((s) => s.text).join('; ')));
+  // ---- Reading differences, page by page: both trees are read page by page, and each page's diff has its own
+  // linear budget, so many small differences on a long file do not exhaust one budget (D-81).
+  const shH = byPage(sh.a);
+  const shI = byPage(sh.b);
+  const hKept = byPage(hWords.filter((_, i) => keep[i]));
+  const iWords = byPage(tx.b.flatMap((b) => b.words));
+  const pages = [...new Set([...shH.keys(), ...shI.keys(), ...hKept.keys(), ...iWords.keys()])].sort((x, y) => x - y);
+  for (const p of pages) {
+    // The structure.
+    const a = shH.get(p) ?? [];
+    const b = shI.get(p) ?? [];
+    const shapeDiff = diff(a.map((s) => s.key), b.map((s) => s.key));
+    if (!shapeDiff.exact) notes.push(TOO_DIFFERENT);
+    for (const h of hunks(shapeDiff.pairs, a.length, b.length)) {
+      const hs = a.slice(h.aFrom, h.aTo);
+      const is = b.slice(h.bFrom, h.bTo);
+      const first = is[0] ?? hs[0];
+      faults.push(fault('heard-differs', first.kind, is.map((s) => s.text).join('; ') || hs.map((s) => s.text).join('; '), p, hs.map((s) => s.text).join('; '), is.map((s) => s.text).join('; ')));
+    }
+    // The text.
+    faults.push(...textDifferences(hKept.get(p) ?? [], iWords.get(p) ?? [], notes, p));
   }
-
-  // ---- Reading differences: the text.
-  const hKept = hWords.filter((_, i) => keep[i]);
-  const iWords = tx.b.flatMap((b) => b.words);
-  faults.push(...textDifferences(hKept, iWords, notes));
 
   const order = new Map(CLASS_ORDER.map((c, i) => [c, i]));
   const sorted = faults.map((f, i) => ({ f, i })).sort((x, y) => x.f.page - y.f.page || (x.f.kind === y.f.kind ? 0 : x.f.kind === 'file' ? -1 : 1) || order.get(x.f.class)! - order.get(y.f.class)! || x.i - y.i);
   return { intended, faults: sorted.map((x) => x.f), notes: [...new Set(notes)] };
+}
+
+/** A list grouped by page, in its order. */
+function byPage<T extends { page: number }>(list: readonly T[]): Map<number, T[]> {
+  const out = new Map<number, T[]>();
+  for (const x of list) {
+    const l = out.get(x.page);
+    if (l) l.push(x);
+    else out.set(x.page, [x]);
+  }
+  return out;
 }
 
 /** The intended text in blocks: consecutive words of one announced element on one page (a block is a "line" for the cut of AC-38). */
@@ -371,7 +406,16 @@ function itemIndex(intended: Intended, heard: Heard) {
       where.set(it.id, { page, kind: it.kind, n, item: it });
     }
   }
-  const heardAt = (page: number, kind: string, n: number): StructItem | undefined => heard.structure.find((s) => s.page === page)?.items.filter((it) => it.kind === kind)[n];
+  const heardBy = new Map<string, StructItem[]>();
+  for (const { page, items } of heard.structure) {
+    for (const it of items) {
+      const k = `${page}:${it.kind}`;
+      const list = heardBy.get(k);
+      if (list) list.push(it);
+      else heardBy.set(k, [it]);
+    }
+  }
+  const heardAt = (page: number, kind: string, n: number): StructItem | undefined => heardBy.get(`${page}:${kind}`)?.[n];
   return {
     heardLine(el: Element): string | null {
       const w = where.get(el.id);
@@ -452,39 +496,55 @@ export function storedVisually(text: string): boolean {
  * The heard text against the intended text: one fault per changed block; a
  * block of the intended text that is heard elsewhere, word for word, is one
  * `reading-order` fault naming the first words of the two blocks and their
- * pages (AC-39); a change only in spacing is none (D-81).
+ * pages (AC-39); a change only in spacing is none (D-81). One page at a time:
+ * every word here is on `page`.
  */
-function textDifferences(heard: HeardWord[], intended: { text: string; page: number }[], notes: string[]): Fault[] {
+function textDifferences(heard: HeardWord[], intended: { text: string; page: number }[], notes: string[], page: number): Fault[] {
   const hT = tokens(heard.map((w) => w.text));
   const iT = tokens(intended.map((w) => w.text));
   const d = diff(hT.map((t) => t.key), iT.map((t) => t.key));
   if (!d.exact) notes.push(TOO_DIFFERENT);
   const all = hunks(d.pairs, hT.length, iT.length).filter((h) => !spacingOnly(h, hT, iT));
   const sameKeys = (a: Token[], b: Token[]) => a.length > 0 && a.length === b.length && a.every((t, i) => t.key === b[i].key);
+  // The heard parts of the hunks, by their keys, so each deleted part finds its moved copy in one look-up.
+  const join = (toks: Token[]) => toks.map((t) => t.key).join('\u0002');
+  const heardParts = new Map<string, number[]>();
+  all.forEach((g, k) => {
+    if (g.aTo === g.aFrom) return;
+    const key = join(hT.slice(g.aFrom, g.aTo));
+    const list = heardParts.get(key);
+    if (list) list.push(k);
+    else heardParts.set(key, [k]);
+  });
   const used = new Set<number>();
   const moves = new Map<number, { ins: number }>();
   all.forEach((h, i) => {
-    if (h.bTo === h.bFrom) return;
+    if (h.bTo === h.bFrom || used.has(i)) return;
     const gone = iT.slice(h.bFrom, h.bTo);
-    const j = all.findIndex((g, k) => k !== i && !used.has(k) && g.aTo > g.aFrom && sameKeys(hT.slice(g.aFrom, g.aTo), gone));
-    if (j >= 0 && !moves.has(i)) {
+    const j = (heardParts.get(join(gone)) ?? []).find((k) => k !== i && !used.has(k) && sameKeys(hT.slice(all[k].aFrom, all[k].aTo), gone));
+    if (j !== undefined) {
       used.add(j);
       used.add(i);
       moves.set(i, { ins: j });
     }
   });
-  const pageOfI = (k: number) => intended[iT[Math.min(k, iT.length - 1)]?.from ?? 0]?.page ?? 1;
-  const pageOfH = (k: number) => heard[hT[Math.min(k, hT.length - 1)]?.from ?? 0]?.page ?? 1;
+  const insOf = new Set([...moves.values()].map((m) => m.ins));
   const text = (toks: Token[]) => toks.map((t) => t.text).join(' ');
   // The index in the intended list of the heard token at `a` (through the pairs), for a move's direction.
   const iIndexOfH = (a: number): number => {
-    for (const [x, y] of d.pairs) if (x >= a) return y;
-    return iT.length;
+    let lo = 0;
+    let hi = d.pairs.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (d.pairs[mid][0] < a) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < d.pairs.length ? d.pairs[lo][1] : iT.length;
   };
   const out: Fault[] = [];
   all.forEach((h, i) => {
     const move = moves.get(i);
-    const wasIns = [...moves.values()].some((m) => m.ins === i);
+    const wasIns = insOf.has(i);
     const hs = hT.slice(h.aFrom, h.aTo);
     const is = iT.slice(h.bFrom, h.bTo);
     if (move) {
@@ -493,21 +553,19 @@ function textDifferences(heard: HeardWord[], intended: { text: string; page: num
       const later = iIndexOfH(g.aFrom) > h.bFrom;
       // The other block: the intended words right after the moved one (moved later), or the heard words right after it (moved earlier).
       const other = later ? text(iT.slice(h.bTo, h.bTo + 6)) : text(hT.slice(g.aTo, g.aTo + 6));
-      const otherPage = later ? pageOfI(h.bTo) : pageOfH(g.aTo);
-      const a = { words: firstWords(moved), page: pageOfI(h.bFrom) };
-      const b = { words: firstWords(other), page: otherPage };
+      const a = { words: firstWords(moved), page };
+      const b = { words: firstWords(other), page };
       const heardOrder = later ? [b, a] : [a, b];
       const intendedOrder = later ? [a, b] : [b, a];
       out.push(fault('reading-order', 'text', moved, a.page, heardOrder.map((x) => x.words).join(' … '), intendedOrder.map((x) => x.words).join(' … '), { blocks: heardOrder }));
       // What else changed in the same place.
-      if (h.aTo > h.aFrom) out.push(fault('heard-differs', 'text', text(hs), pageOfH(h.aFrom), text(hs), ''));
+      if (h.aTo > h.aFrom) out.push(fault('heard-differs', 'text', text(hs), page, text(hs), ''));
       return;
     }
     if (wasIns) {
-      if (is.length) out.push(fault('heard-differs', 'text', text(is), pageOfI(h.bFrom), '', text(is)));
+      if (is.length) out.push(fault('heard-differs', 'text', text(is), page, '', text(is)));
       return;
     }
-    const page = is.length ? pageOfI(h.bFrom) : pageOfH(h.aFrom);
     out.push(fault('heard-differs', 'text', text(is) || text(hs), page, text(hs), text(is)));
   });
   return out;
