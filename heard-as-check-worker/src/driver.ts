@@ -70,7 +70,7 @@ const PDFJS_ALLOWED = ['build/pdf.mjs', 'build/pdf.worker.mjs', 'web/pdf_viewer.
 /** Where a request path below the secret prefix is served from, or null. Pure. */
 export function resolveStatic(rel: string, staticDir: string, pdfjsDir: string): string | null {
   if (!/^[A-Za-z0-9._/-]+$/.test(rel) || rel.split('/').some((p) => p === '..' || p === '.' || p === '')) return null;
-  if (rel === 'capture.html' || rel === 'capture.mjs') return path.join(staticDir, rel);
+  if (rel === 'capture.html' || rel === 'capture.mjs' || rel === 'runs.mjs') return path.join(staticDir, rel);
   if (rel.startsWith('pdfjs/')) {
     const inner = rel.slice('pdfjs/'.length);
     if (PDFJS_ALLOWED.some((a) => (a.endsWith('/') ? inner.startsWith(a) && inner.length > a.length : inner === a))) return path.join(pdfjsDir, inner);
