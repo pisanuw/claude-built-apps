@@ -418,6 +418,112 @@ describe('R2.2-1: the kill from inside the uid really kills, in the image', () =
   });
 });
 
+describe('R2.3-1 and R2.3-2: the in-uid kill runs first, leaks nothing, and a one-chain hopper never gets a false clear', () => {
+  /** Runs `code` in the image's own Node, as root, with the image's sandbox.ts as `m` and REAPER, `asJob` and `scan` defined; returns its last line as JSON. */
+  const probe = (code: string, env: Record<string, string> = {}): Record<string, any> => {
+    const prelude = `
+      const m = await import('/app/heard-as-check-worker/src/sandbox.ts');
+      const { REAPER } = await import('/app/heard-as-check-worker/src/driver.ts');
+      const { spawn } = await import('node:child_process');
+      const fs = await import('node:fs');
+      const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+      // Starts argv as uid 10002 below a root reaper, as the mount starts everything of the job user (D-50).
+      const asJob = (argv, env = { PATH: '/usr/bin:/bin' }) => {
+        const c = spawn('perl', ['-e', REAPER, 'setpriv', '--reuid=10002', '--regid=10002', '--clear-groups', '--', ...argv], { stdio: 'ignore', env });
+        return new Promise((r) => c.once('exit', () => r()));
+      };
+      // Ten scans over 200 ms: any live task of uid 10002 seen in any of them.
+      const scan = async () => { let seen = 0; for (let i = 0; i < 10; i++) { seen = Math.max(seen, m.liveProcessesOf(10002).length); await tick(20); } return seen; };
+      const waitLive = async () => { for (let i = 0; i < 200 && m.liveProcessesOf(10002).length === 0; i++) await tick(10); };
+    `;
+    const out = hub.exec(['env', ...Object.entries(env).map(([k, v]) => `${k}=${v}`), 'node', '--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `${prelude}\n${code}`]).trim().split('\n');
+    return JSON.parse(out[out.length - 1]) as Record<string, any>;
+  };
+  const live = () => hub.exec(['sh', '-c', 'ps -eo uid,stat,args | awk \'$1 == 10002 && $2 !~ /^Z/\' || true']).trim();
+
+  // The reviewer's watcher (round 3), as uid 10002: it reads the environ of every process it can, and appends any
+  // SECRET_PROBE value it finds; with `stop`, it first sends SIGSTOP to every other process of its uid (a helper too).
+  const WATCH = `my ($out, $beat, $stop) = @ARGV; while (1) { opendir(my $d, '/proc') or next; for my $p (grep { /^\\d+$/ && $_ != $$ } readdir $d) { if ($stop && open(my $s, '<', "/proc/$p/status")) { local $/; my $t = <$s>; kill('STOP', $p) if $t =~ /^Uid:\\s+10002\\s/m; } if (open(my $f, '<', "/proc/$p/environ")) { local $/; my $e = <$f> // ''; if ($e =~ /SECRET_PROBE=([^\\0]*)/) { open(my $o, '>>', $out); print $o "$p $1\\n"; close $o; } } } closedir $d; open(my $b, '>', $beat); close $b; }`;
+
+  it('the job user reads nothing of the hub\'s environment from the helper, which still ends it; a helper it stops gives no clear on its own (R2.3-1)', async () => {
+    hub.exec(['sh', '-c', 'rm -rf /leak && mkdir /leak && chown 10002:10002 /leak && chmod 700 /leak']);
+    const r = probe(`
+      const WATCH = ${JSON.stringify(WATCH)};
+      const read = () => { try { return fs.readFileSync('/leak/out', 'utf8'); } catch { return ''; } };
+      const watcher = async (stop) => {
+        fs.rmSync('/leak/beat', { force: true });
+        const ended = asJob(['perl', '-e', WATCH, '/leak/out', '/leak/beat', stop ? '1' : '']);
+        for (let i = 0; i < 500 && !fs.existsSync('/leak/beat'); i++) await tick(10);
+        return { ended, looped: fs.existsSync('/leak/beat') };
+      };
+      // The control: a process of uid 10002 that dropped its uid and then exec'd (as setpriv ... kill did) is
+      // dumpable, and the watcher reads its environment. So the watcher can see a leak when there is one.
+      const w0 = await watcher(false);
+      const control = asJob(['sleep', '300'], { PATH: '/usr/bin:/bin', SECRET_PROBE: 'control-value' });
+      for (let i = 0; i < 500 && !read().includes('control-value'); i++) await tick(10);
+      const controlRead = read().includes('control-value');
+      const c0 = await m.stopUid(10002, 10002);
+      await Promise.all([w0.ended, control]);
+      fs.writeFileSync('/leak/out', '');
+      // The hub's secrets are in this process's environment, as on Render.
+      process.env.SECRET_PROBE = 'hub-secret-value';
+      const calls = [];
+      for (const stop of [false, false, false, false, false, false, false, false, false, false, true, true, true, true, true]) {
+        const w = await watcher(stop);
+        const s = await m.stopUid(10002, 10002);
+        await w.ended;
+        calls.push({ stop, looped: w.looped, clear: s.clear, passes: s.passes, after: await scan() });
+      }
+      console.log(JSON.stringify({ controlRead, c0, calls, leaked: read() }));
+    `);
+    // The control proves the watcher would see a leak.
+    expect(r.controlRead).toBe(true);
+    expect(r.c0.clear).toBe(true);
+    // 10 calls with a passive watcher and 5 with one that stops every helper it sees: nothing read in any of them.
+    expect(r.leaked).toBe('');
+    expect(r.calls).toHaveLength(15);
+    for (const c of r.calls) {
+      expect(c.looped).toBe(true);
+      // The watcher ended (by the helper's kill, or by root's kill by pid after a stopped helper), and stopUid cleared.
+      expect(c).toMatchObject({ clear: true, after: 0 });
+    }
+    expect(live()).toBe('');
+    hub.exec(['rm', '-rf', '/leak']);
+  });
+
+  it('stopUid never returns clear while a one-chain fork-hopper lives: 150 calls, each on a freshly started hopper (R2.3-2)', async () => {
+    const r = probe(`
+      const HOP = 'while (1) { my $p = fork(); next unless defined $p; exit 0 if $p > 0; }';
+      const calls = { n: 0, clear: 0, falseClear: 0, notClear: 0, maxPasses: 0, emptyFirstScan: 0 };
+      for (let i = 0; i < 150; i++) {
+        const ended = asJob(['perl', '-e', HOP]);
+        await waitLive();
+        await tick(300);
+        // How often a scan alone would have seen nothing (the old code's clear without a kill).
+        if (m.liveProcessesOf(10002).length === 0) calls.emptyFirstScan++;
+        const s = await m.stopUid(10002, 10002);
+        const after = await scan();
+        calls.n++;
+        calls.maxPasses = Math.max(calls.maxPasses, s.passes);
+        if (s.clear && after > 0) calls.falseClear++;
+        else if (s.clear) calls.clear++;
+        else calls.notClear++;
+        // Whatever happened, nothing may be left for the next call.
+        for (let k = 0; k < 20 && m.liveProcessesOf(10002).length; k++) await m.killAsUser(10002, 10002);
+        await ended;
+      }
+      console.log(JSON.stringify(calls));
+    `);
+    expect(r.n).toBe(150);
+    expect(r.falseClear).toBe(0);
+    expect(r.clear).toBe(150);
+    expect(r.maxPasses).toBeLessThanOrEqual(3);
+    console.log(JSON.stringify({ hop1: r }));
+    expect(live()).toBe('');
+    expect((await hub.health()).capture).toBe(true);
+  });
+});
+
 describe('AC-22: a restart', () => {
   it('drops held results: the page is told the check was interrupted', async () => {
     const token = freshToken();
