@@ -14,6 +14,7 @@ import { findFaults, type Fault } from '../src/core/faults';
 import { checkPayload, type HeardRecord, type Payload, type StructNode } from '../src/core/payload';
 import { applyQuirks, CANDIDATES, generateQuirks, linksByUrl, matches, QUIRKS, QUIRKS_HEADING, quirkCount, quirksNotApplied, tagsWithoutText, type QuirkEntry } from '../src/core/quirks';
 import { NO_DIFFERENCES } from '../src/core/text';
+import { clip, normalise } from '../src/core/words';
 import { buildResult, toJson, toMarkdown } from '../src/core/report';
 import { buildTranscript } from '../src/core/transcript';
 import { PINNED_VIEWER } from '../src/core/viewer';
@@ -118,7 +119,6 @@ describe('AC-55: a matching reading difference is a quirk, listed and not counte
       ['No. 5', 'Number 5', 'for the results.', 1],
       ['St. John', 'Saint John', 'for the results.', 1],
       ['Dr. J. Smith', 'Doctor John Smith', 'for the results.', 2],
-      ['e.g.', 'for example', 'the results.', 2],
     ] as const) {
       const r = probe(span, alt, after);
       const heard = r.faults!.filter((f) => f.class === 'heard-differs');
@@ -131,6 +131,88 @@ describe('AC-55: a matching reading difference is a quirk, listed and not counte
     const ctx = { intended: findFaults(cap('control-actualtext')).intended, drawn: new Map<number, string>() };
     const diff = (heard: string, intended: string): Fault => ({ key: `heard-differs|text|${intended}`, class: 'heard-differs', kind: 'reading', severity: 'error', page: 1, heard, intended, quirk: false });
     for (const [h, i] of [['r', 'to'], ['D', 'Do'], ['Dr', 'or'], ['Dr.', 'Doc']]) expect(matches('actualtext-not-applied', diff(h, i), ctx), `${h}/${i}`).toBe(false);
+  });
+
+  it('R5.3-4: a piece of an ActualText element with an empty side is not keyed, so a lost word elsewhere on the page stays counted', () => {
+    /** control-actualtext with its Span drawn as `span` (ActualText `alt`), and the last paragraph stored as `stored` and heard as `heard` (the Reviewer's probe). */
+    const probe = (span: string, alt: string, stored: string, heard: string) => {
+      const p = JSON.parse(JSON.stringify(cap('control-actualtext'))) as Payload;
+      p.runs.find((r) => r.mcid === 2)!.text = span;
+      p.runs.find((r) => r.mcid === 4)!.text = stored;
+      for (const h of p.heard) {
+        if (h.n === 'Dr.') h.n = span;
+        if (h.n === 'End of the document.') h.n = heard;
+        if (h.d === 'Doctor') h.d = alt;
+      }
+      const walk = (n: StructNode) => {
+        if (n.alt === 'Doctor') n.alt = alt;
+        for (const k of n.k) if (k && !('t' in k)) walk(k);
+      };
+      for (const t of p.structTrees) if (t.tree) walk(t.tree);
+      return result(p);
+    };
+    const rows = (r: ReturnType<typeof result>) => r.faults!.filter((f) => f.kind === 'reading').map((f) => [f.heard, f.intended, f.quirk]);
+    // The case named: "e.g." for "for example", and "for" lost from a later paragraph.
+    const eg = probe('e.g.', 'for example', 'Then wait for all the results.', 'Then wait all the results.');
+    expect(rows(eg)).toEqual([['', 'for', false], ['e.g.', 'example', true], ['', 'for', false]]);
+    expect(eg.verdict).toBe('Passes the validator, fails the reading');
+    // The nearest case the old code got right: "Dr." for "Doctor" with the same lost "for".
+    const dr = probe('Dr.', 'Doctor', 'Then wait for all the results.', 'Then wait all the results.');
+    expect(rows(dr)).toEqual([['Dr.', 'Doctor', true], ['', 'for', false]]);
+    // Another form: the empty side on the heard text ("for example" stored, "e.g." as ActualText); and nothing lost.
+    const other = probe('for example', 'e.g.', 'End of the document.', 'End of the document.');
+    expect(rows(other).filter((x) => x[2] === false).every((x) => x[0] === '' || x[1] === '')).toBe(true);
+    expect(rows(probe('Dr. Smith', 'Doctor Smith', 'End of the document.', 'End of the document.'))).toEqual([['Dr.', 'Doctor', true]]);
+  });
+
+  it('R5.3-1: nested ActualText elements key only the outermost, so the index is linear in the text', () => {
+    /** control-actualtext's Span replaced by `depth` nested Spans with ActualText over one run of `n` words (the Reviewer's probe). */
+    const nested = (depth: number, n: number) => {
+      const p = JSON.parse(JSON.stringify(cap('control-actualtext'))) as Payload;
+      const big = Array.from({ length: n }, (_, i) => `w${i % 997}x${i}`).join(' ');
+      p.runs.find((r) => r.mcid === 2)!.text = big;
+      for (const h of p.heard) if (h.n === 'Dr.') h.n = big;
+      const walk = (node: StructNode) => {
+        node.k.forEach((k, i) => {
+          if (!k || 't' in k) return;
+          if (k.alt === 'Doctor') {
+            let inner: StructNode = { r: 'Span', alt: 'Doctor', k: [{ t: 'content', id: 'p10R_mc2' }] };
+            for (let d = 1; d < depth; d++) inner = { r: 'Span', alt: `Alt ${d}`, k: [inner] };
+            node.k[i] = inner;
+          } else walk(k);
+        });
+      };
+      for (const t of p.structTrees) if (t.tree) walk(t.tree);
+      return checkPayload(p);
+    };
+    for (const depth of [1, 2, 40]) {
+      const p = nested(depth, 200);
+      const ctx = { intended: findFaults(p).intended, drawn: new Map<number, string>() } as Parameters<typeof matches>[2];
+      const outer = depth === 1 ? 'Doctor' : `Alt ${depth - 1}`;
+      const diff = (heard: string, intended: string): Fault => ({ key: `heard-differs|text|${intended}`, class: 'heard-differs', kind: 'reading', severity: 'error', page: 1, heard, intended, quirk: false });
+      const stored = p.runs.find((r) => r.mcid === 2)!.text;
+      expect(matches('actualtext-not-applied', diff(clip(normalise(stored)), outer), ctx), `depth ${depth}`).toBe(true);
+      // One element keyed, however deep: the inner ones are never read on their own.
+      expect(ctx.keyed, `depth ${depth}`).toBe(1);
+      if (depth > 1) expect(matches('actualtext-not-applied', diff(clip(normalise(stored)), 'Doctor'), ctx)).toBe(false);
+    }
+    // Two ActualText elements side by side (not nested) are both keyed.
+    const two = JSON.parse(JSON.stringify(cap('control-actualtext'))) as Payload;
+    const add = (n: StructNode): boolean => {
+      for (const k of n.k) {
+        if (!k || 't' in k) continue;
+        if (k.alt === 'Doctor') {
+          n.k.push({ r: 'Span', alt: 'Mister', k: [{ t: 'content', id: 'p10R_mc3' }] });
+          return true;
+        }
+        if (add(k)) return true;
+      }
+      return false;
+    };
+    for (const t of two.structTrees) if (t.tree) add(t.tree);
+    const ctx2 = { intended: findFaults(checkPayload(two)).intended, drawn: new Map<number, string>() } as Parameters<typeof matches>[2];
+    matches('actualtext-not-applied', { key: 'heard-differs|text|x', class: 'heard-differs', kind: 'reading', severity: 'error', page: 1, heard: 'x', intended: 'y', quirk: false }, ctx2);
+    expect(ctx2.keyed).toBe(2);
   });
 
   it('R5.1-4: the entries apply only to a result read by the pair they were made for; another pair gets none, and a note', () => {
