@@ -8,6 +8,8 @@
 export interface ImageHub {
   run(pdf: Buffer): Promise<{ job: { status: string; failure: unknown }; result: Record<string, unknown> | null }>;
   stop(): Promise<void>;
+  /** Runs a command in the hub's container (as `user`, else the image's user) and returns its output. */
+  exec(argv: string[], user?: string): string;
 }
 
 export interface Harness {

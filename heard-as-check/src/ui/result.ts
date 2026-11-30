@@ -1,15 +1,18 @@
 /**
- * The result screen as milestone 3 builds it (SPEC section 4, Result): the
- * file, the viewer pair ("pdf.js <version> in Chromium <version>", AC-13,
- * AC-33), the "Simulated" sentence, the job's notes, "Download report"
- * (AC-34), the Transcript tab (AC-35, with the note of section 4 when the
- * viewer joined no tag to its text) and the Differences tab (AC-49). The
- * veraPDF and Not covered tabs, the verdict and "Save to history" come in
- * milestone 5. The tabs follow the ARIA tabs pattern: arrow keys, Home and
- * End move between them, and only the selected tab is in the tab order.
+ * The result screen (SPEC section 4, Result): the file, the viewer pair
+ * ("pdf.js <version> in Chromium <version>", AC-13, AC-33), the "Simulated"
+ * sentence, the verdict with the counted faults and the warnings listed
+ * (AC-52, AC-53), the job's notes, "Download report" (AC-34), "Save to
+ * history" when the person may save (AC-57), and four tabs: Transcript (AC-35,
+ * with the note of section 4 when the viewer joined no tag to its text),
+ * Differences (AC-49, with the viewer quirks, AC-55), veraPDF (AC-51, AC-54)
+ * and Not covered (AC-56). The tabs follow the ARIA tabs pattern: arrow keys,
+ * Home and End move between them, and only the selected tab is in the tab order.
  */
-import { buildResult, reportName, toJson, toMarkdown, type ResultObject } from '../core/report';
-import { cutNote, SHOWN_LINES } from '../core/text';
+import { FAULT_CLASSES } from '../core/faults';
+import { buildResult, reportName, toJson, toMarkdown, verapdfSummary, type ResultObject } from '../core/report';
+import { counted } from '../core/verdict';
+import { cutNote, SHOWN_LINES, VERAPDF_NOT_RUN, VERAPDF_UNDECLARED } from '../core/text';
 import type { Payload } from '../core/payload';
 import { buildTranscript, type Line } from '../core/transcript';
 import { differencesPanel } from './differences';
@@ -30,6 +33,64 @@ export interface ResultDeps {
   objectUrl?: (blob: Blob) => string;
   /** Frees it (URL.revokeObjectURL in the page). */
   revokeUrl?: (url: string) => void;
+  /** "Save to history" for this result, when the person may save it (a signed-in person's own check, AC-57). */
+  saveForm?: (result: ResultObject) => HTMLElement | null;
+}
+
+/** The verdict line, and below it the counted faults by severity with each warning listed (AC-52, AC-53). */
+export function verdictBlock(doc: Document, result: ResultObject): HTMLElement {
+  const box = el(doc, 'div', { class: 'verdict-box' });
+  const line = el(doc, 'p', { class: 'verdict' });
+  line.append(el(doc, 'strong', {}, 'Verdict: '), doc.createTextNode(result.verdict));
+  box.append(line);
+  if (!result.verapdf) box.append(el(doc, 'p', { class: 'notice' }, VERAPDF_NOT_RUN));
+  if (result.faults !== null) {
+    const c = result.counts;
+    const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+    box.append(el(doc, 'p', { class: 'muted' }, `Counted against the file: ${plural(c.errors, 'error', 'errors')} and ${plural(c.warnings, 'warning', 'warnings')}. Viewer quirks listed apart: ${c.quirks}.`));
+    const warnings = counted(result.faults).filter((f) => f.severity === 'warning');
+    if (warnings.length) {
+      const ul = el(doc, 'ul', { class: 'warnings', 'aria-label': 'Warnings' });
+      for (const w of warnings.slice(0, 20)) ul.append(el(doc, 'li', {}, `Warning: ${FAULT_CLASSES[w.class].title}, page ${w.page}`));
+      if (warnings.length > 20) ul.append(el(doc, 'li', {}, `and ${warnings.length - 20} more in Differences`));
+      box.append(ul);
+    }
+  }
+  return box;
+}
+
+/** The veraPDF tab (AC-51, AC-54): never "no faults" for a result veraPDF did not give (D-123). */
+export function verapdfPanel(doc: Document, result: ResultObject): DocumentFragment {
+  const frag = doc.createDocumentFragment();
+  const v = result.verapdf;
+  if (!v) {
+    frag.append(el(doc, 'p', { class: 'notice' }, VERAPDF_NOT_RUN));
+    return frag;
+  }
+  if (!v.declared) frag.append(el(doc, 'p', { class: 'notice' }, VERAPDF_UNDECLARED));
+  const dl = el(doc, 'dl', { class: 'fault-detail verapdf' });
+  const row = (term: string, value: string) => dl.append(el(doc, 'dt', {}, term), el(doc, 'dd', {}, value));
+  row('Validator', v.version);
+  row('Profile', v.profile);
+  row('Result', verapdfSummary(v));
+  row('Failed rules', String(v.failedRules));
+  frag.append(dl);
+  if (v.clauses.length) {
+    const n = Math.min(10, v.clauses.length);
+    frag.append(el(doc, 'h3', { class: 'small-heading' }, n === 1 ? 'The failed clause' : `The ${n} most frequent failed clauses`));
+    const ol = el(doc, 'ol', { class: 'clauses' });
+    for (const c of v.clauses.slice(0, 10)) ol.append(el(doc, 'li', {}, `${c.specification} clause ${c.clause}, test ${c.testNumber}: ${c.description} (${c.failedChecks} failed ${c.failedChecks === 1 ? 'check' : 'checks'})`));
+    frag.append(ol);
+  }
+  frag.append(el(doc, 'p', { class: 'muted' }, 'veraPDF checks the file against the rules of its profile. The verdict above puts its result beside the reading; neither is a certification.'));
+  return frag;
+}
+
+/** The Not covered tab (AC-56). */
+export function notCoveredPanel(doc: Document, result: ResultObject): HTMLElement {
+  const ul = el(doc, 'ul', { class: 'not-covered' });
+  for (const n of result.notCovered) ul.append(el(doc, 'li', {}, n));
+  return ul;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
@@ -52,7 +113,7 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
   const section = el(doc, 'section', { class: input.recordedAt ? 'card result example' : 'card result', 'aria-labelledby': 'result-heading' });
   const heading = el(doc, 'h2', { id: 'result-heading', tabindex: '-1' }, input.title ?? `Reading of ${input.fileName}`);
   const viewer = el(doc, 'p', { class: 'viewer' }, input.recordedAt ? `Recorded on ${input.recordedAt} with ${result.viewer.label}` : result.viewer.label);
-  section.append(heading, viewer, el(doc, 'p', { class: 'label' }, result.label));
+  section.append(heading, viewer, el(doc, 'p', { class: 'label' }, result.label), verdictBlock(doc, result));
   if (result.notes.length) {
     const ul = el(doc, 'ul', { class: 'notes' });
     for (const n of result.notes) ul.append(el(doc, 'li', {}, n));
@@ -81,19 +142,36 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
   });
   dl.append(links);
   section.append(dl);
+  const save = deps.saveForm?.(result);
+  if (save) section.append(save);
 
-  // The tabs (Transcript and Differences; milestone 5 adds veraPDF and Not covered).
+  // The tabs: Transcript, Differences, veraPDF and Not covered.
   const tabs = el(doc, 'div', { role: 'tablist', 'aria-label': 'Result' });
-  const tab = el(doc, 'button', { type: 'button', role: 'tab', id: 'tab-transcript', 'aria-selected': 'true', 'aria-controls': 'panel-transcript', tabindex: '0' }, 'Transcript');
-  const counted = result.faults?.length ?? 0;
-  const diffTab = el(doc, 'button', { type: 'button', role: 'tab', id: 'tab-differences', 'aria-selected': 'false', 'aria-controls': 'panel-differences', tabindex: '-1' }, counted ? `Differences (${counted})` : 'Differences');
-  tabs.append(tab, diffTab);
-  const panel = el(doc, 'div', { role: 'tabpanel', id: 'panel-transcript', 'aria-labelledby': 'tab-transcript', tabindex: '0' });
-  const diffPanel = el(doc, 'div', { role: 'tabpanel', id: 'panel-differences', 'aria-labelledby': 'tab-differences', tabindex: '0', hidden: '' });
+  const mkTab = (id: string, words: string, selected: boolean) =>
+    el(doc, 'button', { type: 'button', role: 'tab', id: `tab-${id}`, 'aria-selected': String(selected), 'aria-controls': `panel-${id}`, tabindex: selected ? '0' : '-1' }, words);
+  const mkPanel = (id: string, hidden: boolean) => {
+    const p = el(doc, 'div', { role: 'tabpanel', id: `panel-${id}`, 'aria-labelledby': `tab-${id}`, tabindex: '0' });
+    p.hidden = hidden;
+    return p;
+  };
+  const tab = mkTab('transcript', 'Transcript', true);
+  const shownCount = counted(result.faults).length;
+  const diffTab = mkTab('differences', shownCount ? `Differences (${shownCount})` : 'Differences', false);
+  const veraTab = mkTab('verapdf', 'veraPDF', false);
+  const ncTab = mkTab('not-covered', 'Not covered', false);
+  tabs.append(tab, diffTab, veraTab, ncTab);
+  const panel = mkPanel('transcript', false);
+  const diffPanel = mkPanel('differences', true);
   diffPanel.append(differencesPanel(doc, result));
+  const veraPanel = mkPanel('verapdf', true);
+  veraPanel.append(verapdfPanel(doc, result));
+  const ncPanel = mkPanel('not-covered', true);
+  ncPanel.append(notCoveredPanel(doc, result));
   const pairs: [HTMLButtonElement, HTMLElement][] = [
     [tab, panel],
     [diffTab, diffPanel],
+    [veraTab, veraPanel],
+    [ncTab, ncPanel],
   ];
   const select = (i: number, focus: boolean) => {
     pairs.forEach(([t, p], k) => {
@@ -138,7 +216,7 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
   }
   list.append(frag);
   panel.append(list);
-  section.append(tabs, panel, diffPanel);
+  section.append(tabs, panel, diffPanel, veraPanel, ncPanel);
   const revoke = deps.revokeUrl ?? ((u: string) => URL.revokeObjectURL(u));
   const dispose = () => {
     disposed = true;

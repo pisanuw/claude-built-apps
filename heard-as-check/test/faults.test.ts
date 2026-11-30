@@ -748,6 +748,96 @@ describe('AC-43: reversed-rtl', () => {
     ]);
   });
 
+  it('R4.F-1, R4.F-2 and R4.F2-1 (milestone 5): letters rearranged inside a right-to-left word, the spelling of a glyph-drawn difference, and a number cut alike beside another word cut otherwise (D-126)', () => {
+    /** rtl-reversed with its Hebrew line drawn as the given strings and heard as `heard`. */
+    const strings = (stored: string[], heard: string) => {
+      const p = clone(cap('rtl-reversed'));
+      const i = p.runs.findIndex((r) => r.text === 'םלוע םולש');
+      const r = p.runs[i];
+      p.runs.splice(i, 1, ...stored.map((text) => ({ ...r, text })));
+      p.heard.find((h) => h.n === 'שלום עולם')!.n = heard;
+      return only(p).filter((x) => x.class === 'heard-differs').map((x) => [x.heard, x.intended]);
+    };
+    const glyphs = (s: string) => [...s].filter((c) => c !== ' ');
+    // R4.F-1: the same cut, letters rearranged inside a word: found, in one string (logical or visual order).
+    expect(strings(['שלום עולם'], 'שולם עולם')).toEqual([['שולם', 'שלום']]);
+    expect(strings(['םלוע םולש'], 'שולם עולם')).toEqual([['שולם', 'םולש']]);
+    // Kept: the word in either order is the same word; a mixed word with its parts in either order is the same word.
+    expect(strings(['םלוע םולש'], 'שלום עולם')).toEqual([]);
+    expect(strings(['ב-2024 שלום'], '2024-ב שלום')).toEqual([]);
+    // Another cut with the same letters is no difference.
+    expect(strings(['שלום עולם'], 'שלו םעולם')).toEqual([]);
+    // R4.F-2: the side that is whole words names a word whole when none of its letters pairs ...
+    expect(strings(glyphs('םולש'), 'שלום abc')).toEqual([['abc', '']]);
+    // ... and the glyph side keeps the lost word's own letters together, borrowing none from another word.
+    // (A letter the lost word shares with its neighbour may be the neighbour's copy: the letters are the lost word's, D-126.)
+    const lost = strings(glyphs('בוט םלוע םולש'), 'שלום טוב');
+    expect(lost.map(([h, i]) => [h, i.split(' ').sort().join('')])).toEqual([['', [...'עולם'].sort().join('')]]);
+    expect(strings(glyphs('שלום עולם טוב'), 'שלום טוב')).toEqual([['', 'ע ו ל ם']]);
+    // R4.F2-1: a digit exchange is found where another word of the block is cut differently ...
+    expect(strings(['מחיר 15 ש', 'קל'], 'מחיר 51 שקל')).toEqual([['51 שקל', '15 ש קל']]);
+    expect(strings(['שלום עו', 'לם', 'מחיר 15 שקל'], 'שלום עולם מחיר 51 שקל')).toEqual([['עולם 51', 'עו לם 15']]);
+    expect(strings(['מחיר', '15', 'שקל'], 'מחיר 51 שקל')).toEqual([['51', '15']]);
+    // ... and each half of the condition holds on its own: a number cut differently (the count half) and a glyph-drawn side.
+    expect(strings(['מחיר 1', '5 שקל'], 'מחיר 51 שקל')).toEqual([]);
+    expect(strings(glyphs('מחיר 15 שקל'), 'מחיר 51 שקל')).toEqual([]);
+    // Kept: a changed digit is found either way.
+    expect(strings(['מחיר 1', '5 שקל'], 'מחיר 16 שקל')).toHaveLength(1);
+  });
+
+  it('R5.1-1: pointed Hebrew and vowelled Arabic, in either order, are no heard-differs', () => {
+    const line = (stored: string, heard: string) => {
+      const p = clone(cap('rtl-reversed'));
+      p.runs.find((r) => r.text === 'םלוע םולש')!.text = stored;
+      p.heard.find((h) => h.n === 'שלום עולם')!.n = heard;
+      return only(p).filter((x) => x.class === 'heard-differs');
+    };
+    // pdf.js 6.5.438's heard strings (build/review-m5-r1.md).
+    expect(line('שָׁלוֹם עוֹלָם', 'םָלֹוע םֹולָׁש')).toEqual([]); // logical, as pdf.js hears it
+    expect(line([...'שָׁלוֹם עוֹלָם'].reverse().join(''), 'שָׁלוֹם עוֹלָם')).toEqual([]); // visual
+    expect(line('مُحَمَّدٌ رَسُولُ', 'ُلوُسَر ٌدَّمَحُم')).toEqual([]);
+    expect(rtlKey('שָׁלוֹם')).toBe(rtlKey([...'שָׁלוֹם'].reverse().join('').normalize('NFC')));
+    // Kept: letters rearranged in a pointed word, and a pointed word with a letter lost, are still found.
+    expect(line('שָׁלוֹם עוֹלָם', 'שָׁלוֹ עוֹלָם')).toHaveLength(1);
+    expect(line('שלום עולם', 'שולם עולם')).toHaveLength(1);
+  });
+
+  it('R4.F-2 reopened: on a glyph-drawn visual line with digits, digits both sides hold are not named (D-128)', () => {
+    const strings = (stored: string[], heard: string) => {
+      const p = clone(cap('rtl-reversed'));
+      const i = p.runs.findIndex((r) => r.text === 'םלוע םולש');
+      const r = p.runs[i];
+      p.runs.splice(i, 1, ...stored.map((text) => ({ ...r, text })));
+      p.heard.find((h) => h.n === 'שלום עולם')!.n = heard;
+      return only(p).filter((x) => x.class === 'heard-differs').map((x) => [x.heard, x.intended]);
+    };
+    const glyphs = (s: string) => [...s].filter((c) => c !== ' ');
+    expect(strings(glyphs('15 םולש X'), 'שלום 15')).toEqual([['', 'X']]);
+    expect(strings(glyphs('X 15 םולש'), 'שלום 15')).toEqual([['', 'X']]);
+    expect(strings(glyphs('15 םולש'), 'שלום 15 7')).toEqual([['7', '']]);
+    expect(strings(glyphs('5 34 12 םולש'), 'שלום 12 34')).toEqual([['', '5']]);
+    const lost = strings(glyphs('2024 םלוע םולש'), 'שלום 2024');
+    expect(lost.map(([h, i]) => [h, i.split(' ').sort().join('')])).toEqual([['', [...'עולם'].sort().join('')]]);
+  });
+
+  it('R5.1-8: a side drawn one glyph per string with the same characters is no difference, by the word counts alone (D-128)', () => {
+    const strings = (stored: string[], heard: string) => {
+      const p = clone(cap('rtl-reversed'));
+      const i = p.runs.findIndex((r) => r.text === 'םלוע םולש');
+      const r = p.runs[i];
+      p.runs.splice(i, 1, ...stored.map((text) => ({ ...r, text })));
+      p.heard.find((h) => h.n === 'שלום עולם')!.n = heard;
+      return only(p).filter((x) => x.class === 'heard-differs').map((x) => [x.heard, x.intended]);
+    };
+    const glyphs = (s: string) => [...s].filter((c) => c !== ' ');
+    // No digit: rearranged()'s word count (letters against words) gives none.
+    expect(strings(glyphs('םלוע םולש'), 'שלום עולם')).toEqual([]);
+    expect(strings(glyphs('שלום עולם'), 'שלום עולם')).toEqual([]);
+    // Digits: the count of words with digits gives none, whichever side is glyph-drawn.
+    expect(strings(glyphs('מחיר 15 שקל'), 'מחיר 51 שקל')).toEqual([]);
+    expect(strings(['מחיר 15 שקל'], 'מ ח י ר 5 1 ש ק ל')).toEqual([]);
+  });
+
   it('R4.2-4 reopened: a warning\'s "Heard" is the heard line that holds the most of its words, not the first that holds one (D-117)', () => {
     const p = synthetic(2, (i) => ['עולם קטן', 'םלוע םולש'][i], (i) => ['עולם קטן', 'שלום עולם'][i]);
     (p.structTrees[0].tree!.k[0] as StructNode).lang = 'he';
@@ -974,14 +1064,13 @@ describe('AC-50: the fault-class data', () => {
     expect(data['repeated-text'].severity).toBe('warning');
   });
 
-  it('the files are src/core/data/fault-classes.json and src/core/data/quirks.json; quirks.json names the pinned pair and has no entry before milestone 5', () => {
+  it('the files are src/core/data/fault-classes.json and src/core/data/quirks.json; quirks.json names the pinned pair (its entries are milestone 5\'s, test/quirks.test.ts)', () => {
     expect(fs.existsSync('src/core/data/fault-classes.json')).toBe(true);
     expect(quirks.viewer).toEqual({ pdfjs: '6.5.438', chromium: '158.0.8127.36' });
-    expect(quirks.entries).toEqual([]);
   });
 
   it('no sentence and no recorded sample says pdf.js reads a line backwards; none blames a file for the viewer giving no tag its text', () => {
-    const texts = [...Object.values(classes).map((c) => c.why), quirks.status];
+    const texts = [...Object.values(classes).map((c) => c.why), ...quirks.entries.flatMap((e) => [e.title, e.pattern])];
     for (const f of fs.readdirSync('src/samples').filter((x) => x.endsWith('.json'))) texts.push(fs.readFileSync(`src/samples/${f}`, 'utf8'));
     for (const t of texts) {
       expect(t).not.toMatch(/backward/i);

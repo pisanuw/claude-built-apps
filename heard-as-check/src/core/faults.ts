@@ -21,7 +21,7 @@ import { COMPARED_NOTE, diff, hunks, MAX_COMPARED, type Hunk } from './diff';
 import { buildIntended, type Element, type Intended, type IntendedWord } from './intended';
 import type { Payload, Run } from './payload';
 import { pagesOf, renderItem, structureItems, textLines, type StructItem } from './transcript';
-import { clip, firstWords, normalise, scriptOf, scriptsOfLanguage, tokens, wordKey, words, type Token } from './words';
+import { clip, firstWords, normalise, rtlKey, scriptOf, scriptsOfLanguage, tokens, wordKey, words, type Token } from './words';
 
 export type FaultClass = keyof typeof classes;
 export type Severity = 'error' | 'warning';
@@ -55,8 +55,12 @@ export interface Fault {
   page: number;
   heard: string;
   intended: string;
-  /** Milestone 5 marks the reading differences that match `quirks.json`; milestone 4 marks none. */
+  /** A reading difference that matches an entry of `quirks.json` (AC-55): listed apart and not counted. */
   quirk: boolean;
+  /** The quirk entry it matches, when `quirk` is true. */
+  quirkId?: string;
+  /** `untagged-content` that is not heard: the text the file draws there, at most 60 characters (D-128). */
+  drawn?: string;
   /** `reading-order` only: the two blocks, as heard (first words and page). */
   blocks?: { words: string; page: number }[];
 }
@@ -245,7 +249,7 @@ function lastWholePage(lists: readonly (readonly { page: number }[])[]): number 
 
 // ---- The whole check --------------------------------------------------------------
 
-/** Finds every fault of a capture (milestone 4: none is marked a quirk yet). */
+/** Finds every fault of a capture; src/core/quirks.ts then marks the reading differences that are viewer quirks. */
 export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'runs' | 'file' | 'tagged' | 'structCut'>): Findings {
   const intended = buildIntended(payload);
   const notes: string[] = [];
@@ -360,7 +364,8 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
     const text = normalise(group.runs.map((i) => payload.runs[i].text).join(' '));
     // "Heard" is the text of the runs that are heard; pdf.js may leave a run out (D-104, D-118).
     const heardText = normalise(group.runs.filter(runHeard).map((i) => payload.runs[i].text).join(' '));
-    if (text) faults.push(fault('untagged-content', 'none', text, group.page, heardText, ''));
+    // Text that is not heard is named by what the file draws, so the fault carries its text (acceptance/m5.md, note 1).
+    if (text) faults.push(fault('untagged-content', 'none', text, group.page, heardText, '', heardText ? {} : { drawn: clip(text) }));
     group = null;
   };
   payload.runs.forEach((r, i) => {
@@ -634,7 +639,7 @@ export function storedVisually(text: string): boolean {
  * page whose strings split words (a glyph per string) still shows only what
  * differs (D-81, D-99).
  */
-function textDifferences(heard: HeardWord[], intended: IntendedWord[], notes: string[], page: number): Fault[] {
+export function textDifferences(heard: HeardWord[], intended: IntendedWord[], notes: string[], page: number): Fault[] {
   const hT = tokens(heard.map((w) => w.text), heard.map((w) => w.seg));
   const iT = tokens(intended.map((w) => w.text), intended.map((w) => w.seg));
   const d = diff(hT.map((t) => t.key), iT.map((t) => t.key));
@@ -738,15 +743,26 @@ function minus(a: string[], b: string[], key: (x: string) => string): string[] {
  * cut a line differently (a text-layer line against several show-text
  * strings, a string cut inside a word, one glyph per string), so the block is
  * compared as a multiset of words, each by its own key (`rtlKey` for a
- * right-to-left word). What is left on the two sides is no difference when it
- * holds the same characters and either the same groups of digits and Latin
- * letters, or no word edges to compare them by (a side drawn one glyph per
- * string, or leftovers that differ in word count): a different cut. Otherwise
- * the difference is the heard words the file does not hold and the file's
- * words not heard, or, when a side is drawn one glyph per string, the heard
- * characters the file does not hold and the file's characters not heard
- * (R4.3-3, D-119). So a lost word is named alone, and "15" heard as "51" is a
- * difference where both sides are whole words cut alike (D-116's limit).
+ * right-to-left word). What is left on the two sides, when it holds the same
+ * characters, is:
+ * - no difference when the leftover words that hold a digit or a Latin letter
+ *   differ in number on the two sides (a side drawn or heard one glyph per
+ *   string lands here, or in the word count of rearranged()): there is no word
+ *   edge to tell a group pdf.js moved from digits exchanged (R4.1-2, fix 1;
+ *   narrowed by R4.F2-1, D-126; R5.1-8, D-128);
+ * - a difference when the groups of digits and Latin letters differ ("15"
+ *   heard as "51");
+ * - otherwise, when the leftover words pair one to one with the same letters
+ *   (the same cut), a difference for each pair whose right-to-left letters are
+ *   in another order and whose digit and Latin groups are the same in neither
+ *   order ("שולם" heard for "שלום", R4.F-1, D-126), and no difference when
+ *   they do not pair (a different cut).
+ * When the characters differ, the difference is the heard words the file does
+ * not hold and the file's words not heard; when a side is drawn one glyph per
+ * string, each side names what is not paired in it: a whole word when none of
+ * its letters is paired, else its unpaired letters, in stored order (R4.3-3,
+ * D-119; R4.F-2, D-126). So a lost word is named alone, and "15" heard as "51"
+ * is a difference where the sides are whole words cut alike (D-116's limit).
  */
 function spanDifference(hs: Token[], is: Token[]): { heard: string; intended: string } | null {
   const ws = (toks: Token[]) => toks.flatMap((t) => t.text.split(' '));
@@ -755,16 +771,77 @@ function spanDifference(hs: Token[], is: Token[]): { heard: string; intended: st
   const extra = minus(hw, iw, wordKey);
   const missing = minus(iw, hw, wordKey);
   if (!extra.length && !missing.length) return null;
+  const glyphs = glyphSplit(hw) || glyphSplit(iw);
   if (sortedChars(extra) === sortedChars(missing)) {
-    // A side drawn one glyph per string, or leftovers that differ in word count, keep no word edges, so a group pdf.js
-    // moved cannot be told from digits exchanged: no difference (R4.1-2, fix 1; D-116's limit).
-    if (glyphSplit(hw) || glyphSplit(iw) || extra.length !== missing.length || ltrGroups(extra) === ltrGroups(missing)) return null;
-  } else if (glyphSplit(hw) || glyphSplit(iw)) {
-    const hc = [...extra.join('')];
-    const ic = [...missing.join('')];
-    return { heard: minus(hc, ic, (c) => c).join(' '), intended: minus(ic, hc, (c) => c).join(' ') };
+    // The leftover words that hold a digit or a Latin letter differ in number: no word edge to compare groups by. A side
+    // drawn one glyph per string always lands here or in rearranged()'s count, so it needs no clause of its own (R5.1-8, D-128).
+    if (ltrWords(extra) !== ltrWords(missing)) return null;
+    if (ltrGroups(extra) === ltrGroups(missing)) return rearranged(extra, missing);
+  } else if (glyphs) {
+    return { heard: unpaired(extra, [...missing.join('')]).join(' '), intended: unpaired(missing, [...extra.join('')]).join(' ') };
   }
   return { heard: extra.join(' '), intended: missing.join(' ') };
+}
+
+/** The number of words that hold a digit or a Latin letter: the words whose groups pdf.js's bidi step can move (R4.F2-1). */
+const ltrWords = (ws: string[]) => ws.filter((w) => /[\p{N}\p{Script=Latin}]/u.test(w)).length;
+/** A word's letters in sorted order: two words cut alike hold the same. */
+const lettersOf = (w: string) => [...w].sort().join('');
+/** A word by its right-to-left letters in either order and its digit and Latin groups: "ב-2024" and "2024-ב" are one word (R4.F-1). */
+const pairKey = (w: string) => `${rtlKey((w.match(/[^\p{N}\p{Script=Latin}\s\p{P}]/gu) ?? []).join(''))}\u0002${ltrGroups([w])}`;
+
+/**
+ * Leftovers with the same characters and the same digit and Latin groups
+ * (R4.F-1): when each heard word has a file word with the same letters, the
+ * cut is the same, and a pair whose letters are in another order is a
+ * difference; when the words do not pair so, the cut differs and nothing is
+ * said.
+ */
+function rearranged(extra: string[], missing: string[]): { heard: string; intended: string } | null {
+  if (extra.length !== missing.length || minus(extra, missing, lettersOf).length) return null;
+  const heard = minus(extra, missing, pairKey);
+  const intended = minus(missing, extra, pairKey);
+  return heard.length || intended.length ? { heard: heard.join(' '), intended: intended.join(' ') } : null;
+}
+
+/**
+ * What of one side's leftover words is not paired with the other side's
+ * characters (R4.F-2): the characters are paired by a longest common
+ * subsequence with the other side read either way (a visual-order side runs
+ * backwards), so a lost word's own letters stay together and none is borrowed
+ * from another word; a word none of whose letters is paired is named whole,
+ * otherwise its unpaired letters are, in stored order.
+ */
+function unpaired(words: string[], other: string[]): string[] {
+  const mine = words.flatMap((w) => [...w]);
+  const used = new Set<number>();
+  // Digits and Latin letters keep their order in a visual-order line, so they pair as a multiset; only the right-to-left
+  // letters pair by a longest common subsequence, read either way (R4.F-2 reopened, D-128).
+  const ltr = (c: string) => /[\p{N}\p{Script=Latin}]/u.test(c);
+  const left = new Map<string, number>();
+  for (const c of other) if (ltr(c)) left.set(c, (left.get(c) ?? 0) + 1);
+  mine.forEach((c, k) => {
+    if (ltr(c) && (left.get(c) ?? 0) > 0) {
+      left.set(c, left.get(c)! - 1);
+      used.add(k);
+    }
+  });
+  const idx = mine.map((c, k) => [c, k] as const).filter(([c]) => !ltr(c));
+  const mc = idx.map(([c]) => c);
+  const oc = other.filter((c) => !ltr(c));
+  const a = diff(mc, oc);
+  const b = diff(mc, [...oc].reverse());
+  for (const [k] of (b.pairs.length > a.pairs.length ? b : a).pairs) used.add(idx[k][1]);
+  const out: string[] = [];
+  let k = 0;
+  for (const w of words) {
+    const cs = [...w];
+    const left = cs.filter((_, j) => !used.has(k + j));
+    k += cs.length;
+    if (left.length === cs.length) out.push(w);
+    else out.push(...left);
+  }
+  return out;
 }
 
 /**

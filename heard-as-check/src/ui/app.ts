@@ -8,12 +8,14 @@
  */
 import type { User } from '@supabase/supabase-js';
 import { mountSignIn as defaultMountSignIn, onAuth as defaultOnAuth, type AuthCallback, type AuthClient } from '../lib/auth';
-import { APP_NAME, EXAMPLE_FAILED, PROMISE, READING_SHOWN, SIMULATED_LABEL } from '../core/text';
+import { APP_NAME, checkDone, EXAMPLE_FAILED, PROMISE, SIMULATED_LABEL } from '../core/text';
 import { checkPayload, parsePayload, UNREADABLE_RESULT } from '../core/payload';
 import { checkApi, type CheckApi } from '../lib/check';
 import { loadSample as defaultLoadSample, SAMPLES, type Sample } from '../samples';
 import { uploadScreen } from './check';
+import { documentsCard, saveForm } from './history';
 import { resultView, type ResultDeps, type ResultInput } from './result';
+import type { HistoryStore } from '../lib/history';
 
 export interface AppDeps {
   /** The sign-in client, or null in preview mode (a build without Supabase values). */
@@ -26,6 +28,8 @@ export interface AppDeps {
   api?: CheckApi | null;
   loadSample?: (name: string) => Promise<Sample>;
   result?: ResultDeps;
+  /** The signed-in person's documents and runs (AC-57 to AC-60); none in preview mode. Made anew for each person. */
+  history?: (user: User) => HistoryStore | null;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -93,11 +97,21 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     dispose = () => {};
     resultArea.replaceChildren(...nodes);
   };
-  const showResult = (input: ResultInput) => {
-    const view = resultView(doc, input, deps.result);
+  // The signed-in person's history: their store, the person it belongs to, and the documents card's refresh.
+  let store: HistoryStore | null = null;
+  let storeOf: string | null = null;
+  let refreshDocuments: () => void = () => {};
+  const showResult = (input: ResultInput, own = false) => {
+    const person = storeOf;
+    const mine = store;
+    const saveDeps: ResultDeps = own && mine
+      ? { ...deps.result, saveForm: (result) => saveForm(doc, result, { store: mine, current: () => storeOf === person && store === mine, onSaved: () => refreshDocuments() }) }
+      : { ...deps.result, saveForm: undefined };
+    const view = resultView(doc, input, saveDeps);
     replaceResult(view.el);
     dispose = view.dispose;
     (view.el.querySelector('#result-heading') as HTMLElement | null)?.focus();
+    return view.result;
   };
   const showError = (words: string) => {
     replaceResult(el(doc, 'p', { class: 'notice error', role: 'alert' }, words));
@@ -121,8 +135,8 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   const onResult = (text: string, fileName: string) => {
     ticket++;
     try {
-      showResult({ payload: parsePayload(text), fileName });
-      announce(READING_SHOWN);
+      const result = showResult({ payload: parsePayload(text), fileName }, true);
+      announce(checkDone(result.verdict));
     } catch {
       // A result that is too large, not JSON or not payloadVersion 1's shape (PayloadError).
       showError(UNREADABLE_RESULT);
@@ -152,7 +166,21 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     // A result fetched for one person is not left on the page for the next (an example stays), nor the words of their check.
     if (resultArea.querySelector('.result:not(.example), [role="alert"]')) replaceResult();
     announce('');
-    area.replaceChildren(id ? uploadScreen(doc, { api, token, announce, onResult, sleep: deps.sleep, signal: screen.signal }) : signedOutCard(doc));
+    // A new person gets a store of their own; nothing of the last person's documents is kept (AC-63's rule, ROLE gate).
+    store = user && deps.history ? deps.history(user) : null;
+    storeOf = id;
+    refreshDocuments = () => {};
+    if (!user) {
+      area.replaceChildren(signedOutCard(doc));
+      return;
+    }
+    area.replaceChildren(uploadScreen(doc, { api, token, announce, onResult, sleep: deps.sleep, signal: screen.signal }));
+    if (store) {
+      const mine = store;
+      const card = documentsCard(doc, mine, () => store === mine && storeOf === id);
+      refreshDocuments = card.refresh;
+      area.append(card.el);
+    }
   };
 
   // The page's clean-up stops a running check and frees the shown result's download addresses (R3.2-5).
@@ -163,6 +191,8 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     dispose();
     dispose = () => {};
     area.replaceChildren();
+    store = null;
+    storeOf = null;
   };
   if (!deps.client) {
     signin.textContent = PREVIEW_NOTE;

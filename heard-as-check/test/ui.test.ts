@@ -15,7 +15,7 @@ import type { CheckApi, JobView } from '../src/lib/check';
 import { mount } from '../src/ui/app';
 import { resultView, shownText } from '../src/ui/result';
 import { uploadScreen } from '../src/ui/check';
-import { EXAMPLE_FAILED, MOUNT_WORDS, NOT_AVAILABLE, NO_TAG_TEXT_NOTE, READING_SHOWN, SESSION_ENDED, SIMULATED_LABEL, STAGE_WORDS } from '../src/core/text';
+import { EXAMPLE_FAILED, MOUNT_WORDS, NOT_AVAILABLE, NO_TAG_TEXT_NOTE, READING_SHOWN, checkDone, SESSION_ENDED, SIMULATED_LABEL, STAGE_WORDS } from '../src/core/text';
 import { checkPayload, UNREADABLE_RESULT, type HeardRecord, type Payload } from '../src/core/payload';
 import type { Sample } from '../src/samples';
 
@@ -132,7 +132,7 @@ describe('AC-13: the upload box and the raw reading', () => {
     expect(document.activeElement?.id).toBe('result-heading');
     // AC-36: the stage words in the live region, then the done sentence.
     expect(said).toEqual([STAGE_WORDS.reading, STAGE_WORDS.validating]);
-    expect(live().textContent).toBe(READING_SHOWN);
+    expect(live().textContent).toBe(checkDone('Passes the validator, reads as intended'));
     expect(live().getAttribute('aria-live')).toBe('polite');
   });
 
@@ -366,7 +366,7 @@ describe('R3.1-4: a check still running when the person changes draws nothing fo
     await heldCheck((f) => f.emit('SIGNED_IN', bobSession));
     expect(root.querySelector('#result-heading')).toBeNull();
     expect(root.textContent).not.toContain('ann-private.pdf');
-    expect(live().textContent).not.toBe(READING_SHOWN);
+    expect(live().textContent).not.toContain(READING_SHOWN);
   });
 
   it('the opposite case: the tab shown again (SIGNED_IN for Ann once more) does not stop Ann\'s check', async () => {
@@ -383,7 +383,7 @@ describe('R3.1-4: a check still running when the person changes draws nothing fo
     release();
     await until(() => root.querySelector('#result-heading')?.textContent === 'Reading of ann-private.pdf');
     expect(api.cancel).not.toHaveBeenCalled();
-    expect(live().textContent).toBe(READING_SHOWN);
+    expect(live().textContent).toBe(checkDone('Passes the validator, reads as intended'));
   });
 });
 

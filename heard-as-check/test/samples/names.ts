@@ -30,6 +30,10 @@ export const RECORDED = [
   // Milestone 4's round-2 fixes: headings with no valid aria-level (R4.2-1, D-112).
   'heading-h',
   'heading-deep',
+  // Milestone 5: the controls that generate quirks.json (AC-55; basic and roles, above, are the other two).
+  'control-rowspan',
+  'control-actualtext',
+  'control-order',
 ] as const;
 
 /** AC-32's five fixtures, each captured twice with a mount restart between. */

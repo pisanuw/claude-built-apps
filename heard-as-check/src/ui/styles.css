@@ -99,3 +99,22 @@ button.secondary, .button-link, [role="tab"] { min-height: 44px; min-width: 44px
 .fault-detail { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.75rem; margin: 0; }
 .fault-detail dt { color: var(--muted); }
 .fault-detail dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Milestone 5: the verdict, the veraPDF and Not covered tabs, history. */
+[role="tablist"] { flex-wrap: wrap; }
+.verdict-box { margin: 0.5rem 0 0.75rem; }
+.verdict { font-size: 1.0625rem; margin: 0.25rem 0; }
+.warnings, .not-covered, .clauses { margin: 0.25rem 0; padding-left: 1.25rem; }
+.not-covered li, .clauses li { margin-bottom: 0.375rem; overflow-wrap: anywhere; }
+.small-heading { font-size: 1rem; margin: 1rem 0 0.25rem; }
+.save-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; margin: 0.5rem 0; }
+.save-form label { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; flex: 1 1 14rem; }
+.save-form input[type="text"] { min-height: 44px; font: inherit; padding: 0 0.5rem; border: 1px solid var(--field-border); border-radius: 6px; background: var(--surface); color: var(--text); max-width: 100%; box-sizing: border-box; }
+.runs, .documents { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.runs li, .documents li { border-bottom: 1px solid var(--line); padding: 0.5rem 0; overflow-wrap: anywhere; }
+.run-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.run-flags { margin: 0.25rem 0 0; }
+.compare-pick { min-width: 24px; min-height: 24px; }
+.run-pick { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 44px; }
+.history-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.comparison { margin-top: 1rem; }

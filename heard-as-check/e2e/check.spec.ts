@@ -64,8 +64,9 @@ test('AC-13 and AC-36: the stages in a polite live region, in order, then the re
   stage = 'validating';
   await read('Validating the file with veraPDF.');
   stage = 'done';
-  await read('The check is done. The reading is shown below.');
-  expect(heard).toEqual(['Uploading the file.', 'Reading the file with pdf.js in Chromium.', 'Validating the file with veraPDF.', 'The check is done. The reading is shown below.']);
+  // The verdict follows the last stage in the same region (AC-36, AC-52).
+  await read('The check is done. The reading is shown below. Passes the validator, reads as intended.');
+  expect(heard).toEqual(['Uploading the file.', 'Reading the file with pdf.js in Chromium.', 'Validating the file with veraPDF.', 'The check is done. The reading is shown below. Passes the validator, reads as intended.']);
   // The counter is shown but not announced.
   const result = page.locator('.result');
   await expect(result.locator('.viewer')).toHaveText('pdf.js 6.5.438 in Chromium 158.0.8127.36');

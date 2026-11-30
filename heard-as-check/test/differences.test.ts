@@ -38,8 +38,10 @@ describe('AC-49: the Differences tab', () => {
   it('lists faults by page in two labelled groups, each with its class in plain words, severity, page, the heard and intended text and why it matters', () => {
     const { el } = view(mixed());
     const panel = el.querySelector('#panel-differences')!;
-    const groups = [...panel.querySelectorAll('section.fault-group')];
+    const groups = [...panel.querySelectorAll('section.fault-group:not(.quirks)')];
     expect(groups.map((g) => g.querySelector('h3')!.textContent)).toEqual(['File faults (1)', 'Reading differences (1)']);
+    // Below them, the viewer quirks this file shows (AC-55).
+    expect(panel.querySelector('section.quirks h3')!.textContent).toBe('Viewer quirks (not counted against your file) (1)');
     expect(groups[0].getAttribute('aria-labelledby')).toBe('group-file');
     const file = groups[0].querySelector('li.fault')!;
     expect(file.querySelector('.fault-head')!.textContent).toBe('Text outside the tags (error), page 1');
@@ -58,10 +60,26 @@ describe('AC-49: the Differences tab', () => {
     ]);
   });
 
+  it('acceptance/m5.md note: untagged text that is not heard shows the text the file draws, in the tab and the Markdown', () => {
+    const p = cap('untagged-text');
+    for (const h of p.heard) if (['9', 'to', '5'].includes(h.n ?? '') && ['47', '51', '55', '-1000000008', '-1000000010', '-1000000012'].includes(h.i)) h.n = ' ';
+    const r = buildResult(p, buildTranscript(p), 'x.pdf');
+    const f = r.faults!.find((x) => x.class === 'untagged-content')!;
+    expect(f).toMatchObject({ heard: '', drawn: '9 to 5' });
+    const v = view(p);
+    const li = v.el.querySelector('#panel-differences li.fault')!;
+    expect([...li.querySelectorAll('dt')].map((d) => d.textContent)).toContain('Drawn');
+    expect(li.querySelector('dt + dd')!.textContent).toBe('9 to 5');
+    expect(toMarkdown(r)).toContain('drawn "9 to 5"');
+    // A heard untagged run has no Drawn row: its heard text is the drawn text.
+    const heard = view(cap('untagged-text')).el.querySelector('#panel-differences li.fault')!;
+    expect([...heard.querySelectorAll('dt')].map((d) => d.textContent)).not.toContain('Drawn');
+  });
+
   it('orders each group by page and says when a group is empty', () => {
     const p = cap('no-alt');
     const { el } = view(p);
-    const groups = [...el.querySelectorAll('#panel-differences section.fault-group')];
+    const groups = [...el.querySelectorAll('#panel-differences section.fault-group:not(.quirks)')];
     expect(groups[0].querySelector('.fault-head')!.textContent).toBe('Figure with no description (error), page 1');
     expect(groups[0].querySelector('dd')!.textContent).toBe('figure, no description');
     expect(groups[1].querySelector('h3')!.textContent).toBe('Reading differences (0)');
@@ -79,7 +97,9 @@ describe('AC-49: the Differences tab', () => {
     const { el } = view(cap('rtl-reversed'));
     expect(el.querySelector('#panel-differences .fault-head')!.textContent).toBe('Right-to-left text stored reversed (warning), page 1');
     const good = view(cap('good-table')).el;
-    expect(good.querySelector('#panel-differences')!.textContent).toBe(NO_DIFFERENCES);
+    expect(good.querySelector('#panel-differences > p.notice')!.textContent).toBe(NO_DIFFERENCES);
+    // Only the viewer quirk follows the empty state: it is listed, not counted (AC-55).
+    expect([...good.querySelectorAll('#panel-differences section.fault-group')].map((g) => g.className)).toEqual(['fault-group quirks']);
     expect(good.querySelector('#tab-differences')!.textContent).toBe('Differences');
   });
 
@@ -118,13 +138,23 @@ describe('AC-49: the Differences tab', () => {
     key(t, 'ArrowRight');
     expect(document.activeElement).toBe(d);
     expect([d.getAttribute('aria-selected'), d.tabIndex, t.tabIndex, tp.hidden, dp.hidden]).toEqual(['true', 0, -1, true, false]);
+    // Four tabs: Transcript, Differences, veraPDF and Not covered (AC-51, AC-56).
+    const v = el.querySelector<HTMLButtonElement>('#tab-verapdf')!;
+    const n = el.querySelector<HTMLButtonElement>('#tab-not-covered')!;
     key(d, 'ArrowRight');
+    expect(document.activeElement).toBe(v);
+    key(v, 'ArrowRight');
+    expect(document.activeElement).toBe(n);
+    key(n, 'ArrowRight');
     expect(document.activeElement).toBe(t);
     key(t, 'End');
-    expect(document.activeElement).toBe(d);
-    key(d, 'Home');
+    expect(document.activeElement).toBe(n);
+    key(n, 'Home');
     expect(document.activeElement).toBe(t);
     key(t, 'ArrowLeft');
+    expect(document.activeElement).toBe(n);
+    key(n, 'ArrowLeft');
+    key(v, 'ArrowLeft');
     expect(document.activeElement).toBe(d);
     // Other keys do nothing; a click selects too.
     expect(key(d, 'a')).toBe(true);
@@ -142,6 +172,7 @@ describe('the faults in the reports', () => {
     const r = buildResult(p, buildTranscript(p), 'mixed.pdf');
     const json = JSON.parse(toJson(r)) as { faults: Record<string, unknown>[] };
     expect(Object.keys(json.faults[0])).toEqual(['key', 'class', 'kind', 'severity', 'page', 'heard', 'intended', 'quirk']);
+    expect(json.faults.every((f) => f.quirk === false)).toBe(true);
     const md = toMarkdown(r);
     expect(md).toContain('## Differences');
     expect(md).toContain('### File faults\n\n- p. 1, Text outside the tags (error): heard "9 to 5"; intended nothing.');

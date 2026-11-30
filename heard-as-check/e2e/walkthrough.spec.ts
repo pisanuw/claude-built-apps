@@ -86,10 +86,37 @@ test('AC-49: the Differences tab by keyboard alone, with its two labelled groups
   // The Hebrew example: a warning, said in words; no sentence says the line is read backwards (AC-50).
   await page.getByRole('button', { name: 'Hebrew stored in visual order, with no ActualText', exact: true }).click();
   await result.getByRole('tab', { name: 'Differences (1)', exact: true }).click();
-  await expect(result.locator('#panel-differences .fault-head')).toHaveText('Right-to-left text stored reversed (warning), page 1');
+  await expect(result.locator('#panel-differences .fault-group:not(.quirks) .fault-head')).toHaveText('Right-to-left text stored reversed (warning), page 1');
   await expect(result.locator('#panel-differences')).not.toContainText(/backward/i);
   // The table example: nothing found, in the words of section 4.
   await page.getByRole('button', { name: 'A table tagged with header cells', exact: true }).click();
   await result.getByRole('tab', { name: 'Differences', exact: true }).click();
-  await expect(result.locator('#panel-differences')).toHaveText('No differences found. This does not mean a listener hears the file as intended: see Not covered.');
+  await expect(result.locator('#panel-differences > p.notice')).toHaveText('No differences found. This does not mean a listener hears the file as intended: see Not covered.');
+});
+
+// AC-51 to AC-53, AC-55, AC-56 on the recorded examples, in a real browser: the verdict with its warning listed, the
+// veraPDF tab, the viewer quirks set apart, and the Not covered panel reached by keyboard; nothing sideways at 375 px.
+test('AC-51 to AC-56: the verdict, veraPDF, the viewer quirks and Not covered on the examples', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto('/');
+  const result = page.locator('#result-area .result');
+  await page.getByRole('button', { name: 'Hebrew stored in visual order, with no ActualText', exact: true }).click();
+  await expect(result.locator('.verdict')).toHaveText('Verdict: Passes the validator, reads as intended');
+  await expect(result.locator('.warnings li')).toHaveText(['Warning: Right-to-left text stored reversed, page 1']);
+  await result.getByRole('tab', { name: 'Differences (1)', exact: true }).click();
+  await expect(result.getByRole('region', { name: 'Viewer quirks (not counted against your file) (1)' })).toContainText('No tag is heard with its text: 4 elements, first on page 1');
+  await page.getByRole('button', { name: 'A figure with no description', exact: true }).click();
+  await expect(result.locator('.verdict')).toHaveText('Verdict: Fails the validator and the reading');
+  const vera = result.getByRole('tab', { name: 'veraPDF', exact: true });
+  await vera.focus();
+  await page.keyboard.press('Enter');
+  await expect(result.locator('#panel-verapdf')).toContainText('1 rule of the profile failed');
+  await expect(result.locator('#panel-verapdf .clauses li')).toHaveCount(1);
+  await page.keyboard.press('ArrowRight');
+  const nc = result.getByRole('tab', { name: 'Not covered', exact: true });
+  await expect(nc).toBeFocused();
+  await expect(result.locator('#panel-not-covered li').first()).toContainText('Acrobat');
+  await expect(result.locator('#panel-not-covered')).toContainText('mozilla/pdf.js#22597');
+  await expect(result.locator('#panel-not-covered')).not.toContainText(/\b(compliant|conformant|certified)\b/i);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
