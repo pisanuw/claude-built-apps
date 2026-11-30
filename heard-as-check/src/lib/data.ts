@@ -38,6 +38,74 @@ export interface DataStore {
 /** Said when "Delete all my data" stopped because the person changed on the tab. */
 export const DELETE_STOPPED = 'You signed out before your data was all deleted. Sign in again and delete it again.';
 
+/** The three tables in the order "Delete all my data" empties them, with the words for each. */
+export const DELETE_STEPS = [
+  ['api_keys', 'API keys'],
+  ['runs', 'saved runs'],
+  ['documents', 'documents'],
+] as const;
+export type DeleteStep = (typeof DELETE_STEPS)[number][0];
+
+/** "Delete all my data" stopped before a step because the person changed: `done` lists the tables already emptied. */
+export class DeleteStopped extends HistoryError {
+  override name = 'DeleteStopped';
+  readonly done: DeleteStep[];
+  constructor(done: DeleteStep[]) {
+    super(DELETE_STOPPED);
+    this.done = done;
+  }
+}
+
+const listWords = (words: string[]) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
+
+/**
+ * The notice shown to the person the next time they are signed in on this tab (R6.2-2): what the stopped
+ * delete removed and what it left, and the way forward.
+ */
+export function stoppedNotice(done: readonly string[]): string {
+  const deleted = DELETE_STEPS.filter(([t]) => done.includes(t)).map(([, w]) => w);
+  const kept = DELETE_STEPS.filter(([t]) => !done.includes(t)).map(([, w]) => w);
+  const gone = deleted.length ? `Your ${listWords(deleted)} are deleted; your` : 'Nothing was deleted: your';
+  return `Your last “Delete all my data” stopped when you signed out. ${gone} ${listWords(kept)} are still saved. Delete again below to finish.`;
+}
+
+/**
+ * Where the page keeps a stopped delete's note until the person is next signed in on this tab: sessionStorage,
+ * so the note survives the reload of a Google sign-in, and only the person's own id and the emptied tables'
+ * names are kept. A blocked store keeps nothing, and the page works without it.
+ */
+export interface StoppedNotes {
+  /** The note for this person, removed as it is read (it is shown once). */
+  take(userId: string): DeleteStep[] | null;
+  keep(userId: string, done: readonly DeleteStep[]): void;
+}
+
+const NOTE_KEY = (id: string) => `hac-delete-stopped:${id}`;
+
+export function sessionNotes(storage: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null = () => sessionStorage): StoppedNotes {
+  return {
+    take(userId) {
+      try {
+        const s = storage();
+        const raw = s?.getItem(NOTE_KEY(userId)) ?? null;
+        if (raw === null) return null;
+        s?.removeItem(NOTE_KEY(userId));
+        const got = JSON.parse(raw) as unknown;
+        return Array.isArray(got) ? DELETE_STEPS.map(([t]) => t).filter((t) => got.includes(t)) : [];
+      } catch {
+        return null;
+      }
+    },
+    keep(userId, done) {
+      try {
+        storage()?.setItem(NOTE_KEY(userId), JSON.stringify(done));
+      } catch {
+        /* a blocked store: the note is not kept */
+      }
+    },
+  };
+}
+
 /** The run columns an export reads: the list's, with the faults, the kept text and the order (`seq`). */
 export const EXPORT_RUN_COLUMNS =
   'id,seq,document_id,created_at,source,file_sha256,file_bytes,pages,pages_read,pdfjs_version,chromium_version,verapdf_profile,verapdf_version,verapdf_compliant,verdict,error_count,warning_count,quirk_count,transcript_sha256,transcript_lines,transcript,faults,is_baseline';
@@ -75,10 +143,12 @@ export function supabaseData(db: DataDb, userId: string, now: () => Date = () =>
     },
     async deleteAll(current = () => true) {
       // PostgREST deletes only with a filter: the person's own rows, by name, on top of row level security.
-      for (const table of ['api_keys', 'runs', 'documents']) {
-        if (!current()) throw new HistoryError(DELETE_STOPPED);
+      const done: DeleteStep[] = [];
+      for (const [table] of DELETE_STEPS) {
+        if (!current()) throw new DeleteStopped(done);
         const { error } = await db.from(table).delete().eq('user_id', userId);
         if (error) throw refusal(error, DELETE_FAILED);
+        done.push(table);
       }
     },
   };

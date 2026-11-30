@@ -11,6 +11,7 @@
  * redrawn.
  */
 import { sha256Hex } from './sha256';
+import { SIGN_IN_AGAIN, sessionEnded } from './history';
 
 /** `hac_` and 32 letters or digits (AC-65; `ci_key_owner` checks the same form). */
 export const KEY_PATTERN = /^hac_[A-Za-z0-9]{32}$/;
@@ -62,10 +63,12 @@ export interface KeysStore {
 interface PgError {
   message: string;
   hint?: string | null;
+  code?: string;
 }
 
 /** A database refusal in words: the two caps say their own (AC-65, D-25). */
 export function keyRefusal(e: PgError | null, general: string): KeyError {
+  if (sessionEnded(e)) return new KeyError(SIGN_IN_AGAIN);
   if (e?.hint === 'keys-cap' || /up to 5 active/.test(e?.message ?? '')) return new KeyError(KEYS_CAP);
   if (e?.hint === 'keys-total-cap' || /50 API keys/.test(e?.message ?? '')) return new KeyError(KEYS_TOTAL_CAP);
   return new KeyError(general);
@@ -108,9 +111,11 @@ export function supabaseKeys(db: KeysDb, userId: string, make: () => string = ()
       if (error) throw keyRefusal(error, KEY_CREATE_FAILED);
       const { user_id: owner, ...row } = data as KeyRow & { user_id: string };
       if (owner !== userId) {
-        // Whoever the token is now owns it; their own row, revoked and then deleted.
-        await db.from('api_keys').update({ revoked_at: new Date().toISOString() }).eq('id', row.id).eq('user_id', owner);
-        await db.from('api_keys').delete().eq('id', row.id).eq('user_id', owner);
+        // Whoever the token is now owns it; their own row, revoked and then deleted. Nobody holds the key itself.
+        const revoked = await db.from('api_keys').update({ revoked_at: new Date().toISOString() }).eq('id', row.id).eq('user_id', owner);
+        const deleted = await db.from('api_keys').delete().eq('id', row.id).eq('user_id', owner);
+        // Both refused: an active key may be left in that person's list, so the words do not say "No key was made" (R6.2-2).
+        if (revoked?.error && deleted?.error) throw new KeyError(KEY_CREATE_FAILED);
         throw new KeyError(KEY_PERSON_CHANGED);
       }
       return { key, row };

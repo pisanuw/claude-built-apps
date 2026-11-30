@@ -37,6 +37,14 @@ describe('the copies of the shared switch', () => {
     expect(main.indexOf("import './lib/hw-theme.js';")).toBeGreaterThan(-1);
     expect(main.indexOf("import './lib/hw-theme.js';")).toBeLessThan(main.indexOf('mount('));
   });
+  it('R1.2-3: both dark blocks are for screens only, and the switch is hidden in print', () => {
+    expect(css).toMatch(/@media\s+screen\s*\{\s*:root\[data-theme="dark"\]\s*\{/);
+    expect(css).toMatch(/@media\s+screen\s+and\s+\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{/);
+    // No dark block outside a screen query (the older pattern printed dark).
+    expect(css).not.toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)/);
+    expect(css.replace(/@media\s+screen\s*\{\s*:root\[data-theme="dark"\]/g, '')).not.toMatch(/:root\[data-theme="dark"\]/);
+    expect(css).toMatch(/@media\s+print\s*\{\s*hw-theme-toggle\s*\{\s*display:\s*none\s*!important;\s*\}\s*\}/);
+  });
   it('the two dark blocks are the same', () => {
     const block = (re: RegExp) => css.match(re)?.[1].replace(/\s+/g, ' ').trim();
     const attr = block(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/);
@@ -82,10 +90,25 @@ describe('the palette', () => {
     }
   });
 
+  it('AC-75: the sign-in buttons take Google\'s Light values on the light page and its Dark values on the dark page', () => {
+    expect([light['--g-fill'], light['--g-stroke'], light['--g-text']].map((c) => c.toLowerCase())).toEqual(['#ffffff', '#747775', '#1f1f1f']);
+    expect([dark['--g-fill'], dark['--g-stroke'], dark['--g-text']].map((c) => c.toLowerCase())).toEqual(['#131314', '#8e918f', '#e3e3e3']);
+    for (const t of [light, dark]) {
+      expect(ratio(rgb(t['--g-text']), rgb(t['--g-fill']))).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(rgb(t['--g-text']), rgb(t['--g-hover']))).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(rgb(t['--error']), rgb(t['--surface']))).toBeGreaterThanOrEqual(4.5);
+    }
+    // The button, its G's square and the panel read the tokens; the template's file is not edited.
+    expect(css).toMatch(/\.hw-signin-button\s*\{\s*background:\s*var\(--g-fill\);\s*border-color:\s*var\(--g-stroke\);\s*color:\s*var\(--g-text\);/);
+    expect(css).toMatch(/\.hw-signin-google-logo svg > path:first-of-type\s*\{\s*fill:\s*var\(--g-fill\);/);
+    expect(css).toMatch(/\.hw-signin-panel\s*\{\s*background:\s*var\(--surface\);\s*color:\s*var\(--text\);/);
+  });
+
   it('writes no colour outside the token blocks', () => {
     const rest = css
-      .replace(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{[^}]*\}\s*\}/g, '')
-      .replace(/:root(\[data-theme="dark"\])?\s*\{[^}]*\}/g, '');
+      .replace(/@media\s+screen\s+and\s+\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{[^}]*\}\s*\}/g, '')
+      .replace(/@media\s+screen\s*\{\s*:root\[data-theme="dark"\]\s*\{[^}]*\}\s*\}/g, '')
+      .replace(/:root\s*\{[^}]*\}/g, '');
     const COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black|red|green|blue|gray|grey|silver|yellow|orange|purple|pink|navy|teal|maroon)(?![\w-])/gi;
     expect(rest.match(COLOUR) ?? []).toEqual([]);
   });

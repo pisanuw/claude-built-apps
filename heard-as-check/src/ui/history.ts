@@ -9,7 +9,8 @@ import { diff, hunks } from '../core/diff';
 import { FAULT_CLASSES } from '../core/faults';
 import type { ResultObject } from '../core/report';
 import { PINNED_SINCE, PINNED_VIEWER } from '../core/viewer';
-import { HISTORY_FAILED, HistoryError, RUN_GONE, TEXT_TOO_LONG, TextRefused, type HistoryStore } from '../lib/history';
+import { HISTORY_FAILED, HistoryError, RUN_GONE, SIGN_IN_AGAIN, TEXT_TOO_LONG, TextRefused, type HistoryStore } from '../lib/history';
+import { SESSION_ENDED } from '../core/text';
 import { sha256Hex } from '../lib/sha256';
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
@@ -98,7 +99,9 @@ export function saveForm(doc: Document, result: ResultObject, deps: SaveDeps): H
         status.textContent = (s.kept < s.of ? `Saved to "${found.name}" (the first ${s.kept} of ${s.of} faults).` : `Saved to "${found.name}".`) + (tooLong ? ` ${TEXT_TOO_LONG}` : '');
         deps.onSaved?.(found);
       } catch (err) {
-        status.textContent = message(err, 'Could not save this run. Try again.');
+        // An ended session says that the result stays on the page (SPEC section 4, Result).
+        const words = message(err, 'Could not save this run. Try again.');
+        status.textContent = words === SIGN_IN_AGAIN ? SESSION_ENDED : words;
       } finally {
         busy = false;
         submit.disabled = false;

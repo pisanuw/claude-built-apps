@@ -514,12 +514,15 @@ describe('R3.2-2: "Ask again" keeps focus and changes the words of one status li
     expect(status.getAttribute('tabindex')).toBe('-1');
   });
 
-  it('round 3: a first answer of no health shows no button, and another version removes a button that had no focus without moving focus', async () => {
+  it('AC-74 (amends round 3): a first answer of no health offers "Ask again", and another version removes a button that had no focus without moving focus', async () => {
     const api = fakeApi();
     api.health.mockResolvedValueOnce(null);
     mount(root, { client: fakeAuth(annSession).client, api });
     await until(() => root.querySelector('#check-area [role="status"]')?.textContent === NOT_AVAILABLE);
-    expect(root.querySelector('#check-area button')).toBeNull();
+    await until(() => root.querySelector('#check-area button')?.textContent === 'Ask again');
+    // Asking again with the checker back opens the box.
+    (root.querySelector('#check-area button') as HTMLButtonElement).click();
+    await until(() => root.querySelector('input[type="file"]') !== null);
     document.body.innerHTML = '<div id="app"></div>';
     root = document.getElementById('app') as HTMLElement;
     const api2 = fakeApi();

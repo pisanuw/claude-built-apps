@@ -17,8 +17,9 @@ import { documentsCard, saveForm } from './history';
 import { resultView, type ResultDeps, type ResultInput } from './result';
 import type { HistoryStore } from '../lib/history';
 import type { KeysStore } from '../lib/keys';
-import type { DataStore } from '../lib/data';
+import { sessionNotes, type DataStore, type StoppedNotes } from '../lib/data';
 import { dataCard, keysCard, whatWeKeepCard } from './account';
+import { checkDoneProps, pageTrack, type Track } from '../lib/analytics';
 
 export interface AppDeps {
   /** The sign-in client, or null in preview mode (a build without Supabase values). */
@@ -36,6 +37,10 @@ export interface AppDeps {
   /** The person's API keys (AC-65) and their export and delete (AC-62); made anew for each person, like history. */
   keys?: (user: User) => KeysStore | null;
   data?: (user: User) => DataStore | null;
+  /** Where a stopped "Delete all my data" leaves its note for the person's return (R6.2-2); sessionStorage by default. */
+  notes?: StoppedNotes;
+  /** The page's app events (AC-76): `window.hintwise.track` from the deploy's hw-events.js by default. */
+  track?: Track;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -95,9 +100,13 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   };
   const api = deps.api !== undefined ? deps.api : deps.checkUrl ? checkApi(deps.checkUrl) : null;
   const loadSample = deps.loadSample ?? defaultLoadSample;
+  const notes = deps.notes ?? sessionNotes();
+  const track = deps.track ?? pageTrack;
 
   // What the result area shows is replaced only through here: the old view's download addresses are freed (R3.1-10).
   let dispose: () => void = () => {};
+  // Set by the page's clean-up: from then on nothing is drawn, opened or sent (R3.F-3, D-110).
+  let ended = false;
   const replaceResult = (...nodes: Node[]) => {
     dispose();
     dispose = () => {};
@@ -108,6 +117,7 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   let storeOf: string | null = null;
   let refreshDocuments: () => void = () => {};
   const showResult = (input: ResultInput, own = false) => {
+    if (ended) return null;
     const person = storeOf;
     const mine = store;
     const saveDeps: ResultDeps = own && mine
@@ -120,12 +130,14 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     return view.result;
   };
   const showError = (words: string) => {
+    if (ended) return;
     replaceResult(el(doc, 'p', { class: 'notice error', role: 'alert' }, words));
   };
 
   // The last thing asked for owns the result area: an example opened earlier, or one overtaken by a check's result, is not drawn (R3.1-9).
   let ticket = 0;
   const openSample = (name: string) => {
+    if (ended) return;
     const mine = ++ticket;
     loadSample(name)
       .then((s) => {
@@ -142,7 +154,10 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     ticket++;
     try {
       const result = showResult({ payload: parsePayload(text), fileName }, true);
+      if (!result) return;
       announce(checkDone(result.verdict));
+      // The verdict and two counts only: never the file's name or its text (AC-76).
+      track('check_done', checkDoneProps(result));
     } catch {
       // A result that is too large, not JSON or not payloadVersion 1's shape (PayloadError).
       showError(UNREADABLE_RESULT);
@@ -192,11 +207,21 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
       area.append(card.el);
     }
     const keys = deps.keys?.(user) ?? null;
-    const keysView = keys ? keysCard(doc, keys, still) : null;
+    const keysView = keys ? keysCard(doc, keys, still, () => track('ci_key_created')) : null;
     if (keysView) area.append(keysView.el);
     const data = deps.data?.(user) ?? null;
     if (data) {
-      area.append(dataCard(doc, data, { current: still, onDeleted: () => { resetDocuments(); keysView?.reset(); } }));
+      area.append(
+        dataCard(doc, data, {
+          current: still,
+          onDeleted: () => {
+            resetDocuments();
+            keysView?.reset();
+          },
+          stopped: notes.take(id as string),
+          onStopped: (done) => notes.keep(id as string, done),
+        }),
+      );
     }
   };
 
@@ -205,8 +230,9 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   const end = () => {
     ticket++;
     screen.abort();
-    dispose();
-    dispose = () => {};
+    // The shown result goes with its download addresses, and the examples open nothing more (R3.F-3).
+    replaceResult();
+    ended = true;
     area.replaceChildren();
     store = null;
     storeOf = null;

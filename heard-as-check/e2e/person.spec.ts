@@ -181,20 +181,32 @@ test('R6.1-1 and AC-62: Ann\'s "Delete all my data", held on the way while Bob s
   const data = page.locator('details.data');
   await data.locator('summary').click();
   await data.getByLabel('Type DELETE to delete all your data').fill('DELETE');
-  await data.getByRole('button', { name: 'Delete all my data' }).click();
+  const del = data.getByRole('button', { name: 'Delete all my data' });
+  // Ann's button, kept after her card leaves the page: it is enabled again only once her deleteAll has settled (R6.2-3).
+  const annDelete = await del.elementHandle();
+  await del.click();
   await held;
   await page.getByRole('button', { name: 'Sign out' }).click();
   await bobSignsIn(page);
   release();
   // The held delete was Ann's and named her; nothing more is sent once the person has changed.
   await expect.poll(() => db.rows.api_keys.map((r) => r.label)).toEqual(["Bob's repo key"]);
-  await page.waitForTimeout(500);
+  // A condition, not the clock: after deleteAll settles no further step can be sent.
+  await expect.poll(() => annDelete!.evaluate((b) => (b as HTMLButtonElement).disabled)).toBe(false);
   const deletes = db.seen.filter((x) => x.method === 'DELETE');
   expect(deletes).toEqual([{ method: 'DELETE', table: 'api_keys', user: USER.id }]);
   expect(db.rows.documents.map((r) => r.id)).toEqual(['doc-ann', 'doc-bob']);
   expect(db.rows.runs.map((r) => r.id)).toEqual(['run-bob']);
   // Bob's page says nothing of Ann's delete.
   await expect(page.locator('main')).not.toContainText('All your documents, runs and API keys are deleted.');
+  await expect(page.locator('main')).not.toContainText('stopped when you signed out');
+  // R6.2-2: Ann back on this tab (a reload restores her stored session) is told what was and was not deleted.
+  await page.reload();
+  await expect(page.getByRole('button', { name: /ann@example\.com/ })).toBeVisible();
+  await expect(page.locator('details.data')).toHaveAttribute('open', '');
+  await expect(page.locator('details.data [role="status"]')).toHaveText(
+    'Your last “Delete all my data” stopped when you signed out. Your API keys are deleted; your saved runs and documents are still saved. Delete again below to finish.',
+  );
 });
 
 test('Manager\'s M6 note 1: with every screen open at 375 px, the page does not scroll sideways', async ({ page }) => {

@@ -10,7 +10,7 @@
  * Every message is text; a late answer for a person who has left is dropped.
  */
 import WORKFLOW from '../../public/ci/heard-as-check.yml?raw';
-import { DELETE_FAILED, EXPORT_FAILED, EXPORT_NAME, type DataStore } from '../lib/data';
+import { DELETE_FAILED, DeleteStopped, EXPORT_FAILED, EXPORT_NAME, stoppedNotice, type DataStore, type DeleteStep } from '../lib/data';
 import { checkLabel, KeyError, KEYS_FAILED, MAX_LABEL, type KeyRow, type KeysStore } from '../lib/keys';
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
@@ -39,8 +39,8 @@ async function copy(doc: Document, text: string): Promise<boolean> {
   }
 }
 
-/** "API keys and CI": loads when opened. `current` is false once the person has left. */
-export function keysCard(doc: Document, store: KeysStore, current: () => boolean = () => true): { el: HTMLElement; reset: () => void } {
+/** "API keys and CI": loads when opened. `current` is false once the person has left; `onCreated` is told that a key was made (AC-76), and nothing about it. */
+export function keysCard(doc: Document, store: KeysStore, current: () => boolean = () => true, onCreated: () => void = () => {}): { el: HTMLElement; reset: () => void } {
   const card = el(doc, 'details', { class: 'card keys' });
   card.append(el(doc, 'summary', {}, 'API keys and CI'));
   const body = el(doc, 'div', {});
@@ -115,6 +115,7 @@ export function keysCard(doc: Document, store: KeysStore, current: () => boolean
         if (!current()) return;
         input.value = '';
         status.textContent = `Key ${row.label} created.`;
+        onCreated();
         // The key is shown here once, in a read-only field, and is in no other place on the page.
         const field = el(doc, 'input', { type: 'text', readonly: '', class: 'key-value', 'aria-label': `The new key ${row.label}`, spellcheck: 'false', autocomplete: 'off' });
         field.value = key;
@@ -140,21 +141,17 @@ export function keysCard(doc: Document, store: KeysStore, current: () => boolean
 
   // The script and the sample workflow (AC-68, AC-69).
   const ci = el(doc, 'section', { class: 'ci-howto', 'aria-labelledby': 'ci-howto-heading' });
-  const script = el(doc, 'a', { href: SCRIPT_PATH, download: 'heard-as-check-ci.mjs' }, 'heard-as-check-ci.mjs');
-  const wf = el(doc, 'a', { href: WORKFLOW_PATH, download: 'heard-as-check.yml' }, 'heard-as-check.yml');
-  const intro = el(doc, 'p', {});
-  intro.append(
-    doc.createTextNode('The CI step is one script with no dependencies, '),
-    script,
-    doc.createTextNode('. It exits 0 when every file passes, 1 on a new fault and 2 when a file could not be checked. Copy the sample workflow '),
-    wf,
-    doc.createTextNode(' to .github/workflows/ in your repository:'),
-  );
+  // The two files as links of their own, each a 44 px target (AC-73), not words inside a sentence.
+  const script = el(doc, 'a', { href: SCRIPT_PATH, download: 'heard-as-check-ci.mjs', class: 'button-link' }, 'Script: heard-as-check-ci.mjs');
+  const wf = el(doc, 'a', { href: WORKFLOW_PATH, download: 'heard-as-check.yml', class: 'button-link' }, 'Sample workflow: heard-as-check.yml');
+  const intro = el(doc, 'p', {}, 'The CI step is one script with no dependencies. It exits 0 when every file passes, 1 on a new fault and 2 when a file could not be checked. Copy the sample workflow to .github/workflows/ in your repository:');
+  const links = el(doc, 'p', { class: 'ci-links' });
+  links.append(script, wf);
   const pre = el(doc, 'pre', { class: 'workflow', tabindex: '0', 'aria-label': 'The sample workflow' }, WORKFLOW);
   const copyWf = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Copy workflow');
   const wfStatus = el(doc, 'span', { role: 'status', class: 'muted' });
   copyWf.addEventListener('click', () => void copy(doc, WORKFLOW).then((ok) => (wfStatus.textContent = ok ? 'Copied.' : 'Select the workflow and copy it.')));
-  ci.append(el(doc, 'h3', { id: 'ci-howto-heading' }, 'Use it in CI'), intro, pre, copyWf, wfStatus, el(doc, 'p', { class: 'muted' }, 'Each check counts in your 20 checks a day: send a small set of PDFs per run. CI runs are always saved, without transcript text.'));
+  ci.append(el(doc, 'h3', { id: 'ci-howto-heading' }, 'Use it in CI'), intro, links, pre, copyWf, wfStatus, el(doc, 'p', { class: 'muted' }, 'Each check counts in your 20 checks a day: send a small set of PDFs per run. CI runs are always saved, without transcript text.'));
 
   body.append(el(doc, 'p', { class: 'muted' }, 'A key lets your CI check PDFs for your documents. At most 5 active keys.'), form, shown, status, list, ci);
   card.append(body);
@@ -175,7 +172,17 @@ export function keysCard(doc: Document, store: KeysStore, current: () => boolean
 }
 
 /** "Your data": export and delete everything (AC-62). `onDeleted` redraws the other screens' empty states. */
-export function dataCard(doc: Document, store: DataStore, opts: { current?: () => boolean; onDeleted?: () => void; download?: (name: string, text: string) => void } = {}): HTMLElement {
+export interface DataCardOpts {
+  current?: () => boolean;
+  onDeleted?: () => void;
+  download?: (name: string, text: string) => void;
+  /** The tables a delete of this person's emptied before it stopped, the last time they were here (R6.2-2): shown at once. */
+  stopped?: readonly DeleteStep[] | null;
+  /** Called when this card's delete stops because the person changed, with the tables it emptied, so the note waits for their return. */
+  onStopped?: (done: DeleteStep[]) => void;
+}
+
+export function dataCard(doc: Document, store: DataStore, opts: DataCardOpts = {}): HTMLElement {
   const current = opts.current ?? (() => true);
   const card = el(doc, 'details', { class: 'card data' });
   card.append(el(doc, 'summary', {}, 'Your data'));
@@ -236,11 +243,18 @@ export function dataCard(doc: Document, store: DataStore, opts: { current?: () =
       },
       (err) => {
         del.disabled = false;
+        // The person has left: nothing is said here, and the note waits for them (R6.2-2).
+        if (err instanceof DeleteStopped) opts.onStopped?.(err.done);
         if (current()) status.textContent = said(err, DELETE_FAILED);
       },
     );
   });
   card.append(exportButton, form, status);
+  if (opts.stopped) {
+    card.open = true;
+    status.className = 'notice';
+    status.textContent = stoppedNotice(opts.stopped);
+  }
   return card;
 }
 
