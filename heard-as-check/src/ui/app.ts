@@ -16,6 +16,9 @@ import { uploadScreen } from './check';
 import { documentsCard, saveForm } from './history';
 import { resultView, type ResultDeps, type ResultInput } from './result';
 import type { HistoryStore } from '../lib/history';
+import type { KeysStore } from '../lib/keys';
+import type { DataStore } from '../lib/data';
+import { dataCard, keysCard, whatWeKeepCard } from './account';
 
 export interface AppDeps {
   /** The sign-in client, or null in preview mode (a build without Supabase values). */
@@ -30,6 +33,9 @@ export interface AppDeps {
   result?: ResultDeps;
   /** The signed-in person's documents and runs (AC-57 to AC-60); none in preview mode. Made anew for each person. */
   history?: (user: User) => HistoryStore | null;
+  /** The person's API keys (AC-65) and their export and delete (AC-62); made anew for each person, like history. */
+  keys?: (user: User) => KeysStore | null;
+  data?: (user: User) => DataStore | null;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -144,7 +150,7 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     }
   };
 
-  main.append(el(doc, 'p', { class: 'promise' }, PROMISE), el(doc, 'p', { class: 'label' }, SIMULATED_LABEL), area, live, examplesCard(doc, openSample), resultArea);
+  main.append(el(doc, 'p', { class: 'promise' }, PROMISE), el(doc, 'p', { class: 'label' }, SIMULATED_LABEL), area, live, examplesCard(doc, openSample), resultArea, whatWeKeepCard(doc));
   root.append(header, main);
 
   const token = async (): Promise<string | null> => {
@@ -175,11 +181,22 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
       return;
     }
     area.replaceChildren(uploadScreen(doc, { api, token, announce, onResult, sleep: deps.sleep, signal: screen.signal }));
+    // Everything below belongs to this person: made for them, and silent once they have left (AC-63).
+    const still = () => storeOf === id && shown === id;
+    let resetDocuments: () => void = () => {};
     if (store) {
       const mine = store;
-      const card = documentsCard(doc, mine, () => store === mine && storeOf === id);
+      const card = documentsCard(doc, mine, () => store === mine && still());
       refreshDocuments = card.refresh;
+      resetDocuments = card.reset;
       area.append(card.el);
+    }
+    const keys = deps.keys?.(user) ?? null;
+    const keysView = keys ? keysCard(doc, keys, still) : null;
+    if (keysView) area.append(keysView.el);
+    const data = deps.data?.(user) ?? null;
+    if (data) {
+      area.append(dataCard(doc, data, { current: still, onDeleted: () => { resetDocuments(); keysView?.reset(); } }));
     }
   };
 

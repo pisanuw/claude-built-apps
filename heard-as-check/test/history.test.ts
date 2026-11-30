@@ -365,7 +365,7 @@ describe('AC-58: a document\'s runs and the Documents page', () => {
     expect(root.querySelector('.documents li')!.textContent).toContain(NO_RUNS);
     (root.querySelector('.documents button') as HTMLButtonElement).click();
     await until(() => root.querySelector('.document h3') !== null);
-    expect(root.querySelector('.document')!.textContent).toBe(`Empty one${NO_RUNS}`);
+    expect(root.querySelector('.document')!.textContent).toContain(`Empty one${NO_RUNS}`); expect(root.querySelector('.document .document-settings')).not.toBeNull();
   });
 
   it('lists documents 20 at a time with the notice for an older pair, and a document\'s runs newest first, 20 at a time', async () => {
