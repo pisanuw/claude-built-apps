@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { findFaults, type Fault } from '../src/core/faults';
 import { checkPayload, type HeardRecord, type Payload } from '../src/core/payload';
-import { CANDIDATES, generateQuirks, linksByUrl, matches, QUIRKS, QUIRKS_HEADING, quirkCount, tagsWithoutText, type QuirkEntry } from '../src/core/quirks';
+import { applyQuirks, CANDIDATES, generateQuirks, linksByUrl, matches, QUIRKS, QUIRKS_HEADING, quirkCount, tagsWithoutText, type QuirkEntry } from '../src/core/quirks';
 import { buildResult, toJson, toMarkdown } from '../src/core/report';
 import { buildTranscript } from '../src/core/transcript';
 import { PINNED_VIEWER } from '../src/core/viewer';
@@ -201,5 +201,27 @@ describe('AC-55: "A link is heard by its URL", within its own boundary', () => {
 
   it('a PDF with no tags lists neither entry', () => {
     expect(result({ ...cap('roles'), tagged: false }).quirks).toEqual([]);
+  });
+});
+
+describe('AC-55: matching stays linear (src/core/ runs on the hub from milestone 6)', () => {
+  it('four times the differences take well under sixteen times as long (best of three; D-93\'s growth test)', () => {
+    const p = cap('control-actualtext');
+    const findings = findFaults(p);
+    const f = findings.faults!.find((x) => x.class === 'heard-differs')!;
+    const time = (n: number) => {
+      const many = { ...findings, faults: Array.from({ length: n }, (_, k) => ({ ...f, heard: k % 2 ? f.heard : `word${k}` })) };
+      let best = Infinity;
+      for (let r = 0; r < 3; r++) {
+        const t0 = performance.now();
+        const out = applyQuirks(p, many);
+        best = Math.min(best, performance.now() - t0);
+        expect(out.faults!.filter((x) => x.quirk)).toHaveLength(Math.floor(n / 2));
+      }
+      return best;
+    };
+    const small = time(2000);
+    const large = time(8000);
+    expect(large / Math.max(small, 0.5)).toBeLessThan(8);
   });
 });

@@ -230,6 +230,31 @@ interface Context {
   intended: Intended;
   /** Per page, the file's own text in content order (strings the tree owns), whitespace collapsed. */
   drawn: Map<number, string>;
+  /** Per page, the elements that are not figures and whose ActualText replaces other text; and the pages with a spanning table (built once, so matching stays linear). */
+  replaced?: Map<number, Element[]>;
+  spanning?: Set<number>;
+}
+
+/** The ActualText elements of one page that a difference is matched against (the rest of the page's differences are counted). */
+export const REPLACED_PER_PAGE = 256;
+
+function indexOf(ctx: Context): Required<Context> {
+  if (!ctx.replaced || !ctx.spanning) {
+    const replaced = new Map<number, Element[]>();
+    const spanning = new Set<number>();
+    for (const el of ctx.intended.elements) {
+      if (el.role !== 'Figure' && el.alt !== null && normalise(el.alt) !== normalise(el.stored)) {
+        const list = replaced.get(el.page);
+        if (!list) replaced.set(el.page, [el]);
+        // Bounded: at most REPLACED_PER_PAGE candidates a page, so a page of many ActualText spans stays linear (D-121).
+        else if (list.length < REPLACED_PER_PAGE) list.push(el);
+      }
+      if (el.role === 'Table' && !spanning.has(el.page) && spans(ctx.intended, el)) spanning.add(el.page);
+    }
+    ctx.replaced = replaced;
+    ctx.spanning = spanning;
+  }
+  return ctx as Required<Context>;
 }
 
 const contains = (whole: string, part: string) => {
@@ -253,16 +278,13 @@ export function matches(id: QuirkId, f: Fault, ctx: Context): boolean {
   if (f.kind !== 'reading') return false;
   switch (id) {
     case 'actualtext-not-applied':
-      return (
-        f.key.startsWith('heard-differs|text|') &&
-        ctx.intended.elements.some((el) => el.page === f.page && el.role !== 'Figure' && el.alt !== null && normalise(el.alt) !== normalise(el.stored) && contains(el.stored, f.heard) && contains(el.alt, f.intended))
-      );
+      return f.key.startsWith('heard-differs|text|') && (indexOf(ctx).replaced.get(f.page) ?? []).some((el) => contains(el.stored, f.heard) && contains(el.alt ?? '', f.intended));
     case 'rowspan-ignored':
       return (
         f.key.startsWith('heard-differs|table|') &&
         f.heard.startsWith('table') &&
         f.intended.startsWith('table') &&
-        ctx.intended.elements.some((el) => el.page === f.page && el.role === 'Table' && spans(ctx.intended, el))
+        indexOf(ctx).spanning.has(f.page)
       );
     case 'order-by-position': {
       if (f.class !== 'reading-order' || f.blocks?.length !== 2) return false;
