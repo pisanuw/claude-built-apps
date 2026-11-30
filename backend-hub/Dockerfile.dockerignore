@@ -17,3 +17,4 @@
 !heard-as-check-worker/package-lock.json
 !heard-as-check-worker/src
 !heard-as-check-worker/static
+!heard-as-check/src/core

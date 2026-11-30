@@ -55,10 +55,12 @@ describe('backend-hub/Dockerfile', () => {
     expect(stage(HUB, 'build').join('\n')).not.toMatch(/NODE_ENV/); // npm ci still installs the build's dev tools
   });
 
-  it('takes its files from backend-hub/, mult-streak/, tagging-doctor-worker/, heard-as-check-worker/ and the footer script, each let in by its .dockerignore', () => {
+  it('takes its files from backend-hub/, mult-streak/, tagging-doctor-worker/, heard-as-check-worker/, heard-as-check/src/core/ and the footer script, each let in by its .dockerignore', () => {
     const copies = [...HUB.matchAll(/^COPY (?!--from)(\S+)/gm)].map((m) => m[1]);
     const roots = new Set(copies.map((c) => c.split('/')[0]));
-    expect([...roots].sort()).toEqual(['backend-hub', 'heard-as-check-worker', 'mult-streak', 'scripts', 'tagging-doctor-worker']);
+    expect([...roots].sort()).toEqual(['backend-hub', 'heard-as-check', 'heard-as-check-worker', 'mult-streak', 'scripts', 'tagging-doctor-worker']);
+    // Of the page, only its engine (S3-4, AC-66).
+    expect(copies.filter((c) => c.startsWith('heard-as-check/'))).toEqual(['heard-as-check/src/core']);
     const allow = read('backend-hub/Dockerfile.dockerignore').split('\n').filter((l) => l.startsWith('!')).map((l) => l.slice(1));
     expect(read('backend-hub/Dockerfile.dockerignore')).toMatch(/^\*$/m);
     for (const c of copies) {
@@ -133,9 +135,27 @@ describe('Heard-As Check\'s capture in the image (AC-2, AC-24, S3-4)', () => {
       expect(paths.some((g) => globMatch(g, p)) && !ignored.some((g) => globMatch(g, p)), p).toBe(false);
       expect(ignore, p).not.toMatch(new RegExp(`^!${p.split('/').slice(0, 2).join('/')}$`, 'm'));
     }
-    // Nor does a page-only change (the app's folder stays out of the filter until M6).
-    for (const p of ['heard-as-check/src/core/engine.ts', 'heard-as-check/deploy/target.yml', 'heard-as-check/test/fixtures/generate.ts']) {
+    // Nor does a page-only change: of the app's folder only src/core/ is in the filter, from M6 (S3-4).
+    for (const p of ['heard-as-check/deploy/target.yml', 'heard-as-check/test/fixtures/generate.ts', 'heard-as-check/src/ui/app.ts', 'heard-as-check/src/lib/history.ts', 'heard-as-check/public/ci/heard-as-check-ci.mjs', 'heard-as-check/package.json', 'heard-as-check/src/core.ts']) {
       expect(paths.some((g) => globMatch(g, p)), p).toBe(false);
+    }
+  });
+
+  it('from M6 takes heard-as-check/src/core/ (with core/data/) in the COPY lines, the .dockerignore and the build filter (S3-4, AC-66)', () => {
+    const hub = stage(HUB, 'hub').join('\n');
+    expect(hub).toContain('COPY heard-as-check/src/core /app/heard-as-check/src/core');
+    expect(hub).toContain(`RUN printf '%s\\n' '{ "private": true, "type": "module" }' > /app/heard-as-check/package.json`);
+    expect(read('backend-hub/Dockerfile.dockerignore')).toMatch(/^!heard-as-check\/src\/core$/m);
+    const paths = filterList('paths');
+    const ignored = filterList('ignoredPaths');
+    for (const p of ['heard-as-check/src/core/ci.ts', 'heard-as-check/src/core/faults.ts', 'heard-as-check/src/core/data/quirks.json', 'heard-as-check/src/core/data/fault-classes.json']) {
+      expect(existsSync(path.join(REPO, p)), p).toBe(true);
+      expect(paths.some((g) => globMatch(g, p)) && !ignored.some((g) => globMatch(g, p)), p).toBe(true);
+    }
+    // The core imports nothing outside its folder, so the image needs nothing else of the page.
+    for (const f of ['ci.ts', 'faults.ts', 'history.ts', 'intended.ts', 'payload.ts', 'quirks.ts', 'report.ts', 'text.ts', 'transcript.ts', 'verdict.ts', 'viewer.ts', 'words.ts', 'diff.ts']) {
+      const src = read(`heard-as-check/src/core/${f}`);
+      for (const m of src.matchAll(/^import[^'"]*['"]([^'"]+)['"]/gm)) expect(m[1], `${f}: ${m[1]}`).toMatch(/^\.\/(?!\.)/);
     }
   });
 

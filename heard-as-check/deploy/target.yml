@@ -33,6 +33,12 @@
 # history: save to history, documents, compare, baseline). History uses the
 # documents and runs tables and set_baseline of migration 0001, unchanged: no
 # new migration. No build-filter path changes; payloadVersion 1 as before.
+#
+# Milestone 6 (2026-11-30): a hub release (the CI routes, with src/core/ built
+# into backend-hub's image: from now on src/core/** is in its build filter, so a
+# change there redeploys the hub). The page's part (keep text, export and
+# delete, the keys screen, /ci/) deploys with milestone 7, a day after the hub;
+# no new migration (0001 holds keep_text, api_keys and the ci_* functions).
 
 provider: netlify
 projectName: heard-as-check
