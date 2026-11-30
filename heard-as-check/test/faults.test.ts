@@ -748,6 +748,43 @@ describe('AC-43: reversed-rtl', () => {
     ]);
   });
 
+  it('R4.F-1, R4.F-2 and R4.F2-1 (milestone 5): letters rearranged inside a right-to-left word, the spelling of a glyph-drawn difference, and a number cut alike beside another word cut otherwise (D-121)', () => {
+    /** rtl-reversed with its Hebrew line drawn as the given strings and heard as `heard`. */
+    const strings = (stored: string[], heard: string) => {
+      const p = clone(cap('rtl-reversed'));
+      const i = p.runs.findIndex((r) => r.text === 'םלוע םולש');
+      const r = p.runs[i];
+      p.runs.splice(i, 1, ...stored.map((text) => ({ ...r, text })));
+      p.heard.find((h) => h.n === 'שלום עולם')!.n = heard;
+      return only(p).filter((x) => x.class === 'heard-differs').map((x) => [x.heard, x.intended]);
+    };
+    const glyphs = (s: string) => [...s].filter((c) => c !== ' ');
+    // R4.F-1: the same cut, letters rearranged inside a word: found, in one string (logical or visual order).
+    expect(strings(['שלום עולם'], 'שולם עולם')).toEqual([['שולם', 'שלום']]);
+    expect(strings(['םלוע םולש'], 'שולם עולם')).toEqual([['שולם', 'םולש']]);
+    // Kept: the word in either order is the same word; a mixed word with its parts in either order is the same word.
+    expect(strings(['םלוע םולש'], 'שלום עולם')).toEqual([]);
+    expect(strings(['ב-2024 שלום'], '2024-ב שלום')).toEqual([]);
+    // Another cut with the same letters is no difference.
+    expect(strings(['שלום עולם'], 'שלו םעולם')).toEqual([]);
+    // R4.F-2: the side that is whole words names a word whole when none of its letters pairs ...
+    expect(strings(glyphs('םולש'), 'שלום abc')).toEqual([['abc', '']]);
+    // ... and the glyph side keeps the lost word's own letters together, borrowing none from another word.
+    // (A letter the lost word shares with its neighbour may be the neighbour's copy: the letters are the lost word's, D-121.)
+    const lost = strings(glyphs('בוט םלוע םולש'), 'שלום טוב');
+    expect(lost.map(([h, i]) => [h, i.split(' ').sort().join('')])).toEqual([['', [...'עולם'].sort().join('')]]);
+    expect(strings(glyphs('שלום עולם טוב'), 'שלום טוב')).toEqual([['', 'ע ו ל ם']]);
+    // R4.F2-1: a digit exchange is found where another word of the block is cut differently ...
+    expect(strings(['מחיר 15 ש', 'קל'], 'מחיר 51 שקל')).toEqual([['51 שקל', '15 ש קל']]);
+    expect(strings(['שלום עו', 'לם', 'מחיר 15 שקל'], 'שלום עולם מחיר 51 שקל')).toEqual([['עולם 51', 'עו לם 15']]);
+    expect(strings(['מחיר', '15', 'שקל'], 'מחיר 51 שקל')).toEqual([['51', '15']]);
+    // ... and each half of the condition holds on its own: a number cut differently (the count half) and a glyph-drawn side.
+    expect(strings(['מחיר 1', '5 שקל'], 'מחיר 51 שקל')).toEqual([]);
+    expect(strings(glyphs('מחיר 15 שקל'), 'מחיר 51 שקל')).toEqual([]);
+    // Kept: a changed digit is found either way.
+    expect(strings(['מחיר 1', '5 שקל'], 'מחיר 16 שקל')).toHaveLength(1);
+  });
+
   it('R4.2-4 reopened: a warning\'s "Heard" is the heard line that holds the most of its words, not the first that holds one (D-117)', () => {
     const p = synthetic(2, (i) => ['עולם קטן', 'םלוע םולש'][i], (i) => ['עולם קטן', 'שלום עולם'][i]);
     (p.structTrees[0].tree!.k[0] as StructNode).lang = 'he';

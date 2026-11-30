@@ -56,12 +56,12 @@ export const NOT_COVERED_ALWAYS = [
 export const NOT_COVERED_MARKED =
   'ActualText and Lang set on marked content inside the page\'s content (rather than on a structure element) are not read, so a right-to-left run they correct may still get the reversed-rtl warning, and a language they set is not seen.';
 
-/** D-116's limits, for a file that holds Hebrew or Arabic text: word order inside such a line, and letters rearranged inside a word whatever the cut. */
+/** D-116's limits (as amended, and narrowed by D-121), for a file that holds Hebrew or Arabic text (acceptance/m4.md, conditions at 4512f00 and 347e522). */
 export const NOT_COVERED_RTL_WORDS =
-  'Word order inside a line that holds Hebrew or Arabic is not compared, since the viewer reorders such text itself.';
-/** D-116's limit for a page whose right-to-left lines are drawn as several strings (a word or a glyph per string; acceptance/m4.md). */
+  'Word order inside a line that holds Hebrew or Arabic is not compared, since the viewer reorders such text itself; and where such a line is cut into strings otherwise than it is heard, digits or letters exchanged inside one of its words, in any script, are not found.';
+/** D-116's limit for a page whose right-to-left lines are drawn as several strings (a word or a glyph per string). */
 export const NOT_COVERED_RTL_ORDER =
-  'On a page whose Hebrew or Arabic lines are drawn as several strings, a word or a glyph per string, the order of those lines is not compared, and digits exchanged inside a number there are not found.';
+  'On a page whose Hebrew or Arabic lines are drawn as several strings, a word or a glyph per string, the order of those lines is not compared, and on a line drawn one glyph per string, digits or letters exchanged inside a word, in any script on that line, are not found.';
 
 /** AC-44 with CR-7's words, when the structure tree declares no language at all. */
 export const NOT_COVERED_NO_LANGUAGE = NO_TREE_LANGUAGE;

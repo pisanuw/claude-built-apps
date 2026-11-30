@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { findFaults, type Fault } from '../src/core/faults';
 import { checkPayload, type HeardRecord, type Payload } from '../src/core/payload';
-import { applyQuirks, CANDIDATES, generateQuirks, linksByUrl, matches, QUIRKS, QUIRKS_HEADING, quirkCount, tagsWithoutText, type QuirkEntry } from '../src/core/quirks';
+import { CANDIDATES, generateQuirks, linksByUrl, matches, QUIRKS, QUIRKS_HEADING, quirkCount, tagsWithoutText, type QuirkEntry } from '../src/core/quirks';
 import { buildResult, toJson, toMarkdown } from '../src/core/report';
 import { buildTranscript } from '../src/core/transcript';
 import { PINNED_VIEWER } from '../src/core/viewer';
@@ -20,7 +20,6 @@ import { resultView } from '../src/ui/result';
 
 const cap = (name: string): Payload => checkPayload(JSON.parse(fs.readFileSync(`test/captures/${name}.json`, 'utf8')));
 const result = (p: Payload, entries?: readonly QuirkEntry[]) => buildResult(p, buildTranscript(p), 'x.pdf', undefined, findFaults(p), entries);
-const entry = (id: string) => CANDIDATES.find((c) => c.id === id)!;
 
 afterEach(() => document.body.replaceChildren());
 
