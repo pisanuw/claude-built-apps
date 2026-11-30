@@ -16,7 +16,7 @@ import type { AuthClient } from '../src/lib/auth';
 import type { CheckApi, JobView } from '../src/lib/check';
 import { memoryHistory, refusal, RUN_COLUMNS, supabaseHistory, type Db, type HistoryStore } from '../src/lib/history';
 import { mount } from '../src/ui/app';
-import { comparisonView, NO_DOCUMENTS, NO_RUNS, sha256Hex } from '../src/ui/history';
+import { comparisonView, documentsCard, NO_DOCUMENTS, NO_RUNS, sha256Hex } from '../src/ui/history';
 
 type Listener = (event: AuthChangeEvent, session: Session | null) => void;
 function fakeAuth(session: Session | null) {
@@ -581,6 +581,99 @@ describe('AC-59 and AC-60: compare two runs; the baseline', () => {
     await until(() => store.details.mock.calls.length === 2);
     await until(() => root.querySelector('.document [role="status"]')!.textContent === 'Could not load your documents. Try again.');
     expect(writes(store)).toBe(26);
+  });
+
+  const card = async (store: HistoryStore) => {
+    const c = documentsCard(document, store);
+    root.append(c.el);
+    (c.el as HTMLDetailsElement).open = true;
+    c.el.dispatchEvent(new Event('toggle'));
+    await until(() => c.el.querySelector('.documents button') !== null);
+    return c;
+  };
+  const openNamed = (name: string) => ([...root.querySelectorAll('.documents button')].find((b) => b.textContent === name) as HTMLButtonElement).click();
+
+  it('R5.2-2: a chosen run trimmed by the 51st save is not compared as a run with no faults; it leaves the count, and the chosen runs can be cleared', async () => {
+    const store = spied();
+    const d = await store.createDocument('Report');
+    const res = buildResult(cap('no-alt'), buildTranscript(cap('no-alt')), 'n.pdf');
+    for (let k = 0; k < 50; k++) await store.addRun(runInput(res, d.id, 'a'.repeat(64)));
+    const c = await card(store);
+    openNamed('Report');
+    await until(() => root.querySelectorAll('.runs li').length === 20);
+    tick(root.querySelectorAll('.runs li')[0]);
+    button('Next 20').click();
+    await until(() => store.runs.mock.calls.length === 2 && root.querySelectorAll('.runs li').length === 20);
+    button('Next 20').click();
+    await until(() => root.querySelectorAll('.runs li').length === 10);
+    const page3 = [...root.querySelectorAll('.runs li')];
+    // The oldest run that is not the baseline: the next save trims it (migration 0001; the memory store does the same).
+    const doomed = page3.at(-2)!.getAttribute('data-run');
+    tick(page3.at(-2)!);
+    expect(root.querySelector('.chosen-count')!.textContent).toBe('2 chosen');
+    await store.addRun(runInput(res, d.id, 'a'.repeat(64)));
+    const before = store.runs.mock.calls.length;
+    c.refresh();
+    await until(() => store.runs.mock.calls.length === before + 1 && root.querySelectorAll('.runs li').length === 10);
+    expect(root.querySelector(`.runs li[data-run="${doomed}"]`)).toBeNull();
+    expect(root.querySelector('.chosen-count')!.textContent).toBe('2 chosen');
+    button('Compare the two chosen runs').click();
+    await until(() => root.querySelector('.document [role="status"]')!.textContent === 'That run is no longer saved.');
+    expect(root.querySelector('.comparison')!.textContent).toBe('');
+    expect(root.querySelector('.chosen-count')!.textContent).toBe('1 chosen');
+    // The run still saved stays chosen; "Clear chosen runs" drops it, and the button hides.
+    const clear = button('Clear chosen runs');
+    expect(clear.hidden).toBe(false);
+    clear.click();
+    expect(root.querySelector('.chosen-count')!.textContent).toBe('0 chosen');
+    expect(clear.hidden).toBe(true);
+    button('Previous 20').click();
+    await until(() => root.querySelectorAll('.runs li').length === 20);
+    expect([...root.querySelectorAll<HTMLInputElement>('.compare-pick')].some((b) => b.checked)).toBe(false);
+    // "Compare with the baseline" goes the same way when the run is gone meanwhile.
+    store.details.mockResolvedValueOnce(new Map());
+    button('Compare with the baseline', root.querySelectorAll('.runs li')[0] as HTMLElement).click();
+    await until(() => root.querySelector('.document [role="status"]')!.textContent === 'That run is no longer saved.');
+    expect(root.querySelector('.comparison')!.textContent).toBe('');
+  });
+
+  it('R5.2-3: a late answer for a document opened earlier is not drawn over the one opened since, nor its late failure', async () => {
+    const base = memoryHistory();
+    const runs = base.runs;
+    const store = spied(base);
+    const a = await store.createDocument('Report');
+    const b = await store.createDocument('Other');
+    await store.addRun(runInput(buildResult(cap('no-alt'), buildTranscript(cap('no-alt')), 'a.pdf'), a.id, 'a'.repeat(64)));
+    await store.addRun(runInput(buildResult(cap('basic'), buildTranscript(cap('basic')), 'b.pdf'), b.id, 'b'.repeat(64)));
+    await card(store);
+    let release!: () => void;
+    const late = new Promise<void>((r) => (release = r));
+    store.runs.mockImplementationOnce(async (id: string, page: number) => {
+      await late;
+      return runs(id, page);
+    });
+    openNamed('Report');
+    openNamed('Other');
+    await until(() => root.querySelector('.document h3')?.textContent === 'Other' && root.querySelectorAll('.runs li').length === 1);
+    tick(root.querySelectorAll('.runs li')[0]);
+    release();
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(root.querySelector('.document h3')!.textContent).toBe('Other');
+    expect(root.querySelector('.chosen-count')!.textContent).toBe('1 chosen');
+    // A late failure is dropped the same way.
+    let fail!: () => void;
+    const failing = new Promise<void>((r) => (fail = r));
+    store.runs.mockImplementationOnce(async () => {
+      await failing;
+      throw new Error('network');
+    });
+    openNamed('Report');
+    openNamed('Other');
+    await until(() => root.querySelectorAll('.runs li').length === 1);
+    fail();
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(root.querySelector('.document [role="alert"]')).toBeNull();
+    expect(root.querySelector('.document h3')!.textContent).toBe('Other');
   });
 
   it('a baseline that is gone says so; another document drops the chosen runs', async () => {
