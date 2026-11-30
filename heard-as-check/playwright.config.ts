@@ -20,8 +20,8 @@ export default defineConfig({
   testDir: 'e2e',
   timeout: 30_000,
   projects: [
-    { name: 'preview', testIgnore: /(hosts|check)\.spec\.ts/, use: { baseURL: `http://localhost:${PREVIEW}` } },
-    { name: 'live-build', testMatch: /(hosts|check)\.spec\.ts/, use: { baseURL: `http://localhost:${LIVE}` } },
+    { name: 'preview', testIgnore: /(hosts|check|person)\.spec\.ts/, use: { baseURL: `http://localhost:${PREVIEW}` } },
+    { name: 'live-build', testMatch: /(hosts|check|person)\.spec\.ts/, use: { baseURL: `http://localhost:${LIVE}` } },
   ],
   webServer: [
     {

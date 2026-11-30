@@ -210,7 +210,7 @@ export function dataCard(doc: Document, store: DataStore, opts: { current?: () =
   const form = el(doc, 'form', { class: 'delete-all' });
   const label = el(doc, 'label', {});
   const input = el(doc, 'input', { type: 'text', autocomplete: 'off', spellcheck: 'false' });
-  label.append(el(doc, 'span', {}, 'Type DELETE to confirm'), input);
+  label.append(el(doc, 'span', {}, 'Type DELETE to delete all your data'), input);
   const del = el(doc, 'button', { type: 'submit', class: 'danger' }, 'Delete all my data');
   form.append(
     el(doc, 'p', {}, 'Deletes every document, saved run and API key of yours. Your account stays; to delete it too, use "Delete my account" in the account menu.'),
