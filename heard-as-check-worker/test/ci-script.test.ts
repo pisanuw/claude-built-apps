@@ -17,6 +17,7 @@ import { CORE_DIR, ENGINE } from '../src/mount.ts';
 import { engineArgv, runEngine, type RunOutcome, type RunRequest } from '../src/runner.ts';
 import { MESSAGES } from '../src/messages.ts';
 import { closeAll, KEY_A, REVOKED, StandInRunner, summary, testMount } from './harness.ts';
+import { CAPTURE_UNAVAILABLE, captureStandIn } from '../../backend-hub/src/capture.ts';
 import { generateAll } from '../../heard-as-check/test/fixtures/generate.ts';
 
 afterEach(closeAll);
@@ -143,12 +144,19 @@ describe('AC-68: the sample script against a test service built from the mount',
     const ok = await script(['--document', 'r', files.get('good-table')!], { HEARD_AS_CHECK_KEY: KEY_A, HEARD_AS_CHECK_URL: `http://127.0.0.1:${(front.address() as AddressInfo).port}` });
     await new Promise<void>((r) => { front.closeAllConnections(); front.close(() => r()); });
     expect(ok.code).toBe(0);
-    const down = await standIn((_q, res) => json(res, 503, { error: 'The checker is not available.', reason: 'unavailable' }));
+    // The hub's own stand-in, as it answers when the mount did not start (R6.1-3): exit 2 at the first answer.
+    const down = await standIn((q, res) => captureStandIn(q, res));
     const d = await script(['--document', 'r', files.get('good-table')!], { HEARD_AS_CHECK_KEY: KEY_A, HEARD_AS_CHECK_URL: down.url });
     await down.close();
     expect(d.code).toBe(2);
-    expect(d.out).toContain('The checker is not available.');
+    expect(d.out).toContain(CAPTURE_UNAVAILABLE);
     expect(down.seen).toHaveLength(1);
+    // A stand-in of an older hub, with the words and no reason: the words alone stop it too.
+    const old = await standIn((_q, res) => json(res, 503, { error: CAPTURE_UNAVAILABLE }));
+    const o = await script(['--document', 'r', files.get('good-table')!], { HEARD_AS_CHECK_KEY: KEY_A, HEARD_AS_CHECK_URL: old.url });
+    await old.close();
+    expect(o.code).toBe(2);
+    expect(old.seen).toHaveLength(1);
   });
 
   it('a job lost to a restart is tried once more, then exit 2', async () => {

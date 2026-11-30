@@ -112,7 +112,9 @@ export async function checkFile(base, key, file, document, failOn, wait) {
       }
       const b = await bodyOf(r).catch(() => ({}));
       const said = typeof b?.error === 'string' ? b.error : `HTTP ${r.status}`;
-      if (r.status === 503 && b?.reason !== 'unavailable') {
+      // "Not available" (the mount's reason, or the hub stand-in's words) will not pass by waiting: exit 2 now.
+      const unavailable = b?.reason === 'unavailable' || said === 'The checker is not available.';
+      if (r.status === 503 && !unavailable) {
         const s = Number(r.headers.get('retry-after'));
         const ms = Math.min(60_000, Math.max(5_000, Number.isFinite(s) && s > 0 ? s * 1000 : 30_000));
         if (waited + ms > BUSY_BUDGET_MS) throw new Stop(`The checker stayed busy for 5 minutes: ${said}`, resetOf(r));
