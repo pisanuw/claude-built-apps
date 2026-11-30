@@ -10,11 +10,11 @@
  * one `in` filter (AC-58). The transcript text is read only for a comparison
  * (AC-59), and only of the two runs compared. DECISIONS.md D-125.
  */
-import { MAX_IN_IDS, PAGE_SIZE, type DocumentRow, type RunInput, type RunRow } from '../core/history';
+import { MAX_IN_IDS, PAGE_SIZE, type DocumentRow, type RunInput, type RunRow, type SavedFault } from '../core/history';
 
-/** The columns of a run the page reads: everything but its owner and its transcript text. */
+/** The columns of a run a list reads: neither its owner, nor its faults (up to 200 kB) or transcript text, which only a comparison reads (R5.1-7). */
 export const RUN_COLUMNS =
-  'id,document_id,created_at,source,file_sha256,file_bytes,pages,pages_read,pdfjs_version,chromium_version,verapdf_profile,verapdf_version,verapdf_compliant,verdict,error_count,warning_count,quirk_count,transcript_sha256,transcript_lines,faults,is_baseline';
+  'id,document_id,created_at,source,file_sha256,file_bytes,pages,pages_read,pdfjs_version,chromium_version,verapdf_profile,verapdf_version,verapdf_compliant,verdict,error_count,warning_count,quirk_count,transcript_sha256,transcript_lines,is_baseline';
 export const DOCUMENT_COLUMNS = 'id,name,created_at';
 
 export interface Page<T> {
@@ -35,13 +35,16 @@ export interface HistoryStore {
   createDocument(name: string): Promise<DocumentRow>;
   addRun(run: RunInput): Promise<RunRow>;
   setBaseline(runId: string): Promise<void>;
-  /** The kept transcript text of runs (null where none was kept), for a comparison of two runs. */
-  transcripts(runIds: string[]): Promise<Map<string, string | null>>;
+  /** A document's baseline, wherever it is in the list (AC-59: "Compare with the baseline"). */
+  baseline(documentId: string): Promise<RunRow | null>;
+  /** The faults and the kept transcript text (null where none was kept) of the runs compared: at most 50 ids, two in practice. */
+  details(runIds: string[]): Promise<Map<string, { faults: SavedFault[]; transcript: string | null }>>;
 }
 
 /** The words the page shows when the database refuses (the caps of AC-9 say their own). */
 export const HISTORY_FAILED = 'Could not load your documents. Try again.';
 export const SAVE_FAILED = 'Could not save this run. Try again.';
+export const RUN_GONE = 'That run is no longer saved.';
 
 export class HistoryError extends Error {
   override name = 'HistoryError';
@@ -56,6 +59,8 @@ interface PgError {
 /** A database refusal as words for the person: a cap's own message (the 21st document), else the general one. */
 export function refusal(e: PgError | null, general: string): HistoryError {
   if (e && (e.hint === 'documents-cap' || /up to 20 documents/.test(e.message))) return new HistoryError('You can keep up to 20 documents.');
+  // set_baseline on a run that is gone (trimmed, or deleted in another tab): trying again cannot help (acceptance/m5.md, note 3).
+  if (e && (e.hint === 'run-not-found' || e.code === 'P0002')) return new HistoryError(RUN_GONE);
   return new HistoryError(general);
 }
 
@@ -116,10 +121,14 @@ export function supabaseHistory(db: Db): HistoryStore {
       const { error } = await db.rpc('set_baseline', { p_run_id: runId });
       if (error) throw refusal(error, 'Could not set the baseline. Try again.');
     },
-    async transcripts(ids) {
+    async baseline(documentId) {
+      const got = await rows<RunRow>(db.from('runs').select(RUN_COLUMNS).eq('document_id', documentId).eq('is_baseline', true).limit(1));
+      return got[0] ?? null;
+    },
+    async details(ids) {
       if (ids.length > MAX_IN_IDS) throw new HistoryError(HISTORY_FAILED);
-      const got = await rows<{ id: string; transcript: string | null }>(db.from('runs').select('id,transcript').in('id', ids));
-      return new Map(got.map((r) => [r.id, r.transcript]));
+      const got = await rows<{ id: string; faults: SavedFault[] | null; transcript: string | null }>(db.from('runs').select('id,faults,transcript').in('id', ids));
+      return new Map(got.map((r) => [r.id, { faults: r.faults ?? [], transcript: r.transcript }]));
     },
   };
 }
@@ -130,14 +139,15 @@ export function supabaseHistory(db: Db): HistoryStore {
  * on (the 20-document cap, a document's first run is its baseline, one
  * baseline per document, at most 50 runs, newest first).
  */
-export function memoryHistory(now: () => Date = () => new Date()): HistoryStore & { dump(): { documents: DocumentRow[]; runs: RunRow[] } } {
+export function memoryHistory(now: () => Date = () => new Date()): HistoryStore & { dump(): { documents: DocumentRow[]; runs: (RunRow & { faults: SavedFault[] })[] } } {
   const docs: DocumentRow[] = [];
-  const runs: (RunRow & { seq: number; transcript: string | null })[] = [];
+  const runs: (RunRow & { faults: SavedFault[]; seq: number; transcript: string | null })[] = [];
   let seq = 0;
   let clock = 0;
   const stamp = () => new Date(now().getTime() + clock++).toISOString();
   const uuid = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `id-${++seq}-${Math.random().toString(16).slice(2)}`);
-  const strip = ({ seq: _s, transcript: _t, ...r }: RunRow & { seq: number; transcript: string | null }): RunRow => structuredClone(r);
+  // A list read, as the Data API's: no faults and no transcript text (R5.1-7).
+  const strip = ({ seq: _s, transcript: _t, faults: _f, ...r }: RunRow & { seq: number; transcript: string | null }): RunRow => structuredClone(r);
   const ofDoc = (id: string) => runs.filter((r) => r.document_id === id).sort((a, b) => b.seq - a.seq);
   return {
     async documents(page) {
@@ -182,14 +192,24 @@ export function memoryHistory(now: () => Date = () => new Date()): HistoryStore 
     },
     async setBaseline(runId) {
       const r = runs.find((x) => x.id === runId);
-      if (!r) throw new HistoryError('Could not set the baseline. Try again.');
+      if (!r) throw new HistoryError(RUN_GONE);
       for (const x of runs) if (x.document_id === r.document_id) x.is_baseline = x.id === runId;
     },
-    async transcripts(ids) {
-      return new Map(ids.map((id) => [id, runs.find((r) => r.id === id)?.transcript ?? null]));
+    async baseline(documentId) {
+      const r = ofDoc(documentId).find((x) => x.is_baseline);
+      return r ? strip(r) : null;
+    },
+    async details(ids) {
+      if (ids.length > MAX_IN_IDS) throw new HistoryError(HISTORY_FAILED);
+      const out = new Map<string, { faults: SavedFault[]; transcript: string | null }>();
+      for (const id of ids) {
+        const r = runs.find((x) => x.id === id);
+        if (r) out.set(id, { faults: structuredClone(r.faults ?? []), transcript: r.transcript });
+      }
+      return out;
     },
     dump() {
-      return { documents: structuredClone(docs), runs: runs.map(strip) };
+      return { documents: structuredClone(docs), runs: runs.map(({ seq: _s, transcript: _t, ...r }) => structuredClone(r)) };
     },
   };
 }

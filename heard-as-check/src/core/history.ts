@@ -58,8 +58,9 @@ export interface RunInput {
   faults: SavedFault[];
 }
 
-/** A run as the page reads it back (never its transcript text unless asked for, AC-59). */
-export interface RunRow extends Omit<RunInput, 'source' | 'document_id'> {
+/** A run as the page reads it back: a list read leaves out its faults and its transcript text, which only a comparison fetches (AC-59, R5.1-7). */
+export interface RunRow extends Omit<RunInput, 'source' | 'document_id' | 'faults'> {
+  faults?: SavedFault[];
   id: string;
   document_id: string;
   created_at: string;

@@ -158,6 +158,27 @@ describe('AC-57: nothing is written until "Save to history" and a name', () => {
     expect(dump.runs.map((x) => x.is_baseline)).toEqual([true]);
   });
 
+  it('R5.1-6: after a save the open documents list and document show the new run, and the same result can be saved again', async () => {
+    const { store } = await checked();
+    const det = root.querySelector('details.history') as HTMLDetailsElement;
+    det.open = true;
+    det.dispatchEvent(new Event('toggle'));
+    await until(() => root.querySelector('.history p')?.textContent === NO_DOCUMENTS);
+    fill('Report');
+    await until(() => status() === 'Saved to "Report".');
+    await until(() => root.querySelector('.documents button') !== null);
+    const again = root.querySelector('.save button') as HTMLButtonElement;
+    expect(again.textContent).toBe('Save to another document');
+    expect(again.hidden).toBe(false);
+    (root.querySelector('.documents button') as HTMLButtonElement).click();
+    await until(() => root.querySelectorAll('.runs li').length === 1);
+    expect((root.querySelector('.save-form input') as HTMLInputElement).value).toBe('');
+    fill('Report');
+    await until(() => store.addRun.mock.calls.length === 2);
+    await until(() => root.querySelectorAll('.runs li').length === 2);
+    expect(store.createDocument).toHaveBeenCalledTimes(1);
+  });
+
   it('a recorded example has no Save button; a refusal of the database is said in plain words', async () => {
     const store = spied();
     store.createDocument.mockImplementation(async () => {
@@ -240,9 +261,35 @@ describe('the store against the Data API (supabase-js), with a recording fake', 
     expect(runs.rows).toHaveLength(20);
     expect(runs.before!.id).toBe('r20');
     await s.latestRuns(Array.from({ length: 20 }, (_, k) => `d${k}`));
-    await s.transcripts(['r1', 'r2']);
+    await s.details(['r1', 'r2']);
     for (const c of f.calls) for (const [op, a] of c.ops) if (op === 'in') expect((a[1] as unknown[]).length).toBeLessThanOrEqual(50);
-    await expect(s.transcripts(Array.from({ length: 51 }, (_, k) => `r${k}`))).rejects.toThrow();
+    await expect(s.details(Array.from({ length: 51 }, (_, k) => `r${k}`))).rejects.toThrow();
+  });
+
+  it('a list reads no faults; only a comparison reads the two runs\' faults and text; the baseline is one row (R5.1-7, R5.1-2)', async () => {
+    expect(RUN_COLUMNS.split(',')).not.toContain('faults');
+    const f = fakeDb({ runs: [{ id: 'r1', faults: [{ key: 'k' }], transcript: 'line' }, { id: 'r2', faults: null, transcript: null }] });
+    const s = supabaseHistory(f.db);
+    const got = await s.details(['r1', 'r2']);
+    expect(got.get('r1')).toEqual({ faults: [{ key: 'k' }], transcript: 'line' });
+    expect(got.get('r2')).toEqual({ faults: [], transcript: null });
+    expect(f.calls[0].ops).toContainEqual(['select', ['id,faults,transcript']]);
+    const b = fakeDb({ runs: [run(0)] });
+    expect((await supabaseHistory(b.db).baseline('d1'))!.id).toBe('r0');
+    expect(b.calls[0].ops).toContainEqual(['eq', ['is_baseline', true]]);
+    expect((await supabaseHistory(fakeDb({ runs: [] }).db).baseline('d1'))).toBeNull();
+    // set_baseline on a run that is gone: trying again cannot help (acceptance/m5.md, note 3).
+    await expect(supabaseHistory(fakeDb({}, { message: 'gone', code: 'P0002' }).db).setBaseline('r')).rejects.toThrow('That run is no longer saved.');
+    await expect(supabaseHistory(fakeDb({}, { message: 'gone', hint: 'run-not-found' }).db).setBaseline('r')).rejects.toThrow('That run is no longer saved.');
+    await expect(memoryHistory().setBaseline('nope')).rejects.toThrow('That run is no longer saved.');
+    // The memory store's lists carry no faults either.
+    const m = memoryHistory();
+    const d = await m.createDocument('A');
+    const added = await m.addRun(runInput(buildResult(cap('no-alt'), buildTranscript(cap('no-alt')), 'a.pdf'), d.id, 'a'.repeat(64)));
+    expect('faults' in added).toBe(false);
+    expect('faults' in (await m.runs(d.id, 0)).rows[0]).toBe(false);
+    expect((await m.details([added.id])).get(added.id)!.faults.length).toBeGreaterThan(0);
+    await expect(m.details(Array.from({ length: 51 }, (_, k) => `r${k}`))).rejects.toThrow();
   });
 
   it('set_baseline is the database\'s function; a refusal says the cap\'s words or the general ones; a name taken meanwhile is used', async () => {
@@ -435,7 +482,7 @@ describe('AC-59 and AC-60: compare two runs; the baseline', () => {
     expect(root.querySelectorAll('.runs li')[1].textContent).toContain('Baseline');
     const compare = [...root.querySelectorAll('.document button')].find((b) => b.textContent === 'Compare the two chosen runs') as HTMLButtonElement;
     compare.click();
-    expect(root.querySelector('.document [role="status"]')!.textContent).toBe('Choose exactly two runs to compare.');
+    expect(root.querySelector('.document [role="status"]')!.textContent).toBe('Choose exactly two runs to compare. They may be on different pages.');
     for (const box of root.querySelectorAll<HTMLInputElement>('.compare-pick')) {
       box.checked = true;
       box.dispatchEvent(new Event('change'));
@@ -445,7 +492,7 @@ describe('AC-59 and AC-60: compare two runs; the baseline', () => {
     const groups = [...root.querySelectorAll('.comparison h5')].map((h) => h.textContent);
     // AC-48's pair: the second figure without a description is the one new fault.
     expect(groups).toEqual(['New (1)', 'Fixed (0)', 'Unchanged (1)']);
-    expect(store.transcripts).toHaveBeenCalledTimes(1);
+    expect(store.details).toHaveBeenCalledTimes(1);
     // Comparing writes nothing: the document and its two runs only.
     expect(writes(store)).toBe(3);
     // Baseline: the newer run.
@@ -456,6 +503,101 @@ describe('AC-59 and AC-60: compare two runs; the baseline', () => {
     expect(store.setBaseline).toHaveBeenCalledTimes(1);
     const dump = (store as unknown as { dump(): { runs: RunRow[] } }).dump();
     expect(dump.runs.filter((x) => x.is_baseline).map((x) => x.transcript_sha256)).toEqual(['b'.repeat(64)]);
+  });
+
+  const openDoc = async (store: HistoryStore) => {
+    const a = fakeAuth(annSession);
+    mount(root, { client: a.client, api: null, history: () => store });
+    await until(() => root.querySelector('details.history') !== null);
+    const det = root.querySelector('details.history') as HTMLDetailsElement;
+    det.open = true;
+    det.dispatchEvent(new Event('toggle'));
+    await until(() => root.querySelector('.documents button') !== null);
+    ([...root.querySelectorAll('.documents button')].find((b) => b.textContent === 'Report') as HTMLButtonElement).click();
+    await until(() => root.querySelectorAll('.runs li').length > 0);
+  };
+  const button = (text: string, scope = root) => [...scope.querySelectorAll('button')].find((b) => b.textContent === text) as HTMLButtonElement;
+  const tick = (li: Element) => {
+    const box = li.querySelector('.compare-pick') as HTMLInputElement;
+    box.checked = !box.checked;
+    box.dispatchEvent(new Event('change'));
+    return box;
+  };
+  async function manyRuns(n: number) {
+    const store = spied();
+    const d = await store.createDocument('Report');
+    // The first run, the baseline, has the one figure without a description; the rest have two.
+    await store.addRun(runInput(buildResult(cap('no-alt'), buildTranscript(cap('no-alt')), 'a.pdf'), d.id, 'a'.repeat(64)));
+    const two = runInput(buildResult(cap('two-figures-no-alt'), buildTranscript(cap('two-figures-no-alt')), 'a.pdf'), d.id, 'b'.repeat(64));
+    for (let k = 1; k < n; k++) await store.addRun(two);
+    return store;
+  }
+
+  it('R5.1-2: the chosen runs are kept across pages, so the newest and the baseline 25 runs back can be compared', async () => {
+    const store = await manyRuns(25);
+    await openDoc(store);
+    await until(() => root.querySelectorAll('.runs li').length === 20);
+    tick(root.querySelectorAll('.runs li')[0]);
+    expect(root.querySelector('.chosen-count')!.textContent).toBe('1 chosen');
+    button('Next 20').click();
+    await until(() => root.querySelectorAll('.runs li').length === 5);
+    const baseline = [...root.querySelectorAll('.runs li')].at(-1)!;
+    expect(baseline.textContent).toContain('Baseline');
+    expect(root.querySelector('.chosen-count')!.textContent).toBe('1 chosen');
+    tick(baseline);
+    // A third is refused while two are chosen.
+    expect(tick(root.querySelectorAll('.runs li')[0]).checked).toBe(false);
+    expect(root.querySelector('.document [role="status"]')!.textContent).toBe('Two runs are chosen. Clear one to choose another.');
+    // Back on the first page, the newest is still ticked.
+    button('Previous 20').click();
+    await until(() => root.querySelectorAll('.runs li').length === 20);
+    expect((root.querySelectorAll('.runs li')[0].querySelector('.compare-pick') as HTMLInputElement).checked).toBe(true);
+    expect(root.querySelector('.chosen-count')!.textContent).toBe('2 chosen');
+    button('Compare the two chosen runs').click();
+    await until(() => root.querySelector('.comparison h4') !== null);
+    expect([...root.querySelectorAll('.comparison h5')].map((h) => h.textContent)).toEqual(['New (1)', 'Fixed (0)', 'Unchanged (1)']);
+    expect(store.details).toHaveBeenCalledTimes(1);
+    expect((store.details.mock.calls[0][0] as string[]).length).toBe(2);
+    expect(writes(store)).toBe(26);
+  });
+
+  it('"Compare with the baseline" compares a run with the baseline in one step, wherever it is in the list', async () => {
+    const store = await manyRuns(25);
+    await openDoc(store);
+    await until(() => root.querySelectorAll('.runs li').length === 20);
+    button('Compare with the baseline', root.querySelectorAll('.runs li')[0] as HTMLElement).click();
+    await until(() => root.querySelector('.comparison h4') !== null);
+    expect(store.baseline).toHaveBeenCalledTimes(1);
+    expect([...root.querySelectorAll('.comparison h5')].map((h) => h.textContent)).toEqual(['New (1)', 'Fixed (0)', 'Unchanged (1)']);
+    // The baseline itself has no such button; a failed load or a missing baseline is said in words.
+    store.baseline.mockResolvedValueOnce(null);
+    button('Compare with the baseline', root.querySelectorAll('.runs li')[1] as HTMLElement).click();
+    await until(() => root.querySelector('.document [role="status"]')!.textContent === 'This document has no baseline.');
+    store.baseline.mockRejectedValueOnce(new Error('network'));
+    button('Compare with the baseline', root.querySelectorAll('.runs li')[1] as HTMLElement).click();
+    await until(() => root.querySelector('.document [role="status"]')!.textContent === 'Could not load your documents. Try again.');
+    store.details.mockRejectedValueOnce(new Error('network'));
+    button('Compare with the baseline', root.querySelectorAll('.runs li')[1] as HTMLElement).click();
+    await until(() => store.details.mock.calls.length === 2);
+    await until(() => root.querySelector('.document [role="status"]')!.textContent === 'Could not load your documents. Try again.');
+    expect(writes(store)).toBe(26);
+  });
+
+  it('a baseline that is gone says so; another document drops the chosen runs', async () => {
+    const store = await manyRuns(2);
+    await store.createDocument('Other');
+    await openDoc(store);
+    await until(() => root.querySelectorAll('.runs li').length === 2);
+    tick(root.querySelectorAll('.runs li')[0]);
+    store.setBaseline.mockRejectedValueOnce(new (await import('../src/lib/history')).HistoryError('That run is no longer saved.'));
+    button('Use this run as the baseline').click();
+    await until(() => root.querySelector('.document [role="status"]')!.textContent === 'That run is no longer saved.');
+    const docButtons = [...root.querySelectorAll('.documents button')] as HTMLButtonElement[];
+    docButtons.find((b) => b.textContent === 'Other')!.click();
+    await until(() => root.querySelector('.document h3')?.textContent === 'Other');
+    docButtons.find((b) => b.textContent === 'Report')!.click();
+    await until(() => root.querySelectorAll('.runs li').length === 2);
+    expect(root.querySelector('.chosen-count')!.textContent).toBe('0 chosen');
   });
 });
 

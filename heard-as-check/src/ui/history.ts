@@ -79,6 +79,10 @@ export function saveForm(doc: Document, result: ResultObject, deps: SaveDeps): H
         if (gone()) return;
         await deps.store.addRun(runInput(result, found.id, sha));
         form.hidden = true;
+        // The same result can go to another document too (R5.1-6).
+        open.textContent = 'Save to another document';
+        open.hidden = false;
+        input.value = '';
         status.textContent = s.kept < s.of ? `Saved to "${found.name}" (the first ${s.kept} of ${s.of} faults).` : `Saved to "${found.name}".`;
         deps.onSaved?.(found);
       } catch (err) {
@@ -101,6 +105,9 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
   let page = 0;
   let loaded = false;
   const docView = el(doc, 'div', { class: 'document' });
+  // The open document and its page of runs, and the runs chosen for a comparison, kept across its pages (R5.1-2).
+  let open: { d: DocumentRow; page: number } | null = null;
+  const chosen = new Map<string, RunRow>();
 
   const load = async () => {
     loaded = true;
@@ -157,7 +164,10 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
     return bar;
   };
 
-  const openDocument = async (d: DocumentRow, runPage = 0) => {
+  const openDocument = async (d: DocumentRow, runPage = 0, focus = true) => {
+    // Another document: the runs chosen for the last one are dropped.
+    if (open?.d.id !== d.id) chosen.clear();
+    open = { d, page: runPage };
     docView.replaceChildren(el(doc, 'p', { class: 'muted', role: 'status' }, 'Loading runs…'));
     try {
       const got = await store.runs(d.id, runPage);
@@ -168,8 +178,9 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
         reload: () => void openDocument(d, runPage),
         pager,
         current,
+        chosen,
       }));
-      (docView.querySelector('h3') as HTMLElement | null)?.focus();
+      if (focus) (docView.querySelector('h3') as HTMLElement | null)?.focus();
     } catch (e) {
       if (current()) docView.replaceChildren(el(doc, 'p', { class: 'notice error', role: 'alert' }, message(e, HISTORY_FAILED)));
     }
@@ -180,8 +191,11 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
   });
   return {
     el: card,
+    // After a save: the list again, and the open document's runs again, so the new run shows (R5.1-6).
     refresh: () => {
-      if (loaded) void load();
+      if (!loaded) return;
+      void load();
+      if (open) void openDocument(open.d, open.page, false);
     },
   };
 }
@@ -192,6 +206,24 @@ interface DocDeps {
   reload: () => void;
   pager: (more: boolean, go: (page: number) => void, at?: () => number) => HTMLElement;
   current: () => boolean;
+  /** The runs chosen for a comparison, kept across the document's pages (at most two). */
+  chosen: Map<string, RunRow>;
+}
+
+/** Two runs compared, with their faults and kept text fetched for just those two (R5.1-7). */
+async function compareTwo(doc: Document, store: HistoryStore, a: RunRow, b: RunRow, out: HTMLElement, current: () => boolean, status: HTMLElement) {
+  let got: Map<string, { faults: SavedFault[]; transcript: string | null }>;
+  try {
+    got = await store.details([a.id, b.id]);
+  } catch (e) {
+    if (current()) status.textContent = message(e, HISTORY_FAILED);
+    return;
+  }
+  if (!current()) return;
+  const full = (r: RunRow): RunRow => ({ ...r, faults: got.get(r.id)?.faults ?? [] });
+  const c = compareRuns(full(a), full(b));
+  out.replaceChildren(comparisonView(doc, c, got.get(c.older.id)?.transcript ?? null, got.get(c.newer.id)?.transcript ?? null));
+  (out.querySelector('h4') as HTMLElement | null)?.focus();
 }
 
 /** One document's page (AC-58 to AC-60): its runs newest first, compare and baseline. */
@@ -203,16 +235,27 @@ function documentPage(doc: Document, d: DocumentRow, got: { rows: RunRow[]; more
     return frag;
   }
   const status = el(doc, 'p', { role: 'status', class: 'muted' });
-  const picked = new Set<string>();
+  const picked = deps.chosen;
+  const count = el(doc, 'span', { class: 'muted chosen-count' });
+  const showCount = () => (count.textContent = `${picked.size} chosen`);
+  const out = el(doc, 'div', { class: 'comparison' });
   const ul = el(doc, 'ul', { class: 'runs' });
   for (const line of describeRuns(got.rows, got.before)) {
     const r = line.run;
     const li = el(doc, 'li', { 'data-run': r.id });
     const head = el(doc, 'div', { class: 'run-head' });
     const pick = el(doc, 'input', { type: 'checkbox', class: 'compare-pick', 'aria-label': `Compare the run of ${line.date}` });
+    pick.checked = picked.has(r.id);
     pick.addEventListener('change', () => {
-      if (pick.checked) picked.add(r.id);
+      if (pick.checked && picked.size >= 2) {
+        pick.checked = false;
+        status.textContent = 'Two runs are chosen. Clear one to choose another.';
+        return;
+      }
+      if (pick.checked) picked.set(r.id, r);
       else picked.delete(r.id);
+      status.textContent = '';
+      showCount();
     });
     const pickLabel = el(doc, 'label', { class: 'run-pick' });
     pickLabel.append(pick, doc.createTextNode(`${line.date}, ${line.source}, file ${line.hash}`));
@@ -230,7 +273,27 @@ function documentPage(doc: Document, d: DocumentRow, got: { rows: RunRow[]; more
           },
         );
       });
-      head.append(base);
+      // The comparison CI makes (M6), in one step, wherever the baseline is in the list (AC-59).
+      const withBase = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Compare with the baseline');
+      withBase.addEventListener('click', () => {
+        status.textContent = '';
+        void (async () => {
+          let b: RunRow | null;
+          try {
+            b = await store.baseline(d.id);
+          } catch (e) {
+            if (deps.current()) status.textContent = message(e, HISTORY_FAILED);
+            return;
+          }
+          if (!deps.current()) return;
+          if (!b) {
+            status.textContent = 'This document has no baseline.';
+            return;
+          }
+          await compareTwo(doc, store, r, b, out, deps.current, status);
+        })();
+      });
+      head.append(base, withBase);
     }
     li.append(head, el(doc, 'p', {}, `${r.verdict}. ${line.counts}.`));
     const flags = [line.transcriptChanged ? 'Transcript changed' : null, line.viewerChanged].filter((x): x is string => x !== null);
@@ -238,29 +301,18 @@ function documentPage(doc: Document, d: DocumentRow, got: { rows: RunRow[]; more
     ul.append(li);
   }
   const compare = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Compare the two chosen runs');
-  const out = el(doc, 'div', { class: 'comparison' });
   compare.addEventListener('click', () => {
     if (picked.size !== 2) {
-      status.textContent = 'Choose exactly two runs to compare.';
+      status.textContent = 'Choose exactly two runs to compare. They may be on different pages.';
       return;
     }
-    const [a, b] = got.rows.filter((r) => picked.has(r.id));
+    const [a, b] = [...picked.values()];
     status.textContent = '';
-    void (async () => {
-      const c = compareRuns(a, b);
-      let texts: Map<string, string | null> = new Map();
-      try {
-        texts = await store.transcripts([a.id, b.id]);
-      } catch {
-        // The comparison of faults stands without the text.
-      }
-      if (!deps.current()) return;
-      out.replaceChildren(comparisonView(doc, c, texts.get(c.older.id) ?? null, texts.get(c.newer.id) ?? null));
-      (out.querySelector('h4') as HTMLElement | null)?.focus();
-    })();
+    void compareTwo(doc, store, a, b, out, deps.current, status);
   });
   const actions = el(doc, 'p', { class: 'history-actions' });
-  actions.append(compare);
+  showCount();
+  actions.append(compare, doc.createTextNode(' '), count);
   frag.append(ul, deps.pager(got.more, deps.go, () => deps.page), actions, status, out);
   return frag;
 }
