@@ -56,11 +56,12 @@ export interface Element {
   heading: string | null;
 }
 
-/** A word of the intended text, with its page and the announced element it belongs to. */
+/** A word of the intended text, with its page, the announced element it belongs to and its segment (one show-text string, or one `alt`; D-116). */
 export interface IntendedWord {
   text: string;
   page: number;
   unit: string;
+  seg: number;
 }
 
 export interface Intended {
@@ -136,6 +137,7 @@ export function buildIntended(payload: Pick<Payload, 'structTrees' | 'runs'>): I
   }
   // Runs of one id are joined with a space: the payload has no glyph positions to tell a split word from two words (D-100).
   const runText = (page: number, mcid: number) => (runsAt.get(`${page}:${mcid}`) ?? []).map((r) => r.text).join(' ');
+  let seg = 0;
 
   const elements: Element[] = [];
   const byId = new Map<string, Element>();
@@ -222,14 +224,18 @@ export function buildIntended(payload: Pick<Payload, 'structTrees' | 'runs'>): I
     while (walk.length) {
       const w = walk.pop()!;
       if ('ws' in w) {
-        for (const run of w.ws) for (const x of run) words.push({ text: x, page: p, unit: w.unit });
+        for (const run of w.ws) {
+          seg++;
+          for (const x of run) words.push({ text: x, page: p, unit: w.unit, seg });
+        }
         continue;
       }
       const { node, el } = w;
       el.heading = heading;
       if (el.aria === 'heading' && el.text) heading = el.text;
       if (replaced(el)) {
-        for (const x of wordsOf(el.alt ?? '')) words.push({ text: x, page: p, unit: el.unit });
+        seg++;
+        for (const x of wordsOf(el.alt ?? '')) words.push({ text: x, page: p, unit: el.unit, seg });
         continue;
       }
       const todo: Work[] = [];

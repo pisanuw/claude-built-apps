@@ -2,17 +2,18 @@
  * Words and scripts for the diff and the fault classes (milestone 4). Pure:
  * no DOM.
  *
- * Text is compared in words, whitespace collapsed (AC-40). A span of words
- * that begins and ends with a word in a right-to-left script (Hebrew or
- * Arabic), with at most four other words (numbers, punctuation, Latin words)
- * in each gap, is one token whose key is the same whether the span is in
- * logical or in visual order: pdf.js's text layer puts such a span in logical
- * order and keeps digits left to right, while the file may store it in visual
- * order; whether the file stores it the wrong way round is the `reversed-rtl`
- * file fault's question, not a reading difference. The span is found from the
- * words alone, never from where a line or a show-text string ends, so the
- * heard side (one text-layer line) and the intended side (one or many strings)
- * cut it in the same place (DECISIONS.md D-82, D-97, D-111).
+ * Text is compared in words, whitespace collapsed (AC-40). A segment (one
+ * heard text-layer line, one show-text string, or one `alt` replacement) that
+ * holds a word in a right-to-left script (Hebrew or Arabic) is one token, from
+ * its first word to its last, whose key is the same whether the segment is in
+ * logical or in visual order: pdf.js's text layer puts such a line in logical
+ * order and keeps each left-to-right group (digits, Latin words) in its own
+ * order, while the file may store it in visual order; whether the file stores
+ * it the wrong way round is the `reversed-rtl` file fault's question, not a
+ * reading difference. Segments keep reading order between lines and strings
+ * comparable; where the two sides cut a line differently, the changed block is
+ * compared as a multiset (src/core/faults.ts; DECISIONS.md D-82, D-116, which
+ * replaces D-97 and D-111).
  */
 
 /** Hebrew (U+0590 to U+05FF) and Arabic (U+0600 to U+06FF, U+0750 to U+077F, U+08A0 to U+08FF, presentation forms) letters. */
@@ -45,7 +46,7 @@ export function rtlKey(run: string): string {
   return r < run ? r : run;
 }
 
-/** A token of a compared text: one word, or one run of right-to-left words; `from` and `to` index the words it covers. */
+/** A token of a compared text: one word, or one segment that holds a right-to-left word (a span); `from` and `to` index the words it covers. */
 export interface Token {
   key: string;
   text: string;
@@ -57,39 +58,34 @@ export interface Token {
 export const wordKey = (w: string): string => (isRtlWord(w) ? rtlKey(w) : w);
 
 /**
- * The key of a right-to-left span: its characters without spaces, sorted, so
- * that its two orders match, and so does the same span drawn as one string,
- * several, or one glyph per string (D-111).
+ * The key of a right-to-left span: its words' keys (each the same in either
+ * order), sorted, so that the span's two orders match while a changed number
+ * or word does not (D-97's key, kept by D-116).
  */
 export function spanKey(ws: string[]): string {
-  return `\u0001${[...ws.join('')].sort().join('')}`;
+  return `\u0001${ws.map(wordKey).sort().join(' ')}`;
 }
 
-/** The most words that are not right-to-left a span takes between two right-to-left words (D-111). */
-export const MAX_BETWEEN = 4;
-
 /**
- * Tokens of a list of words (see above). Linear: a span's end is found by one
- * scan forward, and words after it are scanned again only up to MAX_BETWEEN.
+ * Tokens of a list of words (see above). `segs`, when given, holds each word's
+ * segment (equal numbers next to each other are one segment); without it the
+ * list is one segment. Linear: each segment is scanned twice.
  */
-export function tokens(ws: string[]): Token[] {
+export function tokens(ws: string[], segs?: readonly number[]): Token[] {
   const out: Token[] = [];
+  const seg = (i: number) => (segs ? segs[i] : 0);
   for (let i = 0; i < ws.length; ) {
-    if (!isRtlWord(ws[i])) {
-      out.push({ key: ws[i], text: ws[i], from: i, to: i });
-      i++;
-      continue;
+    let end = i;
+    let rtl = isRtlWord(ws[i]);
+    while (end + 1 < ws.length && seg(end + 1) === seg(i)) {
+      end++;
+      if (!rtl && isRtlWord(ws[end])) rtl = true;
     }
-    let j = i;
-    for (let k = i + 1, gap = 0; k < ws.length; k++) {
-      if (isRtlWord(ws[k])) {
-        j = k;
-        gap = 0;
-      } else if (++gap > MAX_BETWEEN) break;
-    }
-    const span = ws.slice(i, j + 1);
-    out.push({ key: spanKey(span), text: span.join(' '), from: i, to: j });
-    i = j + 1;
+    if (rtl) {
+      const span = ws.slice(i, end + 1);
+      out.push({ key: spanKey(span), text: span.join(' '), from: i, to: end });
+    } else for (let k = i; k <= end; k++) out.push({ key: ws[k], text: ws[k], from: k, to: k });
+    i = end + 1;
   }
   return out;
 }
