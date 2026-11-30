@@ -115,17 +115,22 @@ function fault(cls: FaultClass, role: string, keyOf: string, page: number, heard
 
 /** Faults compared as multisets by key (AC-48, AC-59, AC-67): each key counts as often as it occurs. */
 export function compareFaults<T extends { key: string }>(baseline: readonly T[], run: readonly T[]): { new: T[]; fixed: T[]; unchanged: T[] } {
-  const left = new Map<string, T[]>();
-  for (const f of baseline) left.set(f.key, [...(left.get(f.key) ?? []), f]);
+  // Linear in the two lists, however many faults share a key: the CI job runs this on the hub (AC-66, D-132).
+  const left = new Map<string, { list: T[]; used: number }>();
+  for (const f of baseline) {
+    const same = left.get(f.key);
+    if (same) same.list.push(f);
+    else left.set(f.key, { list: [f], used: 0 });
+  }
   const out = { new: [] as T[], fixed: [] as T[], unchanged: [] as T[] };
   for (const f of run) {
     const same = left.get(f.key);
-    if (same && same.length) {
-      same.shift();
+    if (same && same.used < same.list.length) {
+      same.used++;
       out.unchanged.push(f);
     } else out.new.push(f);
   }
-  for (const rest of left.values()) out.fixed.push(...rest);
+  for (const rest of left.values()) for (let i = rest.used; i < rest.list.length; i++) out.fixed.push(rest.list[i]);
   return out;
 }
 

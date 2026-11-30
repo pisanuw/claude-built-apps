@@ -391,7 +391,7 @@ describe('the upload (AC-17)', () => {
 });
 
 describe('jobs, results and ownership (AC-22, AC-26)', () => {
-  it('runs a job under the lock and hands its result as bytes to its owner once, then drops it', async () => {
+  it('runs a job under the lock and hands its result as bytes to its owner, until a DELETE or a minute after it was sent', async () => {
     const m = await mount();
     const r = await m.call('/api/jobs', post(PDF, 'token-of-person-a', { origin: ORIGIN }));
     expect(r.status).toBe(202);
@@ -433,9 +433,14 @@ describe('jobs, results and ownership (AC-22, AC-26)', () => {
     expect(res.status).toBe(200);
     expect(Buffer.from(await res.arrayBuffer()).equals(output)).toBe(true);
     expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+    // R3.F-2: a body cut off behind the proxy can be fetched again for a minute; a DELETE drops it at once.
     const again = await m.call(`/api/jobs/${job.id}/result`, { token: 'token-of-person-a' });
-    expect(again.status).toBe(404);
-    expect((await json(again)).error).toBe('The check was interrupted. Try again.');
+    expect(again.status).toBe(200);
+    expect(Buffer.from(await again.arrayBuffer()).equals(output)).toBe(true);
+    expect((await m.call(`/api/jobs/${job.id}`, { method: 'DELETE', token: 'token-of-person-a' })).status).toBe(204);
+    const gone = await m.call(`/api/jobs/${job.id}/result`, { token: 'token-of-person-a' });
+    expect(gone.status).toBe(404);
+    expect((await json(gone)).error).toBe('The check was interrupted. Try again.');
     expect(m.cap.jobs.heldBytes()).toBe(0);
     expect((await m.call(`/api/jobs/${job.id}/result`, { method: 'POST', token: 'token-of-person-a' })).status).toBe(404);
   });

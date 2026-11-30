@@ -25,6 +25,13 @@ export const PAGE_SIZE = 20;
 export const MAX_IN_IDS = 50;
 /** The faults column holds at most 200 kB (section 5); the page keeps its JSON under this, with room for Postgres's own spacing. */
 export const FAULTS_BUDGET = 180 * 1024;
+/** A kept transcript's text is 1 MB at most (section 5; the column's check). */
+export const MAX_TEXT_BYTES = 1024 * 1024;
+/** Text is kept for a document's latest 5 runs at most (AC-61). */
+export const KEPT_RUNS = 5;
+
+/** The UTF-8 size of a text, as Postgres's octet_length counts it. */
+export const textBytes = (text: string) => new TextEncoder().encode(text).length;
 
 export interface SavedFault {
   class: FaultClass;
@@ -56,10 +63,12 @@ export interface RunInput {
   transcript_sha256: string;
   transcript_lines: number;
   faults: SavedFault[];
+  /** The transcript's text, only when the document keeps it (AC-61) and it is 1 MB at most; the database drops it otherwise. */
+  transcript?: string | null;
 }
 
 /** A run as the page reads it back: a list read leaves out its faults and its transcript text, which only a comparison fetches (AC-59, R5.1-7). */
-export interface RunRow extends Omit<RunInput, 'source' | 'document_id' | 'faults'> {
+export interface RunRow extends Omit<RunInput, 'source' | 'document_id' | 'faults' | 'transcript'> {
   faults?: SavedFault[];
   id: string;
   document_id: string;
@@ -72,6 +81,8 @@ export interface DocumentRow {
   id: string;
   name: string;
   created_at: string;
+  /** "Keep transcript text" (AC-61). */
+  keep_text?: boolean;
 }
 
 /** The name the person typed, whitespace collapsed, or the reason it cannot be used. */

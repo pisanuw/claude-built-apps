@@ -239,20 +239,29 @@ describe('the store against the Data API (supabase-js), with a recording fake', 
 
   it('writes a run with a plain insert, never an upsert, and reads no owner and no transcript text', async () => {
     const f = fakeDb({ runs: [run(1)], documents: [{ id: 'd1', name: 'A', created_at: 'x' }] });
-    const s = supabaseHistory(f.db);
+    const s = supabaseHistory(f.db, 'u1');
     await s.addRun(runInput(buildResult(cap('basic'), buildTranscript(cap('basic')), 'b.pdf'), 'd1', 'a'.repeat(64)));
     await s.createDocument('A');
     const ops = f.calls.flatMap((c) => c.ops.map(([o]) => `${c.table}.${o}`));
     expect(ops).toContain('runs.insert');
     expect(ops).toContain('documents.insert');
     expect(ops.some((o) => o.endsWith('.upsert'))).toBe(false);
+    // Each write names the person the store is for (R6.1-1): the database refuses a row of another token's.
+    expect(f.calls.flatMap((c) => c.ops).filter(([o]) => o === 'insert').map(([, a]) => (a[0] as { user_id: string }).user_id)).toEqual(['u1', 'u1']);
+    await s.documents(0);
+    await s.runs('d1', 0);
+    await s.findDocument('A');
+    await s.details(['r1']);
+    await s.baseline('d1');
+    await s.latestRuns(['d1']);
+    for (const c of f.calls.filter((c) => c.ops.some(([o]) => o === 'select') && !c.ops.some(([o]) => o === 'insert'))) expect(c.ops).toContainEqual(['eq', ['user_id', 'u1']]);
     expect(RUN_COLUMNS.split(',')).not.toContain('transcript');
     expect(RUN_COLUMNS.split(',')).not.toContain('user_id');
   });
 
   it('pages lists by 20 (one row more, for the next page and the run before), and no request carries more than 50 ids in one in filter', async () => {
     const f = fakeDb({ documents: Array.from({ length: 21 }, (_, k) => ({ id: `d${k}`, name: `D${k}`, created_at: 'x' })), runs: Array.from({ length: 21 }, (_, k) => run(k)) });
-    const s = supabaseHistory(f.db);
+    const s = supabaseHistory(f.db, 'u1');
     const docs = await s.documents(1);
     expect(docs).toMatchObject({ more: true });
     expect(docs.rows).toHaveLength(20);
@@ -269,18 +278,18 @@ describe('the store against the Data API (supabase-js), with a recording fake', 
   it('a list reads no faults; only a comparison reads the two runs\' faults and text; the baseline is one row (R5.1-7, R5.1-2)', async () => {
     expect(RUN_COLUMNS.split(',')).not.toContain('faults');
     const f = fakeDb({ runs: [{ id: 'r1', faults: [{ key: 'k' }], transcript: 'line' }, { id: 'r2', faults: null, transcript: null }] });
-    const s = supabaseHistory(f.db);
+    const s = supabaseHistory(f.db, 'u1');
     const got = await s.details(['r1', 'r2']);
     expect(got.get('r1')).toEqual({ faults: [{ key: 'k' }], transcript: 'line' });
     expect(got.get('r2')).toEqual({ faults: [], transcript: null });
     expect(f.calls[0].ops).toContainEqual(['select', ['id,faults,transcript']]);
     const b = fakeDb({ runs: [run(0)] });
-    expect((await supabaseHistory(b.db).baseline('d1'))!.id).toBe('r0');
+    expect((await supabaseHistory(b.db, 'u1').baseline('d1'))!.id).toBe('r0');
     expect(b.calls[0].ops).toContainEqual(['eq', ['is_baseline', true]]);
-    expect((await supabaseHistory(fakeDb({ runs: [] }).db).baseline('d1'))).toBeNull();
+    expect((await supabaseHistory(fakeDb({ runs: [] }).db, 'u1').baseline('d1'))).toBeNull();
     // set_baseline on a run that is gone: trying again cannot help (acceptance/m5.md, note 3).
-    await expect(supabaseHistory(fakeDb({}, { message: 'gone', code: 'P0002' }).db).setBaseline('r')).rejects.toThrow('That run is no longer saved.');
-    await expect(supabaseHistory(fakeDb({}, { message: 'gone', hint: 'run-not-found' }).db).setBaseline('r')).rejects.toThrow('That run is no longer saved.');
+    await expect(supabaseHistory(fakeDb({}, { message: 'gone', code: 'P0002' }).db, 'u1').setBaseline('r')).rejects.toThrow('That run is no longer saved.');
+    await expect(supabaseHistory(fakeDb({}, { message: 'gone', hint: 'run-not-found' }).db, 'u1').setBaseline('r')).rejects.toThrow('That run is no longer saved.');
     await expect(memoryHistory().setBaseline('nope')).rejects.toThrow('That run is no longer saved.');
     // The memory store's lists carry no faults either.
     const m = memoryHistory();
@@ -294,11 +303,11 @@ describe('the store against the Data API (supabase-js), with a recording fake', 
 
   it('set_baseline is the database\'s function; a refusal says the cap\'s words or the general ones; a name taken meanwhile is used', async () => {
     const f = fakeDb();
-    await supabaseHistory(f.db).setBaseline('r9');
+    await supabaseHistory(f.db, 'u1').setBaseline('r9');
     expect(f.rpc).toHaveBeenCalledWith('set_baseline', { p_run_id: 'r9' });
-    await expect(supabaseHistory(fakeDb({}, { message: 'You can keep up to 20 documents.', hint: 'documents-cap' }).db).createDocument('x')).rejects.toThrow('You can keep up to 20 documents.');
-    await expect(supabaseHistory(fakeDb({}, { message: 'boom' }).db).documents(0)).rejects.toThrow('Could not load your documents. Try again.');
-    await expect(supabaseHistory(fakeDb({}, { message: 'no' }).db).setBaseline('r')).rejects.toThrow('Could not set the baseline. Try again.');
+    await expect(supabaseHistory(fakeDb({}, { message: 'You can keep up to 20 documents.', hint: 'documents-cap' }).db, 'u1').createDocument('x')).rejects.toThrow('You can keep up to 20 documents.');
+    await expect(supabaseHistory(fakeDb({}, { message: 'boom' }).db, 'u1').documents(0)).rejects.toThrow('Could not load your documents. Try again.');
+    await expect(supabaseHistory(fakeDb({}, { message: 'no' }).db, 'u1').setBaseline('r')).rejects.toThrow('Could not set the baseline. Try again.');
     // 23505 on insert: the person's own document of that name, found again.
     const g = fakeDb({ documents: [{ id: 'd7', name: 'A', created_at: 'x' }] });
     let first = true;
@@ -311,7 +320,7 @@ describe('the store against the Data API (supabase-js), with a recording fake', 
       }
       return q;
     };
-    expect(await supabaseHistory(g.db).createDocument('A')).toEqual({ id: 'd7', name: 'A', created_at: 'x' });
+    expect(await supabaseHistory(g.db, 'u1').createDocument('A')).toEqual({ id: 'd7', name: 'A', created_at: 'x' });
   });
 });
 
@@ -365,7 +374,7 @@ describe('AC-58: a document\'s runs and the Documents page', () => {
     expect(root.querySelector('.documents li')!.textContent).toContain(NO_RUNS);
     (root.querySelector('.documents button') as HTMLButtonElement).click();
     await until(() => root.querySelector('.document h3') !== null);
-    expect(root.querySelector('.document')!.textContent).toBe(`Empty one${NO_RUNS}`);
+    expect(root.querySelector('.document')!.textContent).toContain(`Empty one${NO_RUNS}`); expect(root.querySelector('.document .document-settings')).not.toBeNull();
   });
 
   it('lists documents 20 at a time with the notice for an older pair, and a document\'s runs newest first, 20 at a time', async () => {

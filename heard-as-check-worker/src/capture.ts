@@ -110,7 +110,10 @@ export function axRecord(page: number, node: AxNode, owns?: string[]): string {
   if (node.ignored) out.g = 1;
   out.c = node.childIds ?? [];
   const props: Record<string, unknown> = {};
-  for (const p of node.properties ?? []) if (KEPT_PROPERTIES.has(p.name) && p.value?.value !== undefined) props[p.name] = p.value.value;
+  // The page's own address (the root's url) is the job's loopback server and its secret prefix: never returned
+  // (acceptance/m2.md, the observation for M6). A link's url is its own (D-19), kept.
+  const root = out.r === 'RootWebArea';
+  for (const p of node.properties ?? []) if (KEPT_PROPERTIES.has(p.name) && p.value?.value !== undefined && !(root && p.name === 'url')) props[p.name] = p.value.value;
   if (Object.keys(props).length) out.pr = props;
   if (owns && owns.length) out.owns = owns;
   return JSON.stringify(out);

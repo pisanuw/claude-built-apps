@@ -4,12 +4,14 @@
  * the baseline. Nothing is written until the person chooses "Save to history"
  * and names the document (AC-57). Every message is text. DECISIONS.md D-125.
  */
-import { checkName, compareRuns, describeRuns, MAX_NAME, PAGE_SIZE, runInput, savedFaults, transcriptBody, viewerNotice, type Comparison, type DocumentRow, type RunRow, type SavedFault } from '../core/history';
+import { checkName, compareRuns, describeRuns, KEPT_RUNS, MAX_NAME, MAX_TEXT_BYTES, PAGE_SIZE, runInput, savedFaults, textBytes, transcriptBody, viewerNotice, type Comparison, type DocumentRow, type RunRow, type SavedFault } from '../core/history';
 import { diff, hunks } from '../core/diff';
 import { FAULT_CLASSES } from '../core/faults';
 import type { ResultObject } from '../core/report';
 import { PINNED_SINCE, PINNED_VIEWER } from '../core/viewer';
-import { HISTORY_FAILED, HistoryError, RUN_GONE, type HistoryStore } from '../lib/history';
+import { HISTORY_FAILED, HistoryError, RUN_GONE, SIGN_IN_AGAIN, TEXT_TOO_LONG, TextRefused, type HistoryStore } from '../lib/history';
+import { SESSION_ENDED } from '../core/text';
+import { sha256Hex } from '../lib/sha256';
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
   const e = doc.createElement(tag);
@@ -22,10 +24,26 @@ function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs:
 export const NO_DOCUMENTS = 'No documents yet. Check a PDF and save it.';
 export const NO_RUNS = 'No runs yet. Check a PDF and save it here.';
 
-/** The sha256 of a text, in hex (Web Crypto in the page and in Node). */
-export async function sha256Hex(text: string): Promise<string> {
-  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+export { sha256Hex } from '../lib/sha256';
+
+/**
+ * A list's error state (SPEC section 4; AC-74): the words, and a way forward. "Try again" reloads the list;
+ * an ended session has none, since signing in again (at the top right) is the way forward and the words say so.
+ */
+export function failed(doc: Document, words: string, retry: () => void, focusAfter?: HTMLElement): HTMLElement {
+  const box = el(doc, 'div', { class: 'failed' });
+  box.append(el(doc, 'p', { class: 'notice error', role: 'alert' }, words));
+  if (words !== SIGN_IN_AGAIN) {
+    const again = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Try again');
+    again.addEventListener('click', () => {
+      // The retry replaces this box: the focus first goes to an element that stays (the card's summary), so a
+      // keyboard or screen-reader user keeps their place (R7.1-2, the class of R5.3-2).
+      if (focusAfter && doc.activeElement === again) focusAfter.focus();
+      retry();
+    });
+    box.append(again);
+  }
+  return box;
 }
 
 const message = (e: unknown, general: string) => (e instanceof HistoryError ? e.message : general);
@@ -70,23 +88,40 @@ export function saveForm(doc: Document, result: ResultObject, deps: SaveDeps): H
     status.textContent = 'Saving…';
     void (async () => {
       try {
-        const sha = await sha256Hex(transcriptBody(result));
+        const body = transcriptBody(result);
+        const sha = await sha256Hex(body);
         if (deps.current && !deps.current()) return;
         const gone = () => deps.current !== undefined && !deps.current();
         let found = await deps.store.findDocument(checked.name);
         if (gone()) return;
         found ??= await deps.store.createDocument(checked.name);
         if (gone()) return;
-        await deps.store.addRun(runInput(result, found.id, sha));
+        // The text goes with the run only when the document keeps it (AC-61), and only up to 1 MB: past that the
+        // run is saved without it, and the page says so (the column refuses it, AC-9).
+        const run = runInput(result, found.id, sha);
+        let tooLong = found.keep_text === true && textBytes(body) > MAX_TEXT_BYTES;
+        if (found.keep_text && !tooLong) run.transcript = body;
+        try {
+          await deps.store.addRun(run);
+        } catch (e) {
+          // The database counts the text over 1 MB where the page did not: the run is sent again without it, as the words say.
+          if (!(e instanceof TextRefused) || run.transcript === undefined) throw e;
+          if (gone()) return;
+          delete run.transcript;
+          tooLong = true;
+          await deps.store.addRun(run);
+        }
         form.hidden = true;
         // The same result can go to another document too (R5.1-6).
         open.textContent = 'Save to another document';
         open.hidden = false;
         input.value = '';
-        status.textContent = s.kept < s.of ? `Saved to "${found.name}" (the first ${s.kept} of ${s.of} faults).` : `Saved to "${found.name}".`;
+        status.textContent = (s.kept < s.of ? `Saved to "${found.name}" (the first ${s.kept} of ${s.of} faults).` : `Saved to "${found.name}".`) + (tooLong ? ` ${TEXT_TOO_LONG}` : '');
         deps.onSaved?.(found);
       } catch (err) {
-        status.textContent = message(err, 'Could not save this run. Try again.');
+        // An ended session says that the result stays on the page (SPEC section 4, Result).
+        const words = message(err, 'Could not save this run. Try again.');
+        status.textContent = words === SIGN_IN_AGAIN ? SESSION_ENDED : words;
       } finally {
         busy = false;
         submit.disabled = false;
@@ -96,8 +131,12 @@ export function saveForm(doc: Document, result: ResultObject, deps: SaveDeps): H
   return box;
 }
 
-/** "Your documents": the Documents page and, below it, one document's page. Loads only when opened. */
-export function documentsCard(doc: Document, store: HistoryStore, current: () => boolean = () => true): { el: HTMLElement; refresh: () => void } {
+/**
+ * "Your documents": the Documents page and, below it, one document's page. Loads when opened, or at once with
+ * `preload` (the page does, at sign-in): the list is then drawn inside the closed card before the person opens
+ * it, so opening it moves the cards below only in the instant of the click (AC-71, Manager's M7 REJECT, D-155).
+ */
+export function documentsCard(doc: Document, store: HistoryStore, current: () => boolean = () => true, opts: { preload?: boolean } = {}): { el: HTMLElement; refresh: () => void; reset: () => void } {
   const card = el(doc, 'details', { class: 'card history' });
   const summary = el(doc, 'summary', {}, 'Your documents');
   const body = el(doc, 'div', {});
@@ -109,11 +148,13 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
   let open: { d: DocumentRow; page: number } | null = null;
   const chosen = new Map<string, RunRow>();
   let opening = 0;
+  // Only the latest comparison draws, and only on the page that is still shown (R5.3-3, D-137).
+  const comparing = { n: 0 };
 
-  const load = async () => {
+  // `quiet`: a list already drawn stays until the new one is ready (a refresh after a save), so nothing jumps meanwhile.
+  const load = async (quiet = false) => {
     loaded = true;
-    const placeholder = el(doc, 'p', { class: 'muted', role: 'status' }, 'Loading your documents…');
-    body.replaceChildren(placeholder);
+    if (!quiet || !body.querySelector('.documents')) body.replaceChildren(el(doc, 'p', { class: 'muted', role: 'status' }, 'Loading your documents…'));
     try {
       const got = await store.documents(page);
       if (!current()) return;
@@ -146,7 +187,7 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
       }), docView);
       body.replaceChildren(frag);
     } catch (e) {
-      if (current()) body.replaceChildren(el(doc, 'p', { class: 'notice error', role: 'alert' }, message(e, HISTORY_FAILED)));
+      if (current()) body.replaceChildren(failed(doc, message(e, HISTORY_FAILED), () => void load(), summary));
     }
   };
 
@@ -168,6 +209,7 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
   const openDocument = async (d: DocumentRow, runPage = 0, focus = true) => {
     // Only the latest call draws: an earlier answer that arrives late is dropped (R5.2-3, D-130).
     const n = ++opening;
+    comparing.n++;
     // Another document: the runs chosen for the last one are dropped.
     if (open?.d.id !== d.id) chosen.clear();
     open = { d, page: runPage };
@@ -182,23 +224,45 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
         pager,
         current,
         chosen,
+        comparing,
+        changed: (next) => {
+          // Renamed: the list again, and this page under the new name; deleted: the list again, nothing open.
+          void load();
+          if (next) void openDocument(next, runPage, false);
+          else {
+            open = null;
+            chosen.clear();
+            opening++;
+            docView.replaceChildren(el(doc, 'p', { role: 'status', class: 'muted' }, 'The document and its runs are deleted.'));
+          }
+        },
       }));
       if (focus) (docView.querySelector('h3') as HTMLElement | null)?.focus();
     } catch (e) {
-      if (current() && n === opening) docView.replaceChildren(el(doc, 'p', { class: 'notice error', role: 'alert' }, message(e, HISTORY_FAILED)));
+      if (current() && n === opening) docView.replaceChildren(failed(doc, message(e, HISTORY_FAILED), () => void openDocument(d, runPage), summary));
     }
   };
 
   card.addEventListener('toggle', () => {
     if (card.open && !loaded) void load();
   });
+  if (opts.preload) void load();
   return {
     el: card,
     // After a save: the list again, and the open document's runs again, so the new run shows (R5.1-6).
     refresh: () => {
       if (!loaded) return;
-      void load();
+      void load(true);
       if (open) void openDocument(open.d, open.page, false);
+    },
+    // After "Delete all my data": nothing is open, the list shows its empty state (AC-62).
+    reset: () => {
+      open = null;
+      chosen.clear();
+      opening++;
+      comparing.n++;
+      docView.replaceChildren();
+      if (loaded) void load();
     },
   };
 }
@@ -211,9 +275,14 @@ interface DocDeps {
   current: () => boolean;
   /** The runs chosen for a comparison, kept across the document's pages (at most two). */
   chosen: Map<string, RunRow>;
+  /** The latest comparison's number (R5.3-3). */
+  comparing: { n: number };
+  /** After a rename (the new row) or a delete (null). */
+  changed: (next: DocumentRow | null) => void;
 }
 
 interface CompareDeps {
+  /** True while this comparison is the latest one asked for, on the page still shown (R5.3-3). */
   current: () => boolean;
   status: HTMLElement;
   out: HTMLElement;
@@ -245,12 +314,86 @@ async function compareTwo(doc: Document, store: HistoryStore, a: RunRow, b: RunR
   (out.querySelector('h4') as HTMLElement | null)?.focus();
 }
 
+/** Words of the document's settings (AC-61; SPEC section 4, Document: the switch, rename and delete). */
+export const KEEP_TEXT_LABEL = 'Keep transcript text';
+export const KEEP_TEXT_HINT = `From now on each saved run of this document keeps its transcript text (1 MB at most), for the latest ${KEPT_RUNS} runs. Turning it off removes the text of every run of this document.`;
+
+/** The switch "Keep transcript text", rename and delete, for one document. */
+function documentSettings(doc: Document, d: DocumentRow, store: HistoryStore, deps: DocDeps): HTMLElement {
+  const box = el(doc, 'div', { class: 'document-settings' });
+  const status = el(doc, 'p', { role: 'status', class: 'muted' });
+  const keepLabel = el(doc, 'label', { class: 'switch' });
+  const keep = el(doc, 'input', { type: 'checkbox', role: 'switch', 'aria-describedby': `keep-hint-${d.id}` });
+  keep.checked = d.keep_text === true;
+  keep.setAttribute('aria-checked', String(keep.checked));
+  keepLabel.append(keep, doc.createTextNode(` ${KEEP_TEXT_LABEL}`));
+  const hint = el(doc, 'p', { class: 'muted', id: `keep-hint-${d.id}` }, KEEP_TEXT_HINT);
+  keep.addEventListener('change', () => {
+    const on = keep.checked;
+    keep.disabled = true;
+    store.setKeepText(d.id, on).then(
+      () => {
+        if (!deps.current()) return;
+        d.keep_text = on;
+        keep.disabled = false;
+        keep.setAttribute('aria-checked', String(on));
+        status.textContent = on ? 'Transcript text is kept from the next saved run.' : 'Transcript text is not kept, and the text of every run of this document is removed.';
+      },
+      (e) => {
+        if (!deps.current()) return;
+        keep.checked = !on;
+        keep.disabled = false;
+        status.textContent = message(e, 'Could not change that setting. Try again.');
+      },
+    );
+  });
+
+  const rename = el(doc, 'details', { class: 'rename' });
+  rename.append(el(doc, 'summary', {}, 'Rename'));
+  const form = el(doc, 'form', {});
+  const nameLabel = el(doc, 'label', {});
+  const input = el(doc, 'input', { type: 'text', maxlength: String(MAX_NAME), autocomplete: 'off', required: '' });
+  input.value = d.name;
+  nameLabel.append(el(doc, 'span', {}, `New name (1 to ${MAX_NAME} characters)`), input);
+  form.append(nameLabel, el(doc, 'button', { type: 'submit', class: 'secondary' }, 'Rename'));
+  rename.append(form);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const checked = checkName(input.value);
+    if ('error' in checked) {
+      status.textContent = checked.error;
+      return;
+    }
+    store.renameDocument(d.id, checked.name).then(
+      (next) => deps.current() && deps.changed(next),
+      (err) => deps.current() && (status.textContent = message(err, 'Could not rename the document. Try again.')),
+    );
+  });
+
+  const del = el(doc, 'details', { class: 'delete-document' });
+  del.append(el(doc, 'summary', {}, 'Delete this document'));
+  const confirm = el(doc, 'button', { type: 'button', class: 'danger' }, `Delete "${d.name}" and all its runs`);
+  del.append(el(doc, 'p', {}, 'This cannot be undone.'), confirm);
+  confirm.addEventListener('click', () => {
+    confirm.disabled = true;
+    store.deleteDocument(d.id).then(
+      () => deps.current() && deps.changed(null),
+      (err) => {
+        confirm.disabled = false;
+        if (deps.current()) status.textContent = message(err, 'Could not delete the document. Try again.');
+      },
+    );
+  });
+  box.append(keepLabel, hint, rename, del, status);
+  return box;
+}
+
 /** One document's page (AC-58 to AC-60): its runs newest first, compare and baseline. */
 function documentPage(doc: Document, d: DocumentRow, got: { rows: RunRow[]; more: boolean; before: RunRow | null }, store: HistoryStore, deps: DocDeps): DocumentFragment {
   const frag = doc.createDocumentFragment();
   frag.append(el(doc, 'h3', { tabindex: '-1' }, d.name));
   if (!got.rows.length) {
-    frag.append(el(doc, 'p', {}, NO_RUNS));
+    frag.append(el(doc, 'p', {}, NO_RUNS), documentSettings(doc, d, store, deps));
     return frag;
   }
   const status = el(doc, 'p', { role: 'status', class: 'muted' });
@@ -266,14 +409,24 @@ function documentPage(doc: Document, d: DocumentRow, got: { rows: RunRow[]; more
     for (const box of ul.querySelectorAll<HTMLInputElement>('.compare-pick')) box.checked = picked.has(box.closest('li')!.dataset.run!);
     showCount();
   };
-  const cmp: CompareDeps = { current: deps.current, status, out, gone: (id) => {
-      picked.delete(id);
-      redraw();
-    },
+  // Each comparison takes the next number; its answer draws only while it is still the latest (R5.3-3).
+  const cmp = (): CompareDeps => {
+    const n = ++deps.comparing.n;
+    return {
+      current: () => deps.current() && n === deps.comparing.n,
+      status,
+      out,
+      gone: (id) => {
+        picked.delete(id);
+        redraw();
+      },
+    };
   };
   clear.addEventListener('click', () => {
     picked.clear();
-    status.textContent = '';
+    // Focus moves to a control that stays before this button hides itself, and the change is said (R5.3-2).
+    compare.focus();
+    status.textContent = 'No runs are chosen.';
     redraw();
   });
   const ul = el(doc, 'ul', { class: 'runs' });
@@ -314,6 +467,7 @@ function documentPage(doc: Document, d: DocumentRow, got: { rows: RunRow[]; more
       const withBase = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Compare with the baseline');
       withBase.addEventListener('click', () => {
         status.textContent = '';
+        const c = cmp();
         void (async () => {
           let b: RunRow | null;
           try {
@@ -322,12 +476,12 @@ function documentPage(doc: Document, d: DocumentRow, got: { rows: RunRow[]; more
             if (deps.current()) status.textContent = message(e, HISTORY_FAILED);
             return;
           }
-          if (!deps.current()) return;
+          if (!c.current()) return;
           if (!b) {
             status.textContent = 'This document has no baseline.';
             return;
           }
-          await compareTwo(doc, store, r, b, cmp);
+          await compareTwo(doc, store, r, b, c);
         })();
       });
       head.append(base, withBase);
@@ -345,12 +499,12 @@ function documentPage(doc: Document, d: DocumentRow, got: { rows: RunRow[]; more
     }
     const [a, b] = [...picked.values()];
     status.textContent = '';
-    void compareTwo(doc, store, a, b, cmp);
+    void compareTwo(doc, store, a, b, cmp());
   });
   const actions = el(doc, 'p', { class: 'history-actions' });
   showCount();
   actions.append(compare, doc.createTextNode(' '), count, doc.createTextNode(' '), clear);
-  frag.append(ul, deps.pager(got.more, deps.go, () => deps.page), actions, status, out);
+  frag.append(ul, deps.pager(got.more, deps.go, () => deps.page), actions, status, out, documentSettings(doc, d, store, deps));
   return frag;
 }
 

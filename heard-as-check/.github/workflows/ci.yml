@@ -1,0 +1,38 @@
+# CI for the standalone mirror of this app in the pisan-labs org.
+# GitHub ignores this file inside the monorepo (only the root .github runs
+# there); it becomes active when the mirror workflow puts this folder at the
+# root of pisan-labs/heard-as-check.
+#
+# The mirror holds this folder alone. The capture service
+# (heard-as-check-worker/, mounted in backend-hub/) and the platform stay in
+# the monorepo, so here:
+# - the typecheck uses tsconfig.mirror.json, which leaves out test/samples/
+#   and test/image/, whose files import the capture service's code;
+# - the build is `vite build` (in the monorepo `npm run build` also typechecks);
+# - the unit tests that read the platform's files (the theme switch's pins, the
+#   sign-in allow-list, the deploy's analytics tag) and the worker's pins skip
+#   themselves (they check for the folders), and the image tests
+#   (`npm run test:image`) are not run: they need backend-hub's Docker image.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npx tsc -p tsconfig.mirror.json --noEmit
+      - run: npm run coverage
+      - run: npx vite build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e

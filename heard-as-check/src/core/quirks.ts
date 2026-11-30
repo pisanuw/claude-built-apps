@@ -230,9 +230,15 @@ interface Context {
   intended: Intended;
   /** Per page, the file's own text in content order (strings the tree owns), whitespace collapsed. */
   drawn: Map<number, string>;
-  /** The elements that are not figures and whose ActualText replaces other text, by page and texts; and the pages with a spanning table (built once, so matching stays linear). */
+  /**
+   * The elements that are not figures and whose ActualText replaces other text, by page and texts; and the pages
+   * with a spanning table. Built once, and each ActualText element is keyed over its own text only when no
+   * ancestor has an ActualText (R5.3-1, D-131), so building and matching stay linear in the page's text.
+   */
   replaced?: Set<string>;
   spanning?: Set<number>;
+  /** How many elements were keyed (tests: nested ActualText keys only the outermost, R5.3-1). */
+  keyed?: number;
 }
 
 function spans(intended: Intended, table: Element): boolean {
@@ -253,19 +259,28 @@ function indexOf(ctx: Context): Required<Context> {
   if (!ctx.replaced || !ctx.spanning) {
     const replaced = new Set<string>();
     const spanning = new Set<number>();
+    // An element inside another element's ActualText is never read on its own: only the outermost is keyed (linear in the page's text).
+    const covered = new Set<string>();
+    let keyed = 0;
     for (const el of ctx.intended.elements) {
-      if (el.role !== 'Figure' && el.alt !== null && normalise(el.alt) !== normalise(el.stored)) {
+      const inside = el.parent !== null && covered.has(el.parent);
+      if (inside || (el.role !== 'Figure' && el.alt !== null)) covered.add(el.id);
+      if (!inside && el.role !== 'Figure' && el.alt !== null && normalise(el.alt) !== normalise(el.stored)) {
         // The whole element, and each difference the engine itself finds between its stored words and its ActualText,
         // so "Dr. Smith" for "Doctor Smith" matches as "Dr." / "Doctor" (R5.2-1, D-130).
         replaced.add(replacedKey(el.page, clip(normalise(el.stored)), clip(normalise(el.alt))));
         const hw = words(el.stored).map((text) => ({ text, page: el.page, line: el.stored, seg: 0 }));
         const iw = words(el.alt).map((text) => ({ text, page: el.page, unit: '', seg: 0 }));
-        for (const f of textDifferences(hw, iw, [], el.page)) if (f.class === 'heard-differs') replaced.add(replacedKey(el.page, f.heard, f.intended));
+        // A piece with an empty side ("" / "for" from "e.g." for "for example") is not keyed: it would set apart every
+        // lost "for" on the page, and CI passes a build on a quirk (R5.3-4, D-131). Such an element's other pieces still are.
+        for (const f of textDifferences(hw, iw, [], el.page)) if (f.class === 'heard-differs' && f.heard && f.intended) replaced.add(replacedKey(el.page, f.heard, f.intended));
+        keyed++;
       }
       if (el.role === 'Table' && !spanning.has(el.page) && spans(ctx.intended, el)) spanning.add(el.page);
     }
     ctx.replaced = replaced;
     ctx.spanning = spanning;
+    ctx.keyed = keyed;
   }
   return ctx as Required<Context>;
 }
@@ -346,7 +361,7 @@ export function applyQuirks(
     });
     for (const e of diffs) {
       const list = hits.get(e.id);
-      if (list?.length) quirks.push({ id: e.id, title: e.title, pattern: e.pattern, count: list.length, page: Math.min(...list.map((f) => f.page)), unit: 'difference' });
+      if (list?.length) quirks.push({ id: e.id, title: e.title, pattern: e.pattern, count: list.length, page: list.reduce((m, f) => Math.min(m, f.page), Infinity), unit: 'difference' });
     }
   }
   if (payload.tagged) {

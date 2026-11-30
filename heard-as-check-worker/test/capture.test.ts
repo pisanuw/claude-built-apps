@@ -263,6 +263,16 @@ describe('axRecord', () => {
     expect(JSON.parse(axRecord(1, { nodeId: '1' }))).toEqual({ p: 1, i: '1', r: null, c: [] });
     expect(JSON.parse(axRecord(1, { nodeId: '1', value: { value: 3 } })).v).toBe('3');
   });
+
+  it('never returns the root\'s url, the job\'s loopback page (acceptance/m2.md); a link keeps its own', () => {
+    const loop = 'http://127.0.0.1:38123/599cef27aa/capture.html?outputCap=20971520&maxPages=60';
+    const root = JSON.parse(axRecord(1, { nodeId: '1', role: { value: 'RootWebArea' }, name: { value: 'capture' }, properties: [{ name: 'url', value: { value: loop } }] }));
+    expect(root).toEqual({ p: 1, i: '1', r: 'RootWebArea', n: 'capture', c: [] });
+    expect(JSON.stringify(root)).not.toContain('127.0.0.1');
+    // The nearest case: a link's url, and the root's other kept property.
+    expect(JSON.parse(axRecord(1, { nodeId: '2', role: { value: 'link' }, properties: [{ name: 'url', value: { value: 'https://example.org/a' } }] })).pr).toEqual({ url: 'https://example.org/a' });
+    expect(JSON.parse(axRecord(1, { nodeId: '3', role: { value: 'RootWebArea' }, properties: [{ name: 'level', value: { value: 1 } }, { name: 'url', value: { value: loop } }] })).pr).toEqual({ level: 1 });
+  });
 });
 
 describe('the output (payloadVersion 1)', () => {
@@ -380,7 +390,15 @@ describe('the capture page (AC-15)', () => {
     expect(src).toMatch(/getDocument\(\{\s*url: 'job\.pdf',\s*\.\.\.OPTIONS,/);
     expect(src).toContain('getOperatorList({ annotationMode: pdfjsLib.AnnotationMode.DISABLE })');
     expect(src).toContain('PDFPageView.prototype._drawCanvas');
-    // Nothing from another host: every URL the page names is relative.
+    // Nothing from another host: every URL the page names is relative, in the page and in the module it imports (R2.F2-2).
     expect(src).not.toMatch(/https?:\/\//);
+    const runs = readFileSync(path.resolve(__dirname, '../static/runs.mjs'), 'utf8');
+    expect(src).toContain("from './runs.mjs'");
+    expect(runs).not.toMatch(/https?:\/\//);
+    // Another form of the same thing: a protocol-relative address, or an import from anywhere but a relative path.
+    for (const s of [src, runs]) {
+      expect(s).not.toMatch(/['"`]\/\/[a-z0-9]/i);
+      for (const m of s.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)) expect(m[1], m[1]).toMatch(/^\.\.?\//);
+    }
   });
 });

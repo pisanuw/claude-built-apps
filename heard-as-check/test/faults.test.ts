@@ -1088,24 +1088,26 @@ describe('the whole pass grows linearly with the input (compared at two sizes, n
   it('four times the paragraphs, each with a lost word and a word in another script, takes well under sixteen times as long', () => {
     // Every other paragraph loses a word in the heard text (one hunk each) and every third is Hebrew under English (a language fault each).
     const make = (n: number) => synthetic(n, (i) => (i % 3 ? `alpha ${i} beta` : `שלום ${i}`), (i) => (i % 3 ? (i % 2 ? `alpha ${i}` : `alpha ${i} beta`) : `שלום ${i}`), 50);
-    const best = (p: Payload) => {
-      let t = Infinity;
-      for (let k = 0; k < 3; k++) {
-        const s0 = performance.now();
-        findFaults(p);
-        t = Math.min(t, performance.now() - s0);
-      }
-      return t;
+    const once = (p: Payload) => {
+      const s0 = performance.now();
+      findFaults(p);
+      return performance.now() - s0;
     };
     const small = make(1200);
     const large = make(4800);
     const fs1 = findFaults(small).faults ?? [];
     expect(fs1.filter((f) => f.class === 'heard-differs').length).toBeGreaterThan(300);
     expect(fs1.filter((f) => f.class === 'language').length).toBeGreaterThan(300);
-    best(small);
     expect(findFaults(large).notes).toEqual([]);
-    const ratio = best(large) / best(small);
-    expect(ratio).toBeLessThan(8);
+    // Best of five, small and large in turn, so a burst of load on the host falls on both (Manager's M6 note 5).
+    // Linear is 4, quadratic 16: the bound of 10 tells them apart with room for a loaded host.
+    let s = Infinity;
+    let l = Infinity;
+    for (let k = 0; k < 5; k++) {
+      s = Math.min(s, once(small));
+      l = Math.min(l, once(large));
+    }
+    expect(l / s).toBeLessThan(10);
   }, 60_000);
 });
 

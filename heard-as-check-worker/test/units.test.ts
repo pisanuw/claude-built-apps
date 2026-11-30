@@ -263,12 +263,12 @@ describe('the job user\'s processes and files (AC-14)', () => {
         if (births-- > 0) add(100 + births);
       },
     });
-    expect(s).toEqual({ clear: true, killed: 3, passes: 4 });
+    expect(s).toEqual({ clear: true, killed: 3, passes: 4, alive: false });
     expect(calls).toEqual(['as 10002:10002', 'as 10002:10002', 'as 10002:10002', 'as 10002:10002']);
     // One that cannot be killed: not clear, after every pass, even with helpers that say they killed.
     add(50);
     const stuck = await stopUid(10002, 10002, { procRoot: root, pause: async () => undefined, killAs: () => 0, kill: () => { throw new Error('EPERM'); }, passes: 4 });
-    expect(stuck).toEqual({ clear: false, killed: 0, passes: 4 });
+    expect(stuck).toEqual({ clear: false, killed: 0, passes: 4, alive: true });
     await expect(stopUid(10001, 10001)).rejects.toThrow(/refusing/);
     await expect(stopUid(0, 0)).rejects.toThrow(/refusing/);
   });
@@ -277,32 +277,33 @@ describe('the job user\'s processes and files (AC-14)', () => {
     const empty = tmp();
     // The scans see nothing (a one-chain hopper between two forks), yet the helper must run, and its exit 0 is the proof.
     const calls: string[] = [];
-    expect(await stopUid(10002, 10002, { procRoot: empty, pause: async () => undefined, killAs: (u, g) => (calls.push(`as ${u}:${g}`), 0) })).toEqual({ clear: true, killed: 0, passes: 1 });
+    expect(await stopUid(10002, 10002, { procRoot: empty, pause: async () => undefined, killAs: (u, g) => (calls.push(`as ${u}:${g}`), 0) })).toEqual({ clear: true, killed: 0, passes: 1, alive: false });
     expect(calls).toEqual(['as 10002:10002']);
     // A helper that proves nothing: stopped or killed by the uid (null), could not become the job user (2), anything
     // but 0, or no helper at all. The empty scan then never counts, and the loop fails closed after its passes.
     for (const code of [null, 2, 1, 126, 255]) {
       let n = 0;
       const r = await stopUid(10002, 10002, { procRoot: empty, pause: async () => undefined, killAs: () => (n++, code), passes: 5 });
-      expect(r, `helper exit ${code}`).toEqual({ clear: false, killed: 0, passes: 5 });
+      // Nothing of the uid alive, only the helper's proof missing: alive false, so health names the helper (R2.F-1).
+      expect(r, `helper exit ${code}`).toEqual({ clear: false, killed: 0, passes: 5, alive: false });
       expect(n).toBe(5);
     }
     const thrown = await stopUid(10002, 10002, { procRoot: empty, pause: async () => undefined, killAs: () => { throw new Error('no perl'); }, passes: 3 });
-    expect(thrown).toEqual({ clear: false, killed: 0, passes: 3 });
+    expect(thrown).toEqual({ clear: false, killed: 0, passes: 3, alive: false });
     // A helper the uid stopped once, then one that ran: clear at the second pass.
     const codes: (number | null)[] = [null, 0];
-    expect(await stopUid(10002, 10002, { procRoot: empty, pause: async () => undefined, killAs: async () => codes.shift() ?? null })).toEqual({ clear: true, killed: 0, passes: 2 });
+    expect(await stopUid(10002, 10002, { procRoot: empty, pause: async () => undefined, killAs: async () => codes.shift() ?? null })).toEqual({ clear: true, killed: 0, passes: 2, alive: false });
     // The case the old code got right: a live process the helper kills is gone at the scan that follows it.
     const root = tmp();
     mkdirSync(path.join(root, '60'));
     writeFileSync(path.join(root, '60', 'status'), 'State:\tS\nUid:\t10002\t10002\t10002\t10002\n');
     const byHelper = await stopUid(10002, 10002, { procRoot: root, pause: async () => undefined, killAs: () => (rmSync(path.join(root, '60'), { recursive: true }), 0), kill: () => { throw new Error('never'); } });
-    expect(byHelper).toEqual({ clear: true, killed: 0, passes: 1 });
+    expect(byHelper).toEqual({ clear: true, killed: 0, passes: 1, alive: false });
     // A live process with a helper that proves nothing is killed by pid as root, and still not clear without proof.
     mkdirSync(path.join(root, '61'));
     writeFileSync(path.join(root, '61', 'status'), 'State:\tS\nUid:\t10002\t10002\t10002\t10002\n');
     const byRoot = await stopUid(10002, 10002, { procRoot: root, pause: async () => undefined, killAs: () => 2, kill: (pid) => rmSync(path.join(root, String(pid)), { recursive: true }), passes: 3 });
-    expect(byRoot).toEqual({ clear: false, killed: 1, passes: 3 });
+    expect(byRoot).toEqual({ clear: false, killed: 1, passes: 3, alive: false });
   });
 
   it('kills as the job user with a Perl helper that drops privileges itself, from an empty environment, asynchronously and limited in time; never as root or the checker\'s user (R2.2-3, R2.3-1)', async () => {
@@ -371,7 +372,7 @@ describe('the job user\'s processes and files (AC-14)', () => {
       expect(await victimGone).toBe('SIGKILL');
       expect(bystander.exitCode).toBeNull();
       expect(liveProcessesOf(uid + 1)).toHaveLength(1);
-      expect(await stopUid(uid, uid)).toEqual({ clear: true, killed: 0, passes: 1 });
+      expect(await stopUid(uid, uid)).toEqual({ clear: true, killed: 0, passes: 1, alive: false });
     } finally {
       victim.kill('SIGKILL');
       bystander.kill('SIGKILL');

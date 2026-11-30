@@ -21,6 +21,15 @@ export function tagName(t) {
 }
 
 /**
+ * A BMC tag: only its Name object (R2.F2-1). A string operand, as in the
+ * malformed `(Artifact) BMC`, is no tag for pdf.js either, which then reads
+ * the text aloud; taking it as one would hide that text from the reading.
+ */
+export function bmcTag(t) {
+  return t && typeof t === 'object' && typeof t.name === 'string' ? t.name : null;
+}
+
+/**
  * Emits one run for each show-text operator of `ops` (pdf.js's operator list:
  * fnArray and argsArray), page `p`, with `O` pdf.js's OPS. A run is
  * { p, mcid, tag, tags, text }: `mcid` and `tag` from the innermost marked
@@ -33,7 +42,7 @@ export function readRuns(ops, O, p, emit) {
     const fn = ops.fnArray[i];
     const a = ops.argsArray[i] || [];
     if (fn === O.beginMarkedContentProps) stack.push({ tag: tagName(a[0]), mcid: Number.isInteger(a[1]) ? a[1] : null });
-    else if (fn === O.beginMarkedContent) stack.push({ tag: tagName(a[0]), mcid: null });
+    else if (fn === O.beginMarkedContent) stack.push({ tag: bmcTag(a[0]), mcid: null });
     else if (fn === O.endMarkedContent) stack.pop();
     else if (fn === O.showText || fn === O.showSpacedText || fn === O.nextLineShowText || fn === O.nextLineSetSpacingShowText) {
       const glyphs = (fn === O.nextLineSetSpacingShowText ? a[2] : a[0]) || [];
