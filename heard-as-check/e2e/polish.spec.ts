@@ -38,6 +38,8 @@ export async function smallControls(page: Page): Promise<string[]> {
       let box = e;
       if (e instanceof HTMLInputElement && (e.type === 'checkbox' || e.type === 'radio')) box = (e.closest('label') as HTMLElement | null) ?? e;
       const r = box.getBoundingClientRect();
+      // Off the screen sideways is unreachable on a phone, and the page's scrollWidth does not show a box past the left edge.
+      if (r.left < -0.5 || r.right > window.innerWidth + 0.5) out.push(`${e.tagName.toLowerCase()} "${(e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 40)}" off the screen: ${Math.round(r.left)} to ${Math.round(r.right)}`);
       if (r.width < 44 - 0.5 || r.height < 44 - 0.5) out.push(`${e.tagName.toLowerCase()}${e.className ? `.${String(e.className).split(' ')[0]}` : ''} "${(e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 40)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
     }
     return out;
@@ -202,3 +204,28 @@ test('AC-72: the main flow by keyboard alone: sign in, upload, result, Differenc
   await expect(result.locator('#panel-differences')).toBeFocused();
   await expect(result.locator('#panel-differences')).toContainText('Figure with no description (error), page 1');
 });
+
+// AC-73 with other fonts: a runner without the local fonts drew the name wider, the bar wrapped and the sign-in
+// panel hung off the left edge (CI on 04a5c8e). With a wide fallback font at 320 and 375 px, the bar keeps one row
+// and the panel, its field and its button are on the screen.
+for (const width of [320, 375]) {
+  test(`AC-73: at ${width} px with a wide font, the header keeps one row and the sign-in panel is on the screen`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await useFakes(page);
+    await page.goto('/');
+    await page.addStyleTag({ content: 'body, .top-bar h1 { font-family: "DejaVu Sans", Verdana, "Liberation Sans", sans-serif !important; letter-spacing: 0.03em; }' });
+    await page.getByRole('button', { name: 'Email code' }).click();
+    const bar = (await page.locator('header.top-bar').boundingBox())!;
+    const signin = (await page.locator('.hw-signin').boundingBox())!;
+    expect(signin.y).toBeLessThan(bar.y + 44);
+    for (const sel of ['.hw-signin-panel', '.hw-signin-panel input[type="email"]', '.hw-signin-panel button[type="submit"]']) {
+      const r = (await page.locator(sel).boundingBox())!;
+      expect(r.x, sel).toBeGreaterThanOrEqual(0);
+      expect(r.x + r.width, sel).toBeLessThanOrEqual(width);
+    }
+    expect(await smallControls(page)).toEqual([]);
+    await page.getByRole('textbox', { name: 'Email for a sign-in code' }).fill(ANN.email);
+    await page.getByRole('button', { name: 'Email me a sign-in code' }).click();
+    await expect(page.getByLabel('Sign-in code')).toBeVisible();
+  });
+}

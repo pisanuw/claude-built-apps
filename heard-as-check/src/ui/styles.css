@@ -74,7 +74,14 @@ a { color: var(--accent); }
 
 /* The top bar: the name at the left; the theme switch, then sign-in, at the right. */
 .top-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--line); }
-.top-bar h1 { margin: 0; font-size: 1.375rem; min-width: 0; overflow-wrap: anywhere; margin-right: auto; }
+.top-bar h1 { margin: 0; font-size: 1.375rem; min-width: 0; overflow-wrap: anywhere; margin-right: auto; flex: 1 1 0; }
+/* The name takes what the buttons leave, and wraps itself, so the bar's buttons never drop to a line of their own.
+   On a phone the sign-in panel hangs from the bar's right edge, not the buttons', so it stays on the screen
+   whatever the fonts' widths (CI on 04a5c8e: a wider font put it at x = -231 at 375 px). */
+@media (max-width: 639.98px) {
+  .top-bar { position: relative; }
+  .top-bar .hw-signin { position: static; }
+}
 .top-bar .hw-signin { flex: none; margin-left: 0; }
 /* The switch sits right beside the sign-in buttons, not midway (Manager, acceptance/m1.md: "For M7's polish"). */
 hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
