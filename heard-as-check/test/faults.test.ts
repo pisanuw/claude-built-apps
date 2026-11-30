@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import classes from '../src/core/data/fault-classes.json';
 import quirks from '../src/core/data/quirks.json';
 import { COMPARED_NOTE, diff, hunks, STEP_FACTOR } from '../src/core/diff';
-import { CLASS_ORDER, compareFaults, FAULT_CLASSES, faultKey, findFaults, FIRST_PAGE_TOO_LONG, alignNote, MARKED_CONTENT_READ, NO_TAGS_TO_COMPARE, storedVisually, STRUCTURE_TOO_DIFFERENT, tableProblem, TOO_DIFFERENT, type Fault } from '../src/core/faults';
+import { CLASS_ORDER, compareFaults, FAULT_CLASSES, faultKey, findFaults, FIRST_PAGE_TOO_LONG, alignNote, MARKED_CONTENT_READ, NO_TAGS_TO_COMPARE, NO_TREE_LANGUAGE, storedVisually, STRUCTURE_TOO_DIFFERENT, tableProblem, TOO_DIFFERENT, type Fault } from '../src/core/faults';
 import { ariaRole, buildIntended, headingLevel } from '../src/core/intended';
 import { buildResult } from '../src/core/report';
 import { checkPayload, type HeardRecord, type Payload, type Run, type StructNode } from '../src/core/payload';
@@ -27,7 +27,7 @@ describe('AC-37: the intended reading', () => {
   it('follows the structure tree in order, each element joined to its text', () => {
     const r = buildIntended(cap('basic'));
     expect(r.lines.map((l) => l.text)).toEqual([
-      'Document language: not declared',
+      'Language in the structure tree: none',
       'heading level 1: Quarterly sales',
       'paragraph: Sales by region for the third quarter.',
       'table, 3 rows, 2 columns',
@@ -774,13 +774,28 @@ describe('AC-44: language', () => {
     expect(only(cap('good-multilang'))).toEqual([]);
   });
 
-  it('with no language in the structure tree, compares with the document\'s main script (SI-6, D-85); an unknown language is not judged', () => {
+  it('CR-7: with no language in the structure tree there is none in force: no script is compared, no language fault, and "Not covered" says so (D-120); an unknown language is not judged', () => {
+    // lang-missing declares en in its catalog as well, which payloadVersion 1 does not carry: only the tree's lang counts.
+    expect(findFaults(cap('lang-missing')).notCovered).toEqual([]);
     const p = clone(cap('lang-missing'));
     const doc = p.structTrees[0].tree!.k[0] as StructNode;
     delete doc.lang;
-    expect(classesOf(only(p))).toEqual(['language']);
+    const f = findFaults(p);
+    expect(f.faults).toEqual([]);
+    expect(f.notCovered).toEqual([NO_TREE_LANGUAGE]);
+    expect(NO_TREE_LANGUAGE).toContain('the file declares no language in its structure tree');
+    // A span with its own lang under a tree that declares none is still judged against that lang.
+    const q = clone(cap('rtl-reversed'));
+    expect(findFaults(q).notCovered).toEqual([NO_TREE_LANGUAGE]);
+    q.runs.find((r) => r.text === 'םלוע םולש')!.text = 'Hello world';
+    expect(classesOf(only(q))).toContain('language');
+    // basic, roles and the untagged file: the same entry, and no language fault.
+    expect(findFaults(cap('basic')).notCovered).toEqual([NO_TREE_LANGUAGE]);
+    expect(classesOf(only(cap('roles')))).not.toContain('language');
+    expect(findFaults({ ...cap('basic'), tagged: false }).notCovered).toEqual([]);
     doc.lang = 'xx';
     expect(only(p)).toEqual([]);
+    expect(findFaults(p).notCovered).toEqual([]);
     expect(scriptsOfLanguage('sr-Latn')).toEqual(['Latin']);
     expect(scriptsOfLanguage('he')).toEqual(['Hebrew']);
     expect(scriptsOfLanguage('zz-Qaaa')).toBeNull();

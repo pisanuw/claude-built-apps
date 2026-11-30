@@ -31,7 +31,7 @@ test('AC-27: the three recorded examples, with no request to the capture service
     await expect(result.getByRole('tabpanel', { name: 'Transcript' }).locator('.transcript-note')).toHaveText(
       'On this viewer pair no tag is heard with its text: headings, list items and table cells are announced first, and their words follow as plain text. This is how the viewer reads the file, not a fault in it.',
     );
-    await expect(result.locator('.transcript li').first()).toContainText('Document language');
+    await expect(result.locator('.transcript li').first()).toContainText('Language in the structure tree');
   }
   await expect(page.locator('#result-area .transcript')).toContainText('figure, no description');
   expect([...new Set(asked)]).toEqual([own]);

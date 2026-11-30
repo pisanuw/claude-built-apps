@@ -1,4 +1,4 @@
-Document language: not declared
+Language in the structure tree: none
 Structure:
 heading level 1
 paragraph
@@ -9,5 +9,5 @@ A Hebrew greeting
 Hebrew in visual order, with ActualText in logical order on its paragraph.
 [language: he]
 שלום עולם
-[language: not declared]
+[language: none in the structure tree]
 End of the document.

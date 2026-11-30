@@ -32,12 +32,12 @@ describe('AC-34: the downloads', () => {
     expect(json.schema).toBe(1);
     expect(json.file).toEqual({ name: 'basic.pdf', sha256: payload.file.sha256, bytes: payload.file.bytes, pages: 1, pagesRead: 1 });
     const t = json.transcript as { lines: { n: number; page: number; text: string }[]; note: string };
-    expect(t.lines[0]).toEqual({ n: 1, page: 1, text: 'Document language: not declared' });
+    expect(t.lines[0]).toEqual({ n: 1, page: 1, text: 'Language in the structure tree: none' });
     expect(t.note).toBe(NO_TAG_TEXT_NOTE);
     // Milestone 5's parts are not built yet: null, never an empty list that would read as "none found" (D-65).
     for (const k of ['quirks', 'verdict', 'notCovered']) expect(json[k], k).toBeNull();
     // Milestone 4's: the intended reading, joined, and the faults (none on basic.pdf).
-    expect((json.intended as { text: string }[]).map((l) => l.text).slice(0, 3)).toEqual(['Document language: not declared', 'heading level 1: Quarterly sales', 'paragraph: Sales by region for the third quarter.']);
+    expect((json.intended as { text: string }[]).map((l) => l.text).slice(0, 3)).toEqual(['Language in the structure tree: none', 'heading level 1: Quarterly sales', 'paragraph: Sales by region for the third quarter.']);
     expect(json.faults).toEqual([]);
     expect(json.verapdf).toMatchObject({ profile: 'PDF/UA-1 validation profile', compliant: true, failedRules: 0 });
   });

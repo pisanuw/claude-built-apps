@@ -106,7 +106,7 @@ test('AC-35: more than 5000 lines are cut, each line shows its page, and Copy tr
   expect(copied).toHaveLength(1);
   const lines = copied[0].trimEnd().split('\n');
   expect(lines).toHaveLength(5001);
-  expect(lines[0]).toBe('p. 1  Document language: not declared');
+  expect(lines[0]).toBe('p. 1  Language in the structure tree: none');
   expect(lines[4999]).toBe('p. 1  line 4996');
   expect(lines[5000]).toBe('Transcript cut after 5000 lines of 6003.');
 });

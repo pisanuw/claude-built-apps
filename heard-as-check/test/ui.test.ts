@@ -127,7 +127,7 @@ describe('AC-13: the upload box and the raw reading', () => {
     expect(result.querySelector('.viewer')?.textContent).toBe('pdf.js 6.5.438 in Chromium 158.0.8127.36');
     expect(result.textContent).toContain(SIMULATED_LABEL);
     const lines = [...result.querySelectorAll('.transcript li .line')].map((l) => l.textContent);
-    expect(lines.slice(0, 3)).toEqual(['Document language: not declared', 'Structure:', 'heading level 1']);
+    expect(lines.slice(0, 3)).toEqual(['Language in the structure tree: none', 'Structure:', 'heading level 1']);
     expect(lines).toContain('Quarterly sales');
     expect(document.activeElement?.id).toBe('result-heading');
     // AC-36: the stage words in the live region, then the done sentence.
@@ -293,7 +293,7 @@ describe('AC-35: the transcript on screen', () => {
     await until(() => el.querySelector('.copy-status')?.textContent === 'Copied.');
     const copied = (copy.mock.calls[0] as unknown as [string])[0];
     expect(copied.split('\n').length).toBe(5000 + 2);
-    expect(copied.startsWith('p. 1  Document language: not declared\n')).toBe(true);
+    expect(copied.startsWith('p. 1  Language in the structure tree: none\n')).toBe(true);
     expect(copied).toContain(`p. 1  line 4996\nTranscript cut after 5000 lines of ${total}.\n`);
     expect(copied).not.toContain('line 4997');
   });

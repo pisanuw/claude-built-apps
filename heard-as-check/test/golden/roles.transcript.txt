@@ -1,4 +1,4 @@
-Document language: not declared
+Language in the structure tree: none
 Structure:
 heading level 1
 paragraph

@@ -19,7 +19,7 @@
  * Pure and deterministic; every walk uses an explicit stack.
  */
 import type { HeardRecord, Payload, Run, StructNode } from './payload';
-import { renderItem, structureItems, topLanguage, type Line, type Page, type StructItem } from './transcript';
+import { renderItem, startLine, structureItems, topLanguage, type Line, type Page, type StructItem } from './transcript';
 import { normalise, own, words as wordsOf } from './words';
 
 /** One structure element, as the fault classes need it. */
@@ -150,7 +150,7 @@ export function buildIntended(payload: Pick<Payload, 'structTrees' | 'runs'>): I
   const trees = [...payload.structTrees].sort((a, b) => a.p - b.p);
   const firstTree = trees.find((t) => t.p === 1)?.tree ?? trees[0]?.tree ?? null;
   const docLang = topLanguage(firstTree);
-  lines.push({ page: 1, text: `Document language: ${docLang ?? 'not declared'}` });
+  lines.push({ page: 1, text: startLine(docLang) });
   let heading: string | null = null;
   let counter = 0;
 

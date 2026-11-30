@@ -255,6 +255,16 @@ export function textLines(nodes: Page, root: string): string[] {
 
 const isElement = (k: StructNode | { t: string } | null): k is StructNode => k !== null && typeof (k as StructNode).r === 'string' && (k as { t?: unknown }).t === undefined;
 
+/**
+ * The Start line (SPEC section 4, CR-7): it says where the language was read.
+ * payloadVersion 1 carries each structure element's `lang` and not the
+ * catalog's `/Lang`, so the words claim nothing about the file as a whole.
+ */
+export const startLine = (lang: string | null): string => `Language in the structure tree: ${lang ?? 'none'}`;
+
+/** The closing language line's words when the structure tree declared no language before the span (CR-7). */
+export const NONE_IN_TREE = 'none in the structure tree';
+
 /** The language declared at the top of a structure tree: Root, then down through single grouping elements (Document, Part, Sect, Div, Art). */
 export function topLanguage(tree: StructNode | null): string | null {
   let n: StructNode | null = tree;
@@ -480,7 +490,7 @@ export function withLanguages(text: string[], spans: LangSpan[], runs: Run[], do
       continue;
     }
     before[f.line[found[0]]].push(`[language: ${s.lang}]`);
-    after[f.line[found[1] - 1]].unshift(`[language: ${s.previous ?? docLang ?? 'not declared'}]`);
+    after[f.line[found[1] - 1]].unshift(`[language: ${s.previous ?? docLang ?? NONE_IN_TREE}]`);
     cursor = found[0];
   }
   return { lines: text.flatMap((t, i) => [...before[i], t, ...after[i]]), unplaced };
@@ -506,7 +516,7 @@ export function buildTranscript(payload: Pick<Payload, 'heard' | 'structTrees' |
     else runsByPage.set(r.p, [r]);
   }
   const docLang = topLanguage(trees.get(1)?.tree ?? payload.structTrees[0]?.tree ?? null);
-  const texts: { page: number; text: string }[] = [{ page: 1, text: `Document language: ${docLang ?? 'not declared'}` }];
+  const texts: { page: number; text: string }[] = [{ page: 1, text: startLine(docLang) }];
   const pageCount = Math.max(payload.file.pagesRead, 0);
   let unplaced = 0;
   for (let p = 1; p <= pageCount; p++) {

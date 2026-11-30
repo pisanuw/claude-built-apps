@@ -67,7 +67,16 @@ export interface Findings {
   faults: Fault[] | null;
   /** Sentences about the comparison itself (a cut, a comparison that ran out of steps, no tags). */
   notes: string[];
+  /** What this file's check could not cover, for milestone 5's "Not covered" panel (AC-44, AC-56). */
+  notCovered: string[];
 }
+
+/**
+ * The "Not covered" entry when text has no language in force (AC-44, CR-7):
+ * the catalog's `/Lang` is not read on payloadVersion 1, so no script is
+ * compared with a language the structure tree does not declare.
+ */
+export const NO_TREE_LANGUAGE = 'The script of the text is not compared with a language: the file declares no language in its structure tree.';
 
 /** The note when there is nothing to compare. */
 export const NO_TAGS_TO_COMPARE = 'This PDF has no tags, so there is no intended reading to compare with what is heard.';
@@ -239,7 +248,8 @@ function lastWholePage(lists: readonly (readonly { page: number }[])[]): number 
 export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'runs' | 'file' | 'tagged' | 'structCut'>): Findings {
   const intended = buildIntended(payload);
   const notes: string[] = [];
-  if (!payload.tagged) return { intended, faults: null, notes };
+  const notCovered: string[] = [];
+  if (!payload.tagged) return { intended, faults: null, notes, notCovered };
   const heard = heardSide(payload);
   const faults: Fault[] = [];
 
@@ -407,7 +417,6 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
     }
     return false;
   };
-  const docScript = scriptOf(intended.words.map((w) => w.text).join(' '));
   const runsAt = new Map<string, Run[]>();
   for (const r of payload.runs) {
     if (r.mcid === null || isArtifact(r)) continue;
@@ -442,11 +451,13 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
         faults.push(fault('reversed-rtl', el.role, ownText(el), el.page, heardLineFor(el.page, text), text));
       }
     }
-    // language (AC-44): the text's script against the language in force (the structure tree's lang; D-85).
+    // language (AC-44): the text's script against the language in force, the structure tree's lang (D-85). With none
+    // in force nothing is compared, and "Not covered" says so (CR-7, D-120): the catalog's /Lang is not read.
     const direct = normalise(replaced ? (el.alt ?? '') : runsOf(el).map((r) => r.text).join(' '));
     if (direct) {
       const script = scriptOf(direct);
-      const expected = el.langInForce ? scriptsOfLanguage(el.langInForce) : docScript ? [docScript] : null;
+      if (script && !el.langInForce && !notCovered.includes(NO_TREE_LANGUAGE)) notCovered.push(NO_TREE_LANGUAGE);
+      const expected = el.langInForce ? scriptsOfLanguage(el.langInForce) : null;
       if (script && expected && !expected.includes(script)) {
         faults.push(fault('language', el.role, ownText(el), el.page, heardLineFor(el.page, direct), direct));
       }
@@ -478,7 +489,7 @@ export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'run
 
   const order = new Map(CLASS_ORDER.map((c, i) => [c, i]));
   const sorted = faults.map((f, i) => ({ f, i })).sort((x, y) => x.f.page - y.f.page || (x.f.kind === y.f.kind ? 0 : x.f.kind === 'file' ? -1 : 1) || order.get(x.f.class)! - order.get(y.f.class)! || x.i - y.i);
-  return { intended, faults: sorted.map((x) => x.f), notes: [...new Set(notes)] };
+  return { intended, faults: sorted.map((x) => x.f), notes: [...new Set(notes)], notCovered };
 }
 
 /** A list grouped by page, in its order. */

@@ -1,4 +1,4 @@
-Document language: en
+Language in the structure tree: en
 Structure:
 heading level 1
 table, 3 rows, 2 columns

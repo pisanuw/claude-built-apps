@@ -306,7 +306,7 @@ describe('languages', () => {
     ], 'en');
     // mcid 7 has no run at all: nothing to look for, so not counted.
     expect(r).toEqual({ lines: ['one', '[language: fr]', 'two', '[language: en]', 'three'], unplaced: 1 });
-    expect(withLanguages(['x'], [{ lang: 'fr', previous: null, mcids: [1] }], [{ p: 1, mcid: 1, tag: null, tags: [], text: 'x' }], null).lines).toEqual(['[language: fr]', 'x', '[language: not declared]']);
+    expect(withLanguages(['x'], [{ lang: 'fr', previous: null, mcids: [1] }], [{ p: 1, mcid: 1, tag: null, tags: [], text: 'x' }], null).lines).toEqual(['[language: fr]', 'x', '[language: none in the structure tree]']);
     expect(withLanguages(['x'], [], [], null)).toEqual({ lines: ['x'], unplaced: 0 });
     expect(unplacedNote(0)).toBeNull();
     expect(unplacedNote(1)).toMatch(/^The structure tree marks 1 change of language whose words were not found/);
@@ -426,7 +426,7 @@ describe('a capture with gaps', () => {
   it('still gives every page its two headings when a page has no heard records, and a root found without RootWebArea', () => {
     const p = capture('basic');
     const t = buildTranscript({ ...p, file: { ...p.file, pagesRead: 2 }, structTrees: [] });
-    expect(t.lines.map((l) => l.text).slice(0, 2)).toEqual(['Document language: not declared', 'Structure:']);
+    expect(t.lines.map((l) => l.text).slice(0, 2)).toEqual(['Language in the structure tree: none', 'Structure:']);
     expect(t.lines.filter((l) => l.page === 2).map((l) => l.text)).toEqual(['Structure:', 'Text:']);
     const noRoot = buildTranscript({ ...p, heard: [rec('x', 'generic', ['h']), rec('h', 'heading', [], { pr: { level: 1 } })] });
     expect(noRoot.lines.map((l) => l.text)).toContain('heading level 1');
