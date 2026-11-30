@@ -1,0 +1,13 @@
+Language in the structure tree: en
+Structure:
+heading level 1
+paragraph
+paragraph
+paragraph
+paragraph
+Text:
+Two columns
+The left column opens the text.
+It continues down the left side.
+The right column comes second.
+It ends the text on the right.

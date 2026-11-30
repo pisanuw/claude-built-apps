@@ -22,7 +22,9 @@ const M4_SET = ['good-lists', 'good-figures', 'good-multilang', 'order-swap', 'u
 const M4_FIX_SET = ['header-bdc', 'header-bmc'];
 /** Milestone 4's round-2 fixes: headings with no valid aria-level (R4.2-1, D-112). */
 const M4_FIX2_SET = ['heading-h', 'heading-deep'];
-const ALL = [...SPIKE_SET, ...M2_SET, ...M3_SET, ...M4_SET, ...M4_FIX_SET, ...M4_FIX2_SET];
+/** Milestone 5's controls that generate quirks.json, beside control-rowspan, basic and roles (AC-55). */
+const M5_SET = ['control-actualtext', 'control-order'];
+const ALL = [...SPIKE_SET, ...M2_SET, ...M3_SET, ...M4_SET, ...M4_FIX_SET, ...M4_FIX2_SET, ...M5_SET];
 const vera = JSON.parse(fs.readFileSync('test/fixtures/veraPDF.json', 'utf8')) as Record<string, { sha256: string; bytes: number; pages: number; mustPass: boolean; compliant: boolean; profile: string; verapdf: string; failedClauses: string[]; note?: string }>;
 
 let first: Made[];
@@ -33,7 +35,7 @@ beforeAll(() => {
 }, 120_000);
 
 describe('AC-3: the fixture generator', () => {
-  it('makes milestone 1\'s eight fixtures, the ones the spike uses, then milestone 2\'s, milestone 3\'s and milestone 4\'s', () => {
+  it('makes milestone 1\'s eight fixtures, the ones the spike uses, then milestone 2\'s to milestone 5\'s', () => {
     expect(FIXTURES.map((f) => f.name)).toEqual(ALL);
   });
 

@@ -979,6 +979,37 @@ export const FIXTURES: Fixture[] = [
     mustPass: false,
     doc: () => docEn('Deep headings', [...Array.from({ length: 11 }, (_, k) => H(k + 1, `Level ${k + 1}`)), P('End of the document.')]),
   },
+  // ---- Milestone 5: the controls that generate quirks.json (AC-55, section 4), beside control-rowspan, basic and roles.
+  // Each is a correct file: a reading difference found on it is the viewer's, not the file's.
+  {
+    // An abbreviation whose Span carries ActualText: a viewer that applies it is heard "Doctor", one that does not, "Dr.".
+    name: 'control-actualtext',
+    mustPass: true,
+    doc: () =>
+      docEn('ActualText control', [
+        H(1, 'An abbreviation with ActualText'),
+        { role: 'P', kids: [t('Please ask'), { role: 'Span', actualText: 'Doctor', kids: [t('Dr.')] }, t('Smith for the results.')] },
+        P('End of the document.'),
+      ]),
+  },
+  {
+    // Two columns, drawn and tagged in the same order (the first column, then the second): a viewer that reads the page
+    // by position rather than by the file's order would interleave them.
+    name: 'control-order',
+    mustPass: true,
+    doc: () =>
+      docEn(
+        'Reading order control',
+        [
+          H(1, 'Two columns'),
+          P('The left column opens the text.'),
+          P('It continues down the left side.'),
+          P('The right column comes second.'),
+          P('It ends the text on the right.'),
+        ],
+        { layout: { columns: 2 } },
+      ),
+  },
 ];
 
 function controlRowspan(): FixtureDoc {
