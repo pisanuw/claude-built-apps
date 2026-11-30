@@ -253,7 +253,7 @@ describe('AC-62: "Export my data" and "Delete all my data"', () => {
     expect(files[0].text).not.toContain(made.key);
     expect(files[0].text).not.toContain(k.hashes.get(made.row.id)!);
     expect(files[0].text).not.toContain('key_hash');
-    expect(card.querySelector('[role="status"]')!.textContent).toBe('Exported 1 documents, 1 runs and 1 API keys to heard-as-check-data.json.');
+    expect(card.querySelector('[role="status"]')!.textContent).toBe('Exported 1 document, 1 run and 1 API key to heard-as-check-data.json.');
   });
 
   it('deletes every row only after DELETE is typed; the account stays and the screens show their empty states', async () => {

@@ -11,6 +11,7 @@
  */
 import WORKFLOW from '../../public/ci/heard-as-check.yml?raw';
 import { DELETE_FAILED, DeleteStopped, EXPORT_FAILED, EXPORT_NAME, stoppedNotice, type DataStore, type DeleteStep } from '../lib/data';
+import { failed } from './history';
 import { checkLabel, KeyError, KEYS_FAILED, MAX_LABEL, type KeyRow, type KeysStore } from '../lib/keys';
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
@@ -26,6 +27,7 @@ export const SCRIPT_PATH = 'ci/heard-as-check-ci.mjs';
 export const WORKFLOW_PATH = 'ci/heard-as-check.yml';
 export { WORKFLOW };
 
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const when = (iso: string | null) => (iso ? `${iso.slice(0, 16).replace('T', ' ')} UTC` : 'never');
 const said = (e: unknown, general: string) => (e instanceof KeyError || (e instanceof Error && e.name === 'HistoryError') ? e.message : general);
 
@@ -64,7 +66,7 @@ export function keysCard(doc: Document, store: KeysStore, current: () => boolean
     try {
       rows = await store.list();
     } catch (e) {
-      if (current() && n === drawing) list.replaceChildren(el(doc, 'p', { class: 'notice error', role: 'alert' }, said(e, KEYS_FAILED)));
+      if (current() && n === drawing) list.replaceChildren(failed(doc, said(e, KEYS_FAILED), () => void draw()));
       return;
     }
     if (!current() || n !== drawing) return;
@@ -206,7 +208,7 @@ export function dataCard(doc: Document, store: DataStore, opts: DataCardOpts = {
         exportButton.disabled = false;
         if (!current()) return;
         download(EXPORT_NAME, `${JSON.stringify(file, null, 2)}\n`);
-        status.textContent = `Exported ${file.documents.length} documents, ${file.runs.length} runs and ${file.apiKeys.length} API keys to ${EXPORT_NAME}.`;
+        status.textContent = `Exported ${count(file.documents.length, 'document')}, ${count(file.runs.length, 'run')} and ${count(file.apiKeys.length, 'API key')} to ${EXPORT_NAME}.`;
       },
       (e) => {
         exportButton.disabled = false;

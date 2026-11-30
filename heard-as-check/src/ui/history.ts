@@ -26,6 +26,21 @@ export const NO_RUNS = 'No runs yet. Check a PDF and save it here.';
 
 export { sha256Hex } from '../lib/sha256';
 
+/**
+ * A list's error state (SPEC section 4; AC-74): the words, and a way forward. "Try again" reloads the list;
+ * an ended session has none, since signing in again (at the top right) is the way forward and the words say so.
+ */
+export function failed(doc: Document, words: string, retry: () => void): HTMLElement {
+  const box = el(doc, 'div', { class: 'failed' });
+  box.append(el(doc, 'p', { class: 'notice error', role: 'alert' }, words));
+  if (words !== SIGN_IN_AGAIN) {
+    const again = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Try again');
+    again.addEventListener('click', retry);
+    box.append(again);
+  }
+  return box;
+}
+
 const message = (e: unknown, general: string) => (e instanceof HistoryError ? e.message : general);
 
 export interface SaveDeps {
@@ -163,7 +178,7 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
       }), docView);
       body.replaceChildren(frag);
     } catch (e) {
-      if (current()) body.replaceChildren(el(doc, 'p', { class: 'notice error', role: 'alert' }, message(e, HISTORY_FAILED)));
+      if (current()) body.replaceChildren(failed(doc, message(e, HISTORY_FAILED), () => void load()));
     }
   };
 
@@ -215,7 +230,7 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
       }));
       if (focus) (docView.querySelector('h3') as HTMLElement | null)?.focus();
     } catch (e) {
-      if (current() && n === opening) docView.replaceChildren(el(doc, 'p', { class: 'notice error', role: 'alert' }, message(e, HISTORY_FAILED)));
+      if (current() && n === opening) docView.replaceChildren(failed(doc, message(e, HISTORY_FAILED), () => void openDocument(d, runPage)));
     }
   };
 
