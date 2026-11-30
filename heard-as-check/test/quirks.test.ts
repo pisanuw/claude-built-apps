@@ -359,23 +359,27 @@ describe('AC-55: "A link is heard by its URL", within its own boundary', () => {
 });
 
 describe('AC-55: matching stays linear (src/core/ runs on the hub from milestone 6)', () => {
-  it('four times the differences take well under sixteen times as long (best of three; D-93\'s growth test)', () => {
+  it('four times the differences take well under sixteen times as long (best of five, in turn; D-93\'s growth test)', () => {
     const p = cap('control-actualtext');
     const findings = findFaults(p);
     const f = findings.faults!.find((x) => x.class === 'heard-differs')!;
-    const time = (n: number) => {
-      const many = { ...findings, faults: Array.from({ length: n }, (_, k) => ({ ...f, heard: k % 2 ? f.heard : `word${k}` })) };
-      let best = Infinity;
-      for (let r = 0; r < 3; r++) {
-        const t0 = performance.now();
-        const out = applyQuirks(p, many);
-        best = Math.min(best, performance.now() - t0);
-        expect(out.faults!.filter((x) => x.quirk)).toHaveLength(Math.floor(n / 2));
-      }
-      return best;
+    const many = (n: number) => ({ ...findings, faults: Array.from({ length: n }, (_, k) => ({ ...f, heard: k % 2 ? f.heard : `word${k}` })) });
+    const once = (input: ReturnType<typeof many>, n: number) => {
+      const t0 = performance.now();
+      const out = applyQuirks(p, input);
+      const t = performance.now() - t0;
+      expect(out.faults!.filter((x) => x.quirk)).toHaveLength(Math.floor(n / 2));
+      return t;
     };
-    const small = time(2000);
-    const large = time(8000);
-    expect(large / Math.max(small, 0.5)).toBeLessThan(8);
-  });
+    const s2 = many(2000);
+    const s8 = many(8000);
+    // Best of five, small and large in turn, so a burst of load falls on both (Manager's M6 note 5); linear is 4, quadratic 16.
+    let small = Infinity;
+    let large = Infinity;
+    for (let r = 0; r < 5; r++) {
+      small = Math.min(small, once(s2, 2000));
+      large = Math.min(large, once(s8, 8000));
+    }
+    expect(large / Math.max(small, 0.5)).toBeLessThan(10);
+  }, 60_000);
 });

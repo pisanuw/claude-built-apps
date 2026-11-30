@@ -34,6 +34,8 @@ function fakeSupabase() {
     api_keys: [{ id: 'key-ann', user_id: USER.id, label: "Ann's repo key", prefix: 'hac_Ann1', key_hash: 'a'.repeat(64), created_at: '2026-11-30T09:00:00Z', last_used_at: null, revoked_at: null }],
   };
   const seen: { method: string; table: string; user: string | null }[] = [];
+  /** A DELETE of this table waits until `release` is called (a slow connection). */
+  const hold: { table: string | null; held: () => void; release: Promise<void> } = { table: null, held: () => {}, release: Promise.resolve() };
   const handle = async (route: Route) => {
     const req = route.request();
     const u = new URL(req.url());
@@ -78,11 +80,24 @@ function fakeSupabase() {
         const single = (req.headers().accept ?? '').includes('vnd.pgrst.object');
         return route.fulfill({ status: 201, json: single ? out : [out], headers });
       }
+      if (req.method() === 'DELETE') {
+        // Row level security: the token's own rows, and the request's eq filters.
+        const eq = [...u.searchParams.entries()].filter(([, v]) => v.startsWith('eq.'));
+        if (!eq.length && ![...u.searchParams.keys()].length) return route.fulfill({ status: 400, json: { code: '21000', message: 'DELETE requires a WHERE clause' }, headers });
+        if (hold.table === table) {
+          hold.table = null;
+          hold.held();
+          await hold.release;
+        }
+        // The token is read when the request is answered here, as the held request's was when it went out.
+        rows[table] = rows[table].filter((r) => !(r.user_id === user && eq.every(([k, v]) => String(r[k]) === v.slice(3))));
+        return route.fulfill({ status: 204, headers });
+      }
       return route.fulfill({ status: 204, headers });
     }
     return route.fulfill({ status: 200, json: null, headers });
   };
-  return { rows, seen, handle };
+  return { rows, seen, handle, hold };
 }
 
 test('AC-63: A signs out and B signs in on the same tab: nothing of A\'s documents, runs or key labels stays, and B\'s key is B\'s', async ({ page }) => {
@@ -137,4 +152,64 @@ test('AC-63: A signs out and B signs in on the same tab: nothing of A\'s documen
   const inserted = db.rows.api_keys[1];
   expect(inserted.key_hash).toMatch(/^[0-9a-f]{64}$/);
   expect(String(inserted.prefix)).toHaveLength(8);
+});
+
+async function bobSignsIn(page: import('@playwright/test').Page) {
+  await page.getByRole('button', { name: 'Email code' }).click();
+  await page.getByRole('textbox', { name: 'Email for a sign-in code' }).fill(BOB.email);
+  await page.getByRole('button', { name: 'Email me a sign-in code' }).click();
+  await expect(page.getByText(`We sent a 6-digit code to ${BOB.email}`)).toBeVisible();
+  await page.getByLabel('Sign-in code').fill('123456');
+  await expect(page.getByLabel('Sign-in code')).toHaveValue('123456');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('button', { name: /bob@example\.com/ })).toBeVisible();
+}
+
+test('R6.1-1 and AC-62: Ann\'s "Delete all my data", held on the way while Bob signs in on the tab, deletes nothing of Bob\'s', async ({ page }) => {
+  const db = fakeSupabase();
+  db.rows.documents.push({ id: 'doc-bob', user_id: BOB.id, name: "Bob's report", keep_text: false, created_at: '2026-11-30T09:30:00Z' });
+  db.rows.runs.push({ id: 'run-bob', user_id: BOB.id, document_id: 'doc-bob', created_at: '2026-11-30T09:30:00Z' });
+  db.rows.api_keys.push({ id: 'key-bob', user_id: BOB.id, label: "Bob's repo key", prefix: 'hac_Bob1', key_hash: 'b'.repeat(64), created_at: '2026-11-30T09:30:00Z', last_used_at: null, revoked_at: null });
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (db.hold.held = r));
+  db.hold.release = new Promise<void>((r) => (release = r));
+  db.hold.table = 'api_keys';
+  await signIn(page);
+  await page.route('https://auth.hintwise.org/**', db.handle);
+  await page.route(`${HUB}/**`, (r) => (r.request().method() === 'OPTIONS' ? r.fulfill({ status: 204, headers: CORS }) : r.fulfill({ json: HEALTH, headers: CORS })));
+  await page.goto('/');
+  const data = page.locator('details.data');
+  await data.locator('summary').click();
+  await data.getByLabel('Type DELETE to delete all your data').fill('DELETE');
+  await data.getByRole('button', { name: 'Delete all my data' }).click();
+  await held;
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await bobSignsIn(page);
+  release();
+  // The held delete was Ann's and named her; nothing more is sent once the person has changed.
+  await expect.poll(() => db.rows.api_keys.map((r) => r.label)).toEqual(["Bob's repo key"]);
+  await page.waitForTimeout(500);
+  const deletes = db.seen.filter((x) => x.method === 'DELETE');
+  expect(deletes).toEqual([{ method: 'DELETE', table: 'api_keys', user: USER.id }]);
+  expect(db.rows.documents.map((r) => r.id)).toEqual(['doc-ann', 'doc-bob']);
+  expect(db.rows.runs.map((r) => r.id)).toEqual(['run-bob']);
+  // Bob's page says nothing of Ann's delete.
+  await expect(page.locator('main')).not.toContainText('All your documents, runs and API keys are deleted.');
+});
+
+test('Manager\'s M6 note 1: with every screen open at 375 px, the page does not scroll sideways', async ({ page }) => {
+  const db = fakeSupabase();
+  await page.setViewportSize({ width: 375, height: 800 });
+  await signIn(page);
+  await page.route('https://auth.hintwise.org/**', db.handle);
+  await page.route(`${HUB}/**`, (r) => (r.request().method() === 'OPTIONS' ? r.fulfill({ status: 204, headers: CORS }) : r.fulfill({ json: HEALTH, headers: CORS })));
+  await page.goto('/');
+  for (const c of ['details.history', 'details.keys', 'details.data']) await page.locator(`${c} summary`).click();
+  // Every other one too ("What we keep", the how-to), as a person could open them.
+  await page.evaluate(() => document.querySelectorAll('details').forEach((d) => (d.open = true)));
+  await expect(page.locator('pre.workflow')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  // The workflow scrolls in its own box, which the keyboard reaches.
+  expect(await page.locator('pre.workflow').evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+  await expect(page.locator('pre.workflow')).toHaveAttribute('tabindex', '0');
 });

@@ -80,6 +80,8 @@ export interface CiOutcome {
 
 /** At most this many new faults are written out in the summary; the JSON has them all. */
 export const SUMMARY_FAULTS = 50;
+/** The summary's "intended" for a figure with no description. */
+export const MISSING_ALT_INTENDED = 'a description (Alt text or ActualText)';
 export const BASELINE_CREATED = 'Baseline created';
 
 /** Text for a Markdown line: one line, Markdown's own characters escaped (as the report's). */
@@ -121,7 +123,9 @@ export function ciAnswer(r: ResultObject, input: CiInput): CiResult {
     lines.push('', '#### New faults', '');
     for (const f of listed) {
       const q = (t: string) => (t ? `"${md(t)}"` : 'nothing');
-      lines.push(`- p. ${f.page}, ${md(FAULT_CLASSES[f.class]?.title ?? f.class)} (${f.severity}): heard ${q(f.heard)}; intended ${q(f.intended)}`);
+      // A figure with no description: what is intended is a description, not the words heard (Manager's M6 note 3).
+      const intended = f.class === 'missing-alt' ? MISSING_ALT_INTENDED : q(f.intended);
+      lines.push(`- p. ${f.page}, ${md(FAULT_CLASSES[f.class]?.title ?? f.class)} (${f.severity}): heard ${q(f.heard)}; intended ${intended}`);
     }
     if (c.new.length > listed.length) lines.push(`- and ${c.new.length - listed.length} more (see the JSON answer).`);
   }

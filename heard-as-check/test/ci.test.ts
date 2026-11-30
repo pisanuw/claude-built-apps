@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { BASELINE_CREATED, ciAnswer, ciCheck, fails, SUMMARY_FAULTS, viewerChangedLine, type CiBaseline } from '../src/core/ci';
+import { BASELINE_CREATED, MISSING_ALT_INTENDED, ciAnswer, ciCheck, fails, SUMMARY_FAULTS, viewerChangedLine, type CiBaseline } from '../src/core/ci';
 import { compareFaults } from '../src/core/faults';
 import { runInput, transcriptBody } from '../src/core/history';
 import { checkPayload } from '../src/core/payload';
@@ -48,6 +48,9 @@ describe('AC-67: the first run is the baseline; later runs fail only on a new co
     expect(bad.newFaults.map((f) => f.class)).toContain('missing-alt');
     expect(bad.summary).toContain('#### New faults');
     expect(bad.summary).toMatch(/Figure .*\(error\)/);
+    // The figure's line says what is intended, not the words heard twice (Manager's M6 note 3).
+    const line = bad.summary.split('\n').find((l) => /Figure .*\(error\)/.test(l))!;
+    expect(line).toContain(`heard "figure, no description"; intended ${MISSING_ALT_INTENDED}`);
     const same = ciCheck(text('good-table'), { document: 'report', failOn: 'error', baseline: base }, sha).result;
     expect(same).toMatchObject({ status: 'pass', baselineCreated: false, newFaults: [], fixed: 0 });
     expect(same.baseline).toMatchObject({ id: base.id, fileSha256: base.file_sha256 });

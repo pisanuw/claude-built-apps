@@ -61,6 +61,16 @@ export class HistoryError extends Error {
   override name = 'HistoryError';
 }
 
+/** Said when the database refused a run for its text (over 1 MB as it counts it): nothing was saved. */
+export const TEXT_REFUSED = 'This run was not saved: its transcript is over 1 MB. Try again.';
+/** The database refused the whole insert for its text (23514 on `transcript`): the save form sends it again without the text. */
+export class TextRefused extends HistoryError {
+  override name = 'TextRefused';
+  constructor() {
+    super(TEXT_REFUSED);
+  }
+}
+
 export interface PgError {
   message: string;
   hint?: string | null;
@@ -71,7 +81,8 @@ export interface PgError {
 export function refusal(e: PgError | null, general: string): HistoryError {
   if (e && (e.hint === 'documents-cap' || /up to 20 documents/.test(e.message))) return new HistoryError('You can keep up to 20 documents.');
   // A text over 1 MB (the column's check, AC-9): said plainly (AC-61).
-  if (e && e.code === '23514' && /transcript/.test(e.message)) return new HistoryError(TEXT_TOO_LONG);
+  // The insert was refused as a whole, so the words say nothing was saved (Manager's M6 note 2); the form retries without the text.
+  if (e && e.code === '23514' && /transcript/.test(e.message)) return new TextRefused();
   // set_baseline on a run that is gone (trimmed, or deleted in another tab): trying again cannot help (acceptance/m5.md, note 3).
   if (e && (e.hint === 'run-not-found' || e.code === 'P0002')) return new HistoryError(RUN_GONE);
   return new HistoryError(general);
@@ -216,7 +227,7 @@ export function memoryHistory(now: () => Date = () => new Date()): MemoryHistory
       const doc = docs.find((d) => d.id === input.document_id);
       if (!doc) throw new HistoryError(SAVE_FAILED);
       // The column's check, and the trigger that keeps text only when the document does (migration 0001).
-      if (input.transcript && textBytes(input.transcript) > MAX_TEXT_BYTES) throw new HistoryError(TEXT_TOO_LONG);
+      if (input.transcript && textBytes(input.transcript) > MAX_TEXT_BYTES) throw new TextRefused();
       const first = !runs.some((r) => r.document_id === input.document_id && r.is_baseline);
       const { transcript, ...rest } = structuredClone(input);
       const r = { ...rest, id: uuid(), created_at: stamp(), is_baseline: first, seq: ++seq, transcript: doc.keep_text ? (transcript ?? null) : null };

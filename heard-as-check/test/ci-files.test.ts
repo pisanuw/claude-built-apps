@@ -7,6 +7,7 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any -- parsed YAML is untyped */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,6 +38,24 @@ describe('AC-69: the sample workflow', () => {
     expect(job['runs-on']).toBe('ubuntu-latest');
     for (const s of job.steps as Record<string, unknown>[]) expect(typeof s.run === 'string' || typeof s.uses === 'string', JSON.stringify(s)).toBe(true);
     expect(wf.permissions).toEqual({ contents: 'read', 'pull-requests': 'write' });
+  });
+
+  it('pins the script by its sha256 and keeps no token on disk (R6.1-4)', () => {
+    const wf = parse(WORKFLOW) as Record<string, any>;
+    const steps = (Object.values(wf.jobs)[0] as Record<string, any>).steps as Record<string, any>[];
+    const checkout = steps.find((s) => String(s.uses).startsWith('actions/checkout@'))!;
+    expect(checkout.with).toEqual({ 'persist-credentials': false });
+    const fetchStep = steps.find((s) => s.name === 'Fetch the Heard-As Check script')!;
+    const sha = createHash('sha256').update(fs.readFileSync('public/ci/heard-as-check-ci.mjs')).digest('hex');
+    // The checksum is the served script's: a change of the script without its workflow fails here.
+    expect(fetchStep.run).toContain(`echo "${sha}  heard-as-check-ci.mjs" | sha256sum -c -`);
+    // The check comes right after the download, before anything runs the file.
+    const lines = (fetchStep.run as string).trim().split('\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^curl -fsSL -o heard-as-check-ci\.mjs https:\/\/heard-as-check\.hintwise\.org\/ci\/heard-as-check-ci\.mjs$/);
+    expect(steps.findIndex((s) => s === fetchStep)).toBeLessThan(steps.findIndex((s) => s.id === 'check'));
+    expect(readme).toContain('vendor the script');
+    expect(readme).toMatch(/fork\s+gets no repository secrets/);
   });
 
   it('reads the key from the secret, runs the script on a small set of PDFs, shows exit 2, posts the summary with GITHUB_TOKEN', () => {

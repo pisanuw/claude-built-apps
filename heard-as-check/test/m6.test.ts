@@ -13,7 +13,7 @@ import { buildResult } from '../src/core/report';
 import { buildTranscript } from '../src/core/transcript';
 import { MAX_TEXT_BYTES, runInput, transcriptBody, type RunRow } from '../src/core/history';
 import type { AuthClient } from '../src/lib/auth';
-import { memoryHistory, refusal, supabaseHistory, TEXT_TOO_LONG, type Db, type HistoryStore } from '../src/lib/history';
+import { memoryHistory, refusal, supabaseHistory, TEXT_REFUSED, TEXT_TOO_LONG, TextRefused, type Db, type HistoryStore } from '../src/lib/history';
 import { KEY_COLUMNS, KEY_PATTERN, KEY_PERSON_CHANGED, KEYS_CAP, KEYS_TOTAL_CAP, keyRefusal, memoryKeys, newKey, supabaseKeys } from '../src/lib/keys';
 import { DELETE_STOPPED, EXPORT_PAGE, memoryData, supabaseData } from '../src/lib/data';
 import { sha256Hex } from '../src/lib/sha256';
@@ -70,7 +70,7 @@ async function save(store: HistoryStore, name: string, r = resultOf('no-alt')) {
   (box.querySelector('button') as HTMLButtonElement).click();
   (box.querySelector('input') as HTMLInputElement).value = name;
   submit(box.querySelector('form'));
-  await until(() => /Saved to|Could not|You can keep|over 1 MB/.test(box.querySelector('[role="status"]')!.textContent ?? ''));
+  await until(() => /Saved to|Could not|You can keep|over 1 MB|not saved/.test(box.querySelector('[role="status"]')!.textContent ?? ''));
   const said = box.querySelector('[role="status"]')!.textContent;
   box.remove();
   return said;
@@ -115,6 +115,34 @@ describe('AC-61: "Keep transcript text"', () => {
     expect(store.dump().runs.at(-1)!.transcript).toBe(transcriptBody(r));
   });
 
+  it('a text the database refuses (23514) is sent again without it, and the words are true; other refusals are not retried', async () => {
+    const store = memoryHistory();
+    const d = await store.createDocument('Edge');
+    await store.setKeepText(d.id, true);
+    const add = store.addRun.bind(store);
+    const sent: (string | null | undefined)[] = [];
+    store.addRun = async (run) => {
+      sent.push(run.transcript);
+      if (run.transcript !== undefined) throw new TextRefused();
+      return add(run);
+    };
+    expect(await save(store, 'Edge')).toBe(`Saved to "Edge". ${TEXT_TOO_LONG}`);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toBeTypeOf('string');
+    expect(sent[1]).toBeUndefined();
+    expect(store.dump().runs).toHaveLength(1);
+    expect(store.dump().runs[0].transcript).toBeNull();
+    // Refused without any text to drop: said as it is, nothing sent again.
+    sent.length = 0;
+    await store.setKeepText(d.id, false);
+    store.addRun = async (run) => {
+      sent.push(run.transcript);
+      throw new TextRefused();
+    };
+    expect(await save(store, 'Edge')).toBe(TEXT_REFUSED);
+    expect(sent).toEqual([undefined]);
+  });
+
   it('a text over 1 MB saves the run without it and says so; the 21st document is refused in plain words', async () => {
     const store = memoryHistory();
     const d = await store.createDocument('Big');
@@ -127,7 +155,8 @@ describe('AC-61: "Keep transcript text"', () => {
     for (let i = 1; i < 20; i++) await store.createDocument(`D${i}`);
     expect(await save(store, 'The 21st')).toBe('You can keep up to 20 documents.');
     // The database's own words for both refusals (AC-9).
-    expect(refusal({ message: 'new row for relation "runs" violates check constraint "runs_transcript_check"', code: '23514' }, 'x').message).toBe(TEXT_TOO_LONG);
+    // A 23514 refused the whole insert: its words say nothing was saved (Manager's M6 note 2).
+    expect(refusal({ message: 'new row for relation "runs" violates check constraint "runs_transcript_check"', code: '23514' }, 'x').message).toBe(TEXT_REFUSED);
     expect(refusal({ message: 'You can keep up to 20 documents.', hint: 'documents-cap', code: 'P0001' }, 'x').message).toBe('You can keep up to 20 documents.');
     // Another check violation is not said as the text's.
     expect(refusal({ message: 'violates check constraint "runs_faults_check"', code: '23514' }, 'general').message).toBe('general');

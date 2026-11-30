@@ -36,9 +36,11 @@
 #
 # Milestone 6 (2026-11-30): a hub release (the CI routes, with src/core/ built
 # into backend-hub's image: from now on src/core/** is in its build filter, so a
-# change there redeploys the hub). The page's part (keep text, export and
-# delete, the keys screen, /ci/) deploys with milestone 7, a day after the hub;
-# no new migration (0001 holds keep_text, api_keys and the ci_* functions).
+# change there redeploys the hub). This file changes in the same push, so
+# merging milestone 6 to main deploys the page with the hub: keep text, export
+# and delete, the keys screen and /ci/ go out together with the CI routes (the
+# owner's combined release). No new migration (0001 holds keep_text, api_keys
+# and the ci_* functions).
 
 provider: netlify
 projectName: heard-as-check

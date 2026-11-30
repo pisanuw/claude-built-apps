@@ -44,6 +44,18 @@ runs weekly too. The script exits 0 when every file passes, 1 on a new fault
 and 2 when a file could not be checked. Each check counts in your 20 a day,
 so send a small set of PDFs per run.
 
+The workflow checks the script it fetched against its sha256 before running
+it, and its checkout keeps no token on disk (`persist-credentials: false`).
+When the script changes, the pinned check stops the step: copy the workflow
+again from the "API keys and CI" screen, which always shows the current
+checksum. To run nothing fetched at all, vendor the script: commit
+`heard-as-check-ci.mjs` to your repository (it has no dependencies), drop the
+"Fetch" step, and update your copy when you choose. A pull request from a fork
+gets no repository secrets from GitHub, so there the script exits 2
+("HEARD_AS_CHECK_KEY is not set") and the build fails; to skip those runs, add
+`if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`
+to the job.
+
 ```yaml
 # Heard-As Check in CI: copy this file to .github/workflows/heard-as-check.yml.
 #
@@ -74,12 +86,19 @@ jobs:
       files: examples/report.pdf examples/invoice.pdf
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The job's token is not left in .git/config for the steps after this one.
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       # Build your PDFs here, for example: npm ci && npm run build-pdfs
+      # The script is pinned by its sha256: if the file served ever differs, the step
+      # stops before it runs. Or commit the script to your repository and drop this step.
       - name: Fetch the Heard-As Check script
-        run: curl -fsSL -o heard-as-check-ci.mjs https://heard-as-check.hintwise.org/ci/heard-as-check-ci.mjs
+        run: |
+          curl -fsSL -o heard-as-check-ci.mjs https://heard-as-check.hintwise.org/ci/heard-as-check-ci.mjs
+          echo "d2f5b0e63e657279455a16e5b63f8ff44681b148679a68210b8aee1fb9bf3289  heard-as-check-ci.mjs" | sha256sum -c -
       - name: Check the PDFs
         id: check
         # Exit 0: every file passed. 1: a new fault. 2: a file could not be checked

@@ -9,7 +9,7 @@ import { diff, hunks } from '../core/diff';
 import { FAULT_CLASSES } from '../core/faults';
 import type { ResultObject } from '../core/report';
 import { PINNED_SINCE, PINNED_VIEWER } from '../core/viewer';
-import { HISTORY_FAILED, HistoryError, RUN_GONE, TEXT_TOO_LONG, type HistoryStore } from '../lib/history';
+import { HISTORY_FAILED, HistoryError, RUN_GONE, TEXT_TOO_LONG, TextRefused, type HistoryStore } from '../lib/history';
 import { sha256Hex } from '../lib/sha256';
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
@@ -78,9 +78,18 @@ export function saveForm(doc: Document, result: ResultObject, deps: SaveDeps): H
         // The text goes with the run only when the document keeps it (AC-61), and only up to 1 MB: past that the
         // run is saved without it, and the page says so (the column refuses it, AC-9).
         const run = runInput(result, found.id, sha);
-        const tooLong = found.keep_text === true && textBytes(body) > MAX_TEXT_BYTES;
+        let tooLong = found.keep_text === true && textBytes(body) > MAX_TEXT_BYTES;
         if (found.keep_text && !tooLong) run.transcript = body;
-        await deps.store.addRun(run);
+        try {
+          await deps.store.addRun(run);
+        } catch (e) {
+          // The database counts the text over 1 MB where the page did not: the run is sent again without it, as the words say.
+          if (!(e instanceof TextRefused) || run.transcript === undefined) throw e;
+          if (gone()) return;
+          delete run.transcript;
+          tooLong = true;
+          await deps.store.addRun(run);
+        }
         form.hidden = true;
         // The same result can go to another document too (R5.1-6).
         open.textContent = 'Save to another document';
