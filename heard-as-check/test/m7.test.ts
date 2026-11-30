@@ -376,3 +376,42 @@ describe('AC-71: the first words are in index.html, and mount() keeps them', () 
     expect(root.querySelectorAll('p.promise')).toHaveLength(1);
   });
 });
+
+describe('Manager\'s M7 note (acceptance/m3.md): each transcript line of the file\'s words reads in its own language and direction', () => {
+  it('lang-span: the Arabic line has lang="ar", the English ones lang="en", structure lines none; every text line dir="auto"', async () => {
+    const { lineLanguages } = await import('../src/ui/result');
+    const lines = fs.readFileSync('test/golden/lang-span.transcript.txt', 'utf8').trimEnd().split('\n').map((text) => ({ text }));
+    const got = lineLanguages(lines).map((x, i) => [lines[i].text, x?.lang ?? null, x?.dir ?? null]);
+    expect(got).toEqual([
+      ['Language in the structure tree: en', null, null],
+      ['Structure:', null, null],
+      ['heading level 1', null, null],
+      ['paragraph', null, null],
+      ['paragraph', null, null],
+      ['Text:', null, null],
+      ['A word in Arabic', 'en', 'auto'],
+      ['The Arabic word', 'en', 'auto'],
+      ['[language: ar]', null, null],
+      ['سلام', 'ar', 'auto'],
+      ['[language: en]', null, null],
+      ['means peace.', 'en', 'auto'],
+      ['End of the document.', 'en', 'auto'],
+    ]);
+  });
+
+  it('no language in the tree: text lines get dir="auto" and no lang; a span\'s closing "none" line and an odd code set none; a new page starts from the Start language', async () => {
+    const { lineLanguages } = await import('../src/ui/result');
+    const text = ['Language in the structure tree: none', 'Structure:', 'paragraph', 'Text:', 'A', '[language: he]', 'שלום', '[language: none in the structure tree]', 'B', '[language: x y]', 'C', 'Structure:', 'paragraph', 'Text:', 'D'];
+    const got = lineLanguages(text.map((t) => ({ text: t })));
+    expect(got.map((x) => (x ? x.lang : '-'))).toEqual(['-', '-', '-', '-', null, '-', 'he', '-', null, '-', null, '-', '-', '-', null]);
+    // On the page: the Hebrew example's lines.
+    document.body.innerHTML = '<div id="app"></div>';
+    root = document.getElementById('app') as HTMLElement;
+    mount(root, { client: null });
+    (root.querySelector('[data-sample="rtl-reversed"]') as HTMLButtonElement).click();
+    await until(() => root.querySelector('.transcript .line') !== null);
+    const he = [...root.querySelectorAll<HTMLElement>('.transcript .line')].find((e) => /[֐-׿]/.test(e.textContent ?? ''));
+    expect(he?.dir).toBe('auto');
+    expect(he?.getAttribute('lang')).toBe('he');
+  });
+});

@@ -100,6 +100,40 @@ function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs:
   return e;
 }
 
+const LANG_CODE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/;
+
+/**
+ * The language and direction a screen reader should read each transcript line in (Manager, acceptance/m3.md,
+ * "For M7"): the page is English, so a Hebrew or Arabic line would be read in its voice. From the grammar's
+ * own lines: the Start line's language, then "[language: <code>]" before a span and the closing marker after
+ * it; only the lines of a "Text:" section, which are the file's words, take a language. Every text line reads
+ * its own direction (`dir="auto"`). The words of the lines are not changed.
+ */
+export function lineLanguages(lines: readonly Pick<Line, 'text'>[]): ({ lang: string | null; dir: 'auto' } | null)[] {
+  let base: string | null = null;
+  let current: string | null = null;
+  let inText = false;
+  const code = (c: string) => (LANG_CODE.test(c) ? c : null);
+  return lines.map((l, i) => {
+    const start = i === 0 ? /^Language in the structure tree: (.+)$/.exec(l.text) : null;
+    if (start) {
+      base = current = code(start[1]);
+      return null;
+    }
+    if (l.text === 'Structure:' || l.text === 'Text:') {
+      inText = l.text === 'Text:';
+      current = base;
+      return null;
+    }
+    const marker = /^\[language: (.+)\]$/.exec(l.text);
+    if (marker) {
+      current = code(marker[1]);
+      return null;
+    }
+    return inText ? { lang: current, dir: 'auto' } : null;
+  });
+}
+
 /** The text "Copy transcript" puts on the clipboard: the shown lines as shown, with their pages (D-66). */
 export function shownText(lines: Line[], total: number): string {
   const cut = cutNote(total);
@@ -209,11 +243,18 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
   panel.append(bar);
   const list = el(doc, 'ol', { class: 'transcript', 'aria-label': 'Transcript' });
   const frag = doc.createDocumentFragment();
-  for (const l of shown) {
+  const langs = lineLanguages(shown);
+  shown.forEach((l, i) => {
     const li = el(doc, 'li', {});
-    li.append(el(doc, 'span', { class: 'page' }, `p. ${l.page}`), el(doc, 'span', { class: 'line' }, l.text));
+    const line = el(doc, 'span', { class: 'line' }, l.text);
+    const ll = langs[i];
+    if (ll) {
+      line.dir = ll.dir;
+      if (ll.lang) line.lang = ll.lang;
+    }
+    li.append(el(doc, 'span', { class: 'page' }, `p. ${l.page}`), line);
     frag.append(li);
-  }
+  });
   list.append(frag);
   panel.append(list);
   section.append(tabs, panel, diffPanel, veraPanel, ncPanel);
