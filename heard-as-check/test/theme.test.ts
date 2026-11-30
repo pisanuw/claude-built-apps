@@ -5,7 +5,7 @@
  * of both themes come in milestone 7.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { Session } from '@supabase/supabase-js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { AuthClient } from '../src/lib/auth';
@@ -13,17 +13,19 @@ import { mount } from '../src/ui/app';
 
 const sha = (s: string | Uint8Array, enc: 'hex' | 'base64') => createHash('sha256').update(s).digest(enc);
 const SOURCE = '../platform/src/theme/';
-const HW_THEME_SHA256 = sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex');
-const THEME_INIT_CSP = `'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'`;
+// The platform's sources sit beside this folder in the monorepo; a mirror of this folder alone skips the pins.
+const MONOREPO = existsSync(SOURCE);
+const HW_THEME_SHA256 = MONOREPO ? sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex') : '';
+const THEME_INIT_CSP = MONOREPO ? `'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'` : '';
 const html = readFileSync('index.html', 'utf8');
 const css = readFileSync('src/ui/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
 describe('the copies of the shared switch', () => {
-  it('hw-theme.js and hw-theme.d.ts are the platform copies, unchanged', () => {
+  it.skipIf(!MONOREPO)('hw-theme.js and hw-theme.d.ts are the platform copies, unchanged', () => {
     expect(sha(readFileSync('src/lib/hw-theme.js'), 'hex')).toBe(HW_THEME_SHA256);
     expect(readFileSync('src/lib/hw-theme.d.ts', 'utf8')).toBe(readFileSync(`${SOURCE}hw-theme.d.ts`, 'utf8'));
   });
-  it('the head snippet is unchanged and first in <head>, before any stylesheet', () => {
+  it.skipIf(!MONOREPO)('the head snippet is unchanged and first in <head>, before any stylesheet', () => {
     const head = html.slice(0, html.indexOf('</head>'));
     const m = head.match(/<script>([^<]*hw-theme[^<]*)<\/script>/);
     expect(m).not.toBeNull();

@@ -25,7 +25,8 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `npm run build && npm run preview -- --port ${PREVIEW} --strictPort`,
+      // vite build alone: the typecheck is its own gate, and a mirror of this folder typechecks with tsconfig.mirror.json.
+      command: `npx vite build && npx vite preview --port ${PREVIEW} --strictPort`,
       url: `http://localhost:${PREVIEW}`,
       reuseExistingServer: true,
       timeout: 120_000,
