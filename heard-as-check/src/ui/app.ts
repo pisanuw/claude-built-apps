@@ -83,14 +83,31 @@ export function examplesCard(doc: Document, open: (name: string) => void): HTMLE
   return card;
 }
 
+/** The static shell of index.html in `root`, when its words are this page's: its header and main, to draw into. */
+export function shellOf(root: HTMLElement): { header: HTMLElement; main: HTMLElement } | null {
+  const header = root.querySelector<HTMLElement>(':scope > header.top-bar');
+  const main = root.querySelector<HTMLElement>(':scope > main');
+  const ok =
+    header?.querySelector(':scope > h1')?.textContent === APP_NAME &&
+    header.childElementCount === 1 &&
+    main?.querySelector(':scope > p.promise')?.textContent === PROMISE &&
+    main.querySelector(':scope > p.label')?.textContent === SIMULATED_LABEL &&
+    main.querySelectorAll(':scope > :not(p.promise, p.label, noscript)').length === 0;
+  return ok && header && main ? { header, main } : null;
+}
+
 /** Draws the page into `root` and keeps the check area in step with sign-in. Returns the clean-up. */
 export function mount(root: HTMLElement, deps: AppDeps): () => void {
   const doc = root.ownerDocument;
-  root.textContent = '';
-  const header = el(doc, 'header', { class: 'top-bar' });
+  // The shell index.html paints before the script (the name, the promise and the Simulated line, AC-71) is
+  // kept as it is, so its words are not drawn twice; without it (tests, another host page) all is drawn here.
+  const shell = shellOf(root);
+  if (!shell) root.textContent = '';
+  const header = shell?.header ?? el(doc, 'header', { class: 'top-bar' });
   const signin = el(doc, 'div', { id: 'signin', role: 'region', 'aria-label': 'Account' });
-  header.append(el(doc, 'h1', {}, APP_NAME), el(doc, 'hw-theme-toggle'), signin);
-  const main = el(doc, 'main');
+  if (!shell) header.append(el(doc, 'h1', {}, APP_NAME));
+  header.append(el(doc, 'hw-theme-toggle'), signin);
+  const main = shell?.main ?? el(doc, 'main');
   const area = el(doc, 'div', { id: 'check-area' });
   // The Check screen's words (AC-36): one polite live region, present from the start so each change is read.
   const live = el(doc, 'p', { id: 'check-status', class: 'live', 'aria-live': 'polite', 'aria-atomic': 'true' });
@@ -165,8 +182,9 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     }
   };
 
-  main.append(el(doc, 'p', { class: 'promise' }, PROMISE), el(doc, 'p', { class: 'label' }, SIMULATED_LABEL), area, live, examplesCard(doc, openSample), resultArea, whatWeKeepCard(doc));
-  root.append(header, main);
+  if (!shell) main.append(el(doc, 'p', { class: 'promise' }, PROMISE), el(doc, 'p', { class: 'label' }, SIMULATED_LABEL));
+  main.append(area, live, examplesCard(doc, openSample), resultArea, whatWeKeepCard(doc));
+  if (!shell) root.append(header, main);
 
   const token = async (): Promise<string | null> => {
     if (!deps.client) return null;

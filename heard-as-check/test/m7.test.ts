@@ -19,7 +19,7 @@ import { checkDoneProps, pageTrack } from '../src/lib/analytics';
 import { DELETE_STOPPED, DeleteStopped, memoryData, sessionNotes, stoppedNotice, supabaseData, type DataStore, type StoppedNotes } from '../src/lib/data';
 import { HISTORY_FAILED, memoryHistory, refusal, SIGN_IN_AGAIN, sessionEnded } from '../src/lib/history';
 import { KEY_CREATE_FAILED, KEY_PERSON_CHANGED, KEYS_FAILED, keyRefusal, memoryKeys, supabaseKeys } from '../src/lib/keys';
-import { mount } from '../src/ui/app';
+import { mount, shellOf } from '../src/ui/app';
 import { dataCard } from '../src/ui/account';
 import { saveForm } from '../src/ui/history';
 import type { Sample } from '../src/samples';
@@ -342,5 +342,37 @@ describe('AC-76: the two app events, with nothing of the file in them', () => {
     expect(events[1]).toEqual(['ci_key_created', undefined]);
     const all = JSON.stringify(events);
     for (const secret of ['acme', 'K7K7', 'hac_', 'figure']) expect(all).not.toContain(secret);
+  });
+});
+
+describe('AC-71: the first words are in index.html, and mount() keeps them', () => {
+  const shellHtml = /<div id="app">[\s\S]*?<\/main><\/div>/.exec(fs.readFileSync('index.html', 'utf8'))![0];
+  it('the shell\'s words are the page\'s, and mount() draws around them without drawing them again', () => {
+    document.body.innerHTML = shellHtml;
+    root = document.getElementById('app') as HTMLElement;
+    const promise = root.querySelector('main > p.promise');
+    const h1 = root.querySelector('header > h1');
+    expect(shellOf(root)).not.toBeNull();
+    mount(root, { client: null });
+    expect(root.querySelector('main > p.promise')).toBe(promise);
+    expect(root.querySelector('header > h1')).toBe(h1);
+    expect(root.querySelectorAll('p.promise, p.label, h1')).toHaveLength(3);
+    expect([...root.querySelector('header')!.children].map((c) => c.tagName.toLowerCase())).toEqual(['h1', 'hw-theme-toggle', 'div']);
+    expect([...root.querySelector('main')!.children].map((c) => c.id || c.className || c.tagName.toLowerCase()).slice(0, 4)).toEqual(['promise', 'label', 'noscript', 'check-area']);
+    expect(root.querySelector('[data-sample="no-alt"]')).not.toBeNull();
+    expect(root.querySelectorAll('header, main')).toHaveLength(2);
+  });
+
+  it('a shell whose words differ, or one already drawn into, is drawn again from nothing', () => {
+    document.body.innerHTML = shellHtml.replace('Simulated from', 'Simulated by');
+    root = document.getElementById('app') as HTMLElement;
+    expect(shellOf(root)).toBeNull();
+    mount(root, { client: null });
+    expect(root.querySelector('p.label')!.textContent).toBe('Simulated from pdf.js in Chromium; evaluation, not certification.');
+    expect(root.querySelectorAll('p.label')).toHaveLength(1);
+    // Mounted twice on the same root: one page, not two.
+    mount(root, { client: null });
+    expect(root.querySelectorAll('header, main')).toHaveLength(2);
+    expect(root.querySelectorAll('p.promise')).toHaveLength(1);
   });
 });
