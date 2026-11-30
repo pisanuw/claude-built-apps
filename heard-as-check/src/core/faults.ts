@@ -639,7 +639,7 @@ export function storedVisually(text: string): boolean {
  * page whose strings split words (a glyph per string) still shows only what
  * differs (D-81, D-99).
  */
-function textDifferences(heard: HeardWord[], intended: IntendedWord[], notes: string[], page: number): Fault[] {
+export function textDifferences(heard: HeardWord[], intended: IntendedWord[], notes: string[], page: number): Fault[] {
   const hT = tokens(heard.map((w) => w.text), heard.map((w) => w.seg));
   const iT = tokens(intended.map((w) => w.text), intended.map((w) => w.seg));
   const d = diff(hT.map((t) => t.key), iT.map((t) => t.key));

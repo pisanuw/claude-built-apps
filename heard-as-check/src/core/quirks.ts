@@ -19,10 +19,10 @@
  * Pure: no DOM.
  */
 import data from './data/quirks.json';
-import type { Fault, Findings } from './faults';
+import { textDifferences, type Fault, type Findings } from './faults';
 import type { Element, Intended } from './intended';
 import type { HeardRecord, Payload, StructNode } from './payload';
-import { clip, firstWords, normalise } from './words';
+import { clip, firstWords, normalise, words } from './words';
 
 export type QuirkId = 'actualtext-not-applied' | 'rowspan-ignored' | 'order-by-position' | 'no-tag-text' | 'link-url';
 
@@ -68,7 +68,7 @@ export const CANDIDATES: readonly QuirkEntry[] = [
     title: 'ActualText is not applied',
     class: 'heard-differs',
     role: 'text',
-    pattern: 'An element that is not a figure has ActualText, and the viewer gives its stored text in place of the ActualText: the heard words are the element\'s stored text and the intended words its ActualText.',
+    pattern: 'An element that is not a figure has ActualText, and the viewer gives its stored text in place of the ActualText: the heard and intended words are the element\'s stored text and its ActualText, whole or where the two differ.',
     control: 'control-actualtext',
   },
   {
@@ -254,7 +254,14 @@ function indexOf(ctx: Context): Required<Context> {
     const replaced = new Set<string>();
     const spanning = new Set<number>();
     for (const el of ctx.intended.elements) {
-      if (el.role !== 'Figure' && el.alt !== null && normalise(el.alt) !== normalise(el.stored)) replaced.add(replacedKey(el.page, clip(normalise(el.stored)), clip(normalise(el.alt))));
+      if (el.role !== 'Figure' && el.alt !== null && normalise(el.alt) !== normalise(el.stored)) {
+        // The whole element, and each difference the engine itself finds between its stored words and its ActualText,
+        // so "Dr. Smith" for "Doctor Smith" matches as "Dr." / "Doctor" (R5.2-1, D-130).
+        replaced.add(replacedKey(el.page, clip(normalise(el.stored)), clip(normalise(el.alt))));
+        const hw = words(el.stored).map((text) => ({ text, page: el.page, line: el.stored, seg: 0 }));
+        const iw = words(el.alt).map((text) => ({ text, page: el.page, unit: '', seg: 0 }));
+        for (const f of textDifferences(hw, iw, [], el.page)) if (f.class === 'heard-differs') replaced.add(replacedKey(el.page, f.heard, f.intended));
+      }
       if (el.role === 'Table' && !spanning.has(el.page) && spans(ctx.intended, el)) spanning.add(el.page);
     }
     ctx.replaced = replaced;
@@ -268,7 +275,7 @@ export function matches(id: QuirkId, f: Fault, ctx: Context): boolean {
   if (f.kind !== 'reading') return false;
   switch (id) {
     case 'actualtext-not-applied':
-      // The difference is the element itself: heard its stored text, intended its ActualText, word for word (R5.1-3, D-128).
+      // The difference is the element's own: its whole texts, or one of their differences, on its page (R5.1-3, D-128; R5.2-1, D-130).
       return f.key.startsWith('heard-differs|text|') && indexOf(ctx).replaced.has(replacedKey(f.page, f.heard, f.intended));
     case 'rowspan-ignored':
       return (

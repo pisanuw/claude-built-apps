@@ -38,7 +38,7 @@
       "title": "ActualText is not applied",
       "class": "heard-differs",
       "role": "text",
-      "pattern": "An element that is not a figure has ActualText, and the viewer gives its stored text in place of the ActualText: the heard words are the element's stored text and the intended words its ActualText.",
+      "pattern": "An element that is not a figure has ActualText, and the viewer gives its stored text in place of the ActualText: the heard and intended words are the element's stored text and its ActualText, whole or where the two differ.",
       "control": "control-actualtext"
     },
     {

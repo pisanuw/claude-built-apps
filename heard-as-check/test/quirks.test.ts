@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { findFaults, type Fault } from '../src/core/faults';
-import { checkPayload, type HeardRecord, type Payload } from '../src/core/payload';
+import { checkPayload, type HeardRecord, type Payload, type StructNode } from '../src/core/payload';
 import { applyQuirks, CANDIDATES, generateQuirks, linksByUrl, matches, QUIRKS, QUIRKS_HEADING, quirkCount, quirksNotApplied, tagsWithoutText, type QuirkEntry } from '../src/core/quirks';
 import { NO_DIFFERENCES } from '../src/core/text';
 import { buildResult, toJson, toMarkdown } from '../src/core/report';
@@ -92,6 +92,45 @@ describe('AC-55: a matching reading difference is a quirk, listed and not counte
     for (const [h, i] of [['r', 'to'], ['D', 'Do'], ['Dr', 'or'], ['Dr.', 'Doc']]) expect(matches('actualtext-not-applied', diff(h, i), ctx), `${h}/${i}`).toBe(false);
     // The element, but on another page.
     expect(matches('actualtext-not-applied', diff('Dr.', 'Doctor', 2), ctx)).toBe(false);
+  });
+
+  it('R5.2-1: an ActualText element that shares a word with its ActualText is still the quirk; round 1\'s pieces stay counted', () => {
+    /** control-actualtext with its Span drawn as `span` (ActualText `alt`) and the next paragraph as `after`, heard as pdf.js hears it (the Reviewer's probe). */
+    const probe = (span: string, alt: string, after: string) => {
+      const p = JSON.parse(JSON.stringify(cap('control-actualtext'))) as Payload;
+      p.runs.find((r) => r.mcid === 2)!.text = span;
+      p.runs.find((r) => r.mcid === 3)!.text = after;
+      for (const h of p.heard) {
+        if (h.n === 'Dr.') h.n = span;
+        if (h.n === 'Smith for the results.') h.n = after;
+        if (h.d === 'Doctor') h.d = alt;
+      }
+      const walk = (n: StructNode) => {
+        if (n.alt === 'Doctor') n.alt = alt;
+        for (const k of n.k) if (k && !('t' in k)) walk(k);
+      };
+      for (const t of p.structTrees) if (t.tree) walk(t.tree);
+      return result(p);
+    };
+    for (const [span, alt, after, n] of [
+      ['Dr. Smith', 'Doctor Smith', 'for the results.', 1],
+      ['Fig. 3', 'Figure 3', 'shows the results.', 1],
+      ['No. 5', 'Number 5', 'for the results.', 1],
+      ['St. John', 'Saint John', 'for the results.', 1],
+      ['Dr. J. Smith', 'Doctor John Smith', 'for the results.', 2],
+      ['e.g.', 'for example', 'the results.', 2],
+    ] as const) {
+      const r = probe(span, alt, after);
+      const heard = r.faults!.filter((f) => f.class === 'heard-differs');
+      expect(heard.length, span).toBe(n);
+      expect(heard.every((f) => f.quirk && f.quirkId === 'actualtext-not-applied'), span).toBe(true);
+      expect(r.verdict, span).toBe('Passes the validator, reads as intended');
+    }
+    expect(probe('Dr. Smith', 'Doctor Smith', 'for the results.').faults!.find((f) => f.quirk)).toMatchObject({ heard: 'Dr.', intended: 'Doctor' });
+    // Round 1's four pieces of the control's texts are still not the element (R5.1-3).
+    const ctx = { intended: findFaults(cap('control-actualtext')).intended, drawn: new Map<number, string>() };
+    const diff = (heard: string, intended: string): Fault => ({ key: `heard-differs|text|${intended}`, class: 'heard-differs', kind: 'reading', severity: 'error', page: 1, heard, intended, quirk: false });
+    for (const [h, i] of [['r', 'to'], ['D', 'Do'], ['Dr', 'or'], ['Dr.', 'Doc']]) expect(matches('actualtext-not-applied', diff(h, i), ctx), `${h}/${i}`).toBe(false);
   });
 
   it('R5.1-4: the entries apply only to a result read by the pair they were made for; another pair gets none, and a note', () => {
