@@ -123,8 +123,10 @@ export async function checkFile(base, key, file, document, failOn, wait) {
       throw new Stop(said, r.status === 429 ? resetOf(r) : null);
     }
     // Follow the check.
-    for (let followed = 0; ; followed += POLL_MS) {
-      if (followed > FOLLOW_MS) throw new Stop('The check took longer than 10 minutes.');
+    // Followed by the clock: the 10 minutes are real time, whatever the waits between polls.
+    const followFrom = Date.now();
+    for (;;) {
+      if (Date.now() - followFrom > FOLLOW_MS) throw new Stop('The check took longer than 10 minutes.');
       await wait(POLL_MS);
       const r = await call(`${base}/api/ci/runs/${id}`, { headers: { authorization: `Bearer ${key}` } }, file);
       if (r.status === 202) continue;
