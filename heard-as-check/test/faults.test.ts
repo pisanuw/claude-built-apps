@@ -785,6 +785,59 @@ describe('AC-43: reversed-rtl', () => {
     expect(strings(['מחיר 1', '5 שקל'], 'מחיר 16 שקל')).toHaveLength(1);
   });
 
+  it('R5.1-1: pointed Hebrew and vowelled Arabic, in either order, are no heard-differs', () => {
+    const line = (stored: string, heard: string) => {
+      const p = clone(cap('rtl-reversed'));
+      p.runs.find((r) => r.text === 'םלוע םולש')!.text = stored;
+      p.heard.find((h) => h.n === 'שלום עולם')!.n = heard;
+      return only(p).filter((x) => x.class === 'heard-differs');
+    };
+    // pdf.js 6.5.438's heard strings (build/review-m5-r1.md).
+    expect(line('שָׁלוֹם עוֹלָם', 'םָלֹוע םֹולָׁש')).toEqual([]); // logical, as pdf.js hears it
+    expect(line([...'שָׁלוֹם עוֹלָם'].reverse().join(''), 'שָׁלוֹם עוֹלָם')).toEqual([]); // visual
+    expect(line('مُحَمَّدٌ رَسُولُ', 'ُلوُسَر ٌدَّمَحُم')).toEqual([]);
+    expect(rtlKey('שָׁלוֹם')).toBe(rtlKey([...'שָׁלוֹם'].reverse().join('').normalize('NFC')));
+    // Kept: letters rearranged in a pointed word, and a pointed word with a letter lost, are still found.
+    expect(line('שָׁלוֹם עוֹלָם', 'שָׁלוֹ עוֹלָם')).toHaveLength(1);
+    expect(line('שלום עולם', 'שולם עולם')).toHaveLength(1);
+  });
+
+  it('R4.F-2 reopened: on a glyph-drawn visual line with digits, digits both sides hold are not named (D-128)', () => {
+    const strings = (stored: string[], heard: string) => {
+      const p = clone(cap('rtl-reversed'));
+      const i = p.runs.findIndex((r) => r.text === 'םלוע םולש');
+      const r = p.runs[i];
+      p.runs.splice(i, 1, ...stored.map((text) => ({ ...r, text })));
+      p.heard.find((h) => h.n === 'שלום עולם')!.n = heard;
+      return only(p).filter((x) => x.class === 'heard-differs').map((x) => [x.heard, x.intended]);
+    };
+    const glyphs = (s: string) => [...s].filter((c) => c !== ' ');
+    expect(strings(glyphs('15 םולש X'), 'שלום 15')).toEqual([['', 'X']]);
+    expect(strings(glyphs('X 15 םולש'), 'שלום 15')).toEqual([['', 'X']]);
+    expect(strings(glyphs('15 םולש'), 'שלום 15 7')).toEqual([['7', '']]);
+    expect(strings(glyphs('5 34 12 םולש'), 'שלום 12 34')).toEqual([['', '5']]);
+    const lost = strings(glyphs('2024 םלוע םולש'), 'שלום 2024');
+    expect(lost.map(([h, i]) => [h, i.split(' ').sort().join('')])).toEqual([['', [...'עולם'].sort().join('')]]);
+  });
+
+  it('R5.1-8: a side drawn one glyph per string with the same characters is no difference, by the word counts alone (D-128)', () => {
+    const strings = (stored: string[], heard: string) => {
+      const p = clone(cap('rtl-reversed'));
+      const i = p.runs.findIndex((r) => r.text === 'םלוע םולש');
+      const r = p.runs[i];
+      p.runs.splice(i, 1, ...stored.map((text) => ({ ...r, text })));
+      p.heard.find((h) => h.n === 'שלום עולם')!.n = heard;
+      return only(p).filter((x) => x.class === 'heard-differs').map((x) => [x.heard, x.intended]);
+    };
+    const glyphs = (s: string) => [...s].filter((c) => c !== ' ');
+    // No digit: rearranged()'s word count (letters against words) gives none.
+    expect(strings(glyphs('םלוע םולש'), 'שלום עולם')).toEqual([]);
+    expect(strings(glyphs('שלום עולם'), 'שלום עולם')).toEqual([]);
+    // Digits: the count of words with digits gives none, whichever side is glyph-drawn.
+    expect(strings(glyphs('מחיר 15 שקל'), 'מחיר 51 שקל')).toEqual([]);
+    expect(strings(['מחיר 15 שקל'], 'מ ח י ר 5 1 ש ק ל')).toEqual([]);
+  });
+
   it('R4.2-4 reopened: a warning\'s "Heard" is the heard line that holds the most of its words, not the first that holds one (D-117)', () => {
     const p = synthetic(2, (i) => ['עולם קטן', 'םלוע םולש'][i], (i) => ['עולם קטן', 'שלום עולם'][i]);
     (p.structTrees[0].tree!.k[0] as StructNode).lang = 'he';

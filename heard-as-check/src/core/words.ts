@@ -42,7 +42,9 @@ export function own<T>(table: Record<string, T>, key: string): T | undefined {
 
 /** The key of a right-to-left run: the same for the run and the run reversed character by character. */
 export function rtlKey(run: string): string {
-  const r = reverse(run);
+  // Normalised after reversing: a letter's marks (Hebrew points, Arabic harakat) come before it in the reversed string,
+  // and NFC sorts them again, so the reversed NFC form is not the NFC form of the reversed run (R5.1-1, D-128).
+  const r = reverse(run).normalize('NFC');
   return r < run ? r : run;
 }
 
