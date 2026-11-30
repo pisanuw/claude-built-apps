@@ -8,7 +8,7 @@
  * warnings and quirks, the transcript's sha256 and line count, and the
  * counted faults (class, kind, key, severity, page, and heard and intended
  * text of at most 60 characters each). It holds no file and no transcript
- * text (AC-57).
+ * text (AC-57). DECISIONS.md D-125.
  */
 import { compareFaults, type FaultClass, type FaultKind, type Severity } from './faults';
 import type { ResultObject } from './report';

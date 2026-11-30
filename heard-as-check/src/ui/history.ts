@@ -2,7 +2,7 @@
  * History on the page (AC-57 to AC-60): "Save to history" under a result, and
  * "Your documents" with each document's runs, the comparison of two runs and
  * the baseline. Nothing is written until the person chooses "Save to history"
- * and names the document (AC-57). Every message is text.
+ * and names the document (AC-57). Every message is text. DECISIONS.md D-125.
  */
 import { checkName, compareRuns, describeRuns, MAX_NAME, PAGE_SIZE, runInput, savedFaults, transcriptBody, viewerNotice, type Comparison, type DocumentRow, type RunRow, type SavedFault } from '../core/history';
 import { diff, hunks } from '../core/diff';

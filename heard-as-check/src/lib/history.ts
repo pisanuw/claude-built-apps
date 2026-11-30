@@ -8,7 +8,7 @@
  * D-23: a saved run is a record), and only when the person chooses "Save to
  * history". Lists are paged by 20 and no request carries more than 50 ids in
  * one `in` filter (AC-58). The transcript text is read only for a comparison
- * (AC-59), and only of the two runs compared.
+ * (AC-59), and only of the two runs compared. DECISIONS.md D-125.
  */
 import { MAX_IN_IDS, PAGE_SIZE, type DocumentRow, type RunInput, type RunRow } from '../core/history';
 

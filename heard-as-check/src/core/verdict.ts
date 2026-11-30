@@ -7,6 +7,7 @@
  * gave no result, the verdict says the validator did not run, whatever else
  * holds (AC-54); otherwise a PDF with no tags is "No tags found". No sentence
  * here says that a file is compliant, conformant or certified (AC-52).
+ * DECISIONS.md D-122 (the verdict) and D-124 (Not covered).
  */
 import type { Fault, Findings } from './faults';
 import { NO_TREE_LANGUAGE } from './faults';
@@ -56,7 +57,7 @@ export const NOT_COVERED_ALWAYS = [
 export const NOT_COVERED_MARKED =
   'ActualText and Lang set on marked content inside the page\'s content (rather than on a structure element) are not read, so a right-to-left run they correct may still get the reversed-rtl warning, and a language they set is not seen.';
 
-/** D-116's limits (as amended, and narrowed by D-121), for a file that holds Hebrew or Arabic text (acceptance/m4.md, conditions at 4512f00 and 347e522). */
+/** D-116's limits (as amended, and narrowed by D-126), for a file that holds Hebrew or Arabic text (acceptance/m4.md, conditions at 4512f00 and 347e522). */
 export const NOT_COVERED_RTL_WORDS =
   'Word order inside a line that holds Hebrew or Arabic is not compared, since the viewer reorders such text itself; and where such a line is cut into strings otherwise than it is heard, digits or letters exchanged inside one of its words, in any script, are not found.';
 /** D-116's limit for a page whose right-to-left lines are drawn as several strings (a word or a glyph per string). */

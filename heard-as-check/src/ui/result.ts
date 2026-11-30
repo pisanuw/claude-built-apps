@@ -59,7 +59,7 @@ export function verdictBlock(doc: Document, result: ResultObject): HTMLElement {
   return box;
 }
 
-/** The veraPDF tab (AC-51, AC-54): never "no faults" for a result veraPDF did not give. */
+/** The veraPDF tab (AC-51, AC-54): never "no faults" for a result veraPDF did not give (D-123). */
 export function verapdfPanel(doc: Document, result: ResultObject): DocumentFragment {
   const frag = doc.createDocumentFragment();
   const v = result.verapdf;

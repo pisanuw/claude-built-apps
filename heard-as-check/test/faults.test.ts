@@ -748,7 +748,7 @@ describe('AC-43: reversed-rtl', () => {
     ]);
   });
 
-  it('R4.F-1, R4.F-2 and R4.F2-1 (milestone 5): letters rearranged inside a right-to-left word, the spelling of a glyph-drawn difference, and a number cut alike beside another word cut otherwise (D-121)', () => {
+  it('R4.F-1, R4.F-2 and R4.F2-1 (milestone 5): letters rearranged inside a right-to-left word, the spelling of a glyph-drawn difference, and a number cut alike beside another word cut otherwise (D-126)', () => {
     /** rtl-reversed with its Hebrew line drawn as the given strings and heard as `heard`. */
     const strings = (stored: string[], heard: string) => {
       const p = clone(cap('rtl-reversed'));
@@ -770,7 +770,7 @@ describe('AC-43: reversed-rtl', () => {
     // R4.F-2: the side that is whole words names a word whole when none of its letters pairs ...
     expect(strings(glyphs('םולש'), 'שלום abc')).toEqual([['abc', '']]);
     // ... and the glyph side keeps the lost word's own letters together, borrowing none from another word.
-    // (A letter the lost word shares with its neighbour may be the neighbour's copy: the letters are the lost word's, D-121.)
+    // (A letter the lost word shares with its neighbour may be the neighbour's copy: the letters are the lost word's, D-126.)
     const lost = strings(glyphs('בוט םלוע םולש'), 'שלום טוב');
     expect(lost.map(([h, i]) => [h, i.split(' ').sort().join('')])).toEqual([['', [...'עולם'].sort().join('')]]);
     expect(strings(glyphs('שלום עולם טוב'), 'שלום טוב')).toEqual([['', 'ע ו ל ם']]);

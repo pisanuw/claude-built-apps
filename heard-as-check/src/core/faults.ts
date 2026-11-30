@@ -745,19 +745,19 @@ function minus(a: string[], b: string[], key: (x: string) => string): string[] {
  * - no difference when a side is drawn or heard one glyph per string, or the
  *   leftover words that hold a digit or a Latin letter differ in number on the
  *   two sides: there is no word edge to tell a group pdf.js moved from digits
- *   exchanged (R4.1-2, fix 1; narrowed by R4.F2-1, D-121);
+ *   exchanged (R4.1-2, fix 1; narrowed by R4.F2-1, D-126);
  * - a difference when the groups of digits and Latin letters differ ("15"
  *   heard as "51");
  * - otherwise, when the leftover words pair one to one with the same letters
  *   (the same cut), a difference for each pair whose right-to-left letters are
  *   in another order and whose digit and Latin groups are the same in neither
- *   order ("שולם" heard for "שלום", R4.F-1, D-121), and no difference when
+ *   order ("שולם" heard for "שלום", R4.F-1, D-126), and no difference when
  *   they do not pair (a different cut).
  * When the characters differ, the difference is the heard words the file does
  * not hold and the file's words not heard; when a side is drawn one glyph per
  * string, each side names what is not paired in it: a whole word when none of
  * its letters is paired, else its unpaired letters, in stored order (R4.3-3,
- * D-119; R4.F-2, D-121). So a lost word is named alone, and "15" heard as "51"
+ * D-119; R4.F-2, D-126). So a lost word is named alone, and "15" heard as "51"
  * is a difference where the sides are whole words cut alike (D-116's limit).
  */
 function spanDifference(hs: Token[], is: Token[]): { heard: string; intended: string } | null {
