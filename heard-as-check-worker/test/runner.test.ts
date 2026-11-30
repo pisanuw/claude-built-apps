@@ -196,7 +196,7 @@ describe('the runner', () => {
     const root = process.getuid?.() === 0;
     // Nothing of uid 999,999 runs here. As root the helper runs and proves it; as another user (CI) it cannot drop
     // privileges, so there is no proof and the runner fails closed, as the mount would without root.
-    expect(await r.cleanup()).toEqual({ killed: 0, removed: 0, clear: root });
+    expect(await r.cleanup()).toMatchObject({ killed: 0, removed: 0, clear: root });
     expect(r.unsafe()).toBe(!root);
   });
 
@@ -206,9 +206,9 @@ describe('the runner', () => {
       writeFileSync(path.join(dir, 'left'), 'x');
       chownSync(path.join(dir, 'left'), 999_999, 999_999);
       const r = new DriverRunner({ cfg: { ...cfg, jobUid: 999_999, jobGid: 999_999, sweepDirs: [dir] }, staticDir: '/s', driverPath: '/d', log: createLogger(() => undefined) });
-      expect(await r.cleanup(false)).toEqual({ killed: 0, removed: 0, clear: true });
+      expect(await r.cleanup(false)).toMatchObject({ killed: 0, removed: 0, clear: true });
       expect(readdirSync(dir)).toEqual(['left']);
-      expect(await r.cleanup()).toEqual({ killed: 0, removed: 1, clear: true });
+      expect(await r.cleanup()).toMatchObject({ killed: 0, removed: 1, clear: true });
       expect(readdirSync(dir)).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

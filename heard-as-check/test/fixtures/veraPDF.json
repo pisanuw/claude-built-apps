@@ -68,8 +68,8 @@
     "failedClauses": []
   },
   "good-rtl": {
-    "sha256": "119c11ef5c0cbfb1d3f3617914c447ff8de13896f0817183f5f74bf852282a9f",
-    "bytes": 7621,
+    "sha256": "429153814c558f07e34afbf59543d81eac1b516bf60bf901c29c124afa502063",
+    "bytes": 7571,
     "pages": 1,
     "mustPass": true,
     "profile": "PDF/UA-1",
@@ -242,5 +242,176 @@
     "failedClauses": [
       "7.3-1"
     ]
+  },
+  "good-lists": {
+    "sha256": "ae253a51ef05f16de9789deecc660c6726685cc828358034230528184513f4c4",
+    "bytes": 10611,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "good-figures": {
+    "sha256": "19a9bc9f0b23b23eeefc153e2f3f73ef5a1a020dbcac74219158f077df79587a",
+    "bytes": 46162,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "good-multilang": {
+    "sha256": "0c10dd806c73265e7dcd1e69c3cfeb9825be5c696000f5340f90168ebccd9fbf",
+    "bytes": 9701,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "order-swap": {
+    "sha256": "ed6fa1b31bc1a82589bb1fc3a30e0a15b97c06482494b3fe69376d3d0b0dbec3",
+    "bytes": 7405,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "untagged-text": {
+    "sha256": "2fec21846a2c27fdaa11c73304de9a0858128d5224a4b97dcbdd06878e4e447f",
+    "bytes": 8369,
+    "pages": 1,
+    "mustPass": false,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": false,
+    "failedRules": 1,
+    "failedClauses": [
+      "7.1-3"
+    ]
+  },
+  "two-figures-no-alt": {
+    "sha256": "9f5e23f0a1197498f8ef554a626d49429be64cc89692e21ffa7f65c835517f40",
+    "bytes": 44843,
+    "pages": 1,
+    "mustPass": false,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": false,
+    "failedRules": 1,
+    "failedClauses": [
+      "7.3-1"
+    ]
+  },
+  "lang-missing": {
+    "sha256": "0b992daae8460ce1687d827d62041a5362d6ee55589a960956f9d432d9d4feaf",
+    "bytes": 8958,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "table-shape": {
+    "sha256": "7ec27ebef5b0a830185174f864a7f92099e7284c9bcd8789c56dd3fbc9019a23",
+    "bytes": 8337,
+    "pages": 1,
+    "mustPass": false,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "repeated-title": {
+    "sha256": "fd9bb08d4a4c5b5ad3433d45e669c8a82216a721e97ec92e2d0334240eae851a",
+    "bytes": 7345,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "header-bdc": {
+    "sha256": "2c393bd0f8697806e175621513e1390d86f38630ab5ae2110129beff830b1937",
+    "bytes": 8290,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "header-bmc": {
+    "sha256": "7ed0f8dbe59cfd1d82b686383db4545d76f254df99fed18620f2797f0dfe8368",
+    "bytes": 8251,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "heading-h": {
+    "sha256": "8f0164453d455856b42510dd79003752fe88db02d871c74f5c905a8cca2a87a0",
+    "bytes": 7569,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "heading-deep": {
+    "sha256": "adfbbe4d65f65fcfc98690ecccb5d3425b21ff5b1db3a2874063b31b75e2386b",
+    "bytes": 8678,
+    "pages": 1,
+    "mustPass": false,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": false,
+    "failedRules": 1,
+    "failedClauses": [
+      "7.1-5"
+    ]
+  },
+  "control-actualtext": {
+    "sha256": "c07a886cc1e58462c2eb8729e0bd8897ca47fabca9ac6ac6e605c328ff68afaf",
+    "bytes": 7551,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
+  },
+  "control-order": {
+    "sha256": "f695d1038f36525d4ab099e6c197b4e66909d8864e8fd83a2c09ccd0512dcc47",
+    "bytes": 7682,
+    "pages": 1,
+    "mustPass": true,
+    "profile": "PDF/UA-1",
+    "verapdf": "1.30.4",
+    "compliant": true,
+    "failedRules": 0,
+    "failedClauses": []
   }
 }

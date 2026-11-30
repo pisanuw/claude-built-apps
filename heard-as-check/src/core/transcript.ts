@@ -39,13 +39,14 @@ const CELL_ROLES = new Set(['cell', 'gridcell', 'columnheader', 'rowheader']);
 /** Containers that hold a list's items, a table's rows or a row's cells without being announced. */
 const PASS_THROUGH = new Set(['none', 'generic', 'group', 'rowgroup', 'presentation']);
 
-const clean = (s: string | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim();
-const named = (base: string, h: HeardRecord): string => (clean(h.n) ? `${base}: ${clean(h.n)}` : base);
+export const clean = (s: string | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim();
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-type Page = Map<string, HeardRecord>;
+/** One page of the heard tree (or of a tree built like it): records by id. */
+export type Page = Map<string, HeardRecord>;
 
-function pagesOf(heard: HeardRecord[]): Map<number, { nodes: Page; root: string | null }> {
+/** The heard records by page, with each page's root (its RootWebArea). */
+export function pagesOf(heard: HeardRecord[]): Map<number, { nodes: Page; root: string | null }> {
   const out = new Map<number, { nodes: Page; root: string | null }>();
   for (const h of heard) {
     let pg = out.get(h.p);
@@ -85,19 +86,62 @@ function collect(nodes: Page, start: HeardRecord, want: (r: string) => boolean, 
 
 const wanted = (es: Entry[]): HeardRecord[] => es.flatMap((e) => ('want' in e ? [e.want] : []));
 
-/** The structure lines of one page, in reading order. */
-export function structureLines(nodes: Page, root: string): string[] {
-  const out: string[] = [];
+/**
+ * One announced element of the structure layer, in reading order. The lines
+ * of the grammar are rendered from these (structureLines), and milestone 4's
+ * diff compares their shape without names (src/core/faults.ts). `id` is the
+ * heard record's id (or the structure element's, for the intended reading).
+ */
+export type StructItem =
+  | { kind: 'heading'; id: string; level: number | null; name: string }
+  | { kind: 'paragraph' | 'link' | 'bullet'; id: string; name: string }
+  | { kind: 'figure'; id: string; name: string }
+  | { kind: 'list'; id: string; items: number; name: string }
+  | { kind: 'table'; id: string; rows: number; columns: number; headers: string[]; name: string }
+  | { kind: 'cell'; id: string; row: number; column: number; header: 'column' | 'row' | null; name: string }
+  | { kind: 'end'; of: 'list' | 'table' }
+  | { kind: 'other'; id: string; word: string; name: string };
+
+/** The line of the grammar for one item (SPEC section 4). */
+export function renderItem(it: StructItem): string {
+  const withName = (base: string, name: string) => (name ? `${base}: ${name}` : base);
+  switch (it.kind) {
+    case 'heading':
+      return withName(it.level !== null ? `heading level ${it.level}` : 'heading', it.name);
+    case 'paragraph':
+    case 'link':
+    case 'bullet':
+      return withName(it.kind, it.name);
+    case 'figure':
+      return it.name ? `figure: ${it.name}` : 'figure, no description';
+    case 'list':
+      return withName(`list, ${count(it.items, 'item', 'items')}`, it.name);
+    case 'table':
+      return withName(`table, ${count(it.rows, 'row', 'rows')}, ${count(it.columns, 'column', 'columns')}`, it.name);
+    case 'cell': {
+      const where = `row ${it.row} column ${it.column}`;
+      return withName(it.header === 'column' ? `column header, ${where}` : it.header === 'row' ? `row header, ${where}` : where, it.name);
+    }
+    case 'end':
+      return `end of ${it.of}`;
+    case 'other':
+      return withName(it.word, it.name);
+  }
+}
+
+/** The announced elements of one page's structure layer, in reading order. */
+export function structureItems(nodes: Page, root: string): StructItem[] {
+  const out: StructItem[] = [];
   const seen = new Set<string>();
-  type Work = { id: string } | { line: string };
+  type Work = { id: string } | { item: StructItem };
   const work: Work[] = [{ id: root }];
   const kids = (h: HeardRecord) => {
     for (let k = h.c.length - 1; k >= 0; k--) work.push({ id: h.c[k] });
   };
   while (work.length) {
     const w = work.pop() as Work;
-    if ('line' in w) {
-      out.push(w.line);
+    if ('item' in w) {
+      out.push(w.item);
       continue;
     }
     const h = nodes.get(w.id);
@@ -109,36 +153,34 @@ export function structureLines(nodes: Page, root: string): string[] {
       kids(h);
       continue;
     }
+    const name = clean(h.n);
     if (role === 'heading') {
       const level = Number(h.pr?.level);
-      out.push(named(Number.isInteger(level) && level > 0 ? `heading level ${level}` : 'heading', h));
+      out.push({ kind: 'heading', id: h.i, level: Number.isInteger(level) && level > 0 ? level : null, name });
       kids(h);
-    } else if (role === 'paragraph') {
-      out.push(named('paragraph', h));
-      kids(h);
-    } else if (role === 'link') {
-      out.push(named('link', h));
+    } else if (role === 'paragraph' || role === 'link') {
+      out.push({ kind: role, id: h.i, name });
       kids(h);
     } else if (role === 'figure') {
-      out.push(clean(h.n) ? `figure: ${clean(h.n)}` : 'figure, no description');
+      out.push({ kind: 'figure', id: h.i, name });
     } else if (role === 'list') {
       const entries = collect(nodes, h, (r) => r === 'listitem', seen);
-      out.push(named(`list, ${count(wanted(entries).length, 'item', 'items')}`, h));
+      out.push({ kind: 'list', id: h.i, items: wanted(entries).length, name });
       const seq: Work[] = [];
       for (const e of entries) {
         if ('other' in e) seq.push({ id: e.other });
-        else seq.push({ line: named('bullet', e.want) }, ...e.want.c.map((id) => ({ id })));
+        else seq.push({ item: { kind: 'bullet', id: e.want.i, name: clean(e.want.n) } }, ...e.want.c.map((id) => ({ id })));
       }
-      seq.push({ line: 'end of list' });
+      seq.push({ item: { kind: 'end', of: 'list' } });
       for (let k = seq.length - 1; k >= 0; k--) work.push(seq[k]);
     } else if (role === 'listitem') {
-      out.push(named('bullet', h));
+      out.push({ kind: 'bullet', id: h.i, name });
       kids(h);
     } else if (role === 'table') {
       const rowEntries = collect(nodes, h, (r) => r === 'row', seen).map((e) => ('want' in e ? { row: e.want, cells: collect(nodes, e.want, (r) => CELL_ROLES.has(r), seen) } : e));
       const rowCount = rowEntries.filter((e) => 'row' in e).length;
       const columns = rowEntries.reduce((m, e) => ('row' in e ? Math.max(m, wanted(e.cells).length) : m), 0);
-      out.push(named(`table, ${count(rowCount, 'row', 'rows')}, ${count(columns, 'column', 'columns')}`, h));
+      const headers: string[] = [];
       const seq: Work[] = [];
       let r = 0;
       for (const e of rowEntries) {
@@ -154,21 +196,28 @@ export function structureLines(nodes: Page, root: string): string[] {
             continue;
           }
           const cell = ce.want;
-          const where = `row ${r} column ${++c}`;
-          const base = cell.r === 'columnheader' ? `column header, ${where}` : cell.r === 'rowheader' ? `row header, ${where}` : where;
-          seq.push({ line: named(base, cell) }, ...cell.c.map((id) => ({ id })));
+          c++;
+          const header = cell.r === 'columnheader' ? 'column' : cell.r === 'rowheader' ? 'row' : null;
+          if (header) headers.push(`${header} ${r}-${c}`);
+          seq.push({ item: { kind: 'cell', id: cell.i, row: r, column: c, header, name: clean(cell.n) } }, ...cell.c.map((id) => ({ id })));
         }
       }
-      seq.push({ line: 'end of table' });
+      out.push({ kind: 'table', id: h.i, rows: rowCount, columns, headers, name });
+      seq.push({ item: { kind: 'end', of: 'table' } });
       for (let k = seq.length - 1; k >= 0; k--) work.push(seq[k]);
-    } else if (OTHER_ANNOUNCED[role]) {
-      out.push(named(OTHER_ANNOUNCED[role], h));
+    } else if (Object.hasOwn(OTHER_ANNOUNCED, role)) {
+      out.push({ kind: 'other', id: h.i, word: OTHER_ANNOUNCED[role], name });
       kids(h);
     } else {
       kids(h);
     }
   }
   return out;
+}
+
+/** The structure lines of one page, in reading order. */
+export function structureLines(nodes: Page, root: string): string[] {
+  return structureItems(nodes, root).map(renderItem);
 }
 
 /** The text layer's blocks of one page: the heard text pieces under one node, joined, whitespace collapsed, empty blocks left out. */
@@ -205,6 +254,16 @@ export function textLines(nodes: Page, root: string): string[] {
 }
 
 const isElement = (k: StructNode | { t: string } | null): k is StructNode => k !== null && typeof (k as StructNode).r === 'string' && (k as { t?: unknown }).t === undefined;
+
+/**
+ * The Start line (SPEC section 4, CR-7): it says where the language was read.
+ * payloadVersion 1 carries each structure element's `lang` and not the
+ * catalog's `/Lang`, so the words claim nothing about the file as a whole.
+ */
+export const startLine = (lang: string | null): string => `Language in the structure tree: ${lang ?? 'none'}`;
+
+/** The closing language line's words when the structure tree declared no language before the span (CR-7). */
+export const NONE_IN_TREE = 'none in the structure tree';
 
 /** The language declared at the top of a structure tree: Root, then down through single grouping elements (Document, Part, Sect, Div, Art). */
 export function topLanguage(tree: StructNode | null): string | null {
@@ -431,7 +490,7 @@ export function withLanguages(text: string[], spans: LangSpan[], runs: Run[], do
       continue;
     }
     before[f.line[found[0]]].push(`[language: ${s.lang}]`);
-    after[f.line[found[1] - 1]].unshift(`[language: ${s.previous ?? docLang ?? 'not declared'}]`);
+    after[f.line[found[1] - 1]].unshift(`[language: ${s.previous ?? docLang ?? NONE_IN_TREE}]`);
     cursor = found[0];
   }
   return { lines: text.flatMap((t, i) => [...before[i], t, ...after[i]]), unplaced };
@@ -457,7 +516,7 @@ export function buildTranscript(payload: Pick<Payload, 'heard' | 'structTrees' |
     else runsByPage.set(r.p, [r]);
   }
   const docLang = topLanguage(trees.get(1)?.tree ?? payload.structTrees[0]?.tree ?? null);
-  const texts: { page: number; text: string }[] = [{ page: 1, text: `Document language: ${docLang ?? 'not declared'}` }];
+  const texts: { page: number; text: string }[] = [{ page: 1, text: startLine(docLang) }];
   const pageCount = Math.max(payload.file.pagesRead, 0);
   let unplaced = 0;
   for (let p = 1; p <= pageCount; p++) {

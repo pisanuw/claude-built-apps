@@ -1,0 +1,13 @@
+Language in the structure tree: none
+Structure:
+heading level 1
+paragraph
+paragraph
+paragraph
+Text:
+A Hebrew greeting
+Hebrew in visual order, with ActualText in logical order on its paragraph.
+[language: he]
+שלום עולם
+[language: none in the structure tree]
+End of the document.

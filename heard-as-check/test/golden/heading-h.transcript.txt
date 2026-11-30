@@ -1,0 +1,11 @@
+Language in the structure tree: en
+Structure:
+heading level 2
+paragraph
+heading level 2
+paragraph
+Text:
+Opening times
+The shop opens at nine.
+Prices
+Every item costs one coin.

@@ -1376,3 +1376,36 @@ modes can hit the time limit. Transcripts are evidence for a reviewer, not a
 replacement for testing with real screen readers and the people who use them.
 Live: [screen-reader-journeys.hintwise.org](https://screen-reader-journeys.hintwise.org).
 See its [README](https://github.com/pisan-labs/screen-reader-journeys#readme).
+
+### [`heard-as-check/`](./heard-as-check)
+
+Heard-As Check for tagged PDFs: for the developers of tools that produce tagged
+PDFs (HTML-to-PDF pipelines, Typst and LaTeX tagging, report and invoice
+generators) and for small PDF-remediation teams. A validator such as veraPDF
+says whether a file follows the rules of PDF/UA; it does not say what a
+listener hears. Here a signed-in person drops a PDF, and a sandboxed Chromium on
+backend-hub opens it in pdf.js, reads the accessibility tree of pdf.js's tagged
+layer through the DevTools Protocol, and reads the file's structure tree and
+marked-content text; veraPDF then runs on the same file. In the page, pure
+TypeScript turns that into a transcript in a fixed grammar ("heading level 2",
+"table, 3 rows, 2 columns", "figure, no description"), the reading the tags
+intend, and a diff in eight classes: file faults (a figure with no
+description, text outside any tag, a table without fitting headers, Hebrew or
+Arabic stored in visual order, a change of script with no language, alt text
+that repeats what is heard) and reading differences (text in another order, or
+lost, added or with another role). What the viewer pair itself does on every
+file, such as hearing no tag with its text, is listed apart as a viewer quirk
+and never counted. The verdict puts the validator and the reading side by
+side, in one of six plain sentences. Three recorded examples open without
+signing in. Saved runs (never the PDF, and transcript text only when asked)
+go to a schema of the app's own with row level security, with documents,
+comparisons of two runs and a baseline; an API key and a sample GitHub
+Actions workflow run the same check in a team's CI and post the new faults on
+the pull request, failing the build only on a fault the baseline did not
+have. Export and delete everything are one button each. The page is tested at
+WCAG 2.2 AA with axe on every screen, by keyboard alone and on a phone. The
+one honest limitation: it is a simulation from one pinned viewer pair,
+pdf.js 6.5.438 in Chromium 158, not a real screen reader, and NVDA, JAWS,
+VoiceOver or Acrobat may read the same file differently.
+Live: [heard-as-check.hintwise.org](https://heard-as-check.hintwise.org).
+See its [README](./heard-as-check/README.md).

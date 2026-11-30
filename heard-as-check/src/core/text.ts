@@ -38,10 +38,13 @@ export const STAGE_WORDS = {
   validating: 'Validating the file with veraPDF.',
 } as const;
 
-/** What the live region says when the reading is shown (the verdict takes its place in milestone 5; D-67). */
+/** What the live region says when the reading is shown (D-67); milestone 5 adds the verdict after it (AC-36, AC-52). */
 export const READING_SHOWN = 'The check is done. The reading is shown below.';
 
-/** AC-54's words (milestone 5 shows them on screen); the Markdown report says them now when veraPDF did not run (R3.1-7). */
+/** The live region's words when a check's result is shown: READING_SHOWN, then the verdict (AC-36, AC-52). */
+export const checkDone = (verdict: string): string => `${READING_SHOWN} ${verdict}.`;
+
+/** AC-54's words: on screen, in the veraPDF tab and in both reports when veraPDF gave no result (R3.1-7). */
 export const VERAPDF_NOT_RUN = 'veraPDF could not run. The reading is shown without it.';
 
 /** Section 4: the Example screen's error. */
@@ -63,3 +66,9 @@ export const MOUNT_WORDS = {
 
 /** The upload limit (AC-17; D-4: binary MB, as the mount's). */
 export const UPLOAD_BYTES = 10 * 1024 * 1024;
+
+/** The Differences tab when nothing is found (SPEC section 4, Result: empty). */
+export const NO_DIFFERENCES = 'No differences found. This does not mean a listener hears the file as intended: see Not covered.';
+
+/** AC-51: a file that declares no PDF/UA part is checked against PDF/UA-1. */
+export const VERAPDF_UNDECLARED = 'This file does not declare PDF/UA; checked against PDF/UA-1.';

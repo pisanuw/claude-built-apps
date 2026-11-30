@@ -13,21 +13,36 @@
   --on-accent: #ffffff;
   --notice-bg: #fff7ed;
   --notice-text: #7c2d12;
+  --error: #b3261e;
+  /* Google's sign-in button, Light theme (BUILD_ROUTINE.md, "Google sign-in button"). */
+  --g-fill: #ffffff;
+  --g-stroke: #747775;
+  --g-text: #1f1f1f;
+  --g-hover: #f8f9fa;
 }
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #0b1120;
-  --surface: #111827;
-  --text: #e5e7eb;
-  --muted: #9ca3af;
-  --line: #334155;
-  --field-border: #6b7280;
-  --accent: #93c5fd;
-  --on-accent: #0b1120;
-  --notice-bg: #2a1a0e;
-  --notice-text: #fed7aa;
+/* Both dark blocks are for screens only, so a printout uses the light set (platform/src/theme/README.md; R1.2-3).
+   Google's Dark theme for the sign-in buttons on the dark page (fill #131314, stroke #8E918F, text #E3E3E3). */
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b1120;
+    --surface: #111827;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --line: #334155;
+    --field-border: #6b7280;
+    --accent: #93c5fd;
+    --on-accent: #0b1120;
+    --notice-bg: #2a1a0e;
+    --notice-text: #fed7aa;
+    --error: #f2b8b5;
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
+  }
 }
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --bg: #0b1120;
@@ -40,7 +55,15 @@
     --on-accent: #0b1120;
     --notice-bg: #2a1a0e;
     --notice-text: #fed7aa;
+    --error: #f2b8b5;
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
   }
+}
+@media print {
+  hw-theme-toggle { display: none !important; }
 }
 
 [hidden] { display: none !important; }
@@ -51,8 +74,16 @@ a { color: var(--accent); }
 
 /* The top bar: the name at the left; the theme switch, then sign-in, at the right. */
 .top-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--line); }
-.top-bar h1 { margin: 0; font-size: 1.375rem; min-width: 0; overflow-wrap: anywhere; margin-right: auto; }
-.top-bar .hw-signin { flex: none; }
+.top-bar h1 { margin: 0; font-size: 1.375rem; min-width: 0; overflow-wrap: anywhere; margin-right: auto; flex: 1 1 0; }
+/* The name takes what the buttons leave, and wraps itself, so the bar's buttons never drop to a line of their own.
+   On a phone the sign-in panel hangs from the bar's right edge, not the buttons', so it stays on the screen
+   whatever the fonts' widths (CI on 04a5c8e: a wider font put it at x = -231 at 375 px). */
+@media (max-width: 639.98px) {
+  .top-bar { position: relative; }
+  .top-bar .hw-signin { position: static; }
+}
+.top-bar .hw-signin { flex: none; margin-left: 0; }
+/* The switch sits right beside the sign-in buttons, not midway (Manager, acceptance/m1.md: "For M7's polish"). */
 hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
 
 main { padding-top: 1rem; }
@@ -90,3 +121,78 @@ button.secondary, .button-link, [role="tab"] { min-height: 44px; min-width: 44px
 .transcript .page { color: var(--muted); }
 .transcript .line { overflow-wrap: anywhere; white-space: pre-wrap; }
 .error { margin-top: 0.75rem; }
+.fault-group { margin-top: 1rem; }
+.fault-group h3 { margin: 0 0 0.25rem; font-size: 1.0625rem; }
+.faults { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.fault { border-left: 4px solid var(--line); padding: 0.5rem 0 0.5rem 0.75rem; margin-bottom: 0.75rem; }
+.fault.severity-error { border-left-color: var(--accent); }
+.fault-head { margin: 0 0 0.25rem; }
+.fault-detail { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.75rem; margin: 0; }
+.fault-detail dt { color: var(--muted); }
+.fault-detail dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Milestone 5: the verdict, the veraPDF and Not covered tabs, history. */
+[role="tablist"] { flex-wrap: wrap; }
+.verdict-box { margin: 0.5rem 0 0.75rem; }
+.verdict { font-size: 1.0625rem; margin: 0.25rem 0; }
+.warnings, .not-covered, .clauses { margin: 0.25rem 0; padding-left: 1.25rem; }
+.not-covered li, .clauses li { margin-bottom: 0.375rem; overflow-wrap: anywhere; }
+.small-heading { font-size: 1rem; margin: 1rem 0 0.25rem; }
+.save-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; margin: 0.5rem 0; }
+.save-form label { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; flex: 1 1 14rem; }
+.save-form input[type="text"] { min-height: 44px; font: inherit; padding: 0 0.5rem; border: 1px solid var(--field-border); border-radius: 6px; background: var(--surface); color: var(--text); max-width: 100%; box-sizing: border-box; }
+.runs, .documents { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.runs li, .documents li { border-bottom: 1px solid var(--line); padding: 0.5rem 0; overflow-wrap: anywhere; }
+.run-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.run-flags { margin: 0.25rem 0 0; }
+.compare-pick { min-width: 24px; min-height: 24px; }
+.run-pick { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 44px; }
+.history-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.comparison { margin-top: 1rem; }
+/* The sample workflow scrolls inside its own box (it is focusable), never the page (AC-73 at 375 px; Manager's M6 note 1). */
+pre.workflow { max-width: 100%; overflow-x: auto; padding: 0.5rem; border: 1px solid var(--line); border-radius: 4px; font-size: 0.875rem; }
+pre.workflow:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Milestone 7. The sign-in bar and panel in the page's theme (AC-75): Google's Light or Dark button values
+   as tokens, the panel on the page's surface. The template's own styles (src/lib/signin-styles.ts) stay
+   unchanged and come first in <head>, so these win at the same specificity. */
+.hw-signin-button { background: var(--g-fill); border-color: var(--g-stroke); color: var(--g-text); }
+.hw-signin-button:hover { background: var(--g-hover); }
+.hw-signin-button:focus-visible, .hw-signin-text:focus-visible { outline-color: var(--accent); }
+/* The G's own square takes the button's fill: Google's dark asset differs from the light one only there. */
+.hw-signin-google-logo svg > path:first-of-type { fill: var(--g-fill); }
+.hw-signin-glyph { color: var(--muted); }
+.hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--line); }
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
+.hw-signin-hint { color: var(--muted); }
+.hw-signin-error { color: var(--error); }
+.hw-signin-text { color: var(--accent); min-height: 44px; }
+.hw-signin-panel input[type='email'] { height: 44px; }
+
+/* Every control at least 44 by 44 px (AC-73). Below 640 px the sign-in buttons are round icons: 44 px,
+   their aspect ratio kept. A checkbox counts with its label, which takes the click. */
+@media (max-width: 639.98px) {
+  .hw-signin-button { height: 44px; border-radius: 22px; }
+  .hw-signin-icon { width: 44px; padding: 0 11px; }
+}
+details > summary, .hw-account-delete summary { min-height: 44px; display: list-item; box-sizing: border-box; padding: 10px 0; line-height: 24px; cursor: pointer; }
+details.card[open] > summary { margin-bottom: 0.5rem; }
+details.card > summary { font-weight: 600; }
+button.danger { min-height: 44px; min-width: 44px; padding: 0.5rem 0.875rem; border-radius: 6px; border: 2px solid var(--error); background: var(--surface); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+button.secondary:disabled, button.danger:disabled { cursor: default; opacity: 0.6; }
+main input[type="text"] { min-height: 44px; font: inherit; padding: 0 0.5rem; border: 1px solid var(--field-border); border-radius: 6px; background: var(--surface); color: var(--text); max-width: 100%; box-sizing: border-box; }
+.key-form, .delete-all { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; margin: 0.5rem 0; }
+.key-form label, .delete-all label { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; flex: 1 1 14rem; }
+.delete-all > p { flex: 1 1 100%; margin: 0; }
+.new-key { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.new-key .notice { flex: 1 1 100%; }
+.new-key .key-value { flex: 1 1 18rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+ul.keys { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+ul.keys > li { border-bottom: 1px solid var(--line); padding: 0.5rem 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; }
+ul.keys > li > p { flex: 1 1 100%; margin: 0; }
+.ci-links { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.what-we-keep ul { padding-left: 1.25rem; }
+.what-we-keep li { margin-bottom: 0.375rem; }
+label.switch { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+label.switch input, .compare-pick { width: 24px; height: 24px; margin: 0; }
+.hw-account-delete input, .hw-account-delete button { min-height: 44px; box-sizing: border-box; }

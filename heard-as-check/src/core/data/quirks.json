@@ -1,0 +1,59 @@
+{
+  "viewer": {
+    "pdfjs": "6.5.438",
+    "chromium": "158.0.8127.36"
+  },
+  "controls": [
+    {
+      "name": "control-actualtext",
+      "found": [
+        "actualtext-not-applied"
+      ]
+    },
+    {
+      "name": "control-rowspan",
+      "found": []
+    },
+    {
+      "name": "control-order",
+      "found": []
+    },
+    {
+      "name": "basic",
+      "found": [
+        "no-tag-text"
+      ]
+    },
+    {
+      "name": "roles",
+      "found": [
+        "link-url"
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "actualtext-not-applied",
+      "kind": "difference",
+      "title": "ActualText is not applied",
+      "class": "heard-differs",
+      "role": "text",
+      "pattern": "An element that is not a figure has ActualText, and the viewer gives its stored text in place of the ActualText: the heard and intended words are the element's stored text and its ActualText, whole or where the two differ.",
+      "control": "control-actualtext"
+    },
+    {
+      "id": "no-tag-text",
+      "kind": "heard",
+      "title": "No tag is heard with its text",
+      "pattern": "A heard element of the structure layer that pdf.js linked to its text (aria-owns) and that is heard with no name: it is announced first, and its words follow as plain text.",
+      "control": "basic"
+    },
+    {
+      "id": "link-url",
+      "kind": "heard",
+      "title": "A link is heard by its URL",
+      "pattern": "A link named by the URI of its link annotation, where the structure element the link comes from owns that annotation, and that element's own text is something else.",
+      "control": "roles"
+    }
+  ]
+}

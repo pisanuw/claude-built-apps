@@ -28,13 +28,16 @@ export interface TextLeaf {
   visual?: boolean;
   /** Draws the text this many times, one show-text operator each, on one line (many-glyphs.pdf). */
   repeat?: number;
+  /** Drawn outside any marked content and not as an artifact (untagged-text.pdf, AC-41). */
+  untagged?: boolean;
 }
 export interface ImageLeaf {
   /** `zeros`: an all-black image stored with RunLengthDecode, small in the file and large decoded (memory-bomb.pdf). */
   image: { width: number; height: number; seed: number; drawWidth?: number; zeros?: boolean };
 }
 export interface LinkLeaf {
-  link: { text: string; uri: string };
+  /** `appearance`: text the annotation's appearance stream draws (S3-5: it is not the page's own content). */
+  link: { text: string; uri: string; appearance?: string };
 }
 export type Leaf = TextLeaf | ImageLeaf | LinkLeaf;
 
@@ -71,6 +74,8 @@ export interface FixtureDoc {
   root: SNode;
   /** No structure tree, no marked content, not marked (no-tags.pdf). */
   untagged?: boolean;
+  /** Reorders a page's content operators after drawing (order-swap.pdf: content order differs from structure order). */
+  reorder?: (ops: string[], page: number) => string[];
   extra?: (alloc: () => number, set: (n: number, body: string | Buffer) => void) => Extra;
 }
 
@@ -150,7 +155,7 @@ interface PageRec {
   ops: string[];
   mcParents: number[]; // element object number per MCID
   images: { name: string; obj: number }[];
-  annots: { obj: number; elem: number; rect: number[]; uri: string; contents: string }[];
+  annots: { obj: number; elem: number; rect: number[]; uri: string; contents: string; ap?: number }[];
 }
 
 const PAGE_W = 612;
@@ -223,7 +228,7 @@ export function writePdf(doc: FixtureDoc): Buffer {
 
   const drawText = (elem: ElemRec, leaf: TextLeaf, x: number, size: number) => {
     const show = leaf.repeat ? `${encodeLine(leaf)}Tj `.repeat(leaf.repeat).trimEnd() : `${encodeLine(leaf)} Tj`;
-    if (doc.untagged) {
+    if (doc.untagged || leaf.untagged) {
       page!.ops.push(`BT /F1 ${num(size)} Tf ${num(x)} ${num(y)} Td ${show} ET`);
       return;
     }
@@ -269,7 +274,13 @@ export function writePdf(doc: FixtureDoc): Buffer {
       drawText(elem, { text: leaf.link.text }, x, size);
       const obj = alloc();
       const w = [...leaf.link.text].length * size * (GLYPH_WIDTH / 1000);
-      page!.annots.push({ obj, elem: elem.obj, rect: [x, y - 2, x + w, y + size], uri: leaf.link.uri, contents: leaf.link.text });
+      let ap: number | undefined;
+      if (leaf.link.appearance) {
+        ap = alloc();
+        const draw = Buffer.from(`BT /F1 ${num(size)} Tf 0 2 Td ${encodeLine({ text: leaf.link.appearance })} Tj ET`, 'latin1');
+        bodies.set(ap, Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Form /BBox [0 0 ${num(w)} ${num(size + 2)}] /Resources << /Font << /F1 ${FONT} 0 R >> >> /Length ${draw.length} >>\nstream\n`, 'latin1'), draw, Buffer.from('\nendstream', 'latin1')]));
+      }
+      page!.annots.push({ obj, elem: elem.obj, rect: [x, y - 2, x + w, y + size], uri: leaf.link.uri, contents: leaf.link.text, ap });
       elem.kids.push({ annot: obj, page: pages.length - 1 });
       return;
     }
@@ -339,7 +350,7 @@ export function writePdf(doc: FixtureDoc): Buffer {
   pages.forEach((p, i) => nums.push(`${i} [${p.mcParents.map((o) => `${o} 0 R`).join(' ')}]`));
   let annotKey = pages.length;
   pages.forEach((p, i) => {
-    const content = Buffer.from(p.ops.join('\n'), 'latin1');
+    const content = Buffer.from((doc.reorder ? doc.reorder(p.ops, i) : p.ops).join('\n'), 'latin1');
     const contentObj = alloc();
     bodies.set(contentObj, Buffer.concat([Buffer.from(`<< /Length ${content.length} >>\nstream\n`, 'latin1'), content, Buffer.from('\nendstream', 'latin1')]));
     const annotRefs: string[] = [];
@@ -348,7 +359,7 @@ export function writePdf(doc: FixtureDoc): Buffer {
       nums.push(`${key} ${a.elem} 0 R`);
       bodies.set(
         a.obj,
-        `<< /Type /Annot /Subtype /Link /Rect [${a.rect.map(num).join(' ')}] /Border [0 0 0] /F 4 /P ${pageObjs[i]} 0 R /StructParent ${key} /Contents ${pdfText(a.contents)} /A << /S /URI /URI (${a.uri}) >> >>`,
+        `<< /Type /Annot /Subtype /Link /Rect [${a.rect.map(num).join(' ')}] /Border [0 0 0] /F 4 /P ${pageObjs[i]} 0 R /StructParent ${key} /Contents ${pdfText(a.contents)}${a.ap ? ` /AP << /N ${a.ap} 0 R >>` : ''} /A << /S /URI /URI (${a.uri}) >> >>`,
       );
       annotRefs.push(`${a.obj} 0 R`);
     }
@@ -574,7 +585,13 @@ const figure = (alt: string | undefined, seed: number, width = 96, height = 64, 
 const doc = (title: string, kids: SNode[], extra: Partial<FixtureDoc> = {}): FixtureDoc => ({ title, lang: 'en', root: { role: 'Document', kids }, ...extra });
 
 /** As doc(), with the language also on the Document element (milestone 3's fixtures). */
-const docEn = (title: string, kids: SNode[]): FixtureDoc => ({ title, lang: 'en', root: { role: 'Document', lang: 'en', kids } });
+const docEn = (title: string, kids: SNode[], extra: Partial<FixtureDoc> = {}): FixtureDoc => ({ title, lang: 'en', root: { role: 'Document', lang: 'en', kids }, ...extra });
+
+/** A page footer drawn as an artifact (milestone 4: Artifact text is left out of the comparison, AC-37, AC-40). */
+const footerArtifact = (text: string): Partial<FixtureDoc> => ({ extra: () => ({ pageOps: `/Artifact BMC BT /F1 9 Tf 54 30 Td (${text}) Tj ET EMC` }) });
+
+/** The text of one table cell drawn outside any structure element (untagged-text.pdf). */
+const TDuntagged = (text: string): SNode => ({ role: 'TD', kids: [{ text, untagged: true }] });
 
 /** "Peace" in Arabic, logical order. */
 export const ARABIC_WORD = 'سلام';
@@ -697,7 +714,8 @@ export const FIXTURES: Fixture[] = [
     doc: () =>
       doc('Right to left, with ActualText', [
         H(1, 'A Hebrew greeting'),
-        P('The next line is Hebrew, stored in visual order, with ActualText in logical order on its paragraph.'),
+        // Shortened in milestone 4 (DECISIONS.md D-87): the first wording ran past the page's right edge, and its last words were never heard.
+        P('Hebrew in visual order, with ActualText in logical order on its paragraph.'),
         { role: 'P', lang: 'he', actualText: HEBREW_LINE, kids: [{ text: HEBREW_LINE, visual: true }] },
         P('End of the document.'),
       ]),
@@ -822,6 +840,175 @@ export const FIXTURES: Fixture[] = [
     // A Figure with neither Alt nor ActualText fails PDF/UA-1 (7.3); that is the fault it shows.
     mustPass: false,
     doc: () => docEn('A chart without a description', [H(1, 'Visitors by month'), P('The chart below shows visitors by month.'), figure(undefined, 31), P('End of the document.')]),
+  },
+  // ---- Milestone 4 (the intended reading and the eight fault classes) ----
+  // The five known-good files of AC-47 (good-table and good-rtl are earlier), then one file per fault class.
+  {
+    name: 'good-lists',
+    mustPass: true,
+    doc: () =>
+      docEn(
+        'A packing list',
+        [
+          H(1, 'A packing list'),
+          P('Two lists, the second with a list inside one of its items.'),
+          list(['Passport', 'Tickets', 'Charger']),
+          H(2, 'Clothes'),
+          {
+            role: 'L',
+            kids: [
+              { role: 'LI', kids: [{ role: 'Lbl', kids: [t('•')] }, { role: 'LBody', kids: [t('Shirts')] }] },
+              { role: 'LI', kids: [{ role: 'Lbl', kids: [t('•')] }, { role: 'LBody', kids: [t('Shoes'), list(['Boots', 'Sandals'])] }] },
+            ],
+          },
+          P('End of the document.'),
+        ],
+        footerArtifact('Page 1 of 1'),
+      ),
+  },
+  {
+    name: 'good-figures',
+    // S3-5: the link's appearance stream draws text that is not the page's own content and must give no fault (AC-41).
+    mustPass: true,
+    doc: () =>
+      docEn('Two figures and a link', [
+        H(1, 'Two figures and a link'),
+        P('Each figure has a description.'),
+        figure('A map of the old town with the market square marked', 41),
+        figure('A photograph of the town hall clock', 42),
+        { role: 'P', kids: [t('The guide is on'), { role: 'Link', kids: [{ link: { text: 'the town website', uri: 'https://example.org/guide', appearance: 'Drawn by the link appearance' } }] }] },
+        P('End of the document.'),
+      ]),
+  },
+  {
+    name: 'good-multilang',
+    mustPass: true,
+    doc: () =>
+      docEn('Greetings in four languages', [
+        H(1, 'Greetings in four languages'),
+        P('The same greeting in English, French, Hebrew and Arabic.'),
+        { role: 'P', lang: 'fr', kids: [t('Bonjour tout le monde.')] },
+        { role: 'P', lang: 'he', actualText: HEBREW_LINE, kids: [{ text: HEBREW_LINE, visual: true }] },
+        { role: 'P', kids: [t('In Arabic,'), { role: 'Span', lang: 'ar', actualText: ARABIC_WORD, kids: [{ text: ARABIC_WORD, visual: true }] }, t('means peace.')] },
+        P('End of the document.'),
+      ]),
+  },
+  {
+    name: 'order-swap',
+    // AC-39: the structure tree says first, then second; the content stream draws the second paragraph first.
+    mustPass: true,
+    doc: () =>
+      docEn('Two steps', [H(1, 'Two steps'), P('First, open the box.'), P('Then, take out the kettle.'), P('End of the document.')], {
+        reorder: (ops) => [ops[0], ops[2], ops[1], ...ops.slice(3)],
+      }),
+  },
+  {
+    name: 'untagged-text',
+    // AC-41: one cell's text is drawn outside any structure element and is not an artifact; PDF/UA-1 (7.1) rejects it.
+    mustPass: false,
+    doc: () =>
+      docEn('A table with one untagged cell', [
+        H(1, 'Opening hours'),
+        { role: 'Table', kids: [TR(TH('Day'), TH('Hours')), TR(TD('Monday'), TDuntagged('9 to 5')), TR(TD('Saturday'), TD('10 to 2'))] },
+        P('End of the document.'),
+      ]),
+  },
+  {
+    name: 'two-figures-no-alt',
+    // AC-48: no-alt.pdf with a second figure without a description under the same heading.
+    mustPass: false,
+    doc: () =>
+      docEn('Two charts without a description', [H(1, 'Visitors by month'), P('The charts below show visitors by month.'), figure(undefined, 31), figure(undefined, 32), P('End of the document.')]),
+  },
+  {
+    name: 'lang-missing',
+    // AC-44: lang-span.pdf without the Span's Lang: Arabic text where English is in force.
+    mustPass: true,
+    doc: () =>
+      docEn('A word in Arabic, no language', [
+        H(1, 'A word in Arabic'),
+        { role: 'P', kids: [t('The Arabic word'), { role: 'Span', actualText: ARABIC_WORD, kids: [{ text: ARABIC_WORD, visual: true }] }, t('means peace.')] },
+        P('End of the document.'),
+      ]),
+  },
+  {
+    name: 'table-shape',
+    // AC-45: a 3-row table with no header cells, every cell an ordinary data cell.
+    mustPass: false,
+    doc: () =>
+      docEn('A table without headers', [
+        H(1, 'Opening hours'),
+        { role: 'Table', kids: [TR(TD('Day'), TD('Hours')), TR(TD('Monday'), TD('9 to 5')), TR(TD('Saturday'), TD('10 to 2'))] },
+        P('End of the document.'),
+      ]),
+  },
+  {
+    name: 'repeated-title',
+    // AC-46: an H1 whose /Alt repeats its own text.
+    mustPass: true,
+    doc: () =>
+      docEn('A title said twice', [{ role: 'H1', alt: 'Annual report 2026', kids: [t('Annual report 2026')] }, P('The report covers the whole year.'), P('End of the document.')]),
+  },
+  // ---- Milestone 4's review fixes (AC-40, D-99): a running header drawn as an artifact, first in the content
+  // stream, that repeats the heading, as /Artifact BDC (its tag reaches the page) and /Artifact BMC (lost, SI-7).
+  // From the Manager's acceptance probes (acceptance/m4/probes/generate-probe.diff).
+  ...(['BDC', 'BMC'] as const).map((kind) => ({
+    name: `header-${kind.toLowerCase()}`,
+    mustPass: true,
+    doc: () =>
+      docEn('A packing list', [H(1, 'A packing list'), P('Two lists, the second with a list inside one of its items.'), list(['Passport', 'Tickets']), P('End of the document.')], {
+        extra: () => ({ pageOps: `${kind === 'BDC' ? '/Artifact <</Type /Pagination /Subtype /Header>> BDC' : '/Artifact BMC'} BT /F1 9 Tf 54 770 Td (A packing list) Tj ET EMC` }),
+        reorder: (ops: string[]) => [ops[ops.length - 1], ...ops.slice(0, -1)],
+      }),
+  })),
+  // ---- Milestone 4's round-2 fixes (R4.2-1, D-112): headings pdf.js gives no valid aria-level.
+  {
+    // Unnumbered H headings, each first in its Sect (PDF/UA-1 allows H, but not mixed with H<n>).
+    name: 'heading-h',
+    mustPass: true,
+    doc: () =>
+      docEn('Unnumbered headings', [
+        { role: 'Sect', kids: [{ role: 'H', kids: [t('Opening times')] }, P('The shop opens at nine.')] },
+        { role: 'Sect', kids: [{ role: 'H', kids: [t('Prices')] }, P('Every item costs one coin.')] },
+      ]),
+  },
+  {
+    // Numbered headings from H1 to H11, none skipped: H10 and H11 are past the levels Chromium accepts. Not PDF/UA:
+    // H7 and deeper are not standard types and have no role map (7.1-5), as files with deep headings often have.
+    name: 'heading-deep',
+    mustPass: false,
+    doc: () => docEn('Deep headings', [...Array.from({ length: 11 }, (_, k) => H(k + 1, `Level ${k + 1}`)), P('End of the document.')]),
+  },
+  // ---- Milestone 5: the controls that generate quirks.json (AC-55, section 4), beside control-rowspan, basic and roles.
+  // Each is a correct file: a reading difference found on it is the viewer's, not the file's.
+  {
+    // An abbreviation whose Span carries ActualText: a viewer that applies it is heard "Doctor", one that does not, "Dr.".
+    name: 'control-actualtext',
+    mustPass: true,
+    doc: () =>
+      docEn('ActualText control', [
+        H(1, 'An abbreviation with ActualText'),
+        { role: 'P', kids: [t('Please ask'), { role: 'Span', actualText: 'Doctor', kids: [t('Dr.')] }, t('Smith for the results.')] },
+        P('End of the document.'),
+      ]),
+  },
+  {
+    // Two columns, drawn and tagged in the same order (the first column, then the second): a viewer that reads the page
+    // by position rather than by the file's order would interleave them.
+    name: 'control-order',
+    mustPass: true,
+    doc: () =>
+      docEn(
+        'Reading order control',
+        [
+          H(1, 'Two columns'),
+          P('The left column opens the text.'),
+          P('It continues down the left side.'),
+          P('The right column comes second.'),
+          P('It ends the text on the right.'),
+        ],
+        { layout: { columns: 2 } },
+      ),
   },
 ];
 

@@ -30,11 +30,31 @@ export interface Job {
   stage: 'reading' | 'validating' | null;
   createdAt: number;
   finishedAt: number | null;
-  failure: { reason: Reason; message: string } | null;
+  failure: { reason: Reason | CiReason; message: string } | null;
   result: Buffer | null;
   summary: RunSummary | null;
   abort: AbortController;
+  /** When its result was first sent: it is kept a minute longer for a retry, then dropped (R3.F-2). */
+  fetchedAt: number | null;
+  /** A CI check (AC-66): its answer, not a capture. */
+  ci: boolean;
 }
+
+/** Why a CI check's last step refused it (D-133's words, logged and answered as they are; R6.1-5). */
+export type CiReason = 'unreadable' | 'bad-key' | 'db-refused' | 'not-saved' | 'baseline-changed';
+
+/** A CI check's last step refused (a database refusal, the run not saved): the job fails with these words. */
+export class JobRefused extends Error {
+  override name = 'JobRefused';
+  readonly reason: CiReason;
+  constructor(message: string, reason: CiReason) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+/** How long a result stays after it was first sent, so a body cut off behind the proxy can be fetched again (R3.F-2, D-134). */
+export const FETCHED_GRACE_MS = 60_000;
 
 export interface JobsOptions {
   root: string;
@@ -90,7 +110,12 @@ export class Jobs {
    * Starts a job for `owner` on the received upload. `release` frees the
    * hub's lock; it is called when the job ends, whatever the outcome.
    */
-  start(owner: string, upload: string, release: () => void, opts: { verapdf: boolean; expect?: string } = { verapdf: true }): Job {
+  start(
+    owner: string,
+    upload: string,
+    release: () => void,
+    opts: { verapdf: boolean; expect?: string; ci?: { input: string; after: (answer: Buffer) => Promise<Buffer> } } = { verapdf: true },
+  ): Job {
     const id = randomBytes(16).toString('hex');
     const job: Job = {
       id,
@@ -103,6 +128,8 @@ export class Jobs {
       result: null,
       summary: null,
       abort: new AbortController(),
+      fetchedAt: null,
+      ci: !!opts.ci,
     };
     this.jobs.set(id, job);
     this.running = job;
@@ -129,14 +156,35 @@ export class Jobs {
       }
       return this.o.runner
         // prepared: the check before the job has just run above, so run() does not run it again (R2.3-5).
-        .run({ id, file, jobDir: dir, verapdf: opts.verapdf, expect: opts.expect, signal: job.abort.signal, onStage: (stage) => this.stage(job, stage), prepared: !!this.o.runner.prepare })
-        .then((out) => {
+        .run({
+          id,
+          file,
+          jobDir: dir,
+          verapdf: opts.verapdf,
+          expect: opts.expect,
+          signal: job.abort.signal,
+          onStage: (stage) => this.stage(job, stage),
+          prepared: !!this.o.runner.prepare,
+          ...(opts.ci ? { ci: { input: opts.ci.input } } : {}),
+        })
+        .then(async (out) => {
           job.summary = out.summary;
           if (out.clean === false) clean = false;
           if (out.ok) {
+            // A CI check's answer is saved first (ci_record_run), still under the lock; a refusal fails the job.
+            let bytes = out.output;
+            if (opts.ci) {
+              try {
+                bytes = await opts.ci.after(out.output);
+              } catch (e) {
+                job.status = 'failed';
+                job.failure = e instanceof JobRefused ? { reason: e.reason, message: e.message } : { reason: 'internal', message: 'The checker had an internal error. Try again.' };
+                return;
+              }
+            }
             job.status = 'done';
-            job.result = out.output;
-            this.held += out.output.length;
+            job.result = bytes;
+            this.held += bytes.length;
           } else {
             job.status = 'failed';
             job.failure = { reason: out.reason, message: out.message };
@@ -182,21 +230,41 @@ export class Jobs {
     this.o.log.log('job-stage', { job: job.id, stage });
   }
 
-  /** The owner's job; anyone else's, and an unknown id, are not there (AC-26). */
+  /**
+   * The owner's job; anyone else's, and an unknown id, are not there (AC-26). A job that ended 10 minutes ago, or
+   * whose result was sent more than a minute ago, is gone even before the sweep comes (acceptance/m2.md, AC-64).
+   */
   find(owner: string, id: string): Job | null {
     const job = this.jobs.get(id);
-    return job && job.owner === owner ? job : null;
+    if (!job || job.owner !== owner) return null;
+    const gone = this.expired(job);
+    if (gone) {
+      this.forget(job);
+      this.o.log.log('sweep', { job: id, reason: gone });
+      return null;
+    }
+    return job;
   }
 
-  /** The result's bytes, and a function that drops the job once they have been sent (AC-22: until fetched). */
+  /** Why the job is gone, in the sweep's words (R6.1-7): its 10 minutes ended, or its minute after the first fetch. */
+  private expired(job: Job): 'expired' | 'fetched' | null {
+    const now = this.now();
+    if (job.finishedAt !== null && job.finishedAt + this.o.keepMs <= now) return 'expired';
+    if (job.fetchedAt !== null && job.fetchedAt + FETCHED_GRACE_MS <= now) return 'fetched';
+    return null;
+  }
+
+  /**
+   * The result's bytes, and a function to call once they have been sent. The result is not dropped then: it stays a
+   * minute (FETCHED_GRACE_MS), so a body cut off behind the proxy can be fetched again (R3.F-2); a DELETE drops it at once.
+   */
   result(owner: string, id: string): { bytes: Buffer; fetched: () => void } | null {
     const job = this.find(owner, id);
     if (!job || !job.result) return null;
     return {
       bytes: job.result,
       fetched: () => {
-        this.forget(job);
-        this.o.log.log('sweep', { job: id, reason: 'fetched' });
+        if (job.fetchedAt === null) job.fetchedAt = this.now();
       },
     };
   }
@@ -224,6 +292,10 @@ export class Jobs {
       if (job.finishedAt !== null && job.finishedAt <= cutoff) {
         this.forget(job);
         this.o.log.log('sweep', { job: job.id, reason: 'expired' });
+        n++;
+      } else if (job.fetchedAt !== null && job.fetchedAt + FETCHED_GRACE_MS <= this.now()) {
+        this.forget(job);
+        this.o.log.log('sweep', { job: job.id, reason: 'fetched' });
         n++;
       }
     }

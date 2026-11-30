@@ -1,0 +1,17 @@
+Language in the structure tree: en
+Structure:
+heading level 1
+paragraph
+list, 2 items
+bullet
+bullet
+end of list
+paragraph
+Text:
+A packing list
+Two lists, the second with a list inside one of its items.
+•
+Passport
+•
+Tickets
+End of the document.

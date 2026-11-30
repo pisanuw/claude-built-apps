@@ -1,0 +1,11 @@
+Language in the structure tree: en
+Structure:
+heading level 1
+paragraph
+paragraph
+Text:
+A word in Arabic
+The Arabic word
+سلام
+means peace.
+End of the document.

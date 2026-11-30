@@ -13,6 +13,7 @@ interface Run { p: number; mcid: number | null; tag: string | null; tags: string
 interface RunsModule {
   KEPT_TAGS: readonly string[];
   tagName: (t: unknown) => string | null;
+  bmcTag: (t: unknown) => string | null;
   readRuns: (ops: { fnArray: number[]; argsArray: unknown[][] }, O: Record<string, number>, p: number, emit: (r: Run) => void) => void;
 }
 // The page's own module, loaded by its path (it is browser JavaScript, not part of the TypeScript build).
@@ -72,6 +73,8 @@ describe('part 2: the show-text strings and their marked-content tags (AC-12, SI
         `/P <</MCID 0>> BDC ${show('Body', 700)} EMC`,
         `/Artifact BMC /P <</MCID 1>> BDC ${show('Inside', 680)} EMC EMC`,
         `/Span BMC ${show('Plain span', 520)} EMC`,
+        // R2.F2-1: a string operand of BMC is not a tag (pdf.js reads none and the text is heard).
+        `(Artifact) BMC ${show('String operand', 510)} EMC`,
         show('Bare', 500),
         '',
       ].join('\n'),
@@ -93,6 +96,7 @@ describe('part 2: the show-text strings and their marked-content tags (AC-12, SI
       { p: 1, mcid: 1, tag: 'P', tags: ['Artifact'], text: 'Inside' },
       // Other tags are not kept, and text outside marked content has none.
       { p: 1, mcid: null, tag: null, tags: [], text: 'Plain span' },
+      { p: 1, mcid: null, tag: null, tags: [], text: 'String operand' },
       { p: 1, mcid: null, tag: null, tags: [], text: 'Bare' },
     ]);
   });
@@ -103,6 +107,10 @@ describe('part 2: the show-text strings and their marked-content tags (AC-12, SI
     expect(tagName({ name: 'ReversedChars' })).toBe('ReversedChars');
     for (const bad of [null, undefined, 3, {}, { name: 7 }, ['Artifact']]) expect(tagName(bad)).toBeNull();
     expect(KEPT_TAGS).toEqual(['Artifact', 'ReversedChars']);
+    // BMC's own: the Name object only, never a string (R2.F2-1).
+    const { bmcTag } = (await import(RUNS)) as RunsModule;
+    expect(bmcTag({ name: 'Artifact' })).toBe('Artifact');
+    for (const bad of ['Artifact', null, undefined, {}, { name: 1 }]) expect(bmcTag(bad)).toBeNull();
   });
 
   it('is the code the capture page runs, served beside it', () => {

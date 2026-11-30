@@ -28,14 +28,20 @@ describe('AC-33: every report names the viewer and says what it is', () => {
 describe('AC-34: the downloads', () => {
   it('the JSON file is the result object of section 4, schema 1', () => {
     const json = JSON.parse(toJson(result)) as Record<string, unknown>;
-    expect(Object.keys(json)).toEqual(['schema', 'viewer', 'file', 'notes', 'transcript', 'intended', 'faults', 'quirks', 'verapdf', 'verapdfError', 'verdict', 'label', 'notCovered']);
+    expect(Object.keys(json)).toEqual(['schema', 'viewer', 'file', 'notes', 'transcript', 'intended', 'faults', 'quirks', 'verapdf', 'verapdfError', 'verdict', 'counts', 'label', 'notCovered']);
     expect(json.schema).toBe(1);
     expect(json.file).toEqual({ name: 'basic.pdf', sha256: payload.file.sha256, bytes: payload.file.bytes, pages: 1, pagesRead: 1 });
     const t = json.transcript as { lines: { n: number; page: number; text: string }[]; note: string };
-    expect(t.lines[0]).toEqual({ n: 1, page: 1, text: 'Document language: not declared' });
+    expect(t.lines[0]).toEqual({ n: 1, page: 1, text: 'Language in the structure tree: none' });
     expect(t.note).toBe(NO_TAG_TEXT_NOTE);
-    // Not built yet: null, never an empty list that would read as "none found" (D-65).
-    for (const k of ['intended', 'faults', 'quirks', 'verdict', 'notCovered']) expect(json[k], k).toBeNull();
+    // Milestone 5's parts: the viewer quirks, the verdict, the counts and the "Not covered" list.
+    expect(json.quirks).toEqual([expect.objectContaining({ id: 'no-tag-text', title: 'No tag is heard with its text', count: 8, page: 1 })]);
+    expect(json.verdict).toBe('Passes the validator, reads as intended');
+    expect(json.counts).toEqual({ errors: 0, warnings: 0, quirks: 1 });
+    expect((json.notCovered as string[])[0]).toMatch(/^Acrobat/);
+    // Milestone 4's: the intended reading, joined, and the faults (none on basic.pdf).
+    expect((json.intended as { text: string }[]).map((l) => l.text).slice(0, 3)).toEqual(['Language in the structure tree: none', 'heading level 1: Quarterly sales', 'paragraph: Sales by region for the third quarter.']);
+    expect(json.faults).toEqual([]);
     expect(json.verapdf).toMatchObject({ profile: 'PDF/UA-1 validation profile', compliant: true, failedRules: 0 });
   });
 
@@ -69,7 +75,7 @@ describe('AC-34: the downloads', () => {
     expect(md).toContain('## veraPDF');
     expect(md).toContain(`- Validator: ${v.version}`);
     expect(md).toContain(`- Profile: ${v.profile}`);
-    expect(md).toContain("- Result: does not pass the profile's rules, 1 rule failed");
+    expect(md).toContain('- Result: 1 rule of the profile failed');
     expect(v.clauses.length).toBeGreaterThan(0);
     for (const c of v.clauses) {
       expect(md).toContain(`clause ${c.clause}, test ${c.testNumber}, ${c.failedChecks} failed`);
@@ -78,7 +84,7 @@ describe('AC-34: the downloads', () => {
     }
     // The file that passes: the opposite case.
     const good = toMarkdown(result);
-    expect(good).toContain("- Result: passes the profile's rules, 0 rules failed");
+    expect(good).toContain('- Result: no rule of the profile failed');
     expect(good).not.toContain('Most frequent failed clauses');
     expect(`${md}${good}`).not.toMatch(/\b(compliant|conformant|certified)\b/i);
   });
@@ -91,7 +97,9 @@ describe('AC-34: the downloads', () => {
       expect(toMarkdown(r)).toContain(words);
     }
     const none = buildResult({ ...payload, verapdf: null, verapdfError: null }, buildTranscript(payload), 'x.pdf');
-    expect(toMarkdown(none)).toContain("veraPDF's result is not in this result.");
+    // A null result never reads as "no veraPDF faults" (acceptance/m2.md): it says veraPDF did not run.
+    expect(toMarkdown(none)).toContain('veraPDF could not run. The reading is shown without it.');
+    expect(none.verdict).toBe('The validator did not run; reading shown');
     // With a result, no error is carried.
     expect(buildResult({ ...payload, verapdfError: 'failed' }, buildTranscript(payload), 'x.pdf').verapdfError).toBeNull();
   });

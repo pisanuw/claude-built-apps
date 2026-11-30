@@ -5,8 +5,13 @@
  * - src/samples/<name>.json: the three recorded examples a visitor opens
  *   (good-table, rtl-reversed, no-alt), with the date they were recorded;
  * and reports each transcript that differs from its committed golden file.
+ * Fixture names after the options capture only those fixtures.
  * Golden files are the grammar and change only by a change request (AC-29):
  * they are rewritten only with --write-goldens.
+ * Then it writes src/core/data/quirks.json from the controls' captures
+ * (AC-55; src/core/quirks.ts, generateQuirks): the controls captured in this
+ * run, else their committed captures. --quirks-only captures nothing and
+ * writes quirks.json from the committed captures.
  *
  * By default it captures with the hub's image, as the image test does
  * (Docker, backend-hub:dev or HUB_IMAGE, and SECCOMP: see
@@ -17,7 +22,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkPayload } from '../../src/core/payload.ts';
+import { findFaults } from '../../src/core/faults.ts';
+import { checkPayload, type Payload } from '../../src/core/payload.ts';
+import { CANDIDATES, generateQuirks } from '../../src/core/quirks.ts';
 import { buildTranscript, transcriptText } from '../../src/core/transcript.ts';
 import { PINNED_VIEWER } from '../../src/core/viewer.ts';
 import { generateAll, OUT_DIR } from '../fixtures/generate.ts';
@@ -28,9 +35,13 @@ const APP = fileURLToPath(new URL('../../', import.meta.url));
 const args = process.argv.slice(2);
 const local = args.includes('--local');
 const writeGoldens = args.includes('--write-goldens');
+const quirksOnly = args.includes('--quirks-only');
+/** Names given on the command line capture only those fixtures (each must be in RECORDED). */
+const named = args.filter((a) => !a.startsWith('--'));
+for (const n of named) if (!(RECORDED as readonly string[]).includes(n)) throw new Error(`${n} is not a recorded fixture (test/samples/names.ts)`);
 
 async function captureAll(): Promise<Map<string, Record<string, unknown>>> {
-  const made = generateAll(OUT_DIR, [...RECORDED]);
+  const made = generateAll(OUT_DIR, named.length ? named : [...RECORDED]);
   const out = new Map<string, Record<string, unknown>>();
   if (local) {
     const { captureLocally } = await import('./local-capture.ts');
@@ -53,7 +64,7 @@ async function captureAll(): Promise<Map<string, Record<string, unknown>>> {
   return out;
 }
 
-const captures = await captureAll();
+const captures = quirksOnly ? new Map<string, Record<string, unknown>>() : await captureAll();
 const today = new Date().toISOString().slice(0, 10);
 let differs = 0;
 for (const [name, result] of captures) {
@@ -73,3 +84,17 @@ for (const [name, result] of captures) {
   } else console.log(`${name}: the transcript equals its golden file`);
 }
 if (differs && !writeGoldens) process.exitCode = 1;
+
+// quirks.json (AC-55): from the controls, as captured now or as committed.
+const controls = new Map<string, { payload: Payload; findings: ReturnType<typeof findFaults> }>();
+for (const name of new Set(CANDIDATES.map((c) => c.control))) {
+  const raw = captures.get(name) ?? JSON.parse(fs.readFileSync(path.join(APP, 'test/captures', `${name}.json`), 'utf8'));
+  const payload = checkPayload(raw);
+  controls.set(name, { payload, findings: findFaults(payload) });
+}
+// The controls' own pair labels the file, and it must be the pinned one (R5.1-4).
+const read = [...controls.values()][0].payload.viewer;
+if (read.pdfjs !== PINNED_VIEWER.pdfjs || read.chromium !== PINNED_VIEWER.chromium) throw new Error(`quirks.json: the controls were read by ${JSON.stringify(read)}, not the pinned pair`);
+const quirks = generateQuirks(read, controls);
+fs.writeFileSync(path.join(APP, 'src/core/data/quirks.json'), `${JSON.stringify(quirks, null, 2)}\n`);
+console.log(`quirks.json: ${quirks.entries.map((e) => e.id).join(', ') || 'no entry'}`);

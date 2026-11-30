@@ -16,7 +16,15 @@ const SPIKE_SET = ['basic', 'roles', 'five-pages', 'stress', 'big-tree', 'rtl-re
 const M2_SET = ['selftest', 'seventy-five-pages', 'no-tags', 'password', 'hostile', 'memory-bomb', 'deep-tree', 'many-glyphs'];
 /** Milestone 3's fixtures (the transcript's golden files and the recorded examples): SPEC section 4, AC-27 to AC-32. */
 const M3_SET = ['table-3x2', 'lang-span', 'multi-page', 'good-table', 'no-alt'];
-const ALL = [...SPIKE_SET, ...M2_SET, ...M3_SET];
+/** Milestone 4's fixtures (the known-good files and one per fault class): SPEC section 4, AC-39 to AC-48. */
+const M4_SET = ['good-lists', 'good-figures', 'good-multilang', 'order-swap', 'untagged-text', 'two-figures-no-alt', 'lang-missing', 'table-shape', 'repeated-title'];
+/** Milestone 4's review fixes: a running header drawn as an artifact that repeats the heading (AC-40, D-99). */
+const M4_FIX_SET = ['header-bdc', 'header-bmc'];
+/** Milestone 4's round-2 fixes: headings with no valid aria-level (R4.2-1, D-112). */
+const M4_FIX2_SET = ['heading-h', 'heading-deep'];
+/** Milestone 5's controls that generate quirks.json, beside control-rowspan, basic and roles (AC-55). */
+const M5_SET = ['control-actualtext', 'control-order'];
+const ALL = [...SPIKE_SET, ...M2_SET, ...M3_SET, ...M4_SET, ...M4_FIX_SET, ...M4_FIX2_SET, ...M5_SET];
 const vera = JSON.parse(fs.readFileSync('test/fixtures/veraPDF.json', 'utf8')) as Record<string, { sha256: string; bytes: number; pages: number; mustPass: boolean; compliant: boolean; profile: string; verapdf: string; failedClauses: string[]; note?: string }>;
 
 let first: Made[];
@@ -27,7 +35,7 @@ beforeAll(() => {
 }, 120_000);
 
 describe('AC-3: the fixture generator', () => {
-  it('makes milestone 1\'s eight fixtures, the ones the spike uses, then milestone 2\'s and milestone 3\'s', () => {
+  it('makes milestone 1\'s eight fixtures, the ones the spike uses, then milestone 2\'s to milestone 5\'s', () => {
     expect(FIXTURES.map((f) => f.name)).toEqual(ALL);
   });
 
@@ -68,6 +76,29 @@ describe('AC-3: the fixture generator', () => {
     // AC-42's fixture, used by AC-27's sample: a Figure with neither Alt nor ActualText.
     const fig = /\/S \/Figure [^>]*>>/.exec(text('no-alt'))![0];
     expect(fig).not.toMatch(/\/Alt|\/ActualText/);
+  });
+
+  it('shapes milestone 4\'s fixtures as their criteria need', () => {
+    const text = (n: string) => fs.readFileSync(first.find((m) => m.name === n)!.file, 'latin1');
+    // AC-41: one cell's text drawn outside any marked content, not as an artifact.
+    expect(text('untagged-text')).toMatch(/\nBT \/F1 11 Tf [\d.]+ [\d.]+ Td <[0-9A-F]+> Tj ET\n/);
+    expect(text('untagged-text').match(/\/S \/TD /g)?.length).toBe(4);
+    // AC-45: a table of three rows and no header cell.
+    expect(text('table-shape').match(/\/S \/TR /g)?.length).toBe(3);
+    expect(text('table-shape')).not.toContain('/S /TH ');
+    // AC-46: the H1's Alt is its own text.
+    expect(text('repeated-title')).toMatch(new RegExp(`/S /H1 [^>]*/Alt ${pdfText('Annual report 2026')}`));
+    // AC-44: an Arabic Span with no Lang.
+    expect(text('lang-missing')).toMatch(/\/S \/Span \/P \d+ 0 R \/Pg \d+ 0 R \/ActualText/);
+    expect(text('lang-missing').match(/\/Lang /g)?.length).toBe(2);
+    // AC-48: two figures without a description.
+    expect(text('two-figures-no-alt').match(/\/S \/Figure /g)?.length).toBe(2);
+    // AC-39: the content stream draws the second paragraph before the first.
+    const swap = text('order-swap');
+    expect(swap.indexOf('/P <</MCID 2>>')).toBeLessThan(swap.indexOf('/P <</MCID 1>>'));
+    // S3-5: a link whose appearance stream draws text; AC-40: a footer drawn as an artifact (BMC).
+    expect(text('good-figures')).toMatch(/\/AP << \/N \d+ 0 R >>/);
+    expect(text('good-lists')).toContain('/Artifact BMC');
   });
 
   it('writes every fixture with the same sha256 twice', () => {

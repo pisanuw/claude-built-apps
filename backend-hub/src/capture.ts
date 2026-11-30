@@ -81,5 +81,6 @@ export function captureStandIn(req: IncomingMessage, res: ServerResponse): void 
     res.end();
     return;
   }
-  json(503, { error: CAPTURE_UNAVAILABLE });
+  // The reason the mount's own 503 gives for the same case: the CI script stops at once instead of waiting 5 minutes (R6.1-3).
+  json(503, { error: CAPTURE_UNAVAILABLE, reason: 'unavailable' });
 }

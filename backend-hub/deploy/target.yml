@@ -69,6 +69,9 @@ render:
   # a file the image takes changes (paths are from the repository's root).
   # heard-as-check-worker/ is listed by the parts the image takes, so its
   # tests and the spike (test/**, spike/**) never deploy the hub (S3-4).
+  # From Heard-As Check's milestone 6 the image also takes the page's engine,
+  # heard-as-check/src/core/ (its CI check runs it): a change there deploys
+  # the hub, and the rest of heard-as-check/ still does not (SPEC section 6).
   buildFilter:
     paths:
       - backend-hub/**
@@ -80,6 +83,7 @@ render:
       - heard-as-check-worker/static/**
       - heard-as-check-worker/package.json
       - heard-as-check-worker/package-lock.json
+      - heard-as-check/src/core/**
       - scripts/site-footer.mjs
     ignoredPaths:
       - '**/*.md'

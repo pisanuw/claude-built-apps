@@ -1,0 +1,23 @@
+Language in the structure tree: en
+Structure:
+heading level 1
+paragraph
+paragraph
+paragraph
+paragraph
+paragraph
+Text:
+Greetings in four languages
+The same greeting in English, French, Hebrew and Arabic.
+[language: fr]
+Bonjour tout le monde.
+[language: en]
+[language: he]
+שלום עולם
+[language: en]
+In Arabic,
+[language: ar]
+سلام
+[language: en]
+means peace.
+End of the document.

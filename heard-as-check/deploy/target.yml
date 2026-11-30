@@ -21,6 +21,35 @@
 # release (no /heard-as-check route: a 404 without CORS) and whenever the hub
 # runs its stand-in (payloadVersion null), it says "The checker is not available
 # yet.", so it is safe to release before or after the hub.
+#
+# Milestone 4 (2026-11-29): a page-only release (the intended reading, the
+# diff of the heard tree's two layers and the eight fault classes, the
+# Differences tab). The engine is in src/core/, which is not in backend-hub's
+# build filter until milestone 6, so this release does not redeploy the hub;
+# it reads payloadVersion 1 as milestone 3 does and needs no new migration.
+#
+# Milestone 5 (2026-11-30): a page-only release (veraPDF beside the reading,
+# the verdict, the viewer quirks of quirks.json, the "Not covered" panel, and
+# history: save to history, documents, compare, baseline). History uses the
+# documents and runs tables and set_baseline of migration 0001, unchanged: no
+# new migration. No build-filter path changes; payloadVersion 1 as before.
+#
+# Milestone 6 (2026-11-30): a hub release (the CI routes, with src/core/ built
+# into backend-hub's image: from now on src/core/** is in its build filter, so a
+# change there redeploys the hub). This file changes in the same push, so
+# merging milestone 6 to main deploys the page with the hub: keep text, export
+# and delete, the keys screen and /ci/ go out together with the CI routes (the
+# owner's combined release). No new migration (0001 holds keep_text, api_keys
+# and the ci_* functions).
+#
+# Milestone 7 (2026-11-30): a page-only release, the polish (the README for the
+# maker of a PDF tool, the phone layout with 44 px controls, the sign-in bar in
+# the page's theme, the screens' loading, empty and error states, the first
+# words in index.html, the two app events) and the finish files. It changes no
+# build-filter path (heard-as-check/src/core/ is untouched), so it does not
+# redeploy backend-hub, and needs no new migration. Merged with milestones 4 to
+# 6 in the owner's combined release, this file changes once more so the page
+# deploys.
 
 provider: netlify
 projectName: heard-as-check

@@ -1,0 +1,11 @@
+Language in the structure tree: en
+Structure:
+heading level 1
+paragraph
+paragraph
+Text:
+An abbreviation with ActualText
+Please ask
+Dr.
+Smith for the results.
+End of the document.

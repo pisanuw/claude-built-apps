@@ -1,0 +1,11 @@
+Language in the structure tree: en
+Structure:
+heading level 1
+paragraph
+paragraph
+paragraph
+Text:
+Two steps
+Then, take out the kettle.
+First, open the box.
+End of the document.

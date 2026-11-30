@@ -1,0 +1,15 @@
+Language in the structure tree: en
+Structure:
+heading level 1
+paragraph
+figure: A map of the old town with the market square marked
+figure: A photograph of the town hall clock
+paragraph
+link: https://example.org/guide
+paragraph
+Text:
+Two figures and a link
+Each figure has a description.
+The guide is on
+the town website
+End of the document.

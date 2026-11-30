@@ -1,0 +1,11 @@
+Language in the structure tree: en
+Structure:
+heading level 1
+paragraph
+figure, no description
+figure, no description
+paragraph
+Text:
+Visitors by month
+The charts below show visitors by month.
+End of the document.
