@@ -54,7 +54,7 @@ export function buildResult(payload: Payload, transcript: Transcript, fileName: 
     schema: RESULT_SCHEMA,
     viewer: { pdfjs: payload.viewer.pdfjs, chromium: payload.viewer.chromium, label: viewerLabel(payload.viewer) },
     file: { name: fileName, sha256: payload.file.sha256, bytes: payload.file.bytes, pages: payload.file.pages, pagesRead: payload.file.pagesRead },
-    notes: [...payload.notes, ...[unplacedNote(transcript.languagesUnplaced)].filter((n): n is string => n !== null), ...findings.notes],
+    notes: [...payload.notes, ...[unplacedNote(transcript.languagesUnplaced), q.note].filter((n): n is string => n !== null), ...findings.notes],
     transcript: { lines: transcript.lines, note: transcript.noTagText ? NO_TAG_TEXT_NOTE : null },
     intended: findings.faults === null ? null : findings.intended.lines,
     faults: q.faults,
@@ -144,18 +144,19 @@ export function toMarkdown(r: ResultObject): string {
   out.push(f, body, f, '');
   out.push('## Differences', '');
   const faults = r.faults ?? [];
-  if (r.faults === null) out.push(md(NO_TAGS_TO_COMPARE), '');
-  else if (!faults.length) out.push(md(NO_DIFFERENCES), '');
+  // The same facts as the Differences tab: the empty state and the groups follow the counted faults (R5.1-5).
   const countedFaults = faults.filter((x) => !x.quirk);
+  if (r.faults === null) out.push(md(NO_TAGS_TO_COMPARE), '');
+  else if (!countedFaults.length) out.push(md(NO_DIFFERENCES), '');
   for (const [title, kind] of [['File faults', 'file'], ['Reading differences', 'reading']] as const) {
     const list = countedFaults.filter((x) => x.kind === kind);
-    if (!faults.length) continue;
+    if (!countedFaults.length) continue;
     out.push(`### ${title}`, '');
     if (!list.length) out.push('None found.', '');
     for (const x of list) {
       const c = FAULT_CLASSES[x.class];
       const q = (t: string) => (t ? `"${md(t)}"` : 'nothing');
-      out.push(`- p. ${x.page}, ${md(c.title)} (${x.severity}): heard ${q(x.heard)}; intended ${q(x.intended)}. ${md(c.why)}`);
+      out.push(`- p. ${x.page}, ${md(c.title)} (${x.severity}): ${x.drawn ? `drawn "${md(x.drawn)}"; ` : ''}heard ${q(x.heard)}; intended ${q(x.intended)}. ${md(c.why)}`);
     }
     if (list.length) out.push('');
   }

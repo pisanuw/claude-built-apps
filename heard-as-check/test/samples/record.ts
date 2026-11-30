@@ -92,6 +92,9 @@ for (const name of new Set(CANDIDATES.map((c) => c.control))) {
   const payload = checkPayload(raw);
   controls.set(name, { payload, findings: findFaults(payload) });
 }
-const quirks = generateQuirks(PINNED_VIEWER, controls);
+// The controls' own pair labels the file, and it must be the pinned one (R5.1-4).
+const read = [...controls.values()][0].payload.viewer;
+if (read.pdfjs !== PINNED_VIEWER.pdfjs || read.chromium !== PINNED_VIEWER.chromium) throw new Error(`quirks.json: the controls were read by ${JSON.stringify(read)}, not the pinned pair`);
+const quirks = generateQuirks(read, controls);
 fs.writeFileSync(path.join(APP, 'src/core/data/quirks.json'), `${JSON.stringify(quirks, null, 2)}\n`);
 console.log(`quirks.json: ${quirks.entries.map((e) => e.id).join(', ') || 'no entry'}`);

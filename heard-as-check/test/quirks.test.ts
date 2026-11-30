@@ -12,7 +12,8 @@ import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { findFaults, type Fault } from '../src/core/faults';
 import { checkPayload, type HeardRecord, type Payload } from '../src/core/payload';
-import { applyQuirks, CANDIDATES, generateQuirks, linksByUrl, matches, QUIRKS, QUIRKS_HEADING, quirkCount, tagsWithoutText, type QuirkEntry } from '../src/core/quirks';
+import { applyQuirks, CANDIDATES, generateQuirks, linksByUrl, matches, QUIRKS, QUIRKS_HEADING, quirkCount, quirksNotApplied, tagsWithoutText, type QuirkEntry } from '../src/core/quirks';
+import { NO_DIFFERENCES } from '../src/core/text';
 import { buildResult, toJson, toMarkdown } from '../src/core/report';
 import { buildTranscript } from '../src/core/transcript';
 import { PINNED_VIEWER } from '../src/core/viewer';
@@ -77,6 +78,38 @@ describe('AC-55: a matching reading difference is a quirk, listed and not counte
     expect(md).toContain(`### ${QUIRKS_HEADING}`);
     expect(md).toContain('- ActualText is not applied: 1 place, first on page 1.');
     expect(md).toContain('  - p. 1: heard "Dr."; intended "Doctor"');
+    // R5.1-5: every difference is a quirk, so the Markdown says what the page says.
+    expect(md).toContain(NO_DIFFERENCES);
+    expect(md).not.toContain('None found.');
+  });
+
+  it('R5.1-3: a difference matches the ActualText element only when it is that element, word for word', () => {
+    const p = cap('control-actualtext');
+    const ctx = { intended: findFaults(p).intended, drawn: new Map<number, string>() };
+    const diff = (heard: string, intended: string, page = 1): Fault => ({ key: `heard-differs|text|${intended}`, class: 'heard-differs', kind: 'reading', severity: 'error', page, heard, intended, quirk: false });
+    expect(matches('actualtext-not-applied', diff('Dr.', 'Doctor'), ctx)).toBe(true);
+    // The reviewer's four: pieces of the element's two texts, not the element.
+    for (const [h, i] of [['r', 'to'], ['D', 'Do'], ['Dr', 'or'], ['Dr.', 'Doc']]) expect(matches('actualtext-not-applied', diff(h, i), ctx), `${h}/${i}`).toBe(false);
+    // The element, but on another page.
+    expect(matches('actualtext-not-applied', diff('Dr.', 'Doctor', 2), ctx)).toBe(false);
+  });
+
+  it('R5.1-4: the entries apply only to a result read by the pair they were made for; another pair gets none, and a note', () => {
+    const p = cap('control-actualtext');
+    const other = { ...p, viewer: { ...p.viewer, chromium: '159.0.0.1' } };
+    const r = result(other);
+    expect(r.quirks).toEqual([]);
+    expect(r.faults!.find((f) => f.class === 'heard-differs')!.quirk).toBe(false);
+    expect(r.verdict).toBe('Passes the validator, fails the reading');
+    const note = quirksNotApplied(other.viewer, QUIRKS.viewer);
+    expect(note).toBe(`Viewer quirks are not applied: this result was read by pdf.js ${p.viewer.pdfjs} in Chromium 159.0.0.1, and the quirks list is for pdf.js ${QUIRKS.viewer.pdfjs} in Chromium ${QUIRKS.viewer.chromium}.`);
+    expect(r.notes).toContain(note);
+    expect(toMarkdown(r)).toContain(note);
+    expect(applyQuirks(p, findFaults(p)).note).toBeNull();
+    // generateQuirks stops when a control was read by another pair than the one named.
+    const controls = new Map([...new Set(CANDIDATES.map((c) => c.control))].map((n) => [n, { payload: cap(n), findings: findFaults(cap(n)) }]));
+    controls.set('control-actualtext', { payload: other, findings: findFaults(other) });
+    expect(() => generateQuirks(PINNED_VIEWER, controls)).toThrow(/control-actualtext/);
   });
 
   it('a file fault is never a quirk, whatever its text', () => {

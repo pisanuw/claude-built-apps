@@ -22,7 +22,7 @@ import data from './data/quirks.json';
 import type { Fault, Findings } from './faults';
 import type { Element, Intended } from './intended';
 import type { HeardRecord, Payload, StructNode } from './payload';
-import { firstWords, normalise } from './words';
+import { clip, firstWords, normalise } from './words';
 
 export type QuirkId = 'actualtext-not-applied' | 'rowspan-ignored' | 'order-by-position' | 'no-tag-text' | 'link-url';
 
@@ -230,37 +230,10 @@ interface Context {
   intended: Intended;
   /** Per page, the file's own text in content order (strings the tree owns), whitespace collapsed. */
   drawn: Map<number, string>;
-  /** Per page, the elements that are not figures and whose ActualText replaces other text; and the pages with a spanning table (built once, so matching stays linear). */
-  replaced?: Map<number, Element[]>;
+  /** The elements that are not figures and whose ActualText replaces other text, by page and texts; and the pages with a spanning table (built once, so matching stays linear). */
+  replaced?: Set<string>;
   spanning?: Set<number>;
 }
-
-/** The ActualText elements of one page that a difference is matched against (the rest of the page's differences are counted). */
-export const REPLACED_PER_PAGE = 256;
-
-function indexOf(ctx: Context): Required<Context> {
-  if (!ctx.replaced || !ctx.spanning) {
-    const replaced = new Map<number, Element[]>();
-    const spanning = new Set<number>();
-    for (const el of ctx.intended.elements) {
-      if (el.role !== 'Figure' && el.alt !== null && normalise(el.alt) !== normalise(el.stored)) {
-        const list = replaced.get(el.page);
-        if (!list) replaced.set(el.page, [el]);
-        // Bounded: at most REPLACED_PER_PAGE candidates a page, so a page of many ActualText spans stays linear (D-121).
-        else if (list.length < REPLACED_PER_PAGE) list.push(el);
-      }
-      if (el.role === 'Table' && !spanning.has(el.page) && spans(ctx.intended, el)) spanning.add(el.page);
-    }
-    ctx.replaced = replaced;
-    ctx.spanning = spanning;
-  }
-  return ctx as Required<Context>;
-}
-
-const contains = (whole: string, part: string) => {
-  const p = normalise(part).replace(/…$/, '');
-  return p.length > 0 && normalise(whole).includes(p);
-};
 
 function spans(intended: Intended, table: Element): boolean {
   const stack = [...table.kids];
@@ -273,12 +246,30 @@ function spans(intended: Intended, table: Element): boolean {
   return false;
 }
 
+/** An ActualText element by its page, its stored text and its ActualText, as a fault clips them. */
+const replacedKey = (page: number, heard: string, intended: string) => `${page}\u0002${heard}\u0002${intended}`;
+
+function indexOf(ctx: Context): Required<Context> {
+  if (!ctx.replaced || !ctx.spanning) {
+    const replaced = new Set<string>();
+    const spanning = new Set<number>();
+    for (const el of ctx.intended.elements) {
+      if (el.role !== 'Figure' && el.alt !== null && normalise(el.alt) !== normalise(el.stored)) replaced.add(replacedKey(el.page, clip(normalise(el.stored)), clip(normalise(el.alt))));
+      if (el.role === 'Table' && !spanning.has(el.page) && spans(ctx.intended, el)) spanning.add(el.page);
+    }
+    ctx.replaced = replaced;
+    ctx.spanning = spanning;
+  }
+  return ctx as Required<Context>;
+}
+
 /** Whether a reading difference has an entry's pattern. A file fault never has. */
 export function matches(id: QuirkId, f: Fault, ctx: Context): boolean {
   if (f.kind !== 'reading') return false;
   switch (id) {
     case 'actualtext-not-applied':
-      return f.key.startsWith('heard-differs|text|') && (indexOf(ctx).replaced.get(f.page) ?? []).some((el) => contains(el.stored, f.heard) && contains(el.alt ?? '', f.intended));
+      // The difference is the element itself: heard its stored text, intended its ActualText, word for word (R5.1-3, D-128).
+      return f.key.startsWith('heard-differs|text|') && indexOf(ctx).replaced.has(replacedKey(f.page, f.heard, f.intended));
     case 'rowspan-ignored':
       return (
         f.key.startsWith('heard-differs|table|') &&
@@ -315,12 +306,25 @@ export interface QuirkResult {
   /** The faults, each reading difference that matches an entry marked `quirk`. Null for a PDF with no tags. */
   faults: Fault[] | null;
   quirks: QuirkListing[];
+  /** Set when the result was read by another viewer pair than the entries were made for: then none is applied (R5.1-4). */
+  note: string | null;
 }
 
+/** The note when a result's viewer pair is not the one quirks.json was generated for (R5.1-4, D-128). */
+export const quirksNotApplied = (read: { pdfjs: string; chromium: string }, made: { pdfjs: string; chromium: string }) =>
+  `Viewer quirks are not applied: this result was read by pdf.js ${read.pdfjs} in Chromium ${read.chromium}, and the quirks list is for pdf.js ${made.pdfjs} in Chromium ${made.chromium}.`;
+
 /** Marks the reading differences that match an entry, and lists each entry that applies to this file. */
-export function applyQuirks(payload: Pick<Payload, 'heard' | 'structTrees' | 'runs' | 'tagged'>, findings: Findings, entries: readonly QuirkEntry[] = QUIRKS.entries): QuirkResult {
+export function applyQuirks(
+  payload: Pick<Payload, 'heard' | 'structTrees' | 'runs' | 'tagged' | 'viewer'>,
+  findings: Findings,
+  entries: readonly QuirkEntry[] = QUIRKS.entries,
+  madeFor: { pdfjs: string; chromium: string } = QUIRKS.viewer,
+): QuirkResult {
   const quirks: QuirkListing[] = [];
   let faults = findings.faults;
+  // The entries are the pinned pair's (AC-55): another pair's result gets none of them, and says so.
+  if (payload.viewer.pdfjs !== madeFor.pdfjs || payload.viewer.chromium !== madeFor.chromium) return { faults, quirks, note: quirksNotApplied(payload.viewer, madeFor) };
   if (faults) {
     const ctx = contextOf(payload, findings.intended);
     const diffs = entries.filter((e) => e.kind === 'difference');
@@ -328,7 +332,9 @@ export function applyQuirks(payload: Pick<Payload, 'heard' | 'structTrees' | 'ru
     faults = faults.map((f) => {
       const e = diffs.find((d) => d.class === f.class && matches(d.id, f, ctx));
       if (!e) return f;
-      hits.set(e.id, [...(hits.get(e.id) ?? []), f]);
+      const list = hits.get(e.id);
+      if (list) list.push(f);
+      else hits.set(e.id, [f]);
       return { ...f, quirk: true, quirkId: e.id };
     });
     for (const e of diffs) {
@@ -343,7 +349,7 @@ export function applyQuirks(payload: Pick<Payload, 'heard' | 'structTrees' | 'ru
       if (r.count) quirks.push({ id: e.id, title: e.title, pattern: e.pattern, count: r.count, page: r.page, unit: e.id === 'link-url' ? 'link' : 'element' });
     }
   }
-  return { faults, quirks };
+  return { faults, quirks, note: null };
 }
 
 /** "17 elements, first on page 1" (AC-55: the number and the first page). */
@@ -367,7 +373,8 @@ export function generateQuirks(viewer: { pdfjs: string; chromium: string }, cont
   for (const name of names) {
     const c = controls.get(name);
     if (!c) throw new Error(`quirks: the control ${name} was not captured`);
-    const found = applyQuirks(c.payload, c.findings, CANDIDATES).quirks.map((q) => q.id).filter((id) => CANDIDATES.find((x) => x.id === id)!.control === name);
+    if (c.payload.viewer.pdfjs !== viewer.pdfjs || c.payload.viewer.chromium !== viewer.chromium) throw new Error(`quirks: the control ${name} was read by ${c.payload.viewer.pdfjs} in ${c.payload.viewer.chromium}, not the pair it is generated for`);
+    const found = applyQuirks(c.payload, c.findings, CANDIDATES, viewer).quirks.map((q) => q.id).filter((id) => CANDIDATES.find((x) => x.id === id)!.control === name);
     out.controls.push({ name, found });
   }
   for (const cand of CANDIDATES) if (out.controls.some((c) => c.name === cand.control && c.found.includes(cand.id))) out.entries.push({ ...cand });
