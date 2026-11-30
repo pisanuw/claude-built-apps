@@ -226,7 +226,7 @@ export function dataCard(doc: Document, store: DataStore, opts: { current?: () =
     }
     del.disabled = true;
     status.textContent = 'Deleting your data…';
-    store.deleteAll().then(
+    store.deleteAll(current).then(
       () => {
         del.disabled = false;
         if (!current()) return;

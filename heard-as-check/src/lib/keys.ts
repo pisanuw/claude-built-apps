@@ -84,25 +84,43 @@ export interface KeysDb {
   from(table: string): any; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
-export function supabaseKeys(db: KeysDb, make: () => string = () => newKey()): KeysStore {
+/** Said when the person changed on the tab while a key was being made: the key went to no one (R6.1-1). */
+export const KEY_PERSON_CHANGED = 'You signed out while the key was being made. No key was made.';
+
+/**
+ * The person's keys. The store is made for one person and each call names
+ * them (`user_id`), since supabase-js reads the token when a request goes out
+ * (R6.1-1, D-139). The insert cannot name the owner (the column grant allows
+ * label, prefix and key_hash only), so the row it returns is checked: a key
+ * that landed with another person, who signed in on the tab meanwhile, is
+ * revoked and deleted at once and never shown.
+ */
+export function supabaseKeys(db: KeysDb, userId: string, make: () => string = () => newKey()): KeysStore {
   return {
     async list() {
-      const { data, error } = await db.from('api_keys').select(KEY_COLUMNS).order('created_at', { ascending: false }).limit(50);
+      const { data, error } = await db.from('api_keys').select(KEY_COLUMNS).eq('user_id', userId).order('created_at', { ascending: false }).limit(50);
       if (error) throw keyRefusal(error, KEYS_FAILED);
       return (data ?? []) as KeyRow[];
     },
     async create(label) {
       const key = make();
-      const { data, error } = await db.from('api_keys').insert({ label, prefix: key.slice(0, 8), key_hash: await sha256Hex(key) }).select(KEY_COLUMNS).single();
+      const { data, error } = await db.from('api_keys').insert({ label, prefix: key.slice(0, 8), key_hash: await sha256Hex(key) }).select(`${KEY_COLUMNS},user_id`).single();
       if (error) throw keyRefusal(error, KEY_CREATE_FAILED);
-      return { key, row: data as KeyRow };
+      const { user_id: owner, ...row } = data as KeyRow & { user_id: string };
+      if (owner !== userId) {
+        // Whoever the token is now owns it; their own row, revoked and then deleted.
+        await db.from('api_keys').update({ revoked_at: new Date().toISOString() }).eq('id', row.id).eq('user_id', owner);
+        await db.from('api_keys').delete().eq('id', row.id).eq('user_id', owner);
+        throw new KeyError(KEY_PERSON_CHANGED);
+      }
+      return { key, row };
     },
     async revoke(id) {
-      const { error } = await db.from('api_keys').update({ revoked_at: new Date().toISOString() }).eq('id', id).is('revoked_at', null);
+      const { error } = await db.from('api_keys').update({ revoked_at: new Date().toISOString() }).eq('id', id).eq('user_id', userId).is('revoked_at', null);
       if (error) throw keyRefusal(error, 'Could not revoke the key. Try again.');
     },
     async remove(id) {
-      const { error } = await db.from('api_keys').delete().eq('id', id).not('revoked_at', 'is', null);
+      const { error } = await db.from('api_keys').delete().eq('id', id).eq('user_id', userId).not('revoked_at', 'is', null);
       if (error) throw keyRefusal(error, 'Could not delete the key. Try again.');
     },
   };

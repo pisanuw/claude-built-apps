@@ -14,8 +14,8 @@ import { buildTranscript } from '../src/core/transcript';
 import { MAX_TEXT_BYTES, runInput, transcriptBody, type RunRow } from '../src/core/history';
 import type { AuthClient } from '../src/lib/auth';
 import { memoryHistory, refusal, supabaseHistory, TEXT_TOO_LONG, type Db, type HistoryStore } from '../src/lib/history';
-import { KEY_COLUMNS, KEY_PATTERN, KEYS_CAP, KEYS_TOTAL_CAP, keyRefusal, memoryKeys, newKey, supabaseKeys } from '../src/lib/keys';
-import { EXPORT_PAGE, memoryData, supabaseData } from '../src/lib/data';
+import { KEY_COLUMNS, KEY_PATTERN, KEY_PERSON_CHANGED, KEYS_CAP, KEYS_TOTAL_CAP, keyRefusal, memoryKeys, newKey, supabaseKeys } from '../src/lib/keys';
+import { DELETE_STOPPED, EXPORT_PAGE, memoryData, supabaseData } from '../src/lib/data';
 import { sha256Hex } from '../src/lib/sha256';
 import { mount } from '../src/ui/app';
 import { dataCard, KEY_SHOWN_ONCE, keysCard, NO_KEYS, WHAT_WE_KEEP, WORKFLOW } from '../src/ui/account';
@@ -145,9 +145,14 @@ describe('AC-61: "Keep transcript text"', () => {
     };
     let next: { data?: unknown; error?: unknown } = { data: null, error: null };
     const db: Db = { from: (t: string) => chain(t, next), rpc: async () => ({ error: null }) };
-    const s = supabaseHistory(db);
+    const s = supabaseHistory(db, 'u1');
     await s.setKeepText('d1', true);
-    expect(calls).toEqual([{ table: 'documents', op: 'update', args: [{ keep_text: true }] }, { table: 'documents', op: 'eq', args: ['id', 'd1'] }]);
+    // One statement, by the document and its owner: the trigger clears the kept text in the same one (R6.1-1).
+    expect(calls).toEqual([
+      { table: 'documents', op: 'update', args: [{ keep_text: true }] },
+      { table: 'documents', op: 'eq', args: ['user_id', 'u1'] },
+      { table: 'documents', op: 'eq', args: ['id', 'd1'] },
+    ]);
     calls.length = 0;
     next = { data: { id: 'd1', name: 'New' }, error: null };
     expect(await s.renameDocument('d1', 'New')).toEqual({ id: 'd1', name: 'New' });
@@ -159,12 +164,12 @@ describe('AC-61: "Keep transcript text"', () => {
     next = { data: null, error: null };
     calls.length = 0;
     await s.deleteDocument('d1');
-    expect(calls.map((c) => c.op)).toEqual(['delete', 'eq']);
+    expect(calls.map((c) => [c.op, ...c.args])).toEqual([['delete'], ['eq', 'user_id', 'u1'], ['eq', 'id', 'd1']]);
     calls.length = 0;
     next = { data: { id: 'r' }, error: null };
     const run = { ...runInput(resultOf('basic'), 'd1', 'a'.repeat(64)), transcript: 'text' };
     await s.addRun(run);
-    expect(calls[0]).toMatchObject({ table: 'runs', op: 'insert', args: [expect.objectContaining({ transcript: 'text' })] });
+    expect(calls[0]).toMatchObject({ table: 'runs', op: 'insert', args: [expect.objectContaining({ transcript: 'text', user_id: 'u1' })] });
     next = { data: null, error: { message: 'x' } };
     await expect(s.setKeepText('d1', false)).rejects.toThrow('Could not change that setting. Try again.');
     await expect(s.deleteDocument('d1')).rejects.toThrow('Could not delete the document. Try again.');
@@ -249,38 +254,96 @@ describe('AC-62: "Export my data" and "Delete all my data"', () => {
     expect((a.client.auth.signOut as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(0);
   });
 
-  it('the Data API calls: runs read 50 at a time with their text; delete with a filter on all three tables', async () => {
+  it('the Data API calls: runs read 50 at a time after the last seq, with their text; every read and delete names the person', async () => {
     const calls: string[] = [];
     let runPages = 0;
     const db = {
       from: (table: string) => {
         const q: Record<string, unknown> = {};
         let op = '';
-        for (const o of ['select', 'delete', 'order', 'range', 'not']) q[o] = (...args: unknown[]) => ((op ||= o), calls.push(`${table}.${o}(${JSON.stringify(args)})`), q);
+        for (const o of ['select', 'delete', 'order', 'limit', 'gt', 'eq']) q[o] = (...args: unknown[]) => ((op ||= o), calls.push(`${table}.${o}(${JSON.stringify(args)})`), q);
         q.then = (res: (v: unknown) => unknown) => {
           if (table === 'runs' && op === 'select') {
             runPages++;
-            return res({ data: Array.from({ length: runPages === 1 ? EXPORT_PAGE : 3 }, (_, i) => ({ id: `r${i}` })), error: null });
+            const base = runPages === 1 ? 0 : 100;
+            return res({ data: Array.from({ length: runPages === 1 ? EXPORT_PAGE : 3 }, (_, i) => ({ id: `r${base + i}`, seq: base + i + 1 })), error: null });
           }
           return res({ data: [], error: null });
         };
         return q;
       },
     };
-    const file = await supabaseData(db).exportAll();
+    const file = await supabaseData(db, 'u1').exportAll();
     expect(file.runs).toHaveLength(EXPORT_PAGE + 3);
-    expect(calls).toContain(`runs.range([0,${EXPORT_PAGE - 1}])`);
-    expect(calls).toContain(`runs.range([${EXPORT_PAGE},${2 * EXPORT_PAGE - 1}])`);
+    // Keyset pages (R6.1-7): the first from the start, the next after the first's last seq.
+    expect(calls.filter((c) => c.startsWith('runs.gt'))).toEqual([`runs.gt(["seq",${EXPORT_PAGE}])`]);
+    expect(calls.filter((c) => c.startsWith('runs.limit'))).toEqual([`runs.limit([${EXPORT_PAGE}])`, `runs.limit([${EXPORT_PAGE}])`]);
     expect(calls.find((c) => c.startsWith('runs.select'))).toContain('transcript');
     // The keys: label and dates only.
     expect(calls).toContain('api_keys.select(["label,created_at,last_used_at,revoked_at"])');
+    for (const t of ['documents', 'runs', 'api_keys']) expect(calls).toContain(`${t}.eq(["user_id","u1"])`);
     calls.length = 0;
-    await supabaseData(db).deleteAll();
-    expect(calls.filter((c) => c.includes('.delete'))).toEqual(['api_keys.delete([])', 'runs.delete([])', 'documents.delete([])']);
-    expect(calls.filter((c) => c.includes('.not'))).toHaveLength(3);
-    const failing = { from: () => ({ delete: () => ({ not: () => Promise.resolve({ error: { message: 'x' } }) }) }) };
-    await expect(supabaseData(failing).deleteAll()).rejects.toThrow('Could not delete your data. Try again.');
+    await supabaseData(db, 'u1').deleteAll();
+    expect(calls).toEqual(['api_keys.delete([])', 'api_keys.eq(["user_id","u1"])', 'runs.delete([])', 'runs.eq(["user_id","u1"])', 'documents.delete([])', 'documents.eq(["user_id","u1"])']);
+    const failing = { from: () => ({ delete: () => ({ eq: () => Promise.resolve({ error: { message: 'x' } }) }) }) };
+    await expect(supabaseData(failing, 'u1').deleteAll()).rejects.toThrow('Could not delete your data. Try again.');
   });
+
+  // The Reviewer's probe (R6.1-1), kept as a test: the first delete goes out as Ann; she signs out and Bob signs in on the tab while it is on the way.
+  async function deleteAllWhilePersonChanges(current?: (person: string) => boolean) {
+    let person = 'ann';
+    const rows: Record<string, { user: string }[]> = {
+      api_keys: [{ user: 'ann' }, { user: 'bob' }],
+      runs: [{ user: 'ann' }, { user: 'bob' }],
+      documents: [{ user: 'ann' }, { user: 'bob' }],
+    };
+    const sent: string[] = [];
+    let releaseFirst: () => void = () => {};
+    const first = new Promise<void>((r) => (releaseFirst = r));
+    const db = {
+      from(table: string) {
+        const filters: string[] = [];
+        const q = {
+          delete: () => q,
+          not: (col: string, op: string, v: unknown) => (filters.push(`${col} ${op} not ${String(v)}`), q),
+          eq: (col: string, v: unknown) => (filters.push(`${col} = ${String(v)}`), q),
+          then(res: (v: { error: null }) => unknown) {
+            // The token is the one signed in when the request goes out (supabase-js reads it per request).
+            const as = person;
+            sent.push(`${table} as ${as} [${filters.join(', ')}]`);
+            const go = () => {
+              // Row level security: only the token's own rows, and the filters.
+              const byUser = filters.find((f) => f.startsWith('user_id = '))?.slice('user_id = '.length);
+              rows[table] = rows[table].filter((r) => !(r.user === as && (byUser === undefined || r.user === byUser)));
+              res({ error: null });
+            };
+            if (table === 'api_keys') void first.then(go);
+            else go();
+          },
+        };
+        return q;
+      },
+    };
+    const done = supabaseData(db, 'ann').deleteAll(current && (() => current(person)));
+    await new Promise((r) => setTimeout(r, 0));
+    person = 'bob';
+    releaseFirst();
+    const outcome = await done.then(() => 'done', (e: Error) => e.message);
+    return { rows, sent, outcome };
+  }
+
+  it('R6.1-1: a change of person during "Delete all my data" deletes nothing of the next person\'s', async () => {
+    // Even with no check between the steps, the filter names Ann: Bob's token deletes none of his rows.
+    const blind = await deleteAllWhilePersonChanges();
+    for (const t of ['api_keys', 'runs', 'documents']) expect(blind.rows[t].some((r) => r.user === 'bob')).toBe(true);
+    expect(blind.sent.every((x) => x.endsWith('[user_id = ann]'))).toBe(true);
+    // As the page runs it: the change of person is seen before the second step, which is never sent.
+    const page = await deleteAllWhilePersonChanges((p) => p === 'ann');
+    expect(page.sent).toEqual(['api_keys as ann [user_id = ann]']);
+    expect(page.outcome).toBe(DELETE_STOPPED);
+    expect(page.rows).toEqual({ api_keys: [{ user: 'bob' }], runs: [{ user: 'ann' }, { user: 'bob' }], documents: [{ user: 'ann' }, { user: 'bob' }] });
+  });
+
 });
 
 describe('AC-63: a change of person on the same tab', () => {
@@ -432,7 +495,7 @@ describe('AC-65: API keys', () => {
 
   it('the Data API: the key in no URL, only its hash and first 8 characters inserted, key_hash never read', async () => {
     const calls: { op: string; args: unknown[] }[] = [];
-    let result: { data: unknown; error: unknown } = { data: { id: 'k1', label: 'l', prefix: 'hac_AAAA' }, error: null };
+    let result: { data: unknown; error: unknown } = { data: { id: 'k1', label: 'l', prefix: 'hac_AAAA', user_id: 'u1' }, error: null };
     const db = {
       from: (table: string) => {
         expect(table).toBe('api_keys');
@@ -443,11 +506,12 @@ describe('AC-65: API keys', () => {
       },
     };
     const key = `hac_${'Z9'.repeat(16)}`;
-    const s = supabaseKeys(db, () => key);
+    const s = supabaseKeys(db, 'u1', () => key);
     const made = await s.create('label');
     expect(made.key).toBe(key);
+    expect(made.row).toEqual({ id: 'k1', label: 'l', prefix: 'hac_AAAA' });
     expect(calls[0]).toEqual({ op: 'insert', args: [{ label: 'label', prefix: 'hac_Z9Z9', key_hash: await sha256Hex(key) }] });
-    expect(calls[1]).toEqual({ op: 'select', args: [KEY_COLUMNS] });
+    expect(calls[1]).toEqual({ op: 'select', args: [`${KEY_COLUMNS},user_id`] });
     expect(KEY_COLUMNS).not.toContain('key_hash');
     expect(JSON.stringify(calls)).not.toContain(key);
     calls.length = 0;
@@ -455,7 +519,20 @@ describe('AC-65: API keys', () => {
     await s.list();
     await s.revoke('k1');
     await s.remove('k1');
-    expect(calls.map((c) => c.op)).toEqual(['select', 'order', 'limit', 'update', 'eq', 'is', 'delete', 'eq', 'not']);
+    expect(calls.map((c) => c.op)).toEqual(['select', 'eq', 'order', 'limit', 'update', 'eq', 'eq', 'is', 'delete', 'eq', 'eq', 'not']);
+    expect(calls.filter((c) => c.op === 'eq' && c.args[0] === 'user_id')).toHaveLength(3);
+    // R6.1-1: a key that landed with the next person (signed in on the tab meanwhile) is revoked, deleted and never shown.
+    calls.length = 0;
+    result = { data: { id: 'k2', label: 'l', prefix: 'hac_Z9Z9', user_id: 'u2' }, error: null };
+    await expect(s.create('label')).rejects.toThrow(KEY_PERSON_CHANGED);
+    expect(calls.slice(3).map((c) => [c.op, ...c.args.slice(0, 2)])).toEqual([
+      ['update', expect.objectContaining({ revoked_at: expect.any(String) })],
+      ['eq', 'id', 'k2'],
+      ['eq', 'user_id', 'u2'],
+      ['delete'],
+      ['eq', 'id', 'k2'],
+      ['eq', 'user_id', 'u2'],
+    ]);
     result = { data: null, error: { message: 'You can have up to 5 active API keys.', hint: 'keys-cap' } };
     await expect(s.create('x')).rejects.toThrow(KEYS_CAP);
     result = { data: null, error: { message: 'boom' } };

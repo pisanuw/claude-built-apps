@@ -5,10 +5,15 @@
  * key's hash (the browser cannot read it) nor its prefix. "Delete all my
  * data" deletes every row of the person's in the app's three tables; the
  * account stays (its deletion is the template's "Delete my account").
- * Row level security keeps every call to the person's own rows.
+ * Row level security keeps every call to the signed-in person's rows; the
+ * store is also made for one person and every read and delete names them
+ * (`user_id`), because supabase-js reads the token when each request goes
+ * out: after a change of person on the tab, the last person's "Delete all my
+ * data" deletes nothing of the next person's, and stops at the next step
+ * (R6.1-1, DECISIONS.md D-139).
  */
 import type { DocumentRow, RunRow, SavedFault } from '../core/history';
-import { refusal, type MemoryHistory } from './history';
+import { HistoryError, refusal, type MemoryHistory } from './history';
 import type { KeyRow, KeysStore } from './keys';
 
 export const EXPORT_FAILED = 'Could not export your data. Try again.';
@@ -20,19 +25,23 @@ export interface ExportFile {
   schema: 1;
   exportedAt: string;
   documents: DocumentRow[];
-  runs: (RunRow & { faults: SavedFault[]; transcript: string | null })[];
+  runs: (RunRow & { seq?: number; faults: SavedFault[]; transcript: string | null })[];
   apiKeys: { label: string; created_at: string; last_used_at: string | null; revoked_at: string | null }[];
 }
 
 export interface DataStore {
   exportAll(): Promise<ExportFile>;
-  deleteAll(): Promise<void>;
+  /** Deletes the person's rows, table by table; stops with an error before a step once `current()` is false. */
+  deleteAll(current?: () => boolean): Promise<void>;
 }
 
-/** The run columns an export reads: the list's, with the faults and the kept text. */
+/** Said when "Delete all my data" stopped because the person changed on the tab. */
+export const DELETE_STOPPED = 'You signed out before your data was all deleted. Sign in again and delete it again.';
+
+/** The run columns an export reads: the list's, with the faults, the kept text and the order (`seq`). */
 export const EXPORT_RUN_COLUMNS =
-  'id,document_id,created_at,source,file_sha256,file_bytes,pages,pages_read,pdfjs_version,chromium_version,verapdf_profile,verapdf_version,verapdf_compliant,verdict,error_count,warning_count,quirk_count,transcript_sha256,transcript_lines,transcript,faults,is_baseline';
-/** Runs are read 50 at a time (each holds up to 200 kB of faults and 1 MB of text). */
+  'id,seq,document_id,created_at,source,file_sha256,file_bytes,pages,pages_read,pdfjs_version,chromium_version,verapdf_profile,verapdf_version,verapdf_compliant,verdict,error_count,warning_count,quirk_count,transcript_sha256,transcript_lines,transcript,faults,is_baseline';
+/** Runs are read 50 at a time (each holds up to 200 kB of faults and 1 MB of text), each page after the last one's `seq` (R6.1-7). */
 export const EXPORT_PAGE = 50;
 
 const keyDates = (k: KeyRow) => ({ label: k.label, created_at: k.created_at, last_used_at: k.last_used_at, revoked_at: k.revoked_at });
@@ -41,7 +50,7 @@ export interface DataDb {
   from(table: string): any; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
-export function supabaseData(db: DataDb, now: () => Date = () => new Date()): DataStore {
+export function supabaseData(db: DataDb, userId: string, now: () => Date = () => new Date()): DataStore {
   const read = async <T>(q: PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> => {
     const { data, error } = await q;
     if (error) throw refusal(error, EXPORT_FAILED);
@@ -49,20 +58,26 @@ export function supabaseData(db: DataDb, now: () => Date = () => new Date()): Da
   };
   return {
     async exportAll() {
-      const documents = await read<DocumentRow>(db.from('documents').select('id,name,keep_text,created_at').order('created_at', { ascending: true }));
+      const documents = await read<DocumentRow>(db.from('documents').select('id,name,keep_text,created_at').eq('user_id', userId).order('created_at', { ascending: true }));
       const runs: ExportFile['runs'] = [];
-      for (let from = 0; ; from += EXPORT_PAGE) {
-        const got = await read<ExportFile['runs'][number]>(db.from('runs').select(EXPORT_RUN_COLUMNS).order('seq', { ascending: true }).range(from, from + EXPORT_PAGE - 1));
+      // Keyset pages: a run saved or trimmed meanwhile moves no other run between pages.
+      for (let last: number | null = null; ; ) {
+        let q = db.from('runs').select(EXPORT_RUN_COLUMNS).eq('user_id', userId);
+        if (last !== null) q = q.gt('seq', last);
+        const got = await read<ExportFile['runs'][number]>(q.order('seq', { ascending: true }).limit(EXPORT_PAGE));
         runs.push(...got);
         if (got.length < EXPORT_PAGE) break;
+        last = got[got.length - 1].seq ?? null;
+        if (last === null) break;
       }
-      const keys = await read<KeyRow>(db.from('api_keys').select('label,created_at,last_used_at,revoked_at').order('created_at', { ascending: true }));
+      const keys = await read<KeyRow>(db.from('api_keys').select('label,created_at,last_used_at,revoked_at').eq('user_id', userId).order('created_at', { ascending: true }));
       return { app: 'Heard-As Check', schema: 1, exportedAt: now().toISOString(), documents, runs, apiKeys: keys.map(keyDates) };
     },
-    async deleteAll() {
-      // PostgREST deletes only with a filter; every row has an id, and row level security keeps it to the person's.
+    async deleteAll(current = () => true) {
+      // PostgREST deletes only with a filter: the person's own rows, by name, on top of row level security.
       for (const table of ['api_keys', 'runs', 'documents']) {
-        const { error } = await db.from(table).delete().not('id', 'is', null);
+        if (!current()) throw new HistoryError(DELETE_STOPPED);
+        const { error } = await db.from(table).delete().eq('user_id', userId);
         if (error) throw refusal(error, DELETE_FAILED);
       }
     },

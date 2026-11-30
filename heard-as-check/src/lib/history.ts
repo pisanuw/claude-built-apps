@@ -1,8 +1,11 @@
 /**
  * A person's documents and saved runs in the app's schema (AC-57 to AC-60),
  * the database half; src/core/history.ts is the pure half. Row level security
- * keeps every call to the signed-in person's rows, and the database fills
- * `user_id` itself, so nothing here sends or filters by user.
+ * keeps every call to the signed-in person's rows. The store is made for one
+ * person and every call also names them (`user_id`): supabase-js reads the
+ * token when each request goes out, so after a change of person on the tab a
+ * call of the last person's finds, changes and adds nothing of the next
+ * person's (R6.1-1, DECISIONS.md D-139).
  *
  * A run is written with a plain insert, never an upsert (acceptance/m1.md,
  * D-23: a saved run is a record), and only when the person chooses "Save to
@@ -80,7 +83,8 @@ export interface Db {
   rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ error: PgError | null }>;
 }
 
-export function supabaseHistory(db: Db): HistoryStore {
+export function supabaseHistory(db: Db, userId: string): HistoryStore {
+  const mine = (q: any) => q.eq('user_id', userId); // eslint-disable-line @typescript-eslint/no-explicit-any
   const rows = async <T>(q: PromiseLike<{ data: T[] | null; error: PgError | null }>, general = HISTORY_FAILED): Promise<T[]> => {
     const { data, error } = await q;
     if (error) throw refusal(error, general);
@@ -89,7 +93,7 @@ export function supabaseHistory(db: Db): HistoryStore {
   return {
     async documents(page) {
       const from = page * PAGE_SIZE;
-      const got = await rows<DocumentRow>(db.from('documents').select(DOCUMENT_COLUMNS).order('created_at', { ascending: false }).range(from, from + PAGE_SIZE));
+      const got = await rows<DocumentRow>(mine(db.from('documents').select(DOCUMENT_COLUMNS)).order('created_at', { ascending: false }).range(from, from + PAGE_SIZE));
       return { rows: got.slice(0, PAGE_SIZE), more: got.length > PAGE_SIZE };
     },
     async latestRuns(ids) {
@@ -97,7 +101,7 @@ export function supabaseHistory(db: Db): HistoryStore {
       // One small request per document (a page holds at most 20); the `in` filter would bring every run of each.
       for (let k = 0; k < ids.length; k += MAX_IN_IDS) {
         const part = ids.slice(k, k + MAX_IN_IDS);
-        const found = await Promise.all(part.map((id) => rows<RunRow>(db.from('runs').select(RUN_COLUMNS).eq('document_id', id).order('seq', { ascending: false }).limit(1))));
+        const found = await Promise.all(part.map((id) => rows<RunRow>(mine(db.from('runs').select(RUN_COLUMNS)).eq('document_id', id).order('seq', { ascending: false }).limit(1))));
         found.forEach((r, i) => r[0] && out.set(part[i], r[0]));
       }
       return out;
@@ -105,25 +109,25 @@ export function supabaseHistory(db: Db): HistoryStore {
     async runs(documentId, page) {
       const from = page * PAGE_SIZE;
       // One row past the page: the run saved before the page's last one.
-      const got = await rows<RunRow>(db.from('runs').select(RUN_COLUMNS).eq('document_id', documentId).order('seq', { ascending: false }).range(from, from + PAGE_SIZE));
+      const got = await rows<RunRow>(mine(db.from('runs').select(RUN_COLUMNS)).eq('document_id', documentId).order('seq', { ascending: false }).range(from, from + PAGE_SIZE));
       return { rows: got.slice(0, PAGE_SIZE), more: got.length > PAGE_SIZE, before: got[PAGE_SIZE] ?? null };
     },
     async findDocument(name) {
-      const got = await rows<DocumentRow>(db.from('documents').select(DOCUMENT_COLUMNS).eq('name', name).limit(1), SAVE_FAILED);
+      const got = await rows<DocumentRow>(mine(db.from('documents').select(DOCUMENT_COLUMNS)).eq('name', name).limit(1), SAVE_FAILED);
       return got[0] ?? null;
     },
     async createDocument(name) {
-      const { data, error } = await db.from('documents').insert({ name }).select(DOCUMENT_COLUMNS).single();
+      const { data, error } = await db.from('documents').insert({ name, user_id: userId }).select(DOCUMENT_COLUMNS).single();
       // Made meanwhile in another tab: the person's own document of that name is used.
       if (error?.code === '23505') {
-        const got = await rows<DocumentRow>(db.from('documents').select(DOCUMENT_COLUMNS).eq('name', name).limit(1), SAVE_FAILED);
+        const got = await rows<DocumentRow>(mine(db.from('documents').select(DOCUMENT_COLUMNS)).eq('name', name).limit(1), SAVE_FAILED);
         if (got[0]) return got[0];
       }
       if (error) throw refusal(error, SAVE_FAILED);
       return data as DocumentRow;
     },
     async addRun(run) {
-      const { data, error } = await db.from('runs').insert(run).select(RUN_COLUMNS).single();
+      const { data, error } = await db.from('runs').insert({ ...run, user_id: userId }).select(RUN_COLUMNS).single();
       if (error) throw refusal(error, SAVE_FAILED);
       return data as RunRow;
     },
@@ -132,27 +136,27 @@ export function supabaseHistory(db: Db): HistoryStore {
       if (error) throw refusal(error, 'Could not set the baseline. Try again.');
     },
     async baseline(documentId) {
-      const got = await rows<RunRow>(db.from('runs').select(RUN_COLUMNS).eq('document_id', documentId).eq('is_baseline', true).limit(1));
+      const got = await rows<RunRow>(mine(db.from('runs').select(RUN_COLUMNS)).eq('document_id', documentId).eq('is_baseline', true).limit(1));
       return got[0] ?? null;
     },
     async details(ids) {
       if (ids.length > MAX_IN_IDS) throw new HistoryError(HISTORY_FAILED);
-      const got = await rows<{ id: string; faults: SavedFault[] | null; transcript: string | null }>(db.from('runs').select('id,faults,transcript').in('id', ids));
+      const got = await rows<{ id: string; faults: SavedFault[] | null; transcript: string | null }>(mine(db.from('runs').select('id,faults,transcript')).in('id', ids));
       return new Map(got.map((r) => [r.id, { faults: r.faults ?? [], transcript: r.transcript }]));
     },
     async setKeepText(documentId, on) {
-      const { error } = await db.from('documents').update({ keep_text: on }).eq('id', documentId);
+      const { error } = await mine(db.from('documents').update({ keep_text: on })).eq('id', documentId);
       if (error) throw refusal(error, 'Could not change that setting. Try again.');
     },
     async renameDocument(documentId, name) {
-      const { data, error } = await db.from('documents').update({ name }).eq('id', documentId).select(DOCUMENT_COLUMNS).single();
+      const { data, error } = await mine(db.from('documents').update({ name })).eq('id', documentId).select(DOCUMENT_COLUMNS).single();
       if (error?.code === '23505') throw new HistoryError(NAME_TAKEN);
       if (error?.code === 'PGRST116') throw new HistoryError(DOCUMENT_GONE);
       if (error) throw refusal(error, 'Could not rename the document. Try again.');
       return data as DocumentRow;
     },
     async deleteDocument(documentId) {
-      const { error } = await db.from('documents').delete().eq('id', documentId);
+      const { error } = await mine(db.from('documents').delete()).eq('id', documentId);
       if (error) throw refusal(error, 'Could not delete the document. Try again.');
     },
   };
