@@ -503,6 +503,18 @@ describe('AC-41: untagged-content', () => {
     // The Reviewer's probes: a stray "t" and "a" from "Total", or the "x" of "hellx", no longer make the run heard.
     expect(untaggedHeard('hello world', 'hello world Total', 'Draft')).toEqual([['untagged-content|none|Draft', '']]);
     expect(untaggedHeard('hello world', 'hellx world', 'Draft x')).toEqual([['untagged-content|none|Draft x', '']]);
+    // The span marker is not a character: an untagged Hebrew run that shares no letter (or one of four) with a heard
+    // line the file does not hold is not heard (R4.3-2 after the diff check).
+    const besideTov = (untagged: string) => {
+      const p = synthetic(1, () => 'hello world');
+      p.runs.push({ p: 1, mcid: null, tag: null, tags: [], text: untagged });
+      addHeardText(p, 'טוב');
+      return only(p).filter((x) => x.class === 'untagged-content').map((x) => [x.key, x.heard]);
+    };
+    expect(besideTov('על')).toEqual([['untagged-content|none|על', '']]);
+    expect(besideTov('אבגד')).toEqual([['untagged-content|none|אבגד', '']]);
+    // And heard, it still shows its text.
+    expect(besideTov('טוב')).toEqual([['untagged-content|none|טוב', 'טוב']]);
     // Kept: heard, it shows its text.
     expect(untaggedHeard('hello world', 'hello world Draft', 'Draft')).toEqual([['untagged-content|none|Draft', 'Draft']]);
     // Past a 5000-line cut: the run on page 2 is heard, and says so.
@@ -702,6 +714,37 @@ describe('AC-43: reversed-rtl', () => {
     expect(line('םלוע a b c d e f g h םולש', 'שלום a b c d e f g x עולם').map((x) => [x[0], x[2], x[3]])).toEqual([
       ['reversed-rtl', 'שלום a b c d e f g x עולם', 'םלוע a b c d e f g h םולש'],
       ['heard-differs', 'x', 'h'],
+    ]);
+  });
+
+  it('R4.1-2 after the diff check: a visual-order line drawn one glyph per string, whose digit groups pdf.js reorders, gives no counted error (D-116, fix 1)', () => {
+    /** rtl-reversed with its Hebrew line stored as `stored`, one string or one glyph per string, and heard as `heard`. */
+    const drawn = (stored: string, heard: string, glyphs: boolean) => {
+      const p = clone(cap('rtl-reversed'));
+      const i = p.runs.findIndex((r) => r.text === 'םלוע םולש');
+      const r = p.runs[i];
+      p.runs.splice(i, 1, ...(glyphs ? [...stored].filter((c) => c !== ' ').map((c) => ({ ...r, text: c })) : [{ ...r, text: stored }]));
+      p.heard.find((h) => h.n === 'שלום עולם')!.n = heard;
+      return only(p).filter((x) => x.class !== 'language').map((x) => [x.class, x.severity, x.heard, x.intended]);
+    };
+    // The Reviewer's rows, with pdf.js 6.5.438's heard strings: a single glyph shows no order, so no warning either.
+    const date = ['ןיינבה לש ישארה םלואב 29 November 2026, at 14:00 CET ב םייקתת השיגפה', 'הפגישה תתקיים ב November 2026, at 14:00 CET 29 באולם הראשי של הבניין'];
+    for (const [stored, heard] of [['34 12 םולש', 'שלום 12 34'], date]) {
+      expect(drawn(stored, heard, true), stored).toEqual([]);
+      expect(drawn(stored, heard, false).map((x) => x[0]), stored).toEqual(['reversed-rtl']);
+    }
+    // The controls: a number at the edge, and a logical line, drawn one glyph per string.
+    expect(drawn('2024 םלוע םולש', 'שלום עולם 2024', true)).toEqual([]);
+    expect(drawn('שלום 12 34', 'שלום 12 34', true)).toEqual([]);
+    // The recorded limit: on a glyph-drawn line, "15" heard as "51" is not found (in one string it is, under R4.3-1).
+    expect(drawn('מחיר 15 שקל', 'מחיר 51 שקל', true)).toEqual([]);
+    expect(drawn('מחיר 15 שקל', 'מחיר 51 שקל', false)).toEqual([['heard-differs', 'error', '51', '15']]);
+    // Kept: a lost word, and a changed number, on a glyph-drawn line are still one difference.
+    expect(drawn('שלום עולם', 'שלום', true)).toEqual([['heard-differs', 'error', '', 'ע ו ל ם']]);
+    expect(drawn('מחיר 15 שקל', 'מחיר 16 שקל', true)).toEqual([['heard-differs', 'error', '6', '5']]);
+    expect(drawn('34 12 םולש', 'שלום 12 35', false).map((x) => [x[0], x[2], x[3]])).toEqual([
+      ['reversed-rtl', 'שלום 12 35', '34 12 םולש'],
+      ['heard-differs', '35', '34'],
     ]);
   });
 

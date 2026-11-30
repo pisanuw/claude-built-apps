@@ -223,7 +223,8 @@ function charsOf(toks: Token[]): { chars: string[]; tok: number[] } {
   const tok: number[] = [];
   toks.forEach((t, k) => {
     for (const c of t.key) {
-      if (c === ' ') continue;
+      // A span key's marker carries no text: it never pairs as a heard character (R4.3-2, fix 1).
+      if (c === ' ' || c === '\u0001') continue;
       chars.push(c);
       tok.push(k);
     }
@@ -738,12 +739,14 @@ function minus(a: string[], b: string[], key: (x: string) => string): string[] {
  * strings, a string cut inside a word, one glyph per string), so the block is
  * compared as a multiset of words, each by its own key (`rtlKey` for a
  * right-to-left word). What is left on the two sides is no difference when it
- * holds the same characters and the same groups of digits and Latin letters
- * (a different cut); otherwise the difference is the heard words the file
- * does not hold and the file's words not heard, or, when a side is drawn one
- * glyph per string, the heard characters the file does not hold and the
- * file's characters not heard (R4.3-3, D-119). So a lost word is named alone, and
- * "15" heard as "51" is a difference.
+ * holds the same characters and either the same groups of digits and Latin
+ * letters, or no word edges to compare them by (a side drawn one glyph per
+ * string, or leftovers that differ in word count): a different cut. Otherwise
+ * the difference is the heard words the file does not hold and the file's
+ * words not heard, or, when a side is drawn one glyph per string, the heard
+ * characters the file does not hold and the file's characters not heard
+ * (R4.3-3, D-119). So a lost word is named alone, and "15" heard as "51" is a
+ * difference where both sides are whole words cut alike (D-116's limit).
  */
 function spanDifference(hs: Token[], is: Token[]): { heard: string; intended: string } | null {
   const ws = (toks: Token[]) => toks.flatMap((t) => t.text.split(' '));
@@ -753,7 +756,9 @@ function spanDifference(hs: Token[], is: Token[]): { heard: string; intended: st
   const missing = minus(iw, hw, wordKey);
   if (!extra.length && !missing.length) return null;
   if (sortedChars(extra) === sortedChars(missing)) {
-    if (ltrGroups(extra) === ltrGroups(missing)) return null;
+    // A side drawn one glyph per string, or leftovers that differ in word count, keep no word edges, so a group pdf.js
+    // moved cannot be told from digits exchanged: no difference (R4.1-2, fix 1; D-116's limit).
+    if (glyphSplit(hw) || glyphSplit(iw) || extra.length !== missing.length || ltrGroups(extra) === ltrGroups(missing)) return null;
   } else if (glyphSplit(hw) || glyphSplit(iw)) {
     const hc = [...extra.join('')];
     const ic = [...missing.join('')];
