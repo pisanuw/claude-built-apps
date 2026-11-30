@@ -17,8 +17,17 @@ import { CORE_DIR, ENGINE } from '../src/mount.ts';
 import { engineArgv, runEngine, type RunOutcome, type RunRequest } from '../src/runner.ts';
 import { MESSAGES } from '../src/messages.ts';
 import { closeAll, KEY_A, REVOKED, StandInRunner, summary, testMount } from './harness.ts';
-import { CAPTURE_UNAVAILABLE, captureStandIn } from '../../backend-hub/src/capture.ts';
 import { generateAll } from '../../heard-as-check/test/fixtures/generate.ts';
+
+/**
+ * backend-hub's own stand-in (R6.1-3), loaded at run time: its file imports the hub's types, whose packages
+ * (express, mult-streak) this package's typecheck does not have. Its code needs only node:http.
+ */
+const HUB_CAPTURE = path.resolve(import.meta.dirname, '../../backend-hub/src/capture.ts');
+const { CAPTURE_UNAVAILABLE, captureStandIn } = (await import(HUB_CAPTURE)) as {
+  CAPTURE_UNAVAILABLE: string;
+  captureStandIn: (req: IncomingMessage, res: ServerResponse) => void;
+};
 
 afterEach(closeAll);
 
