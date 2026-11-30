@@ -168,6 +168,8 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   };
 
   const onResult = (text: string, fileName: string) => {
+    // After the clean-up nothing is drawn or said (R7.1-3 d).
+    if (ended) return;
     ticket++;
     try {
       const result = showResult({ payload: parsePayload(text), fileName }, true);
@@ -219,7 +221,8 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     let resetDocuments: () => void = () => {};
     if (store) {
       const mine = store;
-      const card = documentsCard(doc, mine, () => store === mine && still());
+      // Read at sign-in, so the list is drawn before the card opens (AC-71, D-155).
+      const card = documentsCard(doc, mine, () => store === mine && still(), { preload: true });
       refreshDocuments = card.refresh;
       resetDocuments = card.reset;
       area.append(card.el);

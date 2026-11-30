@@ -65,7 +65,7 @@ export class HistoryError extends Error {
 export const SIGN_IN_AGAIN = 'Your session has ended. Sign in again.';
 /** PostgREST's answer to a token it no longer takes (401: PGRST301 to PGRST303, "JWT expired"). */
 export const sessionEnded = (e: { code?: string; message?: string } | null | undefined): boolean =>
-  !!e && (/^PGRST30[0-3]$/.test(e.code ?? '') || /\bJWT\b.*\b(expired|invalid)\b|\bjwt expired\b/i.test(e.message ?? ''));
+  !!e && (/^PGRST30[1-3]$/.test(e.code ?? '') || /\bJWT\b.*\b(expired|invalid)\b|\bjwt expired\b/i.test(e.message ?? ''));
 
 /** Said when the database refused a run for its text (over 1 MB as it counts it): nothing was saved. */
 export const TEXT_REFUSED = 'This run was not saved: its transcript is over 1 MB. Try again.';

@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkPayload } from '../src/core/payload';
+import { checkPayload, UNREADABLE_RESULT } from '../src/core/payload';
 import { buildResult } from '../src/core/report';
 import { buildTranscript } from '../src/core/transcript';
 import { VERDICTS } from '../src/core/verdict';
@@ -380,7 +380,7 @@ describe('AC-71: the first words are in index.html, and mount() keeps them', () 
 describe('Manager\'s M7 note (acceptance/m3.md): each transcript line of the file\'s words reads in its own language and direction', () => {
   it('lang-span: the Arabic line has lang="ar", the English ones lang="en", structure lines none; every text line dir="auto"', async () => {
     const { lineLanguages } = await import('../src/ui/result');
-    const lines = fs.readFileSync('test/golden/lang-span.transcript.txt', 'utf8').trimEnd().split('\n').map((text) => ({ text }));
+    const lines = fs.readFileSync('test/golden/lang-span.transcript.txt', 'utf8').trimEnd().split('\n').map((text) => ({ text, page: 1 }));
     const got = lineLanguages(lines).map((x, i) => [lines[i].text, x?.lang ?? null, x?.dir ?? null]);
     expect(got).toEqual([
       ['Language in the structure tree: en', null, null],
@@ -402,7 +402,7 @@ describe('Manager\'s M7 note (acceptance/m3.md): each transcript line of the fil
   it('no language in the tree: text lines get dir="auto" and no lang; a span\'s closing "none" line and an odd code set none; a new page starts from the Start language', async () => {
     const { lineLanguages } = await import('../src/ui/result');
     const text = ['Language in the structure tree: none', 'Structure:', 'paragraph', 'Text:', 'A', '[language: he]', 'שלום', '[language: none in the structure tree]', 'B', '[language: x y]', 'C', 'Structure:', 'paragraph', 'Text:', 'D'];
-    const got = lineLanguages(text.map((t) => ({ text: t })));
+    const got = lineLanguages(text.map((t, i) => ({ text: t, page: i < 11 ? 1 : 2 })));
     expect(got.map((x) => (x ? x.lang : '-'))).toEqual(['-', '-', '-', '-', null, '-', 'he', '-', null, '-', null, '-', '-', '-', null]);
     // On the page: the Hebrew example's lines.
     document.body.innerHTML = '<div id="app"></div>';
@@ -413,5 +413,165 @@ describe('Manager\'s M7 note (acceptance/m3.md): each transcript line of the fil
     const he = [...root.querySelectorAll<HTMLElement>('.transcript .line')].find((e) => /[֐-׿]/.test(e.textContent ?? ''));
     expect(he?.dir).toBe('auto');
     expect(he?.getAttribute('lang')).toBe('he');
+  });
+});
+
+describe('R7.1-1: a page\'s own language, and the file\'s words that read like grammar lines', () => {
+  const sect = (lang: string) => ({ r: 'Root', k: [{ r: 'Document', k: [{ r: 'Sect', lang, k: [{ r: 'P', k: [] }] }] }] }) as never;
+  it('(a) page 2 whose own tree says "he" labels its text lines "he"; page 1 keeps "en" (the nearest case)', async () => {
+    const { lineLanguages, pageLanguages } = await import('../src/ui/result');
+    const langOf = pageLanguages({ structTrees: [{ p: 1, tree: sect('en') }, { p: 2, tree: sect('he') }] });
+    expect([langOf(1), langOf(2), langOf(3)]).toEqual(['en', 'he', 'en']);
+    const lines = [
+      { page: 1, text: 'Language in the structure tree: en' },
+      { page: 1, text: 'Structure:' },
+      { page: 1, text: 'paragraph' },
+      { page: 1, text: 'Text:' },
+      { page: 1, text: 'Hello' },
+      { page: 2, text: 'Structure:' },
+      { page: 2, text: 'paragraph' },
+      { page: 2, text: 'Text:' },
+      { page: 2, text: 'שלום' },
+    ];
+    expect(lineLanguages(lines, langOf).map((x) => x?.lang ?? '-')).toEqual(['-', '-', '-', '-', 'en', '-', '-', '-', 'he']);
+    // Without the payload's languages (the old way), page 2 took page 1's language.
+    expect(lineLanguages(lines)[8]?.lang).toBe('en');
+    // No language anywhere: none.
+    expect(pageLanguages({ structTrees: [] })(1)).toBeNull();
+  });
+
+  it('(b) a text line that reads "Structure:" or "Text:" is the file\'s words: it keeps the span\'s language, and so do the lines after it', async () => {
+    const { lineLanguages } = await import('../src/ui/result');
+    const lines = ['Language in the structure tree: en', 'Structure:', 'paragraph', 'Text:', '[language: he]', 'שלום', 'Structure:', 'Text:', 'עולם', '[language: en]', 'End.'].map((text) => ({ text, page: 1 }));
+    expect(lineLanguages(lines, () => 'en').map((x) => x?.lang ?? '-')).toEqual(['-', '-', '-', '-', '-', 'he', 'he', 'he', 'he', '-', 'en']);
+    // The nearest case: the next page's own "Structure:" still opens its structure section.
+    const two = [...lines, { text: 'Structure:', page: 2 }, { text: 'heading level 1', page: 2 }, { text: 'Text:', page: 2 }, { text: 'Two', page: 2 }];
+    expect(lineLanguages(two, () => 'en').slice(11).map((x) => x?.lang ?? '-')).toEqual(['-', '-', '-', 'en']);
+  });
+});
+
+describe('R7.1-2: "Try again" keeps the focus on the card', () => {
+  it('documents and keys: after "Try again" the focus is on the card\'s summary, not the body; the list then draws', async () => {
+    const { documentsCard } = await import('../src/ui/history');
+    const { keysCard } = await import('../src/ui/account');
+    const store = memoryHistory();
+    const real = store.documents.bind(store);
+    let fail = true;
+    store.documents = async (p) => {
+      if (fail) throw refusal({ message: 'TypeError: Failed to fetch' }, HISTORY_FAILED);
+      return real(p);
+    };
+    const card = documentsCard(document, store);
+    root.append(card.el);
+    open(card.el);
+    await until(() => card.el.querySelector('.failed button') !== null);
+    const again = card.el.querySelector('.failed button') as HTMLButtonElement;
+    again.focus();
+    fail = false;
+    again.click();
+    expect(document.activeElement).toBe(card.el.querySelector('summary'));
+    await until(() => card.el.textContent!.includes('No documents yet.'));
+    expect(document.activeElement).toBe(card.el.querySelector('summary'));
+    const keys = memoryKeys();
+    const list = keys.list.bind(keys);
+    let k = true;
+    keys.list = async () => {
+      if (k) throw new Error('down');
+      return list();
+    };
+    const view = keysCard(document, keys);
+    root.append(view.el);
+    open(view.el);
+    await until(() => view.el.querySelector('.failed button') !== null);
+    const again2 = view.el.querySelector('.failed button') as HTMLButtonElement;
+    again2.focus();
+    k = false;
+    again2.click();
+    await until(() => view.el.querySelector('.key-list')!.textContent === 'No API keys yet.');
+    expect(document.activeElement).toBe(view.el.querySelector('summary'));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+});
+
+describe('R7.1-3: small corrections', () => {
+  it('(a) PGRST300 (the server\'s JWT secret missing) is not an ended session; PGRST301 to PGRST303 are', () => {
+    expect(sessionEnded({ code: 'PGRST300', message: 'Server lacks JWT secret' })).toBe(false);
+    expect(refusal({ code: 'PGRST300', message: 'Server lacks JWT secret' }, HISTORY_FAILED).message).toBe(HISTORY_FAILED);
+    for (const code of ['PGRST301', 'PGRST302', 'PGRST303']) expect(sessionEnded({ code, message: 'x' })).toBe(true);
+  });
+
+  it('(b) a DeleteStopped that reaches a card whose person is still here says its own words; (c) the notice box is for the note only', async () => {
+    const store: DataStore = { exportAll: async () => ({ app: 'Heard-As Check', schema: 1, exportedAt: 'x', documents: [], runs: [], apiKeys: [] }), deleteAll: async () => Promise.reject(new DeleteStopped(['api_keys'])) };
+    const card = dataCard(document, store, { stopped: ['api_keys'], download: () => {} });
+    root.append(card);
+    const status = card.querySelector('[role="status"]') as HTMLElement;
+    expect(status.className).toBe('notice');
+    (card.querySelector('button') as HTMLButtonElement).click();
+    expect(status.className).toBe('muted');
+    await until(() => status.textContent!.startsWith('Exported 0 documents'));
+    expect(status.className).toBe('muted');
+    (card.querySelector('input') as HTMLInputElement).value = 'DELETE';
+    submit(card.querySelector('form'));
+    await until(() => status.textContent === DELETE_STOPPED);
+  });
+
+  it('(d) after the clean-up an unreadable answer says nothing in the live region', async () => {
+    const api = fakeApi('not json');
+    const end = mount(root, { client: fakeAuth(annSession).client, api, sleep: async () => {} });
+    await until(() => root.querySelector('input[type="file"]') !== null);
+    const input = root.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [new File([new Uint8Array(4)], 'x.pdf', { type: 'application/pdf' })], configurable: true });
+    let release: () => void = () => {};
+    api.result.mockImplementation(() => new Promise<string>((r) => (release = () => r('not json'))));
+    input.dispatchEvent(new Event('change'));
+    await until(() => api.result.mock.calls.length === 1);
+    end();
+    release();
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+    // Latent: the clean-up also aborts the check, so this pins the outcome rather than the one branch.
+    expect(root.querySelector('#check-status')!.textContent).not.toBe(UNREADABLE_RESULT);
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+describe('AC-71 (D-155): the documents list is read at sign-in, so opening the card moves nothing later', () => {
+  it('with preload the list is drawn inside the closed card; without it nothing is read until it opens (the nearest case)', async () => {
+    const { documentsCard } = await import('../src/ui/history');
+    const store = memoryHistory();
+    await store.createDocument('Annual report');
+    const spy = vi.spyOn(store, 'documents');
+    const lazy = documentsCard(document, store);
+    root.append(lazy.el);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(spy).not.toHaveBeenCalled();
+    const eager = documentsCard(document, store, () => true, { preload: true });
+    root.append(eager.el);
+    await until(() => eager.el.querySelector('.documents')?.textContent?.includes('Annual report') === true);
+    expect((eager.el as HTMLDetailsElement).open).toBe(false);
+    // Opening it reads nothing more and shows the list at once.
+    const calls = spy.mock.calls.length;
+    open(eager.el);
+    expect(eager.el.querySelector('.documents')!.textContent).toContain('Annual report');
+    expect(spy.mock.calls.length).toBe(calls);
+  });
+
+  it('a refresh after a save keeps the drawn list until the new one is ready (no "Loading" in between); the page preloads for the signed-in person', async () => {
+    const { documentsCard } = await import('../src/ui/history');
+    const store = memoryHistory();
+    await store.createDocument('One');
+    const card = documentsCard(document, store, () => true, { preload: true });
+    root.append(card.el);
+    await until(() => card.el.querySelector('.documents') !== null);
+    await store.createDocument('Two');
+    card.refresh();
+    expect(card.el.textContent).not.toContain('Loading your documents');
+    expect(card.el.querySelector('.documents')).not.toBeNull();
+    await until(() => card.el.textContent!.includes('Two'));
+    // In the page: signed in, the card holds the list before it is opened.
+    document.body.innerHTML = '<div id="app"></div>';
+    root = document.getElementById('app') as HTMLElement;
+    mount(root, { client: fakeAuth(annSession).client, api: null, history: () => store });
+    await until(() => root.querySelector('details.history .documents') !== null);
+    expect((root.querySelector('details.history') as HTMLDetailsElement).open).toBe(false);
   });
 });

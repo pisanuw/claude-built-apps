@@ -13,8 +13,8 @@ import { FAULT_CLASSES } from '../core/faults';
 import { buildResult, reportName, toJson, toMarkdown, verapdfSummary, type ResultObject } from '../core/report';
 import { counted } from '../core/verdict';
 import { cutNote, SHOWN_LINES, VERAPDF_NOT_RUN, VERAPDF_UNDECLARED } from '../core/text';
-import type { Payload } from '../core/payload';
-import { buildTranscript, type Line } from '../core/transcript';
+import type { Payload, StructPage } from '../core/payload';
+import { buildTranscript, topLanguage, type Line } from '../core/transcript';
 import { differencesPanel } from './differences';
 
 export interface ResultInput {
@@ -103,26 +103,50 @@ function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs:
 const LANG_CODE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/;
 
 /**
- * The language and direction a screen reader should read each transcript line in (Manager, acceptance/m3.md,
- * "For M7"): the page is English, so a Hebrew or Arabic line would be read in its voice. From the grammar's
- * own lines: the Start line's language, then "[language: <code>]" before a span and the closing marker after
- * it; only the lines of a "Text:" section, which are the file's words, take a language. Every text line reads
- * its own direction (`dir="auto"`). The words of the lines are not changed.
+ * Each page's language in force, as the transcript takes it (`core/transcript.ts`, buildTranscript): the page's
+ * own tree's top language, else page 1's. Built from the payload with the engine's exported `topLanguage`, so the
+ * page labels a line with the language the transcript itself read (R7.1-1 a).
  */
-export function lineLanguages(lines: readonly Pick<Line, 'text'>[]): ({ lang: string | null; dir: 'auto' } | null)[] {
-  let base: string | null = null;
+export function pageLanguages(payload: Pick<Payload, 'structTrees'>): (page: number) => string | null {
+  const trees = new Map<number, StructPage['tree']>();
+  for (const s of payload.structTrees) if (!trees.has(s.p)) trees.set(s.p, s.tree);
+  const docLang = topLanguage(trees.get(1) ?? payload.structTrees[0]?.tree ?? null);
+  return (page) => topLanguage(trees.get(page) ?? null) ?? docLang;
+}
+
+/**
+ * The language and direction a screen reader should read each transcript line in (Manager, acceptance/m3.md,
+ * "For M7"): the page is English, so a Hebrew or Arabic line would be read in its voice. Only the lines of a
+ * page's "Text:" section, which are the file's words, take a language: the page's language in force (from
+ * `langOf`, else the Start line's), and inside a span the "[language: <code>]" marker's. A page starts where the
+ * page number changes, with its "Structure:" line; its first "Text:" after that opens its text, and a later line
+ * reading "Structure:" or "Text:" is the file's own words (R7.1-1 b). A file line that reads exactly
+ * "[language: xx]" cannot be told from the grammar's marker without a field on the line (core/), and is taken as
+ * one (D-156). Every text line reads its own direction (`dir="auto"`). The words of the lines are not changed.
+ */
+export function lineLanguages(lines: readonly Pick<Line, 'text' | 'page'>[], langOf?: (page: number) => string | null): ({ lang: string | null; dir: 'auto' } | null)[] {
+  const code = (c: string | null | undefined) => (c && LANG_CODE.test(c) ? c : null);
+  let start: string | null = null;
+  let page: number | null = null;
+  let phase: 'start' | 'structure' | 'text' = 'start';
   let current: string | null = null;
-  let inText = false;
-  const code = (c: string) => (LANG_CODE.test(c) ? c : null);
   return lines.map((l, i) => {
-    const start = i === 0 ? /^Language in the structure tree: (.+)$/.exec(l.text) : null;
-    if (start) {
-      base = current = code(start[1]);
-      return null;
+    if (i === 0) {
+      const m = /^Language in the structure tree: (.+)$/.exec(l.text);
+      if (m) {
+        start = code(m[1]);
+        return null;
+      }
     }
-    if (l.text === 'Structure:' || l.text === 'Text:') {
-      inText = l.text === 'Text:';
-      current = base;
+    if (page === null || l.page !== page) {
+      // A new page: its structure section first.
+      page = l.page;
+      phase = 'structure';
+      current = langOf ? code(langOf(l.page)) : start;
+      if (l.text === 'Structure:') return null;
+    }
+    if (phase === 'structure') {
+      if (l.text === 'Text:') phase = 'text';
       return null;
     }
     const marker = /^\[language: (.+)\]$/.exec(l.text);
@@ -130,7 +154,7 @@ export function lineLanguages(lines: readonly Pick<Line, 'text'>[]): ({ lang: st
       current = code(marker[1]);
       return null;
     }
-    return inText ? { lang: current, dir: 'auto' } : null;
+    return { lang: current, dir: 'auto' };
   });
 }
 
@@ -243,7 +267,7 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
   panel.append(bar);
   const list = el(doc, 'ol', { class: 'transcript', 'aria-label': 'Transcript' });
   const frag = doc.createDocumentFragment();
-  const langs = lineLanguages(shown);
+  const langs = lineLanguages(shown, pageLanguages(input.payload));
   shown.forEach((l, i) => {
     const li = el(doc, 'li', {});
     const line = el(doc, 'span', { class: 'line' }, l.text);

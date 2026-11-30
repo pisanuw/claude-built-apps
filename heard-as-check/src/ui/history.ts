@@ -30,12 +30,17 @@ export { sha256Hex } from '../lib/sha256';
  * A list's error state (SPEC section 4; AC-74): the words, and a way forward. "Try again" reloads the list;
  * an ended session has none, since signing in again (at the top right) is the way forward and the words say so.
  */
-export function failed(doc: Document, words: string, retry: () => void): HTMLElement {
+export function failed(doc: Document, words: string, retry: () => void, focusAfter?: HTMLElement): HTMLElement {
   const box = el(doc, 'div', { class: 'failed' });
   box.append(el(doc, 'p', { class: 'notice error', role: 'alert' }, words));
   if (words !== SIGN_IN_AGAIN) {
     const again = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Try again');
-    again.addEventListener('click', retry);
+    again.addEventListener('click', () => {
+      // The retry replaces this box: the focus first goes to an element that stays (the card's summary), so a
+      // keyboard or screen-reader user keeps their place (R7.1-2, the class of R5.3-2).
+      if (focusAfter && doc.activeElement === again) focusAfter.focus();
+      retry();
+    });
     box.append(again);
   }
   return box;
@@ -126,8 +131,12 @@ export function saveForm(doc: Document, result: ResultObject, deps: SaveDeps): H
   return box;
 }
 
-/** "Your documents": the Documents page and, below it, one document's page. Loads only when opened. */
-export function documentsCard(doc: Document, store: HistoryStore, current: () => boolean = () => true): { el: HTMLElement; refresh: () => void; reset: () => void } {
+/**
+ * "Your documents": the Documents page and, below it, one document's page. Loads when opened, or at once with
+ * `preload` (the page does, at sign-in): the list is then drawn inside the closed card before the person opens
+ * it, so opening it moves the cards below only in the instant of the click (AC-71, Manager's M7 REJECT, D-155).
+ */
+export function documentsCard(doc: Document, store: HistoryStore, current: () => boolean = () => true, opts: { preload?: boolean } = {}): { el: HTMLElement; refresh: () => void; reset: () => void } {
   const card = el(doc, 'details', { class: 'card history' });
   const summary = el(doc, 'summary', {}, 'Your documents');
   const body = el(doc, 'div', {});
@@ -142,10 +151,10 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
   // Only the latest comparison draws, and only on the page that is still shown (R5.3-3, D-137).
   const comparing = { n: 0 };
 
-  const load = async () => {
+  // `quiet`: a list already drawn stays until the new one is ready (a refresh after a save), so nothing jumps meanwhile.
+  const load = async (quiet = false) => {
     loaded = true;
-    const placeholder = el(doc, 'p', { class: 'muted', role: 'status' }, 'Loading your documents…');
-    body.replaceChildren(placeholder);
+    if (!quiet || !body.querySelector('.documents')) body.replaceChildren(el(doc, 'p', { class: 'muted', role: 'status' }, 'Loading your documents…'));
     try {
       const got = await store.documents(page);
       if (!current()) return;
@@ -178,7 +187,7 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
       }), docView);
       body.replaceChildren(frag);
     } catch (e) {
-      if (current()) body.replaceChildren(failed(doc, message(e, HISTORY_FAILED), () => void load()));
+      if (current()) body.replaceChildren(failed(doc, message(e, HISTORY_FAILED), () => void load(), summary));
     }
   };
 
@@ -230,19 +239,20 @@ export function documentsCard(doc: Document, store: HistoryStore, current: () =>
       }));
       if (focus) (docView.querySelector('h3') as HTMLElement | null)?.focus();
     } catch (e) {
-      if (current() && n === opening) docView.replaceChildren(failed(doc, message(e, HISTORY_FAILED), () => void openDocument(d, runPage)));
+      if (current() && n === opening) docView.replaceChildren(failed(doc, message(e, HISTORY_FAILED), () => void openDocument(d, runPage), summary));
     }
   };
 
   card.addEventListener('toggle', () => {
     if (card.open && !loaded) void load();
   });
+  if (opts.preload) void load();
   return {
     el: card,
     // After a save: the list again, and the open document's runs again, so the new run shows (R5.1-6).
     refresh: () => {
       if (!loaded) return;
-      void load();
+      void load(true);
       if (open) void openDocument(open.d, open.page, false);
     },
     // After "Delete all my data": nothing is open, the list shows its empty state (AC-62).

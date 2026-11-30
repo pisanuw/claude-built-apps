@@ -174,6 +174,8 @@ test.describe('Documents, Document, Keys and CI', () => {
         api_keys: [{ id: 'k1', user_id: '00000000-0000-4000-8000-0000000000aa', label: 'repo key', prefix: 'hac_Abc1', key_hash: 'a'.repeat(64), created_at: '2026-11-30T09:00:00Z', last_used_at: null, revoked_at: null }],
       });
       await useFakes(page, db);
+      // The documents are read at sign-in (D-155): their failure is in place before the page loads.
+      db.failures.push({ table: 'documents', method: 'GET', ...fail });
       await page.goto('/');
       const check = async (box: ReturnType<Page['locator']>, open: () => Promise<void>, general: string, ok: string) => {
         await open();
@@ -185,9 +187,10 @@ test.describe('Documents, Document, Keys and CI', () => {
         }
         db.failures.splice(0);
         await again.click();
+        // R7.1-2: the focus stays on the card (its summary), not the page's body.
+        await expect(page.locator('details > summary:focus')).toHaveCount(1);
         await expect(box).toContainText(ok);
       };
-      db.failures.push({ table: 'documents', method: 'GET', ...fail });
       await check(page.locator('details.history'), () => page.locator('details.history summary').click(), 'Could not load your documents. Try again.', 'One');
       if (retry) {
         db.failures.push({ table: 'runs', method: 'GET', ...fail });

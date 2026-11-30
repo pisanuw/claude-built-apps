@@ -12,6 +12,7 @@
 import WORKFLOW from '../../public/ci/heard-as-check.yml?raw';
 import { DELETE_FAILED, DeleteStopped, EXPORT_FAILED, EXPORT_NAME, stoppedNotice, type DataStore, type DeleteStep } from '../lib/data';
 import { failed } from './history';
+import { HistoryError } from '../lib/history';
 import { checkLabel, KeyError, KEYS_FAILED, MAX_LABEL, type KeyRow, type KeysStore } from '../lib/keys';
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
@@ -29,7 +30,8 @@ export { WORKFLOW };
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const when = (iso: string | null) => (iso ? `${iso.slice(0, 16).replace('T', ' ')} UTC` : 'never');
-const said = (e: unknown, general: string) => (e instanceof KeyError || (e instanceof Error && e.name === 'HistoryError') ? e.message : general);
+// A history error of any kind (DeleteStopped and TextRefused included) says its own words (R7.1-3 b).
+const said = (e: unknown, general: string) => (e instanceof KeyError || e instanceof HistoryError ? e.message : general);
 
 /** Copies a text; says whether it worked. */
 async function copy(doc: Document, text: string): Promise<boolean> {
@@ -44,7 +46,8 @@ async function copy(doc: Document, text: string): Promise<boolean> {
 /** "API keys and CI": loads when opened. `current` is false once the person has left; `onCreated` is told that a key was made (AC-76), and nothing about it. */
 export function keysCard(doc: Document, store: KeysStore, current: () => boolean = () => true, onCreated: () => void = () => {}): { el: HTMLElement; reset: () => void } {
   const card = el(doc, 'details', { class: 'card keys' });
-  card.append(el(doc, 'summary', {}, 'API keys and CI'));
+  const summary = el(doc, 'summary', {}, 'API keys and CI');
+  card.append(summary);
   const body = el(doc, 'div', {});
   const status = el(doc, 'p', { role: 'status', class: 'muted' });
   const shown = el(doc, 'div', { class: 'new-key' });
@@ -66,7 +69,7 @@ export function keysCard(doc: Document, store: KeysStore, current: () => boolean
     try {
       rows = await store.list();
     } catch (e) {
-      if (current() && n === drawing) list.replaceChildren(failed(doc, said(e, KEYS_FAILED), () => void draw()));
+      if (current() && n === drawing) list.replaceChildren(failed(doc, said(e, KEYS_FAILED), () => void draw(), summary));
       return;
     }
     if (!current() || n !== drawing) return;
@@ -202,6 +205,8 @@ export function dataCard(doc: Document, store: DataStore, opts: DataCardOpts = {
     });
   exportButton.addEventListener('click', () => {
     exportButton.disabled = true;
+    // The stopped-delete note's box is for that note only (R7.1-3 c).
+    status.className = 'muted';
     status.textContent = 'Preparing your data…';
     store.exportAll().then(
       (file) => {
@@ -229,11 +234,13 @@ export function dataCard(doc: Document, store: DataStore, opts: DataCardOpts = {
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     if (input.value.trim() !== 'DELETE') {
+      status.className = 'muted';
       status.textContent = 'Type DELETE in capitals to confirm.';
       input.focus();
       return;
     }
     del.disabled = true;
+    status.className = 'muted';
     status.textContent = 'Deleting your data…';
     store.deleteAll(current).then(
       () => {
