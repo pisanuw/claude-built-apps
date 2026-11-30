@@ -17,7 +17,7 @@ import { LIMITS, type Config } from './config.ts';
 import type { Logger } from './log.ts';
 import { findCgroup, Monitor, type Kill } from './memory.ts';
 import { MESSAGES } from './messages.ts';
-import { stopUid, sweepOwned } from './sandbox.ts';
+import { asUser, stopUid, sweepOwned } from './sandbox.ts';
 
 export type Reason =
   | 'password'
@@ -30,6 +30,7 @@ export type Reason =
   | 'cancelled'
   | 'chrome-failed'
   | 'no-sandbox'
+  | 'engine-failed'
   | 'internal';
 
 export interface RunRequest {
@@ -43,6 +44,11 @@ export interface RunRequest {
   signal?: AbortSignal;
   /** True when the caller ran prepare() for this job just before (Jobs does): run() then does not check again (R2.3-5). */
   prepared?: boolean;
+  /**
+   * A CI check (AC-66): once veraPDF has ended, the engine reads the capture's bytes with this input line (JSON, no
+   * newline), as the job user and inside the job's limits, and the job's output is the engine's answer, not the capture.
+   */
+  ci?: { input: string };
 }
 
 export interface RunSummary {
@@ -65,6 +71,8 @@ export interface Runner {
   prepare?(id: string): Promise<boolean>;
   /** True once a process of the job user could not be stopped: no job runs again in this process (R2.1-2, D-48). */
   unsafe?(): boolean;
+  /** Why unsafe() is true: a process of the job user was seen alive, or the in-uid kill never ran and nothing proves it (R2.F-1). */
+  unsafeReason?(): 'job-user-alive' | 'kill-helper-failed';
 }
 
 /** What a clean-up did; `clear` is false when a process of the job user is still alive. */
@@ -72,6 +80,8 @@ export interface Cleanup {
   killed: number;
   removed: number;
   clear?: boolean;
+  /** With `clear` false: whether a live process of the job user was seen (else the in-uid kill never proved the uid empty, R2.F-1). */
+  alive?: boolean;
 }
 
 /** The words for a failed job (the Check screen's messages, SPEC section 4). Pure. */
@@ -91,9 +101,86 @@ export function messageFor(reason: Reason): string {
       return MESSAGES.memory;
     case 'cancelled':
       return MESSAGES.cancelled;
+    case 'engine-failed':
+      return MESSAGES.engineFailed;
     default:
       return MESSAGES.internal;
   }
+}
+
+/** The engine's answer is refused past this (a CI answer holds at most 200 kB of faults, twice). */
+export const ENGINE_OUTPUT_BYTES = 4 * 1024 * 1024;
+/** The engine's V8 heap: under the job's 300 MB kill on non-file memory, so V8 stops first and says so. */
+export const ENGINE_HEAP_MB = 256;
+
+export interface EngineSpawn {
+  /** The command and its arguments, as they will run. */
+  argv: string[];
+}
+
+/**
+ * The engine's command (D-132): Node with a bounded heap and no code from
+ * strings, run as the job user with no new privileges and no groups when the
+ * runner is root (setpriv, as veraPDF), else as the runner's own user (tests).
+ * Pure.
+ */
+export function engineArgv(o: { node: string; enginePath: string; coreDir: string; uid: number; gid: number; root: boolean }): string[] {
+  const argv = [o.node, '--disable-warning=ExperimentalWarning', `--max-old-space-size=${ENGINE_HEAP_MB}`, '--disallow-code-generation-from-strings', o.enginePath, o.coreDir];
+  return o.root ? asUser(argv, o.uid, o.gid, true) : argv;
+}
+
+export type EngineOutcome = { ok: true; output: Buffer } | { ok: false; reason: Reason };
+
+/**
+ * Runs the engine on `payload` with the CI input line, and takes its one line
+ * of answer as bytes (never parsed here). `started` hands the child to the
+ * caller, which kills it with the job. The environment is a PATH and a
+ * locale, never the hub's (R2.3-1); the working folder is `/`.
+ */
+export function runEngine(argv: string[], input: string, payload: Buffer, started: (c: ChildProcess) => void, spawnFn: typeof spawn = spawn): Promise<EngineOutcome> {
+  return new Promise((resolve) => {
+    const child = spawnFn(argv[0], argv.slice(1), { stdio: ['pipe', 'pipe', 'ignore'], detached: true, cwd: '/', env: { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' } });
+    started(child);
+    if (child.pid) {
+      try {
+        setPriority(child.pid, 10);
+      } catch {
+        /* not permitted */
+      }
+      try {
+        writeFileSync(`/proc/${child.pid}/oom_score_adj`, '1000');
+      } catch {
+        /* not on Linux, or not permitted */
+      }
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let over = false;
+    child.stdout?.on('data', (b: Buffer) => {
+      size += b.length;
+      if (size > ENGINE_OUTPUT_BYTES) {
+        over = true;
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          /* gone */
+        }
+        return;
+      }
+      chunks.push(b);
+    });
+    // A closed stdin (the engine ended early) is not an error of the job's own.
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end(Buffer.concat([Buffer.from(`${input}\n`, 'utf8'), payload]));
+    child.on('error', () => resolve({ ok: false, reason: 'engine-failed' }));
+    child.on('close', (code, signal) => {
+      if (over) return resolve({ ok: false, reason: 'output-cap' });
+      if (code === 0) return resolve({ ok: true, output: Buffer.concat(chunks) });
+      // V8 out of its heap aborts the process (SIGABRT, or 134 through setpriv).
+      if (signal === 'SIGABRT' || code === 134) return resolve({ ok: false, reason: 'memory' });
+      resolve({ ok: false, reason: code === 3 ? 'unreadable' : 'engine-failed' });
+    });
+  });
 }
 
 export interface DriverRunnerOptions {
@@ -107,6 +194,10 @@ export interface DriverRunnerOptions {
   limits?: Partial<Record<'killJobBytes' | 'killContainerBytes' | 'outputBytes' | 'treeNodes' | 'maxPages' | 'sampleMs' | 'windDownMs', number>>;
   /** For tests: the clean-up instead of stopUid and the sweep; `sweep` is false on the kill path (R2.3-4). */
   cleanup?: (o: { sweep: boolean }) => Cleanup | Promise<Cleanup>;
+  /** The CI engine (engine.ts) and the core folder it loads (D-132). */
+  engine?: { enginePath: string; coreDir: string };
+  /** For tests: how the engine is started. */
+  spawnEngine?: typeof spawn;
 }
 
 export class DriverRunner implements Runner {
@@ -119,10 +210,16 @@ export class DriverRunner implements Runner {
   }
 
   private failedClosed = false;
+  private failedCause: 'job-user-alive' | 'kill-helper-failed' = 'job-user-alive';
 
   /** True once a process of the job user outlived a clean-up (R2.1-2). */
   unsafe(): boolean {
     return this.failedClosed;
+  }
+
+  /** The true reason the runner failed closed (R2.F-1). */
+  unsafeReason(): 'job-user-alive' | 'kill-helper-failed' {
+    return this.failedCause;
   }
 
   /** The clean-ups, one at a time (R2.3-4). */
@@ -145,7 +242,10 @@ export class DriverRunner implements Runner {
 
   private async cleanupNow(decide: boolean): Promise<Cleanup> {
     const c = this.o.cleanup ? await this.o.cleanup({ sweep: decide }) : await this.stopAndSweep(decide);
-    if (c.clear === false && decide) this.failedClosed = true;
+    if (c.clear === false && decide && !this.failedClosed) {
+      this.failedClosed = true;
+      this.failedCause = c.alive === false ? 'kill-helper-failed' : 'job-user-alive';
+    }
     return c;
   }
 
@@ -158,7 +258,7 @@ export class DriverRunner implements Runner {
     }
     const before = await this.cleanup();
     if (before.killed || before.removed) this.o.log.log('cleanup', { job: id, killed: before.killed, removed: before.removed });
-    if (before.clear === false) this.o.log.log('job-user-alive', { job: id });
+    if (before.clear === false) this.o.log.log('job-user-alive', { job: id, reason: this.failedCause });
     return before.clear !== false && !this.failedClosed;
   }
 
@@ -166,7 +266,7 @@ export class DriverRunner implements Runner {
     const { jobUid, jobGid, sweepDirs } = this.o.cfg;
     const s = await stopUid(jobUid, jobGid);
     // A recursive delete as root while the job user can still swap a folder for a link is what R2.1-2 forbids.
-    return { killed: s.killed, removed: s.clear && sweep ? sweepOwned(sweepDirs, jobUid) : 0, clear: s.clear };
+    return { killed: s.killed, removed: s.clear && sweep ? sweepOwned(sweepDirs, jobUid) : 0, clear: s.clear, alive: s.alive };
   }
 
   private spawnDriver(args: DriverArgs): ChildProcess {
@@ -232,6 +332,9 @@ export class DriverRunner implements Runner {
         }
       }
       let killed: Reason | null = null;
+      // The CI engine, once started: killed with the job (as the job user it also goes with the clean-up's in-uid kill).
+      let engine: ChildProcess | null = null;
+      let engineOut: EngineOutcome | null = null;
       const killAll = (why: Reason) => {
         if (killed) return;
         killed = why;
@@ -241,6 +344,11 @@ export class DriverRunner implements Runner {
         // clean-up only kills (no sweep while the driver lives), and finish()'s waits for it (R2.3-4).
         void this.cleanup(false);
         const stop = () => {
+          try {
+            if (engine?.pid) process.kill(-engine.pid, 'SIGKILL');
+          } catch {
+            /* gone */
+          }
           try {
             if (child.pid) process.kill(-child.pid, 'SIGKILL');
           } catch {
@@ -252,7 +360,7 @@ export class DriverRunner implements Runner {
             /* gone */
           }
         };
-        if (this.limits.windDownMs <= 0) return stop();
+        if (this.limits.windDownMs <= 0 || engine) return stop();
         const backstop = setTimeout(stop, this.limits.windDownMs);
         child.once('close', () => clearTimeout(backstop));
       };
@@ -318,11 +426,31 @@ export class DriverRunner implements Runner {
         const d = done as { bytes: number } | null;
         const output = Buffer.concat(chunks);
         if ((summary.driver as { verapdfCause?: unknown } | null)?.verapdfCause === 'could-not-start') this.o.log.log('verapdf-failed', { job: req.id, reason: 'could-not-start' });
-        if (d && d.bytes === output.length) return resolve({ ok: true, output, summary, clean });
+        if (d && d.bytes === output.length) {
+          if (!req.ci) return resolve({ ok: true, output, summary, clean });
+          const e = engineOut as EngineOutcome | null;
+          if (e?.ok) return resolve({ ok: true, output: e.output, summary, clean });
+          return resolve(no(e ? e.reason : 'engine-failed', 'the engine did not answer'));
+        }
         resolve(no('internal', 'the driver ended without its output'));
       };
       child.on('error', () => finish());
-      child.on('close', () => finish());
+      // A CI check: the engine reads the capture once the driver (and with it veraPDF) has ended, still inside the
+      // job's limits and under the hub's lock, as the job user (AC-66, D-132). Then the clean-up as for every job.
+      const afterDriver = () => {
+        const d = done as { bytes: number } | null;
+        const eng = this.o.engine;
+        if (!req.ci || killed || fail || !d || !eng) return finish();
+        const payload = Buffer.concat(chunks);
+        if (d.bytes !== payload.length) return finish();
+        req.onStage?.('validating');
+        const argv = engineArgv({ node: process.execPath, enginePath: eng.enginePath, coreDir: eng.coreDir, uid: cfg.jobUid, gid: cfg.jobGid, root: process.getuid?.() === 0 });
+        void runEngine(argv, req.ci.input, payload, (c) => (engine = c), this.o.spawnEngine).then((e) => {
+          engineOut = e;
+          finish();
+        });
+      };
+      child.on('close', () => afterDriver());
     });
   }
 }

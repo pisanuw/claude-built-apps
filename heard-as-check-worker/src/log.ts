@@ -18,6 +18,8 @@ const WORDS = new Set([
   'cut-short', 'not-found', 'not-ready', 'timeout', 'memory', 'container-memory', 'password', 'unreadable', 'output-cap', 'tree-cap',
   'cancelled', 'internal', 'unavailable', 'no-sandbox', 'no-heading', 'chrome-failed', 'verapdf-failed', 'verapdf-timeout',
   'job-user-alive', 'could-not-start', 'ok', 'lock', 'checker', 'capture', 'expired', 'fetched', 'deleted', 'restart', 'unknown',
+  // milestone 6: the CI routes and the engine (AC-65: never the key itself)
+  'ci', 'ci-run', 'engine-failed', 'kill-helper-failed', 'bad-key', 'key-only', 'bad-document', 'bad-fail-on', 'not-saved', 'db-refused',
 ]);
 
 const NUMBER_FIELDS = new Set(['code', 'ms', 'pages', 'pagesRead', 'bytes', 'nodes', 'uid', 'removed', 'killed', 'jobMB', 'containerMB', 'held', 'gapMs']);

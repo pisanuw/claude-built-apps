@@ -19,6 +19,12 @@ export const MESSAGES = {
   cutShort: 'The upload was cut short.',
   tooSlow: 'The upload took too long. Try again on a faster connection.',
   origin: 'This origin may not use the checker.',
+  engineFailed: 'The checker could not finish reading this file. Try again.',
+  badKey: 'This API key is not valid. Create one on the Keys and CI screen of heard-as-check.hintwise.org.',
+  keyOnly: 'This route takes an API key, not a sign-in.',
+  badDocument: 'The document name must be 1 to 80 letters, digits, spaces and the characters . _ - /.',
+  badFailOn: 'failOn must be error or warning.',
+  notSaved: 'The run could not be saved. Try again.',
 } as const;
 
 /** "Read the first 60 of 75 pages." (AC-18), or null when every page was read. */
