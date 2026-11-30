@@ -25,6 +25,7 @@ export const MESSAGES = {
   badDocument: 'The document name must be 1 to 80 letters, digits, spaces and the characters . _ - /.',
   badFailOn: 'failOn must be error or warning.',
   notSaved: 'The run could not be saved. Try again.',
+  baselineChanged: "The document's baseline changed during this check, so it was not compared with the new one. The run is saved. Run the check again.",
 } as const;
 
 /** "Read the first 60 of 75 pages." (AC-18), or null when every page was read. */

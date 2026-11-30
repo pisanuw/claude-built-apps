@@ -58,6 +58,7 @@ describe('R2.F-1: health gives the true reason when the runner fails closed', ()
 
 describe('R3.F-2 and AC-64: how long a result is handed out', () => {
   const roots: string[] = [];
+  const lines: string[] = [];
   afterEach(() => {
     for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
   });
@@ -66,7 +67,7 @@ describe('R3.F-2 and AC-64: how long a result is handed out', () => {
     roots.push(root);
     const runner = new StandInRunner();
     runner.auto = () => ({ ok: true, output: Buffer.from('{"result":1}'), summary: summary() });
-    const jobs = new Jobs({ root, runner, log: createLogger(() => undefined), jobUid: null, jobGid: null, keepMs: 600_000, heldBytes: 40 * 2 ** 20, now: () => now.t });
+    const jobs = new Jobs({ root, runner, log: createLogger((l) => lines.push(l)), jobUid: null, jobGid: null, keepMs: 600_000, heldBytes: 40 * 2 ** 20, now: () => now.t });
     const up = path.join(root, 'upload.part');
     writeFileSync(up, PDF);
     const job = jobs.start('owner', up, () => undefined);
@@ -86,6 +87,8 @@ describe('R3.F-2 and AC-64: how long a result is handed out', () => {
     now.t += 1;
     expect(jobs.find('owner', job.id)).toBeNull();
     expect(jobs.heldBytes()).toBe(0);
+    // Logged as the sweep logs it: its minute after the fetch ended, not its 10 minutes (R6.1-7).
+    expect(lines.at(-1)).toContain('"reason":"fetched"');
     // The sweep drops a fetched result too, before its 10 minutes.
     const s = await finished(now);
     s.jobs.result('owner', s.job.id)!.fetched();

@@ -197,6 +197,29 @@ describe('ci.ts: the key, the name and the Data API', () => {
     await expect(db.record(KEY_A, 'r', {})).rejects.toMatchObject({ message: 'You can keep up to 20 documents.', code: 'P0001' });
     next = () => answer(200, {});
     await expect(db.record(KEY_A, 'r', {})).rejects.toBeInstanceOf(AuthUnavailable);
+    // R6.1-7: a chunked answer with no content-length is read with a running count and stopped past 512 kB, not held in full.
+    let pulled = 0;
+    let cancelled = false;
+    next = () =>
+      new Response(
+        new ReadableStream({
+          pull(c) {
+            pulled++;
+            c.enqueue(new Uint8Array(64 * 1024).fill(32));
+            if (pulled > 100) c.close();
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        { status: 200 },
+      );
+    await expect(db.baseline(KEY_A, 'r')).rejects.toMatchObject({ message: 'the database answered too much' });
+    expect(pulled).toBeLessThanOrEqual(10);
+    expect(cancelled).toBe(true);
+    const cut = supabaseCi('https://auth.example', 'k', (async () =>
+      new Response(new ReadableStream({ pull(c) { c.error(new Error('reset')); } }), { status: 200 })) as unknown as typeof fetch);
+    await expect(cut.baseline(KEY_A, 'r')).rejects.toMatchObject({ message: 'the database answer was cut off' });
     const down = supabaseCi('https://auth.example', 'k', (async () => {
       throw new Error('ECONNREFUSED');
     }) as unknown as typeof fetch);

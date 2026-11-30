@@ -80,6 +80,27 @@ export const DB_ANSWER_BYTES = 512 * 1024;
 
 /** The words the database's own refusals carry to the CI step: the caps' messages, which say what to do. */
 const SAID = new Set(['You can keep up to 20 documents.']);
+/** Whether the database's words may be passed on to the CI step as they are (D-133; R6.1-5). */
+export const saidByDb = (message: string): boolean => SAID.has(message);
+
+/** The answer's text, read to `limit` bytes at most with a running count: a chunked answer is never held in full (R6.1-7). */
+export async function readCapped(res: Response, limit: number): Promise<string> {
+  if (!res.body) return '';
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => {});
+      throw new AuthUnavailable('the database answered too much');
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
 
 export function supabaseCi(supabaseUrl: string, anonKey: string, fetchFn: typeof fetch = fetch): CiDb {
   const rpc = async (fn: string, body: Record<string, unknown>): Promise<unknown> => {
@@ -106,11 +127,11 @@ export function supabaseCi(supabaseUrl: string, anonKey: string, fetchFn: typeof
     if (len > DB_ANSWER_BYTES) throw new AuthUnavailable('the database answered too much');
     let text: string;
     try {
-      text = await res.text();
-    } catch {
+      text = await readCapped(res, DB_ANSWER_BYTES);
+    } catch (e) {
+      if (e instanceof AuthUnavailable) throw e;
       throw new AuthUnavailable('the database answer was cut off');
     }
-    if (text.length > DB_ANSWER_BYTES) throw new AuthUnavailable('the database answered too much');
     let data: unknown = null;
     try {
       data = text ? JSON.parse(text) : null;

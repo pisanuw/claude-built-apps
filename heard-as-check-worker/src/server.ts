@@ -3,7 +3,7 @@
  *   GET    /api/health              no token: capture, versions, payloadVersion (AC-23)
  *   POST   /api/jobs                the PDF as the body (at most 10 MB); 202 and the job's id
  *   GET    /api/jobs/:id            the owner's job: status, stage, failure
- *   GET    /api/jobs/:id/result     the owner's result (JSON bytes), dropped once sent (AC-22)
+ *   GET    /api/jobs/:id/result     the owner's result (JSON bytes), kept a minute after it is first sent (AC-22, D-134)
  *   DELETE /api/jobs/:id            cancels the job, or drops its result
  *   POST   /api/ci/runs?document=<name>[&failOn=warning]   a CI check with an API key (AC-66, M6)
  *   GET    /api/ci/runs/:id         the CI check's state, then its answer (AC-66, AC-67)
@@ -16,7 +16,7 @@
 import { createWriteStream, closeSync, openSync, readSync, rmSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AuthUnavailable, bearer, type Verify } from './auth.ts';
-import { apiKey, ciOwner, DbRefused, engineAnswer, failOnOf, KeyRefused, validDocument, type CiDb } from './ci.ts';
+import { apiKey, ciOwner, DbRefused, engineAnswer, failOnOf, KeyRefused, saidByDb, validDocument, type CiDb } from './ci.ts';
 import { LIMITS, PAYLOAD_VERSION } from './config.ts';
 import { JobRefused, type Job, type Jobs } from './jobs.ts';
 import type { Logger } from './log.ts';
@@ -192,7 +192,14 @@ export function createHandler(d: ServerDeps) {
     req: IncomingMessage,
     res: ServerResponse,
     cors: Record<string, string>,
-    o: { owner: string; person: string; ci?: { input: string; after: (job: () => string) => (answer: Buffer) => Promise<Buffer> }; location: (id: string) => string; extra?: Record<string, unknown> },
+    o: {
+      owner: string;
+      person: string;
+      /** A CI check: its input is made under the lock (the baseline read again there, R6.1-2), and `after` saves its answer. */
+      ci?: { input: () => Promise<string>; after: (job: () => string) => (answer: Buffer) => Promise<Buffer> };
+      location: (id: string) => string;
+      extra?: Record<string, unknown>;
+    },
   ): Promise<void> {
     if (d.jobs.busy() || d.heavy.holder() !== null) throw busy();
     if (d.jobs.full()) throw busy('held-full');
@@ -222,9 +229,18 @@ export function createHandler(d: ServerDeps) {
         got.release();
         throw new HttpError(503, MESSAGES.unavailable, 'unavailable');
       }
+      let input = '';
+      if (o.ci) {
+        try {
+          input = await o.ci.input();
+        } catch (e) {
+          got.release();
+          throw e;
+        }
+      }
       d.quota.count(o.person);
       let jobId = '';
-      const job = d.jobs.start(o.owner, file, got.release, o.ci ? { verapdf: true, ci: { input: o.ci.input, after: o.ci.after(() => jobId) } } : { verapdf: true });
+      const job = d.jobs.start(o.owner, file, got.release, o.ci ? { verapdf: true, ci: { input, after: o.ci.after(() => jobId) } } : { verapdf: true });
       jobId = job.id;
       handed = true;
       send(res, 202, { ...publicJob(job), ...o.extra, checksLeft: d.quota.left(o.person) }, { ...cors, location: o.location(job.id) });
@@ -254,18 +270,28 @@ export function createHandler(d: ServerDeps) {
       // A busy checker asks the database nothing; the CI step tries again later (AC-68).
       if (d.jobs.busy() || d.heavy.holder() !== null) throw busy();
       const db = d.ci;
-      // The key is checked, and the baseline read, before anything is captured: a wrong key costs no capture (AC-66).
-      let found: Awaited<ReturnType<CiDb['baseline']>>;
-      try {
-        found = await db.baseline(key, document);
-      } catch (e) {
-        if (e instanceof KeyRefused) throw badKey();
-        if (e instanceof DbRefused && e.code === '22023') throw new HttpError(400, MESSAGES.badDocument, 'bad-document');
-        throw new HttpError(503, MESSAGES.authUnavailable, 'auth-unavailable', { connection: 'close' });
-      }
+      const readBaseline = async () => {
+        try {
+          return await db.baseline(key, document);
+        } catch (e) {
+          if (e instanceof KeyRefused) throw badKey();
+          if (e instanceof DbRefused && e.code === '22023') throw new HttpError(400, MESSAGES.badDocument, 'bad-document');
+          throw new HttpError(503, MESSAGES.authUnavailable, 'auth-unavailable', { connection: 'close' });
+        }
+      };
+      // The key is checked before anything is captured: a wrong key costs no capture (AC-66).
+      const found = await readBaseline();
       const q = d.quota.check(found.owner);
       if (!q.ok) throw new HttpError(429, q.message, q.reason, { 'retry-after': String(q.retryAfter), connection: 'close' });
-      const input = JSON.stringify({ document, failOn, baseline: found.baseline });
+      // The baseline the run is compared with is read again under the lock, after the upload: another CI run of the
+      // same document, saved while this one uploaded, is then this one's baseline (R6.1-2, D-140).
+      let compared: 'none' | 'baseline' = 'none';
+      const input = async () => {
+        const now = await readBaseline();
+        if (now.owner !== found.owner) throw badKey();
+        compared = now.baseline ? 'baseline' : 'none';
+        return JSON.stringify({ document, failOn, baseline: now.baseline });
+      };
       // After the engine, still under the lock: the run is saved (CI runs are always saved, AC-64), then answered.
       const after = (jobId: () => string) => async (line: Buffer): Promise<Buffer> => {
         const a = engineAnswer(line);
@@ -275,9 +301,12 @@ export function createHandler(d: ServerDeps) {
           saved = await db.record(key, document, a.run);
         } catch (e) {
           if (e instanceof KeyRefused) throw new JobRefused(MESSAGES.badKey, 'bad-key');
-          if (e instanceof DbRefused && e.code === 'P0001') throw new JobRefused(e.message, 'db-refused');
+          // Only the database's known words go on to the CI step (D-133, R6.1-5); any other refusal is "not saved".
+          if (e instanceof DbRefused && e.code === 'P0001' && saidByDb(e.message)) throw new JobRefused(e.message, 'db-refused');
           throw new JobRefused(MESSAGES.notSaved, 'not-saved');
         }
+        // The person changed the document's baseline on the page during the check: the answer would say the wrong thing.
+        if (saved.isBaseline !== (compared === 'none')) throw new JobRefused(MESSAGES.baselineChanged, 'baseline-changed');
         return Buffer.from(JSON.stringify({ id: jobId(), ...a.result, runId: saved.runId, isBaseline: saved.isBaseline }), 'utf8');
       };
       await accept(req, res, cors, { owner: ciOwner(key), person: found.owner, ci: { input, after }, location: (jid) => `${base}/api/ci/runs/${jid}`, extra: { status: 'running' } });

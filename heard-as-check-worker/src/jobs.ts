@@ -30,7 +30,7 @@ export interface Job {
   stage: 'reading' | 'validating' | null;
   createdAt: number;
   finishedAt: number | null;
-  failure: { reason: Reason; message: string } | null;
+  failure: { reason: Reason | CiReason; message: string } | null;
   result: Buffer | null;
   summary: RunSummary | null;
   abort: AbortController;
@@ -40,11 +40,14 @@ export interface Job {
   ci: boolean;
 }
 
+/** Why a CI check's last step refused it (D-133's words, logged and answered as they are; R6.1-5). */
+export type CiReason = 'unreadable' | 'bad-key' | 'db-refused' | 'not-saved' | 'baseline-changed';
+
 /** A CI check's last step refused (a database refusal, the run not saved): the job fails with these words. */
 export class JobRefused extends Error {
   override name = 'JobRefused';
-  readonly reason: string;
-  constructor(message: string, reason: string) {
+  readonly reason: CiReason;
+  constructor(message: string, reason: CiReason) {
     super(message);
     this.reason = reason;
   }
@@ -175,7 +178,7 @@ export class Jobs {
                 bytes = await opts.ci.after(out.output);
               } catch (e) {
                 job.status = 'failed';
-                job.failure = e instanceof JobRefused ? { reason: 'internal', message: e.message } : { reason: 'internal', message: 'The checker had an internal error. Try again.' };
+                job.failure = e instanceof JobRefused ? { reason: e.reason, message: e.message } : { reason: 'internal', message: 'The checker had an internal error. Try again.' };
                 return;
               }
             }
@@ -234,17 +237,21 @@ export class Jobs {
   find(owner: string, id: string): Job | null {
     const job = this.jobs.get(id);
     if (!job || job.owner !== owner) return null;
-    if (this.expired(job)) {
+    const gone = this.expired(job);
+    if (gone) {
       this.forget(job);
-      this.o.log.log('sweep', { job: id, reason: 'expired' });
+      this.o.log.log('sweep', { job: id, reason: gone });
       return null;
     }
     return job;
   }
 
-  private expired(job: Job): boolean {
+  /** Why the job is gone, in the sweep's words (R6.1-7): its 10 minutes ended, or its minute after the first fetch. */
+  private expired(job: Job): 'expired' | 'fetched' | null {
     const now = this.now();
-    return (job.finishedAt !== null && job.finishedAt + this.o.keepMs <= now) || (job.fetchedAt !== null && job.fetchedAt + FETCHED_GRACE_MS <= now);
+    if (job.finishedAt !== null && job.finishedAt + this.o.keepMs <= now) return 'expired';
+    if (job.fetchedAt !== null && job.fetchedAt + FETCHED_GRACE_MS <= now) return 'fetched';
+    return null;
   }
 
   /**
