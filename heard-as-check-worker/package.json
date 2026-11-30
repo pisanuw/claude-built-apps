@@ -9,7 +9,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json --noEmit && node --disable-warning=ExperimentalWarning --input-type=module -e \"await import('./src/mount.ts'); await import('./src/driver.ts'); console.log('src loads under node type stripping')\"",
+    "build": "tsc -p tsconfig.json --noEmit && node --disable-warning=ExperimentalWarning --input-type=module -e \"await import('./src/mount.ts'); await import('./src/driver.ts'); await import('./src/engine.ts'); console.log('src loads under node type stripping')\"",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "typecheck": "tsc -p tsconfig.json --noEmit",

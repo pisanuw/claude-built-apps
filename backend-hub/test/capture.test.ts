@@ -102,7 +102,7 @@ describe('the mount in the hub', () => {
     expect(h.headers['access-control-allow-origin']).toBe('https://heard-as-check.hintwise.org');
     const j = await request(app).post('/heard-as-check/api/jobs').set('origin', 'https://evil.example').send('x');
     expect(j.status).toBe(503);
-    expect(j.body).toEqual({ error: CAPTURE_UNAVAILABLE });
+    expect(j.body).toEqual({ error: CAPTURE_UNAVAILABLE, reason: 'unavailable' });
     expect(j.headers['access-control-allow-origin']).toBeUndefined();
     const pre = await request(app).options('/heard-as-check/api/jobs').set('origin', 'https://heard-as-check.hintwise.org');
     expect(pre.status).toBe(204);

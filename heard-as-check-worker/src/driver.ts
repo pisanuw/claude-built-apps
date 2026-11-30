@@ -331,7 +331,7 @@ export async function killJobUser(uid: number, gid: number): Promise<number> {
   try {
     await killAsUser(uid, gid);
   } catch {
-    /* no setpriv: the kill by pid still runs */
+    /* no Perl helper, or it could not become the job user: the kill by pid still runs */
   }
   return killUid(uid);
 }

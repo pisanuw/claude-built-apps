@@ -91,8 +91,11 @@ export function liveProcessesOf(uid: number, procRoot = '/proc'): number[] {
 /**
  * The in-uid kill (R2.3-1, R2.3-2, D-59). Perl, started as root with an empty
  * environment, drops to the job user inside its own process and never execs
- * afterwards: supplementary groups, then the real, effective and saved gid,
- * then the real, effective and saved uid, each checked. A process whose uid
+ * afterwards: supplementary groups, then the gid, then the uid (POSIX::setgid
+ * and POSIX::setuid as root set the real, effective and saved ids together,
+ * setuid(2)). It then checks the real and effective uid, the real and
+ * effective gid and the groups; the saved ids are not read back, as Perl
+ * has no call for them (R2.F-2). A process whose uid
  * changed this way is not dumpable, so the job user can neither read its
  * /proc/<pid>/environ nor ptrace it (and it has no environment to read). It
  * then sends SIGKILL to -1: every process the job user may signal in this PID
@@ -160,7 +163,7 @@ export interface StopDeps {
  * when no pass gave that proof: the caller then fails closed (no delete of
  * the user's folders, no further job). `passes` is how many passes ran.
  */
-export async function stopUid(uid: number, gid: number, d: StopDeps = {}): Promise<{ clear: boolean; killed: number; passes: number }> {
+export async function stopUid(uid: number, gid: number, d: StopDeps = {}): Promise<{ clear: boolean; killed: number; passes: number; alive: boolean }> {
   if (uid === 0 || uid === 10001) throw new Error('refusing to kill root\'s or the checker\'s processes');
   const procRoot = d.procRoot ?? '/proc';
   const killAs = d.killAs ?? killAsUser;
@@ -168,6 +171,9 @@ export async function stopUid(uid: number, gid: number, d: StopDeps = {}): Promi
   const pause = d.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const passes = d.passes ?? 10;
   let killed = 0;
+  // Whether the last pass still saw a live task: with `clear` false and this false, nothing of the uid was seen
+  // alive and only the in-uid kill's proof is missing (the helper could not start, R2.F-1).
+  let alive = false;
   for (let pass = 0; pass < passes; pass++) {
     let proof = false;
     try {
@@ -176,7 +182,8 @@ export async function stopUid(uid: number, gid: number, d: StopDeps = {}): Promi
       /* no helper: no proof; the kill by pid below still runs */
     }
     const live = liveProcessesOf(uid, procRoot);
-    if (live.length === 0 && proof) return { clear: true, killed, passes: pass + 1 };
+    if (live.length === 0 && proof) return { clear: true, killed, passes: pass + 1, alive: false };
+    alive = live.length > 0;
     for (const pid of live) {
       try {
         kill(pid);
@@ -187,7 +194,7 @@ export async function stopUid(uid: number, gid: number, d: StopDeps = {}): Promi
     }
     await pause(50);
   }
-  return { clear: false, killed, passes };
+  return { clear: false, killed, passes, alive };
 }
 
 /** Removes every entry owned by `uid` directly inside each of `dirs`. Returns how many. */

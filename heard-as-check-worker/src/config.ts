@@ -66,6 +66,8 @@ export interface Config {
   jobMs: number;
   /** Chromium's fontconfig file (D-43): a few fonts with a cache built into the image; '' for the system's. */
   fontconfigFile: string;
+  /** Heard-As Check's engine, heard-as-check/src/core/, which the CI check runs (AC-66, D-132). */
+  coreDir: string;
 }
 
 export class ConfigError extends Error {
@@ -79,7 +81,7 @@ function int(value: string | undefined, fallback: number, name: string): number 
   return n;
 }
 
-export function loadConfig(env: Record<string, string | undefined>, defaults: { pdfjsDir: string }): Config {
+export function loadConfig(env: Record<string, string | undefined>, defaults: { pdfjsDir: string; coreDir?: string }): Config {
   const supabaseUrl = env.SUPABASE_URL?.replace(/\/+$/, '');
   const supabaseAnonKey = env.SUPABASE_ANON_KEY;
   if (!supabaseUrl || !/^https?:\/\//.test(supabaseUrl)) throw new ConfigError('SUPABASE_URL is required');
@@ -104,5 +106,6 @@ export function loadConfig(env: Record<string, string | undefined>, defaults: { 
     cgroupDir: env.CGROUP_DIR || '',
     jobMs: Math.min(int(env.JOB_MS, LIMITS.jobMs, 'JOB_MS'), LIMITS.jobMs),
     fontconfigFile: env.FONTCONFIG_FILE ?? '/opt/hac-fontconfig/fonts.conf',
+    coreDir: env.CORE_DIR || defaults.coreDir || '/app/heard-as-check/src/core',
   };
 }

@@ -10,7 +10,7 @@
  */
 import { copyFileSync } from 'node:fs';
 import type { Jobs } from './jobs.ts';
-import type { RunOutcome } from './runner.ts';
+import type { Reason, RunOutcome } from './runner.ts';
 import type { HeavyLock, SelfTestView } from './server.ts';
 
 export const SELF_TEST_HEADING = 'Heard-As self-test';
@@ -56,10 +56,11 @@ export async function runSelfTest(d: SelfTestDeps): Promise<SelfTestView> {
       // With veraPDF (D-57): a veraPDF that cannot start shows in health, not only in every job's result.
       const job = d.jobs.start('self-test', upload, got.release, { verapdf: true, expect: SELF_TEST_HEADING });
       await d.jobs.idle();
+      // The self-test is no CI check: its failure carries a runner's reason, never a CiReason.
       const out: RunOutcome =
         job.status === 'done' && job.result
           ? { ok: true, output: job.result, summary: job.summary as NonNullable<typeof job.summary> }
-          : { ok: false, reason: job.failure?.reason ?? 'internal', message: job.failure?.message ?? '', summary: job.summary ?? { ms: 0, peakJobBytes: 0, peakContainerBytes: 0, monitorMaxGapMs: 0, monitorSamples: 0, driver: null } };
+          : { ok: false, reason: (job.failure?.reason as Reason | undefined) ?? 'internal', message: job.failure?.message ?? '', summary: job.summary ?? { ms: 0, peakJobBytes: 0, peakContainerBytes: 0, monitorMaxGapMs: 0, monitorSamples: 0, driver: null } };
       d.jobs.remove('self-test', job.id);
       return { ...judge(out), checkedAt: new Date(now()).toISOString(), ms: now() - t0 };
     }

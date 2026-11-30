@@ -51,14 +51,22 @@ export function uploadScreen(doc: Document, deps: UploadDeps): HTMLElement {
   }
   const api = deps.api;
   let again: HTMLButtonElement | null = null;
+  const offerAgain = () => {
+    if (again) return;
+    again = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Ask again');
+    again.addEventListener('click', ask);
+    body.append(again);
+  };
   const ask = () => {
     say('Asking whether the checker is ready…', false);
     void api.health().then((h) => {
       if (deps.signal?.aborted) return;
       if (!matches(h)) {
         say(NOT_AVAILABLE, true);
-        // No answer (a network error) may pass: the button stays, with its focus, so the person can ask again (D-108).
-        if (h === null || !again) return;
+        // No answer (a network error, or the hub restarting) may pass: "Ask again" is offered, or stays with its
+        // focus, so the person has a way forward (D-108; AC-74, D-144).
+        if (h === null) return offerAgain();
+        if (!again) return;
         // Another version is a real "no": the button goes, and focus it had moves to the status line, not to the page (R3.2-2).
         if (doc.activeElement === again) {
           status.setAttribute('tabindex', '-1');
@@ -71,11 +79,7 @@ export function uploadScreen(doc: Document, deps: UploadDeps): HTMLElement {
       if (h && !h.capture) {
         // The mount is there but its self-test has not passed: no upload that would be refused (R3.1-8, D-75).
         say(MOUNT_WORDS.unavailable, true);
-        if (!again) {
-          again = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Ask again');
-          again.addEventListener('click', ask);
-          body.append(again);
-        }
+        offerAgain();
         return;
       }
       const hadFocus = again !== null && doc.activeElement === again;

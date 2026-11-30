@@ -34,6 +34,43 @@ function userFor(token: string): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
+/** A key the CI stand-in takes: `hac_` and 32 letters or digits; each key is a person of its own. */
+export const ciKey = (n: number | string) => `hac_${String(n).replace(/[^A-Za-z0-9]/g, '').padStart(32, 'K').slice(-32)}`;
+/** Keys the stand-in refuses as ci_key_owner does (revoked or unknown). */
+export const REVOKED_KEYS = new Set<string>();
+
+/** What the ci_* stand-in saw and holds: the baselines by owner and document, and every call with its run. */
+export const CI_DB = {
+  baselines: new Map<string, Record<string, unknown>>(),
+  calls: [] as { fn: string; document: string; run?: Record<string, unknown> }[],
+};
+
+function ciRpc(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): void {
+  const chunks: Buffer[] = [];
+  req.on('data', (c: Buffer) => chunks.push(c));
+  req.on('end', () => {
+    const fn = req.url!.slice('/rest/v1/rpc/'.length);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as { p_key?: string; p_document?: string; p_run?: Record<string, unknown> };
+    const send = (status: number, b: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(b));
+    };
+    const key = body.p_key ?? '';
+    if (!/^hac_[A-Za-z0-9]{32}$/.test(key) || REVOKED_KEYS.has(key)) return send(403, { code: '28000', message: 'invalid key' });
+    const owner = userFor(key);
+    const k = `${owner}/${body.p_document}`;
+    CI_DB.calls.push({ fn, document: String(body.p_document), run: body.p_run });
+    if (fn === 'ci_baseline') return send(200, { user_id: owner, document: null, baseline: CI_DB.baselines.get(k) ?? null });
+    if (fn === 'ci_record_run') {
+      const first = !CI_DB.baselines.has(k);
+      const id = createHash('sha256').update(`${k}/${CI_DB.calls.length}`).digest('hex').replace(/^(.{8})(.{4})(.{3})(.{3})(.{12}).*/, '$1-$2-4$3-8$4-$5');
+      if (first) CI_DB.baselines.set(k, { id, created_at: new Date().toISOString(), source: 'ci', ...body.p_run });
+      return send(200, { run_id: id, document_id: id, is_baseline: first });
+    }
+    send(404, { code: 'PGRST202', message: 'no such function' });
+  });
+}
+
 export function fixture(name: string): Buffer {
   const file = path.join(FIXTURES, `${name}.pdf`);
   if (!existsSync(file)) throw new Error(`${file} is missing: run npm run fixtures in heard-as-check/`);
@@ -74,6 +111,8 @@ export class Hub {
     if (!SECCOMP) throw new Error('SECCOMP must name the seccomp profile Chromium needs (see harness.ts)');
     const h = new Hub();
     h.auth = createServer((req, res) => {
+      // The two ci_* functions (milestone 6), in memory: CI_DB below.
+      if (req.url?.startsWith('/rest/v1/rpc/')) return ciRpc(req, res);
       const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
       const id = token === TOKEN_A ? USER_A : token === TOKEN_B ? USER_B : token?.startsWith(FRESH) ? userFor(token) : null;
       res.writeHead(id ? 200 : 401, { 'content-type': 'application/json' });

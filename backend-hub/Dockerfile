@@ -4,9 +4,10 @@
 # and veraPDF 1.30.4, with Chrome for Testing's headless shell and pdf.js for
 # the capture (Heard-As Check AC-2).
 #
-# The build context is the repository's root, because the image takes four
-# folders: backend-hub/, mult-streak/, tagging-doctor-worker/ and
-# heard-as-check-worker/ (and the footer script mult-streak's build runs).
+# The build context is the repository's root, because the image takes five
+# folders: backend-hub/, mult-streak/, tagging-doctor-worker/,
+# heard-as-check-worker/ and heard-as-check/src/core/ (and the footer script
+# mult-streak's build runs).
 # Build from the root:
 #   docker build -f backend-hub/Dockerfile -t backend-hub:dev .
 # backend-hub/Dockerfile.dockerignore keeps the rest of the repository out.
@@ -124,6 +125,13 @@ COPY heard-as-check-worker/package.json /app/heard-as-check-worker/package.json
 COPY heard-as-check-worker/src /app/heard-as-check-worker/src
 COPY heard-as-check-worker/static /app/heard-as-check-worker/static
 COPY --from=build /src/heard-as-check-worker/node_modules/pdfjs-dist /app/heard-as-check-worker/node_modules/pdfjs-dist
+# Heard-As Check's engine, the page's own src/core/ (with core/data/, the two JSON
+# files the verdict needs), which a CI check runs in a process of its own as
+# hacjob (Heard-As Check AC-66, DECISIONS.md D-132): only that folder of the page.
+# Node loads it unchanged (heard-as-check-worker/src/engine.ts); the package.json
+# beside it says its .ts files are ES modules.
+COPY heard-as-check/src/core /app/heard-as-check/src/core
+RUN printf '%s\n' '{ "private": true, "type": "module" }' > /app/heard-as-check/package.json
 # Chromium's fonts: TeX Live's DejaVu only, with its fontconfig cache built now and
 # read-only at run time. With the TeX image's 11,700 fonts each job rebuilt a cache
 # in its own home (7 s at full CPU) and loaded them all (DECISIONS.md D-43).
