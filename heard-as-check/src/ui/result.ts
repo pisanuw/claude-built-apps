@@ -76,7 +76,8 @@ export function verapdfPanel(doc: Document, result: ResultObject): DocumentFragm
   row('Failed rules', String(v.failedRules));
   frag.append(dl);
   if (v.clauses.length) {
-    frag.append(el(doc, 'h3', { class: 'small-heading' }, `The ${Math.min(10, v.clauses.length)} most frequent failed clauses`));
+    const n = Math.min(10, v.clauses.length);
+    frag.append(el(doc, 'h3', { class: 'small-heading' }, n === 1 ? 'The failed clause' : `The ${n} most frequent failed clauses`));
     const ol = el(doc, 'ol', { class: 'clauses' });
     for (const c of v.clauses.slice(0, 10)) ol.append(el(doc, 'li', {}, `${c.specification} clause ${c.clause}, test ${c.testNumber}: ${c.description} (${c.failedChecks} failed ${c.failedChecks === 1 ? 'check' : 'checks'})`));
     frag.append(ol);

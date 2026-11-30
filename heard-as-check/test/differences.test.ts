@@ -60,6 +60,22 @@ describe('AC-49: the Differences tab', () => {
     ]);
   });
 
+  it('acceptance/m5.md note: untagged text that is not heard shows the text the file draws, in the tab and the Markdown', () => {
+    const p = cap('untagged-text');
+    for (const h of p.heard) if (['9', 'to', '5'].includes(h.n ?? '') && ['47', '51', '55', '-1000000008', '-1000000010', '-1000000012'].includes(h.i)) h.n = ' ';
+    const r = buildResult(p, buildTranscript(p), 'x.pdf');
+    const f = r.faults!.find((x) => x.class === 'untagged-content')!;
+    expect(f).toMatchObject({ heard: '', drawn: '9 to 5' });
+    const v = view(p);
+    const li = v.el.querySelector('#panel-differences li.fault')!;
+    expect([...li.querySelectorAll('dt')].map((d) => d.textContent)).toContain('Drawn');
+    expect(li.querySelector('dt + dd')!.textContent).toBe('9 to 5');
+    expect(toMarkdown(r)).toContain('drawn "9 to 5"');
+    // A heard untagged run has no Drawn row: its heard text is the drawn text.
+    const heard = view(cap('untagged-text')).el.querySelector('#panel-differences li.fault')!;
+    expect([...heard.querySelectorAll('dt')].map((d) => d.textContent)).not.toContain('Drawn');
+  });
+
   it('orders each group by page and says when a group is empty', () => {
     const p = cap('no-alt');
     const { el } = view(p);

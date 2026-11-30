@@ -37,6 +37,7 @@ function faultItem(doc: Document, f: Fault): HTMLLIElement {
     row('Heard', `“${a.words}” (page ${a.page}), then “${b.words}” (page ${b.page})`);
     row('Intended', `“${b.words}” (page ${b.page}), then “${a.words}” (page ${a.page})`);
   } else {
+    if (f.drawn) row('Drawn', f.drawn);
     row('Heard', f.heard || NOTHING_HEARD);
     row('Intended', f.intended || NOT_INTENDED);
   }
@@ -64,7 +65,7 @@ function quirksSection(doc: Document, result: ResultObject): HTMLElement {
   const section = el(doc, 'section', { class: 'fault-group quirks', 'aria-labelledby': 'group-quirks' });
   section.append(
     el(doc, 'h3', { id: 'group-quirks' }, `${QUIRKS_HEADING} (${result.quirks.length})`),
-    el(doc, 'p', { class: 'muted' }, 'How this viewer pair reads any file. They are left out of the counts, the verdict and the CI rule.'),
+    el(doc, 'p', { class: 'muted' }, 'How this viewer pair reads files like this one. They are left out of the counts, the verdict and the CI rule.'),
   );
   const ul = el(doc, 'ul', { class: 'faults' });
   for (const q of result.quirks) {

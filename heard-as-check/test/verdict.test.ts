@@ -151,7 +151,7 @@ describe('AC-51: veraPDF\'s result in its own tab', () => {
       ['Result', '1 rule of the profile failed'],
       ['Failed rules', '1'],
     ]);
-    expect(panel.querySelector('h3')!.textContent).toBe('The 1 most frequent failed clauses');
+    expect(panel.querySelector('h3')!.textContent).toBe('The failed clause');
     expect(panel.querySelector('.clauses li')!.textContent).toMatch(/^ISO 14289-1:2014 clause 7\.3, test 1: .+ \(1 failed check\)$/);
     expect(panel.textContent).not.toContain(VERAPDF_UNDECLARED);
     const good = view(cap('basic')).querySelector('#panel-verapdf')!;
