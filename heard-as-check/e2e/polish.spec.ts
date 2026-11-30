@@ -166,7 +166,9 @@ test('AC-72: the main flow by keyboard alone: sign in, upload, result, Differenc
     if ((await field.inputValue()) === text) return;
     await expect(field).toBeFocused();
     await page.keyboard.press('ControlOrMeta+A');
-    await page.keyboard.type(text);
+    // One input event for the whole text (as a paste or an on-screen keyboard's suggestion would give), so a
+    // redraw between keys cannot split it (seen on CI for 2220820: "123456" retyped left "6").
+    await page.keyboard.insertText(text);
     await expect(field).toHaveValue(text);
   };
   // Sign in: the "Email code" button, the email, the code, all by keys.
