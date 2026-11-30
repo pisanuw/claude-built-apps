@@ -63,7 +63,7 @@ Times are Barcelona time (UTC+1), with UTC where a record uses it. The ledger is
    - If the day runs short: the plan's cut orders by change request (M4: AC-46, then AC-44; M6: AC-61). The owner prefers cuts to missing the release.
 2. **Cards at 08:46Z and 16:46Z.** Today's 16:46Z card adds: the next project (inbox/2026-11-30-next-project.md, T2, the Picker's four options: three projects, or validate first; its 24 hours start at its first card); Marketer's Posts ready for Screen Reader Journeys and Tagging Doctor (W3C tools-list submissions, 7 and 10 Dec, the owner's to submit). Carry the five items of the 08:46Z card (inbox/cards/2026-11-30T0846Z.md) that are still open.
 3. **The daily record** at the first check after 00:00Z (runs/YYYY/MM/<time>-pmanager.json), for 30 Nov.
-4. **Footer redeploys** at 13:23 Barcelona time daily (trig_01Hzq63DmueoXD1MRbWRSnRu): skip an app already deployed that day.
+4. **Footer redeploys** at 13:23 Barcelona time daily (trig_01TSRn53nAojw6fRgsTL8vuH): skip an app already deployed that day.
 5. **Admin panels** (owner, 28 Nov: an admin panel in every app, at least who signed in; standing requirement 14): plan in projects/platform/maintenance/2026-11-28-admin-panels.md: the shared sign-in record and admin list first (a platform migration and function deploy: the owner's release item), then docs/new-app-guide.md's section, a pilot, batches. After the day's build, one agent at a time.
 6. **Backlog, in order:** the Netlify env tool (feat/netlify-env-addresses), then Bundle B (inbox/2026-11-20-code-review-bundles.md); MeetMe CI and its older light contrast; light and dark for Studio, pisan-analytics, RankedVote, UpvoteMe, mult-streak, held #37, photo2pgn #9 (R2-1 fix), SRJ #24; the night-merge refusals fix proposal; a PIPELINE.md rollback-line proposal for Monitor (from the drill: a revert needs a manual Deploy; "CI green" means the rollback commit's run).
 
@@ -81,7 +81,7 @@ Times are Barcelona time (UTC+1), with UTC where a record uses it. The ledger is
 - **Light and dark switch in every app** (owner, 27 Nov): no deploys of its own; apps here ship it at their next deploy; own-repository apps keep it on a branch until their next release; one batch at a time, after the day's build.
 - **Admin panels** (owner, 28 Nov): see section 4 item 5; "3,4,5 all yes": one admin list (platform.admins), no panel for apps without sign-in, panels ride each app's next deploy.
 - **Marketer:** nobody tracks which posts went out (owner, 25 Nov).
-- **The server move** (owner, 29 Nov): not now; raise it again in mid-January 2027 (one-shot trig_01L1HLmv8N1nHrBqdSC4uEgi, 2027-01-15T13:37Z).
+- **The server move** (owner, 29 Nov): not now; raise it again in mid-January 2027 (one-shot trig_018Pq6TushFYiAbvXwnZVGZJ, 2027-01-15T13:37Z).
 - **mychessmaster.net** is outside the roles: the owner publishes from halflife (`npm run publish-web`); halflife's AEP loop may publish main unasked; commits there are descriptive messages, pushed to main, no em dashes. A Paddle session was delegated on 28 Nov (session_01JyJzMVmMLCD5P562RRmj9g).
 
 ## 6. Tried and rejected
@@ -171,17 +171,18 @@ New since that card: the next project (T2, inbox/2026-11-30-next-project.md); Po
 ### Scheduling
 - **Earlier sessions:** session_01JyJzMXY6RAmKb5w3vkqBjo ("PManager: Nov 18", depth 0, archived 20 Nov); session_01JyJzMZdo2cwHjA4hcPLrcu ("PManager: Nov 19", depth 1, archived 20 Nov); session_01JyJzMVBimGQPKqzrxuBkMX ("PManager: Nov 20", depth 2, archived 24 Nov 13:59 UTC).
 - **Previous session: session_01JyJzMUrEkFwaycALEn2jxc ("PManager: Nov 24"),** lineage depth 3 of limit 8, parent session_01JyJzMVBimGQPKqzrxuBkMX. Created 24 Nov 13:55:33 UTC; took over 24 Nov 13:58 UTC. Handed over on the owner's request on 30 Nov (this commit). The next session should read depth 4 of 8.
-- **Routines aimed at the previous session (move each, then delete the old one):**
-  - trig_01KPgQhAmBk9U8onEojqtAvV: "PManager check, every 2 hours", `46 */2 * * *` (reads routines/relay-check.md);
-  - trig_01X1iMAtW8Umux4NBCsKU2VR: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
-  - trig_01NpknBA6FGhae74775wcmDQ: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
-  - trig_01Hzq63DmueoXD1MRbWRSnRu: "Footer redeploys, two apps a day", `CRON_TZ=Europe/Madrid 23 13 * * *`;
-  - one-shot trig_01RahqrV68MH2xGVZ5jFpTxz: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
-  - one-shot trig_01L1HLmv8N1nHrBqdSC4uEgi: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
+- **Current session: session_01JyJzMZE22xXn5grfKJace9 ("PManager: Nov 30"),** lineage depth 4 of limit 8, parent session_01JyJzMUrEkFwaycALEn2jxc. Created 30 Nov 11:27:30 UTC; took over 30 Nov 11:28 UTC (12:28 Barcelona time). Previous session archived: not yet (pending; see the line below when done).
+- **Relay routines, aimed at the current session** (moved at 11:28 UTC on 30 Nov; the old ids were deleted):
+  - trig_01H2EzLLjdufi9GZDwDpYCSW: "PManager check, every 2 hours", `46 */2 * * *` (reads routines/relay-check.md; was trig_01KPgQhAmBk9U8onEojqtAvV);
+  - trig_019rw1XMMCveZqi1pmpjsEuL: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md; was trig_01X1iMAtW8Umux4NBCsKU2VR);
+  - trig_01HzUDzqtFU5XcSgnVn85xf6: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md; was trig_01NpknBA6FGhae74775wcmDQ);
+  - trig_01TSRn53nAojw6fRgsTL8vuH: "Footer redeploys, two apps a day", `CRON_TZ=Europe/Madrid 23 13 * * *` (was trig_01Hzq63DmueoXD1MRbWRSnRu);
+  - one-shot trig_0112tWNkiF2nD8jJmxPdfF5T: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z (was trig_01RahqrV68MH2xGVZ5jFpTxz);
+  - one-shot trig_018Pq6TushFYiAbvXwnZVGZJ: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z (was trig_01L1HLmv8N1nHrBqdSC4uEgi).
 - **Leave alone** (not aimed at the relay):
   - the owner's routines: Finder trig_01NKR83ysfRfzGnpP4WyHJFk (`CRON_TZ=America/Los_Angeles 51 1 * * *`), "Build an idea I choose" trig_01BAP9nsXTtxTdpMiwk5GdXE (`CRON_TZ=America/Los_Angeles 49 2 * * *`), "TPT daily product builder" trig_013VN2RNYCwh2k3F2ZjgnK6U (`CRON_TZ=Europe/Madrid 37 6 * * *`);
   - the workflow routines: Monitor daily trig_01UYXZfnrmu5nBozbutpwJbq (`CRON_TZ=Europe/Madrid 13 8 * * *`), Monitor weekly trig_01LFVjPSBTNb6QCBKc1r37gg (`CRON_TZ=Europe/Madrid 37 7 * * 1`), Keeper trig_011fPUzUbmBx8UMYhjtwZCBH (`CRON_TZ=Europe/Madrid 43 8 * * 4`), Marketer trig_01753Q4m5drQMFdXXcnPDT5t (`CRON_TZ=Europe/Madrid 23 10 * * 1`);
-  - the Elf Calculator routines (pisanuw/kaggle-), aimed at other sessions: on session_01JyJzMXd83GZFsRCE3yzJfd trig_01FGAfgQ4nD4SvYRxXRXpnS7 (status report), trig_01QFPCXEq23Ju8p4vyp3nvaB (handoff check), trig_01GzRBXfduuJt68gkPhK9xtA (session start); on session_01JyJzMVcEQRApRut7WmybDM (K2-sub) trig_015WdPtsyte5MeDhTnTQVm1b (status report), trig_01N1asFPobiASciLkYse4GB9 (handoff check), trig_01ERaTeYJ9xmxaf1WbCNjYLP (session start).
+  - the Elf Calculator routines (pisanuw/kaggle-), aimed at other sessions: on session_01JyJzMXd83GZFsRCE3yzJfd trig_01FGAfgQ4nD4SvYRxXRXpnS7 (status report), trig_01QFPCXEq23Ju8p4vyp3nvaB (handoff check), trig_01GzRBXfduuJt68gkPhK9xtA (session start); on session_01JyJzMVcEQRApRut7WmybDM (K2-sub) trig_015WdPtsyte5MeDhTnTQVm1b (status report), trig_01N1asFPobiASciLkYse4GB9 (handoff check), trig_01ERaTeYJ9xmxaf1WbCNjYLP (session start). Also two switched-off "Elf basins" relay routines on session_01JyJzMZKgr6GQbDKJdLDZZT (trig_01WBBWcJbyN5cvb2pDCLG3eN session start, trig_017ABSBTUqGHbFPAenba6wyR handoff check), seen 30 Nov.
 - **Registry:** hintwise-workflow registry/scheduled-tasks.md lists every task; update the relay rows' ids after the move.
 - **Dated tasks:**
   - 30 Nov, today: Heard-As Check's combined release and launch (section 4 item 1); the 16:46Z card;
