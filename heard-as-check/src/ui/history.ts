@@ -72,8 +72,11 @@ export function saveForm(doc: Document, result: ResultObject, deps: SaveDeps): H
       try {
         const sha = await sha256Hex(transcriptBody(result));
         if (deps.current && !deps.current()) return;
-        const found = (await deps.store.findDocument(checked.name)) ?? (await deps.store.createDocument(checked.name));
-        if (deps.current && !deps.current()) return;
+        const gone = () => deps.current !== undefined && !deps.current();
+        let found = await deps.store.findDocument(checked.name);
+        if (gone()) return;
+        found ??= await deps.store.createDocument(checked.name);
+        if (gone()) return;
         await deps.store.addRun(runInput(result, found.id, sha));
         form.hidden = true;
         status.textContent = s.kept < s.of ? `Saved to "${found.name}" (the first ${s.kept} of ${s.of} faults).` : `Saved to "${found.name}".`;
