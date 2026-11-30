@@ -974,14 +974,13 @@ describe('AC-50: the fault-class data', () => {
     expect(data['repeated-text'].severity).toBe('warning');
   });
 
-  it('the files are src/core/data/fault-classes.json and src/core/data/quirks.json; quirks.json names the pinned pair and has no entry before milestone 5', () => {
+  it('the files are src/core/data/fault-classes.json and src/core/data/quirks.json; quirks.json names the pinned pair (its entries are milestone 5\'s, test/quirks.test.ts)', () => {
     expect(fs.existsSync('src/core/data/fault-classes.json')).toBe(true);
     expect(quirks.viewer).toEqual({ pdfjs: '6.5.438', chromium: '158.0.8127.36' });
-    expect(quirks.entries).toEqual([]);
   });
 
   it('no sentence and no recorded sample says pdf.js reads a line backwards; none blames a file for the viewer giving no tag its text', () => {
-    const texts = [...Object.values(classes).map((c) => c.why), quirks.status];
+    const texts = [...Object.values(classes).map((c) => c.why), ...quirks.entries.flatMap((e) => [e.title, e.pattern])];
     for (const f of fs.readdirSync('src/samples').filter((x) => x.endsWith('.json'))) texts.push(fs.readFileSync(`src/samples/${f}`, 'utf8'));
     for (const t of texts) {
       expect(t).not.toMatch(/backward/i);

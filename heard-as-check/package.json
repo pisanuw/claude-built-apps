@@ -19,7 +19,7 @@
     "e2e": "playwright test",
     "fixtures": "node test/fixtures/generate.ts",
     "fixtures:verapdf": "node test/fixtures/verapdf.ts",
-    "samples": "node test/samples/record.ts",
+    "samples": "vite-node test/samples/record.ts",
     "test:image": "vitest run --config vitest.image.config.ts"
   },
   "dependencies": {

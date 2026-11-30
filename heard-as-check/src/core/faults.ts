@@ -55,8 +55,10 @@ export interface Fault {
   page: number;
   heard: string;
   intended: string;
-  /** Milestone 5 marks the reading differences that match `quirks.json`; milestone 4 marks none. */
+  /** A reading difference that matches an entry of `quirks.json` (AC-55): listed apart and not counted. */
   quirk: boolean;
+  /** The quirk entry it matches, when `quirk` is true. */
+  quirkId?: string;
   /** `reading-order` only: the two blocks, as heard (first words and page). */
   blocks?: { words: string; page: number }[];
 }
@@ -245,7 +247,7 @@ function lastWholePage(lists: readonly (readonly { page: number }[])[]): number 
 
 // ---- The whole check --------------------------------------------------------------
 
-/** Finds every fault of a capture (milestone 4: none is marked a quirk yet). */
+/** Finds every fault of a capture; src/core/quirks.ts then marks the reading differences that are viewer quirks. */
 export function findFaults(payload: Pick<Payload, 'heard' | 'structTrees' | 'runs' | 'file' | 'tagged' | 'structCut'>): Findings {
   const intended = buildIntended(payload);
   const notes: string[] = [];

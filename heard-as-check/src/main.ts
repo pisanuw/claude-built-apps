@@ -2,8 +2,15 @@
 import './lib/hw-theme.js';
 import './ui/styles.css';
 import { mount } from './ui/app';
+import { supabaseHistory } from './lib/history';
 import { getSupabase, hasSupabase } from './lib/supabase';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('index.html needs <div id="app">');
-mount(root, { client: hasSupabase() ? getSupabase() : null, checkUrl: (import.meta.env.VITE_CHECK_URL as string | undefined) || null });
+const client = hasSupabase() ? getSupabase() : null;
+mount(root, {
+  client,
+  checkUrl: (import.meta.env.VITE_CHECK_URL as string | undefined) || null,
+  // Each person gets a store of their own; row level security keeps it to their rows (AC-57 to AC-60).
+  history: client ? () => supabaseHistory(client) : undefined,
+});

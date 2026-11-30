@@ -1,0 +1,302 @@
+/**
+ * History on the page (AC-57 to AC-60): "Save to history" under a result, and
+ * "Your documents" with each document's runs, the comparison of two runs and
+ * the baseline. Nothing is written until the person chooses "Save to history"
+ * and names the document (AC-57). Every message is text.
+ */
+import { checkName, compareRuns, describeRuns, MAX_NAME, PAGE_SIZE, runInput, savedFaults, transcriptBody, viewerNotice, type Comparison, type DocumentRow, type RunRow, type SavedFault } from '../core/history';
+import { diff, hunks } from '../core/diff';
+import { FAULT_CLASSES } from '../core/faults';
+import type { ResultObject } from '../core/report';
+import { PINNED_SINCE, PINNED_VIEWER } from '../core/viewer';
+import { HISTORY_FAILED, HistoryError, type HistoryStore } from '../lib/history';
+
+function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
+  const e = doc.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+/** The words of the empty states (SPEC section 4). */
+export const NO_DOCUMENTS = 'No documents yet. Check a PDF and save it.';
+export const NO_RUNS = 'No runs yet. Check a PDF and save it here.';
+
+/** The sha256 of a text, in hex (Web Crypto in the page and in Node). */
+export async function sha256Hex(text: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const message = (e: unknown, general: string) => (e instanceof HistoryError ? e.message : general);
+
+export interface SaveDeps {
+  store: HistoryStore;
+  /** Called after a save, with the document it went to (the documents list refreshes). */
+  onSaved?: (doc: DocumentRow) => void;
+  /** False once the person who checked has signed out or changed: nothing is saved for anyone else (R3.1-4). */
+  current?: () => boolean;
+}
+
+/** "Save to history": a button that opens a name field; the run is written only on "Save". */
+export function saveForm(doc: Document, result: ResultObject, deps: SaveDeps): HTMLElement {
+  const box = el(doc, 'div', { class: 'save' });
+  const open = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Save to history');
+  const form = el(doc, 'form', { class: 'save-form', hidden: '' });
+  const label = el(doc, 'label', {});
+  const input = el(doc, 'input', { type: 'text', name: 'document', maxlength: String(MAX_NAME), autocomplete: 'off', required: '' });
+  label.append(el(doc, 'span', {}, `Document name (1 to ${MAX_NAME} characters)`), input);
+  const submit = el(doc, 'button', { type: 'submit', class: 'secondary' }, 'Save');
+  form.append(label, submit);
+  const status = el(doc, 'p', { role: 'status', class: 'muted' });
+  box.append(open, form, status);
+  const s = savedFaults(result);
+  open.addEventListener('click', () => {
+    form.hidden = false;
+    open.hidden = true;
+    input.focus();
+  });
+  let busy = false;
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const checked = checkName(input.value);
+    if ('error' in checked) {
+      status.textContent = checked.error;
+      return;
+    }
+    busy = true;
+    submit.disabled = true;
+    status.textContent = 'Saving…';
+    void (async () => {
+      try {
+        const sha = await sha256Hex(transcriptBody(result));
+        if (deps.current && !deps.current()) return;
+        const found = (await deps.store.findDocument(checked.name)) ?? (await deps.store.createDocument(checked.name));
+        if (deps.current && !deps.current()) return;
+        await deps.store.addRun(runInput(result, found.id, sha));
+        form.hidden = true;
+        status.textContent = s.kept < s.of ? `Saved to "${found.name}" (the first ${s.kept} of ${s.of} faults).` : `Saved to "${found.name}".`;
+        deps.onSaved?.(found);
+      } catch (err) {
+        status.textContent = message(err, 'Could not save this run. Try again.');
+      } finally {
+        busy = false;
+        submit.disabled = false;
+      }
+    })();
+  });
+  return box;
+}
+
+/** "Your documents": the Documents page and, below it, one document's page. Loads only when opened. */
+export function documentsCard(doc: Document, store: HistoryStore, current: () => boolean = () => true): { el: HTMLElement; refresh: () => void } {
+  const card = el(doc, 'details', { class: 'card history' });
+  const summary = el(doc, 'summary', {}, 'Your documents');
+  const body = el(doc, 'div', {});
+  card.append(summary, body);
+  let page = 0;
+  let loaded = false;
+  const docView = el(doc, 'div', { class: 'document' });
+
+  const load = async () => {
+    loaded = true;
+    const placeholder = el(doc, 'p', { class: 'muted', role: 'status' }, 'Loading your documents…');
+    body.replaceChildren(placeholder);
+    try {
+      const got = await store.documents(page);
+      if (!current()) return;
+      if (!got.rows.length && page === 0) {
+        body.replaceChildren(el(doc, 'p', {}, NO_DOCUMENTS));
+        return;
+      }
+      const latest = await store.latestRuns(got.rows.map((d) => d.id));
+      if (!current()) return;
+      // One notice per older pair the latest runs were read with (AC-58).
+      const notices = new Set<string>();
+      for (const r of latest.values()) {
+        const n = viewerNotice(r, PINNED_VIEWER, PINNED_SINCE);
+        if (n) notices.add(n);
+      }
+      const frag = doc.createDocumentFragment();
+      for (const n of notices) frag.append(el(doc, 'p', { class: 'notice' }, n));
+      const ul = el(doc, 'ul', { class: 'documents' });
+      for (const d of got.rows) {
+        const li = el(doc, 'li', {});
+        const b = el(doc, 'button', { type: 'button', class: 'secondary' }, d.name);
+        b.addEventListener('click', () => void openDocument(d));
+        const r = latest.get(d.id);
+        li.append(b, el(doc, 'p', { class: 'muted' }, r ? `Last run: ${r.verdict}; ${r.error_count} ${r.error_count === 1 ? 'error' : 'errors'}, ${r.warning_count} ${r.warning_count === 1 ? 'warning' : 'warnings'}` : NO_RUNS));
+        ul.append(li);
+      }
+      frag.append(ul, pager(got.more, (to) => {
+        page = to;
+        void load();
+      }), docView);
+      body.replaceChildren(frag);
+    } catch (e) {
+      if (current()) body.replaceChildren(el(doc, 'p', { class: 'notice error', role: 'alert' }, message(e, HISTORY_FAILED)));
+    }
+  };
+
+  const pager = (more: boolean, go: (page: number) => void, at = () => page) => {
+    const bar = el(doc, 'p', { class: 'history-actions' });
+    if (at() > 0) {
+      const prev = el(doc, 'button', { type: 'button', class: 'secondary' }, `Previous ${PAGE_SIZE}`);
+      prev.addEventListener('click', () => go(at() - 1));
+      bar.append(prev);
+    }
+    if (more) {
+      const next = el(doc, 'button', { type: 'button', class: 'secondary' }, `Next ${PAGE_SIZE}`);
+      next.addEventListener('click', () => go(at() + 1));
+      bar.append(next);
+    }
+    return bar;
+  };
+
+  const openDocument = async (d: DocumentRow, runPage = 0) => {
+    docView.replaceChildren(el(doc, 'p', { class: 'muted', role: 'status' }, 'Loading runs…'));
+    try {
+      const got = await store.runs(d.id, runPage);
+      if (!current()) return;
+      docView.replaceChildren(documentPage(doc, d, got, store, {
+        page: runPage,
+        go: (p) => void openDocument(d, p),
+        reload: () => void openDocument(d, runPage),
+        pager,
+        current,
+      }));
+      (docView.querySelector('h3') as HTMLElement | null)?.focus();
+    } catch (e) {
+      if (current()) docView.replaceChildren(el(doc, 'p', { class: 'notice error', role: 'alert' }, message(e, HISTORY_FAILED)));
+    }
+  };
+
+  card.addEventListener('toggle', () => {
+    if (card.open && !loaded) void load();
+  });
+  return {
+    el: card,
+    refresh: () => {
+      if (loaded) void load();
+    },
+  };
+}
+
+interface DocDeps {
+  page: number;
+  go: (page: number) => void;
+  reload: () => void;
+  pager: (more: boolean, go: (page: number) => void, at?: () => number) => HTMLElement;
+  current: () => boolean;
+}
+
+/** One document's page (AC-58 to AC-60): its runs newest first, compare and baseline. */
+function documentPage(doc: Document, d: DocumentRow, got: { rows: RunRow[]; more: boolean; before: RunRow | null }, store: HistoryStore, deps: DocDeps): DocumentFragment {
+  const frag = doc.createDocumentFragment();
+  frag.append(el(doc, 'h3', { tabindex: '-1' }, d.name));
+  if (!got.rows.length) {
+    frag.append(el(doc, 'p', {}, NO_RUNS));
+    return frag;
+  }
+  const status = el(doc, 'p', { role: 'status', class: 'muted' });
+  const picked = new Set<string>();
+  const ul = el(doc, 'ul', { class: 'runs' });
+  for (const line of describeRuns(got.rows, got.before)) {
+    const r = line.run;
+    const li = el(doc, 'li', { 'data-run': r.id });
+    const head = el(doc, 'div', { class: 'run-head' });
+    const pick = el(doc, 'input', { type: 'checkbox', class: 'compare-pick', 'aria-label': `Compare the run of ${line.date}` });
+    pick.addEventListener('change', () => {
+      if (pick.checked) picked.add(r.id);
+      else picked.delete(r.id);
+    });
+    const pickLabel = el(doc, 'label', { class: 'run-pick' });
+    pickLabel.append(pick, doc.createTextNode(`${line.date}, ${line.source}, file ${line.hash}`));
+    head.append(pickLabel);
+    if (r.is_baseline) head.append(el(doc, 'strong', {}, 'Baseline'));
+    else {
+      const base = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Use this run as the baseline');
+      base.addEventListener('click', () => {
+        base.disabled = true;
+        store.setBaseline(r.id).then(
+          () => deps.current() && deps.reload(),
+          (e) => {
+            base.disabled = false;
+            status.textContent = message(e, 'Could not set the baseline. Try again.');
+          },
+        );
+      });
+      head.append(base);
+    }
+    li.append(head, el(doc, 'p', {}, `${r.verdict}. ${line.counts}.`));
+    const flags = [line.transcriptChanged ? 'Transcript changed' : null, line.viewerChanged].filter((x): x is string => x !== null);
+    if (flags.length) li.append(el(doc, 'p', { class: 'run-flags' }, flags.join('. ')));
+    ul.append(li);
+  }
+  const compare = el(doc, 'button', { type: 'button', class: 'secondary' }, 'Compare the two chosen runs');
+  const out = el(doc, 'div', { class: 'comparison' });
+  compare.addEventListener('click', () => {
+    if (picked.size !== 2) {
+      status.textContent = 'Choose exactly two runs to compare.';
+      return;
+    }
+    const [a, b] = got.rows.filter((r) => picked.has(r.id));
+    status.textContent = '';
+    void (async () => {
+      const c = compareRuns(a, b);
+      let texts: Map<string, string | null> = new Map();
+      try {
+        texts = await store.transcripts([a.id, b.id]);
+      } catch {
+        // The comparison of faults stands without the text.
+      }
+      if (!deps.current()) return;
+      out.replaceChildren(comparisonView(doc, c, texts.get(c.older.id) ?? null, texts.get(c.newer.id) ?? null));
+      (out.querySelector('h4') as HTMLElement | null)?.focus();
+    })();
+  });
+  const actions = el(doc, 'p', { class: 'history-actions' });
+  actions.append(compare);
+  frag.append(ul, deps.pager(got.more, deps.go, () => deps.page), actions, status, out);
+  return frag;
+}
+
+/** At most this many lines of a kept transcript are compared (AC-38's bound). */
+const COMPARED_LINES = 5000;
+
+/** Two runs compared (AC-59). */
+export function comparisonView(doc: Document, c: Comparison, olderText: string | null, newerText: string | null): DocumentFragment {
+  const frag = doc.createDocumentFragment();
+  const when = (r: RunRow) => r.created_at.slice(0, 16).replace('T', ' ');
+  frag.append(el(doc, 'h4', { tabindex: '-1' }, `Run of ${when(c.newer)} UTC against run of ${when(c.older)} UTC`));
+  if (c.sameFileNote) frag.append(el(doc, 'p', { class: 'notice' }, c.sameFileNote));
+  const group = (title: string, list: SavedFault[]) => {
+    const s = el(doc, 'section', { class: 'fault-group' });
+    s.append(el(doc, 'h5', {}, `${title} (${list.length})`));
+    if (!list.length) s.append(el(doc, 'p', {}, 'None.'));
+    else {
+      const ul = el(doc, 'ul', { class: 'faults' });
+      for (const f of list) ul.append(el(doc, 'li', {}, `${FAULT_CLASSES[f.class]?.title ?? f.class} (${f.severity}), page ${f.page}: heard ${f.heard ? `“${f.heard}”` : 'nothing'}; intended ${f.intended ? `“${f.intended}”` : 'nothing'}`));
+      s.append(ul);
+    }
+    return s;
+  };
+  frag.append(group('New', c.new), group('Fixed', c.fixed), group('Unchanged', c.unchanged));
+  if (olderText !== null && newerText !== null) {
+    const a = olderText.split('\n').slice(0, COMPARED_LINES);
+    const b = newerText.split('\n').slice(0, COMPARED_LINES);
+    const d = diff(a, b);
+    const s = el(doc, 'section', { class: 'fault-group' });
+    s.append(el(doc, 'h5', {}, 'Transcript difference'));
+    const ul = el(doc, 'ul', { class: 'transcript' });
+    for (const h of hunks(d.pairs, a.length, b.length)) {
+      for (const line of a.slice(h.aFrom, h.aTo)) ul.append(el(doc, 'li', {}, `Removed: ${line}`));
+      for (const line of b.slice(h.bFrom, h.bTo)) ul.append(el(doc, 'li', {}, `Added: ${line}`));
+    }
+    if (!ul.childElementCount) ul.append(el(doc, 'li', {}, 'The two transcripts are the same.'));
+    s.append(ul);
+    frag.append(s);
+  } else frag.append(el(doc, 'p', { class: 'muted' }, 'The transcript difference is shown only when both runs kept their transcript text.'));
+  return frag;
+}
