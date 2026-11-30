@@ -161,15 +161,19 @@ test('AC-72: the main flow by keyboard alone: sign in, upload, result, Differenc
   // Types into the focused field by keys. The template's panel draws itself again when the sign-in library's
   // first event comes late (a loaded machine), and keys typed before that land in the old field: then the field
   // is selected by keys and typed again (Suggestions for Manager, milestone 7).
+  // The redraw can also come after the second try (seen on CI for 05e8e5e: the code box empty again), so it tries
+  // up to three times, each time finding the field afresh by Tab.
   const typeInto = async (field: import('@playwright/test').Locator, text: string) => {
     await page.keyboard.type(text);
-    if ((await field.inputValue()) === text) return;
-    await expect(field).toBeFocused();
-    await page.keyboard.press('ControlOrMeta+A');
-    // One input event for the whole text (as a paste or an on-screen keyboard's suggestion would give), so a
-    // redraw between keys cannot split it (seen on CI for 2220820: "123456" retyped left "6").
-    await page.keyboard.insertText(text);
-    await expect(field).toHaveValue(text);
+    for (let tries = 0; (await field.inputValue()) !== text; tries++) {
+      if (tries === 3) await expect(field).toHaveValue(text);
+      await tabTo(field);
+      await page.keyboard.press('ControlOrMeta+A');
+      // One input event for the whole text (as a paste or an on-screen keyboard's suggestion would give), so a
+      // redraw between keys cannot split it (seen on CI for 2220820: "123456" retyped left "6").
+      await page.keyboard.insertText(text);
+      await expect(field).toHaveValue(text, { timeout: 2_000 }).catch(() => undefined);
+    }
   };
   // Sign in: the "Email code" button, the email, the code, all by keys.
   await tabTo(page.getByRole('button', { name: 'Email code' }));
