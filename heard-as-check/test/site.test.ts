@@ -84,3 +84,25 @@ describe('AC-5: deploy/target.yml, .env.example and the sign-in allow-list', () 
     expect(hosts).toContain("'heard-as-check',");
   });
 });
+
+describe('AC-76: the analytics on the page are the platform\'s first-party hw-events.js alone', () => {
+  it('the deploy adds hw-events.js (no `analytics: false`), and with it the page loads no other script from anywhere', async () => {
+    expect(target.analytics).not.toBe(false);
+    const { injectAnalytics } = (await import('../../scripts/site-analytics.mjs' as string)) as { injectAnalytics: (html: string, app: string) => string };
+    const html = injectAnalytics(builtHtml, 'heard-as-check');
+    const srcs = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1]);
+    expect(srcs.filter((s) => s !== '/hw-events.js')).toEqual([expect.stringMatching(/^\.?\/assets\/index-[\w-]+\.js$/)]);
+    expect(html).toContain('<script defer src="/hw-events.js" data-app="heard-as-check"></script>');
+    // No address outside the page's own in any script, stylesheet or link tag of the page.
+    const refs = [...html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)].map((m) => m[1]);
+    for (const r of refs) expect(r, r).toMatch(/^(\.?\/|data:)/);
+  });
+
+  it('no other analytics, tag manager or beacon is in the built code', () => {
+    const js = fs.readdirSync(path.join(out, 'assets')).filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(path.join(out, 'assets', f), 'utf8')).join('\n');
+    expect(js).not.toMatch(/googletagmanager|google-analytics|gtag\(|plausible|posthog|segment\.(io|com)|hotjar|mixpanel|amplitude|clarity\.ms|sendBeacon/i);
+    // The page's own events go through window.hintwise.track by name, and only these two.
+    const names = [...js.matchAll(/["'](check_done|ci_key_created|[a-z]+_[a-z_]+_event)["']/g)].map((m) => m[1]);
+    expect(new Set(names)).toEqual(new Set(['check_done', 'ci_key_created']));
+  });
+});
