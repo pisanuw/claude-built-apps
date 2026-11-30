@@ -1,0 +1,5 @@
+{
+  "//": "For the pisan-labs mirror of this folder alone (.github/workflows/ci.yml): the sample recorder and the image tests import heard-as-check-worker, which stays in the monorepo.",
+  "extends": "./tsconfig.json",
+  "exclude": ["test/samples", "test/image", "vitest.image.config.ts"]
+}

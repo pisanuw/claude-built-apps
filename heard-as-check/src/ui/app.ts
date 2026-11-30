@@ -17,8 +17,9 @@ import { documentsCard, saveForm } from './history';
 import { resultView, type ResultDeps, type ResultInput } from './result';
 import type { HistoryStore } from '../lib/history';
 import type { KeysStore } from '../lib/keys';
-import type { DataStore } from '../lib/data';
+import { sessionNotes, type DataStore, type StoppedNotes } from '../lib/data';
 import { dataCard, keysCard, whatWeKeepCard } from './account';
+import { checkDoneProps, pageTrack, type Track } from '../lib/analytics';
 
 export interface AppDeps {
   /** The sign-in client, or null in preview mode (a build without Supabase values). */
@@ -36,6 +37,10 @@ export interface AppDeps {
   /** The person's API keys (AC-65) and their export and delete (AC-62); made anew for each person, like history. */
   keys?: (user: User) => KeysStore | null;
   data?: (user: User) => DataStore | null;
+  /** Where a stopped "Delete all my data" leaves its note for the person's return (R6.2-2); sessionStorage by default. */
+  notes?: StoppedNotes;
+  /** The page's app events (AC-76): `window.hintwise.track` from the deploy's hw-events.js by default. */
+  track?: Track;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -78,14 +83,31 @@ export function examplesCard(doc: Document, open: (name: string) => void): HTMLE
   return card;
 }
 
+/** The static shell of index.html in `root`, when its words are this page's: its header and main, to draw into. */
+export function shellOf(root: HTMLElement): { header: HTMLElement; main: HTMLElement } | null {
+  const header = root.querySelector<HTMLElement>(':scope > header.top-bar');
+  const main = root.querySelector<HTMLElement>(':scope > main');
+  const ok =
+    header?.querySelector(':scope > h1')?.textContent === APP_NAME &&
+    header.childElementCount === 1 &&
+    main?.querySelector(':scope > p.promise')?.textContent === PROMISE &&
+    main.querySelector(':scope > p.label')?.textContent === SIMULATED_LABEL &&
+    main.querySelectorAll(':scope > :not(p.promise, p.label, noscript)').length === 0;
+  return ok && header && main ? { header, main } : null;
+}
+
 /** Draws the page into `root` and keeps the check area in step with sign-in. Returns the clean-up. */
 export function mount(root: HTMLElement, deps: AppDeps): () => void {
   const doc = root.ownerDocument;
-  root.textContent = '';
-  const header = el(doc, 'header', { class: 'top-bar' });
+  // The shell index.html paints before the script (the name, the promise and the Simulated line, AC-71) is
+  // kept as it is, so its words are not drawn twice; without it (tests, another host page) all is drawn here.
+  const shell = shellOf(root);
+  if (!shell) root.textContent = '';
+  const header = shell?.header ?? el(doc, 'header', { class: 'top-bar' });
   const signin = el(doc, 'div', { id: 'signin', role: 'region', 'aria-label': 'Account' });
-  header.append(el(doc, 'h1', {}, APP_NAME), el(doc, 'hw-theme-toggle'), signin);
-  const main = el(doc, 'main');
+  if (!shell) header.append(el(doc, 'h1', {}, APP_NAME));
+  header.append(el(doc, 'hw-theme-toggle'), signin);
+  const main = shell?.main ?? el(doc, 'main');
   const area = el(doc, 'div', { id: 'check-area' });
   // The Check screen's words (AC-36): one polite live region, present from the start so each change is read.
   const live = el(doc, 'p', { id: 'check-status', class: 'live', 'aria-live': 'polite', 'aria-atomic': 'true' });
@@ -95,9 +117,13 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   };
   const api = deps.api !== undefined ? deps.api : deps.checkUrl ? checkApi(deps.checkUrl) : null;
   const loadSample = deps.loadSample ?? defaultLoadSample;
+  const notes = deps.notes ?? sessionNotes();
+  const track = deps.track ?? pageTrack;
 
   // What the result area shows is replaced only through here: the old view's download addresses are freed (R3.1-10).
   let dispose: () => void = () => {};
+  // Set by the page's clean-up: from then on nothing is drawn, opened or sent (R3.F-3, D-110).
+  let ended = false;
   const replaceResult = (...nodes: Node[]) => {
     dispose();
     dispose = () => {};
@@ -108,6 +134,7 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   let storeOf: string | null = null;
   let refreshDocuments: () => void = () => {};
   const showResult = (input: ResultInput, own = false) => {
+    if (ended) return null;
     const person = storeOf;
     const mine = store;
     const saveDeps: ResultDeps = own && mine
@@ -120,12 +147,14 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     return view.result;
   };
   const showError = (words: string) => {
+    if (ended) return;
     replaceResult(el(doc, 'p', { class: 'notice error', role: 'alert' }, words));
   };
 
   // The last thing asked for owns the result area: an example opened earlier, or one overtaken by a check's result, is not drawn (R3.1-9).
   let ticket = 0;
   const openSample = (name: string) => {
+    if (ended) return;
     const mine = ++ticket;
     loadSample(name)
       .then((s) => {
@@ -139,10 +168,15 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   };
 
   const onResult = (text: string, fileName: string) => {
+    // After the clean-up nothing is drawn or said (R7.1-3 d).
+    if (ended) return;
     ticket++;
     try {
       const result = showResult({ payload: parsePayload(text), fileName }, true);
+      if (!result) return;
       announce(checkDone(result.verdict));
+      // The verdict and two counts only: never the file's name or its text (AC-76).
+      track('check_done', checkDoneProps(result));
     } catch {
       // A result that is too large, not JSON or not payloadVersion 1's shape (PayloadError).
       showError(UNREADABLE_RESULT);
@@ -150,8 +184,9 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     }
   };
 
-  main.append(el(doc, 'p', { class: 'promise' }, PROMISE), el(doc, 'p', { class: 'label' }, SIMULATED_LABEL), area, live, examplesCard(doc, openSample), resultArea, whatWeKeepCard(doc));
-  root.append(header, main);
+  if (!shell) main.append(el(doc, 'p', { class: 'promise' }, PROMISE), el(doc, 'p', { class: 'label' }, SIMULATED_LABEL));
+  main.append(area, live, examplesCard(doc, openSample), resultArea, whatWeKeepCard(doc));
+  if (!shell) root.append(header, main);
 
   const token = async (): Promise<string | null> => {
     if (!deps.client) return null;
@@ -186,17 +221,28 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
     let resetDocuments: () => void = () => {};
     if (store) {
       const mine = store;
-      const card = documentsCard(doc, mine, () => store === mine && still());
+      // Read at sign-in, so the list is drawn before the card opens (AC-71, D-155).
+      const card = documentsCard(doc, mine, () => store === mine && still(), { preload: true });
       refreshDocuments = card.refresh;
       resetDocuments = card.reset;
       area.append(card.el);
     }
     const keys = deps.keys?.(user) ?? null;
-    const keysView = keys ? keysCard(doc, keys, still) : null;
+    const keysView = keys ? keysCard(doc, keys, still, () => track('ci_key_created')) : null;
     if (keysView) area.append(keysView.el);
     const data = deps.data?.(user) ?? null;
     if (data) {
-      area.append(dataCard(doc, data, { current: still, onDeleted: () => { resetDocuments(); keysView?.reset(); } }));
+      area.append(
+        dataCard(doc, data, {
+          current: still,
+          onDeleted: () => {
+            resetDocuments();
+            keysView?.reset();
+          },
+          stopped: notes.take(id as string),
+          onStopped: (done) => notes.keep(id as string, done),
+        }),
+      );
     }
   };
 
@@ -205,8 +251,9 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   const end = () => {
     ticket++;
     screen.abort();
-    dispose();
-    dispose = () => {};
+    // The shown result goes with its download addresses, and the examples open nothing more (R3.F-3).
+    replaceResult();
+    ended = true;
     area.replaceChildren();
     store = null;
     storeOf = null;

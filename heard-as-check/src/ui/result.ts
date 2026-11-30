@@ -13,8 +13,8 @@ import { FAULT_CLASSES } from '../core/faults';
 import { buildResult, reportName, toJson, toMarkdown, verapdfSummary, type ResultObject } from '../core/report';
 import { counted } from '../core/verdict';
 import { cutNote, SHOWN_LINES, VERAPDF_NOT_RUN, VERAPDF_UNDECLARED } from '../core/text';
-import type { Payload } from '../core/payload';
-import { buildTranscript, type Line } from '../core/transcript';
+import type { Payload, StructPage } from '../core/payload';
+import { buildTranscript, topLanguage, type Line } from '../core/transcript';
 import { differencesPanel } from './differences';
 
 export interface ResultInput {
@@ -98,6 +98,64 @@ function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, attrs:
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
   if (text !== undefined) e.textContent = text;
   return e;
+}
+
+const LANG_CODE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/;
+
+/**
+ * Each page's language in force, as the transcript takes it (`core/transcript.ts`, buildTranscript): the page's
+ * own tree's top language, else page 1's. Built from the payload with the engine's exported `topLanguage`, so the
+ * page labels a line with the language the transcript itself read (R7.1-1 a).
+ */
+export function pageLanguages(payload: Pick<Payload, 'structTrees'>): (page: number) => string | null {
+  const trees = new Map<number, StructPage['tree']>();
+  for (const s of payload.structTrees) if (!trees.has(s.p)) trees.set(s.p, s.tree);
+  const docLang = topLanguage(trees.get(1) ?? payload.structTrees[0]?.tree ?? null);
+  return (page) => topLanguage(trees.get(page) ?? null) ?? docLang;
+}
+
+/**
+ * The language and direction a screen reader should read each transcript line in (Manager, acceptance/m3.md,
+ * "For M7"): the page is English, so a Hebrew or Arabic line would be read in its voice. Only the lines of a
+ * page's "Text:" section, which are the file's words, take a language: the page's language in force (from
+ * `langOf`, else the Start line's), and inside a span the "[language: <code>]" marker's. A page starts where the
+ * page number changes, with its "Structure:" line; its first "Text:" after that opens its text, and a later line
+ * reading "Structure:" or "Text:" is the file's own words (R7.1-1 b). A file line that reads exactly
+ * "[language: xx]" cannot be told from the grammar's marker without a field on the line (core/), and is taken as
+ * one (D-156). Every text line reads its own direction (`dir="auto"`). The words of the lines are not changed.
+ */
+export function lineLanguages(lines: readonly Pick<Line, 'text' | 'page'>[], langOf?: (page: number) => string | null): ({ lang: string | null; dir: 'auto' } | null)[] {
+  const code = (c: string | null | undefined) => (c && LANG_CODE.test(c) ? c : null);
+  let start: string | null = null;
+  let page: number | null = null;
+  let phase: 'start' | 'structure' | 'text' = 'start';
+  let current: string | null = null;
+  return lines.map((l, i) => {
+    if (i === 0) {
+      const m = /^Language in the structure tree: (.+)$/.exec(l.text);
+      if (m) {
+        start = code(m[1]);
+        return null;
+      }
+    }
+    if (page === null || l.page !== page) {
+      // A new page: its structure section first.
+      page = l.page;
+      phase = 'structure';
+      current = langOf ? code(langOf(l.page)) : start;
+      if (l.text === 'Structure:') return null;
+    }
+    if (phase === 'structure') {
+      if (l.text === 'Text:') phase = 'text';
+      return null;
+    }
+    const marker = /^\[language: (.+)\]$/.exec(l.text);
+    if (marker) {
+      current = code(marker[1]);
+      return null;
+    }
+    return { lang: current, dir: 'auto' };
+  });
 }
 
 /** The text "Copy transcript" puts on the clipboard: the shown lines as shown, with their pages (D-66). */
@@ -209,11 +267,18 @@ export function resultView(doc: Document, input: ResultInput, deps: ResultDeps =
   panel.append(bar);
   const list = el(doc, 'ol', { class: 'transcript', 'aria-label': 'Transcript' });
   const frag = doc.createDocumentFragment();
-  for (const l of shown) {
+  const langs = lineLanguages(shown, pageLanguages(input.payload));
+  shown.forEach((l, i) => {
     const li = el(doc, 'li', {});
-    li.append(el(doc, 'span', { class: 'page' }, `p. ${l.page}`), el(doc, 'span', { class: 'line' }, l.text));
+    const line = el(doc, 'span', { class: 'line' }, l.text);
+    const ll = langs[i];
+    if (ll) {
+      line.dir = ll.dir;
+      if (ll.lang) line.lang = ll.lang;
+    }
+    li.append(el(doc, 'span', { class: 'page' }, `p. ${l.page}`), line);
     frag.append(li);
-  }
+  });
   list.append(frag);
   panel.append(list);
   section.append(tabs, panel, diffPanel, veraPanel, ncPanel);

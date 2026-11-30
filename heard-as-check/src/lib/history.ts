@@ -61,6 +61,12 @@ export class HistoryError extends Error {
   override name = 'HistoryError';
 }
 
+/** An expired or refused session (AC-74): trying again cannot help, signing in again does. */
+export const SIGN_IN_AGAIN = 'Your session has ended. Sign in again.';
+/** PostgREST's answer to a token it no longer takes (401: PGRST301 to PGRST303, "JWT expired"). */
+export const sessionEnded = (e: { code?: string; message?: string } | null | undefined): boolean =>
+  !!e && (/^PGRST30[1-3]$/.test(e.code ?? '') || /\bJWT\b.*\b(expired|invalid)\b|\bjwt expired\b/i.test(e.message ?? ''));
+
 /** Said when the database refused a run for its text (over 1 MB as it counts it): nothing was saved. */
 export const TEXT_REFUSED = 'This run was not saved: its transcript is over 1 MB. Try again.';
 /** The database refused the whole insert for its text (23514 on `transcript`): the save form sends it again without the text. */
@@ -79,6 +85,7 @@ export interface PgError {
 
 /** A database refusal as words for the person: a cap's own message (the 21st document), else the general one. */
 export function refusal(e: PgError | null, general: string): HistoryError {
+  if (sessionEnded(e)) return new HistoryError(SIGN_IN_AGAIN);
   if (e && (e.hint === 'documents-cap' || /up to 20 documents/.test(e.message))) return new HistoryError('You can keep up to 20 documents.');
   // A text over 1 MB (the column's check, AC-9): said plainly (AC-61).
   // The insert was refused as a whole, so the words say nothing was saved (Manager's M6 note 2); the form retries without the text.
