@@ -49,7 +49,8 @@ const sideways = (page: Page) => page.evaluate(() => document.documentElement.sc
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [375, 1280]) {
     test(`AC-72, AC-73, AC-75: every screen of the main flow at ${width} px in the ${theme} theme: axe clean, nothing sideways, 44 px controls`, async ({ page }) => {
-      test.setTimeout(120_000);
+      // About 20 screens, each with axe and a measure of every control: a shared CI runner needs room.
+      test.setTimeout(400_000);
       await page.setViewportSize({ width, height: 900 });
       await page.addInitScript((t) => {
         try {
@@ -61,7 +62,9 @@ for (const theme of ['light', 'dark'] as const) {
       const db = fakeSupabase();
       await useFakes(page, db, fakeHub(['good-table', 'no-alt']));
       const issues: string[] = [];
+      const t0 = Date.now();
       const audit = async (screen: string) => {
+        console.log(`${width} px ${theme}: ${screen} at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
         expect(await page.evaluate(() => document.documentElement.dataset.theme), screen).toBe(theme);
         for (const v of await axe(page)) issues.push(`${screen}: axe ${v.id} (${v.impact}) at ${v.nodes.join(', ')}`);
         const over = await sideways(page);
@@ -141,22 +144,39 @@ for (const theme of ['light', 'dark'] as const) {
 test('AC-72: the main flow by keyboard alone: sign in, upload, result, Differences, save', async ({ page }) => {
   await useFakes(page, fakeSupabase(), fakeHub(['no-alt']));
   await page.goto('/');
+  test.setTimeout(120_000);
+  // Tab until the focus is on (or in) the target; the target is found afresh at each step, since the sign-in
+  // panel draws its steps anew. On failure, says where the focus was.
   const tabTo = async (target: import('@playwright/test').Locator, most = 80) => {
     for (let i = 0; i < most; i++) {
-      if (await target.evaluate((e) => e === document.activeElement || e.contains(document.activeElement)).catch(() => false)) return;
+      const handle = await target.elementHandle({ timeout: 5_000 }).catch(() => null);
+      if (handle && (await handle.evaluate((e) => e === document.activeElement || e.contains(document.activeElement)))) return;
       await page.keyboard.press('Tab');
     }
-    throw new Error(`Tab never reached ${String(target)}`);
+    const at = await page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.className} ${document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.slice(0, 40)}`);
+    throw new Error(`Tab never reached ${String(target)}; the focus is on ${at}`);
+  };
+  // Types into the focused field by keys. The template's panel draws itself again when the sign-in library's
+  // first event comes late (a loaded machine), and keys typed before that land in the old field: then the field
+  // is selected by keys and typed again (Suggestions for Manager, milestone 7).
+  const typeInto = async (field: import('@playwright/test').Locator, text: string) => {
+    await page.keyboard.type(text);
+    if ((await field.inputValue()) === text) return;
+    await expect(field).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type(text);
+    await expect(field).toHaveValue(text);
   };
   // Sign in: the "Email code" button, the email, the code, all by keys.
   await tabTo(page.getByRole('button', { name: 'Email code' }));
   await page.keyboard.press('Enter');
-  await tabTo(page.getByRole('textbox', { name: 'Email for a sign-in code' }));
-  await page.keyboard.type(ANN.email);
+  const email = page.getByRole('textbox', { name: 'Email for a sign-in code' });
+  await tabTo(email);
+  await typeInto(email, ANN.email);
   await page.keyboard.press('Enter');
-  await expect(page.getByLabel('Sign-in code')).toBeVisible();
-  await tabTo(page.getByLabel('Sign-in code'));
-  await page.keyboard.type('123456');
+  // The panel moves the focus to the code box once the code is sent.
+  await expect(page.getByLabel('Sign-in code')).toBeFocused({ timeout: 15_000 });
+  await typeInto(page.getByLabel('Sign-in code'), '123456');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: /ann@example\.com/ })).toBeVisible();
   // Upload: the file input is reached by Tab; Space opens the chooser.
