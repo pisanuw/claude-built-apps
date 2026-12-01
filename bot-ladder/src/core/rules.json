@@ -5,7 +5,7 @@
   "fuelAtLoad": 20,
   "memoryLimitBytes": 16777216,
   "sandboxMemoryMaxBytes": 16777216,
-  "maxStackBytes": 262144,
+  "maxStackBytes": 131072,
   "overBudgetForfeitTicks": 100,
   "maxUnitsPerPlayer": 40,
   "startOre": 100,
@@ -23,7 +23,7 @@
     "barracks": { "hp": 250, "vision": 6, "cost": 150, "buildTicks": 120, "builtBy": "worker", "trains": ["marine", "brute"] }
   },
   "answers": {
-    "unitsShareCell": "No. Two units may not share a cell; a unit that cannot enter a cell waits that tick.",
+    "unitsShareCell": "No. Two units may not share a cell. When the next cell on a unit's shortest path holds a friendly unit that is idle, or that is heading into this unit's cell, the two change places; otherwise the unit steps to a free cell no farther from its goal, or waits that tick.",
     "walls": "Walls block movement and do not block vision; vision is a radius.",
     "distance": "Vision, weapon range and \"next to\" use Chebyshev distance (the larger of the x and y differences); movement is one cell up, right, down or left.",
     "pathfinding": "A unit moves along a shortest path found by breadth-first search over the 4-neighbour grid, ties broken by the order up, right, down, left.",

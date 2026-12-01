@@ -51,7 +51,7 @@ export interface CallResult {
   status: CallStatus;
   /** The raw commands, unchecked (empty unless `ok`). */
   commands: unknown[];
-  /** Lines from api.log during this call (kept even when the call failed after logging). */
+  /** Lines from api.log during this call (none when the call threw or ran out of fuel). */
   logs: string[];
   error: BotError | null;
   /** Interrupt units used by the call. */
@@ -60,21 +60,32 @@ export interface CallResult {
 
 export type LoadFailure = { ok: false; status: 'syntax' | 'bigint' | 'error' | 'fuel' | 'memory'; error: BotError };
 
+/**
+ * A QuickJS module for one bot. `refusedGrowths`, when the module's maker
+ * gives it, counts the times the interpreter asked its WebAssembly memory to
+ * grow past the cap: a call during which that count rises is out of memory,
+ * even when the bot caught the error it got (AC-12).
+ */
+export type BotModule = QuickJSWASMModule & { refusedGrowths?: () => number };
+
 /** Makes a fresh QuickJS module with its own capped WebAssembly memory: one for each sandbox. */
-export type QuickJSFactory = () => Promise<QuickJSWASMModule>;
+export type QuickJSFactory = () => Promise<BotModule>;
 
 /** The file name the bot's source is evaluated under, so errors name their line. */
 const BOT_FILE = 'bot.js';
 /** A call's JSON answer longer than this is treated as an error before it is parsed (the host's input cap). */
 export const MAX_ANSWER_CHARS = 262_144;
 /**
- * After each call the runner must still be able to allocate this much, or the
- * bot is out of memory (a bot that catches its own out-of-memory error is still
- * out of memory): a buffer, which only the WebAssembly memory's maximum bounds,
- * and a list of objects, which the interpreter's own limit counts.
+ * After each call the runner must still be able to allocate a buffer of this
+ * size, or the bot is out of memory (a bot that catches its own out-of-memory
+ * error is still out of memory). With a module that counts its refused
+ * growths (BotModule) this is a second guard: any refused growth during the
+ * call already means out of memory. The interpreter's own limit
+ * (memoryLimitBytes) equals the WebAssembly memory's maximum, so the memory's
+ * maximum is always reached first; the spike's first version also parsed 512
+ * objects here, which cost 40% of a call's overhead (build/DECISIONS.md).
  */
 const MEMORY_PROBE_BYTES = 65_536;
-const MEMORY_PROBE_OBJECTS = 512;
 
 /**
  * BigInt literals (`10n`, `0x1fn`): refused at load, since one BigInt operation
@@ -180,7 +191,6 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   Object.defineProperty(TP, 'sort', { value: typedSort, writable: true, configurable: true });
   if (TP.toSorted) Object.defineProperty(TP, 'toSorted', { value: function toSorted(cmp) { return typedSort.call(this.slice(), cmp); }, writable: true, configurable: true });
 
-  var probeJson = '[' + new Array(${MEMORY_PROBE_OBJECTS}).fill('{}').join(',') + ']';
   var out = [], logs = [], logCount = 0;
   var rng = (${seed >>> 0} ^ ${side === 0 ? 0x85ebca6b : 0x9e3779b9}) >>> 0;
   function next() { rng = (rng + 0x6d2b79f5) >>> 0; var t = rng; t = imul(t ^ (t >>> 15), t | 1); t ^= t + imul(t ^ (t >>> 7), t | 61); return (t ^ (t >>> 14)) >>> 0; }
@@ -201,7 +211,7 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
     var arg = parse(json);
     if (kind === 0) { if (typeof onStart === 'function') onStart(arg); }
     else if (typeof onTick === 'function') onTick(arg, api);
-    try { new AB(${MEMORY_PROBE_BYTES}); parse(probeJson); } catch (e) { return 'M'; }
+    try { new AB(${MEMORY_PROBE_BYTES}); } catch (e) { return 'M'; }
     return stringify([out, logs, logCount > ${limits.logLinesPerMatch}]);
   };
 })()`;
@@ -225,9 +235,11 @@ export class BotSandbox {
   private logLines = 0;
   private logCut = false;
   private readonly limits: SandboxLimits;
+  private readonly refused: () => number;
 
-  private constructor(qjs: QuickJSWASMModule, limits: SandboxLimits) {
+  private constructor(qjs: BotModule, limits: SandboxLimits) {
     this.limits = limits;
+    this.refused = qjs.refusedGrowths ?? (() => 0);
     this.rt = qjs.newRuntime();
     this.rt.setMemoryLimit(limits.memoryLimitBytes);
     this.rt.setMaxStackSize(limits.maxStackBytes);
@@ -247,7 +259,7 @@ export class BotSandbox {
    * rules.fuelAtLoad. A failure here means no match starts (AC-13).
    */
   static load(
-    qjs: QuickJSWASMModule,
+    qjs: BotModule,
     source: string,
     opts: { seed: number; side: 0 | 1; info: unknown; limits?: SandboxLimits },
   ): { ok: true; sandbox: BotSandbox } | LoadFailure {
@@ -334,8 +346,11 @@ export class BotSandbox {
   private call(kind: 0 | 1, json: string): CallResult {
     const fuelAtStart = this.used;
     if (this.broken) return { status: 'memory', commands: [], logs: [], error: { message: 'The bot ran out of memory.', line: null }, fuel: 0 };
+    const refusedBefore = this.refused();
     try {
-      return this.callInside(kind, json, fuelAtStart);
+      const r = this.callInside(kind, json, fuelAtStart);
+      if (this.refused() === refusedBefore || r.status === 'fuel') return r;
+      return { status: 'memory', commands: [], logs: [], error: { message: 'The bot ran out of memory.', line: r.error?.line ?? null }, fuel: r.fuel };
     } catch {
       // The host's side of the interpreter failed: with every input checked, only a full memory does that.
       this.broken = true;
@@ -421,6 +436,9 @@ export class BotSandbox {
       const e = this.readError(r.error);
       return { ok: false, status: e.message === 'InternalError: out of memory' ? 'memory' : 'error', error: e };
     }
+    // Settle any promise the code made (a match never runs these jobs, so a bot's promise callbacks never run).
+    const jobs = this.rt.executePendingJobs(100);
+    if (jobs.error) jobs.error.dispose();
     const d = this.vm.dump(r.value);
     r.value.dispose();
     return { ok: true, json: JSON.stringify(d) ?? 'undefined' };

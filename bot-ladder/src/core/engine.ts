@@ -602,9 +602,9 @@ export type Step = Point | { swap: Entity; x: number; y: number } | 'wait' | nul
 
 /**
  * One step along a shortest path to the goals: the first of up, right, down,
- * left that is one closer and free. When every such cell holds a unit, a
- * friendly unit whose own shortest step is this unit's cell swaps with it (two
- * workers meeting head-on); otherwise a free cell no farther from the goals is
+ * left that is one closer and free. When every such cell holds a unit, an
+ * idle friendly unit there, or a friendly unit whose own shortest step is this
+ * unit's cell (two workers meeting head-on), swaps with it; otherwise a free cell no farther from the goals is
  * taken (up, right, down, left), and if there is none the unit waits. Returns
  * null when there is no path at all, and the unit's own cell when it is a goal.
  */
@@ -624,7 +624,10 @@ function stepToward(state: GameState, e: Entity, goals: Point[]): Step {
   for (const c of steps) if (!occupant(state, c.x, c.y)) return c;
   for (const c of steps) {
     const f = occupant(state, c.x, c.y) as Entity;
-    if (f.side !== e.side || !isUnitType(f.type) || f.moveCd > 0) continue;
+    if (f.side !== e.side || !isUnitType(f.type)) continue;
+    // An idle friendly unit in the way is pushed: it takes this unit's cell.
+    if (f.order.t === 'idle') return { swap: f, x: c.x, y: c.y };
+    if (f.moveCd > 0) continue;
     const fGoals = movementGoals(state, f);
     if (!fGoals || fGoals.length === 0) continue;
     if (shortestSteps(f, pathInfo(state, f, fGoals)).some((q) => q.x === e.x && q.y === e.y)) return { swap: f, x: c.x, y: c.y };

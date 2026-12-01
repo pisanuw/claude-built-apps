@@ -272,7 +272,11 @@ async function viewPassing(): Promise<Record<string, number>> {
   const state = newGame('open-field', 9);
   fillTo40(state);
   // Move the two armies next to each other so every enemy is in view.
-  for (const e of state.entities) if (e.side === 1 && e.type !== 'base') e.x = Math.max(0, e.x - 14), (e.y = Math.max(0, e.y - 14));
+  for (const e of state.entities) {
+    if (e.side !== 1 || e.type === 'base') continue;
+    e.x = Math.max(0, e.x - 14);
+    e.y = Math.max(0, e.y - 14);
+  }
   const l = BotSandbox.load(qjs, 'function onTick(view, api) {}', { seed: 9, side: 0, info: startInfo(state, 0) });
   if (!l.ok) throw new Error('load');
   const n = 2000;
@@ -363,6 +367,8 @@ async function main(): Promise<void> {
       ['turtler', 'turtler', 'corridor', 4],
       ['rusher', 'rusher', 'open-field', 5],
       ['turtler', 'idle', 'open-field', 6],
+      // The only house pair that lasts the whole 3,000 ticks: two Idles, to the tick cap.
+      ['idle', 'idle', 'corridor', 7],
     ];
     report.a_houseMatches = [];
     for (const p of pairs) (report.a_houseMatches as unknown[]).push(await houseMatch(...p));

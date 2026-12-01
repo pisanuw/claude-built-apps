@@ -1,0 +1,550 @@
+// @vitest-environment jsdom
+/**
+ * The page under jsdom: the viewer (AC-17, AC-20), the drawing, the home page
+ * with a real match through the worker's own code and the Node interpreter
+ * (AC-9, AC-11 to AC-13), and the worker runner with a fake worker.
+ */
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { resimulate, RULES, type Replay } from '../src/core/index.ts';
+import { loadErrorText, mountApp, resultLines } from '../src/ui/app.ts';
+import { drawList, paint, paletteFrom, TOKENS, type Palette } from '../src/ui/draw.ts';
+import { workerRunner, type RunMatch, type WorkerLike } from '../src/ui/runner.ts';
+import { STARTER_BOT } from '../src/ui/starter.ts';
+import { EMPTY_TEXT, RUNNING_TEXT, TICKS_PER_SECOND, Viewer } from '../src/ui/viewer.ts';
+import type { RunAnswer, RunResult } from '../src/worker/protocol.ts';
+import { runRequest } from '../src/worker/run-match.ts';
+import { bot, factory, house, replayOf } from './helpers.ts';
+
+/** A 2D context that records what it was asked to do. */
+function fakeContext() {
+  const calls: [string, unknown[]][] = [];
+  const fills: string[] = [];
+  const ctx: Record<string, unknown> = { fillStyle: '', strokeStyle: '', lineWidth: 1 };
+  for (const m of ['fillRect', 'strokeRect', 'beginPath', 'moveTo', 'lineTo', 'stroke', 'fill', 'closePath', 'arc', 'rect']) {
+    ctx[m] = (...args: unknown[]) => {
+      calls.push([m, args]);
+      if (m === 'fillRect' || m === 'fill') fills.push(ctx.fillStyle as string);
+    };
+  }
+  return { ctx: ctx as unknown as CanvasRenderingContext2D, calls, fills };
+}
+
+let lastCtx = fakeContext();
+beforeAll(() => {
+  HTMLCanvasElement.prototype.getContext = function () {
+    lastCtx = fakeContext();
+    return lastCtx.ctx;
+  } as unknown as HTMLCanvasElement['getContext'];
+});
+
+const LIGHT: Record<string, string> = { '--bl-grid': '#f4f1e8', '--bl-gridline': '#ddd', '--bl-wall': '#555', '--bl-node': '#b8860b', '--bl-a': '#1f5fbf', '--bl-b': '#b3261e', '--bl-hp': '#2e7d32', '--bl-hp-low': '#c62828', '--bl-fog': '#888' };
+const DARK: Record<string, string> = { ...LIGHT, '--bl-grid': '#111', '--bl-a': '#7fb0ff' };
+
+/** A fake animation clock: frames run when the test says. */
+function clock() {
+  let next = 1;
+  const pending = new Map<number, (t: number) => void>();
+  return {
+    raf: (cb: (t: number) => void) => {
+      pending.set(next, cb);
+      return next++;
+    },
+    cancelRaf: (id: number) => void pending.delete(id),
+    frame(t: number) {
+      const cbs = [...pending.values()];
+      pending.clear();
+      for (const cb of cbs) cb(t);
+    },
+    get waiting() {
+      return pending.size;
+    },
+  };
+}
+
+let rusherReplay: Replay;
+beforeAll(async () => {
+  rusherReplay = await replayOf(house('rusher'), house('idle'), 'open-field', 2);
+});
+
+function states(r: Replay) {
+  const sim = resimulate(r);
+  if (!sim.ok) throw new Error(sim.message);
+  return sim.states;
+}
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+describe('AC-17: the drawing', () => {
+  it('lists the grid, walls, nodes, buildings, units and hit-point bars of a state', () => {
+    const s = states(rusherReplay).at(300);
+    const items = drawList(s);
+    const kinds = new Set(items.map((i) => i.kind));
+    for (const k of ['grid', 'node', 'building', 'unit', 'hp']) expect(kinds.has(k as never), k).toBe(true);
+    expect(items[0]).toEqual({ kind: 'grid', w: s.map.width, h: s.map.height });
+    expect(items.filter((i) => i.kind === 'unit').length).toBe(s.entities.filter((e) => ['worker', 'marine', 'brute'].includes(e.type)).length);
+    const walls = states(rusherReplay).at(0).map.walls.filter(Boolean).length;
+    expect(items.filter((i) => i.kind === 'wall').length).toBe(walls);
+  });
+
+  it('paints every kind with the colour from its token', () => {
+    const { ctx, fills } = fakeContext();
+    const palette = paletteFrom((t) => LIGHT[t]);
+    paint(
+      ctx,
+      [
+        { kind: 'grid', w: 2, h: 2 },
+        { kind: 'wall', x: 0, y: 0 },
+        { kind: 'node', x: 1, y: 0, amount: 100 },
+        { kind: 'building', x: 0, y: 1, side: 'a', type: 'base', done: true },
+        { kind: 'building', x: 1, y: 1, side: 'b', type: 'barracks', done: false },
+        { kind: 'unit', x: 0, y: 0, side: 'a', type: 'worker' },
+        { kind: 'unit', x: 0, y: 0, side: 'b', type: 'marine' },
+        { kind: 'unit', x: 0, y: 0, side: 'a', type: 'brute' },
+        { kind: 'hp', x: 0, y: 0, frac: 1 },
+        { kind: 'hp', x: 0, y: 0, frac: 0.5 },
+        { kind: 'hp', x: 0, y: 0, frac: 0.2 },
+      ],
+      palette,
+      10,
+    );
+    expect(fills).toEqual(['#f4f1e8', '#555', '#b8860b', '#1f5fbf', '#f4f1e8', '#1f5fbf', '#b3261e', '#1f5fbf', '#2e7d32', '#c62828']);
+  });
+
+  it('falls back to grey for a token the page does not define', () => {
+    const p = paletteFrom(() => '  ');
+    expect(Object.keys(p).sort()).toEqual(Object.keys(TOKENS).sort());
+    expect(Object.values(p).every((c) => c === '#808080')).toBe(true);
+  });
+});
+
+describe('AC-17 and AC-20: the viewer', () => {
+  function viewer(theme: { current: Record<string, string> } = { current: LIGHT }) {
+    const box = document.createElement('div');
+    document.body.append(box);
+    const c = clock();
+    const onRunAgain = vi.fn();
+    const onCancel = vi.fn();
+    const v = new Viewer(box, { readToken: (t) => theme.current[t] ?? '', raf: c.raf, cancelRaf: c.cancelRaf, onRunAgain, onCancel });
+    const button = (text: string) => [...box.querySelectorAll('button')].find((b) => b.textContent === text && !b.hidden && !b.closest('[hidden]')) as HTMLButtonElement | undefined;
+    return { box, v, c, onRunAgain, onCancel, button };
+  }
+
+  it('says "Run a match to see it here" before any match', () => {
+    const { box, v } = viewer();
+    expect(v.mode).toBe('empty');
+    expect(box.textContent).toContain(EMPTY_TEXT);
+    expect(EMPTY_TEXT).toBe('Run a match to see it here');
+    expect(v.canvas.hidden).toBe(true);
+  });
+
+  it('says "Running the match..." with a Cancel button while a match runs', () => {
+    const { box, v, onCancel, button } = viewer();
+    v.setRunning();
+    expect(RUNNING_TEXT).toBe('Running the match...');
+    expect(box.querySelector('.viewer-status-text')?.textContent).toBe(RUNNING_TEXT);
+    button('Cancel')?.click();
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(button('Run again')).toBeUndefined();
+  });
+
+  it('says what failed in plain words and offers Run again', () => {
+    const { box, v, onRunAgain, button } = viewer();
+    v.setError('The sandbox could not start in this browser.');
+    expect(box.querySelector('.viewer-status')?.getAttribute('role')).toBe('alert');
+    expect(box.textContent).toContain('The sandbox could not start in this browser.');
+    button('Run again')?.click();
+    expect(onRunAgain).toHaveBeenCalledOnce();
+    expect(button('Cancel')).toBeUndefined();
+  });
+
+  it('scrubbing to tick T draws the same state as playing to T', () => {
+    const T = 137;
+    const played = viewer();
+    played.v.show(rusherReplay, states(rusherReplay));
+    played.v.play();
+    let t = 0;
+    played.c.frame(t);
+    while (played.v.currentTick < T) {
+      t += 1000 / TICKS_PER_SECOND;
+      played.c.frame(t);
+    }
+    expect(played.v.currentTick).toBe(T);
+    const scrubbed = viewer();
+    scrubbed.v.show(rusherReplay, states(rusherReplay));
+    const range = scrubbed.box.querySelector('input[type=range]') as HTMLInputElement;
+    range.value = String(T);
+    range.dispatchEvent(new Event('input'));
+    expect(scrubbed.v.currentTick).toBe(T);
+    expect(scrubbed.v.drawn?.items).toEqual(played.v.drawn?.items);
+    expect(scrubbed.v.drawn?.tick).toBe(T);
+    expect(scrubbed.v.canvas.dataset.tick).toBe(String(T));
+  });
+
+  it('plays, pauses, steps one tick back and forward, and plays at 1x or 4x', () => {
+    const { v, c, box, button } = viewer();
+    v.show(rusherReplay, states(rusherReplay));
+    expect(v.mode).toBe('replay');
+    expect(box.querySelector('.viewer-tick')?.textContent).toBe(`Tick 0 of ${rusherReplay.result.ticks}`);
+    button('1 ▶')?.click();
+    button('1 ▶')?.click();
+    expect(v.currentTick).toBe(2);
+    button('◀ 1')?.click();
+    expect(v.currentTick).toBe(1);
+    button('◀ 1')?.click();
+    button('◀ 1')?.click();
+    expect(v.currentTick).toBe(0);
+
+    button('Play')?.click();
+    expect(v.isPlaying).toBe(true);
+    c.frame(0);
+    c.frame(1000);
+    expect(v.currentTick).toBe(TICKS_PER_SECOND);
+    button('1x')?.click();
+    expect(v.currentSpeed).toBe(4);
+    c.frame(2000);
+    expect(v.currentTick).toBe(TICKS_PER_SECOND * 5);
+    c.frame(2010);
+    c.frame(2020);
+    expect(v.currentTick).toBe(TICKS_PER_SECOND * 5);
+    c.frame(2025);
+    expect(v.currentTick).toBe(TICKS_PER_SECOND * 5 + 1);
+    button('Pause')?.click();
+    expect(v.isPlaying).toBe(false);
+    expect(c.waiting).toBe(0);
+    button('4x')?.click();
+    expect(v.currentSpeed).toBe(1);
+  });
+
+  it('stops at the last tick, and Play from there starts again at tick 0', () => {
+    const { v, c } = viewer();
+    v.show(rusherReplay, states(rusherReplay));
+    v.seek(v.lastTick - 1);
+    v.play();
+    c.frame(0);
+    c.frame(1000);
+    expect(v.currentTick).toBe(v.lastTick);
+    expect(v.isPlaying).toBe(false);
+    v.play();
+    expect(v.currentTick).toBe(0);
+    expect(v.isPlaying).toBe(true);
+    v.seek(-5);
+    expect(v.currentTick).toBe(0);
+    v.seek(1e9);
+    expect(v.currentTick).toBe(v.lastTick);
+    expect(v.stateNow()?.tick).toBe(v.lastTick);
+    expect(v.shownReplay).toBe(rusherReplay);
+  });
+
+  it('redraws in the new theme on hw-themechange, in the middle of a replay', () => {
+    const theme = { current: LIGHT };
+    const { v } = viewer(theme);
+    v.show(rusherReplay, states(rusherReplay));
+    v.seek(200);
+    const before = v.drawn?.palette as Palette;
+    theme.current = DARK;
+    document.dispatchEvent(new CustomEvent('hw-themechange', { detail: { theme: 'dark' } }));
+    const after = v.drawn?.palette as Palette;
+    expect(before.grid).toBe('#f4f1e8');
+    expect(after.grid).toBe('#111');
+    expect(after.a).toBe('#7fb0ff');
+    expect(v.drawn?.tick).toBe(200);
+    expect(lastCtx.fills[0]).toBe('#111');
+  });
+
+  it('does nothing to play or seek with no replay, and leaves a replay for the error state', () => {
+    const { v, c } = viewer();
+    v.play();
+    v.seek(5);
+    v.redraw();
+    expect(v.isPlaying).toBe(false);
+    expect(v.stateNow()).toBeNull();
+    expect(v.lastTick).toBe(0);
+    v.show(rusherReplay, states(rusherReplay));
+    v.play();
+    v.setError('x');
+    c.frame(0);
+    c.frame(5000);
+    expect(v.currentTick).toBe(0);
+    expect(v.canvas.hidden).toBe(true);
+  });
+});
+
+describe('the result in plain words', () => {
+  const withResult = (r: Partial<Replay['result']>): Replay => ({ ...rusherReplay, b: { ...rusherReplay.b, name: 'Rusher' }, result: { ...rusherReplay.result, overBudget: [0, 0], errors: [0, 0], ...r } });
+
+  it('names the winner and how', () => {
+    expect(resultLines(withResult({ winner: 'a', reason: 'base', ticks: 900 }))).toEqual(["Your bot wins: the Rusher's base was destroyed on tick 900."]);
+    expect(resultLines(withResult({ winner: 'b', reason: 'base', ticks: 900 }))).toEqual(['Rusher wins: your base was destroyed on tick 900.']);
+    expect(resultLines(withResult({ winner: 'a', reason: 'cap', ticks: 3000, value: [500, 300] }))).toEqual(['Your bot wins on value at the tick cap (3000 ticks): 500 to 300.']);
+    expect(resultLines(withResult({ winner: 'draw', reason: 'cap', ticks: 3000 }))[0]).toMatch(/^A draw at the tick cap/);
+    expect(resultLines(withResult({ winner: 'draw', reason: 'base', ticks: 12 }))[0]).toBe('A draw: both bases fell on tick 12.');
+  });
+
+  it('says "Bot used its whole time budget on N ticks" and the forfeit (AC-11, AC-12)', () => {
+    const fuel = resultLines(withResult({ winner: 'b', reason: 'forfeit', forfeit: 'a', forfeitReason: 'fuel', ticks: 99, overBudget: [100, 0] }));
+    expect(fuel[0]).toBe(`Rusher wins: Your bot used its whole time budget on ${RULES.overBudgetForfeitTicks} ticks and forfeits (tick 99).`);
+    expect(fuel[1]).toBe('Bot used its whole time budget on 100 ticks. Those ticks\' commands were not used.');
+    const some = resultLines(withResult({ winner: 'a', reason: 'base', ticks: 900, overBudget: [7, 0], errors: [1, 0] }));
+    expect(some[1]).toBe(`Bot used its whole time budget on 7 ticks; at ${RULES.overBudgetForfeitTicks} it forfeits. Those ticks' commands were not used.`);
+    expect(some[2]).toMatch(/^Your bot threw an error on 1 tick;/);
+    const mem = resultLines(withResult({ winner: 'a', reason: 'forfeit', forfeit: 'b', forfeitReason: 'memory', ticks: 40 }));
+    expect(mem[0]).toBe('Your bot wins: Rusher ran out of memory (16 MB) on tick 40 and forfeits.');
+    expect(resultLines(withResult({ winner: 'a', reason: 'base', errors: [3, 0] }))[1]).toMatch(/on 3 ticks;/);
+  });
+
+  it('explains a bot that could not start', () => {
+    expect(loadErrorText({ type: 'load-error', side: 'a', status: 'syntax', error: { message: 'SyntaxError: unexpected token', line: 3 } })).toBe('Line 3: SyntaxError: unexpected token');
+    expect(loadErrorText({ type: 'load-error', side: 'a', status: 'error', error: { message: 'Error: x', line: null } })).toBe('Error: x');
+    expect(loadErrorText({ type: 'load-error', side: 'a', status: 'fuel', error: { message: '', line: null } })).toMatch(/whole time budget while loading/);
+    expect(loadErrorText({ type: 'load-error', side: 'a', status: 'memory', error: { message: '', line: null } })).toMatch(/out of memory while loading/);
+  });
+});
+
+describe('AC-9, AC-11 to AC-13: the home page', () => {
+  /** The worker's own code run on the page's thread with the Node interpreter. */
+  const nodeRunner: RunMatch = (req) => ({ done: runRequest(factory, { type: 'run', ...req }), cancel: () => {} });
+
+  function page(runMatch: RunMatch = nodeRunner, mountSignIn?: (el: HTMLElement) => void) {
+    const root = document.createElement('div');
+    document.body.append(root);
+    const app = mountApp(root, { runMatch, readToken: (t) => LIGHT[t] ?? '', raf: () => 0, cancelRaf: () => {}, mountSignIn });
+    const $ = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
+    return { root, app, $ };
+  }
+
+  it('shows the editor with the starter bot, the opponents, maps, seed and Run, signed out', () => {
+    const { $, root } = page();
+    expect($<HTMLTextAreaElement>('#bot-source').value).toBe(STARTER_BOT);
+    expect(STARTER_BOT).toMatch(/function onTick\(view, api\)/);
+    // Every api call is explained in the comment just above it (or beside it, for the ideas at the end).
+    const lines = STARTER_BOT.split('\n');
+    for (const name of ['move', 'attack', 'attackMove', 'mine', 'build', 'train', 'random', 'log']) {
+      const explained = lines.some((l) => l.includes(`// api.${name}(`));
+      expect(explained, name).toBe(true);
+    }
+    lines.forEach((l, i) => {
+      if (/^\s*api\.\w+\(/.test(l)) expect(lines[i - 1], l).toMatch(/^\s*\/\/ api\./);
+    });
+    expect([...$<HTMLSelectElement>('#opponent').options].map((o) => o.value)).toEqual(['idle', 'rusher', 'turtler']);
+    expect($<HTMLSelectElement>('#opponent').value).toBe('rusher');
+    expect([...$<HTMLSelectElement>('#map').options].map((o) => o.value)).toEqual(['open-field', 'corridor']);
+    expect($<HTMLButtonElement>('#run').textContent).toBe('Run');
+    expect(root.querySelector('header hw-theme-toggle + #signin')).not.toBeNull();
+    expect($('#signin').textContent).toBe('Sign-in is off in this preview.');
+    expect(root.textContent).toContain(EMPTY_TEXT);
+  });
+
+  it('mounts sign-in in the top bar when the build has it', () => {
+    const mount = vi.fn((el: HTMLElement) => el.append('Sign in with Google'));
+    const { $ } = page(nodeRunner, mount);
+    expect(mount).toHaveBeenCalledWith($('#signin'));
+    expect($('#signin').textContent).toBe('Sign in with Google');
+  });
+
+  it('runs the starter bot and shows the finished match, the result and an empty console', async () => {
+    const { app, $, root } = page();
+    const run = app.run();
+    expect(root.textContent).toContain(RUNNING_TEXT);
+    expect($<HTMLButtonElement>('#run').disabled).toBe(true);
+    await run;
+    expect(app.viewer.mode).toBe('replay');
+    expect($('#result').hidden).toBe(false);
+    expect($('#result').textContent).toMatch(/wins|draw/);
+    expect($<HTMLButtonElement>('#run').disabled).toBe(false);
+    expect($('.console-empty').hidden).toBe(false);
+  });
+
+  it('shows a syntax error with its line under the editor, and no match starts (AC-13)', async () => {
+    const { app, $ } = page();
+    app.editor.value = 'function onTick(view, api) {\n  var = 1;\n}';
+    await app.run();
+    expect($('#editor-error').hidden).toBe(false);
+    expect($('#editor-error').textContent).toMatch(/^Line 2: SyntaxError/);
+    expect(app.editor.getAttribute('aria-invalid')).toBe('true');
+    expect(app.viewer.mode).toBe('error');
+    expect($('#result').hidden).toBe(true);
+    // Fixing it and running again clears the message.
+    app.editor.value = 'function onTick() {}';
+    $<HTMLSelectElement>('#opponent').value = 'idle';
+    await app.run();
+    expect($('#editor-error').hidden).toBe(true);
+    expect(app.editor.hasAttribute('aria-invalid')).toBe(false);
+  });
+
+  it('puts a throw at tick T in the bot console, and the match goes on (AC-13)', async () => {
+    const { app, $ } = page();
+    app.editor.value = 'function onTick(view) {\n  if (view.tick === 7) throw new Error("oops");\n}';
+    $<HTMLSelectElement>('#opponent').value = 'idle';
+    $<HTMLInputElement>('#seed').value = '3';
+    await app.run();
+    expect(app.viewer.mode).toBe('replay');
+    expect([...$('#bot-console').children].map((li) => li.textContent)).toEqual(['Tick 7: Error: oops (line 2)']);
+    expect($('.console-empty').hidden).toBe(true);
+    expect($('#result').textContent).toContain('Your bot threw an error on 1 tick;');
+    expect(app.viewer.shownReplay?.seed).toBe(3);
+  });
+
+  it('shows "Bot used its whole time budget on N ticks" and the forfeit for a looping bot (AC-11)', async () => {
+    const { app, $ } = page();
+    app.editor.value = 'function onTick() { for (;;) {} }';
+    await app.run();
+    expect($('#result').textContent).toContain(`Bot used its whole time budget on ${RULES.overBudgetForfeitTicks} ticks`);
+    expect($('#result').textContent).toContain('forfeits');
+  });
+
+  it('shows the forfeit for a bot that runs out of memory (AC-12)', async () => {
+    const { app, $ } = page();
+    app.editor.value = 'var k = []; function onTick() { k.push(new ArrayBuffer(1 << 20)); }';
+    await app.run();
+    expect($('#result').textContent).toContain('Your bot ran out of memory (16 MB)');
+  });
+
+  it('cleans the seed to a whole number from 1 to 999999', async () => {
+    const seen: number[] = [];
+    const runMatch: RunMatch = (req) => {
+      seen.push(req.seed);
+      return { done: Promise.resolve({ type: 'failed', message: 'x' } as RunResult), cancel: () => {} };
+    };
+    const { app, $ } = page(runMatch);
+    for (const v of ['0', '12.7', '5000000', 'abc', '-3']) {
+      $<HTMLInputElement>('#seed').value = v;
+      await app.run();
+    }
+    expect(seen).toEqual([1, 12, 999999, 1, 1]);
+  });
+
+  it('Cancel stops the run and says so; Run again starts a new one (AC-20)', async () => {
+    let cancels = 0;
+    const runs: ((r: RunResult | { type: 'cancelled' }) => void)[] = [];
+    const runMatch: RunMatch = () => {
+      let settle!: (r: RunResult | { type: 'cancelled' }) => void;
+      const done = new Promise<RunResult | { type: 'cancelled' }>((r) => (settle = r));
+      runs.push(settle);
+      return {
+        done,
+        cancel: () => {
+          cancels++;
+          settle({ type: 'cancelled' });
+        },
+      };
+    };
+    const { app, root } = page(runMatch);
+    const run = app.run();
+    const cancel = [...root.querySelectorAll('button')].find((b) => b.textContent === 'Cancel') as HTMLButtonElement;
+    cancel.click();
+    await run;
+    expect(cancels).toBe(1);
+    expect(root.textContent).toContain('Match cancelled.');
+    expect(app.viewer.mode).toBe('empty');
+
+    // A failure offers Run again, which runs again.
+    const second = app.run();
+    runs[1]({ type: 'failed', message: 'The sandbox could not start in this browser.' });
+    await second;
+    expect(app.viewer.mode).toBe('error');
+    const again = [...root.querySelectorAll('button')].find((b) => b.textContent === 'Run again') as HTMLButtonElement;
+    again.click();
+    expect(runs.length).toBe(3);
+    expect(app.viewer.mode).toBe('running');
+    // A new run cancels the one still going, and the old answer is ignored.
+    const fourth = app.run();
+    expect(cancels).toBe(2);
+    runs[3]({ type: 'failed', message: 'later' });
+    await fourth;
+    expect(root.textContent).toContain('later');
+  });
+
+  it('says so when the house bot cannot start or the replay will not load', async () => {
+    const answers: RunResult[] = [
+      { type: 'load-error', side: 'b', status: 'error', error: { message: 'Error: x', line: null } },
+      { type: 'replay', replay: { ...rusherReplay, rulesSha256: 'other' } },
+      { type: 'replay', replay: { ...rusherReplay, v: 2 } as unknown as Replay },
+    ];
+    const runMatch: RunMatch = () => ({ done: Promise.resolve(answers.shift() as RunResult), cancel: () => {} });
+    const { app, root } = page(runMatch);
+    await app.run();
+    expect(root.textContent).toContain('The house bot could not start: Error: x');
+    await app.run();
+    expect(root.textContent).toContain('This replay was made with other rules');
+    await app.run();
+    expect(root.textContent).toContain('The replay could not be read.');
+  });
+});
+
+describe('the worker runner and the worker code', () => {
+  class FakeWorker implements WorkerLike {
+    posted: unknown[] = [];
+    terminated = false;
+    onmessage: ((e: MessageEvent<RunAnswer>) => void) | null = null;
+    onerror: ((e: ErrorEvent) => void) | null = null;
+    postMessage(m: unknown) {
+      this.posted.push(m);
+    }
+    terminate() {
+      this.terminated = true;
+    }
+    send(a: RunAnswer) {
+      this.onmessage?.({ data: a } as MessageEvent<RunAnswer>);
+    }
+  }
+
+  it('starts a worker per run, passes progress, and ends the worker with the answer', async () => {
+    const workers: FakeWorker[] = [];
+    const run = workerRunner(() => {
+      const w = new FakeWorker();
+      workers.push(w);
+      return w;
+    });
+    const progress: number[] = [];
+    const h = run({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' }, (t) => progress.push(t));
+    expect(workers[0].posted).toEqual([{ type: 'run', mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' }]);
+    workers[0].send({ type: 'progress', tick: 100 });
+    workers[0].send({ type: 'failed', message: 'x' });
+    expect(await h.done).toEqual({ type: 'failed', message: 'x' });
+    expect(progress).toEqual([100]);
+    expect(workers[0].terminated).toBe(true);
+    run({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
+    expect(workers.length).toBe(2);
+  });
+
+  it('cancel ends the worker; a worker error or a worker that cannot start is a plain failure', async () => {
+    const w = new FakeWorker();
+    const h = workerRunner(() => w)({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
+    h.cancel();
+    expect(await h.done).toEqual({ type: 'cancelled' });
+    expect(w.terminated).toBe(true);
+
+    const w2 = new FakeWorker();
+    const h2 = workerRunner(() => w2)({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
+    const preventDefault = vi.fn();
+    w2.onerror?.({ preventDefault } as unknown as ErrorEvent);
+    expect(await h2.done).toEqual({ type: 'failed', message: 'The sandbox could not start in this browser.' });
+    expect(preventDefault).toHaveBeenCalled();
+
+    const h3 = workerRunner(() => {
+      throw new Error('no workers');
+    })({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
+    expect(await h3.done).toEqual({ type: 'failed', message: 'The sandbox could not start in this browser.' });
+  });
+
+  it('runRequest plays the visitor as side A, posts progress, and refuses an unknown opponent', async () => {
+    const posted: RunAnswer[] = [];
+    const r = await runRequest(factory, { type: 'run', mapId: 'open-field', seed: 1, source: bot('function onTick() {}').source, opponent: 'rusher' }, (a) => posted.push(a));
+    expect(r.type).toBe('replay');
+    if (r.type === 'replay') {
+      expect(r.replay.a).toMatchObject({ name: 'Your bot', house: null });
+      expect(r.replay.b).toMatchObject({ name: 'Rusher', house: 'rusher' });
+    }
+    expect(posted.length).toBeGreaterThan(0);
+    expect(posted.every((p) => p.type === 'progress' && p.tick % 100 === 0)).toBe(true);
+    expect(await runRequest(factory, { type: 'run', mapId: 'open-field', seed: 1, source: '', opponent: 'nobody' })).toEqual({ type: 'failed', message: 'That opponent does not exist.' });
+    const broken = await runRequest(async () => {
+      throw new Error('no memory');
+    }, { type: 'run', mapId: 'open-field', seed: 1, source: '', opponent: 'idle' });
+    expect(broken).toEqual({ type: 'failed', message: 'The sandbox could not run the match: no memory' });
+    const bad = await runRequest(factory, { type: 'run', mapId: 'open-field', seed: 1, source: 'function onTick( {', opponent: 'idle' });
+    expect(bad).toMatchObject({ type: 'load-error', side: 'a', status: 'syntax' });
+  });
+});
