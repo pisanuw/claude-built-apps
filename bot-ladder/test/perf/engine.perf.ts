@@ -78,8 +78,14 @@ describe('AC-8: the engine scales with the match length', () => {
 
   it('times the longest house match too (Turtler against Turtler on Corridor)', () => {
     const short = best(3, () => run('turtler', 'turtler', 'corridor', 1000).ms);
-    const whole = run('turtler', 'turtler', 'corridor', RULES.tickCap);
-    console.log(`AC-8: Turtler v Turtler, Corridor: 1000 ticks ${short.toFixed(1)} ms, the whole match (${whole.state.tick} ticks) ${whole.ms.toFixed(1)} ms`);
-    expect(whole.ms / short).toBeLessThanOrEqual(4 * (whole.state.tick / 3000) + 1);
+    // The best of three for both sizes, as above, so one slow run of the whole match does not decide it.
+    let ticks = 0;
+    const wholeMs = best(3, () => {
+      const r = run('turtler', 'turtler', 'corridor', RULES.tickCap);
+      ticks = r.state.tick;
+      return r.ms;
+    });
+    console.log(`AC-8: Turtler v Turtler, Corridor: 1000 ticks ${short.toFixed(1)} ms, the whole match (${ticks} ticks) ${wholeMs.toFixed(1)} ms`);
+    expect(wholeMs / short).toBeLessThanOrEqual(4 * (ticks / 3000) + 1);
   });
 });

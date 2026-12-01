@@ -4,7 +4,7 @@
  * commands per tick and the result. Re-simulating it reproduces the result and
  * the final state hash; when it does not, the replay was made with other rules.
  */
-import { cloneState, forfeit, newGame, SIDE_NAMES, stateHash, step, type Command, type GameState, type Result, type Side, type SideName } from './engine.ts';
+import { cloneState, forfeit, forfeitBoth, newGame, SIDE_NAMES, stateHash, step, type Command, type GameState, type Result, type Side, type SideName } from './engine.ts';
 import { getMap } from './maps/index.ts';
 import { RULES_TEXT } from './rules.ts';
 import { sha256 } from './sha256.ts';
@@ -94,7 +94,10 @@ function advance(s: GameState, t: ReplayTick | undefined): void {
 }
 
 function applyForfeit(s: GameState, r: MatchResult): void {
-  if (!s.result && r.forfeit) forfeit(s, SIDE_NAMES.indexOf(r.forfeit) as Side, r.forfeitReason ?? 'fuel');
+  if (s.result || !r.forfeit) return;
+  const why = r.forfeitReason ?? 'fuel';
+  if (r.forfeit === 'both') forfeitBoth(s, [why, why]);
+  else if (SIDE_NAMES.includes(r.forfeit)) forfeit(s, SIDE_NAMES.indexOf(r.forfeit) as Side, why);
 }
 
 function isReplay(v: unknown): v is Replay {
@@ -119,7 +122,7 @@ export function resimulate(replay: unknown): Resimulated {
   const snapshots: GameState[] = [cloneState(s)];
   const byTick = new Map<number, ReplayTick>();
   for (const t of replay.ticks) {
-    if (!Array.isArray(t) || !Number.isInteger(t[0]) || byTick.has(t[0])) return { ok: false, reason: 'format', message: 'This replay is damaged.' };
+    if (!Array.isArray(t) || !Number.isInteger(t[0]) || !Array.isArray(t[1]) || !Array.isArray(t[2]) || byTick.has(t[0])) return { ok: false, reason: 'format', message: 'This replay is damaged.' };
     byTick.set(t[0], t);
   }
   const end = replay.result.ticks;

@@ -136,6 +136,8 @@ button.primary { background: var(--accent); color: var(--on-accent); border-colo
 .result p { margin: 0.25rem 0; }
 .console { margin: 0; padding-left: 1.5rem; max-height: 12rem; overflow: auto; font: 0.875rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 .console-empty { color: var(--muted); margin: 0; }
+.console .console-error { color: var(--error); }
+.console .console-note { color: var(--muted); list-style: none; }
 
 /* The sign-in bar and panel in the page's theme: Google's Light or Dark button values as tokens, the panel on
    the page's surface. The template's own styles (src/lib/signin-styles.ts) come first, so these win. */

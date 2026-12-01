@@ -4,7 +4,8 @@
  * spike chose (AC-39 (h)): no BigInt, no code from strings, a sort that uses fuel.
  */
 import { describe, expect, it } from 'vitest';
-import { BotSandbox, findBigIntLiteral, MAX_ANSWER_CHARS, RULE_LIMITS, RULES } from '../src/core/index.ts';
+import { BotSandbox, findBigIntLiteral, MAX_ANSWER_CHARS, NO_ON_TICK, RULE_LIMITS, RULES } from '../src/core/index.ts';
+import { STARTER_BOT } from '../src/ui/starter.ts';
 import { bot, factory, house, play, replayOf, rng } from './helpers.ts';
 
 /** The globals a bot may reach: `onTick` (its own) and the plain JavaScript built-ins, less the ones taken out. */
@@ -50,8 +51,7 @@ describe('AC-10: what a bot can reach', () => {
     value(sb, 'var got = "pending"; import("fs").then(function () { got = "loaded"; }, function (e) { got = String(e); }); 0');
     expect(value(sb, 'got')).toMatch(/could not load module 'fs'/);
     const loaded = BotSandbox.load(await factory(), "import fs from 'fs';\nfunction onTick() {}", { seed: 1, side: 0, info: {} });
-    expect(loaded.ok).toBe(false);
-    if (!loaded.ok) expect(loaded.error.message).toMatch(/could not load module 'fs'/);
+    expect(loaded).toMatchObject({ ok: false, status: 'syntax', error: { line: 1 } });
     sb.dispose();
   });
 
@@ -297,5 +297,186 @@ describe('AC-13: errors', () => {
   it('names what a bot threw when it is not an Error', async () => {
     const replay = await replayOf(bot('function onTick(view) { if (view.tick === 2) throw "plain"; if (view.tick === 3) throw 42; }'), house('idle'));
     expect(replay.errors?.map((e) => e[2])).toEqual(['The bot threw "plain"', 'The bot threw 42']);
+  });
+});
+
+describe('code review, milestone 1, round 1', () => {
+  const status = async (src: string, view = '{}') => {
+    const sb = await sandbox(src);
+    const r = sb.tick(view);
+    sb.dispose();
+    return r;
+  };
+
+  describe('R1.1-4: a built-in that walks an array-like spends fuel in proportion to its length', () => {
+    for (const [what, src] of [
+      ['includes on { length: 2 ** 53 - 1 }', 'function onTick() { Array.prototype.includes.call({ length: 9007199254740991 }, 1); }'],
+      ['indexOf on { length: 3e6 }', 'function onTick() { Array.prototype.indexOf.call({ length: 3e6 }, 1); }'],
+      ['a sparse real array', 'var a = []; a.length = 30000000; function onTick() { a.indexOf(1); }'],
+      ['an 8 MB typed array', 'var t = new Uint8Array(8 * 1048576); function onTick() { t.indexOf(1); t.lastIndexOf(1); }'],
+      ['Reflect.apply', 'function onTick() { Reflect.apply(Array.prototype.includes, { length: 1e15 }, [1]); }'],
+      ['forEach over holes, whose callback never runs', 'function onTick() { Array.prototype.forEach.call({ length: 1e15 }, function () {}); }'],
+      ['join', 'function onTick() { Array.prototype.join.call({ length: 1e9 }); }'],
+      ['concat of a long array-like argument', 'var a = []; a.length = 3e7; function onTick() { [].concat(a, a); }'],
+      ['a Set built from a sparse array', 'var a = []; a.length = 3e7; function onTick() { new Set(a); }'],
+      ['a Set built from a long string', 'var s = "ab".repeat(2000000); function onTick() { new Set(s); }'],
+    ] as const) {
+      it(`stops ${what}`, async () => {
+        const r = await status(src);
+        expect(r.status, what).toBe('fuel');
+        expect(r.fuel).toBeLessThanOrEqual(RULES.fuelPerTick + 1);
+      });
+    }
+
+    it('the looping bot of the review is over budget, and forfeits after 100 ticks', async () => {
+      const replay = await replayOf(bot('function onTick() { Array.prototype.includes.call({ length: 9007199254740991 }, 1); }'), house('idle'));
+      expect(replay.result).toMatchObject({ winner: 'b', reason: 'forfeit', forfeit: 'a', forfeitReason: 'fuel' });
+      expect(replay.result.overBudget[0]).toBe(RULES.overBudgetForfeitTicks);
+    });
+
+    it('small arrays work as before, with the same answers, within the budget', async () => {
+      const sb = await sandbox('function onTick(view) { var a = []; for (var i = 0; i < 1000; i++) a.push(i); out = [a.indexOf(999), a.includes(500), [3, 1, 2].indexOf(1), view.units.includes(view.units[1]), a.slice(-2).join("-")]; } var out;');
+      const r = sb.tick(JSON.stringify({ units: [{ id: 1 }, { id: 2 }] }));
+      expect(r.status).toBe('ok');
+      expect(r.fuel).toBeLessThanOrEqual(1);
+      expect(value(sb, 'out')).toEqual([999, true, 1, true, '998-999']);
+      sb.dispose();
+    });
+
+    it('keeps every wrapped method\'s results and name', async () => {
+      const sb = await sandbox();
+      const cases: [string, unknown][] = [
+        ['[1, NaN].includes(NaN)', true],
+        ['[1, NaN].indexOf(NaN)', -1],
+        ['[1, [2, [3]]].flat(2)', [1, 2, 3]],
+        ['[1, 2].flatMap(function (x) { return [x, x]; })', [1, 1, 2, 2]],
+        ['[1, 2, 3].reverse()', [3, 2, 1]],
+        ['[1, 2, 3].fill(0, 1)', [1, 0, 0]],
+        ['[1, 2].concat([3], 4)', [1, 2, 3, 4]],
+        ['[1, 2, 3].splice(1, 1)', [2]],
+        ['[1, 2, 3].with(0, 9)', [9, 2, 3]],
+        ['[1, 2, 3].map(function (x) { return x * 2; }).filter(function (x) { return x > 2; })', [4, 6]],
+        ['[1, 2, 3].reduce(function (a, b) { return a + b; }, 0)', 6],
+        ['String([1, 2, 3])', '1,2,3'],
+        ['Array.from(new Int8Array([1, 2, 3]).map(function (x) { return -x; }))', [-1, -2, -3]],
+        ['(function () { var t = new Uint8Array(4); t.set([1, 2], 1); return Array.from(t); })()', [0, 1, 2, 0]],
+        ['Array.from(new Set([1, 1, 2]))', [1, 2]],
+        ['(function () { var n = 0; for (var x of [1, 2, 3]) n += x; for (var c of "ab") n += c.length; return n; })()', 8],
+        ['[[].indexOf.name, [].concat.name, new Uint8Array(1).fill.name, [][Symbol.iterator]().next.name]', ['indexOf', 'concat', 'fill', 'next']],
+        ['Array.prototype.slice.call({ length: 2, 0: "a", 1: "b" })', ['a', 'b']],
+        ['(function () { try { Array.prototype.indexOf.call(null, 1); } catch (e) { return e.name; } })()', 'TypeError'],
+      ];
+      for (const [code, want] of cases) expect(value(sb, code), code).toEqual(want);
+      sb.dispose();
+    });
+
+    it('charges the same fuel on two runs', async () => {
+      const src = 'var a = []; a.length = 30000; var n = 0; function onTick() { a.indexOf(1); for (;;) n++; }';
+      const counts: unknown[] = [];
+      for (let i = 0; i < 2; i++) {
+        const sb = await sandbox(src);
+        sb.tick('{}');
+        counts.push(value(sb, 'n'));
+        sb.dispose();
+      }
+      expect(counts[1]).toBe(counts[0]);
+      // The scan's cost shows: fewer loop turns are left than for the same bot without it.
+      const plain = await sandbox('var n = 0; function onTick() { for (;;) n++; }');
+      plain.tick('{}');
+      expect(value(plain, 'n') as number).toBeGreaterThan(counts[0] as number);
+      plain.dispose();
+    });
+  });
+
+  describe('R1.1-5: a source is always a script, and must define onTick', () => {
+    const load = async (src: string) => BotSandbox.load(await factory(), src, { seed: 1, side: 0, info: {} });
+    for (const [what, src, line] of [
+      ['export function onTick', 'export function onTick(view, api) {}', 1],
+      ['export default', 'export default function onTick(view, api) {}', 1],
+      ['export { onTick }', 'function onTick(view, api) {}\nexport { onTick };', 2],
+      ['a comment before export', '// my bot\nexport function onTick(view, api) {}', 2],
+      ['import first', "import x from 'fs';\nfunction onTick() {}", 1],
+    ] as const) {
+      it(`refuses ${what} as a syntax error with its line`, async () => {
+        const l = await load(src);
+        expect(l).toMatchObject({ ok: false, status: 'syntax', error: { line } });
+        if (!l.ok) expect(l.error.message).toMatch(/^SyntaxError/);
+      });
+    }
+    for (const [what, src] of [
+      ['no onTick at all', 'var x = 1;'],
+      ['a misspelt onTick', 'function onTik(view, api) {}'],
+      ['an onTick that is not a function', 'var onTick = 5;'],
+    ] as const) {
+      it(`refuses ${what}: "${NO_ON_TICK.slice(0, 32)}..."`, async () => {
+        expect(await load(src)).toMatchObject({ ok: false, status: 'error', error: { message: NO_ON_TICK, line: null } });
+      });
+    }
+    it('and through a match: no match starts', async () => {
+      expect(await play(bot('export function onTick(view, api) {}'), house('idle'))).toMatchObject({ kind: 'load-error', side: 0, status: 'syntax' });
+    });
+    for (const [what, src] of [
+      ['the starter bot', STARTER_BOT],
+      ['a bot with only onTick', 'function onTick(view, api) {}'],
+      ['onStart and onTick', 'var s; function onStart(i) { s = i; } function onTick(view, api) {}'],
+      ['onTick as a let', 'let onTick = function (view, api) {};'],
+      ['onTick as a const arrow', 'const onTick = (view, api) => {};'],
+      ['Idle', house('idle').source],
+    ] as const) {
+      it(`loads ${what}`, async () => {
+        const l = await load(src);
+        expect(l.ok, what).toBe(true);
+        if (l.ok) {
+          expect(l.sandbox.tick(JSON.stringify({ tick: 0, ore: 0, supply: { used: 0, max: 0 }, units: [], buildings: [], enemies: [], nodes: [] })).status).toBe('ok');
+          l.sandbox.dispose();
+        }
+      });
+    }
+  });
+
+  describe('R1.1-8: a thrown value is read inside the interpreter', () => {
+    const errorsOver = async (src: string, n: number) => {
+      const sb = await sandbox(src);
+      const t0 = performance.now();
+      let last = null as ReturnType<BotSandbox['tick']> | null;
+      for (let i = 0; i < n; i++) last = sb.tick('{}');
+      const ms = performance.now() - t0;
+      sb.dispose();
+      return { ms, last: last! };
+    };
+
+    it('a thrown object with megabytes of text costs about what a small error costs, and its text is cut', async () => {
+      const small = await errorsOver("function onTick() { throw new Error('x'); }", 30);
+      const huge = await errorsOver("var s = 'y'.repeat(6 * 1048576); var e = { name: s, message: s, stack: s }; function onTick() { throw e; }", 30);
+      expect(huge.last.status).toBe('error');
+      expect(huge.last.error?.message.length).toBeLessThanOrEqual(300);
+      expect(huge.last.error?.message.startsWith('y'.repeat(100) + ': ')).toBe(true);
+      expect(small.last.error).toEqual({ message: 'Error: x', line: 1 });
+      // Before the change the huge one took about 94 ms a call, hundreds of times the small one.
+      expect(huge.ms).toBeLessThan(small.ms * 20 + 60);
+    });
+
+    it('another form: a thrown long string, and a throw at load', async () => {
+      const r = await errorsOver("var s = 'z'.repeat(6 * 1048576); function onTick() { throw s; }", 3);
+      expect(r.last.error?.message).toBe(`The bot threw ${JSON.stringify('z'.repeat(200))}`);
+      const l = BotSandbox.load(await factory(), "var s = 'q'.repeat(6 * 1048576); throw { name: s, message: s };", { seed: 1, side: 0, info: {} });
+      expect(l).toMatchObject({ ok: false, status: 'error', error: { message: 'Error: ' } });
+      const l2 = BotSandbox.load(await factory(), "throw 'q'.repeat(6 * 1048576);", { seed: 1, side: 0, info: {} });
+      expect(l2).toMatchObject({ ok: false, status: 'error', error: { message: 'The bot threw a long string.' } });
+    });
+
+    it('a getter on the thrown value that throws again is still an error, not a crash', async () => {
+      const r = await status('function onTick() { throw { get name() { throw 1; } }; }');
+      expect(r).toMatchObject({ status: 'error', error: { message: 'The bot threw an error.', line: null } });
+    });
+  });
+
+  describe('R1.1-13: the log lines of a tick that throws or runs out of fuel are kept', () => {
+    it('keeps the lines before a throw and before the fuel ran out, and counts only lines delivered', async () => {
+      const replay = await replayOf(bot('function onTick(view, api) {\n  if (view.tick === 2) { api.log("about to throw"); throw new Error("boom"); }\n  if (view.tick === 3) { api.log("about to loop"); for (;;) {} }\n  if (view.tick === 4) api.log("ordinary");\n}'), house('idle'), 'open-field', 1);
+      expect(replay.logs?.filter(([, side]) => side === 'a')).toEqual([[2, 'a', 'about to throw'], [3, 'a', 'about to loop'], [4, 'a', 'ordinary']]);
+      expect(replay.errors).toEqual([[2, 'a', 'Error: boom', 2]]);
+      expect(replay.result.overBudget).toEqual([1, 0]);
+    });
   });
 });

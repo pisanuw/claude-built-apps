@@ -5,7 +5,7 @@
  * replays and of the spammer's.
  */
 import { describe, expect, it } from 'vitest';
-import { houseBot, replayHash, replayText, resimulate, rulesSha256, sha256, SNAPSHOT_EVERY, stateHash, type Replay } from '../src/core/index.ts';
+import { houseBot, replayHash, replayText, resimulate, RULES, rulesSha256, sha256, SNAPSHOT_EVERY, stateHash, type Replay } from '../src/core/index.ts';
 import { SPAMMER } from './fixtures/spammer.ts';
 import { bot, house, replayOf } from './helpers.ts';
 
@@ -116,4 +116,37 @@ describe('AC-6: the replay format', () => {
     expect(r.ticks.length).toBe(3000);
     expect(size).toBeGreaterThan(100 * 1024);
   }, 60_000);
+});
+
+describe('code review, milestone 1, round 1', () => {
+  const looper = bot('function onTick() { for (;;) {} }', 'Looper');
+  const hog = bot('var k = []; function onTick(view) { if (view.tick === 99) for (;;) k.push(new ArrayBuffer(1 << 20)); }', 'Hog');
+
+  it('R1.1-12: two bots that reach the 100th over-budget tick together draw, whichever is called first', async () => {
+    const r = await replayOf(looper, { ...looper, name: 'Looper 2' });
+    expect(r.result).toMatchObject({ winner: 'draw', reason: 'forfeit', forfeit: 'both', forfeitReason: 'fuel', ticks: RULES.overBudgetForfeitTicks - 1 });
+    expect(r.result.overBudget).toEqual([RULES.overBudgetForfeitTicks, RULES.overBudgetForfeitTicks]);
+    const sim = resimulate(r);
+    expect(sim.ok).toBe(true);
+    if (sim.ok) expect(sim.states.at(r.result.ticks).result).toMatchObject({ winner: 'draw', forfeit: 'both' });
+  });
+
+  it('one bot over budget alone still loses to the other, on either side', async () => {
+    expect((await replayOf(looper, house('idle'))).result).toMatchObject({ winner: 'b', forfeit: 'a' });
+    expect((await replayOf(house('idle'), looper)).result).toMatchObject({ winner: 'a', forfeit: 'b' });
+  });
+
+  it('another form: one bot out of memory and the other at its 100th over-budget tick on the same tick also draw', async () => {
+    const r = await replayOf(hog, looper);
+    expect(r.result).toMatchObject({ winner: 'draw', reason: 'forfeit', forfeit: 'both', forfeitReason: 'memory', ticks: 99 });
+    expect(resimulate(r).ok).toBe(true);
+  });
+
+  it('R1.1-14 (1): a damaged replay whose tick holds no command lists answers "format", not a thrown error', async () => {
+    const good = await replayOf(house('rusher'), house('idle'), 'open-field', 2);
+    for (const bad of [[3, null, []], [3, [], 'x'], [3]]) {
+      expect(resimulate({ ...good, ticks: [bad as never, ...good.ticks] })).toMatchObject({ ok: false, reason: 'format' });
+    }
+    expect(resimulate(good).ok).toBe(true);
+  });
 });

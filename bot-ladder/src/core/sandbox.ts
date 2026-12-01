@@ -71,6 +71,9 @@ export type BotModule = QuickJSWASMModule & { refusedGrowths?: () => number };
 /** Makes a fresh QuickJS module with its own capped WebAssembly memory: one for each sandbox. */
 export type QuickJSFactory = () => Promise<BotModule>;
 
+/** The load error of a source that defines no global onTick function (a module's export is not global). */
+export const NO_ON_TICK = 'Your bot has no onTick function: write function onTick(view, api) { ... } at the top level of the source.';
+
 /** The file name the bot's source is evaluated under, so errors name their line. */
 const BOT_FILE = 'bot.js';
 /** A call's JSON answer longer than this is treated as an error before it is parsed (the host's input cap). */
@@ -86,6 +89,8 @@ export const MAX_ANSWER_CHARS = 262_144;
  * objects here, which cost 40% of a call's overhead (build/DECISIONS.md).
  */
 const MEMORY_PROBE_BYTES = 65_536;
+/** The built-ins that walk an array spend one step of an empty loop for this many elements (D-16). */
+export const FUEL_SCAN = 8;
 
 /**
  * BigInt literals (`10n`, `0x1fn`): refused at load, since one BigInt operation
@@ -119,6 +124,7 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   'use strict';
   var G = globalThis;
   var parse = JSON.parse, stringify = JSON.stringify, imul = Math.imul, AB = ArrayBuffer, Str = String;
+  var rapply = Reflect.apply, sliceS = String.prototype.slice, indexS = String.prototype.indexOf, pInt = parseInt, defProp = Object.defineProperty;
   var RealDate = G.Date, dateUTC = RealDate.UTC, realParse = RealDate.parse;
   var zoned = /(?:Z|[+-]\\d\\d:?\\d\\d)$/;
   function safeParse(s) { s = Str(s); return zoned.test(s) ? realParse(s) : NaN; }
@@ -191,7 +197,64 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   Object.defineProperty(TP, 'sort', { value: typedSort, writable: true, configurable: true });
   if (TP.toSorted) Object.defineProperty(TP, 'toSorted', { value: function toSorted(cmp) { return typedSort.call(this.slice(), cmp); }, writable: true, configurable: true });
 
+  // The built-ins that walk their receiver in native code use no fuel of their own, and an array-like's
+  // length costs no memory ({ length: 2 ** 53 }), so each first spends fuel in proportion to the length:
+  // one step of an empty loop for every ${FUEL_SCAN} elements (build/DECISIONS.md, D-16).
+  var MAX_LENGTH = 9007199254740991;
+  function spend(n) {
+    if (!(n > 0)) return;
+    if (n > MAX_LENGTH) n = MAX_LENGTH;
+    for (var i = 0; i < n; i += ${FUEL_SCAN}) {}
+  }
+  function lengthOf(o) {
+    if (o === null || o === undefined) return 0;
+    var n = +Object(o).length;
+    return n === n ? n : 0;
+  }
+  function argLengths(args) {
+    var n = 0;
+    for (var i = 0; i < args.length; i++) if (args[i] !== null && typeof args[i] === 'object') n += lengthOf(args[i]);
+    return n;
+  }
+  function charged(proto, names, extra) {
+    names.forEach(function (k) {
+      var f = proto[k];
+      if (typeof f !== 'function') return;
+      var w = { [k]: function () { spend(lengthOf(this) + (extra ? extra(arguments) : 0)); return rapply(f, this, arguments); } }[k];
+      defProp(proto, k, { value: w, writable: true, configurable: true });
+    });
+  }
+  var WALKERS = ['copyWithin', 'every', 'fill', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'forEach', 'includes', 'indexOf',
+    'join', 'lastIndexOf', 'map', 'reduce', 'reduceRight', 'reverse', 'slice', 'some', 'toLocaleString', 'toReversed', 'with'];
+  charged(AP, WALKERS.concat(['flat', 'flatMap', 'shift', 'splice', 'toSpliced', 'unshift']));
+  charged(AP, ['concat'], argLengths);
+  charged(TP, WALKERS);
+  charged(TP, ['set'], argLengths);
+  // A native loop that takes an iterator (new Set(xs), Array.from(xs)) calls its next method: make each step a call of a JavaScript function, which uses fuel.
+  [Object.getPrototypeOf([][Symbol.iterator]()), Object.getPrototypeOf(''[Symbol.iterator]())].forEach(function (IP) {
+    var nextF = IP.next;
+    defProp(IP, 'next', { value: function next() { return rapply(nextF, this, arguments); }, writable: true, configurable: true });
+  });
+
   var out = [], logs = [], logCount = 0;
+  function cut(v, n) { return v.length > n ? rapply(sliceS, v, [0, n]) : v; }
+  /** A thrown value as [message, line], read here so a huge string is never copied out of the interpreter. */
+  function describe(e) {
+    try {
+      if (e === null || (typeof e !== 'object' && typeof e !== 'function')) {
+        return [typeof e === 'string' ? 'The bot threw ' + stringify(cut(e, 200)) : cut('The bot threw ' + Str(e), 214), null];
+      }
+      var name = e.name, message = e.message, stack = e.stack, line = null;
+      if (typeof stack === 'string') {
+        stack = cut(stack, 4000);
+        var at = rapply(indexS, stack, ['${BOT_FILE}:']);
+        if (at >= 0) { line = pInt(rapply(sliceS, stack, [at + ${BOT_FILE.length + 1}]), 10); if (line !== line) line = null; }
+      }
+      return [cut((typeof name === 'string' ? cut(name, 100) : 'Error') + ': ' + (typeof message === 'string' ? cut(message, 300) : ''), 300), line];
+    } catch (x) {
+      return ['The bot threw an error.', null];
+    }
+  }
   var rng = (${seed >>> 0} ^ ${side === 0 ? 0x85ebca6b : 0x9e3779b9}) >>> 0;
   function next() { rng = (rng + 0x6d2b79f5) >>> 0; var t = rng; t = imul(t ^ (t >>> 15), t | 1); t ^= t + imul(t ^ (t >>> 7), t | 61); return (t ^ (t >>> 14)) >>> 0; }
   function fmt(v) { if (typeof v === 'string') return v; try { var s = stringify(v); return s === undefined ? Str(v) : s; } catch (e) { return Str(v); } }
@@ -206,12 +269,20 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
         logCount++;
       }
   });
+  // kind 0: load (onStart); 1: a tick; 2: the log lines of the call that ran out of fuel.
   return function run(kind, json) {
+    if (kind === 2) return stringify([[], logs, logCount > ${limits.logLinesPerMatch}]);
     out = []; logs = [];
-    var arg = parse(json);
-    if (kind === 0) { if (typeof onStart === 'function') onStart(arg); }
-    else if (typeof onTick === 'function') onTick(arg, api);
+    var arg = parse(json), failed = null;
+    if (kind === 0 && typeof onTick !== 'function') return 'N';
+    try {
+      if (kind === 0) { if (typeof onStart === 'function') onStart(arg); }
+      else onTick(arg, api);
+    } catch (e) {
+      failed = describe(e);
+    }
     try { new AB(${MEMORY_PROBE_BYTES}); } catch (e) { return 'M'; }
+    if (failed) return stringify([failed, logs, logCount > ${limits.logLinesPerMatch}, 'E']);
     return stringify([out, logs, logCount > ${limits.logLinesPerMatch}]);
   };
 })()`;
@@ -285,7 +356,8 @@ export class BotSandbox {
     this.used = 0;
     this.limit = this.limits.fuelAtLoad;
     this.interrupted = false;
-    const r = this.vm.evalCode(source, BOT_FILE);
+    // Always a script: a source that starts with `export` or `import` is a syntax error with its line, never a module whose onTick is not global.
+    const r = this.vm.evalCode(source, BOT_FILE, { type: 'global' });
     if (r.error) {
       const f = this.failure(r.error);
       this.dispose();
@@ -293,6 +365,10 @@ export class BotSandbox {
     }
     r.value.dispose();
     const start = this.call(0, JSON.stringify(opts.info));
+    if (start.status === 'error' && start.error?.message === NO_ON_TICK) {
+      this.dispose();
+      return { ok: false, status: 'error', error: { message: NO_ON_TICK, line: null } };
+    }
     if (start.status !== 'ok') {
       this.dispose();
       const why = start.status === 'fuel' ? 'The bot used its whole time budget while loading.' : 'The bot could not start.';
@@ -317,20 +393,31 @@ export class BotSandbox {
     this.limit = this.used + 1;
     try {
       if (vm.typeof(err) !== 'object') {
+        if (vm.typeof(err) === 'string') {
+          const lenH = vm.getProp(err, 'length');
+          const len = vm.getNumber(lenH);
+          lenH.dispose();
+          if (len > 200) return { message: 'The bot threw a long string.', line: null };
+        }
         const v = vm.dump(err);
         return { message: `The bot threw ${typeof v === 'string' ? JSON.stringify(v.slice(0, 200)) : String(v).slice(0, 200)}`, line: null };
       }
-      const str = (key: string): string | null => {
+      // A string is copied out only when it is short: a thrown object with megabytes of text costs the host nothing.
+      const str = (key: string, max: number): string | null => {
         const h = vm.getProp(err, key);
         try {
-          return vm.typeof(h) === 'string' ? vm.getString(h) : null;
+          if (vm.typeof(h) !== 'string') return null;
+          const lenH = vm.getProp(h, 'length');
+          const len = vm.getNumber(lenH);
+          lenH.dispose();
+          return len <= max ? vm.getString(h) : null;
         } finally {
           h.dispose();
         }
       };
-      const name = str('name');
-      const message = str('message');
-      const stack = str('stack');
+      const name = str('name', 100);
+      const message = str('message', 300);
+      const stack = str('stack', 4000);
       const text = `${name ?? 'Error'}: ${message ?? ''}`.slice(0, 300);
       return { message: text, line: lineOf(stack) };
     } catch {
@@ -350,7 +437,7 @@ export class BotSandbox {
     try {
       const r = this.callInside(kind, json, fuelAtStart);
       if (this.refused() === refusedBefore || r.status === 'fuel') return r;
-      return { status: 'memory', commands: [], logs: [], error: { message: 'The bot ran out of memory.', line: r.error?.line ?? null }, fuel: r.fuel };
+      return { status: 'memory', commands: [], logs: r.logs, error: { message: 'The bot ran out of memory.', line: r.error?.line ?? null }, fuel: r.fuel };
     } catch {
       // The host's side of the interpreter failed: with every input checked, only a full memory does that.
       this.broken = true;
@@ -370,7 +457,7 @@ export class BotSandbox {
     if (r.error) {
       if (this.interrupted) {
         r.error.dispose();
-        return { status: 'fuel', commands: [], logs: [], error: null, fuel };
+        return { status: 'fuel', commands: [], logs: this.logsOfStoppedCall(), error: null, fuel };
       }
       const e = this.readError(r.error);
       const memory = e.message === 'InternalError: out of memory';
@@ -385,22 +472,49 @@ export class BotSandbox {
       if (len > MAX_ANSWER_CHARS) return { status: 'error', commands: [], logs: [], error: { message: 'The bot gave too many commands in one tick.', line: null }, fuel };
       const text = vm.getString(h);
       if (text === 'M') return { status: 'memory', commands: [], logs: [], error: { message: 'The bot ran out of memory.', line: null }, fuel };
+      if (text === 'N') return { status: 'error', commands: [], logs: [], error: { message: NO_ON_TICK, line: null }, fuel };
       return this.parseAnswer(text, fuel);
     } finally {
       h.dispose();
     }
   }
 
-  private parseAnswer(text: string, fuel: number): CallResult {
+  /** The lines a call logged before the fuel stopped it (AC-14 shows them beside the tick), with one unit of fuel to read them. */
+  private logsOfStoppedCall(): string[] {
+    this.limit = this.used + 1;
+    this.interrupted = false;
+    const k = this.vm.newNumber(2);
+    const j = this.vm.newString('');
+    const r = this.vm.callFunction(this.run as QuickJSHandle, this.vm.undefined, k, j);
+    k.dispose();
+    j.dispose();
+    if (r.error) {
+      r.error.dispose();
+      return [];
+    }
+    try {
+      if (this.vm.typeof(r.value) !== 'string') return [];
+      const parsed = this.readAnswer(this.vm.getString(r.value));
+      return parsed ? this.keepLogs(parsed[1], parsed[2]) : [];
+    } finally {
+      r.value.dispose();
+    }
+  }
+
+  private readAnswer(text: string): unknown[] | null {
     let v: unknown;
     try {
       v = JSON.parse(text);
     } catch {
       v = null;
     }
-    if (!Array.isArray(v) || !Array.isArray(v[0]) || !Array.isArray(v[1])) return { status: 'error', commands: [], logs: [], error: { message: 'The bot sandbox gave an answer it could not read.', line: null }, fuel };
+    return Array.isArray(v) && Array.isArray(v[0]) && Array.isArray(v[1]) ? v : null;
+  }
+
+  /** The match's cap on lines, applied to the lines a call delivered. */
+  private keepLogs(lines: unknown, cutInside: unknown): string[] {
     const logs: string[] = [];
-    for (const line of v[1] as unknown[]) {
+    for (const line of lines as unknown[]) {
       if (this.logLines >= this.limits.logLinesPerMatch) {
         this.logCut = true;
         break;
@@ -408,7 +522,22 @@ export class BotSandbox {
       logs.push(String(line).slice(0, this.limits.logLineChars));
       this.logLines++;
     }
-    if (v[2] === true) this.logCut = true;
+    if (cutInside === true) this.logCut = true;
+    return logs;
+  }
+
+  private parseAnswer(text: string, fuel: number): CallResult {
+    const v = this.readAnswer(text);
+    if (!v) return { status: 'error', commands: [], logs: [], error: { message: 'The bot sandbox gave an answer it could not read.', line: null }, fuel };
+    const logs = this.keepLogs(v[1], v[2]);
+    if (v[3] === 'E') {
+      // The bot threw: [message, line] read inside the interpreter.
+      const [message, line] = v[0] as [unknown, unknown];
+      const msg = typeof message === 'string' ? message.slice(0, 300) : 'The bot threw an error.';
+      const ln = typeof line === 'number' && Number.isInteger(line) && line > 0 ? line : null;
+      if (msg === 'InternalError: out of memory') return { status: 'memory', commands: [], logs, error: { message: 'The bot ran out of memory.', line: ln }, fuel };
+      return { status: 'error', commands: [], logs, error: { message: msg, line: ln }, fuel };
+    }
     return { status: 'ok', commands: v[0] as unknown[], logs, error: null, fuel };
   }
 

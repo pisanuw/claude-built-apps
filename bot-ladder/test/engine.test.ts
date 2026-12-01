@@ -12,6 +12,7 @@ import {
   newGame,
   playerValue,
   resetGrids,
+  setPathSearchCounter,
   RULES,
   stateHash,
   step,
@@ -306,5 +307,23 @@ describe('the engine plays the rules of section 4', () => {
     }
     // A brute moves 1 cell in 3 ticks.
     expect(xs).toEqual([21, 21, 21, 22, 22, 22, 23, 23, 23, 24, 24, 24, 24]);
+  });
+});
+
+describe('code review, milestone 1, round 1: R1.1-14 (4)', () => {
+  it('the path search clears its stamps before the counter would wrap at 2^31, and finds the same paths after', () => {
+    const play = () => {
+      const s = newGame('corridor', 3);
+      const w = s.entities.find((e) => e.side === 0 && e.type === 'worker')!;
+      const target = { x: s.map.width - 3, y: s.map.height - 3 };
+      step(s, [['move', w.id, target.x, target.y]], null);
+      for (let i = 0; i < 40; i++) step(s, null, null);
+      return stateHash(s);
+    };
+    const before = play();
+    const old = setPathSearchCounter(0x7ffffffe);
+    expect(play()).toBe(before);
+    expect(setPathSearchCounter(old)).toBeLessThan(1000);
+    expect(play()).toBe(before);
   });
 });

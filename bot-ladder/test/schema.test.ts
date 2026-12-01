@@ -302,7 +302,7 @@ describe('AC-26: the visitor functions', () => {
     expect((await as<{ house_key: string }>(null, `select house_key from ${S}.house_bots()`)).map((r) => r.house_key)).toEqual(['idle', 'rusher', 'scout', 'turtler']);
     const rows = await as<Record<string, unknown>>(null, `select * from ${S}.public_standings('agent')`);
     expect(rows.map((r) => r.bot_name)).toEqual(['Rusher', 'Scout and counter', 'Turtler']);
-    expect(Object.keys(rows[0]).sort()).toEqual(['agent_note', 'bot_name', 'draws', 'entry_id', 'handle', 'house', 'losses', 'rank', 'rating', 'rounds', 'status', 'version', 'wins']);
+    expect(Object.keys(rows[0]).sort()).toEqual(['agent_note', 'bot_id', 'bot_name', 'draws', 'entry_id', 'handle', 'house', 'losses', 'rank', 'rating', 'rounds', 'status', 'version', 'version_id', 'wins']);
   });
 });
 
@@ -575,7 +575,7 @@ describe('AC-26: the four runner-key functions, rounds and matches', () => {
     expect(mine.source).toMatch(/function onTick/);
     expect(Number(mine.rating)).toBe(1000);
     for (const e of r.entries.filter((x) => x.house_key)) expect(e.source).toBeNull();
-    expect(Object.keys(mine).sort()).toEqual(['entry_id', 'house_key', 'rating', 'source', 'version_id']);
+    expect(Object.keys(mine).sort()).toEqual(['draws', 'entry_id', 'house_key', 'losses', 'rating', 'rounds', 'source', 'version_id', 'wins']);
     // A live round is not started twice.
     expect(await failure(startRound(ladder))).toMatch(/A round is running/);
     await finish(r.round_id, []);
@@ -680,14 +680,15 @@ describe('AC-26: the four runner-key functions, rounds and matches', () => {
 
   it('due_ladders_with_key returns per ladder the non-house entry count, the last change, the last round and the day\'s match count, and nothing else', async () => {
     const rows = await as<Record<string, unknown>>(null, `select * from ${S}.due_ladders_with_key($1)`, [KEY]);
-    expect(Object.keys(rows[0]).sort()).toEqual(['day_matches', 'kind', 'ladder_id', 'last_change', 'last_round', 'non_house_entries']);
+    expect(Object.keys(rows[0]).sort()).toEqual(['day_matches', 'kind', 'ladder_id', 'last_change', 'last_round', 'last_round_status', 'non_house_entries']);
     const mine = rows.find((r) => r.ladder_id === ladder)!;
     expect(mine.non_house_entries).toBe(1);
     expect(mine.day_matches).toBeGreaterThan(4);
     expect(mine.last_round).not.toBeNull();
     const never = await newClass(T, 'Never played');
     expect(rows.length + 1).toBe((await as(null, `select * from ${S}.due_ladders_with_key($1)`, [KEY])).length);
-    expect((await as<Record<string, unknown>>(null, `select * from ${S}.due_ladders_with_key($1) where ladder_id = $2`, [KEY, never.ladder_id]))[0]).toMatchObject({ non_house_entries: 0, last_change: null, last_round: null, day_matches: 0 });
+    expect((await as<Record<string, unknown>>(null, `select * from ${S}.due_ladders_with_key($1) where ladder_id = $2`, [KEY, never.ladder_id]))[0]).toMatchObject({ non_house_entries: 0, last_change: null, last_round: null, day_matches: 0, last_round_status: null });
+    expect(mine.last_round_status).toBe('done');
   });
 
   it('ladder_matches and match_replay: anyone for a public ladder; "Not found" for a match that does not exist', async () => {
@@ -823,5 +824,208 @@ describe('the database rejects a stranger at every turn (a change of person)', (
     for (const t of ['players', 'bots', 'bot_versions', 'entries', 'saved_replays', 'visits', 'ladder_members', 'ladders']) {
       expect(await as(C, `select * from ${S}.${t}`), t).toEqual([]);
     }
+  });
+});
+
+describe('code review, milestone 1, round 1', () => {
+  const T2 = uid(0x72); // a teacher of their own class ladder
+  const S2 = uid(0x52); // their student
+  const N = uid(0x99); // signed in, a member of nothing
+  let cls: string;
+  let sBot: string;
+  let sVersion: string;
+  let sEntry: string;
+  beforeAll(async () => {
+    for (const id of [T2, S2, N]) await su('insert into auth.users (id) values ($1)', [id]);
+    await as(S2, `insert into ${S}.players (handle) values ('student_two')`);
+    const c = await newClass(T2, 'Review ladder');
+    cls = c.ladder_id;
+    await as(S2, `select ${S}.join_ladder($1)`, [c.join_code]);
+    sBot = await newBot(S2, 'Student bot');
+    sVersion = await newVersion(S2, sBot);
+    sEntry = await enter(S2, cls, sVersion);
+  });
+
+  describe('R1.1-1: nobody withdraws a house anchor', () => {
+    it('a stranger cannot withdraw a public anchor, whose id any visitor can read', async () => {
+      const anchors = await as<{ entry_id: string }>(null, `select entry_id from ${S}.public_standings('human') where house`);
+      expect(anchors.length).toBe(3);
+      for (const a of anchors) expect(await failure(as(C, `select ${S}.withdraw_entry($1)`, [a.entry_id]))).toMatch(/P0002 Not found/);
+      expect((await as(null, `select 1 from ${S}.public_standings('human') where house`)).length).toBe(3);
+    });
+
+    it("nor can the teacher of a class ladder withdraw its anchors; a null id is refused too", async () => {
+      const anchors = await as<{ entry_id: string }>(T2, `select entry_id from ${S}.class_standings($1) where house`, [cls]);
+      expect(anchors.length).toBe(3);
+      expect(await failure(as(T2, `select ${S}.withdraw_entry($1)`, [anchors[0].entry_id]))).toMatch(/Not found/);
+      expect(await failure(as(N, `select ${S}.withdraw_entry($1)`, [anchors[0].entry_id]))).toMatch(/Not found/);
+      expect(await failure(as(T2, `select ${S}.withdraw_entry(null)`))).toMatch(/Not found/);
+      expect((await as(T2, `select 1 from ${S}.class_standings($1) where house`, [cls])).length).toBe(3);
+    });
+
+    it('the owner still withdraws their own entry, and the teacher a student\'s', async () => {
+      const v = await newVersion(S2, await newBot(S2, 'Second bot'));
+      const own = await enter(S2, cls, v);
+      await as(S2, `select ${S}.withdraw_entry($1)`, [own]);
+      const v2 = await newVersion(S2, await newBot(S2, 'Third bot'));
+      const theirs = await enter(S2, cls, v2);
+      await as(T2, `select ${S}.withdraw_entry($1)`, [theirs]);
+      expect(await su(`select status from ${S}.entries where id = any($1) order by created_at`, [[own, theirs]])).toEqual([{ status: 'withdrawn' }, { status: 'withdrawn' }]);
+    });
+  });
+
+  describe('R1.1-2: a standings row and a match carry the ids that open the bot', () => {
+    it('a visitor goes from a public standings row to that bot\'s matches', async () => {
+      const [row] = await as<{ bot_id: string; version_id: string; bot_name: string }>(null, `select bot_id, version_id, bot_name from ${S}.public_standings('agent') where bot_name = 'Rusher'`);
+      expect(row.bot_id).toBe('00000000-0000-4000-b000-000000000002');
+      expect(row.version_id).toBe(HOUSE_VERSION.rusher);
+      const ms = await as<{ a_bot_id: string; b_bot_id: string; a_bot: string }>(null, `select a_bot_id, b_bot_id, a_bot from ${S}.ladder_matches($1, $2)`, [AGENT, row.bot_id]);
+      expect(ms.length).toBeGreaterThan(0);
+      for (const m of ms) expect([m.a_bot_id, m.b_bot_id]).toContain(row.bot_id);
+    });
+
+    it('the teacher goes from a class standings row to the source; a student who is not the owner does not', async () => {
+      const row = (await as<{ version_id: string; bot_id: string; entry_id: string }>(T2, `select version_id, bot_id, entry_id from ${S}.class_standings($1) where not house`, [cls])).find((r) => r.entry_id === sEntry)!;
+      expect(row).toMatchObject({ version_id: sVersion, bot_id: sBot });
+      expect(await as(T2, `select ${S}.bot_source($1) is not null as ok`, [row.version_id])).toEqual([{ ok: true }]);
+      const other = uid(0x53);
+      await su('insert into auth.users (id) values ($1)', [other]);
+      const code = (await su<{ join_code: string }>(`select join_code from ${S}.ladders where id = $1`, [cls]))[0].join_code;
+      await as(other, `select ${S}.join_ladder($1)`, [code]);
+      expect(await failure(as(other, `select ${S}.bot_source($1)`, [row.version_id]))).toMatch(/Not found/);
+    });
+
+    it('an admin who is not a member reads a class ladder\'s standings and matches and reaches a note and a bot name', async () => {
+      const rows = await as<{ bot_id: string; entry_id: string }>(ADM, `select bot_id, entry_id from ${S}.class_standings($1)`, [cls]);
+      const mine = rows.find((r) => r.entry_id === sEntry)!;
+      expect(mine.bot_id).toBe(sBot);
+      expect(await as(ADM, `select count(*)::int as n from ${S}.ladder_matches($1)`, [cls])).toEqual([{ n: 0 }]);
+      expect((await as(ADM, `select * from ${S}.ladder_rounds($1)`, [cls])).length).toBe(0);
+      await as(ADM, `select ${S}.admin_hide('bot_name', $1)`, [mine.bot_id]);
+      expect(await su(`select name from ${S}.bots where id = $1`, [sBot])).toEqual([{ name: 'Renamed bot' }]);
+      await su(`update ${S}.bots set name = 'Student bot' where id = $1`, [sBot]);
+    });
+
+    it('a signed-in non-member still gets "Not found", and an admin still cannot enter a class ladder', async () => {
+      expect(await failure(as(N, `select * from ${S}.class_standings($1)`, [cls]))).toMatch(/Not found/);
+      expect(await failure(as(N, `select * from ${S}.ladder_matches($1)`, [cls]))).toMatch(/Not found/);
+      expect(await failure(as(null, `select * from ${S}.ladder_matches($1)`, [cls]))).toMatch(/Not found/);
+      const av = await newVersion(ADM, await newBot(ADM, 'Admin bot'));
+      expect(await failure(enter(ADM, cls, av))).toMatch(/Not found/);
+    });
+  });
+
+  describe('R1.1-3: the hub keeps a class ladder\'s counts over two rounds', () => {
+    it('start_round_with_key hands back the stored counts, and the totals the hub adds are what is shown', async () => {
+      const r1 = await startRound(cls);
+      const one = r1.entries as unknown as { entry_id: string; wins: number; draws: number; losses: number; rounds: number; rating: number }[];
+      expect(one.every((e) => e.wins === 0 && e.draws === 0 && e.losses === 0 && e.rounds === 0)).toBe(true);
+      await finish(r1.round_id, one.map((e, i) => ({ entry_id: e.entry_id, rating: 1000 + i, wins: i, draws: 1, losses: 3 - i, rounds: 1 })));
+      const r2 = await startRound(cls);
+      const two = r2.entries as unknown as typeof one;
+      const before = new Map(one.map((e, i) => [e.entry_id, { wins: i, draws: 1, losses: 3 - i, rounds: 1 }]));
+      for (const e of two) expect({ wins: e.wins, draws: e.draws, losses: e.losses, rounds: e.rounds }).toEqual(before.get(e.entry_id));
+      // The hub adds this round's numbers to what it was handed (a public ladder works the same way).
+      await finish(r2.round_id, two.map((e) => ({ entry_id: e.entry_id, rating: Number(e.rating), wins: e.wins + 2, draws: e.draws, losses: e.losses + 1, rounds: e.rounds + 1 })));
+      const shown = await as<{ entry_id: string; wins: number; rounds: number }>(T2, `select entry_id, wins, rounds from ${S}.class_standings($1)`, [cls]);
+      for (const row of shown) expect(row).toMatchObject({ wins: before.get(row.entry_id)!.wins + 2, rounds: 2 });
+    });
+  });
+
+  describe('R1.1-6: a failed round is told from a finished one', () => {
+    it('due_ladders_with_key gives the newest round\'s status: failed, then done after a round that finishes', async () => {
+      const r = await startRound(cls);
+      await su(`update ${S}.rounds set heartbeat_at = now() - interval '11 minutes' where id = $1`, [r.round_id]);
+      const row = async () => (await as<{ last_round_status: string; last_round: Date }>(null, `select last_round_status, last_round from ${S}.due_ladders_with_key($1) where ladder_id = $2`, [KEY, cls]))[0];
+      expect((await row()).last_round_status).toBe('failed');
+      const next = await startRound(cls);
+      expect((await row()).last_round_status).toBe('running');
+      await finish(next.round_id, []);
+      expect((await row()).last_round_status).toBe('done');
+    });
+  });
+
+  describe('R1.1-7: the replay caps measure the text as sent', () => {
+    /** Compact JSON of exactly `n` bytes, with many commas and colons (jsonb's text form adds a space after each). */
+    const sized = (n: number) => {
+      const head = '{"v":1,"t":[';
+      let body = '';
+      while (head.length + body.length + 40 < n) body += (body ? ',' : '') + '[1,2]';
+      const pad = n - `${head}${body}],"p":""}`.length;
+      return `${head}${body}],"p":"${'x'.repeat(Math.max(0, pad))}"}`;
+    };
+
+    it('a ladder replay of 100 KB as sent is kept, one byte more is not; another form, the same text with spaces, counts its spaces', async () => {
+      const exact = sized(102_400);
+      expect(Buffer.byteLength(exact)).toBe(102_400);
+      expect((await su<{ n: number }>(`select octet_length($1::jsonb::text) as n`, [exact]))[0].n).toBeGreaterThan(110_000);
+      const r = await startRound(AGENT);
+      expect(await record(r.round_id, HOUSE_VERSION.rusher, HOUSE_VERSION.turtler, { map: 'cap-1', replay: exact })).toBe('stored');
+      expect(await record(r.round_id, HOUSE_VERSION.rusher, HOUSE_VERSION.turtler, { map: 'cap-2', replay: sized(102_401) })).toBe('stored without replay');
+      const spaced = sized(90_000).replace(/,/g, ', ');
+      expect(Buffer.byteLength(spaced)).toBeGreaterThan(102_400);
+      expect(await record(r.round_id, HOUSE_VERSION.rusher, HOUSE_VERSION.turtler, { map: 'cap-3', replay: spaced })).toBe('stored without replay');
+      await finish(r.round_id, []);
+      const [m] = await su<{ id: string }>(`select id from ${S}.matches where map_id = 'cap-1'`);
+      expect(await as<{ n: number }>(null, `select octet_length(${S}.match_replay($1)::text) as n`, [m.id])).toEqual([{ n: 102_400 }]);
+    });
+
+    it('a saved replay of 200 KB as sent is kept, one byte more is refused', async () => {
+      await as(S2, `insert into ${S}.saved_replays (label, replay) values ('big', $1)`, [sized(204_800)]);
+      expect(await failure(as(S2, `insert into ${S}.saved_replays (label, replay) values ('too big', $1)`, [sized(204_801)]))).toMatch(/check/);
+      await as(S2, `delete from ${S}.saved_replays where label = 'big'`);
+    });
+  });
+
+  describe('R1.1-9: execute on a function is revoked by the migration itself', () => {
+    it('has no default-privileges line that does nothing, and public executes no function of the schema', async () => {
+      expect(migration).not.toMatch(/alter default privileges/i);
+      expect(await su(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1 and has_function_privilege('public', p.oid, 'execute')`, [S])).toEqual([]);
+    });
+  });
+
+  describe('R1.1-10: a rejected version is not entered again', () => {
+    it('refuses the rejected version, and accepts a new version of the same bot', async () => {
+      const bot = await newBot(S2, 'Rejected bot');
+      const v1 = await newVersion(S2, bot);
+      const e1 = await enter(S2, cls, v1);
+      await su(`update ${S}.entries set status = 'rejected', reject_reason = 'forfeits' where id = $1`, [e1]);
+      expect(await failure(enter(S2, cls, v1))).toMatch(/rejected in this ladder: enter a new version/);
+      const v2 = await newVersion(S2, bot);
+      expect(await enter(S2, cls, v2)).toMatch(/^[0-9a-f-]{36}$/);
+      // The same rejected version may still go into another ladder.
+      expect(await enter(S2, HUMAN, v1)).toMatch(/^[0-9a-f-]{36}$/);
+    });
+  });
+
+  describe('R1.1-11: join codes come from a secure source', () => {
+    it('uses gen_random_uuid, not random(), and every character of the alphabet comes up', async () => {
+      const fn = (await su<{ src: string }>(`select prosrc as src from pg_proc where proname = 'new_join_code'`))[0].src;
+      expect(fn).toMatch(/gen_random_uuid\(\)/);
+      expect(fn).not.toMatch(/\brandom\(\)/);
+      const codes = (await su<{ c: string }>(`select ${S}.new_join_code() as c from generate_series(1, 300)`)).map((r) => r.c);
+      for (const c of codes) expect(c).toMatch(/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/);
+      expect(new Set(codes.join('')).size).toBe(31);
+      expect(new Set(codes).size).toBe(300);
+    });
+  });
+
+  describe('R1.1-14 (2): a version deleted between the check and the insert', () => {
+    it('answers "version gone", and an ordinary match is still stored', async () => {
+      const bot = await newBot(S2, 'Vanishing bot');
+      const v = await newVersion(S2, bot);
+      await su(`create function ${S}.test_vanish() returns trigger language plpgsql as $$ begin delete from ${S}.bot_versions where id = new.a_version_id and bot_id = '${bot}'; return new; end $$`);
+      await su(`create trigger test_vanish before insert on ${S}.matches for each row execute function ${S}.test_vanish()`);
+      try {
+        const r = await startRound(AGENT);
+        expect(await record(r.round_id, v, HOUSE_VERSION.turtler, { map: 'gone' })).toBe('version gone');
+        expect(await record(r.round_id, HOUSE_VERSION.rusher, HOUSE_VERSION.turtler, { map: 'still' })).toBe('stored');
+        await finish(r.round_id, []);
+      } finally {
+        await su(`drop trigger test_vanish on ${S}.matches`);
+        await su(`drop function ${S}.test_vanish()`);
+      }
+      expect(await su(`select map_id from ${S}.matches where map_id in ('gone', 'still')`)).toEqual([{ map_id: 'still' }]);
+    });
   });
 });

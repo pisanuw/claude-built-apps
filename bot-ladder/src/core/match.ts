@@ -4,7 +4,7 @@
  * Web Worker and, from milestone 3, on the hub.
  */
 import type { QuickJSWASMModule } from 'quickjs-emscripten-core';
-import { forfeit, newGame, SIDE_NAMES, stateHash, step, type GameState, type Side } from './engine.ts';
+import { forfeit, forfeitBoth, newGame, SIDE_NAMES, stateHash, step, type GameState, type Side } from './engine.ts';
 import { RULES } from './rules.ts';
 import { rulesSha256, type MatchResult, type Replay, type ReplayTick } from './replay.ts';
 import { BotSandbox, RULE_LIMITS, type BotError, type CallResult, type LoadFailure, type QuickJSFactory, type SandboxLimits } from './sandbox.ts';
@@ -64,6 +64,8 @@ export function playMatchWith(qa: QuickJSWASMModule, qb: QuickJSWASMModule, opts
     while (!state.result) {
       const order: Side[] = state.tick % 2 === 0 ? [0, 1] : [1, 0];
       const raw: [unknown[] | null, unknown[] | null] = [null, null];
+      // Both bots are called on every tick before a forfeit is decided, so the order of the calls never picks the winner.
+      const forfeits: ('fuel' | 'memory' | null)[] = [null, null];
       for (const side of order) {
         const r = boxes[side].tick(JSON.stringify(buildView(state, side)));
         opts.onCall?.(side, r);
@@ -71,14 +73,17 @@ export function playMatchWith(qa: QuickJSWASMModule, qb: QuickJSWASMModule, opts
         if (r.status === 'ok') raw[side] = r.commands;
         else if (r.status === 'fuel') {
           overBudget[side]++;
-          if (overBudget[side] >= RULES.overBudgetForfeitTicks) forfeit(state, side, 'fuel');
-        } else if (r.status === 'memory') forfeit(state, side, 'memory');
+          if (overBudget[side] >= RULES.overBudgetForfeitTicks) forfeits[side] = 'fuel';
+        } else if (r.status === 'memory') forfeits[side] = 'memory';
         else {
           errorCount[side]++;
           if (opts.keepLogs && errors.length < 200) errors.push([state.tick, SIDE_NAMES[side], (r.error?.message ?? 'Error').slice(0, 300), r.error?.line ?? null]);
         }
-        if (state.result) break;
       }
+      const [fa, fb] = forfeits;
+      if (fa && fb) forfeitBoth(state, [fa, fb]);
+      else if (fa) forfeit(state, 0, fa);
+      else if (fb) forfeit(state, 1, fb);
       if (state.result) break;
       const tick = state.tick;
       const out = step(state, raw[0], raw[1]);

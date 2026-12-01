@@ -66,7 +66,9 @@ export interface Result {
   reason: 'base' | 'cap' | 'forfeit';
   /** The tick at which the match ended (the number of ticks played). */
   ticks: number;
-  forfeit: SideName | null;
+  /** Who forfeited; 'both' when both bots forfeit on the same tick, which is a draw. */
+  forfeit: SideName | 'both' | null;
+  /** Why; for 'both', 'memory' if either ran out of memory, else 'fuel'. */
   forfeitReason: 'fuel' | 'memory' | null;
   /** Each player's value at the tick cap (AC-3), else null. */
   value: [number, number] | null;
@@ -517,6 +519,13 @@ function applySide(state: GameState, side: Side, raw: readonly unknown[] | null,
 /** Scratch space for the searches, reused between calls: a cell's distance is valid only when its stamp is the current search's. */
 let scratch: { size: number; dist: Int32Array; stamp: Int32Array; qx: Int32Array; qy: Int32Array; gen: number } | null = null;
 
+/** For a test only: sets the path search's stamp counter, so the wrap at 2^31 can be reached. Returns the counter before. */
+export function setPathSearchCounter(n: number): number {
+  const before = scratch?.gen ?? 0;
+  if (scratch) scratch.gen = n;
+  return before;
+}
+
 interface PathInfo {
   /** Distance from the unit's cell to the nearest goal, or -1 when no goal can be reached. */
   here: number;
@@ -535,6 +544,11 @@ function pathInfo(state: GameState, from: Point, goals: Point[]): PathInfo {
   const size = width * height;
   if (!scratch || scratch.size < size) scratch = { size, dist: new Int32Array(size), stamp: new Int32Array(size), qx: new Int32Array(size), qy: new Int32Array(size), gen: 0 };
   const sc = scratch;
+  // The stamps are 32-bit: before the counter would wrap (after 2^31 searches in one long-lived process), clear them and start again.
+  if (sc.gen >= 0x7fffffff) {
+    sc.stamp.fill(0);
+    sc.gen = 0;
+  }
   sc.gen++;
   const gen = sc.gen;
   const { dist, stamp, qx, qy } = sc;
@@ -926,6 +940,13 @@ export function step(state: GameState, rawA: readonly unknown[] | null, rawB: re
 export function forfeit(state: GameState, side: Side, reason: 'fuel' | 'memory'): void {
   if (state.result) return;
   state.result = { winner: SIDE_NAMES[1 - side], reason: 'forfeit', ticks: state.tick, forfeit: SIDE_NAMES[side], forfeitReason: reason, value: null };
+}
+
+/** Both bots forfeit on the same tick: a draw, as two bases falling on one tick is (AC-3). */
+export function forfeitBoth(state: GameState, reasons: ['fuel' | 'memory', 'fuel' | 'memory']): void {
+  if (state.result) return;
+  const why = reasons[0] === 'memory' || reasons[1] === 'memory' ? 'memory' : 'fuel';
+  state.result = { winner: 'draw', reason: 'forfeit', ticks: state.tick, forfeit: 'both', forfeitReason: why, value: null };
 }
 
 /** A deep copy that shares only the immutable map. */

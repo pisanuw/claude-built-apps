@@ -14,8 +14,8 @@ Live: [bot-ladder.hintwise.org](https://bot-ladder.hintwise.org)
    Corridor) and a seed, and press **Run**.
 3. The match runs in your browser. The viewer then shows it: play, pause, a
    step back or forward, the scrub bar and 1x or 4x speed. The result says who
-   won and why. Errors your bot threw appear in the bot console with their
-   tick.
+   won and why. The lines your bot logged and the errors it threw appear in
+   the bot console with their tick.
 
 The starter bot loses to Rusher. Making it win is the first job.
 

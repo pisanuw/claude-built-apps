@@ -38,7 +38,11 @@ export function resultLines(replay: Replay): string[] {
   const r = replay.result;
   const lines: string[] = [];
   const opp = replay.b.name;
-  if (r.winner === 'draw') lines.push(r.reason === 'cap' ? `A draw at the tick cap (${r.ticks} ticks): equal value on both sides.` : `A draw: both bases fell on tick ${r.ticks}.`);
+  if (r.winner === 'draw') {
+    if (r.reason === 'cap') lines.push(`A draw at the tick cap (${r.ticks} ticks): equal value on both sides.`);
+    else if (r.reason === 'forfeit') lines.push(`A draw: both bots forfeited on tick ${r.ticks} (${r.forfeitReason === 'memory' ? 'out of memory' : 'their whole time budget'}).`);
+    else lines.push(`A draw: both bases fell on tick ${r.ticks}.`);
+  }
   else {
     const who = r.winner === 'a' ? 'Your bot wins' : `${opp} wins`;
     if (r.reason === 'base') lines.push(`${who}: ${r.winner === 'a' ? `the ${opp}'s` : 'your'} base was destroyed on tick ${r.ticks}.`);
@@ -112,7 +116,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const result = el('div', { id: 'result', class: 'result', role: 'status' });
   result.hidden = true;
   const consoleList = el('ol', { id: 'bot-console', class: 'console', 'aria-label': 'Bot console' });
-  const consoleEmpty = el('p', { class: 'console-empty' }, 'Errors your bot throws appear here, with their tick.');
+  const consoleEmpty = el('p', { class: 'console-empty' }, 'Lines your bot logs with api.log, and errors it throws, appear here with their tick.');
   const viewerPane = el(
     'section',
     { class: 'pane viewer-pane', 'aria-labelledby': 'viewer-heading' },
@@ -141,11 +145,16 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     onCancel: () => current?.cancel(),
   });
 
+  /** Your bot's log lines and errors, in tick order (a log line before an error of the same tick). */
   function showConsole(replay: Replay | null): void {
     consoleList.replaceChildren();
-    const errors = (replay?.errors ?? []).filter((e) => e[1] === 'a');
-    for (const [tick, , message, line] of errors) consoleList.append(el('li', {}, `Tick ${tick}: ${message}${line ? ` (line ${line})` : ''}`));
-    consoleEmpty.hidden = errors.length > 0;
+    const rows: [number, number, string, string][] = [];
+    for (const [tick, side, text] of replay?.logs ?? []) if (side === 'a') rows.push([tick, 0, text, 'console-log']);
+    for (const [tick, side, message, line] of replay?.errors ?? []) if (side === 'a') rows.push([tick, 1, `${message}${line ? ` (line ${line})` : ''}`, 'console-error']);
+    rows.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+    for (const [tick, , text, cls] of rows) consoleList.append(el('li', { class: cls }, `Tick ${tick}: ${text}`));
+    if (replay?.logCut?.[0]) consoleList.append(el('li', { class: 'console-note' }, 'Log cut off'));
+    consoleEmpty.hidden = rows.length > 0;
   }
 
   async function run(): Promise<void> {

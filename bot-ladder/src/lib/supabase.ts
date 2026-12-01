@@ -8,7 +8,7 @@
  *
  * The public URL and anon key come from import.meta.env (VITE_SUPABASE_URL,
  * VITE_SUPABASE_ANON_KEY; see .env.example and deploy/target.yml). Without
- * them the app runs in preview mode with the in-memory repository, so tests,
+ * them the app runs in preview mode, without sign-in, so tests,
  * `vite preview` and the Playwright walkthrough never touch the network.
  */
 import { createClient } from '@supabase/supabase-js';

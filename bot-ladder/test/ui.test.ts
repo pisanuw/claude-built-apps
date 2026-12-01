@@ -8,7 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { resimulate, RULES, type Replay } from '../src/core/index.ts';
 import { loadErrorText, mountApp, resultLines } from '../src/ui/app.ts';
 import { drawList, paint, paletteFrom, TOKENS, type Palette } from '../src/ui/draw.ts';
-import { workerRunner, type RunMatch, type WorkerLike } from '../src/ui/runner.ts';
+import { STALL_MS, STALL_TEXT, workerRunner, type RunMatch, type WorkerLike } from '../src/ui/runner.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
 import { EMPTY_TEXT, RUNNING_TEXT, TICKS_PER_SECOND, Viewer } from '../src/ui/viewer.ts';
 import type { RunAnswer, RunResult } from '../src/worker/protocol.ts';
@@ -280,6 +280,8 @@ describe('the result in plain words', () => {
     expect(resultLines(withResult({ winner: 'a', reason: 'cap', ticks: 3000, value: [500, 300] }))).toEqual(['Your bot wins on value at the tick cap (3000 ticks): 500 to 300.']);
     expect(resultLines(withResult({ winner: 'draw', reason: 'cap', ticks: 3000 }))[0]).toMatch(/^A draw at the tick cap/);
     expect(resultLines(withResult({ winner: 'draw', reason: 'base', ticks: 12 }))[0]).toBe('A draw: both bases fell on tick 12.');
+    expect(resultLines(withResult({ winner: 'draw', reason: 'forfeit', forfeit: 'both', forfeitReason: 'fuel', ticks: 99 }))[0]).toBe('A draw: both bots forfeited on tick 99 (their whole time budget).');
+    expect(resultLines(withResult({ winner: 'draw', reason: 'forfeit', forfeit: 'both', forfeitReason: 'memory', ticks: 9 }))[0]).toBe('A draw: both bots forfeited on tick 9 (out of memory).');
   });
 
   it('says "Bot used its whole time budget on N ticks" and the forfeit (AC-11, AC-12)', () => {
@@ -343,7 +345,7 @@ describe('AC-9, AC-11 to AC-13: the home page', () => {
     expect($('#signin').textContent).toBe('Sign in with Google');
   });
 
-  it('runs the starter bot and shows the finished match, the result and an empty console', async () => {
+  it('runs the starter bot and shows the finished match, the result and the line it logs', async () => {
     const { app, $, root } = page();
     const run = app.run();
     expect(root.textContent).toContain(RUNNING_TEXT);
@@ -353,7 +355,30 @@ describe('AC-9, AC-11 to AC-13: the home page', () => {
     expect($('#result').hidden).toBe(false);
     expect($('#result').textContent).toMatch(/wins|draw/);
     expect($<HTMLButtonElement>('#run').disabled).toBe(false);
+    expect([...$('#bot-console').children].map((li) => li.textContent)).toEqual([expect.stringMatching(/^Tick 1: My base is at \d+ \d+ and the enemy started at \d+ \d+$/)]);
+    expect($('.console-empty').hidden).toBe(true);
+  });
+
+  it('R1.1-13: the console lists log lines and errors in tick order, and says when the log was cut off', async () => {
+    const { app, $ } = page();
+    app.editor.value = 'function onTick(view, api) {\n  if (view.tick < 2) api.log("tick", view.tick);\n  if (view.tick === 1) throw new Error("late");\n}';
+    $<HTMLSelectElement>('#opponent').value = 'idle';
+    await app.run();
+    expect([...$('#bot-console').children].map((li) => [li.textContent, li.className])).toEqual([
+      ['Tick 0: tick 0', 'console-log'],
+      ['Tick 1: tick 1', 'console-log'],
+      ['Tick 1: Error: late (line 3)', 'console-error'],
+    ]);
+    app.editor.value = 'function onTick(view, api) { api.log(view.tick); }';
+    await app.run();
+    const items = [...$('#bot-console').children].map((li) => li.textContent);
+    expect(items.length).toBe(RULES.logLinesPerMatch + 1);
+    expect(items.at(-1)).toBe('Log cut off');
+    // A match with nothing logged and nothing thrown shows the empty note.
+    app.editor.value = 'function onTick() {}';
+    await app.run();
     expect($('.console-empty').hidden).toBe(false);
+    expect($('#bot-console').children.length).toBe(0);
   });
 
   it('shows a syntax error with its line under the editor, and no match starts (AC-13)', async () => {
@@ -507,6 +532,66 @@ describe('the worker runner and the worker code', () => {
     expect(workers[0].terminated).toBe(true);
     run({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
     expect(workers.length).toBe(2);
+  });
+
+  /** A fake clock for the watchdog: timers run when the test says. */
+  function fakeTimers() {
+    let now = 0;
+    let next = 1;
+    const due = new Map<number, [number, () => void]>();
+    return {
+      timers: {
+        set: (fn: () => void, ms: number) => {
+          due.set(next, [now + ms, fn]);
+          return next++;
+        },
+        clear: (id: unknown) => void due.delete(id as number),
+      },
+      advance(ms: number) {
+        now += ms;
+        for (const [id, [at, fn]] of [...due]) {
+          if (at > now) continue;
+          due.delete(id);
+          fn();
+        }
+      },
+      get pending() {
+        return due.size;
+      },
+    };
+  }
+
+  it('R1.1-4: the watchdog ends a worker that reports nothing for 15 seconds, and says why in plain words', async () => {
+    const clock = fakeTimers();
+    const w = new FakeWorker();
+    const h = workerRunner(() => w, clock.timers)({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
+    clock.advance(STALL_MS - 1);
+    expect(w.terminated).toBe(false);
+    clock.advance(1);
+    expect(await h.done).toEqual({ type: 'failed', message: STALL_TEXT });
+    expect(w.terminated).toBe(true);
+    expect(clock.pending).toBe(0);
+  });
+
+  it('the watchdog waits again after each progress report, and is cleared by the answer and by Cancel', async () => {
+    const clock = fakeTimers();
+    const w = new FakeWorker();
+    const h = workerRunner(() => w, clock.timers)({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
+    for (let i = 1; i <= 5; i++) {
+      clock.advance(STALL_MS - 1000);
+      w.send({ type: 'progress', tick: i * 100 });
+    }
+    expect(w.terminated).toBe(false);
+    w.send({ type: 'failed', message: 'x' });
+    expect(await h.done).toEqual({ type: 'failed', message: 'x' });
+    expect(clock.pending).toBe(0);
+    const w2 = new FakeWorker();
+    const h2 = workerRunner(() => w2, clock.timers)({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
+    h2.cancel();
+    expect(await h2.done).toEqual({ type: 'cancelled' });
+    expect(clock.pending).toBe(0);
+    clock.advance(STALL_MS * 2);
+    expect(await h2.done).toEqual({ type: 'cancelled' });
   });
 
   it('cancel ends the worker; a worker error or a worker that cannot start is a plain failure', async () => {

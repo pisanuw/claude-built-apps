@@ -83,6 +83,10 @@ test('AC-20 and AC-11: the page stays responsive while a match runs, Cancel stop
   await expect(status(page)).toHaveText('Match cancelled. Run a match to see it here');
   await expect(runBtn(page)).toBeEnabled();
 
+  // R1.1-4: a built-in walking a huge array-like is stopped by the fuel too.
+  await runWith(page, 'function onTick() { Array.prototype.includes.call({ length: 9007199254740991 }, 1); }');
+  await expect(result(page)).toContainText('Your bot used its whole time budget on 100 ticks and forfeits', { timeout: 20_000 });
+
   await runWith(page, 'function onTick(view, api) { for (;;) {} }');
   await toggle(page).click();
   expect(await theme(page)).toBe('light');
@@ -110,6 +114,13 @@ test('AC-13: a syntax error shows under the editor with its line and no match st
   await expect(page.locator('#editor-error')).toHaveText(/^Line 2: SyntaxError/);
   await expect(status(page)).toHaveText('Your bot could not start, so no match was played. The reason is under the editor.');
   await expect(page.getByRole('button', { name: 'Run again' })).toBeVisible();
+  await expect(page.locator('canvas.viewer-canvas')).toBeHidden();
+
+  // R1.1-5: a module-style source, and a source with no onTick, are refused the same way.
+  await runWith(page, '// my bot\nexport function onTick(view, api) {}');
+  await expect(page.locator('#editor-error')).toHaveText(/^Line 2: SyntaxError/);
+  await runWith(page, 'function onTik(view, api) {}');
+  await expect(page.locator('#editor-error')).toHaveText(/^Your bot has no onTick function/);
   await expect(page.locator('canvas.viewer-canvas')).toBeHidden();
 
   await runWith(page, 'function onTick(view) {\n  if (view.tick === 5) throw new Error("not today");\n}');

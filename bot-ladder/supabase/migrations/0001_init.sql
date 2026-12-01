@@ -17,9 +17,12 @@
 create schema if not exists app_bot_ladder;
 comment on schema app_bot_ladder is 'bot-ladder: bots, versions, ladders, entries, rounds, matches and replays; dropping the schema retires the app.';
 
--- No function in this schema is callable by public unless granted below.
+-- The schema gives public nothing. Functions: PostgreSQL grants execute to public on
+-- every new function, and a per-schema default privilege cannot take that away, so
+-- the end of this file revokes execute from public, anon and authenticated on every
+-- function and grants back what each role may call. Every later migration must do
+-- the same for the functions it adds.
 revoke all on schema app_bot_ladder from public;
-alter default privileges in schema app_bot_ladder revoke execute on functions from public;
 
 -- ---- Tables ------------------------------------------------------------------
 
@@ -143,14 +146,15 @@ create index if not exists matches_b_idx on app_bot_ladder.matches (b_version_id
 
 create table if not exists app_bot_ladder.replays (
   match_id uuid primary key references app_bot_ladder.matches(id) on delete cascade,
-  replay jsonb not null check (octet_length(replay::text) <= 102400)
+  -- json, not jsonb: the text is kept as sent, so the cap measures what the hub sent (jsonb's text form is 15 to 20% longer).
+  replay json not null check (octet_length(replay::text) <= 102400)
 );
 
 create table if not exists app_bot_ladder.saved_replays (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   label text not null check (char_length(label) between 1 and 80 and label !~ '[[:cntrl:]]'),
-  replay jsonb not null check (octet_length(replay::text) <= 204800),
+  replay json not null check (octet_length(replay::text) <= 204800),
   created_at timestamptz not null default now()
 );
 create index if not exists saved_replays_user_idx on app_bot_ladder.saved_replays (user_id, created_at);
@@ -387,6 +391,20 @@ begin
 end
 $$;
 
+-- What require_view allows, and an admin on any ladder (to read a class ladder's standings and matches for moderation, AC-72).
+create or replace function app_bot_ladder.require_read(p_ladder uuid) returns app_bot_ladder.ladders
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  l app_bot_ladder.ladders;
+begin
+  select * into l from app_bot_ladder.ladders where id = p_ladder;
+  if l.id is not null and app_bot_ladder.is_admin() then
+    return l;
+  end if;
+  return app_bot_ladder.require_view(p_ladder);
+end
+$$;
+
 create or replace function app_bot_ladder.require_teacher(p_ladder uuid) returns app_bot_ladder.ladders
 language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -416,12 +434,21 @@ language plpgsql volatile set search_path = '' as $$
 declare
   alphabet constant text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   code text;
+  bytes bytea;
 begin
   loop
+    -- gen_random_uuid() draws from the system's secure random source; Postgres's plain random number function does not.
+    bytes := uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid());
     code := '';
-    for i in 1..8 loop
-      code := code || substr(alphabet, 1 + floor(random() * length(alphabet))::int, 1);
+    -- 31 characters: only a byte below 248 (8 times 31) is used, so every character is equally likely;
+    -- bytes 6 and 8 of a version-4 uuid hold its fixed version and variant bits and are skipped.
+    for i in 0..31 loop
+      exit when length(code) = 8;
+      if i % 16 not in (6, 8) and get_byte(bytes, i) < 248 then
+        code := code || substr(alphabet, 1 + (get_byte(bytes, i) % 31), 1);
+      end if;
     end loop;
+    continue when length(code) < 8;
     exit when not exists (select 1 from app_bot_ladder.ladders where join_code = code);
   end loop;
   return code;
@@ -452,10 +479,10 @@ $$;
 
 -- The standings of one ladder, for the two functions below (no grant).
 create or replace function app_bot_ladder.standings_of(p_ladder uuid)
-returns table (rank bigint, entry_id uuid, status text, handle text, bot_name text, version integer, rating numeric, wins integer, draws integer, losses integer, rounds integer, agent_note text, house boolean)
+returns table (rank bigint, entry_id uuid, status text, handle text, bot_name text, version integer, rating numeric, wins integer, draws integer, losses integer, rounds integer, agent_note text, house boolean, bot_id uuid, version_id uuid)
 language sql stable security definer set search_path = '' as $$
   select rank() over (order by e.rating desc), e.id, e.status, p.handle, b.name, v.version, e.rating, e.wins, e.draws, e.losses, e.rounds,
-    case when b.track = 'agent' then b.agent_note else null end, b.house_key is not null
+    case when b.track = 'agent' then b.agent_note else null end, b.house_key is not null, b.id, v.id
   from app_bot_ladder.entries e
   join app_bot_ladder.bots b on b.id = e.bot_id
   join app_bot_ladder.bot_versions v on v.id = e.version_id
@@ -465,21 +492,22 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 create or replace function app_bot_ladder.public_standings(p_track text)
-returns table (rank bigint, entry_id uuid, status text, handle text, bot_name text, version integer, rating numeric, wins integer, draws integer, losses integer, rounds integer, agent_note text, house boolean)
+returns table (rank bigint, entry_id uuid, status text, handle text, bot_name text, version integer, rating numeric, wins integer, draws integer, losses integer, rounds integer, agent_note text, house boolean, bot_id uuid, version_id uuid)
 language sql stable security definer set search_path = '' as $$
   select s.* from app_bot_ladder.ladders l, app_bot_ladder.standings_of(l.id) s where l.kind = 'public' and l.track = p_track
+  order by s.rating desc, s.rank, s.bot_name, s.entry_id
 $$;
 
 create or replace function app_bot_ladder.ladder_matches(p_ladder uuid, p_bot uuid default null)
 returns table (match_id uuid, round_id uuid, map_id text, seed bigint, a_side_first boolean, winner text, ticks integer, forfeit text,
-  a_bot text, a_handle text, b_bot text, b_handle text, created_at timestamptz, has_replay boolean)
+  a_bot text, a_handle text, b_bot text, b_handle text, created_at timestamptz, has_replay boolean, a_bot_id uuid, b_bot_id uuid)
 language plpgsql stable security definer set search_path = '' as $$
 #variable_conflict use_column
 begin
-  perform app_bot_ladder.require_view(p_ladder);
+  perform app_bot_ladder.require_read(p_ladder);
   return query
     select m.id, m.round_id, m.map_id, m.seed, m.a_side_first, m.winner, m.ticks, m.forfeit,
-      ba.name, pa.handle, bb.name, pb.handle, m.created_at, exists (select 1 from app_bot_ladder.replays r where r.match_id = m.id)
+      ba.name, pa.handle, bb.name, pb.handle, m.created_at, exists (select 1 from app_bot_ladder.replays r where r.match_id = m.id), ba.id, bb.id
     from app_bot_ladder.matches m
     join app_bot_ladder.bot_versions va on va.id = m.a_version_id join app_bot_ladder.bots ba on ba.id = va.bot_id
     join app_bot_ladder.bot_versions vb on vb.id = m.b_version_id join app_bot_ladder.bots bb on bb.id = vb.bot_id
@@ -492,17 +520,17 @@ end
 $$;
 
 -- A match's replay, or null when it is no longer kept (AC-56); "Not found" for a class ladder's non-member.
-create or replace function app_bot_ladder.match_replay(p_match uuid) returns jsonb
+create or replace function app_bot_ladder.match_replay(p_match uuid) returns json
 language plpgsql stable security definer set search_path = '' as $$
 declare
   l uuid;
-  r jsonb;
+  r json;
 begin
   select m.ladder_id into l from app_bot_ladder.matches m where m.id = p_match;
   if l is null then
     raise exception 'Not found' using errcode = 'P0002';
   end if;
-  perform app_bot_ladder.require_view(l);
+  perform app_bot_ladder.require_read(l);
   select x.replay into r from app_bot_ladder.replays x where x.match_id = p_match;
   return r;
 end
@@ -537,21 +565,21 @@ language plpgsql stable security definer set search_path = '' as $$
 #variable_conflict use_column
 begin
   perform app_bot_ladder.require_user();
-  perform app_bot_ladder.require_view(p_ladder);
+  perform app_bot_ladder.require_read(p_ladder);
   return query select r.id, app_bot_ladder.round_status(r.status, r.heartbeat_at), r.total, r.done, r.started_at, r.finished_at, r.note
     from app_bot_ladder.rounds r where r.ladder_id = p_ladder order by r.started_at desc limit 50;
 end
 $$;
 
 create or replace function app_bot_ladder.class_standings(p_ladder uuid)
-returns table (rank bigint, entry_id uuid, status text, handle text, bot_name text, version integer, rating numeric, wins integer, draws integer, losses integer, rounds integer, agent_note text, house boolean)
+returns table (rank bigint, entry_id uuid, status text, handle text, bot_name text, version integer, rating numeric, wins integer, draws integer, losses integer, rounds integer, agent_note text, house boolean, bot_id uuid, version_id uuid)
 language plpgsql stable security definer set search_path = '' as $$
 #variable_conflict use_column
 declare
   l app_bot_ladder.ladders;
 begin
   perform app_bot_ladder.require_user();
-  l := app_bot_ladder.require_view(p_ladder);
+  l := app_bot_ladder.require_read(p_ladder);
   if l.kind <> 'class' then
     raise exception 'Not found' using errcode = 'P0002';
   end if;
@@ -594,6 +622,10 @@ begin
   if old_entry is not null then
     raise exception 'This version is already entered' using errcode = 'P0001';
   end if;
+  -- A rejected version is not scheduled again until its owner enters a new one (AC-52).
+  if exists (select 1 from app_bot_ladder.entries e where e.ladder_id = l.id and e.version_id = v.id and e.status = 'rejected') then
+    raise exception 'This version was rejected in this ladder: enter a new version' using errcode = 'P0001';
+  end if;
   -- Entering a newer version withdraws the old entry; the new one starts at 1000 (AC-64).
   update app_bot_ladder.entries set status = 'withdrawn', changed_at = now()
     where ladder_id = l.id and bot_id = b.id and status in ('pending', 'active');
@@ -610,7 +642,9 @@ declare
   e app_bot_ladder.entries;
 begin
   select * into e from app_bot_ladder.entries where id = p_entry;
-  if e.id is null or not (e.owner_id = uid or exists (select 1 from app_bot_ladder.ladders l where l.id = e.ladder_id and l.kind = 'class' and l.owner_id = uid)) then
+  -- An entry with no owner is a house anchor: no one withdraws it (owner_id is null, and a null must not pass the test below).
+  if e.id is null or e.owner_id is null
+     or not (e.owner_id = uid or exists (select 1 from app_bot_ladder.ladders l where l.id = e.ladder_id and l.kind = 'class' and l.owner_id = uid)) then
     raise exception 'Not found' using errcode = 'P0002';
   end if;
   update app_bot_ladder.entries set status = 'withdrawn', changed_at = now() where id = p_entry and status <> 'withdrawn';
@@ -836,14 +870,15 @@ begin
   select coalesce(array_agg(e.id order by e.id), '{}') into ids from app_bot_ladder.entries e where e.ladder_id = p_ladder and e.status in ('pending', 'active');
   insert into app_bot_ladder.rounds (ladder_id, status, total, entry_ids) values (p_ladder, 'running', greatest(0, coalesce(p_total, 0)), ids) returning id into rid;
   return jsonb_build_object('round_id', rid, 'entries', coalesce((
-    select jsonb_agg(jsonb_build_object('entry_id', e.id, 'version_id', e.version_id, 'rating', e.rating, 'house_key', b.house_key, 'source', v.source) order by e.id)
+    select jsonb_agg(jsonb_build_object('entry_id', e.id, 'version_id', e.version_id, 'rating', e.rating, 'wins', e.wins, 'draws', e.draws,
+        'losses', e.losses, 'rounds', e.rounds, 'house_key', b.house_key, 'source', v.source) order by e.id)
     from app_bot_ladder.entries e join app_bot_ladder.bots b on b.id = e.bot_id join app_bot_ladder.bot_versions v on v.id = e.version_id
     where e.id = any(ids)), '[]'::jsonb));
 end
 $$;
 
 create or replace function app_bot_ladder.record_match_with_key(p_key text, p_round uuid, p_a_version uuid, p_b_version uuid, p_map text, p_seed bigint,
-  p_a_side_first boolean, p_winner text, p_ticks integer, p_forfeit text, p_replay jsonb) returns text
+  p_a_side_first boolean, p_winner text, p_ticks integer, p_forfeit text, p_replay json) returns text
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   r app_bot_ladder.rounds;
@@ -858,9 +893,14 @@ begin
   if not exists (select 1 from app_bot_ladder.bot_versions where id = p_a_version) or not exists (select 1 from app_bot_ladder.bot_versions where id = p_b_version) then
     return 'version gone';
   end if;
-  insert into app_bot_ladder.matches (round_id, ladder_id, a_version_id, b_version_id, map_id, seed, a_side_first, winner, ticks, forfeit)
-    values (p_round, r.ladder_id, p_a_version, p_b_version, p_map, p_seed, p_a_side_first, p_winner, p_ticks, p_forfeit)
-    on conflict on constraint matches_once do nothing returning id into mid;
+  begin
+    insert into app_bot_ladder.matches (round_id, ladder_id, a_version_id, b_version_id, map_id, seed, a_side_first, winner, ticks, forfeit)
+      values (p_round, r.ladder_id, p_a_version, p_b_version, p_map, p_seed, p_a_side_first, p_winner, p_ticks, p_forfeit)
+      on conflict on constraint matches_once do nothing returning id into mid;
+  exception when foreign_key_violation then
+    -- Deleted between the check above and the insert.
+    return 'version gone';
+  end;
   if mid is null then
     return 'duplicate';
   end if;
@@ -868,7 +908,7 @@ begin
   if p_replay is null then
     return 'stored without replay';
   end if;
-  -- Over 100 KB: the match is kept with its result and no replay (AC-88).
+  -- Over 100 KB as sent (a json parameter keeps the text): the match is kept with its result and no replay (AC-88).
   if octet_length(p_replay::text) > 102400 then
     return 'stored without replay';
   end if;
@@ -941,7 +981,7 @@ end
 $$;
 
 create or replace function app_bot_ladder.due_ladders_with_key(p_key text)
-returns table (ladder_id uuid, kind text, non_house_entries integer, last_change timestamptz, last_round timestamptz, day_matches integer)
+returns table (ladder_id uuid, kind text, non_house_entries integer, last_change timestamptz, last_round timestamptz, day_matches integer, last_round_status text)
 language plpgsql stable security definer set search_path = '' as $$
 #variable_conflict use_column
 begin
@@ -950,7 +990,9 @@ begin
       (select count(*)::int from app_bot_ladder.entries e where e.ladder_id = l.id and e.owner_id is not null and e.status in ('pending', 'active')),
       (select max(e.changed_at) from app_bot_ladder.entries e where e.ladder_id = l.id and e.owner_id is not null),
       (select max(r.started_at) from app_bot_ladder.rounds r where r.ladder_id = l.id),
-      (select count(*)::int from app_bot_ladder.matches m where m.ladder_id = l.id and m.created_at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc')
+      (select count(*)::int from app_bot_ladder.matches m where m.ladder_id = l.id and m.created_at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc'),
+      -- The newest round's status as round_status reads it, so a failed round can be told from a finished one (AC-55, AC-57).
+      (select app_bot_ladder.round_status(r.status, r.heartbeat_at) from app_bot_ladder.rounds r where r.ladder_id = l.id order by r.started_at desc, r.id desc limit 1)
     from app_bot_ladder.ladders l order by l.kind desc, l.created_at;
 end
 $$;
@@ -987,7 +1029,7 @@ revoke all on all functions in schema app_bot_ladder from public, anon, authenti
 grant execute on function app_bot_ladder.public_ladders(), app_bot_ladder.house_bots(), app_bot_ladder.public_standings(text),
   app_bot_ladder.ladder_matches(uuid, uuid), app_bot_ladder.match_replay(uuid) to anon, authenticated;
 -- The hub's runner-key functions: anon only (the hub's requests carry the anon key).
-grant execute on function app_bot_ladder.start_round_with_key(text, uuid, integer), app_bot_ladder.record_match_with_key(text, uuid, uuid, uuid, text, bigint, boolean, text, integer, text, jsonb),
+grant execute on function app_bot_ladder.start_round_with_key(text, uuid, integer), app_bot_ladder.record_match_with_key(text, uuid, uuid, uuid, text, bigint, boolean, text, integer, text, json),
   app_bot_ladder.finish_round_with_key(text, uuid, jsonb), app_bot_ladder.due_ladders_with_key(text) to anon;
 -- The signed-in functions, and the admin ones (which refuse a non-admin themselves).
 grant execute on function app_bot_ladder.bot_source(uuid), app_bot_ladder.ladder_rounds(uuid), app_bot_ladder.class_standings(uuid),
