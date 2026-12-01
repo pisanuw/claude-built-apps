@@ -284,7 +284,7 @@ Details: docs/platform.md "Email footer, logo and opt-out".
 - **Option A also needs:**
   - a row in the root README's audience table;
   - a PROJECTS.md section;
-  - for a finished app: daily-project-ideas `implemented.json` and `studio.json` entries, and the Studio image (from daily-project-ideas, `node scripts/studio_media.js <claude-built-apps dir> <slug>`).
+  - for a finished app: daily-project-ideas `implemented.json` and `studio.json` entries, and the Studio image (from daily-project-ideas, `node scripts/studio_media.js <claude-built-apps dir> <slug>`, then its thumbnail with `python3 scripts/studio_thumbs.py <slug>`).
 - `CHANGES.md` is append-only.
 
 ## 10. Checklist before the first deploy

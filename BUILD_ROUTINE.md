@@ -320,8 +320,10 @@ you can.
    audience from the idea category. Make its Studio image: from
    daily-project-ideas run `node scripts/studio_media.js <claude-built-apps
    dir> <slug>` (a frame of `<slug>/demo.gif`, else a screenshot of the live
-   site), look at `web/media/<slug>.jpg`, and commit it; without it the
-   Studio card has no picture. Update CHANGES.md in both repos. Commit and
+   site), look at `web/media/<slug>.jpg`, then make its small copy with
+   `python3 scripts/studio_thumbs.py <slug>` (`web/media/thumbs/<slug>.jpg`,
+   which the topic map and the small app cards show), and commit both;
+   without them the Studio card has no picture, or sends the full image. Update CHANGES.md in both repos. Commit and
    push.
 4. PORTFOLIO. In pisanorg/yusuf/aiprojects.md, insert a new section at the
    top of the matching group, in the existing format and voice: H3 title
