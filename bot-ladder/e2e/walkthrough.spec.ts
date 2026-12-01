@@ -138,6 +138,29 @@ test('AC-20: when the sandbox cannot start, the viewer says so in plain words an
   await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 15_000 });
 });
 
+test('AC-20 (R1.2-1): a slow download of the interpreter is not blamed on the bot; the match plays once it arrives', async ({ page }) => {
+  // The .wasm held 17 s, past the watchdog's 15 s, as a slow connection would; the starter bot against the Rusher.
+  let held = 0;
+  await page.route('**/*.wasm', async (r) => {
+    held++;
+    await new Promise((done) => setTimeout(done, 17_000));
+    await r.continue();
+  });
+  const t0 = Date.now();
+  await runBtn(page).click();
+  await expect(status(page)).toHaveText('Running the match...');
+  // Past the watchdog's 15 s, still waiting for the download, with Cancel and no words about the bot.
+  await page.waitForTimeout(16_000 - (Date.now() - t0));
+  await expect(status(page)).toHaveText('Running the match...');
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 40_000 });
+  expect(Date.now() - t0).toBeGreaterThan(17_000);
+  expect(held).toBe(1);
+  await expect(result(page)).toContainText(/wins|draw/);
+  await expect(page.getByText('your bot ran for 15 seconds', { exact: false })).toHaveCount(0);
+  await page.unroute('**/*.wasm');
+});
+
 test('AC-29: the first visit follows the device setting, the switch flips at once and the choice is remembered', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.evaluate(() => localStorage.clear());

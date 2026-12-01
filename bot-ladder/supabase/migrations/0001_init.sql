@@ -136,7 +136,8 @@ create table if not exists app_bot_ladder.matches (
   a_side_first boolean not null,
   winner text not null check (winner in ('a', 'b', 'draw')),
   ticks integer not null check (ticks >= 0),
-  forfeit text check (forfeit in ('a', 'b')),
+  -- 'both' when both bots forfeit on one tick, a draw (D-19, a DEVIATION from section 5's "null, a or b").
+  forfeit text check (forfeit in ('a', 'b', 'both')),
   created_at timestamptz not null default now(),
   constraint matches_once unique (round_id, a_version_id, b_version_id, map_id, a_side_first)
 );
@@ -494,8 +495,12 @@ $$;
 create or replace function app_bot_ladder.public_standings(p_track text)
 returns table (rank bigint, entry_id uuid, status text, handle text, bot_name text, version integer, rating numeric, wins integer, draws integer, losses integer, rounds integer, agent_note text, house boolean, bot_id uuid, version_id uuid)
 language sql stable security definer set search_path = '' as $$
-  select s.* from app_bot_ladder.ladders l, app_bot_ladder.standings_of(l.id) s where l.kind = 'public' and l.track = p_track
-  order by s.rating desc, s.rank, s.bot_name, s.entry_id
+  -- In standings_of's own order (rating, then the entry's age: D-13), the same as class_standings (R1.2-4).
+  select s.rank, s.entry_id, s.status, s.handle, s.bot_name, s.version, s.rating, s.wins, s.draws, s.losses, s.rounds, s.agent_note, s.house, s.bot_id, s.version_id
+  from app_bot_ladder.ladders l,
+    app_bot_ladder.standings_of(l.id) with ordinality as s(rank, entry_id, status, handle, bot_name, version, rating, wins, draws, losses, rounds, agent_note, house, bot_id, version_id, ord)
+  where l.kind = 'public' and l.track = p_track
+  order by s.ord
 $$;
 
 create or replace function app_bot_ladder.ladder_matches(p_ladder uuid, p_bot uuid default null)
@@ -622,8 +627,10 @@ begin
   if old_entry is not null then
     raise exception 'This version is already entered' using errcode = 'P0001';
   end if;
-  -- A rejected version is not scheduled again until its owner enters a new one (AC-52).
-  if exists (select 1 from app_bot_ladder.entries e where e.ladder_id = l.id and e.version_id = v.id and e.status = 'rejected') then
+  -- A rejected version is not scheduled again until its owner enters a new one (AC-52). The reason stays when the
+  -- entry is later withdrawn (by its owner, the teacher or an admin), so the refusal keys on it too (R1.1-10).
+  if exists (select 1 from app_bot_ladder.entries e where e.ladder_id = l.id and e.version_id = v.id
+             and (e.status = 'rejected' or e.reject_reason is not null)) then
     raise exception 'This version was rejected in this ladder: enter a new version' using errcode = 'P0001';
   end if;
   -- Entering a newer version withdraws the old entry; the new one starts at 1000 (AC-64).
@@ -824,6 +831,10 @@ begin
   if p_kind = 'handle' then
     update app_bot_ladder.players set handle = null where user_id = p_id;
   elsif p_kind = 'entry' then
+    -- A house anchor is not withdrawn by anyone, an admin included: nothing brings it back (D-22).
+    if exists (select 1 from app_bot_ladder.entries where id = p_id and owner_id is null) then
+      raise exception 'A house anchor is not withdrawn' using errcode = 'P0001';
+    end if;
     update app_bot_ladder.entries set status = 'withdrawn', changed_at = now() where id = p_id;
   elsif p_kind = 'note' then
     update app_bot_ladder.bots set agent_note = '' where id = p_id;

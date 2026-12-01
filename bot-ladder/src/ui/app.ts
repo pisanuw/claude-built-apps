@@ -56,7 +56,10 @@ export function resultLines(replay: Replay): string[] {
       );
     }
   }
-  if (r.overBudget[0] > 0) lines.push(`Bot used its whole time budget on ${r.overBudget[0]} ticks${r.overBudget[0] >= RULES.overBudgetForfeitTicks ? '' : `; at ${RULES.overBudgetForfeitTicks} it forfeits`}. Those ticks' commands were not used.`);
+  if (r.overBudget[0] > 0) {
+    const n = r.overBudget[0];
+    lines.push(`Bot used its whole time budget on ${n} ${n === 1 ? 'tick' : 'ticks'}${n >= RULES.overBudgetForfeitTicks ? '' : `; at ${RULES.overBudgetForfeitTicks} it forfeits`}. ${n === 1 ? "That tick's" : "Those ticks'"} commands were not used.`);
+  }
   if (r.errors[0] > 0) lines.push(`Your bot threw an error on ${r.errors[0]} ${r.errors[0] === 1 ? 'tick' : 'ticks'}; those ticks' commands were not used (see the bot console).`);
   return lines;
 }

@@ -8,11 +8,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { resimulate, RULES, type Replay } from '../src/core/index.ts';
 import { loadErrorText, mountApp, resultLines } from '../src/ui/app.ts';
 import { drawList, paint, paletteFrom, TOKENS, type Palette } from '../src/ui/draw.ts';
-import { STALL_MS, STALL_TEXT, workerRunner, type RunMatch, type WorkerLike } from '../src/ui/runner.ts';
+import { LOAD_MS, LOAD_TEXT, STALL_MS, STALL_TEXT, workerRunner, type RunMatch, type WorkerLike } from '../src/ui/runner.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
 import { EMPTY_TEXT, RUNNING_TEXT, TICKS_PER_SECOND, Viewer } from '../src/ui/viewer.ts';
 import type { RunAnswer, RunResult } from '../src/worker/protocol.ts';
-import { runRequest } from '../src/worker/run-match.ts';
+import { handleRun, runRequest } from '../src/worker/run-match.ts';
 import { bot, factory, house, replayOf } from './helpers.ts';
 
 /** A 2D context that records what it was asked to do. */
@@ -294,6 +294,9 @@ describe('the result in plain words', () => {
     const mem = resultLines(withResult({ winner: 'a', reason: 'forfeit', forfeit: 'b', forfeitReason: 'memory', ticks: 40 }));
     expect(mem[0]).toBe('Your bot wins: Rusher ran out of memory (16 MB) on tick 40 and forfeits.');
     expect(resultLines(withResult({ winner: 'a', reason: 'base', errors: [3, 0] }))[1]).toMatch(/on 3 ticks;/);
+    // One tick: the singular, as the error line has it.
+    const one = resultLines(withResult({ winner: 'a', reason: 'base', ticks: 900, overBudget: [1, 0] }));
+    expect(one[1]).toBe(`Bot used its whole time budget on 1 tick; at ${RULES.overBudgetForfeitTicks} it forfeits. That tick's commands were not used.`);
   });
 
   it('explains a bot that could not start', () => {
@@ -561,10 +564,12 @@ describe('the worker runner and the worker code', () => {
     };
   }
 
-  it('R1.1-4: the watchdog ends a worker that reports nothing for 15 seconds, and says why in plain words', async () => {
+  it('R1.1-4: the watchdog ends a worker that reports nothing for 15 seconds after ready, and says why in plain words', async () => {
     const clock = fakeTimers();
     const w = new FakeWorker();
     const h = workerRunner(() => w, clock.timers)({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
+    clock.advance(5000);
+    w.send({ type: 'ready' });
     clock.advance(STALL_MS - 1);
     expect(w.terminated).toBe(false);
     clock.advance(1);
@@ -577,6 +582,7 @@ describe('the worker runner and the worker code', () => {
     const clock = fakeTimers();
     const w = new FakeWorker();
     const h = workerRunner(() => w, clock.timers)({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
+    w.send({ type: 'ready' });
     for (let i = 1; i <= 5; i++) {
       clock.advance(STALL_MS - 1000);
       w.send({ type: 'progress', tick: i * 100 });
@@ -592,6 +598,63 @@ describe('the worker runner and the worker code', () => {
     expect(clock.pending).toBe(0);
     clock.advance(STALL_MS * 2);
     expect(await h2.done).toEqual({ type: 'cancelled' });
+  });
+
+  describe('R1.2-1: a slow download of the interpreter is not blamed on the bot', () => {
+    it('sends no message before ready, however long the download takes within its own limit', async () => {
+      const clock = fakeTimers();
+      const w = new FakeWorker();
+      const progress: number[] = [];
+      const h = workerRunner(() => w, clock.timers)({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' }, (t) => progress.push(t));
+      for (let i = 0; i < 7; i++) clock.advance(STALL_MS);
+      clock.advance(LOAD_MS - 7 * STALL_MS - 1);
+      expect(w.terminated).toBe(false);
+      w.send({ type: 'ready' });
+      clock.advance(STALL_MS - 1);
+      w.send({ type: 'progress', tick: 100 });
+      w.send({ type: 'replay', replay: { v: 1 } as unknown as Replay });
+      expect(await h.done).toEqual({ type: 'replay', replay: { v: 1 } });
+      expect(progress).toEqual([100]);
+      expect(clock.pending).toBe(0);
+    });
+
+    it('a download that never finishes ends at its own limit with words that do not blame the bot', async () => {
+      const clock = fakeTimers();
+      const w = new FakeWorker();
+      const h = workerRunner(() => w, clock.timers)({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
+      clock.advance(LOAD_MS - 1);
+      expect(w.terminated).toBe(false);
+      clock.advance(1);
+      expect(await h.done).toEqual({ type: 'failed', message: LOAD_TEXT });
+      expect(LOAD_TEXT).not.toMatch(/your bot/i);
+      expect(w.terminated).toBe(true);
+    });
+
+    it('a bot that hangs while loading, right after ready, is still stopped after 15 seconds', async () => {
+      const clock = fakeTimers();
+      const w = new FakeWorker();
+      const h = workerRunner(() => w, clock.timers)({ mapId: 'open-field', seed: 1, source: 's', opponent: 'idle' });
+      w.send({ type: 'ready' });
+      clock.advance(STALL_MS);
+      expect(await h.done).toEqual({ type: 'failed', message: STALL_TEXT });
+    });
+
+    it('the worker says ready after the interpreter and before either bot loads, and not at all if it cannot be had', async () => {
+      const order: string[] = [];
+      const counting: typeof factory = async () => {
+        order.push('module');
+        return factory();
+      };
+      const req = { type: 'run' as const, mapId: 'open-field', seed: 1, source: bot('function onTick() {}').source, opponent: 'idle' };
+      await handleRun(async () => void order.push('download'), counting, req, (a) => order.push(a.type));
+      expect(order.slice(0, 3)).toEqual(['download', 'ready', 'module']);
+      expect(order[order.length - 1]).toBe('replay');
+
+      const posted: RunAnswer[] = [];
+      const broken: typeof factory = () => Promise.reject(new Error('The interpreter could not be loaded (HTTP 404).'));
+      await handleRun(() => Promise.reject(new Error('no')), broken, req, (a) => posted.push(a));
+      expect(posted).toEqual([{ type: 'failed', message: 'The sandbox could not run the match: The interpreter could not be loaded (HTTP 404).' }]);
+    });
   });
 
   it('cancel ends the worker; a worker error or a worker that cannot start is a plain failure', async () => {

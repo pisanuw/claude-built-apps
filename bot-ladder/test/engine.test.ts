@@ -8,6 +8,7 @@ import {
   checkCommand,
   cloneState,
   findEntity,
+  FIRST_ENTITY_ID,
   forfeit,
   newGame,
   playerValue,
@@ -16,15 +17,16 @@ import {
   RULES,
   stateHash,
   step,
+  takeId,
   visibleCells,
   type Entity,
   type GameState,
 } from '../src/core/index.ts';
 import { buildView, startInfo } from '../src/core/view.ts';
-import { rng } from './helpers.ts';
+import { bot, house, replayOf, rng } from './helpers.ts';
 
 function put(s: GameState, side: 0 | 1, type: Entity['type'], x: number, y: number, extra: Partial<Entity> = {}): Entity {
-  const e: Entity = { id: s.nextId++, side, type, x, y, hp: type === 'marine' ? 40 : type === 'brute' ? 120 : type === 'worker' ? 20 : type === 'base' ? 500 : 250, order: { t: 'idle' }, moveCd: 0, atkCd: 0, carry: 0, work: 0, phase: 0, built: type === 'barracks' ? 120 : 1, training: null, ...extra };
+  const e: Entity = { id: takeId(s, side), side, type, x, y, hp: type === 'marine' ? 40 : type === 'brute' ? 120 : type === 'worker' ? 20 : type === 'base' ? 500 : 250, order: { t: 'idle' }, moveCd: 0, atkCd: 0, carry: 0, work: 0, phase: 0, built: type === 'barracks' ? 120 : 1, training: null, ...extra };
   s.entities.push(e);
   if (type === 'base' || type === 'barracks') s.obstacles++;
   resetGrids(s);
@@ -325,5 +327,46 @@ describe('code review, milestone 1, round 1: R1.1-14 (4)', () => {
     expect(play()).toBe(before);
     expect(setPathSearchCounter(old)).toBeLessThan(1000);
     expect(play()).toBe(before);
+  });
+});
+
+describe('code review, milestone 1, round 2: R1.2-5, a bot\'s own ids say nothing of the hidden enemy', () => {
+  /** Trains workers and logs each new id of its own, until it first sees an enemy. */
+  const COUNTER = bot(`var known = {}, seen = false;
+function onTick(view, api) {
+  if (view.enemies.length) seen = true;
+  if (seen) return;
+  view.units.concat(view.buildings).forEach(function (u) { if (!known[u.id]) { known[u.id] = 1; api.log(u.id); } });
+  var base = view.buildings.find(function (b) { return b.type === 'base'; });
+  var node = view.nodes[0];
+  view.units.forEach(function (u) { if (u.order.type === 'idle' && node) api.mine(u.id, node.id); });
+  if (base && !base.training && view.ore >= 50) api.train(base.id, 'worker');
+}`, 'Counter');
+  const idsOf = (logs: [number, 'a' | 'b', string][] | undefined, side: 'a' | 'b') => (logs ?? []).filter(([, s]) => s === side).map(([tick, , id]) => `${tick}:${id}`);
+
+  for (const side of ['a', 'b'] as const) {
+    it(`gives side ${side.toUpperCase()} the same ids against Idle, the Rusher and the Turtler, though they make different things out of sight`, async () => {
+      const runs = await Promise.all(['idle', 'rusher', 'turtler'].map((k) => (side === 'a' ? replayOf(COUNTER, house(k)) : replayOf(house(k), COUNTER))));
+      const ids = runs.map((r) => idsOf(r.logs, side));
+      // Each list stops when that bot first sees an enemy (soonest against the Rusher); up to there they agree.
+      for (const l of ids) expect(l.length).toBeGreaterThan(6);
+      expect(ids[1]).toEqual(ids[0].slice(0, ids[1].length));
+      expect(ids[2]).toEqual(ids[0].slice(0, ids[2].length));
+      // Side A's ids are even from 1000, side B's odd from 1001; the nodes are 1 to N.
+      for (const s of ids[0]) expect(Number(s.split(':')[1]) % 2).toBe(side === 'a' ? 0 : 1);
+    });
+  }
+
+  it('the nearest case that already held: ids are unique and a node id is never an entity id', () => {
+    const s = newGame('open-field', 1);
+    const all = [...s.entities.map((e) => e.id), ...s.nodes.map((n) => n.id)];
+    expect(new Set(all).size).toBe(all.length);
+    expect(s.nodes.map((n) => n.id)).toEqual(s.nodes.map((_, i) => i + 1));
+    expect(Math.max(...s.nodes.map((n) => n.id))).toBeLessThan(FIRST_ENTITY_ID);
+    for (const e of s.entities) expect(findEntity(s, e.id)).toBe(e);
+    const extra = { ...s.entities[0], id: takeId(s, 1) };
+    s.entities.push(extra);
+    expect(findEntity(s, extra.id)).toBe(extra);
+    expect(findEntity(s, 999_999)).toBeUndefined();
   });
 });

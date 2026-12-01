@@ -18,6 +18,7 @@
  */
 import type { QuickJSContext, QuickJSHandle, QuickJSRuntime, QuickJSWASMModule } from 'quickjs-emscripten-core';
 import { API_NAMES } from './api.ts';
+import { ARRAY_METHODS } from './bootstrap-arrays.ts';
 import { RULES } from './rules.ts';
 
 export interface SandboxLimits {
@@ -78,6 +79,11 @@ export const NO_ON_TICK = 'Your bot has no onTick function: write function onTic
 const BOT_FILE = 'bot.js';
 /** A call's JSON answer longer than this is treated as an error before it is parsed (the host's input cap). */
 export const MAX_ANSWER_CHARS = 262_144;
+
+/** What a load error says when the thrown value's text is too long to copy out of the interpreter (R1.2-7). */
+export const TOO_LONG_THROW = 'The bot threw a string too long to show.';
+export const TOO_LONG_ERROR = 'The bot threw an error whose name or message is too long to show.';
+const LONG = Symbol('long');
 /**
  * After each call the runner must still be able to allocate a buffer of this
  * size, or the bot is out of memory (a bot that catches its own out-of-memory
@@ -126,14 +132,56 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   var parse = JSON.parse, stringify = JSON.stringify, imul = Math.imul, AB = ArrayBuffer, Str = String;
   var rapply = Reflect.apply, sliceS = String.prototype.slice, indexS = String.prototype.indexOf, pInt = parseInt, defProp = Object.defineProperty;
   var RealDate = G.Date, dateUTC = RealDate.UTC, realParse = RealDate.parse;
-  var zoned = /(?:Z|[+-]\\d\\d:?\\d\\d)$/;
-  function safeParse(s) { s = Str(s); return zoned.test(s) ? realParse(s) : NaN; }
+  var codeAt = String.prototype.charCodeAt, timeOf = RealDate.prototype.valueOf, symPrim = Symbol.toPrimitive;
+  function digit(s, i) { var c = rapply(codeAt, s, [i]); return c >= 48 && c <= 57; }
+  /** True when the text ends in a zone: Z, or +hh:mm, +hhmm, -hh:mm, -hhmm (read by hand, since a bot can replace RegExp's methods). */
+  function zoned(s) {
+    var n = s.length;
+    if (n > 0 && rapply(codeAt, s, [n - 1]) === 90) return true;
+    for (var w = 4; w <= 5; w++) {
+      var at = n - w - 1;
+      if (at < 0) continue;
+      var sign = rapply(codeAt, s, [at]);
+      if (sign !== 43 && sign !== 45) continue;
+      if (w === 4 && digit(s, at + 1) && digit(s, at + 2) && digit(s, at + 3) && digit(s, at + 4)) return true;
+      if (w === 5 && digit(s, at + 1) && digit(s, at + 2) && rapply(codeAt, s, [at + 3]) === 58 && digit(s, at + 4) && digit(s, at + 5)) return true;
+    }
+    return false;
+  }
+  function safeParse(s) { s = Str(s); return zoned(s) ? realParse(s) : NaN; }
+  /** The language's ToPrimitive with no hint, done here so a text without a zone never reaches the real constructor. */
+  function toPrimitive(v) {
+    var p = v[symPrim];
+    if (p !== undefined && p !== null) {
+      var r = rapply(p, v, ['default']);
+      if (r === null || (typeof r !== 'object' && typeof r !== 'function')) return r;
+      throw new TypeError('Cannot convert object to primitive value');
+    }
+    var names = ['valueOf', 'toString'];
+    for (var i = 0; i < 2; i++) {
+      var f = v[names[i]];
+      if (typeof f === 'function') {
+        var x = rapply(f, v, []);
+        if (x === null || (typeof x !== 'object' && typeof x !== 'function')) return x;
+      }
+    }
+    throw new TypeError('Cannot convert object to primitive value');
+  }
   function FrozenDate() {
     var a = arguments;
     if (!new.target) return new RealDate(0).toUTCString();
     if (a.length === 0) return new RealDate(0);
-    if (a.length === 1) return typeof a[0] === 'string' ? new RealDate(safeParse(a[0])) : new RealDate(a[0]);
-    return new RealDate(dateUTC.apply(null, a));
+    if (a.length === 1) {
+      var v = a[0];
+      if (v !== null && (typeof v === 'object' || typeof v === 'function')) {
+        var t;
+        try { t = rapply(timeOf, v, []); } catch (e) { t = undefined; }
+        if (t !== undefined) return new RealDate(t);
+        v = toPrimitive(v);
+      }
+      return typeof v === 'string' ? new RealDate(safeParse(v)) : new RealDate(v);
+    }
+    return new RealDate(rapply(dateUTC, null, a));
   }
   FrozenDate.prototype = RealDate.prototype;
   FrozenDate.now = function now() { return 0; };
@@ -145,7 +193,9 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
     DP['get' + k] = DP['getUTC' + k];
     if (k !== 'Day') DP['set' + k] = DP['setUTC' + k];
   });
-  if (DP.getYear) DP.getYear = function getYear() { return this.getUTCFullYear() - 1900; };
+  // The legacy getYear and setYear read and write local time; they are not needed, so they go.
+  delete DP.getYear;
+  delete DP.setYear;
   DP.getTimezoneOffset = function getTimezoneOffset() { return 0; };
   ['toString', 'toDateString', 'toTimeString', 'toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'].forEach(function (k) { DP[k] = DP.toUTCString; });
   G.Date = FrozenDate;
@@ -197,39 +247,47 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   Object.defineProperty(TP, 'sort', { value: typedSort, writable: true, configurable: true });
   if (TP.toSorted) Object.defineProperty(TP, 'toSorted', { value: function toSorted(cmp) { return typedSort.call(this.slice(), cmp); }, writable: true, configurable: true });
 
-  // The built-ins that walk their receiver in native code use no fuel of their own, and an array-like's
-  // length costs no memory ({ length: 2 ** 53 }), so each first spends fuel in proportion to the length:
-  // one step of an empty loop for every ${FUEL_SCAN} elements (build/DECISIONS.md, D-16).
+  // Array.prototype's walkers in JavaScript: each reads length once and every step uses fuel (bootstrap-arrays.ts, D-23).
+  (${ARRAY_METHODS})(AP, rapply, defProp, Array.isArray, Array, Object, Str, Math.floor, Symbol.species, Symbol.isConcatSpreadable);
+  // A typed array's built-ins walk its internal length, which no bot code can change in the middle, except by growing a
+  // resizable buffer from a valueOf. So each first spends fuel for the most it can walk: the internal length, or the
+  // buffer's maximum, one step of an empty loop for every ${FUEL_SCAN} elements (D-16, D-23).
   var MAX_LENGTH = 9007199254740991;
   function spend(n) {
     if (!(n > 0)) return;
     if (n > MAX_LENGTH) n = MAX_LENGTH;
     for (var i = 0; i < n; i += ${FUEL_SCAN}) {}
   }
-  function lengthOf(o) {
-    if (o === null || o === undefined) return 0;
-    var n = +Object(o).length;
-    return n === n ? n : 0;
+  var gd = Object.getOwnPropertyDescriptor;
+  var taLength = gd(TP, 'length').get, taBytes = gd(TP, 'byteLength').get, taBuffer = gd(TP, 'buffer').get;
+  var abMax = gd(AB.prototype, 'maxByteLength'), sabMax = typeof SharedArrayBuffer === 'function' ? gd(SharedArrayBuffer.prototype, 'maxByteLength') : undefined;
+  function mostOf(t) {
+    var len = rapply(taLength, t, []), bytes = rapply(taBytes, t, []), buf = rapply(taBuffer, t, []), most = bytes;
+    try { most = rapply(abMax.get, buf, []); } catch (e) {
+      try { most = sabMax ? rapply(sabMax.get, buf, []) : bytes; } catch (x) { most = bytes; }
+    }
+    var per = len > 0 ? bytes / len : 1;
+    var n = most / per;
+    return n > len ? n : len;
   }
-  function argLengths(args) {
-    var n = 0;
-    for (var i = 0; i < args.length; i++) if (args[i] !== null && typeof args[i] === 'object') n += lengthOf(args[i]);
-    return n;
-  }
-  function charged(proto, names, extra) {
-    names.forEach(function (k) {
-      var f = proto[k];
-      if (typeof f !== 'function') return;
-      var w = { [k]: function () { spend(lengthOf(this) + (extra ? extra(arguments) : 0)); return rapply(f, this, arguments); } }[k];
-      defProp(proto, k, { value: w, writable: true, configurable: true });
-    });
-  }
-  var WALKERS = ['copyWithin', 'every', 'fill', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'forEach', 'includes', 'indexOf',
-    'join', 'lastIndexOf', 'map', 'reduce', 'reduceRight', 'reverse', 'slice', 'some', 'toLocaleString', 'toReversed', 'with'];
-  charged(AP, WALKERS.concat(['flat', 'flatMap', 'shift', 'splice', 'toSpliced', 'unshift']));
-  charged(AP, ['concat'], argLengths);
-  charged(TP, WALKERS);
-  charged(TP, ['set'], argLengths);
+  ['copyWithin', 'every', 'fill', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'forEach', 'includes', 'indexOf', 'join', 'lastIndexOf',
+   'map', 'reduce', 'reduceRight', 'reverse', 'set', 'slice', 'some', 'toLocaleString', 'toReversed', 'with'].forEach(function (k) {
+    var f = TP[k];
+    if (typeof f !== 'function') return;
+    var w = { [k]: function () { spend(mostOf(this)); return rapply(f, this, arguments); } }[k];
+    defProp(TP, k, { value: w, writable: true, configurable: true });
+  });
+  // JSON.stringify walks a replacer list in native code: copy it here first, one fueled step an element.
+  var realStringify = JSON.stringify, isArray = Array.isArray;
+  defProp(JSON, 'stringify', { value: function stringify(value, replacer, space) {
+    if (isArray(replacer)) {
+      var len = +replacer.length, copy = [];
+      if (!(len > 0)) len = 0;
+      for (var i = 0; i < len; i++) defProp(copy, i, { value: replacer[i], writable: true, enumerable: true, configurable: true });
+      replacer = copy;
+    }
+    return rapply(realStringify, JSON, [value, replacer, space]);
+  }, writable: true, configurable: true });
   // A native loop that takes an iterator (new Set(xs), Array.from(xs)) calls its next method: make each step a call of a JavaScript function, which uses fuel.
   [Object.getPrototypeOf([][Symbol.iterator]()), Object.getPrototypeOf(''[Symbol.iterator]())].forEach(function (IP) {
     var nextF = IP.next;
@@ -392,32 +450,36 @@ export class BotSandbox {
     const vm = this.vm;
     this.limit = this.used + 1;
     try {
+      // null first: its typeof is "object" too (the tick's own reader says the same words).
+      if (vm.typeof(err) === 'object' && vm.sameValue(err, vm.null)) return { message: 'The bot threw null', line: null };
       if (vm.typeof(err) !== 'object') {
         if (vm.typeof(err) === 'string') {
           const lenH = vm.getProp(err, 'length');
           const len = vm.getNumber(lenH);
           lenH.dispose();
-          if (len > 200) return { message: 'The bot threw a long string.', line: null };
+          if (len > 200) return { message: TOO_LONG_THROW, line: null };
         }
         const v = vm.dump(err);
         return { message: `The bot threw ${typeof v === 'string' ? JSON.stringify(v.slice(0, 200)) : String(v).slice(0, 200)}`, line: null };
       }
       // A string is copied out only when it is short: a thrown object with megabytes of text costs the host nothing.
-      const str = (key: string, max: number): string | null => {
+      const str = (key: string, max: number): string | null | typeof LONG => {
         const h = vm.getProp(err, key);
         try {
           if (vm.typeof(h) !== 'string') return null;
           const lenH = vm.getProp(h, 'length');
           const len = vm.getNumber(lenH);
           lenH.dispose();
-          return len <= max ? vm.getString(h) : null;
+          return len <= max ? vm.getString(h) : LONG;
         } finally {
           h.dispose();
         }
       };
       const name = str('name', 100);
       const message = str('message', 300);
-      const stack = str('stack', 4000);
+      const stackRead = str('stack', 4000);
+      const stack = stackRead === LONG ? null : stackRead;
+      if (name === LONG || message === LONG) return { message: TOO_LONG_ERROR, line: lineOf(stack) };
       const text = `${name ?? 'Error'}: ${message ?? ''}`.slice(0, 300);
       return { message: text, line: lineOf(stack) };
     } catch {
@@ -473,7 +535,11 @@ export class BotSandbox {
       const text = vm.getString(h);
       if (text === 'M') return { status: 'memory', commands: [], logs: [], error: { message: 'The bot ran out of memory.', line: null }, fuel };
       if (text === 'N') return { status: 'error', commands: [], logs: [], error: { message: NO_ON_TICK, line: null }, fuel };
-      return this.parseAnswer(text, fuel);
+      const answer = this.parseAnswer(text, fuel);
+      // Some native loops turn the interrupt into an ordinary error a catch can see (new Set(xs) closing its
+      // iterator), so a call that was interrupted is over budget however it ended.
+      if (this.interrupted) return { status: 'fuel', commands: [], logs: answer.logs, error: null, fuel };
+      return answer;
     } finally {
       h.dispose();
     }
@@ -481,6 +547,7 @@ export class BotSandbox {
 
   /** The lines a call logged before the fuel stopped it (AC-14 shows them beside the tick), with one unit of fuel to read them. */
   private logsOfStoppedCall(): string[] {
+    const vm = this.vm;
     this.limit = this.used + 1;
     this.interrupted = false;
     const k = this.vm.newNumber(2);
@@ -493,8 +560,13 @@ export class BotSandbox {
       return [];
     }
     try {
-      if (this.vm.typeof(r.value) !== 'string') return [];
-      const parsed = this.readAnswer(this.vm.getString(r.value));
+      if (vm.typeof(r.value) !== 'string') return [];
+      // The same limit as every answer: the host never copies a long string out (D-18).
+      const lenH = vm.getProp(r.value, 'length');
+      const len = vm.getNumber(lenH);
+      lenH.dispose();
+      if (len > MAX_ANSWER_CHARS) return [];
+      const parsed = this.readAnswer(vm.getString(r.value));
       return parsed ? this.keepLogs(parsed[1], parsed[2]) : [];
     } finally {
       r.value.dispose();

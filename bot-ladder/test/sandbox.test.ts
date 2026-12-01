@@ -3,9 +3,11 @@
  * AC-12 (memory), AC-13 (syntax errors and throws), and the fallbacks the
  * spike chose (AC-39 (h)): no BigInt, no code from strings, a sort that uses fuel.
  */
-import { describe, expect, it } from 'vitest';
-import { BotSandbox, findBigIntLiteral, MAX_ANSWER_CHARS, NO_ON_TICK, RULE_LIMITS, RULES } from '../src/core/index.ts';
+import { QuickJSContext } from 'quickjs-emscripten-core';
+import { describe, expect, it, vi } from 'vitest';
+import { BotSandbox, findBigIntLiteral, MAX_ANSWER_CHARS, NO_ON_TICK, RULE_LIMITS, RULES, TOO_LONG_ERROR, TOO_LONG_THROW } from '../src/core/index.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
+import { quickjsForNode } from '../src/worker/quickjs-node.ts';
 import { bot, factory, house, play, replayOf, rng } from './helpers.ts';
 
 /** The globals a bot may reach: `onTick` (its own) and the plain JavaScript built-ins, less the ones taken out. */
@@ -452,17 +454,29 @@ describe('code review, milestone 1, round 1', () => {
       expect(huge.last.error?.message.length).toBeLessThanOrEqual(300);
       expect(huge.last.error?.message.startsWith('y'.repeat(100) + ': ')).toBe(true);
       expect(small.last.error).toEqual({ message: 'Error: x', line: 1 });
-      // Before the change the huge one took about 94 ms a call, hundreds of times the small one.
-      expect(huge.ms).toBeLessThan(small.ms * 20 + 60);
+    });
+
+    it('R1.2-7 (4): the host copies no long string out for such an error (a count, not a clock)', async () => {
+      const spy = vi.spyOn(QuickJSContext.prototype, 'getString');
+      try {
+        await errorsOver("var s = 'y'.repeat(6 * 1048576); var e = { name: s, message: s, stack: s }; function onTick() { throw e; }", 5);
+        BotSandbox.load(await factory(), "var s = 'q'.repeat(6 * 1048576); throw { name: s, message: s, stack: s };", { seed: 1, side: 0, info: {} });
+        BotSandbox.load(await factory(), "throw 'q'.repeat(6 * 1048576);", { seed: 1, side: 0, info: {} });
+        const copied = spy.mock.results.map((r) => (typeof r.value === 'string' ? r.value.length : 0));
+        expect(copied.length).toBeGreaterThan(0);
+        expect(Math.max(...copied)).toBeLessThanOrEqual(4000);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('another form: a thrown long string, and a throw at load', async () => {
       const r = await errorsOver("var s = 'z'.repeat(6 * 1048576); function onTick() { throw s; }", 3);
       expect(r.last.error?.message).toBe(`The bot threw ${JSON.stringify('z'.repeat(200))}`);
       const l = BotSandbox.load(await factory(), "var s = 'q'.repeat(6 * 1048576); throw { name: s, message: s };", { seed: 1, side: 0, info: {} });
-      expect(l).toMatchObject({ ok: false, status: 'error', error: { message: 'Error: ' } });
+      expect(l).toMatchObject({ ok: false, status: 'error', error: { message: TOO_LONG_ERROR } });
       const l2 = BotSandbox.load(await factory(), "throw 'q'.repeat(6 * 1048576);", { seed: 1, side: 0, info: {} });
-      expect(l2).toMatchObject({ ok: false, status: 'error', error: { message: 'The bot threw a long string.' } });
+      expect(l2).toMatchObject({ ok: false, status: 'error', error: { message: TOO_LONG_THROW } });
     });
 
     it('a getter on the thrown value that throws again is still an error, not a crash', async () => {
@@ -477,6 +491,235 @@ describe('code review, milestone 1, round 1', () => {
       expect(replay.logs?.filter(([, side]) => side === 'a')).toEqual([[2, 'a', 'about to throw'], [3, 'a', 'about to loop'], [4, 'a', 'ordinary']]);
       expect(replay.errors).toEqual([[2, 'a', 'Error: boom', 2]]);
       expect(replay.result.overBudget).toEqual([1, 0]);
+    });
+  });
+});
+
+describe('code review, milestone 1, round 2', () => {
+  const status = async (src: string) => {
+    const sb = await sandbox(src);
+    const r = sb.tick('{}');
+    sb.dispose();
+    return r;
+  };
+  const LIARS: [string, string, string][] = [
+    ['a length that answers 3e7, then 0', 'var n = 0, o = { get length() { return n++ % 2 ? 0 : 3e7; } };', 'Array.prototype.indexOf.call(o, 1);'],
+    ['a length that answers 2 ** 53 - 1, then 0, with includes', 'var n = 0, o = { get length() { return n++ % 2 ? 0 : 9007199254740991; } };', 'Array.prototype.includes.call(o, 1);'],
+    ['a length whose valueOf answers 3e7, then 0', 'var n = 0, o = { length: { valueOf: function () { return n++ % 2 ? 0 : 3e7; } } };', 'Array.prototype.includes.call(o, 1);'],
+    ['a length with Symbol.toPrimitive', 'var n = 0, o = { length: { [Symbol.toPrimitive]: function () { return n++ % 2 ? 0 : 3e7; } } };', 'Array.prototype.join.call(o);'],
+    ['a Proxy of an array with a length trap', 'var n = 0, p = new Proxy([], { get: function (t, k) { return k === "length" ? (n++ % 2 ? 0 : 3e7) : t[k]; } });', 'Array.prototype.lastIndexOf.call(p, 1);'],
+    ['a typed array whose own length says 0', 'var t = new Uint8Array(8 * 1048576); Object.defineProperty(t, "length", { value: 0 });', 'for (var i = 0; i < 300; i++) t.indexOf(1);'],
+    ['a typed array whose prototype length getter is replaced', 'var t = new Uint8Array(8 * 1048576); Object.defineProperty(Object.getPrototypeOf(Uint8Array.prototype), "length", { get: function () { return 0; } });', 'for (var i = 0; i < 300; i++) t.lastIndexOf(1);'],
+    ['a typed array on a resizable buffer that grows in a valueOf', 'var b = new ArrayBuffer(0, { maxByteLength: 8 * 1048576 }), t = new Uint8Array(b), from = { valueOf: function () { b.resize(8 * 1048576); return 0; } };', 'for (var i = 0; i < 300; i++) { b.resize(0); t.indexOf(1, from); }'],
+    ['flat of a sparse inner array', 'var a = []; a.length = 3e7;', '[a].flat();'],
+    ['flatMap whose callback returns a sparse array', 'var a = []; a.length = 3e7;', '[1].flatMap(function () { return a; });'],
+    ['JSON.stringify with a sparse replacer list', 'var a = []; a.length = 3e7;', 'JSON.stringify({}, a);'],
+    ['JSON.stringify with a Proxy replacer whose length lies', 'var n = 0, p = new Proxy([], { get: function (t, k) { return k === "length" ? (n++ % 2 ? 0 : 3e7) : t[k]; } });', 'JSON.stringify({}, p);'],
+    ['concat of a real array that grows in its constructor getter', 'var a = [1]; Object.defineProperty(a, "constructor", { get: function () { a.length = 3e7; } });', 'a.length = 1; a.concat();'],
+    ['Array.prototype.indexOf on a typed array', 'var t = new Uint8Array(8 * 1048576);', 'for (var i = 0; i < 300; i++) Array.prototype.indexOf.call(t, 1);'],
+  ];
+
+  describe('R1.1-4: the walk is fueled whatever the receiver says', () => {
+    for (const [what, setup, call] of LIARS) {
+      it(`stops ${what} in onTick`, async () => {
+        const r = await status(`${setup} function onTick() { ${call} }`);
+        expect(r.status, what).toBe('fuel');
+      });
+    }
+    for (const [what, setup, call] of LIARS.filter((_, i) => i % 3 === 0)) {
+      it(`stops ${what} at the top level and in onStart (no match starts)`, async () => {
+        for (const src of [`${setup} ${call} function onTick() {}`, `${setup} function onStart() { ${call} } function onTick() {}`]) {
+          const l = BotSandbox.load(await factory(), src, { seed: 1, side: 0, info: {} });
+          expect(l, src).toMatchObject({ ok: false, status: 'fuel' });
+        }
+      });
+    }
+    it('through Reflect.apply too, and a match with the lying getter forfeits by the 100-tick rule', async () => {
+      expect((await status('var n = 0, o = { get length() { return n++ % 2 ? 0 : 3e7; } }; function onTick() { Reflect.apply(Array.prototype.indexOf, o, [1]); }')).status).toBe('fuel');
+      const replay = await replayOf(bot('var n = 0, o = { get length() { return n++ % 2 ? 0 : 9007199254740991; } }; function onTick() { Array.prototype.includes.call(o, 1); }'), house('idle'));
+      expect(replay.result).toMatchObject({ winner: 'b', forfeit: 'a', forfeitReason: 'fuel' });
+    });
+    it('the review\'s order (0 first, then 3e7) now walks nothing: one read, at once, in budget', async () => {
+      for (const src of [
+        'var n = 0, o = { get length() { return n++ % 2 ? 3e7 : 0; } }; function onTick() { if (Array.prototype.indexOf.call(o, 1) !== -1) throw 1; }',
+        'var n = 0, o = { length: { valueOf: function () { return n++ % 2 ? 3e7 : 0; } } }; function onTick() { Array.prototype.includes.call(o, 1); }',
+        'var n = 0, p = new Proxy([], { get: function (t, k) { return k === "length" ? (n++ % 2 ? 3e7 : 0) : t[k]; } }); function onTick() { n = 0; Array.prototype.lastIndexOf.call(p, 1); n = 0; JSON.stringify({}, p); }',
+      ]) {
+        const r = await status(src);
+        expect(r.status, src).toBe('ok');
+        expect(r.fuel).toBeLessThanOrEqual(1);
+      }
+    });
+
+    it('a call that catches the interrupt inside a native loop is still over budget', async () => {
+      const r = await status('var s = "ab".repeat(2000000); function onTick(view, api) { try { new Set(s); } catch (e) {} api.move(1, 1, 1); }');
+      expect(r.status).toBe('fuel');
+      expect(r.commands).toEqual([]);
+    });
+    it('reads length once: a getter is called once a call', async () => {
+      const sb = await sandbox();
+      expect(value(sb, 'var n = 0, o = { get length() { n++; return 2; }, 0: "a", 1: "b" }; [Array.prototype.join.call(o), Array.prototype.indexOf.call(o, "b"), n]')).toEqual(['a,b', 1, 2]);
+      expect(value(sb, '(function () { return Array.prototype.slice.call(arguments, 1); })(1, 2, 3)')).toEqual([2, 3]);
+      sb.dispose();
+    });
+  });
+
+  describe('R1.1-4: the JavaScript Array methods give the language\'s answers', () => {
+    it('match Node on random arrays with holes, NaN, -0, negative indexes and odd arguments (a property test)', async () => {
+      const sb = await sandbox();
+      const r = rng(77);
+      const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)];
+      const vals = ['1', '2', '0', '-0', 'NaN', 'undefined', 'null', '"a"', '"b"', '3.5'];
+      const idx = ['undefined', '0', '1', '-1', '-3', '2', '10', '-10', 'NaN', 'Infinity', '-Infinity', '1.7', '"2"'];
+      const calls = [
+        (a: string) => `${a}.includes(${pick(vals)}, ${pick(idx)})`,
+        (a: string) => `${a}.indexOf(${pick(vals)}, ${pick(idx)})`,
+        (a: string) => `${a}.lastIndexOf(${pick(vals)}, ${pick(idx)})`,
+        (a: string) => `${a}.lastIndexOf(${pick(vals)})`,
+        (a: string) => `${a}.join(${pick(['undefined', '"-"', '""', 'null'])})`,
+        (a: string) => `${a}.slice(${pick(idx)}, ${pick(idx)})`,
+        (a: string) => `${a}.fill(9, ${pick(idx)}, ${pick(idx)})`,
+        (a: string) => `${a}.copyWithin(${pick(idx)}, ${pick(idx)}, ${pick(idx)})`,
+        (a: string) => `${a}.reverse()`,
+        (a: string) => `(function (x) { var d = x.splice(${pick(idx)}, ${pick(idx)}, 7, 8); return [x, d]; })(${a})`,
+        (a: string) => `(function (x) { var d = x.splice(${pick(idx)}); return [x, d]; })(${a})`,
+        (a: string) => `(function (x) { var d = x.shift(); return [x, d, x.length]; })(${a})`,
+        (a: string) => `(function (x) { var d = x.unshift(5, 6); return [x, d]; })(${a})`,
+        (a: string) => `${a}.concat([1, , 2], 3, { length: 1, 0: 4 })`,
+        (a: string) => `[${a}, [[1, [2]], 3]].flat(${pick(['undefined', '0', '1', '2', 'Infinity', '-1'])})`,
+        (a: string) => `${a}.flatMap(function (x, i) { return i % 2 ? [x, [x]] : x; })`,
+        (a: string) => `${a}.map(function (x, i) { return [x, i]; })`,
+        (a: string) => `${a}.filter(function (x, i) { return i % 2 === 0; })`,
+        (a: string) => `[${a}.every(function (x) { return x !== 2; }), ${a}.some(function (x) { return x === 2; })]`,
+        (a: string) => `[${a}.find(function (x) { return x !== x; }), ${a}.findIndex(function (x) { return x === undefined; }), ${a}.findLast(function (x) { return typeof x === "number"; }), ${a}.findLastIndex(function (x) { return x === null; })]`,
+        (a: string) => `${a}.reduce(function (s, x, i) { return s + "," + i; }, "")`,
+        (a: string) => `${a}.reduceRight(function (s, x, i) { return s + "," + i; }, "")`,
+        (a: string) => `(function () { var out = []; ${a}.forEach(function (x, i) { out.push(i); }); return out; })()`,
+        (a: string) => `${a}.toReversed()`,
+        // With a thisArg (the callback is chosen once a call, D-23), and a strict callback's own this.
+        (a: string) => `${a}.map(function (x) { return [this.k, x]; }, { k: 5 })`,
+        (a: string) => `${a}.filter(function (x, i) { return this.m === i % 2; }, { m: 1 })`,
+        (a: string) => `(function () { var out = []; ${a}.forEach(function (x, i) { out.push(this.p + i); }, { p: 10 }); return out; })()`,
+        (a: string) => `[${a}.every(function () { 'use strict'; return this === undefined; }), ${a}.some(function () { 'use strict'; return this === 4; }, 4), ${a}.find(function (x) { return x === this.v; }, { v: 2 })]`,
+        (a: string) => `${a}.toSpliced(${pick(idx)}, ${pick(idx)}, 7)`,
+        (a: string) => `(function () { try { return ${a}.with(${pick(idx)}, 7); } catch (e) { return e.name; } })()`,
+      ];
+      const show = (code: string) => `(function () { try { var v = ${code}; return JSON.stringify(v, function (k, x) { return x === undefined ? "u" : typeof x === "number" && (x !== x || (x === 0 && 1 / x < 0)) ? String(Object.is(x, -0) ? "-0" : x) : x; }); } catch (e) { return "throws " + e.name; } })()`;
+      for (let i = 0; i < 400; i++) {
+        const n = Math.floor(r() * 7);
+        const items = Array.from({ length: n }, () => (r() < 0.2 ? '' : pick(vals)));
+        const arr = `[${items.join(', ')}${items.length && items[items.length - 1] === '' ? ',' : ''}]`;
+        const code = pick(calls)(arr);
+        const mine = value(sb, show(code));
+        const node = new Function(`return ${show(code)}`)();
+        expect(mine, code).toEqual(node);
+      }
+      sb.dispose();
+    });
+
+    it('keep the species of a subclass, names, lengths, and refuse null and a non-callable', async () => {
+      const sb = await sandbox();
+      expect(value(sb, 'class A extends Array {} var a = A.from([1, 2, 3]); [a.map(function (x) { return x; }) instanceof A, a.filter(Boolean) instanceof A, a.slice(1) instanceof A, a.concat([4]) instanceof A, a.flat() instanceof A, a.toReversed() instanceof A]')).toEqual([true, true, true, true, true, false]);
+      expect(value(sb, '["includes", "indexOf", "join", "map", "concat", "splice", "flat", "with", "toSpliced"].map(function (k) { return k + ":" + Array.prototype[k].name + ":" + Array.prototype[k].length; })')).toEqual(['includes:includes:1', 'indexOf:indexOf:1', 'join:join:1', 'map:map:1', 'concat:concat:0', 'splice:splice:2', 'flat:flat:0', 'with:with:2', 'toSpliced:toSpliced:2']);
+      expect(value(sb, 'Object.keys(Array.prototype).length')).toBe(0);
+      expect(value(sb, '[function () { Array.prototype.map.call(null, String); }, function () { [1].map(5); }, function () { [].reduce(function () {}); }].map(function (f) { try { f(); return "ok"; } catch (e) { return e.name; } })')).toEqual(['TypeError', 'TypeError', 'TypeError']);
+      // A setter on Array.prototype does not catch the results' elements (they are defined, not assigned).
+      expect(value(sb, 'var seen = 0; Object.defineProperty(Array.prototype, "0", { set: function () { seen++; }, configurable: true }); var r = [5].map(function (x) { return x; }); delete Array.prototype[0]; [r[0], seen]')).toEqual([5, 0]);
+      sb.dispose();
+    });
+  });
+
+  describe('R1.2-7 (1, 2): a thrown null, a long message and the logs of a stopped call', () => {
+    const loadError = async (src: string) => {
+      const l = BotSandbox.load(await factory(), src, { seed: 1, side: 0, info: {} });
+      return l.ok ? null : l.error.message;
+    };
+
+    it('says the same words for null and undefined at load as on a tick', async () => {
+      expect(await loadError('throw null;')).toBe('The bot threw null');
+      expect(await loadError('throw undefined;')).toBe('The bot threw undefined');
+      expect((await status('function onTick() { throw null; }')).error?.message).toBe('The bot threw null');
+      expect((await status('function onTick() { throw undefined; }')).error?.message).toBe('The bot threw undefined');
+      // The nearest cases that already worked: an Error, a short string, a number, a plain object.
+      expect(await loadError('throw new RangeError("r");')).toBe('RangeError: r');
+      expect(await loadError('throw "s";')).toBe('The bot threw "s"');
+      expect(await loadError('throw 5;')).toBe('The bot threw 5');
+      expect(await loadError('throw { message: "m" };')).toBe('Error: m');
+    });
+
+    it('says a name or message was too long to show, and keeps a short name with a long message out too', async () => {
+      expect(await loadError("var s = 'q'.repeat(400); throw { name: 'E', message: s };")).toBe(TOO_LONG_ERROR);
+      expect(await loadError("var s = 'q'.repeat(400); throw { name: s, message: 'm' };")).toBe(TOO_LONG_ERROR);
+      expect(await loadError("throw 'q'.repeat(201);")).toBe(TOO_LONG_THROW);
+      expect(await loadError("throw 'q'.repeat(200);")).toBe(`The bot threw ${JSON.stringify('q'.repeat(200))}`);
+    });
+
+    it('copies no answer over MAX_ANSWER_CHARS out of a stopped call, and keeps the lines of one under it', async () => {
+      // Under the rules the kept lines cannot reach the cap (200 of 200 characters); with limits of 2,000 lines they can.
+      const limits = { ...RULE_LIMITS, logLinesPerMatch: 2000 };
+      const src = `function onTick(v, api) { var s = 'w'.repeat(${RULE_LIMITS.logLineChars}); for (var i = 0; i < 2000; i++) api.log(s); for (;;) {} }`;
+      const l = BotSandbox.load(await factory(), src, { seed: 1, side: 0, info: {}, limits });
+      if (!l.ok) throw new Error(JSON.stringify(l));
+      const spy = vi.spyOn(QuickJSContext.prototype, 'getString');
+      try {
+        const r = l.sandbox.tick('{}');
+        expect(r).toMatchObject({ status: 'fuel', logs: [] });
+        const copied = spy.mock.results.map((x) => (typeof x.value === 'string' ? x.value.length : 0));
+        expect(Math.max(0, ...copied)).toBeLessThanOrEqual(MAX_ANSWER_CHARS);
+      } finally {
+        spy.mockRestore();
+        l.sandbox.dispose();
+      }
+      const few = await status('function onTick(v, api) { api.log("before"); for (;;) {} }');
+      expect(few).toMatchObject({ status: 'fuel', logs: ['before'] });
+    });
+  });
+
+  describe('R1.2-3: Date gives one value in every host time zone', () => {
+    const ZONED = [
+      "new Date(new String('2020-01-01T00:00:00')).getTime()",
+      "new Date({ toString: function () { return '2020-06-01T12:00:00'; } }).getTime()",
+      "new Date({ [Symbol.toPrimitive]: function () { return '2020-06-01T12:00:00'; } }).getTime()",
+      "new Date({ valueOf: function () { return '2020-06-01T12:00:00'; }, toString: function () { return 'x'; } }).getTime()",
+      'typeof Date.prototype.setYear',
+      'typeof Date.prototype.getYear',
+      // The nearest cases that already worked: a Date, a number object, a text with a zone in its several forms.
+      'new Date(new Date(5)).getTime()',
+      'new Date({ valueOf: function () { return 7; } }).getTime()',
+      'new Date(new Number(9)).getTime()',
+      "new Date(new String('2020-01-01T00:00:00Z')).getTime()",
+      "new Date('2020-01-01T00:00:00+09:00').getTime()",
+      "new Date('2020-01-01T00:00:00-0500').getTime()",
+      "Date.parse('2020-01-01T00:00:00.000-05:00')",
+      "new Date(2020, 0, 1).getHours()",
+      "(function () { var d = new Date(Date.UTC(2020, 0, 1)); d.setFullYear(1999); return d.getTime(); })()",
+    ];
+    const want = [null, null, null, null, 'undefined', 'undefined', 5, 7, 9, 1577836800000, 1577804400000, 1577854800000, 1577854800000, 0, 915148800000];
+    const before = process.env.TZ;
+
+    for (const tz of ['UTC', 'Asia/Tokyo', 'America/Los_Angeles']) {
+      it(`gives the same values under TZ=${tz}`, async () => {
+        process.env.TZ = tz;
+        try {
+          const l = BotSandbox.load(await quickjsForNode()(), 'function onTick() {}', { seed: 1, side: 0, info: {} });
+          if (!l.ok) throw new Error(JSON.stringify(l));
+          expect(value(l.sandbox, `[${ZONED.join(', ')}]`)).toEqual(want);
+          // The host itself did change zone, so the line above is a real test.
+          if (tz !== 'UTC') expect(new Date(2020, 0, 1).getTime()).not.toBe(Date.UTC(2020, 0, 1));
+          l.sandbox.dispose();
+        } finally {
+          if (before === undefined) delete process.env.TZ;
+          else process.env.TZ = before;
+        }
+      });
+    }
+
+    it('turns an object to its primitive once, and a throw in it is the bot\'s own error', async () => {
+      const sb = await sandbox();
+      expect(value(sb, 'var n = 0; new Date({ toString: function () { n++; return "2020-01-01T00:00:00Z"; } }).getTime() + ":" + n')).toBe('1577836800000:1');
+      expect(value(sb, 'try { new Date({ valueOf: function () { throw new RangeError("mine"); } }); "made" } catch (e) { e.message }')).toBe('mine');
+      expect(value(sb, 'try { new Date({ valueOf: null, toString: null }); "made" } catch (e) { e.name }')).toBe('TypeError');
+      sb.dispose();
     });
   });
 });

@@ -16,7 +16,7 @@
 import type { QuickJSWASMModule } from 'quickjs-emscripten-core';
 import fs from 'node:fs';
 import { quickjsForNode } from '../src/worker/quickjs-node.ts';
-import { BotSandbox, buildView, houseBot, newGame, playMatch, RULE_LIMITS, startInfo, step, type Entity, type GameState, type SandboxLimits, type Side } from '../src/core/index.ts';
+import { BotSandbox, buildView, houseBot, newGame, playMatch, RULE_LIMITS, startInfo, step, takeId, type Entity, type GameState, type SandboxLimits, type Side } from '../src/core/index.ts';
 
 const args = process.argv.slice(2);
 const arg = (name: string): string | undefined => {
@@ -110,7 +110,7 @@ function fillTo40(state: GameState): void {
           if (side === 0 ? x + y > (width + height) / 2 - 7 : x + y < (width + height) / 2 + 5) continue;
           if (state.entities.some((e) => e.x === x && e.y === y) || state.nodes.some((n) => n.x === x && n.y === y)) continue;
           const type = count % 3 === 0 ? 'marine' : count % 3 === 1 ? 'brute' : 'worker';
-          const e: Entity = { id: state.nextId++, side, type, x, y, hp: type === 'marine' ? 40 : type === 'brute' ? 120 : 20, order: { t: 'idle' }, moveCd: 0, atkCd: 0, carry: 0, work: 0, phase: 0, built: 1, training: null };
+          const e: Entity = { id: takeId(state, side), side, type, x, y, hp: type === 'marine' ? 40 : type === 'brute' ? 120 : 20, order: { t: 'idle' }, moveCd: 0, atkCd: 0, carry: 0, work: 0, phase: 0, built: 1, training: null };
           state.entities.push(e);
           count++;
         }

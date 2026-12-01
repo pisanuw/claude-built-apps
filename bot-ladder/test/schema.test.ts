@@ -1029,3 +1029,105 @@ describe('code review, milestone 1, round 1', () => {
     });
   });
 });
+
+describe('code review, milestone 1, round 2', () => {
+  const T3 = uid(0x73); // a teacher of their own class ladder
+  const S3 = uid(0x54); // their student
+  let cls: string;
+  beforeAll(async () => {
+    for (const id of [T3, S3]) await su('insert into auth.users (id) values ($1)', [id]);
+    const c = await newClass(T3, 'Round two ladder');
+    cls = c.ladder_id;
+    await as(S3, `select ${S}.join_ladder($1)`, [c.join_code]);
+  });
+
+  describe('R1.2-2: a match both bots forfeit is stored', () => {
+    const recordForfeit = (round: string, map: string, winner: string, forfeit: string | null) =>
+      one<{ r: string }>(null, `select ${S}.record_match_with_key($1, $2, $3, $4, $5, 3, true, $6, 99, $7, $8) as r`, [KEY, round, HOUSE_VERSION.rusher, HOUSE_VERSION.turtler, map, winner, forfeit, { v: 1 }]);
+
+    it("stores forfeit 'both' with a draw and reads it back through ladder_matches; 'a' and null are stored; 'c' is refused", async () => {
+      const r = await startRound(AGENT);
+      expect((await recordForfeit(r.round_id, 'both-1', 'draw', 'both')).r).toBe('stored');
+      expect((await recordForfeit(r.round_id, 'a-1', 'b', 'a')).r).toBe('stored');
+      expect((await recordForfeit(r.round_id, 'none-1', 'draw', null)).r).toBe('stored');
+      expect(await failure(recordForfeit(r.round_id, 'c-1', 'draw', 'c'))).toMatch(/23514 .*matches_forfeit_check/);
+      await finish(r.round_id, []);
+      const rows = await as<{ map_id: string; winner: string; forfeit: string | null }>(null, `select map_id, winner, forfeit from ${S}.ladder_matches($1) where map_id in ('both-1', 'a-1', 'none-1', 'c-1') order by map_id`, [AGENT]);
+      expect(rows).toEqual([
+        { map_id: 'a-1', winner: 'b', forfeit: 'a' },
+        { map_id: 'both-1', winner: 'draw', forfeit: 'both' },
+        { map_id: 'none-1', winner: 'draw', forfeit: null },
+      ]);
+    });
+  });
+
+  describe('R1.1-10, first half: a rejected version stays refused after its entry is withdrawn', () => {
+    /** A new version of a new bot of S3's, entered in the class ladder and rejected by a round, as the hub would. */
+    const rejected = async (name: string) => {
+      const v = await newVersion(S3, await newBot(S3, name));
+      const e = await enter(S3, cls, v);
+      const r = await startRound(cls);
+      expect(await finish(r.round_id, [{ entry_id: e, reject_reason: 'forfeited every match', rounds: 1 }])).toMatchObject({ rejected: 1 });
+      return { v, e };
+    };
+
+    it('withdrawn by the owner, the teacher or an admin, the same version is refused; a new version is accepted', async () => {
+      const ways: [string, (e: string) => Promise<unknown>][] = [
+        ['the owner', (e) => as(S3, `select ${S}.withdraw_entry($1)`, [e])],
+        ['the teacher', (e) => as(T3, `select ${S}.withdraw_entry($1)`, [e])],
+        ['an admin', (e) => as(ADM, `select ${S}.admin_hide('entry', $1)`, [e])],
+      ];
+      for (const [who, withdraw] of ways) {
+        const { v, e } = await rejected(`Out by ${who.split(" ").pop()}`);
+        expect(await failure(enter(S3, cls, v)), who).toMatch(/rejected in this ladder: enter a new version/);
+        await withdraw(e);
+        expect(await su(`select status, reject_reason from ${S}.entries where id = $1`, [e]), who).toEqual([{ status: 'withdrawn', reject_reason: 'forfeited every match' }]);
+        expect(await failure(enter(S3, cls, v)), who).toMatch(/rejected in this ladder: enter a new version/);
+        const bot = (await su<{ bot_id: string }>(`select bot_id from ${S}.bot_versions where id = $1`, [v]))[0].bot_id;
+        const fresh = await enter(S3, cls, await newVersion(S3, bot));
+        await as(S3, `select ${S}.withdraw_entry($1)`, [fresh]);
+      }
+    });
+
+    it('the nearest case the old code got right: a version withdrawn and never rejected is accepted again', async () => {
+      const v = await newVersion(S3, await newBot(S3, 'Withdrawn, never rejected'));
+      const e = await enter(S3, cls, v);
+      await as(S3, `select ${S}.withdraw_entry($1)`, [e]);
+      const again = await enter(S3, cls, v);
+      expect(again).not.toBe(e);
+      expect(await su(`select status from ${S}.entries where id = $1`, [again])).toEqual([{ status: 'pending' }]);
+      await as(S3, `select ${S}.withdraw_entry($1)`, [again]);
+    });
+  });
+
+  describe('R1.2-4: the public standings order ties by the entry\'s age, as standings_of and class_standings do', () => {
+    it('two entries at one rating, whose names are in the opposite order to their ages', async () => {
+      const Z = uid(0x2e7a);
+      const AL = uid(0xa1fa);
+      for (const id of [Z, AL]) await su('insert into auth.users (id) values ($1)', [id]);
+      const zeta = await enter(Z, HUMAN, await newVersion(Z, await newBot(Z, 'zeta')));
+      const alpha = await enter(AL, HUMAN, await newVersion(AL, await newBot(AL, 'alpha')));
+      await su(`update ${S}.entries set created_at = now() - interval '1 hour' where id = $1`, [zeta]);
+      const shown = await as<{ entry_id: string; bot_name: string; rating: string }>(null, `select * from ${S}.public_standings('human')`);
+      const ids = shown.map((r) => r.entry_id);
+      expect(ids.indexOf(zeta)).toBeLessThan(ids.indexOf(alpha));
+      expect(Number(shown.find((r) => r.entry_id === zeta)!.rating)).toBe(Number(shown.find((r) => r.entry_id === alpha)!.rating));
+      // The whole list in standings_of's own order, with the same columns as before.
+      expect(ids).toEqual((await su<{ entry_id: string }>(`select entry_id from ${S}.standings_of($1)`, [HUMAN])).map((r) => r.entry_id));
+      expect(Object.keys(shown[0])).toEqual(['rank', 'entry_id', 'status', 'handle', 'bot_name', 'version', 'rating', 'wins', 'draws', 'losses', 'rounds', 'agent_note', 'house', 'bot_id', 'version_id']);
+      for (const e of [zeta, alpha]) await su(`update ${S}.entries set status = 'withdrawn' where id = $1`, [e]);
+    });
+  });
+
+  describe('R1.2-7 (3): an admin does not withdraw a house anchor either', () => {
+    it('admin_hide(entry) refuses an anchor of a public and of a class ladder, and the anchors stay', async () => {
+      const pub = await as<{ entry_id: string }>(null, `select entry_id from ${S}.public_standings('agent') where house`);
+      const own = await as<{ entry_id: string }>(T3, `select entry_id from ${S}.class_standings($1) where house`, [cls]);
+      expect(pub.length).toBe(3);
+      expect(own.length).toBe(3);
+      for (const a of [pub[0], own[0]]) expect(await failure(as(ADM, `select ${S}.admin_hide('entry', $1)`, [a.entry_id]))).toMatch(/P0001 A house anchor is not withdrawn/);
+      expect((await as(null, `select 1 from ${S}.public_standings('agent') where house`)).length).toBe(3);
+      expect((await as(T3, `select 1 from ${S}.class_standings($1) where house`, [cls])).length).toBe(3);
+    });
+  });
+});

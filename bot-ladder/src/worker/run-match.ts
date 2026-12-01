@@ -10,6 +10,18 @@ import type { RunAnswer, RunRequest, RunResult } from './protocol.ts';
 /** The visitor's bot as named in replays. */
 export const YOUR_BOT = 'Your bot';
 
+/**
+ * The worker's whole answer to one request: 'ready' once the interpreter is downloaded and compiled, before
+ * either bot's source runs (the page's watchdog starts there, R1.2-1), then the match. If the interpreter
+ * cannot be had, no 'ready' is sent and runRequest gives the failure in plain words.
+ */
+export async function handleRun(ready: () => Promise<unknown>, newModule: QuickJSFactory, req: RunRequest, post: (a: RunAnswer) => void): Promise<void> {
+  let ok = true;
+  await ready().catch(() => (ok = false));
+  if (ok) post({ type: 'ready' });
+  post(await runRequest(newModule, req, post));
+}
+
 export async function runRequest(newModule: QuickJSFactory, req: RunRequest, post: (a: RunAnswer) => void = () => {}): Promise<RunResult> {
   const opponent = houseBot(req.opponent);
   if (!opponent) return { type: 'failed', message: 'That opponent does not exist.' };

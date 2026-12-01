@@ -13,9 +13,11 @@ export interface RunRequest {
 }
 
 export type RunAnswer =
+  /** The interpreter is downloaded and compiled; sent before either bot's source is loaded. */
+  | { type: 'ready' }
   | { type: 'progress'; tick: number }
   | { type: 'replay'; replay: Replay }
   | { type: 'load-error'; side: 'a' | 'b'; status: LoadFailure['status']; error: BotError }
   | { type: 'failed'; message: string };
 
-export type RunResult = Exclude<RunAnswer, { type: 'progress' }>;
+export type RunResult = Exclude<RunAnswer, { type: 'progress' } | { type: 'ready' }>;

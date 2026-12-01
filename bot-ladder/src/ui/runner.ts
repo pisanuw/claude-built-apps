@@ -27,6 +27,14 @@ export const STALL_MS = 15_000;
 export const STALL_TEXT =
   'The match was stopped: your bot ran for 15 seconds without finishing the next 100 ticks. Something in it takes a long time without using its time budget, such as a built-in function called on something very large.';
 
+/**
+ * How long the page waits for the worker's 'ready' (its script and the interpreter downloaded and compiled,
+ * about 320 KB over the wire). The bot has not run yet, so this limit has words of its own (R1.2-1).
+ */
+export const LOAD_MS = 120_000;
+export const LOAD_TEXT =
+  'The match could not start: the program that runs bots did not finish downloading in 2 minutes. Check your connection and press Run again.';
+
 export interface Timers {
   set: (fn: () => void, ms: number) => unknown;
   clear: (id: unknown) => void;
@@ -40,8 +48,10 @@ const REAL_TIMERS: Timers = {
 /**
  * A watchdog, not a rule of the game: the sandbox's fuel stops every loop it can see, and a built-in it
  * cannot see that runs for long makes the page say so instead of "Running the match..." for ever (D-16).
+ * Its 15 seconds start at the worker's 'ready', after the download, and again at each progress report;
+ * before 'ready' only the download's own, longer limit runs (R1.2-1).
  */
-export function workerRunner(makeWorker: () => WorkerLike = defaultWorker, timers: Timers = REAL_TIMERS, stallMs = STALL_MS): RunMatch {
+export function workerRunner(makeWorker: () => WorkerLike = defaultWorker, timers: Timers = REAL_TIMERS, stallMs = STALL_MS, loadMs = LOAD_MS): RunMatch {
   return (req, onProgress) => {
     let settle: (r: RunResult | { type: 'cancelled' }) => void = () => {};
     const done = new Promise<RunResult | { type: 'cancelled' }>((resolve) => (settle = resolve));
@@ -54,20 +64,21 @@ export function workerRunner(makeWorker: () => WorkerLike = defaultWorker, timer
       w = null;
       settle(r);
     };
-    const watch = () => {
+    const watch = (ms: number, message: string) => {
       if (timer !== null) timers.clear(timer);
       timer = timers.set(() => {
         timer = null;
-        finish({ type: 'failed', message: STALL_TEXT });
-      }, stallMs);
+        finish({ type: 'failed', message });
+      }, ms);
     };
     try {
       w = makeWorker();
-      watch();
+      watch(loadMs, LOAD_TEXT);
       w.onmessage = (e) => {
         const a = e.data;
-        if (a.type === 'progress') {
-          watch();
+        if (a.type === 'ready') watch(stallMs, STALL_TEXT);
+        else if (a.type === 'progress') {
+          watch(stallMs, STALL_TEXT);
           onProgress?.(a.tick);
         } else finish(a);
       };

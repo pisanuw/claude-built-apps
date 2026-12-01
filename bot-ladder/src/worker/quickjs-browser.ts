@@ -17,6 +17,11 @@ function compile(): Promise<WebAssembly.Module> {
   return compiled;
 }
 
+/** Resolves when the interpreter is downloaded and compiled (the worker then says 'ready'); rejects if it cannot be. */
+export function interpreterReady(): Promise<unknown> {
+  return compile();
+}
+
 export function quickjsForBrowser(): QuickJSFactory {
   return quickjsFactory(compile);
 }

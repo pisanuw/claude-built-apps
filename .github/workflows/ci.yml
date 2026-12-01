@@ -2183,6 +2183,8 @@ jobs:
   bot-ladder:
     name: bot-ladder
     runs-on: ubuntu-latest
+    # A test that never returns (a synchronous call vitest cannot stop) fails the job here, not at the 6-hour limit.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: bot-ladder

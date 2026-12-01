@@ -78,9 +78,10 @@ export interface GameState {
   map: GameMap;
   seed: number;
   tick: number;
-  nextId: number;
+  /** The next id of each side's units and buildings: FIRST_ENTITY_ID + side, then up by 2 (R1.2-5). */
+  nextIds: [number, number];
   ore: [number, number];
-  /** Units and buildings, in id order. */
+  /** Units and buildings, in the order they were made (each side's own ids grow along it). */
   entities: Entity[];
   /** Ore nodes still holding ore, in id order. */
   nodes: OreNode[];
@@ -146,6 +147,20 @@ export const cheb = (a: Point, b: Point): number => Math.max(Math.abs(a.x - b.x)
 
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
 
+/**
+ * Ids: the ore nodes are 1 to N, and each side numbers its own units and buildings, side A from
+ * FIRST_ENTITY_ID in even steps and side B from FIRST_ENTITY_ID + 1, so a bot's own new ids say
+ * nothing of what the hidden enemy made (AC-4, R1.2-5).
+ */
+export const FIRST_ENTITY_ID = 1000;
+
+/** The next id for an entity of `side`. */
+export function takeId(state: GameState, side: Side): number {
+  const id = state.nextIds[side];
+  state.nextIds[side] = id + 2;
+  return id;
+}
+
 /** A new match on a map: each side has a base, rules.startWorkers workers next to it and rules.startOre ore. */
 export function newGame(mapId: string, seed: number): GameState {
   const map = getMap(mapId);
@@ -153,7 +168,7 @@ export function newGame(mapId: string, seed: number): GameState {
     map,
     seed,
     tick: 0,
-    nextId: 1,
+    nextIds: [FIRST_ENTITY_ID, FIRST_ENTITY_ID + 1],
     ore: [RULES.startOre, RULES.startOre],
     entities: [],
     nodes: [],
@@ -162,7 +177,7 @@ export function newGame(mapId: string, seed: number): GameState {
     result: null,
   };
   for (const side of [0, 1] as const) addEntity(state, side, 'base', map.bases[side].x, map.bases[side].y);
-  for (const n of map.nodes) state.nodes.push({ id: state.nextId++, x: n.x, y: n.y, amount: RULES.nodeOre });
+  map.nodes.forEach((n, i) => state.nodes.push({ id: i + 1, x: n.x, y: n.y, amount: RULES.nodeOre }));
   // Side B's workers stand where side A's stand, turned 180 degrees, so the start is fair.
   const startCells: Point[] = [];
   const a = map.bases[0];
@@ -186,7 +201,7 @@ export function newGame(mapId: string, seed: number): GameState {
 
 function addEntity(state: GameState, side: Side, type: EntityType, x: number, y: number, built?: number): Entity {
   const e: Entity = {
-    id: state.nextId++,
+    id: takeId(state, side),
     side,
     type,
     x,
@@ -202,6 +217,7 @@ function addEntity(state: GameState, side: Side, type: EntityType, x: number, y:
     training: null,
   };
   state.entities.push(e);
+  indexes.get(state.entities)?.set(e.id, e);
   if (!isUnitType(type)) state.obstacles++;
   moved(state, e, null, e);
   return e;
@@ -276,19 +292,20 @@ function occupant(state: GameState, x: number, y: number): Entity | undefined {
   return id ? findEntity(state, id) : undefined;
 }
 
+/**
+ * An index of the entities by id, kept beside each list (a death makes a new list; a birth is added).
+ * Rebuilt when its size is not the list's, as after a test pushes an entity of its own.
+ */
+const indexes = new WeakMap<Entity[], Map<number, Entity>>();
+
 export function findEntity(state: GameState, id: number): Entity | undefined {
-  // Entities are kept in id order: a binary search.
   const list = state.entities;
-  let lo = 0;
-  let hi = list.length - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const v = list[mid].id;
-    if (v === id) return list[mid];
-    if (v < id) lo = mid + 1;
-    else hi = mid - 1;
+  let index = indexes.get(list);
+  if (!index || index.size !== list.length) {
+    index = new Map(list.map((e) => [e.id, e]));
+    indexes.set(list, index);
   }
-  return undefined;
+  return index.get(id);
 }
 
 function findNode(state: GameState, id: number): OreNode | undefined {
@@ -848,7 +865,7 @@ function work(state: GameState): void {
   }
 }
 
-/** Adds an entity created during the tick; ids grow, so pushing keeps the list in id order. */
+/** Adds an entity created during the tick, at the end of the list. */
 function insertEntity(state: GameState, side: Side, type: EntityType, x: number, y: number): Entity {
   return addEntity(state, side, type, x, y);
 }
@@ -955,7 +972,7 @@ export function cloneState(s: GameState): GameState {
     map: s.map,
     seed: s.seed,
     tick: s.tick,
-    nextId: s.nextId,
+    nextIds: [s.nextIds[0], s.nextIds[1]],
     ore: [s.ore[0], s.ore[1]],
     entities: s.entities.map((e) => ({ ...e, order: { ...e.order }, training: e.training ? { ...e.training } : null })),
     nodes: s.nodes.map((n) => ({ ...n })),
@@ -984,7 +1001,7 @@ export function stateText(s: GameState): string {
     s.map.id,
     s.seed,
     s.tick,
-    s.nextId,
+    s.nextIds,
     s.ore,
     s.entities.map((e) => [e.id, e.side, e.type, e.x, e.y, e.hp, orderKey(e.order), e.moveCd, e.atkCd, e.carry, e.work, e.phase, e.built, e.training ? [e.training.type, e.training.left] : null]),
     s.nodes.map((n) => [n.id, n.x, n.y, n.amount]),
