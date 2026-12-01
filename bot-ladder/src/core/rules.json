@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "tickCap": 3000,
+  "fuelPerTick": 1,
+  "fuelAtLoad": 20,
+  "memoryLimitBytes": 16777216,
+  "sandboxMemoryMaxBytes": 16777216,
+  "maxStackBytes": 262144,
+  "overBudgetForfeitTicks": 100,
+  "maxUnitsPerPlayer": 40,
+  "startOre": 100,
+  "startWorkers": 4,
+  "nodeOre": 300,
+  "logLinesPerMatch": 200,
+  "logLineChars": 200,
+  "units": {
+    "worker": { "hp": 20, "vision": 5, "moveTicks": 2, "cost": 50, "buildTicks": 40, "trainedAt": "base", "carry": 10, "mineTicks": 20 },
+    "marine": { "hp": 40, "vision": 6, "moveTicks": 2, "cost": 75, "buildTicks": 60, "trainedAt": "barracks", "range": 4, "damage": 6, "cooldown": 10 },
+    "brute": { "hp": 120, "vision": 5, "moveTicks": 3, "cost": 125, "buildTicks": 90, "trainedAt": "barracks", "range": 1, "damage": 12, "cooldown": 8 }
+  },
+  "buildings": {
+    "base": { "hp": 500, "vision": 8, "cost": null, "buildTicks": null, "trains": ["worker"] },
+    "barracks": { "hp": 250, "vision": 6, "cost": 150, "buildTicks": 120, "builtBy": "worker", "trains": ["marine", "brute"] }
+  },
+  "answers": {
+    "unitsShareCell": "No. Two units may not share a cell; a unit that cannot enter a cell waits that tick.",
+    "walls": "Walls block movement and do not block vision; vision is a radius.",
+    "distance": "Vision, weapon range and \"next to\" use Chebyshev distance (the larger of the x and y differences); movement is one cell up, right, down or left.",
+    "pathfinding": "A unit moves along a shortest path found by breadth-first search over the 4-neighbour grid, ties broken by the order up, right, down, left.",
+    "targeting": "Combat units attack the nearest enemy in range unless told to move or attack something else; every tie is broken by the lower entity id.",
+    "valueAtCap": "At the tick cap the player with the larger value wins and equal values are a draw. A player's value is the ore cost of their living units and finished barracks plus the ore in their bank; the base and the ore workers carry are not counted.",
+    "baseCost": "The base has no cost and no build time.",
+    "commandsPerTick": "A unit or building takes at most one command a tick: the last one wins and the others are logged as superseded. A command that leaves the current order unchanged is dropped.",
+    "tickOrder": "Each bot's onTick runs on the view of the tick's start (bot A first on even ticks, B first on odd ticks); its commands are checked and queued; then movement, combat, mining, production and deaths happen in that order.",
+    "matchEnd": "The match ends at once when a base is destroyed and the other player wins; when both bases fall in the same tick it is a draw.",
+    "buildings": "Every building fills one cell. A barracks is placed by a worker next to the cell, costs its ore when it is placed, and is finished after its build ticks of work by a worker next to it.",
+    "training": "A finished building trains one unit at a time; the cost is paid when training starts and the unit appears in the first free cell next to the building.",
+    "mining": "A worker next to an ore node mines 10 ore in 20 ticks, carries it to a cell next to its own base and goes back, until the node is empty.",
+    "fuel": "Each call to onTick may use fuelPerTick units of the interpreter's interrupt counter; a call that uses more is stopped and its commands discarded. A bot over budget on overBudgetForfeitTicks ticks forfeits. Loading the source and onStart together may use fuelAtLoad units.",
+    "memory": "A bot's interpreter may hold memoryLimitBytes; a bot that passes it forfeits. Each bot runs in its own WebAssembly memory of sandboxMemoryMaxBytes, which never grows, so the limit holds for every allocation, also those the interpreter itself does not count.",
+    "randomness": "api.random(n) is the only randomness: an integer below n from a source seeded by the match seed and the bot's side. Date is frozen to the epoch and Math.random is absent.",
+    "bigint": "BigInt is not available to bots: a single BigInt operation can run for seconds without using fuel (build/DECISIONS.md, the spike)."
+  }
+}

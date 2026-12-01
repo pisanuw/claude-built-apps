@@ -1,0 +1,151 @@
+/* Bot Ladder. Colours are tokens: light on :root, dark twice (the switch's
+   attribute, and the device setting) per platform/src/theme/README.md.
+   The --bl-* tokens are the replay viewer's (src/ui/draw.ts reads them).
+   Keep body a block: the deploy adds the footer after #app. */
+:root {
+  color-scheme: light;
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --text: #0f172a;
+  --muted: #475569;
+  --line: #cbd5e1;
+  --field-border: #64748b;
+  --accent: #1d4ed8;
+  --on-accent: #ffffff;
+  --error: #b3261e;
+  --bl-grid: #f8fafc;
+  --bl-gridline: #e2e8f0;
+  --bl-wall: #334155;
+  --bl-node: #a16207;
+  --bl-a: #1d4ed8;
+  --bl-b: #b91c1c;
+  --bl-hp: #15803d;
+  --bl-hp-low: #c2410c;
+  --bl-fog: #6b7280;
+  /* Google's sign-in button, Light theme (BUILD_ROUTINE.md, "Google sign-in button"). */
+  --g-fill: #ffffff;
+  --g-stroke: #747775;
+  --g-text: #1f1f1f;
+  --g-hover: #f8f9fa;
+}
+/* Both dark blocks are for screens only, so a printout uses the light set.
+   Google's Dark theme for the sign-in buttons on the dark page (fill #131314, stroke #8E918F, text #E3E3E3). */
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b1120;
+    --surface: #111827;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --line: #334155;
+    --field-border: #6b7280;
+    --accent: #93c5fd;
+    --on-accent: #0b1120;
+    --error: #f2b8b5;
+    --bl-grid: #0f172a;
+    --bl-gridline: #1e293b;
+    --bl-wall: #94a3b8;
+    --bl-node: #facc15;
+    --bl-a: #60a5fa;
+    --bl-b: #f87171;
+    --bl-hp: #4ade80;
+    --bl-hp-low: #fb923c;
+    --bl-fog: #64748b;
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0b1120;
+    --surface: #111827;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --line: #334155;
+    --field-border: #6b7280;
+    --accent: #93c5fd;
+    --on-accent: #0b1120;
+    --error: #f2b8b5;
+    --bl-grid: #0f172a;
+    --bl-gridline: #1e293b;
+    --bl-wall: #94a3b8;
+    --bl-node: #facc15;
+    --bl-a: #60a5fa;
+    --bl-b: #f87171;
+    --bl-hp: #4ade80;
+    --bl-hp-low: #fb923c;
+    --bl-fog: #64748b;
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
+  }
+}
+@media print {
+  hw-theme-toggle { display: none !important; }
+}
+
+[hidden] { display: none !important; }
+body { margin: 0; font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: var(--text); background: var(--bg); }
+#app { max-width: 76rem; min-height: 100vh; box-sizing: border-box; margin: 0 auto; padding: 1rem; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The top bar: the name at the left; the theme switch, then sign-in, at the right. */
+.top-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--line); }
+.top-bar h1 { margin: 0; font-size: 1.375rem; min-width: 0; overflow-wrap: anywhere; margin-right: auto; flex: 1 1 0; }
+@media (max-width: 639.98px) {
+  .top-bar { position: relative; }
+  .top-bar .hw-signin { position: static; }
+}
+.top-bar .hw-signin { flex: none; margin-left: 0; }
+.signin-note { color: var(--muted); font-size: 0.875rem; }
+hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
+
+main { padding-top: 1rem; }
+.promise { font-size: 1.125rem; margin: 0 0 1rem; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; }
+@media (max-width: 959.98px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+}
+.pane h2 { margin: 0 0 0.5rem; font-size: 1.125rem; }
+.pane h3 { margin: 1rem 0 0.25rem; font-size: 1rem; }
+label { display: block; font-weight: 600; margin: 0.25rem 0; }
+textarea.code { box-sizing: border-box; width: 100%; min-height: 24rem; font: 0.875rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2; padding: 0.5rem; background: var(--surface); color: var(--text); border: 1px solid var(--field-border); border-radius: 4px; resize: vertical; }
+select, input[type='number'] { box-sizing: border-box; min-height: 44px; padding: 0.25rem 0.5rem; font: inherit; background: var(--surface); color: var(--text); border: 1px solid var(--field-border); border-radius: 4px; }
+.run-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+.run-bar label { margin: 0; }
+.run-bar select { max-width: 100%; }
+.run-bar input[type='number'] { width: 7rem; }
+button { min-height: 44px; min-width: 44px; padding: 0 0.875rem; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--field-border); border-radius: 4px; cursor: pointer; }
+button:disabled { cursor: default; opacity: 0.6; }
+button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+.editor-error { color: var(--error); font-weight: 600; margin: 0.5rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.viewer-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-height: 12rem; justify-content: center; border: 1px dashed var(--line); border-radius: 4px; padding: 1rem; text-align: center; }
+.viewer-status-text { margin: 0; flex: 1 1 100%; }
+.viewer-error .viewer-status-text { color: var(--error); font-weight: 600; }
+.viewer-canvas { display: block; max-width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); }
+.viewer-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+.viewer-controls input[type='range'] { flex: 1 1 10rem; min-height: 44px; accent-color: var(--accent); }
+.viewer-tick { color: var(--muted); font-variant-numeric: tabular-nums; }
+.result { margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-left: 4px solid var(--accent); background: var(--surface); }
+.result p { margin: 0.25rem 0; }
+.console { margin: 0; padding-left: 1.5rem; max-height: 12rem; overflow: auto; font: 0.875rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.console-empty { color: var(--muted); margin: 0; }
+
+/* The sign-in bar and panel in the page's theme: Google's Light or Dark button values as tokens, the panel on
+   the page's surface. The template's own styles (src/lib/signin-styles.ts) come first, so these win. */
+.hw-signin-button { background: var(--g-fill); border-color: var(--g-stroke); color: var(--g-text); }
+.hw-signin-button:hover { background: var(--g-hover); }
+.hw-signin-button:focus-visible, .hw-signin-text:focus-visible { outline-color: var(--accent); }
+.hw-signin-google-logo svg > path:first-of-type { fill: var(--g-fill); }
+.hw-signin-glyph { color: var(--muted); }
+.hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--line); }
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
+.hw-signin-hint { color: var(--muted); }
+.hw-signin-error { color: var(--error); }
+.hw-signin-text { color: var(--accent); min-height: 44px; }
