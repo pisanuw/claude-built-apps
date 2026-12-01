@@ -159,9 +159,11 @@ a. a small-business tool: category "Small Business Ops", or an idea whose
    clinic, restaurant or shop;
 b. a startup or general-business tool (Micro-SaaS, Accessibility &
    Compliance aimed at businesses);
-c. anything else.
-Within a tier, prefer `confidence: validated` over provisional, then the
-higher score, then the older date. Say in the run which tier you picked from
+c. anything else, fun ideas (`"fun": true`) included (owner, 1 December
+   2026: "fun projects are ok once again").
+Within a tier, prefer the higher score, then `confidence: validated` over
+provisional, then the older date (until 1 December 2026 validated came first;
+the owner: "loosen the commercial demand component"). Say in the run which tier you picked from
 and why the tiers above it were empty. If nothing qualifies, say so, stop, and
 record it in HANDOFF.md section 14 of this repo; do not build a Weekend MVP.
 

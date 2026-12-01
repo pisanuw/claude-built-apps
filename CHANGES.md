@@ -772,3 +772,5 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-11-30 [code] heard-as-check m7 (page only): README for PDF-tool makers, phone layout, themed sign-in, screen states, two app events, live check, demo, mirror files, catalog row
 
 2026-12-01 [doc] Launch step: after studio_media.js, run daily-project-ideas scripts/studio_thumbs.py <slug> for the Studio thumbnail (review R4-2 of the Studio navigation).
+
+2026-12-01 [decision] Build pick: score before validated, fun ideas eligible (owner: "loosen the commercial demand component, fun projects are ok once again"; hintwise-workflow 102e452).
