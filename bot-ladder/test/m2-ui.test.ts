@@ -9,11 +9,11 @@ import { createClient } from '@supabase/supabase-js';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { newGame, visibleCells, type Replay } from '../src/core/index.ts';
 import { resimulate } from '../src/core/replay.ts';
-import { NO_CHANGES, REPLAY_TOO_LARGE, SOURCE_TOO_LONG, supabaseStore, type StoreClient } from '../src/lib/store.ts';
-import { BOT_GONE, NAME_FIRST, NO_BOTS, NO_REPLAYS, SIGN_IN_TO_SAVE, type Person } from '../src/ui/account.ts';
-import { mountApp, RESET_CONFIRM, type AccountDeps, type App } from '../src/ui/app.ts';
+import { NO_CHANGES, REPLAY_TOO_LARGE, SOURCE_TOO_LONG, supabaseStore, type BotStore, type StoreClient } from '../src/lib/store.ts';
+import { BOT_GONE, NAME_FIRST, NO_BOTS, NO_REPLAYS, openEmailPanel, SIGN_IN_TO_SAVE, type Person } from '../src/ui/account.ts';
+import { mountApp, OPEN_CONFIRM, RESET_CONFIRM, type AccountDeps, type App } from '../src/ui/app.ts';
 import { LOG_CUT, NOTHING_THIS_TICK } from '../src/ui/console.ts';
-import { DRAFT_KEY, PENDING_SAVE_KEY, type KeyStore } from '../src/ui/draft.ts';
+import { ASIDE_KEY, DRAFT_KEY, PENDING_SAVE_KEY, PENDING_SAVE_MS, markPendingSave, pendingSave, type KeyStore } from '../src/ui/draft.ts';
 import { drawList, type DrawItem } from '../src/ui/draw.ts';
 import type { RunMatch } from '../src/ui/runner.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
@@ -251,7 +251,7 @@ describe('AC-38 and AC-30: Save signed out, then the sign-in and the display nam
     type($<HTMLInputElement>('#bot-name'), 'Outsider');
     click($('#save'));
     expect(status(root)).toContain(SIGN_IN_TO_SAVE);
-    expect(storage.map.get(PENDING_SAVE_KEY)).toBe('1');
+    expect(pendingSave(storage)).toBe(true);
     click($('#save-google'));
     expect(acc.google).toHaveBeenCalled();
     click($('#save-email'));
@@ -534,6 +534,351 @@ describe('a change of person: nothing of A\'s reaches B\'s view or B\'s next sav
     await vi.waitFor(() => expect([BOT_GONE, 'No such bot.']).toContain(status(root)));
   });
 });
+
+describe('code review, milestone 2, round 1: a change of person', () => {
+  const ANN = 'function onTick() { /* ANN-PRIVATE */ }';
+  const everything = (storage: { map: Map<string, string> }) => [...storage.map.values()].join('\n');
+  async function annWithBot(name = 'Ann private', source = ANN) {
+    await fresh();
+    await rest.addUser(A.id);
+    const ann = supabaseStore(createClient('https://auth.example.test', 'k', { db: { schema: SCHEMA }, global: { fetch: rest.fetch() }, accessToken: async () => tokenFor(A.id) }) as unknown as StoreClient, A.id);
+    await ann.setDisplayName('Ann');
+    const s = await ann.saveNewBot(name, source);
+    if (!s.ok) throw new Error(s.message);
+    return { ann, bot: s.value.bot, version: s.value.version };
+  }
+  /** A store whose answers wait for `gate()` (an answer that arrives after a change of person). */
+  function held(acc: ReturnType<typeof account>) {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const plain = acc.deps.storeFor;
+    const called = new Set<string>();
+    acc.deps.storeFor = (id) => {
+      const s = plain(id);
+      const wait = <K extends keyof BotStore>(k: K) => (async (...a: unknown[]) => {
+        called.add(k);
+        await gate;
+        return (s[k] as (...x: unknown[]) => unknown)(...a);
+      }) as BotStore[K];
+      return { ...s, readSource: wait('readSource'), saveNewBot: wait('saveNewBot'), openSavedReplay: wait('openSavedReplay') };
+    };
+    return { release: () => release(), called };
+  }
+
+  it('R2.1-1: A opens a saved bot from "My bots" on a page that held no draft and signs out; B signs in and gets nothing of hers', async () => {
+    await annWithBot();
+    const storage = memStore();
+    const acc = account();
+    const { app, $, go, root } = page({ storage, account: acc.deps });
+    acc.as(A);
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.open-version')).not.toBeNull());
+    click($('.open-version'));
+    await vi.waitFor(() => expect(app.editor.value).toBe(ANN));
+    expect($('#editing-note').textContent).toBe('Editing Ann private: Save adds a version.');
+    acc.as(null);
+    expect(app.editor.value).toBe(STARTER_BOT);
+    expect($<HTMLInputElement>('#bot-name').value).toBe('');
+    expect(storage.map.get(DRAFT_KEY) ?? '').not.toContain('ANN-PRIVATE');
+    // Set aside for her (R2.1-2), not shown.
+    expect(storage.map.get(ASIDE_KEY)).toContain('ANN-PRIVATE');
+    acc.as(B);
+    expect(app.editor.value).toBe(STARTER_BOT);
+    expect(root.textContent).not.toContain('Ann private');
+    expect(everything(storage)).not.toContain('ANN-PRIVATE');
+    expect(storage.map.has(ASIDE_KEY)).toBe(false);
+  });
+
+  it('R2.1-1: A types into the starter signed in and signs out; B gets the starter', async () => {
+    await fresh();
+    const storage = memStore();
+    const acc = account();
+    const { app } = page({ storage, account: acc.deps });
+    acc.as(A);
+    type(app.editor, ANN);
+    acc.as(null);
+    expect(app.editor.value).toBe(STARTER_BOT);
+    acc.as(B);
+    expect(app.editor.value).toBe(STARTER_BOT);
+    expect(everything(storage)).not.toContain('ANN-PRIVATE');
+  });
+
+  it('R2.1-1: a saved replay A opened leaves with her: the viewer, the result and the console are cleared, and B is not offered it', async () => {
+    const { ann } = await annWithBot();
+    await ann.saveReplay('Ann replay', logReplay);
+    const acc = account();
+    const { app, $, go } = page({ account: acc.deps });
+    acc.as(A);
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.replay-item .open-replay')).not.toBeNull());
+    click($('.replay-item .open-replay'));
+    await vi.waitFor(() => expect($('#home').hidden).toBe(false));
+    expect(app.viewer.mode).toBe('replay');
+    expect($('#bot-console').children.length).toBeGreaterThan(0);
+    acc.as(null);
+    expect(app.viewer.mode).toBe('empty');
+    expect($('#bot-console').children.length).toBe(0);
+    expect($('#result').hidden).toBe(true);
+    acc.as(B);
+    expect(app.viewer.mode).toBe('empty');
+    expect($('#replay-save').hidden).toBe(true);
+  });
+
+  it('R2.1-1: answers asked for by A that arrive after B signed in are dropped: Open in editor, Open (replay), Save', async () => {
+    const { ann } = await annWithBot('Ann late');
+    await ann.saveReplay('Ann replay', logReplay);
+    const acc = account();
+    const { release, called } = held(acc);
+    const { app, $, go, root } = page({ account: acc.deps });
+    acc.as(A);
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.open-version')).not.toBeNull());
+    await vi.waitFor(() => expect($('.replay-item .open-replay')).not.toBeNull());
+    click($('.open-version'));
+    click($('.replay-item .open-replay'));
+    go('#/');
+    type($<HTMLInputElement>('#bot-name'), 'Ann new');
+    click($('#save'));
+    // Each answer is asked for and on its way when the person changes.
+    await vi.waitFor(() => expect([...called].sort()).toEqual(['openSavedReplay', 'readSource', 'saveNewBot']));
+    acc.as(B);
+    release();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(app.editor.value).toBe(STARTER_BOT);
+    expect(app.viewer.mode).toBe('empty');
+    expect(status(root)).toBe('');
+    expect(root.textContent).not.toContain('Ann late');
+    expect($<HTMLInputElement>('#bot-name').readOnly).toBe(false);
+  });
+
+  it('R2.1-2: nobody reported (a sign-out, or a session that could not be refreshed) sets the draft aside; the same person gets it back, another deletes it', async () => {
+    const { bot: b } = await annWithBot('Kept');
+    const storage = memStore();
+    const edited = 'function onTick() { /* ANN-PRIVATE, unsaved edits */ }';
+    // A reload with a stored draft of A's: the library reports nobody first (an expired token, no sign-in server).
+    storage.setItem(DRAFT_KEY, JSON.stringify({ source: edited, bot: b, name: b.name, owner: A.id }));
+    const acc = account();
+    const { app, $ } = page({ storage, account: acc.deps });
+    expect(app.editor.value).toBe(STARTER_BOT);
+    expect(storage.map.get(ASIDE_KEY)).toContain('unsaved edits');
+    acc.as(A);
+    expect(app.editor.value).toBe(edited);
+    expect($('#editing-note').textContent).toBe('Editing Kept: Save adds a version.');
+    expect(storage.map.has(ASIDE_KEY)).toBe(false);
+    // Sign out and in again as the same person: the text comes back.
+    acc.as(null);
+    expect(app.editor.value).toBe(STARTER_BOT);
+    acc.as(A);
+    expect(app.editor.value).toBe(edited);
+    // Another person: it is deleted.
+    acc.as(null);
+    acc.as(B);
+    expect(app.editor.value).toBe(STARTER_BOT);
+    expect(everything(storage)).not.toContain('unsaved edits');
+    acc.as(A);
+    expect(app.editor.value).toBe(STARTER_BOT);
+  });
+
+  it('R2.1-2: text typed signed out is adopted at sign-in (so it is set aside at the next sign-out); the same person reported twice changes nothing', async () => {
+    await fresh();
+    const storage = memStore();
+    const acc = account();
+    const { app, $ } = page({ storage, account: acc.deps });
+    type(app.editor, 'function onTick() { /* typed signed out */ }');
+    acc.as(A);
+    expect(app.editor.value).toBe('function onTick() { /* typed signed out */ }');
+    acc.as(null);
+    expect(app.editor.value).toBe(STARTER_BOT);
+    acc.as(A);
+    expect(app.editor.value).toBe('function onTick() { /* typed signed out */ }');
+    // The same person again (the tab became visible): a half-typed display name survives.
+    await acc.deps.storeFor(A.id).displayName();
+    type($<HTMLInputElement>('#bot-name'), 'Twice');
+    click($('#save'));
+    await vi.waitFor(() => expect($('#display-name')).not.toBeNull());
+    $<HTMLInputElement>('#display-name').value = 'Ann_half';
+    acc.as(A);
+    expect($<HTMLInputElement>('#display-name').value).toBe('Ann_half');
+  });
+
+  it('R2.1-4: a change of person while the display-name form is open does not leave Save dead', async () => {
+    await fresh();
+    const storage = memStore();
+    const acc = account();
+    const { $, root } = page({ storage, account: acc.deps });
+    acc.as(A);
+    type($<HTMLInputElement>('#bot-name'), 'First');
+    click($('#save'));
+    await vi.waitFor(() => expect($('#display-name')).not.toBeNull());
+    acc.as(null);
+    expect($('#display-name')).toBeNull();
+    click($('#save'));
+    expect(status(root)).toContain(SIGN_IN_TO_SAVE);
+    acc.as(A);
+    await vi.waitFor(() => expect($('#display-name')).not.toBeNull());
+    $<HTMLInputElement>('#display-name').value = 'Ann';
+    $('#save-display-name').closest('form')!.dispatchEvent(new Event('submit'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved First, version 1.'));
+  });
+});
+
+describe('code review, milestone 2, round 1: the minors', () => {
+  it('R2.1-5: Open in editor asks before it replaces unsaved text, and not when the text is the version opened', async () => {
+    const { ann, bot: b } = await annWithBotFor();
+    await ann.saveVersion(b.id, 'function onTick() { /* v2 */ }');
+    const asked: string[] = [];
+    let answer = false;
+    const acc = account();
+    const { app, $, go } = page({ account: acc.deps, confirm: (t) => (asked.push(t), answer) });
+    acc.as(A);
+    type(app.editor, 'function onTick() { /* unsaved */ }');
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.open-version')).not.toBeNull());
+    click($('.open-version'));
+    await vi.waitFor(() => expect(asked).toEqual([OPEN_CONFIRM]));
+    expect(app.editor.value).toBe('function onTick() { /* unsaved */ }');
+    answer = true;
+    click($('.open-version'));
+    await vi.waitFor(() => expect(app.editor.value).toBe('function onTick() { /* v2 */ }'));
+    expect(asked).toHaveLength(2);
+    // The text is the version opened: opening another version asks nothing.
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.open-version')).not.toBeNull());
+    const select = $('.bot-item select') as HTMLSelectElement;
+    select.selectedIndex = 1;
+    click($('.open-version'));
+    await vi.waitFor(() => expect(app.editor.value).toBe('function onTick() { /* 1 */ }'));
+    expect(asked).toHaveLength(2);
+  });
+
+  it('R2.1-6: renaming the bot open in the editor keeps it open, under the new name; Save adds its next version', async () => {
+    const { bot: b } = await annWithBotFor('Alpha');
+    const acc = account();
+    const { app, $, go, root } = page({ account: acc.deps });
+    acc.as(A);
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.open-version')).not.toBeNull());
+    click($('.open-version'));
+    await vi.waitFor(() => expect($('#editing-note').textContent).toBe('Editing Alpha: Save adds a version.'));
+    type(app.editor, 'function onTick() { /* edited */ }');
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.bot-item')).not.toBeNull());
+    ($('.bot-item input[type="text"]') as HTMLInputElement).value = 'Beta';
+    click($('.bot-item .rename'));
+    await vi.waitFor(() => expect($('.bot-item h3').textContent).toBe('Beta'));
+    go('#/');
+    expect($('#editing-note').textContent).toBe('Editing Beta: Save adds a version.');
+    expect($<HTMLInputElement>('#bot-name').value).toBe('Beta');
+    expect(app.editor.value).toBe('function onTick() { /* edited */ }');
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Beta, version 2.'));
+    expect((await rest.db.query(`select count(*)::int as n from ${SCHEMA}.bot_versions where bot_id = $1`, [b.id])).rows[0]).toEqual({ n: 2 });
+  });
+
+  it('R2.1-7: when the ladders taught cannot be read, "Delete all my data" shows the reason and asks nothing', async () => {
+    await annWithBotFor();
+    const acc = account();
+    const plain = acc.deps.storeFor;
+    acc.deps.storeFor = (id) => ({ ...plain(id), taughtLadders: async () => ({ ok: false as const, message: 'Could not reach Bot Ladder. Check your connection and try again.' }) });
+    const asked: string[] = [];
+    const { $, go } = page({ account: acc.deps, confirm: (t) => (asked.push(t), true) });
+    acc.as(A);
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.bot-item')).not.toBeNull());
+    click($('#delete-all-data'));
+    await vi.waitFor(() => expect($('#data-status').textContent).toBe('Could not reach Bot Ladder. Check your connection and try again.'));
+    expect(asked).toEqual([]);
+    expect((await rest.db.query(`select count(*)::int as n from ${SCHEMA}.bots where owner_id = $1`, [A.id])).rows[0]).toEqual({ n: 1 });
+  });
+
+  it('R2.1-8 (1): the save-after-sign-in mark expires, and Reset and New bot clear it', async () => {
+    const storage = memStore();
+    const now = Date.now();
+    markPendingSave(storage, true, now - PENDING_SAVE_MS - 1);
+    expect(pendingSave(storage, now)).toBe(false);
+    markPendingSave(storage, true, now - 1000);
+    expect(pendingSave(storage, now)).toBe(true);
+    storage.setItem(PENDING_SAVE_KEY, '1');
+    expect(pendingSave(storage)).toBe(false);
+    // An old mark is not acted on at the next sign-in.
+    await fresh();
+    await rest.addUser(A.id);
+    const acc = account();
+    const { app, $, root } = page({ storage, account: acc.deps });
+    type(app.editor, 'function onTick() { /* left behind */ }');
+    markPendingSave(storage, true, now - PENDING_SAVE_MS - 1);
+    acc.as(A);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(status(root)).toBe('');
+    // Reset and New bot clear a fresh mark.
+    acc.as(null);
+    click($('#save'));
+    expect(pendingSave(storage)).toBe(true);
+    click($('#reset-starter'));
+    expect(pendingSave(storage)).toBe(false);
+    click($('#save'));
+    click($('#new-bot'));
+    expect(pendingSave(storage)).toBe(false);
+  });
+
+  it('R2.1-8 (3): a bot left with no version has nothing to open', async () => {
+    await fresh();
+    await rest.addUser(A.id);
+    await rest.db.query(`insert into ${SCHEMA}.bots (owner_id, name) values ($1, 'Empty')`, [A.id]);
+    const acc = account();
+    const { $, go } = page({ account: acc.deps });
+    acc.as(A);
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.bot-item')).not.toBeNull());
+    expect($('.bot-item').textContent).toContain('No version');
+    expect($('.bot-item .open-version')).toBeNull();
+    expect($('.bot-item .delete-bot')).not.toBeNull();
+  });
+
+  it('R2.1-8 (5): a match run signed out in a build with sign-in offers no Save replay', async () => {
+    const acc = account();
+    const { app, $ } = page({ account: acc.deps });
+    app.showReplay(logReplay);
+    expect(app.viewer.mode).toBe('replay');
+    expect($('#replay-save').hidden).toBe(true);
+    expect($('#save-replay')).toBeNull();
+  });
+
+  it('AC-38: "Email code" under Save opens the top bar\'s email form after the click has finished, and focuses it when it is open', async () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<div id="signin"><button class="hw-signin-magic" aria-expanded="false">Email code</button><form hidden><input type="email"></form></div>';
+    document.body.append(root);
+    const button = root.querySelector('button')!;
+    const input = root.querySelector('input')!;
+    let clicks = 0;
+    button.addEventListener('click', () => {
+      clicks++;
+      button.setAttribute('aria-expanded', 'true');
+    });
+    const later: (() => void)[] = [];
+    openEmailPanel(root, (f) => later.push(f));
+    expect(clicks).toBe(0);
+    later.shift()!();
+    expect(clicks).toBe(1);
+    openEmailPanel(root, (f) => f());
+    expect(clicks).toBe(1);
+    expect(document.activeElement).toBe(input);
+    openEmailPanel(document.createElement('div'), (f) => f());
+    openEmailPanel(root);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(clicks).toBe(1);
+  });
+});
+
+async function annWithBotFor(name = 'Plain') {
+  await fresh();
+  await rest.addUser(A.id);
+  const ann = supabaseStore(createClient('https://auth.example.test', 'k', { db: { schema: SCHEMA }, global: { fetch: rest.fetch() }, accessToken: async () => tokenFor(A.id) }) as unknown as StoreClient, A.id);
+  await ann.setDisplayName('Ann');
+  const s = await ann.saveNewBot(name, 'function onTick() { /* 1 */ }');
+  if (!s.ok) throw new Error(s.message);
+  return { ann, bot: s.value.bot };
+}
 
 describe('the preview build (no sign-in)', () => {
   it('Save says sign-in is off; there is no My bots link and no Save replay', async () => {

@@ -261,7 +261,12 @@ describe('AC-35: saved replays', () => {
     // The database's own cap, past the page's check.
     const { error } = await clientFor(A).from('saved_replays').insert({ label: 'Huge', replay: huge });
     expect(error?.code).toBe('23514');
-    expect(messageFor({ ...error, message: 'violates check constraint "saved_replays_replay_check"' }, 'saved_replays')).toBe(REPLAY_TOO_LARGE);
+    // The database's real message, which names the table (R2.1-8 (3)): the size is told by the constraint's name.
+    expect(error?.message).toContain('saved_replays_replay_check');
+    expect(messageFor(error, 'saved_replays')).toBe(REPLAY_TOO_LARGE);
+    const bad = await clientFor(A).from('saved_replays').insert({ label: 'a\tb', replay: {} });
+    expect(bad.error?.message).toContain('saved_replays_label_check');
+    expect(messageFor(bad.error, 'saved_replays')).toBe(LABEL_RULE);
     for (let i = 0; i < 50; i++) await su(`insert into ${SCHEMA}.saved_replays (user_id, label, replay) values ($1, $2, '{}')`, [A, `r${i}`]);
     expect(await a.saveReplay('One more', replay)).toEqual({ ok: false, message: 'You can keep at most 50 saved replays.' });
   });
@@ -321,6 +326,13 @@ describe('AC-37: Delete all my data', () => {
     await clientFor(B).rpc('enter_ladder', { p_ladder: taught.data[0].ladder_id, p_version: bs.value.version.id });
 
     expect(await a.taughtLadders()).toEqual({ ok: true, value: [{ id: taught.data[0].ladder_id, name: 'Algebra bots', students: 1 }] });
+    // R2.1-7: a count that cannot be read fails the answer, so the confirmation never says "(0 students)".
+    const failing = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input instanceof Request ? input.url : input).includes('/rpc/class_members')
+        ? new Response(JSON.stringify({ code: 'XX000', message: 'boom' }), { status: 500, headers: { 'content-type': 'application/json' } })
+        : rest.fetch()(input, init)) as typeof fetch;
+    const flaky = supabaseStore(createClient('https://auth.example.test', 'anon-key', { db: { schema: SCHEMA }, global: { fetch: failing }, accessToken: async () => tokenFor(A) }) as unknown as StoreClient, A);
+    expect(await flaky.taughtLadders()).toEqual({ ok: false, message: 'Bot Ladder could not do that: boom' });
     expect(await a.deleteMyData()).toEqual({ ok: true, value: undefined });
     for (const [t, col] of [['players', 'user_id'], ['bots', 'owner_id'], ['bot_versions', 'owner_id'], ['entries', 'owner_id'], ['saved_replays', 'user_id'], ['ladder_members', 'user_id'], ['ladders', 'owner_id'], ['visits', 'user_id']]) {
       expect((await su(`select count(*)::int as n from ${SCHEMA}.${t} where ${col} = $1`, [A]))[0], t).toEqual({ n: 0 });
@@ -339,7 +351,7 @@ describe('the words for refusals', () => {
     expect(messageFor({ code: 'P0001', message: 'You can have at most 10 bots' })).toBe('You can have at most 10 bots.');
     expect(messageFor({ code: '42501', message: 'x' })).toBe('Sign in again, then try once more.');
     expect(messageFor({ message: 'Failed to fetch' })).toBe('Could not reach Bot Ladder. Check your connection and try again.');
-    expect(messageFor({ code: 'XX000', message: 'boom' })).toBe('Could not save: boom');
+    expect(messageFor({ code: 'XX000', message: 'boom' })).toBe('Bot Ladder could not do that: boom');
     expect(messageFor({ code: '23514', message: 'label' }, 'saved_replays')).toBe(LABEL_RULE);
   });
 

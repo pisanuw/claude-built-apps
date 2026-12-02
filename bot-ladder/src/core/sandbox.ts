@@ -104,8 +104,10 @@ const NOT_A_FUNCTION = 'TypeError: not a function';
 const NOT_A_COMPARISON = 'TypeError: The comparison function must be either a function or undefined';
 /** The word `async` anywhere in a source (comments included: a false alarm only adds a sentence to an error that happens anyway). */
 export const ASYNC_WORD = new RegExp('(?<![\\w$])async(?![\\w$])');
-/** A call of `import(` anywhere in a source. */
-export const IMPORT_CALL = new RegExp('(?<![\\w$.])import[ \\t\\n\\r]*[(]');
+/** A call of `import(` anywhere in a source, with white space or comments before the bracket (R2.1-8 (6)). */
+export const IMPORT_CALL = new RegExp('(?<![\\w$.])import(?:\\s|/\\*[\\s\\S]*?\\*/|//[^\\n]*\\n)*[(]');
+/** What QuickJS says when a string method is given an async function as its replacement (an object here). */
+const NOT_A_PRIMITIVE = 'TypeError: toPrimitive';
 /** The words added to a "not a function" error in a source that calls import() and does not mention async. */
 export const NO_IMPORT = 'import() is not available to bots.';
 /** Added to a memory forfeit when the source holds `async`: an async function is never freed here (R1.F1-2, D-24). */
@@ -252,7 +254,7 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   ['toString', 'toDateString', 'toTimeString', 'toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'].forEach(function (k) { DP[k] = DP.toUTCString; });
   G.Date = FrozenDate;
   delete Math.random;
-  ['WeakRef', 'FinalizationRegistry', 'BigInt', 'BigInt64Array', 'BigUint64Array', 'eval'].forEach(function (k) { delete G[k]; });
+  ['WeakRef', 'FinalizationRegistry', 'BigInt', 'BigInt64Array', 'BigUint64Array'].forEach(function (k) { delete G[k]; });
   ['getBigInt64', 'getBigUint64', 'setBigInt64', 'setBigUint64'].forEach(function (k) { delete DataView.prototype[k]; });
   function noCode() { throw new TypeError('Making code from a string is not available to bots'); }
   // Without the Promise intrinsic (D-24) an async function has no prototype, so no AsyncFunction constructor is reachable;
@@ -262,6 +264,11 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   });
   noCode.prototype = Function.prototype;
   G.Function = noCode;
+  // eval is a function that throws the same words (AC-10, AC-91, R2.1-3), so rules.json's answer is what a bot meets.
+  // It is not the realm's own eval, so a call of it is never a direct eval.
+  // A method, as the built-in is: named eval, length 1, no prototype, not a constructor.
+  var noEval = { eval(x) { throw new TypeError('Making code from a string is not available to bots'); } }.eval;
+  Object.defineProperty(G, 'eval', { value: noEval, writable: true, enumerable: false, configurable: true });
 
   function textCompare(a, b) { var x = Str(a), y = Str(b); return x < y ? -1 : x > y ? 1 : 0; }
   function numberCompare(a, b) { return a !== a ? (b !== b ? 0 : 1) : b !== b ? -1 : a < b ? -1 : a > b ? 1 : 0; }
@@ -551,6 +558,8 @@ export class BotSandbox {
   private explained(e: BotError): BotError {
     const m = e.message;
     const notCallable = m.startsWith('TypeError: ') && (m.endsWith('not a function') || m === NOT_A_COMPARISON);
+    // `"abc".replace("b", async function () {})`: the async function is an object to convert, not a function to call.
+    if (m === NOT_A_PRIMITIVE && this.usesAsync) return { message: `${m}. ${NO_ASYNC}`, line: e.line };
     if (!notCallable) return e;
     if (this.usesAsync) return { message: `${m}. ${NO_ASYNC}`, line: e.line };
     if (this.usesImport && m === NOT_A_FUNCTION) return { message: `${m}. ${NO_IMPORT}`, line: e.line };

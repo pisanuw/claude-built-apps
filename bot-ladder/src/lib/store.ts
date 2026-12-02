@@ -105,12 +105,14 @@ export function messageFor(err: PgError | null | undefined, table = ''): string 
     if (table === 'players') return HANDLE_RULE;
     if (table === 'bot_versions') return SOURCE_TOO_LONG;
     if (table === 'bots') return NAME_RULE;
-    if (table === 'saved_replays') return msg.includes('replay') ? REPLAY_TOO_LARGE : LABEL_RULE;
+    // By the constraint's name: the message names the table, so it always holds the word "replay" (R2.1-8 (3)).
+    if (table === 'saved_replays') return msg.includes('saved_replays_replay_check') ? REPLAY_TOO_LARGE : LABEL_RULE;
   }
   if (code === '42501' || code === 'PGRST301' || code === '401') return 'Sign in again, then try once more.';
   if (code === 'P0002' || code === 'PGRST116') return 'Not found';
   if (msg === 'Failed to fetch' || msg.startsWith('TypeError') || code === '') return 'Could not reach Bot Ladder. Check your connection and try again.';
-  return `Could not save: ${msg}`;
+  // Reads come here too, so the words do not say "save" (R2.1-8 (3)).
+  return `Bot Ladder could not do that: ${msg}`;
 }
 
 type Res<T> = { data: T | null; error: PgError | null };
@@ -342,8 +344,10 @@ export function supabaseStore(client: StoreClient, userId: string): BotStore {
       if (!ladders.ok) return fail(ladders.message);
       const out: TaughtLadder[] = [];
       for (const l of ladders.value ?? []) {
+        // A count that cannot be read fails the whole answer: the confirmation must say what goes (R2.1-7).
         const members = await run<{ role: string }[]>(client.rpc('class_members', { p_ladder: l.id }));
-        out.push({ id: l.id, name: l.name, students: members.ok ? (members.value ?? []).filter((m) => m.role === 'student').length : 0 });
+        if (!members.ok) return fail(members.message);
+        out.push({ id: l.id, name: l.name, students: (members.value ?? []).filter((m) => m.role === 'student').length });
       }
       return ok(out);
     },

@@ -13,7 +13,7 @@ import type { BotStore } from '../lib/store.ts';
 import type { RunResult } from '../worker/protocol.ts';
 import { mountMyBots, mountVersionPage, SaveFlow, type Person } from './account.ts';
 import { BotConsole } from './console.ts';
-import { clearDraft, defaultStore, readDraft, writeDraft, type KeyStore } from './draft.ts';
+import { clearAside, clearDraft, defaultStore, markPendingSave, readAside, readDraft, setAside, writeDraft, type KeyStore } from './draft.ts';
 import type { RunHandle, RunMatch } from './runner.ts';
 import { STARTER_BOT } from './starter.ts';
 import { Viewer, type ViewerDeps } from './viewer.ts';
@@ -55,6 +55,8 @@ export interface App {
 
 const DEFAULT_OPPONENT = 'rusher';
 export const RESET_CONFIRM = 'Put the starter bot back in the editor? Your text there is replaced; saved versions stay.';
+/** Asked before a saved or shared version replaces text that was not saved (R2.1-5). */
+export const OPEN_CONFIRM = 'Open this version in the editor? Your text there is replaced; saved versions stay.';
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -200,11 +202,23 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     onTickShown: (t) => botConsole.showTick(t),
   });
 
+  // ---- Who is signed in (set by the account's callback below) ---------------------------------------------
+  let save: SaveFlow | null = null;
+  let person: Person | null = null;
+  let store: BotStore | null = null;
+  /** Counts changes of person: an answer asked for before one is dropped when it arrives (R2.1-1). */
+  let epoch = 0;
+
   // ---- The draft (AC-15) ----------------------------------------------------
   /** The saved bot the editor's text belongs to, or null for a new one. */
   let openBot: { id: string; name: string } | null = null;
-  /** Who typed the draft: a person's id, or null when signed out (AC-38 keeps a signed-out draft across sign-in). */
+  /**
+   * Whose the editor's text is: the signed-in person who put it there (typed, opened or saved), or null for text
+   * typed signed out, which the next person to sign in adopts (AC-38). R2.1-1: every signed-in edit sets it.
+   */
   let draftOwner: string | null = null;
+  /** The text last opened or saved: other text that is not the starter is unsaved, and replacing it asks (R2.1-5). */
+  let loaded = STARTER_BOT;
   const draft = readDraft(storage);
   editor.value = draft?.source ?? STARTER_BOT;
   if (draft) {
@@ -215,36 +229,48 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   function keepDraft(): void {
     writeDraft(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner });
   }
+  function edited(): void {
+    if (person) draftOwner = person.id;
+    keepDraft();
+  }
   function showEditing(): void {
     editingNote.textContent = openBot ? `Editing ${openBot.name}: Save adds a version.` : 'A new bot: Save names it and keeps version 1.';
     botName.readOnly = !!openBot;
     newBotBtn.hidden = !openBot;
   }
-  editor.addEventListener('input', () => keepDraft());
-  botName.addEventListener('input', () => keepDraft());
+  editor.addEventListener('input', () => edited());
+  botName.addEventListener('input', () => edited());
+  /** Puts text in the editor without asking: the starter, a version, or a draft set aside. */
+  function putInEditor(source: string, bot: { id: string; name: string } | null, name: string, owner: string | null): void {
+    editor.value = source;
+    openBot = bot;
+    botName.value = bot?.name ?? name;
+    draftOwner = owner;
+    keepDraft();
+    showEditing();
+  }
   resetBtn.addEventListener('click', () => {
     if (!confirmFn(RESET_CONFIRM)) return;
-    editor.value = STARTER_BOT;
-    openBot = null;
-    botName.value = '';
+    putInEditor(STARTER_BOT, null, '', null);
     clearDraft(storage);
-    showEditing();
+    loaded = STARTER_BOT;
+    markPendingSave(storage, false);
   });
   newBotBtn.addEventListener('click', () => {
     openBot = null;
     botName.value = '';
-    keepDraft();
+    markPendingSave(storage, false);
+    edited();
     showEditing();
   });
   showEditing();
 
-  /** Puts a source in the editor, as a saved bot's version or as a new bot. */
+  /** Puts a source in the editor, as a saved bot's version or as a new bot; asks first when unsaved text would go (R2.1-5). */
   function openInEditor(source: string, bot: { id: string; name: string } | null): void {
-    editor.value = source;
-    openBot = bot;
-    botName.value = bot?.name ?? '';
-    keepDraft();
-    showEditing();
+    const unsaved = editor.value !== STARTER_BOT && editor.value !== loaded && editor.value !== source;
+    if (unsaved && !confirmFn(OPEN_CONFIRM)) return;
+    putInEditor(source, bot, '', person?.id ?? null);
+    loaded = source;
     loc.hash = '#/';
     route();
   }
@@ -315,9 +341,6 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   runBtn.addEventListener('click', () => void run());
 
   // ---- Signed in (AC-30 to AC-38) ---------------------------------------------
-  let save: SaveFlow | null = null;
-  let person: Person | null = null;
-  let store: BotStore | null = null;
   if (deps.account) {
     const account = deps.account;
     save = new SaveFlow({
@@ -327,39 +350,55 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       store: () => store,
       person: () => person,
       editor: () => ({ source: editor.value, bot: openBot, name: botName.value }),
-      saved: (bot) => {
+      saved: (bot, source) => {
         openBot = bot;
         botName.value = bot.name;
-        draftOwner = person?.id ?? null;
-        keepDraft();
+        loaded = source;
+        edited();
         showEditing();
       },
       signInWithGoogle: () => account.signInWithGoogle(),
       openEmailCode: () => account.openEmailCode(),
     });
     saveBtn.addEventListener('click', () => void save?.save());
+    let known = false;
     account.onPerson((p) => {
       const before = person?.id ?? null;
       const now = p?.id ?? null;
-      if (before === now && store) return;
+      // The same person reported again (the tab became visible, a token refreshed) changes nothing.
+      if (known && before === now) return;
+      known = true;
+      epoch++;
       person = p;
       store = p ? account.storeFor(p.id) : null;
       myBotsLink.hidden = !p;
-      // A change of person: what came from the last person's account leaves the page (their opened bot, a replay
-      // they saved, their lists); a draft typed signed out stays and is adopted (AC-38).
-      if (draftOwner !== null && draftOwner !== now) {
-        editor.value = STARTER_BOT;
-        openBot = null;
-        botName.value = '';
-        draftOwner = null;
-        clearDraft(storage);
-        showEditing();
+      // A person who leaves takes what was on the screen with them: a replay, its result and its console (R2.1-1).
+      // What was shown signed out stays for the person who signs in.
+      if (before !== null) {
         viewer.setEmpty();
         botConsole.setReplay(null);
         result.hidden = true;
         shown = null;
       }
-      if (now && draftOwner === null && editor.value !== STARTER_BOT) draftOwner = now;
+      // A signed-in person's text is set aside, not deleted, when the page reports someone else or nobody: nobody is
+      // also what a session that could not be refreshed reports (R2.1-2).
+      if (draftOwner !== null && draftOwner !== now) {
+        setAside(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner });
+        putInEditor(STARTER_BOT, null, '', null);
+        loaded = STARTER_BOT;
+      }
+      if (now) {
+        const aside = readAside(storage);
+        // Another person signed in: the last person's set-aside text is deleted.
+        if (aside && aside.owner !== now) clearAside(storage);
+        // The same person is back: their text comes back, unless they typed new text signed out, which is kept (AC-38).
+        else if (aside && draftOwner === null && editor.value === STARTER_BOT) {
+          putInEditor(aside.source, aside.bot, aside.name, now);
+          clearAside(storage);
+        }
+        // Text typed signed out is adopted by the person who signs in (AC-38).
+        if (draftOwner === null && editor.value !== STARTER_BOT) draftOwner = now;
+      }
       keepDraft();
       save?.personChanged();
       if (shown) save?.offerReplay(shown.replay);
@@ -381,14 +420,18 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       home.hidden = true;
       other.hidden = false;
       viewer.pause();
-      if (version) mountVersionPage(other, { store, person, versionId: version[1], open: (source) => openInEditor(source, null) });
+      // An answer that arrives after a change of person is the last person's: it is dropped (R2.1-1).
+      const asked = epoch;
+      const still = () => asked === epoch;
+      if (version) mountVersionPage(other, { store, person, versionId: version[1], open: (source) => still() && openInEditor(source, null) });
       else
         mountMyBots(other, {
           store,
           confirm: confirmFn,
           download: deps.download ?? browserDownload,
-          open: (source, bot) => openInEditor(source, bot),
+          open: (source, bot) => still() && openInEditor(source, bot),
           openReplay: (replay) => {
+            if (!still()) return;
             loc.hash = '#/';
             route();
             showReplay(replay);
@@ -403,6 +446,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
           forgetOpenBot: () => {
             openBot = null;
             botName.value = '';
+            keepDraft();
+            showEditing();
+          },
+          renamedOpenBot: (name) => {
+            if (!openBot) return;
+            openBot = { id: openBot.id, name };
+            botName.value = name;
             keepDraft();
             showEditing();
           },

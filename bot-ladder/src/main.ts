@@ -4,6 +4,7 @@ import './styles.css';
 import { defaultRedirect, mountSignIn, onAuth, signInWithGoogle } from './lib/auth';
 import { supabaseStore, type StoreClient } from './lib/store';
 import { getSupabase, hasSupabase } from './lib/supabase';
+import { openEmailPanel } from './ui/account';
 import { mountApp, type AccountDeps } from './ui/app';
 import { workerRunner } from './ui/runner';
 
@@ -16,7 +17,7 @@ const account: AccountDeps | undefined = hasSupabase()
       onPerson: (cb) => void onAuth((u) => cb(u ? { id: u.id, email: u.email ?? null } : null)),
       storeFor: (id) => supabaseStore(getSupabase() as unknown as StoreClient, id),
       signInWithGoogle: () => void signInWithGoogle(defaultRedirect()),
-      openEmailCode: () => (document.querySelector('#signin button.hw-signin-magic') as HTMLButtonElement | null)?.click(),
+      openEmailCode: () => openEmailPanel(),
     }
   : undefined;
 

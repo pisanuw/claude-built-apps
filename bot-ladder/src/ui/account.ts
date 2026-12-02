@@ -6,6 +6,7 @@
  * Every answer from the store is shown in words; nothing here throws.
  */
 import type { Replay } from '../core/replay.ts';
+import { emailCodeButton, googleButton } from '../lib/auth.ts';
 import { exportFile, HANDLE_RULE, NO_CHANGES, type BotStore, type BotSummary, type SavedReplayInfo } from '../lib/store.ts';
 import { markPendingSave, pendingSave, type KeyStore } from './draft.ts';
 
@@ -32,6 +33,20 @@ export const BOT_GONE = 'This bot is no longer in your account. Press New bot to
 export const NO_BOTS = 'No bots yet. Write one on the home page and press Save.';
 export const NO_REPLAYS = 'No saved replays yet. After a match, press Save replay.';
 
+/**
+ * Opens the top bar's email form for "Email code" under Save (AC-38). It waits for the click that asked to finish:
+ * the panel closes on any click outside it, and that click is outside it. A form already open is not toggled shut;
+ * its field gets the focus.
+ */
+export function openEmailPanel(root: ParentNode = document, later: (f: () => void) => void = (f) => void setTimeout(f, 0)): void {
+  later(() => {
+    const button = root.querySelector<HTMLButtonElement>('#signin button.hw-signin-magic');
+    if (!button) return;
+    if (button.getAttribute('aria-expanded') === 'true') root.querySelector<HTMLInputElement>('#signin input[type="email"], #signin input.hw-signin-code-input')?.focus();
+    else button.click();
+  });
+}
+
 export interface SaveFlowDeps {
   area: HTMLElement;
   replayArea: HTMLElement;
@@ -39,7 +54,8 @@ export interface SaveFlowDeps {
   store: () => BotStore | null;
   person: () => Person | null;
   editor: () => { source: string; bot: { id: string; name: string } | null; name: string };
-  saved: (bot: { id: string; name: string }) => void;
+  /** A save went through: the bot, and the text that is now its newest version. */
+  saved: (bot: { id: string; name: string }, source: string) => void;
   signInWithGoogle: () => void;
   openEmailCode: () => void;
 }
@@ -47,7 +63,12 @@ export interface SaveFlowDeps {
 /** Save (AC-30, AC-31, AC-32, AC-38) and "Save replay" (AC-35). */
 export class SaveFlow {
   private readonly d: SaveFlowDeps;
-  private busy = false;
+  /** The era a save is running in: a save of a person who has left does not block the next person's (R2.1-4). */
+  private busyEra: number | null = null;
+  /** Counts changes of person: an answer that arrives after one is dropped (R2.1-1). */
+  private era = 0;
+  /** Settles the open display-name form; a change of person settles it with false (R2.1-4). */
+  private settleName: ((kept: boolean) => void) | null = null;
 
   constructor(d: SaveFlowDeps) {
     this.d = d;
@@ -60,16 +81,24 @@ export class SaveFlow {
   /** Signed out: asks for a sign-in, keeps the text, and saves once signed in (AC-38). */
   private askSignIn(): void {
     markPendingSave(this.d.storage, true);
-    const google = el('button', { type: 'button', id: 'save-google' }, 'Sign in with Google');
-    const email = el('button', { type: 'button', id: 'save-email' }, 'Email code');
-    google.addEventListener('click', () => this.d.signInWithGoogle());
-    email.addEventListener('click', () => this.d.openEmailCode());
+    // The template's own buttons, with the Google mark of the branding rules; the label always shows here.
+    const google = googleButton(() => this.d.signInWithGoogle());
+    const email = emailCodeButton(() => this.d.openEmailCode());
+    google.id = 'save-google';
+    email.id = 'save-email';
+    for (const b of [google, email]) b.classList.remove('hw-signin-icon');
     this.d.area.replaceChildren(el('p', { class: 'save-status', role: 'status' }, SIGN_IN_TO_SAVE), el('div', { class: 'save-signin' }, google, email));
   }
 
   /** The first save: a display name (AC-30); resolves true once one is kept. */
   private askName(store: BotStore): Promise<boolean> {
-    return new Promise((done) => {
+    return new Promise((settle) => {
+      const done = (kept: boolean) => {
+        if (this.settleName !== done) return;
+        this.settleName = null;
+        settle(kept);
+      };
+      this.settleName = done;
       const input = el('input', { id: 'display-name', type: 'text', maxlength: '20', autocomplete: 'nickname', 'aria-describedby': 'display-name-rule display-name-error' });
       const go = el('button', { type: 'submit', id: 'save-display-name' }, 'Save name');
       const err = el('p', { id: 'display-name-error', class: 'save-error', role: 'alert' });
@@ -101,36 +130,46 @@ export class SaveFlow {
   }
 
   async save(): Promise<void> {
-    if (this.busy) return;
+    if (this.busyEra === this.era) return;
     const store = this.d.store();
     if (!this.d.person() || !store) {
       this.askSignIn();
       return;
     }
-    this.busy = true;
+    const era = this.era;
+    this.busyEra = era;
+    // After each answer: if the person changed meanwhile, the answer is theirs no longer and nothing is shown (R2.1-1).
+    const gone = () => era !== this.era;
     try {
       const name = await store.displayName();
+      if (gone()) return;
       if (!name.ok) return this.status(name.message, true);
       if (name.value === null && !(await this.askName(store))) return;
+      if (gone()) return;
       const ed = this.d.editor();
       if (ed.bot) {
         const r = await store.saveVersion(ed.bot.id, ed.source);
+        if (gone()) return;
         if (!r.ok) return this.status(r.message === 'Not found' ? BOT_GONE : r.message, true);
         if (r.value === 'unchanged') return this.status(NO_CHANGES);
+        this.d.saved(ed.bot, ed.source);
         return this.status(`Saved ${ed.bot.name}, version ${r.value.version}.`);
       }
       if (!ed.name.trim()) return this.status(NAME_FIRST, true);
       const r = await store.saveNewBot(ed.name, ed.source);
+      if (gone()) return;
       if (!r.ok) return this.status(r.message, true);
-      this.d.saved(r.value.bot);
+      this.d.saved(r.value.bot, ed.source);
       this.status(`Saved ${r.value.bot.name}, version ${r.value.version.version}.`);
     } finally {
-      this.busy = false;
+      if (this.busyEra === era) this.busyEra = null;
     }
   }
 
   /** A change of person: a save asked for while signed out happens now (AC-38); anything shown for the last person goes. */
   personChanged(): void {
+    this.era++;
+    this.settleName?.(false);
     this.d.area.replaceChildren();
     if (this.d.person() && pendingSave(this.d.storage)) {
       markPendingSave(this.d.storage, false);
@@ -175,6 +214,8 @@ export interface MyBotsDeps {
   afterDeleteAll: () => void;
   openBotId: () => string | null;
   forgetOpenBot: () => void;
+  /** The bot open in the editor was renamed: the editor keeps it, under its new name (R2.1-6). */
+  renamedOpenBot: (name: string) => void;
 }
 
 let generation = 0;
@@ -268,7 +309,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
         if (r.ok) {
           title.textContent = r.value;
           status.textContent = `Renamed to ${r.value}.`;
-          if (d.openBotId() === b.id) d.forgetOpenBot();
+          if (d.openBotId() === b.id) d.renamedOpenBot(r.value);
         } else status.textContent = r.message;
       });
     });
@@ -289,7 +330,8 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
       title,
       el('p', {}, latest ? `Version ${latest.version}, saved ${when(latest.createdAt)}` : 'No version'),
       el('p', { class: 'ladder-status' }, b.ladderStatus),
-      el('div', { class: 'bot-row' }, versions, open),
+      // A bot left with no version (D-33) has nothing to open (R2.1-8 (3)).
+      ...(latest ? [el('div', { class: 'bot-row' }, versions, open)] : []),
       el('div', { class: 'bot-row' }, el('label', { for: shareId, class: 'inline' }, share, ' Share source'), link),
       el('div', { class: 'bot-row' }, rename, renameBtn, del),
       status,

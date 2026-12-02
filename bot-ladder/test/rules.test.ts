@@ -65,16 +65,14 @@ describe('AC-91: the answers say what is not available, and a bot that uses each
   it('making code from a string: the answer names eval, Function and the constructor of generators, and each throws the message', async () => {
     expect(file.answers.codeFromString).toMatch(/Making code from a string is not available to bots/);
     for (const w of ['eval', 'Function', 'generators']) expect(file.answers.codeFromString).toContain(w);
-    for (const call of ['Function("return 1")()', '(function* () {}).constructor("yield 1")', 'new Function("x")']) {
+    // The answer quotes the exact words a bot gets, and each of the three gets them (R2.1-3, AC-91).
+    expect(file.answers.codeFromString).toContain('"Making code from a string is not available to bots"');
+    for (const call of ['eval("1")', 'Function("return 1")()', '(function* () {}).constructor("yield 1")', 'new Function("x")']) {
       const l = await load(`function onTick() { ${call}; }`);
       if (!l.ok) throw new Error(JSON.stringify(l));
       expect(l.sandbox.tick('{}').error?.message, call).toBe('TypeError: Making code from a string is not available to bots');
       l.sandbox.dispose();
     }
-    const e = await load('function onTick() { eval("1"); }');
-    if (!e.ok) throw new Error(JSON.stringify(e));
-    expect(e.sandbox.tick('{}').error?.message).toMatch(/eval/);
-    e.sandbox.dispose();
   });
 
   it('Promise, async functions, await and import(): the answer, and each use gets the words of AC-10', async () => {

@@ -21,10 +21,15 @@ function jwt(exp: number, user: typeof USER): string {
 
 /** Stores a session for `user` (USER unless named) before the page loads (the client's storage key for auth.hintwise.org). */
 export async function signIn(page: Page, user: typeof USER = USER): Promise<void> {
-  const exp = Math.floor(Date.now() / 1000) + 3600;
-  const session = { access_token: jwt(exp, user), token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'refresh', user };
-  await page.addInitScript((s) => localStorage.setItem('sb-auth-auth-token', s), JSON.stringify(session));
+  await page.addInitScript((s) => localStorage.setItem('sb-auth-auth-token', s), sessionText(user));
 }
+
+/** The client's stored session for `user`, as text (for a step that signs in a second person on the same page). */
+export function sessionText(user: typeof USER = USER): string {
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  return JSON.stringify({ access_token: jwt(exp, user), token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'refresh', user });
+}
+export const SESSION_KEY = 'sb-auth-auth-token';
 
 export const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, DELETE, PATCH' };
 

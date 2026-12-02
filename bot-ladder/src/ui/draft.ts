@@ -5,6 +5,10 @@
  */
 export const DRAFT_KEY = 'bot-ladder.draft';
 export const PENDING_SAVE_KEY = 'bot-ladder.saveAfterSignIn';
+/** A signed-in person's draft set aside when the page reports nobody (a sign-out, or a session that could not be refreshed). */
+export const ASIDE_KEY = 'bot-ladder.draftAside';
+/** How long a "save after sign-in" mark holds: long enough for Google's redirect or an emailed code (R2.1-8 (1)). */
+export const PENDING_SAVE_MS = 30 * 60 * 1000;
 
 export interface Draft {
   source: string;
@@ -26,14 +30,17 @@ export function defaultStore(): KeyStore | null {
   }
 }
 
+function parseDraft(raw: string | null | undefined): Draft | null {
+  if (!raw) return null;
+  const d = JSON.parse(raw) as Partial<Draft>;
+  if (typeof d.source !== 'string') return null;
+  const bot = d.bot && typeof d.bot.id === 'string' && typeof d.bot.name === 'string' ? { id: d.bot.id, name: d.bot.name } : null;
+  return { source: d.source, bot, name: typeof d.name === 'string' ? d.name : '', owner: typeof d.owner === 'string' ? d.owner : null };
+}
+
 export function readDraft(store: KeyStore | null): Draft | null {
   try {
-    const raw = store?.getItem(DRAFT_KEY);
-    if (!raw) return null;
-    const d = JSON.parse(raw) as Partial<Draft>;
-    if (typeof d.source !== 'string') return null;
-    const bot = d.bot && typeof d.bot.id === 'string' && typeof d.bot.name === 'string' ? { id: d.bot.id, name: d.bot.name } : null;
-    return { source: d.source, bot, name: typeof d.name === 'string' ? d.name : '', owner: typeof d.owner === 'string' ? d.owner : null };
+    return parseDraft(store?.getItem(DRAFT_KEY));
   } catch {
     return null;
   }
@@ -55,18 +62,48 @@ export function clearDraft(store: KeyStore | null): void {
   }
 }
 
-export function markPendingSave(store: KeyStore | null, on: boolean): void {
+/** The draft set aside for its owner (R2.1-2), or null. */
+export function readAside(store: KeyStore | null): (Draft & { owner: string }) | null {
   try {
-    if (on) store?.setItem(PENDING_SAVE_KEY, '1');
+    const d = parseDraft(store?.getItem(ASIDE_KEY));
+    return d && d.owner !== null ? { ...d, owner: d.owner } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps a signed-in person's draft aside, in place of any other (only one person's is kept). */
+export function setAside(store: KeyStore | null, d: Draft & { owner: string }): void {
+  try {
+    store?.setItem(ASIDE_KEY, JSON.stringify(d));
+  } catch {
+    // As above.
+  }
+}
+
+export function clearAside(store: KeyStore | null): void {
+  try {
+    store?.removeItem(ASIDE_KEY);
+  } catch {
+    // As above.
+  }
+}
+
+/** Marks (with the time) or clears the "save after sign-in" of AC-38. */
+export function markPendingSave(store: KeyStore | null, on: boolean, now: number = Date.now()): void {
+  try {
+    if (on) store?.setItem(PENDING_SAVE_KEY, String(now));
     else store?.removeItem(PENDING_SAVE_KEY);
   } catch {
     // As above.
   }
 }
 
-export function pendingSave(store: KeyStore | null): boolean {
+/** True when a save was asked for signed out in the last PENDING_SAVE_MS (an older mark, or one in another form, is not). */
+export function pendingSave(store: KeyStore | null, now: number = Date.now()): boolean {
   try {
-    return store?.getItem(PENDING_SAVE_KEY) === '1';
+    const at = Number(store?.getItem(PENDING_SAVE_KEY) ?? NaN);
+    return Number.isFinite(at) && at <= now && now - at < PENDING_SAVE_MS;
   } catch {
     return false;
   }

@@ -161,7 +161,7 @@ input[type='text'] { box-sizing: border-box; min-height: 44px; padding: 0.25rem 
 .save-bar input[type='text'] { flex: 1 1 12rem; }
 input[readonly] { color: var(--muted); }
 .editing-note, .hint, .muted { color: var(--muted); }
-.editing-note { margin: 0.5rem 0 0; font-size: 0.875rem; }
+.editing-note { margin: 0.5rem 0 0; font-size: 0.875rem; overflow-wrap: anywhere; }
 .save-area:empty { display: none; }
 .save-status { margin: 0.5rem 0; overflow-wrap: anywhere; }
 .save-error { color: var(--error); font-weight: 600; overflow-wrap: anywhere; }
