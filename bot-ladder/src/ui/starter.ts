@@ -5,7 +5,7 @@
  */
 export const STARTER_BOT = `// Your bot. onTick runs once a tick (10 ticks are one second in the viewer).
 // view: what your side sees now. api: the orders you can give.
-// The docs: the rules in rules.json, and every api call below.
+// The rules page, /docs, comes in a later version; each api call is explained below.
 
 var info = null;
 
