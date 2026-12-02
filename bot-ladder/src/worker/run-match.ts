@@ -4,22 +4,33 @@
  */
 import { houseBot } from '../core/house/index.ts';
 import { playMatch } from '../core/match.ts';
-import type { QuickJSFactory } from '../core/sandbox.ts';
+import type { BotModule, QuickJSFactory } from '../core/sandbox.ts';
 import type { RunAnswer, RunRequest, RunResult } from './protocol.ts';
 
 /** The visitor's bot as named in replays. */
 export const YOUR_BOT = 'Your bot';
 
 /**
- * The worker's whole answer to one request: 'ready' once the interpreter is downloaded and compiled, before
- * either bot's source runs (the page's watchdog starts there, R1.2-1), then the match. If the interpreter
- * cannot be had, no 'ready' is sent and runRequest gives the failure in plain words.
+ * The worker's whole answer to one request: 'ready' once the interpreter is downloaded and compiled and the
+ * first bot's module is made (which loads the interpreter's two script chunks), before either bot's source runs
+ * (the page's watchdog starts there, R1.2-1, R1.3-2), then the match, which uses that module first. If the
+ * interpreter cannot be had, no 'ready' is sent and runRequest gives the failure in plain words.
  */
 export async function handleRun(ready: () => Promise<unknown>, newModule: QuickJSFactory, req: RunRequest, post: (a: RunAnswer) => void): Promise<void> {
-  let ok = true;
-  await ready().catch(() => (ok = false));
-  if (ok) post({ type: 'ready' });
-  post(await runRequest(newModule, req, post));
+  let first: BotModule | null = null;
+  try {
+    await ready();
+    first = await newModule();
+  } catch {
+    first = null;
+  }
+  if (first) post({ type: 'ready' });
+  const factory: QuickJSFactory = () => {
+    const m = first;
+    first = null;
+    return m ? Promise.resolve(m) : newModule();
+  };
+  post(await runRequest(factory, req, post));
 }
 
 export async function runRequest(newModule: QuickJSFactory, req: RunRequest, post: (a: RunAnswer) => void = () => {}): Promise<RunResult> {

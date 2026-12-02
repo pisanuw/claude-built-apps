@@ -138,10 +138,14 @@ test('AC-20: when the sandbox cannot start, the viewer says so in plain words an
   await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 15_000 });
 });
 
-test('AC-20 (R1.2-1): a slow download of the interpreter is not blamed on the bot; the match plays once it arrives', async ({ page }) => {
-  // The .wasm held 17 s, past the watchdog's 15 s, as a slow connection would; the starter bot against the Rusher.
+// The .wasm (R1.2-1), and one of the two script chunks the first module loads after it (R1.3-2), each held 17 s, past
+// the watchdog's 15 s, as a slow connection would; the starter bot against the Rusher.
+for (const [what, held_] of [
+  ['the .wasm', '**/*.wasm'],
+  ['a script chunk of the interpreter', '**/ffi-*.js'],
+] as const) test(`AC-20 (R1.2-1, R1.3-2): a slow download of ${what} is not blamed on the bot; the match plays once it arrives`, async ({ page }) => {
   let held = 0;
-  await page.route('**/*.wasm', async (r) => {
+  await page.route(held_, async (r) => {
     held++;
     await new Promise((done) => setTimeout(done, 17_000));
     await r.continue();
@@ -158,7 +162,7 @@ test('AC-20 (R1.2-1): a slow download of the interpreter is not blamed on the bo
   expect(held).toBe(1);
   await expect(result(page)).toContainText(/wins|draw/);
   await expect(page.getByText('your bot ran for 15 seconds', { exact: false })).toHaveCount(0);
-  await page.unroute('**/*.wasm');
+  await page.unroute(held_);
 });
 
 test('AC-29: the first visit follows the device setting, the switch flips at once and the choice is remembered', async ({ page }) => {

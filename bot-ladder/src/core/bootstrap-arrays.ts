@@ -10,6 +10,8 @@
  * including holes, negative indexes, NaN and the species of the results;
  * test/sandbox.test.ts compares them with Node's.
  *
+ * String.raw is here too, for the same reason (it walks its template's raw.length).
+ *
  * The text is a function expression, called by the bootstrap with what it
  * captured before the bot's code ran: nothing here reads a global or a
  * prototype method the bot could replace.
@@ -320,4 +322,19 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
   };
   defProp(m.with, 'name', { value: 'with' });
   for (var name in m) defProp(AP, name, { value: m[name], writable: true, enumerable: false, configurable: true });
+
+  // String.raw reads raw.length and walks it in native code, so { raw: { length: 2 ** 53 - 1 } } never returned
+  // (R1.1-4, round 3; D-25). Here, as for the walkers above: length read once, every step bytecode.
+  function toObject(v) { if (v === null || v === undefined) throw new TypeError('Cannot convert undefined or null to object'); return Obj(v); }
+  function raw(template) {
+    var subs = arguments.length - 1, lits = toObject(toObject(template).raw), len = toLen(lits.length), R = '', i = 0;
+    if (len <= 0) return R;
+    for (;;) {
+      R += toStr(lits[i]);
+      if (i + 1 === len) return R;
+      if (i < subs) R += toStr(arguments[i + 1]);
+      i++;
+    }
+  }
+  defProp(Str, 'raw', { value: raw, writable: true, enumerable: false, configurable: true });
 }`;

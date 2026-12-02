@@ -43,13 +43,18 @@ questions people ask.
 Bots run in a QuickJS interpreter compiled to WebAssembly, inside a Web
 Worker, with no way to reach the page or the network.
 
-- **Time:** a fixed amount of work per tick, counted by the interpreter, so it
-  is the same on every computer. A tick that goes over has its commands
-  dropped and is counted; a bot that goes over on 100 ticks forfeits.
+- **Time:** at least one unit of work per tick, counted by the interpreter, so
+  it is the same on every computer. A tick may get a little more than one unit,
+  depending on where the last tick left the counter, so leave room: a bot that
+  does close to one unit on every tick goes over on some of them. A tick that
+  goes over has its commands dropped and is counted; a bot that goes over on
+  100 ticks forfeits.
 - **Memory:** 16 MB. A bot that needs more forfeits.
 - **Not available:** `Math.random` (use `api.random`), the real clock (`Date`
   is frozen at 1 January 1970), `BigInt`, `eval` and the `Function`
-  constructor, timers, `fetch` and every other browser or Node object.
+  constructor, `Promise`, async functions and `await`, `import()`, timers,
+  `fetch` and every other browser or Node object. Write `onTick` as a plain
+  function: a match never waits for a promise.
 - **Errors:** a syntax error stops the match before it starts and shows its
   line under the editor; an error thrown during a tick drops that tick's
   commands and the match goes on.

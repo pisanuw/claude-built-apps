@@ -62,6 +62,26 @@ export interface CallResult {
 export type LoadFailure = { ok: false; status: 'syntax' | 'bigint' | 'error' | 'fuel' | 'memory'; error: BotError };
 
 /**
+ * The interpreter's built-ins for a bot: QuickJS's defaults without Promise (R1.3-1, D-24). The promise
+ * machinery (an async function's body, a Promise executor, Promise.all and its kin, a then getter) turns the
+ * fuel's stop into a rejected promise and returns normally, so a loop around one never ended. Without the
+ * intrinsic, Promise is absent and calling an async function throws a TypeError before its body runs.
+ * Written out rather than spread from the library's DefaultIntrinsics so src/core imports no value from it.
+ */
+export const BOT_INTRINSICS = {
+  'BaseObjects': true,
+  'Date': true,
+  'Eval': true,
+  'StringNormalize': true,
+  'RegExp': true,
+  'JSON': true,
+  'Proxy': true,
+  'MapSet': true,
+  'TypedArrays': true,
+  'Promise': false,
+} as const; // keys quoted: AC-7's scan reads them as text, not as the Date global
+
+/**
  * A QuickJS module for one bot. `refusedGrowths`, when the module's maker
  * gives it, counts the times the interpreter asked its WebAssembly memory to
  * grow past the cap: a call during which that count rises is out of memory,
@@ -74,6 +94,15 @@ export type QuickJSFactory = () => Promise<BotModule>;
 
 /** The load error of a source that defines no global onTick function (a module's export is not global). */
 export const NO_ON_TICK = 'Your bot has no onTick function: write function onTick(view, api) { ... } at the top level of the source.';
+/** The words added where a missing Promise would otherwise confuse (D-24). */
+export const NO_ASYNC = 'Async functions, await and Promise are not available to bots.';
+/** The load error of a source with no usable onTick that mentions `async` (`async function onTick` is not a function here). */
+export const NO_ON_TICK_ASYNC = `Your bot has no onTick function it can call. ${NO_ASYNC} Write function onTick(view, api) { ... } without async, at the top level of the source.`;
+/** What QuickJS says when a call of an async function finds no Promise (and for any other call of a value that is not a function). */
+const NOT_A_FUNCTION = 'TypeError: not a function';
+const ON_START_NOT_A_FUNCTION = 'TypeError: onStart is not a function';
+/** The word `async` anywhere in a source (comments included: a false alarm only adds a sentence to an error that happens anyway). */
+const ASYNC_WORD = new RegExp('(?<![\\w$])async(?![\\w$])');
 
 /** The file name the bot's source is evaluated under, so errors name their line. */
 const BOT_FILE = 'bot.js';
@@ -203,7 +232,9 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   ['WeakRef', 'FinalizationRegistry', 'BigInt', 'BigInt64Array', 'BigUint64Array', 'eval'].forEach(function (k) { delete G[k]; });
   ['getBigInt64', 'getBigUint64', 'setBigInt64', 'setBigUint64'].forEach(function (k) { delete DataView.prototype[k]; });
   function noCode() { throw new TypeError('Making code from a string is not available to bots'); }
-  [function () {}, function* () {}, async function () {}, async function* () {}].forEach(function (f) {
+  // Without the Promise intrinsic (D-24) an async function has no prototype, so no AsyncFunction constructor is reachable;
+  // the bootstrap makes no async function, since one in a runtime without Promise is never freed (quickjs-factory.ts).
+  [function () {}, function* () {}].forEach(function (f) {
     Object.defineProperty(Object.getPrototypeOf(f), 'constructor', { value: noCode, writable: false, configurable: false });
   });
   noCode.prototype = Function.prototype;
@@ -275,6 +306,7 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
     var f = TP[k];
     if (typeof f !== 'function') return;
     var w = { [k]: function () { spend(mostOf(this)); return rapply(f, this, arguments); } }[k];
+    defProp(w, 'length', { value: f.length, configurable: true });
     defProp(TP, k, { value: w, writable: true, configurable: true });
   });
   // JSON.stringify walks a replacer list in native code: copy it here first, one fueled step an element.
@@ -299,7 +331,10 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   /** A thrown value as [message, line], read here so a huge string is never copied out of the interpreter. */
   function describe(e) {
     try {
-      if (e === null || (typeof e !== 'object' && typeof e !== 'function')) {
+      // A symbol's description and a function's text can be megabytes: fixed words (R1.1-8).
+      if (typeof e === 'symbol') return ['The bot threw a symbol', null];
+      if (typeof e === 'function') return ['The bot threw a function', null];
+      if (e === null || typeof e !== 'object') {
         return [typeof e === 'string' ? 'The bot threw ' + stringify(cut(e, 200)) : cut('The bot threw ' + Str(e), 214), null];
       }
       var name = e.name, message = e.message, stack = e.stack, line = null;
@@ -334,7 +369,11 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
     var arg = parse(json), failed = null;
     if (kind === 0 && typeof onTick !== 'function') return 'N';
     try {
-      if (kind === 0) { if (typeof onStart === 'function') onStart(arg); }
+      if (kind === 0) {
+        if (typeof onStart === 'function') onStart(arg);
+        // An async onStart is an object here (no Promise, D-24): say so rather than skip it.
+        else if (typeof onStart === 'object' && onStart !== null) throw new TypeError('onStart is not a function');
+      }
       else onTick(arg, api);
     } catch (e) {
       failed = describe(e);
@@ -365,6 +404,10 @@ export class BotSandbox {
   private logCut = false;
   private readonly limits: SandboxLimits;
   private readonly refused: () => number;
+  /** True while the stack is at one byte after a stop (the interrupt handler); fresh() restores it. */
+  private stackShrunk = false;
+  /** True when the source holds the word `async`: a "not a function" error then says why (D-24). */
+  private usesAsync = false;
 
   private constructor(qjs: BotModule, limits: SandboxLimits) {
     this.limits = limits;
@@ -375,12 +418,30 @@ export class BotSandbox {
     this.rt.setInterruptHandler(() => {
       this.used++;
       if (this.used > this.limit) {
-        this.interrupted = true;
+        if (!this.interrupted) {
+          this.interrupted = true;
+          // Once the fuel is spent, no new call can start (R1.3-1): a native step that discards an error (an iterator's
+          // return() under a throw, a spread, Object.fromEntries) can swallow the stop, and a loop around it would then
+          // run on for ever. With the stack at one byte, every call the bot makes after the stop fails at once, so the
+          // next stop lands in a frame that was already running and nothing swallows it. The host restores the stack
+          // before its next call into the interpreter (fresh()).
+          this.rt.setMaxStackSize(1);
+          this.stackShrunk = true;
+        }
         return true;
       }
       return false;
     });
-    this.vm = this.rt.newContext();
+    this.vm = this.rt.newContext({ intrinsics: BOT_INTRINSICS });
+  }
+
+  /** Before each call into the interpreter: no stop pending, and the stack back to rules.maxStackBytes after a stop. */
+  private fresh(): void {
+    this.interrupted = false;
+    if (this.stackShrunk) {
+      this.rt.setMaxStackSize(this.limits.maxStackBytes);
+      this.stackShrunk = false;
+    }
   }
 
   /**
@@ -413,19 +474,28 @@ export class BotSandbox {
     this.run = boot.value;
     this.used = 0;
     this.limit = this.limits.fuelAtLoad;
-    this.interrupted = false;
+    this.fresh();
+    this.usesAsync = ASYNC_WORD.test(source);
+    // A growth refused while the top level runs is out of memory, even when the source caught the error (D-3, R1.3-6).
+    const refusedBefore = this.refused();
     // Always a script: a source that starts with `export` or `import` is a syntax error with its line, never a module whose onTick is not global.
     const r = this.vm.evalCode(source, BOT_FILE, { type: 'global' });
+    const grew = this.refused() !== refusedBefore;
     if (r.error) {
       const f = this.failure(r.error);
       this.dispose();
+      if (grew) return { ok: false, status: 'memory', error: { message: 'The bot ran out of memory.', line: f.error.line } };
       return f.status === 'error' && f.error.message.startsWith('SyntaxError') ? { ok: false, status: 'syntax', error: f.error } : f;
     }
     r.value.dispose();
+    if (grew) {
+      this.dispose();
+      return { ok: false, status: 'memory', error: { message: 'The bot ran out of memory.', line: null } };
+    }
     const start = this.call(0, JSON.stringify(opts.info));
     if (start.status === 'error' && start.error?.message === NO_ON_TICK) {
       this.dispose();
-      return { ok: false, status: 'error', error: { message: NO_ON_TICK, line: null } };
+      return { ok: false, status: 'error', error: { message: this.usesAsync ? NO_ON_TICK_ASYNC : NO_ON_TICK, line: null } };
     }
     if (start.status !== 'ok') {
       this.dispose();
@@ -442,7 +512,12 @@ export class BotSandbox {
     }
     const e = this.readError(err);
     if (e.message === 'InternalError: out of memory') return { ok: false, status: 'memory', error: { message: 'The bot ran out of memory.', line: e.line } };
-    return { ok: false, status: 'error', error: e };
+    return { ok: false, status: 'error', error: this.explained(e) };
+  }
+
+  /** A "not a function" error in a source that holds `async` gets the reason a call of an async function fails here (D-24). */
+  private explained(e: BotError): BotError {
+    return this.usesAsync && (e.message === NOT_A_FUNCTION || e.message === ON_START_NOT_A_FUNCTION) ? { message: `${e.message}. ${NO_ASYNC}`, line: e.line } : e;
   }
 
   /** Reads a thrown value's name, message and line, with one more unit of fuel for any getter it runs. */
@@ -452,15 +527,20 @@ export class BotSandbox {
     try {
       // null first: its typeof is "object" too (the tick's own reader says the same words).
       if (vm.typeof(err) === 'object' && vm.sameValue(err, vm.null)) return { message: 'The bot threw null', line: null };
-      if (vm.typeof(err) !== 'object') {
-        if (vm.typeof(err) === 'string') {
+      const type = vm.typeof(err);
+      if (type !== 'object') {
+        // Nothing thrown is copied out whole: a symbol's description or a function's text can be megabytes (R1.1-8).
+        if (type === 'string') {
           const lenH = vm.getProp(err, 'length');
           const len = vm.getNumber(lenH);
           lenH.dispose();
           if (len > 200) return { message: TOO_LONG_THROW, line: null };
+          return { message: `The bot threw ${JSON.stringify(vm.getString(err))}`, line: null };
         }
-        const v = vm.dump(err);
-        return { message: `The bot threw ${typeof v === 'string' ? JSON.stringify(v.slice(0, 200)) : String(v).slice(0, 200)}`, line: null };
+        if (type === 'number') return { message: `The bot threw ${String(vm.getNumber(err))}`, line: null };
+        if (type === 'boolean') return { message: `The bot threw ${vm.dump(err) === true ? 'true' : 'false'}`, line: null };
+        if (type === 'undefined') return { message: 'The bot threw undefined', line: null };
+        return { message: `The bot threw a ${type === 'function' ? 'function' : 'symbol'}`, line: null };
       }
       // A string is copied out only when it is short: a thrown object with megabytes of text costs the host nothing.
       const str = (key: string, max: number): string | null | typeof LONG => {
@@ -498,7 +578,8 @@ export class BotSandbox {
     const refusedBefore = this.refused();
     try {
       const r = this.callInside(kind, json, fuelAtStart);
-      if (this.refused() === refusedBefore || r.status === 'fuel') return r;
+      // A refused growth wins over everything, "fuel" included: the bot is out of memory (D-3, R1.3-6).
+      if (this.refused() === refusedBefore) return r;
       return { status: 'memory', commands: [], logs: r.logs, error: { message: 'The bot ran out of memory.', line: r.error?.line ?? null }, fuel: r.fuel };
     } catch {
       // The host's side of the interpreter failed: with every input checked, only a full memory does that.
@@ -509,7 +590,7 @@ export class BotSandbox {
 
   private callInside(kind: 0 | 1, json: string, fuelAtStart: number): CallResult {
     const vm = this.vm;
-    this.interrupted = false;
+    this.fresh();
     const k = vm.newNumber(kind);
     const j = vm.newString(json);
     const r = vm.callFunction(this.run as QuickJSHandle, vm.undefined, k, j);
@@ -523,7 +604,7 @@ export class BotSandbox {
       }
       const e = this.readError(r.error);
       const memory = e.message === 'InternalError: out of memory';
-      return { status: memory ? 'memory' : 'error', commands: [], logs: [], error: memory ? { message: 'The bot ran out of memory.', line: e.line } : e, fuel };
+      return { status: memory ? 'memory' : 'error', commands: [], logs: [], error: memory ? { message: 'The bot ran out of memory.', line: e.line } : this.explained(e), fuel };
     }
     const h = r.value;
     try {
@@ -532,14 +613,14 @@ export class BotSandbox {
       const len = vm.getNumber(lenH);
       lenH.dispose();
       if (len > MAX_ANSWER_CHARS) return { status: 'error', commands: [], logs: [], error: { message: 'The bot gave too many commands in one tick.', line: null }, fuel };
+      // Some native steps turn the stop into an ordinary error a catch can see, or discard it (an iterator's return()
+      // under a throw), so a call that was stopped is over budget however it ended. This comes before 'M': after a
+      // stop the runner's own memory probe cannot start either (the stack is at one byte).
+      if (this.interrupted) return { status: 'fuel', commands: [], logs: this.logsOfStoppedCall(), error: null, fuel };
       const text = vm.getString(h);
       if (text === 'M') return { status: 'memory', commands: [], logs: [], error: { message: 'The bot ran out of memory.', line: null }, fuel };
       if (text === 'N') return { status: 'error', commands: [], logs: [], error: { message: NO_ON_TICK, line: null }, fuel };
-      const answer = this.parseAnswer(text, fuel);
-      // Some native loops turn the interrupt into an ordinary error a catch can see (new Set(xs) closing its
-      // iterator), so a call that was interrupted is over budget however it ended.
-      if (this.interrupted) return { status: 'fuel', commands: [], logs: answer.logs, error: null, fuel };
-      return answer;
+      return this.parseAnswer(text, fuel);
     } finally {
       h.dispose();
     }
@@ -549,7 +630,7 @@ export class BotSandbox {
   private logsOfStoppedCall(): string[] {
     const vm = this.vm;
     this.limit = this.used + 1;
-    this.interrupted = false;
+    this.fresh();
     const k = this.vm.newNumber(2);
     const j = this.vm.newString('');
     const r = this.vm.callFunction(this.run as QuickJSHandle, this.vm.undefined, k, j);
@@ -608,7 +689,7 @@ export class BotSandbox {
       const msg = typeof message === 'string' ? message.slice(0, 300) : 'The bot threw an error.';
       const ln = typeof line === 'number' && Number.isInteger(line) && line > 0 ? line : null;
       if (msg === 'InternalError: out of memory') return { status: 'memory', commands: [], logs, error: { message: 'The bot ran out of memory.', line: ln }, fuel };
-      return { status: 'error', commands: [], logs, error: { message: msg, line: ln }, fuel };
+      return { status: 'error', commands: [], logs, error: this.explained({ message: msg, line: ln }), fuel };
     }
     return { status: 'ok', commands: v[0] as unknown[], logs, error: null, fuel };
   }
@@ -627,7 +708,7 @@ export class BotSandbox {
   /** Runs any source in this sandbox with the per-tick budget and returns its value as JSON (tests and the spike use it). */
   evalForTest(code: string): { ok: true; json: string } | { ok: false; status: CallStatus; error: BotError | null } {
     this.limit = this.used + this.limits.fuelPerTick;
-    this.interrupted = false;
+    this.fresh();
     const r = this.vm.evalCode(code, BOT_FILE);
     if (r.error) {
       if (this.interrupted) {
@@ -637,9 +718,6 @@ export class BotSandbox {
       const e = this.readError(r.error);
       return { ok: false, status: e.message === 'InternalError: out of memory' ? 'memory' : 'error', error: e };
     }
-    // Settle any promise the code made (a match never runs these jobs, so a bot's promise callbacks never run).
-    const jobs = this.rt.executePendingJobs(100);
-    if (jobs.error) jobs.error.dispose();
     const d = this.vm.dump(r.value);
     r.value.dispose();
     return { ok: true, json: JSON.stringify(d) ?? 'undefined' };

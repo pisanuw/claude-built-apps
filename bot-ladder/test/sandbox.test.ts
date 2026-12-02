@@ -3,18 +3,20 @@
  * AC-12 (memory), AC-13 (syntax errors and throws), and the fallbacks the
  * spike chose (AC-39 (h)): no BigInt, no code from strings, a sort that uses fuel.
  */
+import { runInNewContext } from 'node:vm';
 import { QuickJSContext } from 'quickjs-emscripten-core';
 import { describe, expect, it, vi } from 'vitest';
-import { BotSandbox, findBigIntLiteral, MAX_ANSWER_CHARS, NO_ON_TICK, RULE_LIMITS, RULES, TOO_LONG_ERROR, TOO_LONG_THROW } from '../src/core/index.ts';
+import { BotSandbox, findBigIntLiteral, MAX_ANSWER_CHARS, NO_ASYNC, NO_ON_TICK, NO_ON_TICK_ASYNC, RULE_LIMITS, RULES, TOO_LONG_ERROR, TOO_LONG_THROW } from '../src/core/index.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
+import { FREE_RUNTIME_ABORT, quietPrintErr } from '../src/worker/quickjs-factory.ts';
 import { quickjsForNode } from '../src/worker/quickjs-node.ts';
 import { bot, factory, house, play, replayOf, rng } from './helpers.ts';
 
-/** The globals a bot may reach: `onTick` (its own) and the plain JavaScript built-ins, less the ones taken out. */
+/** The globals a bot may reach: `onTick` (its own) and the plain JavaScript built-ins, less the ones taken out (Promise among them, D-24). */
 const ALLOWED = [
   'AggregateError', 'Array', 'ArrayBuffer', 'Boolean', 'DataView', 'Date', 'Error', 'EvalError', 'Float16Array', 'Float32Array',
   'Float64Array', 'Function', 'Infinity', 'Int16Array', 'Int32Array', 'Int8Array', 'InternalError', 'Iterator', 'JSON', 'Map',
-  'Math', 'NaN', 'Number', 'Object', 'Promise', 'Proxy', 'RangeError', 'ReferenceError', 'Reflect', 'RegExp', 'Set',
+  'Math', 'NaN', 'Number', 'Object', 'Proxy', 'RangeError', 'ReferenceError', 'Reflect', 'RegExp', 'Set',
   'SharedArrayBuffer', 'String', 'Symbol', 'SyntaxError', 'TypeError', 'URIError', 'Uint16Array', 'Uint32Array', 'Uint8Array',
   'Uint8ClampedArray', 'WeakMap', 'WeakSet', 'decodeURI', 'decodeURIComponent', 'encodeURI', 'encodeURIComponent', 'escape',
   'globalThis', 'isFinite', 'isNaN', 'onTick', 'parseFloat', 'parseInt', 'undefined', 'unescape',
@@ -50,8 +52,8 @@ describe('AC-10: what a bot can reach', () => {
 
   it('refuses import(), static or dynamic', async () => {
     const sb = await sandbox();
-    value(sb, 'var got = "pending"; import("fs").then(function () { got = "loaded"; }, function (e) { got = String(e); }); 0');
-    expect(value(sb, 'got')).toMatch(/could not load module 'fs'/);
+    // With no Promise (D-24), import() throws before it looks for the module.
+    expect(value(sb, 'try { import("fs"); "loaded" } catch (e) { String(e) }')).toBe('TypeError: not a function');
     const loaded = BotSandbox.load(await factory(), "import fs from 'fs';\nfunction onTick() {}", { seed: 1, side: 0, info: {} });
     expect(loaded).toMatchObject({ ok: false, status: 'syntax', error: { line: 1 } });
     sb.dispose();
@@ -65,12 +67,15 @@ describe('AC-10: what a bot can reach', () => {
       'globalThis.constructor.constructor("return process")()',
       '(function () {}).constructor("return 1")()',
       '(function* () {}).constructor("yield 1")',
-      '(async function () {}).constructor("return 1")',
-      '(async function* () {}).constructor("yield 1")',
       'Object.getPrototypeOf(function () {}).constructor("return 1")()',
     ]) {
       expect(value(sb, `try { ${route}; "made code" } catch (e) { e.message }`), route).toBe('Making code from a string is not available to bots');
     }
+    // Without the Promise intrinsic an async function has no prototype, so there is no AsyncFunction constructor to reach (D-24).
+    for (const route of ['(async function () {}).constructor("return 1")', '(async function* () {}).constructor("yield 1")', '(async () => 1).constructor("return 1")']) {
+      expect(value(sb, `try { ${route}; "made code" } catch (e) { e.message }`), route).toBe('not a function');
+    }
+    expect(value(sb, '[Object.getPrototypeOf(async function () {}), Object.getPrototypeOf(async function* () {}), typeof Promise]')).toEqual([null, null, 'undefined']);
     expect(value(sb, '(function () {}) instanceof Function')).toBe(true);
     sb.dispose();
   });
@@ -240,6 +245,36 @@ describe('AC-12: the memory limit', () => {
   it('refuses a bot that runs out of memory at load', async () => {
     const out = await play(bot('var keep = []; for (var i = 0; i < 100; i++) keep.push(new ArrayBuffer(1 << 20)); function onTick() {}'), house('idle'));
     expect(out).toMatchObject({ kind: 'load-error', side: 0, status: 'memory' });
+  });
+
+  // R1.3-6 (round 3): D-3's rule (a refused growth is out of memory, even when the bot caught the error) in all four places.
+  const FILL = 'try { for (;;) keep.push(new ArrayBuffer(1 << 20)); } catch (e) {} keep.length = 0;';
+  it('a growth refused in a tick that then runs out of fuel is out of memory, and the bot forfeits for memory', async () => {
+    const sb = await sandbox(`var keep = []; function onTick() { ${FILL} for (;;) {} }`);
+    const r = sb.tick('{}');
+    expect(r.status).toBe('memory');
+    expect(r.error?.message).toBe('The bot ran out of memory.');
+    sb.dispose();
+    const replay = await replayOf(bot(`var keep = []; function onTick() { ${FILL} for (;;) {} }`, 'Hog'), house('idle'));
+    expect(replay.result).toMatchObject({ forfeit: 'a', forfeitReason: 'memory', ticks: 0 });
+  });
+  it('a growth refused while the top level runs, caught there, refuses the bot at load', async () => {
+    for (const src of [`var keep = []; ${FILL} function onTick(view, api) { api.move(1, 1, 1); }`, `var keep = []; ${FILL} for (;;) {} function onTick() {}`]) {
+      const l = BotSandbox.load(await factory(), src, { seed: 1, side: 0, info: {} });
+      expect(l, src).toMatchObject({ ok: false, status: 'memory', error: { message: 'The bot ran out of memory.' } });
+    }
+  });
+  it('the nearest cases that already held: the same in a tick without the loop, and in onStart', async () => {
+    const sb = await sandbox(`var keep = []; function onTick() { ${FILL} }`);
+    expect(sb.tick('{}').status).toBe('memory');
+    sb.dispose();
+    const l = BotSandbox.load(await factory(), `var keep = []; function onStart() { ${FILL} } function onTick() {}`, { seed: 1, side: 0, info: {} });
+    expect(l).toMatchObject({ ok: false, status: 'memory' });
+    // A bot that never nears the cap is untouched, and an over-budget tick without a refused growth is still "fuel".
+    const ok = await sandbox('var keep = []; function onTick(view) { keep.push(new ArrayBuffer(1024)); if (view.loop) for (;;) {} }');
+    expect(ok.tick('{}').status).toBe('ok');
+    expect(ok.tick('{"loop":1}').status).toBe('fuel');
+    ok.dispose();
   });
 
   it('keeps the limits in rules.json', () => {
@@ -719,6 +754,226 @@ describe('code review, milestone 1, round 2', () => {
       expect(value(sb, 'var n = 0; new Date({ toString: function () { n++; return "2020-01-01T00:00:00Z"; } }).getTime() + ":" + n')).toBe('1577836800000:1');
       expect(value(sb, 'try { new Date({ valueOf: function () { throw new RangeError("mine"); } }); "made" } catch (e) { e.message }')).toBe('mine');
       expect(value(sb, 'try { new Date({ valueOf: null, toString: null }); "made" } catch (e) { e.name }')).toBe('TypeError');
+      sb.dispose();
+    });
+  });
+});
+
+describe('code review, milestone 1, round 3', () => {
+  const load = async (src: string) => BotSandbox.load(await factory(), src, { seed: 1, side: 0, info: {} });
+  const tick = async (src: string, view = '{}') => {
+    const sb = await sandbox(src);
+    const r = sb.tick(view);
+    sb.dispose();
+    return r;
+  };
+
+  describe('R1.3-1: the fuel\'s stop cannot be swallowed, by the promise machinery or anything else (D-24)', () => {
+    // The review's eight forms: each is the body of a callee `X`, called in a loop on every tick.
+    const FORMS: [string, string, string][] = [
+      ['an async function', 'async function f() { for (;;) {} }', 'f()'],
+      ['a Promise executor', '', 'new Promise(function () { for (;;) {} })'],
+      ['an async arrow', 'var f = async () => { for (;;) {} };', 'f()'],
+      ['an async generator', 'async function* g() { for (;;) {} }', 'g().next()'],
+      ['Promise.allSettled over an endless iterator', 'var o = {}; o[Symbol.iterator] = function () { for (;;) {} };', 'Promise.allSettled(o)'],
+      ['Promise.try', '', 'Promise.try(function () { for (;;) {} })'],
+      ['a then getter', '', 'Promise.resolve({ get then() { for (;;) {} } })'],
+      ['an async callee bounded at 20,000 steps', 'async function f() { for (var i = 0; i < 20000; i++) {} }', 'f()'],
+    ];
+    const ASYNC_FORMS = new Set([0, 2, 3, 7]);
+
+    for (const [i, [what, setup, call]] of FORMS.entries()) {
+      it(`${what}: with a catch round the call the tick is over budget; without one it is an error that says why`, async () => {
+        const caught = await tick(`${setup} function onTick() { for (;;) { try { ${call}; } catch (e) {} } }`);
+        expect(caught.status, what).toBe('fuel');
+        expect(caught.fuel).toBeLessThanOrEqual(RULES.fuelPerTick + 1);
+        const bare = await tick(`${setup} function onTick() { for (;;) ${call}; }`);
+        expect(bare.status, what).toBe('error');
+        expect(bare.error?.message, what).toBe(ASYNC_FORMS.has(i) ? `TypeError: not a function. ${NO_ASYNC}` : "ReferenceError: 'Promise' is not defined");
+      });
+      it(`${what}: at the top level and in onStart, no match starts`, async () => {
+        for (const src of [
+          `${setup} for (;;) { try { ${call}; } catch (e) {} } function onTick() {}`,
+          `${setup} function onStart() { for (;;) { try { ${call}; } catch (e) {} } } function onTick() {}`,
+        ]) {
+          expect(await load(src), src).toMatchObject({ ok: false, status: 'fuel', error: { message: 'The bot used its whole time budget while loading.' } });
+        }
+        for (const src of [`${setup} for (;;) ${call}; function onTick() {}`, `${setup} function onStart() { for (;;) ${call}; } function onTick() {}`]) {
+          expect(await load(src), src).toMatchObject({ ok: false, status: 'error' });
+        }
+      });
+    }
+
+    it('the first bot of the review, with a catch, forfeits on tick 99 (the 100-tick rule)', async () => {
+      const replay = await replayOf(bot('async function f() { for (;;) {} } function onTick() { for (;;) { try { f(); } catch (e) {} } }'), house('idle'));
+      expect(replay.result).toMatchObject({ winner: 'b', reason: 'forfeit', forfeit: 'a', forfeitReason: 'fuel', ticks: RULES.overBudgetForfeitTicks - 1 });
+    });
+
+    it('async function onTick is refused at load with words of its own; an async onStart is an error', async () => {
+      for (const src of ['async function onTick(view, api) {}', 'var onTick = async (view, api) => {};']) {
+        expect(await load(src), src).toEqual({ ok: false, status: 'error', error: { message: NO_ON_TICK_ASYNC, line: null } });
+      }
+      expect(await load('async function onStart() {} function onTick() {}')).toMatchObject({ ok: false, status: 'error', error: { message: `TypeError: onStart is not a function. ${NO_ASYNC}` } });
+      // The nearest case: a source with no onStart, or a plain one, loads as before.
+      expect(await load('function onTick() {}')).toMatchObject({ ok: true });
+      expect(await load('var n; function onStart(info) { n = info; } function onTick() {}')).toMatchObject({ ok: true });
+    });
+
+    it('the nearest cases that held: a missing onTick and a "not a function" without the word async keep their plain words', async () => {
+      expect(await load('function onTik() {}')).toEqual({ ok: false, status: 'error', error: { message: NO_ON_TICK, line: null } });
+      const r = await tick('var o = {}; function onTick() { o.nothing(); }');
+      expect(r.error?.message).toBe('TypeError: not a function');
+      // A word in a comment adds the sentence to an error that happens anyway, and refuses nothing.
+      const c = await tick('// not async yet\nvar o = {}; function onTick() { o.nothing(); }');
+      expect(c.error?.message).toBe(`TypeError: not a function. ${NO_ASYNC}`);
+      expect((await tick('// async later\nfunction onTick(view, api) { api.move(1, 1, 1); }')).status).toBe('ok');
+    });
+
+    // Routes outside the promise machinery, found while fixing it: an iterator's return() under a throw (its error is
+    // discarded, by the language's rules), a spread, Object.fromEntries and the groupBy functions over an endless iterator.
+    const ENDLESS = 'var it = { next: Object }; it[Symbol.iterator] = function () { return it; };';
+    const SLOW_RETURN = 'var it = { next: Object, return: function () { for (;;) {} } }; it[Symbol.iterator] = function () { return it; };';
+    const ROUTES: [string, string, string][] = [
+      ['a for-of whose iterator\'s return() loops, closed by a throw', SLOW_RETURN, 'for (var x of it) throw 0'],
+      ['a spread of an endless iterator', ENDLESS, '[...it]'],
+      ['Object.fromEntries of an endless iterator', ENDLESS, 'Object.fromEntries(it)'],
+      ['Iterator.prototype.map whose callback throws', ENDLESS, 'Iterator.from(it).map(function () { throw 0; }).next()'],
+      ['Map.groupBy whose callback throws, and return() loops', SLOW_RETURN, 'Map.groupBy(it, function () { throw 0; })'],
+      ['Object.groupBy the same', SLOW_RETURN, 'Object.groupBy(it, function () { throw 0; })'],
+      ['Array.from with a mapper that throws', SLOW_RETURN, 'Array.from(it, function () { throw 0; })'],
+      ['new WeakMap, whose entry is not an object', SLOW_RETURN, 'new WeakMap(it)'],
+      ['Iterator.prototype.some', SLOW_RETURN, 'Iterator.from(it).some(function () { throw 0; })'],
+    ];
+    for (const [what, setup, call] of ROUTES) {
+      it(`${what}: a loop round it with a catch is over budget, and at the top level no match starts`, async () => {
+        const r = await tick(`${setup} function onTick() { for (;;) { try { ${call}; } catch (e) {} } }`);
+        expect(r.status, what).toBe('fuel');
+        expect(await load(`${setup} for (;;) { try { ${call}; } catch (e) {} } function onTick() {}`), what).toMatchObject({ ok: false, status: 'fuel' });
+      });
+    }
+
+    it('other forms: nested async functions, a generator with try/finally, Reflect.apply, a plain function with finally', async () => {
+      for (const src of [
+        'async function h() { for (;;) {} } async function f() { for (;;) { try { h(); } catch (e) {} } } function onTick() { for (;;) { try { f(); } catch (e) {} } }',
+        'function* g() { try { for (;;) {} } finally { return 1; } } function onTick() { for (;;) { try { g().next(); } catch (e) {} } }',
+        'async function f() { for (;;) {} } function onTick() { for (;;) { try { Reflect.apply(f, null, []); } catch (e) {} } }',
+        'function f() { try { for (;;) {} } finally { return 1; } } function onTick() { for (;;) f(); }',
+      ]) {
+        expect((await tick(src)).status, src).toBe('fuel');
+      }
+    });
+
+    it('a stopped call that then returns is over budget, with the lines it logged before the stop (R1.3-8 (2))', async () => {
+      // The stop is discarded by the iterator's return(); the bot goes on to give a command. Without the check that a
+      // stopped call is over budget however it ended, this answered "memory" (the runner's probe cannot start).
+      const sb = await sandbox(`${SLOW_RETURN} function onTick(view, api) { api.log("before"); if (view.swallow) { try { for (var x of it) throw 0; } catch (e) {} } api.move(1, 1, 1); }`);
+      expect(sb.tick('{"swallow":1}')).toMatchObject({ status: 'fuel', commands: [], logs: ['before'] });
+      expect(sb.tick('{}')).toMatchObject({ status: 'ok', commands: [['move', 1, 1, 1]], logs: ['before'] });
+      sb.dispose();
+      // The same with nothing after the swallowed stop: onTick returns normally, and the runner's own memory probe
+      // cannot start (the stack is at one byte). Over budget, not out of memory.
+      const quiet = await sandbox(`${SLOW_RETURN} function onTick(view, api) { api.log("q"); if (view.swallow) { try { for (var x of it) throw 0; } catch (e) {} } }`);
+      expect(quiet.tick('{"swallow":1}')).toMatchObject({ status: 'fuel', logs: ['q'] });
+      expect(quiet.tick('{}')).toMatchObject({ status: 'ok', logs: ['q'] });
+      quiet.dispose();
+    });
+
+    it('what worked before still does: a plain loop is "fuel", the next tick is ordinary, with the same stack depth', async () => {
+      const sb = await sandbox('function d(n) { return n ? d(n - 1) + 1 : 0; } function onTick(view, api) { if (view.stop) for (;;) {} var lo = 0, hi = 5000; while (lo < hi) { var m = (lo + hi + 1) >> 1; try { d(m); lo = m; } catch (e) { hi = m - 1; } } api.log(lo); }');
+      const depth = sb.tick('{}');
+      expect(depth.status).toBe('ok');
+      expect(Number(depth.logs[0])).toBeGreaterThan(100);
+      expect(sb.tick('{"stop":1}').status).toBe('fuel');
+      expect(sb.tick('{}').logs).toEqual(depth.logs);
+      expect(sb.tick('{"stop":1}').status).toBe('fuel');
+      expect(sb.tick('{}').logs).toEqual(depth.logs);
+      sb.dispose();
+    });
+
+    it('an async function in the source prints nothing when its sandbox is freed, and other lines still reach the console', async () => {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const sb = await sandbox('async function f() {} function onTick() { try { f(); } catch (e) {} }');
+        expect(sb.tick('{}').status).toBe('ok');
+        sb.dispose();
+        expect(spy).not.toHaveBeenCalled();
+        quietPrintErr(`Aborted(${FREE_RUNTIME_ABORT}, at: quickjs.c)`);
+        expect(spy).not.toHaveBeenCalled();
+        quietPrintErr('something else');
+        expect(spy).toHaveBeenCalledWith('something else');
+      } finally {
+        spy.mockRestore();
+      }
+      // The next sandbox from the same factory is not affected.
+      expect((await tick('function onTick(view, api) { api.move(1, 1, 1); }')).commands).toEqual([['move', 1, 1, 1]]);
+    });
+  });
+
+  describe('R1.1-4 (reopened): String.raw walks its length in JavaScript (D-25)', () => {
+    for (const [what, setup, call] of [
+      ['a length of 2 ** 53 - 1', '', 'String.raw({ raw: { length: 9007199254740991 } })'],
+      ['1e9 behind a catch', '', 'try { String.raw({ raw: { length: 1e9 } }); } catch (e) {}'],
+      ['a length that answers 3e7, then 0', 'var n = 0, o = { get length() { return n++ % 2 ? 0 : 3e7; } };', 'String.raw({ raw: o })'],
+      ['a Proxy as raw', 'var p = new Proxy({}, { get: function (t, k) { return k === "length" ? 3e7 : "x"; } });', 'String.raw({ raw: p })'],
+      ['a sparse array as raw', 'var a = []; a.length = 3e7;', 'String.raw({ raw: a })'],
+      ['Reflect.apply', '', 'Reflect.apply(String.raw, null, [{ raw: { length: 1e9 } }])'],
+    ] as const) {
+      it(`stops ${what}, in onTick and at the top level`, async () => {
+        const r = await tick(`${setup} function onTick() { ${call}; }`);
+        expect(r.status, what).toBe('fuel');
+        expect(await load(`${setup} ${call}; function onTick() {}`), what).toMatchObject({ ok: false, status: 'fuel' });
+      });
+    }
+
+    it('gives Node\'s answers for ordinary uses, with its name and length', async () => {
+      const sb = await sandbox();
+      const cases = [
+        'String.raw`a\\n${1}b${2}`',
+        'String.raw`\\u0041${"x"}`',
+        'String.raw({ raw: ["a", "b", "c"] }, 1, 2)',
+        'String.raw({ raw: "xyz" }, 1, 2, 3, 4)',
+        'String.raw({ raw: { length: 3, 0: "p", 1: "q", 2: "r" } }, 9)',
+        'String.raw({ raw: ["a", "b"] })',
+        'String.raw({ raw: { length: -2, 0: "a" } })',
+        'String.raw({ raw: { length: "2", 0: "a", 1: "b" } }, "-")',
+        'String.raw({ raw: { length: 2.7, 0: "a", 1: "b", 2: "c" } }, "-")',
+        'String.raw({ raw: [] }, 1)',
+        'String.raw({ raw: [1, null, undefined] }, true, {})',
+        '(function () { var n = 0, o = { get length() { n++; return 2; }, 0: "a", 1: "b" }; return [String.raw({ raw: o }, "-"), n]; })()',
+        '[String.raw.name, String.raw.length, Object.getOwnPropertyDescriptor(String, "raw").enumerable]',
+        '(function () { try { String.raw(); } catch (e) { return e.name; } })()',
+        '(function () { try { String.raw({}); } catch (e) { return e.name; } })()',
+        '(function () { try { String.raw({ raw: ["a", "b"] }, Symbol()); } catch (e) { return e.name; } })()',
+      ];
+      for (const code of cases) expect(value(sb, code), code).toEqual(runInNewContext(code));
+      sb.dispose();
+    });
+  });
+
+  describe('R1.1-8 (reopened): nothing thrown is copied out whole', () => {
+    it('a thrown symbol or function has fixed words, through a command\'s toJSON and from onTick itself', async () => {
+      const sb = await sandbox('var S = Symbol("x".repeat(1000000)); var o = { toJSON: function () { throw S; } }, p = { toJSON: function () { throw function f() { return "y".repeat(10); }; } };\nfunction onTick(view, api) { if (view.k === 0) api.move(o, 1, 1); if (view.k === 1) api.move(p, 1, 1); if (view.k === 2) throw S; if (view.k === 3) throw onTick; }');
+      expect([0, 1, 2, 3].map((k) => sb.tick(JSON.stringify({ k })).error?.message)).toEqual(['The bot threw a symbol', 'The bot threw a function', 'The bot threw a symbol', 'The bot threw a function']);
+      sb.dispose();
+    });
+    it('the nearest cases that held: a string, a number, a boolean and undefined are named, by both readers', async () => {
+      const sb = await sandbox('var v = ["s", 3, true, undefined]; function onTick(view, api) { var t = v[view.k]; if (view.json) api.move({ toJSON: function () { throw t; } }, 1, 1); else throw t; }');
+      const want = ['The bot threw "s"', 'The bot threw 3', 'The bot threw true', 'The bot threw undefined'];
+      for (const json of [0, 1]) expect([0, 1, 2, 3].map((k) => sb.tick(JSON.stringify({ k, json })).error?.message)).toEqual(want);
+      sb.dispose();
+    });
+  });
+
+  describe('R1.3-8 (2, 4): the typed arrays\' wrappers', () => {
+    it('stop a typed array whose three own properties lie', async () => {
+      const r = await tick('var t = new Uint8Array(8 * 1048576); Object.defineProperty(t, "length", { value: 0 }); Object.defineProperty(t, "byteLength", { value: 0 }); Object.defineProperty(t, "buffer", { value: new ArrayBuffer(0) });\nfunction onTick() { for (var i = 0; i < 300; i++) t.indexOf(1); }');
+      expect(r.status).toBe('fuel');
+    });
+    it('keep the built-ins\' length as well as their names', async () => {
+      const sb = await sandbox();
+      const names = ['copyWithin', 'every', 'fill', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'forEach', 'includes', 'indexOf', 'join', 'lastIndexOf', 'map', 'reduce', 'reduceRight', 'reverse', 'set', 'slice', 'some', 'toLocaleString', 'toReversed', 'with'];
+      const TP = Object.getPrototypeOf(Int8Array.prototype) as Record<string, (...a: unknown[]) => unknown>;
+      expect(value(sb, `(function () { var TP = Object.getPrototypeOf(Int8Array.prototype); return ${JSON.stringify(names)}.map(function (k) { return [TP[k].name, TP[k].length]; }); })()`)).toEqual(names.map((k) => [TP[k].name, TP[k].length]));
       sb.dispose();
     });
   });

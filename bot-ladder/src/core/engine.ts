@@ -78,7 +78,7 @@ export interface GameState {
   map: GameMap;
   seed: number;
   tick: number;
-  /** The next id of each side's units and buildings: FIRST_ENTITY_ID + side, then up by 2 (R1.2-5). */
+  /** The next id of each side's units and buildings: FIRST_ENTITY_ID[side], then up by 1 (R1.2-5, R1.3-5). */
   nextIds: [number, number];
   ore: [number, number];
   /** Units and buildings, in the order they were made (each side's own ids grow along it). */
@@ -148,16 +148,19 @@ export const cheb = (a: Point, b: Point): number => Math.max(Math.abs(a.x - b.x)
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
 
 /**
- * Ids: the ore nodes are 1 to N, and each side numbers its own units and buildings, side A from
- * FIRST_ENTITY_ID in even steps and side B from FIRST_ENTITY_ID + 1, so a bot's own new ids say
- * nothing of what the hidden enemy made (AC-4, R1.2-5).
+ * Ids: the ore nodes are 1 to N, and each side numbers its own units and buildings in a range of its
+ * own, side A from 1,000 and side B from 100,000, in steps of one. A bot's own new ids say nothing of
+ * what the hidden enemy made (AC-4, R1.2-5), and both sides' ids take both parities, so a bot that
+ * splits roles by `id % 2` plays the same on either side (R1.3-5). A side holds at most
+ * rules.maxUnitsPerPlayer units, far fewer than the 99,000 ids of side A's range.
  */
 export const FIRST_ENTITY_ID = 1000;
+export const FIRST_ENTITY_IDS: readonly [number, number] = [FIRST_ENTITY_ID, 100_000];
 
 /** The next id for an entity of `side`. */
 export function takeId(state: GameState, side: Side): number {
   const id = state.nextIds[side];
-  state.nextIds[side] = id + 2;
+  state.nextIds[side] = id + 1;
   return id;
 }
 
@@ -168,7 +171,7 @@ export function newGame(mapId: string, seed: number): GameState {
     map,
     seed,
     tick: 0,
-    nextIds: [FIRST_ENTITY_ID, FIRST_ENTITY_ID + 1],
+    nextIds: [FIRST_ENTITY_IDS[0], FIRST_ENTITY_IDS[1]],
     ore: [RULES.startOre, RULES.startOre],
     entities: [],
     nodes: [],

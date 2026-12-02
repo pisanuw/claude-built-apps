@@ -9,6 +9,7 @@ import {
   cloneState,
   findEntity,
   FIRST_ENTITY_ID,
+  FIRST_ENTITY_IDS,
   forfeit,
   newGame,
   playerValue,
@@ -352,10 +353,34 @@ function onTick(view, api) {
       for (const l of ids) expect(l.length).toBeGreaterThan(6);
       expect(ids[1]).toEqual(ids[0].slice(0, ids[1].length));
       expect(ids[2]).toEqual(ids[0].slice(0, ids[2].length));
-      // Side A's ids are even from 1000, side B's odd from 1001; the nodes are 1 to N.
-      for (const s of ids[0]) expect(Number(s.split(':')[1]) % 2).toBe(side === 'a' ? 0 : 1);
+      // Side A's ids run from 1000 and side B's from 100,000, in steps of one (R1.3-5); the nodes are 1 to N.
+      const own = ids[0].map((s) => Number(s.split(':')[1]));
+      for (const id of own) {
+        if (side === 'a') expect(id >= FIRST_ENTITY_IDS[0] && id < FIRST_ENTITY_IDS[1]).toBe(true);
+        else expect(id).toBeGreaterThanOrEqual(FIRST_ENTITY_IDS[1]);
+      }
+      expect(new Set(own.map((id) => id % 2)).size).toBe(2);
     });
   }
+
+  it('R1.3-5: a bot that splits roles by id % 2 plays the same as side A and as side B', async () => {
+    // The review's bot: units with an even id mine, units with an odd id go to the middle.
+    const SPLIT = bot(`function onTick(view, api) {
+  var node = view.nodes[0];
+  if (view.tick === 1) api.log(view.units.filter(function (u) { return u.id % 2 === 0; }).length + ':' + view.units.filter(function (u) { return u.id % 2 === 1; }).length);
+  view.units.forEach(function (u) {
+    if (u.order.type !== 'idle') return;
+    if (u.id % 2 === 0) { if (node) api.mine(u.id, node.id); } else api.move(u.id, 16, 16);
+  });
+}`, 'Split');
+    const asA = await replayOf(SPLIT, house('idle'));
+    const asB = await replayOf(house('idle'), SPLIT);
+    const split = (r: typeof asA, side: 'a' | 'b') => (r.logs ?? []).filter(([, s]) => s === side).map(([, , line]) => line);
+    expect(split(asA, 'a')).toEqual(['2:2']);
+    expect(split(asB, 'b')).toEqual(split(asA, 'a'));
+    const mines = (r: typeof asA, k: 1 | 2) => r.ticks.flatMap((t) => t[k]).filter((c) => c[0] === 'mine').length;
+    expect(mines(asB, 2)).toBe(mines(asA, 1));
+  });
 
   it('the nearest case that already held: ids are unique and a node id is never an entity id', () => {
     const s = newGame('open-field', 1);
@@ -367,6 +392,9 @@ function onTick(view, api) {
     const extra = { ...s.entities[0], id: takeId(s, 1) };
     s.entities.push(extra);
     expect(findEntity(s, extra.id)).toBe(extra);
+    // Each side's next id is one more than its last.
+    expect(takeId(s, 1)).toBe(extra.id + 1);
+    expect(takeId(s, 0)).toBe(Math.max(...s.entities.filter((e) => e.id < FIRST_ENTITY_IDS[1]).map((e) => e.id)) + 1);
     expect(findEntity(s, 999_999)).toBeUndefined();
   });
 });

@@ -647,8 +647,19 @@ describe('the worker runner and the worker code', () => {
       };
       const req = { type: 'run' as const, mapId: 'open-field', seed: 1, source: bot('function onTick() {}').source, opponent: 'idle' };
       await handleRun(async () => void order.push('download'), counting, req, (a) => order.push(a.type));
-      expect(order.slice(0, 3)).toEqual(['download', 'ready', 'module']);
+      // R1.3-2: the first module (which loads the interpreter's two script chunks) is made before 'ready', and the match
+      // uses it: two modules in all, one for each bot.
+      expect(order.slice(0, 4)).toEqual(['download', 'module', 'ready', 'module']);
+      expect(order.filter((o) => o === 'module')).toHaveLength(2);
       expect(order[order.length - 1]).toBe('replay');
+
+      // The first module cannot be made (a chunk that does not load): no 'ready', and the failure in plain words.
+      const noChunk: RunAnswer[] = [];
+      let tries = 0;
+      const chunkFails: typeof factory = () => (tries++ === 0 ? Promise.reject(new Error('Failed to fetch dynamically imported module')) : factory());
+      await handleRun(async () => {}, chunkFails, req, (a) => noChunk.push(a));
+      expect(noChunk.some((a) => a.type === 'ready')).toBe(false);
+      expect(noChunk[noChunk.length - 1].type).toBe('replay');
 
       const posted: RunAnswer[] = [];
       const broken: typeof factory = () => Promise.reject(new Error('The interpreter could not be loaded (HTTP 404).'));
