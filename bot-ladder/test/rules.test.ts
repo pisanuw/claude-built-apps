@@ -78,7 +78,7 @@ describe('AC-91: the answers say what is not available, and a bot that uses each
   });
 
   it('Promise, async functions, await and import(): the answer, and each use gets the words of AC-10', async () => {
-    for (const w of ['Promise', 'async functions', 'await', 'import()', 'not available to bots']) expect(file.answers.async).toContain(w);
+    for (const w of ['Promise', 'async functions', 'await', 'import()', 'not available to bots', 'runs out of memory']) expect(file.answers.async).toContain(w);
     expect(await load('async function onTick(view, api) {}')).toEqual({ ok: false, status: 'error', error: { message: NO_ON_TICK_ASYNC, line: null } });
     const l = await load('async function f() {} function onTick() { if (typeof Promise !== "undefined") throw 1; f(); }');
     if (!l.ok) throw new Error(JSON.stringify(l));

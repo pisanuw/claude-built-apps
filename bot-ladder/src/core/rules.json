@@ -41,7 +41,7 @@
     "randomness": "api.random(n) is the only randomness: an integer below n from a source seeded by the match seed and the bot's side. Date is frozen to the epoch and Math.random is absent.",
     "bigint": "BigInt numbers (like 10n) are not available to bots: a single BigInt operation can run for seconds without using fuel. A source that holds one is refused at load, with its line.",
     "codeFromString": "Making code from a string is not available to bots: eval, Function and the constructor of generators throw \"Making code from a string is not available to bots\".",
-    "async": "Promise, async functions, await and import() are not available to bots: Promise is undefined, an async function onTick is refused at load, and calling an async function, or import(), throws \"TypeError: not a function\". Write onTick as a plain function; a match never waits for anything.",
+    "async": "Promise, async functions, await and import() are not available to bots: Promise is undefined, an async function onTick is refused at load, and calling an async function, or import(), throws a TypeError that says so, and an async function is never freed, so a bot that makes one on every tick runs out of memory. Write onTick as a plain function; a match never waits for anything.",
     "hiddenOrders": "A build or mine order is checked against what the bot knows, not against what it cannot see: an order to build where a hidden enemy building stands, or to mine a remembered node that was emptied out of sight, is accepted, and it ends when the worker arrives or sees that the cell is taken or the node is gone."
   }
 }
