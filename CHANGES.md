@@ -775,3 +775,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 
 2026-12-01 [decision] Build pick: score before validated, fun ideas eligible (owner: "loosen the commercial demand component, fun projects are ok once again"; hintwise-workflow 102e452).
 2026-12-01 [code] bot-ladder day 1: spec approved (owner's ruling on S3-1); milestone 1 built (practice arena, sandbox spike GO, sign-in, schema app_bot_ladder) in pull request #45 at 2b4b4cc; Manager ACCEPT WITH CHANGE REQUESTS; code review escalated after round 3 on two majors (AC-11).
+2026-12-02 [code] bot-ladder day 2: milestone 1 fixed after PManager's ruling (a746202), diff check APPROVE, released and live (first deploy, #45); milestone 2 (saved bots, replays, editor comforts) built in #46 and reviewed in three rounds; escalated after round 3 on one major (R2.3-1, a signed-out Save lost when kept text is restored).
