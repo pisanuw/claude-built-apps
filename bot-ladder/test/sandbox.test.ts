@@ -6,7 +6,7 @@
 import { runInNewContext } from 'node:vm';
 import { QuickJSContext } from 'quickjs-emscripten-core';
 import { describe, expect, it, vi } from 'vitest';
-import { ASYNC_MEMORY, BotSandbox, type BotModule, findBigIntLiteral, MAX_ANSWER_CHARS, NO_ASYNC, NO_IMPORT, NO_ON_TICK, NO_ON_TICK_ASYNC, RULE_LIMITS, RULES, TOO_LONG_ERROR, TOO_LONG_THROW } from '../src/core/index.ts';
+import { ASYNC_MEMORY, BotSandbox, callsImport, type BotModule, findBigIntLiteral, MAX_ANSWER_CHARS, NO_ASYNC, NO_IMPORT, NO_ON_TICK, NO_ON_TICK_ASYNC, RULE_LIMITS, RULES, TOO_LONG_ERROR, TOO_LONG_THROW } from '../src/core/index.ts';
 import { memoryNote } from '../src/ui/app.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
 import { FREE_RUNTIME_ABORT, quietPrintErr } from '../src/worker/quickjs-factory.ts';
@@ -1066,6 +1066,44 @@ describe('code review, carried to milestone 2', () => {
         loaded.sandbox.dispose();
         expect(spy, src).toHaveBeenCalledTimes(want);
       }
+    });
+  });
+
+  describe('code review, milestone 2, round 2: R2.2-1, the import() scan is linear', () => {
+    // The pattern of 090e970, the reference for what counts as a call (its time doubled with every comment).
+    const OLD = new RegExp('(?<![\\w$.])import(?:\\s|/\\*[\\s\\S]*?\\*/|//[^\\n]*\\n)*[(]');
+    it('agrees with the old pattern on 20,000 random short sources made of import, brackets, comment marks and white space', () => {
+      const parts = ['import', '(', ')', '/*', '*/', '//', '\n', ' ', 'x', '.', '$', '/', '*', 'im', 'port'];
+      const next = rng(7);
+      for (let n = 0; n < 20_000; n++) {
+        let src = '';
+        const k = 1 + Math.floor(next() * 9);
+        for (let i = 0; i < k; i++) src += parts[Math.floor(next() * parts.length)];
+        expect(callsImport(src), JSON.stringify(src)).toBe(OLD.test(src));
+      }
+    });
+
+    it('takes linear time at the 64 KB cap for the shortest repeated units, and the review\'s source holds no worker', async () => {
+      const time = (src: string) => {
+        const t0 = performance.now();
+        for (let i = 0; i < 3; i++) callsImport(src);
+        return (performance.now() - t0) / 3;
+      };
+      for (const unit of ['import/*', 'import//', 'import/**/', '/**/', 'import ', 'import/**/x']) {
+        const half = unit.repeat(Math.floor(32768 / unit.length));
+        const full = unit.repeat(Math.floor(65536 / unit.length));
+        const [t32, t64] = [time(half), time(full)];
+        expect(t64, unit).toBeLessThan(50);
+        expect(t64, unit).toBeLessThan(4 * t32 + 5);
+      }
+      // The review's hostile line: import and 40 empty comments with no bracket, then a real bot.
+      const src = `function onTick() {}\n// import${'/**/'.repeat(40)}x\n`;
+      const t0 = performance.now();
+      const loaded = BotSandbox.load(await factory(), src, { seed: 1, side: 0, info: {} });
+      expect(performance.now() - t0).toBeLessThan(500);
+      expect(loaded.ok).toBe(true);
+      if (loaded.ok) loaded.sandbox.dispose();
+      expect(callsImport(`import${'/**/'.repeat(40)}(`)).toBe(true);
     });
   });
 

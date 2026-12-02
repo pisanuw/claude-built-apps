@@ -67,10 +67,14 @@ export class BotConsole {
 
   /** The viewer drew `tick`: mark its lines (AC-14, "for the tick being shown"). */
   showTick(tick: number): void {
-    if (tick === this.tick && this.list.childElementCount > 0 && !this.onlyBox.checked) {
+    // With the whole match listed only the marks move, so the lines (and a selection in them) are not built again on
+    // every tick drawn (R2.2-6 (5)).
+    if (!this.onlyBox.checked) {
+      this.tick = tick;
       this.mark();
       return;
     }
+    if (tick === this.tick && this.list.childElementCount > 0) return;
     this.tick = tick;
     this.render();
   }

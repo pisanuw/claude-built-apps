@@ -54,8 +54,8 @@ export interface SaveFlowDeps {
   store: () => BotStore | null;
   person: () => Person | null;
   editor: () => { source: string; bot: { id: string; name: string } | null; name: string };
-  /** A save went through: the bot, and the text that is now its newest version. */
-  saved: (bot: { id: string; name: string }, source: string) => void;
+  /** A save went through (or found no change): the bot, the text that is now its newest version, and the editor as the save began. */
+  saved: (bot: { id: string; name: string }, source: string, began: { bot: { id: string; name: string } | null; name: string }) => void;
   signInWithGoogle: () => void;
   openEmailCode: () => void;
 }
@@ -151,15 +151,16 @@ export class SaveFlow {
         const r = await store.saveVersion(ed.bot.id, ed.source);
         if (gone()) return;
         if (!r.ok) return this.status(r.message === 'Not found' ? BOT_GONE : r.message, true);
+        // The text is the newest version either way, so it is not unsaved (R2.2-6 (6)).
+        this.d.saved(ed.bot, ed.source, ed);
         if (r.value === 'unchanged') return this.status(NO_CHANGES);
-        this.d.saved(ed.bot, ed.source);
         return this.status(`Saved ${ed.bot.name}, version ${r.value.version}.`);
       }
       if (!ed.name.trim()) return this.status(NAME_FIRST, true);
       const r = await store.saveNewBot(ed.name, ed.source);
       if (gone()) return;
       if (!r.ok) return this.status(r.message, true);
-      this.d.saved(r.value.bot, ed.source);
+      this.d.saved(r.value.bot, ed.source, ed);
       this.status(`Saved ${r.value.bot.name}, version ${r.value.version.version}.`);
     } finally {
       if (this.busyEra === era) this.busyEra = null;

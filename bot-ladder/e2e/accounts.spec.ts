@@ -158,3 +158,39 @@ test('R2.1-1: Ann opens her bot from "My bots" and signs out; Bob signs in on th
     await context.close();
   }
 });
+
+test('R2.1-1 (round 2): a match Ann started is stopped when she signs out, and nothing of it is shown afterwards', async ({ browser, baseURL }) => {
+  await rest.addUser(USER.id);
+  const context = await browser.newContext({ baseURL });
+  try {
+    const p = await personPage(context, null);
+    let held = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((done) => (release = done));
+    // The interpreter's download is held, so the match is still running when she signs out.
+    await context.route('**/*.wasm', async (r) => {
+      held++;
+      await gate;
+      await r.continue();
+    });
+    await p.goto('/');
+    await p.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, sessionText(USER)] as const);
+    await p.reload();
+    await expect(p.locator('#my-bots-link')).toBeVisible();
+    await p.locator('#bot-source').fill('function onTick(view, api) { if (view.tick < 2) api.log("ANN-LOG-SECRET " + view.tick); }');
+    await p.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect.poll(() => held).toBeGreaterThan(0);
+    await p.getByRole('button', { name: 'Sign out' }).click();
+    await expect(p.locator('#my-bots-link')).toBeHidden();
+    release();
+    // Long enough for the match to have finished, had it gone on (it takes under a second here).
+    await p.waitForTimeout(3000);
+    await expect(p.locator('.viewer-status-text')).toHaveText('Run a match to see it here');
+    await expect(p.locator('#bot-console')).not.toContainText('ANN-LOG-SECRET');
+    await expect(p.locator('#result')).toBeHidden();
+    await expect(p.locator('#replay-save')).toBeHidden();
+    await expect(p.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
+  } finally {
+    await context.close();
+  }
+});

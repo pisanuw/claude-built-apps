@@ -9,6 +9,7 @@ import { MAP_FILES } from '../core/maps/index.ts';
 import { resimulate, type Replay } from '../core/replay.ts';
 import { RULES } from '../core/rules.ts';
 import { ASYNC_MEMORY, ASYNC_WORD } from '../core/sandbox.ts';
+import { sha256 } from '../core/sha256.ts';
 import type { BotStore } from '../lib/store.ts';
 import type { RunResult } from '../worker/protocol.ts';
 import { mountMyBots, mountVersionPage, SaveFlow, type Person } from './account.ts';
@@ -57,6 +58,8 @@ const DEFAULT_OPPONENT = 'rusher';
 export const RESET_CONFIRM = 'Put the starter bot back in the editor? Your text there is replaced; saved versions stay.';
 /** Asked before a saved or shared version replaces text that was not saved (R2.1-5). */
 export const OPEN_CONFIRM = 'Open this version in the editor? Your text there is replaced; saved versions stay.';
+/** Asked when a person comes back to text of theirs that was set aside, and the editor holds other text (R2.2-2). */
+export const ASIDE_CONFIRM = 'Text you had before you were signed out is still kept. Put it back in the editor in place of this text? Cancel deletes the kept text.';
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -217,18 +220,24 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
    * typed signed out, which the next person to sign in adopts (AC-38). R2.1-1: every signed-in edit sets it.
    */
   let draftOwner: string | null = null;
-  /** The text last opened or saved: other text that is not the starter is unsaved, and replacing it asks (R2.1-5). */
-  let loaded = STARTER_BOT;
+  const STARTER_SHA = sha256(STARTER_BOT);
+  /**
+   * The hash of the text last opened or saved: other text that is not the starter is unsaved. Replacing unsaved text
+   * asks (R2.1-5), and only unsaved text is set aside at a sign-out (R2.2-3). Kept in the draft across a reload.
+   */
+  let loadedSha: string | null = STARTER_SHA;
   const draft = readDraft(storage);
   editor.value = draft?.source ?? STARTER_BOT;
   if (draft) {
     openBot = draft.bot;
     botName.value = draft.bot?.name ?? draft.name;
     draftOwner = draft.owner;
+    loadedSha = draft.loaded ?? null;
   }
   function keepDraft(): void {
-    writeDraft(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner });
+    writeDraft(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner, loaded: loadedSha });
   }
+  const unsaved = (than: string | null = null) => editor.value !== STARTER_BOT && editor.value !== than && sha256(editor.value) !== loadedSha;
   function edited(): void {
     if (person) draftOwner = person.id;
     keepDraft();
@@ -241,19 +250,19 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   editor.addEventListener('input', () => edited());
   botName.addEventListener('input', () => edited());
   /** Puts text in the editor without asking: the starter, a version, or a draft set aside. */
-  function putInEditor(source: string, bot: { id: string; name: string } | null, name: string, owner: string | null): void {
+  function putInEditor(source: string, bot: { id: string; name: string } | null, name: string, owner: string | null, loaded: string | null): void {
     editor.value = source;
     openBot = bot;
     botName.value = bot?.name ?? name;
     draftOwner = owner;
+    loadedSha = loaded;
     keepDraft();
     showEditing();
   }
   resetBtn.addEventListener('click', () => {
     if (!confirmFn(RESET_CONFIRM)) return;
-    putInEditor(STARTER_BOT, null, '', null);
+    putInEditor(STARTER_BOT, null, '', null, STARTER_SHA);
     clearDraft(storage);
-    loaded = STARTER_BOT;
     markPendingSave(storage, false);
   });
   newBotBtn.addEventListener('click', () => {
@@ -267,10 +276,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
 
   /** Puts a source in the editor, as a saved bot's version or as a new bot; asks first when unsaved text would go (R2.1-5). */
   function openInEditor(source: string, bot: { id: string; name: string } | null): void {
-    const unsaved = editor.value !== STARTER_BOT && editor.value !== loaded && editor.value !== source;
-    if (unsaved && !confirmFn(OPEN_CONFIRM)) return;
-    putInEditor(source, bot, '', person?.id ?? null);
-    loaded = source;
+    if (unsaved(source) && !confirmFn(OPEN_CONFIRM)) return;
+    putInEditor(source, bot, '', person?.id ?? null, sha256(source));
     loc.hash = '#/';
     route();
   }
@@ -350,10 +357,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       store: () => store,
       person: () => person,
       editor: () => ({ source: editor.value, bot: openBot, name: botName.value }),
-      saved: (bot, source) => {
+      saved: (bot, source, began) => {
+        // A save answered after the editor moved on ("New bot", another version opened) does not tie the editor back
+        // to the saved bot; only the status line says what was saved (R2.2-5).
+        const same = (openBot?.id ?? null) === (began.bot?.id ?? null) && (began.bot !== null || botName.value === began.name);
+        if (!same) return;
         openBot = bot;
         botName.value = bot.name;
-        loaded = source;
+        loadedSha = sha256(source);
         edited();
         showEditing();
       },
@@ -375,6 +386,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       // A person who leaves takes what was on the screen with them: a replay, its result and its console (R2.1-1).
       // What was shown signed out stays for the person who signs in.
       if (before !== null) {
+        // A match still running is theirs too: it is stopped, and the error line under the editor goes (R2.1-1).
+        current?.cancel();
+        current = null;
+        runBtn.disabled = false;
+        editorError.hidden = true;
+        editorError.textContent = '';
+        editor.removeAttribute('aria-invalid');
         viewer.setEmpty();
         botConsole.setReplay(null);
         result.hidden = true;
@@ -382,24 +400,33 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       }
       // A signed-in person's text is set aside, not deleted, when the page reports someone else or nobody: nobody is
       // also what a session that could not be refreshed reports (R2.1-2).
+      // Only text that is not saved is kept: a version opened and left unchanged is in the database already (R2.2-3).
       if (draftOwner !== null && draftOwner !== now) {
-        setAside(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner });
-        putInEditor(STARTER_BOT, null, '', null);
-        loaded = STARTER_BOT;
+        if (unsaved() || (!openBot && botName.value !== '')) setAside(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner, loaded: loadedSha });
+        putInEditor(STARTER_BOT, null, '', null, STARTER_SHA);
       }
       if (now) {
         const aside = readAside(storage);
         // Another person signed in: the last person's set-aside text is deleted.
         if (aside && aside.owner !== now) clearAside(storage);
-        // The same person is back: their text comes back, unless they typed new text signed out, which is kept (AC-38).
-        else if (aside && draftOwner === null && editor.value === STARTER_BOT) {
-          putInEditor(aside.source, aside.bot, aside.name, now);
+        else if (aside) {
+          // The same person is back. Their text comes back over the starter; over other text (typed while the page
+          // reported nobody) they are asked, and Cancel deletes the kept text (R2.2-2). Either way it waits no longer.
+          const over = editor.value !== STARTER_BOT;
+          if (!over || confirmFn(ASIDE_CONFIRM)) {
+            putInEditor(aside.source, aside.bot, aside.name, now, aside.loaded ?? null);
+            // A save asked for signed out was for other text, not for this (R2.2-6 (2)).
+            markPendingSave(storage, false);
+          }
           clearAside(storage);
         }
-        // Text typed signed out is adopted by the person who signs in (AC-38).
-        if (draftOwner === null && editor.value !== STARTER_BOT) draftOwner = now;
+        // Text typed signed out is adopted by the person who signs in (AC-38). Only a change is written, so a second
+        // tab that changed nothing does not write over the stored draft (R2.2-4).
+        if (draftOwner === null && editor.value !== STARTER_BOT) {
+          draftOwner = now;
+          keepDraft();
+        }
       }
-      keepDraft();
       save?.personChanged();
       if (shown) save?.offerReplay(shown.replay);
       else replayArea.hidden = true;
@@ -437,6 +464,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
             showReplay(replay);
           },
           afterDeleteAll: () => {
+            // These three are late answers too: they are dropped after a change of person (R2.2-6 (1)).
+            if (!still()) return;
             openBot = null;
             botName.value = '';
             keepDraft();
@@ -444,13 +473,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
           },
           openBotId: () => openBot?.id ?? null,
           forgetOpenBot: () => {
+            if (!still()) return;
             openBot = null;
             botName.value = '';
             keepDraft();
             showEditing();
           },
           renamedOpenBot: (name) => {
-            if (!openBot) return;
+            if (!still() || !openBot) return;
             openBot = { id: openBot.id, name };
             botName.value = name;
             keepDraft();

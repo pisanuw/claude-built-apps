@@ -104,8 +104,46 @@ const NOT_A_FUNCTION = 'TypeError: not a function';
 const NOT_A_COMPARISON = 'TypeError: The comparison function must be either a function or undefined';
 /** The word `async` anywhere in a source (comments included: a false alarm only adds a sentence to an error that happens anyway). */
 export const ASYNC_WORD = new RegExp('(?<![\\w$])async(?![\\w$])');
-/** A call of `import(` anywhere in a source, with white space or comments before the bracket (R2.1-8 (6)). */
-export const IMPORT_CALL = new RegExp('(?<![\\w$.])import(?:\\s|/\\*[\\s\\S]*?\\*/|//[^\\n]*\\n)*[(]');
+const IMPORT_BEFORE = new RegExp('[\\w$.]');
+const IMPORT_SPACE = new RegExp('\\s');
+/**
+ * True when the source holds a call of `import(`: the word, then white space or comments, then the bracket
+ * (R2.1-8 (6)). A scan by hand, linear in the source (R2.2-1): a regular expression with a lazy comment branch
+ * doubled its time with every comment, and this runs on every source before any fuel is counted, on the hub too.
+ * Each "no end mark after here" is found once and remembered, so no part of the source is searched twice for it.
+ */
+export function callsImport(s: string): boolean {
+  let noBlockEnd = Infinity;
+  let noLineEnd = Infinity;
+  for (let i = s.indexOf('import'); i >= 0; i = s.indexOf('import', i + 6)) {
+    if (i > 0 && IMPORT_BEFORE.test(s[i - 1])) continue;
+    let j = i + 6;
+    for (;;) {
+      const c = s[j];
+      if (c === undefined) break;
+      if (IMPORT_SPACE.test(c)) j++;
+      else if (c === '/' && s[j + 1] === '*') {
+        const e = j >= noBlockEnd ? -1 : s.indexOf('*/', j + 2);
+        if (e < 0) {
+          noBlockEnd = Math.min(noBlockEnd, j);
+          j = s.length;
+          break;
+        }
+        j = e + 2;
+      } else if (c === '/' && s[j + 1] === '/') {
+        const e = j >= noLineEnd ? -1 : s.indexOf('\n', j + 2);
+        if (e < 0) {
+          noLineEnd = Math.min(noLineEnd, j);
+          j = s.length;
+          break;
+        }
+        j = e + 1;
+      } else break;
+    }
+    if (s[j] === '(') return true;
+  }
+  return false;
+}
 /** What QuickJS says when a string method is given an async function as its replacement (an object here). */
 const NOT_A_PRIMITIVE = 'TypeError: toPrimitive';
 /** The words added to a "not a function" error in a source that calls import() and does not mention async. */
@@ -510,7 +548,7 @@ export class BotSandbox {
     this.limit = this.limits.fuelAtLoad;
     this.fresh();
     this.usesAsync = ASYNC_WORD.test(source);
-    this.usesImport = IMPORT_CALL.test(source);
+    this.usesImport = callsImport(source);
     // A growth refused while the top level runs is out of memory, even when the source caught the error (D-3, R1.3-6).
     const refusedBefore = this.refused();
     // Always a script: a source that starts with `export` or `import` is a syntax error with its line, never a module whose onTick is not global.
@@ -762,7 +800,7 @@ export class BotSandbox {
     this.fresh();
     // Code run here counts as the bot's own source for the words and the free-time check (dispose).
     this.usesAsync ||= ASYNC_WORD.test(code);
-    this.usesImport ||= IMPORT_CALL.test(code);
+    this.usesImport ||= callsImport(code);
     const r = this.vm.evalCode(code, BOT_FILE);
     if (r.error) {
       if (this.interrupted) {

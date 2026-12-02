@@ -11,7 +11,7 @@ import { newGame, visibleCells, type Replay } from '../src/core/index.ts';
 import { resimulate } from '../src/core/replay.ts';
 import { NO_CHANGES, REPLAY_TOO_LARGE, SOURCE_TOO_LONG, supabaseStore, type BotStore, type StoreClient } from '../src/lib/store.ts';
 import { BOT_GONE, NAME_FIRST, NO_BOTS, NO_REPLAYS, openEmailPanel, SIGN_IN_TO_SAVE, type Person } from '../src/ui/account.ts';
-import { mountApp, OPEN_CONFIRM, RESET_CONFIRM, type AccountDeps, type App } from '../src/ui/app.ts';
+import { ASIDE_CONFIRM, mountApp, OPEN_CONFIRM, RESET_CONFIRM, type AccountDeps, type App } from '../src/ui/app.ts';
 import { LOG_CUT, NOTHING_THIS_TICK } from '../src/ui/console.ts';
 import { ASIDE_KEY, DRAFT_KEY, PENDING_SAVE_KEY, PENDING_SAVE_MS, markPendingSave, pendingSave, type KeyStore } from '../src/ui/draft.ts';
 import { drawList, type DrawItem } from '../src/ui/draw.ts';
@@ -40,12 +40,13 @@ interface PageOpts {
   account?: AccountDeps;
   confirm?: (t: string) => boolean;
   download?: (name: string, text: string) => void;
+  runMatch?: RunMatch;
 }
 function page(o: PageOpts = {}) {
   const root = document.createElement('div');
   document.body.append(root);
   const location = { hash: '' };
-  const app: App = mountApp(root, { runMatch: nodeRunner, readToken: () => '#888888', raf: () => 0, cancelRaf: () => {}, storage: o.storage ?? memStore(), account: o.account, confirm: o.confirm ?? (() => true), download: o.download, location });
+  const app: App = mountApp(root, { runMatch: o.runMatch ?? nodeRunner, readToken: () => '#888888', raf: () => 0, cancelRaf: () => {}, storage: o.storage ?? memStore(), account: o.account, confirm: o.confirm ?? (() => true), download: o.download, location });
   const $ = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
   const go = (hash: string) => {
     location.hash = hash;
@@ -213,14 +214,15 @@ afterAll(async () => {
   await rest.db.close();
 });
 
-function account() {
+/** The account's callbacks; `first` is who the library reports first (a reload with a valid stored session reports its person). */
+function account(first: Person | null = null) {
   let cb: ((p: Person | null) => void) | null = null;
   const google = vi.fn();
   const email = vi.fn();
   const deps: AccountDeps = {
     onPerson: (f) => {
       cb = f;
-      f(null);
+      f(first);
     },
     storeFor: (id) =>
       supabaseStore(
@@ -580,8 +582,8 @@ describe('code review, milestone 2, round 1: a change of person', () => {
     expect(app.editor.value).toBe(STARTER_BOT);
     expect($<HTMLInputElement>('#bot-name').value).toBe('');
     expect(storage.map.get(DRAFT_KEY) ?? '').not.toContain('ANN-PRIVATE');
-    // Set aside for her (R2.1-2), not shown.
-    expect(storage.map.get(ASIDE_KEY)).toContain('ANN-PRIVATE');
+    // Opened and left unchanged, it is in the database already: nothing is kept in the browser (R2.2-3).
+    expect(storage.map.has(ASIDE_KEY)).toBe(false);
     acc.as(B);
     expect(app.editor.value).toBe(STARTER_BOT);
     expect(root.textContent).not.toContain('Ann private');
@@ -715,6 +717,10 @@ describe('code review, milestone 2, round 1: a change of person', () => {
     click($('#save'));
     expect(status(root)).toContain(SIGN_IN_TO_SAVE);
     acc.as(A);
+    // Her name comes back with her set-aside draft; the Save pressed signed out was for other text (R2.2-6 (2)).
+    expect($<HTMLInputElement>('#bot-name').value).toBe('First');
+    expect(pendingSave(storage)).toBe(false);
+    click($('#save'));
     await vi.waitFor(() => expect($('#display-name')).not.toBeNull());
     $<HTMLInputElement>('#display-name').value = 'Ann';
     $('#save-display-name').closest('form')!.dispatchEvent(new Event('submit'));
@@ -879,6 +885,276 @@ async function annWithBotFor(name = 'Plain') {
   if (!s.ok) throw new Error(s.message);
   return { ann, bot: s.value.bot };
 }
+
+describe('code review, milestone 2, round 2', () => {
+  async function withBot(name = 'Xbot', source = 'function onTick() { /* 1 */ }') {
+    await fresh();
+    await rest.addUser(A.id);
+    await rest.addUser(B.id);
+    const ann = account().deps.storeFor(A.id);
+    await ann.setDisplayName('Ann');
+    const r = await ann.saveNewBot(name, source);
+    if (!r.ok) throw new Error(r.message);
+    return { ann, bot: r.value.bot };
+  }
+  /** A store for everyone whose `k` answers wait for the returned release. */
+  function holding<K extends keyof BotStore>(acc: ReturnType<typeof account>, k: K) {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const plain = acc.deps.storeFor;
+    let asked = false;
+    acc.deps.storeFor = (id) => {
+      const st = plain(id);
+      return { ...st, [k]: async (...a: unknown[]) => {
+        asked = true;
+        await gate;
+        return (st[k] as (...x: unknown[]) => unknown)(...a);
+      } } as BotStore;
+    };
+    return { release: () => release(), asked: () => asked };
+  }
+
+  it('R2.1-1: a match of A still running when she signs out is not shown to the next person, and B is not offered it', async () => {
+    await fresh();
+    await rest.addUser(A.id);
+    await rest.addUser(B.id);
+    const acc = account();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const slow: RunMatch = (req) => ({ done: gate.then(() => runRequest(factory, { type: 'run', ...req })), cancel: () => {} });
+    const { app, $ } = page({ account: acc.deps, runMatch: slow });
+    acc.as(A);
+    type(app.editor, 'function onTick(view, api) { if (view.tick < 2) api.log("ANN-LOG"); }');
+    const running = app.run();
+    acc.as(null);
+    acc.as(B);
+    release();
+    await running;
+    expect(app.viewer.mode).toBe('empty');
+    expect($('#bot-console').textContent).not.toContain('ANN-LOG');
+    expect($('#result').hidden).toBe(true);
+    expect($('#replay-save').hidden).toBe(true);
+    expect($<HTMLButtonElement>('#run').disabled).toBe(false);
+    // The case to keep: a match run signed out stays for the person who signs in, and they may save it.
+    const after = page({ account: account().deps });
+    await after.app.run();
+    expect(after.app.viewer.mode).toBe('replay');
+  });
+
+  it('R2.1-1: a load error of A does not stay under the starter bot', async () => {
+    await fresh();
+    const acc = account();
+    const { app, $ } = page({ account: acc.deps });
+    acc.as(A);
+    type(app.editor, 'function onTick() {}\nvar annPlan = ;');
+    await app.run();
+    expect($('#editor-error').hidden).toBe(false);
+    acc.as(null);
+    expect(app.editor.value).toBe(STARTER_BOT);
+    expect($('#editor-error').hidden).toBe(true);
+    expect(app.editor.hasAttribute('aria-invalid')).toBe(false);
+  });
+
+  it('R2.2-2: text set aside while nobody was reported is settled when its owner is back over other text: asked, and Cancel deletes it', async () => {
+    const { bot: b } = await withBot('Old bot');
+    for (const answer of [false, true]) {
+      const storage = memStore();
+      storage.setItem(DRAFT_KEY, JSON.stringify({ source: 'function onTick() { /* D1 */ }', bot: b, name: b.name, owner: A.id }));
+      const asked: string[] = [];
+      const acc = account();
+      const { app, $ } = page({ storage, account: acc.deps, confirm: (t) => (asked.push(t), t === ASIDE_CONFIRM ? answer : true) });
+      expect(storage.map.get(ASIDE_KEY)).toContain('D1');
+      type(app.editor, 'function onTick() { /* X */ }');
+      acc.as(A);
+      expect(asked).toEqual([ASIDE_CONFIRM]);
+      asked.length = 0;
+      expect(storage.map.has(ASIDE_KEY)).toBe(false);
+      if (answer) {
+        expect(app.editor.value).toBe('function onTick() { /* D1 */ }');
+        expect($('#editing-note').textContent).toBe('Editing Old bot: Save adds a version.');
+      } else {
+        expect(app.editor.value).toBe('function onTick() { /* X */ }');
+        expect([...storage.map.values()].join('\n')).not.toContain('D1');
+      }
+      // Nothing waits to come back unasked after a reset and a reload.
+      click($('#reset-starter'));
+      document.body.replaceChildren();
+      const again = account();
+      const next = page({ storage, account: again.deps });
+      again.as(A);
+      expect(next.app.editor.value).toBe(STARTER_BOT);
+      document.body.replaceChildren();
+    }
+  });
+
+  it('R2.2-3: only unsaved text is kept at a sign-out, and a reload still knows what was opened', async () => {
+    await withBot('Kept', 'function onTick() { /* KEPT-1 */ }');
+    const storage = memStore();
+    const acc = account();
+    const one = page({ storage, account: acc.deps });
+    acc.as(A);
+    one.go('#/my-bots');
+    await vi.waitFor(() => expect(one.$('.open-version')).not.toBeNull());
+    click(one.$('.open-version'));
+    await vi.waitFor(() => expect(one.app.editor.value).toContain('KEPT-1'));
+    document.body.replaceChildren();
+    // A reload (the stored session reports her first), then a sign-out: the version is unchanged, so nothing is kept.
+    const acc2 = account(A);
+    const two = page({ storage, account: acc2.deps });
+    expect(two.app.editor.value).toContain('KEPT-1');
+    acc2.as(null);
+    expect(storage.map.has(ASIDE_KEY)).toBe(false);
+    expect([...storage.map.values()].join('\n')).not.toContain('KEPT-1');
+    // The nearest case: changed text is kept, and comes back.
+    acc2.as(A);
+    two.go('#/my-bots');
+    await vi.waitFor(() => expect(two.$('.open-version')).not.toBeNull());
+    click(two.$('.open-version'));
+    await vi.waitFor(() => expect(two.app.editor.value).toContain('KEPT-1'));
+    type(two.app.editor, 'function onTick() { /* KEPT-1, edited */ }');
+    acc2.as(null);
+    expect(storage.map.get(ASIDE_KEY)).toContain('edited');
+    acc2.as(A);
+    expect(two.app.editor.value).toBe('function onTick() { /* KEPT-1, edited */ }');
+  });
+
+  it('R2.2-4: a second tab that changed nothing does not write over the stored draft', async () => {
+    await fresh();
+    const storage = memStore();
+    const acc1 = account();
+    const acc2 = account();
+    const t1 = page({ storage, account: acc1.deps });
+    const t2 = page({ storage, account: acc2.deps });
+    type(t1.app.editor, 'function onTick() { /* X in tab 1 */ }');
+    acc1.as(A);
+    acc2.as(A);
+    expect(storage.map.get(DRAFT_KEY)).toContain('X in tab 1');
+    // Signed in in both, her draft in both; out and in again.
+    expect(t2.app.editor.value).toBe(STARTER_BOT);
+    acc1.as(null);
+    acc2.as(null);
+    acc1.as(A);
+    acc2.as(A);
+    expect(t1.app.editor.value).toBe('function onTick() { /* X in tab 1 */ }');
+    expect(storage.map.get(DRAFT_KEY)).toContain('X in tab 1');
+  });
+
+  it('R2.2-5: a save answered after "New bot" does not tie the editor back to the saved bot', async () => {
+    await withBot('Xbot');
+    const acc = account();
+    const { release, asked } = holding(acc, 'saveVersion');
+    const { app, $, go, root } = page({ account: acc.deps });
+    acc.as(A);
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.open-version')).not.toBeNull());
+    click($('.open-version'));
+    await vi.waitFor(() => expect($('#editing-note').textContent).toBe('Editing Xbot: Save adds a version.'));
+    type(app.editor, 'function onTick() { /* Xbot v2 */ }');
+    click($('#save'));
+    await vi.waitFor(() => expect(asked()).toBe(true));
+    click($('#new-bot'));
+    type($<HTMLInputElement>('#bot-name'), 'Other');
+    type(app.editor, 'function onTick() { /* other bot */ }');
+    release();
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Xbot, version 2.'));
+    expect($('#editing-note').textContent).toBe('A new bot: Save names it and keeps version 1.');
+    expect($<HTMLInputElement>('#bot-name').value).toBe('Other');
+  });
+
+  it('R2.2-6 (1): a "Delete all my data" answered after B signed in does not let go of B\'s open bot', async () => {
+    await withBot('Ann bot');
+    const bob = account().deps.storeFor(B.id);
+    await bob.setDisplayName('Bob');
+    await bob.saveNewBot('Bob bot', 'function onTick() { /* bob */ }');
+    const acc = account();
+    const { release, asked } = holding(acc, 'deleteMyData');
+    const { $, go } = page({ account: acc.deps });
+    acc.as(A);
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.bot-item')).not.toBeNull());
+    click($('#delete-all-data'));
+    await vi.waitFor(() => expect(asked()).toBe(true));
+    acc.as(B);
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.open-version')).not.toBeNull());
+    click($('.open-version'));
+    await vi.waitFor(() => expect($('#editing-note').textContent).toBe('Editing Bob bot: Save adds a version.'));
+    release();
+    await new Promise((r) => setTimeout(r, 300));
+    expect($('#editing-note').textContent).toBe('Editing Bob bot: Save adds a version.');
+  });
+
+  it('R2.2-6 (3) and (6): after a save, or "No changes to save" and a reload, opening another version asks nothing', async () => {
+    await fresh();
+    await rest.addUser(A.id);
+    await account().deps.storeFor(A.id).setDisplayName('Ann');
+    const storage = memStore();
+    const asked: string[] = [];
+    const confirm = (t: string) => (asked.push(t), true);
+    const openOldest = async (pg: ReturnType<typeof page>) => {
+      pg.go('#/my-bots');
+      await vi.waitFor(() => expect(pg.$('.open-version')).not.toBeNull());
+      const select = pg.$('.bot-item select') as HTMLSelectElement;
+      select.selectedIndex = select.options.length - 1;
+      click(pg.$('.open-version'));
+      await vi.waitFor(() => expect(pg.app.editor.value).toBe('function onTick() { /* fresh 1 */ }'));
+    };
+    const acc = account();
+    const one = page({ storage, account: acc.deps, confirm });
+    acc.as(A);
+    type(one.$<HTMLInputElement>('#bot-name'), 'Fresh');
+    type(one.app.editor, 'function onTick() { /* fresh 1 */ }');
+    click(one.$('#save'));
+    await vi.waitFor(() => expect(status(one.root)).toBe('Saved Fresh, version 1.'));
+    type(one.app.editor, 'function onTick() { /* fresh 2 */ }');
+    click(one.$('#save'));
+    await vi.waitFor(() => expect(status(one.root)).toBe('Saved Fresh, version 2.'));
+    // (3) The text is version 2, just saved: opening version 1 asks nothing.
+    await openOldest(one);
+    expect(asked).toEqual([]);
+    // Back to version 2's text, saved; then a draft that does not know its hash (kept before this fix).
+    type(one.app.editor, 'function onTick() { /* fresh 2 */ }');
+    const kept = JSON.parse(storage.map.get(DRAFT_KEY)!) as Record<string, unknown>;
+    delete kept.loaded;
+    storage.setItem(DRAFT_KEY, JSON.stringify(kept));
+    document.body.replaceChildren();
+    // (6) After a reload the page does not know the text is saved, until "No changes to save" tells it.
+    const two = page({ storage, account: account(A).deps, confirm });
+    click(two.$('#save'));
+    await vi.waitFor(() => expect(status(two.root)).toBe(NO_CHANGES));
+    document.body.replaceChildren();
+    const three = page({ storage, account: account(A).deps, confirm });
+    await openOldest(three);
+    expect(asked).toEqual([]);
+  });
+
+  it('R2.2-6 (2): a Save pressed signed out on other text does not save the draft that comes back to its owner', async () => {
+    const { bot: b } = await withBot('Xbot');
+    const storage = memStore();
+    storage.setItem(DRAFT_KEY, JSON.stringify({ source: 'function onTick() { /* half done */ }', bot: b, name: b.name, owner: A.id }));
+    const acc = account();
+    const { app, $, root } = page({ storage, account: acc.deps });
+    expect(app.editor.value).toBe(STARTER_BOT);
+    click($('#save'));
+    expect(pendingSave(storage)).toBe(true);
+    acc.as(A);
+    expect(app.editor.value).toBe('function onTick() { /* half done */ }');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(status(root)).toBe('');
+    expect((await rest.db.query(`select count(*)::int as n from ${SCHEMA}.bot_versions where bot_id = $1`, [b.id])).rows[0]).toEqual({ n: 1 });
+  });
+
+  it('R2.2-6 (5): with the whole match listed, moving the tick moves the marks and keeps the lines', () => {
+    const { app, $ } = page();
+    app.showReplay(logReplay);
+    const first = $('#bot-console').children[0];
+    app.console.showTick(1);
+    expect($('#bot-console').children[0]).toBe(first);
+    expect($('#bot-console li.console-now')?.textContent).toMatch(/^Tick 1:/);
+    app.console.showTick(0);
+    expect($('#bot-console').children[0]).toBe(first);
+  });
+});
 
 describe('the preview build (no sign-in)', () => {
   it('Save says sign-in is off; there is no My bots link and no Save replay', async () => {

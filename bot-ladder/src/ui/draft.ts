@@ -18,6 +18,8 @@ export interface Draft {
   name: string;
   /** Who it belongs to: the signed-in person's id, or null for text typed signed out (AC-38). */
   owner: string | null;
+  /** The hash of the text last opened or saved, so a reload still knows what is unsaved (R2.2-3); null when not known. */
+  loaded?: string | null;
 }
 
 export type KeyStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -35,7 +37,7 @@ function parseDraft(raw: string | null | undefined): Draft | null {
   const d = JSON.parse(raw) as Partial<Draft>;
   if (typeof d.source !== 'string') return null;
   const bot = d.bot && typeof d.bot.id === 'string' && typeof d.bot.name === 'string' ? { id: d.bot.id, name: d.bot.name } : null;
-  return { source: d.source, bot, name: typeof d.name === 'string' ? d.name : '', owner: typeof d.owner === 'string' ? d.owner : null };
+  return { source: d.source, bot, name: typeof d.name === 'string' ? d.name : '', owner: typeof d.owner === 'string' ? d.owner : null, loaded: typeof d.loaded === 'string' ? d.loaded : null };
 }
 
 export function readDraft(store: KeyStore | null): Draft | null {
