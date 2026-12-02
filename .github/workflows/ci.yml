@@ -2180,6 +2180,48 @@ jobs:
       - name: Playwright walkthrough
         run: npm run e2e
 
+  bot-ladder:
+    name: bot-ladder
+    runs-on: ubuntu-latest
+    # A test that never returns (a synchronous call vitest cannot stop) fails the job here, not at the 6-hour limit.
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: bot-ladder
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: bot-ladder/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test with coverage
+        run: npm run coverage
+
+      # AC-8: the engine's timing test, outside coverage.
+      - name: Engine timing
+        run: npm run perf
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Playwright's Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright walkthrough
+        run: npm run e2e
+
   platform:
     name: platform
     runs-on: ubuntu-latest

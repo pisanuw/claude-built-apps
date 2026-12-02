@@ -774,3 +774,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-01 [doc] Launch step: after studio_media.js, run daily-project-ideas scripts/studio_thumbs.py <slug> for the Studio thumbnail (review R4-2 of the Studio navigation).
 
 2026-12-01 [decision] Build pick: score before validated, fun ideas eligible (owner: "loosen the commercial demand component, fun projects are ok once again"; hintwise-workflow 102e452).
+2026-12-01 [code] bot-ladder day 1: spec approved (owner's ruling on S3-1); milestone 1 built (practice arena, sandbox spike GO, sign-in, schema app_bot_ladder) in pull request #45 at 2b4b4cc; Manager ACCEPT WITH CHANGE REQUESTS; code review escalated after round 3 on two majors (AC-11).

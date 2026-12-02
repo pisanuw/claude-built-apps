@@ -1,0 +1,38 @@
+# Deploy control file for Bot Ladder (Netlify, static site with a Supabase schema).
+# The deploy workflow auto-discovers `*/deploy/target.yml`.
+#
+# Milestone 1 (2026-12-01): the first deploy, the page alone (the editor, the
+# house bots, the sandbox in a Web Worker, the replay viewer, sign-in and the
+# theme switch). `supabase: true` makes the Deploy workflow apply
+# supabase/migrations/0001_init.sql (touching only app_bot_ladder), expose the
+# schema through PostgREST and run check-schema. `env` holds the build's public
+# client values from platform/supabase.json (public by design: the anon key
+# reaches only what row level security and the grants allow); the
+# service-role key never appears here. The practice matches run in the
+# visitor's browser, so this release needs nothing from backend-hub and
+# changes no path in its build filter. package-lock.json is force-added (the
+# root .gitignore excludes lockfiles) because `npm ci` below needs it.
+#
+# Code-only pushes do not trigger a deploy: the workflow watches this file, so
+# touch it (or run the workflow manually) to ship UI changes.
+
+provider: netlify
+projectName: bot-ladder
+directory: bot-ladder
+build: npm ci && npm run build
+publish: dist
+
+supabase: true
+env:
+  VITE_SUPABASE_URL: https://auth.hintwise.org
+  VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE
+
+envPassthrough: []
+
+netlify:
+  # No serverless functions: the page talks to Supabase; matches run in the browser.
+  functionsDir: ''
+  siteName: bot-ladder
+  # Primary domain; the runner swaps in APP_DOMAIN (hintwise.org) and creates the Cloudflare CNAME (DNS only).
+  customDomain: bot-ladder.pisan.me
+  accountSlug: yusuf-pisan

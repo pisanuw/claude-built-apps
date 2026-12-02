@@ -1,0 +1,185 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * The walkthrough on the preview build (no sign-in, no network): AC-9, AC-11
+ * to AC-13, AC-17's theme step, AC-20 and AC-29.
+ */
+
+const editor = (page: Page) => page.locator('#bot-source');
+const runBtn = (page: Page) => page.getByRole('button', { name: 'Run', exact: true });
+const status = (page: Page) => page.locator('.viewer-status-text');
+const result = (page: Page) => page.locator('#result');
+const theme = (page: Page) => page.evaluate(() => document.documentElement.dataset.theme);
+const toggle = (page: Page) => page.locator('header hw-theme-toggle').locator('button');
+
+async function runWith(page: Page, source: string, opponent = 'idle') {
+  await editor(page).fill(source);
+  await page.locator('#opponent').selectOption(opponent);
+  await runBtn(page).click();
+}
+
+/** The most common colour on the canvas: the grid's background. */
+async function gridColour(page: Page): Promise<string> {
+  return page.locator('canvas.viewer-canvas').evaluate((c: HTMLCanvasElement) => {
+    const d = (c.getContext('2d') as CanvasRenderingContext2D).getImageData(0, 0, c.width, c.height).data;
+    const counts = new Map<string, number>();
+    for (let i = 0; i < d.length; i += 4) {
+      const k = `#${[d[i], d[i + 1], d[i + 2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    return [...counts].sort((a, b) => b[1] - a[1])[0][0];
+  });
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/');
+});
+
+test('AC-9: signed out, the starter bot against the Rusher shows a finished match within 15 seconds', async ({ page }) => {
+  await expect(editor(page)).toHaveValue(/function onTick\(view, api\)/);
+  await expect(page.locator('#opponent')).toHaveValue('rusher');
+  await expect(page.locator('#map option')).toHaveText([/^Open field \(\d+ by \d+\)$/, /^Corridor \(\d+ by \d+\)$/]);
+  await expect(status(page)).toHaveText('Run a match to see it here');
+  const t0 = Date.now();
+  await runBtn(page).click();
+  await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 15_000 });
+  expect(Date.now() - t0).toBeLessThan(15_000);
+  await expect(result(page)).toContainText(/wins|draw/);
+  await expect(page.locator('.viewer-tick')).toHaveText(/^Tick 0 of \d+$/);
+});
+
+test('AC-17: the controls, and a theme switch in the middle of a replay redraws in the new palette', async ({ page }) => {
+  await runBtn(page).click();
+  await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Step one tick forward' }).click();
+  await page.getByRole('button', { name: 'Step one tick forward' }).click();
+  await expect(page.locator('.viewer-tick')).toHaveText(/^Tick 2 of/);
+  await page.getByRole('button', { name: 'Step one tick back' }).click();
+  await expect(page.locator('.viewer-tick')).toHaveText(/^Tick 1 of/);
+  await page.getByRole('button', { name: 'Speed 1x, press for 4x' }).click();
+  await page.getByRole('button', { name: 'Play' }).click();
+  await expect(page.locator('.viewer-tick')).not.toHaveText(/^Tick 1 of/);
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('slider', { name: 'Tick' }).fill('300');
+  await expect(page.locator('.viewer-tick')).toHaveText(/^Tick 300 of/);
+  expect(await theme(page)).toBe('light');
+  expect(await gridColour(page)).toBe('#f8fafc');
+  await toggle(page).click();
+  expect(await theme(page)).toBe('dark');
+  await expect.poll(() => gridColour(page)).toBe('#0f172a');
+  await expect(page.locator('.viewer-tick')).toHaveText(/^Tick 300 of/);
+});
+
+test('AC-20 and AC-11: the page stays responsive while a match runs, Cancel stops it, and a looping bot forfeits', async ({ page }) => {
+  // A bot that uses most of its budget every tick, against Idle: the longest kind of practice match.
+  await runWith(page, 'function onTick() { for (var i = 0; i < 4000; i++) {} }');
+  await expect(status(page)).toHaveText('Running the match...');
+  await expect(runBtn(page)).toBeDisabled();
+  await toggle(page).click();
+  expect(await theme(page)).toBe('dark');
+  await expect(status(page)).toHaveText('Running the match...');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(status(page)).toHaveText('Match cancelled. Run a match to see it here');
+  await expect(runBtn(page)).toBeEnabled();
+
+  // R1.1-4: a built-in walking a huge array-like is stopped by the fuel too.
+  await runWith(page, 'function onTick() { Array.prototype.includes.call({ length: 9007199254740991 }, 1); }');
+  await expect(result(page)).toContainText('Your bot used its whole time budget on 100 ticks and forfeits', { timeout: 20_000 });
+
+  await runWith(page, 'function onTick(view, api) { for (;;) {} }');
+  await toggle(page).click();
+  expect(await theme(page)).toBe('light');
+  await expect(result(page)).toContainText('Bot used its whole time budget on 100 ticks', { timeout: 20_000 });
+  await expect(result(page)).toContainText('Your bot used its whole time budget on 100 ticks and forfeits');
+});
+
+test('AC-12: a bot that allocates without end runs out of memory and forfeits; the page stays responsive', async ({ page }) => {
+  await runWith(page, 'var keep = []; function onTick() { try { keep.push(new ArrayBuffer(1 << 20)); } catch (e) {} }');
+  await toggle(page).click();
+  await expect(result(page)).toContainText('Your bot ran out of memory (16 MB)', { timeout: 20_000 });
+  await expect(result(page)).toContainText('forfeits');
+});
+
+test('deep recursion is an error the bot console shows, not a crash of the page or the worker', async ({ page }) => {
+  // Plain recursion, and recursion through a getter (more of the browser's own stack for each level: rules.json maxStackBytes).
+  const src = 'var o = {}; Object.defineProperty(o, "x", { get: function () { return o.x; } });\nfunction f(n) { return f(n + 1) + 1; }\nfunction onTick(view) { if (view.tick < 2) f(0); else if (view.tick < 4) o.x; }';
+  await runWith(page, src);
+  await expect(result(page)).toContainText('Your bot threw an error on 4 ticks', { timeout: 20_000 });
+  await expect(page.locator('#bot-console li')).toHaveText([/^Tick 0: InternalError: stack overflow/, /^Tick 1: /, /^Tick 2: InternalError: stack overflow/, /^Tick 3: /]);
+});
+
+test('AC-13: a syntax error shows under the editor with its line and no match starts; a throw at tick T goes to the bot console', async ({ page }) => {
+  await runWith(page, 'function onTick(view, api) {\n  var x = ;\n}');
+  await expect(page.locator('#editor-error')).toHaveText(/^Line 2: SyntaxError/);
+  await expect(status(page)).toHaveText('Your bot could not start, so no match was played. The reason is under the editor.');
+  await expect(page.getByRole('button', { name: 'Run again' })).toBeVisible();
+  await expect(page.locator('canvas.viewer-canvas')).toBeHidden();
+
+  // R1.1-5: a module-style source, and a source with no onTick, are refused the same way.
+  await runWith(page, '// my bot\nexport function onTick(view, api) {}');
+  await expect(page.locator('#editor-error')).toHaveText(/^Line 2: SyntaxError/);
+  await runWith(page, 'function onTik(view, api) {}');
+  await expect(page.locator('#editor-error')).toHaveText(/^Your bot has no onTick function/);
+  await expect(page.locator('canvas.viewer-canvas')).toBeHidden();
+
+  await runWith(page, 'function onTick(view) {\n  if (view.tick === 5) throw new Error("not today");\n}');
+  await expect(page.locator('#bot-console li')).toHaveText(['Tick 5: Error: not today (line 2)'], { timeout: 15_000 });
+  await expect(page.locator('#editor-error')).toBeHidden();
+  await expect(result(page)).toContainText('Your bot threw an error on 1 tick');
+});
+
+test('AC-20: when the sandbox cannot start, the viewer says so in plain words and offers Run again', async ({ page }) => {
+  await page.route('**/*.wasm', (r) => r.fulfill({ status: 404, body: '' }));
+  await runBtn(page).click();
+  await expect(status(page)).toHaveText(/^The sandbox could not run the match: The interpreter could not be loaded \(HTTP 404\)\.$/, { timeout: 15_000 });
+  await page.unroute('**/*.wasm');
+  await page.getByRole('button', { name: 'Run again' }).click();
+  await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 15_000 });
+});
+
+// The .wasm (R1.2-1), and one of the two script chunks the first module loads after it (R1.3-2), each held 17 s, past
+// the watchdog's 15 s, as a slow connection would; the starter bot against the Rusher.
+for (const [what, held_] of [
+  ['the .wasm', '**/*.wasm'],
+  ['a script chunk of the interpreter', '**/ffi-*.js'],
+] as const) test(`AC-20 (R1.2-1, R1.3-2): a slow download of ${what} is not blamed on the bot; the match plays once it arrives`, async ({ page }) => {
+  let held = 0;
+  await page.route(held_, async (r) => {
+    held++;
+    await new Promise((done) => setTimeout(done, 17_000));
+    await r.continue();
+  });
+  const t0 = Date.now();
+  await runBtn(page).click();
+  await expect(status(page)).toHaveText('Running the match...');
+  // Past the watchdog's 15 s, still waiting for the download, with Cancel and no words about the bot.
+  await page.waitForTimeout(16_000 - (Date.now() - t0));
+  await expect(status(page)).toHaveText('Running the match...');
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 40_000 });
+  expect(Date.now() - t0).toBeGreaterThan(17_000);
+  expect(held).toBe(1);
+  await expect(result(page)).toContainText(/wins|draw/);
+  await expect(page.getByText('your bot ran for 15 seconds', { exact: false })).toHaveCount(0);
+  await page.unroute(held_);
+});
+
+test('AC-29: the first visit follows the device setting, the switch flips at once and the choice is remembered', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  expect(await theme(page)).toBe('dark');
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  expect(await bg()).toBe('rgb(11, 17, 32)');
+  await toggle(page).click();
+  expect(await theme(page)).toBe('light');
+  expect(await bg()).toBe('rgb(248, 250, 252)');
+  expect(await page.evaluate(() => localStorage.getItem('hw-theme'))).toBe('light');
+  await page.reload();
+  expect(await theme(page)).toBe('light');
+  // The switch is at the right of the header, before the sign-in slot.
+  const order = await page.locator('header.top-bar > *').evaluateAll((els) => els.map((e) => e.tagName.toLowerCase()));
+  expect(order).toEqual(['h1', 'hw-theme-toggle', 'div']);
+  await expect(page.locator('#signin')).toHaveText('Sign-in is off in this preview.');
+});
