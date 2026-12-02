@@ -2216,8 +2216,9 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Install Playwright's Chromium
-        run: npx playwright install --with-deps chromium
+      # AC-92: the recursion step runs in Firefox and WebKit as well (playwright.config.ts).
+      - name: Install Playwright's Chromium, Firefox and WebKit
+        run: npx playwright install --with-deps chromium firefox webkit
 
       - name: Playwright walkthrough
         run: npm run e2e

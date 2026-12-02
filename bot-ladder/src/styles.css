@@ -151,3 +151,41 @@ button.primary { background: var(--accent); color: var(--on-accent); border-colo
 .hw-signin-hint { color: var(--muted); }
 .hw-signin-error { color: var(--error); }
 .hw-signin-text { color: var(--accent); min-height: 44px; }
+
+/* Milestone 2: the pages' links, Save and its messages, the console's tick, the vision overlay, My bots. */
+.top-nav { display: flex; gap: 0.75rem; flex: none; }
+.top-nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.25rem; }
+.save-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
+.save-bar label { margin: 0; }
+input[type='text'] { box-sizing: border-box; min-height: 44px; padding: 0.25rem 0.5rem; font: inherit; background: var(--surface); color: var(--text); border: 1px solid var(--field-border); border-radius: 4px; max-width: 100%; }
+.save-bar input[type='text'] { flex: 1 1 12rem; }
+input[readonly] { color: var(--muted); }
+.editing-note, .hint, .muted { color: var(--muted); }
+.editing-note { margin: 0.5rem 0 0; font-size: 0.875rem; }
+.save-area:empty { display: none; }
+.save-status { margin: 0.5rem 0; overflow-wrap: anywhere; }
+.save-error { color: var(--error); font-weight: 600; overflow-wrap: anywhere; }
+.save-signin, .data-bar, .bot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.25rem 0; }
+.display-name-form, .replay-save-form { margin-top: 0.5rem; }
+.display-name-form .hint { margin: 0 0 0.25rem; font-size: 0.875rem; }
+.replay-save { margin-top: 0.75rem; }
+.replay-save-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.replay-save-form label { margin: 0; }
+.replay-save-form input[type='text'] { flex: 1 1 14rem; }
+.replay-save-form .save-status { flex: 1 1 100%; }
+.console-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
+.console-head h3 { margin: 1rem 0 0.25rem; font-size: 1rem; }
+.console-head label { display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 400; min-height: 44px; }
+.console .console-now { background: var(--surface); outline: 1px solid var(--line); }
+.viewer-vision-label { display: inline-flex; align-items: center; gap: 0.25rem; margin: 0; }
+label.inline { display: inline-flex; align-items: center; gap: 0.25rem; min-height: 44px; }
+input[type='checkbox'] { width: 1.25rem; height: 1.25rem; accent-color: var(--accent); }
+.bot-list, .replay-list { list-style: none; padding: 0; margin: 0; }
+.bot-item { border: 1px solid var(--line); border-radius: 4px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+.bot-item h3 { margin: 0.25rem 0; overflow-wrap: anywhere; }
+.bot-item p { margin: 0.25rem 0; }
+.bot-row select { max-width: 100%; }
+.replay-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.25rem 0; border-bottom: 1px solid var(--line); }
+.replay-label { font-weight: 600; overflow-wrap: anywhere; }
+.my-bots h2 { margin-top: 1.25rem; }
+pre.shared-source { box-sizing: border-box; max-width: 100%; overflow: auto; padding: 0.5rem; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; font: 0.875rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

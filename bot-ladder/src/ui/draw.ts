@@ -3,7 +3,7 @@
  * keys, so a test can compare what scrubbing and playing draw without pixels.
  * `paint` puts the list on a canvas with the colours of the page's theme.
  */
-import { isFinished, type GameState } from '../core/engine.ts';
+import { isFinished, visibleCells, type GameState, type Side } from '../core/engine.ts';
 import { isUnitType, RULES, statsOf } from '../core/rules.ts';
 
 export type ColourKey = 'grid' | 'gridline' | 'wall' | 'node' | 'a' | 'b' | 'hp' | 'hpLow' | 'fog';
@@ -14,7 +14,9 @@ export type DrawItem =
   | { kind: 'node'; x: number; y: number; amount: number }
   | { kind: 'building'; x: number; y: number; side: 'a' | 'b'; type: string; done: boolean }
   | { kind: 'unit'; x: number; y: number; side: 'a' | 'b'; type: string }
-  | { kind: 'hp'; x: number; y: number; frac: number };
+  | { kind: 'hp'; x: number; y: number; frac: number }
+  /** A cell the chosen player does not see at this tick (the vision overlay, AC-18). */
+  | { kind: 'fog'; x: number; y: number };
 
 export type Palette = Record<ColourKey, string>;
 
@@ -37,12 +39,19 @@ export function paletteFrom(read: (token: string) => string): Palette {
   return out;
 }
 
-export function drawList(state: GameState): DrawItem[] {
+/**
+ * The shapes of one tick. With `vision` (a side), the cells that player does not see are shaded and the other
+ * side's units and buildings outside its vision are left out (AC-18); its own entities and the nodes stay.
+ */
+export function drawList(state: GameState, vision: Side | null = null): DrawItem[] {
   const { map } = state;
   const items: DrawItem[] = [{ kind: 'grid', w: map.width, h: map.height }];
   for (let y = 0; y < map.height; y++) for (let x = 0; x < map.width; x++) if (map.walls[y * map.width + x]) items.push({ kind: 'wall', x, y });
   for (const n of state.nodes) items.push({ kind: 'node', x: n.x, y: n.y, amount: n.amount });
+  const seen = vision === null ? null : visibleCells(state, vision);
+  if (seen) for (let y = 0; y < map.height; y++) for (let x = 0; x < map.width; x++) if (!seen[y * map.width + x]) items.push({ kind: 'fog', x, y });
   for (const e of state.entities) {
+    if (seen && e.side !== vision && !seen[e.y * map.width + e.x]) continue;
     const side = e.side === 0 ? 'a' : 'b';
     if (isUnitType(e.type)) items.push({ kind: 'unit', x: e.x, y: e.y, side, type: e.type });
     else items.push({ kind: 'building', x: e.x, y: e.y, side, type: e.type, done: isFinished(e) });
@@ -119,6 +128,12 @@ export function paint(ctx: CanvasRenderingContext2D, items: DrawItem[], palette:
         ctx.fill();
         break;
       }
+      case 'fog':
+        ctx.globalAlpha = 0.55;
+        ctx.fillStyle = palette.fog;
+        ctx.fillRect(it.x * cell, it.y * cell, cell, cell);
+        ctx.globalAlpha = 1;
+        break;
       case 'hp': {
         if (it.frac >= 1) break;
         ctx.fillStyle = it.frac > 0.35 ? palette.hp : palette.hpLow;

@@ -107,6 +107,9 @@ test('deep recursion is an error the bot console shows, not a crash of the page 
   await runWith(page, src);
   await expect(result(page)).toContainText('Your bot threw an error on 4 ticks', { timeout: 20_000 });
   await expect(page.locator('#bot-console li')).toHaveText([/^Tick 0: InternalError: stack overflow/, /^Tick 1: /, /^Tick 2: InternalError: stack overflow/, /^Tick 3: /]);
+  // AC-92: the match goes on, as on the hub; the bot does not forfeit as out of memory (also run in Firefox and WebKit).
+  await expect(result(page)).not.toContainText('out of memory');
+  await expect(result(page)).toContainText(/wins|draw/);
 });
 
 test('AC-13: a syntax error shows under the editor with its line and no match starts; a throw at tick T goes to the bot console', async ({ page }) => {
@@ -183,8 +186,8 @@ test('AC-29: the first visit follows the device setting, the switch flips at onc
   expect(await page.evaluate(() => localStorage.getItem('hw-theme'))).toBe('light');
   await page.reload();
   expect(await theme(page)).toBe('light');
-  // The switch is at the right of the header, before the sign-in slot.
+  // The switch is at the right of the header (after the Home and My bots links), before the sign-in slot.
   const order = await page.locator('header.top-bar > *').evaluateAll((els) => els.map((e) => e.tagName.toLowerCase()));
-  expect(order).toEqual(['h1', 'hw-theme-toggle', 'div']);
+  expect(order).toEqual(['h1', 'nav', 'hw-theme-toggle', 'div']);
   await expect(page.locator('#signin')).toHaveText('Sign-in is off in this preview.');
 });

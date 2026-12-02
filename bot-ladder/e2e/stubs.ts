@@ -11,15 +11,18 @@ export const USER = {
   created_at: '2026-12-01T00:00:00Z',
 };
 
-function jwt(exp: number): string {
+/** A second person, for the steps with two (AC-34). */
+export const BOB = { ...USER, id: '00000000-0000-4000-8000-0000000000bb', email: 'bob@example.com', user_metadata: { full_name: 'Bob Example' } };
+
+function jwt(exp: number, user: typeof USER): string {
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
-  return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: USER.id, role: 'authenticated', aud: 'authenticated', exp, email: USER.email })}.c2ln`;
+  return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: user.id, role: 'authenticated', aud: 'authenticated', exp, email: user.email })}.c2ln`;
 }
 
-/** Stores a session for USER before the page loads (the client's storage key for auth.hintwise.org). */
-export async function signIn(page: Page): Promise<void> {
+/** Stores a session for `user` (USER unless named) before the page loads (the client's storage key for auth.hintwise.org). */
+export async function signIn(page: Page, user: typeof USER = USER): Promise<void> {
   const exp = Math.floor(Date.now() / 1000) + 3600;
-  const session = { access_token: jwt(exp), token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'refresh', user: USER };
+  const session = { access_token: jwt(exp, user), token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'refresh', user };
   await page.addInitScript((s) => localStorage.setItem('sb-auth-auth-token', s), JSON.stringify(session));
 }
 

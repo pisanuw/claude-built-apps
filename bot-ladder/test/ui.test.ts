@@ -368,7 +368,7 @@ describe('AC-9, AC-11 to AC-13: the home page', () => {
     $<HTMLSelectElement>('#opponent').value = 'idle';
     await app.run();
     expect([...$('#bot-console').children].map((li) => [li.textContent, li.className])).toEqual([
-      ['Tick 0: tick 0', 'console-log'],
+      ['Tick 0: tick 0', 'console-log console-now'],
       ['Tick 1: tick 1', 'console-log'],
       ['Tick 1: Error: late (line 3)', 'console-error'],
     ]);

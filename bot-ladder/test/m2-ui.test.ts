@@ -1,0 +1,548 @@
+// @vitest-environment jsdom
+/**
+ * Milestone 2's page under jsdom: the bot console for the tick shown (AC-14), the kept draft and "Reset to starter"
+ * (AC-15), the vision overlay (AC-18), and the signed-in screens (AC-30 to AC-38) with the real store
+ * (src/lib/store.ts) through supabase-js against migration 0001 on PGlite (test/pglite-rest.ts). Includes the
+ * change of person: A signs out, B signs in, and nothing of A's reaches B's view or B's next save.
+ */
+import { createClient } from '@supabase/supabase-js';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { newGame, visibleCells, type Replay } from '../src/core/index.ts';
+import { resimulate } from '../src/core/replay.ts';
+import { NO_CHANGES, REPLAY_TOO_LARGE, SOURCE_TOO_LONG, supabaseStore, type StoreClient } from '../src/lib/store.ts';
+import { BOT_GONE, NAME_FIRST, NO_BOTS, NO_REPLAYS, SIGN_IN_TO_SAVE, type Person } from '../src/ui/account.ts';
+import { mountApp, RESET_CONFIRM, type AccountDeps, type App } from '../src/ui/app.ts';
+import { LOG_CUT, NOTHING_THIS_TICK } from '../src/ui/console.ts';
+import { DRAFT_KEY, PENDING_SAVE_KEY, type KeyStore } from '../src/ui/draft.ts';
+import { drawList, type DrawItem } from '../src/ui/draw.ts';
+import type { RunMatch } from '../src/ui/runner.ts';
+import { STARTER_BOT } from '../src/ui/starter.ts';
+import { runRequest } from '../src/worker/run-match.ts';
+import { bot, factory, house, replayOf } from './helpers.ts';
+import { PgRest, SCHEMA, tokenFor } from './pglite-rest.ts';
+
+beforeAll(() => {
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
+    return new Proxy({}, { get: (_t, k) => (k === 'canvas' ? this : () => {}), set: () => true });
+  } as unknown as HTMLCanvasElement['getContext'];
+});
+afterEach(() => document.body.replaceChildren());
+
+const nodeRunner: RunMatch = (req) => ({ done: runRequest(factory, { type: 'run', ...req }), cancel: () => {} });
+
+function memStore(): KeyStore & { map: Map<string, string> } {
+  const map = new Map<string, string>();
+  return { map, getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: (k) => void map.delete(k) };
+}
+
+interface PageOpts {
+  storage?: KeyStore | null;
+  account?: AccountDeps;
+  confirm?: (t: string) => boolean;
+  download?: (name: string, text: string) => void;
+}
+function page(o: PageOpts = {}) {
+  const root = document.createElement('div');
+  document.body.append(root);
+  const location = { hash: '' };
+  const app: App = mountApp(root, { runMatch: nodeRunner, readToken: () => '#888888', raf: () => 0, cancelRaf: () => {}, storage: o.storage ?? memStore(), account: o.account, confirm: o.confirm ?? (() => true), download: o.download, location });
+  const $ = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
+  const go = (hash: string) => {
+    location.hash = hash;
+    app.route();
+  };
+  return { root, app, $, go, location };
+}
+const click = (e: HTMLElement | null) => {
+  if (!e) throw new Error('no element');
+  e.click();
+};
+const type = (e: HTMLInputElement | HTMLTextAreaElement, v: string) => {
+  e.value = v;
+  e.dispatchEvent(new Event('input'));
+};
+
+let logReplay: Replay;
+beforeAll(async () => {
+  logReplay = await replayOf(bot('function onTick(view, api) { if (view.tick < 3) api.log("seen", view.tick); if (view.tick === 1) api.log("second"); }'), house('rusher'), 'open-field', 1);
+});
+
+describe('AC-14: the bot console follows the tick being shown', () => {
+  it('marks the lines of the tick shown as the viewer moves, and lists only them with "Only the tick shown"', () => {
+    const { app, $ } = page();
+    app.showReplay(logReplay);
+    const rows = () => [...$('#bot-console').children].map((li) => [li.textContent, li.classList.contains('console-now')]);
+    expect(rows()).toEqual([
+      ['Tick 0: seen 0', true],
+      ['Tick 1: seen 1', false],
+      ['Tick 1: second', false],
+      ['Tick 2: seen 2', false],
+    ]);
+    app.viewer.seek(1);
+    expect(rows().filter(([, now]) => now).map(([t]) => t)).toEqual(['Tick 1: seen 1', 'Tick 1: second']);
+    expect($('#bot-console [aria-current="true"]').textContent).toBe('Tick 1: seen 1');
+    click($('#console-only-tick'));
+    expect(rows()).toEqual([
+      ['Tick 1: seen 1', true],
+      ['Tick 1: second', true],
+    ]);
+    app.viewer.stepBy(1);
+    expect(rows()).toEqual([['Tick 2: seen 2', true]]);
+    app.viewer.seek(40);
+    expect(rows()).toEqual([]);
+    expect($('.console-quiet').hidden).toBe(false);
+    expect($('.console-quiet').textContent).toBe(NOTHING_THIS_TICK);
+  });
+
+  it('caps the match at 200 lines of 200 characters and says "Log cut off"; the note is not a tick\'s line', async () => {
+    const r = await replayOf(bot('function onTick(view, api) { api.log("x".repeat(500)); }'), house('idle'), 'open-field', 1);
+    const { app, $ } = page();
+    app.showReplay(r);
+    const items = [...$('#bot-console').children];
+    expect(items).toHaveLength(201);
+    expect(items[0].textContent).toBe(`Tick 0: ${'x'.repeat(200)}`);
+    expect(items.at(-1)?.textContent).toBe(LOG_CUT);
+    click($('#console-only-tick'));
+    expect([...$('#bot-console').children].map((li) => li.textContent)).toEqual([`Tick 0: ${'x'.repeat(200)}`]);
+  });
+});
+
+describe('AC-15: the kept draft', () => {
+  it('keeps the edited text across a reload, and "Reset to starter" puts the starter back after a confirmation', () => {
+    const storage = memStore();
+    const one = page({ storage });
+    type(one.app.editor, 'function onTick() { /* mine */ }');
+    expect(JSON.parse(storage.map.get(DRAFT_KEY)!).source).toBe('function onTick() { /* mine */ }');
+    document.body.replaceChildren();
+    const confirm = vi.fn(() => false);
+    const two = page({ storage, confirm });
+    expect(two.app.editor.value).toBe('function onTick() { /* mine */ }');
+    click(two.$('#reset-starter'));
+    expect(confirm).toHaveBeenCalledWith(RESET_CONFIRM);
+    expect(two.app.editor.value).toBe('function onTick() { /* mine */ }');
+    confirm.mockReturnValue(true);
+    click(two.$('#reset-starter'));
+    expect(two.app.editor.value).toBe(STARTER_BOT);
+    expect(storage.map.has(DRAFT_KEY)).toBe(false);
+    document.body.replaceChildren();
+    expect(page({ storage }).app.editor.value).toBe(STARTER_BOT);
+  });
+
+  it('a blocked or broken store leaves a working page with the starter bot', async () => {
+    const blocked: KeyStore = {
+      getItem: () => {
+        throw new Error('SecurityError');
+      },
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+      removeItem: () => {
+        throw new Error('SecurityError');
+      },
+    };
+    for (const storage of [blocked, null, (() => { const m = memStore(); m.setItem(DRAFT_KEY, '{not json'); return m; })()]) {
+      const { app, $ } = page({ storage });
+      expect(app.editor.value).toBe(STARTER_BOT);
+      type(app.editor, 'function onTick() {}');
+      click($('#reset-starter'));
+      expect(app.editor.value).toBe(STARTER_BOT);
+      document.body.replaceChildren();
+    }
+    const { app } = page({ storage: blocked });
+    await app.run();
+    expect(app.viewer.mode).toBe('replay');
+  });
+});
+
+describe('AC-18: the vision overlay', () => {
+  it('shades the cells the player does not see and hides the enemies outside its vision; none shows everything', () => {
+    const s = newGame('open-field', 1);
+    const all = drawList(s);
+    expect(all.some((i) => i.kind === 'fog')).toBe(false);
+    for (const side of [0, 1] as const) {
+      const seen = visibleCells(s, side);
+      const items = drawList(s, side);
+      const fog = items.filter((i) => i.kind === 'fog');
+      expect(fog.length).toBe(seen.length - seen.reduce((a, b) => a + b, 0));
+      const other = side === 0 ? 'b' : 'a';
+      const placed = (i: DrawItem): i is Extract<DrawItem, { kind: 'unit' | 'building' }> => i.kind === 'unit' || i.kind === 'building';
+      const enemies = items.filter(placed).filter((i) => i.side === other);
+      for (const e of enemies) expect(seen[e.y * s.map.width + e.x]).toBe(1);
+      // At the start each base is out of the other's sight: hidden, while its own entities all stay.
+      expect(enemies).toEqual([]);
+      const own = items.filter((i) => (i.kind === 'unit' || i.kind === 'building') && i.side !== other);
+      expect(own.length).toBe(all.filter((i) => (i.kind === 'unit' || i.kind === 'building') && i.side !== other).length);
+    }
+  });
+
+  it('the viewer offers none, player A and player B, and redraws at once', async () => {
+    const { app, $ } = page();
+    app.showReplay(logReplay);
+    const select = $<HTMLSelectElement>('.viewer-vision');
+    expect([...select.options].map((o) => o.textContent)).toEqual(['none', 'player A', 'player B']);
+    app.viewer.seek(400);
+    const fogs = () => app.viewer.drawn!.items.filter((i) => i.kind === 'fog').length;
+    expect(fogs()).toBe(0);
+    select.value = 'a';
+    select.dispatchEvent(new Event('change'));
+    expect(app.viewer.currentVision).toBe(0);
+    expect(fogs()).toBeGreaterThan(0);
+    expect($('canvas').dataset.vision).toBe('a');
+    const st = app.viewer.stateNow()!;
+    const seenA = visibleCells(st, 0);
+    for (const i of app.viewer.drawn!.items) if ((i.kind === 'unit' || i.kind === 'building') && i.side === 'b') expect(seenA[i.y * st.map.width + i.x]).toBe(1);
+    select.value = 'b';
+    select.dispatchEvent(new Event('change'));
+    expect(app.viewer.currentVision).toBe(1);
+    select.value = 'none';
+    select.dispatchEvent(new Event('change'));
+    expect(fogs()).toBe(0);
+  });
+});
+
+// ---- Signed in -----------------------------------------------------------------------
+
+const uid = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
+const A: Person = { id: uid(0xa2), email: 'ann@example.com' };
+const B: Person = { id: uid(0xb2), email: 'bob@example.com' };
+let rest: PgRest;
+beforeAll(async () => {
+  rest = await PgRest.start();
+}, 60_000);
+afterAll(async () => {
+  await rest.db.close();
+});
+
+function account() {
+  let cb: ((p: Person | null) => void) | null = null;
+  const google = vi.fn();
+  const email = vi.fn();
+  const deps: AccountDeps = {
+    onPerson: (f) => {
+      cb = f;
+      f(null);
+    },
+    storeFor: (id) =>
+      supabaseStore(
+        createClient('https://auth.example.test', 'anon-key', { db: { schema: SCHEMA }, global: { fetch: rest.fetch() }, accessToken: async () => tokenFor(id) }) as unknown as StoreClient,
+        id,
+      ),
+    signInWithGoogle: google,
+    openEmailCode: email,
+  };
+  return { deps, as: (p: Person | null) => cb?.(p), google, email };
+}
+const status = (root: HTMLElement) => root.querySelector('#save-area')?.textContent ?? '';
+const fresh = async () => {
+  for (const t of ['saved_replays', 'players', 'visits']) await rest.db.query(`delete from ${SCHEMA}.${t}`);
+  await rest.db.query(`delete from ${SCHEMA}.bots where owner_id is not null`);
+};
+
+describe('AC-38 and AC-30: Save signed out, then the sign-in and the display name', () => {
+  it('asks for a sign-in and keeps the text; after sign-in it asks for a name, refuses a taken one, and saves version 1', async () => {
+    await fresh();
+    await rest.addUser(B.id);
+    const b = supabaseStore(createClient('https://auth.example.test', 'k', { db: { schema: SCHEMA }, global: { fetch: rest.fetch() }, accessToken: async () => tokenFor(B.id) }) as unknown as StoreClient, B.id);
+    await b.setDisplayName('Taken');
+    const storage = memStore();
+    const acc = account();
+    const { app, $, root } = page({ storage, account: acc.deps });
+    type(app.editor, 'function onTick() { /* signed out */ }');
+    type($<HTMLInputElement>('#bot-name'), 'Outsider');
+    click($('#save'));
+    expect(status(root)).toContain(SIGN_IN_TO_SAVE);
+    expect(storage.map.get(PENDING_SAVE_KEY)).toBe('1');
+    click($('#save-google'));
+    expect(acc.google).toHaveBeenCalled();
+    click($('#save-email'));
+    expect(acc.email).toHaveBeenCalled();
+    // Signed in (the code panel: no reload): the save goes on, and asks for a name first.
+    acc.as(A);
+    await vi.waitFor(() => expect($('#display-name')).not.toBeNull());
+    expect(storage.map.has(PENDING_SAVE_KEY)).toBe(false);
+    $<HTMLInputElement>('#display-name').value = 'taken';
+    $('#save-display-name').closest('form')!.dispatchEvent(new Event('submit'));
+    await vi.waitFor(() => expect($('#display-name-error').hidden).toBe(false));
+    expect($('#display-name-error').textContent).toBe('That display name is taken. Choose another.');
+    expect((await rest.db.query(`select * from ${SCHEMA}.bots where owner_id = $1`, [A.id])).rows).toEqual([]);
+    $<HTMLInputElement>('#display-name').value = 'no';
+    $('#save-display-name').closest('form')!.dispatchEvent(new Event('submit'));
+    await vi.waitFor(() => expect($('#display-name-error').textContent).toMatch(/3 to 20/));
+    $<HTMLInputElement>('#display-name').value = 'Ann';
+    $('#save-display-name').closest('form')!.dispatchEvent(new Event('submit'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Outsider, version 1.'));
+    expect(app.editor.value).toBe('function onTick() { /* signed out */ }');
+    expect($<HTMLInputElement>('#bot-name').readOnly).toBe(true);
+    // Every M1 feature still works signed in.
+    await app.run();
+    expect(app.viewer.mode).toBe('replay');
+  });
+
+  it('after a sign-in that leaves the page (Google), the mark saves the kept draft on return', async () => {
+    await fresh();
+    const storage = memStore();
+    const one = page({ storage, account: account().deps });
+    type(one.app.editor, 'function onTick() { /* across the redirect */ }');
+    type(one.$<HTMLInputElement>('#bot-name'), 'Traveller');
+    click(one.$('#save'));
+    document.body.replaceChildren();
+    await rest.addUser(A.id);
+    await supabaseStore(createClient('https://auth.example.test', 'k', { db: { schema: SCHEMA }, global: { fetch: rest.fetch() }, accessToken: async () => tokenFor(A.id) }) as unknown as StoreClient, A.id).setDisplayName('Ann');
+    const acc = account();
+    const two = page({ storage, account: acc.deps });
+    expect(two.app.editor.value).toBe('function onTick() { /* across the redirect */ }');
+    acc.as(A);
+    await vi.waitFor(() => expect(status(two.root)).toBe('Saved Traveller, version 1.'));
+  });
+});
+
+describe('AC-31 and AC-32: versions and limits from the editor', () => {
+  it('version 2 for changed text, "No changes to save" for the same, a name first for a new bot, and the 64 KB limit', async () => {
+    await fresh();
+    const acc = account();
+    const { app, $, root } = page({ account: acc.deps });
+    acc.as(A);
+    await rest.addUser(A.id);
+    await acc.deps.storeFor(A.id).setDisplayName('Ann');
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe(NAME_FIRST));
+    type($<HTMLInputElement>('#bot-name'), 'Steady');
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Steady, version 1.'));
+    type(app.editor, `${app.editor.value}\n// two`);
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Steady, version 2.'));
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe(NO_CHANGES));
+    type(app.editor, `// ${'x'.repeat(70_000)}`);
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe(SOURCE_TOO_LONG));
+    // "New bot" starts a separate bot from the same text.
+    click($('#new-bot'));
+    expect($<HTMLInputElement>('#bot-name').readOnly).toBe(false);
+    type(app.editor, 'function onTick() {}');
+    type($<HTMLInputElement>('#bot-name'), 'Second');
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Second, version 1.'));
+  });
+});
+
+describe('AC-33 to AC-37: My bots, Share source, saved replays, export and delete', () => {
+  it('lists, opens a version, renames, shares, deletes; saved replays open in the viewer; export and delete all', async () => {
+    await fresh();
+    const acc = account();
+    const downloads: [string, string][] = [];
+    const confirms: string[] = [];
+    const { app, $, root, go, location } = page({ account: acc.deps, download: (n, t) => downloads.push([n, t]), confirm: (t) => (confirms.push(t), true) });
+    expect($('#my-bots-link').hidden).toBe(true);
+    acc.as(A);
+    expect($('#my-bots-link').hidden).toBe(false);
+    await acc.deps.storeFor(A.id).setDisplayName('Ann');
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('#bots-list').textContent).toBe(NO_BOTS));
+    await vi.waitFor(() => expect($('#saved-replays').textContent).toBe(NO_REPLAYS));
+    expect($('#home').hidden).toBe(true);
+
+    go('#/');
+    type($<HTMLInputElement>('#bot-name'), 'Ranger');
+    type(app.editor, 'function onTick() { /* v1 */ }');
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Ranger, version 1.'));
+    type(app.editor, 'function onTick() { /* v2 */ }');
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Ranger, version 2.'));
+
+    // Save replay (AC-35), then a too-large one.
+    app.showReplay(logReplay);
+    expect($('#replay-save').hidden).toBe(false);
+    $<HTMLInputElement>('#replay-label').value = 'Lost to the Rusher';
+    $('#save-replay').closest('form')!.dispatchEvent(new Event('submit'));
+    await vi.waitFor(() => expect($('#replay-save .save-status').textContent).toMatch(/^Saved the replay as "Lost to the Rusher"/));
+    const big = JSON.parse(JSON.stringify(logReplay)) as Replay;
+    big.logs = Array.from({ length: 1200 }, (_, i) => [i, 'a', 'y'.repeat(200)] as [number, 'a', string]);
+    app.showReplay(big);
+    $('#save-replay').closest('form')!.dispatchEvent(new Event('submit'));
+    await vi.waitFor(() => expect($('#replay-save .save-status').textContent).toBe(REPLAY_TOO_LARGE));
+
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.bot-item')).not.toBeNull());
+    const item = $('.bot-item');
+    expect(item.querySelector('h3')!.textContent).toBe('Ranger');
+    expect(item.textContent).toContain('Version 2, saved');
+    expect(item.querySelector('.ladder-status')!.textContent).toBe('Not in a ladder');
+    const versions = item.querySelector('select') as HTMLSelectElement;
+    expect([...versions.options].map((o) => o.textContent?.split(',')[0])).toEqual(['Version 2', 'Version 1']);
+    versions.value = versions.options[1].value;
+    click(item.querySelector('.open-version'));
+    await vi.waitFor(() => expect(app.editor.value).toBe('function onTick() { /* v1 */ }'));
+    expect(location.hash).toBe('#/');
+    expect($('#editing-note').textContent).toBe('Editing Ranger: Save adds a version.');
+
+    // Rename and share.
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.bot-item')).not.toBeNull());
+    const it2 = $('.bot-item');
+    (it2.querySelector('input[type="text"]') as HTMLInputElement).value = 'Ranger II';
+    click(it2.querySelector('.rename'));
+    await vi.waitFor(() => expect(it2.querySelector('h3')!.textContent).toBe('Ranger II'));
+    const share = it2.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(share.checked).toBe(false);
+    expect((it2.querySelector('.share-link') as HTMLElement).hidden).toBe(true);
+    share.checked = true;
+    share.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect((it2.querySelector('.share-link') as HTMLElement).hidden).toBe(false));
+    const link = (it2.querySelector('.share-link') as HTMLAnchorElement).getAttribute('href')!;
+    expect(link).toMatch(/^#\/version\/[0-9a-f-]{36}$/);
+
+    // Saved replays: open in the viewer.
+    await vi.waitFor(() => expect($('.replay-item')).not.toBeNull());
+    expect($('.replay-item .replay-label').textContent).toBe('Lost to the Rusher');
+    click($('.replay-item .open-replay'));
+    await vi.waitFor(() => expect($('#home').hidden).toBe(false));
+    expect(app.viewer.mode).toBe('replay');
+    expect(app.viewer.shownReplay?.result).toEqual(logReplay.result);
+
+    // Export (AC-36).
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('.bot-item')).not.toBeNull());
+    click($('#export-data'));
+    await vi.waitFor(() => expect(downloads).toHaveLength(1));
+    const data = JSON.parse(downloads[0][1]);
+    expect(downloads[0][0]).toMatch(/^bot-ladder-export-\d{4}-\d\d-\d\d\.json$/);
+    expect(data.displayName).toBe('Ann');
+    expect(data.versions).toHaveLength(2);
+    expect(data.savedReplays).toHaveLength(1);
+
+    // Delete a saved replay, then the bot (with a confirmation naming what goes).
+    click($('.replay-item .delete-replay'));
+    await vi.waitFor(() => expect($('#saved-replays').textContent).toBe(NO_REPLAYS));
+    click($('.bot-item .delete-bot'));
+    await vi.waitFor(() => expect($('#bots-list').textContent).toBe(NO_BOTS));
+    expect(confirms.at(-1)).toBe('Delete Ranger II? Its 2 versions, its ladder entries and the matches they played are deleted too.');
+    // The editor held that bot: Save now makes a new bot rather than a version of a deleted one.
+    go('#/');
+    expect($<HTMLInputElement>('#bot-name').readOnly).toBe(false);
+
+    // Delete all my data (AC-37), with a class ladder taught named in the confirmation.
+    const c = createClient('https://auth.example.test', 'k', { db: { schema: SCHEMA }, global: { fetch: rest.fetch() }, accessToken: async () => tokenFor(A.id) });
+    await c.rpc('create_class_ladder', { p_name: 'Robotics club' });
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('#bots-list').textContent).toBe(NO_BOTS));
+    click($('#delete-all-data'));
+    await vi.waitFor(() => expect($('#data-status').textContent).toMatch(/^Your Bot Ladder data is deleted/));
+    expect(confirms.at(-1)).toContain('Robotics club (0 students)');
+    expect((await rest.db.query(`select count(*)::int as n from ${SCHEMA}.players where user_id = $1`, [A.id])).rows[0]).toEqual({ n: 0 });
+    expect((await rest.db.query(`select count(*)::int as n from ${SCHEMA}.ladders where owner_id = $1`, [A.id])).rows[0]).toEqual({ n: 0 });
+  }, 60_000);
+
+  it('a shared version\'s page: Not found while the bot is not shared, the source and "Open in the editor" once it is', async () => {
+    await fresh();
+    await rest.addUser(A.id);
+    const a = account().deps.storeFor(A.id);
+    const s = await a.saveNewBot('Open book', 'function onTick() { /* shared */ }');
+    if (!s.ok) throw new Error(s.message);
+    const acc = account();
+    const { app, $, go } = page({ account: acc.deps });
+    go(`#/version/${s.value.version.id}`);
+    expect($('#version-source').textContent).toBe("Sign in to read a shared bot's source.");
+    acc.as(B);
+    await vi.waitFor(() => expect($('#version-source').textContent).toBe('Not found'));
+    await a.setShareSource(s.value.bot.id, true);
+    go(`#/version/${s.value.version.id}`);
+    await vi.waitFor(() => expect($('#version-source pre')).not.toBeNull());
+    expect($('#version-source pre').textContent).toBe('function onTick() { /* shared */ }');
+    click($('#open-shared'));
+    expect(app.editor.value).toBe('function onTick() { /* shared */ }');
+    // Opened as a new bot of B's: Save cannot add a version to A's.
+    expect($<HTMLInputElement>('#bot-name').readOnly).toBe(false);
+  });
+});
+
+describe('a change of person: nothing of A\'s reaches B\'s view or B\'s next save', () => {
+  it('A opens a bot and a saved replay, signs out; B signs in: the starter bot, no replay, B\'s own lists, and B\'s save is B\'s', async () => {
+    await fresh();
+    const storage = memStore();
+    const acc = account();
+    const { app, $, root, go } = page({ storage, account: acc.deps });
+    acc.as(A);
+    await acc.deps.storeFor(A.id).setDisplayName('Ann');
+    type($<HTMLInputElement>('#bot-name'), 'Ann secret');
+    type(app.editor, 'function onTick() { /* ANN-ONLY */ }');
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Ann secret, version 1.'));
+    app.showReplay(logReplay);
+    expect(app.viewer.mode).toBe('replay');
+
+    acc.as(null);
+    expect(app.editor.value).toBe(STARTER_BOT);
+    expect($<HTMLInputElement>('#bot-name').value).toBe('');
+    expect(app.viewer.mode).toBe('empty');
+    expect($('#replay-save').hidden).toBe(true);
+    expect(storage.map.get(DRAFT_KEY) ?? '').not.toContain('ANN-ONLY');
+    expect($('#my-bots-link').hidden).toBe(true);
+
+    acc.as(B);
+    await acc.deps.storeFor(B.id).setDisplayName('Bob');
+    expect(root.textContent).not.toContain('ANN-ONLY');
+    expect(root.textContent).not.toContain('Ann secret');
+    go('#/my-bots');
+    await vi.waitFor(() => expect($('#bots-list').textContent).toBe(NO_BOTS));
+    go('#/');
+    type($<HTMLInputElement>('#bot-name'), 'Bob bot');
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Bob bot, version 1.'));
+    const rows = (await rest.db.query<{ owner_id: string; name: string }>(`select owner_id, name from ${SCHEMA}.bots where owner_id is not null order by name`)).rows;
+    expect(rows).toEqual([
+      { owner_id: A.id, name: 'Ann secret' },
+      { owner_id: B.id, name: 'Bob bot' },
+    ]);
+  });
+
+  it('A to B with no sign-out between (another tab): the same; a draft typed signed out is kept and adopted', async () => {
+    await fresh();
+    const storage = memStore();
+    const acc = account();
+    const { app, $, root } = page({ storage, account: acc.deps });
+    acc.as(A);
+    await acc.deps.storeFor(A.id).setDisplayName('Ann');
+    type($<HTMLInputElement>('#bot-name'), 'Ann two');
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Ann two, version 1.'));
+    acc.as(B);
+    expect($<HTMLInputElement>('#bot-name').value).toBe('');
+    expect($<HTMLInputElement>('#bot-name').readOnly).toBe(false);
+    // The nearest case that already held: text typed while signed out survives a sign-in.
+    acc.as(null);
+    type(app.editor, 'function onTick() { /* typed signed out */ }');
+    acc.as(B);
+    expect(app.editor.value).toBe('function onTick() { /* typed signed out */ }');
+  });
+
+  it('a bot deleted elsewhere: Save says so rather than failing silently', async () => {
+    await fresh();
+    const acc = account();
+    const { app, $, root } = page({ account: acc.deps });
+    acc.as(A);
+    await acc.deps.storeFor(A.id).setDisplayName('Ann');
+    type($<HTMLInputElement>('#bot-name'), 'Short lived');
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toBe('Saved Short lived, version 1.'));
+    await rest.db.query(`delete from ${SCHEMA}.bots where owner_id = $1`, [A.id]);
+    type(app.editor, 'function onTick() { /* again */ }');
+    click($('#save'));
+    await vi.waitFor(() => expect(status(root)).toMatch(/./));
+    await vi.waitFor(() => expect([BOT_GONE, 'No such bot.']).toContain(status(root)));
+  });
+});
+
+describe('the preview build (no sign-in)', () => {
+  it('Save says sign-in is off; there is no My bots link and no Save replay', async () => {
+    const { app, $, root } = page();
+    click($('#save'));
+    expect(status(root)).toBe('Saving needs sign-in, which is off in this preview.');
+    expect($('#my-bots-link').hidden).toBe(true);
+    app.showReplay(logReplay);
+    expect($('#replay-save').hidden).toBe(true);
+    expect(resimulate(logReplay).ok).toBe(true);
+  });
+});
