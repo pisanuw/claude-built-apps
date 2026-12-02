@@ -7,6 +7,7 @@ import { HOUSE_BOTS } from '../core/house/index.ts';
 import { MAP_FILES } from '../core/maps/index.ts';
 import { resimulate, type Replay } from '../core/replay.ts';
 import { RULES } from '../core/rules.ts';
+import { ASYNC_MEMORY, ASYNC_WORD } from '../core/sandbox.ts';
 import type { RunResult } from '../worker/protocol.ts';
 import type { RunHandle, RunMatch } from './runner.ts';
 import { STARTER_BOT } from './starter.ts';
@@ -62,6 +63,13 @@ export function resultLines(replay: Replay): string[] {
   }
   if (r.errors[0] > 0) lines.push(`Your bot threw an error on ${r.errors[0]} ${r.errors[0] === 1 ? 'tick' : 'ticks'}; those ticks' commands were not used (see the bot console).`);
   return lines;
+}
+
+/** For a visitor's bot that forfeited for memory and mentions `async`: why, since an async function is never freed (R1.F1-2). */
+export function memoryNote(replay: Replay, source: string): string | null {
+  const r = replay.result;
+  const mine = r.forfeit === 'a' || r.forfeit === 'both';
+  return mine && r.forfeitReason === 'memory' && ASYNC_WORD.test(source) ? ASYNC_MEMORY : null;
 }
 
 /** What the editor shows for a bot that could not start, with its line (AC-13). */
@@ -170,7 +178,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     viewer.setRunning();
     runBtn.disabled = true;
     const seedValue = Math.max(1, Math.min(999999, Math.trunc(Number(seed.value)) || 1));
-    const handle = deps.runMatch({ mapId: map.value, seed: seedValue, source: editor.value, opponent: opponent.value });
+    const req = { mapId: map.value, seed: seedValue, source: editor.value, opponent: opponent.value };
+    const handle = deps.runMatch(req);
     current = handle;
     const r = await handle.done;
     if (current !== handle) return;
@@ -200,7 +209,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       return;
     }
     viewer.show(r.replay, sim.states);
-    result.replaceChildren(...resultLines(r.replay).map((t) => el('p', {}, t)));
+    const note = memoryNote(r.replay, req.source);
+    result.replaceChildren(...[...resultLines(r.replay), ...(note ? [note] : [])].map((t) => el('p', {}, t)));
     result.hidden = false;
     showConsole(r.replay);
   }

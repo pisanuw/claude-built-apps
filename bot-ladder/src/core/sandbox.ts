@@ -87,7 +87,7 @@ export const BOT_INTRINSICS = {
  * grow past the cap: a call during which that count rises is out of memory,
  * even when the bot caught the error it got (AC-12).
  */
-export type BotModule = QuickJSWASMModule & { refusedGrowths?: () => number };
+export type BotModule = QuickJSWASMModule & { refusedGrowths?: () => number; expectFreeAbort?: () => void };
 
 /** Makes a fresh QuickJS module with its own capped WebAssembly memory: one for each sandbox. */
 export type QuickJSFactory = () => Promise<BotModule>;
@@ -100,9 +100,16 @@ export const NO_ASYNC = 'Async functions, await and Promise are not available to
 export const NO_ON_TICK_ASYNC = `Your bot has no onTick function it can call. ${NO_ASYNC} Write function onTick(view, api) { ... } without async, at the top level of the source.`;
 /** What QuickJS says when a call of an async function finds no Promise (and for any other call of a value that is not a function). */
 const NOT_A_FUNCTION = 'TypeError: not a function';
-const ON_START_NOT_A_FUNCTION = 'TypeError: onStart is not a function';
+/** What the sorts say for a comparison that is not a function (an async one is an object here). */
+const NOT_A_COMPARISON = 'TypeError: The comparison function must be either a function or undefined';
 /** The word `async` anywhere in a source (comments included: a false alarm only adds a sentence to an error that happens anyway). */
-const ASYNC_WORD = new RegExp('(?<![\\w$])async(?![\\w$])');
+export const ASYNC_WORD = new RegExp('(?<![\\w$])async(?![\\w$])');
+/** A call of `import(` anywhere in a source. */
+export const IMPORT_CALL = new RegExp('(?<![\\w$.])import[ \\t\\n\\r]*[(]');
+/** The words added to a "not a function" error in a source that calls import() and does not mention async. */
+export const NO_IMPORT = 'import() is not available to bots.';
+/** Added to a memory forfeit when the source holds `async`: an async function is never freed here (R1.F1-2, D-24). */
+export const ASYNC_MEMORY = 'An async function is never freed in the sandbox, so a bot that makes one on every tick runs out of memory. Async functions, await and Promise are not available to bots.';
 
 /** The file name the bot's source is evaluated under, so errors name their line. */
 const BOT_FILE = 'bot.js';
@@ -177,7 +184,23 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
     }
     return false;
   }
-  function safeParse(s) { s = Str(s); return zoned(s) ? realParse(s) : NaN; }
+  /** True for the language's date-only forms (YYYY, YYYY-MM, YYYY-MM-DD, and the six-digit years with a sign), which it reads as UTC. */
+  function dateOnly(s) {
+    var n = s.length, i = 0, c = rapply(codeAt, s, [0]), y = 4;
+    if (c === 43 || c === 45) { i = 1; y = 6; }
+    for (var k = 0; k < y; k++) if (!digit(s, i + k)) return false;
+    i += y;
+    for (var part = 0; part < 2; part++) {
+      if (i === n) return true;
+      if (rapply(codeAt, s, [i]) !== 45 || !digit(s, i + 1) || !digit(s, i + 2)) return false;
+      i += 3;
+    }
+    return i === n;
+  }
+  /** The text Date itself gives (toString is toUTCString here) ends in " GMT". */
+  function gmt(s) { var n = s.length; return n > 4 && rapply(sliceS, s, [n - 4]) === ' GMT'; }
+  // A text with a zone, a date-only text (UTC by the language's rule) or Date's own text: the same in every host zone (D-4).
+  function safeParse(s) { s = Str(s); return zoned(s) || dateOnly(s) || gmt(s) ? realParse(s) : NaN; }
   /** The language's ToPrimitive with no hint, done here so a text without a zone never reaches the real constructor. */
   function toPrimitive(v) {
     var p = v[symPrim];
@@ -408,10 +431,14 @@ export class BotSandbox {
   private stackShrunk = false;
   /** True when the source holds the word `async`: a "not a function" error then says why (D-24). */
   private usesAsync = false;
+  /** True when the source calls `import(`. */
+  private usesImport = false;
+  private readonly expectFreeAbort: () => void;
 
   private constructor(qjs: BotModule, limits: SandboxLimits) {
     this.limits = limits;
     this.refused = qjs.refusedGrowths ?? (() => 0);
+    this.expectFreeAbort = qjs.expectFreeAbort ?? (() => {});
     this.rt = qjs.newRuntime();
     this.rt.setMemoryLimit(limits.memoryLimitBytes);
     this.rt.setMaxStackSize(limits.maxStackBytes);
@@ -476,6 +503,7 @@ export class BotSandbox {
     this.limit = this.limits.fuelAtLoad;
     this.fresh();
     this.usesAsync = ASYNC_WORD.test(source);
+    this.usesImport = IMPORT_CALL.test(source);
     // A growth refused while the top level runs is out of memory, even when the source caught the error (D-3, R1.3-6).
     const refusedBefore = this.refused();
     // Always a script: a source that starts with `export` or `import` is a syntax error with its line, never a module whose onTick is not global.
@@ -515,9 +543,23 @@ export class BotSandbox {
     return { ok: false, status: 'error', error: this.explained(e) };
   }
 
-  /** A "not a function" error in a source that holds `async` gets the reason a call of an async function fails here (D-24). */
+  /**
+   * A "not a function" error in a source that holds `async` gets the reason a call of an async function fails here
+   * (D-24), and in a source that calls `import(` the reason that fails. "Not a function" covers QuickJS's own words,
+   * the walkers' ("object is not a function", an async callback, R1.F1-2), `onStart`, and the sorts' comparison.
+   */
   private explained(e: BotError): BotError {
-    return this.usesAsync && (e.message === NOT_A_FUNCTION || e.message === ON_START_NOT_A_FUNCTION) ? { message: `${e.message}. ${NO_ASYNC}`, line: e.line } : e;
+    const m = e.message;
+    const notCallable = m.startsWith('TypeError: ') && (m.endsWith('not a function') || m === NOT_A_COMPARISON);
+    if (!notCallable) return e;
+    if (this.usesAsync) return { message: `${m}. ${NO_ASYNC}`, line: e.line };
+    if (this.usesImport && m === NOT_A_FUNCTION) return { message: `${m}. ${NO_IMPORT}`, line: e.line };
+    return e;
+  }
+
+  /** True when the bot's source holds the word `async` (the page adds ASYNC_MEMORY to a memory forfeit). */
+  get mentionsAsync(): boolean {
+    return this.usesAsync;
   }
 
   /** Reads a thrown value's name, message and line, with one more unit of fuel for any getter it runs. */
@@ -709,6 +751,9 @@ export class BotSandbox {
   evalForTest(code: string): { ok: true; json: string } | { ok: false; status: CallStatus; error: BotError | null } {
     this.limit = this.used + this.limits.fuelPerTick;
     this.fresh();
+    // Code run here counts as the bot's own source for the words and the free-time check (dispose).
+    this.usesAsync ||= ASYNC_WORD.test(code);
+    this.usesImport ||= IMPORT_CALL.test(code);
     const r = this.vm.evalCode(code, BOT_FILE);
     if (r.error) {
       if (this.interrupted) {
@@ -724,6 +769,8 @@ export class BotSandbox {
   }
 
   dispose(): void {
+    // Only then is QuickJS's failed check on freeing the runtime expected, and its line dropped (R1.F1-4 (4)).
+    if (this.usesAsync || this.usesImport) this.expectFreeAbort();
     try {
       this.run?.dispose();
       this.run = null;

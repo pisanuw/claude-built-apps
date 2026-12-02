@@ -44,9 +44,9 @@ Bots run in a QuickJS interpreter compiled to WebAssembly, inside a Web
 Worker, with no way to reach the page or the network.
 
 - **Time:** at least one unit of work per tick, counted by the interpreter, so
-  it is the same on every computer. A tick may get a little more than one unit,
+  it is the same on every computer. A tick gets between one and two units,
   depending on where the last tick left the counter, so leave room: a bot that
-  does close to one unit on every tick goes over on some of them. A tick that
+  does more than one unit on every tick goes over on some of them. A tick that
   goes over has its commands dropped and is counted; a bot that goes over on
   100 ticks forfeits.
 - **Memory:** 16 MB. A bot that needs more forfeits.

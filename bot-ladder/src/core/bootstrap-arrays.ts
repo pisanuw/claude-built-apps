@@ -326,7 +326,8 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
   // String.raw reads raw.length and walks it in native code, so { raw: { length: 2 ** 53 - 1 } } never returned
   // (R1.1-4, round 3; D-25). Here, as for the walkers above: length read once, every step bytecode.
   function toObject(v) { if (v === null || v === undefined) throw new TypeError('Cannot convert undefined or null to object'); return Obj(v); }
-  function raw(template) {
+  // A method, as the built-in is: no prototype, and not a constructor (R1.F1-4 (2)).
+  var raw = { raw(template) {
     var subs = arguments.length - 1, lits = toObject(toObject(template).raw), len = toLen(lits.length), R = '', i = 0;
     if (len <= 0) return R;
     for (;;) {
@@ -335,6 +336,6 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
       if (i < subs) R += toStr(arguments[i + 1]);
       i++;
     }
-  }
+  } }.raw;
   defProp(Str, 'raw', { value: raw, writable: true, enumerable: false, configurable: true });
 }`;

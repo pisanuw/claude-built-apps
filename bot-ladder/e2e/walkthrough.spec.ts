@@ -138,27 +138,32 @@ test('AC-20: when the sandbox cannot start, the viewer says so in plain words an
   await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 15_000 });
 });
 
-// The .wasm (R1.2-1), and one of the two script chunks the first module loads after it (R1.3-2), each held 17 s, past
-// the watchdog's 15 s, as a slow connection would; the starter bot against the Rusher.
+// The .wasm (R1.2-1), and one of the two script chunks the first module loads after it (R1.3-2), each held while
+// the page's clock moves 16 s on, past the watchdog's 15 s, as a slow connection would; the starter bot against the
+// Rusher. The page's timers are Playwright's clock, so no step waits on the real clock (R1.3-8 (1)).
 for (const [what, held_] of [
   ['the .wasm', '**/*.wasm'],
   ['a script chunk of the interpreter', '**/ffi-*.js'],
 ] as const) test(`AC-20 (R1.2-1, R1.3-2): a slow download of ${what} is not blamed on the bot; the match plays once it arrives`, async ({ page }) => {
+  await page.clock.install();
+  await page.goto('/');
   let held = 0;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((done) => (release = done));
   await page.route(held_, async (r) => {
     held++;
-    await new Promise((done) => setTimeout(done, 17_000));
+    await gate;
     await r.continue();
   });
-  const t0 = Date.now();
   await runBtn(page).click();
   await expect(status(page)).toHaveText('Running the match...');
+  await expect.poll(() => held).toBe(1);
   // Past the watchdog's 15 s, still waiting for the download, with Cancel and no words about the bot.
-  await page.waitForTimeout(16_000 - (Date.now() - t0));
+  await page.clock.fastForward(16_000);
   await expect(status(page)).toHaveText('Running the match...');
   await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  release();
   await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 40_000 });
-  expect(Date.now() - t0).toBeGreaterThan(17_000);
   expect(held).toBe(1);
   await expect(result(page)).toContainText(/wins|draw/);
   await expect(page.getByText('your bot ran for 15 seconds', { exact: false })).toHaveCount(0);

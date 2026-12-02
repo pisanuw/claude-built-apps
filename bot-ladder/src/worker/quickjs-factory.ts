@@ -16,13 +16,14 @@ export const INITIAL_PAGES = 256;
 /**
  * Without the Promise intrinsic (D-24), a runtime in which an async function was made, or import() called, is not
  * freed cleanly: QuickJS's own check fails in JS_FreeRuntime and the module aborts. The sandbox's dispose() takes
- * the error, and the module and its memory are the sandbox's alone, so the match is not affected; this drops that
- * one line from the console and passes every other line on.
+ * the error, and the module and its memory are the sandbox's alone, so the match is not affected. The sandbox says
+ * when the line is expected (a source that holds `async` or calls `import(`), and only then is it dropped; for any
+ * other bot it would mean a handle the host forgot to free, so it stays (R1.F1-4 (4)).
  */
 export const FREE_RUNTIME_ABORT = 'Assertion failed: list_empty(&rt->gc_obj_list)';
-export function quietPrintErr(...args: unknown[]): void {
+export function quietPrintErr(expected: boolean, ...args: unknown[]): void {
   const text = args.map(String).join(' ');
-  if (text.includes(FREE_RUNTIME_ABORT)) return;
+  if (expected && text.includes(FREE_RUNTIME_ABORT)) return;
   console.error(...args);
 }
 
@@ -42,9 +43,13 @@ export function quickjsFactory(compiled: () => Promise<WebAssembly.Module>, maxB
       }
     };
     // printErr is an Emscripten Module setting: the library passes emscriptenModule on verbatim but its type does not list it.
-    const emscriptenModule = { printErr: quietPrintErr } as unknown as NonNullable<Parameters<typeof newVariant>[1]>['emscriptenModule'];
+    let expected = false;
+    const emscriptenModule = { printErr: (...a: unknown[]) => quietPrintErr(expected, ...a) } as unknown as NonNullable<Parameters<typeof newVariant>[1]>['emscriptenModule'];
     const mod: BotModule = await newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmModule: await compiled(), wasmMemory: memory, emscriptenModule }));
     mod.refusedGrowths = () => refused;
+    mod.expectFreeAbort = () => {
+      expected = true;
+    };
     return mod;
   };
 }

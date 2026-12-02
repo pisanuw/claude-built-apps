@@ -653,17 +653,18 @@ describe('the worker runner and the worker code', () => {
       expect(order.filter((o) => o === 'module')).toHaveLength(2);
       expect(order[order.length - 1]).toBe('replay');
 
-      // The first module cannot be made (a chunk that does not load): no 'ready', and the failure in plain words.
+      // The first module cannot be made (a chunk that does not load): no 'ready', no second try, and the failure in
+      // plain words, even when a second try would work (R1.F1-4 (3)).
       const noChunk: RunAnswer[] = [];
       let tries = 0;
       const chunkFails: typeof factory = () => (tries++ === 0 ? Promise.reject(new Error('Failed to fetch dynamically imported module')) : factory());
       await handleRun(async () => {}, chunkFails, req, (a) => noChunk.push(a));
-      expect(noChunk.some((a) => a.type === 'ready')).toBe(false);
-      expect(noChunk[noChunk.length - 1].type).toBe('replay');
+      expect(noChunk).toEqual([{ type: 'failed', message: 'The sandbox could not run the match: Failed to fetch dynamically imported module' }]);
+      expect(tries).toBe(1);
 
       const posted: RunAnswer[] = [];
       const broken: typeof factory = () => Promise.reject(new Error('The interpreter could not be loaded (HTTP 404).'));
-      await handleRun(() => Promise.reject(new Error('no')), broken, req, (a) => posted.push(a));
+      await handleRun(() => Promise.reject(new Error('The interpreter could not be loaded (HTTP 404).')), broken, req, (a) => posted.push(a));
       expect(posted).toEqual([{ type: 'failed', message: 'The sandbox could not run the match: The interpreter could not be loaded (HTTP 404).' }]);
     });
   });
