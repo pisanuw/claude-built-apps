@@ -149,10 +149,21 @@ describe('AC-10: what a bot can reach', () => {
   });
 
   it('treats an answer over the host cap as an error, with the commands discarded', async () => {
-    const sb = await sandbox(`var long = ${built("x", MAX_ANSWER_CHARS)}; function onTick(v, api) { api.move(long); }`);
-    const r = sb.tick('{}');
+    // Many commands, each of short arguments: a long text or an object is no longer kept in a command (R3a.1-7, below).
+    const loaded = BotSandbox.load(await factory(), 'function onTick(v, api) { for (var i = 0; i < 12000; i++) api.move(-1e-300, -1e-300, -1e-300); }', { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelPerTick: 1000 } });
+    if (!loaded.ok) throw new Error(JSON.stringify(loaded));
+    const r = loaded.sandbox.tick('{}');
     expect(r.status).toBe('error');
     expect(r.commands).toEqual([]);
+    loaded.sandbox.dispose();
+  });
+
+  it('R3a.1-7: a command keeps numbers, booleans, null and texts of 64 characters or fewer; anything else is null, never walked', async () => {
+    const sb = await sandbox(`var long = ${built("x", 65)}, n = 0, o = { toJSON: function () { n++; return 1; } };
+function onTick(v, api) { api.move(1, true, null); api.build(2, "barracks", 3, 4); api.move(o, long, undefined, function () {}); api.train(n, long.slice(1)); }`);
+    const r = sb.tick('{}');
+    expect(r.status).toBe('ok');
+    expect(r.commands).toEqual([['move', 1, true, null], ['build', 2, 'barracks', 3, 4], ['move', null, null, null, null], ['train', 0, 'x'.repeat(64)]]);
     sb.dispose();
   });
 });
@@ -983,14 +994,16 @@ describe('code review, milestone 1, round 3', () => {
   });
 
   describe('R1.1-8 (reopened): nothing thrown is copied out whole', () => {
-    it('a thrown symbol or function has fixed words, through a command\'s toJSON and from onTick itself', async () => {
+    // Since R3a.1-7 a command keeps no object, so a toJSON is reached only through api.log (which catches what it
+    // throws) or the bot's own JSON.stringify: these throw from onTick and from a toJSON inside it.
+    it('a thrown symbol or function has fixed words, through a toJSON and from onTick itself', async () => {
       // 300,000 characters: Symbol is charged for its description since R3a.1-1, and 1 MB is over the load's fuel.
-      const sb = await sandbox('var S = Symbol(' + built('x', 300000) + '); var o = { toJSON: function () { throw S; } }, p = { toJSON: function () { throw function f() { return "y".repeat(10); }; } };\nfunction onTick(view, api) { if (view.k === 0) api.move(o, 1, 1); if (view.k === 1) api.move(p, 1, 1); if (view.k === 2) throw S; if (view.k === 3) throw onTick; }');
+      const sb = await sandbox('var S = Symbol(' + built('x', 300000) + '); var o = { toJSON: function () { throw S; } }, p = { toJSON: function () { throw function f() { return "y".repeat(10); }; } };\nfunction onTick(view, api) { if (view.k === 0) JSON.stringify(o); if (view.k === 1) JSON.stringify(p); if (view.k === 2) throw S; if (view.k === 3) throw onTick; }');
       expect([0, 1, 2, 3].map((k) => sb.tick(JSON.stringify({ k })).error?.message)).toEqual(['The bot threw a symbol', 'The bot threw a function', 'The bot threw a symbol', 'The bot threw a function']);
       sb.dispose();
     });
-    it('the nearest cases that held: a string, a number, a boolean and undefined are named, by both readers', async () => {
-      const sb = await sandbox('var v = ["s", 3, true, undefined]; function onTick(view, api) { var t = v[view.k]; if (view.json) api.move({ toJSON: function () { throw t; } }, 1, 1); else throw t; }');
+    it('the nearest cases that held: a string, a number, a boolean and undefined are named, by both routes', async () => {
+      const sb = await sandbox('var v = ["s", 3, true, undefined]; function onTick(view, api) { var t = v[view.k]; if (view.json) JSON.stringify({ toJSON: function () { throw t; } }); else throw t; }');
       const want = ['The bot threw "s"', 'The bot threw 3', 'The bot threw true', 'The bot threw undefined'];
       for (const json of [0, 1]) expect([0, 1, 2, 3].map((k) => sb.tick(JSON.stringify({ k, json })).error?.message)).toEqual(want);
       sb.dispose();

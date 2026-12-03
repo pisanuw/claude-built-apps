@@ -1,5 +1,5 @@
 {
- "about": "Every native function a bot can reach after the bootstrap (test/m3-core.test.ts walks globalThis, every value and accessor, their prototypes, and the prototypes reached only through an instance), each on one list with the reason it needs no charge. A native function on no list fails the test (R3a.1-1, D-53). Paths are the walk's first name for each function.",
+ "about": "Every native function a bot can reach after the bootstrap (test/m3-core.test.ts walks globalThis, every value and accessor, their prototypes, and the prototypes reached only through an instance), each on one list with the reason it needs no charge. A native function on no list fails the test (R3a.1-1, D-53). Paths are the walk's first name for each function. \"engine\" is the second list (R3a.2-1): where the engine itself calls an intrinsic that no walk reaches, and how the bootstrap keeps that call from doing work no charge sees; each names rows of test/m3-core.test.ts that must end \"fuel\". It is read from QuickJS's own calls of an intrinsic (ctx->regexp_ctor, the built-in exec, js_object_toString, and the species defaults), not found by a walk.",
  "lists": {
   "bootstrap": {
    "means": "the bootstrap's own JavaScript behind a native-looking face",
@@ -13,7 +13,7 @@
    ]
   },
   "stepped": {
-   "means": "work in steps the interrupt counter sees (a call, the bot's own code, or the regular-expression engine's polls)",
+   "means": "work in steps the interrupt counter sees (a call, or the bot's own code)",
    "groups": [
     {
      "why": "Steps an iterator by calls of its next method (and a callback), each call a poll of the interrupt counter: measured, 10 units for 100,000 steps of a native next (drop), so a long loop is stopped by the fuel.",
@@ -46,15 +46,6 @@
       "globalThis.Set.groupBy",
       "globalThis.WeakMap",
       "globalThis.WeakSet"
-     ]
-    },
-    {
-     "why": "A regular expression's matching, which the engine polls as it backtracks; each match is made by exec, which the bootstrap charges by the text scanned and copied.",
-     "paths": [
-      "%RegExpStringIterator%.__proto__.next",
-      "globalThis.RegExp.prototype.[Symbol.matchAll]",
-      "globalThis.RegExp.prototype.[Symbol.search]",
-      "globalThis.RegExp.prototype.test"
      ]
     },
     {
@@ -92,12 +83,10 @@
      "paths": [
       "%Revocable%.revoke",
       "globalThis.Array.[Symbol.species]<get>",
-      "globalThis.Array.isArray",
       "globalThis.Array.prototype.at",
       "globalThis.Array.prototype.entries",
       "globalThis.Array.prototype.keys",
       "globalThis.Array.prototype.pop",
-      "globalThis.Array.prototype.toString",
       "globalThis.Array.prototype.values",
       "globalThis.ArrayBuffer.isView",
       "globalThis.ArrayBuffer.prototype.byteLength<get>",
@@ -256,7 +245,7 @@
      ]
     },
     {
-     "why": "One key defined, read or deleted on one object (a length made shorter frees what fueled code made, each element once).",
+     "why": "One key defined, read or deleted on one object (a length made shorter frees what fueled code made, each element once; a long text key is made an atom, as o[s] does, CR-10; a Proxy's trap is the bot's own code).",
      "paths": [
       "globalThis.Object.defineProperty",
       "globalThis.Object.getOwnPropertyDescriptor",
@@ -291,12 +280,6 @@
      ]
     },
     {
-     "why": "Reads source and flags through their getters (source is charged by its length) and joins them.",
-     "paths": [
-      "globalThis.RegExp.prototype.toString"
-     ]
-    },
-    {
      "why": "Frees what the bot's own fueled calls added, each entry once.",
      "paths": [
       "globalThis.Map.prototype.clear",
@@ -309,7 +292,7 @@
    "means": "the same work as an operator, which no wrapper can charge: CR-10's time rule on the hub covers it (D-53)",
    "groups": [
     {
-     "why": "A backtrace from every frame, as a throw in the engine builds one, and the message turned into text (R1.F1-3; 0.45 us a frame).",
+     "why": "A backtrace from every frame, as a throw in the engine builds one, with each frame's function name copied into it (R3a.2-4 (2): a frame whose function has a 1 MB name copies 1 MB), and the message turned into text (R1.F1-3; 0.45 us a frame of a short name). The operator null.x, caught, builds the same backtrace.",
      "paths": [
       "globalThis.Error",
       "globalThis.EvalError",
@@ -385,5 +368,76 @@
     }
    ]
   }
- }
+ },
+ "engine": [
+  {
+   "intrinsic": "%RegExp%, SpeciesConstructor's default",
+   "by": "RegExp.prototype[Symbol.split] and [Symbol.matchAll], when constructor is undefined, has no species, or the species is undefined",
+   "how": "Both are written in JavaScript (D-61): the species is read there, once each, and its default is RegExp as a bot sees it, which charges the compile of the pattern and the flags.",
+   "rows": [
+    "matchAll with no constructor",
+    "split with no constructor",
+    "a text split by a RegExp with no constructor",
+    "split with RegExp.prototype.constructor deleted",
+    "split with RegExp[Symbol.species] undefined"
+   ]
+  },
+  {
+   "intrinsic": "RegExpBuiltinExec, the built-in exec",
+   "by": "RegExpExec, when an object's exec is not callable: test, [Symbol.search], [Symbol.match], [Symbol.replace], [Symbol.split] and the RegExp String Iterator's next",
+   "how": "All of them are written in JavaScript over a RegExpExec of the bootstrap's, which falls back to the charged exec.",
+   "rows": [
+    "test with exec not callable",
+    "search with exec not callable",
+    "match with exec not callable",
+    "replace with exec not callable",
+    "split with RegExp.prototype.exec not callable",
+    "matchAll with RegExp.prototype.exec not callable"
+   ]
+  },
+  {
+   "intrinsic": "%Object.prototype.toString%",
+   "by": "Array.prototype.toString (and %TypedArray%.prototype.toString, the same function), when join is not callable",
+   "how": "Written in JavaScript: it calls the charged Object.prototype.toString.",
+   "rows": [
+    "Array.prototype.toString with no join (the fallback)",
+    "Array.prototype.toString with join not callable",
+    "%TypedArray%.prototype.toString with join not callable"
+   ]
+  },
+  {
+   "intrinsic": "%ArrayBuffer%, the species default",
+   "by": "ArrayBuffer.prototype.slice (and SharedArrayBuffer's), when the species is undefined",
+   "how": "The bytes copied are known from the numbers, and charged before the call, whatever constructor makes the new buffer.",
+   "rows": [
+    "ArrayBuffer.prototype.slice with no constructor"
+   ]
+  },
+  {
+   "intrinsic": "the typed array constructors, TypedArraySpeciesCreate's default",
+   "by": "%TypedArray%.prototype.slice, filter, map and subarray",
+   "how": "Each wrapper spends for the most elements it can walk before the call, and slice and filter for converting each too (another element type); subarray copies nothing.",
+   "rows": [
+    "a typed array's slice, filter and map with no constructor",
+    "slice to another element type, a species (one call)"
+   ]
+  },
+  {
+   "intrinsic": "%Array%, ArraySpeciesCreate's default",
+   "by": "Array.prototype's methods that make an array",
+   "how": "They are JavaScript (bootstrap-arrays.ts, D-23): every element is a step of fuel.",
+   "rows": [
+    "an array's slice with no constructor"
+   ]
+  },
+  {
+   "intrinsic": "IsArray through a chain of Proxies",
+   "by": "Array.isArray, Object.prototype.toString and JSON.stringify",
+   "how": "The Proxy constructor records each chain's length; Array.isArray and Object.prototype.toString are wrapped, and the bootstrap's own IsArray, which JSON's visitor uses, charge it before.",
+   "rows": [
+    "Array.isArray of a chain of 1,000 Proxies",
+    "Object.prototype.toString of the chain"
+   ]
+  }
+ ]
 }

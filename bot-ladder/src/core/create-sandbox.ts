@@ -58,7 +58,10 @@ export function createSandbox(interpreter: Interpreter, maxBytes: number = RULES
     let expected = false;
     const emscriptenModule = { printErr: (...a: unknown[]) => quietPrintErr(expected, ...a) } as unknown as NonNullable<Parameters<typeof newVariant>[1]>['emscriptenModule'];
     const mod: BotModule = await newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmModule: await compiled(), wasmMemory: memory, emscriptenModule }));
-    mod.memoryMaxBytes = maximum << 16;
+    // The memory itself, so a test reads its maximum by growing it (R3a.1-6); the number in bytes beside it, without a
+    // 32-bit shift (a maximum of 2 GB or more would be negative).
+    mod.memory = memory;
+    mod.memoryMaxBytes = maximum * 65536;
     mod.refusedGrowths = () => refused;
     mod.expectFreeAbort = () => {
       expected = true;

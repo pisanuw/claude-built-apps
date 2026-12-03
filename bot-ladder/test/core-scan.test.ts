@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import * as core from '../src/core/index.ts';
 
@@ -41,6 +42,30 @@ export function codeOnly(src: string, keepStrings = false): string {
 }
 
 const CORE = files('src/core').filter((f) => f.endsWith('.ts'));
+
+/**
+ * Every module a source loads with a value: an import or export from it that is not type-only, a dynamic import and a
+ * require; `spec` is null when the module's name is not a literal (R3a.2-4 (1)).
+ */
+function moduleUses(src: string): { spec: string | null }[] {
+  const out: { spec: string | null }[] = [];
+  const literal = (e: ts.Expression | undefined) => (e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : null);
+  const visit = (n: ts.Node): void => {
+    if (ts.isImportDeclaration(n)) {
+      const c = n.importClause;
+      const typeOnly = !!c && (c.isTypeOnly || (!c.name && !!c.namedBindings && ts.isNamedImports(c.namedBindings) && c.namedBindings.elements.length > 0 && c.namedBindings.elements.every((e) => e.isTypeOnly)));
+      if (!typeOnly) out.push({ spec: literal(n.moduleSpecifier) });
+    } else if (ts.isExportDeclaration(n) && n.moduleSpecifier) {
+      const typeOnly = n.isTypeOnly || (!!n.exportClause && ts.isNamedExports(n.exportClause) && n.exportClause.elements.length > 0 && n.exportClause.elements.every((e) => e.isTypeOnly));
+      if (!typeOnly) out.push({ spec: literal(n.moduleSpecifier) });
+    } else if (ts.isCallExpression(n) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === 'require'))) {
+      out.push({ spec: literal(n.arguments[0]) });
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(ts.createSourceFile('x.ts', src, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS));
+  return out;
+}
 
 describe('AC-7: the core is pure', () => {
   it('finds the files', () => {
@@ -122,19 +147,31 @@ describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', (
     expect(CONTEXT.test(codeOnly('qjs.newRuntime().newContext({})'))).toBe(true);
   });
 
-  it('R3a.1-6: in shipped code, only create-sandbox.ts takes a value from the QuickJS library, and only the two loaders take the build', () => {
+  it('R3a.1-6, R3a.2-4 (1): in shipped code, only create-sandbox.ts takes a value from the QuickJS library, and only the two loaders take the build', () => {
     // An import is the one way to reach the library's makers, whatever the call looks like after it (an alias,
-    // a namespace and a bracket, Manager's observation); a type-only import brings in nothing that runs.
+    // a namespace and a bracket, Manager's observation); a type-only import brings in nothing that runs. The file is
+    // read as a syntax tree, so a comment, a template literal or a computed name is seen for what it is (R3a.2-4 (1)).
     const shipped = sources().filter((f) => f.startsWith('src' + path.sep) || f.startsWith(path.join('..', 'bot-ladder-worker', 'src')));
-    const IMPORTS = /\b(?:import|export)\s+(type\s+)?([^;]*?)\s+from\s+['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]|\brequire\s*\(\s*['"]([^'"]+)['"]/g;
-    const valueImports = (src: string, lib: RegExp) => [...src.matchAll(IMPORTS)].filter((m) => lib.test(m[3] ?? m[4] ?? m[5] ?? '') && !(m[1] || /^\{\s*(type\s+[\w$]+\s*,?\s*)+\}$/.test(m[2] ?? '')));
     const LIB = /^quickjs-emscripten/;
     const BUILD = /^@jitl\/quickjs/;
+    const valueImports = (src: string, lib: RegExp) => moduleUses(src).filter((u) => u.spec === null || lib.test(u.spec));
     expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), LIB).length > 0)).toEqual([path.join('src', 'core', 'create-sandbox.ts')]);
     expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), BUILD).length > 0).sort()).toEqual([path.join('src', 'worker', 'quickjs-browser.ts'), path.join('src', 'worker', 'quickjs-node.ts')]);
-    // The rule sees each form: an alias, a namespace, a dynamic import and a require; a type-only import passes.
-    for (const form of ["import { newQuickJSWASMModuleFromVariant as make } from 'quickjs-emscripten-core';", "import * as Q from 'quickjs-emscripten-core';", "const Q = await import('quickjs-emscripten-core');", "const Q = require('quickjs-emscripten');"]) expect(valueImports(form, LIB), form).toHaveLength(1);
-    for (const form of ["import type { QuickJSWASMModule } from 'quickjs-emscripten-core';", "import { type QuickJSContext } from 'quickjs-emscripten-core';"]) expect(valueImports(form, LIB), form).toHaveLength(0);
+    // No shipped file loads a module whose name is not written out (import(name), require(name)): its name is unknown.
+    expect(shipped.filter((f) => moduleUses(fs.readFileSync(f, 'utf8')).some((u) => u.spec === null))).toEqual([]);
+    // The rule sees each form: an alias, a namespace, a dynamic import, a require, a template literal, a comment
+    // inside the call, and a name that is computed; a type-only import passes.
+    for (const form of [
+      "import { newQuickJSWASMModuleFromVariant as make } from 'quickjs-emscripten-core';",
+      "import * as Q from 'quickjs-emscripten-core';",
+      "const Q = await import('quickjs-emscripten-core');",
+      "const Q = require('quickjs-emscripten');",
+      'const Q = await import(`quickjs-emscripten-core`);',
+      "const Q = await import(/* x */ 'quickjs-emscripten-core');",
+      'const n = "quickjs-emscripten-core"; const Q = await import(n);',
+      "export { newVariant } from 'quickjs-emscripten-core';",
+    ]) expect(valueImports(form, LIB), form).toHaveLength(1);
+    for (const form of ["import type { QuickJSWASMModule } from 'quickjs-emscripten-core';", "import { type QuickJSContext } from 'quickjs-emscripten-core';", "export type { QuickJSContext } from 'quickjs-emscripten-core';", "const s = 'import(\"quickjs-emscripten-core\")'; // import('quickjs-emscripten-core')"]) expect(valueImports(form, LIB), form).toHaveLength(0);
     expect(CONTEXT.test(codeOnly('const r = mod.evalCode(source);'))).toBe(true);
   });
 

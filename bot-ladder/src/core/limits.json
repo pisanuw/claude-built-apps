@@ -6,6 +6,7 @@
     "comparisonsPerStep": 16,
     "jsonCharsPerStep": 1,
     "stepsPerItem": 3,
-    "bytesPerStep": 256
+    "bytesPerStep": 256,
+    "conversionsPerStep": 2
   }
 }

@@ -4,15 +4,15 @@
  * - `runOnUnits`: a call that ran this many units past its tick's fuel forfeits at once (R1.F1-1, D-50);
  * - `nativeFuel`: what a native built-in is charged, in steps of an empty loop (about 12 ns each in Node at full
  *   CPU, 5,000 to a unit of fuel), for the work the interpreter's interrupt counter does not see (D-49, D-53):
- *   characters produced or read, character comparisons of a search, characters of JSON, items listed, and bytes
- *   allocated or copied. Each was measured against the native time in one process (D-55).
+ *   characters produced or read, character comparisons of a search, characters of JSON, items listed, bytes
+ *   allocated or copied, and elements of a typed array converted to another element type (D-61). Each was measured against the native time in one process (D-55).
  */
 import limitsJson from './limits.json' with { type: 'json' };
 
 export interface Limits {
   version: number;
   runOnUnits: number;
-  nativeFuel: { charsPerStep: number; comparisonsPerStep: number; jsonCharsPerStep: number; stepsPerItem: number; bytesPerStep: number };
+  nativeFuel: { charsPerStep: number; comparisonsPerStep: number; jsonCharsPerStep: number; stepsPerItem: number; bytesPerStep: number; conversionsPerStep: number };
 }
 
 export const LIMITS: Limits = limitsJson as Limits;

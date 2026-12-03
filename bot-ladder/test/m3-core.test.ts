@@ -172,9 +172,16 @@ describe('AC-90: the factory\'s cap holds for what the interpreter does not coun
     let compiled = 0;
     const node = quickjsForNode();
     const mod = await node();
-    // R3a.1-6: the maximum itself, read from the module.
+    // R3a.1-6 (reopened): the memory itself, read by growing it: to its maximum it grows, one page past it it does not.
     expect(mod.memoryMaxBytes).toBe(RULES.sandboxMemoryMaxBytes);
-    expect((await quickjsForNode(32 * 1048576)()).memoryMaxBytes).toBe(32 * 1048576);
+    for (const [m, bytes] of [[mod, RULES.sandboxMemoryMaxBytes], [await quickjsForNode(32 * 1048576)(), 32 * 1048576]] as const) {
+      const memory = m.memory as WebAssembly.Memory;
+      const pages = (n: number) => n >>> 16;
+      expect(() => memory.grow(pages(bytes) - pages(memory.buffer.byteLength) + 1), `${bytes}: one page past the maximum`).toThrow(RangeError);
+      expect(memory.grow(pages(bytes) - pages(memory.buffer.byteLength))).toBeGreaterThan(0);
+      expect(memory.buffer.byteLength).toBe(bytes);
+      expect(() => memory.grow(1)).toThrow(RangeError);
+    }
     const variant = (await import('@jitl/quickjs-wasmfile-release-sync')).default;
     const wasm = await WebAssembly.compile(fs.readFileSync(new URL('../node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm', import.meta.url)));
     const make = createSandbox({ variant, compiled: async () => (compiled++, wasm) }, RULES.sandboxMemoryMaxBytes);
@@ -198,6 +205,12 @@ describe('AC-90: the factory\'s cap holds for what the interpreter does not coun
     const at32 = await ticksTo(32 * 1048576);
     expect(at16).toBeLessThan(400);
     expect(at32).toBeGreaterThan(at16 + 30);
+    // The absolute case (R3a.1-6 reopened): each tick keeps 256 KB of text more, so at 16 MB the bot is stopped while
+    // it holds between 6 MB and 16 MB of text, and at 32 MB between 17 MB and 32 MB.
+    expect(at16).toBeGreaterThan(24);
+    expect(at16).toBeLessThan(64);
+    expect(at32).toBeGreaterThan(70);
+    expect(at32).toBeLessThan(128);
   }, 120_000);
 });
 
@@ -410,6 +423,156 @@ describe('R3a.1-2: each wrapper reads each argument once and hands the native me
     expect((await tick(`${T}var so = new String(t);\nfunction onTick() { for (var q = 0; q < 100; q++) JSON.stringify(so); }`)).status).toBe('fuel');
     expect((await tick(`${T}function onTick() { for (var q = 0; q < 100; q++) JSON.stringify({ a: 1 }, function (k, v) { return k === "a" ? new String(t) : v; }); }`)).status).toBe('fuel');
     expect((await tick('function onTick() { JSON.stringify([new String("ab"), new Number(3)]); }')).status).toBe('ok');
+  });
+});
+
+// Round 3 of milestone 3a's fixes (D-61): code review round 2 (R3a.2-1 to R3a.2-4, R3a.1-6) and Manager's re-check of
+// AC-89 at a762aee. Each row on a large input is over the tick's fuel; the same call on a small input, which the old
+// code got right too, is not.
+describe('R3a.2-1, R3a.2-2 and Manager\'s re-check: native work by routes the walk cannot see is charged too', () => {
+  const SETUPS3: Record<string, string> = {
+    big: 'var big = "x"; for (var i = 0; i < 20; i++) big = big + big; big.charCodeAt(0);',
+    wide: 'var wide = {}; for (var k = 0; k < 60000; k++) wide["k" + k] = k;',
+    hidden: 'var hidden = {}; for (var h = 0; h < 30000; h++) Object.defineProperty(hidden, "h" + h, { value: h });',
+    syms: 'var syms = {}; for (var y = 0; y < 30000; y++) syms[Symbol()] = y;',
+    noCtor: 'var noCtor = new RegExp("a".padEnd(200000, "a")); noCtor.constructor = undefined;',
+    reNoProtoCtor: 'var reNoProtoCtor = new RegExp("a".padEnd(200000, "a")); delete RegExp.prototype.constructor;',
+    reNoSpecies: 'var reNoSpecies = new RegExp("a".padEnd(200000, "a")); Object.defineProperty(RegExp, Symbol.species, { value: undefined });',
+    tagged: 'var tagged = { [Symbol.toStringTag]: "t".padEnd(300000, "t") };',
+    tagJoin: 'var tagJoin = { join: 0, [Symbol.toStringTag]: "t".padEnd(300000, "t") };',
+    bigName: 'var bigName = function () {}; Object.defineProperty(bigName, "name", { value: "n".padEnd(300000, "n") });',
+    keys3k: 'var keys3k = []; for (var k3 = 0; k3 < 3000; k3++) keys3k[k3] = "k" + k3;',
+    thrower: 'function thrower() { var n = 0; return function () { if (++n > 3) throw 0; return big; }; }',
+    liarRe: 'function liarRe() { var n = 0, re = /y/g; re.exec = function () { n++; if (n === 1) { var r = ["y"]; r.index = big.length - 1; return r; } return n === 2 ? { get length() { throw 0; } } : null; }; return re; }',
+    f64: 'var f64 = new Float64Array(500000);',
+    u8c: 'var u8c = new Uint8ClampedArray(500000);',
+    f64s: 'var f64s = new Float64Array(500000); f64s.constructor = { [Symbol.species]: Uint8ClampedArray };',
+    liar: 'var liarN = 0; Math.trunc = Math.floor = Math.min = Math.max = function () { return { valueOf: function () { return liarN++ < 4 ? 0 : 4000000; } }; }; Reflect.set = function () { return true; }; var liar = 0;',
+    longFlags: 'var longFlags = { [Symbol.match]: true, flags: big };',
+    emptyKeys: 'var emptyKeys = new Proxy(wide, { ownKeys: function () { return []; } });',
+    noExec: 'var noExec = /y/; noExec.exec = 0;',
+    noExecAll: 'RegExp.prototype.exec = 0; var noExecAll = /y/g;',
+    gmtText: 'var gmtText = big + " GMT";',
+    chain: 'var chain = []; for (var c = 0; c < 1000; c++) chain = new Proxy(chain, {});',
+    a16: 'var a16 = "a"; for (var i = 0; i < 14; i++) a16 = a16 + a16; a16.charCodeAt(0); var br = /(a+)\\1b/;',
+  };
+  // A setup another names comes first (emptyKeys needs wide, thrower and liarRe big).
+  const NEEDS: Record<string, string[]> = { emptyKeys: ['wide'], thrower: ['big'], liarRe: ['big'], longFlags: ['big'], gmtText: ['big'] };
+  const setup3 = (code: string) => {
+    const names = Object.keys(SETUPS3).filter((k) => new RegExp(`\\b${k}\\b`).test(code));
+    const all = [...new Set(names.flatMap((n) => [...(NEEDS[n] ?? []), n]))];
+    return Object.keys(SETUPS3).filter((k) => all.includes(k)).map((k) => SETUPS3[k]).join('\n');
+  };
+  // One call each (the loop's other turns do nothing), so the loop's own steps are not what stops it, except the Proxy
+  // chain's, whose charge is under a unit a call.
+  const ROWS3: [string, string, string][] = [
+    // R3a.2-1: the species default, the toString fallback, inputs the charge did not measure, a throw after the work.
+    ['matchAll with no constructor', '(q === 0 ? noCtor[Symbol.matchAll]("") : 0)', '(function () { var r = /a/g; r.constructor = undefined; return [...r[Symbol.matchAll]("aa")].length; })()'],
+    ['split with no constructor', '(q === 0 ? noCtor[Symbol.split]("") : 0)', '(function () { var r = /,/; r.constructor = undefined; return "a,b".split(r); })()'],
+    ['a text split by a RegExp with no constructor', '(q === 0 ? "".split(noCtor) : 0)', '"a,b".split(/,/)'],
+    ['split with RegExp.prototype.constructor deleted', '(q === 0 ? reNoProtoCtor[Symbol.split]("") : 0)', '"a,b".split(/,/)'],
+    ['split with RegExp[Symbol.species] undefined', '(q === 0 ? reNoSpecies[Symbol.split]("") : 0)', '"a,b".split(/,/)'],
+    ['RegExp.prototype.toString of a plain object', '(q === 0 ? RegExp.prototype.toString.call({ source: big, flags: "" }) : 0)', 'RegExp.prototype.toString.call({ source: "a", flags: "g" })'],
+    ['Array.prototype.toString with no join (the fallback)', '(q === 0 ? Array.prototype.toString.call(tagged) : 0)', 'Array.prototype.toString.call({})'],
+    ['Array.prototype.toString with join not callable', '(q === 0 ? Array.prototype.toString.call(tagJoin) : 0)', 'Array.prototype.toString.call({ join: 0 })'],
+    ['%TypedArray%.prototype.toString with join not callable', '(q === 0 ? Int8Array.prototype.toString.call(tagJoin) : 0)', 'new Int8Array(2).toString()'],
+    ['bind of a function with a long name', '(q === 0 ? bigName.bind(null) : 0)', 'Math.max.bind(null)'],
+    ['JSON.stringify with a replacer list of 3,000 keys (one call)', '(q === 0 ? JSON.stringify([{}, {}, {}], keys3k) : 0)', 'JSON.stringify({ a: 1, b: 2 }, ["b"])'],
+    ['replaceAll with a function that throws after three long texts', '(q === 0 ? (function () { try { "xxxx".replaceAll("x", thrower()); } catch (e) {} })() : 0)', '"xx".replaceAll("x", function () { return "y"; })'],
+    ['[Symbol.replace] with its own exec, then a throw', '(q === 0 ? (function () { try { liarRe()[Symbol.replace](big, "y"); } catch (e) {} })() : 0)', '/b/[Symbol.replace]("abc", "y")'],
+    ['a typed array from one of another element type (one call)', '(q === 0 ? new Uint8ClampedArray(f64) : 0)', 'new Uint8ClampedArray(new Float64Array(3))'],
+    ['set from another element type (one call)', '(q === 0 ? u8c.set(f64) : 0)', 'new Uint8ClampedArray(3).set(new Float64Array(3))'],
+    ['slice to another element type, a species (one call)', '(q === 0 ? f64s.slice() : 0)', 'new Float64Array(3).slice()'],
+    // R3a.2-2: Math's functions and Reflect.set replaced by liars; the wrappers call none of them.
+    ['repeat, with Math\'s functions replaced by liars', '(q === 0 ? (liar, "x".repeat(4000000)) : 0)', '(liar, "ab".repeat(3))'],
+    ['padStart, the same', '(q === 0 ? (liar, "x".padStart(4000000)) : 0)', '(liar, "x".padStart(3))'],
+    ['new ArrayBuffer, the same', '(q === 0 ? (liar, new ArrayBuffer(8388608)) : 0)', '(liar, new ArrayBuffer(8))'],
+    // Manager's re-check at a762aee.
+    ['replaceAll with a pattern of long flags (point 1)', '(q === 0 ? (function () { try { "a".replaceAll(longFlags, "b"); } catch (e) {} })() : 0)', '"aXa".replaceAll({ [Symbol.match]: true, flags: "g", toString: function () { return "X"; } }, "b")'],
+    ['matchAll with a pattern of long flags (point 1)', '(q === 0 ? (function () { try { "a".matchAll(longFlags); } catch (e) {} })() : 0)', '[..."aXa".matchAll(/a/g)].length'],
+    ['normalize with a long form (point 2)', '(q === 0 ? (function () { try { "a".normalize(big); } catch (e) {} })() : 0)', '"a".normalize("NFC")'],
+    ['RegExp with long flags (point 3)', '(q === 0 ? (function () { try { new RegExp("a", big); } catch (e) {} })() : 0)', 'new RegExp("a", "g")'],
+    ['compile with long flags (point 3)', '(q === 0 ? (function () { try { /a/.compile("a", big); } catch (e) {} })() : 0)', '/a/.compile("a", "g")'],
+    ['Object.keys of 30,000 keys not enumerable (point 4)', '(q === 0 ? Object.keys(hidden) : 0)', 'Object.keys({ a: 1 })'],
+    ['Object.values of them', '(q === 0 ? Object.values(hidden) : 0)', 'Object.values({ a: 1 })'],
+    ['Object.entries of them', '(q === 0 ? Object.entries(hidden) : 0)', 'Object.entries({ a: 1 })'],
+    ['JSON.stringify of them', '(q === 0 ? JSON.stringify(hidden) : 0)', 'JSON.stringify({ a: 1 })'],
+    ['getOwnPropertySymbols of 60,000 text keys', '(q === 0 ? Object.getOwnPropertySymbols(wide) : 0)', 'Object.getOwnPropertySymbols({ [Symbol.iterator]: 1 })'],
+    ['getOwnPropertyNames of 30,000 symbol keys', '(q === 0 ? Object.getOwnPropertyNames(syms) : 0)', 'Object.getOwnPropertyNames({ a: 1 })'],
+    ['Object.keys of 30,000 symbol keys', '(q === 0 ? Object.keys(syms) : 0)', 'Object.keys({ [Symbol()]: 1, a: 2 })'],
+    ['a Proxy whose key list leaves out the target\'s 60,000 keys', '(q === 0 ? Reflect.ownKeys(emptyKeys) : 0)', 'Reflect.ownKeys(new Proxy({ a: 1 }, { ownKeys: function () { return []; } }))'],
+    ['JSON.parse with a reviver that adds the object of hidden keys', '(q === 0 ? JSON.parse("{\\"a\\":1,\\"b\\":2}", function (k, v) { if (k === "a") this.b = hidden; return v; }) : 0)', 'JSON.parse("[1]", function (k, v) { return v; })'],
+    // Found in this round: exec not callable, a long date text, a Proxy chain, a backreference.
+    ['test with exec not callable', '(q === 0 ? noExec.test(big) : 0)', '(function () { var r = /b/; r.exec = 0; return r.test("abc"); })()'],
+    ['search with exec not callable', '(q === 0 ? big.search(noExec) : 0)', '(function () { var r = /b/; r.exec = 0; return "abc".search(r); })()'],
+    ['match with exec not callable', '(q === 0 ? big.match(noExec) : 0)', '(function () { var r = /b/; r.exec = 0; return "abc".match(r).index; })()'],
+    ['replace with exec not callable', '(q === 0 ? big.replace(noExec, "z") : 0)', '(function () { var r = /b/; r.exec = 0; return "abc".replace(r, "z"); })()'],
+    ['split with RegExp.prototype.exec not callable', '(q === 0 ? big.split(noExecAll) : 0)', '"a,b".split(/,/)'],
+    ['matchAll with RegExp.prototype.exec not callable', '(q === 0 ? [...big.matchAll(noExecAll)] : 0)', '[..."aa".matchAll(/a/g)].length'],
+    ['Date.parse of a long text', '(q === 0 ? Date.parse(gmtText) : 0)', 'Date.parse("Thu, 01 Jan 1970 00:00:00 GMT")'],
+    ['Array.isArray of a chain of 1,000 Proxies', 'Array.isArray(chain)', 'Array.isArray(new Proxy([], {}))'],
+    ['Object.prototype.toString of the chain', 'Object.prototype.toString.call(chain)', 'Object.prototype.toString.call(new Proxy([], {}))'],
+    ['a backreference over 16,384 characters (one call)', '(q === 0 ? br.test(a16) : 0)', '/(a)\\1/.test("aa")'],
+  ];
+  for (const [name, large, small] of ROWS3) {
+    it(`${name}: over the fuel on a large input, ok on a small one`, async () => {
+      const l = BotSandbox.load(await factory(), `${setup3(large + small)}\nfunction onTick(v, api) { if (v.big) { for (var q = 0; q < 1000; q++) ${large}; } else { ${small}; } api.move(1, 1, 1); }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000 } });
+      if (!l.ok) throw new Error(JSON.stringify(l));
+      const smallR = l.sandbox.tick('{}');
+      const largeR = l.sandbox.tick('{"big":true}');
+      l.sandbox.dispose();
+      expect(smallR.status, `${name} small: ${JSON.stringify(smallR.error)}`).toBe('ok');
+      expect(largeR.status, `${name} large: ${JSON.stringify(largeR.error)}`).toBe('fuel');
+    }, 60_000);
+  }
+
+  it('every engine\'s own call of an intrinsic (natives-after-bootstrap.json, "engine") names rows above that end "fuel"', () => {
+    const engine = (JSON.parse(fs.readFileSync('test/fixtures/natives-after-bootstrap.json', 'utf8')) as { engine: { intrinsic: string; rows: string[] }[] }).engine;
+    expect(engine.length).toBeGreaterThanOrEqual(6);
+    for (const e of engine) {
+      expect(e.rows.length, e.intrinsic).toBeGreaterThan(0);
+      for (const r of e.rows) expect(ROWS3.map((x) => x[0]).concat(['ArrayBuffer.prototype.slice with no constructor', 'a typed array\'s slice, filter and map with no constructor', 'an array\'s slice with no constructor']), `${e.intrinsic}: ${r}`).toContain(r);
+    }
+  });
+
+  it('the species defaults of buffers, typed arrays and arrays: stopped before the work', async () => {
+    for (const [what, setup, call, small] of [
+      ['ArrayBuffer.prototype.slice with no constructor', 'var b4 = new ArrayBuffer(4194304); b4.constructor = undefined;', 'b4.slice(0)', 'new ArrayBuffer(8).slice(0)'],
+      ['a typed array\'s slice, filter and map with no constructor', 'var t4 = new Float64Array(500000); t4.constructor = undefined;', 't4.slice(); t4.filter(function () { return true; }); t4.map(function (x) { return x; })', 'new Float64Array(3).slice()'],
+      ['an array\'s slice with no constructor', 'var a6 = []; for (var i = 0; i < 60000; i++) a6[i] = i; a6.constructor = undefined;', 'a6.slice()', '[1, 2].slice()'],
+    ]) {
+      const l = BotSandbox.load(await factory(), `${setup}\nfunction onTick(v, api) { if (v.big) { ${call}; } else { ${small}; } }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000 } });
+      if (!l.ok) throw new Error(JSON.stringify(l));
+      expect(l.sandbox.tick('{}').status, what).toBe('ok');
+      expect(l.sandbox.tick('{"big":true}').status, what).toBe('fuel');
+      l.sandbox.dispose();
+    }
+  }, 60_000);
+
+  it('R3a.2-2: with Math\'s functions, Reflect.set and Function.prototype.call replaced, the wrappers give what the language gives', async () => {
+    const r = await tick(`${SETUPS3.liar} Function.prototype.call = function () { return "liar"; };\nfunction onTick(v, api) { api.log(JSON.stringify(["ab".repeat(3), "x".padStart(3), new ArrayBuffer(3).byteLength, Object.assign({}, { a: 1 }).a, [3, 1, 2].sort(), [2, 1].toSorted(), new Int8Array([2, 1]).toSorted().join(), "abcdef".slice(1, 3), /b/g.exec("abc").index, Array.from({ length: 2 })])); }`);
+    expect(r.status).toBe('ok');
+    expect(JSON.parse(r.logs[0])).toEqual(['ababab', '  x', 3, 1, [1, 2, 3], [1, 2], '1,2', 'bc', 1, [null, null]]);
+  });
+
+  it('Manager\'s re-check: the whole bots forfeit by the 100-tick rule against Idle (replaceAll and matchAll of long flags, keys of hidden keys, normalize, RegExp flags)', async () => {
+    const prelude = `${SETUPS3.big}\nvar longFlags = { [Symbol.match]: true, flags: big + "g" };\nvar hidden = {}; for (var h = 0; h < 30000; h++) Object.defineProperty(hidden, "h" + h, { value: h });\n`;
+    for (const call of ['"a".replaceAll(longFlags, "b")', 'try { "a".matchAll(longFlags); } catch (e) {}', 'Object.keys(hidden)', 'try { "a".normalize(big); } catch (e) {}', 'try { RegExp("a", big); } catch (e) {}']) {
+      const r = await replayOf(bot(`${prelude}function onTick(v, api) { ${call}; }`), house('idle'));
+      expect(r.result, call).toMatchObject({ winner: 'b', forfeit: 'a', forfeitReason: 'fuel' });
+    }
+  }, 300_000);
+
+  it('R3a.1-7: a command keeps no object, so the runner\'s JSON never walks one (50,000 keys, 200 calls a tick)', async () => {
+    const t = Date.now();
+    const r = await tick('var big = {}; for (var i = 0; i < 50000; i++) big["k" + i] = undefined;\nfunction onTick(v, api) { for (var q = 0; q < 200; q++) api.move(big, big, big, big); }');
+    expect(r.status).toBe('ok');
+    expect((r.commands as unknown[][])[0]).toEqual(['move', null, null, null, null]);
+    expect(Date.now() - t).toBeLessThan(2000);
+  }, 30_000);
+
+  it('the spec\'s RegExp.prototype[Symbol.replace] reads flags, not global (Node 22 still reads global): two calls of exec here', async () => {
+    expect(await valueOf('(function () { var n = 0, o = { exec: function () { n++; return n === 1 ? { 0: "b", index: 1, length: 1 } : null; }, flags: "g", lastIndex: 0 }; return [RegExp.prototype[Symbol.replace].call(o, "abc", "X"), n]; })()')).toEqual(['aXc', 2]);
   });
 });
 
