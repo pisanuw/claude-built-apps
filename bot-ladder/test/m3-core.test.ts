@@ -571,6 +571,27 @@ describe('R3a.2-1, R3a.2-2 and Manager\'s re-check: native work by routes the wa
     expect(Date.now() - t).toBeLessThan(2000);
   }, 30_000);
 
+  it('a sticky exec that fails is charged by its source, not by the rest of the text: 200 tries on 4,000 characters fit in a tick', async () => {
+    const r = await tick('var t = "ab".repeat(2000), r = /,/y;\nfunction onTick(v, api) { for (var q = 0; q < 200; q++) { r.lastIndex = q; if (r.exec(t) !== null) throw 0; } api.move(1, 1, 1); }');
+    expect(r.status).toBe('ok');
+    // The nearest case the charge must still see: a failing search that is not sticky scans the rest of the text.
+    expect((await tick('var t = "ab".repeat(2000), r = /,/g;\nfunction onTick(v, api) { for (var q = 0; q < 200; q++) { r.lastIndex = q; r.exec(t); } }')).status).toBe('fuel');
+  });
+
+  it('a backreference is charged before the engine compares: the tick over 65,536 characters stops at once, not after its first poll', async () => {
+    const l = BotSandbox.load(await factory(), 'var a = "a"; for (var i = 0; i < 16; i++) a = a + a; a.charCodeAt(0); var br = /(a+)\\1b/;\nfunction onTick(v, api) { br.test(a); }', { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000 } });
+    if (!l.ok) throw new Error(JSON.stringify(l));
+    let fastest = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const t = performance.now();
+      expect(l.sandbox.tick('{}').status).toBe('fuel');
+      fastest = Math.min(fastest, performance.now() - t);
+    }
+    l.sandbox.dispose();
+    // Without the charge the engine's first poll comes after about 170 ms of comparing here.
+    expect(fastest).toBeLessThan(40);
+  });
+
   it('the spec\'s RegExp.prototype[Symbol.replace] reads flags, not global (Node 22 still reads global): two calls of exec here', async () => {
     expect(await valueOf('(function () { var n = 0, o = { exec: function () { n++; return n === 1 ? { 0: "b", index: 1, length: 1 } : null; }, flags: "g", lastIndex: 0 }; return [RegExp.prototype[Symbol.replace].call(o, "abc", "X"), n]; })()')).toEqual(['aXc', 2]);
   });

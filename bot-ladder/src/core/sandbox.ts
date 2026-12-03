@@ -432,13 +432,15 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   // (R3a.1-1); test/bootstrap-source.test.ts lists every call of native code from the bootstrap, with its reason.
   var NF = ${JSON.stringify(LIMITS.nativeFuel)};
   var STR_MAX = 1073741823;
-  function charge(steps) { if (steps > 0) spend(steps * ${FUEL_SCAN}); }
-  function chars(n) { charge(n / NF.charsPerStep); }
-  function heavy(n) { charge(n / NF.jsonCharsPerStep); }
-  function items(n) { charge(n * NF.stepsPerItem); }
-  function bytes(n) { charge(n / NF.bytesPerStep); }
-  function conversions(n) { charge(n / NF.conversionsPerStep); }
-  function search(textLen, needleLen) { charge(textLen * (needleLen > 1 ? needleLen : 1) / NF.comparisonsPerStep); }
+  // Each charge is one loop of so many steps (as spend's loop of a step for every ${FUEL_SCAN}), written out in each so a
+  // small charge costs one call, not three.
+  function charge(steps) { for (var i = 0; i < steps; i++) {} }
+  function chars(n) { for (var i = 0, k = n / NF.charsPerStep; i < k; i++) {} }
+  function heavy(n) { for (var i = 0, k = n / NF.jsonCharsPerStep; i < k; i++) {} }
+  function items(n) { for (var i = 0, k = n * NF.stepsPerItem; i < k; i++) {} }
+  function bytes(n) { for (var i = 0, k = n / NF.bytesPerStep; i < k; i++) {} }
+  function conversions(n) { for (var i = 0, k = n / NF.conversionsPerStep; i < k; i++) {} }
+  function search(textLen, needleLen) { for (var i = 0, k = textLen * (needleLen > 1 ? needleLen : 1) / NF.comparisonsPerStep; i < k; i++) {} }
   function toStr(v) { if (typeof v === 'symbol') throw new TypeErr('cannot convert symbol to string'); return Str(v); }
   function isObj(v) { return v !== null && (typeof v === 'object' || typeof v === 'function'); }
   /**
@@ -491,7 +493,12 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   var SP = String.prototype, orig = {};
   ['repeat', 'padStart', 'padEnd', 'concat', 'slice', 'substring', 'substr', 'indexOf', 'lastIndexOf', 'includes', 'startsWith', 'endsWith', 'split', 'replace', 'replaceAll', 'match', 'matchAll', 'search', 'localeCompare', 'normalize', 'toUpperCase', 'toLowerCase', 'toLocaleUpperCase', 'toLocaleLowerCase', 'trim', 'trimStart', 'trimEnd', 'isWellFormed', 'toWellFormed', 'anchor', 'big', 'blink', 'bold', 'fixed', 'fontcolor', 'fontsize', 'italics', 'link', 'small', 'strike', 'sub', 'sup'].forEach(function (k) { orig[k] = SP[k]; });
   /** True when the flags text holds c: a search of the text, charged before (Manager's re-check at a762aee, point 1). */
-  function hasFlag(f, c) { search(f.length, 1); return rapply(indexS, f, [c]) >= 0; }
+  function hasFlag(f, c) { if (f.length > 16) search(f.length, 1); return rapply(indexS, f, [c]) >= 0; }
+  /** The flags a matcher reads: 1 global, 2 unicode (u or v), 4 sticky; four searches of the text, charged when it is long. */
+  function flagBits(f) {
+    if (f.length > 16) search(f.length * 4, 1);
+    return (rapply(indexS, f, ['g']) >= 0 ? 1 : 0) | (rapply(indexS, f, ['u']) >= 0 || rapply(indexS, f, ['v']) >= 0 ? 2 : 0) | (rapply(indexS, f, ['y']) >= 0 ? 4 : 0);
+  }
   var S = {
     repeat(count) {
       coercible(this, 'repeat'); var s = toStr(this), n = toInt(+count);
@@ -684,7 +691,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (hasMatcher(pattern)) heavy(rapply(reSource, pattern, []).length);
     else { P = pattern === undefined ? '' : toStr(pattern); heavy(P.length); if (F !== undefined) { F = toStr(F); chars(F.length); } }
     // The source may change: the backreference test is read again.
-    if (isObj(this)) rapply(wmDelete, backrefs, [this]);
+    if (isObj(this)) { rapply(wmDelete, sources, [this]); lastR = undefined; }
     return rapply(realCompile, this, F === undefined ? [P] : [P, F]);
   } }.compile, 2);
   // The source is escaped anew on every read: by its length, after (no bot code runs between).
@@ -696,40 +703,49 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    * expression starts at its lastIndex, read here as the data property it is, so a valueOf is still called once, by
    * exec itself.
    */
-  var realExec = REP.exec, wmDelete = RealWM.prototype['delete'], backrefs = new RealWM();
+  var realExec = REP.exec, wmDelete = RealWM.prototype['delete'], sources = new RealWM();
   /**
    * True when the pattern holds a backreference (\\1 to \\9, or \\k<name>): the engine compares the captured text again
    * at each try, which it polls only every 10,000 backtracking steps, so one call can do work in the text's length
    * squared between two polls (D-61: a 1 MB text took seconds a poll). Read once from the source, charged.
    */
-  function hasBackref(R) {
-    var b = rapply(wmGet, backrefs, [R]);
+  // The source's length times two, plus one when it holds a backreference: read once for each RegExp, charged.
+  var lastR, lastInfo;
+  function sourceInfo(R) {
+    if (R === lastR) return lastInfo;
+    var b = rapply(wmGet, sources, [R]);
     if (b !== undefined) return b;
     var src = rapply(reSource, R, []), n = src.length;
     chars(n);
-    b = false;
-    for (var i = 0; i < n - 1; i++) if (rapply(codeAt, src, [i]) === 92) { var c = rapply(codeAt, src, [++i]); if ((c >= 49 && c <= 57) || c === 107) { b = true; break; } }
-    rapply(wmSet, backrefs, [R, b]);
+    b = n * 2;
+    for (var i = 0; i < n - 1; i++) if (rapply(codeAt, src, [i]) === 92) { var c = rapply(codeAt, src, [++i]); if ((c >= 49 && c <= 57) || c === 107) { b++; break; } }
+    rapply(wmSet, sources, [R, b]);
+    lastR = R; lastInfo = b;
     return b;
   }
   function builtinExec(R, S) {
-    var start = 0;
-    if (rapply(reGlobal, R, []) || rapply(reSticky, R, [])) {
-      var li = gopd(R, 'lastIndex');
-      if (li !== undefined && typeof li.value === 'number' && li.value > 0) start = li.value > S.length ? S.length : toInt(li.value);
+    var start = 0, sticky = rapply(reSticky, R, []);
+    if (sticky || rapply(reGlobal, R, [])) {
+      // A RegExp's lastIndex is always its own data property (it cannot be deleted or made a getter).
+      var li = R.lastIndex;
+      if (typeof li === 'number' && li > 0) start = li > S.length ? S.length : toInt(li);
     }
     // A backreference: the most it can compare, the rest of the text squared, before.
-    if (hasBackref(R)) search(S.length - start, S.length - start);
+    var info = sourceInfo(R), rest = S.length - start;
+    if (info % 2 === 1) search(rest, rest);
     var r;
-    try { r = rapply(realExec, R, [S]); } catch (e) { chars(S.length - start); throw e; }
-    var n = (r === null ? S.length : r.index + r[0].length) - start;
+    try { r = rapply(realExec, R, [S]); } catch (e) { chars(rest); throw e; }
+    // A sticky expression that fails tried one place only: without a backreference it reads ahead no further than its
+    // source is long before it backtracks, which the engine polls (split tries every place this way).
+    var n = r === null ? (sticky && info - info % 2 < rest * 2 ? (info - info % 2) / 2 : rest) : r.index + r[0].length - start;
     if (r !== null) for (var i = 0; i < r.length; i++) if (typeof r[i] === 'string') n += r[i].length;
     chars(n);
     return r;
   }
   /** RegExpExec: the object's own exec when it is callable, otherwise the charged built-in, never the native one. */
-  function regExpExec(R, S) {
+  function regExpExec(R, S, branded) {
     var exec = R.exec;
+    if (exec === execW && (branded || hasMatcher(R))) return builtinExec(R, S);
     if (typeof exec === 'function') {
       var r = rapply(exec, R, [S]);
       if (r !== null && !isObj(r)) throw new TypeErr('exec must return an object or null');
@@ -758,7 +774,6 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (isConstructor(Sp)) return Sp;
     throw new TypeErr('species is not a constructor');
   }
-  function unicodeOf(flags) { return hasFlag(flags, 'u') || hasFlag(flags, 'v'); }
   // Every method that matches is written from the language's steps (ECMA-262, RegExp.prototype), so every match is
   // made by RegExpExec above, and the matchers that split and matchAll make are made by the species read here
   // (R3a.2-1): the engine's own SpeciesConstructor would take the intrinsic RegExp, and its own RegExpExec the
@@ -775,12 +790,12 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       return r === null ? -1 : r.index;
     },
     [symMatch](string) {
-      var rx = thisObject(this), S = toStr(string), flags = toStr(rx.flags);
-      if (!hasFlag(flags, 'g')) return regExpExec(rx, S);
-      var unicode = unicodeOf(flags), A = [], n = 0;
+      var rx = thisObject(this), S = toStr(string), bits = flagBits(toStr(rx.flags));
+      if (!(bits & 1)) return regExpExec(rx, S);
+      var unicode = (bits & 2) !== 0, A = [], n = 0, branded = hasMatcher(rx);
       rx.lastIndex = 0;
       for (;;) {
-        var r = regExpExec(rx, S);
+        var r = regExpExec(rx, S, branded);
         if (r === null) return n === 0 ? null : A;
         var m = toStr(r[0]);
         dataProp(A, n++, m);
@@ -789,22 +804,27 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     },
     [symReplace](string, replaceValue) {
       var rx = thisObject(this), S = toStr(string), len = S.length, fn = typeof replaceValue === 'function', tpl = fn ? '' : toStr(replaceValue);
-      var flags = toStr(rx.flags), global = hasFlag(flags, 'g'), unicode = false;
-      if (global) { unicode = unicodeOf(flags); rx.lastIndex = 0; }
-      var results = objCreate(null), n = 0;
+      var bits = flagBits(toStr(rx.flags)), global = (bits & 1) !== 0, unicode = (bits & 2) !== 0;
+      if (global) rx.lastIndex = 0;
+      var results = objCreate(null), n = 0, branded = hasMatcher(rx);
       for (;;) {
-        var r = regExpExec(rx, S);
+        var r = regExpExec(rx, S, branded);
         if (r === null) break;
         results[n++] = r;
         if (!global) break;
-        if (toStr(r[0]) === '') rx.lastIndex = advance(S, toLength(rx.lastIndex), unicode);
+        var r0 = r[0];
+        if ((typeof r0 === 'string' ? r0 : toStr(r0)) === '') rx.lastIndex = advance(S, toLength(rx.lastIndex), unicode);
       }
-      var out = '', next = 0;
+      // No match: the text itself, as accumulatedResult plus the whole text would be.
+      if (n === 0) return S;
+      // A template without "$" is itself for every match: searched once.
+      if (!fn && tpl.length > 16) search(tpl.length, 1);
+      var plain = !fn && rapply(indexS, tpl, ['$']) < 0, out = '', next = 0;
       for (var k = 0; k < n; k++) {
-        var res = results[k], count = toLength(res.length) - 1, matched = toStr(res[0]), pos = toInt(+res.index), caps = [];
-        if (count < 0) count = 0;
+        // The built-in exec's result has a whole length and index: read as they are, others through the conversions.
+        var res = results[k], rl = res.length, count = (rl === 1 ? 1 : toLength(rl)) - 1, m0 = res[0], matched = typeof m0 === 'string' ? m0 : toStr(m0), ri = res.index, pos = typeof ri === 'number' && ri >= 0 && ri % 1 === 0 ? ri : toInt(+ri), caps = NO_CAPTURES;
         pos = pos < 0 ? 0 : pos > len ? len : pos;
-        for (var c = 1; c <= count; c++) { var cap = res[c]; dataProp(caps, c - 1, cap === undefined ? cap : toStr(cap)); }
+        if (count > 0) { caps = []; for (var c = 1; c <= count; c++) { var cap = res[c]; dataProp(caps, c - 1, cap === undefined ? cap : toStr(cap)); } }
         var named = res.groups, rep;
         if (fn) {
           var args = [matched];
@@ -813,23 +833,27 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
           dataProp(args, args.length, S);
           if (named !== undefined) dataProp(args, args.length, named);
           rep = toStr(rapply(replaceValue, undefined, args));
-        } else rep = substitute(matched, S, pos, caps, named === undefined ? undefined : toObject(named), tpl);
-        if (pos >= next) { out = out + part(S, next, pos); chars(rep.length); out = out + rep; next = pos + matched.length; }
+        } else {
+          if (named !== undefined) named = toObject(named);
+          rep = plain ? tpl : substitute(matched, S, pos, caps, named, tpl);
+        }
+        // The text before the match and the replacement, charged before they are copied.
+        if (pos >= next) { chars(pos - next + rep.length); out = out + (pos > next ? rapply(sliceS, S, [next, pos]) : '') + rep; next = pos + matched.length; }
       }
       return next >= len ? out : out + part(S, next, len);
     },
     [symSplit](string, limit) {
-      var rx = thisObject(this), S = toStr(string), C = speciesOf(rx, RegExpW), flags = toStr(rx.flags), unicode = unicodeOf(flags);
+      var rx = thisObject(this), S = toStr(string), C = speciesOf(rx, RegExpW), flags = toStr(rx.flags), bits = flagBits(flags), unicode = (bits & 2) !== 0;
       var newFlags = flags;
-      if (!hasFlag(flags, 'y')) { chars(flags.length + 1); newFlags = flags + 'y'; }
+      if (!(bits & 4)) { chars(flags.length + 1); newFlags = flags + 'y'; }
       var splitter = rconstruct(C, [rx, newFlags]), A = [], n = 0, lim = limit === undefined ? 4294967295 : limit >>> 0;
       if (lim === 0) return A;
-      var size = S.length;
-      if (size === 0) { if (regExpExec(splitter, S) === null) dataProp(A, 0, S); return A; }
+      var size = S.length, branded = hasMatcher(splitter);
+      if (size === 0) { if (regExpExec(splitter, S, branded) === null) dataProp(A, 0, S); return A; }
       var p = 0, q = 0;
       while (q < size) {
         splitter.lastIndex = q;
-        var z = regExpExec(splitter, S);
+        var z = regExpExec(splitter, S, branded);
         if (z === null) { q = advance(S, q, unicode); continue; }
         var e = toLength(splitter.lastIndex);
         if (e > size) e = size;
@@ -849,7 +873,8 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       var matcher = rconstruct(C, [R, flags]);
       matcher.lastIndex = toLength(R.lastIndex);
       var it = objCreate(RSIP);
-      rapply(wmSet, matchAllState, [it, { R: matcher, S: S, global: hasFlag(flags, 'g'), unicode: unicodeOf(flags), done: false }]);
+      var bits = flagBits(flags);
+      rapply(wmSet, matchAllState, [it, { R: matcher, S: S, global: (bits & 1) !== 0, unicode: (bits & 2) !== 0, done: false }]);
       return it;
     },
   };
