@@ -63,6 +63,9 @@ describe('AC-7: the core is pure', () => {
         const [, isType, spec] = m;
         if (spec.startsWith('./') || spec.startsWith('../')) {
           expect(path.resolve(path.dirname(f), spec).startsWith(path.resolve('src/core')), `${f} imports ${spec}`).toBe(true);
+        } else if (f === path.join('src', 'core', 'create-sandbox.ts')) {
+          // The sandbox factory (AC-90) is the one file that makes a module: it needs the library's two functions.
+          expect(spec, `${f} imports ${spec}`).toBe('quickjs-emscripten-core');
         } else {
           expect([spec, !!isType], `${f} imports ${spec}`).toEqual(['quickjs-emscripten-core', true]);
         }
@@ -86,3 +89,41 @@ describe('AC-7: the core is pure', () => {
     expect(fs.readFileSync('src/worker/quickjs-browser.ts', 'utf8')).toMatch(/quickjs-wasmfile-release-sync\/wasm\?url/);
   });
 });
+
+/** Every TypeScript file under these folders that exists (bot-ladder-worker/ is the hub's mount, from milestone 3). */
+function sources(): string[] {
+  const roots = ['src', 'scripts', 'test', 'e2e', '../bot-ladder-worker/src', '../bot-ladder-worker/test'];
+  return roots.filter((r) => fs.existsSync(r)).flatMap((r) => files(r)).filter((f) => f.endsWith('.ts'));
+}
+
+describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', () => {
+  // The ways to make a QuickJS module (the library's constructors and loaders), and a runtime or context in it.
+  const MODULE = /\b(newQuickJSWASMModuleFromVariant|newQuickJSAsyncWASMModuleFromVariant|newQuickJSWASMModule|newQuickJSAsyncWASMModule|getQuickJS|getQuickJSSync|newVariant|newAsyncRuntime|newAsyncContext)\s*\(/;
+  const CONTEXT = /\.(newRuntime|newContext)\s*\(/;
+  // The spike measures the raw interpreter without the sandbox on purpose (AC-39 (h)); it is a script, not shipped.
+  const SPIKE = path.join('scripts', 'spike.ts');
+  const own = path.join('test', 'core-scan.test.ts');
+
+  it('only createSandbox makes a module, and only BotSandbox makes a runtime and a context', () => {
+    const all = sources();
+    expect(all).toContain(path.join('src', 'core', 'create-sandbox.ts'));
+    const makers = all.filter((f) => f !== own && MODULE.test(codeOnly(fs.readFileSync(f, 'utf8'))));
+    expect(makers).toEqual([path.join('src', 'core', 'create-sandbox.ts')]);
+    // Playwright's browser.newContext() is not the interpreter's: only files that reach QuickJS's types or modules count.
+    const quick = (f: string) => /quickjs|BotModule|QuickJSWASMModule/i.test(fs.readFileSync(f, 'utf8'));
+    const contexts = all.filter((f) => f !== own && f !== SPIKE && quick(f) && CONTEXT.test(codeOnly(fs.readFileSync(f, 'utf8'))));
+    expect(contexts).toEqual([path.join('src', 'core', 'sandbox.ts')]);
+  });
+
+  it('the scan sees another form of the same call: spaces before the bracket, and a call through an object', () => {
+    expect(MODULE.test(codeOnly('const m = await lib.newQuickJSWASMModuleFromVariant (v);'))).toBe(true);
+    expect(MODULE.test(codeOnly('// newQuickJSWASMModuleFromVariant(v) in a comment\nconst s = "newVariant(x)";'))).toBe(false);
+    expect(CONTEXT.test(codeOnly('qjs.newRuntime().newContext({})'))).toBe(true);
+  });
+
+  it('the page\'s worker and Node build their sandboxes through createSandbox', () => {
+    for (const f of ['src/worker/quickjs-browser.ts', 'src/worker/quickjs-node.ts']) expect(fs.readFileSync(f, 'utf8'), f).toMatch(/import \{ createSandbox \} from '\.\.\/core\/create-sandbox\.ts'/);
+    expect(fs.existsSync('src/worker/quickjs-factory.ts')).toBe(false);
+  });
+});
+

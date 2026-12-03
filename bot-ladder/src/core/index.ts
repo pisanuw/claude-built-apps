@@ -5,8 +5,10 @@
  * these and do not change src/core.
  */
 export * from './api.ts';
+export * from './create-sandbox.ts';
 export * from './engine.ts';
 export * from './house/index.ts';
+export * from './limits.ts';
 export * from './maps/index.ts';
 export * from './match.ts';
 export * from './replay.ts';

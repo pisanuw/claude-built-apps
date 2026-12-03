@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "runOnUnits": 8,
+  "nativeFuel": {
+    "charsPerStep": 4,
+    "comparisonsPerStep": 16,
+    "jsonCharsPerStep": 1,
+    "stepsPerItem": 3
+  }
+}

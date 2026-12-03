@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ASYNC_MEMORY, BotSandbox, callsImport, type BotModule, findBigIntLiteral, MAX_ANSWER_CHARS, NO_ASYNC, NO_IMPORT, NO_ON_TICK, NO_ON_TICK_ASYNC, RULE_LIMITS, RULES, TOO_LONG_ERROR, TOO_LONG_THROW } from '../src/core/index.ts';
 import { memoryNote } from '../src/ui/app.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
-import { FREE_RUNTIME_ABORT, quietPrintErr } from '../src/worker/quickjs-factory.ts';
+import { FREE_RUNTIME_ABORT, quietPrintErr } from '../src/core/create-sandbox.ts';
 import { quickjsForNode } from '../src/worker/quickjs-node.ts';
 import { bot, factory, house, play, replayOf, rng } from './helpers.ts';
 
@@ -28,6 +28,12 @@ async function sandbox(source = 'function onTick(view, api) {}', seed = 1, side:
   if (!loaded.ok) throw new Error(JSON.stringify(loaded));
   return loaded.sandbox;
 }
+
+/**
+ * A source expression that builds `n` copies of `ch` with the + operator, which is not a charged built-in: the tests
+ * below need a long string for something else, and "x".repeat(n) is now charged by its length (AC-89).
+ */
+const built = (ch: string, n: number) => `(function () { var s = '', p = ${JSON.stringify(ch)}, n = ${n}; while (n > 0) { if (n % 2) s = s + p; p = p + p; n = Math.floor(n / 2); } return s; })()`;
 
 function value(sb: BotSandbox, code: string): unknown {
   const r = sb.evalForTest(code);
@@ -143,7 +149,7 @@ describe('AC-10: what a bot can reach', () => {
   });
 
   it('treats an answer over the host cap as an error, with the commands discarded', async () => {
-    const sb = await sandbox(`function onTick(v, api) { api.move("x".repeat(${MAX_ANSWER_CHARS})); }`);
+    const sb = await sandbox(`var long = ${built("x", MAX_ANSWER_CHARS)}; function onTick(v, api) { api.move(long); }`);
     const r = sb.tick('{}');
     expect(r.status).toBe('error');
     expect(r.commands).toEqual([]);
@@ -244,7 +250,8 @@ describe('AC-11: the fuel limit', () => {
 describe('AC-12: the memory limit', () => {
   for (const [what, src] of [
     ['buffers', 'var keep = []; function onTick() { keep.push(new ArrayBuffer(1 << 20)); }'],
-    ['doubling strings', 'var s = "x"; function onTick() { s = s.repeat(2); }'],
+    // With +, the interpreter keeps a rope until the text is read; the read makes it flat (AC-89 charges repeat now).
+    ['doubling strings', 'var s = "x"; function onTick() { s = s + s; s.charCodeAt(0); }'],
     ['objects', 'var keep = []; function onTick() { for (var i = 0; i < 2000; i++) keep.push({ a: i, b: [i, i] }); }'],
     ['caught out of memory', 'var keep = []; function onTick() { try { keep.push(new ArrayBuffer(1 << 20)); } catch (e) {} }'],
     ['a Map', 'var m = new Map(), n = 0; function onTick() { for (var i = 0; i < 2000; i++) m.set(n++, "v" + n); }'],
@@ -369,7 +376,7 @@ describe('code review, milestone 1, round 1', () => {
       ['join', 'function onTick() { Array.prototype.join.call({ length: 1e9 }); }'],
       ['concat of a long array-like argument', 'var a = []; a.length = 3e7; function onTick() { [].concat(a, a); }'],
       ['a Set built from a sparse array', 'var a = []; a.length = 3e7; function onTick() { new Set(a); }'],
-      ['a Set built from a long string', 'var s = "ab".repeat(2000000); function onTick() { new Set(s); }'],
+      ['a Set built from a long string', 'var s = ' + built('ab', 2000000) + '; function onTick() { new Set(s); }'],
     ] as const) {
       it(`stops ${what}`, async () => {
         const r = await status(src);
@@ -497,7 +504,7 @@ describe('code review, milestone 1, round 1', () => {
 
     it('a thrown object with megabytes of text costs about what a small error costs, and its text is cut', async () => {
       const small = await errorsOver("function onTick() { throw new Error('x'); }", 30);
-      const huge = await errorsOver("var s = 'y'.repeat(6 * 1048576); var e = { name: s, message: s, stack: s }; function onTick() { throw e; }", 30);
+      const huge = await errorsOver("var s = " + built('y', 6 * 1048576) + "; var e = { name: s, message: s, stack: s }; function onTick() { throw e; }", 30);
       expect(huge.last.status).toBe('error');
       expect(huge.last.error?.message.length).toBeLessThanOrEqual(300);
       expect(huge.last.error?.message.startsWith('y'.repeat(100) + ': ')).toBe(true);
@@ -507,9 +514,9 @@ describe('code review, milestone 1, round 1', () => {
     it('R1.2-7 (4): the host copies no long string out for such an error (a count, not a clock)', async () => {
       const spy = vi.spyOn(QuickJSContext.prototype, 'getString');
       try {
-        await errorsOver("var s = 'y'.repeat(6 * 1048576); var e = { name: s, message: s, stack: s }; function onTick() { throw e; }", 5);
-        BotSandbox.load(await factory(), "var s = 'q'.repeat(6 * 1048576); throw { name: s, message: s, stack: s };", { seed: 1, side: 0, info: {} });
-        BotSandbox.load(await factory(), "throw 'q'.repeat(6 * 1048576);", { seed: 1, side: 0, info: {} });
+        await errorsOver("var s = " + built('y', 6 * 1048576) + "; var e = { name: s, message: s, stack: s }; function onTick() { throw e; }", 5);
+        BotSandbox.load(await factory(), "var s = " + built('q', 6 * 1048576) + "; throw { name: s, message: s, stack: s };", { seed: 1, side: 0, info: {} });
+        BotSandbox.load(await factory(), "throw " + built('q', 6 * 1048576) + ";", { seed: 1, side: 0, info: {} });
         const copied = spy.mock.results.map((r) => (typeof r.value === 'string' ? r.value.length : 0));
         expect(copied.length).toBeGreaterThan(0);
         expect(Math.max(...copied)).toBeLessThanOrEqual(4000);
@@ -519,11 +526,11 @@ describe('code review, milestone 1, round 1', () => {
     });
 
     it('another form: a thrown long string, and a throw at load', async () => {
-      const r = await errorsOver("var s = 'z'.repeat(6 * 1048576); function onTick() { throw s; }", 3);
+      const r = await errorsOver("var s = " + built('z', 6 * 1048576) + "; function onTick() { throw s; }", 3);
       expect(r.last.error?.message).toBe(`The bot threw ${JSON.stringify('z'.repeat(200))}`);
-      const l = BotSandbox.load(await factory(), "var s = 'q'.repeat(6 * 1048576); throw { name: s, message: s };", { seed: 1, side: 0, info: {} });
+      const l = BotSandbox.load(await factory(), "var s = " + built('q', 6 * 1048576) + "; throw { name: s, message: s };", { seed: 1, side: 0, info: {} });
       expect(l).toMatchObject({ ok: false, status: 'error', error: { message: TOO_LONG_ERROR } });
-      const l2 = BotSandbox.load(await factory(), "throw 'q'.repeat(6 * 1048576);", { seed: 1, side: 0, info: {} });
+      const l2 = BotSandbox.load(await factory(), "throw " + built('q', 6 * 1048576) + ";", { seed: 1, side: 0, info: {} });
       expect(l2).toMatchObject({ ok: false, status: 'error', error: { message: TOO_LONG_THROW } });
     });
 
@@ -600,7 +607,7 @@ describe('code review, milestone 1, round 2', () => {
     });
 
     it('a call that catches the interrupt inside a native loop is still over budget', async () => {
-      const r = await status('var s = "ab".repeat(2000000); function onTick(view, api) { try { new Set(s); } catch (e) {} api.move(1, 1, 1); }');
+      const r = await status('var s = ' + built('ab', 2000000) + '; function onTick(view, api) { try { new Set(s); } catch (e) {} api.move(1, 1, 1); }');
       expect(r.status).toBe('fuel');
       expect(r.commands).toEqual([]);
     });
@@ -970,7 +977,7 @@ describe('code review, milestone 1, round 3', () => {
 
   describe('R1.1-8 (reopened): nothing thrown is copied out whole', () => {
     it('a thrown symbol or function has fixed words, through a command\'s toJSON and from onTick itself', async () => {
-      const sb = await sandbox('var S = Symbol("x".repeat(1000000)); var o = { toJSON: function () { throw S; } }, p = { toJSON: function () { throw function f() { return "y".repeat(10); }; } };\nfunction onTick(view, api) { if (view.k === 0) api.move(o, 1, 1); if (view.k === 1) api.move(p, 1, 1); if (view.k === 2) throw S; if (view.k === 3) throw onTick; }');
+      const sb = await sandbox('var S = Symbol(' + built('x', 1000000) + '); var o = { toJSON: function () { throw S; } }, p = { toJSON: function () { throw function f() { return "y".repeat(10); }; } };\nfunction onTick(view, api) { if (view.k === 0) api.move(o, 1, 1); if (view.k === 1) api.move(p, 1, 1); if (view.k === 2) throw S; if (view.k === 3) throw onTick; }');
       expect([0, 1, 2, 3].map((k) => sb.tick(JSON.stringify({ k })).error?.message)).toEqual(['The bot threw a symbol', 'The bot threw a function', 'The bot threw a symbol', 'The bot threw a function']);
       sb.dispose();
     });
@@ -1069,6 +1076,60 @@ describe('code review, carried to milestone 2', () => {
     });
   });
 
+  describe('code review, milestone 2, round 3: R2.3-5, the one-pass scan agrees with the scan it replaces', () => {
+    /** The scan of 1708872 (R2.2-1), kept here as the reference for what counts as a call. */
+    function before(src: string): boolean {
+      let noBlockEnd = Infinity;
+      let noLineEnd = Infinity;
+      for (let i = src.indexOf('import'); i >= 0; i = src.indexOf('import', i + 6)) {
+        if (i > 0 && /[\w$.]/.test(src[i - 1])) continue;
+        let j = i + 6;
+        for (;;) {
+          const c = src[j];
+          if (c === undefined) break;
+          if (/\s/.test(c)) j++;
+          else if (c === '/' && src[j + 1] === '*') {
+            const e = j >= noBlockEnd ? -1 : src.indexOf('*/', j + 2);
+            if (e < 0) {
+              noBlockEnd = Math.min(noBlockEnd, j);
+              j = src.length;
+              break;
+            }
+            j = e + 2;
+          } else if (c === '/' && src[j + 1] === '/') {
+            const e = j >= noLineEnd ? -1 : src.indexOf('\n', j + 2);
+            if (e < 0) {
+              noLineEnd = Math.min(noLineEnd, j);
+              j = src.length;
+              break;
+            }
+            j = e + 1;
+          } else break;
+        }
+        if (src[j] === '(') return true;
+      }
+      return false;
+    }
+    it('on 200,000 random short sources and 20,000 longer ones, with Unicode white space and line ends', () => {
+      const parts = ['import', '(', ')', '/*', '*/', '//', '\n', ' ', 'x', '.', '$', '/', '*', 'im', 'port', '\u00a0', '\u2028', '\u3000', '\t'];
+      const next = rng(11);
+      for (const [count, most] of [[200_000, 9], [20_000, 40]] as const) {
+        for (let n = 0; n < count; n++) {
+          let src = '';
+          const k = 1 + Math.floor(next() * most);
+          for (let i = 0; i < k; i++) src += parts[Math.floor(next() * parts.length)];
+          if (callsImport(src) !== before(src)) expect(callsImport(src), JSON.stringify(src)).toBe(before(src));
+        }
+      }
+      // A comment ends at its first end mark: these are not calls (round 3 found the old pattern wrong on them).
+      expect(callsImport('import/**/*/(')).toBe(false);
+      expect(callsImport('import/* a */ b */(')).toBe(false);
+      expect(callsImport('import /* a */ // b\n (')).toBe(true);
+      expect(callsImport('x.import(')).toBe(false);
+      expect(callsImport('')).toBe(false);
+    });
+  });
+
   describe('code review, milestone 2, round 2: R2.2-1, the import() scan is linear', () => {
     // The pattern of 090e970, the reference for what counts as a call (its time doubled with every comment).
     const OLD = new RegExp('(?<![\\w$.])import(?:\\s|/\\*[\\s\\S]*?\\*/|//[^\\n]*\\n)*[(]');
@@ -1095,10 +1156,18 @@ describe('code review, carried to milestone 2', () => {
         }
         return best;
       };
-      for (const unit of ['import/*', 'import//', 'import/**/', '/**/', 'import ', 'import/**/x']) {
+      // The six shortest repeated units, and R2.3-5's three whose comments do end (quadratic in the scan of 1708872).
+      const ending = (u: string, end: string) => (k: number) => u.repeat(k) + end;
+      const shapes: [string, (bytes: number) => string][] = [
+        ...['import/*', 'import//', 'import/**/', '/**/', 'import ', 'import/**/x'].map((unit): [string, (bytes: number) => string] => [unit, (bytes) => unit.repeat(Math.floor(bytes / unit.length))]),
+        ['import/* ... */', (bytes) => ending('import/*', '*/')(Math.floor(bytes / 8))],
+        ['import//\\n/* ... */', (bytes) => ending('import//\n/*', '*/')(Math.floor(bytes / 11))],
+        ['import/* ... *//*', (bytes) => 'import/*'.repeat(Math.floor(bytes / 16)) + '*//*'.repeat(Math.floor(bytes / 16))],
+      ];
+      for (const [unit, make] of shapes) {
         // A practice run has no size cap, so the scan is timed beyond the 64 KB of a saved bot too.
-        const cap = unit.repeat(Math.floor(65536 / unit.length));
-        const four = unit.repeat(Math.floor(262144 / unit.length));
+        const cap = make(65536);
+        const four = make(262144);
         const [t64, t256] = [time(() => callsImport(cap)), time(() => callsImport(four))];
         // Four times the size: linear time is about four times as long, quadratic sixteen times. Without the memo of
         // the line ends, 'import//' takes about 16 times as long (R2.3-7 (3)).
@@ -1117,6 +1186,29 @@ describe('code review, carried to milestone 2', () => {
       expect(t24).toBeLessThan(4 * t12 + 5);
       expect(callsImport(`import${'/**/'.repeat(40)}(`)).toBe(true);
     });
+  });
+
+  describe('R2.3-6: a zone counts only after a time of day, so no text is read in the host\'s zone', () => {
+    // Round 3's three texts end in a sign and digits that are a year or a time, not a zone: NaN now, as other texts
+    // without a zone are. The nearest cases keep their value: a time with a zone, Date's own text, a Z after a time.
+    const texts = ['12-25-2020', 'Jan-01-2020', '1/1/2020-10:30', '2020-01-01Z', 'Jan 1 2020 10:00 +0100', '2020-01-01T10:00:00.000Z', '2020-01-01T10:00+01:00', '2020-01-01T10:00-0130', 'Wed, 01 Jan 2020 10:00:00 GMT+0100', 'Wed, 01 Jan 2020 10:00:00 UTC-02:00', 'Jan 1 2020 10:00', '2020-01-01T10:00'];
+    const want = [null, null, null, null, 1577869200000, 1577872800000, 1577869200000, 1577878200000, 1577869200000, 1577880000000, null, null];
+    const code = `[${texts.map((t) => `Date.parse(${JSON.stringify(t)})`).join(', ')}]`;
+    const before = process.env.TZ;
+    for (const tz of ['UTC', 'Asia/Tokyo', 'America/Los_Angeles']) {
+      it(`under TZ=${tz}`, async () => {
+        process.env.TZ = tz;
+        try {
+          const l = BotSandbox.load(await quickjsForNode()(), 'function onTick() {}', { seed: 1, side: 0, info: {} });
+          if (!l.ok) throw new Error(JSON.stringify(l));
+          expect(value(l.sandbox, code)).toEqual(want);
+          l.sandbox.dispose();
+        } finally {
+          if (before === undefined) delete process.env.TZ;
+          else process.env.TZ = before;
+        }
+      });
+    }
   });
 
   describe('D-4: a date-only text is UTC, as the language reads it, in every host zone', () => {

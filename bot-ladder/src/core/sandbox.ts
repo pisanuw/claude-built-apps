@@ -19,6 +19,7 @@
 import type { QuickJSContext, QuickJSHandle, QuickJSRuntime, QuickJSWASMModule } from 'quickjs-emscripten-core';
 import { API_NAMES } from './api.ts';
 import { ARRAY_METHODS } from './bootstrap-arrays.ts';
+import { LIMITS } from './limits.ts';
 import { RULES } from './rules.ts';
 
 export interface SandboxLimits {
@@ -109,40 +110,32 @@ const IMPORT_SPACE = new RegExp('\\s');
 /**
  * True when the source holds a call of `import(`: the word, then white space or comments, then the bracket
  * (R2.1-8 (6)). A scan by hand (R2.2-1): a regular expression with a lazy comment branch doubled its time with every
- * comment, and this runs on every source before any fuel is counted, on the hub too. Each "no end mark after here"
- * is found once and remembered, so a comment that never ends is searched once. It is not linear in every source:
- * when the end marks are there, a run of `import/*` before one searches up to it again, which is quadratic in the
- * worst case (R2.3-5; replaced by a one-pass scan in milestone 3, before the hub runs this).
+ * comment, and this runs on every source before any fuel is counted, on the hub too. One pass from the end of the
+ * source marks each place from which only white space and comments stand before a "(" (R2.3-5: the scan it
+ * replaces searched again for an end mark it had found, which was quadratic). Linear in the source; it allocates a
+ * byte for each character of a source that holds the word.
  */
 export function callsImport(s: string): boolean {
-  let noBlockEnd = Infinity;
-  let noLineEnd = Infinity;
+  if (s.indexOf('import') < 0) return false;
+  const n = s.length;
+  // call[j] is 1 when only white space and comments stand between j and a "(".
+  const call = new Uint8Array(n + 3);
+  let blockEnd = -1; // the nearest "*/" at or after j + 2
+  let lineEnd = -1; // the nearest newline at or after j + 2
+  for (let j = n - 1; j >= 0; j--) {
+    const c2 = s.charCodeAt(j + 2);
+    if (c2 === 10) lineEnd = j + 2;
+    else if (c2 === 42 && s.charCodeAt(j + 3) === 47) blockEnd = j + 2;
+    const c = s.charCodeAt(j);
+    if (c === 40) call[j] = 1;
+    else if (c === 47) {
+      const d = s.charCodeAt(j + 1);
+      if (d === 42) call[j] = blockEnd < 0 ? 0 : call[blockEnd + 2];
+      else if (d === 47) call[j] = lineEnd < 0 ? 0 : call[lineEnd + 1];
+    } else if (c === 32 || (c >= 9 && c <= 13) || (c > 127 && IMPORT_SPACE.test(s[j]))) call[j] = call[j + 1];
+  }
   for (let i = s.indexOf('import'); i >= 0; i = s.indexOf('import', i + 6)) {
-    if (i > 0 && IMPORT_BEFORE.test(s[i - 1])) continue;
-    let j = i + 6;
-    for (;;) {
-      const c = s[j];
-      if (c === undefined) break;
-      if (IMPORT_SPACE.test(c)) j++;
-      else if (c === '/' && s[j + 1] === '*') {
-        const e = j >= noBlockEnd ? -1 : s.indexOf('*/', j + 2);
-        if (e < 0) {
-          noBlockEnd = Math.min(noBlockEnd, j);
-          j = s.length;
-          break;
-        }
-        j = e + 2;
-      } else if (c === '/' && s[j + 1] === '/') {
-        const e = j >= noLineEnd ? -1 : s.indexOf('\n', j + 2);
-        if (e < 0) {
-          noLineEnd = Math.min(noLineEnd, j);
-          j = s.length;
-          break;
-        }
-        j = e + 1;
-      } else break;
-    }
-    if (s[j] === '(') return true;
+    if (call[i + 6] === 1 && !(i > 0 && IMPORT_BEFORE.test(s[i - 1]))) return true;
   }
   return false;
 }
@@ -213,16 +206,39 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   var codeAt = String.prototype.charCodeAt, timeOf = RealDate.prototype.valueOf, symPrim = Symbol.toPrimitive;
   function digit(s, i) { var c = rapply(codeAt, s, [i]); return c >= 48 && c <= 57; }
   /** True when the text ends in a zone: Z, or +hh:mm, +hhmm, -hh:mm, -hhmm (read by hand, since a bot can replace RegExp's methods). */
+  /**
+   * True when a time of day ends just before index end (spaces and a GMT or UTC allowed between): digits, colons and a dot,
+   * holding a colon between digits, after a T, a space or the start. A sign and four digits after a date alone are
+   * its year or a time, which the interpreter reads in the host's zone (R2.3-6), so they are not a zone.
+   */
+  function timeBefore(s, end) {
+    var k = end - 1;
+    while (k >= 0 && rapply(codeAt, s, [k]) === 32) k--;
+    if (k >= 2) {
+      var tz = rapply(sliceS, s, [k - 2, k + 1]);
+      if (tz === 'GMT' || tz === 'UTC') { k -= 3; while (k >= 0 && rapply(codeAt, s, [k]) === 32) k--; }
+    }
+    var colon = false;
+    for (; k >= 0; k--) {
+      var c = rapply(codeAt, s, [k]);
+      if (c === 58) { if (!digit(s, k - 1) || !digit(s, k + 1)) return false; colon = true; }
+      else if (c !== 46 && !(c >= 48 && c <= 57)) break;
+    }
+    if (!colon) return false;
+    if (k < 0) return true;
+    var before = rapply(codeAt, s, [k]);
+    return before === 84 || before === 116 || before === 32;
+  }
   function zoned(s) {
     var n = s.length;
-    if (n > 0 && rapply(codeAt, s, [n - 1]) === 90) return true;
+    if (n > 0 && rapply(codeAt, s, [n - 1]) === 90) return timeBefore(s, n - 1);
     for (var w = 4; w <= 5; w++) {
       var at = n - w - 1;
       if (at < 0) continue;
       var sign = rapply(codeAt, s, [at]);
       if (sign !== 43 && sign !== 45) continue;
-      if (w === 4 && digit(s, at + 1) && digit(s, at + 2) && digit(s, at + 3) && digit(s, at + 4)) return true;
-      if (w === 5 && digit(s, at + 1) && digit(s, at + 2) && rapply(codeAt, s, [at + 3]) === 58 && digit(s, at + 4) && digit(s, at + 5)) return true;
+      if (w === 4 && digit(s, at + 1) && digit(s, at + 2) && digit(s, at + 3) && digit(s, at + 4)) return timeBefore(s, at);
+      if (w === 5 && digit(s, at + 1) && digit(s, at + 2) && rapply(codeAt, s, [at + 3]) === 58 && digit(s, at + 4) && digit(s, at + 5)) return timeBefore(s, at);
     }
     return false;
   }
@@ -298,7 +314,7 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   ['getBigInt64', 'getBigUint64', 'setBigInt64', 'setBigUint64'].forEach(function (k) { delete DataView.prototype[k]; });
   function noCode() { throw new TypeError('Making code from a string is not available to bots'); }
   // Without the Promise intrinsic (D-24) an async function has no prototype, so no AsyncFunction constructor is reachable;
-  // the bootstrap makes no async function, since one in a runtime without Promise is never freed (quickjs-factory.ts).
+  // the bootstrap makes no async function, since one in a runtime without Promise is never freed (create-sandbox.ts).
   [function () {}, function* () {}].forEach(function (f) {
     Object.defineProperty(Object.getPrototypeOf(f), 'constructor', { value: noCode, writable: false, configurable: false });
   });
@@ -379,17 +395,125 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
     defProp(w, 'length', { value: f.length, configurable: true });
     defProp(TP, k, { value: w, writable: true, configurable: true });
   });
-  // JSON.stringify walks a replacer list in native code: copy it here first, one fueled step an element.
-  var realStringify = JSON.stringify, isArray = Array.isArray;
-  defProp(JSON, 'stringify', { value: function stringify(value, replacer, space) {
+  // CR-1, AC-89, D-49: a native built-in whose work the interrupt counter does not see is charged for it, in steps of
+  // an empty loop (spend), from limits.json: before the work where its size is known, so a call too big for the fuel
+  // is stopped before it starts, and after it otherwise. A method written in JavaScript above already counts its own.
+  var NF = ${JSON.stringify(LIMITS.nativeFuel)};
+  function charge(steps) { if (steps > 0) spend(steps * ${FUEL_SCAN}); }
+  function chars(n) { charge(n / NF.charsPerStep); }
+  function items(n) { charge(n * NF.stepsPerItem); }
+  function lenOf(v) { return v !== null && v !== undefined && typeof v.length === 'number' ? v.length : 0; }
+  var symMatch = Symbol.match, symSplit = Symbol.split, symReplace = Symbol.replace, symIter = Symbol.iterator;
+  /** A string method's receiver as a string, coerced once here (null and undefined are left for the native method to refuse). */
+  function strThis(t) { return typeof t === 'string' || t === null || t === undefined ? t : Str(t); }
+  /** An argument that the native method would read as a pattern (a RegExp, or anything with its symbol method) is passed on as it is; any other is a string. */
+  function patternOr(v, sym) {
+    if (v !== null && (typeof v === 'object' || typeof v === 'function')) { var m = v[sym]; if (m !== undefined && m !== null && m !== false) return v; }
+    return v === undefined ? v : Str(v);
+  }
+  /** Wraps a method: \`pre\` turns this and the arguments into what the native method gets and charges before; \`post\` charges after, from the result. */
+  function wrapM(obj, k, pre, post) {
+    var f = obj[k];
+    if (typeof f !== 'function') return;
+    var w = { [k]() {
+      var args = arguments, self = this;
+      if (pre) { var p = pre(self, args); self = p[0]; args = p[1]; }
+      var r = rapply(f, self, args);
+      if (post) post(r, self);
+      return r;
+    } }[k];
+    defProp(w, 'length', { value: f.length, configurable: true });
+    defProp(obj, k, { value: w, writable: true, configurable: true });
+  }
+  var SP = String.prototype;
+  // Building a string: charged by the length it will have, before.
+  wrapM(SP, 'repeat', function (t, a) { var s = strThis(t), n = +a[0]; if (typeof s === 'string' && n > 0) chars(s.length * n); return [s, [n]]; });
+  ['padStart', 'padEnd'].forEach(function (k) {
+    wrapM(SP, k, function (t, a) { var s = strThis(t), n = +a[0]; if (n > 0) chars(n); return [s, a.length > 1 ? [n, a[1]] : [n]]; });
+  });
+  // Copying or reading the text once: charged by its length, before (the slices, after, by the copy's length).
+  ['toUpperCase', 'toLowerCase', 'toLocaleUpperCase', 'toLocaleLowerCase', 'normalize', 'trim', 'trimStart', 'trimEnd', 'localeCompare'].forEach(function (k) {
+    wrapM(SP, k, function (t, a) { var s = strThis(t); chars(lenOf(s) + (k === 'localeCompare' ? lenOf(a[0]) : 0)); return [s, a]; });
+  });
+  ['concat', 'slice', 'substring', 'substr'].forEach(function (k) {
+    wrapM(SP, k, function (t, a) { return [strThis(t), a]; }, function (r) { chars(lenOf(r)); });
+  });
+  // A search: the text's length times the needle's, before (a naive search compares that many characters).
+  ['indexOf', 'lastIndexOf', 'includes', 'startsWith', 'endsWith'].forEach(function (k) {
+    wrapM(SP, k, function (t, a) {
+      var s = strThis(t), needle = k === 'indexOf' || k === 'lastIndexOf' ? Str(a[0]) : patternOr(a[0], symMatch);
+      var m = typeof needle === 'string' ? needle.length : 1;
+      charge(((k === 'startsWith' || k === 'endsWith') ? m : lenOf(s) * (m > 1 ? m : 1)) / NF.comparisonsPerStep);
+      var rest = [needle];
+      for (var i = 1; i < a.length; i++) rest[i] = a[i];
+      return [s, rest];
+    });
+  });
+  // Split, replace and match: a string pattern is a search, before; what they produce is charged after.
+  wrapM(SP, 'split', function (t, a) {
+    var s = strThis(t), sep = patternOr(a[0], symSplit);
+    if (typeof sep === 'string') charge(lenOf(s) * (sep.length > 1 ? sep.length : 1) / NF.comparisonsPerStep);
+    return [s, a.length > 1 ? [sep, a[1]] : [sep]];
+  }, function (r) { items(lenOf(r)); });
+  ['replace', 'replaceAll'].forEach(function (k) {
+    wrapM(SP, k, function (t, a) {
+      var s = strThis(t), pat = patternOr(a[0], symReplace);
+      if (typeof pat === 'string') charge(lenOf(s) * (pat.length > 1 ? pat.length : 1) / NF.comparisonsPerStep);
+      var rest = [pat];
+      for (var i = 1; i < a.length; i++) rest[i] = a[i];
+      return [s, rest];
+    }, function (r) { chars(lenOf(r)); });
+  });
+  ['match', 'matchAll', 'search'].forEach(function (k) {
+    wrapM(SP, k, function (t, a) { var s = strThis(t); chars(lenOf(s)); return [s, a]; }, function (r) { if (k === 'match') items(lenOf(r)); });
+  });
+  ['fromCharCode', 'fromCodePoint'].forEach(function (k) {
+    wrapM(Str, k, function (t, a) { items(a.length); return [t, a]; });
+  });
+  // JSON: parse is charged by the text's length, before. stringify visits every value through a replacer function, a
+  // call of JavaScript that uses fuel, and charges each string; a replacer list (copied first, one fueled step an
+  // element, since the native walk reads it) is charged after, by the text made.
+  var realStringify = JSON.stringify, jsonParse = JSON.parse, isArray = Array.isArray;
+  function jsonChars(n) { charge(n / NF.jsonCharsPerStep); }
+  defProp(JSON, 'parse', { value: { parse(text, reviver) { var t = Str(text); jsonChars(t.length); return arguments.length > 1 ? rapply(jsonParse, JSON, [t, reviver]) : rapply(jsonParse, JSON, [t]); } }.parse, writable: true, configurable: true });
+  function chargedStringify(value, replacer, space) {
     if (isArray(replacer)) {
       var len = +replacer.length, copy = [];
       if (!(len > 0)) len = 0;
       for (var i = 0; i < len; i++) defProp(copy, i, { value: replacer[i], writable: true, enumerable: true, configurable: true });
-      replacer = copy;
+      var made = rapply(realStringify, JSON, [value, copy, space]);
+      jsonChars(lenOf(made));
+      return made;
     }
-    return rapply(realStringify, JSON, [value, replacer, space]);
-  }, writable: true, configurable: true });
+    var user = typeof replacer === 'function' ? replacer : null;
+    var visit = function (k, v) {
+      jsonChars(k.length);
+      var x = user ? rapply(user, this, [k, v]) : v;
+      if (typeof x === 'string') jsonChars(x.length);
+      return x;
+    };
+    return rapply(realStringify, JSON, [value, visit, space]);
+  }
+  defProp(JSON, 'stringify', { value: { stringify(value, replacer, space) { return chargedStringify(value, replacer, space); } }.stringify, writable: true, configurable: true });
+  // Listing an object's keys: by the number listed, after.
+  ['keys', 'values', 'entries', 'getOwnPropertyNames', 'getOwnPropertySymbols', 'getOwnPropertyDescriptors', 'fromEntries'].forEach(function (k) {
+    wrapM(Object, k, null, function (r) { items(k === 'getOwnPropertyDescriptors' || k === 'fromEntries' ? 0 : lenOf(r)); });
+  });
+  wrapM(Reflect, 'ownKeys', null, function (r) { items(lenOf(r)); });
+  // An array-like (no iterator) read by Array.from or a typed array: by its length, before (an iterator's steps are
+  // calls of the wrapped next, below, which use fuel).
+  function arrayLikeLength(v) {
+    if (v === null || v === undefined || typeof v !== 'object' && typeof v !== 'function') return 0;
+    if (v[symIter] !== undefined && v[symIter] !== null) return 0;
+    var n = +v.length;
+    return n > 0 ? n : 0;
+  }
+  wrapM(Array, 'from', function (t, a) { items(arrayLikeLength(a[0])); return [t, a]; });
+  [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array].forEach(function (TA) {
+    var name = TA.name;
+    wrapM(TA, 'from', function (t, a) { items(arrayLikeLength(a[0])); return [t, a]; });
+    G[name] = new Proxy(TA, { construct: function (target, args, nt) { items(arrayLikeLength(args[0])); return Reflect.construct(target, args, nt); } });
+  });
   // A native loop that takes an iterator (new Set(xs), Array.from(xs)) calls its next method: make each step a call of a JavaScript function, which uses fuel.
   [Object.getPrototypeOf([][Symbol.iterator]()), Object.getPrototypeOf(''[Symbol.iterator]())].forEach(function (IP) {
     var nextF = IP.next;
@@ -420,7 +544,7 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   }
   var rng = (${seed >>> 0} ^ ${side === 0 ? 0x85ebca6b : 0x9e3779b9}) >>> 0;
   function next() { rng = (rng + 0x6d2b79f5) >>> 0; var t = rng; t = imul(t ^ (t >>> 15), t | 1); t ^= t + imul(t ^ (t >>> 7), t | 61); return (t ^ (t >>> 14)) >>> 0; }
-  function fmt(v) { if (typeof v === 'string') return v; try { var s = stringify(v); return s === undefined ? Str(v) : s; } catch (e) { return Str(v); } }
+  function fmt(v) { if (typeof v === 'string') return v; try { var s = chargedStringify(v); return s === undefined ? Str(v) : s; } catch (e) { return Str(v); } }
   var api = Object.freeze({
       ${apiMethods},
       random: function random(n) { if (typeof n !== 'number' || !(n >= 1) || n > 4294967295 || n % 1 !== 0) return 0; return next() % n; },
@@ -566,6 +690,12 @@ export class BotSandbox {
     if (grew) {
       this.dispose();
       return { ok: false, status: 'memory', error: { message: 'The bot ran out of memory.', line: null } };
+    }
+    // A top level that was stopped does not start, however it ended: a native step that discards errors can swallow
+    // the stop and let the source finish (R1.F1-1).
+    if (this.interrupted) {
+      this.dispose();
+      return { ok: false, status: 'fuel', error: { message: 'The bot used its whole time budget while loading.', line: null } };
     }
     const start = this.call(0, JSON.stringify(opts.info));
     if (start.status === 'error' && start.error?.message === NO_ON_TICK) {
