@@ -158,40 +158,32 @@ test('AC-72: the main flow by keyboard alone: sign in, upload, result, Differenc
     const at = await page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.className} ${document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.slice(0, 40)}`);
     throw new Error(`Tab never reached ${String(target)}; the focus is on ${at}`);
   };
-  // Types into the focused field by keys. The template's panel draws itself again when the sign-in library's
-  // first event comes late (a loaded machine), and keys typed before that land in the old field: then the field
-  // is selected by keys and typed again (Suggestions for Manager, milestone 7).
-  // The redraw can also come after the second try (seen on CI for 05e8e5e: the code box empty again), so it tries
-  // up to three times, each time finding the field afresh by Tab.
-  const typeInto = async (field: import('@playwright/test').Locator, text: string) => {
-    await page.keyboard.type(text);
-    for (let tries = 0; (await field.inputValue()) !== text; tries++) {
-      if (tries === 3) await expect(field).toHaveValue(text);
-      await tabTo(field);
-      await page.keyboard.press('ControlOrMeta+A');
-      // One input event for the whole text (as a paste or an on-screen keyboard's suggestion would give), so a
-      // redraw between keys cannot split it (seen on CI for 2220820: "123456" retyped left "6").
-      await page.keyboard.insertText(text);
-      await expect(field).toHaveValue(text, { timeout: 2_000 }).catch(() => undefined);
-    }
-  };
   // Sign in: the "Email code" button, the email, the code, all by keys.
   await tabTo(page.getByRole('button', { name: 'Email code' }));
   await page.keyboard.press('Enter');
   const email = page.getByRole('textbox', { name: 'Email for a sign-in code' });
   await tabTo(email);
-  await typeInto(email, ANN.email);
+  await page.keyboard.type(ANN.email);
+  await expect(email).toHaveValue(ANN.email);
   await page.keyboard.press('Enter');
-  // The panel moves the focus to the code box once the code is sent.
-  await expect(page.getByLabel('Sign-in code')).toBeFocused({ timeout: 15_000 });
-  await typeInto(page.getByLabel('Sign-in code'), '123456');
+  // The panel moves the focus to the code box once the code is sent. The label is matched exactly: the email field,
+  // "Email for a sign-in code", holds the same words, so a loose match was focused before the code box was drawn and
+  // the code went into the email field (CI run 46740866788; the "late redraw" that D-153 and D-157 retyped around).
+  const code = page.getByLabel('Sign-in code', { exact: true });
+  await expect(code).toBeFocused({ timeout: 15_000 });
+  await page.keyboard.type('123456');
+  await expect(code).toHaveValue('123456');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: /ann@example\.com/ })).toBeVisible();
-  // Upload: the file input is reached by Tab; Space opens the chooser.
+  // Upload: the file input is reached by Tab; Space opens the chooser. The wait starts before the Tab walk:
+  // Playwright turns on its catch of the chooser without waiting for it, so a wait started together with the key
+  // press can miss the chooser.
   const input = page.locator('input[type="file"]');
+  const choosing = page.waitForEvent('filechooser');
+  choosing.catch(() => undefined); // awaited below; a failed Tab walk before then is reported once
   await tabTo(input);
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Space')]);
-  await chooser.setFiles(pdf('keyboard.pdf'));
+  await page.keyboard.press('Space');
+  await (await choosing).setFiles(pdf('keyboard.pdf'));
   const result = page.locator('#result-area .result');
   await expect(result.locator('#result-heading')).toBeFocused();
   await expect(page.locator('#check-status')).toHaveText(/^The check is done\./);

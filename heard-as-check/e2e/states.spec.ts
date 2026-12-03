@@ -177,7 +177,9 @@ test.describe('Documents, Document, Keys and CI', () => {
       // The documents are read at sign-in (D-155): their failure is in place before the page loads.
       db.failures.push({ table: 'documents', method: 'GET', ...fail });
       await page.goto('/');
-      const check = async (box: ReturnType<Page['locator']>, open: () => Promise<void>, general: string, ok: string) => {
+      // `read`: the table "Try again" reads; `summary`: the card's summary; `rests`: where the focus is once the list is drawn.
+      type Where = { read: string; summary: ReturnType<Page['locator']>; rests: ReturnType<Page['locator']> };
+      const check = async (box: ReturnType<Page['locator']>, open: () => Promise<void>, general: string, ok: string, { read, summary, rests }: Where) => {
         await open();
         await expect(box.locator('[role="alert"]')).toHaveText(words ?? general, { timeout: 15_000 });
         const again = box.getByRole('button', { name: 'Try again' });
@@ -186,18 +188,26 @@ test.describe('Documents, Document, Keys and CI', () => {
           return;
         }
         db.failures.splice(0);
+        // The retry's read is held until the focus is checked: once the answer is in, a document's runs move the
+        // focus on to the document's heading, so a quick answer left no summary focused to see (acceptance/m7.md).
+        const answer = await hold(page, `**/rest/v1/${read}?**`);
         await again.click();
-        // R7.1-2: the focus stays on the card (its summary), not the page's body.
-        await expect(page.locator('details > summary:focus')).toHaveCount(1);
+        // R7.1-2: while the list loads again, the focus is on the card (its summary), not the page's body.
+        await expect(summary).toBeFocused();
+        answer();
         await expect(box).toContainText(ok);
+        await expect(rests).toBeFocused();
       };
-      await check(page.locator('details.history'), () => page.locator('details.history summary').click(), 'Could not load your documents. Try again.', 'One');
+      const documents = page.locator('details.history > summary');
+      await check(page.locator('details.history'), () => page.locator('details.history summary').click(), 'Could not load your documents. Try again.', 'One', { read: 'documents', summary: documents, rests: documents });
       if (retry) {
         db.failures.push({ table: 'runs', method: 'GET', ...fail });
-        await check(page.locator('details.history .document'), () => page.locator('details.history').getByRole('button', { name: 'One', exact: true }).click(), 'Could not load your documents. Try again.', 'No runs yet.');
+        const opened = page.locator('details.history .document');
+        await check(opened, () => page.locator('details.history').getByRole('button', { name: 'One', exact: true }).click(), 'Could not load your documents. Try again.', 'No runs yet.', { read: 'runs', summary: documents, rests: opened.getByRole('heading', { name: 'One', level: 3 }) });
       }
       db.failures.push({ table: 'api_keys', method: 'GET', ...fail });
-      await check(page.locator('details.keys .key-list'), () => page.locator('details.keys summary').click(), 'Could not load your API keys. Try again.', 'repo key: hac_Abc1');
+      const keys = page.locator('details.keys > summary');
+      await check(page.locator('details.keys .key-list'), () => page.locator('details.keys summary').click(), 'Could not load your API keys. Try again.', 'repo key: hac_Abc1', { read: 'api_keys', summary: keys, rests: keys });
     });
   }
 });
