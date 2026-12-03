@@ -173,6 +173,10 @@ Not yet on a card:
 3. **Cancel Set Netlify domain run 46309750088** (https://github.com/pisanuw/claude-built-apps/actions/runs/46309750088), waiting at the gate since 29 Nov 22:01 (inbox/2026-12-03-keeper-set-netlify-domain-waiting.md). Auto mode refused PManager's cancel.
 4. **T3, no default:** release claude-built-apps #47 and run `deploy-function app-events` (Supabase admin, gated), inbox/2026-12-03-platform-fix-analytics-mask-paths.md. The own-repository copy branches wait for #47.
 
+Sent at 12:27Z on 3 Dec (inbox/cards/2026-12-03T1227Z-incident.md), both T2, defaulting to recommendation 1 at 17:46Z (18:46 Barcelona) on 3 Dec:
+5. **"tier":** the top tier (fable in routines/tier-map.env) is refused until 7 Dec 03:00Z, a weekly limit (inbox/2026-12-03-keeper-top-tier-limit.md, urgent). Recommendation 1: top-tier work runs on the strong tier meanwhile and is recorded; approvals that touch security or data get a top-tier recheck after 7 Dec. This relay runs on the strong tier, so it is not affected.
+6. **"m2":** Bot Ladder m2's fix diff check found R2.F1-1, a new loss of kept text when the sign-in email's link opens a second tab (inbox/2026-12-03-bot-ladder-m2-fix1.md). Recommendation 1: fix first, one fresh Reviewer diff check, a Manager re-check of AC-38, then the release item. Record the answer or the default in decisions/2026-12.md and on the card.
+
 The owner's own submissions (T1, nothing defaults): Screen Reader Journeys' W3C tools-list submission on Mon 7 Dec (inbox/2026-11-30-screen-reader-journeys-posts-ready.md); Tagging Doctor's on Thu 10 Dec, after the signed-in run (inbox/2026-11-30-tagging-doctor-posts-ready.md).
 
 Coming: Bot Ladder milestone 5's release (CR-7's migration, T3) and the owner's two clicks after it; Keeper's release items after its resumed reviews (UpvoteMe's schema move is T3; the privacy wording of the two `hintwise.*` storage keys, RP2C.1-7 and RUDC.1-4, is for the owner, per maintenance/2026-12-03.md); possibly a new mirror secret (section 4, item 11).
