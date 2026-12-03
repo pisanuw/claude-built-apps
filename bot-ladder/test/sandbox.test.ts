@@ -268,7 +268,10 @@ describe('AC-12: the memory limit', () => {
   });
 
   // R1.3-6 (round 3): D-3's rule (a refused growth is out of memory, even when the bot caught the error) in all four places.
-  const FILL = 'try { for (;;) keep.push(new ArrayBuffer(1 << 20)); } catch (e) {} keep.length = 0;';
+  // Strings of 256 KB, each made and flattened natively: the cap refuses them, and no charge reaches them (flattening
+  // is the + operator's work, CR-10). Buffers were the growth here until R3a.1-1 charged ArrayBuffer by its bytes:
+  // 16 MB of buffers in one tick is now over the fuel first (the last case below).
+  const FILL = 'var s = "x"; for (var i = 0; i < 18; i++) s = s + s; s.charCodeAt(0); try { for (;;) { var t = s + keep.length; t.charCodeAt(0); keep.push(t); } } catch (e) {} keep.length = 0;';
   it('a growth refused in a tick that then runs out of fuel is out of memory, and the bot forfeits for memory', async () => {
     const sb = await sandbox(`var keep = []; function onTick() { ${FILL} for (;;) {} }`);
     const r = sb.tick('{}');
@@ -295,6 +298,10 @@ describe('AC-12: the memory limit', () => {
     expect(ok.tick('{}').status).toBe('ok');
     expect(ok.tick('{"loop":1}').status).toBe('fuel');
     ok.dispose();
+    // R3a.1-1: the old growth, 1 MB buffers until the cap, is charged by its bytes and stopped by the fuel first.
+    const buffers = await sandbox('var keep = []; function onTick() { try { for (;;) keep.push(new ArrayBuffer(1 << 20)); } catch (e) {} keep.length = 0; }');
+    expect(buffers.tick('{}').status).toBe('fuel');
+    buffers.dispose();
   });
 
   it('keeps the limits in rules.json', () => {
@@ -977,7 +984,8 @@ describe('code review, milestone 1, round 3', () => {
 
   describe('R1.1-8 (reopened): nothing thrown is copied out whole', () => {
     it('a thrown symbol or function has fixed words, through a command\'s toJSON and from onTick itself', async () => {
-      const sb = await sandbox('var S = Symbol(' + built('x', 1000000) + '); var o = { toJSON: function () { throw S; } }, p = { toJSON: function () { throw function f() { return "y".repeat(10); }; } };\nfunction onTick(view, api) { if (view.k === 0) api.move(o, 1, 1); if (view.k === 1) api.move(p, 1, 1); if (view.k === 2) throw S; if (view.k === 3) throw onTick; }');
+      // 300,000 characters: Symbol is charged for its description since R3a.1-1, and 1 MB is over the load's fuel.
+      const sb = await sandbox('var S = Symbol(' + built('x', 300000) + '); var o = { toJSON: function () { throw S; } }, p = { toJSON: function () { throw function f() { return "y".repeat(10); }; } };\nfunction onTick(view, api) { if (view.k === 0) api.move(o, 1, 1); if (view.k === 1) api.move(p, 1, 1); if (view.k === 2) throw S; if (view.k === 3) throw onTick; }');
       expect([0, 1, 2, 3].map((k) => sb.tick(JSON.stringify({ k })).error?.message)).toEqual(['The bot threw a symbol', 'The bot threw a function', 'The bot threw a symbol', 'The bot threw a function']);
       sb.dispose();
     });
@@ -1110,15 +1118,18 @@ describe('code review, carried to milestone 2', () => {
       }
       return false;
     }
+    // R3a.1-8 (1): the reference ends a line comment at \n only, the language (and the scan) at \r, U+2028 and U+2029
+    // too; so the reference reads each of them as \n, which is white space like them everywhere else.
+    const lines = (src: string) => src.replace(/[\r\u2028\u2029]/g, '\n');
     it('on 200,000 random short sources and 20,000 longer ones, with Unicode white space and line ends', () => {
-      const parts = ['import', '(', ')', '/*', '*/', '//', '\n', ' ', 'x', '.', '$', '/', '*', 'im', 'port', '\u00a0', '\u2028', '\u3000', '\t'];
+      const parts = ['import', '(', ')', '/*', '*/', '//', '\n', ' ', 'x', '.', '$', '/', '*', 'im', 'port', '\u00a0', '\u2028', '\u2029', '\r', '\u3000', '\t'];
       const next = rng(11);
       for (const [count, most] of [[200_000, 9], [20_000, 40]] as const) {
         for (let n = 0; n < count; n++) {
           let src = '';
           const k = 1 + Math.floor(next() * most);
           for (let i = 0; i < k; i++) src += parts[Math.floor(next() * parts.length)];
-          if (callsImport(src) !== before(src)) expect(callsImport(src), JSON.stringify(src)).toBe(before(src));
+          if (callsImport(src) !== before(lines(src))) expect(callsImport(src), JSON.stringify(src)).toBe(before(lines(src)));
         }
       }
       // A comment ends at its first end mark: these are not calls (round 3 found the old pattern wrong on them).
@@ -1127,6 +1138,13 @@ describe('code review, carried to milestone 2', () => {
       expect(callsImport('import /* a */ // b\n (')).toBe(true);
       expect(callsImport('x.import(')).toBe(false);
       expect(callsImport('')).toBe(false);
+    });
+    it('R3a.1-8 (1): a line comment ends at \r, U+2028 and U+2029 as at \n', () => {
+      for (const end of ['\r', '\u2028', '\u2029', '\r\n']) expect(callsImport(`import//x${end}('m')`), JSON.stringify(end)).toBe(true);
+      // The nearest cases that already held: a newline ends it, and a comment that never ends hides the bracket.
+      expect(callsImport("import//x\n('m')")).toBe(true);
+      expect(callsImport("import//x('m')")).toBe(false);
+      expect(callsImport("import//x\u00a0('m')")).toBe(false);
     });
   });
 

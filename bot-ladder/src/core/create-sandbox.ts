@@ -58,6 +58,7 @@ export function createSandbox(interpreter: Interpreter, maxBytes: number = RULES
     let expected = false;
     const emscriptenModule = { printErr: (...a: unknown[]) => quietPrintErr(expected, ...a) } as unknown as NonNullable<Parameters<typeof newVariant>[1]>['emscriptenModule'];
     const mod: BotModule = await newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmModule: await compiled(), wasmMemory: memory, emscriptenModule }));
+    mod.memoryMaxBytes = maximum << 16;
     mod.refusedGrowths = () => refused;
     mod.expectFreeAbort = () => {
       expected = true;

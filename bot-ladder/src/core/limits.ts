@@ -11,7 +11,7 @@ import limitsJson from './limits.json' with { type: 'json' };
 export interface Limits {
   version: number;
   runOnUnits: number;
-  nativeFuel: { charsPerStep: number; comparisonsPerStep: number; jsonCharsPerStep: number; stepsPerItem: number };
+  nativeFuel: { charsPerStep: number; comparisonsPerStep: number; jsonCharsPerStep: number; stepsPerItem: number; bytesPerStep: number };
 }
 
 export const LIMITS: Limits = limitsJson as Limits;

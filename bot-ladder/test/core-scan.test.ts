@@ -99,7 +99,8 @@ function sources(): string[] {
 describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', () => {
   // The ways to make a QuickJS module (the library's constructors and loaders), and a runtime or context in it.
   const MODULE = /\b(newQuickJSWASMModuleFromVariant|newQuickJSAsyncWASMModuleFromVariant|newQuickJSWASMModule|newQuickJSAsyncWASMModule|getQuickJS|getQuickJSSync|newVariant|newAsyncRuntime|newAsyncContext)\s*\(/;
-  const CONTEXT = /\.(newRuntime|newContext)\s*\(/;
+  // A module's own evalCode makes a runtime and a context with no interrupt handler and every intrinsic (R3a.1-6).
+  const CONTEXT = /\.(newRuntime|newContext|evalCode)\s*\(/;
   // The spike measures the raw interpreter without the sandbox on purpose (AC-39 (h)); it is a script, not shipped.
   const SPIKE = path.join('scripts', 'spike.ts');
   const own = path.join('test', 'core-scan.test.ts');
@@ -119,6 +120,22 @@ describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', (
     expect(MODULE.test(codeOnly('const m = await lib.newQuickJSWASMModuleFromVariant (v);'))).toBe(true);
     expect(MODULE.test(codeOnly('// newQuickJSWASMModuleFromVariant(v) in a comment\nconst s = "newVariant(x)";'))).toBe(false);
     expect(CONTEXT.test(codeOnly('qjs.newRuntime().newContext({})'))).toBe(true);
+  });
+
+  it('R3a.1-6: in shipped code, only create-sandbox.ts takes a value from the QuickJS library, and only the two loaders take the build', () => {
+    // An import is the one way to reach the library's makers, whatever the call looks like after it (an alias,
+    // a namespace and a bracket, Manager's observation); a type-only import brings in nothing that runs.
+    const shipped = sources().filter((f) => f.startsWith('src' + path.sep) || f.startsWith(path.join('..', 'bot-ladder-worker', 'src')));
+    const IMPORTS = /\b(?:import|export)\s+(type\s+)?([^;]*?)\s+from\s+['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]|\brequire\s*\(\s*['"]([^'"]+)['"]/g;
+    const valueImports = (src: string, lib: RegExp) => [...src.matchAll(IMPORTS)].filter((m) => lib.test(m[3] ?? m[4] ?? m[5] ?? '') && !(m[1] || /^\{\s*(type\s+[\w$]+\s*,?\s*)+\}$/.test(m[2] ?? '')));
+    const LIB = /^quickjs-emscripten/;
+    const BUILD = /^@jitl\/quickjs/;
+    expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), LIB).length > 0)).toEqual([path.join('src', 'core', 'create-sandbox.ts')]);
+    expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), BUILD).length > 0).sort()).toEqual([path.join('src', 'worker', 'quickjs-browser.ts'), path.join('src', 'worker', 'quickjs-node.ts')]);
+    // The rule sees each form: an alias, a namespace, a dynamic import and a require; a type-only import passes.
+    for (const form of ["import { newQuickJSWASMModuleFromVariant as make } from 'quickjs-emscripten-core';", "import * as Q from 'quickjs-emscripten-core';", "const Q = await import('quickjs-emscripten-core');", "const Q = require('quickjs-emscripten');"]) expect(valueImports(form, LIB), form).toHaveLength(1);
+    for (const form of ["import type { QuickJSWASMModule } from 'quickjs-emscripten-core';", "import { type QuickJSContext } from 'quickjs-emscripten-core';"]) expect(valueImports(form, LIB), form).toHaveLength(0);
+    expect(CONTEXT.test(codeOnly('const r = mod.evalCode(source);'))).toBe(true);
   });
 
   it('the page\'s worker and Node build their sandboxes through createSandbox', () => {

@@ -88,7 +88,8 @@ export const BOT_INTRINSICS = {
  * grow past the cap: a call during which that count rises is out of memory,
  * even when the bot caught the error it got (AC-12).
  */
-export type BotModule = QuickJSWASMModule & { refusedGrowths?: () => number; expectFreeAbort?: () => void };
+/** A module from createSandbox: its memory's maximum in bytes (R3a.1-6), the growths it refused, and the free-time line. */
+export type BotModule = QuickJSWASMModule & { memoryMaxBytes?: number; refusedGrowths?: () => number; expectFreeAbort?: () => void };
 
 /** Makes a fresh QuickJS module with its own capped WebAssembly memory: one for each sandbox. */
 export type QuickJSFactory = () => Promise<BotModule>;
@@ -124,7 +125,8 @@ export function callsImport(s: string): boolean {
   let lineEnd = -1; // the nearest newline at or after j + 2
   for (let j = n - 1; j >= 0; j--) {
     const c2 = s.charCodeAt(j + 2);
-    if (c2 === 10) lineEnd = j + 2;
+    // A line comment ends at any line terminator: \n, \r, U+2028 or U+2029 (R3a.1-8 (1)).
+    if (c2 === 10 || c2 === 13 || c2 === 0x2028 || c2 === 0x2029) lineEnd = j + 2;
     else if (c2 === 42 && s.charCodeAt(j + 3) === 47) blockEnd = j + 2;
     const c = s.charCodeAt(j);
     if (c === 40) call[j] = 1;
@@ -205,7 +207,6 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   var RealDate = G.Date, dateUTC = RealDate.UTC, realParse = RealDate.parse;
   var codeAt = String.prototype.charCodeAt, timeOf = RealDate.prototype.valueOf, symPrim = Symbol.toPrimitive;
   function digit(s, i) { var c = rapply(codeAt, s, [i]); return c >= 48 && c <= 57; }
-  /** True when the text ends in a zone: Z, or +hh:mm, +hhmm, -hh:mm, -hhmm (read by hand, since a bot can replace RegExp's methods). */
   /**
    * True when a time of day ends just before index end (spaces and a GMT or UTC allowed between): digits, colons and a dot,
    * holding a colon between digits, after a T, a space or the start. A sign and four digits after a date alone are
@@ -229,6 +230,7 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
     var before = rapply(codeAt, s, [k]);
     return before === 84 || before === 116 || before === 32;
   }
+  /** True when the text ends in a zone: Z, or +hh:mm, +hhmm, -hh:mm, -hhmm (read by hand, since a bot can replace RegExp's methods). */
   function zoned(s) {
     var n = s.length;
     if (n > 0 && rapply(codeAt, s, [n - 1]) === 90) return timeBefore(s, n - 1);
@@ -395,129 +397,498 @@ function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
     defProp(w, 'length', { value: f.length, configurable: true });
     defProp(TP, k, { value: w, writable: true, configurable: true });
   });
-  // CR-1, AC-89, D-49: a native built-in whose work the interrupt counter does not see is charged for it, in steps of
-  // an empty loop (spend), from limits.json: before the work where its size is known, so a call too big for the fuel
-  // is stopped before it starts, and after it otherwise. A method written in JavaScript above already counts its own.
+  // CR-1, AC-89, D-49, D-53: a native built-in whose work the interrupt counter does not see is charged for it, in
+  // steps of an empty loop (spend), from limits.json: before the work where its size is known, so a call too big for
+  // the fuel is stopped before it starts, and after it otherwise. Each wrapper reads each argument once and hands the
+  // native method only what it charged for: a primitive, or a list it built itself in a fueled loop (R3a.1-2). Some
+  // are written whole in JavaScript, which counts its own steps. test/m3-core.test.ts walks everything a bot can reach
+  // and fails on a native function that is on none of its lists (R3a.1-1).
   var NF = ${JSON.stringify(LIMITS.nativeFuel)};
+  var STR_MAX = 1073741823;
   function charge(steps) { if (steps > 0) spend(steps * ${FUEL_SCAN}); }
   function chars(n) { charge(n / NF.charsPerStep); }
+  function heavy(n) { charge(n / NF.jsonCharsPerStep); }
   function items(n) { charge(n * NF.stepsPerItem); }
-  function lenOf(v) { return v !== null && v !== undefined && typeof v.length === 'number' ? v.length : 0; }
-  var symMatch = Symbol.match, symSplit = Symbol.split, symReplace = Symbol.replace, symIter = Symbol.iterator;
-  /** A string method's receiver as a string, coerced once here (null and undefined are left for the native method to refuse). */
-  function strThis(t) { return typeof t === 'string' || t === null || t === undefined ? t : Str(t); }
-  /** An argument that the native method would read as a pattern (a RegExp, or anything with its symbol method) is passed on as it is; any other is a string. */
-  function patternOr(v, sym) {
-    if (v !== null && (typeof v === 'object' || typeof v === 'function')) { var m = v[sym]; if (m !== undefined && m !== null && m !== false) return v; }
-    return v === undefined ? v : Str(v);
+  function bytes(n) { charge(n / NF.bytesPerStep); }
+  function search(textLen, needleLen) { charge(textLen * (needleLen > 1 ? needleLen : 1) / NF.comparisonsPerStep); }
+  function toStr(v) { if (typeof v === 'symbol') throw new TypeError('cannot convert symbol to string'); return Str(v); }
+  function isObj(v) { return v !== null && (typeof v === 'object' || typeof v === 'function'); }
+  function coercible(t, k) { if (t === null || t === undefined) throw new TypeError('String.prototype.' + k + ' called on null or undefined'); }
+  function num(v) { return v === undefined ? v : +v; }
+  function toLength(v) { var n = +v; if (!(n > 0)) return 0; n = Math.floor(n); return n > MAX_LENGTH ? MAX_LENGTH : n; }
+  /** ToIndex's number, unchecked: a negative or huge size is passed on, for the native method to refuse as it does. */
+  function sizeOf(v) { var n = v === undefined ? 0 : Math.trunc(+v); return n !== n ? 0 : n; }
+  /** Bytes the interpreter will try to allocate: a size it refuses at once (negative, or over its memory limit) costs nothing (R3a.1-4). */
+  function alloc(n) { if (n >= 0 && n <= ${limits.memoryLimitBytes}) bytes(n); }
+  var symSpecies = Symbol.species, speciesGetter = gd({ get x() { return this; } }, 'x').get, symMatch = Symbol.match, symMatchAll = Symbol.matchAll, symSearch = Symbol.search, symSplit = Symbol.split, symReplace = Symbol.replace, symIter = Symbol.iterator;
+  var RealRE = RegExp, REP = RealRE.prototype, reSource = gd(REP, 'source').get, reGlobal = gd(REP, 'global').get, rconstruct = Reflect.construct, RealProxy = Proxy, isArr = Array.isArray;
+  /** A RegExp's brand, checked in constant time: the global flag's getter throws for anything else. */
+  function hasMatcher(v) { if (!isObj(v) || v === REP) return false; try { rapply(reGlobal, v, []); return true; } catch (e) { return false; } }
+  function isRegExp(v) { if (!isObj(v)) return false; var m = v[symMatch]; if (m !== undefined) return !!m; return hasMatcher(v); }
+  /** GetMethod: a property read once, on a primitive too. */
+  function method(v, sym) { var f = v[sym]; if (f === undefined || f === null) return undefined; if (typeof f !== 'function') throw new TypeError('not a function'); return f; }
+  /** A list built in a fueled loop from an array-like, its length read once (CreateListFromArrayLike). */
+  function listOf(a) { if (!isObj(a)) throw new TypeError('not an object'); var n = toLength(a.length), out = []; for (var i = 0; i < n; i++) out[i] = a[i]; return out; }
+  /** An iterable's values, stepped in JavaScript (IterableToList), the iterator's next read once. */
+  function valuesOf(obj, fn) {
+    var it = rapply(fn, obj, []);
+    if (!isObj(it)) throw new TypeError('not an object');
+    var next = it.next, out = [];
+    for (;;) { var r = rapply(next, it, []); if (!isObj(r)) throw new TypeError('iterator must return an object'); if (r.done) return out; out[out.length] = r.value; }
   }
-  /** Wraps a method: \`pre\` turns this and the arguments into what the native method gets and charges before; \`post\` charges after, from the result. */
-  function wrapM(obj, k, pre, post) {
-    var f = obj[k];
-    if (typeof f !== 'function') return;
-    var w = { [k]() {
-      var args = arguments, self = this;
-      if (pre) { var p = pre(self, args); self = p[0]; args = p[1]; }
-      var r = rapply(f, self, args);
-      if (post) post(r, self);
+  var probe = new RealProxy(function () {}, {});
+  function isConstructor(C) { if (typeof C !== 'function') return false; try { rconstruct(probe, [], C); return true; } catch (e) { return false; } }
+  /** Puts a method on obj with the native method's length; a method, so it has no prototype and is not a constructor. */
+  function put(obj, k, w, len) { defProp(w, 'length', { value: len, configurable: true }); defProp(obj, k, { value: w, writable: true, configurable: true }); }
+  var SP = String.prototype, orig = {};
+  ['repeat', 'padStart', 'padEnd', 'concat', 'slice', 'substring', 'substr', 'indexOf', 'lastIndexOf', 'includes', 'startsWith', 'endsWith', 'split', 'replace', 'replaceAll', 'match', 'matchAll', 'search', 'localeCompare', 'normalize', 'toUpperCase', 'toLowerCase', 'toLocaleUpperCase', 'toLocaleLowerCase', 'trim', 'trimStart', 'trimEnd', 'isWellFormed', 'toWellFormed', 'anchor', 'big', 'blink', 'bold', 'fixed', 'fontcolor', 'fontsize', 'italics', 'link', 'small', 'strike', 'sub', 'sup'].forEach(function (k) { orig[k] = SP[k]; });
+  var S = {
+    repeat(count) {
+      coercible(this, 'repeat'); var s = toStr(this), n = Math.trunc(+count); if (n !== n) n = 0;
+      // Only a result the language will build is charged; a count it refuses is refused by it (R3a.1-4).
+      if (n >= 0 && n < Infinity && s.length * n <= STR_MAX) chars(s.length * n);
+      return rapply(orig.repeat, s, [n]);
+    },
+    padStart(maxLength, fill) { coercible(this, 'padStart'); return pad(this, 'padStart', maxLength, fill); },
+    padEnd(maxLength, fill) { coercible(this, 'padEnd'); return pad(this, 'padEnd', maxLength, fill); },
+    concat() { coercible(this, 'concat'); var s = toStr(this), args = [], n = s.length; for (var i = 0; i < arguments.length; i++) { args[i] = toStr(arguments[i]); n += args[i].length; } chars(n); return rapply(orig.concat, s, args); },
+    slice(a, b) { coercible(this, 'slice'); var r = rapply(orig.slice, toStr(this), [num(a), num(b)]); chars(r.length); return r; },
+    substring(a, b) { coercible(this, 'substring'); var r = rapply(orig.substring, toStr(this), [num(a), num(b)]); chars(r.length); return r; },
+    substr(a, b) { coercible(this, 'substr'); var r = rapply(orig.substr, toStr(this), [num(a), num(b)]); chars(r.length); return r; },
+    indexOf(x, p) { coercible(this, 'indexOf'); var s = toStr(this), x2 = toStr(x); search(s.length, x2.length); return rapply(orig.indexOf, s, [x2, num(p)]); },
+    lastIndexOf(x, p) { coercible(this, 'lastIndexOf'); var s = toStr(this), x2 = toStr(x); search(s.length, x2.length); return rapply(orig.lastIndexOf, s, [x2, num(p)]); },
+    includes(x, p) { coercible(this, 'includes'); return find(this, 'includes', x, p, true); },
+    startsWith(x, p) { coercible(this, 'startsWith'); return find(this, 'startsWith', x, p, false); },
+    endsWith(x, p) { coercible(this, 'endsWith'); return find(this, 'endsWith', x, p, false); },
+    split(sep, limit) {
+      coercible(this, 'split');
+      if (sep !== undefined && sep !== null) { var f = method(sep, symSplit); if (f) return rapply(f, sep, [this, limit]); }
+      var s = toStr(this), lim = limit === undefined ? 4294967295 : limit >>> 0, R = toStr(sep);
+      if (sep !== undefined) search(s.length, R.length);
+      var r = rapply(orig.split, s, [sep === undefined ? undefined : R, lim]);
+      items(r.length);
       return r;
-    } }[k];
-    defProp(w, 'length', { value: f.length, configurable: true });
-    defProp(obj, k, { value: w, writable: true, configurable: true });
+    },
+    replace(pat, rep) { coercible(this, 'replace'); return replacing(this, 'replace', pat, rep); },
+    replaceAll(pat, rep) {
+      coercible(this, 'replaceAll');
+      if (pat !== undefined && pat !== null && isRegExp(pat)) { var fl = pat.flags; coercible(fl, 'replaceAll'); if (rapply(indexS, toStr(fl), ['g']) < 0) throw new TypeError('regexp must have the global flag'); }
+      return replacing(this, 'replaceAll', pat, rep);
+    },
+    match(re) { coercible(this, 'match'); return matching(this, re, symMatch, undefined); },
+    matchAll(re) {
+      coercible(this, 'matchAll');
+      if (re !== undefined && re !== null && isRegExp(re)) { var fl = re.flags; coercible(fl, 'matchAll'); if (rapply(indexS, toStr(fl), ['g']) < 0) throw new TypeError('regexp must have the global flag'); }
+      return matching(this, re, symMatchAll, 'g');
+    },
+    search(re) { coercible(this, 'search'); return matching(this, re, symSearch, undefined); },
+    localeCompare(that) { coercible(this, 'localeCompare'); var s = toStr(this), t = toStr(that); chars(s.length + t.length); return rapply(orig.localeCompare, s, [t]); },
+    normalize(form) { coercible(this, 'normalize'); var s = toStr(this), f = form === undefined ? undefined : toStr(form); chars(s.length); return rapply(orig.normalize, s, [f]); },
+  };
+  function pad(t, k, maxLength, fill) {
+    var s = toStr(t), n = toLength(maxLength);
+    if (n <= s.length) return s;
+    var f = fill === undefined ? ' ' : toStr(fill);
+    // Padding that is never built (an empty filler) is not charged (R3a.1-4).
+    if (f !== '' && n <= STR_MAX) chars(n - s.length);
+    return rapply(orig[k], s, [n, f]);
   }
-  var SP = String.prototype;
-  // Building a string: charged by the length it will have, before.
-  wrapM(SP, 'repeat', function (t, a) { var s = strThis(t), n = +a[0]; if (typeof s === 'string' && n > 0) chars(s.length * n); return [s, [n]]; });
-  ['padStart', 'padEnd'].forEach(function (k) {
-    wrapM(SP, k, function (t, a) { var s = strThis(t), n = +a[0]; if (n > 0) chars(n); return [s, a.length > 1 ? [n, a[1]] : [n]]; });
+  function find(t, k, x, p, whole) {
+    var s = toStr(t);
+    if (isRegExp(x)) throw new TypeError('regexp not supported');
+    var x2 = toStr(x);
+    if (whole) search(s.length, x2.length); else chars(x2.length);
+    return rapply(orig[k], s, [x2, num(p)]);
+  }
+  function replacing(t, k, pat, rep) {
+    if (pat !== undefined && pat !== null) { var f = method(pat, symReplace); if (f) return rapply(f, pat, [t, rep]); }
+    var s = toStr(t), p = toStr(pat), r2 = typeof rep === 'function' ? rep : toStr(rep);
+    search(s.length, p.length);
+    var r = rapply(orig[k], s, [p, r2]);
+    chars(r.length);
+    return r;
+  }
+  function matching(t, re, sym, flags) {
+    if (re !== undefined && re !== null) { var f = method(re, sym); if (f) return rapply(f, re, [t]); }
+    var s = toStr(t), p = re === undefined ? '' : toStr(re);
+    // A string pattern is compiled, as new RegExp would be: charged by its length (R3a.1-1).
+    heavy(p.length);
+    chars(s.length);
+    var rx = flags === undefined ? rconstruct(RealRE, [p]) : rconstruct(RealRE, [p, flags]);
+    return rx[sym](s);
+  }
+  // The text read once: the case methods, trim, the well-formed pair and Annex B's HTML methods.
+  ['toUpperCase', 'toLowerCase', 'toLocaleUpperCase', 'toLocaleLowerCase', 'trim', 'trimStart', 'trimEnd', 'isWellFormed', 'toWellFormed', 'big', 'blink', 'bold', 'fixed', 'italics', 'small', 'strike', 'sub', 'sup'].forEach(function (k) {
+    S[k] = { [k]() { coercible(this, k); var s = toStr(this); chars(s.length); return rapply(orig[k], s, []); } }[k];
   });
-  // Copying or reading the text once: charged by its length, before (the slices, after, by the copy's length).
-  ['toUpperCase', 'toLowerCase', 'toLocaleUpperCase', 'toLocaleLowerCase', 'normalize', 'trim', 'trimStart', 'trimEnd', 'localeCompare'].forEach(function (k) {
-    wrapM(SP, k, function (t, a) { var s = strThis(t); chars(lenOf(s) + (k === 'localeCompare' ? lenOf(a[0]) : 0)); return [s, a]; });
+  ['anchor', 'fontcolor', 'fontsize', 'link'].forEach(function (k) {
+    S[k] = { [k](v) { coercible(this, k); var s = toStr(this), a = toStr(v); chars(s.length + a.length); return rapply(orig[k], s, [a]); } }[k];
   });
-  ['concat', 'slice', 'substring', 'substr'].forEach(function (k) {
-    wrapM(SP, k, function (t, a) { return [strThis(t), a]; }, function (r) { chars(lenOf(r)); });
-  });
-  // A search: the text's length times the needle's, before (a naive search compares that many characters).
-  ['indexOf', 'lastIndexOf', 'includes', 'startsWith', 'endsWith'].forEach(function (k) {
-    wrapM(SP, k, function (t, a) {
-      var s = strThis(t), needle = k === 'indexOf' || k === 'lastIndexOf' ? Str(a[0]) : patternOr(a[0], symMatch);
-      var m = typeof needle === 'string' ? needle.length : 1;
-      charge(((k === 'startsWith' || k === 'endsWith') ? m : lenOf(s) * (m > 1 ? m : 1)) / NF.comparisonsPerStep);
-      var rest = [needle];
-      for (var i = 1; i < a.length; i++) rest[i] = a[i];
-      return [s, rest];
-    });
-  });
-  // Split, replace and match: a string pattern is a search, before; what they produce is charged after.
-  wrapM(SP, 'split', function (t, a) {
-    var s = strThis(t), sep = patternOr(a[0], symSplit);
-    if (typeof sep === 'string') charge(lenOf(s) * (sep.length > 1 ? sep.length : 1) / NF.comparisonsPerStep);
-    return [s, a.length > 1 ? [sep, a[1]] : [sep]];
-  }, function (r) { items(lenOf(r)); });
-  ['replace', 'replaceAll'].forEach(function (k) {
-    wrapM(SP, k, function (t, a) {
-      var s = strThis(t), pat = patternOr(a[0], symReplace);
-      if (typeof pat === 'string') charge(lenOf(s) * (pat.length > 1 ? pat.length : 1) / NF.comparisonsPerStep);
-      var rest = [pat];
-      for (var i = 1; i < a.length; i++) rest[i] = a[i];
-      return [s, rest];
-    }, function (r) { chars(lenOf(r)); });
-  });
-  ['match', 'matchAll', 'search'].forEach(function (k) {
-    wrapM(SP, k, function (t, a) { var s = strThis(t); chars(lenOf(s)); return [s, a]; }, function (r) { if (k === 'match') items(lenOf(r)); });
-  });
+  for (var sk in S) put(SP, sk, S[sk], orig[sk].length);
+  // QuickJS's own aliases are the same functions again, as the language says (R3a.1-1).
+  defProp(SP, 'trimLeft', { value: S.trimStart, writable: true, configurable: true });
+  defProp(SP, 'trimRight', { value: S.trimEnd, writable: true, configurable: true });
   ['fromCharCode', 'fromCodePoint'].forEach(function (k) {
-    wrapM(Str, k, function (t, a) { items(a.length); return [t, a]; });
+    var f = Str[k];
+    put(Str, k, { [k]() { items(arguments.length); return rapply(f, Str, arguments); } }[k], f.length);
   });
-  // JSON: parse is charged by the text's length, before. stringify visits every value through a replacer function, a
-  // call of JavaScript that uses fuel, and charges each string; a replacer list (copied first, one fueled step an
-  // element, since the native walk reads it) is charged after, by the text made.
-  var realStringify = JSON.stringify, jsonParse = JSON.parse, isArray = Array.isArray;
-  function jsonChars(n) { charge(n / NF.jsonCharsPerStep); }
-  defProp(JSON, 'parse', { value: { parse(text, reviver) { var t = Str(text); jsonChars(t.length); return arguments.length > 1 ? rapply(jsonParse, JSON, [t, reviver]) : rapply(jsonParse, JSON, [t]); } }.parse, writable: true, configurable: true });
+  // The URI and escape functions: by the text's length, before (Manager's AC-89 list).
+  ['escape', 'unescape', 'encodeURI', 'encodeURIComponent', 'decodeURI', 'decodeURIComponent'].forEach(function (k) {
+    var f = G[k];
+    put(G, k, { [k](v) { var s = toStr(v); heavy(s.length); return rapply(f, undefined, [s]); } }[k], f.length);
+    defProp(G, k, { enumerable: false });
+  });
+  // RegExp: a pattern is compiled natively, by its length; the constructor and compile are charged for it (R3a.1-1).
+  // A RegExp given as the pattern keeps its own source, which is what is charged; the native constructor reads its
+  // Symbol.match again, which cannot change what it compiles (D-53).
+  function RegExpW(pattern, flags) {
+    var re = isRegExp(pattern);
+    if (new.target === undefined && re && flags === undefined && pattern.constructor === RegExpW) return pattern;
+    var P, F = flags;
+    if (hasMatcher(pattern)) { P = pattern; heavy(rapply(reSource, pattern, []).length); }
+    else if (re) { P = pattern.source; if (F === undefined) F = pattern.flags; P = P === undefined ? '' : toStr(P); heavy(P.length); }
+    else { P = pattern === undefined ? '' : toStr(pattern); heavy(P.length); }
+    if (F !== undefined) F = toStr(F);
+    return rconstruct(RealRE, F === undefined ? [P] : [P, F], new.target === undefined || new.target === RegExpW ? RealRE : new.target);
+  }
+  defProp(RegExpW, 'name', { value: 'RegExp', configurable: true });
+  defProp(RegExpW, 'prototype', { value: REP, writable: false, enumerable: false, configurable: false });
+  defProp(REP, 'constructor', { value: RegExpW, writable: true, configurable: true });
+  defProp(RegExpW, symSpecies, { get: speciesGetter, configurable: true });
+  var realEscape = RealRE.escape;
+  if (typeof realEscape === 'function') put(RegExpW, 'escape', { escape(s) { if (typeof s === 'string') chars(s.length); return rapply(realEscape, RealRE, [s]); } }.escape, 1);
+  var realCompile = REP.compile;
+  if (typeof realCompile === 'function') put(REP, 'compile', { compile(pattern, flags) {
+    var P = pattern;
+    if (hasMatcher(pattern)) heavy(rapply(reSource, pattern, []).length);
+    else { P = pattern === undefined ? '' : toStr(pattern); heavy(P.length); }
+    return rapply(realCompile, this, flags === undefined ? [P] : [P, isObj(flags) ? toStr(flags) : flags]);
+  } }.compile, 2);
+  // The source is escaped anew on every read, and toString reads it: by its length, after. The methods that build a
+  // result from many matches charge it after: the text a replace made, the pieces of a split, a global match's list
+  // (R3a.1-1). The matching itself is the regular-expression engine's, which polls the interrupt handler.
+  defProp(REP, 'source', { get: gd({ get source() { var r = rapply(reSource, this, []); chars(r.length); return r; } }, 'source').get, enumerable: false, configurable: true });
+  // exec copies each capture out of the text and scans it from lastIndex, which the engine polls only when it
+  // backtracks: by the characters scanned and copied, after. A global or sticky expression starts at its lastIndex,
+  // read here as the data property it is, so a valueOf is still called once, by exec itself. test, search, split,
+  // replace, match and the matchAll iterator call exec through the property, as the language says, so they pay too.
+  var realExec = REP.exec, reSticky = gd(REP, 'sticky').get;
+  put(REP, 'exec', { exec(string) {
+    var S = toStr(string), start = 0;
+    if (hasMatcher(this) && (rapply(reGlobal, this, []) || rapply(reSticky, this, []))) {
+      var li = gopd(this, 'lastIndex');
+      if (li !== undefined && typeof li.value === 'number' && li.value > 0) start = li.value > S.length ? S.length : Math.floor(li.value);
+    }
+    var r = rapply(realExec, this, [S]);
+    var n = (r === null ? S.length : r.index + r[0].length) - start;
+    if (r !== null) for (var i = 0; i < r.length; i++) if (typeof r[i] === 'string') n += r[i].length;
+    chars(n);
+    return r;
+  } }.exec, 1);
+  var realRepl = REP[symReplace], realSplit = REP[symSplit], realMatchR = REP[symMatch];
+  put(REP, symReplace, { [symReplace](s, rep) { var r = rapply(realRepl, this, arguments); if (typeof r === 'string') chars(r.length); return r; } }[symReplace], 2);
+  put(REP, symSplit, { [symSplit](s, limit) { var r = rapply(realSplit, this, arguments); if (isArr(r)) items(r.length); return r; } }[symSplit], 2);
+  put(REP, symMatch, { [symMatch](s) { var r = rapply(realMatchR, this, arguments); if (isArr(r)) items(r.length); return r; } }[symMatch], 1);
+  G.RegExp = RegExpW;
+  defProp(G, 'RegExp', { enumerable: false });
+  // JSON: parse by the text's length, before; stringify visits every value through a replacer, a fueled call, and
+  // charges each key and string, a String or Number object by its value (R3a.1-2); a replacer list is charged after.
+  var realStringify = JSON.stringify, jsonParse = JSON.parse, strValueOf = SP.valueOf;
+  // Only a String object can make long text: a Number or Boolean object serializes to a few characters. A String
+  // object always has an own length that cannot be written or deleted, so an object without one is passed on as it
+  // is, and only the rest pay for the brand check, which throws for anything else.
+  function wrapperValue(x) {
+    if (!isObj(x) || isArr(x)) return x;
+    var d = gopd(x, 'length');
+    if (d === undefined || d.writable !== false || d.configurable !== false) return x;
+    try { rapply(strValueOf, x, []); } catch (e) { return x; }
+    return toStr(x);
+  }
+  function jsonChars(n) { heavy(n); }
+  defProp(JSON, 'parse', { value: { parse(text, reviver) { var t = toStr(text); jsonChars(t.length); return arguments.length > 1 ? rapply(jsonParse, JSON, [t, reviver]) : rapply(jsonParse, JSON, [t]); } }.parse, writable: true, configurable: true });
   function chargedStringify(value, replacer, space) {
-    if (isArray(replacer)) {
+    if (isArr(replacer)) {
       var len = +replacer.length, copy = [];
       if (!(len > 0)) len = 0;
       for (var i = 0; i < len; i++) defProp(copy, i, { value: replacer[i], writable: true, enumerable: true, configurable: true });
       var made = rapply(realStringify, JSON, [value, copy, space]);
-      jsonChars(lenOf(made));
+      jsonChars(typeof made === 'string' ? made.length : 0);
       return made;
     }
     var user = typeof replacer === 'function' ? replacer : null;
     var visit = function (k, v) {
       jsonChars(k.length);
-      var x = user ? rapply(user, this, [k, v]) : v;
+      var x = wrapperValue(user ? rapply(user, this, [k, v]) : v);
       if (typeof x === 'string') jsonChars(x.length);
       return x;
     };
     return rapply(realStringify, JSON, [value, visit, space]);
   }
   defProp(JSON, 'stringify', { value: { stringify(value, replacer, space) { return chargedStringify(value, replacer, space); } }.stringify, writable: true, configurable: true });
-  // Listing an object's keys: by the number listed, after.
-  ['keys', 'values', 'entries', 'getOwnPropertyNames', 'getOwnPropertySymbols', 'getOwnPropertyDescriptors', 'fromEntries'].forEach(function (k) {
-    wrapM(Object, k, null, function (r) { items(k === 'getOwnPropertyDescriptors' || k === 'fromEntries' ? 0 : lenOf(r)); });
+  // Listing an object's keys: by the number listed, after (a Proxy's list is charged in its trap, below).
+  var rOwnKeys = Reflect.ownKeys, gopd = Object.getOwnPropertyDescriptor, rDefine = Reflect.defineProperty, rIsExt = Reflect.isExtensible, rPrevent = Reflect.preventExtensions, rGetProto = Reflect.getPrototypeOf, objCreate = Object.create, objDefine = Object.defineProperty;
+  ['keys', 'values', 'entries', 'getOwnPropertyNames', 'getOwnPropertySymbols'].forEach(function (k) {
+    var f = Object[k];
+    put(Object, k, { [k](o) { var r = rapply(f, Object, [o]); items(r.length); return r; } }[k], 1);
   });
-  wrapM(Reflect, 'ownKeys', null, function (r) { items(lenOf(r)); });
-  // An array-like (no iterator) read by Array.from or a typed array: by its length, before (an iterator's steps are
-  // calls of the wrapped next, below, which use fuel).
-  function arrayLikeLength(v) {
-    if (v === null || v === undefined || typeof v !== 'object' && typeof v !== 'function') return 0;
-    if (v[symIter] !== undefined && v[symIter] !== null) return 0;
-    var n = +v.length;
-    return n > 0 ? n : 0;
+  put(Reflect, 'ownKeys', { ownKeys(o) { var r = rapply(rOwnKeys, Reflect, [o]); items(r.length); return r; } }.ownKeys, 1);
+  // The key walkers of Manager's list, written in JavaScript from the language's steps, so each key is a step of fuel.
+  function keysOf(o) { var r = rapply(rOwnKeys, Reflect, [o]); items(r.length); return r; }
+  function toDescriptor(d) {
+    if (!isObj(d)) throw new TypeError('property descriptor must be an object');
+    var out = objCreate(null);
+    if ('enumerable' in d) out.enumerable = !!d.enumerable;
+    if ('configurable' in d) out.configurable = !!d.configurable;
+    if ('value' in d) out.value = d.value;
+    if ('writable' in d) out.writable = !!d.writable;
+    if ('get' in d) { var g = d.get; if (g !== undefined && typeof g !== 'function') throw new TypeError('invalid getter'); out.get = g; }
+    if ('set' in d) { var s = d.set; if (s !== undefined && typeof s !== 'function') throw new TypeError('invalid setter'); out.set = s; }
+    if (('get' in out || 'set' in out) && ('value' in out || 'writable' in out)) throw new TypeError('cannot have setter/getter and value or writable');
+    return out;
   }
-  wrapM(Array, 'from', function (t, a) { items(arrayLikeLength(a[0])); return [t, a]; });
-  [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array].forEach(function (TA) {
-    var name = TA.name;
-    wrapM(TA, 'from', function (t, a) { items(arrayLikeLength(a[0])); return [t, a]; });
-    G[name] = new Proxy(TA, { construct: function (target, args, nt) { items(arrayLikeLength(args[0])); return Reflect.construct(target, args, nt); } });
+  function defineAll(o, props) {
+    var p = Object(props), keys = keysOf(p), list = [];
+    for (var i = 0; i < keys.length; i++) { var pd = gopd(p, keys[i]); if (pd !== undefined && pd.enumerable) list[list.length] = [keys[i], toDescriptor(p[keys[i]])]; }
+    for (var j = 0; j < list.length; j++) objDefine(o, list[j][0], list[j][1]);
+    return o;
+  }
+  function level(o, frozen, test) {
+    if (!isObj(o)) return test ? true : o;
+    if (test) {
+      if (rIsExt(o)) return false;
+      var ks = keysOf(o);
+      for (var i = 0; i < ks.length; i++) { var d = gopd(o, ks[i]); if (d !== undefined) { if (d.configurable) return false; if (frozen && 'value' in d && d.writable) return false; } }
+      return true;
+    }
+    if (!rPrevent(o)) throw new TypeError('cannot prevent extensions');
+    var keys = keysOf(o);
+    for (var j = 0; j < keys.length; j++) {
+      var desc;
+      if (!frozen) desc = { configurable: false };
+      else { var cur = gopd(o, keys[j]); if (cur === undefined) continue; desc = 'value' in cur ? { configurable: false, writable: false } : { configurable: false }; }
+      objDefine(o, keys[j], desc);
+    }
+    return o;
+  }
+  var O = {
+    assign(target) {
+      var to = Object(target);
+      for (var i = 1; i < arguments.length; i++) {
+        var from = arguments[i];
+        if (from === null || from === undefined) continue;
+        from = Object(from);
+        var keys = keysOf(from);
+        for (var k = 0; k < keys.length; k++) { var d = gopd(from, keys[k]); if (d !== undefined && d.enumerable) { var v = from[keys[k]]; if (!Reflect.set(to, keys[k], v, to)) throw new TypeError('cannot assign to read only property'); } }
+      }
+      return to;
+    },
+    create(proto, props) { if (proto !== null && !isObj(proto)) throw new TypeError('not a prototype'); var o = objCreate(proto); return props === undefined ? o : defineAll(o, props); },
+    defineProperties(o, props) { if (!isObj(o)) throw new TypeError('not an object'); return defineAll(o, props); },
+    getOwnPropertyDescriptors(o) { var obj = Object(o), keys = keysOf(obj), out = {}; for (var i = 0; i < keys.length; i++) { var d = gopd(obj, keys[i]); if (d !== undefined) defProp(out, keys[i], { value: d, writable: true, enumerable: true, configurable: true }); } return out; },
+    freeze(o) { return level(o, true, false); },
+    seal(o) { return level(o, false, false); },
+    isFrozen(o) { return level(o, true, true); },
+    isSealed(o) { return level(o, false, true); },
+  };
+  for (var ok in O) put(Object, ok, O[ok], Object[ok].length);
+  // A Proxy's key list: QuickJS checks it for duplicates pair by pair, so it is charged by its length squared, in a
+  // trap of the bootstrap's that calls the bot's own, read when the operation runs (R3a.1-1). Every other trap is
+  // the bot's, read from its handler when it runs.
+  function shield(handler) {
+    return new RealProxy(handler, { get: function (h, name) {
+      if (name !== 'ownKeys') return h[name];
+      var trap = h.ownKeys;
+      if (trap === undefined || trap === null) return undefined;
+      if (typeof trap !== 'function') throw new TypeError('ownKeys is not a function');
+      return function (target) { var copy = listOf(rapply(trap, h, [target])); var n = copy.length; charge(n * n / NF.comparisonsPerStep); return copy; };
+    } });
+  }
+  // Bound, as the language's Proxy has no prototype property (a bound function has none); new reaches the function.
+  var ProxyW = rapply(Function.prototype.bind, function (target, handler) {
+    if (new.target === undefined) throw new TypeError("Constructor Proxy requires 'new'");
+    return new RealProxy(target, isObj(target) && isObj(handler) ? shield(handler) : handler);
+  }, [undefined]);
+  defProp(ProxyW, 'name', { value: 'Proxy', configurable: true });
+  defProp(ProxyW, 'length', { value: 2, configurable: true });
+  put(ProxyW, 'revocable', { revocable(target, handler) { return RealProxy.revocable(target, isObj(target) && isObj(handler) ? shield(handler) : handler); } }.revocable, 2);
+  G.Proxy = ProxyW;
+  defProp(G, 'Proxy', { enumerable: false });
+  // apply and construct build their argument list in a fueled loop (R3a.1-1); bind keeps the native bound function
+  // for a few bound arguments and makes one of JavaScript for more, so each call copies them in a fueled loop.
+  var FP = Function.prototype, realApply = FP.apply, realBind = FP.bind;
+  put(FP, 'apply', { apply(thisArg, args) { if (typeof this !== 'function') throw new TypeError('not a function'); return args === undefined || args === null ? rapply(this, thisArg, []) : rapply(this, thisArg, listOf(args)); } }.apply, 2);
+  put(Reflect, 'apply', { apply(f, thisArg, args) { return rapply(f, thisArg, listOf(args)); } }.apply, 3);
+  put(Reflect, 'construct', { construct(C, args, nt) { if (!isConstructor(C)) throw new TypeError('not a constructor'); var t = arguments.length > 2 ? nt : C; if (!isConstructor(t)) throw new TypeError('not a constructor'); return rconstruct(C, listOf(args), t); } }.construct, 2);
+  // Symbol copies its description: by its length, before; and its text, after (R3a.1-1).
+  var RealSymbol = Symbol, SyP = RealSymbol.prototype, realSymText = SyP.toString;
+  function SymbolW(description) {
+    if (new.target !== undefined) throw new TypeError('Symbol is not a constructor');
+    if (description === undefined) return RealSymbol();
+    var d = toStr(description);
+    chars(d.length);
+    return RealSymbol(d);
+  }
+  rOwnKeys(RealSymbol).forEach(function (k) { if (k !== 'length' && k !== 'name' && k !== 'prototype') defProp(SymbolW, k, gopd(RealSymbol, k)); });
+  defProp(SymbolW, 'name', { value: 'Symbol', configurable: true });
+  defProp(SymbolW, 'length', { value: 0, configurable: true });
+  defProp(SymbolW, 'prototype', { value: SyP, writable: false, enumerable: false, configurable: false });
+  defProp(SyP, 'constructor', { value: SymbolW, writable: true, configurable: true });
+  put(SyP, 'toString', { toString() { var r = rapply(realSymText, this, []); chars(r.length); return r; } }.toString, 0);
+  G.Symbol = SymbolW;
+  defProp(G, 'Symbol', { enumerable: false });
+  // Text made by copying text the bot holds, by its length, after: String of a symbol (its description again),
+  // Object.prototype.toString (a Symbol.toStringTag of any length) and Error.prototype.toString (name and message).
+  function StringW(value) {
+    if (new.target !== undefined) return rconstruct(Str, arguments, new.target === StringW ? Str : new.target);
+    if (arguments.length === 0) return '';
+    if (typeof value === 'symbol') { var r = rapply(realSymText, value, []); chars(r.length); return r; }
+    return Str(value);
+  }
+  rOwnKeys(Str).forEach(function (k) { if (k !== 'length' && k !== 'name' && k !== 'prototype') defProp(StringW, k, gopd(Str, k)); });
+  defProp(StringW, 'name', { value: 'String', configurable: true });
+  defProp(StringW, 'length', { value: 1, configurable: true });
+  defProp(StringW, 'prototype', { value: SP, writable: false, enumerable: false, configurable: false });
+  defProp(SP, 'constructor', { value: StringW, writable: true, configurable: true });
+  G.String = StringW;
+  defProp(G, 'String', { enumerable: false });
+  [[Object.prototype, 'toString'], [Error.prototype, 'toString']].forEach(function (p) {
+    var f = p[0][p[1]];
+    put(p[0], p[1], { toString() { var r = rapply(f, this, []); chars(r.length); return r; } }.toString, 0);
   });
-  // A native loop that takes an iterator (new Set(xs), Array.from(xs)) calls its next method: make each step a call of a JavaScript function, which uses fuel.
-  [Object.getPrototypeOf([][Symbol.iterator]()), Object.getPrototypeOf(''[Symbol.iterator]())].forEach(function (IP) {
+  // A function's text is copied out of its source on every call: by its length, after (R3a.1-1).
+  var realFnText = FP.toString;
+  put(FP, 'toString', { toString() { var r = rapply(realFnText, this, []); chars(r.length); return r; } }.toString, 0);
+  var BIND_NATIVE = 16;
+  put(FP, 'bind', { bind(thisArg) {
+    var target = this;
+    if (typeof target !== 'function') throw new TypeError('not a function');
+    if (arguments.length <= BIND_NATIVE + 1) return rapply(realBind, target, arguments);
+    var bound = [];
+    for (var i = 1; i < arguments.length; i++) bound[i - 1] = arguments[i];
+    var f = function () {
+      var list = [];
+      for (var j = 0; j < bound.length; j++) list[j] = bound[j];
+      for (var k = 0; k < arguments.length; k++) list[list.length] = arguments[k];
+      return new.target === undefined ? rapply(target, thisArg, list) : rconstruct(target, list, new.target === f ? target : new.target);
+    };
+    var n = target.length;
+    defProp(f, 'length', { value: typeof n === 'number' && n > bound.length ? n - bound.length : 0, configurable: true });
+    defProp(f, 'name', { value: 'bound ' + (typeof target.name === 'string' ? target.name : ''), configurable: true });
+    return f;
+  } }.bind, 1);
+  // Buffers: by their bytes, before where the size is known (R3a.1-1).
+  function bufferType(Real, name) {
+    var P = Real.prototype, blen = gd(P, 'byteLength').get, realSlice = P.slice;
+    function Buffer(length, options) {
+      if (new.target === undefined) return rapply(Real, undefined, []);
+      var n = sizeOf(length), args = [n], most = n;
+      if (isObj(options)) { var m = options.maxByteLength; if (m !== undefined) { m = sizeOf(m); args[1] = { maxByteLength: m }; if (m > most) most = m; } }
+      alloc(most);
+      return rconstruct(Real, args, new.target === Buffer ? Real : new.target);
+    }
+    defProp(Buffer, 'name', { value: name, configurable: true });
+    defProp(Buffer, 'length', { value: 1, configurable: true });
+    defProp(Buffer, 'prototype', { value: P, writable: false, enumerable: false, configurable: false });
+    defProp(P, 'constructor', { value: Buffer, writable: true, configurable: true });
+    Object.setPrototypeOf(Buffer, Object.getPrototypeOf(Real));
+    ['isView'].forEach(function (k) { if (typeof Real[k] === 'function') defProp(Buffer, k, { value: Real[k], writable: true, configurable: true }); });
+    defProp(Buffer, symSpecies, { get: speciesGetter, configurable: true });
+    put(P, 'slice', { slice(a, b) { var r = rapply(realSlice, this, [num(a), num(b)]); bytes(rapply(blen, r, [])); return r; } }.slice, 2);
+    ['resize', 'grow', 'transfer', 'transferToFixedLength'].forEach(function (k) {
+      var f = P[k];
+      if (typeof f !== 'function') return;
+      put(P, k, { [k](n) { var size = n === undefined ? rapply(blen, this, []) : sizeOf(n); alloc(size); return rapply(f, this, n === undefined ? [] : [size]); } }[k], f.length);
+    });
+    G[name] = Buffer;
+    defProp(G, name, { enumerable: false });
+  }
+  bufferType(AB, 'ArrayBuffer');
+  if (typeof SharedArrayBuffer === 'function') bufferType(SharedArrayBuffer, 'SharedArrayBuffer');
+  // Typed arrays: made from a length by their bytes; from another typed array by its bytes; from an iterable or an
+  // array-like through a list built in a fueled loop, read once (R3a.1-2). %TypedArray%.from and of are written in
+  // JavaScript, so each element is a step of fuel.
+  var TA = Object.getPrototypeOf(Int8Array), abLen = gd(AB.prototype, 'byteLength').get, sabLen = typeof SharedArrayBuffer === 'function' ? gd(SharedArrayBuffer.prototype, 'byteLength').get : null;
+  function isBuffer(v) { try { rapply(abLen, v, []); return true; } catch (e) { if (!sabLen) return false; try { rapply(sabLen, v, []); return true; } catch (x) { return false; } } }
+  function isTyped(v) { try { rapply(taLength, v, []); return true; } catch (e) { return false; } }
+  function listFrom(src) { var fn = method(src, symIter); return fn !== undefined ? valuesOf(src, fn) : listOf(Object(src)); }
+  ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array'].forEach(function (name) {
+    var Real = G[name];
+    if (typeof Real !== 'function') return;
+    var bpe = Real.BYTES_PER_ELEMENT;
+    var W = function (a, b, c) {
+      if (new.target === undefined) return rapply(Real, undefined, []);
+      var nt = new.target === W ? Real : new.target;
+      if (!isObj(a)) { var n = sizeOf(a); alloc(n * bpe); return rconstruct(Real, [n], nt); }
+      if (isBuffer(a)) return rconstruct(Real, arguments, nt);
+      if (isTyped(a)) { bytes(rapply(taLength, a, []) * bpe); return rconstruct(Real, [a], nt); }
+      var vals = listFrom(a);
+      bytes(vals.length * bpe);
+      var t = rconstruct(Real, [vals.length], nt);
+      for (var i = 0; i < vals.length; i++) t[i] = vals[i];
+      return t;
+    };
+    defProp(W, 'name', { value: name, configurable: true });
+    defProp(W, 'length', { value: 3, configurable: true });
+    defProp(W, 'prototype', { value: Real.prototype, writable: false, enumerable: false, configurable: false });
+    defProp(W, 'BYTES_PER_ELEMENT', { value: bpe, writable: false, enumerable: false, configurable: false });
+    defProp(Real.prototype, 'constructor', { value: W, writable: true, configurable: true });
+    Object.setPrototypeOf(W, TA);
+    G[name] = W;
+    defProp(G, name, { enumerable: false });
+  });
+  put(TA, 'from', { from(src, mapFn, thisArg) {
+    var C = this;
+    if (!isConstructor(C)) throw new TypeError('not a constructor');
+    if (mapFn !== undefined && typeof mapFn !== 'function') throw new TypeError('not a function');
+    var vals = listFrom(src), t = rconstruct(C, [vals.length]);
+    if (!isTyped(t)) throw new TypeError('not a TypedArray');
+    for (var i = 0; i < vals.length; i++) t[i] = mapFn ? rapply(mapFn, thisArg, [vals[i], i]) : vals[i];
+    return t;
+  } }.from, 1);
+  put(TA, 'of', { of() { var C = this; if (!isConstructor(C)) throw new TypeError('not a constructor'); var t = rconstruct(C, [arguments.length]); if (!isTyped(t)) throw new TypeError('not a TypedArray'); for (var i = 0; i < arguments.length; i++) t[i] = arguments[i]; return t; } }.of, 0);
+  // Array.from in JavaScript: an iterable stepped, or an array-like read once, an element a step (R3a.1-2).
+  put(Array, 'from', { from(items, mapFn, thisArg) {
+    var C = this, mapping = mapFn !== undefined;
+    if (mapping && typeof mapFn !== 'function') throw new TypeError('not a function');
+    if (items === null || items === undefined) throw new TypeError('not an object');
+    var fn = method(items, symIter), A, k = 0;
+    if (fn !== undefined) {
+      A = isConstructor(C) ? rconstruct(C, []) : [];
+      var it = rapply(fn, items, []);
+      if (!isObj(it)) throw new TypeError('not an object');
+      var next = it.next;
+      for (;;) {
+        var r = rapply(next, it, []);
+        if (!isObj(r)) throw new TypeError('iterator must return an object');
+        if (r.done) break;
+        var v = r.value;
+        if (mapping) { try { v = rapply(mapFn, thisArg, [v, k]); } catch (e) { var ret = it['return']; if (typeof ret === 'function') try { rapply(ret, it, []); } catch (x) {} throw e; } }
+        defProp(A, k, { value: v, writable: true, enumerable: true, configurable: true });
+        k++;
+      }
+      A.length = k;
+      return A;
+    }
+    var o = Object(items), len = toLength(o.length);
+    A = isConstructor(C) ? rconstruct(C, [len]) : new Array(len);
+    for (; k < len; k++) { var x = o[k]; defProp(A, k, { value: mapping ? rapply(mapFn, thisArg, [x, k]) : x, writable: true, enumerable: true, configurable: true }); }
+    A.length = len;
+    return A;
+  } }.from, 1);
+  // A native loop that takes an iterator (new Set(xs), a spread) calls its next method: make each step a call of a
+  // JavaScript function, which uses fuel; the Map and Set iterators too (R3a.1-1).
+  [Object.getPrototypeOf([][Symbol.iterator]()), Object.getPrototypeOf(''[Symbol.iterator]()), Object.getPrototypeOf(new Map()[Symbol.iterator]()), Object.getPrototypeOf(new Set()[Symbol.iterator]())].forEach(function (IP) {
     var nextF = IP.next;
-    defProp(IP, 'next', { value: function next() { return rapply(nextF, this, arguments); }, writable: true, configurable: true });
+    put(IP, 'next', { next() { return rapply(nextF, this, arguments); } }.next, 0);
+  });
+  // A Map's or a Set's own loops (forEach, and the set methods that walk this set) by its size, before.
+  [Map, Set].forEach(function (C) {
+    var P = C.prototype, size = gd(P, 'size').get;
+    ['forEach', 'isDisjointFrom', 'isSubsetOf', 'isSupersetOf', 'intersection', 'difference', 'symmetricDifference', 'union'].forEach(function (k) {
+      var f = P[k];
+      if (typeof f !== 'function') return;
+      put(P, k, { [k]() { var n = 0; try { n = rapply(size, this, []); } catch (e) {} items(n); return rapply(f, this, arguments); } }[k], f.length);
+    });
   });
 
   var out = [], logs = [], logCount = 0;
