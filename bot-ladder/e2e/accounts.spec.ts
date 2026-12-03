@@ -177,19 +177,76 @@ test('R2.1-1 (round 2): a match Ann started is stopped when she signs out, and n
     await p.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, sessionText(USER)] as const);
     await p.reload();
     await expect(p.locator('#my-bots-link')).toBeVisible();
+    // Each match runs in a worker of its own, ended when the match is stopped.
+    let closed = false;
+    p.once('worker', (w) => w.once('close', () => (closed = true)));
     await p.locator('#bot-source').fill('function onTick(view, api) { if (view.tick < 2) api.log("ANN-LOG-SECRET " + view.tick); }');
     await p.getByRole('button', { name: 'Run', exact: true }).click();
     await expect.poll(() => held).toBeGreaterThan(0);
     await p.getByRole('button', { name: 'Sign out' }).click();
     await expect(p.locator('#my-bots-link')).toBeHidden();
+    // Her match's worker is ended by the sign-out, before its download is let go: nothing of it can be drawn later.
+    // A condition, not a wait on the clock (R2.3-7 (1)).
+    await expect.poll(() => closed).toBe(true);
     release();
-    // Long enough for the match to have finished, had it gone on (it takes under a second here).
-    await p.waitForTimeout(3000);
     await expect(p.locator('.viewer-status-text')).toHaveText('Run a match to see it here');
     await expect(p.locator('#bot-console')).not.toContainText('ANN-LOG-SECRET');
     await expect(p.locator('#result')).toBeHidden();
     await expect(p.locator('#replay-save')).toBeHidden();
     await expect(p.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
+    // The next match on this page, a visitor's, shows its own lines and none of hers.
+    await p.locator('#bot-source').fill('function onTick(view, api) { if (view.tick < 2) api.log("NEXT-LOG " + view.tick); }');
+    await p.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(p.locator('#bot-console')).toContainText('NEXT-LOG 0', { timeout: 15_000 });
+    await expect(p.locator('#bot-console')).not.toContainText('ANN-LOG-SECRET');
+  } finally {
+    await context.close();
+  }
+});
+
+test('R2.3-1: with text set aside, a bot saved signed out by "Email code" under Save is saved first; then OK brings the kept text back', async ({ browser, baseURL }) => {
+  const HALF = '// HALF-DONE-E2E\nfunction onTick(view, api) {}\n';
+  const NEW = '// NEW-BOT-E2E\nfunction onTick(view, api) {}\n';
+  await rest.addUser(USER.id);
+  await rest.db.query(`insert into app_bot_ladder.players (user_id, handle) values ($1, 'Ann') on conflict do nothing`, [USER.id]);
+  const context = await browser.newContext({ baseURL });
+  try {
+    const p = await personPage(context, null);
+    const dialogs: string[] = [];
+    p.on('dialog', (d) => {
+      dialogs.push(d.message());
+      void d.accept();
+    });
+    await p.goto('/');
+    await p.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, sessionText(USER)] as const);
+    await p.reload();
+    await expect(p.locator('#my-bots-link')).toBeVisible();
+    // Signed in, a bot half done; then "Sign out" in the account panel (the real sign-in library): it is set aside.
+    await p.locator('#bot-name').fill('Half done');
+    await p.locator('#bot-source').fill(HALF);
+    await p.getByRole('button', { name: 'Sign out' }).click();
+    await expect(p.locator('#my-bots-link')).toBeHidden();
+    await expect(p.locator('#bot-source')).not.toHaveValue(HALF);
+    // Signed out, a new bot and Save: the page promises to save it after the sign-in.
+    await p.locator('#bot-source').fill(NEW);
+    await p.locator('#bot-name').fill('New e2e');
+    await p.locator('#save').click();
+    await expect(p.locator('#save-area')).toContainText('it is saved as soon as you are signed in');
+    // The emailed code, from "Email code" under Save.
+    await p.locator('#save-email').click();
+    await p.getByRole('textbox', { name: 'Email for a sign-in code' }).fill(USER.email);
+    await p.getByRole('button', { name: 'Email me a sign-in code' }).click();
+    const code = p.getByRole('textbox', { name: 'Sign-in code', exact: true });
+    await code.fill('123456');
+    await code.press('Enter');
+    // Saved first, then the one question, answered OK: the kept text is back in the editor.
+    await expect(p.locator('#bot-source')).toHaveValue(HALF);
+    await expect(p.locator('#save-area')).toHaveText('Saved New e2e, version 1.');
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0]).toMatch(/^Your bot is saved\. Text you had before you were signed out is kept too\./);
+    const rows = (await rest.db.query(`select source from app_bot_ladder.bot_versions where source like '%NEW-BOT-E2E%'`)).rows;
+    expect(rows).toEqual([{ source: NEW }]);
+    expect(await p.evaluate(() => localStorage.getItem('bot-ladder.draftAside'))).toBeNull();
   } finally {
     await context.close();
   }

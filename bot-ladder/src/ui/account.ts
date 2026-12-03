@@ -56,6 +56,8 @@ export interface SaveFlowDeps {
   editor: () => { source: string; bot: { id: string; name: string } | null; name: string };
   /** A save went through (or found no change): the bot, the text that is now its newest version, and the editor as the save began. */
   saved: (bot: { id: string; name: string }, source: string, began: { bot: { id: string; name: string } | null; name: string }) => void;
+  /** Save found the open bot gone ("This bot is no longer in your account"): its text no longer counts as saved (R2.3-3). */
+  botGone: (bot: { id: string; name: string }) => void;
   signInWithGoogle: () => void;
   openEmailCode: () => void;
 }
@@ -129,53 +131,71 @@ export class SaveFlow {
     });
   }
 
-  async save(): Promise<void> {
-    if (this.busyEra === this.era) return;
+  /**
+   * Saves the editor's text. Resolves true when the text is now the newest version of a bot (saved, or "No changes
+   * to save"), and false when nothing was saved: refused, a person who left, or no display name given. The kept
+   * text of a person who signs in is settled only after this answer (R2.3-1).
+   */
+  async save(): Promise<boolean> {
+    if (this.busyEra === this.era) return false;
     const store = this.d.store();
     if (!this.d.person() || !store) {
       this.askSignIn();
-      return;
+      return false;
     }
     const era = this.era;
     this.busyEra = era;
     // After each answer: if the person changed meanwhile, the answer is theirs no longer and nothing is shown (R2.1-1).
     const gone = () => era !== this.era;
+    const refuse = (message: string) => {
+      this.status(message, true);
+      return false;
+    };
     try {
       const name = await store.displayName();
-      if (gone()) return;
-      if (!name.ok) return this.status(name.message, true);
-      if (name.value === null && !(await this.askName(store))) return;
-      if (gone()) return;
+      if (gone()) return false;
+      if (!name.ok) return refuse(name.message);
+      if (name.value === null && !(await this.askName(store))) return false;
+      if (gone()) return false;
       const ed = this.d.editor();
       if (ed.bot) {
         const r = await store.saveVersion(ed.bot.id, ed.source);
-        if (gone()) return;
-        if (!r.ok) return this.status(r.message === 'Not found' ? BOT_GONE : r.message, true);
+        if (gone()) return false;
+        if (!r.ok) {
+          if (r.message !== 'Not found') return refuse(r.message);
+          this.d.botGone(ed.bot);
+          return refuse(BOT_GONE);
+        }
         // The text is the newest version either way, so it is not unsaved (R2.2-6 (6)).
         this.d.saved(ed.bot, ed.source, ed);
-        if (r.value === 'unchanged') return this.status(NO_CHANGES);
-        return this.status(`Saved ${ed.bot.name}, version ${r.value.version}.`);
+        this.status(r.value === 'unchanged' ? NO_CHANGES : `Saved ${ed.bot.name}, version ${r.value.version}.`);
+        return true;
       }
-      if (!ed.name.trim()) return this.status(NAME_FIRST, true);
+      if (!ed.name.trim()) return refuse(NAME_FIRST);
       const r = await store.saveNewBot(ed.name, ed.source);
-      if (gone()) return;
-      if (!r.ok) return this.status(r.message, true);
+      if (gone()) return false;
+      if (!r.ok) return refuse(r.message);
       this.d.saved(r.value.bot, ed.source, ed);
       this.status(`Saved ${r.value.bot.name}, version ${r.value.version.version}.`);
+      return true;
     } finally {
       if (this.busyEra === era) this.busyEra = null;
     }
   }
 
-  /** A change of person: a save asked for while signed out happens now (AC-38); anything shown for the last person goes. */
-  personChanged(): void {
+  /**
+   * A change of person: a save asked for while signed out happens now (AC-38); anything shown for the last person
+   * goes. Returns that save's answer (see save()), or null when no save was asked for.
+   */
+  personChanged(): Promise<boolean> | null {
     this.era++;
     this.settleName?.(false);
     this.d.area.replaceChildren();
     if (this.d.person() && pendingSave(this.d.storage)) {
       markPendingSave(this.d.storage, false);
-      void this.save();
+      return this.save();
     }
+    return null;
   }
 
   /** Under the viewer, signed in: "Save replay" with a label (AC-35). */
@@ -224,7 +244,9 @@ let generation = 0;
 /** Screen 2, "My bots" (AC-33 to AC-37). */
 export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
   const gen = ++generation;
-  const live = () => gen === generation && root.isConnected;
+  // "My bots" is still shown: not mounted again, and not left for another page (whose route empties `root`).
+  let section: HTMLElement | null = null;
+  const live = () => gen === generation && !!section?.isConnected;
   const heading = el('h2', { id: 'my-bots-heading' }, 'My bots');
   if (!d.store) {
     root.replaceChildren(el('section', { class: 'pane', 'aria-labelledby': 'my-bots-heading' }, heading, el('p', {}, 'Sign in to see your bots.')));
@@ -236,19 +258,18 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
   const dataStatus = el('p', { id: 'data-status', role: 'status' });
   const exportBtn = el('button', { type: 'button', id: 'export-data' }, 'Export my data');
   const deleteAllBtn = el('button', { type: 'button', id: 'delete-all-data' }, 'Delete all my data');
-  root.replaceChildren(
-    el(
-      'section',
-      { class: 'pane my-bots', 'aria-labelledby': 'my-bots-heading' },
-      heading,
-      botsBox,
-      el('h2', { id: 'saved-replays-heading' }, 'Saved replays'),
-      replaysBox,
-      el('h2', {}, 'Your data'),
-      el('div', { class: 'data-bar' }, exportBtn, deleteAllBtn),
-      dataStatus,
-    ),
+  section = el(
+    'section',
+    { class: 'pane my-bots', 'aria-labelledby': 'my-bots-heading' },
+    heading,
+    botsBox,
+    el('h2', { id: 'saved-replays-heading' }, 'Saved replays'),
+    replaysBox,
+    el('h2', {}, 'Your data'),
+    el('div', { class: 'data-bar' }, exportBtn, deleteAllBtn),
+    dataStatus,
   );
+  root.replaceChildren(section);
 
   const retry = (box: HTMLElement, message: string, again: () => void) => {
     const b = el('button', { type: 'button' }, 'Try again');
@@ -278,6 +299,8 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     const open = el('button', { type: 'button', class: 'open-version' }, 'Open in editor');
     open.addEventListener('click', () => {
       void store.readSource(versions.value).then((s) => {
+        // An answer after the person left "My bots" opens nothing (R2.3-7 (5)).
+        if (!live()) return;
         if (s.ok) d.open(s.value, { id: b.id, name: title.textContent ?? b.name });
         else status.textContent = s.message;
       });
@@ -357,6 +380,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     const open = el('button', { type: 'button', class: 'open-replay' }, 'Open');
     open.addEventListener('click', () => {
       void store.openSavedReplay(x.id).then((r) => {
+        if (!live()) return;
         if (r.ok) d.openReplay(r.value);
         else status.textContent = r.message;
       });

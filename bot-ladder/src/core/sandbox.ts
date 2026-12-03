@@ -108,9 +108,11 @@ const IMPORT_BEFORE = new RegExp('[\\w$.]');
 const IMPORT_SPACE = new RegExp('\\s');
 /**
  * True when the source holds a call of `import(`: the word, then white space or comments, then the bracket
- * (R2.1-8 (6)). A scan by hand, linear in the source (R2.2-1): a regular expression with a lazy comment branch
- * doubled its time with every comment, and this runs on every source before any fuel is counted, on the hub too.
- * Each "no end mark after here" is found once and remembered, so no part of the source is searched twice for it.
+ * (R2.1-8 (6)). A scan by hand (R2.2-1): a regular expression with a lazy comment branch doubled its time with every
+ * comment, and this runs on every source before any fuel is counted, on the hub too. Each "no end mark after here"
+ * is found once and remembered, so a comment that never ends is searched once. It is not linear in every source:
+ * when the end marks are there, a run of `import/*` before one searches up to it again, which is quadratic in the
+ * worst case (R2.3-5; replaced by a one-pass scan in milestone 3, before the hub runs this).
  */
 export function callsImport(s: string): boolean {
   let noBlockEnd = Infinity;

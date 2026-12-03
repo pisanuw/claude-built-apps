@@ -44,7 +44,8 @@ test('signed out: loading, a practice match and the email-code panel request onl
   await page.getByRole('button', { name: 'Email code' }).click();
   await page.getByRole('textbox', { name: 'Email for a sign-in code' }).fill('ann@example.com');
   await page.getByRole('button', { name: 'Email me a sign-in code' }).click();
-  await expect(page.getByLabel('Sign-in code')).toBeVisible();
+  // Exact: the email field's label, "Email for a sign-in code", holds the same words (knowledge/README.md, 2026-12-03).
+  await expect(page.getByLabel('Sign-in code', { exact: true })).toBeVisible();
   expect(urls.some((u) => u.endsWith('.wasm') && u.includes(own))).toBe(true);
   expect(urls.some((u) => u.includes('auth.hintwise.org/functions/v1/sign-in-link'))).toBe(true);
   expect(outside(own, hosts)).toEqual([]);

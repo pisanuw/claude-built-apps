@@ -1083,26 +1083,38 @@ describe('code review, carried to milestone 2', () => {
       }
     });
 
-    it('takes linear time at the 64 KB cap for the shortest repeated units, and the review\'s source holds no worker', async () => {
-      const time = (src: string) => {
-        const t0 = performance.now();
-        for (let i = 0; i < 3; i++) callsImport(src);
-        return (performance.now() - t0) / 3;
+    it('takes time in proportion to the size, from the 64 KB cap to four times it, for the shortest repeated units, and the review\'s source holds no worker', async () => {
+      // No wall-clock limit (R2.3-7 (1)): two sizes are compared. The fastest of five runs is taken, so that one pause
+      // of the host does not decide.
+      const time = (f: () => unknown) => {
+        let best = Infinity;
+        for (let i = 0; i < 5; i++) {
+          const t0 = performance.now();
+          f();
+          best = Math.min(best, performance.now() - t0);
+        }
+        return best;
       };
       for (const unit of ['import/*', 'import//', 'import/**/', '/**/', 'import ', 'import/**/x']) {
-        const half = unit.repeat(Math.floor(32768 / unit.length));
-        const full = unit.repeat(Math.floor(65536 / unit.length));
-        const [t32, t64] = [time(half), time(full)];
-        expect(t64, unit).toBeLessThan(50);
-        expect(t64, unit).toBeLessThan(4 * t32 + 5);
+        // A practice run has no size cap, so the scan is timed beyond the 64 KB of a saved bot too.
+        const cap = unit.repeat(Math.floor(65536 / unit.length));
+        const four = unit.repeat(Math.floor(262144 / unit.length));
+        const [t64, t256] = [time(() => callsImport(cap)), time(() => callsImport(four))];
+        // Four times the size: linear time is about four times as long, quadratic sixteen times. Without the memo of
+        // the line ends, 'import//' takes about 16 times as long (R2.3-7 (3)).
+        expect(t256, unit).toBeLessThan(8 * t64 + 2);
       }
-      // The review's hostile line: import and 40 empty comments with no bracket, then a real bot.
-      const src = `function onTick() {}\n// import${'/**/'.repeat(40)}x\n`;
-      const t0 = performance.now();
-      const loaded = BotSandbox.load(await factory(), src, { seed: 1, side: 0, info: {} });
-      expect(performance.now() - t0).toBeLessThan(500);
-      expect(loaded.ok).toBe(true);
-      if (loaded.ok) loaded.sandbox.dispose();
+      // The review's hostile line: import and empty comments with no bracket, then a real bot, loaded with 12 and with
+      // 24 comments. The pattern of 090e970 doubled its time with every comment: at 24 this fails in about 0.1 s, where
+      // 40 would hold the job, since a test's time limit cannot stop a pattern match (R2.3-7 (2)).
+      const module = await factory();
+      const load = (n: number) => () => {
+        const loaded = BotSandbox.load(module, `function onTick() {}\n// import${'/**/'.repeat(n)}x\n`, { seed: 1, side: 0, info: {} });
+        if (!loaded.ok) throw new Error(JSON.stringify(loaded));
+        loaded.sandbox.dispose();
+      };
+      const [t12, t24] = [time(load(12)), time(load(24))];
+      expect(t24).toBeLessThan(4 * t12 + 5);
       expect(callsImport(`import${'/**/'.repeat(40)}(`)).toBe(true);
     });
   });

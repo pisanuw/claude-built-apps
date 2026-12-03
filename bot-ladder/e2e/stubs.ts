@@ -33,11 +33,19 @@ export const SESSION_KEY = 'sb-auth-auth-token';
 
 export const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, DELETE, PATCH' };
 
-/** auth.hintwise.org as the page uses it: the sign-in link function, the user and the profile call. */
+/**
+ * auth.hintwise.org as the page uses it: the sign-in link function (a code is sent, and any code typed is right),
+ * Auth's verify, which turns the code's token hash into a session for USER, the user and the profile call.
+ */
 export async function auth(route: Route): Promise<void> {
   const u = new URL(route.request().url());
   if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
-  if (u.pathname.endsWith('/functions/v1/sign-in-link')) return route.fulfill({ json: { status: 'sent', withCode: true }, headers: CORS });
+  if (u.pathname.endsWith('/functions/v1/sign-in-link')) {
+    const body = JSON.parse(route.request().postData() ?? '{}') as { action?: string };
+    if (body.action === 'verify') return route.fulfill({ json: { status: 'verified', tokenHash: 'hash-of-the-code' }, headers: CORS });
+    return route.fulfill({ json: { status: 'sent', withCode: true }, headers: CORS });
+  }
+  if (u.pathname === '/auth/v1/verify') return route.fulfill({ json: JSON.parse(sessionText(USER)), headers: CORS });
   if (u.pathname.startsWith('/auth/v1/user')) return route.fulfill({ json: USER, headers: CORS });
   return route.fulfill({ status: 200, json: null, headers: CORS });
 }
