@@ -53,6 +53,24 @@ describe('ids, tokens and data never reach the table', () => {
     expect(cleanPath('/u/someone@example.com')).toBe('/u/:id');
     expect(cleanPath('/')).toBe('/');
   });
+  it('masks an email address whose @ is encoded', () => {
+    expect(idLike('someone%40example.com')).toBe(true);
+    expect(cleanPath('/u/someone%40example.com')).toBe('/u/:id');
+  });
+  it('does not count escapes of non-ASCII bytes, so accented page names are kept and codes are still masked', () => {
+    for (const seg of ['cr%C3%A8me-br%C3%BBl%C3%A9e', '%C3%A9t%C3%A9', 'caf%C3%A9', '%E6%97%A5%E6%9C%AC%E8%AA%9E']) expect(idLike(seg), seg).toBe(false);
+    for (const seg of ['V1StGXR8%C3%A9', '%E6%97%A5aZ3k9Lq2Xw7pR1sT']) expect(idLike(seg), seg).toBe(true);
+    expect(cleanPath('/menu/cr%C3%A8me-br%C3%BBl%C3%A9e')).toBe('/menu/cr%C3%A8me-br%C3%BBl%C3%A9e');
+  });
+  it('makes the path canonical before the id rule, like the browser script', () => {
+    expect(cleanPath('/s/V%31StGXR%38')).toBe('/s/:id');
+    expect(cleanPath('//a///b/')).toBe('/a/b/');
+    expect(cleanPath('/%61/b')).toBe('/a/b');
+    expect(cleanPath('/a%2Fb/c')).toBe('/:id');
+    expect(cleanPath('/x/..%5cy/z?q=%2F')).toBe('/x/:id');
+    expect(cleanPath('/uwb/course/css%20342')).toBe('/uwb/course/css%20342');
+    expect(cleanPath('/x%zz/%')).toBe('/x%zz/%');
+  });
   it('takes quoted text, emails and long numbers out of error messages', () => {
     expect(redactMessage('Unexpected token \'H\', "Hello from Ana, 4111111111111111" is not valid JSON')).toBe('Unexpected token \'…\', "…" is not valid JSON');
     expect(redactMessage("Cannot read properties of undefined (reading 'name')")).toBe("Cannot read properties of undefined (reading '…')");
@@ -69,16 +87,19 @@ describe('ids, tokens and data never reach the table', () => {
 
 describe('hw-events.js in a page', () => {
   /** Runs the browser script against a fake page and returns the events it sends. */
-  function runScript(opts: { pathname: string; nav?: Record<string, unknown>; error?: string; mask?: string }) {
+  function runScript(opts: { pathname: string; nav?: Record<string, unknown>; error?: string; mask?: string; moves?: string[] }) {
     const sent: { a: string; e: { n: string; p?: string; x?: Record<string, unknown> }[] }[] = [];
     const listeners: Record<string, ((ev?: unknown) => void)[]> = {};
     const on = (type: string, fn: (ev?: unknown) => void) => (listeners[type] ??= []).push(fn);
     const timers: (() => void)[] = [];
-    const window: Record<string, unknown> = {
-      addEventListener: on,
-      location: { pathname: opts.pathname, hostname: 'app.hintwise.org', href: `https://app.hintwise.org${opts.pathname}` },
-      history: { pushState() {}, replaceState() {} },
+    const location = { pathname: opts.pathname, hostname: 'app.hintwise.org', href: `https://app.hintwise.org${opts.pathname}` };
+    const history = {
+      pushState(_state: unknown, _title: string, url: string) {
+        location.pathname = url;
+      },
+      replaceState() {},
     };
+    const window: Record<string, unknown> = { addEventListener: on, location, history };
     const ctx = {
       window,
       document: {
@@ -88,8 +109,8 @@ describe('hw-events.js in a page', () => {
         addEventListener: on,
       },
       navigator: { webdriver: false, ...opts.nav, sendBeacon: (_u: string, blob: { text: string }) => (sent.push(JSON.parse(blob.text)), true) },
-      location: window.location,
-      history: window.history,
+      location,
+      history,
       Blob: class {
         text: string;
         constructor(parts: string[]) {
@@ -107,6 +128,7 @@ describe('hw-events.js in a page', () => {
       isFinite,
     };
     runInNewContext(readFileSync(new URL('../src/analytics/hw-events.js', import.meta.url), 'utf8'), ctx);
+    for (const url of opts.moves ?? []) history.pushState(null, '', url);
     if (opts.error) for (const fn of listeners.error ?? []) fn({ message: opts.error });
     for (const fn of listeners.pagehide ?? []) fn();
     return sent.flatMap((b) => b.e.map((e) => ({ app: b.a, ...e })));
@@ -164,6 +186,20 @@ describe('hw-events.js in a page', () => {
       expect(p('/about%4')).toBe('/about%4');
       expect(p('/x%zz/%%32')).toBe('/x%zz/%2');
     });
+    it('reads a prefix with the same canonical form as the path', () => {
+      expect(p('/%7Ejoe/secret', '/%7Ejoe/')).toBe('/~joe/:id');
+      expect(p('/~joe/secret', '/%7ejoe/')).toBe('/~joe/:id');
+    });
+    it('applies the longest of nested prefixes, whatever their order', () => {
+      expect(p('/a/b/secret', '/a/ /a/b/')).toBe('/a/b/:id');
+      expect(p('/a/b/secret', '/a/b/ /a/')).toBe('/a/b/:id');
+      expect(p('/a/other/x', '/a/ /a/b/')).toBe('/a/:id/x');
+    });
+    it('masks an email address whose @ is encoded, and keeps accented page names', () => {
+      expect(p('/u/someone%40example.com', '')).toBe('/u/:id');
+      expect(p('/s/V1StGXR8%C3%A9', '')).toBe('/s/:id');
+      expect(p('/join/K3X9QZ')).toBe('/join/:id');
+    });
     it('takes a prefix written without its final slash, or with doubled slashes', () => {
       expect(p('/t/abcdef', '/t')).toBe('/t/:id');
       expect(p('/a/qlLOWzf6jWLF', '//a//')).toBe('/a/:id');
@@ -172,11 +208,25 @@ describe('hw-events.js in a page', () => {
       expect(p('/x/abcdef', '/ //')).toBe('/x/abcdef');
     });
     it('leaves the path of an ordinary page as it was', () => {
-      for (const path of ['/', '/about', '/About/Team', '/uwb/course/css%20342', '/uwb/professor/abken,amre', '/menu/caf%C3%A9', '/t/', '/t', '/x/t/abcdef']) {
+      for (const path of ['/', '/about', '/About/Team', '/uwb/course/css%20342', '/uwb/professor/abken,amre', '/menu/caf%C3%A9', '/menu/cr%C3%A8me-br%C3%BBl%C3%A9e', '/p/%C3%A9t%C3%A9', '/t/', '/t', '/x/t/abcdef']) {
         expect(p(path), path).toBe(path);
         expect(p(path, ''), path).toBe(path);
       }
       expect(p('/a/qlLOWzf6jWLF/')).toBe('/a/:id/');
+    });
+    it('counts /a/x, /A/x and //a//x as one page when the app moves between them', () => {
+      const views = runScript({ pathname: '/a/x', mask: '/a/', moves: ['/A/x', '//a//x', '/%61/x', '/about', '//about'] })
+        .filter((e) => e.n === 'pageview')
+        .map((e) => e.p);
+      expect(views).toEqual(['/a/:id', '/about']);
+    });
+    it('sends what the server would keep: browser and server agree on the same paths', () => {
+      const paths = ['/', '/about', '/A/Team', '//a///b/', '/%61/b', '/s/V%31StGXR%38', '/a%2Fb/c', '/x/..%5cy/z', '/u/someone%40example.com', '/menu/cr%C3%A8me-br%C3%BBl%C3%A9e', '/uwb/course/css%20342', '/about%', '/x%zz/y', '/invite/V1StGXR8_Z5jdHi6B-myT/accept'];
+      for (const path of paths) {
+        const sent = p(path, '');
+        expect(cleanPath(path), path).toBe(sent);
+        expect(cleanPath(sent), path).toBe(sent);
+      }
     });
   });
   it('sends nothing under Global Privacy Control or to an automated browser', () => {

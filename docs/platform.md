@@ -778,20 +778,25 @@ StepWise (`stepwise`).
   effort: a failure is a warning, and the app's events are dropped until it
   succeeds). `analytics: false` in `target.yml` opts an app out. Each app gets
   it with its next deploy; nothing redeploys by itself.
-- **What never reaches the table.** A path segment that looks like an id or a
-  token (a UUID, long hex or number, an @, or a random-looking word such as
-  `V1StGXR8`) is sent and stored as `:id`; an error message has quoted text,
-  emails and long numbers replaced by `…` (browsers quote the input in JSON
-  errors). Both rules run in the browser and again in `events.ts`.
+- **What never reaches the table.** Every app's path is made canonical
+  first, with or without `data-mask`: runs of `/` become one, escapes of
+  unreserved characters are decoded (`/%61/` is `/a/`), and everything from
+  a segment holding an encoded slash or backslash (`%2F`, `%5C`) is sent as
+  `:id` (so pages whose paths hold `%2F` count as one row). Then a path
+  segment that looks like an id or a token (a UUID, long hex or number, an
+  `@` or `%40`, or a random-looking word such as `V1StGXR8`; escapes of
+  accented letters are not counted) is sent and stored as `:id`. An error
+  message has quoted text, emails and long numbers replaced by `…` (browsers
+  quote the input in JSON errors). All of this runs in the browser and again
+  in `events.ts`.
 - **Codes in a path.** A share code, invite or access key can be too short
   or plain for the id rule (UpvoteMe's `/t/<code>`, PasteMD's `/p/<id>`). Such
   an app adds `data-mask="/t/ /a/"` to the tag: the segment right after each
-  listed prefix is always sent as `:id`. Same attribute on every page. The
-  script makes the path canonical first, so a hand-made link cannot slip a
-  code past a prefix: runs of `/` become one, escapes of unreserved
-  characters are decoded (`/%61/` is `/a/`), a prefix matches in any letter
-  case, and everything from a segment holding an encoded slash or backslash
-  (`%2F`, `%5C`) is sent as `:id`. Keep the app's own guards too.
+  listed prefix is always sent as `:id`. Same attribute on every page. A
+  prefix is read like the path (`/t` is read as `/t/`, `/%74/` as `/t/`),
+  matches in any letter case, and the longest listed prefix that matches
+  wins. This runs in the browser only: the server cannot know an app's
+  prefixes. Keep the app's own guards too.
 - **An app in its own repository** (MyUni, StepWise, udebt): copy
   `hw-events.js` unchanged into the app's static files, add the tag, register
   the origin (`analytics-register`, or an `sql` run), and say in the app's
