@@ -20,6 +20,11 @@ export interface Draft {
   owner: string | null;
   /** The hash of the text last opened or saved, so a reload still knows what is unsaved (R2.2-3); null when not known. */
   loaded?: string | null;
+  /**
+   * Set aside only: the person has been offered this text (a question they cancelled, or the line under the editor),
+   * so later reports show the line again and ask nothing (R2.F1-1, R2.F1-4 (2)).
+   */
+  offered?: boolean;
 }
 
 export type KeyStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -37,7 +42,9 @@ function parseDraft(raw: string | null | undefined): Draft | null {
   const d = JSON.parse(raw) as Partial<Draft>;
   if (typeof d.source !== 'string') return null;
   const bot = d.bot && typeof d.bot.id === 'string' && typeof d.bot.name === 'string' ? { id: d.bot.id, name: d.bot.name } : null;
-  return { source: d.source, bot, name: typeof d.name === 'string' ? d.name : '', owner: typeof d.owner === 'string' ? d.owner : null, loaded: typeof d.loaded === 'string' ? d.loaded : null };
+  const out: Draft = { source: d.source, bot, name: typeof d.name === 'string' ? d.name : '', owner: typeof d.owner === 'string' ? d.owner : null, loaded: typeof d.loaded === 'string' ? d.loaded : null };
+  if (d.offered === true) out.offered = true;
+  return out;
 }
 
 export function readDraft(store: KeyStore | null): Draft | null {
@@ -81,6 +88,12 @@ export function setAside(store: KeyStore | null, d: Draft & { owner: string }): 
   } catch {
     // As above.
   }
+}
+
+/** Records that the set-aside text has been offered to its owner (Draft.offered). */
+export function markOffered(store: KeyStore | null): void {
+  const aside = readAside(store);
+  if (aside && !aside.offered) setAside(store, { ...aside, offered: true });
 }
 
 export function clearAside(store: KeyStore | null): void {

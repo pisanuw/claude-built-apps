@@ -251,3 +251,61 @@ test('R2.3-1: with text set aside, a bot saved signed out by "Email code" under 
     await context.close();
   }
 });
+
+test('R2.F1-1 and R2.F1-3: the sign-in email\'s link opens a second tab: the bot is saved once, and the kept text is not lost', async ({ browser, baseURL }) => {
+  const HALF = '// HALF-DONE-LINK\nfunction onTick(view, api) {}\n';
+  const NEW = '// NEW-BOT-LINK\nfunction onTick(view, api) {}\n';
+  await rest.addUser(USER.id);
+  await rest.db.query(`insert into app_bot_ladder.players (user_id, handle) values ($1, 'Ann') on conflict do nothing`, [USER.id]);
+  const context = await browser.newContext({ baseURL });
+  try {
+    const a = await personPage(context, null);
+    await a.goto('/');
+    await a.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, sessionText(USER)] as const);
+    await a.reload();
+    await expect(a.locator('#my-bots-link')).toBeVisible();
+    await a.locator('#bot-name').fill('Half done');
+    await a.locator('#bot-source').fill(HALF);
+    await a.getByRole('button', { name: 'Sign out' }).click();
+    await expect(a.locator('#my-bots-link')).toBeHidden();
+    await a.locator('#bot-source').fill(NEW);
+    await a.locator('#bot-name').fill('New link');
+    await a.locator('#save').click();
+    await expect(a.locator('#save-area')).toContainText('it is saved as soon as you are signed in');
+    // Chromium answers false at once to confirm() in a tab that is not in front; Playwright's debugger turns that
+    // answer off, so it is forced here, as in Reviewer's probe.
+    const behind: string[] = [];
+    await a.exposeFunction('noteDialog', (t: string) => void behind.push(t));
+    await a.evaluate(() => {
+      window.confirm = (t?: string) => {
+        void (window as unknown as { noteDialog: (x: string) => void }).noteDialog(String(t));
+        return false;
+      };
+    });
+    // The email's link, in a new tab in front; its dialogs are answered OK.
+    const c = await context.newPage();
+    const asked: string[] = [];
+    c.on('dialog', (d) => {
+      asked.push(d.message());
+      void d.accept();
+    });
+    await c.goto('/?token_hash=hash-of-the-code&type=email');
+    await c.getByRole('button', { name: 'Finish signing in' }).click();
+    await expect(c.locator('#my-bots-link')).toBeVisible();
+    await expect(a.locator('#my-bots-link')).toBeVisible();
+    // Saved once, by one of the tabs.
+    await expect.poll(async () => (await rest.db.query(`select id from app_bot_ladder.bot_versions where source like '%NEW-BOT-LINK%'`)).rows.length, { timeout: 10_000 }).toBe(1);
+    await expect.poll(async () => (await rest.db.query(`select id from app_bot_ladder.bots where name = 'New link'`)).rows.length).toBe(1);
+    // The kept text is in an editor, or still kept (and offered by the line).
+    await expect
+      .poll(async () => {
+        const editors = [await a.locator('#bot-source').inputValue(), await c.locator('#bot-source').inputValue()];
+        const slot = await c.evaluate(() => localStorage.getItem('bot-ladder.draftAside'));
+        return [...editors, slot ?? ''].join('\n').includes('HALF-DONE-LINK');
+      })
+      .toBe(true);
+    expect(asked.length + behind.length).toBeLessThanOrEqual(1);
+  } finally {
+    await context.close();
+  }
+});

@@ -32,6 +32,15 @@ export const NAME_FIRST = 'Give your bot a name first.';
 export const BOT_GONE = 'This bot is no longer in your account. Press New bot to save the text as a new bot.';
 export const NO_BOTS = 'No bots yet. Write one on the home page and press Save.';
 export const NO_REPLAYS = 'No saved replays yet. After a match, press Save replay.';
+/** After "Not now" on the display-name form (R2.F1-4 (3)). */
+export const NAME_LATER = 'Not saved. Save asks for a display name again.';
+/** The Web Lock under which one tab takes the "save after sign-in" mark (R2.F1-3). */
+export const SAVE_MARK_LOCK = 'bot-ladder.save-after-sign-in';
+
+/** The part of the Web Locks API the page uses (navigator.locks; null where the browser has none). */
+export interface Locks {
+  request<T>(name: string, options: { ifAvailable: true }, callback: (lock: unknown) => T | Promise<T>): Promise<T>;
+}
 
 /**
  * Opens the top bar's email form for "Email code" under Save (AC-38). It waits for the click that asked to finish:
@@ -60,6 +69,8 @@ export interface SaveFlowDeps {
   botGone: (bot: { id: string; name: string }) => void;
   signInWithGoogle: () => void;
   openEmailCode: () => void;
+  /** Web Locks, so that one tab takes the save-after-sign-in mark (R2.F1-3); null: the mark is taken without a lock. */
+  locks?: Locks | null;
 }
 
 /** Save (AC-30, AC-31, AC-32, AC-38) and "Save replay" (AC-35). */
@@ -103,6 +114,13 @@ export class SaveFlow {
       this.settleName = done;
       const input = el('input', { id: 'display-name', type: 'text', maxlength: '20', autocomplete: 'nickname', 'aria-describedby': 'display-name-rule display-name-error' });
       const go = el('button', { type: 'submit', id: 'save-display-name' }, 'Save name');
+      // A way to decline, so the save answers false and the page can offer kept text (R2.F1-4 (3)).
+      const later = el('button', { type: 'button', id: 'display-name-later' }, 'Not now');
+      later.addEventListener('click', () => {
+        if (this.settleName !== done) return;
+        done(false);
+        this.status(NAME_LATER);
+      });
       const err = el('p', { id: 'display-name-error', class: 'save-error', role: 'alert' });
       err.hidden = true;
       const form = el(
@@ -112,6 +130,7 @@ export class SaveFlow {
         el('p', { id: 'display-name-rule', class: 'hint' }, `${HANDLE_RULE} Others see it beside your bots in a ladder.`),
         input,
         go,
+        later,
         err,
       );
       form.addEventListener('submit', (ev) => {
@@ -191,11 +210,23 @@ export class SaveFlow {
     this.era++;
     this.settleName?.(false);
     this.d.area.replaceChildren();
-    if (this.d.person() && pendingSave(this.d.storage)) {
+    if (!this.d.person() || !pendingSave(this.d.storage)) return null;
+    const locks = this.d.locks;
+    if (!locks) {
       markPendingSave(this.d.storage, false);
       return this.save();
     }
-    return null;
+    // Two tabs hear one sign-in (the email's link opens a second), and storage can show the other tab's change a
+    // moment late. So the mark is taken under a lock held for the whole save: a tab that finds the lock held answers
+    // false and saves nothing; one that gets it later reads the mark after the first save cleared it (R2.F1-3).
+    const era = this.era;
+    return locks
+      .request(SAVE_MARK_LOCK, { ifAvailable: true }, (lock) => {
+        if (!lock || era !== this.era || !pendingSave(this.d.storage)) return false;
+        markPendingSave(this.d.storage, false);
+        return this.save();
+      })
+      .catch(() => false);
   }
 
   /** Under the viewer, signed in: "Save replay" with a label (AC-35). */

@@ -12,9 +12,9 @@ import { ASYNC_MEMORY, ASYNC_WORD } from '../core/sandbox.ts';
 import { sha256 } from '../core/sha256.ts';
 import type { BotStore } from '../lib/store.ts';
 import type { RunResult } from '../worker/protocol.ts';
-import { mountMyBots, mountVersionPage, SaveFlow, type Person } from './account.ts';
+import { mountMyBots, mountVersionPage, SaveFlow, type Locks, type Person } from './account.ts';
 import { BotConsole } from './console.ts';
-import { clearAside, clearDraft, defaultStore, markPendingSave, pendingSave, readAside, readDraft, setAside, writeDraft, type KeyStore } from './draft.ts';
+import { clearAside, clearDraft, defaultStore, markOffered, markPendingSave, pendingSave, readAside, readDraft, setAside, writeDraft, type KeyStore } from './draft.ts';
 import type { RunHandle, RunMatch } from './runner.ts';
 import { STARTER_BOT } from './starter.ts';
 import { Viewer, type ViewerDeps } from './viewer.ts';
@@ -41,6 +41,13 @@ export interface AppDeps extends Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelR
   download?: (name: string, text: string) => void;
   /** The page's address hash and its change event (tests pass their own). */
   location?: { hash: string };
+  /**
+   * Whether this tab can ask a question now: a browser answers false at once to confirm() from a tab behind
+   * (R2.F1-1). Default: the document is visible.
+   */
+  visible?: () => boolean;
+  /** Web Locks (default navigator.locks, or null where there are none), for the save-after-sign-in mark (R2.F1-3). */
+  locks?: Locks | null;
 }
 
 export interface App {
@@ -62,11 +69,17 @@ export const OPEN_CONFIRM = 'Open this version in the editor? Your text there is
  * Asked when a person comes back to text of theirs that was set aside, the editor holds other text, and no save waits
  * (R2.2-2). The words say what happens to each text (R2.3-1).
  */
-export const ASIDE_CONFIRM = 'Text you had before you were signed out is still kept. OK puts it back in the editor in place of the text there now, which is then gone. Cancel deletes the kept text and leaves the editor as it is.';
+export const ASIDE_CONFIRM = 'Text you had before you were signed out is still kept. OK puts it back in the editor in place of the text there now, which is then gone. Cancel leaves the editor as it is, and the kept text waits under the editor, to put back or delete.';
 /** Asked after a Save pressed signed out has saved the editor's text, when text of the person's was set aside (R2.3-1). */
-export const SAVED_ASIDE_CONFIRM = 'Your bot is saved. Text you had before you were signed out is kept too. OK puts it in the editor in place of the bot just saved, which stays in My bots. Cancel deletes the kept text.';
-/** Under the editor when the kept text could not be settled after the save: the save was refused, or the text changed since (R2.3-1). */
-export const KEPT_NOTE = 'Text you had before you were signed out is kept.';
+export const SAVED_ASIDE_CONFIRM = 'Your bot is saved. Text you had before you were signed out is kept too. OK puts it in the editor in place of the bot just saved, which stays in My bots. Cancel leaves it waiting under the editor, to put back or delete.';
+/**
+ * Under the editor while the kept text waits: the question was cancelled, could not be asked (a tab behind), or the
+ * save was refused or the text changed since (R2.3-1, R2.F1-1). No answer to a question deletes it; "Delete it" does.
+ * One slot holds it, so a sign-out with other unsaved text replaces it, which the line says (R2.F1-4 (1), D-46).
+ */
+export const KEPT_NOTE = 'Text you had before you were signed out is kept. A sign-out with unsaved text in the editor replaces it.';
+/** Asked by "Delete it" on the kept line. */
+export const DELETE_KEPT_CONFIRM = 'Delete the kept text? It cannot be brought back.';
 /** Asked before "Put it back" replaces text that is not saved. */
 export const PUT_BACK_CONFIRM = 'Put the kept text back in the editor? Your text there is replaced; saved versions stay.';
 
@@ -140,6 +153,8 @@ export function browserDownload(name: string, text: string): void {
 export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const storage = deps.storage === undefined ? defaultStore() : deps.storage;
   const confirmFn = deps.confirm ?? ((t: string) => window.confirm(t));
+  const canAsk = deps.visible ?? (() => document.visibilityState === 'visible');
+  const locks = deps.locks !== undefined ? deps.locks : ((globalThis.navigator as { locks?: Locks } | undefined)?.locks ?? null);
   const loc = deps.location ?? window.location;
 
   const signin = el('div', { id: 'signin', class: 'signin-slot', role: 'region', 'aria-label': 'Account' });
@@ -157,7 +172,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const botName = el('input', { id: 'bot-name', type: 'text', maxlength: '40', autocomplete: 'off', placeholder: 'My first bot' });
   const editingNote = el('p', { id: 'editing-note', class: 'editing-note' });
   const putBackBtn = el('button', { type: 'button', id: 'put-back' }, 'Put it back');
-  const keptNote = el('p', { id: 'kept-note', class: 'editing-note', role: 'status' }, KEPT_NOTE, ' ', putBackBtn);
+  const deleteKeptBtn = el('button', { type: 'button', id: 'delete-kept' }, 'Delete it');
+  const keptText = el('span', { id: 'kept-text' });
+  const keptNote = el('p', { id: 'kept-note', class: 'editing-note', role: 'status' }, keptText, ' ', putBackBtn, ' ', deleteKeptBtn);
   keptNote.hidden = true;
   const newBotBtn = el('button', { type: 'button', id: 'new-bot' }, 'New bot');
   const saveBtn = el('button', { type: 'button', id: 'save' }, 'Save');
@@ -390,21 +407,48 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       },
       signInWithGoogle: () => account.signInWithGoogle(),
       openEmailCode: () => account.openEmailCode(),
+      locks,
     });
     saveBtn.addEventListener('click', () => void save?.save());
     let known = false;
-    /** Shows the line under the editor that offers the kept text back (R2.3-1). */
+    /**
+     * Shows the line under the editor that offers the kept text back (R2.3-1). Its text is written each time it is
+     * shown, so it is announced (R2.F1-4 (4)). Once the person has seen it, later reports show it again and ask
+     * nothing (R2.F1-4 (2)); a tab behind, which they cannot see, does not record that, so the tab in front still asks.
+     */
     const offerKept = () => {
+      keptText.textContent = KEPT_NOTE;
       keptNote.hidden = false;
+      if (canAsk()) markOffered(storage);
+    };
+    /**
+     * Asks whether the kept text goes back in the editor. OK puts it back; Cancel, or a false answer of any kind,
+     * leaves it kept and shows the line (R2.F1-1). A tab that cannot ask, or text already offered, gets the line.
+     */
+    const askKept = (text: string, aside: NonNullable<ReturnType<typeof readAside>>, owner: string) => {
+      if (aside.offered || !canAsk()) offerKept();
+      else if (confirmFn(text)) {
+        putInEditor(aside.source, aside.bot, aside.name, owner, aside.loaded ?? null);
+        clearAside(storage);
+      } else offerKept();
+    };
+    /** The kept text of the person signed in, or null (and the line goes) when the slot holds nothing of theirs. */
+    const keptOfPerson = () => {
+      const aside = readAside(storage);
+      if (person && aside?.owner === person.id) return aside;
+      keptNote.hidden = true;
+      return null;
     };
     putBackBtn.addEventListener('click', () => {
-      const aside = readAside(storage);
-      if (!person || aside?.owner !== person.id) {
-        keptNote.hidden = true;
-        return;
-      }
+      const aside = keptOfPerson();
+      if (!aside || !person) return;
       if (unsaved() && !confirmFn(PUT_BACK_CONFIRM)) return;
       putInEditor(aside.source, aside.bot, aside.name, person.id, aside.loaded ?? null);
+      clearAside(storage);
+      keptNote.hidden = true;
+    });
+    deleteKeptBtn.addEventListener('click', () => {
+      if (!keptOfPerson() || !confirmFn(DELETE_KEPT_CONFIRM)) return;
       clearAside(storage);
       keptNote.hidden = true;
     });
@@ -440,9 +484,15 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       // Only text that is not saved is kept: a version opened and left unchanged is in the database already (R2.2-3).
       // Only the tab whose text the stored draft holds sets it aside and writes the starter; another tab, with older
       // text of the same person, shows the starter and writes nothing, so it does not replace the newer text (R2.3-4).
+      // R2.F1-2: a tab whose text is not the stored draft gives way only when the stored draft is itself unsaved text
+      // of the same person, or the slot already holds text of theirs; otherwise (another tab reset, opened a version
+      // or saved) its own unsaved text is set aside.
       if (draftOwner !== null && draftOwner !== now) {
-        const mine = readDraft(storage)?.source === editor.value;
-        if (mine && (unsaved() || (!openBot && botName.value !== ''))) setAside(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner, loaded: loadedSha });
+        const stored = readDraft(storage);
+        const mine = stored?.source === editor.value;
+        const newer = !mine && stored !== null && stored.owner === draftOwner && ((stored.source !== STARTER_BOT && sha256(stored.source) !== (stored.loaded ?? null)) || (!stored.bot && stored.name !== ''));
+        const keep = unsaved() || (!openBot && botName.value !== '');
+        if (keep && (mine || (!newer && readAside(storage)?.owner !== draftOwner))) setAside(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner, loaded: loadedSha });
         putInEditor(STARTER_BOT, null, '', null, STARTER_SHA, mine);
       }
       /** The same person's kept text waits for the answer of a save pressed signed out (R2.3-1). */
@@ -454,18 +504,15 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
         else if (aside) {
           // The same person is back. Their text comes back over the starter. Over other text (typed while the page
           // reported nobody), with Save pressed for that text, the save comes first, as AC-38 promises, and the kept
-          // text is settled when it has answered (R2.3-1). Over other text with no save waiting, they are asked, and
-          // Cancel deletes the kept text (R2.2-2).
+          // text is settled when it has answered (R2.3-1). Over other text with no save waiting, they are asked
+          // (R2.2-2); Cancel keeps it under the editor (R2.F1-1).
           if (editor.value === STARTER_BOT) {
             putInEditor(aside.source, aside.bot, aside.name, now, aside.loaded ?? null);
             // A save asked for signed out was for the starter, not for this (R2.2-6 (2)).
             markPendingSave(storage, false);
             clearAside(storage);
           } else if (pendingSave(storage)) keptWaits = true;
-          else {
-            if (confirmFn(ASIDE_CONFIRM)) putInEditor(aside.source, aside.bot, aside.name, now, aside.loaded ?? null);
-            clearAside(storage);
-          }
+          else askKept(ASIDE_CONFIRM, aside, now);
         }
         // Text typed signed out is adopted by the person who signs in (AC-38). Only a change is written, so a second
         // tab that changed nothing does not write over the stored draft (R2.2-4).
@@ -483,11 +530,10 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
           const aside = readAside(storage);
           if (aside?.owner !== now) return;
           // Saved, and the editor still holds what was saved: ask, in words that name both texts. Otherwise (refused,
-          // no display name, or the text changed meanwhile) nothing is asked and the kept text stays, offered by a line.
-          if (ok && !unsaved()) {
-            if (confirmFn(SAVED_ASIDE_CONFIRM)) putInEditor(aside.source, aside.bot, aside.name, now, aside.loaded ?? null);
-            clearAside(storage);
-          } else offerKept();
+          // no display name, the text changed meanwhile, or another tab took the save) nothing is asked and the kept
+          // text stays, offered by a line.
+          if (ok && !unsaved()) askKept(SAVED_ASIDE_CONFIRM, aside, now);
+          else offerKept();
         });
       }
       if (shown) save?.offerReplay(shown.replay);
@@ -512,6 +558,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       // An answer that arrives after a change of person is the last person's: it is dropped (R2.1-1).
       const asked = epoch;
       const still = () => asked === epoch;
+      const asker = person?.id ?? null;
       if (version) mountVersionPage(other, { store, person, versionId: version[1], open: (source) => still() && openInEditor(source, null) });
       else
         mountMyBots(other, {
@@ -526,8 +573,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
             showReplay(replay);
           },
           afterDeleteAll: () => {
-            // A late answer too: it is dropped after a change of person (R2.2-6 (1)).
-            if (!still()) return;
+            // Dropped when another person is signed in by then (R2.2-6 (1)); applied for the same person after a
+            // sign-out and sign-in, since their rows are gone either way (R2.F1-5 (3)).
+            if ((person?.id ?? null) !== asker) return;
             openBot = null;
             botName.value = '';
             // The text is in no row any more, so it is not saved (R2.3-3).
