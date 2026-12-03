@@ -129,6 +129,56 @@ describe('hw-events.js in a page', () => {
     expect(p('/x/t/abcdef')).toBe('/x/t/abcdef');
     expect(p('/t/abcdef', 'not-a-prefix t/')).toBe('/t/abcdef');
   });
+  describe('a hand-made path cannot slip a code past data-mask', () => {
+    const p = (pathname: string, mask = '/t/ /a/ /join/') => runScript({ pathname, mask })[0].p;
+    it('collapses doubled slashes before and after the prefix', () => {
+      expect(p('//a/qlLOWzf6jWLF')).toBe('/a/:id');
+      expect(p('///a/qlLOWzf6jWLF')).toBe('/a/:id');
+      expect(p('/a//qlLOWzf6jWLF')).toBe('/a/:id');
+      expect(p('/a///qlLOWzf6jWLF/settings')).toBe('/a/:id/settings');
+      expect(p('//t//abcdef//')).toBe('/t/:id/');
+    });
+    it('decodes escapes of unreserved characters', () => {
+      expect(p('/%61/qlLOWzf6jWLF')).toBe('/a/:id');
+      expect(p('/%61//qlLOWzf6jWLF')).toBe('/a/:id');
+      expect(p('/j%6Fi%6e/K3X9QZ')).toBe('/join/:id');
+      expect(p('/s/V%31StGXR%38', '')).toBe('/s/:id');
+    });
+    it('matches a prefix in any letter case, encoded or not, and sends it as data-mask spells it', () => {
+      expect(p('/A/qlLOWzf6jWLF')).toBe('/a/:id');
+      expect(p('/JOIN/K3X9QZ/x')).toBe('/join/:id/x');
+      expect(p('/%4A%4f%49%4E/K3X9QZ')).toBe('/join/:id');
+      expect(p('/join/K3X9QZ', '/Join/')).toBe('/Join/:id');
+    });
+    it('sends everything from a segment holding an encoded slash or backslash as :id', () => {
+      expect(p('/a%2FqlLOWzf6jWLF')).toBe('/:id');
+      expect(p('/%61%2fqlLOWzf6jWLF')).toBe('/:id');
+      expect(p('/%2Fa/K3X9QZ')).toBe('/:id');
+      expect(p('/x/..%2Fa/K3X9QZ')).toBe('/x/:id');
+      expect(p('/a/K3X%2F9QZ/settings')).toBe('/a/:id');
+      expect(p('/a%5cK3X9QZ')).toBe('/:id');
+    });
+    it('keeps a malformed escape as it is, without throwing', () => {
+      expect(p('/a/%zz')).toBe('/a/:id');
+      expect(p('/about%')).toBe('/about%');
+      expect(p('/about%4')).toBe('/about%4');
+      expect(p('/x%zz/%%32')).toBe('/x%zz/%2');
+    });
+    it('takes a prefix written without its final slash, or with doubled slashes', () => {
+      expect(p('/t/abcdef', '/t')).toBe('/t/:id');
+      expect(p('/a/qlLOWzf6jWLF', '//a//')).toBe('/a/:id');
+      expect(p('/t', '/t')).toBe('/t');
+      expect(p('/abc/def', '/a')).toBe('/abc/def');
+      expect(p('/x/abcdef', '/ //')).toBe('/x/abcdef');
+    });
+    it('leaves the path of an ordinary page as it was', () => {
+      for (const path of ['/', '/about', '/About/Team', '/uwb/course/css%20342', '/uwb/professor/abken,amre', '/menu/caf%C3%A9', '/t/', '/t', '/x/t/abcdef']) {
+        expect(p(path), path).toBe(path);
+        expect(p(path, ''), path).toBe(path);
+      }
+      expect(p('/a/qlLOWzf6jWLF/')).toBe('/a/:id/');
+    });
+  });
   it('sends nothing under Global Privacy Control or to an automated browser', () => {
     expect(runScript({ pathname: '/', nav: { globalPrivacyControl: true } })).toEqual([]);
     expect(runScript({ pathname: '/', nav: { webdriver: true } })).toEqual([]);

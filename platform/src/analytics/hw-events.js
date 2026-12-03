@@ -7,7 +7,11 @@
  *
  * Optional data-mask="/t/ /join/": the path segment right after each listed
  * prefix is always sent as ":id", for share codes, invites and access keys
- * too short or too plain for the id rule below to recognise.
+ * too short or too plain for the id rule below to recognise. So that a
+ * hand-made link cannot slip a code past a prefix, the path is made canonical
+ * first: runs of "/" become one, escapes of unreserved characters are decoded
+ * (%61 is a), a prefix matches in any letter case, and everything from the
+ * segment holding an encoded slash or backslash (%2F, %5C) is sent as ":id".
  *
  * Sends, with navigator.sendBeacon to the platform's app-events function:
  *   pageview  on load and on every in-app path change (history API), with the
@@ -32,9 +36,15 @@
   var app = script && script.getAttribute('data-app');
   var endpoint = (script && script.getAttribute('data-endpoint')) || 'https://auth.hintwise.org/functions/v1/app-events';
   if (!app || (window.hintwise && window.hintwise.track)) return;
-  var masks = ((script && script.getAttribute('data-mask')) || '').split(/\s+/).filter(function (m) {
-    return /^\/[^\s]*\/$/.test(m);
-  });
+  // Each prefix starts with "/"; a missing final "/" is added ("/t" is "/t/").
+  var masks = ((script && script.getAttribute('data-mask')) || '')
+    .split(/\s+/)
+    .map(function (m) {
+      return m.replace(/\/+/g, '/').replace(/([^/])$/, '$1/');
+    })
+    .filter(function (m) {
+      return /^\/[^/]/.test(m);
+    });
 
   var nav = navigator;
   var off = nav.globalPrivacyControl === true || nav.doNotTrack === '1' || window.doNotTrack === '1' || nav.webdriver === true;
@@ -52,10 +62,18 @@
       return (part.match(/[a-z](?=\d)|\d(?=[a-z])/gi) || []).length >= 3;
     });
   }
+  // The path made canonical (see data-mask above), then masked. A malformed
+  // escape such as %zz is left as it is.
   function here() {
-    var p = location.pathname;
+    var p = location.pathname.replace(/%([0-9a-f]{2})/gi, function (e, h) {
+      var c = String.fromCharCode(parseInt(h, 16));
+      return /[\w.~-]/.test(c) ? c : e;
+    });
+    var cut = p.search(/%(2f|5c)/i);
+    if (cut >= 0) p = p.slice(0, p.lastIndexOf('/', cut) + 1) + ':id';
+    p = p.replace(/\/+/g, '/');
     for (var i = 0; i < masks.length; i++) {
-      if (p.indexOf(masks[i]) === 0) {
+      if (p.slice(0, masks[i].length).toLowerCase() === masks[i].toLowerCase()) {
         p = masks[i] + p.slice(masks[i].length).replace(/^[^/]+/, ':id');
         break;
       }

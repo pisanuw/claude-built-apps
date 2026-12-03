@@ -786,7 +786,12 @@ StepWise (`stepwise`).
 - **Codes in a path.** A share code, invite or access key can be too short
   or plain for the id rule (UpvoteMe's `/t/<code>`, PasteMD's `/p/<id>`). Such
   an app adds `data-mask="/t/ /a/"` to the tag: the segment right after each
-  listed prefix is always sent as `:id`. Same attribute on every page.
+  listed prefix is always sent as `:id`. Same attribute on every page. The
+  script makes the path canonical first, so a hand-made link cannot slip a
+  code past a prefix: runs of `/` become one, escapes of unreserved
+  characters are decoded (`/%61/` is `/a/`), a prefix matches in any letter
+  case, and everything from a segment holding an encoded slash or backslash
+  (`%2F`, `%5C`) is sent as `:id`. Keep the app's own guards too.
 - **An app in its own repository** (MyUni, StepWise, udebt): copy
   `hw-events.js` unchanged into the app's static files, add the tag, register
   the origin (`analytics-register`, or an `sql` run), and say in the app's
