@@ -10,6 +10,7 @@ import { SEMANTIC_EXPRESSIONS } from './m3a-semantics.ts';
 import { sha256 } from '../src/core/sha256.ts';
 import { quickjsForNode } from '../src/worker/quickjs-node.ts';
 import { bot, factory, house, replayOf } from './helpers.ts';
+import { STARTER_BOT } from '../src/ui/starter.ts';
 
 const BEFORE = JSON.parse(fs.readFileSync('test/fixtures/house-replays-before-ac89.json', 'utf8')) as Record<string, string>;
 
@@ -712,4 +713,69 @@ describe('PManager\'s ruling of 2026-12-03T23:47Z: R3a.3-1, R3a.3-2, the classes
     expect((await ticked('var t = "a".repeat(1000);', 't.normalize()')).status).toBe('ok');
     expect((await ticked('var t = "a".repeat(1000), u = t + "b";', 't.localeCompare(u)')).status).toBe('ok');
   });
+});
+
+describe('CR-12, AC-99: an ordinary RegExp on a text is split, replaced and matched natively, charged by its pattern (D-67)', () => {
+  const UNIT = '{"id":12,"type":"worker","x":31,"y":17,"hp":40,"order":{"type":"mine","node":3}},';
+  /** View-like JSON of L characters, as acceptance/m3a/threshold-regex.txt makes it (no doubled digit). */
+  const viewText = (L: number) => JSON.stringify(UNIT.repeat(Math.ceil(L / UNIT.length)).slice(0, L).replace(/11|22|33|44|55|66|77|88|99|00/g, '12'));
+  async function ticked(setup: string, expr: string, calls = 1, limits = {}) {
+    const l = BotSandbox.load(await factory(), `${setup}\nfunction onTick(v, api) { for (var c = 0; c < ${calls}; c++) { ${expr}; } api.move(1, 1, 1); }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000, ...limits } });
+    if (!l.ok) throw new Error(`${expr}: ${JSON.stringify(l)}`);
+    const r = l.sandbox.tick('{}');
+    l.sandbox.dispose();
+    return r;
+  }
+  /** How many calls of expr fit in 20 ticks' fuel: a fuel count, the same on every run. */
+  async function callsIn20(setup: string, expr: string) {
+    const l = BotSandbox.load(await factory(), `${setup}\nvar N = 0;\nfunction onTick(v, api) { if (v.k === 2) { api.log(String(N)); return; } N = 0; for (;;) { ${expr}; N++; } }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000, fuelPerTick: 20 } });
+    if (!l.ok) throw new Error(JSON.stringify(l));
+    l.sandbox.tick(JSON.stringify({ k: 1 }));
+    const n = Number(l.sandbox.tick(JSON.stringify({ k: 2 })).logs[0]);
+    l.sandbox.dispose();
+    return n;
+  }
+  const CAPS: [string, number, string][] = [['split(/,/)', 800, 't.split(/,/)'], ['replace(/"/g, "\'")', 1600, 't.replace(/"/g, "\'")'], ['/(\\d)\\1/.test (no match)', 400, '/(\\d)\\1/.test(t)']];
+  for (const [name, L, expr] of CAPS) {
+    it(`AC-99 (a): ${name} on ${L} characters of view-like JSON charges at most a quarter of a tick: four calls fit in one tick`, async () => {
+      expect((await ticked(`var t = ${viewText(L)};`, expr, 4)).status).toBe('ok');
+    });
+  }
+  it('AC-99 (b): /(\\d)\\1/.test is charged as a search with a needle of 1: at 4,000 characters at most 5 times its charge at 1,000', async () => {
+    const at1000 = await callsIn20(`var t = ${viewText(1000)};`, '/(\\d)\\1/.test(t)');
+    const at4000 = await callsIn20(`var t = ${viewText(4000)};`, '/(\\d)\\1/.test(t)');
+    expect(at4000).toBeGreaterThan(0);
+    expect(at1000 / at4000).toBeLessThanOrEqual(5);
+  });
+  // R3a.3-1's literal, global, so match and replace take the native path too (split always may).
+  const LITG = 'var t = "a".repeat(4000); var re2 = new RegExp("a".repeat(3000) + "b", "g"), re3 = new RegExp("a".repeat(3000) + "b", "giu"); re2.test(""); re3.test(""); re2.lastIndex = 0; re3.lastIndex = 0;';
+  for (const re of ['re2', 're3']) {
+    for (const call of [`t.match(${re})`, `t.replace(${re}, "")`, `t.split(${re})`]) {
+      it(`AC-99 (c), R3a.3-1 natively: ${call} (${re === 're2' ? 'g' : 'giu'}) ends "fuel" in one call`, async () => {
+        expect((await ticked(LITG, call)).status).toBe('fuel');
+      });
+    }
+  }
+  it('AC-99 (c): a native call the fuel stops inside (a compile of split\'s matcher) leaves the RegExp as it was for the next call', async () => {
+    const src = 'var r = new RegExp("\\\\p{L}".repeat(40), "ui");\nfunction onTick(v, api) { if (v.k === 1) { "a,b".split(r); return; } api.log(JSON.stringify([Object.getPrototypeOf(r) === RegExp.prototype, typeof r.compile, r.exec === RegExp.prototype.exec, "a,b".split(/,/)])); }';
+    const l = BotSandbox.load(await factory(), src, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000 } });
+    if (!l.ok) throw new Error(JSON.stringify(l));
+    expect(l.sandbox.tick(JSON.stringify({ k: 1 })).status).toBe('fuel');
+    const r = l.sandbox.tick(JSON.stringify({ k: 2 }));
+    l.sandbox.dispose();
+    expect(r.status).toBe('ok');
+    expect(JSON.parse(r.logs[0])).toEqual([true, 'function', true, ['a', 'b']]);
+  });
+  const TEN = JSON.parse(fs.readFileSync('test/fixtures/legal-regex-1708872.json', 'utf8')) as { rows: { name: string; code: string; hash: string }[] };
+  it('AC-99 (d): each of the ten lines on the starter against the Rusher on Open field: no over-budget tick, and the replay of 1708872', async () => {
+    const rusher = HOUSE_BOTS.find((b) => b.key === 'rusher')!;
+    for (const row of TEN.rows) {
+      const src = STARTER_BOT.replace(/function onTick\(view, api\) \{\n/, (m) => `${m}${row.code}\n`);
+      expect(src, row.name).not.toBe(STARTER_BOT);
+      const o = await playMatch(factory, { mapId: 'open-field', seed: 1, keepLogs: false, a: { name: 'My bot', source: src, house: null }, b: { name: rusher.name, source: rusher.source, house: 'rusher' } });
+      if (o.kind !== 'replay') throw new Error(`${row.name}: ${JSON.stringify(o)}`);
+      expect(o.replay.result.overBudget, row.name).toEqual([0, 0]);
+      expect(sha256(JSON.stringify(o.replay)), row.name).toBe(row.hash);
+    }
+  }, 120_000);
 });

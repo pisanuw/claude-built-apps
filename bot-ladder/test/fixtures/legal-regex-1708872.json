@@ -1,0 +1,65 @@
+{
+ "about": "AC-99 (d)'s ten lines (acceptance/m3a/scripts/legal-regex.mjs, copied), each added to the starter at the top of onTick and played against the Rusher on Open field, seed 1, as the script plays them: the SHA-256 of the replay at 1708872 (before CR-12), which the line must not change. The full 180 matches are Manager's script; this is the CI row of each line.",
+ "rows": [
+  {
+   "name": "split the view text by /,/",
+   "code": "  var parts = JSON.stringify(view).split(/,/); if (parts.length < 0) api.log(parts[0]);",
+   "hash": "7393669324b5e3bd16e000424194e57f671eb2c5bb09caf7a1d14d25730a8b12",
+   "result": "b base tick 1016"
+  },
+  {
+   "name": "split the view text by /\\s*,\\s*/",
+   "code": "  var parts2 = JSON.stringify(view).split(/\\s*,\\s*/); if (parts2.length < 0) api.log(parts2[0]);",
+   "hash": "0a50c9a2ca20141bc0fd0f5a9f531b4f7b58cd07eb51538dbadef3b1557f54cf",
+   "result": "b base tick 1016"
+  },
+  {
+   "name": "numbers of the view text, match(/\\d+/g)",
+   "code": "  var nums = JSON.stringify(view).match(/\\d+/g) || []; if (nums.length < 0) api.log(nums[0]);",
+   "hash": "cca758de423e6dff2238f88aeb00df0d2b6a4486fcd344688181ea40f4b841e1",
+   "result": "b base tick 1016"
+  },
+  {
+   "name": "quotes replaced, replace(/\"/g, \"'\")",
+   "code": "  var q = JSON.stringify(view).replace(/\"/g, \"'\"); if (q.length < 0) api.log(q);",
+   "hash": "fe56575cb86674940a0aece0ee960963a26d51b3d3937cc2746bfa6ee28400a2",
+   "result": "b base tick 1016"
+  },
+  {
+   "name": "unit labels split by /\\s+/",
+   "code": "  var words = view.units.map(function (u) { return u.type + \" \" + u.id; }).join(\" \").split(/\\s+/); if (words.length < 0) api.log(words[0]);",
+   "hash": "52dd16a033a464f315e241a7e90d57cde682fcc851b4d170d9619ef881971ad7",
+   "result": "b base tick 1016"
+  },
+  {
+   "name": "coordinate keys read with exec(/^(\\d+),(\\d+)$/)",
+   "code": "  var occ = {}; view.units.concat(view.enemies).forEach(function (e) { occ[e.x + \",\" + e.y] = 1; }); Object.keys(occ).forEach(function (k) { var m = /^(\\d+),(\\d+)$/.exec(k); if (!m) api.log(k); });",
+   "hash": "df566d96bcde938227f242ea2207e9623d5c16063bcfec046b001d7181ff8ded",
+   "result": "b base tick 1016"
+  },
+  {
+   "name": "a backreference on each unit label",
+   "code": "  view.units.forEach(function (u) { var t = u.type + \":\" + u.id; if (/(\\w)\\1/.test(t) && t.length < 0) api.log(t); });",
+   "hash": "8d4b643187d4e8e11baa6b7fe4ba9d5b54405498cf61fc845c06611de150d924",
+   "result": "b base tick 1016"
+  },
+  {
+   "name": "a backreference on the view text",
+   "code": "  if (/(\\d)\\1/.test(JSON.stringify(view)) && view.tick < 0) api.log(\"x\");",
+   "hash": "30f62a6a55d09c825a703a4983f91551a3df5b8fbf03b0225d2b21417525c407",
+   "result": "b base tick 1016"
+  },
+  {
+   "name": "a log line tidied, replace(/\\s+/g, \" \")",
+   "code": "  var line = (\"tick \" + view.tick + \"   ore \" + view.ore + \"   units \" + view.units.length + \"   \").repeat(4).replace(/\\s+/g, \" \"); if (line.length < 0) api.log(line);",
+   "hash": "137a69d7beca0af631ee1a01a72db47b434d0d0203f3a7365e7fcff41c384641",
+   "result": "b base tick 1016"
+  },
+  {
+   "name": "new RegExp of a name each tick",
+   "code": "  var rx = new RegExp(\"^\" + \"marine\" + \"$\", \"i\"); view.units.forEach(function (u) { if (rx.test(u.type) && u.id < 0) api.log(u.id); });",
+   "hash": "a634aecc568312332954feecc6b9607c8b720339470cbe9b375f74c71e5d5f51",
+   "result": "b base tick 1016"
+  }
+ ]
+}

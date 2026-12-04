@@ -477,12 +477,12 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   /**
    * Text the case maps, normalize and localeCompare do little work for: only ASCII (no decomposition, no mark to put
    * in order, no case map that grows), and only characters below U+0300 (no combining mark, so no run of marks to put
-   * in order). Each answer is one scan of the bootstrap's own expressions, which no bot can reach, by the native exec:
-   * about one step a character, charged before (D-66).
+   * in order). Each answer is one scan of the bootstrap's own expressions, which no bot can reach, by the native exec,
+   * charged as a text read (charsPerStep), before (D-66).
    */
   var NOT_ASCII = new RealRE('[^\\x00-\\x7f]'), NOT_LOW = new RealRE('[^\\x00-\\u02ff]');
-  function asciiOnly(s) { charge(s.length); return rapply(realExecTop, NOT_ASCII, [s]) === null; }
-  function lowOnly(s) { charge(s.length); return rapply(realExecTop, NOT_LOW, [s]) === null; }
+  function asciiOnly(s) { chars(s.length); return rapply(realExecTop, NOT_ASCII, [s]) === null; }
+  function lowOnly(s) { chars(s.length); return rapply(realExecTop, NOT_LOW, [s]) === null; }
   /** The size of a text's class (0 ASCII, 1 below U+0300, 2 the rest): what normalize and localeCompare cost by. */
   function textClass(s) { return asciiOnly(s) ? 0 : lowOnly(s) ? 1 : 2; }
   /** A RegExp's brand, checked in constant time: the global flag's getter throws for anything else. */
@@ -1084,6 +1084,14 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       return r === null ? -1 : r.index;
     },
     [symMatch](string) {
+      // CR-12: a global match on an ordinary RegExp, natively; each match listed is charged after (AC-89's items).
+      if (typeof string === 'string' && ordinaryRE(this) && rapply(reGlobal, this, [])) {
+        chargeNative(this, string);
+        chars(string.length);
+        var nm = natively(this, NATIVE_MATCH, [string]);
+        if (nm !== null) items(nm.length);
+        return nm;
+      }
       var rx = thisObject(this), S = toStr(string), bits = flagBits(toStr(rx.flags));
       if (!(bits & 1)) return regExpExec(rx, S);
       var unicode = (bits & 2) !== 0, A = [], n = 0, branded = hasMatcher(rx);
@@ -1097,6 +1105,13 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       }
     },
     [symReplace](string, replaceValue) {
+      // CR-12: a global replace with a text on an ordinary RegExp, natively; the text made is charged after.
+      if (typeof string === 'string' && typeof replaceValue === 'string' && ordinaryRE(this) && rapply(reGlobal, this, [])) {
+        chargeNative(this, string);
+        var nr = natively(this, NATIVE_REPLACE, [string, replaceValue]);
+        chars(nr.length);
+        return nr;
+      }
       var rx = thisObject(this), S = toStr(string), len = S.length, fn = typeof replaceValue === 'function', tpl = fn ? '' : toStr(replaceValue);
       var bits = flagBits(toStr(rx.flags)), global = (bits & 1) !== 0, unicode = (bits & 2) !== 0;
       if (global) rx.lastIndex = 0;
@@ -1137,6 +1152,15 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       return next >= len ? out : out + part(S, next, len);
     },
     [symSplit](string, limit) {
+      // CR-12: a split of a text on an ordinary RegExp, natively: the places it tries and the text read before, its
+      // pieces after (AC-89's items).
+      if (typeof string === 'string' && (limit === undefined || typeof limit === 'number') && ordinaryRE(this)) {
+        chargeNative(this, string);
+        chars(string.length);
+        var ns = natively(this, NATIVE_SPLIT, limit === undefined ? [string] : [string, limit]);
+        items(ns.length);
+        return ns;
+      }
       var rx = thisObject(this), S = toStr(string), C = speciesOf(rx, RegExpW), flags = toStr(rx.flags), bits = flagBits(flags), unicode = (bits & 2) !== 0;
       var newFlags = flags;
       if (!(bits & 4)) { chars(flags.length + 1); newFlags = flags + 'y'; }
@@ -1172,6 +1196,68 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       return it;
     },
   };
+  /**
+   * CR-12, AC-99: the native path. An ordinary RegExp, called with a text (and a text replacement, or a number
+   * limit), is split, replaced or matched by the engine's own method, which makes no JavaScript call at each place it
+   * tries, so an ordinary line costs about its native work. Ordinary (AC-99 (c)): a RegExp of this realm, neither a
+   * subclass nor a Proxy, extensible, whose only own property is a writable lastIndex holding a number, and whose
+   * prototype's exec, flags and flag getters, constructor, species and matcher methods are the ones the bootstrap
+   * took. Then, for the call only, its prototype is PRIV, which holds the engine's own exec, getters and methods and
+   * a private constructor for split's matcher: so the engine reads only those and runs no bot code, and no charge can
+   * be skipped (D-61). The prototype is put back when the call returns or throws, and, should the fuel stop the call
+   * inside the engine, before the next call of the bot (run, below). Every other call takes the JavaScript steps.
+   * Charged before the call by the places tried times the pattern (R3a.3-1's bound, with the backreference's) and,
+   * for split and match, the text read; after it, by the pieces or matches listed (AC-89's items) and, for replace,
+   * the text made. The constants are AC-89's; the ratio of native time to charge is in D-66 (AC-99 (g)).
+   */
+  var NATIVE_SPLIT = REP[symSplit], NATIVE_REPLACE = REP[symReplace], NATIVE_MATCH = REP[symMatch], NATIVE_SEARCH = REP[symSearch], NATIVE_MATCHALL = REP[symMatchAll];
+  var reFlagsGet = gd(REP, 'flags').get, PRIV = objCreate(null), PLAIN_OWN = ['exec', 'flags', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky', 'hasIndices', 'constructor'];
+  var PLAIN_GETTERS = objCreate(null);
+  ['flags', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky', 'hasIndices', 'source'].forEach(function (k) {
+    var d = gd(REP, k);
+    if (d !== undefined) { PLAIN_GETTERS[k] = d.get; defProp(PRIV, k, { get: d.get }); }
+  });
+  function PrivC(p, f) {
+    var src = rapply(reSource, p, []);
+    heavy(src.length);
+    charge(compileCost(src, f));
+    return rconstruct(RealRE, [p, f], PrivC);
+  }
+  defProp(PrivC, 'prototype', { value: PRIV });
+  defProp(PrivC, symSpecies, { value: PrivC });
+  defProp(PRIV, 'constructor', { value: PrivC });
+  defProp(PRIV, 'exec', { value: realExec });
+  defProp(PRIV, symSplit, { value: NATIVE_SPLIT });
+  defProp(PRIV, symReplace, { value: NATIVE_REPLACE });
+  defProp(PRIV, symMatch, { value: NATIVE_MATCH });
+  defProp(PRIV, symSearch, { value: NATIVE_SEARCH });
+  defProp(PRIV, symMatchAll, { value: NATIVE_MATCHALL });
+  var swapped;
+  function protoValue(k) { var d = gd(REP, k); return d === undefined ? undefined : d.value; }
+  function protoGetter(k) { var d = gd(REP, k); return d === undefined ? undefined : d.get; }
+  function ordinaryRE(R) {
+    if (!hasMatcher(R) || getProto(R) !== REP || !rIsExt(R)) return false;
+    var li = gd(R, 'lastIndex');
+    if (li === undefined || typeof li.value !== 'number' || li.writable !== true) return false;
+    for (var i = 0; i < PLAIN_OWN.length; i++) if (gd(R, PLAIN_OWN[i]) !== undefined) return false;
+    if (protoValue('exec') !== execW || protoValue('constructor') !== RegExpW || protoGetter('flags') !== PLAIN_GETTERS.flags) return false;
+    if (protoGetter('global') !== PLAIN_GETTERS.global || protoGetter('ignoreCase') !== PLAIN_GETTERS.ignoreCase || protoGetter('multiline') !== PLAIN_GETTERS.multiline) return false;
+    if (protoGetter('dotAll') !== PLAIN_GETTERS.dotAll || protoGetter('unicode') !== PLAIN_GETTERS.unicode || protoGetter('unicodeSets') !== PLAIN_GETTERS.unicodeSets) return false;
+    if (protoGetter('sticky') !== PLAIN_GETTERS.sticky || protoGetter('hasIndices') !== PLAIN_GETTERS.hasIndices) return false;
+    if (protoValue(symMatch) !== RE_METHODS[symMatch] || protoValue(symReplace) !== RE_METHODS[symReplace] || protoValue(symSplit) !== RE_METHODS[symSplit]) return false;
+    if (protoValue(symSearch) !== RE_METHODS[symSearch] || protoValue(symMatchAll) !== RE_METHODS[symMatchAll]) return false;
+    var sp = gd(RegExpW, symSpecies);
+    return sp !== undefined && sp.get === speciesGetter;
+  }
+  /** The engine's own method on an ordinary RegExp, with PRIV as its prototype for the call only. */
+  function natively(R, f, args) {
+    swapped = R;
+    setProto(R, PRIV);
+    try { return rapply(f, R, args); }
+    finally { setProto(R, REP); swapped = undefined; }
+  }
+  /** What a native split, replace or match compares, charged before: the places it tries times the pattern (R3a.3-1). */
+  function chargeNative(R, S) { chargeTries(sourceInfo(R), S.length, false); }
   put(REP, 'exec', execW, 1);
   ['test', 'toString', symSearch, symMatch, symReplace, symSplit, symMatchAll].forEach(function (k) { put(REP, k, RE_METHODS[k], REP[k].length); });
   // %RegExpStringIteratorPrototype%, in JavaScript too: its next is a RegExpExec.
@@ -1668,6 +1754,9 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   });
   // kind 0: load (onStart); 1: a tick; 2: the log lines of the call that ran out of fuel.
   return function run(kind, json) {
+    // A native call the fuel stopped inside the engine left its RegExp's prototype as PRIV: put back before any bot
+    // code runs again (CR-12).
+    if (swapped !== undefined) { setProto(swapped, REP); swapped = undefined; }
     if (kind === 2) return stringify([[], logs, logCount > ${limits.logLinesPerMatch}]);
     out = []; logs = [];
     var arg = parse(json), failed = null;

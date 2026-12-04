@@ -144,4 +144,25 @@ export const SEMANTIC_EXPRESSIONS: string[] = [
   '(function () { Object.defineProperty(Array.prototype, 0, { get: function () { return "9"; }, set: function () {}, configurable: true }); try { return "x".concat("a", "b"); } finally { delete Array.prototype[0]; } })()',
   '(function () { function f(a) {} Object.defineProperty(f, "length", { value: 20.5 }); return f.bind(null, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17).length; })()',
   '(function () { Object.prototype.get = function () {}; try { return typeof (function () {}).bind(null, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17); } finally { delete Object.prototype.get; } })()',
+  // AC-99 (c), CR-12: each case the native path refuses takes the JavaScript steps, and runs the bot's code where the
+  // language does (a native call would run none of it): a subclass, a Proxy, an own exec, a replaced exec, flags,
+  // flag getter, species, constructor or matcher, a lastIndex that is not a number, a function replacement, a frozen
+  // RegExp; and the ordinary cases, natively, give what the language gives. (The JavaScript steps of replace and match
+  // read "flags" as ECMA-262 2024 does, where Node 22 reads "global" and "unicode": compared here through split only.)
+  '(function () { var n = 0; class S extends RegExp { exec(s) { n++; return super.exec(s); } } var r = new S(",", "g"); return ["a,b,c".split(r), "a,b".replace(r, "-"), "a,b".match(r), n]; })()',
+  '(function () { var log = []; var p = new Proxy(/,/g, { get: function (t, k) { log.push(String(k)); return Reflect.get(t, k); } }); return [String.prototype.split.call("a,b", p), log]; })()',
+  '(function () { var n = 0, r = /,/g; r.exec = function (s) { n++; return RegExp.prototype.exec.call(this, s); }; return ["a,b".split(r), "a,b".replace(r, "-"), "a,b".match(r), n]; })()',
+  '(function () { var n = 0, e = RegExp.prototype.exec; RegExp.prototype.exec = function (s) { n++; return e.call(this, s); }; try { return ["a,b,c".split(/,/), "a,b".replace(/,/g, "-"), "a,b".match(/,/g), n]; } finally { RegExp.prototype.exec = e; } })()',
+  '(function () { var n = 0, d = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags"); Object.defineProperty(RegExp.prototype, "flags", { get: function () { n++; return d.get.call(this); }, configurable: true }); try { return ["a,b,c".split(/,/), n]; } finally { Object.defineProperty(RegExp.prototype, "flags", d); } })()',
+  '(function () { var n = 0, d = Object.getOwnPropertyDescriptor(RegExp.prototype, "global"); Object.defineProperty(RegExp.prototype, "global", { get: function () { n++; return d.get.call(this); }, configurable: true }); try { return ["a,b,c".split(/,/), "a,b".replace(/,/g, "-"), "a,b".match(/,/g), n]; } finally { Object.defineProperty(RegExp.prototype, "global", d); } })()',
+  '(function () { var n = 0, d = Object.getOwnPropertyDescriptor(RegExp, Symbol.species); Object.defineProperty(RegExp, Symbol.species, { get: function () { n++; return RegExp; }, configurable: true }); try { return ["a,b,c".split(/,/), "a,b".replace(/,/g, "-"), n]; } finally { Object.defineProperty(RegExp, Symbol.species, d); } })()',
+  '(function () { var n = 0, r = /,/; r.constructor = { [Symbol.species]: function (p, f) { n++; return new RegExp(p, f); } }; return ["a,b,c".split(r), n]; })()',
+  '(function () { var n = 0, m = RegExp.prototype[Symbol.search]; RegExp.prototype[Symbol.search] = function (s) { n++; return m.call(this, s); }; try { return ["a,b,c".split(/,/), "a,b".replace(/,/g, "-"), "a,b".match(/,/g), "a,b".search(/,/), n]; } finally { RegExp.prototype[Symbol.search] = m; } })()',
+  '(function () { var n = 0, r = /,/g; r.lastIndex = { valueOf: function () { n++; return 0; } }; var out = ["a,b".replace(r, "-")]; r.lastIndex = "1"; out.push("a,b,c".split(r), "a,b".match(r), r.lastIndex, n); return out; })()',
+  '(function () { var n = 0; return ["a,b,c".replace(/,/g, function (m, i) { n++; return "<" + i + ">"; }), n]; })()',
+  '(function () { var r = Object.freeze(/,/g), out = ["a,b,c".split(r)]; try { out.push("a,b".replace(r, "-")); } catch (e) { out.push(e.name); } try { out.push("a,b".match(r)); } catch (e) { out.push(e.name); } return out; })()',
+  '(function () { var r = /,/g; r.lastIndex = 3; Object.preventExtensions(r); return ["a,b,c".split(r), "a,b".replace(r, "$&$&"), "a,b,c".match(r), r.lastIndex]; })()',
+  '["a,b,,c".split(/,/), "a,b,c".split(/(,)/, 2), "a1b22c".split(/\\d/, -1), "".split(/,/), "abc".split(/(?:)/u), "a\\uD83D\\uDE00b".split(/(?:)/u), "x".split(/x/)]',
+  '["a,b".replace(/(?<c>,)/g, "[$<c>|$1|$`|$\'|$$]"), "aaa".replace(/a*?/g, "-"), "\\uD83D\\uDE00".replace(/(?:)/gu, "."), "abc".replace(/b/gy, "x"), "a.b".replace(/./g, "$0")]',
+  '["a1b22c333".match(/\\d+/g), "abc".match(/z/g), "aaa".match(/(?:)/g), "\\uD83D\\uDE00x".match(/(?:)/gu), "ABC".match(/b/gi), "a\\nb".match(/^b/gm)]',
 ];

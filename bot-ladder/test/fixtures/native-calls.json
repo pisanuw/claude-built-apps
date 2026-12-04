@@ -1,7 +1,7 @@
 {
  "about": "Every call of code that is not the bootstrap's own JavaScript, from a function of the bootstrap that runs when a bot calls it (src/core/sandbox.ts and bootstrap-arrays.ts, read as a syntax tree by test/bootstrap-scan.ts): each on one group with the reason the value it hands on is charged, or needs no charge (Manager's re-check of AC-89 at a762aee, point 5; D-61). A call on no group fails test/bootstrap-source.test.ts, and so does a listed call that is gone. A site is the names of the functions around it, then its text.",
  "privateRecords": {
-  "why": "Objects of the bootstrap's own that no bot can reach, so a read of their properties when a bot calls is safe: the originals taken before the bot ran (orig), the constants (NF), the call's commands and log lines (out, logs), the descriptors made once with no prototype (D, DD, CD), and two descriptors read once (abMax, sabMax), and the names of the properties of strings a compile is charged for (STRING_PROPS).",
+  "why": "Objects of the bootstrap's own that no bot can reach, so a read of their properties when a bot calls is safe: the originals taken before the bot ran (orig), the constants (NF), the call's commands and log lines (out, logs), the descriptors made once with no prototype (D, DD, CD), and two descriptors read once (abMax, sabMax), and the names of the properties of strings a compile is charged for (STRING_PROPS), and the native path's lists (CR-12): the names an ordinary RegExp may not hold as its own (PLAIN_OWN, an array read below its length), the flag getters taken at the top (PLAIN_GETTERS, no prototype), and the bootstrap's own matcher methods (RE_METHODS, read by their own keys).",
   "names": [
    "orig",
    "NF",
@@ -12,7 +12,10 @@
    "abMax",
    "sabMax",
    "STRING_PROPS",
-   "CD"
+   "CD",
+   "PLAIN_OWN",
+   "PLAIN_GETTERS",
+   "RE_METHODS"
   ]
  },
  "groups": [
@@ -143,7 +146,9 @@
     "atom | rapply(sliceS, st.s, [st.i + 2, close])",
     "escape | rapply(indexS, st.s, ['>', st.i + 3])",
     "escape | rapply(sliceS, st.s, [st.i + 3, close])",
-    "escape | rapply(indexS, st.s, ['}', st.i + 3])"
+    "escape | rapply(indexS, st.s, ['}', st.i + 3])",
+    "PrivC | rconstruct(RealRE, [p, f], PrivC)",
+    "natively | rapply(f, R, args)"
    ]
   },
   {
@@ -158,7 +163,8 @@
     "get source | rapply(reSource, this, [])",
     "keysOf | rOwnKeys(o)",
     "sourceInfo | rapply(reSource, R, [])",
-    "toString | rapply(realFnText, this, [])"
+    "toString | rapply(realFnText, this, [])",
+    "PrivC | rapply(reSource, p, [])"
    ]
   },
   {
@@ -338,7 +344,9 @@
     "quantifier | rapply(codeAt, st.s, [j])",
     "atom | rapply(codeAt, st.s, [j])",
     "escape | rapply(codeAt, st.s, [j])",
-    "klass | rapply(codeAt, st.s, [st.i])"
+    "klass | rapply(codeAt, st.s, [st.i])",
+    "[symMatch] | rapply(reGlobal, this, [])",
+    "[symReplace] | rapply(reGlobal, this, [])"
    ]
   },
   {
@@ -394,7 +402,17 @@
     "wrapperValue | gopd(x, 'length')",
     "builtinExec | rapply(rSet, undefined, [R, 'lastIndex', num])",
     "builtinExec | rapply(rSet, undefined, [R, 'lastIndex', old])",
-    "fixedProp | defProp(o, k, CD)"
+    "fixedProp | defProp(o, k, CD)",
+    "protoValue | gd(REP, k)",
+    "protoGetter | gd(REP, k)",
+    "ordinaryRE | getProto(R)",
+    "ordinaryRE | rIsExt(R)",
+    "ordinaryRE | gd(R, 'lastIndex')",
+    "ordinaryRE | gd(R, PLAIN_OWN[i])",
+    "ordinaryRE | gd(RegExpW, symSpecies)",
+    "natively | setProto(R, PRIV)",
+    "natively | setProto(R, REP)",
+    "run | setProto(swapped, REP)"
    ]
   },
   {
