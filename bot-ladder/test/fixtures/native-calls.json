@@ -306,7 +306,7 @@
     "hasMatcher | rapply(reGlobal, v, [])",
     "isBuffer | rapply(abLen, v, [])",
     "isBuffer | rapply(sabLen, v, [])",
-    "isTyped | rapply(taLength, v, [])",
+    "isTyped | rapply(taTag, v, [])",
     "listStringify > prop | rapply(boolValueOf, x, [])",
     "made | rapply(wmSet, proxyDepth, [p, chainOf(target) + 1])",
     "mostOf | rapply(abMax.get, buf, [])",

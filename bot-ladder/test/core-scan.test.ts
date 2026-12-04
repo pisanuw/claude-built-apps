@@ -50,7 +50,17 @@ const CORE = files('src/core').filter((f) => f.endsWith('.ts'));
 function moduleUses(src: string): { spec: string | null }[] {
   const out: { spec: string | null }[] = [];
   const literal = (e: ts.Expression | undefined) => (e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : null);
+  // A require made by createRequire (R3a.3-5 (2)): called at once, `createRequire(url)(name)`, or kept in a name and
+  // called later; `.resolve(name)` on it loads nothing and is not a use.
+  const isCreateRequire = (e: ts.Expression): boolean =>
+    ts.isCallExpression(e) && ((ts.isIdentifier(e.expression) && e.expression.text === 'createRequire') || (ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'createRequire'));
+  const requires = new Set<string>();
+  const collect = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && isCreateRequire(n.initializer)) requires.add(n.name.text);
+    ts.forEachChild(n, collect);
+  };
   const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n) && (isCreateRequire(n.expression) || (ts.isIdentifier(n.expression) && requires.has(n.expression.text)))) out.push({ spec: literal(n.arguments[0]) });
     if (ts.isImportDeclaration(n)) {
       const c = n.importClause;
       const typeOnly = !!c && (c.isTypeOnly || (!c.name && !!c.namedBindings && ts.isNamedImports(c.namedBindings) && c.namedBindings.elements.length > 0 && c.namedBindings.elements.every((e) => e.isTypeOnly)));
@@ -63,7 +73,9 @@ function moduleUses(src: string): { spec: string | null }[] {
     }
     ts.forEachChild(n, visit);
   };
-  visit(ts.createSourceFile('x.ts', src, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS));
+  const file = ts.createSourceFile('x.ts', src, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
+  collect(file);
+  visit(file);
   return out;
 }
 
@@ -171,7 +183,12 @@ describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', (
       "const Q = await import(/* x */ 'quickjs-emscripten-core');",
       'const n = "quickjs-emscripten-core"; const Q = await import(n);',
       "export { newVariant } from 'quickjs-emscripten-core';",
-    ]) expect(valueImports(form, LIB), form).toHaveLength(1);
+      // R3a.3-5 (2): a require made by createRequire, called at once or through a name.
+      "import { createRequire } from 'node:module'; const Q = createRequire(import.meta.url)('quickjs-emscripten');",
+      "import module from 'node:module'; const req = module.createRequire(import.meta.url); const Q = req('quickjs-emscripten-core');",
+    ]) expect(valueImports(form, LIB).filter((u) => u.spec !== 'node:module'), form).toHaveLength(1);
+    // Its resolve loads nothing (the hub's loader reads the .wasm's path this way).
+    expect(valueImports("import { createRequire } from 'node:module'; const p = createRequire(import.meta.url).resolve('quickjs-emscripten-core/wasm');", LIB)).toHaveLength(0);
     for (const form of ["import type { QuickJSWASMModule } from 'quickjs-emscripten-core';", "import { type QuickJSContext } from 'quickjs-emscripten-core';", "export type { QuickJSContext } from 'quickjs-emscripten-core';", "const s = 'import(\"quickjs-emscripten-core\")'; // import('quickjs-emscripten-core')"]) expect(valueImports(form, LIB), form).toHaveLength(0);
     expect(CONTEXT.test(codeOnly('const r = mod.evalCode(source);'))).toBe(true);
   });

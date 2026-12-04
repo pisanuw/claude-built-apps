@@ -1,8 +1,9 @@
 /**
  * AC-97 with AC-46 (iii) (CR-10, CR-13), on real bots: work no built-in wrapper charges makes a tick run past
  * `tickBoundMs`; the host stops the play at that tick, the match is void, played again at the end of the round,
- * void again, and the bot is rejected. Here in Node at full CPU, with the hub's own rules; at the hub's 0.5 CPU the
- * same ticks take about twice as long, so they are further over the bound (the image test, HANDOFF.md).
+ * void again, and the bot is rejected. Here in Node at full CPU, where the same work takes about half the time it
+ * takes at the hub's 0.5 CPU, so the bound is half the hub's too (50 ms; the load's in proportion); the hub's own
+ * 100 ms at 0.5 CPU is the image test's (HANDOFF.md). In CI a tick of the rope bot took under 100 ms at full CPU.
  */
 import { describe, expect, it } from 'vitest';
 import { houseBot, type BotSpec } from '../../bot-ladder/src/core/index.ts';
@@ -11,11 +12,13 @@ import { runRound } from '../src/round.ts';
 import { threadPlayer, type Player } from '../src/runner.ts';
 import type { Stop } from '../src/watch.ts';
 
+/** The hub's rules, at full CPU: the bounds halved. */
+const FULL_CPU = { ...TIME_RULES, tickBoundMs: TIME_RULES.tickBoundMs / 2, loadBoundMs: TIME_RULES.loadBoundMs / 2 };
 const idle = houseBot('idle')!;
 const IDLE: BotSpec = { name: idle.name, source: idle.source, house: 'idle' };
 const mine = (source: string): BotSpec => ({ name: 'Your bot', source, house: null });
 
-async function rejectedTwice(source: string, play: Player = threadPlayer()) {
+async function rejectedTwice(source: string, play: Player = threadPlayer({ rules: FULL_CPU })) {
   const t0 = Date.now();
   const out = await runRound([{ id: 'm', entries: ['mine', 'idle'], match: { mapId: 'open-field', seed: 1, keepLogs: false, a: mine(source), b: IDLE } }], { play });
   const end = out.ends[0];
@@ -25,7 +28,7 @@ async function rejectedTwice(source: string, play: Player = threadPlayer()) {
   for (const s of stops) {
     expect(s).toMatchObject({ reason: 'tick-bound', running: 0, counted: [{ bound: true }, { bound: false }] });
     // Stopped at the bound: within tickBoundMs plus 2 seconds of the tick's start, not at the backstop.
-    expect(s.runningMs).toBeLessThan(TIME_RULES.tickBoundMs + 2_000);
+    expect(s.runningMs).toBeLessThan(FULL_CPU.tickBoundMs + 2_000);
     expect(s.wallMs).toBeLessThan(TIME_RULES.backstopMs);
   }
   expect([...out.rejected]).toEqual([['mine', TIME_LIMIT_REASON]]);
@@ -47,7 +50,7 @@ describe('AC-97 and AC-46 (iii): unpriced work ends in a rejection after two voi
 
   it('a built-in route with its charge turned off in a test build (a text\'s characters): the rule holds for a built-in no charge sees', async () => {
     const source = 'function onTick() { for (var i = 0; i < 300; i++) "x".repeat(4000000).charCodeAt(1); }';
-    await rejectedTwice(source, threadPlayer({ threadUrl: new URL('./thread-uncharged.ts', import.meta.url) }));
+    await rejectedTwice(source, threadPlayer({ rules: FULL_CPU, threadUrl: new URL('./thread-uncharged.ts', import.meta.url) }));
     // The same bot with the charge on forfeits by the fuel, with no void: the charge prices it.
     const r = await threadPlayer()({ mapId: 'open-field', seed: 1, keepLogs: false, a: mine(source), b: IDLE });
     expect(r.kind).toBe('done');

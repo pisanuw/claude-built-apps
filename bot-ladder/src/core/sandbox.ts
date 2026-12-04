@@ -415,7 +415,9 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   });
   tpSlice = TP.slice;
   var taTag = gd(TP, Symbol.toStringTag).get;
-  function sameType(t, src) { try { return rapply(taTag, src, []) === rapply(taTag, t, []); } catch (e) { return false; } }
+  // %TypedArray%.prototype[Symbol.toStringTag]'s getter answers undefined for anything but a typed array, without a
+  // throw, so these brand checks build no backtrace on a bot's behalf (R3a.3-5 (1)).
+  function sameType(t, src) { var a = rapply(taTag, src, []); return a !== undefined && a === rapply(taTag, t, []); }
   // CR-1, AC-89, D-49, D-53, D-61: a native built-in whose work the interrupt counter does not see is charged for it,
   // in steps of an empty loop (spend), from limits.json. The rules (D-61):
   // - every helper a wrapper calls was taken before the bot ran (the captures at the top);
@@ -1346,11 +1348,16 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (typeof space === 'number') { var w = toInt(space); gap = w >= 1 ? rapply(sliceS, '          ', [0, w > 10 ? 10 : w]) : ''; }
     else if (typeof space === 'string') gap = space.length > 10 ? rapply(sliceS, space, [0, 10]) : space;
     function quote(s) { jsonChars(s.length); return rapply(realStringify, JSONO, [s]); }
-    /** The parts joined as the language joins them, with the indent of this level and the one around it. */
+    /**
+     * The parts joined as the language joins them, with the indent of this level and the one around it. Each part
+     * was charged when it was made (a quoted text by its length, a number's text is short), so a join charges only
+     * the separators it adds: nested text is not charged again at each level (R3a.3-3 (2)). The joins are the
+     * operator's ropes, read once by whoever reads the result (CR-10).
+     */
     function joined(parts, n, open, close, stepback) {
       if (n === 0) return open + close;
       var sep = gap === '' ? ',' : ',\\n' + indent, out = open + (gap === '' ? '' : '\\n' + indent) + parts[0];
-      for (var j = 1; j < n; j++) { chars(sep.length + parts[j].length); out = out + sep + parts[j]; }
+      for (var j = 1; j < n; j++) { chars(sep.length); out = out + sep + parts[j]; }
       chars(stepback.length);
       return out + (gap === '' ? '' : '\\n' + stepback) + close;
     }
@@ -1379,7 +1386,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       } else {
         for (var b = 0; b < nl; b++) {
           var P = list[b], sb = prop(x[P], P);
-          if (sb !== undefined) { var mem = quote(P) + (gap === '' ? ':' : ': ') + sb; chars(mem.length); parts[np++] = mem; }
+          if (sb !== undefined) parts[np++] = quote(P) + (gap === '' ? ':' : ': ') + sb;
         }
         out = joined(parts, np, '{', '}', stepback);
       }
@@ -1626,7 +1633,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   // fueled loop, read once (R3a.1-2). %TypedArray%.from and of are written in JavaScript, so each element is a step of fuel.
   var TA = getProto(Int8Array), abLen = gd(AB.prototype, 'byteLength').get, sabLen = typeof SharedArrayBuffer === 'function' ? gd(SharedArrayBuffer.prototype, 'byteLength').get : null;
   function isBuffer(v) { try { rapply(abLen, v, []); return true; } catch (e) { if (!sabLen) return false; try { rapply(sabLen, v, []); return true; } catch (x) { return false; } } }
-  function isTyped(v) { try { rapply(taLength, v, []); return true; } catch (e) { return false; } }
+  function isTyped(v) { return rapply(taTag, v, []) !== undefined; }
   function listFrom(src) { var fn = method(src, symIter); return fn !== undefined ? valuesOf(src, fn) : listOf(toObject(src)); }
   ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array'].forEach(function (name) {
     var Real = G[name];
@@ -1636,8 +1643,10 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       if (new.target === undefined) return rapply(Real, undefined, []);
       var nt = new.target === W ? Real : new.target;
       if (!isObj(a)) { var n = sizeOf(a); alloc(n * bpe); return rconstruct(Real, [n], nt); }
-      if (isBuffer(a)) return rconstruct(Real, arguments, nt);
+      // A typed array, then a buffer, as the language tells them apart (no object is both); an array is neither, and is
+      // told so without the buffer's brand check, which throws (R3a.3-5 (1)).
       if (isTyped(a)) { var len = rapply(taLength, a, []); bytes(len * bpe); if (rapply(taTag, a, []) !== name) conversions(len); return rconstruct(Real, [a], nt); }
+      if (!isArr(a) && isBuffer(a)) return rconstruct(Real, arguments, nt);
       var vals = listFrom(a);
       bytes(vals.length * bpe);
       var t = rconstruct(Real, [vals.length], nt);
