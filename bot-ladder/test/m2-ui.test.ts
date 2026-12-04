@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { newGame, visibleCells, type Replay } from '../src/core/index.ts';
 import { resimulate } from '../src/core/replay.ts';
 import { NO_CHANGES, REPLAY_TOO_LARGE, SOURCE_TOO_LONG, supabaseStore, type BotStore, type StoreClient } from '../src/lib/store.ts';
-import { BOT_GONE, NAME_FIRST, NAME_LATER, NO_BOTS, NO_REPLAYS, openEmailPanel, SAVE_MARK_LOCK, SIGN_IN_TO_SAVE, type Locks, type Person } from '../src/ui/account.ts';
+import { BOT_GONE, NAME_FIRST, NAME_LATER, NO_BOTS, NO_REPLAYS, openEmailPanel, SIGN_IN_TO_SAVE, type Person } from '../src/ui/account.ts';
 import { ASIDE_CONFIRM, DELETE_KEPT_CONFIRM, KEPT_NOTE, mountApp, OPEN_CONFIRM, PUT_BACK_CONFIRM, RESET_CONFIRM, SAVED_ASIDE_CONFIRM, type AccountDeps, type App } from '../src/ui/app.ts';
 import { sha256 } from '../src/core/sha256.ts';
 import { LOG_CUT, NOTHING_THIS_TICK } from '../src/ui/console.ts';
@@ -44,14 +44,12 @@ interface PageOpts {
   runMatch?: RunMatch;
   /** Whether the tab is in front (R2.F1-1); default true. */
   visible?: () => boolean;
-  /** Web Locks shared by the tabs (R2.F1-3); default none, as jsdom has none. */
-  locks?: Locks | null;
 }
 function page(o: PageOpts = {}) {
   const root = document.createElement('div');
   document.body.append(root);
   const location = { hash: '' };
-  const app: App = mountApp(root, { runMatch: o.runMatch ?? nodeRunner, readToken: () => '#888888', raf: () => 0, cancelRaf: () => {}, storage: o.storage ?? memStore(), account: o.account, confirm: o.confirm ?? (() => true), download: o.download, location, visible: o.visible ?? (() => true), locks: o.locks ?? null });
+  const app: App = mountApp(root, { runMatch: o.runMatch ?? nodeRunner, readToken: () => '#888888', raf: () => 0, cancelRaf: () => {}, storage: o.storage ?? memStore(), account: o.account, confirm: o.confirm ?? (() => true), download: o.download, location, visible: o.visible ?? (() => true) });
   const $ = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
   const go = (hash: string) => {
     location.hash = hash;
@@ -1729,30 +1727,14 @@ describe('code review, milestone 2, round 3: the fix after the ruling', () => {
   });
 });
 
-describe('the fix after the diff check: R2.F1-1 to R2.F1-5', () => {
+describe('the fix after the diff check: R2.F1-1 to R2.F1-5, and the third fix: R2.F2-1, R2.F2-2 and Manager\'s two tabs', () => {
   const HALF = 'function onTick() { /* HALF-DONE */ }';
   const NEW = 'function onTick() { /* NEW-BOT */ }';
   const newBotRows = async () => (await rest.db.query(`select source from ${SCHEMA}.bot_versions where source like '%NEW-BOT%'`)).rows;
   const newBots = async () => (await rest.db.query(`select id from ${SCHEMA}.bots where name = 'New bot'`)).rows;
-  /** Web Locks for tabs of one browser, as the API grants them: later, and with ifAvailable, null while held. */
-  function sharedLocks(): Locks {
-    const held = new Set<string>();
-    return {
-      request: <T,>(name: string, _o: { ifAvailable: true }, cb: (lock: unknown) => T | Promise<T>) =>
-        Promise.resolve().then(async () => {
-          if (held.has(name)) return cb(null);
-          held.add(name);
-          try {
-            return await cb({ name });
-          } finally {
-            held.delete(name);
-          }
-        }),
-    };
-  }
   /**
    * One browser's storage as two tabs see it: a tab's write reaches the other tab's view a moment later, as
-   * localStorage does between tabs (the race of R2.F1-3).
+   * localStorage does between tabs (the race of R2.F1-3, and of R2.F2-1's measurements in Chromium).
    */
   function twoViews() {
     const views = [new Map<string, string>(), new Map<string, string>()];
@@ -1783,10 +1765,10 @@ describe('the fix after the diff check: R2.F1-1 to R2.F1-5', () => {
     await account().deps.storeFor(A.id).setDisplayName('Ann');
   }
   /** Tab A: Ann's half-done bot, set aside at a sign-out; then, signed out, a new bot and Save (R2.3-1's steps). */
-  function tabA(storage: KeyStore & { map: Map<string, string> }, o: { confirm: (t: string) => boolean; visible: () => boolean; locks?: Locks | null }) {
+  function tabA(storage: KeyStore & { map: Map<string, string> }, o: { confirm: (t: string) => boolean; visible: () => boolean }) {
     const acc = account();
     const asked: string[] = [];
-    const pg = page({ storage, account: acc.deps, confirm: (t) => (asked.push(t), o.confirm(t)), visible: o.visible, locks: o.locks });
+    const pg = page({ storage, account: acc.deps, confirm: (t) => (asked.push(t), o.confirm(t)), visible: o.visible });
     acc.as(A);
     type(pg.$<HTMLInputElement>('#bot-name'), 'Half done');
     type(pg.app.editor, HALF);
@@ -1896,39 +1878,184 @@ describe('the fix after the diff check: R2.F1-1 to R2.F1-5', () => {
     expect(pg.$('#kept-note').hidden).toBe(true);
   });
 
-  it('R2.F1-3: two tabs hear one sign-in: the bot is saved once, under a shared lock, in both orders; without locks the page does as before', async () => {
-    for (const first of ['new tab', 'tab behind'] as const) {
-      await ann();
-      const views = twoViews();
-      const [storage, storageC] = [views.a, views.c];
-      const locks = sharedLocks();
-      const a = tabA(storage, { confirm: () => true, visible: () => false, locks });
-      // Tab C opens once tab A's writes have reached it.
-      views.flush();
-      const accC = account();
-      const c = page({ storage: storageC, account: accC.deps, confirm: () => true, locks });
-      if (first === 'new tab') {
-        accC.as(A);
-        a.acc.as(A);
-      } else {
-        a.acc.as(A);
-        accC.as(A);
+  it('R2.F2-1 (Reviewer\'s case): the email link\'s tab in front shows the save, or the display-name form, in both orders of hearing; its next Save adds nothing', async () => {
+    for (const named of [true, false]) {
+      for (const withKept of [false, true]) {
+        for (const first of ['new tab', 'tab behind'] as const) {
+          const label = `${named ? 'display name' : 'no display name'}, ${withKept ? 'kept text' : 'no kept text'}, ${first} first`;
+          if (named) await ann();
+          else {
+            await fresh();
+            await rest.addUser(A.id);
+          }
+          // One browser's storage, whose writes reach the other tab a moment late, as in Reviewer's Chromium runs.
+          const views = twoViews();
+          // Tab A, behind: Chromium reports it hidden and answers false at once to a question there.
+          let a: { root: HTMLElement; acc: ReturnType<typeof account> };
+          if (withKept) a = tabA(views.a, { confirm: () => false, visible: () => false });
+          else {
+            const acc = account();
+            const pg = page({ storage: views.a, account: acc.deps, confirm: () => false, visible: () => false });
+            acc.as(null);
+            type(pg.$<HTMLInputElement>('#bot-name'), 'New bot');
+            type(pg.app.editor, NEW);
+            click(pg.$('#save'));
+            a = { ...pg, acc };
+          }
+          expect(status(a.root), label).toContain(SIGN_IN_TO_SAVE);
+          // Tab C, the email's link, opens in front once tab A's writes have reached it.
+          views.flush();
+          const accC = account();
+          const c = page({ storage: views.c, account: accC.deps, confirm: () => true });
+          if (first === 'new tab') {
+            accC.as(A);
+            a.acc.as(A);
+          } else {
+            a.acc.as(A);
+            accC.as(A);
+          }
+          if (!named) {
+            // AC-30's first save: the display-name form opens in the tab in front.
+            await vi.waitFor(() => expect(c.$('#display-name'), label).not.toBeNull());
+          } else if (withKept) {
+            // Saved, then the one question in the tab in front, answered OK: the kept text is back there.
+            await vi.waitFor(() => expect(c.app.editor.value, label).toBe(HALF));
+            expect(await newBotRows(), label).not.toHaveLength(0);
+          } else {
+            await vi.waitFor(() => expect(status(c.root), label).toBe('Saved New bot, version 1.'));
+            // The tab in front knows its text is saved: its next Save makes no second bot.
+            const before = (await newBots()).length;
+            click(c.$('#save'));
+            await vi.waitFor(() => expect(status(c.root), label).toBe(NO_CHANGES));
+            expect(await newBots(), label).toHaveLength(before);
+          }
+          // R2.F1-3, carried to milestone 5: tab A may save the same text once more, as at 1708872.
+          expect((await newBots()).length, label).toBeLessThanOrEqual(2);
+          views.flush();
+          document.body.replaceChildren();
+        }
       }
-      await vi.waitFor(() => expect(status(c.root) + status(a.root)).toContain('Saved New bot, version 1.'));
-      // The lock is free again once the save has answered: both tabs' takes are settled.
-      await vi.waitFor(async () => expect(await locks.request(SAVE_MARK_LOCK, { ifAvailable: true }, (l) => l !== null)).toBe(true));
-      expect(storage.map.has(PENDING_SAVE_KEY) || storageC.map.has(PENDING_SAVE_KEY)).toBe(false);
-      expect(await newBots(), first).toHaveLength(1);
-      expect(await newBotRows(), first).toHaveLength(1);
-      expect(kept(storage, a.app.editor, c.app.editor) || kept(storageC), first).toBe(true);
-      document.body.replaceChildren();
     }
-    // The nearest case the old code had: one tab, no lock: saved once.
+  });
+
+  it('AC-38 (Manager\'s re-check at 09179c1): two tabs at the starter after a sign-out; Save in tab 1 and the emailed code there: tab 1 saves, with or without kept text', async () => {
+    const twoTabs = async () => (await rest.db.query(`select id from ${SCHEMA}.bots where name = 'Two tabs'`)).rows;
+    for (const withKept of [true, false]) {
+      for (const tab2 of ['open before', 'opened after'] as const) {
+        for (const lag of [false, true]) {
+          const label = `${withKept ? 'kept text' : 'no kept text'}, tab 2 ${tab2}, ${lag ? 'storage lag' : 'no lag'}`;
+          await ann();
+          const views = lag ? twoViews() : null;
+          const shared = memStore();
+          const [s1, s2] = views ? [views.a, views.c] : [shared, shared];
+          const acc1 = account();
+          const asked1: string[] = [];
+          const t1 = page({ storage: s1, account: acc1.deps, confirm: (t) => (asked1.push(t), true) });
+          acc1.as(A);
+          const acc2 = account(tab2 === 'open before' ? A : null);
+          let t2: ReturnType<typeof page> | null = null;
+          if (tab2 === 'open before') t2 = page({ storage: s2, account: acc2.deps });
+          if (withKept) {
+            type(t1.$<HTMLInputElement>('#bot-name'), 'Half done');
+            type(t1.app.editor, HALF);
+          }
+          views?.flush();
+          // The sign-out: both tabs hear it and show the starter.
+          acc1.as(null);
+          acc2.as(null);
+          views?.flush();
+          if (!t2) t2 = page({ storage: s2, account: acc2.deps });
+          expect(t1.app.editor.value, label).toBe(STARTER_BOT);
+          expect(t2.app.editor.value, label).toBe(STARTER_BOT);
+          // In tab 1, a new bot and Save; then the emailed code there, so tab 1 hears the sign-in first.
+          type(t1.$<HTMLInputElement>('#bot-name'), 'Two tabs');
+          type(t1.app.editor, NEW);
+          click(t1.$('#save'));
+          expect(status(t1.root), label).toContain(SIGN_IN_TO_SAVE);
+          acc1.as(A);
+          acc2.as(A);
+          await vi.waitFor(() => expect(status(t1.root), label).toBe('Saved Two tabs, version 1.'));
+          // Tab 1 holds the bot it saved, or, when the slot's clearing by tab 2 had not reached it, the kept text after
+          // its one question, answered OK.
+          if (t1.app.editor.value !== NEW) expect(asked1, label).toEqual([SAVED_ASIDE_CONFIRM]);
+          expect(await twoTabs(), label).toHaveLength(1);
+          expect(await newBotRows(), label).toHaveLength(1);
+          // The kept text comes back in tab 2, over its starter (R2.2-6 (2)), or waits in the slot.
+          if (withKept) expect(kept(s2, t2.app.editor) || kept(s1, t1.app.editor), label).toBe(true);
+          views?.flush();
+          document.body.replaceChildren();
+        }
+      }
+    }
+  });
+
+  it('R2.F2-2: newer unsaved text in a tab whose text is not the stored draft replaces an older kept text left by Cancel, as the line says (Reviewer\'s test, four forms, both orders)', async () => {
+    const T2 = 'function onTick() { /* T2-NEWER */ }';
+    for (const did of ['reset', 'open', 'save', 'nothing'] as const) {
+      for (const first of [1, 2]) {
+        const label = `${did}, tab ${first} first`;
+        await ann();
+        const saved = await account().deps.storeFor(A.id).saveNewBot('Old', 'function onTick() { /* OLD */ }');
+        if (!saved.ok) throw new Error(saved.message);
+        const storage = memStore();
+        storage.setItem(ASIDE_KEY, JSON.stringify({ source: HALF, bot: null, name: 'Half done', owner: A.id }));
+        storage.setItem(DRAFT_KEY, JSON.stringify({ source: 'function onTick() { /* OTHER */ }', bot: null, name: '', owner: A.id }));
+        const acc1 = account(A);
+        const acc2 = account(A);
+        const t1 = page({ storage, account: acc1.deps, confirm: () => false }); // Cancel: the kept text waits (D-57)
+        const t2 = page({ storage, account: acc2.deps });
+        expect(t1.$('#kept-note').hidden, label).toBe(false);
+        expect(JSON.parse(storage.map.get(ASIDE_KEY)!).offered, label).toBe(true);
+        type(t1.app.editor, T2);
+        if (did === 'reset') click(t2.$('#reset-starter'));
+        else if (did === 'open') {
+          t2.go('#/my-bots');
+          await vi.waitFor(() => expect(t2.$('.open-version')).not.toBeNull());
+          click(t2.$('.open-version'));
+          await vi.waitFor(() => expect(t2.app.editor.value).toContain('OLD'));
+        } else if (did === 'save') {
+          type(t2.$<HTMLInputElement>('#bot-name'), 'Saved in two');
+          type(t2.app.editor, 'function onTick() { /* T2 SAVED */ }');
+          click(t2.$('#save'));
+          await vi.waitFor(() => expect(status(t2.root)).toBe('Saved Saved in two, version 1.'));
+        }
+        if (first === 1) {
+          acc1.as(null);
+          acc2.as(null);
+        } else {
+          acc2.as(null);
+          acc1.as(null);
+        }
+        expect(storage.map.get(ASIDE_KEY), label).toContain('T2-NEWER');
+        expect(JSON.parse(storage.map.get(ASIDE_KEY)!).offered, label).toBeUndefined();
+        // Back again: the newer text comes back over the starter.
+        acc1.as(A);
+        expect(t1.app.editor.value, label).toBe(T2);
+        document.body.replaceChildren();
+      }
+    }
+    // The nearest case the old code got right: one tab, Cancel, then newer text and a sign-out: it replaces the kept text.
     await ann();
-    const one = tabA(memStore(), { confirm: () => true, visible: () => true, locks: null });
-    one.acc.as(A);
-    await vi.waitFor(() => expect(status(one.root)).toBe('Saved New bot, version 1.'));
-    expect(await newBots()).toHaveLength(1);
+    const storage = memStore();
+    storage.setItem(ASIDE_KEY, JSON.stringify({ source: HALF, bot: null, name: 'Half done', owner: A.id }));
+    storage.setItem(DRAFT_KEY, JSON.stringify({ source: 'function onTick() { /* OTHER */ }', bot: null, name: '', owner: A.id }));
+    const acc = account(A);
+    const one = page({ storage, account: acc.deps, confirm: () => false });
+    type(one.app.editor, T2);
+    acc.as(null);
+    expect(storage.map.get(ASIDE_KEY)).toContain('T2-NEWER');
+    document.body.replaceChildren();
+    // And a slot filled at this same sign-out (not offered yet) still wins over a tab's older text (R2.3-4, R2.F1-2).
+    const st2 = memStore();
+    const a1 = account(A);
+    const a2 = account(A);
+    const p1 = page({ storage: st2, account: a1.deps });
+    const p2 = page({ storage: st2, account: a2.deps });
+    type(p2.app.editor, 'function onTick() { /* OLDER */ }');
+    type(p1.app.editor, 'function onTick() { /* NEWEST */ }');
+    a1.as(null);
+    a2.as(null);
+    expect(st2.map.get(ASIDE_KEY)).toContain('NEWEST');
   });
 
   it('R2.F1-2: a tab\'s unsaved text is set aside when another tab reset, opened a version or saved, in both orders; R2.3-4\'s newer text still wins', async () => {

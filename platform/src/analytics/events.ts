@@ -32,31 +32,53 @@ export interface CleanBatch {
 
 /**
  * True for a path segment that looks like an id or a secret rather than a
- * page name: a UUID, a long hex string, a long number, anything with an @,
- * or a random-looking word (8+ characters, 2+ digits, letters and digits
- * mixed at least three times, like "V1StGXR8"). Page names such as
- * "program-alarm-1202", "css%20342" or "sha256sum" are kept. Kept in step
- * with idLike in hw-events.js.
+ * page name: a UUID, a long hex string, a long number, anything with an @
+ * (or its escape %40), or a random-looking word (8+ characters, 2+ digits,
+ * letters and digits mixed at least three times, like "V1StGXR8"; escapes of
+ * non-ASCII bytes, such as an accented letter, are not counted). Page names
+ * such as "program-alarm-1202", "css%20342", "sha256sum" or
+ * "cr%C3%A8me-br%C3%BBl%C3%A9e" are kept. Kept in step with idLike in
+ * hw-events.js.
  */
 export function idLike(seg: string): boolean {
-  if (seg.includes('@')) return true;
+  if (seg.includes('@') || seg.includes('%40')) return true;
   if (/^\d{6,}$/.test(seg) || /^[0-9a-f]{16,}$/i.test(seg)) return true;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) return true;
-  return seg.split(/[-_.~]/).some((part) => {
-    if (part.length < 8 || !/[a-z]/i.test(part) || (part.match(/\d/g) ?? []).length < 2) return false;
-    return (part.match(/[a-z](?=\d)|\d(?=[a-z])/gi) ?? []).length >= 3;
-  });
+  return seg
+    .replace(/%[89a-f][0-9a-f]/gi, '')
+    .split(/[-_.~]/)
+    .some((part) => {
+      if (part.length < 8 || !/[a-z]/i.test(part) || (part.match(/\d/g) ?? []).length < 2) return false;
+      return (part.match(/[a-z](?=\d)|\d(?=[a-z])/gi) ?? []).length >= 3;
+    });
 }
 
 /**
- * A pathname: starts with '/', no query or hash, at most 200 characters, and
- * every id-like segment replaced by ':id', so a share code, invite token or
- * email address in a path never reaches the table.
+ * The browser's canonical path without its data-mask step (canon in
+ * hw-events.js), for events from an older copy of the script or sent by
+ * hand: escapes of unreserved characters decoded (%61 is a), everything from
+ * the segment holding an encoded slash or backslash (%2F, %5C) replaced by
+ * ':id', and runs of '/' made one. A malformed escape is kept as it is.
+ */
+function canonPath(p: string): string {
+  const decoded = p.replace(/%([0-9a-f]{2})/gi, (e, h: string) => {
+    const c = String.fromCharCode(parseInt(h, 16));
+    return /[\w.~-]/.test(c) ? c : e;
+  });
+  const cut = decoded.search(/%(2f|5c)/i);
+  const kept = cut >= 0 ? `${decoded.slice(0, decoded.lastIndexOf('/', cut) + 1)}:id` : decoded;
+  return kept.replace(/\/+/g, '/');
+}
+
+/**
+ * A pathname: starts with '/', no query or hash, made canonical (canonPath),
+ * at most 200 characters, and every id-like segment replaced by ':id', so a
+ * share code, invite token or email address in a path never reaches the
+ * table. A data-mask prefix is the browser's alone: the server cannot know it.
  */
 export function cleanPath(p: unknown): string | undefined {
   if (typeof p !== 'string' || !p.startsWith('/')) return undefined;
-  const cut = p.split(/[?#]/, 1)[0];
-  return cut
+  return canonPath(p.split(/[?#]/, 1)[0])
     .split('/')
     .map((seg) => (seg && idLike(seg) ? ':id' : seg))
     .join('/')

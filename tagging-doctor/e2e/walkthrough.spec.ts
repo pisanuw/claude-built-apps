@@ -576,8 +576,10 @@ test('AC-45, AC-46, AC-48, AC-49: alt text drafted with my own key goes only to 
   const figs = page.locator('li.figure-item');
   await expect(figs).toHaveCount(2);
   // AC-45: a thumbnail for the PNG that the browser really drew; "No preview" for the PDF.
+  // The image box shows (its border and alt text) before the picture has loaded, so the width is read until it is in:
+  // a picture the browser cannot draw keeps it at 0 and fails (CI run 46923323187 read it once too early).
   await expect(figs.nth(0).locator('img.thumb')).toBeVisible();
-  expect(await figs.nth(0).locator('img.thumb').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1);
+  await expect.poll(() => figs.nth(0).locator('img.thumb').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1);
   await expect(figs.nth(1)).toContainText('No preview');
   await expect(figs.nth(0)).toContainText('Caption: Means by week');
   // Not signed in, no key: Draft waits for one.
