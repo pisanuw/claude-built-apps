@@ -158,13 +158,19 @@
     "(anonymous) > toString | rapply(f, this, [])",
     "RegExpW | rapply(reSource, pattern, [])",
     "bind | rapply(realBind, target, arguments)",
-    "builtinExec | rapply(realExec, R, [S])",
     "compile | rapply(reSource, pattern, [])",
     "get source | rapply(reSource, this, [])",
     "keysOf | rOwnKeys(o)",
     "sourceInfo | rapply(reSource, R, [])",
     "toString | rapply(realFnText, this, [])",
     "PrivC | rapply(reSource, p, [])"
+   ]
+  },
+  {
+   "name": "exec",
+   "why": "The built-in exec (D-66, R3a.F1-3): charged before the call by the places it may try times the characters it may compare at each, the source's length, with the backreferences' widths times their repeats (or the rest of the text squared for a group of no bound); its lastIndex is a number by then, written by the wrapper, and a RegExp whose lastIndex cannot be written cannot be compiled, so the program charged is the program run (R3a.3-2, R3a.F1-2); after the call, by the characters it scanned and copied into captures, and a throw charges the most it could scan.",
+   "sites": [
+    "builtinExec | rapply(realExec, R, [S])"
    ]
   },
   {
@@ -262,7 +268,8 @@
     "toPrimitive | new TypeErr('Cannot convert object to primitive value')",
     "toStr | new TypeErr('cannot convert symbol to string')",
     "valuesOf | new TypeErr('iterator must return an object')",
-    "valuesOf | new TypeErr('not an object')"
+    "valuesOf | new TypeErr('not an object')",
+    "compile | new TypeErr('lastIndex is read-only')"
    ]
   },
   {
@@ -412,7 +419,8 @@
     "ordinaryRE | gd(RegExpW, symSpecies)",
     "natively | setProto(R, PRIV)",
     "natively | setProto(R, REP)",
-    "run | setProto(swapped, REP)"
+    "run | setProto(swapped, REP)",
+    "compile | gd(this, 'lastIndex')"
    ]
   },
   {

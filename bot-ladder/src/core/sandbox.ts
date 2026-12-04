@@ -803,6 +803,11 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var P = pattern, F = flags;
     if (hasMatcher(pattern)) { var src = rapply(reSource, pattern, []); heavy(src.length); charge(compileCost(src, flagsOf(pattern))); }
     else { P = pattern === undefined ? '' : toStr(pattern); heavy(P.length); if (F !== undefined) { F = toStr(F); chars(F.length); } charge(compileCost(P, F)); }
+    // A RegExp whose lastIndex cannot be written: the language compiles the new program and then throws, as it cannot
+    // set lastIndex to 0. Here it throws the same TypeError before the program changes, so no compile can change a
+    // program between an exec's charge and the native exec, which may call a lastIndex's valueOf (R3a.F1-2). The old
+    // program is kept, which only a bot that catches the error and uses the RegExp again can see (D-63).
+    if (hasMatcher(this)) { var lid = gd(this, 'lastIndex'); if (lid !== undefined && lid.writable === false) throw new TypeErr('lastIndex is read-only'); }
     // The source may change: the backreference test is read again, and an exec running around this call sees it
     // (R3a.3-2: a compile from lastIndex's valueOf).
     if (isObj(this)) { rapply(wmDelete, sources, [this]); lastR = undefined; }
@@ -834,33 +839,39 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (b !== undefined) return b;
     var src = rapply(reSource, R, []), n = src.length;
     chars(n);
-    b = { n: n, w: refWidth(src, rapply(reUnicode, R, []) || (reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])) };
+    var rw = refWidth(src, rapply(reUnicode, R, []) || (reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), reUnicodeSets !== undefined && rapply(reUnicodeSets, R, []));
+    b = { n: n, w: rw.w, k: rw.k };
     rapply(wmSet, sources, [R, b]);
     lastR = R; lastInfo = b;
     return b;
   }
   /**
-   * The widest text a group referenced by a backreference can hold: 0 with no backreference; a number when every
-   * referenced group has a bounded width and is under no quantifier; Infinity otherwise, and wherever the reading is
-   * not sure (AC-99 (b)). One fueled pass over the source.
+   * What the backreferences compare at one place (AC-99 (b), R3a.F1-1): w, the sum over every backreference of
+   * the widest its group can hold times the most times the backreference is repeated (a quantifier on it, or on a
+   * group around it), and k, the sum of those repeats, so a place compares at most the smaller of w and k times
+   * the rest of the text. 0 with no backreference; Infinity when a referenced group has no bound or is under
+   * a quantifier, when a backreference is under a quantifier with no bound, and wherever the reading is not sure.
+   * One fueled pass over the source.
    */
+  var NO_REFS = { w: 0, k: 0 }, UNBOUNDED = { w: Infinity, k: 1 };
   function refWidth(src, uni, v) {
     var n = src.length, any = false;
     for (var k = 0; k < n - 1; k++) if (rapply(codeAt, src, [k]) === 92) { var c = rapply(codeAt, src, [++k]); if ((c >= 49 && c <= 57) || c === 107) { any = true; break; } }
-    if (!any) return 0;
-    var st = { s: src, i: 0, n: n, uni: uni, v: v, count: 0, width: [], quant: [], names: objCreate(null), refs: [], named: [], bad: false };
+    if (!any) return NO_REFS;
+    var st = { s: src, i: 0, n: n, uni: uni, v: v, count: 0, width: [], quant: [], names: objCreate(null), uses: [], muls: [], bad: false };
     alternatives(st, 0);
-    if (st.bad || st.i !== n) return Infinity;
-    var most = 0;
-    for (var r = 0; r < st.named.length; r++) { var g = st.names[st.named[r]]; if (g === undefined) return Infinity; st.refs[st.refs.length] = g; }
-    for (var q = 0; q < st.refs.length; q++) {
-      var x = st.refs[q];
-      if (!(x >= 1 && x <= st.count) || st.quant[x] === true) return Infinity;
-      var w = st.width[x];
-      if (!(w < Infinity)) return Infinity;
-      if (w > most) most = w;
+    if (st.bad || st.i !== n) return UNBOUNDED;
+    var total = 0, repeats = 0;
+    for (var q = 0; q < st.uses.length; q++) {
+      var x = st.uses[q];
+      if (typeof x === 'string') { x = st.names[x]; if (x === undefined) return UNBOUNDED; }
+      if (!(x >= 1 && x <= st.count) || st.quant[x] === true) return UNBOUNDED;
+      var w = st.width[x], m = st.muls[q];
+      if (!(w < Infinity) || !(m < Infinity)) return UNBOUNDED;
+      total += w * m;
+      repeats += m;
     }
-    return most;
+    return { w: total, k: repeats };
   }
   function peek(st, d) { return st.i + d < st.n ? rapply(codeAt, st.s, [st.i + d]) : -1; }
   /** Alternatives up to a ")" or the end: the widest of them. */
@@ -879,10 +890,12 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     for (;;) {
       var c = peek(st, 0);
       if (c < 0 || c === 124 || c === 41 || st.bad) return total;
-      var before = st.count, w = atom(st, depth);
+      var before = st.count, used = st.uses.length, w = atom(st, depth);
       if (st.bad) return total;
       var q = quantifier(st);
       if (q !== 1) for (var g = before + 1; g <= st.count; g++) st.quant[g] = true;
+      // A backreference in this atom is compared once for each repeat (R3a.F1-1): no bound makes it unbounded.
+      if (q !== 1 && q !== 1.5) for (var u = used; u < st.uses.length; u++) st.muls[u] = q === -1 ? Infinity : st.muls[u] * q;
       if (q === -1) w = w > 0 ? Infinity : 0; else if (q !== 1.5) w = w * q;
       if (q !== 1 && peek(st, 0) === 63) st.i++;
       total += w;
@@ -954,13 +967,13 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (d >= 49 && d <= 57) {
       var j = st.i + 1, num = 0;
       for (; j < st.n && rapply(codeAt, st.s, [j]) >= 48 && rapply(codeAt, st.s, [j]) <= 57; j++) num = num * 10 + rapply(codeAt, st.s, [j]) - 48;
-      st.refs[st.refs.length] = num; st.i = j;
+      st.muls[st.uses.length] = 1; st.uses[st.uses.length] = num; st.i = j;
       return Infinity;
     }
     if (d === 107 && peek(st, 2) === 60) {
       var close = rapply(indexS, st.s, ['>', st.i + 3]);
       if (close < 0) { st.bad = true; return 0; }
-      st.named[st.named.length] = rapply(sliceS, st.s, [st.i + 3, close]); st.i = close + 1;
+      st.muls[st.uses.length] = 1; st.uses[st.uses.length] = rapply(sliceS, st.s, [st.i + 3, close]); st.i = close + 1;
       return Infinity;
     }
     if (d === 98 || d === 66) { st.i += 2; return 0; }
@@ -1006,7 +1019,8 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     // A group of no bound compares up to the rest of the text at each length it backtracks through, even in one
     // sticky try: the rest squared (D-61).
     if (info.w === Infinity) search(rest, rest);
-    else if (info.w > 0) search(places, info.w < rest ? info.w : rest);
+    // Each backreference compares at most the rest of the text, once for each repeat (R3a.F1-1): k times the rest.
+    else if (info.w > 0) search(places, info.w < info.k * rest ? info.w : info.k * rest);
   }
   var NO_VALUE = {};
   function builtinExec(R, S) {
