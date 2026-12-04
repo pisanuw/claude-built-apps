@@ -148,7 +148,9 @@
     "escape | rapply(sliceS, st.s, [st.i + 3, close])",
     "escape | rapply(indexS, st.s, ['}', st.i + 3])",
     "PrivC | rconstruct(RealRE, [p, f], PrivC)",
-    "natively | rapply(f, R, args)"
+    "natively | rapply(f, R, args)",
+    "stringProps | rapply(indexS, P, ['}', i + 3])",
+    "stringProps | rapply(sliceS, P, [i + 3, close])"
    ]
   },
   {
@@ -353,7 +355,10 @@
     "escape | rapply(codeAt, st.s, [j])",
     "klass | rapply(codeAt, st.s, [st.i])",
     "[symMatch] | rapply(reGlobal, this, [])",
-    "[symReplace] | rapply(reGlobal, this, [])"
+    "[symReplace] | rapply(reGlobal, this, [])",
+    "stringProps | rapply(codeAt, P, [i])",
+    "stringProps | rapply(codeAt, P, [i + 1])",
+    "stringProps | rapply(codeAt, P, [i + 2])"
    ]
   },
   {

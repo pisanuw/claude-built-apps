@@ -55,3 +55,25 @@ describe('R3a.3-5 (1): the typed arrays\' brand checks throw no error', () => {
     expect(JSON.parse(r[0].logs[0])).toEqual([8, '1,2', '3,4', '7,0', '5,6', '0,1,2,0', '255,2']);
   });
 });
+
+describe('RM3a.R3-1: a property of strings with v is charged at each place it is tried', () => {
+  // Manager's rows at 8f44594 (acceptance/m3a.md, "A new route"): each ended "ok" at 1 unit, 9 to 18 ms a tick.
+  const ROWS: [string, string, string, number][] = [
+    ['match of 500 emoji, natively', 'var t = "\\u{1F600}".repeat(500), re = /\\p{RGI_Emoji}/gv; re.test("");', 'tt = t.match(re)', 1],
+    ['the same as two calls on 250', 'var t = "\\u{1F600}".repeat(250), re = /\\p{RGI_Emoji}/gv; re.test("");', 'tt = t.match(re)', 2],
+    ['replace of 500 emoji, natively', 'var t = "\\u{1F600}".repeat(500), re = /\\p{RGI_Emoji}/gv; re.test("");', 'tt = t.replace(re, "x")', 1],
+    ['test("a"), 150 a tick', 'var re = /\\p{RGI_Emoji}/v; re.test("");', 'tt = re.test("a")', 150],
+  ];
+  for (const [name, setup, call, calls] of ROWS) {
+    it(`${name} ends "fuel", stopped before the engine tries the strings`, async () => {
+      const r = await ticks(`var tt; ${setup}\nfunction onTick() { for (var c = 0; c < ${calls}; c++) { ${call}; } }`);
+      expect(r.map((t) => t.status)).toEqual(['fuel', 'fuel', 'fuel']);
+      expect(Math.min(...r.map((t) => t.ms))).toBeLessThan(8);
+    });
+  }
+  it('the nearest cases: one test of a short name, an emoji class without v (a class of code points), and \\q strings stay cheap', async () => {
+    expect((await ticks('var re = /\\p{RGI_Emoji}/v; re.test("");\nfunction onTick() { re.test("ok"); }'))[0].status).toBe('ok');
+    expect((await ticks('var t = "\\u{1F600}".repeat(500), re = /\\p{Emoji}/gu; re.test("");\nfunction onTick() { t.match(re); }'))[0].status).toBe('ok');
+    expect((await ticks('var t = "a".repeat(500), re = /[\\q{abc|def}]/v; re.test("");\nfunction onTick() { re.test(t); }'))[0].status).toBe('ok');
+  });
+});

@@ -747,6 +747,22 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     }
     return false;
   }
+  /** How many properties of strings a v pattern holds: each is tried string by string at every place (RM3a.R3-1). */
+  function stringProps(P, v) {
+    if (!v) return 0;
+    var n = P.length, count = 0;
+    for (var i = 0; i < n - 2; i++) {
+      if (rapply(codeAt, P, [i]) !== 92) continue;
+      var d = rapply(codeAt, P, [i + 1]);
+      if ((d === 112 || d === 80) && rapply(codeAt, P, [i + 2]) === 123) {
+        var close = rapply(indexS, P, ['}', i + 3]);
+        if (close < 0) close = n;
+        if (STRING_PROPS[rapply(sliceS, P, [i + 3, close])] === true) count++;
+        i = close;
+      } else i++;
+    }
+    return count;
+  }
   function compileCost(P, F) {
     var f = F === undefined ? '' : F, v = hasFlag(f, 'v'), uni = v || hasFlag(f, 'u'), ci = hasFlag(f, 'i') || modifierI(P), C = NF.compile;
     var n = P.length, cost = 0, depth = 0, first = -1;
@@ -842,7 +858,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var src = rapply(reSource, R, []), n = src.length;
     chars(n);
     var rw = refWidth(src, rapply(reUnicode, R, []) || (reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), reUnicodeSets !== undefined && rapply(reUnicodeSets, R, []));
-    b = { n: n, w: rw.w, k: rw.k };
+    b = { n: n, w: rw.w, k: rw.k, sp: stringProps(src, reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])) };
     rapply(wmSet, sources, [R, b]);
     lastR = R; lastInfo = b;
     return b;
@@ -1023,6 +1039,8 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (info.w === Infinity) search(rest, rest);
     // Each backreference compares at most the rest of the text, once for each repeat (R3a.F1-1): k times the rest.
     else if (info.w > 0) search(places, info.w < info.k * rest ? info.w : info.k * rest);
+    // A property of strings is tried string by string at each place, whatever its source's length (RM3a.R3-1).
+    if (info.sp > 0) charge(places * info.sp * NF.compile.stringPropertyPlace);
   }
   var NO_VALUE = {};
   function builtinExec(R, S) {

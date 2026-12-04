@@ -20,7 +20,11 @@ export interface Limits {
     bytesPerStep: number;
     conversionsPerStep: number;
     /** Steps for what a RegExp compile builds beyond its text, each kind at the worst measured (D-66). */
-    compile: { property: number; propertyCaseless: number; stringProperty: number; range: number; wideRange: number; stringsCaseless: number };
+    /**
+     * stringPropertyPlace: the steps a place of an exec of a property of strings with v (RM3a.R3-1, D-70): the engine
+     * tries the set's strings at each place it tries.
+     */
+    compile: { property: number; propertyCaseless: number; stringProperty: number; range: number; wideRange: number; stringsCaseless: number; stringPropertyPlace: number };
     /** Steps a character for normalize, localeCompare and the case maps by the text's class, and their marks put in order (D-66). */
     text: {
       normalizeAscii: Record<'nfc' | 'nfd' | 'nfkc' | 'nfkd', number>;

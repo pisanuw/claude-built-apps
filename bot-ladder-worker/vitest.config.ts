@@ -5,6 +5,9 @@ export default defineConfig({
     environment: 'node',
     include: ['test/**/*.test.ts'],
     testTimeout: 60_000,
+    // The runner's tests measure wall time against the hub's rules (a play's backstop, a tick's bound): one file at a
+    // time, so they do not share the CPU with each other.
+    fileParallelism: false,
     coverage: {
       provider: 'v8',
       reporter: ['text'],
