@@ -7,6 +7,41 @@
     "jsonCharsPerStep": 1,
     "stepsPerItem": 3,
     "bytesPerStep": 256,
-    "conversionsPerStep": 2
+    "conversionsPerStep": 2,
+    "compile": {
+      "property": 1800,
+      "propertyCaseless": 8000,
+      "stringProperty": 120000,
+      "range": 1400,
+      "wideRange": 4800,
+      "stringsCaseless": 1000
+    },
+    "text": {
+      "normalizeAscii": {
+        "nfc": 1,
+        "nfd": 2,
+        "nfkc": 6,
+        "nfkd": 2
+      },
+      "normalizeLow": {
+        "nfc": 10,
+        "nfd": 3,
+        "nfkc": 32,
+        "nfkd": 8
+      },
+      "normalizeOther": {
+        "nfc": 45,
+        "nfd": 20,
+        "nfkc": 200,
+        "nfkd": 60
+      },
+      "marksOrderedPerStep": 20,
+      "compareAscii": 1,
+      "compareLow": 22,
+      "compareOther": 32,
+      "compareMarksPerStep": 8,
+      "caseMapLow": 1.5,
+      "caseMapOther": 6
+    }
   }
 }

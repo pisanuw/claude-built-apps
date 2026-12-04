@@ -624,3 +624,92 @@ describe('the wrapped built-ins give what the language gives (R3a.1-4, and every
     expect((await tick('function onTick() { "a".padStart(2000000, "xy"); }')).status).toBe('fuel');
   });
 });
+
+describe('PManager\'s ruling of 2026-12-03T23:47Z: R3a.3-1, R3a.3-2, the classes a compile builds, and normalize (D-66)', () => {
+  /** The status of one tick of `calls` calls of expr, with setup at load. */
+  async function ticked(setup: string, expr: string, calls = 1) {
+    const l = BotSandbox.load(await factory(), `${setup}\nfunction onTick(v, api) { for (var c = 0; c < ${calls}; c++) { ${expr}; } api.move(1, 1, 1); }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000 } });
+    if (!l.ok) throw new Error(`${expr}: ${JSON.stringify(l)}`);
+    const r = l.sandbox.tick('{}');
+    l.sandbox.dispose();
+    return r;
+  }
+  // R3a.3-1: a literal of 3,000 characters over 4,000, made and warmed at load, one call (Reviewer's first two rows).
+  const LIT = 'var t = "a".repeat(4000); var re0 = new RegExp("a".repeat(3000) + "b"), re1 = new RegExp("a".repeat(3000) + "b", "iu"); re0.test(""); re1.test(""); t.charCodeAt(0);';
+  for (const re of ['re0', 're1']) {
+    for (const call of [`${re}.exec(t)`, `${re}.test(t)`, `t.search(${re})`, `t.match(${re})`, `t.replace(${re}, "")`, `t.split(${re})`]) {
+      it(`R3a.3-1: ${call} (${re === 're0' ? 'no flags' : 'iu'}) ends "fuel" in one call: the places tried times the pattern's length`, async () => {
+        expect((await ticked(LIT, call)).status).toBe('fuel');
+      });
+    }
+  }
+  it('R3a.3-1: the nearest cases stay ok: a short pattern on a row, 20 a tick, and the long literal on a short text', async () => {
+    expect((await ticked('var row = "12,34,56,78,".repeat(6) + "1234";', '/\\d+/.test(row)', 20)).status).toBe('ok');
+    expect((await ticked(LIT, 're0.test("ab")', 20)).status).toBe('ok');
+  });
+  const BIG = (n: number) => `var t = "a"; for (var i = 0; i < ${n}; i++) t = t + t; t.charCodeAt(0); var re = /a/g;`;
+  const R32: [string, string, string][] = [
+    ['a compile to (a+)\\1x from lastIndex\'s valueOf, g', BIG(16), 're.compile("a", "g"); re.lastIndex = { valueOf() { re.compile("(a+)\\\\1x", "g"); return 0; } }; re.test(t)'],
+    ['the same without g (exec reads lastIndex for it too)', BIG(14), 're.compile("a"); re.lastIndex = { valueOf() { re.compile("(a+)\\\\1x"); return 0; } }; re.test(t)'],
+    ['a lastIndex that cannot be written, g: the compile is seen after the call', `${BIG(16)} var fr = /a/g; Object.defineProperty(fr, "lastIndex", { value: { valueOf() { try { fr.compile("(a+)\\\\1x", "g"); } catch (e) {} return 0; } }, writable: false });`, 'try { fr.test(t); } catch (e) {}'],
+    ['the same without g', `${BIG(14)} var fr = /a/; Object.defineProperty(fr, "lastIndex", { value: { valueOf() { try { fr.compile("(a+)\\\\1x"); } catch (e) {} return 0; } }, writable: false });`, 'try { fr.test(t); } catch (e) {}'],
+    ['control: /(a+)\\1x/g, lastIndex 0', `${BIG(17)} var ctl = /(a+)\\1x/g;`, 'ctl.lastIndex = 0; ctl.test(t)'],
+  ];
+  for (const [name, setup, call] of R32) {
+    it(`R3a.3-2: ${name}: "fuel" in one call, stopped before the engine compares`, async () => {
+      const l = BotSandbox.load(await factory(), `${setup}\nfunction onTick(v, api) { ${call}; }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000 } });
+      if (!l.ok) throw new Error(JSON.stringify(l));
+      let fastest = Infinity;
+      for (let i = 0; i < 3; i++) {
+        const t = performance.now();
+        expect(l.sandbox.tick('{}').status).toBe('fuel');
+        fastest = Math.min(fastest, performance.now() - t);
+      }
+      l.sandbox.dispose();
+      // The status alone does not show the skip: at 000c3c2 these ticks also ended "fuel", after 160 to 450 ms of
+      // comparing that the fuel never saw (Reviewer's R3a.3-2). A wall-clock bound, as D-61's backreference test,
+      // with D-66's reason: the charge stops the tick before the native call, in a millisecond or two.
+      expect(fastest).toBeLessThan(40);
+    }, 30_000);
+  }
+  it('R3a.3-2: the nearest case: an ordinary valueOf on lastIndex is run once, and a RegExp without g or y keeps its value', async () => {
+    expect(await valueOf('(function () { var n = 0, r = /a/, o = { valueOf: function () { n++; return 5; } }; r.lastIndex = o; r.exec("aa"); var g = /a/g; g.lastIndex = { valueOf: function () { n++; return 1; } }; var m = g.exec("aaa"); return [n, r.lastIndex === o, m.index, g.lastIndex]; })()')).toEqual([2, true, 1, 2]);
+  });
+  it('AC-99 (b)\'s rows that do not need the native path: a group of no bound, or under a quantifier, at its worst; a split by a one-character group is linear', async () => {
+    expect((await ticked('var t = "a".repeat(16384);', '/(a+)\\1b/.test(t)')).status).toBe('fuel');
+    expect((await ticked('var t = "a".repeat(29) + "b";', '/(a*)*\\1$/.test(t)')).status).toBe('fuel');
+    expect((await ticked('var t = "ab".repeat(50);', 't.split(/(a)\\1/)')).status).toBe('ok');
+    expect((await ticked('var t = "{\\"id\\":12,\\"x\\":31},".repeat(30).slice(0, 400);', '/(\\d)\\1/.test(t)', 4)).status).toBe('ok');
+  });
+
+  type Row = { setup: string; expr: string; calls: number; native: string };
+  const SHORT = JSON.parse(fs.readFileSync('test/fixtures/short-inputs.json', 'utf8')) as { rows: Record<string, Row[]>; linear: Record<string, string>; controls: Row[] };
+  it('the completeness check for short inputs: every text and RegExp function a bot can reach has rows of short inputs that make much work, or a reason its work is bounded by its charge', async () => {
+    const l = BotSandbox.load(await factory(), 'function onTick(v, api) { [["String.prototype.", String.prototype], ["RegExp.prototype.", RegExp.prototype], ["String.", String], ["RegExp.", RegExp]].forEach(function (p) { Reflect.ownKeys(p[1]).forEach(function (k) { var d = Object.getOwnPropertyDescriptor(p[1], k), f = d.value !== undefined ? d.value : d.get; if (typeof f === "function") api.log(p[0] + String(typeof k === "symbol" ? k.description : k) + (d.get ? " (getter)" : "")); }); }); }', { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelPerTick: 200 } });
+    if (!l.ok) throw new Error(JSON.stringify(l));
+    // RegExp itself (the constructor) beside its properties.
+    const names = [...l.sandbox.tick('{}').logs, 'RegExp'];
+    l.sandbox.dispose();
+    const known = [...Object.keys(SHORT.rows), ...Object.keys(SHORT.linear)];
+    expect(names.filter((n) => !known.includes(n)), 'a function with no rows and no reason').toEqual([]);
+    expect(known.filter((n) => !names.includes(n)), 'listed but gone').toEqual([]);
+    for (const [n, rows] of Object.entries(SHORT.rows)) expect(rows.length, n).toBeGreaterThan(0);
+    for (const [n, why] of Object.entries(SHORT.linear)) expect(why.length, n).toBeGreaterThan(5);
+  });
+  for (const [name, rows] of Object.entries(SHORT.rows)) {
+    for (const r of rows) {
+      it(`short input: ${name}: ${r.expr} x${r.calls} ends "fuel" (natively ${r.native})`, async () => {
+        expect((await ticked(r.setup, r.expr, r.calls)).status).toBe('fuel');
+      });
+    }
+  }
+  it('short input controls: ordinary calls stay within the fuel', async () => {
+    for (const r of SHORT.controls) expect((await ticked(r.setup, r.expr, r.calls)).status, r.expr).toBe('ok');
+  });
+  it('normalize and localeCompare put marks in order in the run\'s length squared: charged so before; ASCII costs little', async () => {
+    expect((await ticked('var t = "a" + "\\u0316\\u0301".repeat(2000);', 't.normalize()')).status).toBe('fuel');
+    expect((await ticked('var t = "a" + "\\u0316\\u0301".repeat(2000), u = t + "b";', 't.localeCompare(u)')).status).toBe('fuel');
+    expect((await ticked('var t = "a".repeat(1000);', 't.normalize()')).status).toBe('ok');
+    expect((await ticked('var t = "a".repeat(1000), u = t + "b";', 't.localeCompare(u)')).status).toBe('ok');
+  });
+});

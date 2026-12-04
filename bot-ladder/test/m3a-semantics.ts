@@ -129,4 +129,19 @@ export const SEMANTIC_EXPRESSIONS: string[] = [
   '[/(\\w)\\1/.test("hello"), "abab".replace(/(ab)\\1/, "x"), /(?<q>a)\\k<q>/.exec("xaa").index, (function () { var r = /(a)\\1/; r.compile("b"); return r.test("b"); })()]',
   '(function () { try { [Symbol()].sort(); } catch (e) { return e.name; } })()',
   '["e\\u0301".normalize("NFC").length, (function () { try { "a".normalize("X"); } catch (e) { return e.name; } })(), new RegExp("a", "gi").flags, (function () { try { new RegExp("a", "gg"); } catch (e) { return e.name; } })(), (function () { var r = /a/; r.compile("b", "g"); return r.flags; })()]',
+  // D-66: lastIndex turned into a number by the bootstrap (R3a.3-2): its valueOf once, put back when the language does not write it.
+  '(function () { var n = 0, r = /a/, o = { valueOf: function () { n++; return 5; } }; r.lastIndex = o; var m = r.exec("aa"); return [n, r.lastIndex === o, m.index]; })()',
+  '(function () { var n = 0, r = /a/g, o = { valueOf: function () { n++; return 1; } }; r.lastIndex = o; var m = r.exec("aaa"); return [n, m.index, r.lastIndex]; })()',
+  '(function () { var r = /b/y; r.lastIndex = { valueOf: function () { return 0; } }; return [r.exec("ab"), r.lastIndex]; })()',
+  '(function () { var r = /a/g; r.lastIndex = "1"; return [r.test("aa"), r.lastIndex, (function () { try { var q = /a/g; q.lastIndex = Symbol(); q.exec("a"); } catch (e) { return e.name; } })()]; })()',
+  '(function () { var r = /a/g; Object.defineProperty(r, "lastIndex", { value: { valueOf: function () { return 0; } }, writable: false }); try { r.exec("b"); } catch (e) { return e.name; } })()',
+  // D-66: what a compile builds is charged; the results are the language's.
+  '[/\\p{L}/u.test("é"), new RegExp("\\\\p{Lu}", "ui").test("a"), new RegExp("[a-z]", "i").test("Q"), new RegExp("[\\\\q{ab|c}]", "v").test("ab"), new RegExp("[\\\\p{L}--[a-z]]", "v").test("b")]',
+  '["\\ufdfa".normalize("NFKC").length, ("a" + "\\u0316\\u0301").normalize("NFD").length, "\\u03a3\\u03a3".toLowerCase(), "\\u00df".toUpperCase(), "e\\u0301".localeCompare("\\u00e9"), "a".localeCompare("b")]',
+  // D-66: the backreference's width.
+  '["ab".repeat(50).split(/(a)\\1/).length, /(\\d)\\1/.test("a11b"), /(?<d>\\d)\\k<d>/.exec("x22").index, /(a|bc)\\1/.exec("bcbc")[0], /(a{2})\\1/.test("aaaa"), /(?:(a)b)+\\1/.test("ababa")]',
+  // R3a.3-4: concat's list and bind's descriptors.
+  '(function () { Object.defineProperty(Array.prototype, 0, { get: function () { return "9"; }, set: function () {}, configurable: true }); try { return "x".concat("a", "b"); } finally { delete Array.prototype[0]; } })()',
+  '(function () { function f(a) {} Object.defineProperty(f, "length", { value: 20.5 }); return f.bind(null, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17).length; })()',
+  '(function () { Object.prototype.get = function () {}; try { return typeof (function () {}).bind(null, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17); } finally { delete Object.prototype.get; } })()',
 ];

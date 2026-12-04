@@ -1,7 +1,7 @@
 {
  "about": "Every call of code that is not the bootstrap's own JavaScript, from a function of the bootstrap that runs when a bot calls it (src/core/sandbox.ts and bootstrap-arrays.ts, read as a syntax tree by test/bootstrap-scan.ts): each on one group with the reason the value it hands on is charged, or needs no charge (Manager's re-check of AC-89 at a762aee, point 5; D-61). A call on no group fails test/bootstrap-source.test.ts, and so does a listed call that is gone. A site is the names of the functions around it, then its text.",
  "privateRecords": {
-  "why": "Objects of the bootstrap's own that no bot can reach, so a read of their properties when a bot calls is safe: the originals taken before the bot ran (orig), the constants (NF), the call's commands and log lines (out, logs), the descriptors made once with no prototype (D, DD), and two descriptors read once (abMax, sabMax).",
+  "why": "Objects of the bootstrap's own that no bot can reach, so a read of their properties when a bot calls is safe: the originals taken before the bot ran (orig), the constants (NF), the call's commands and log lines (out, logs), the descriptors made once with no prototype (D, DD, CD), and two descriptors read once (abMax, sabMax), and the names of the properties of strings a compile is charged for (STRING_PROPS).",
   "names": [
    "orig",
    "NF",
@@ -10,7 +10,9 @@
    "D",
    "DD",
    "abMax",
-   "sabMax"
+   "sabMax",
+   "STRING_PROPS",
+   "CD"
   ]
  },
  "groups": [
@@ -82,7 +84,7 @@
   },
   {
    "name": "before",
-   "why": "A native method given only what was charged for, before the call: each text by its length, a search by the text and the needle, a pattern and its flags compiled, bytes allocated or copied and elements converted, a key list or a Map's entries by their number, a Proxy chain by its length. split's list of pieces is charged after, by its length: it calls no bot code.",
+   "why": "A native method given only what was charged for, before the call: each text by its length, a search by the text and the needle, a pattern and its flags compiled, bytes allocated or copied and elements converted, a key list or a Map's entries by their number, a Proxy chain by its length. split's list of pieces is charged after, by its length: it calls no bot code. A compile's pattern is charged by its length and by what it builds before it is read (D-66); the reading's searches for a closing character each start past the last one found, and its cuts are of that charged text, so together they read it once. The ASCII and below-U+0300 checks scan a text charged by its length, with the bootstrap's own expressions.",
    "sites": [
     "(anonymous) > (anonymous) > [k] | rapply(f, this, arguments)",
     "(anonymous) > (anonymous) > [k] | rapply(f, this, n === undefined ? [] : [size])",
@@ -130,7 +132,18 @@
     "substitute | rapply(indexS, tpl, ['>', d + 2])",
     "substr | rapply(orig.substr, s, [x, y])",
     "substring | rapply(orig.substring, s, [x, y])",
-    "symText | rapply(realSymText, v, [])"
+    "symText | rapply(realSymText, v, [])",
+    "asciiOnly | rapply(realExecTop, NOT_ASCII, [s])",
+    "lowOnly | rapply(realExecTop, NOT_LOW, [s])",
+    "modifierI | rapply(indexS, P, ['(?', 0])",
+    "modifierI | rapply(indexS, P, ['(?', at + 2])",
+    "compileCost | rapply(indexS, P, ['}', i + 3])",
+    "compileCost | rapply(sliceS, P, [i + 3, close])",
+    "atom | rapply(indexS, st.s, ['>', st.i + 2])",
+    "atom | rapply(sliceS, st.s, [st.i + 2, close])",
+    "escape | rapply(indexS, st.s, ['>', st.i + 3])",
+    "escape | rapply(sliceS, st.s, [st.i + 3, close])",
+    "escape | rapply(indexS, st.s, ['}', st.i + 3])"
    ]
   },
   {
@@ -299,8 +312,6 @@
     "revocable | rapply(proxyRevocable, RealProxy, [target, isObj(target) && isObj(handler) ? shield(handler) : handler])",
     "sameType | rapply(taTag, src, [])",
     "sameType | rapply(taTag, t, [])",
-    "sourceInfo | rapply(codeAt, src, [++i])",
-    "sourceInfo | rapply(codeAt, src, [i])",
     "sourceInfo | rapply(wmGet, sources, [R])",
     "sourceInfo | rapply(wmSet, sources, [R, b])",
     "substitute | rapply(codeAt, tpl, [d + 1])",
@@ -309,7 +320,25 @@
     "timeBefore | rapply(codeAt, s, [k])",
     "zoned | rapply(codeAt, s, [at + 3])",
     "zoned | rapply(codeAt, s, [at])",
-    "zoned | rapply(codeAt, s, [n - 1])"
+    "zoned | rapply(codeAt, s, [n - 1])",
+    "flagsOf | rapply(reIgnoreCase, R, [])",
+    "flagsOf | rapply(reUnicode, R, [])",
+    "flagsOf | rapply(reUnicodeSets, R, [])",
+    "sourceInfo | rapply(reUnicode, R, [])",
+    "sourceInfo | rapply(reUnicodeSets, R, [])",
+    "modifierI | rapply(codeAt, P, [j])",
+    "compileCost | rapply(codeAt, P, [i])",
+    "compileCost | rapply(codeAt, P, [i + 1])",
+    "compileCost | rapply(codeAt, P, [i + 2])",
+    "compileCost | rapply(codeAt, P, [i - 1])",
+    "compileCost | rapply(codeAt, P, [i - 2])",
+    "refWidth | rapply(codeAt, src, [k])",
+    "refWidth | rapply(codeAt, src, [++k])",
+    "peek | rapply(codeAt, st.s, [st.i + d])",
+    "quantifier | rapply(codeAt, st.s, [j])",
+    "atom | rapply(codeAt, st.s, [j])",
+    "escape | rapply(codeAt, st.s, [j])",
+    "klass | rapply(codeAt, st.s, [st.i])"
    ]
   },
   {
@@ -347,8 +376,6 @@
     "(anonymous) > put | defProp(A, k, D)",
     "assign | gopd(from, keys[k])",
     "assign | rSet(to, keys[k], v, to)",
-    "bind | defProp(f, 'length', { value: typeof n === 'number' && n > bound.length ? n - bound.length : 0, configurable: true })",
-    "bind | defProp(f, 'name', { value: 'bound ' + name, configurable: true })",
     "bind | gopd(b, 'name')",
     "dataProp | defProp(o, k, DD)",
     "defineAll | defProp(o, list[j][0], list[j][1])",
@@ -364,7 +391,10 @@
     "put | defProp(w, 'length', { value: len, configurable: true })",
     "revive | rDefine(val, k, DD)",
     "revive | rDelete(val, k)",
-    "wrapperValue | gopd(x, 'length')"
+    "wrapperValue | gopd(x, 'length')",
+    "builtinExec | rapply(rSet, undefined, [R, 'lastIndex', num])",
+    "builtinExec | rapply(rSet, undefined, [R, 'lastIndex', old])",
+    "fixedProp | defProp(o, k, CD)"
    ]
   },
   {
@@ -397,7 +427,8 @@
     "run | new AB(65536)",
     "shield | new RealProxy(handler, { get: function (h, name) { var trap = h[name]; if (typeof trap !== 'function') return trap; if (name !== 'ownKeys') return function () { return rapply(trap, h, arguments); }; return function (target) { var copy = listOf(rapply(trap, h, [target])), n = copy.length; charge(n * n / NF.comparisonsPerStep); keysOf(target); return copy; }; } })",
     "toDescriptor | objCreate(null)",
-    "toObject | Obj(v)"
+    "toObject | Obj(v)",
+    "refWidth | objCreate(null)"
    ]
   }
  ]

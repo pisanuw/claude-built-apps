@@ -12,7 +12,29 @@ import limitsJson from './limits.json' with { type: 'json' };
 export interface Limits {
   version: number;
   runOnUnits: number;
-  nativeFuel: { charsPerStep: number; comparisonsPerStep: number; jsonCharsPerStep: number; stepsPerItem: number; bytesPerStep: number; conversionsPerStep: number };
+  nativeFuel: {
+    charsPerStep: number;
+    comparisonsPerStep: number;
+    jsonCharsPerStep: number;
+    stepsPerItem: number;
+    bytesPerStep: number;
+    conversionsPerStep: number;
+    /** Steps for what a RegExp compile builds beyond its text, each kind at the worst measured (D-66). */
+    compile: { property: number; propertyCaseless: number; stringProperty: number; range: number; wideRange: number; stringsCaseless: number };
+    /** Steps a character for normalize, localeCompare and the case maps by the text's class, and their marks put in order (D-66). */
+    text: {
+      normalizeAscii: Record<'nfc' | 'nfd' | 'nfkc' | 'nfkd', number>;
+      normalizeLow: Record<'nfc' | 'nfd' | 'nfkc' | 'nfkd', number>;
+      normalizeOther: Record<'nfc' | 'nfd' | 'nfkc' | 'nfkd', number>;
+      marksOrderedPerStep: number;
+      compareAscii: number;
+      compareLow: number;
+      compareOther: number;
+      compareMarksPerStep: number;
+      caseMapLow: number;
+      caseMapOther: number;
+    };
+  };
 }
 
 export const LIMITS: Limits = limitsJson as Limits;

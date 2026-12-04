@@ -466,10 +466,25 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   /** A data property defined, not set, as the language's CreateDataProperty: a setter a bot put on a prototype never sees it. */
   var DD = objCreate(null); DD.writable = true; DD.enumerable = true; DD.configurable = true;
   function dataProp(o, k, v) { DD.value = v; defProp(o, k, DD); DD.value = undefined; }
+  /** A property that can be changed but is not listed or written, as a function's length and name: no prototype (R3a.3-4). */
+  var CD = objCreate(null); CD.configurable = true;
+  function fixedProp(o, k, v) { CD.value = v; defProp(o, k, CD); CD.value = undefined; }
   /** Text copied out of s from a to b, charged by its length before. */
   function part(s, a, b) { if (!(b > a)) return ''; chars(b - a); return rapply(sliceS, s, [a, b]); }
   var symSpecies = Symbol.species, speciesGetter = gd({ get x() { return this; } }, 'x').get, symMatch = Symbol.match, symMatchAll = Symbol.matchAll, symSearch = Symbol.search, symSplit = Symbol.split, symReplace = Symbol.replace, symIter = Symbol.iterator, symTag = Symbol.toStringTag;
   var RealRE = RegExp, REP = RealRE.prototype, reSource = gd(REP, 'source').get, reGlobal = gd(REP, 'global').get, reSticky = gd(REP, 'sticky').get, RealProxy = Proxy, proxyRevocable = Proxy.revocable;
+  var reIgnoreCase = gd(REP, 'ignoreCase').get, reUnicode = gd(REP, 'unicode').get, reSetsD = gd(REP, 'unicodeSets'), reUnicodeSets = reSetsD === undefined ? undefined : reSetsD.get, realExecTop = REP.exec;
+  /**
+   * Text the case maps, normalize and localeCompare do little work for: only ASCII (no decomposition, no mark to put
+   * in order, no case map that grows), and only characters below U+0300 (no combining mark, so no run of marks to put
+   * in order). Each answer is one scan of the bootstrap's own expressions, which no bot can reach, by the native exec:
+   * about one step a character, charged before (D-66).
+   */
+  var NOT_ASCII = new RealRE('[^\\x00-\\x7f]'), NOT_LOW = new RealRE('[^\\x00-\\u02ff]');
+  function asciiOnly(s) { charge(s.length); return rapply(realExecTop, NOT_ASCII, [s]) === null; }
+  function lowOnly(s) { charge(s.length); return rapply(realExecTop, NOT_LOW, [s]) === null; }
+  /** The size of a text's class (0 ASCII, 1 below U+0300, 2 the rest): what normalize and localeCompare cost by. */
+  function textClass(s) { return asciiOnly(s) ? 0 : lowOnly(s) ? 1 : 2; }
   /** A RegExp's brand, checked in constant time: the global flag's getter throws for anything else. */
   function hasMatcher(v) { if (!isObj(v) || v === REP) return false; try { rapply(reGlobal, v, []); return true; } catch (e) { return false; } }
   function isRegExp(v) { if (!isObj(v)) return false; var m = v[symMatch]; if (m !== undefined) return !!m; return hasMatcher(v); }
@@ -508,7 +523,9 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     },
     padStart(maxLength, fill) { coercible(this, 'padStart'); return pad(this, 'padStart', maxLength, fill); },
     padEnd(maxLength, fill) { coercible(this, 'padEnd'); return pad(this, 'padEnd', maxLength, fill); },
-    concat() { coercible(this, 'concat'); var s = toStr(this), args = [], n = s.length; for (var i = 0; i < arguments.length; i++) { args[i] = toStr(arguments[i]); n += args[i].length; } chars(n); return rapply(orig.concat, s, args); },
+    // The list is defined, not set, so an index setter on Array.prototype neither takes a text nor shows the native
+    // method another (R3a.3-4).
+    concat() { coercible(this, 'concat'); var s = toStr(this), args = [], n = s.length; for (var i = 0; i < arguments.length; i++) { var a = toStr(arguments[i]); dataProp(args, i, a); n += a.length; } chars(n); return rapply(orig.concat, s, args); },
     // The part copied is known from the numbers before the copy (D-61).
     slice(a, b) {
       coercible(this, 'slice'); var s = toStr(this), x = num(a), y = num(b), len = s.length;
@@ -558,10 +575,36 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       return matching(this, re, symMatchAll, 'g');
     },
     search(re) { coercible(this, 'search'); return matching(this, re, symSearch, undefined); },
-    localeCompare(that) { coercible(this, 'localeCompare'); var s = toStr(this), t = toStr(that); chars(s.length + t.length); return rapply(orig.localeCompare, s, [t]); },
-    // The form is turned into text and read by the native method too (Manager's re-check at a762aee, point 2).
-    normalize(form) { coercible(this, 'normalize'); var s = toStr(this), f = form === undefined ? undefined : toStr(form); chars(s.length + (f === undefined ? 0 : f.length)); return rapply(orig.normalize, s, [f]); },
+    // localeCompare puts each text in its canonical form first: by each text's class, before (D-66).
+    localeCompare(that) { coercible(this, 'localeCompare'); var s = toStr(this), t = toStr(that); compareCost(s); compareCost(t); return rapply(orig.localeCompare, s, [t]); },
+    // The form is turned into text and read by the native method too (Manager's re-check at a762aee, point 2). The
+    // text is charged by what the form can make of it and by the marks it may put in order, before (Manager's re-check
+    // at 000c3c2: U+FDFA becomes 18 characters; D-66).
+    normalize(form) {
+      coercible(this, 'normalize'); var s = toStr(this), f = form === undefined ? undefined : toStr(form);
+      chars(f === undefined ? 0 : f.length);
+      var k = f === undefined || f === 'NFC' ? 'nfc' : f === 'NFD' ? 'nfd' : f === 'NFKC' ? 'nfkc' : f === 'NFKD' ? 'nfkd' : '';
+      if (k !== '') normalizeCost(s, k);
+      return rapply(orig.normalize, s, [f]);
+    },
   };
+  /**
+   * D-66, measured on the engine (limits.json nativeFuel.text, steps of the charge's loop): normalize is linear in its
+   * text at a rate set by the form and the text's class, and puts each run of combining marks in order in the run's
+   * length squared (8,000 marks took 55 ms); localeCompare does the same to both texts.
+   */
+  function normalizeCost(s, k) {
+    var n = s.length, c = textClass(s), T = NF.text;
+    if (c === 0) charge(n * T.normalizeAscii[k]);
+    else if (c === 1) charge(n * T.normalizeLow[k]);
+    else { charge(n * T.normalizeOther[k]); charge(n * n / T.marksOrderedPerStep); }
+  }
+  function compareCost(s) {
+    var n = s.length, c = textClass(s), T = NF.text;
+    if (c === 0) charge(n * T.compareAscii);
+    else if (c === 1) charge(n * T.compareLow);
+    else { charge(n * T.compareOther); charge(n * n / T.compareMarksPerStep); }
+  }
   function pad(t, k, maxLength, fill) {
     var s = toStr(t), n = toLength(maxLength);
     if (n <= s.length) return s;
@@ -639,15 +682,25 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   function matching(t, re, sym, flags) {
     if (re !== undefined && re !== null) { var f = method(re, sym); if (f) return rapply(f, re, [t]); }
     var s = toStr(t), p = re === undefined ? '' : toStr(re);
-    // A string pattern is compiled, as new RegExp would be: charged by its length (R3a.1-1).
+    // A string pattern is compiled, as new RegExp would be: charged by its length (R3a.1-1) and by what it builds (D-66).
     heavy(p.length);
+    charge(compileCost(p, flags));
     chars(s.length);
     var rx = flags === undefined ? rconstruct(RealRE, [p]) : rconstruct(RealRE, [p, flags]);
     return rx[sym](s);
   }
   // The text read once: the case methods, trim, the well-formed pair and Annex B's HTML methods.
-  ['toUpperCase', 'toLowerCase', 'toLocaleUpperCase', 'toLocaleLowerCase', 'trim', 'trimStart', 'trimEnd', 'isWellFormed', 'toWellFormed', 'big', 'blink', 'bold', 'fixed', 'italics', 'small', 'strike', 'sub', 'sup'].forEach(function (k) {
+  ['trim', 'trimStart', 'trimEnd', 'isWellFormed', 'toWellFormed', 'big', 'blink', 'bold', 'fixed', 'italics', 'small', 'strike', 'sub', 'sup'].forEach(function (k) {
     S[k] = { [k]() { coercible(this, k); var s = toStr(this); chars(s.length); return rapply(orig[k], s, []); } }[k];
+  });
+  // The case maps, by the text's class, before (D-66): ASCII as before; below U+0300 at the rate of the map that grows
+  // most (U+00DF becomes SS); above, at the rate of the costliest (a final sigma looks around each one).
+  ['toUpperCase', 'toLowerCase', 'toLocaleUpperCase', 'toLocaleLowerCase'].forEach(function (k) {
+    S[k] = { [k]() {
+      coercible(this, k); var s = toStr(this), c = textClass(s);
+      if (c === 0) chars(s.length); else charge(s.length * (c === 1 ? NF.text.caseMapLow : NF.text.caseMapOther));
+      return rapply(orig[k], s, []);
+    } }[k];
   });
   ['anchor', 'fontcolor', 'fontsize', 'link'].forEach(function (k) {
     S[k] = { [k](v) { coercible(this, k); var s = toStr(this), a = toStr(v); chars(s.length + a.length); return rapply(orig[k], s, [a]); } }[k];
@@ -669,14 +722,74 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   // RegExp: a pattern and its flags are compiled natively, by their length: the constructor and compile charge both
   // (R3a.1-1; Manager's re-check at a762aee, point 3). A RegExp given as the pattern keeps its own source, which is
   // what is charged; the native constructor reads its Symbol.match again, which cannot change what it compiles (D-53).
+  /**
+   * What a compile builds beyond its text (Manager's re-check at 000c3c2; D-66): a property escape loads a Unicode
+   * table, and case-folds it under i; a property of strings (v) builds every string of the set; a range in a class
+   * is case-folded under i, the more the wider it is; strings in a v-mode class are case-folded under i. Each is
+   * charged at the worst measured for its kind (limits.json nativeFuel.compile), before the native compile; the
+   * pattern's own text is charged by its length, as before. Read from the text in one fueled pass, so it needs no
+   * reading the native compiler does.
+   */
+  var STRING_PROPS = objCreate(null);
+  ['Basic_Emoji', 'Emoji_Keycap_Sequence', 'RGI_Emoji_Modifier_Sequence', 'RGI_Emoji_Flag_Sequence', 'RGI_Emoji_Tag_Sequence', 'RGI_Emoji_ZWJ_Sequence', 'RGI_Emoji'].forEach(function (k) { STRING_PROPS[k] = true; });
+  /** The flags a compile reads, as a text: i, u and v from the native getters (no bot code runs). */
+  function flagsOf(R) { return (rapply(reIgnoreCase, R, []) ? 'i' : '') + (rapply(reUnicode, R, []) ? 'u' : '') + (reUnicodeSets !== undefined && rapply(reUnicodeSets, R, []) ? 'v' : ''); }
+  /** True when the pattern turns i on for a part of it, (?i:...) or (?mi-s:...): read as if for all of it. */
+  function modifierI(P) {
+    for (var at = rapply(indexS, P, ['(?', 0]); at >= 0; at = rapply(indexS, P, ['(?', at + 2])) {
+      for (var j = at + 2; j < P.length; j++) {
+        var c = rapply(codeAt, P, [j]);
+        if (c === 105) return true;
+        if (!(c === 45 || (c >= 97 && c <= 122))) break;
+      }
+    }
+    return false;
+  }
+  function compileCost(P, F) {
+    var f = F === undefined ? '' : F, v = hasFlag(f, 'v'), uni = v || hasFlag(f, 'u'), ci = hasFlag(f, 'i') || modifierI(P), C = NF.compile;
+    var n = P.length, cost = 0, depth = 0, first = -1;
+    for (var i = 0; i < n; i++) {
+      var c = rapply(codeAt, P, [i]);
+      if (c === 92) {
+        var d = i + 1 < n ? rapply(codeAt, P, [i + 1]) : 0;
+        if ((d === 112 || d === 80) && uni && i + 2 < n && rapply(codeAt, P, [i + 2]) === 123) {
+          var close = rapply(indexS, P, ['}', i + 3]);
+          if (close < 0) close = n;
+          cost += v && STRING_PROPS[rapply(sliceS, P, [i + 3, close])] === true ? C.stringProperty : ci ? C.propertyCaseless : C.property;
+          i = close;
+          continue;
+        }
+        if (d === 113 && v && depth > 0 && ci) cost += C.stringsCaseless;
+        i++;
+        continue;
+      }
+      if (c === 91 && (depth === 0 || v)) { depth++; first = i + 1; if (i + 1 < n && rapply(codeAt, P, [i + 1]) === 94) first = i + 2; continue; }
+      if (c === 93 && depth > 0) { depth--; continue; }
+      if (c === 45 && depth > 0 && ci && i > first && i + 1 < n) {
+        var e = rapply(codeAt, P, [i + 1]);
+        // v's set difference "--" is no range; its operands are charged for themselves.
+        if (v && (e === 45 || rapply(codeAt, P, [i - 1]) === 45)) continue;
+        if (e === 93) continue;
+        var a = rapply(codeAt, P, [i - 1]), escA = i - 2 >= 0 && rapply(codeAt, P, [i - 2]) === 92;
+        // A range between two plain characters of the same plane, at most 256 wide, folds a few cases; any other range
+        // (an escape at either end, a surrogate) is charged as the widest.
+        var narrow = !escA && e !== 92 && e !== 91 && a < 55296 && e < 55296 && e >= a && e - a <= 256;
+        cost += narrow ? C.range : C.wideRange;
+      }
+    }
+    return cost;
+  }
   function RegExpW(pattern, flags) {
     var re = isRegExp(pattern);
     if (new.target === undefined && re && flags === undefined && pattern.constructor === RegExpW) return pattern;
     var P, F = flags;
-    if (hasMatcher(pattern)) { P = pattern; heavy(rapply(reSource, pattern, []).length); }
-    else if (re) { P = pattern.source; if (F === undefined) F = pattern.flags; P = P === undefined ? '' : toStr(P); heavy(P.length); }
-    else { P = pattern === undefined ? '' : toStr(pattern); heavy(P.length); }
-    if (F !== undefined) { F = toStr(F); chars(F.length); }
+    if (hasMatcher(pattern)) { P = pattern; var src = rapply(reSource, pattern, []); heavy(src.length); if (F !== undefined) { F = toStr(F); chars(F.length); } charge(compileCost(src, F === undefined ? flagsOf(pattern) : F)); }
+    else {
+      if (re) { P = pattern.source; if (F === undefined) F = pattern.flags; P = P === undefined ? '' : toStr(P); heavy(P.length); }
+      else { P = pattern === undefined ? '' : toStr(pattern); heavy(P.length); }
+      if (F !== undefined) { F = toStr(F); chars(F.length); }
+      charge(compileCost(P, F));
+    }
     return rconstruct(RealRE, F === undefined ? [P] : [P, F], new.target === undefined || new.target === RegExpW ? RealRE : new.target);
   }
   defProp(RegExpW, 'name', { value: 'RegExp', configurable: true });
@@ -688,56 +801,237 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   var realCompile = REP.compile;
   if (typeof realCompile === 'function') put(REP, 'compile', { compile(pattern, flags) {
     var P = pattern, F = flags;
-    if (hasMatcher(pattern)) heavy(rapply(reSource, pattern, []).length);
-    else { P = pattern === undefined ? '' : toStr(pattern); heavy(P.length); if (F !== undefined) { F = toStr(F); chars(F.length); } }
-    // The source may change: the backreference test is read again.
+    if (hasMatcher(pattern)) { var src = rapply(reSource, pattern, []); heavy(src.length); charge(compileCost(src, flagsOf(pattern))); }
+    else { P = pattern === undefined ? '' : toStr(pattern); heavy(P.length); if (F !== undefined) { F = toStr(F); chars(F.length); } charge(compileCost(P, F)); }
+    // The source may change: the backreference test is read again, and an exec running around this call sees it
+    // (R3a.3-2: a compile from lastIndex's valueOf).
     if (isObj(this)) { rapply(wmDelete, sources, [this]); lastR = undefined; }
+    compiles++;
     return rapply(realCompile, this, F === undefined ? [P] : [P, F]);
   } }.compile, 2);
   // The source is escaped anew on every read: by its length, after (no bot code runs between).
   defProp(REP, 'source', { get: gd({ get source() { var r = rapply(reSource, this, []); chars(r.length); return r; } }, 'source').get, enumerable: false, configurable: true });
   /**
-   * RegExpBuiltinExec, charged: the native exec copies each capture out of the text and scans it from lastIndex, which
-   * the engine polls only when it backtracks, so it is charged by the characters scanned and copied, after; a throw
-   * from it (a lastIndex that cannot be written) charges the most it could have scanned. A global or sticky
-   * expression starts at its lastIndex, read here as the data property it is, so a valueOf is still called once, by
-   * exec itself.
+   * RegExpBuiltinExec, charged (D-61, D-66):
+   * - lastIndex is read here and, when it is not a number, turned into one by ToLength here (a valueOf runs once, as
+   *   the language runs it) and written back as that number, so the native exec reads a number and runs no bot code.
+   *   Only then are the flags and the source read and the charge made, so a compile from that valueOf is charged
+   *   (R3a.3-2). For a RegExp that is neither global nor sticky the language does not write lastIndex, so the value
+   *   is put back after the call. When lastIndex cannot be written, the native exec calls the valueOf again; a counter
+   *   of compiles, read before and after the call, then charges the source compiled by then, after the call;
+   * - before the call, by the places it may try times the characters it may compare at each: the source's length,
+   *   which bounds the atoms one try compares between two of the engine's polls (R3a.3-1). A sticky exec tries one
+   *   place. A backreference compares the captured text again at each place: a group of bounded width w as a needle
+   *   of w, any other as the rest of the text (AC-99 (b));
+   * - after the call, by the characters scanned and copied into captures; a throw charges the most it could scan.
    */
-  var realExec = REP.exec, wmDelete = RealWM.prototype['delete'], sources = new RealWM();
-  /**
-   * True when the pattern holds a backreference (\\1 to \\9, or \\k<name>): the engine compares the captured text again
-   * at each try, which it polls only every 10,000 backtracking steps, so one call can do work in the text's length
-   * squared between two polls (D-61: a 1 MB text took seconds a poll). Read once from the source, charged.
-   */
-  // The source's length times two, plus one when it holds a backreference: read once for each RegExp, charged.
+  var realExec = REP.exec, wmDelete = RealWM.prototype['delete'], sources = new RealWM(), compiles = 0;
   var lastR, lastInfo;
+  /** A RegExp's source length and backreference width (0: none), read once for each RegExp, charged by its length. */
   function sourceInfo(R) {
     if (R === lastR) return lastInfo;
     var b = rapply(wmGet, sources, [R]);
     if (b !== undefined) return b;
     var src = rapply(reSource, R, []), n = src.length;
     chars(n);
-    b = n * 2;
-    for (var i = 0; i < n - 1; i++) if (rapply(codeAt, src, [i]) === 92) { var c = rapply(codeAt, src, [++i]); if ((c >= 49 && c <= 57) || c === 107) { b++; break; } }
+    b = { n: n, w: refWidth(src, rapply(reUnicode, R, []) || (reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])) };
     rapply(wmSet, sources, [R, b]);
     lastR = R; lastInfo = b;
     return b;
   }
-  function builtinExec(R, S) {
-    var start = 0, sticky = rapply(reSticky, R, []);
-    if (sticky || rapply(reGlobal, R, [])) {
-      // A RegExp's lastIndex is always its own data property (it cannot be deleted or made a getter).
-      var li = R.lastIndex;
-      if (typeof li === 'number' && li > 0) start = li > S.length ? S.length : toInt(li);
+  /**
+   * The widest text a group referenced by a backreference can hold: 0 with no backreference; a number when every
+   * referenced group has a bounded width and is under no quantifier; Infinity otherwise, and wherever the reading is
+   * not sure (AC-99 (b)). One fueled pass over the source.
+   */
+  function refWidth(src, uni, v) {
+    var n = src.length, any = false;
+    for (var k = 0; k < n - 1; k++) if (rapply(codeAt, src, [k]) === 92) { var c = rapply(codeAt, src, [++k]); if ((c >= 49 && c <= 57) || c === 107) { any = true; break; } }
+    if (!any) return 0;
+    var st = { s: src, i: 0, n: n, uni: uni, v: v, count: 0, width: [], quant: [], names: objCreate(null), refs: [], named: [], bad: false };
+    alternatives(st, 0);
+    if (st.bad || st.i !== n) return Infinity;
+    var most = 0;
+    for (var r = 0; r < st.named.length; r++) { var g = st.names[st.named[r]]; if (g === undefined) return Infinity; st.refs[st.refs.length] = g; }
+    for (var q = 0; q < st.refs.length; q++) {
+      var x = st.refs[q];
+      if (!(x >= 1 && x <= st.count) || st.quant[x] === true) return Infinity;
+      var w = st.width[x];
+      if (!(w < Infinity)) return Infinity;
+      if (w > most) most = w;
     }
-    // A backreference: the most it can compare, the rest of the text squared, before.
-    var info = sourceInfo(R), rest = S.length - start;
-    if (info % 2 === 1) search(rest, rest);
+    return most;
+  }
+  function peek(st, d) { return st.i + d < st.n ? rapply(codeAt, st.s, [st.i + d]) : -1; }
+  /** Alternatives up to a ")" or the end: the widest of them. */
+  function alternatives(st, depth) {
+    if (depth > 64) { st.bad = true; return Infinity; }
+    var most = 0;
+    for (;;) {
+      var w = sequence(st, depth);
+      if (w > most) most = w;
+      if (st.bad || peek(st, 0) !== 124) return most;
+      st.i++;
+    }
+  }
+  function sequence(st, depth) {
+    var total = 0;
+    for (;;) {
+      var c = peek(st, 0);
+      if (c < 0 || c === 124 || c === 41 || st.bad) return total;
+      var before = st.count, w = atom(st, depth);
+      if (st.bad) return total;
+      var q = quantifier(st);
+      if (q !== 1) for (var g = before + 1; g <= st.count; g++) st.quant[g] = true;
+      if (q === -1) w = w > 0 ? Infinity : 0; else if (q !== 1.5) w = w * q;
+      if (q !== 1 && peek(st, 0) === 63) st.i++;
+      total += w;
+    }
+  }
+  /** A quantifier at st.i, read: 1 for none, -1 for no bound, 1.5 for at most once (? or {1}), else its most repeats. */
+  function quantifier(st) {
+    var c = peek(st, 0);
+    if (c === 42 || c === 43) { st.i++; return -1; }
+    if (c === 63) { st.i++; return 1.5; }
+    if (c !== 123) return 1;
+    var j = st.i + 1, lo = 0, hi = -2, digits = 0;
+    for (; j < st.n && rapply(codeAt, st.s, [j]) >= 48 && rapply(codeAt, st.s, [j]) <= 57; j++) { lo = lo * 10 + rapply(codeAt, st.s, [j]) - 48; digits++; }
+    if (digits === 0) { if (st.uni) st.bad = true; return 1; }
+    if (j < st.n && rapply(codeAt, st.s, [j]) === 44) {
+      j++; hi = -1; var d2 = 0, h = 0;
+      for (; j < st.n && rapply(codeAt, st.s, [j]) >= 48 && rapply(codeAt, st.s, [j]) <= 57; j++) { h = h * 10 + rapply(codeAt, st.s, [j]) - 48; d2++; }
+      if (d2 > 0) hi = h;
+    }
+    if (!(j < st.n && rapply(codeAt, st.s, [j]) === 125)) { if (st.uni) st.bad = true; return 1; }
+    st.i = j + 1;
+    return hi === -1 ? -1 : hi === -2 ? (lo === 1 ? 1.5 : lo) : (hi === 1 && lo === 1 ? 1.5 : hi);
+  }
+  function atom(st, depth) {
+    var c = peek(st, 0), wide = st.uni ? 2 : 1;
+    if (c === 94 || c === 36) { st.i++; return 0; }
+    if (c === 46) { st.i++; return wide; }
+    if (c === 91) return klass(st);
+    if (c === 92) return escape(st);
+    if (c === 40) {
+      st.i++;
+      var capture = true, zero = false;
+      if (peek(st, 0) === 63) {
+        var d = peek(st, 1);
+        capture = false;
+        if (d === 58) st.i += 2;
+        else if (d === 61 || d === 33) { st.i += 2; zero = true; }
+        else if (d === 60 && (peek(st, 2) === 61 || peek(st, 2) === 33)) { st.i += 3; zero = true; }
+        else if (d === 60) {
+          var close = rapply(indexS, st.s, ['>', st.i + 2]);
+          if (close < 0) { st.bad = true; return 0; }
+          capture = true;
+          var name = rapply(sliceS, st.s, [st.i + 2, close]);
+          st.names[name] = st.names[name] === undefined ? st.count + 1 : -1;
+          st.i = close + 1;
+        } else {
+          var j = st.i + 1;
+          for (; j < st.n && (rapply(codeAt, st.s, [j]) === 45 || (rapply(codeAt, st.s, [j]) >= 97 && rapply(codeAt, st.s, [j]) <= 122)); j++) {}
+          if (!(j < st.n && rapply(codeAt, st.s, [j]) === 58)) { st.bad = true; return 0; }
+          st.i = j + 1;
+        }
+      }
+      var num = 0;
+      if (capture) { num = ++st.count; st.width[num] = Infinity; }
+      var w = alternatives(st, depth + 1);
+      if (peek(st, 0) !== 41) { st.bad = true; return 0; }
+      st.i++;
+      if (capture) st.width[num] = w;
+      return zero ? 0 : w;
+    }
+    // A plain character; in unicode mode a surrogate pair is one atom of two units.
+    st.i++;
+    if (st.uni && c >= 55296 && c <= 56319 && peek(st, 0) >= 56320 && peek(st, 0) <= 57343) { st.i++; return 2; }
+    return 1;
+  }
+  function escape(st) {
+    var d = peek(st, 1);
+    if (d < 0) { st.bad = true; return 0; }
+    if (d >= 49 && d <= 57) {
+      var j = st.i + 1, num = 0;
+      for (; j < st.n && rapply(codeAt, st.s, [j]) >= 48 && rapply(codeAt, st.s, [j]) <= 57; j++) num = num * 10 + rapply(codeAt, st.s, [j]) - 48;
+      st.refs[st.refs.length] = num; st.i = j;
+      return Infinity;
+    }
+    if (d === 107 && peek(st, 2) === 60) {
+      var close = rapply(indexS, st.s, ['>', st.i + 3]);
+      if (close < 0) { st.bad = true; return 0; }
+      st.named[st.named.length] = rapply(sliceS, st.s, [st.i + 3, close]); st.i = close + 1;
+      return Infinity;
+    }
+    if (d === 98 || d === 66) { st.i += 2; return 0; }
+    if ((d === 112 || d === 80) && st.uni && peek(st, 2) === 123) {
+      var end = rapply(indexS, st.s, ['}', st.i + 3]);
+      if (end < 0) { st.bad = true; return 0; }
+      st.i = end + 1;
+      return st.v ? Infinity : 2;
+    }
+    if (d === 117 && st.uni && peek(st, 2) === 123) {
+      var e2 = rapply(indexS, st.s, ['}', st.i + 3]);
+      if (e2 < 0) { st.bad = true; return 0; }
+      st.i = e2 + 1;
+      return 2;
+    }
+    if (d === 117) { st.i += 6; return 1; }
+    if (d === 120) { st.i += 4; return 1; }
+    if (d === 99) { st.i += 3; return 1; }
+    st.i += 2;
+    return (d === 68 || d === 87 || d === 83) && st.uni ? 2 : 1;
+  }
+  /** A class: one character (two units in unicode mode); a v-mode class with strings has no fixed width. */
+  function klass(st) {
+    var depth = 0, strings = false;
+    for (; st.i < st.n; st.i++) {
+      var c = rapply(codeAt, st.s, [st.i]);
+      if (c === 92) {
+        var d = peek(st, 1);
+        if (st.v && (d === 113 || ((d === 112 || d === 80) && peek(st, 2) === 123))) strings = true;
+        st.i++;
+        continue;
+      }
+      if (c === 91 && (depth === 0 || st.v)) { depth++; continue; }
+      if (c === 93) { depth--; if (depth === 0) { st.i++; return strings ? Infinity : st.uni ? 2 : 1; } }
+    }
+    st.bad = true;
+    return 0;
+  }
+  /** What one exec may compare, charged before the call: see builtinExec above. */
+  function chargeTries(info, rest, sticky) {
+    var places = sticky ? 1 : rest, m = info.n < rest ? info.n : rest;
+    search(places, m);
+    // A group of no bound compares up to the rest of the text at each length it backtracks through, even in one
+    // sticky try: the rest squared (D-61).
+    if (info.w === Infinity) search(rest, rest);
+    else if (info.w > 0) search(places, info.w < rest ? info.w : rest);
+  }
+  var NO_VALUE = {};
+  function builtinExec(R, S) {
+    var li = R.lastIndex, old = NO_VALUE;
+    if (typeof li !== 'number') {
+      var num = toLength(li);
+      if (rapply(rSet, undefined, [R, 'lastIndex', num])) old = li;
+      li = num;
+    }
+    var sticky = rapply(reSticky, R, []), global = rapply(reGlobal, R, []), start = 0;
+    if ((sticky || global) && li > 0) start = li > S.length ? S.length : toInt(li);
+    var info = sourceInfo(R), rest = S.length - start, before = compiles;
+    chargeTries(info, rest, sticky);
     var r;
-    try { r = rapply(realExec, R, [S]); } catch (e) { chars(rest); throw e; }
-    // A sticky expression that fails tried one place only: without a backreference it reads ahead no further than its
-    // source is long before it backtracks, which the engine polls (split tries every place this way).
-    var n = r === null ? (sticky && info - info % 2 < rest * 2 ? (info - info % 2) / 2 : rest) : r.index + r[0].length - start;
+    try { r = rapply(realExec, R, [S]); }
+    catch (e) {
+      if (compiles !== before) chargeTries(sourceInfo(R), rest, false);
+      chars(rest);
+      throw e;
+    }
+    // A compile ran inside the call: the valueOf of a lastIndex that cannot be written (R3a.3-2). No bot code runs
+    // between the call's return and this charge.
+    if (compiles !== before) chargeTries(sourceInfo(R), rest, false);
+    if (old !== NO_VALUE && !(sticky || global)) rapply(rSet, undefined, [R, 'lastIndex', old]);
+    var n = r === null ? (sticky ? (info.n < rest ? info.n : rest) : rest) : r.index + r[0].length - start;
     if (r !== null) for (var i = 0; i < r.length; i++) if (typeof r[i] === 'string') n += r[i].length;
     chars(n);
     return r;
@@ -1202,8 +1496,10 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var n = target.length, name = target.name;
     name = typeof name === 'string' ? name : '';
     chars(name.length);
-    defProp(f, 'length', { value: typeof n === 'number' && n > bound.length ? n - bound.length : 0, configurable: true });
-    defProp(f, 'name', { value: 'bound ' + name, configurable: true });
+    // The language's length: the target's, made a whole number, less the bound arguments, at least 0 (R3a.3-4).
+    var len = typeof n !== 'number' ? 0 : n === Infinity ? Infinity : toInt(n) - bound.length;
+    fixedProp(f, 'length', len > 0 ? len : 0);
+    fixedProp(f, 'name', 'bound ' + name);
     return f;
   } }.bind, 1);
   // Buffers: by their bytes, before (R3a.1-1); a slice by the bytes it copies, known from the numbers before.
