@@ -737,7 +737,10 @@ describe('CR-12, AC-99: an ordinary RegExp on a text is split, replaced and matc
   }
   const CAPS: [string, number, string][] = [['split(/,/)', 800, 't.split(/,/)'], ['replace(/"/g, "\'")', 1600, 't.replace(/"/g, "\'")'], ['/(\\d)\\1/.test (no match)', 400, '/(\\d)\\1/.test(t)']];
   for (const [name, L, expr] of CAPS) {
-    it(`AC-99 (a): ${name} on ${L} characters of view-like JSON charges at most a quarter of a tick: four calls fit in one tick`, async () => {
+    it(`AC-99 (a): ${name} on ${L} characters of view-like JSON charges at most a quarter of a tick's fuel: 80 calls fit in 20 units`, async () => {
+      // Counted over 20 units, not in one tick: a tick ends at the interrupt's second poll, so one tick can hold
+      // up to two units' work, and four calls in it would let a charge of half a unit through.
+      expect(await callsIn20(`var t = ${viewText(L)};`, expr)).toBeGreaterThanOrEqual(80);
       expect((await ticked(`var t = ${viewText(L)};`, expr, 4)).status).toBe('ok');
     });
   }
