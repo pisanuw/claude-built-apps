@@ -398,3 +398,104 @@ function onTick(view, api) {
     expect(findEntity(s, 999_999)).toBeUndefined();
   });
 });
+
+describe('R1.3-4 (carried to M2): build and mine are checked against what the side knows', () => {
+  const sees = (s: GameState, side: 0 | 1, x: number, y: number) => visibleCells(s, side)[y * s.map.width + x] === 1;
+  /** A free open cell that side A does not see, some cells beyond its vision. */
+  function hiddenCell(s: GameState): { x: number; y: number } {
+    const a = s.entities.filter((e) => e.side === 0);
+    for (let y = 0; y < s.map.height; y++) {
+      for (let x = 0; x < s.map.width; x++) {
+        if (s.map.walls[y * s.map.width + x] || s.nodes.some((n) => n.x === x && n.y === y) || s.entities.some((e) => e.x === x && e.y === y)) continue;
+        const d = Math.min(...a.map((e) => Math.max(Math.abs(e.x - x), Math.abs(e.y - y))));
+        if (d >= 10 && d <= 12 && !sees(s, 0, x, y)) return { x, y };
+      }
+    }
+    throw new Error('no hidden cell');
+  }
+  const runUntil = (s: GameState, done: () => boolean, max = 300) => {
+    for (let i = 0; i < max && !done(); i++) step(s, null, null);
+    return done();
+  };
+
+  it('a build on a cell where a hidden enemy building stands is accepted; the worker walks there and the order ends on arrival, with no ore spent', () => {
+    const s = newGame('open-field', 1);
+    s.ore = [400, 400];
+    const p = hiddenCell(s);
+    const enemy = put(s, 1, 'barracks', p.x, p.y);
+    const w = units(s, 0)[0];
+    expect(buildView(s, 0).enemies.map((e) => e.id)).not.toContain(enemy.id);
+    const out = step(s, [['build', w.id, 'barracks', p.x, p.y]], null);
+    expect(out.dropped).toEqual([]);
+    expect(out.accepted[0]).toEqual([['build', w.id, 'barracks', p.x, p.y]]);
+    expect(buildView(s, 0).units.find((u) => u.id === w.id)?.order).toEqual({ type: 'build', x: p.x, y: p.y });
+    expect(runUntil(s, () => w.order.t === 'idle')).toBe(true);
+    expect(Math.max(Math.abs(w.x - p.x), Math.abs(w.y - p.y))).toBe(1);
+    expect(s.ore[0]).toBe(400);
+    expect(s.entities.filter((e) => e.side === 0 && e.type === 'barracks')).toEqual([]);
+  });
+
+  it('the nearest cases still drop as "blocked": an enemy building it sees, its own building, a wall and a remembered node', () => {
+    const s = newGame('open-field', 1);
+    s.ore = [400, 400];
+    const w = units(s, 0)[0];
+    const seenEnemy = put(s, 1, 'barracks', w.x + 3, w.y);
+    const own = put(s, 0, 'barracks', w.x, w.y + 3);
+    const node = buildView(s, 0).nodes[0];
+    for (const [x, y] of [[seenEnemy.x, seenEnemy.y], [own.x, own.y], [node.x, node.y]]) {
+      expect(step(s, [['build', w.id, 'barracks', x, y]], null).dropped, `${x},${y}`).toEqual([{ side: 0, reason: 'blocked', name: 'build' }]);
+    }
+    const c = newGame('corridor', 1);
+    c.ore = [400, 400];
+    const cw = units(c, 0)[0];
+    expect(c.map.walls[2 * c.map.width + 12]).toBe(1);
+    expect(step(c, [['build', cw.id, 'barracks', 12, 2]], null).dropped).toEqual([{ side: 0, reason: 'blocked', name: 'build' }]);
+  });
+
+  it('a mine on a remembered node emptied out of sight is accepted; the view keeps the node until the worker sees the cell, then the order ends', () => {
+    const s = newGame('open-field', 1);
+    const near = buildView(s, 0).nodes;
+    const far = s.nodes.find((n) => !near.some((m) => m.id === n.id))!;
+    const scout = put(s, 0, 'worker', far.x + 1, far.y);
+    step(s, null, null);
+    scout.hp = 0;
+    step(s, null, null);
+    // Emptied where A does not see it.
+    s.nodes = s.nodes.filter((n) => n.id !== far.id);
+    s.obstacles++;
+    resetGrids(s);
+    const w = units(s, 0)[0];
+    const out = step(s, [['mine', w.id, far.id]], null);
+    expect(out.dropped).toEqual([]);
+    expect(out.accepted[0]).toEqual([['mine', w.id, far.id]]);
+    expect(buildView(s, 0).nodes.find((n) => n.id === far.id)).toMatchObject({ amount: RULES.nodeOre, visible: false });
+    expect(buildView(s, 0).units.find((u) => u.id === w.id)?.order).toEqual({ type: 'mine', node: far.id });
+    expect(runUntil(s, () => w.order.t === 'idle')).toBe(true);
+    expect(buildView(s, 0).nodes.find((n) => n.id === far.id)).toBeUndefined();
+    expect(sees(s, 0, far.x, far.y)).toBe(true);
+  });
+
+  it('the nearest cases: a node never seen is "bad_target", and a visible node is mined as before', () => {
+    const s = newGame('open-field', 1);
+    const near = buildView(s, 0).nodes;
+    const far = s.nodes.find((n) => !near.some((m) => m.id === n.id))!;
+    const w = units(s, 0)[0];
+    expect(step(s, [['mine', w.id, far.id]], null).dropped).toEqual([{ side: 0, reason: 'bad_target', name: 'mine' }]);
+    expect(step(s, [['mine', w.id, near[0].id]], null).accepted[0]).toEqual([['mine', w.id, near[0].id]]);
+    const ore = s.ore[0];
+    expect(runUntil(s, () => s.ore[0] > ore, 400)).toBe(true);
+    expect(w.order).toEqual({ t: 'mine', node: near[0].id });
+  });
+});
+
+describe('R1.F1-4 (1): ids agree on both sides for every small modulus', () => {
+  it('side B starts 360,360 after side A, so id % n is the same for each side\'s k-th id for every n up to 15', () => {
+    const s = newGame('open-field', 1);
+    const a = s.entities.filter((e) => e.side === 0).map((e) => e.id);
+    const b = s.entities.filter((e) => e.side === 1).map((e) => e.id);
+    expect(b.map((id) => id - FIRST_ENTITY_IDS[1])).toEqual(a.map((id) => id - FIRST_ENTITY_IDS[0]));
+    for (let n = 2; n <= 15; n++) expect(b.map((id) => id % n), `n = ${n}`).toEqual(a.map((id) => id % n));
+    // The limit, as D-8 says: 16 does not divide 360,360.
+    expect(b.map((id) => id % 16)).not.toEqual(a.map((id) => id % 16));
+  });
+});

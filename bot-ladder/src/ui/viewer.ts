@@ -5,7 +5,7 @@
  * Colours come from the page's CSS tokens and are read again on every draw,
  * so `hw-themechange` redraws in the new theme at once.
  */
-import type { GameState } from '../core/engine.ts';
+import type { GameState, Side } from '../core/engine.ts';
 import type { Replay, TickStates } from '../core/replay.ts';
 import { drawList, paint, paletteFrom, type DrawItem, type Palette } from './draw.ts';
 
@@ -22,7 +22,16 @@ export interface ViewerDeps {
   cancelRaf?: (id: number) => void;
   onRunAgain?: () => void;
   onCancel?: () => void;
+  /** Called with the tick each time one is drawn (the bot console follows it, AC-14). */
+  onTickShown?: (tick: number) => void;
 }
+
+/** The vision overlay's choices (AC-18): none, or the cells player A or B sees. */
+export const VISION_CHOICES: readonly [string, string][] = [
+  ['none', 'none'],
+  ['a', 'player A'],
+  ['b', 'player B'],
+];
 
 type Mode = 'empty' | 'running' | 'error' | 'replay';
 
@@ -47,6 +56,8 @@ export class Viewer {
   private readonly scrub: HTMLInputElement;
   private readonly speedBtn: HTMLButtonElement;
   private readonly tickLabel: HTMLElement;
+  private readonly visionSelect: HTMLSelectElement;
+  private vision: Side | null = null;
   private readonly deps: Required<Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelRaf'>> & ViewerDeps;
   private states: TickStates | null = null;
   private replay: Replay | null = null;
@@ -83,7 +94,11 @@ export class Viewer {
     this.speedBtn = el('button', { type: 'button', 'aria-label': 'Speed 1x, press for 4x' }, '1x');
     this.scrub = el('input', { type: 'range', min: '0', max: '0', value: '0', step: '1', 'aria-label': 'Tick' });
     this.tickLabel = el('span', { class: 'viewer-tick', 'aria-hidden': 'true' });
-    this.controls.append(this.backBtn, this.playBtn, this.fwdBtn, this.speedBtn, this.scrub, this.tickLabel);
+    this.visionSelect = el('select', { class: 'viewer-vision', 'aria-label': 'Vision overlay' });
+    for (const [value, label] of VISION_CHOICES) this.visionSelect.append(el('option', { value }, label));
+    const visionLabel = el('label', { class: 'viewer-vision-label' }, 'Vision ');
+    visionLabel.append(this.visionSelect);
+    this.controls.append(this.backBtn, this.playBtn, this.fwdBtn, this.speedBtn, this.scrub, this.tickLabel, visionLabel);
     root.append(this.status, this.canvas, this.controls);
 
     this.cancelBtn.addEventListener('click', () => this.deps.onCancel?.());
@@ -93,6 +108,7 @@ export class Viewer {
     this.fwdBtn.addEventListener('click', () => this.stepBy(1));
     this.speedBtn.addEventListener('click', () => this.setSpeed(this.speed === 1 ? 4 : 1));
     this.scrub.addEventListener('input', () => this.seek(Number(this.scrub.value)));
+    this.visionSelect.addEventListener('change', () => this.setVision(this.visionSelect.value === 'a' ? 0 : this.visionSelect.value === 'b' ? 1 : null));
     document.addEventListener('hw-themechange', () => this.redraw());
     this.setEmpty();
   }
@@ -159,6 +175,17 @@ export class Viewer {
     return this.speed;
   }
 
+  /** The vision overlay: null for none, or the side whose view is shown (AC-18). */
+  setVision(side: Side | null): void {
+    this.vision = side;
+    this.visionSelect.value = side === null ? 'none' : side === 0 ? 'a' : 'b';
+    this.redraw();
+  }
+
+  get currentVision(): Side | null {
+    return this.vision;
+  }
+
   /** The state drawn at the current tick. */
   stateNow(): GameState | null {
     return this.states ? this.states.at(this.tick) : null;
@@ -222,7 +249,7 @@ export class Viewer {
   redraw(): void {
     if (!this.states || this.mode !== 'replay') return;
     const state = this.states.at(this.tick);
-    const items = drawList(state);
+    const items = drawList(state, this.vision);
     const palette = paletteFrom(this.deps.readToken);
     const cell = Math.max(8, Math.min(20, Math.floor(640 / state.map.width)));
     if (this.canvas.width !== state.map.width * cell) this.canvas.width = state.map.width * cell;
@@ -233,6 +260,8 @@ export class Viewer {
     this.scrub.value = String(this.tick);
     this.tickLabel.textContent = `Tick ${this.tick} of ${this.states.last}`;
     this.canvas.dataset.tick = String(this.tick);
+    this.canvas.dataset.vision = this.visionSelect.value;
+    this.deps.onTickShown?.(this.tick);
   }
 
   get shownReplay(): Replay | null {

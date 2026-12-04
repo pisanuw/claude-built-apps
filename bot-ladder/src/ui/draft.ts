@@ -1,0 +1,125 @@
+/**
+ * The editor's kept draft (AC-15): the text, and the saved bot it belongs to when one is open, in browser storage,
+ * so a reload brings it back. Every read and write is wrapped: a blocked or full store leaves a working page with the
+ * starter bot. AC-38 keeps a "save after sign-in" mark here too, for the sign-in that leaves the page (Google).
+ */
+export const DRAFT_KEY = 'bot-ladder.draft';
+export const PENDING_SAVE_KEY = 'bot-ladder.saveAfterSignIn';
+/** A signed-in person's draft set aside when the page reports nobody (a sign-out, or a session that could not be refreshed). */
+export const ASIDE_KEY = 'bot-ladder.draftAside';
+/** How long a "save after sign-in" mark holds: long enough for Google's redirect or an emailed code (R2.1-8 (1)). */
+export const PENDING_SAVE_MS = 30 * 60 * 1000;
+
+export interface Draft {
+  source: string;
+  /** The saved bot the text belongs to, or null for a new one. */
+  bot: { id: string; name: string } | null;
+  /** The bot name typed for a first save. */
+  name: string;
+  /** Who it belongs to: the signed-in person's id, or null for text typed signed out (AC-38). */
+  owner: string | null;
+  /** The hash of the text last opened or saved, so a reload still knows what is unsaved (R2.2-3); null when not known. */
+  loaded?: string | null;
+  /**
+   * Set aside only: the person has been offered this text (a question they cancelled, or the line under the editor),
+   * so later reports show the line again and ask nothing (R2.F1-1, R2.F1-4 (2)).
+   */
+  offered?: boolean;
+}
+
+export type KeyStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+export function defaultStore(): KeyStore | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function parseDraft(raw: string | null | undefined): Draft | null {
+  if (!raw) return null;
+  const d = JSON.parse(raw) as Partial<Draft>;
+  if (typeof d.source !== 'string') return null;
+  const bot = d.bot && typeof d.bot.id === 'string' && typeof d.bot.name === 'string' ? { id: d.bot.id, name: d.bot.name } : null;
+  const out: Draft = { source: d.source, bot, name: typeof d.name === 'string' ? d.name : '', owner: typeof d.owner === 'string' ? d.owner : null, loaded: typeof d.loaded === 'string' ? d.loaded : null };
+  if (d.offered === true) out.offered = true;
+  return out;
+}
+
+export function readDraft(store: KeyStore | null): Draft | null {
+  try {
+    return parseDraft(store?.getItem(DRAFT_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function writeDraft(store: KeyStore | null, d: Draft): void {
+  try {
+    store?.setItem(DRAFT_KEY, JSON.stringify(d));
+  } catch {
+    // A full or blocked store: the draft is not kept, and the page goes on.
+  }
+}
+
+export function clearDraft(store: KeyStore | null): void {
+  try {
+    store?.removeItem(DRAFT_KEY);
+  } catch {
+    // As above.
+  }
+}
+
+/** The draft set aside for its owner (R2.1-2), or null. */
+export function readAside(store: KeyStore | null): (Draft & { owner: string }) | null {
+  try {
+    const d = parseDraft(store?.getItem(ASIDE_KEY));
+    return d && d.owner !== null ? { ...d, owner: d.owner } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps a signed-in person's draft aside, in place of any other (only one person's is kept). */
+export function setAside(store: KeyStore | null, d: Draft & { owner: string }): void {
+  try {
+    store?.setItem(ASIDE_KEY, JSON.stringify(d));
+  } catch {
+    // As above.
+  }
+}
+
+/** Records that the set-aside text has been offered to its owner (Draft.offered). */
+export function markOffered(store: KeyStore | null): void {
+  const aside = readAside(store);
+  if (aside && !aside.offered) setAside(store, { ...aside, offered: true });
+}
+
+export function clearAside(store: KeyStore | null): void {
+  try {
+    store?.removeItem(ASIDE_KEY);
+  } catch {
+    // As above.
+  }
+}
+
+/** Marks (with the time) or clears the "save after sign-in" of AC-38. */
+export function markPendingSave(store: KeyStore | null, on: boolean, now: number = Date.now()): void {
+  try {
+    if (on) store?.setItem(PENDING_SAVE_KEY, String(now));
+    else store?.removeItem(PENDING_SAVE_KEY);
+  } catch {
+    // As above.
+  }
+}
+
+/** True when a save was asked for signed out in the last PENDING_SAVE_MS (an older mark, or one in another form, is not). */
+export function pendingSave(store: KeyStore | null, now: number = Date.now()): boolean {
+  try {
+    const at = Number(store?.getItem(PENDING_SAVE_KEY) ?? NaN);
+    return Number.isFinite(at) && at <= now && now - at < PENDING_SAVE_MS;
+  } catch {
+    return false;
+  }
+}

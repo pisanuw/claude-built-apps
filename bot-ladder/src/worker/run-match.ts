@@ -14,17 +14,19 @@ export const YOUR_BOT = 'Your bot';
  * The worker's whole answer to one request: 'ready' once the interpreter is downloaded and compiled and the
  * first bot's module is made (which loads the interpreter's two script chunks), before either bot's source runs
  * (the page's watchdog starts there, R1.2-1, R1.3-2), then the match, which uses that module first. If the
- * interpreter cannot be had, no 'ready' is sent and runRequest gives the failure in plain words.
+ * interpreter or that module cannot be had, no 'ready' is sent and the answer is the failure in plain words; no
+ * second try is made, so a match never runs without 'ready' (R1.F1-4 (3)).
  */
 export async function handleRun(ready: () => Promise<unknown>, newModule: QuickJSFactory, req: RunRequest, post: (a: RunAnswer) => void): Promise<void> {
-  let first: BotModule | null = null;
+  let first: BotModule | null;
   try {
     await ready();
     first = await newModule();
-  } catch {
-    first = null;
+  } catch (e) {
+    post({ type: 'failed', message: `The sandbox could not run the match: ${e instanceof Error ? e.message : String(e)}` });
+    return;
   }
-  if (first) post({ type: 'ready' });
+  post({ type: 'ready' });
   const factory: QuickJSFactory = () => {
     const m = first;
     first = null;

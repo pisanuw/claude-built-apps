@@ -6,20 +6,21 @@
 import { runInNewContext } from 'node:vm';
 import { QuickJSContext } from 'quickjs-emscripten-core';
 import { describe, expect, it, vi } from 'vitest';
-import { BotSandbox, findBigIntLiteral, MAX_ANSWER_CHARS, NO_ASYNC, NO_ON_TICK, NO_ON_TICK_ASYNC, RULE_LIMITS, RULES, TOO_LONG_ERROR, TOO_LONG_THROW } from '../src/core/index.ts';
+import { ASYNC_MEMORY, BotSandbox, callsImport, type BotModule, findBigIntLiteral, MAX_ANSWER_CHARS, NO_ASYNC, NO_IMPORT, NO_ON_TICK, NO_ON_TICK_ASYNC, RULE_LIMITS, RULES, TOO_LONG_ERROR, TOO_LONG_THROW } from '../src/core/index.ts';
+import { memoryNote } from '../src/ui/app.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
 import { FREE_RUNTIME_ABORT, quietPrintErr } from '../src/worker/quickjs-factory.ts';
 import { quickjsForNode } from '../src/worker/quickjs-node.ts';
 import { bot, factory, house, play, replayOf, rng } from './helpers.ts';
 
-/** The globals a bot may reach: `onTick` (its own) and the plain JavaScript built-ins, less the ones taken out (Promise among them, D-24). */
+/** The globals a bot may reach: `onTick` (its own) and the plain JavaScript built-ins, less the ones taken out (Promise among them, D-24); `eval` is there and throws (R2.1-3). */
 const ALLOWED = [
   'AggregateError', 'Array', 'ArrayBuffer', 'Boolean', 'DataView', 'Date', 'Error', 'EvalError', 'Float16Array', 'Float32Array',
   'Float64Array', 'Function', 'Infinity', 'Int16Array', 'Int32Array', 'Int8Array', 'InternalError', 'Iterator', 'JSON', 'Map',
   'Math', 'NaN', 'Number', 'Object', 'Proxy', 'RangeError', 'ReferenceError', 'Reflect', 'RegExp', 'Set',
   'SharedArrayBuffer', 'String', 'Symbol', 'SyntaxError', 'TypeError', 'URIError', 'Uint16Array', 'Uint32Array', 'Uint8Array',
   'Uint8ClampedArray', 'WeakMap', 'WeakSet', 'decodeURI', 'decodeURIComponent', 'encodeURI', 'encodeURIComponent', 'escape',
-  'globalThis', 'isFinite', 'isNaN', 'onTick', 'parseFloat', 'parseInt', 'undefined', 'unescape',
+  'eval', 'globalThis', 'isFinite', 'isNaN', 'onTick', 'parseFloat', 'parseInt', 'undefined', 'unescape',
 ];
 
 async function sandbox(source = 'function onTick(view, api) {}', seed = 1, side: 0 | 1 = 0) {
@@ -43,7 +44,7 @@ describe('AC-10: what a bot can reach', () => {
 
   it('has no host object, timer, WeakRef, FinalizationRegistry or Math.random (S3-5 (g))', async () => {
     const sb = await sandbox();
-    const names = ['fetch', 'XMLHttpRequest', 'document', 'window', 'process', 'require', 'WebAssembly', 'setTimeout', 'setInterval', 'WeakRef', 'FinalizationRegistry', 'BigInt', 'eval', 'navigator', 'self', 'importScripts', 'postMessage', 'console'];
+    const names = ['fetch', 'XMLHttpRequest', 'document', 'window', 'process', 'require', 'WebAssembly', 'setTimeout', 'setInterval', 'WeakRef', 'FinalizationRegistry', 'BigInt', 'navigator', 'self', 'importScripts', 'postMessage', 'console'];
     expect(value(sb, `[${names.map((n) => `typeof ${n}`).join(',')}]`)).toEqual(names.map(() => 'undefined'));
     expect(value(sb, 'typeof Math.random')).toBe('undefined');
     expect(value(sb, 'try { Math.random(); "ran" } catch (e) { e.name }')).toBe('TypeError');
@@ -68,6 +69,14 @@ describe('AC-10: what a bot can reach', () => {
       '(function () {}).constructor("return 1")()',
       '(function* () {}).constructor("yield 1")',
       'Object.getPrototypeOf(function () {}).constructor("return 1")()',
+      // eval by every way of calling it (R2.1-3): the replacement is never the realm's own, so no call is a direct eval.
+      'eval("1")',
+      '(0, eval)("1")',
+      'var e = eval; e("1")',
+      'globalThis.eval("1")',
+      'eval.call(null, "1")',
+      'Reflect.apply(eval, null, ["1"])',
+      '(function () { "use strict"; return eval("1"); })()',
     ]) {
       expect(value(sb, `try { ${route}; "made code" } catch (e) { e.message }`), route).toBe('Making code from a string is not available to bots');
     }
@@ -77,6 +86,9 @@ describe('AC-10: what a bot can reach', () => {
     }
     expect(value(sb, '[Object.getPrototypeOf(async function () {}), Object.getPrototypeOf(async function* () {}), typeof Promise]')).toEqual([null, null, 'undefined']);
     expect(value(sb, '(function () {}) instanceof Function')).toBe(true);
+    // eval is shaped like the built-in: its name and length, no prototype, not a constructor, not enumerable.
+    expect(value(sb, '[eval.name, eval.length, "prototype" in eval, Object.keys(globalThis).includes("eval"), typeof eval]')).toEqual(['eval', 1, false, false, 'function']);
+    expect(value(sb, 'try { new eval("1"); "made" } catch (e) { e.name }')).toBe('TypeError');
     sb.dispose();
   });
 
@@ -84,7 +96,8 @@ describe('AC-10: what a bot can reach', () => {
     const code = '[new Date().getTime(), Date.now(), new Date().getHours(), new Date().getTimezoneOffset(), new Date(2020, 0, 1).getTime(), Date.parse("2020-01-01"), Date.parse("2020-01-01T00:00:00Z"), typeof Date(), new Date(5).getTime()]';
     const one = await sandbox();
     const two = await sandbox();
-    const want = [0, 0, 0, 0, 1577836800000, null, 1577836800000, 'string', 5];
+    // Date.parse("2020-01-01"): a date-only text is UTC, as the language reads it (D-4, carried to M2).
+    const want = [0, 0, 0, 0, 1577836800000, 1577836800000, 1577836800000, 'string', 5];
     expect(value(one, code)).toEqual(want);
     expect(value(two, code)).toEqual(want);
     expect(value(one, 'new Date().toString() === new Date(0).toUTCString()')).toBe(true);
@@ -897,10 +910,13 @@ describe('code review, milestone 1, round 3', () => {
         expect(sb.tick('{}').status).toBe('ok');
         sb.dispose();
         expect(spy).not.toHaveBeenCalled();
-        quietPrintErr(`Aborted(${FREE_RUNTIME_ABORT}, at: quickjs.c)`);
+        quietPrintErr(true, `Aborted(${FREE_RUNTIME_ABORT}, at: quickjs.c)`);
         expect(spy).not.toHaveBeenCalled();
-        quietPrintErr('something else');
+        quietPrintErr(true, 'something else');
         expect(spy).toHaveBeenCalledWith('something else');
+        // R1.F1-4 (4): for a bot that made no async function the line means a handle the host forgot, and it stays.
+        quietPrintErr(false, `Aborted(${FREE_RUNTIME_ABORT}, at: quickjs.c)`);
+        expect(spy).toHaveBeenCalledTimes(2);
       } finally {
         spy.mockRestore();
       }
@@ -941,6 +957,8 @@ describe('code review, milestone 1, round 3', () => {
         'String.raw({ raw: [1, null, undefined] }, true, {})',
         '(function () { var n = 0, o = { get length() { n++; return 2; }, 0: "a", 1: "b" }; return [String.raw({ raw: o }, "-"), n]; })()',
         '[String.raw.name, String.raw.length, Object.getOwnPropertyDescriptor(String, "raw").enumerable]',
+        // R1.F1-4 (2): a method, as the built-in is: no prototype and not a constructor.
+        '[Object.prototype.hasOwnProperty.call(String.raw, "prototype"), (function () { try { new String.raw({ raw: ["a"] }); return "made"; } catch (e) { return e.name; } })()]',
         '(function () { try { String.raw(); } catch (e) { return e.name; } })()',
         '(function () { try { String.raw({}); } catch (e) { return e.name; } })()',
         '(function () { try { String.raw({ raw: ["a", "b"] }, Symbol()); } catch (e) { return e.name; } })()',
@@ -976,5 +994,148 @@ describe('code review, milestone 1, round 3', () => {
       expect(value(sb, `(function () { var TP = Object.getPrototypeOf(Int8Array.prototype); return ${JSON.stringify(names)}.map(function (k) { return [TP[k].name, TP[k].length]; }); })()`)).toEqual(names.map((k) => [TP[k].name, TP[k].length]));
       sb.dispose();
     });
+  });
+});
+
+describe('code review, carried to milestone 2', () => {
+  const tick = async (src: string, view = '{}') => {
+    const sb = await sandbox(src);
+    const r = sb.tick(view);
+    sb.dispose();
+    return r;
+  };
+
+  describe('R1.F1-2: what a bot that uses async is told', () => {
+    it('an async callback given to a walker, an async comparison and import() each get the reason', async () => {
+      expect((await tick('function onTick(view, api) { [1, 2].forEach(async function (u) { api.move(u, 3, 3); }); }')).error?.message).toBe(`TypeError: object is not a function. ${NO_ASYNC}`);
+      expect((await tick('function onTick() { [2, 1].sort(async function (a, b) { return a - b; }); }')).error?.message).toBe(
+        `TypeError: The comparison function must be either a function or undefined. ${NO_ASYNC}`,
+      );
+      expect((await tick('function onTick() { import("fs"); }')).error?.message).toBe(`TypeError: not a function. ${NO_IMPORT}`);
+      expect((await tick('function onTick() { import ("fs"); }')).error?.message).toBe(`TypeError: not a function. ${NO_IMPORT}`);
+    });
+    it('the nearest cases keep their plain words: the same errors in a source that names neither', async () => {
+      expect((await tick('function onTick() { [1, 2].forEach(5); }')).error?.message).toBe('TypeError: number is not a function');
+      expect((await tick('function onTick() { [2, 1].sort(5); }')).error?.message).toBe('TypeError: The comparison function must be either a function or undefined');
+      expect((await tick('var o = { important: 1 }; function onTick() { o.nothing(); }')).error?.message).toBe('TypeError: not a function');
+      // Another form: a property named import is not a call of import().
+      expect((await tick('var o = { import: 1 }; function onTick() { o.import(); }')).error?.message).toBe('TypeError: not a function');
+    });
+    it('a bot that makes an async closure over fresh data on every tick and never calls it forfeits for memory, and the page says why', async () => {
+      const src = 'function onTick(view, api) { var grid = []; for (var i = 0; i < 1000; i++) grid[i] = i; var plan = async () => grid.length; var u = view.units[0]; if (u) api.move(u.id, 3, 3); }';
+      const replay = await replayOf(bot(src), house('idle'));
+      expect(replay.result).toMatchObject({ forfeit: 'a', forfeitReason: 'memory' });
+      expect(memoryNote(replay, src)).toBe(ASYNC_MEMORY);
+      // The nearest case: the same bot with a plain arrow plays to the cap, and a memory forfeit without async gets no note.
+      const plain = await replayOf(bot(src.replace('async ', '')), house('idle'));
+      expect(plain.result.reason).toBe('cap');
+      expect(memoryNote(replay, src.replace('async ', ''))).toBeNull();
+      expect(memoryNote(plain, src)).toBeNull();
+    });
+  });
+
+  describe('code review, milestone 2, round 1: R2.1-8 (5) and (6)', () => {
+    it('(6) a string replacement that is an async function, and import() with a comment before its bracket, get their words', async () => {
+      expect((await tick('function onTick() { "abc".replace("b", async function () {}); }')).error?.message).toBe(`TypeError: toPrimitive. ${NO_ASYNC}`);
+      expect((await tick('function onTick() { "abc".replace(/b/, async () => 1); }')).error?.message).toBe(`TypeError: toPrimitive. ${NO_ASYNC}`);
+      expect((await tick('function onTick() { import /* x */ ("fs"); }')).error?.message).toBe(`TypeError: not a function. ${NO_IMPORT}`);
+      expect((await tick('function onTick() { import // a comment\n ("fs"); }')).error?.message).toBe(`TypeError: not a function. ${NO_IMPORT}`);
+      // The nearest cases keep their words: the same error without async, and a property named import.
+      expect((await tick('function onTick() { "abc".replace("b", { toString: undefined, valueOf: undefined }); }')).error?.message).toBe('TypeError: toPrimitive');
+      expect((await tick('var o = { import: 1 }; function onTick() { o.import /* x */ (); }')).error?.message).toBe('TypeError: not a function');
+    });
+
+    it('(5) the memory note is for a memory forfeit only: a fuel forfeit of a source that holds async gets none', async () => {
+      const src = 'async function never() {} function onTick() { for (;;) {} }';
+      const replay = await replayOf(bot(src), house('idle'));
+      expect(replay.result).toMatchObject({ forfeit: 'a', forfeitReason: 'fuel' });
+      expect(memoryNote(replay, src)).toBeNull();
+    }, 60_000);
+
+    it('(5) the free-time abort is expected only for a source that mentions async or import(', async () => {
+      for (const [src, want] of [
+        ['function onTick() {}', 0],
+        ['async function f() {} function onTick() {}', 1],
+        ['function onTick() { if (0) import("x"); }', 1],
+      ] as const) {
+        const spy = vi.fn();
+        const module = (await factory()) as BotModule;
+        module.expectFreeAbort = spy;
+        const loaded = BotSandbox.load(module, src, { seed: 1, side: 0, info: {} });
+        if (!loaded.ok) throw new Error(JSON.stringify(loaded));
+        loaded.sandbox.dispose();
+        expect(spy, src).toHaveBeenCalledTimes(want);
+      }
+    });
+  });
+
+  describe('code review, milestone 2, round 2: R2.2-1, the import() scan is linear', () => {
+    // The pattern of 090e970, the reference for what counts as a call (its time doubled with every comment).
+    const OLD = new RegExp('(?<![\\w$.])import(?:\\s|/\\*[\\s\\S]*?\\*/|//[^\\n]*\\n)*[(]');
+    it('agrees with the old pattern on 20,000 random short sources made of import, brackets, comment marks and white space', () => {
+      const parts = ['import', '(', ')', '/*', '*/', '//', '\n', ' ', 'x', '.', '$', '/', '*', 'im', 'port'];
+      const next = rng(7);
+      for (let n = 0; n < 20_000; n++) {
+        let src = '';
+        const k = 1 + Math.floor(next() * 9);
+        for (let i = 0; i < k; i++) src += parts[Math.floor(next() * parts.length)];
+        expect(callsImport(src), JSON.stringify(src)).toBe(OLD.test(src));
+      }
+    });
+
+    it('takes time in proportion to the size, from the 64 KB cap to four times it, for the shortest repeated units, and the review\'s source holds no worker', async () => {
+      // No wall-clock limit (R2.3-7 (1)): two sizes are compared. The fastest of five runs is taken, so that one pause
+      // of the host does not decide.
+      const time = (f: () => unknown) => {
+        let best = Infinity;
+        for (let i = 0; i < 5; i++) {
+          const t0 = performance.now();
+          f();
+          best = Math.min(best, performance.now() - t0);
+        }
+        return best;
+      };
+      for (const unit of ['import/*', 'import//', 'import/**/', '/**/', 'import ', 'import/**/x']) {
+        // A practice run has no size cap, so the scan is timed beyond the 64 KB of a saved bot too.
+        const cap = unit.repeat(Math.floor(65536 / unit.length));
+        const four = unit.repeat(Math.floor(262144 / unit.length));
+        const [t64, t256] = [time(() => callsImport(cap)), time(() => callsImport(four))];
+        // Four times the size: linear time is about four times as long, quadratic sixteen times. Without the memo of
+        // the line ends, 'import//' takes about 16 times as long (R2.3-7 (3)).
+        expect(t256, unit).toBeLessThan(8 * t64 + 2);
+      }
+      // The review's hostile line: import and empty comments with no bracket, then a real bot, loaded with 12 and with
+      // 24 comments. The pattern of 090e970 doubled its time with every comment: at 24 this fails in about 0.1 s, where
+      // 40 would hold the job, since a test's time limit cannot stop a pattern match (R2.3-7 (2)).
+      const module = await factory();
+      const load = (n: number) => () => {
+        const loaded = BotSandbox.load(module, `function onTick() {}\n// import${'/**/'.repeat(n)}x\n`, { seed: 1, side: 0, info: {} });
+        if (!loaded.ok) throw new Error(JSON.stringify(loaded));
+        loaded.sandbox.dispose();
+      };
+      const [t12, t24] = [time(load(12)), time(load(24))];
+      expect(t24).toBeLessThan(4 * t12 + 5);
+      expect(callsImport(`import${'/**/'.repeat(40)}(`)).toBe(true);
+    });
+  });
+
+  describe('D-4: a date-only text is UTC, as the language reads it, in every host zone', () => {
+    const code = '[Date.parse("2020-01-01"), new Date("2020-01").getTime(), new Date("+002020-01-01").getTime(), Date.parse("2020"), new Date(String(new Date(0))).getTime(), Date.parse("2020-1-1"), Date.parse("2020-01-01 "), Date.parse("2020-01-0"), Date.parse("12020-01-01")]';
+    const want = [1577836800000, 1577836800000, 1577836800000, 1577836800000, 0, null, null, null, null];
+    const before = process.env.TZ;
+    for (const tz of ['UTC', 'Asia/Tokyo', 'America/Los_Angeles']) {
+      it(`under TZ=${tz}`, async () => {
+        process.env.TZ = tz;
+        try {
+          const l = BotSandbox.load(await quickjsForNode()(), 'function onTick() {}', { seed: 1, side: 0, info: {} });
+          if (!l.ok) throw new Error(JSON.stringify(l));
+          expect(value(l.sandbox, code)).toEqual(want);
+          l.sandbox.dispose();
+        } finally {
+          if (before === undefined) delete process.env.TZ;
+          else process.env.TZ = before;
+        }
+      });
+    }
   });
 });

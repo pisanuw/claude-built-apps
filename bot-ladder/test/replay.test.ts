@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { houseBot, replayHash, replayText, resimulate, RULES, rulesSha256, sha256, SNAPSHOT_EVERY, stateHash, type Replay } from '../src/core/index.ts';
+import { resultLines } from '../src/ui/app.ts';
 import { SPAMMER } from './fixtures/spammer.ts';
 import { bot, house, replayOf } from './helpers.ts';
 
@@ -148,5 +149,43 @@ describe('code review, milestone 1, round 1', () => {
       expect(resimulate({ ...good, ticks: [bad as never, ...good.ticks] })).toMatchObject({ ok: false, reason: 'format' });
     }
     expect(resimulate(good).ok).toBe(true);
+  });
+
+  it('R1.3-7: a replay without the fields the page reads answers "format", and resultLines never sees it', async () => {
+    const good = await replayOf(bot('function onTick(view, api) { api.log("hi"); }'), house('idle'), 'open-field', 2);
+    const drop = (path: string[]) => {
+      const c = JSON.parse(JSON.stringify(good));
+      let o = c;
+      for (const k of path.slice(0, -1)) o = o[k];
+      delete o[path[path.length - 1]];
+      return c;
+    };
+    const set = (path: string[], v: unknown) => {
+      const c = JSON.parse(JSON.stringify(good));
+      let o = c;
+      for (const k of path.slice(0, -1)) o = o[k];
+      o[path[path.length - 1]] = v;
+      return c;
+    };
+    // The review's case: a, b, result.overBudget and result.errors deleted.
+    const review = drop(['a']);
+    delete review.b;
+    delete review.result.overBudget;
+    delete review.result.errors;
+    expect(resimulate(review)).toMatchObject({ ok: false, reason: 'format' });
+    for (const bad of [
+      drop(['a']), drop(['b']), drop(['result', 'overBudget']), drop(['result', 'errors']), drop(['result', 'finalStateHash']), drop(['rulesSha256']),
+      set(['a', 'name'], 5), set(['b', 'house'], 7), set(['result', 'overBudget'], [0]), set(['result', 'errors'], ['0', 0]),
+      set(['logs'], 'x'), set(['logs'], [[1, 'c', 'x']]), set(['errors'], [[1, 'a', 'x', 'y']]), set(['logCut'], [true]),
+    ]) {
+      expect(resimulate(bad), JSON.stringify(bad).slice(0, 80)).toMatchObject({ ok: false, reason: 'format' });
+    }
+    // The nearest cases that held: the true replay, and one without the optional practice fields (a ladder replay).
+    expect(resimulate(good).ok).toBe(true);
+    const ladder = drop(['logs']);
+    delete ladder.errors;
+    delete ladder.logCut;
+    expect(resimulate(ladder).ok).toBe(true);
+    expect(resultLines(good).length).toBeGreaterThan(0);
   });
 });

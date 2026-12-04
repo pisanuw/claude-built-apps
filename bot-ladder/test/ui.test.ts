@@ -323,6 +323,9 @@ describe('AC-9, AC-11 to AC-13: the home page', () => {
     const { $, root } = page();
     expect($<HTMLTextAreaElement>('#bot-source').value).toBe(STARTER_BOT);
     expect(STARTER_BOT).toMatch(/function onTick\(view, api\)/);
+    // The owner's directive (2026-12-02): the starter points at what a visitor can reach, and names no file they cannot open.
+    expect(STARTER_BOT).not.toMatch(/\w+\.json/);
+    expect(STARTER_BOT.split('\n')[2]).toBe('// The rules page, /docs, comes in a later version; each api call is explained below.');
     // Every api call is explained in the comment just above it (or beside it, for the ideas at the end).
     const lines = STARTER_BOT.split('\n');
     for (const name of ['move', 'attack', 'attackMove', 'mine', 'build', 'train', 'random', 'log']) {
@@ -368,7 +371,7 @@ describe('AC-9, AC-11 to AC-13: the home page', () => {
     $<HTMLSelectElement>('#opponent').value = 'idle';
     await app.run();
     expect([...$('#bot-console').children].map((li) => [li.textContent, li.className])).toEqual([
-      ['Tick 0: tick 0', 'console-log'],
+      ['Tick 0: tick 0', 'console-log console-now'],
       ['Tick 1: tick 1', 'console-log'],
       ['Tick 1: Error: late (line 3)', 'console-error'],
     ]);
@@ -653,17 +656,18 @@ describe('the worker runner and the worker code', () => {
       expect(order.filter((o) => o === 'module')).toHaveLength(2);
       expect(order[order.length - 1]).toBe('replay');
 
-      // The first module cannot be made (a chunk that does not load): no 'ready', and the failure in plain words.
+      // The first module cannot be made (a chunk that does not load): no 'ready', no second try, and the failure in
+      // plain words, even when a second try would work (R1.F1-4 (3)).
       const noChunk: RunAnswer[] = [];
       let tries = 0;
       const chunkFails: typeof factory = () => (tries++ === 0 ? Promise.reject(new Error('Failed to fetch dynamically imported module')) : factory());
       await handleRun(async () => {}, chunkFails, req, (a) => noChunk.push(a));
-      expect(noChunk.some((a) => a.type === 'ready')).toBe(false);
-      expect(noChunk[noChunk.length - 1].type).toBe('replay');
+      expect(noChunk).toEqual([{ type: 'failed', message: 'The sandbox could not run the match: Failed to fetch dynamically imported module' }]);
+      expect(tries).toBe(1);
 
       const posted: RunAnswer[] = [];
       const broken: typeof factory = () => Promise.reject(new Error('The interpreter could not be loaded (HTTP 404).'));
-      await handleRun(() => Promise.reject(new Error('no')), broken, req, (a) => posted.push(a));
+      await handleRun(() => Promise.reject(new Error('The interpreter could not be loaded (HTTP 404).')), broken, req, (a) => posted.push(a));
       expect(posted).toEqual([{ type: 'failed', message: 'The sandbox could not run the match: The interpreter could not be loaded (HTTP 404).' }]);
     });
   });

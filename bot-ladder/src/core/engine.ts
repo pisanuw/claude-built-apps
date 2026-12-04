@@ -149,13 +149,15 @@ const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInt
 
 /**
  * Ids: the ore nodes are 1 to N, and each side numbers its own units and buildings in a range of its
- * own, side A from 1,000 and side B from 100,000, in steps of one. A bot's own new ids say nothing of
- * what the hidden enemy made (AC-4, R1.2-5), and both sides' ids take both parities, so a bot that
- * splits roles by `id % 2` plays the same on either side (R1.3-5). A side holds at most
- * rules.maxUnitsPerPlayer units, far fewer than the 99,000 ids of side A's range.
+ * own, side A from 1,000 and side B from 361,360, in steps of one. A bot's own new ids say nothing of
+ * what the hidden enemy made (AC-4, R1.2-5), and a bot that splits roles by `id % n` plays the same on
+ * either side for every n up to 15 (R1.3-5, R1.F1-4 (1)). A side makes far fewer than the 360,360 ids
+ * of side A's range: each id is a unit or a building, each paid for in ore.
  */
 export const FIRST_ENTITY_ID = 1000;
-export const FIRST_ENTITY_IDS: readonly [number, number] = [FIRST_ENTITY_ID, 100_000];
+/** Side B starts 360,360 (the least common multiple of 1 to 15) after side A, so `id % n` agrees on both sides for every n up to 15 (R1.F1-4 (1)). */
+export const SIDE_B_OFFSET = 360_360;
+export const FIRST_ENTITY_IDS: readonly [number, number] = [FIRST_ENTITY_ID, FIRST_ENTITY_ID + SIDE_B_OFFSET];
 
 /** The next id for an entity of `side`. */
 export function takeId(state: GameState, side: Side): number {
@@ -289,6 +291,28 @@ function staticFree(state: GameState, p: Point): boolean {
   return inMap(state, p.x, p.y) && gridsOf(state).blocked[p.y * state.map.width + p.x] === 0;
 }
 
+/**
+ * True when, as far as `side` knows, nothing stands still on the cell: no wall, none of its own buildings, no
+ * enemy building it sees, no ore node it remembers (R1.3-4). A build order is checked against this, not against
+ * the true grid, so a dropped order tells the bot nothing it could not see; work() ends the order when the
+ * worker arrives and finds the cell taken.
+ */
+function knownFree(state: GameState, side: Side, x: number, y: number): boolean {
+  if (!inMap(state, x, y) || state.map.walls[y * state.map.width + x]) return false;
+  for (const e of state.entities) {
+    if (isUnitType(e.type) || e.x !== x || e.y !== y) continue;
+    if (e.side === side || sees(state, side, e)) return false;
+  }
+  for (const m of state.memory[side]) if (m.x === x && m.y === y) return false;
+  return true;
+}
+
+/** The node as `side` remembers it (seen now, or last seen), or undefined. */
+function rememberedNode(state: GameState, side: Side, id: number): RememberedNode | undefined {
+  for (const m of state.memory[side]) if (m.id === id) return m;
+  return undefined;
+}
+
 function occupant(state: GameState, x: number, y: number): Entity | undefined {
   if (!inMap(state, x, y)) return undefined;
   const id = occGrid(state)[y * state.map.width + x];
@@ -407,8 +431,10 @@ export function checkCommand(state: GameState, side: Side, raw: unknown): CheckR
     const e = ownUnit(state, side, raw[1], name, ['worker']);
     if (isCheck(e)) return e;
     if (!isInt(raw[2])) return drop('bad_arg', name);
-    const n = findNode(state, raw[2]);
-    if (!n || !state.memory[side].some((m) => m.id === n.id)) return drop('bad_target', name);
+    // Checked against what the side remembers, not the true list (R1.3-4): a node emptied out of sight is still
+    // a target; the worker walks to it and the order ends when the side sees it is gone (movementGoals).
+    const n = rememberedNode(state, side, raw[2]);
+    if (!n) return drop('bad_target', name);
     return { ok: true, key: e.id, cmd: ['mine', e.id, n.id] };
   }
   if (name === 'build') {
@@ -421,7 +447,7 @@ export function checkCommand(state: GameState, side: Side, raw: unknown): CheckR
     const there = occupant(state, x, y);
     const resuming = there && there.side === side && there.type === 'barracks' && !isFinished(there);
     if (!resuming) {
-      if (!staticFree(state, { x, y })) return drop('blocked', name);
+      if (!knownFree(state, side, x, y)) return drop('blocked', name);
       if (state.ore[side] < (RULES.buildings.barracks.cost as number)) return drop('no_ore', name);
     }
     return { ok: true, key: e.id, cmd: ['build', e.id, 'barracks', x, y] };
@@ -750,8 +776,14 @@ function movementGoals(state: GameState, e: Entity): Point[] | null {
           e.phase = 2;
           return movementGoals(state, e);
         }
-        e.order = { t: 'idle' };
-        return null;
+        // Gone, but the side may not know yet: walk to where it remembers the node (R1.3-4). Its memory drops the
+        // node once the cell is seen, and then the order ends.
+        const m = rememberedNode(state, e.side, o.node);
+        if (!m) {
+          e.order = { t: 'idle' };
+          return null;
+        }
+        return ringGoals(state, m);
       }
       if (cheb(e, n) <= 1) return null;
       e.phase = 0;
@@ -829,7 +861,8 @@ function work(state: GameState): void {
           state.ore[e.side] += e.carry;
           e.carry = 0;
           e.phase = 0;
-          if (!findNode(state, o.node)) e.order = { t: 'idle' };
+          // The worker goes back for more while its side still remembers the node (R1.3-4).
+          if (!rememberedNode(state, e.side, o.node)) e.order = { t: 'idle' };
         }
         continue;
       }

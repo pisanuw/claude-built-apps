@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BUILDING_TYPES, RULES, UNIT_TYPES } from '../src/core/rules.ts';
+import { BotSandbox, NO_ASYNC, NO_ON_TICK_ASYNC } from '../src/core/sandbox.ts';
+import { factory } from './helpers.ts';
 
 const file = JSON.parse(fs.readFileSync('src/core/rules.json', 'utf8'));
 const posInt = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v > 0;
@@ -49,5 +51,46 @@ describe('AC-1: rules.json', () => {
 
   it('keeps the round cap and the cross-ladder budget out (they belong in limits.json, milestone 4)', () => {
     for (const k of Object.keys(file)) expect(k, k).not.toMatch(/^(round|matchesPer|daily|crossLadder|ladder)/i);
+  });
+});
+
+describe('AC-91: the answers say what is not available, and a bot that uses each gets the words of AC-10', () => {
+  const load = async (src: string) => BotSandbox.load(await factory(), src, { seed: 1, side: 0, info: {} });
+
+  it('BigInt numbers: the answer, and a bot that uses one is refused at load with its line', async () => {
+    expect(file.answers.bigint).toMatch(/BigInt numbers \(like 10n\) are not available to bots/);
+    expect(await load('function onTick() {\n  var x = 10n;\n}')).toEqual({ ok: false, status: 'bigint', error: { message: 'BigInt numbers (like 10n) are not available to bots.', line: 2 } });
+  });
+
+  it('making code from a string: the answer names eval, Function and the constructor of generators, and each throws the message', async () => {
+    expect(file.answers.codeFromString).toMatch(/Making code from a string is not available to bots/);
+    for (const w of ['eval', 'Function', 'generators']) expect(file.answers.codeFromString).toContain(w);
+    // The answer quotes the exact words a bot gets, and each of the three gets them (R2.1-3, AC-91).
+    expect(file.answers.codeFromString).toContain('"Making code from a string is not available to bots"');
+    for (const call of ['eval("1")', 'Function("return 1")()', '(function* () {}).constructor("yield 1")', 'new Function("x")']) {
+      const l = await load(`function onTick() { ${call}; }`);
+      if (!l.ok) throw new Error(JSON.stringify(l));
+      expect(l.sandbox.tick('{}').error?.message, call).toBe('TypeError: Making code from a string is not available to bots');
+      l.sandbox.dispose();
+    }
+  });
+
+  it('Promise, async functions, await and import(): the answer, and each use gets the words of AC-10', async () => {
+    for (const w of ['Promise', 'async functions', 'await', 'import()', 'not available to bots', 'runs out of memory']) expect(file.answers.async).toContain(w);
+    expect(await load('async function onTick(view, api) {}')).toEqual({ ok: false, status: 'error', error: { message: NO_ON_TICK_ASYNC, line: null } });
+    const l = await load('async function f() {} function onTick() { if (typeof Promise !== "undefined") throw 1; f(); }');
+    if (!l.ok) throw new Error(JSON.stringify(l));
+    expect(l.sandbox.tick('{}').error?.message).toBe(`TypeError: not a function. ${NO_ASYNC}`);
+    l.sandbox.dispose();
+    const i = await load('// async later\nfunction onTick() { import("fs"); }');
+    if (!i.ok) throw new Error(JSON.stringify(i));
+    expect(i.sandbox.tick('{}').error?.message).toBe(`TypeError: not a function. ${NO_ASYNC}`);
+    i.sandbox.dispose();
+  });
+
+  it('the fuel answer says a tick gets between one and two units, and what array methods cost; the hidden-orders answer is there', () => {
+    expect(file.answers.fuel).toMatch(/between one and two units/);
+    expect(file.answers.fuel).toMatch(/spend fuel for every element/);
+    expect(file.answers.hiddenOrders).toMatch(/what the bot knows/);
   });
 });

@@ -100,9 +100,26 @@ function applyForfeit(s: GameState, r: MatchResult): void {
   else if (SIDE_NAMES.includes(r.forfeit)) forfeit(s, SIDE_NAMES.indexOf(r.forfeit) as Side, why);
 }
 
+const isPair = (p: unknown): boolean => Array.isArray(p) && p.length === 2 && Number.isInteger(p[0]) && Number.isInteger(p[1]);
+const isBotRef = (b: unknown): boolean => {
+  const r = b as BotRef;
+  return !!r && typeof r === 'object' && typeof r.name === 'string' && (r.house === null || typeof r.house === 'string') && typeof r.sha256 === 'string';
+};
+
+/**
+ * Everything the page reads from a replay (R1.3-7): the two bots, the result with its counts, and, when present,
+ * the practice fields as lists. A saved replay comes back from the database, so it is checked like any input.
+ */
 function isReplay(v: unknown): v is Replay {
   const r = v as Replay;
-  return !!r && typeof r === 'object' && r.v === 1 && typeof r.mapId === 'string' && Number.isInteger(r.seed) && Array.isArray(r.ticks) && !!r.result && Number.isInteger(r.result.ticks);
+  if (!r || typeof r !== 'object' || r.v !== 1 || typeof r.mapId !== 'string' || !Number.isInteger(r.seed) || !Array.isArray(r.ticks)) return false;
+  if (!isBotRef(r.a) || !isBotRef(r.b) || typeof r.rulesSha256 !== 'string') return false;
+  const res = r.result;
+  if (!res || typeof res !== 'object' || !Number.isInteger(res.ticks) || !isPair(res.overBudget) || !isPair(res.errors) || typeof res.finalStateHash !== 'string') return false;
+  if (r.logs !== undefined && !(Array.isArray(r.logs) && r.logs.every((l) => Array.isArray(l) && Number.isInteger(l[0]) && (l[1] === 'a' || l[1] === 'b') && typeof l[2] === 'string'))) return false;
+  if (r.errors !== undefined && !(Array.isArray(r.errors) && r.errors.every((l) => Array.isArray(l) && Number.isInteger(l[0]) && (l[1] === 'a' || l[1] === 'b') && typeof l[2] === 'string' && (l[3] === null || Number.isInteger(l[3]))))) return false;
+  if (r.logCut !== undefined && !(Array.isArray(r.logCut) && r.logCut.length === 2 && r.logCut.every((c) => typeof c === 'boolean'))) return false;
+  return true;
 }
 
 /**

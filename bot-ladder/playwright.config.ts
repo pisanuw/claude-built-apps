@@ -6,7 +6,8 @@ import { defineConfig, devices } from '@playwright/test';
 //   AC-13, AC-17, AC-20, AC-29);
 // - "live-build": a build with the production values of deploy/target.yml,
 //   every request recorded and the outside ones answered by stubs (AC-24's
-//   sign-in, mocked, and AC-28's hosts).
+//   sign-in, mocked, AC-28's hosts, and AC-34's two people, the Data API
+//   answered by a real Postgres in PGlite, test/pglite-rest.ts).
 const ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE';
 const LIVE_ENV = `VITE_SUPABASE_URL=https://auth.hintwise.org VITE_SUPABASE_ANON_KEY=${ANON_KEY}`;
@@ -14,7 +15,9 @@ const LIVE_ENV = `VITE_SUPABASE_URL=https://auth.hintwise.org VITE_SUPABASE_ANON
 // Ports of their own for a run beside another session's: BL_PREVIEW_PORT and BL_LIVE_PORT.
 const PREVIEW = Number(process.env.BL_PREVIEW_PORT ?? 4183);
 const LIVE = Number(process.env.BL_LIVE_PORT ?? 4184);
-const LIVE_SPECS = /(^|[\\/])(hosts|signin)\.spec\.ts$/;
+const LIVE_SPECS = /(^|[\\/])(hosts|signin|accounts)\.spec\.ts$/;
+/** The steps AC-92 runs in all three engines. */
+const RECURSION = /deep recursion/;
 
 export default defineConfig({
   testDir: 'e2e',
@@ -22,6 +25,9 @@ export default defineConfig({
   use: { actionTimeout: 20_000, ...devices['Desktop Chrome'] },
   projects: [
     { name: 'preview', testIgnore: LIVE_SPECS, use: { baseURL: `http://localhost:${PREVIEW}` } },
+    // AC-92: the recursion step in Firefox and WebKit too, whose workers have stacks of their own (rules.json maxStackBytes).
+    { name: 'firefox', testMatch: /walkthrough\.spec\.ts$/, grep: RECURSION, use: { ...devices['Desktop Firefox'], baseURL: `http://localhost:${PREVIEW}` } },
+    { name: 'webkit', testMatch: /walkthrough\.spec\.ts$/, grep: RECURSION, use: { ...devices['Desktop Safari'], baseURL: `http://localhost:${PREVIEW}` } },
     { name: 'live-build', testMatch: LIVE_SPECS, use: { baseURL: `http://localhost:${LIVE}` } },
   ],
   webServer: [

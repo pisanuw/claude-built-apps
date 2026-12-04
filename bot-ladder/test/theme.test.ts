@@ -127,7 +127,7 @@ describe('the light and dark mode switch', () => {
     });
     it('the button is at the right of the header, before the sign-in controls', () => {
       const header = document.querySelector('header.top-bar')!;
-      expect([...header.children].map((c) => c.tagName.toLowerCase() + (c.id ? `#${c.id}` : ''))).toEqual(['h1', 'hw-theme-toggle', 'div#signin']);
+      expect([...header.children].map((c) => c.tagName.toLowerCase() + (c.id ? `#${c.id}` : ''))).toEqual(['h1', 'nav', 'hw-theme-toggle', 'div#signin']);
       expect(css).toMatch(/\.top-bar h1 \{[^}]*margin-right: auto/);
     });
     it('every token the viewer reads is defined in both themes', () => {
