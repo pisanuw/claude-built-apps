@@ -34,13 +34,6 @@ export const NO_BOTS = 'No bots yet. Write one on the home page and press Save.'
 export const NO_REPLAYS = 'No saved replays yet. After a match, press Save replay.';
 /** After "Not now" on the display-name form (R2.F1-4 (3)). */
 export const NAME_LATER = 'Not saved. Save asks for a display name again.';
-/** The Web Lock under which one tab takes the "save after sign-in" mark (R2.F1-3). */
-export const SAVE_MARK_LOCK = 'bot-ladder.save-after-sign-in';
-
-/** The part of the Web Locks API the page uses (navigator.locks; null where the browser has none). */
-export interface Locks {
-  request<T>(name: string, options: { ifAvailable: true }, callback: (lock: unknown) => T | Promise<T>): Promise<T>;
-}
 
 /**
  * Opens the top bar's email form for "Email code" under Save (AC-38). It waits for the click that asked to finish:
@@ -69,8 +62,6 @@ export interface SaveFlowDeps {
   botGone: (bot: { id: string; name: string }) => void;
   signInWithGoogle: () => void;
   openEmailCode: () => void;
-  /** Web Locks, so that one tab takes the save-after-sign-in mark (R2.F1-3); null: the mark is taken without a lock. */
-  locks?: Locks | null;
 }
 
 /** Save (AC-30, AC-31, AC-32, AC-38) and "Save replay" (AC-35). */
@@ -210,23 +201,13 @@ export class SaveFlow {
     this.era++;
     this.settleName?.(false);
     this.d.area.replaceChildren();
-    if (!this.d.person() || !pendingSave(this.d.storage)) return null;
-    const locks = this.d.locks;
-    if (!locks) {
+    // The tab that hears the sign-in with the mark set takes it at once and saves, as at 1708872 (D-65: the Web Lock
+    // of D-58 is taken out; a second tab that still sees the mark may save too, R2.F1-3, carried to milestone 5).
+    if (this.d.person() && pendingSave(this.d.storage)) {
       markPendingSave(this.d.storage, false);
       return this.save();
     }
-    // Two tabs hear one sign-in (the email's link opens a second), and storage can show the other tab's change a
-    // moment late. So the mark is taken under a lock held for the whole save: a tab that finds the lock held answers
-    // false and saves nothing; one that gets it later reads the mark after the first save cleared it (R2.F1-3).
-    const era = this.era;
-    return locks
-      .request(SAVE_MARK_LOCK, { ifAvailable: true }, (lock) => {
-        if (!lock || era !== this.era || !pendingSave(this.d.storage)) return false;
-        markPendingSave(this.d.storage, false);
-        return this.save();
-      })
-      .catch(() => false);
+    return null;
   }
 
   /** Under the viewer, signed in: "Save replay" with a label (AC-35). */

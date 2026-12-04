@@ -12,7 +12,7 @@ import { ASYNC_MEMORY, ASYNC_WORD } from '../core/sandbox.ts';
 import { sha256 } from '../core/sha256.ts';
 import type { BotStore } from '../lib/store.ts';
 import type { RunResult } from '../worker/protocol.ts';
-import { mountMyBots, mountVersionPage, SaveFlow, type Locks, type Person } from './account.ts';
+import { mountMyBots, mountVersionPage, SaveFlow, type Person } from './account.ts';
 import { BotConsole } from './console.ts';
 import { clearAside, clearDraft, defaultStore, markOffered, markPendingSave, pendingSave, readAside, readDraft, setAside, writeDraft, type KeyStore } from './draft.ts';
 import type { RunHandle, RunMatch } from './runner.ts';
@@ -46,8 +46,6 @@ export interface AppDeps extends Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelR
    * (R2.F1-1). Default: the document is visible.
    */
   visible?: () => boolean;
-  /** Web Locks (default navigator.locks, or null where there are none), for the save-after-sign-in mark (R2.F1-3). */
-  locks?: Locks | null;
 }
 
 export interface App {
@@ -154,7 +152,6 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const storage = deps.storage === undefined ? defaultStore() : deps.storage;
   const confirmFn = deps.confirm ?? ((t: string) => window.confirm(t));
   const canAsk = deps.visible ?? (() => document.visibilityState === 'visible');
-  const locks = deps.locks !== undefined ? deps.locks : ((globalThis.navigator as { locks?: Locks } | undefined)?.locks ?? null);
   const loc = deps.location ?? window.location;
 
   const signin = el('div', { id: 'signin', class: 'signin-slot', role: 'region', 'aria-label': 'Account' });
@@ -407,7 +404,6 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       },
       signInWithGoogle: () => account.signInWithGoogle(),
       openEmailCode: () => account.openEmailCode(),
-      locks,
     });
     saveBtn.addEventListener('click', () => void save?.save());
     let known = false;
@@ -485,14 +481,16 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       // Only the tab whose text the stored draft holds sets it aside and writes the starter; another tab, with older
       // text of the same person, shows the starter and writes nothing, so it does not replace the newer text (R2.3-4).
       // R2.F1-2: a tab whose text is not the stored draft gives way only when the stored draft is itself unsaved text
-      // of the same person, or the slot already holds text of theirs; otherwise (another tab reset, opened a version
-      // or saved) its own unsaved text is set aside.
+      // of the same person, or the slot already holds text of theirs set aside at this sign-out; otherwise (another
+      // tab reset, opened a version or saved) its own unsaved text is set aside. A slot already offered is older than
+      // this sign-out (Cancel leaves it waiting, D-57), so it gives way, as the line says (R2.F2-2).
       if (draftOwner !== null && draftOwner !== now) {
         const stored = readDraft(storage);
         const mine = stored?.source === editor.value;
         const newer = !mine && stored !== null && stored.owner === draftOwner && ((stored.source !== STARTER_BOT && sha256(stored.source) !== (stored.loaded ?? null)) || (!stored.bot && stored.name !== ''));
         const keep = unsaved() || (!openBot && botName.value !== '');
-        if (keep && (mine || (!newer && readAside(storage)?.owner !== draftOwner))) setAside(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner, loaded: loadedSha });
+        const slot = readAside(storage);
+        if (keep && (mine || (!newer && (slot?.owner !== draftOwner || slot.offered === true)))) setAside(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner, loaded: loadedSha });
         putInEditor(STARTER_BOT, null, '', null, STARTER_SHA, mine);
       }
       /** The same person's kept text waits for the answer of a save pressed signed out (R2.3-1). */
@@ -530,8 +528,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
           const aside = readAside(storage);
           if (aside?.owner !== now) return;
           // Saved, and the editor still holds what was saved: ask, in words that name both texts. Otherwise (refused,
-          // no display name, the text changed meanwhile, or another tab took the save) nothing is asked and the kept
-          // text stays, offered by a line.
+          // no display name, or the text changed meanwhile) nothing is asked and the kept text stays, offered by a line.
           if (ok && !unsaved()) askKept(SAVED_ASIDE_CONFIRM, aside, now);
           else offerKept();
         });
