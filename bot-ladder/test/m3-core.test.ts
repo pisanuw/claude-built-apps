@@ -649,21 +649,27 @@ describe('PManager\'s ruling of 2026-12-03T23:47Z: R3a.3-1, R3a.3-2, the classes
     expect((await ticked(LIT, 're0.test("ab")', 20)).status).toBe('ok');
   });
   const BIG = (n: number) => `var t = "a"; for (var i = 0; i < ${n}; i++) t = t + t; t.charCodeAt(0); var re = /a/g;`;
-  const R32: [string, string, string][] = [
+  // The fourth field: the status each tick must end with ('fuel' when absent, 'any' for either).
+  const R32: [string, string, string, ('fuel' | 'ok' | 'any')?][] = [
     ['a compile to (a+)\\1x from lastIndex\'s valueOf, g', BIG(16), 're.compile("a", "g"); re.lastIndex = { valueOf() { re.compile("(a+)\\\\1x", "g"); return 0; } }; re.test(t)'],
     ['the same without g (exec reads lastIndex for it too)', BIG(14), 're.compile("a"); re.lastIndex = { valueOf() { re.compile("(a+)\\\\1x"); return 0; } }; re.test(t)'],
-    ['a lastIndex that cannot be written, g: the compile is seen after the call', `${BIG(16)} var fr = /a/g; Object.defineProperty(fr, "lastIndex", { value: { valueOf() { try { fr.compile("(a+)\\\\1x", "g"); } catch (e) {} return 0; } }, writable: false });`, 'try { fr.test(t); } catch (e) {}'],
-    ['the same without g', `${BIG(14)} var fr = /a/; Object.defineProperty(fr, "lastIndex", { value: { valueOf() { try { fr.compile("(a+)\\\\1x"); } catch (e) {} return 0; } }, writable: false });`, 'try { fr.test(t); } catch (e) {}'],
+    // R3a.F1-2: a valueOf that compiles on its second call only, the native exec's, not the wrapper's ToLength. The
+    // compile is refused (a lastIndex that cannot be written), so the program the exec runs is the one charged.
+    ['a lastIndex that cannot be written, g: a compile from the native exec\'s valueOf is refused', `${BIG(16)} var n = 0, fr = /a/g; Object.defineProperty(fr, "lastIndex", { value: { valueOf() { if (n++ % 2 === 1) { try { fr.compile("(a+)\\\\1x", "g"); } catch (e) {} } return 0; } }, writable: false });`, 'try { fr.compile("a", "g"); } catch (e) {} try { fr.test(t); } catch (e) {}', 'any'],
+    ['the same without g', `${BIG(14)} var n = 0, fr = /a/; Object.defineProperty(fr, "lastIndex", { value: { valueOf() { if (n++ % 2 === 1) { try { fr.compile("(a+)\\\\1x"); } catch (e) {} } return 0; } }, writable: false });`, 'try { fr.compile("a"); } catch (e) {} try { fr.test(t); } catch (e) {}', 'any'],
+    ['the same at 2^16 without g', `${BIG(16)} var n = 0, fr = /a/; Object.defineProperty(fr, "lastIndex", { value: { valueOf() { if (n++ % 2 === 1) { try { fr.compile("(a+)\\\\1x"); } catch (e) {} } return 0; } }, writable: false });`, 'try { fr.test(t); } catch (e) {}', 'any'],
     ['control: /(a+)\\1x/g, lastIndex 0', `${BIG(17)} var ctl = /(a+)\\1x/g;`, 'ctl.lastIndex = 0; ctl.test(t)'],
   ];
-  for (const [name, setup, call] of R32) {
-    it(`R3a.3-2: ${name}: "fuel" in one call, stopped before the engine compares`, async () => {
+  for (const [name, setup, call, want = 'fuel'] of R32) {
+    it(`R3a.3-2: ${name}: ${want === 'any' ? 'no heavy work' : '"fuel" in one call'}, stopped before the engine compares`, async () => {
       const l = BotSandbox.load(await factory(), `${setup}\nfunction onTick(v, api) { ${call}; }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000 } });
       if (!l.ok) throw new Error(JSON.stringify(l));
       let fastest = Infinity;
       for (let i = 0; i < 3; i++) {
         const t = performance.now();
-        expect(l.sandbox.tick('{}').status).toBe('fuel');
+        const st = l.sandbox.tick('{}').status;
+        if (want === 'any') expect(['ok', 'fuel']).toContain(st);
+        else expect(st).toBe(want);
         fastest = Math.min(fastest, performance.now() - t);
       }
       l.sandbox.dispose();
@@ -675,6 +681,40 @@ describe('PManager\'s ruling of 2026-12-03T23:47Z: R3a.3-1, R3a.3-2, the classes
   }
   it('R3a.3-2: the nearest case: an ordinary valueOf on lastIndex is run once, and a RegExp without g or y keeps its value', async () => {
     expect(await valueOf('(function () { var n = 0, r = /a/, o = { valueOf: function () { n++; return 5; } }; r.lastIndex = o; r.exec("aa"); var g = /a/g; g.lastIndex = { valueOf: function () { n++; return 1; } }; var m = g.exec("aaa"); return [n, r.lastIndex === o, m.index, g.lastIndex]; })()')).toEqual([2, true, 1, 2]);
+  });
+  it('R3a.F1-2: compile on a RegExp whose lastIndex cannot be written throws the language\'s TypeError, and the program stays', async () => {
+    const code = '(function () { var r = /a/; Object.defineProperty(r, "lastIndex", { value: 0, writable: false }); try { r.compile("b"); return "no throw"; } catch (e) { return e.name; } })()';
+    expect(await valueOf(code)).toBe(new Function(`return ${code}`)());
+    expect(await valueOf('(function () { var r = /a/; Object.defineProperty(r, "lastIndex", { value: 0, writable: false }); try { r.compile("b"); } catch (e) {} return [r.source, r.test("a")]; })()')).toEqual(['a', true]);
+  });
+  // R3a.F1-1: a backreference repeated by a quantifier, or written many times, compares its width each time.
+  const REPEATED: [string, string, number][] = [
+    ['(.{3000})(?:(?=\\1)){10000}b', '', 2000],
+    ['(.{3000})(?:(?=\\1)x|){5000}', '', 2000],
+    ['(.{3000})' + '(?=\\1)'.repeat(6000) + 'b', '', 2000],
+  ];
+  for (const [src, , load] of REPEATED) {
+    for (const [flags, call] of [['y', 're.lastIndex = 0; re.exec(t)'], ['y', 're.lastIndex = 0; re.test(t)'], ['y', 't.split(re)'], ['g', 't.replace(re, "")'], ['g', 't.match(re)']] as const) {
+      it(`R3a.F1-1: ${src.length > 60 ? src.slice(0, 40) + '... (' + src.length + ' characters)' : src} with ${flags} on 6,010 characters: ${call.replace('re.lastIndex = 0; ', '')} ends "fuel" in one call, before the engine compares`, async () => {
+        const l = BotSandbox.load(await factory(), `var t = "a".repeat(6010), re = new RegExp(${JSON.stringify(src)}, "${flags}"); re.test(""); t.charCodeAt(0);\nfunction onTick(v, api) { ${call}; }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: load } });
+        if (!l.ok) throw new Error(JSON.stringify(l));
+        let fastest = Infinity;
+        for (let i = 0; i < 2; i++) {
+          const t0 = performance.now();
+          expect(l.sandbox.tick('{}').status).toBe('fuel');
+          fastest = Math.min(fastest, performance.now() - t0);
+        }
+        l.sandbox.dispose();
+        // At 8f44594 the first row's tick ended "ok" after 50 to 88 ms (Reviewer's R3a.F1-1).
+        expect(fastest).toBeLessThan(40);
+      }, 30_000);
+    }
+  }
+  it('R3a.F1-1: the nearest legal forms stay cheap: (\\d)\\1 and (\\d)\\1{2} on view-like text of 400 characters, four calls a tick', async () => {
+    const view = JSON.stringify('{"id":12,"type":"worker","x":31,"y":17,"hp":40},'.repeat(10).slice(0, 400));
+    expect((await ticked(`var t = ${view};`, '/(\\d)\\1/.test(t)', 4)).status).toBe('ok');
+    expect((await ticked(`var t = ${view};`, '/(\\d)\\1{2}/.test(t)', 4)).status).toBe('ok');
+    expect((await ticked('var t = "ab".repeat(50);', 't.split(/(a)\\1{2}/)')).status).toBe('ok');
   });
   it('AC-99 (b)\'s rows that do not need the native path: a group of no bound, or under a quantifier, at its worst; a split by a one-character group is linear', async () => {
     expect((await ticked('var t = "a".repeat(16384);', '/(a+)\\1b/.test(t)')).status).toBe('fuel');
