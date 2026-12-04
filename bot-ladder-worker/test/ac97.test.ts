@@ -3,7 +3,7 @@
  * `tickBoundMs`; the host stops the play at that tick, the match is void, played again at the end of the round,
  * void again, and the bot is rejected. Here in Node at full CPU, where the same work takes about half the time it
  * takes at the hub's 0.5 CPU, so the bound is half the hub's too (50 ms; the load's in proportion); the hub's own
- * 100 ms at 0.5 CPU is the image test's (HANDOFF.md). In CI a tick of the rope bot took under 100 ms at full CPU.
+ * 100 ms at 0.5 CPU is the image test's (HANDOFF.md). A tick of the rope bot takes 500 to 800 ms here at full CPU.
  */
 import { describe, expect, it } from 'vitest';
 import { houseBot, type BotSpec } from '../../bot-ladder/src/core/index.ts';
@@ -36,8 +36,9 @@ async function rejectedTwice(source: string, play: Player = threadPlayer({ rules
 }
 
 describe('AC-97 and AC-46 (iii): unpriced work ends in a rejection after two voids, each play stopped at the bound', () => {
-  it('a rope of 4 MB read 300 times a tick (`big + "y"`, flattened)', async () => {
-    await rejectedTwice('var big = "a"; for (var k = 0; k < 22; k++) big = big + big; big.charCodeAt(0);\nfunction onTick() { for (var i = 0; i < 300; i++) { var y = big + "y"; y.charCodeAt(5); } }');
+  it('a rope of 4 MB compared 300 times a tick (`big + "y" < big`, read whole)', async () => {
+    // `charCodeAt(5)` reads a rope's first piece only (about 100 ms a tick, under CI's bound some runs); `<` walks it all.
+    await rejectedTwice('var n = 0, big = "a"; for (var k = 0; k < 22; k++) big = big + big; big.charCodeAt(0);\nfunction onTick() { for (var i = 0; i < 300; i++) { var y = big + "y"; if (y < big) n++; } }');
   }, 60_000);
 
   it('`for (k in o)` over an object of 60,000 keys, again and again in a tick', async () => {
