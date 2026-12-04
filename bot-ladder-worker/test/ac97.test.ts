@@ -1,0 +1,63 @@
+/**
+ * AC-97 with AC-46 (iii) (CR-10, CR-13), on real bots: work no built-in wrapper charges makes a tick run past
+ * `tickBoundMs`; the host stops the play at that tick, the match is void, played again at the end of the round,
+ * void again, and the bot is rejected. Here in Node at full CPU, with the hub's own rules; at the hub's 0.5 CPU the
+ * same ticks take about twice as long, so they are further over the bound (the image test, HANDOFF.md).
+ */
+import { describe, expect, it } from 'vitest';
+import { houseBot, type BotSpec } from '../../bot-ladder/src/core/index.ts';
+import { TIME_LIMIT_REASON, TIME_RULES } from '../src/limits.ts';
+import { runRound } from '../src/round.ts';
+import { threadPlayer, type Player } from '../src/runner.ts';
+import type { Stop } from '../src/watch.ts';
+
+const idle = houseBot('idle')!;
+const IDLE: BotSpec = { name: idle.name, source: idle.source, house: 'idle' };
+const mine = (source: string): BotSpec => ({ name: 'Your bot', source, house: null });
+
+async function rejectedTwice(source: string, play: Player = threadPlayer()) {
+  const t0 = Date.now();
+  const out = await runRound([{ id: 'm', entries: ['mine', 'idle'], match: { mapId: 'open-field', seed: 1, keepLogs: false, a: mine(source), b: IDLE } }], { play });
+  const end = out.ends[0];
+  expect(end.kind, JSON.stringify(end).slice(0, 300)).toBe('void');
+  const stops = (end as { stops: Stop[] }).stops;
+  expect(stops).toHaveLength(2);
+  for (const s of stops) {
+    expect(s).toMatchObject({ reason: 'tick-bound', running: 0, counted: [{ bound: true }, { bound: false }] });
+    // Stopped at the bound: within tickBoundMs plus 2 seconds of the tick's start, not at the backstop.
+    expect(s.runningMs).toBeLessThan(TIME_RULES.tickBoundMs + 2_000);
+    expect(s.wallMs).toBeLessThan(TIME_RULES.backstopMs);
+  }
+  expect([...out.rejected]).toEqual([['mine', TIME_LIMIT_REASON]]);
+  return Date.now() - t0;
+}
+
+describe('AC-97 and AC-46 (iii): unpriced work ends in a rejection after two voids, each play stopped at the bound', () => {
+  it('a rope of 4 MB read 300 times a tick (`big + "y"`, flattened)', async () => {
+    await rejectedTwice('var big = "a"; for (var k = 0; k < 22; k++) big = big + big; big.charCodeAt(0);\nfunction onTick() { for (var i = 0; i < 300; i++) { var y = big + "y"; y.charCodeAt(5); } }');
+  }, 60_000);
+
+  it('`for (k in o)` over an object of 60,000 keys, again and again in a tick', async () => {
+    await rejectedTwice('var o = {}; for (var i = 0; i < 60000; i++) o["k" + i] = i;\nfunction onTick() { for (var j = 0; j < 200; j++) { for (var k in o) { break; } } }');
+  }, 60_000);
+
+  it('Reviewer\'s `try { null.x } catch` inside a 300-deep stack', async () => {
+    await rejectedTwice('function deep(n) { if (n === 0) { for (var i = 0; i < 2000; i++) { try { null.x; } catch (e) {} } return 0; } return deep(n - 1) + 1; }\nfunction onTick() { deep(300); }');
+  }, 60_000);
+
+  it('a built-in route with its charge turned off in a test build (a text\'s characters): the rule holds for a built-in no charge sees', async () => {
+    const source = 'function onTick() { for (var i = 0; i < 300; i++) "x".repeat(4000000).charCodeAt(1); }';
+    await rejectedTwice(source, threadPlayer({ threadUrl: new URL('./thread-uncharged.ts', import.meta.url) }));
+    // The same bot with the charge on forfeits by the fuel, with no void: the charge prices it.
+    const r = await threadPlayer()({ mapId: 'open-field', seed: 1, keepLogs: false, a: mine(source), b: IDLE });
+    expect(r.kind).toBe('done');
+    if (r.kind === 'done' && r.outcome.kind === 'replay') expect(r.outcome.replay.result).toMatchObject({ forfeit: 'a', forfeitReason: 'fuel' });
+  }, 60_000);
+
+  it('the three house bots are not rejected: their matches end in results', async () => {
+    const H = ['rusher', 'turtler'].map((k) => houseBot(k)!);
+    const out = await runRound([{ id: 'h', entries: ['rusher', 'turtler'], match: { mapId: 'corridor', seed: 1, keepLogs: false, a: { name: H[0].name, source: H[0].source, house: H[0].key }, b: { name: H[1].name, source: H[1].source, house: H[1].key } } }, { id: 'i', entries: ['idle', 'rusher'], match: { mapId: 'open-field', seed: 1, keepLogs: false, a: IDLE, b: { name: H[0].name, source: H[0].source, house: H[0].key } } }], { play: threadPlayer() });
+    expect(out.ends.map((e) => e.kind)).toEqual(['result', 'result']);
+    expect(out.rejected.size).toBe(0);
+  }, 60_000);
+});

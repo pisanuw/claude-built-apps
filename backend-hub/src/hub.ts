@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import express, { type Express } from 'express';
 import { createService, type Service } from 'mult-streak';
+import { BOT_LADDER_PREFIX, botLadderStandIn, type BotLadderMount } from './bot-ladder.js';
 import { CAPTURE_PREFIX, captureStandIn, type CaptureMount } from './capture.js';
 import { APP_ORIGIN, CHECKER_PREFIX, standIn, type CheckerMount } from './checker.js';
 
@@ -39,6 +40,10 @@ export interface HeavyLock {
   acquire(owner: string): Promise<Acquired>;
   /** Who holds the lock, or null. */
   holder(): string | null;
+  /** When Tagging Doctor was last answered busy (ms since the epoch), or null (Bot Ladder AC-87). */
+  checkerBusyAt(): number | null;
+  /** When the hub started (ms since the epoch): Bot Ladder starts no match for 2 minutes after it (AC-87). */
+  readonly startedAt: number;
 }
 
 export class HeavyJobs implements HeavyLock {
@@ -46,13 +51,31 @@ export class HeavyJobs implements HeavyLock {
   /** `POST`s under /tagging-doctor that the hub has passed on and whose responses have not ended. */
   checkerInFlight = 0;
   private readonly checkerQueue: () => Promise<Queue>;
+  private busyAt: number | null = null;
+  readonly startedAt: number;
+  private readonly now: () => number;
 
-  constructor(queue: () => Promise<Queue> = async () => ({ running: 0, waiting: 0, uploading: 0 })) {
+  constructor(queue: () => Promise<Queue> = async () => ({ running: 0, waiting: 0, uploading: 0 }), now: () => number = Date.now) {
     this.checkerQueue = queue;
+    this.now = now;
+    this.startedAt = now();
   }
 
   holder(): string | null {
     return this.owner;
+  }
+
+  checkerBusyAt(): number | null {
+    return this.busyAt;
+  }
+
+  /**
+   * Records a busy answer to a Tagging Doctor `POST`: the hub's own while the lock is held, or the checker's own
+   * 503 (its queue full). Bot Ladder waits 65 seconds after it before a match (AC-87), so the retry the answer asks
+   * for, 60 seconds later, finds the lock free.
+   */
+  checkerAnsweredBusy(): void {
+    this.busyAt = this.now();
   }
 
   async acquire(owner: string): Promise<Acquired> {
@@ -196,6 +219,13 @@ export const MOUNTS = {
    */
   'heard-as-check': 'mounted',
   /**
+   * Bot Ladder's runner: the page's own sandbox (bot-ladder/src/core) in a worker thread, one match at a time
+   * under the lock for heavy jobs, from bot-ladder-worker/src/mount.ts. Its only route is
+   * /bot-ladder/api/health until milestone 4 adds the round routes; elsewhere a stand-in answers
+   * `sandbox: false`.
+   */
+  'bot-ladder': 'mounted',
+  /**
    * RESERVED for chatwithdigitalme (https://github.com/pisanorg/... , Render
    * service chatwithdigitalme). Not yet moved: its repo is separate. Export an
    * app factory from that project, add it as a file:/git dependency, and mount
@@ -222,6 +252,7 @@ const STANDALONE_URLS: Partial<Record<MountName, string>> = {
 const MOUNT_LINKS: Partial<Record<MountName, string>> = {
   'tagging-doctor': `${CHECKER_PREFIX}/api/health`,
   'heard-as-check': `${CAPTURE_PREFIX}/api/health`,
+  'bot-ladder': `${BOT_LADDER_PREFIX}/api/health`,
 };
 
 export interface HubDeps {
@@ -239,6 +270,11 @@ export interface HubDeps {
   capture?: CaptureMount | null;
   /** The lock for heavy jobs; by default one that reads `checker`'s queue. */
   heavy?: HeavyJobs;
+  /**
+   * Bot Ladder's runner, started by index.ts (loadBotLadder) with `heavy`. Null or absent mounts the stand-in,
+   * which answers `sandbox: false`.
+   */
+  botLadder?: BotLadderMount | null;
 }
 
 export interface Hub {
@@ -311,8 +347,14 @@ export function createHub(deps: HubDeps = {}): Hub {
     // it is answered here and never reaches the checker; otherwise it counts as in flight until its
     // response ends. An OPTIONS preflight, a GET and a DELETE always reach the checker.
     if (req.method === 'POST') {
-      if (heavy.holder() !== null) return checkerBusy(req, res);
+      if (heavy.holder() !== null) {
+        heavy.checkerAnsweredBusy();
+        return checkerBusy(req, res);
+      }
       heavy.track(res);
+      res.once('finish', () => {
+        if (res.statusCode === 503) heavy.checkerAnsweredBusy();
+      });
     }
     if (checker) void checker.handle(req, res);
     else standIn(req, res);
@@ -323,6 +365,13 @@ export function createHub(deps: HubDeps = {}): Hub {
   hub.use(CAPTURE_PREFIX, (req, res) => {
     if (capture) void capture.handle(req, res);
     else captureStandIn(req, res);
+  });
+
+  // Bot Ladder's mount reads its own requests; it has no route that runs a submitted source (AC-44).
+  const botLadder = deps.botLadder ?? null;
+  hub.use(BOT_LADDER_PREFIX, (req, res) => {
+    if (botLadder) void botLadder.handle(req, res);
+    else botLadderStandIn(req, res);
   });
 
   // Standalone apps live elsewhere on purpose; send visitors to the real home.

@@ -156,7 +156,8 @@ describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', (
     const BUILD = /^@jitl\/quickjs/;
     const valueImports = (src: string, lib: RegExp) => moduleUses(src).filter((u) => u.spec === null || lib.test(u.spec));
     expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), LIB).length > 0)).toEqual([path.join('src', 'core', 'create-sandbox.ts')]);
-    expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), BUILD).length > 0).sort()).toEqual([path.join('src', 'worker', 'quickjs-browser.ts'), path.join('src', 'worker', 'quickjs-node.ts')]);
+    // The page's two loaders, and the hub's (bot-ladder-worker, m3b), which reads the build from its own files.
+    expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), BUILD).length > 0).sort()).toEqual([path.join('..', 'bot-ladder-worker', 'src', 'interpreter.ts'), path.join('src', 'worker', 'quickjs-browser.ts'), path.join('src', 'worker', 'quickjs-node.ts')]);
     // No shipped file loads a module whose name is not written out (import(name), require(name)): its name is unknown.
     expect(shipped.filter((f) => moduleUses(fs.readFileSync(f, 'utf8')).some((u) => u.spec === null))).toEqual([]);
     // The rule sees each form: an alias, a namespace, a dynamic import, a require, a template literal, a comment
@@ -178,6 +179,15 @@ describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', (
   it('the page\'s worker and Node build their sandboxes through createSandbox', () => {
     for (const f of ['src/worker/quickjs-browser.ts', 'src/worker/quickjs-node.ts']) expect(fs.readFileSync(f, 'utf8'), f).toMatch(/import \{ createSandbox \} from '\.\.\/core\/create-sandbox\.ts'/);
     expect(fs.existsSync('src/worker/quickjs-factory.ts')).toBe(false);
+  });
+
+  it('the hub builds its sandboxes through createSandbox too, with the same pinned build as the page (m3b)', () => {
+    const hub = '../bot-ladder-worker/src/interpreter.ts';
+    if (!fs.existsSync(hub)) return;
+    expect(fs.readFileSync(hub, 'utf8')).toMatch(/import \{ createSandbox, type QuickJSFactory \} from '\.\.\/\.\.\/bot-ladder\/src\/core\/index\.ts'/);
+    const pin = (f: string) => (JSON.parse(fs.readFileSync(f, 'utf8')) as { dependencies: Record<string, string> }).dependencies['@jitl/quickjs-wasmfile-release-sync'];
+    expect(pin('../bot-ladder-worker/package.json')).toBe(pin('package.json'));
+    expect(pin('package.json')).toMatch(/^\d+\.\d+\.\d+$/);
   });
 });
 
