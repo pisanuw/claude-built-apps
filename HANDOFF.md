@@ -68,6 +68,7 @@ Times are Barcelona time (UTC+1), with UTC where a record uses it. The ledger is
    - Then the owner's approval, in GitHub, of a new precheck run. This is T3, and the owner's "upvote move yes" covers the plan only as far as the STOP.
    - UpvoteMe has had its one production deploy today (#11).
 2. **Bot Ladder** (projects/bot-ladder/README.md). Watch the build session (get_session; list_events with kinds assistant and result; the conductor's card log).
+   - **Update 14:47 Barcelona (13:47Z):** m3a's fix failed its check (Reviewer CHANGES at 8f44594: R3a.F1-1, R3a.F1-2 major; Manager REJECT on R3a.3-2) and came back to PManager. Second ruling, option 1 (ledger 13:47Z, c1171dd; told the build session): Builder fixes R3a.F1-1 to R3a.F1-3 (about 0.3 day), one fresh diff check, a Manager re-check of R3a.3-2 and R3a.F1-1. If it does not pass, it goes to the owner (T2). m3b is stacked on build/bot-ladder-m3b.
    - m3a's fix merges main into build/bot-ladder-m3 (PR #49 conflicts), then the four named charges with CR-12, one diff check, and a Manager re-check of those rows. Manager files the rest of AC-89's class as a change request for the owner; CR-13 already asks it (section 11).
    - Milestone 4's merge deploys the page and backend-hub once. That is the single hub release the owner approved ("2 yes to a b c"). It restarts the hub's apps and resets mult-streak's stored scores, which cannot be restored.
    - Milestone 5 carries CR-7's migration, so its release is T3. After it come the owner's two clicks, with copy-paste steps in the release item.
@@ -191,6 +192,10 @@ Waiting on the owner. The newest card is inbox/cards/2026-12-04T0547Z.md.
 Answered today, before any card (the owner's "1 yes 2 yes", 11:59Z; ledger and a directive in projects/bot-ladder/README.md, bc237d9). The conductor writes them into SPEC.md and PLAN.md, and then the two items close:
 1. **Bot Ladder CR-13** (inbox/2026-12-04-bot-ladder-cr-13.md; Manager's request for the rest of AC-89's class, filed 10:54Z): AC-89's "every other built-in is charged" becomes "the named built-ins are charged, and the hub's time rule (CR-10, widened to any work) bounds the rest". Answered option 1: go ahead, in milestone 3b before the one hub release (0.4 build day; change requests at 2.52 of 1).
 2. **Bot Ladder's schedule** (inbox/2026-12-04-bot-ladder-schedule.md): the ladder will not be live by day 7 (Mon 7 Dec if no run is skipped: README.md and PLAN.md count 1 Dec as day 1; the item says 8 December). Answered option 1: continue up to 4 more build days (days 8 to 11: M5, M6 polish, M7 launch) as `continue bot-ladder`; brick-by-constraint starts after.
+
+New at 13:59 Barcelona (12:59Z), not yet on a card (both T2, launch blockers per Manager, defaulting to recommendation 1 24 hours after their first card):
+- **Bot Ladder CR-14** (inbox/2026-12-04-bot-ladder-cr-14.md): AC-99 (d) with the regex lines; go ahead in m3b (0.05 build day). Recommendation 1.
+- **Bot Ladder CR-15** (inbox/2026-12-04-bot-ladder-cr-15.md): replace and replaceAll with a text pattern stay within their fuel; go ahead in m3b (0.1 build day; with CR-14, change requests reach 2.67 of 1). Recommendation 1.
 
 On the cards, with no default:
 3. **T3, renew MIRROR_TOKEN** in pisanuw/claude-built-apps (inbox/2026-12-03-pmanager-mirror-token.md), so the pisan-labs mirrors update again. Only the owner adds GitHub secrets.
