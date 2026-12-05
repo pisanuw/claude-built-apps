@@ -19,8 +19,22 @@ export interface Limits {
     stepsPerItem: number;
     bytesPerStep: number;
     conversionsPerStep: number;
+    /**
+     * Characters charged for each match a native replace removes or shortens (R3b.1-2, D-77): the output does not
+     * show that work, about 16 to 18 ns a match natively.
+     */
+    charsPerRemovedMatch: number;
+    /**
+     * Characters charged for each "$" of a template at each match a native regex replace can make (R3b.2-1, D-84):
+     * the engine reads each reference at every match, about 6 to 13 ns natively, even one that adds nothing.
+     */
+    charsPerDollarRef: number;
     /** Steps for what a RegExp compile builds beyond its text, each kind at the worst measured (D-66). */
-    compile: { property: number; propertyCaseless: number; stringProperty: number; range: number; wideRange: number; stringsCaseless: number };
+    /**
+     * stringPropertyPlace: the steps a place of an exec of a property of strings with v (RM3a.R3-1, D-70): the engine
+     * tries the set's strings at each place it tries.
+     */
+    compile: { property: number; propertyCaseless: number; stringProperty: number; range: number; wideRange: number; stringsCaseless: number; stringPropertyPlace: number };
     /** Steps a character for normalize, localeCompare and the case maps by the text's class, and their marks put in order (D-66). */
     text: {
       normalizeAscii: Record<'nfc' | 'nfd' | 'nfkc' | 'nfkd', number>;

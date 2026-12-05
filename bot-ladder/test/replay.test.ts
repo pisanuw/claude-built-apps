@@ -31,6 +31,9 @@ describe('AC-2: determinism', () => {
       const two = await replayOf(house(c.a), house(c.b), c.map, c.seed, { keepLogs: false });
       expect(replayHash(two), `${c.a} v ${c.b} on ${c.map}, seed ${c.seed}`).toBe(replayHash(one));
       replays.push(one);
+      // The play settles in microtasks only: give the event loop a turn between cases, so the test runner's own
+      // messages are answered (in CI, 40 plays in one turn ran past its 60 s call timeout: "Timeout calling onTaskUpdate").
+      await new Promise((r) => setImmediate(r));
     }
     // The cases are not all the same match.
     expect(new Set(replays.map(replayHash)).size).toBeGreaterThan(10);

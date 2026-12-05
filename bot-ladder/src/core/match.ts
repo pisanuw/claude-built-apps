@@ -30,6 +30,11 @@ export interface MatchOptions {
   onTick?: (tick: number) => void;
   /** Called with each bot call's result (the spike reads fuel and timing from it). */
   onCall?: (side: Side, result: CallResult) => void;
+  /**
+   * Called right before and right after each bot call: its load (the source's evaluation and `onStart`) and each
+   * tick. The hub's runner times the calls with it, from outside the thread (AC-46); it may not change anything.
+   */
+  callClock?: { start: (side: Side, kind: 'load' | 'tick') => void; end: (side: Side) => void };
 }
 
 export type MatchOutcome =
@@ -53,7 +58,9 @@ export function playMatchWith(qa: QuickJSWASMModule, qb: QuickJSWASMModule, opts
   const boxes: BotSandbox[] = [];
   try {
     for (const side of [0, 1] as const) {
+      opts.callClock?.start(side, 'load');
       const loaded = BotSandbox.load(qjs[side], specs[side].source, { seed: opts.seed, side, info: startInfo(state, side), limits: opts.limits ?? RULE_LIMITS });
+      opts.callClock?.end(side);
       if (!loaded.ok) return { kind: 'load-error', side, status: loaded.status, error: loaded.error };
       boxes.push(loaded.sandbox);
     }
@@ -69,7 +76,10 @@ export function playMatchWith(qa: QuickJSWASMModule, qb: QuickJSWASMModule, opts
       // Both bots are called on every tick before a forfeit is decided, so the order of the calls never picks the winner.
       const forfeits: ('fuel' | 'memory' | null)[] = [null, null];
       for (const side of order) {
-        const r = boxes[side].tick(JSON.stringify(buildView(state, side)));
+        const view = JSON.stringify(buildView(state, side));
+        opts.callClock?.start(side, 'tick');
+        const r = boxes[side].tick(view);
+        opts.callClock?.end(side);
         opts.onCall?.(side, r);
         if (opts.keepLogs) for (const line of r.logs) logs.push([state.tick, SIDE_NAMES[side], line]);
         if (r.status === 'ok') raw[side] = r.commands;

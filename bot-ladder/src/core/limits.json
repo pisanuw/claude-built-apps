@@ -8,13 +8,16 @@
     "stepsPerItem": 3,
     "bytesPerStep": 256,
     "conversionsPerStep": 2,
+    "charsPerRemovedMatch": 2,
+    "charsPerDollarRef": 1,
     "compile": {
       "property": 1800,
       "propertyCaseless": 8000,
       "stringProperty": 120000,
       "range": 1400,
       "wideRange": 4800,
-      "stringsCaseless": 1000
+      "stringsCaseless": 1000,
+      "stringPropertyPlace": 2500
     },
     "text": {
       "normalizeAscii": {

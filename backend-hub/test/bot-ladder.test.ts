@@ -1,0 +1,220 @@
+/**
+ * Bot Ladder's mount in the hub (AC-43, AC-44, AC-47, AC-48) and its use of the lock for heavy jobs (AC-87). The
+ * lock tests run on a clock of their own: the runner's waits (2 minutes after a start, 6 seconds after a match, 65
+ * seconds after a busy answer to Tagging Doctor) are read from it, never slept for real.
+ */
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Service } from 'mult-streak';
+import { createHub, HeavyJobs } from '../src/hub.js';
+import { BOT_LADDER_ORIGIN, botLadderEnv, loadBotLadder, type BotLadderMount } from '../src/bot-ladder.js';
+import type { CheckerMount } from '../src/checker.js';
+import { AFTER_BUSY_MS, AFTER_MATCH_MS, AFTER_START_MS, GIVE_UP_MS, MatchLock } from '../../bot-ladder-worker/src/lock.ts';
+
+function fakeMultStreak(): Service {
+  const app = express();
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
+  return { app, config: {} as Service['config'], emailer: { enabled: false } as Service['emailer'], startSweep: vi.fn() };
+}
+
+/** A checker that takes every POST at once and records it. */
+function fakeChecker() {
+  const reached: number[] = [];
+  let now = () => 0;
+  const handle = vi.fn(async (req: IncomingMessage, res: ServerResponse) => {
+    if (req.url === '/api/health') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', queue: { running: 0, waiting: 0, uploading: 0 } }));
+      return;
+    }
+    reached.push(now());
+    res.writeHead(202, { 'content-type': 'application/json' });
+    res.end('{"id":"job"}');
+  });
+  return { checker: { handle } as CheckerMount, reached, setNow: (f: () => number) => (now = f) };
+}
+
+/** A clock that moves only when someone sleeps on it. */
+function virtualClock(start = 1_000_000) {
+  let t = start;
+  return {
+    now: () => t,
+    sleep: async (ms: number) => {
+      t += ms;
+    },
+    advance: (ms: number) => {
+      t += ms;
+    },
+  };
+}
+
+const servers: Server[] = [];
+afterEach(() => {
+  for (const s of servers.splice(0)) s.close();
+});
+
+async function listen(app: express.Express): Promise<string> {
+  const server = createServer(app);
+  servers.push(server);
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+describe('Bot Ladder\'s mount in the hub', () => {
+  it('AC-43: without the mount the stand-in answers health 200 with sandbox: false, and the other mounts still answer 200', async () => {
+    const base = await listen(createHub({ multStreak: fakeMultStreak() }).app);
+    const h = await fetch(`${base}/bot-ladder/api/health`);
+    expect(h.status).toBe(200);
+    expect(await h.json()).toEqual({ ok: true, sandbox: false, checkedAt: null });
+    expect((await fetch(`${base}/mult-streak/api/health`)).status).toBe(200);
+    expect((await fetch(`${base}/tagging-doctor/api/health`)).status).toBe(200);
+    expect((await fetch(`${base}/heard-as-check/api/health`)).status).toBe(200);
+    expect((await fetch(`${base}/api/health`)).status).toBe(200);
+  });
+
+  it('AC-44 and AC-47: the stand-in has no other route, and CORS only for the app\'s origin', async () => {
+    const base = await listen(createHub({ multStreak: fakeMultStreak() }).app);
+    for (const [method, p] of [['POST', '/bot-ladder/api/run'], ['GET', '/bot-ladder/api/round'], ['POST', '/bot-ladder/api/health']]) {
+      expect((await fetch(`${base}${p}`, { method })).status, `${method} ${p}`).toBe(404);
+    }
+    const ok = await fetch(`${base}/bot-ladder/api/health`, { headers: { origin: BOT_LADDER_ORIGIN } });
+    expect(ok.headers.get('access-control-allow-origin')).toBe(BOT_LADDER_ORIGIN);
+    const other = await fetch(`${base}/bot-ladder/api/health`, { headers: { origin: 'https://evil.example' } });
+    expect(other.headers.get('access-control-allow-origin')).toBeNull();
+    // A preflight from another origin gets no CORS header at all (Bot Ladder AC-47, R3b.1-8).
+    const pre = await fetch(`${base}/bot-ladder/api/health`, { method: 'OPTIONS', headers: { origin: 'https://evil.example', 'access-control-request-method': 'GET' } });
+    expect([...pre.headers.keys()].filter((k) => k.startsWith('access-control-'))).toEqual([]);
+    expect([...other.headers.keys()].filter((k) => k.startsWith('access-control-'))).toEqual([]);
+  });
+
+  it('the mount, when it runs, takes every request under /bot-ladder with the prefix taken off', async () => {
+    const seen: string[] = [];
+    const botLadder: BotLadderMount = {
+      handle: async (req, res) => {
+        seen.push(`${req.method} ${req.url}`);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"ok":true,"sandbox":true}');
+      },
+    };
+    const base = await listen(createHub({ multStreak: fakeMultStreak(), botLadder }).app);
+    expect(await (await fetch(`${base}/bot-ladder/api/health`)).json()).toEqual({ ok: true, sandbox: true });
+    expect(seen).toEqual(['GET /api/health']);
+  });
+
+  it('loadBotLadder: no BOT_LADDER_MOUNT, a module that fails or has no startBotLadder: the stand-in, with one line', async () => {
+    const heavy = new HeavyJobs();
+    const warn = vi.fn();
+    expect(await loadBotLadder({}, heavy, async () => ({}), warn)).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+    expect(await loadBotLadder({ BOT_LADDER_MOUNT: '/x/mount.ts' }, heavy, async () => ({}), warn)).toBeNull();
+    expect(warn.mock.calls[0][0]).toMatch(/^bot-ladder: the mount did not start \(Error: the module has no startBotLadder\)/);
+    expect(await loadBotLadder({ BOT_LADDER_MOUNT: '/x/mount.ts' }, heavy, async () => Promise.reject(new Error('no file')), warn)).toBeNull();
+    expect(warn.mock.calls[1][0]).toMatch(/no file/);
+  });
+
+  it('loadBotLadder starts the mount with its own settings only, the prefix and the hub\'s lock', async () => {
+    const heavy = new HeavyJobs();
+    const startBotLadder = vi.fn(async () => ({ handle: async () => {} }));
+    const mount = await loadBotLadder({ BOT_LADDER_MOUNT: '/x/mount.ts', BOT_LADDER_DEV_ORIGIN: '1', COOKIE_SECRET: 's', BOT_LADDER_: 'x' }, heavy, async () => ({ startBotLadder }));
+    expect(mount).not.toBeNull();
+    expect(startBotLadder).toHaveBeenCalledWith({ MOUNT: '/x/mount.ts', DEV_ORIGIN: '1' }, { basePath: '/bot-ladder', heavy });
+    expect(botLadderEnv({ BOT_LADDER_X: 'y', OTHER: 'z' })).toEqual({ X: 'y' });
+  });
+});
+
+describe('AC-87: a round takes the heavy-job lock for one match at a time, with room for the other mounts', () => {
+  it('a Tagging Doctor POST answered busy during a match, sent again after its Retry-After, reaches the checker before the next match starts', async () => {
+    const clock = virtualClock();
+    const { checker, reached, setNow } = fakeChecker();
+    setNow(clock.now);
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    const base = await listen(createHub({ multStreak: fakeMultStreak(), checker, heavy }).app);
+    const lock = new MatchLock(heavy, clock);
+    clock.advance(AFTER_START_MS);
+    expect(await lock.take()).toBe(true);
+    expect(heavy.holder()).toBe('bot-ladder');
+    // During the match: the hub answers busy, as it does for a capture, and records when.
+    const busy = await fetch(`${base}/tagging-doctor/api/jobs`, { method: 'POST', body: 'zip' });
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get('retry-after')).toBe('60');
+    const busyAt = heavy.checkerBusyAt();
+    expect(busyAt).toBe(clock.now());
+    clock.advance(3_000);
+    lock.free();
+    // The client's retry after its Retry-After: the lock is free, so it reaches the checker.
+    clock.advance(60_000 - 3_000);
+    expect((await fetch(`${base}/tagging-doctor/api/jobs`, { method: 'POST', body: 'zip' })).status).toBe(202);
+    expect(reached).toEqual([busyAt! + 60_000]);
+    // The next match waits until 65 seconds after the busy answer.
+    expect(await lock.take()).toBe(true);
+    expect(clock.now()).toBeGreaterThanOrEqual(busyAt! + AFTER_BUSY_MS);
+    expect(reached[0]).toBeLessThan(clock.now());
+    lock.free();
+  });
+
+  it('the checker\'s own busy answer (its queue full) counts the same', async () => {
+    const clock = virtualClock();
+    const checker = {
+      handle: async (_req: IncomingMessage, res: ServerResponse) => {
+        res.writeHead(503, { 'retry-after': '60' });
+        res.end('{}');
+      },
+    } as CheckerMount;
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    const base = await listen(createHub({ multStreak: fakeMultStreak(), checker, heavy }).app);
+    expect((await fetch(`${base}/tagging-doctor/api/jobs`, { method: 'POST', body: 'zip' })).status).toBe(503);
+    await vi.waitFor(() => expect(heavy.checkerBusyAt()).toBe(clock.now()));
+    const lock = new MatchLock(heavy, clock);
+    expect(lock.notBefore()).toBe(Math.max(heavy.startedAt + AFTER_START_MS, clock.now() + AFTER_BUSY_MS));
+  });
+
+  it('a capture asked for again within 6 seconds of a match\'s end gets the lock; the next match waits the 6 seconds', async () => {
+    const clock = virtualClock();
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    clock.advance(AFTER_START_MS);
+    const lock = new MatchLock(heavy, clock);
+    expect(await lock.take()).toBe(true);
+    // A capture during the match is refused (Heard-As Check retries after 5 seconds).
+    expect((await heavy.acquire('capture')).ok).toBe(false);
+    lock.free();
+    const end = clock.now();
+    clock.advance(5_000);
+    const capture = await heavy.acquire('capture');
+    expect(capture.ok).toBe(true);
+    if (capture.ok) capture.release();
+    expect(await lock.take()).toBe(true);
+    expect(clock.now()).toBeGreaterThanOrEqual(end + AFTER_MATCH_MS);
+    lock.free();
+  });
+
+  it('after a hub start no match starts for 2 minutes, so the capture\'s self-test gets the lock while a round is due', async () => {
+    const clock = virtualClock();
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    const lock = new MatchLock(heavy, clock);
+    expect(lock.notBefore()).toBe(heavy.startedAt + AFTER_START_MS);
+    clock.advance(1_000);
+    const selfTest = await heavy.acquire('self-test');
+    expect(selfTest.ok).toBe(true);
+    if (selfTest.ok) selfTest.release();
+    expect(await lock.take()).toBe(true);
+    expect(clock.now()).toBeGreaterThanOrEqual(heavy.startedAt + AFTER_START_MS);
+    lock.free();
+  });
+
+  it('when the lock cannot be had for 8 minutes, the round\'s next match is not started', async () => {
+    const clock = virtualClock();
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    clock.advance(AFTER_START_MS);
+    const held = await heavy.acquire('capture');
+    expect(held.ok).toBe(true);
+    const lock = new MatchLock(heavy, clock);
+    const t0 = clock.now();
+    expect(await lock.take()).toBe(false);
+    expect(clock.now() - t0).toBe(GIVE_UP_MS);
+    expect(heavy.holder()).toBe('capture');
+  });
+});

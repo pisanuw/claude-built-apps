@@ -1,0 +1,109 @@
+/**
+ * The mount in the hub's image at 0.5 CPU and 512 MB (Bot Ladder CR-16, AC-48): AC-41's allow-list and host probe,
+ * AC-40's hostile and memory bots with R1.F1-1's, AC-89's three bots within 12 seconds, AC-97's kinds and AC-46
+ * (iii)'s forms with the hub's own 100 ms bound, and AC-99 (g)'s pair. Each suite runs in a container of its own
+ * (harness.ts); the numbers it prints go to build/DECISIONS.md.
+ */
+import { describe, expect, it } from 'vitest';
+import { runProbe } from './harness.ts';
+
+type Line = Record<string, unknown> & { case: string };
+const show = (suite: string, lines: Line[], ms: number) => console.log(`${suite} (${ms} ms):\n${lines.map((l) => '  ' + JSON.stringify(l).slice(0, 400)).join('\n')}`);
+const REASON = 'stopped by the server\'s time limit';
+
+describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () => {
+  it('AC-41: AC-10\'s allow-list test passes in the image, and a bot that reaches for the host finds nothing and starts no process', async () => {
+    const { lines, ms } = await runProbe('ac41');
+    show('ac41', lines as Line[], ms);
+    const checks = lines.filter((l) => l.case === 'ac10' || l.case === 'ac10-load');
+    expect(checks.length).toBeGreaterThan(25);
+    for (const l of checks) expect(l.got, String(l.expr ?? l.source)).toEqual(l.want);
+    const host = lines.find((l) => l.case === 'host-probe')!;
+    expect(host).toMatchObject({ log: 'none', kind: 'done', outcome: 'replay' });
+    expect(host.procsMost).toBe(host.procsBefore);
+    expect(host.procsAfter).toBe(host.procsBefore);
+  });
+
+  it('AC-40 and R1.F1-1: the hostile bots forfeit within 20 seconds, the memory bots end out of memory within 100 MB, and the self-test passes', async () => {
+    const { lines, ms } = await runProbe('ac40');
+    show('ac40', lines as Line[], ms);
+    const hostile = lines.filter((l) => l.case === 'hostile');
+    expect(hostile).toHaveLength(4);
+    for (const l of hostile) {
+      expect(l.result, String(l.what)).toMatchObject({ winner: 'b', reason: 'forfeit', forfeit: 'a' });
+      expect(l.ms as number, String(l.what)).toBeLessThan(20_000);
+    }
+    const grow = lines.filter((l) => l.case === 'grow');
+    expect(grow).toHaveLength(3);
+    for (const l of grow) {
+      expect(l.result, String(l.what)).toMatchObject({ forfeit: 'a', forfeitReason: 'memory' });
+      expect(l.overStartMb as number, String(l.what)).toBeLessThan(100);
+    }
+    // R1.F1-1's call runs on past its fuel (by more than runOnUnits) for about 100 ms at 0.5 CPU: it forfeits at once
+    // by the fuel, or, when that run-on passes AC-46 (iii)'s bound first, the play is void at that tick (D-73).
+    const r1 = lines.find((l) => l.case === 'r1f11')!;
+    if (r1.kind === 'void') expect(r1.stop).toBe('tick-bound');
+    else expect(r1).toMatchObject({ result: { forfeit: 'a', forfeitReason: 'fuel', ticks: 0 } });
+    expect(r1.ms as number).toBeLessThan(20_000);
+    // Its load forms (R3b.1-6 (4)): a load error "fuel", or a void at the load's bound.
+    const loads = lines.filter((l) => l.case === 'r1f11-load');
+    expect(loads).toHaveLength(2);
+    for (const l of loads) {
+      if (l.kind === 'void') expect(l.stop, String(l.what)).toBe('load-bound');
+      else expect(l, String(l.what)).toMatchObject({ outcome: 'load-error', status: 'fuel' });
+      expect(l.ms as number, String(l.what)).toBeLessThan(20_000);
+    }
+    expect(lines.find((l) => l.case === 'self-test')).toMatchObject({ ok: true, detail: 'one tick played' });
+  });
+
+  it('AC-89 (the hub\'s half): each of the three bots forfeits by the fuel, its match within 12 seconds', async () => {
+    const { lines, ms } = await runProbe('ac89');
+    show('ac89', lines as Line[], ms);
+    expect(lines).toHaveLength(3);
+    for (const l of lines) {
+      if (l.outcome === 'load-error') expect(l.status).toBe('fuel');
+      else expect(l.result, String(l.what)).toMatchObject({ forfeit: 'a', forfeitReason: 'fuel' });
+      expect(l.ms as number, String(l.what)).toBeLessThan(12_000);
+    }
+  });
+
+  it('AC-97 and AC-46 (iii): each kind ends in a result or rejected; the rope, the key loop, the throws in a deep stack and a built-in with its charge off are rejected after two voids, each play stopped within the bound plus 2 seconds; the house bots are not rejected', async () => {
+    const { lines, ms } = await runProbe('ac97');
+    show('ac97', lines as Line[], ms);
+    const kinds = lines.filter((l) => l.case === 'ac97') as (Line & { end: string; stops?: { reason: string; running: number; runningMs: number; wallMs: number }[]; rejected: [string, string][]; bound: number })[];
+    expect(kinds).toHaveLength(5);
+    for (const l of kinds) {
+      expect(l.end === 'result' || (l.end === 'void' && l.rejected.length === 1), String(l.what)).toBe(true);
+      for (const s of l.stops ?? []) expect(s.wallMs, String(l.what)).toBeLessThan(20_000 + 2_000);
+    }
+    for (const l of kinds.filter((k) => k.what !== 'a throw from a recursion 600 frames deep')) {
+      expect(l.end, String(l.what)).toBe('void');
+      expect(l.stops, String(l.what)).toHaveLength(2);
+      for (const s of l.stops!) {
+        expect(s, String(l.what)).toMatchObject({ reason: 'tick-bound', running: 0 });
+        expect(s.runningMs, String(l.what)).toBeLessThan(l.bound + 2_000);
+      }
+      expect(l.rejected, String(l.what)).toEqual([['mine', REASON]]);
+    }
+    expect(lines.find((l) => l.case === 'house')).toMatchObject({ ends: ['result', 'result', 'result'], rejected: [] });
+  });
+
+  it('AC-99 (g): the pair at 97% of its fuel on split(/,/) plays 3,000 ticks to a result inside the backstop, neither rejected under AC-46 (ii) or (iii)', async () => {
+    type G = Line & { wallMs: number; callMs: number[]; longestTickMs: number[]; sumMs: number; backstopMs: number };
+    const { lines, ms } = await runProbe('ac99g');
+    show('ac99g', lines as Line[], ms);
+    const l = lines[0] as G;
+    expect(l).toMatchObject({ kind: 'done', outcome: 'replay', result: { reason: 'cap', ticks: 3000, overBudget: [0, 0] } });
+    expect(l.wallMs).toBeLessThan(l.backstopMs);
+    for (const c of l.callMs) expect(c).toBeLessThan(l.sumMs);
+    // (iii): no tick reaches the hub's bound. The criterion's quarter of it (25 ms) is not met here and not asserted:
+    // with Docker's half CPU (a quota of 50 ms in each 100 ms) a tick of about 1 ms of work is measured at 50 to 90 ms
+    // when the quota runs out inside it, the wait made longer by the process's other threads (D-73, corrected by
+    // D-83; R3b.1-1). That clause waits on the owner's answer to CR-17. The same half CPU in periods of 10 ms
+    // is run and printed beside it.
+    for (const t of l.longestTickMs) expect(t).toBeLessThan(100);
+    const short = await runProbe('ac99g', { periodMs: 10 });
+    show('ac99g, half a CPU in periods of 10 ms', short.lines as Line[], short.ms);
+    expect(short.lines[0]).toMatchObject({ kind: 'done', result: { reason: 'cap', overBudget: [0, 0] } });
+  });
+});

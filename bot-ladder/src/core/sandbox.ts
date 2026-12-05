@@ -415,7 +415,9 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   });
   tpSlice = TP.slice;
   var taTag = gd(TP, Symbol.toStringTag).get;
-  function sameType(t, src) { try { return rapply(taTag, src, []) === rapply(taTag, t, []); } catch (e) { return false; } }
+  // %TypedArray%.prototype[Symbol.toStringTag]'s getter answers undefined for anything but a typed array, without a
+  // throw, so these brand checks build no backtrace on a bot's behalf (R3a.3-5 (1)).
+  function sameType(t, src) { var a = rapply(taTag, src, []); return a !== undefined && a === rapply(taTag, t, []); }
   // CR-1, AC-89, D-49, D-53, D-61: a native built-in whose work the interrupt counter does not see is charged for it,
   // in steps of an empty loop (spend), from limits.json. The rules (D-61):
   // - every helper a wrapper calls was taken before the bot ran (the captures at the top);
@@ -631,6 +633,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    */
   function replacing(t, all, pat, rep) {
     if (pat !== undefined && pat !== null) { var f = method(pat, symReplace); if (f) return rapply(f, pat, [t, rep]); }
+    if (typeof t === 'string' && typeof pat === 'string' && typeof rep === 'string' && plainTextReplace() && noDollar(rep)) return nativeReplace(t, all, pat, rep);
     var s = toStr(t), p = toStr(pat), fn = typeof rep === 'function', tpl = fn ? '' : toStr(rep);
     search(s.length, p.length);
     var at = objCreate(null), n = 0, adv = p.length > 0 ? p.length : 1;
@@ -645,6 +648,32 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       end = pos + p.length;
     }
     return out + part(s, end, s.length);
+  }
+  /**
+   * CR-15, AC-100: replace and replaceAll natively, when the receiver, the pattern and the replacement are texts and the
+   * replacement holds no "$" (D-75). The native method looks up the pattern's Symbol.replace again, through
+   * String.prototype and Object.prototype: plainTextReplace, read just before with no bot code between, holds that
+   * neither has one of its own and that String.prototype's prototype is Object.prototype, whose own prototype cannot
+   * change, so the lookup finds nothing and runs no bot code (D-61, rule 3). Charged before by the search (the text's
+   * length times the pattern's, AC-89) and by the most the result can grow, so the native call never builds more
+   * than was charged; after, by the text it made.
+   */
+  var realReplace = SP.replace, realReplaceAll = SP.replaceAll;
+  function plainTextReplace() {
+    return getProto(SP) === OP && gd(SP, symReplace) === undefined && gd(OP, symReplace) === undefined;
+  }
+  /** The replacement read for a "$", charged by its length before; with one it takes the language's steps. */
+  function noDollar(r) { chars(r.length); return rapply(indexS, r, ['$']) < 0; }
+  function nativeReplace(s, all, p, r) {
+    var growth = r.length - p.length;
+    search(s.length, p.length);
+    if (growth > 0) chars((all ? (p.length === 0 ? s.length + 1 : s.length / p.length) : 1) * growth);
+    var out = rapply(all ? realReplaceAll : realReplace, s, [p, r]);
+    chars(out.length);
+    // Each match that shortens the text does work the text made does not show: the matches, counted from the lengths
+    // (each takes p.length - r.length away), no bot code between (R3b.1-2, D-77).
+    if (growth < 0) chars((s.length - out.length) / -growth * NF.charsPerRemovedMatch);
+    return out;
   }
   /** GetSubstitution: a replacement template read in JavaScript, each piece charged before it is copied (D-61). */
   function substitute(matched, str, position, captures, named, tpl) {
@@ -744,6 +773,22 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       }
     }
     return false;
+  }
+  /** How many properties of strings a v pattern holds: each is tried string by string at every place (RM3a.R3-1). */
+  function stringProps(P, v) {
+    if (!v) return 0;
+    var n = P.length, count = 0;
+    for (var i = 0; i < n - 2; i++) {
+      if (rapply(codeAt, P, [i]) !== 92) continue;
+      var d = rapply(codeAt, P, [i + 1]);
+      if ((d === 112 || d === 80) && rapply(codeAt, P, [i + 2]) === 123) {
+        var close = rapply(indexS, P, ['}', i + 3]);
+        if (close < 0) close = n;
+        if (STRING_PROPS[rapply(sliceS, P, [i + 3, close])] === true) count++;
+        i = close;
+      } else i++;
+    }
+    return count;
   }
   function compileCost(P, F) {
     var f = F === undefined ? '' : F, v = hasFlag(f, 'v'), uni = v || hasFlag(f, 'u'), ci = hasFlag(f, 'i') || modifierI(P), C = NF.compile;
@@ -849,7 +894,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var src = rapply(reSource, R, []), n = src.length;
     chars(n);
     var rw = refWidth(src, rapply(reUnicode, R, []) || (reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), reUnicodeSets !== undefined && rapply(reUnicodeSets, R, []));
-    b = { n: n, w: rw.w, k: rw.k };
+    b = { n: n, w: rw.w, k: rw.k, lb: rw.lb === true, sp: stringProps(src, reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), ng: namedGroups(src) };
     rapply(wmSet, sources, [R, b]);
     lastR = R; lastInfo = b;
     return b;
@@ -870,11 +915,40 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    * - a referenced group with no bound, or under a quantifier.
    * One fueled pass over the source.
    */
-  var NO_REFS = { w: 0, k: 0 }, UNBOUNDED = { w: Infinity, k: 1 };
+  /**
+   * Whether a pattern may have a named group (R3b.2-1, D-84): the text "(?<" not followed by "=" or "!" (a lookbehind).
+   * Read from the text alone, so an escaped parenthesis or one in a class counts too: it only sends the pattern to the
+   * language's steps, never the other way. The engine builds a groups object at each match of such a pattern, work no
+   * native-path charge sees.
+   */
+  function namedGroups(src) {
+    for (var at = rapply(indexS, src, ['(?<', 0]); at >= 0; at = rapply(indexS, src, ['(?<', at + 3])) {
+      var c = at + 3 < src.length ? rapply(codeAt, src, [at + 3]) : 0;
+      if (c !== 61 && c !== 33) return true;
+    }
+    return false;
+  }
+  /**
+   * The "$" in a replacement template, each counted (R3b.2-1, D-84): the engine reads each reference at every match,
+   * and one that expands to nothing (a group that did not take part) adds nothing to the text made. Read before the
+   * native call; the template is a primitive text, so no bot code runs.
+   */
+  function dollars(r) {
+    chars(r.length);
+    var n = 0;
+    // "$$" is one reference, a "$" of the text made.
+    for (var i = rapply(indexS, r, ['$', 0]); i >= 0; i = rapply(indexS, r, ['$', i + (rapply(codeAt, r, [i + 1]) === 36 ? 2 : 1)])) n++;
+    return n;
+  }
+  var NO_REFS = { w: 0, k: 0 }, UNBOUNDED = { w: Infinity, k: 1 }, BEHIND = { w: Infinity, k: 1, lb: true };
   function refWidth(src, uni, v) {
     var n = src.length, seen = 0;
     for (var k = 0; k < n - 1; k++) if (rapply(codeAt, src, [k]) === 92) { var c = rapply(codeAt, src, [++k]); if ((c >= 49 && c <= 57) || c === 107) seen++; }
     if (seen === 0) return NO_REFS;
+    // A lookbehind anywhere, with a backreference anywhere: the backreference may compare the text before the place,
+    // so the whole text bounds it, not the rest (R3a.F2-2, D-74). Read from the text itself, whatever the reading makes
+    // of the rest.
+    if (rapply(indexS, src, ['(?<=']) >= 0 || rapply(indexS, src, ['(?<!']) >= 0) return BEHIND;
     var st = { s: src, i: 0, n: n, uni: uni, v: v, count: 0, width: [], quant: [], names: objCreate(null), uses: [], muls: [], bad: false, seen: 0, choices: 0, behind: 0, unsure: false, exact: true, quantified: false };
     alternatives(st, 0);
     if (st.bad || st.unsure || st.i !== n || st.seen !== seen) return UNBOUNDED;
@@ -1078,15 +1152,19 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     return 0;
   }
   /** What one exec may compare, charged before the call: see builtinExec above. */
-  function chargeTries(info, rest, sticky) {
-    var places = sticky ? 1 : rest, m = info.n < rest ? info.n : rest;
+  function chargeTries(info, rest, sticky, len) {
+    // With a backreference that may sit in a lookbehind, the engine also tries the place at the text's end, and the
+    // backreference compares the text before the place: the whole text bounds it (R3a.F2-2, D-74).
+    var places = sticky ? 1 : info.lb ? rest + 1 : rest, m = info.n < rest ? info.n : rest, span = info.lb ? len : rest;
     search(places, m);
     // A group of no bound compares up to the rest of the text at each length it backtracks through, even in one
-    // sticky try: the rest squared (D-61).
-    if (info.w === Infinity) search(rest, rest);
+    // sticky try: the rest squared (D-61); with a lookbehind, the whole text squared.
+    if (info.w === Infinity) search(span, span);
     // Each backreference compares at most the rest of the text, once for each repeat (R3a.F1-1): k times the rest.
     // Only for a pattern with no choice before a backreference and none in a lookbehind (refWidth, D-72).
     else if (info.w > 0) search(places, info.w < info.k * rest ? info.w : info.k * rest);
+    // A property of strings is tried string by string at each place, whatever its source's length (RM3a.R3-1).
+    if (info.sp > 0) charge(places * info.sp * NF.compile.stringPropertyPlace);
   }
   var NO_VALUE = {};
   function builtinExec(R, S) {
@@ -1099,17 +1177,17 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var sticky = rapply(reSticky, R, []), global = rapply(reGlobal, R, []), start = 0;
     if ((sticky || global) && li > 0) start = li > S.length ? S.length : toInt(li);
     var info = sourceInfo(R), rest = S.length - start, before = compiles;
-    chargeTries(info, rest, sticky);
+    chargeTries(info, rest, sticky, S.length);
     var r;
     try { r = rapply(realExec, R, [S]); }
     catch (e) {
-      if (compiles !== before) chargeTries(sourceInfo(R), rest, false);
+      if (compiles !== before) chargeTries(sourceInfo(R), rest, false, S.length);
       chars(rest);
       throw e;
     }
     // A compile ran inside the call: the valueOf of a lastIndex that cannot be written (R3a.3-2). No bot code runs
     // between the call's return and this charge.
-    if (compiles !== before) chargeTries(sourceInfo(R), rest, false);
+    if (compiles !== before) chargeTries(sourceInfo(R), rest, false, S.length);
     if (old !== NO_VALUE && !(sticky || global)) rapply(rSet, undefined, [R, 'lastIndex', old]);
     var n = r === null ? (sticky ? (info.n < rest ? info.n : rest) : rest) : r.index + r[0].length - start;
     if (r !== null) for (var i = 0; i < r.length; i++) if (typeof r[i] === 'string') n += r[i].length;
@@ -1164,8 +1242,10 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       return r === null ? -1 : r.index;
     },
     [symMatch](string) {
-      // CR-12: a global match on an ordinary RegExp, natively; each match listed is charged after (AC-89's items).
-      if (typeof string === 'string' && ordinaryRE(this) && rapply(reGlobal, this, [])) {
+      // CR-12: a global match on an ordinary RegExp, natively; each match listed is charged after (AC-89's items). A
+      // pattern with a named group takes the language's steps: the engine builds a groups object at every match
+      // (R3b.2-1, D-84).
+      if (typeof string === 'string' && ordinaryRE(this) && rapply(reGlobal, this, []) && !sourceInfo(this).ng) {
         chargeNative(this, string);
         chars(string.length);
         var nm = natively(this, NATIVE_MATCH, [string]);
@@ -1185,11 +1265,20 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       }
     },
     [symReplace](string, replaceValue) {
-      // CR-12: a global replace with a text on an ordinary RegExp, natively; the text made is charged after.
-      if (typeof string === 'string' && typeof replaceValue === 'string' && ordinaryRE(this) && rapply(reGlobal, this, [])) {
+      // CR-12: a global replace with a text on an ordinary RegExp, natively; the text made is charged after. A pattern
+      // with a named group takes the language's steps, as in match (R3b.2-1, D-84).
+      if (typeof string === 'string' && typeof replaceValue === 'string' && ordinaryRE(this) && rapply(reGlobal, this, []) && !sourceInfo(this).ng) {
+        // Each "$" of the template is read at every match the call can make, at most one a place and one at the end
+        // (R3b.2-1, D-84): charged before, no bot code between.
+        var refs = dollars(replaceValue);
+        if (refs > 0) chars(refs * (string.length + 1) * NF.charsPerDollarRef);
         chargeNative(this, string);
         var nr = natively(this, NATIVE_REPLACE, [string, replaceValue]);
         chars(nr.length);
+        // A match that removes or shortens its text does work the text made does not show. Each such match takes at
+        // least one character away, so the characters taken away bound their number; no bot code between (R3b.1-2,
+        // D-77). A match that keeps or grows its text is in the text made.
+        if (nr.length < string.length) chars((string.length - nr.length) * NF.charsPerRemovedMatch);
         return nr;
       }
       var rx = thisObject(this), S = toStr(string), len = S.length, fn = typeof replaceValue === 'function', tpl = fn ? '' : toStr(replaceValue);
@@ -1337,7 +1426,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     finally { setProto(R, REP); swapped = undefined; }
   }
   /** What a native split, replace or match compares, charged before: the places it tries times the pattern (R3a.3-1). */
-  function chargeNative(R, S) { chargeTries(sourceInfo(R), S.length, false); }
+  function chargeNative(R, S) { chargeTries(sourceInfo(R), S.length, false, S.length); }
   put(REP, 'exec', execW, 1);
   ['test', 'toString', symSearch, symMatch, symReplace, symSplit, symMatchAll].forEach(function (k) { put(REP, k, RE_METHODS[k], REP[k].length); });
   // %RegExpStringIteratorPrototype%, in JavaScript too: its next is a RegExpExec.
@@ -1426,11 +1515,16 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (typeof space === 'number') { var w = toInt(space); gap = w >= 1 ? rapply(sliceS, '          ', [0, w > 10 ? 10 : w]) : ''; }
     else if (typeof space === 'string') gap = space.length > 10 ? rapply(sliceS, space, [0, 10]) : space;
     function quote(s) { jsonChars(s.length); return rapply(realStringify, JSONO, [s]); }
-    /** The parts joined as the language joins them, with the indent of this level and the one around it. */
+    /**
+     * The parts joined as the language joins them, with the indent of this level and the one around it. Each part
+     * was charged when it was made (a quoted text by its length, a number's text is short), so a join charges only
+     * the separators it adds: nested text is not charged again at each level (R3a.3-3 (2)). The joins are the
+     * operator's ropes, read once by whoever reads the result (CR-10).
+     */
     function joined(parts, n, open, close, stepback) {
       if (n === 0) return open + close;
       var sep = gap === '' ? ',' : ',\\n' + indent, out = open + (gap === '' ? '' : '\\n' + indent) + parts[0];
-      for (var j = 1; j < n; j++) { chars(sep.length + parts[j].length); out = out + sep + parts[j]; }
+      for (var j = 1; j < n; j++) { chars(sep.length); out = out + sep + parts[j]; }
       chars(stepback.length);
       return out + (gap === '' ? '' : '\\n' + stepback) + close;
     }
@@ -1459,7 +1553,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       } else {
         for (var b = 0; b < nl; b++) {
           var P = list[b], sb = prop(x[P], P);
-          if (sb !== undefined) { var mem = quote(P) + (gap === '' ? ':' : ': ') + sb; chars(mem.length); parts[np++] = mem; }
+          if (sb !== undefined) parts[np++] = quote(P) + (gap === '' ? ':' : ': ') + sb;
         }
         out = joined(parts, np, '{', '}', stepback);
       }
@@ -1706,7 +1800,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   // fueled loop, read once (R3a.1-2). %TypedArray%.from and of are written in JavaScript, so each element is a step of fuel.
   var TA = getProto(Int8Array), abLen = gd(AB.prototype, 'byteLength').get, sabLen = typeof SharedArrayBuffer === 'function' ? gd(SharedArrayBuffer.prototype, 'byteLength').get : null;
   function isBuffer(v) { try { rapply(abLen, v, []); return true; } catch (e) { if (!sabLen) return false; try { rapply(sabLen, v, []); return true; } catch (x) { return false; } } }
-  function isTyped(v) { try { rapply(taLength, v, []); return true; } catch (e) { return false; } }
+  function isTyped(v) { return rapply(taTag, v, []) !== undefined; }
   function listFrom(src) { var fn = method(src, symIter); return fn !== undefined ? valuesOf(src, fn) : listOf(toObject(src)); }
   ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array'].forEach(function (name) {
     var Real = G[name];
@@ -1716,8 +1810,10 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       if (new.target === undefined) return rapply(Real, undefined, []);
       var nt = new.target === W ? Real : new.target;
       if (!isObj(a)) { var n = sizeOf(a); alloc(n * bpe); return rconstruct(Real, [n], nt); }
-      if (isBuffer(a)) return rconstruct(Real, arguments, nt);
+      // A typed array, then a buffer, as the language tells them apart (no object is both); an array is neither, and is
+      // told so without the buffer's brand check, which throws (R3a.3-5 (1)).
       if (isTyped(a)) { var len = rapply(taLength, a, []); bytes(len * bpe); if (rapply(taTag, a, []) !== name) conversions(len); return rconstruct(Real, [a], nt); }
+      if (!isArr(a) && isBuffer(a)) return rconstruct(Real, arguments, nt);
       var vals = listFrom(a);
       bytes(vals.length * bpe);
       var t = rconstruct(Real, [vals.length], nt);

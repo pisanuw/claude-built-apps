@@ -1,0 +1,112 @@
+{
+ "the starter against the Rusher on Open field": {
+  "hash": "775b9883f61867c64eb2583458a3630611e8a590d797e5efcc5df4901e22e4ca",
+  "type": "replay",
+  "result": "b base tick 1016"
+ },
+ "the starter against the Turtler on Corridor": {
+  "hash": "0543f0d5f97c2ede8dbf81939281d9606bd2f3c4de7f0e8e245768c8ccf5e7c2",
+  "type": "replay",
+  "result": "b base tick 1959"
+ },
+ "the starter against Idle, seed 7": {
+  "hash": "ef1fced6e6021f4a2054265b56e10f2e67277916f48f2eb086e8b4b73c77a735",
+  "type": "replay",
+  "result": "a cap tick 3000"
+ },
+ "the starter against the Rusher on Corridor, seed 42": {
+  "hash": "b878d9cb9d902e3fabee854e60ebf005bdd73af6e7327dbec493458399605c8a",
+  "type": "replay",
+  "result": "b base tick 828"
+ },
+ "ends by the tick cap: a bot that does nothing against Idle": {
+  "hash": "a7fedb7d8e9bcf784430e63bd004b3f1e59c1e82f709bfaebe51bd648b657ef7",
+  "type": "replay",
+  "result": "draw cap tick 3000"
+ },
+ "a forfeit by the 100-tick rule: a loop": {
+  "hash": "07cd17a51a693ade73c5092bc22cbbe112ac47d9d3296036c7b01cbe07dae29a",
+  "type": "replay",
+  "result": "b forfeit fuel tick 99"
+ },
+ "a forfeit by fuel at once: a stop swallowed frame after frame (R1.F1-1)": {
+  "hash": "949a0a4b682683f54009e020b17ecd9ca64ae511889e3e20fca6c5e4e26d536d",
+  "type": "replay",
+  "result": "b forfeit fuel tick 0"
+ },
+ "a forfeit by memory: buffers": {
+  "hash": "f837f5b80e53e24b4f7cb8012d44e52e5319268baa5eded7366b28fb7c5744c5",
+  "type": "replay",
+  "result": "b forfeit memory tick 10"
+ },
+ "grows only strings": {
+  "hash": "bcc819d5fcae3252abd376599f71bb5da35103c053b56d7a06d1830466a8bfd7",
+  "type": "replay",
+  "result": "b forfeit memory tick 39"
+ },
+ "one of the three bots of AC-89: a long repeat each tick": {
+  "hash": "860dea536faa57a29652cd79643d6a37e6fca6e6c7959485f70105a06657c5c3",
+  "type": "replay",
+  "result": "b forfeit fuel tick 99"
+ },
+ "a regular expression line of AC-99: a backreference on the view text": {
+  "hash": "2a4387cd92b33cc54c0d91620270b1bd0731d1ffbdf2a55ab685320b5b416bc7",
+  "type": "replay",
+  "result": "b base tick 1016"
+ },
+ "a regular expression line of AC-99: the view text split by /,/": {
+  "hash": "c43f5e3c52faaaccfb32fa23f103e11e0e5c3f4232a49c840d7f887782def9e7",
+  "type": "replay",
+  "result": "b base tick 1016"
+ },
+ "the Rusher's source as the visitor's bot against the Turtler": {
+  "hash": "4ed2edbd29106146cc53d7c340d435154cc63af1bc35ed14536596a4277ccfa4",
+  "type": "replay",
+  "result": "a base tick 1571"
+ },
+ "the Turtler's source as the visitor's bot against the Rusher on Corridor": {
+  "hash": "797168607caf18bfe3807353ab5458fe59addebee354c68a8687fd593d6645b2",
+  "type": "replay",
+  "result": "b base tick 1185"
+ },
+ "a bot that throws on every tick": {
+  "hash": "8fc3a2fb4ad7306547c873b9f0401ffc35eda019d8bdb1e94002f6c01c186f38",
+  "type": "replay",
+  "result": "b base tick 1081"
+ },
+ "a bot that logs every tick (the log is cut off)": {
+  "hash": "3cb400b7a5c1b7f408830d71521b24a8705bd0f19eab30977289fef09b8bd328",
+  "type": "replay",
+  "result": "draw cap tick 3000"
+ },
+ "a bot that uses api.random and onStart": {
+  "hash": "992b24b793ddb744b982a1d1af113e2f9de5121dbeeb699c0105b85750bb2b07",
+  "type": "replay",
+  "result": "b base tick 1079"
+ },
+ "a bot over its fuel now and then, which plays on": {
+  "hash": "99bb6dd4118e6036064e2989b31a2117b28dda6ed97c84d6b0ee7065958c7dd9",
+  "type": "replay",
+  "result": "b base tick 1918"
+ },
+ "a bot that sorts and stringifies its units each tick": {
+  "hash": "2b95b453ad9961e1e10537e4dca79485dfc35f42e7e8aa4f3f850d31d80e6d04",
+  "type": "replay",
+  "result": "b base tick 1959"
+ },
+ "a bot that gives bad commands": {
+  "hash": "99d21813137ca7938e60653955ad7b9064275f300567c522f41fe48abdc91121",
+  "type": "replay",
+  "result": "draw cap tick 3000"
+ },
+ "a catastrophic regular expression each tick": {
+  "hash": "20104e34c2d48f010262e960d4e684fcb10c94ec31406b233da788ee8ca86299",
+  "type": "replay",
+  "result": "b forfeit fuel tick 99"
+ },
+ "a syntax error: no match starts": {
+  "hash": "54e8fe71f5ddef6bbae9ff80a472a0d23c0797dc0d61fe1d6a630c4731bdc055",
+  "type": "load-error",
+  "result": "load-error syntax"
+ }
+}
