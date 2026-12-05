@@ -10,7 +10,7 @@ import { hubInterpreter, hubSandboxes } from '../src/interpreter.ts';
 import { TIME_RULES } from '../src/limits.ts';
 import { threadSelfTest } from '../src/mount.ts';
 import { runRound } from '../src/round.ts';
-import { threadPlayer, type PlayResult } from '../src/runner.ts';
+import { runThread, THREAD_LIMITS, threadPlayer, type PlayResult } from '../src/runner.ts';
 import { selfTestMatch } from '../src/selftest-match.ts';
 
 const house = (key: string): BotSpec => {
@@ -153,6 +153,28 @@ describe('the hub\'s runner, in worker threads', () => {
   it('AC-43: the self-test plays one tick in a thread of its own and passes', async () => {
     expect(await threadSelfTest()).toEqual({ ok: true, detail: 'one tick played' });
   });
+
+  it('R3b.1-3: the match thread starts with no environment and with a heap limit of its own', async () => {
+    process.env.BOT_LADDER_TEST_SECRET = 'not for the thread';
+    try {
+      const r = await runThread((clock) => ({ kind: 'self-test', clock }), { threadUrl: new URL('./thread-env.ts', import.meta.url) });
+      expect('answer' in r).toBe(true);
+      const out = (r as { answer: { env: string[]; limits: Record<string, number> } }).answer;
+      expect(out.env).toEqual([]);
+      expect(out.limits).toMatchObject(THREAD_LIMITS);
+    } finally {
+      delete process.env.BOT_LADDER_TEST_SECRET;
+    }
+  });
+
+  it('R3b.1-4 (3), S3-2: a play resolves only after its thread has exited, so the lock is freed after the exit', async () => {
+    let w: import('node:worker_threads').Worker | null = null;
+    let exited = false;
+    const r = await threadPlayer({ onThread: (t) => { w = t; t.once('exit', () => (exited = true)); } })(spec(house('idle'), house('idle')));
+    expect(r.kind).toBe('done');
+    expect(w).not.toBeNull();
+    expect(exited).toBe(true);
+  }, 30_000);
 
   it('a thread that cannot run its match is a failed play, not a void', async () => {
     const r = await threadPlayer()({ ...spec(house('idle'), house('idle')), mapId: 'no-such-map' });

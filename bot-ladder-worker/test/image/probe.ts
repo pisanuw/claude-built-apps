@@ -12,7 +12,7 @@ import type * as Limits from '../../src/limits.ts';
 import type * as Interp from '../../src/interpreter.ts';
 import type * as Mount from '../../src/mount.ts';
 import { AC10_CHECKS, AC10_LOADS, HOST_PROBE } from './ac10-checks.ts';
-import { AC97_BOTS, AC89_BOTS, G_BOT, GROW, HOSTILE, R1F11 } from './bots.ts';
+import { AC97_BOTS, AC89_BOTS, G_BOT, GROW, HOSTILE, R1F11, R1F11_LOADS } from './bots.ts';
 
 const ROOT = process.env.BL_ROOT ?? '/app';
 const core = (await import(`${ROOT}/bot-ladder/src/core/index.ts`)) as typeof Core;
@@ -78,6 +78,11 @@ const SUITES: Record<string, () => Promise<void>> = {
     const t0 = Date.now();
     const r = await runner.threadPlayer()(spec(mine(R1F11), house('idle')));
     out({ case: 'r1f11', ms: Date.now() - t0, ...result(r) });
+    for (const [what, source] of R1F11_LOADS) {
+      const t1 = Date.now();
+      const rl = await runner.threadPlayer()(spec(mine(source), house('idle')));
+      out({ case: 'r1f11-load', what, ms: Date.now() - t1, ...result(rl) });
+    }
     out({ case: 'self-test', ...(await mount.threadSelfTest()) });
   },
   async ac89() {

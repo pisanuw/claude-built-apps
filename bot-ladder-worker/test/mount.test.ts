@@ -4,7 +4,7 @@
  */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AFTER_START_MS, type HeavyLockLike } from '../src/lock.ts';
 import { APP_ORIGIN, corsFor, DEV_ORIGIN, startBotLadder, type BotLadder } from '../src/mount.ts';
 import { MAX_QUEUED, RoundQueue } from '../src/queue.ts';
@@ -34,6 +34,13 @@ function clock(start = AFTER_START_MS) {
 }
 
 const MATCH = (id: string, a = 'A', b = 'B'): RoundMatch => ({ id, entries: [a, b], match: { mapId: 'open-field', seed: 1, keepLogs: false, a: { name: a, source: '', house: null }, b: { name: b, source: '', house: null } } });
+
+/** A response's header names (the DOM lib this package types against has no Headers.keys). */
+function headerNames(h: Headers): string[] {
+  const names: string[] = [];
+  h.forEach((_v, k) => names.push(k));
+  return names;
+}
 
 const mounts: BotLadder[] = [];
 const servers: Server[] = [];
@@ -89,23 +96,115 @@ describe('the mount', () => {
   });
 
   it('AC-43: the self-test runs again at most every 10 minutes, and not while a round runs', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    const { m, runs } = await start({}, true, {
-      selfTestEveryMs: 20,
-      play: async (match) => {
-        await gate;
-        return scripted([ticks(1, 1, 1)])(match);
-      },
-    });
-    expect(m.askRound('ladder-1', [MATCH('m1')])).toBe('started');
-    const before = runs();
-    await new Promise((r) => setTimeout(r, 120));
-    expect(runs()).toBe(before);
-    release();
+    // The mount's timer on vitest's clock, not the real one (R3b.1-6 (5)).
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const { m, runs } = await start({}, true, {
+        selfTestEveryMs: 20,
+        play: async (match) => {
+          await gate;
+          return scripted([ticks(1, 1, 1)])(match);
+        },
+      });
+      expect(m.askRound('ladder-1', [MATCH('m1')])).toBe('started');
+      const before = runs();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(runs()).toBe(before);
+      release();
+      await m.queue.drained();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(runs()).toBe(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('R3b.1-4 (1): a round asked for while a self-test runs waits for it before its first match', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const order: string[] = [];
+      let release: (() => void) | null = null;
+      let n = 0;
+      const { m } = await start({}, true, {
+        selfTestEveryMs: 20,
+        selfTest: async () => {
+          n++;
+          if (n === 2) await new Promise<void>((r) => (release = r));
+          order.push(`self-test ${n}`);
+          return { ok: true, detail: 'one tick played' };
+        },
+        play: async (match) => {
+          order.push('match');
+          return scripted([ticks(1, 1, 1)])(match);
+        },
+      });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(release).not.toBeNull();
+      expect(m.askRound('ladder-1', [MATCH('m1')])).toBe('started');
+      await Promise.resolve();
+      expect(order).toEqual(['self-test 1']);
+      release!();
+      await m.queue.drained();
+      expect(order).toEqual(['self-test 1', 'self-test 2', 'match']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('R3b.1-4 (2): rounds asked for while a self-test runs, which then fails, take no match and end as stopped', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let release: (() => void) | null = null;
+      let n = 0;
+      let played = 0;
+      const { m, lines } = await start({}, true, {
+        selfTestEveryMs: 20,
+        selfTest: async () => {
+          n++;
+          if (n === 1) return { ok: true, detail: 'one tick played' };
+          await new Promise<void>((r) => (release = r));
+          return { ok: false, detail: 'tick memory' };
+        },
+        play: async (match) => {
+          played++;
+          return scripted([ticks(1, 1, 1)])(match);
+        },
+      });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(release).not.toBeNull();
+      const outs: (RoundOutcome | null)[] = [null, null];
+      expect(m.askRound('ladder-1', [MATCH('m1')], (o) => (outs[0] = o))).toBe('started');
+      expect(m.askRound('ladder-2', [MATCH('m2')], (o) => (outs[1] = o))).toBe('queued');
+      release!();
+      await m.queue.drained();
+      expect(played).toBe(0);
+      expect(outs).toEqual([{ ends: [], rejected: new Map(), stopped: true }, { ends: [], rejected: new Map(), stopped: true }]);
+      expect(lines.join('\n')).toMatch(/round of ladder-2 not run: the self-test failed/);
+      expect(m.askRound('ladder-3', [MATCH('m3')])).toBe('unavailable');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('AC-46: after a void and a rejection the mount answers the next request normally (R3b.1-6 (1))', async () => {
+    const noBound = { ...(await import('../src/limits.ts')).TIME_RULES, tickBoundMs: Infinity, loadBoundMs: Infinity };
+    const hang = [[0, 'load', 5], [1, 'load', 5], [0, 'tick', 60_000]] as const;
+    const { m } = await start({}, true, { play: scripted([hang as never, hang as never, ticks(3, 1, 1)], noBound) });
+    const base = await serve(m);
+    let first: RoundOutcome | null = null;
+    m.askRound('ladder-1', [MATCH('m1')], (o) => (first = o));
     await m.queue.drained();
-    await new Promise((r) => setTimeout(r, 120));
-    expect(runs()).toBeGreaterThan(before);
+    expect(first!.ends.map((e) => e.kind)).toEqual(['void']);
+    expect([...first!.rejected.keys()]).toEqual(['A']);
+    const h = await fetch(`${base}/api/health`, { headers: { origin: APP_ORIGIN } });
+    expect(h.status).toBe(200);
+    expect(await h.json()).toMatchObject({ ok: true, sandbox: true });
+    let next: RoundOutcome | null = null;
+    expect(m.askRound('ladder-1', [MATCH('m2', 'B', 'C')], (o) => (next = o))).toBe('started');
+    await m.queue.drained();
+    expect(next!.ends.map((e) => e.kind)).toEqual(['result']);
   });
 
   it('AC-44: the only route is GET /api/health (and its preflight); every other path or method is 404', async () => {
@@ -128,6 +227,19 @@ describe('the mount', () => {
     expect(await allow(dev, DEV_ORIGIN)).toBe(DEV_ORIGIN);
     expect(await allow(dev, 'http://localhost:5173')).toBeNull();
     expect(corsFor(undefined, true)).toEqual({ vary: 'Origin' });
+  });
+
+  it('AC-47 (R3b.1-8): a preflight from any other origin gets no CORS header at all; the app\'s gets the preflight\'s', async () => {
+    const plain = await serve((await start()).m);
+    const preflight = async (origin?: string) => {
+      const r = await fetch(`${plain}/api/health`, { method: 'OPTIONS', headers: origin ? { origin, 'access-control-request-method': 'GET' } : {} });
+      return [...headerNames(r.headers)].filter((k) => k.startsWith('access-control-'));
+    };
+    for (const origin of ['https://evil.example', DEV_ORIGIN, 'null', undefined]) expect(await preflight(origin), String(origin)).toEqual([]);
+    // Another form of the same request: a plain GET from another origin.
+    const get = await fetch(`${plain}/api/health`, { headers: { origin: 'https://evil.example' } });
+    expect([...headerNames(get.headers)].filter((k) => k.startsWith('access-control-'))).toEqual([]);
+    expect((await preflight(APP_ORIGIN)).sort()).toEqual(['access-control-allow-methods', 'access-control-allow-origin', 'access-control-max-age']);
   });
 
   it('AC-45 and AC-87: a round runs its matches one at a time under the hub\'s lock, and reports them', async () => {

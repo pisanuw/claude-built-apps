@@ -11,6 +11,8 @@ import { CLOCK, CLOCK_SLOTS, type MatchSpec, type ThreadRequest } from './protoc
 import { Watch, type Side, type Stop } from './watch.ts';
 
 export const THREAD_URL = new URL('./thread.ts', import.meta.url);
+/** The thread's own heap limits (MB): far above a match's needs, far under the hub's 512 MB (R3b.1-3, D-78). */
+export const THREAD_LIMITS = { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16 };
 
 export type PlayResult =
   | { kind: 'done'; outcome: MatchOutcome; callMs: [number, number]; longestTickMs: [number, number]; wallMs: number }
@@ -38,7 +40,9 @@ export function runThread(request: (clock: SharedArrayBuffer) => ThreadRequest, 
   clock[CLOCK.side] = -1;
   const watch = new Watch(rules);
   return new Promise((resolve, reject) => {
-    const worker = new Worker(opts.threadUrl ?? THREAD_URL, { workerData: request(sab) });
+    // No environment: the thread runs strangers' code, and the hub's env holds every app's secrets (R3b.1-3). A heap
+    // limit of its own, so a thread that grew would be stopped by V8, not the whole hub by the container's limit.
+    const worker = new Worker(opts.threadUrl ?? THREAD_URL, { workerData: request(sab), env: {}, resourceLimits: THREAD_LIMITS });
     opts.onThread?.(worker);
     watch.start(now());
     let settled = false;
@@ -59,11 +63,11 @@ export function runThread(request: (clock: SharedArrayBuffer) => ThreadRequest, 
     }, rules.pollMs);
     worker.once('message', (m: { ok: boolean; out?: unknown; message?: string }) => {
       read();
-      finish(() => {
-        void worker.terminate();
+      // Resolved once the thread has exited, so the round frees the hub's lock only then (S3-2, R3b.1-4 (3)).
+      finish(() => void worker.terminate().then(() => {
         if (m.ok) resolve({ answer: m.out, watch });
         else reject(new Error(m.message ?? 'the match thread failed'));
-      });
+      }));
     });
     worker.once('error', (e) => finish(() => reject(e)));
     worker.once('exit', (code) => finish(() => reject(new Error(`the match thread exited (${code})`))));

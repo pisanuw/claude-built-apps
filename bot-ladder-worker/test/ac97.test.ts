@@ -6,7 +6,9 @@
  * 100 ms at 0.5 CPU is the image test's (HANDOFF.md). A tick of the rope bot takes 500 to 800 ms here at full CPU.
  */
 import { describe, expect, it } from 'vitest';
-import { houseBot, type BotSpec } from '../../bot-ladder/src/core/index.ts';
+import { houseBot, sha256, type BotSpec } from '../../bot-ladder/src/core/index.ts';
+import { runRequest } from '../../bot-ladder/src/worker/run-match.ts';
+import { hubSandboxes } from '../src/interpreter.ts';
 import { TIME_LIMIT_REASON, TIME_RULES } from '../src/limits.ts';
 import { runRound } from '../src/round.ts';
 import { threadPlayer, type Player } from '../src/runner.ts';
@@ -56,6 +58,19 @@ describe('AC-97 and AC-46 (iii): unpriced work ends in a rejection after two voi
     const r = await threadPlayer()({ mapId: 'open-field', seed: 1, keepLogs: false, a: mine(source), b: IDLE });
     expect(r.kind).toBe('done');
     if (r.kind === 'done' && r.outcome.kind === 'replay') expect(r.outcome.replay.result).toMatchObject({ forfeit: 'a', forfeitReason: 'fuel' });
+  }, 60_000);
+
+  it('AC-97: a bot of these kinds that finishes inside 12 seconds (the 600-deep throw, priced by the fuel) gives the page\'s replay, byte for byte (R3b.1-6 (2))', async () => {
+    const source = 'function deep(n) { if (n === 0) throw new Error("x"); return deep(n - 1) + 1; }\nfunction onTick() { for (var i = 0; i < 200; i++) { try { deep(600); } catch (e) {} } }';
+    const t0 = Date.now();
+    const hub = await threadPlayer()({ mapId: 'open-field', seed: 1, keepLogs: true, a: mine(source), b: IDLE });
+    expect(Date.now() - t0).toBeLessThan(12_000);
+    expect(hub.kind).toBe('done');
+    if (hub.kind !== 'done' || hub.outcome.kind !== 'replay') throw new Error(JSON.stringify(hub).slice(0, 300));
+    // The page's path (run-match.ts, as the page's worker runs it), on the same pinned build.
+    const page = await runRequest(hubSandboxes(), { source, opponent: 'idle', mapId: 'open-field', seed: 1 } as never);
+    expect(page.type).toBe('replay');
+    expect(sha256(JSON.stringify({ type: 'replay', replay: hub.outcome.replay }))).toBe(sha256(JSON.stringify(page)));
   }, 60_000);
 
   it('the three house bots are not rejected: their matches end in results', async () => {

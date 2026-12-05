@@ -21,6 +21,13 @@ function level(n) { if (n === 0) return function () { for (;;) {} }; var inner =
 var deep = level(150);
 function onTick(v, api) { deep(); api.move(1, 1, 1); }`;
 
+/** R1.F1-1's load forms: a swallowed stop at the top level, and in onStart; each is a load error "fuel" (R3b.1-6 (4)). */
+const SWALLOW = 'var it = { [Symbol.iterator]: function () { return { next: function () { return { value: 1, done: false }; }, return: function () { for (;;) {} } }; } };\ntry { for (var x of it) throw 0; } catch (e) {}';
+export const R1F11_LOADS: [string, string][] = [
+  ['at the top level', `${SWALLOW}\nfunction onTick() {}`],
+  ['in onStart', `function onStart() { ${SWALLOW.replace('\n', ' ')} }\nfunction onTick() {}`],
+];
+
 export const AC89_BOTS: [string, string][] = [
   ['JSON.stringify of a 20,000-item list', 'var list = []; for (var i = 0; i < 20000; i++) list[i] = { id: i, name: "unit" + i };\nfunction onTick(v, api) { JSON.stringify(list); }'],
   ['"x".repeat(4000000)', 'function onTick(v, api) { "x".repeat(4000000); }'],

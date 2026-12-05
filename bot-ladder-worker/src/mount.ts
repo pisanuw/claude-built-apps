@@ -81,11 +81,21 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
   const queue = new RoundQueue((e) => log(`bot-ladder: a round failed (${e instanceof Error ? e.message : String(e)})`));
   let health: HealthView = { ok: true, sandbox: false, checkedAt: null };
 
-  const check = async (): Promise<HealthView> => {
-    const r = await selfTest();
-    health = { ok: true, sandbox: r.ok, checkedAt: new Date(clock.now()).toISOString() };
-    if (!r.ok) log(`bot-ladder: the self-test failed (${r.detail}); the runner takes no round`);
-    return health;
+  // The self-test running now, if any: a round waits for it before its first match, so a self-test and a match never
+  // run at once (AC-45, R3b.1-4 (1)), and reads its answer (AC-43, R3b.1-4 (2)).
+  let checking: Promise<HealthView> | null = null;
+  const check = (): Promise<HealthView> => {
+    const run = (async () => {
+      const r = await selfTest();
+      health = { ok: true, sandbox: r.ok, checkedAt: new Date(clock.now()).toISOString() };
+      if (!r.ok) log(`bot-ladder: the self-test failed (${r.detail}); the runner takes no round`);
+      return health;
+    })();
+    checking = run;
+    void run.finally(() => {
+      if (checking === run) checking = null;
+    });
+    return run;
   };
   const ready = check();
   // One match at a time in the whole mount (AC-45): while a round runs, the stored result stands until the next turn.
@@ -102,7 +112,9 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
     };
     const pathname = new URL(req.url ?? '/', 'http://hub').pathname;
     if (pathname === '/api/health' && req.method === 'OPTIONS') {
-      res.writeHead(204, { ...cors, 'access-control-allow-methods': 'GET', 'access-control-max-age': '600' });
+      // The preflight's own headers only for an origin CORS allows: any other origin gets no CORS header (AC-47).
+      const allowed = 'access-control-allow-origin' in cors;
+      res.writeHead(204, allowed ? { ...cors, 'access-control-allow-methods': 'GET', 'access-control-max-age': '600' } : cors);
       res.end();
       return;
     }
@@ -113,6 +125,13 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
   const askRound = (ladderId: string, matches: RoundMatch[], done?: (out: RoundOutcome) => void): Asked | 'unavailable' => {
     if (!health.sandbox) return 'unavailable';
     return queue.ask(ladderId, async () => {
+      if (checking) await checking;
+      // A round asked for before the self-test failed takes no match: it ends as stopped, which M4 reads as failed.
+      if (!health.sandbox) {
+        log(`bot-ladder: round of ${ladderId} not run: the self-test failed`);
+        done?.({ ends: [], rejected: new Map(), stopped: true });
+        return;
+      }
       const out = await runRound(matches, { play, beforeMatch: () => lock.take(), afterMatch: () => lock.free(), log });
       if (out.stopped) log(`bot-ladder: round of ${ladderId} stopped: the heavy-job lock was not had for 8 minutes`);
       done?.(out);

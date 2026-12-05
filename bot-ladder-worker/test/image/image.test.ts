@@ -45,6 +45,14 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
     if (r1.kind === 'void') expect(r1.stop).toBe('tick-bound');
     else expect(r1).toMatchObject({ result: { forfeit: 'a', forfeitReason: 'fuel', ticks: 0 } });
     expect(r1.ms as number).toBeLessThan(20_000);
+    // Its load forms (R3b.1-6 (4)): a load error "fuel", or a void at the load's bound.
+    const loads = lines.filter((l) => l.case === 'r1f11-load');
+    expect(loads).toHaveLength(2);
+    for (const l of loads) {
+      if (l.kind === 'void') expect(l.stop, String(l.what)).toBe('load-bound');
+      else expect(l, String(l.what)).toMatchObject({ outcome: 'load-error', status: 'fuel' });
+      expect(l.ms as number, String(l.what)).toBeLessThan(20_000);
+    }
     expect(lines.find((l) => l.case === 'self-test')).toMatchObject({ ok: true, detail: 'one tick played' });
   });
 
@@ -88,10 +96,11 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
     expect(l).toMatchObject({ kind: 'done', outcome: 'replay', result: { reason: 'cap', ticks: 3000, overBudget: [0, 0] } });
     expect(l.wallMs).toBeLessThan(l.backstopMs);
     for (const c of l.callMs) expect(c).toBeLessThan(l.sumMs);
-    // (iii): no tick reaches the hub's bound. The criterion's quarter of it (25 ms) is not asserted: with Docker's
-    // half CPU (a quota of 50 ms in each 100 ms) a tick of about 1 ms of work is measured at up to 50 to 80 ms when
-    // the quota runs out inside it (D-73; a spec issue in HANDOFF.md). The same half CPU in periods of 10 ms is run
-    // and printed beside it.
+    // (iii): no tick reaches the hub's bound. The criterion's quarter of it (25 ms) is not met here and not asserted:
+    // with Docker's half CPU (a quota of 50 ms in each 100 ms) a tick of about 1 ms of work is measured at 50 to 90 ms
+    // when the quota runs out inside it, the wait made longer by the process's other threads (D-73, corrected by
+    // D-83; R3b.1-1). That clause waits on the owner's answer to CR-17. The same half CPU in periods of 10 ms
+    // is run and printed beside it.
     for (const t of l.longestTickMs) expect(t).toBeLessThan(100);
     const short = await runProbe('ac99g', { periodMs: 10 });
     show('ac99g, half a CPU in periods of 10 ms', short.lines as Line[], short.ms);
