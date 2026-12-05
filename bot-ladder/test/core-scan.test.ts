@@ -100,6 +100,38 @@ function moduleUses(src: string): { spec: string | null }[] {
   return out;
 }
 
+/** The files that may read the interpreter's build from disk with createRequire (the page's Node loader and the hub's). */
+const REQUIRE_LOADERS = [path.join('src', 'worker', 'quickjs-node.ts'), path.join('..', 'bot-ladder-worker', 'src', 'interpreter.ts')];
+/**
+ * R3b.2-2 (D-85): an allow-list, not a list of forms. Following createRequire's names was a deny-list, and each round
+ * found another form (an assignment, Reflect.apply, a comma callee, an object property). So, in shipped code:
+ * - only the listed loaders load node:module (or module) with a value, and only as `import { createRequire } from`;
+ * - the word createRequire, in code or in a string, is in no other file, and in a loader only as
+ *   `createRequire(import.meta.url).resolve(`, which reads a path and loads nothing;
+ * - no file names getBuiltinModule, Node's other way to reach node:module.
+ * Returns what breaks the rule, empty when nothing does.
+ */
+export function requireRule(file: string, src: string): string[] {
+  const bad: string[] = [];
+  const loader = REQUIRE_LOADERS.includes(file);
+  const withStrings = codeOnly(src, true);
+  const code = codeOnly(src);
+  if (/getBuiltinModule/.test(withStrings)) bad.push('getBuiltinModule');
+  if (moduleUses(src).some((u) => u.spec === 'node:module' || u.spec === 'module')) {
+    if (!loader) bad.push('node:module outside a loader');
+    const imports = [...src.matchAll(/^import\s+([^;]*?)\s+from\s+['"](?:node:)?module['"]/gm)].map((m) => m[1].replace(/\s+/g, ' '));
+    const any = (src.match(/['"](?:node:)?module['"]/g) ?? []).length;
+    if (imports.length !== any || imports.some((b) => b !== '{ createRequire }')) bad.push('node:module loaded otherwise than as import { createRequire }');
+  }
+  const words = (withStrings.match(/createRequire/g) ?? []).length;
+  if (words > 0 && !loader) bad.push('createRequire outside a loader');
+  if (loader) {
+    const allowed = (code.match(/\bimport\s*\{\s*createRequire\s*\}\s*from\b/g) ?? []).length + (code.match(/(?<![\w$.])createRequire\(import\.meta\.url\)\.resolve\(/g) ?? []).length;
+    if (words !== allowed) bad.push('createRequire used otherwise than createRequire(import.meta.url).resolve(...)');
+  }
+  return bad;
+}
+
 describe('AC-7: the core is pure', () => {
   it('finds the files', () => {
     expect(CORE.length).toBeGreaterThan(10);
@@ -215,6 +247,35 @@ describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', (
       "import { createRequire } from 'node:module'; const Q = createRequire(import.meta.url).call(null, 'quickjs-emscripten-core');",
       "import { createRequire } from 'node:module'; const req = createRequire(import.meta.url); const Q = req.apply(null, ['quickjs-emscripten-core']);",
     ]) expect(valueImports(form, LIB).filter((u) => u.spec !== 'node:module'), form).toHaveLength(1);
+    // R3b.2-2 (D-85): the allow-list. The shipped files keep it; every form above and the Reviewer's four further forms
+    // break it in an ordinary file, and in a loader too, where only createRequire(import.meta.url).resolve( is allowed.
+    expect(shipped.filter((f) => requireRule(f, fs.readFileSync(f, 'utf8')).length > 0)).toEqual([]);
+    const ORDINARY = path.join('src', 'worker', 'run-match.ts');
+    const FORMS = [
+      "import { createRequire } from 'node:module'; const Q = createRequire(import.meta.url)('quickjs-emscripten');",
+      "import module from 'node:module'; const req = module.createRequire(import.meta.url); const Q = req('quickjs-emscripten-core');",
+      "import { createRequire as cr } from 'node:module'; const Q = cr(import.meta.url)('quickjs-emscripten-core');",
+      "const { createRequire: cr } = await import('node:module'); const Q = cr(import.meta.url)('quickjs-emscripten-core');",
+      "import m from 'node:module'; const mk = m['createRequire']; const Q = mk(import.meta.url)('quickjs-emscripten-core');",
+      "import { createRequire } from 'node:module'; const Q = createRequire(import.meta.url).call(null, 'quickjs-emscripten-core');",
+      // The Reviewer's four (review-m3b-r2.md): an assignment, Reflect.apply, a comma callee, an object property.
+      "import { createRequire } from 'node:module'; let r; r = createRequire(import.meta.url); r('quickjs-emscripten-core');",
+      "import { createRequire } from 'node:module'; Reflect.apply(createRequire(import.meta.url), null, ['quickjs-emscripten-core']);",
+      "import { createRequire } from 'node:module'; (0, createRequire)(import.meta.url)('quickjs-emscripten-core');",
+      "import { createRequire } from 'node:module'; const o = { r: createRequire(import.meta.url) }; o.r('quickjs-emscripten-core');",
+      // Other ways to node:module: a namespace and a computed name, Node's getBuiltinModule, a require of it.
+      "import * as m from 'node:module'; const Q = m['create' + 'Require'](import.meta.url)('quickjs-emscripten-core');",
+      "const m = process.getBuiltinModule('module'); m.createRequire(import.meta.url)('quickjs-emscripten-core');",
+      "const m = await import('module'); const Q = m.default.createRequire(import.meta.url)('quickjs-emscripten-core');",
+    ];
+    for (const form of FORMS) {
+      expect(requireRule(ORDINARY, form), form).not.toEqual([]);
+      expect(requireRule(REQUIRE_LOADERS[0], form), form).not.toEqual([]);
+    }
+    // The loaders' own line, in an ordinary file, breaks it too; in a loader it passes.
+    const LINE = "import { createRequire } from 'node:module'; const p = createRequire(import.meta.url).resolve('quickjs-emscripten-core/wasm');";
+    expect(requireRule(ORDINARY, LINE)).not.toEqual([]);
+    expect(requireRule(REQUIRE_LOADERS[1], LINE)).toEqual([]);
     // Its resolve loads nothing (the hub's loader reads the .wasm's path this way).
     expect(valueImports("import { createRequire } from 'node:module'; const p = createRequire(import.meta.url).resolve('quickjs-emscripten-core/wasm');", LIB)).toHaveLength(0);
     // A require's other methods, or .apply with a list that is not written out, load a module whose name is unknown.

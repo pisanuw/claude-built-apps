@@ -9,6 +9,7 @@
     "bytesPerStep": 256,
     "conversionsPerStep": 2,
     "charsPerRemovedMatch": 2,
+    "charsPerDollarRef": 1,
     "compile": {
       "property": 1800,
       "propertyCaseless": 8000,

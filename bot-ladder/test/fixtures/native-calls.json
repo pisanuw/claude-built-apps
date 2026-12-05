@@ -155,7 +155,11 @@
     "noDollar | rapply(indexS, r, ['$'])",
     "refWidth | rapply(indexS, src, ['(?<='])",
     "refWidth | rapply(indexS, src, ['(?<!'])",
-    "nativeReplace | rapply(all ? realReplaceAll : realReplace, s, [p, r])"
+    "nativeReplace | rapply(all ? realReplaceAll : realReplace, s, [p, r])",
+    "namedGroups | rapply(indexS, src, ['(?<', 0])",
+    "namedGroups | rapply(indexS, src, ['(?<', at + 3])",
+    "dollars | rapply(indexS, r, ['$', 0])",
+    "dollars | rapply(indexS, r, ['$', i + (rapply(codeAt, r, [i + 1]) === 36 ? 2 : 1)])"
    ]
   },
   {
@@ -363,7 +367,9 @@
     "[symReplace] | rapply(reGlobal, this, [])",
     "stringProps | rapply(codeAt, P, [i])",
     "stringProps | rapply(codeAt, P, [i + 1])",
-    "stringProps | rapply(codeAt, P, [i + 2])"
+    "stringProps | rapply(codeAt, P, [i + 2])",
+    "namedGroups | rapply(codeAt, src, [at + 3])",
+    "dollars | rapply(codeAt, r, [i + 1])"
    ]
   },
   {

@@ -169,9 +169,10 @@ describe('CR-15, AC-100: replace and replaceAll with a text pattern, natively, c
       expect(await callsIn20(setup, expr)).toBeLessThanOrEqual(60);
     }, 30_000);
   }
-  it('R3b.1-2, the nearest cases: a replacement of the same length, on the text path and the regex path, is charged as before (80 and 76 calls in 20 units)', async () => {
+  it('R3b.1-2, the nearest cases: a replacement of the same length, on the text path and the regex path, is charged as before (80 and 75 calls in 20 units)', async () => {
     expect(await callsIn20('var t = "x".repeat(4000);', 't.replaceAll("x", "y")')).toBe(80);
-    expect(await callsIn20('var t = "x".repeat(4000);', 't.replace(/x/g, "y")')).toBe(76);
+    // 76 at 59e9ee2: R3b.2-1's scan of the template for "$" (D-84) reads its one character before the call.
+    expect(await callsIn20('var t = "x".repeat(4000);', 't.replace(/x/g, "y")')).toBe(75);
   }, 30_000);
   // (d): every other form takes the language's steps, and gives the language's answer.
   const FORMS: [string, string][] = [
@@ -193,5 +194,43 @@ describe('CR-15, AC-100: replace and replaceAll with a text pattern, natively, c
   it('(d): with String.prototype\'s Symbol.replace read by a getter, the native path is not taken: the getter runs as often as the language runs it', async () => {
     const [here, node] = await both('(function () { var n = 0; Object.defineProperty(String.prototype, Symbol.replace, { get: function () { n++; return undefined; }, configurable: true }); "a-b-c".replaceAll("-", "+"); "x".replace("x", "y"); delete String.prototype[Symbol.replace]; return n; })()');
     expect(here).toBe(node);
+  });
+});
+
+describe('R3b.2-1: CR-12\'s native regex replace charges each "$" of a template at every match it can make; a named group takes the language\'s steps (D-84)', () => {
+  // The Reviewer's rows at 59e9ee2 (review-m3b-r2.md): every tick "ok", 13 to 261 ms a tick, on "x".repeat(4000).
+  const ROWS: [string, string][] = [
+    ['"$1" x 500 on /x(y)?/g', 'var t = "x".repeat(4000), r = "$1".repeat(500);\nfunction onTick() { t.replace(/x(y)?/g, r); }'],
+    ['"$1" x 8,000 on /x(y)?/g', 'var t = "x".repeat(4000), r = "$1".repeat(8000);\nfunction onTick() { t.replace(/x(y)?/g, r); }'],
+    ['"$<n>" x 1,200 on /x(?<n>y)?/g', 'var t = "x".repeat(4000), r = "$<n>".repeat(1200);\nfunction onTick() { t.replace(/x(?<n>y)?/g, r); }'],
+    ['the same through replaceAll', 'var t = "x".repeat(4000), r = "$1".repeat(500);\nfunction onTick() { t.replaceAll(/x(y)?/g, r); }'],
+    ['an unclosed "$<" x 1,600 on a named pattern', 'var t = "x".repeat(4000), r = "$<".repeat(1600);\nfunction onTick() { t.replace(/x(?<n>y)?/g, r); }'],
+  ];
+  for (const [name, source] of ROWS) {
+    it(`${name}: each call ends "fuel"`, async () => {
+      expect((await ticks(source)).map((t) => t.status)).toEqual(['fuel', 'fuel', 'fuel']);
+    }, 30_000);
+  }
+  // Another form of the same input: a named group makes the engine build a groups object at every match, which no
+  // native-path charge saw (D-84: 44 to 55 times its charge at 59e9ee2, by D-55's measure). It now takes the language's
+  // steps, where each match is a call of exec, charged as one.
+  it('a named group in a global replace or match takes the language\'s steps: 4,000 matches do not fit in 20 units (16 and 5 calls at 59e9ee2)', async () => {
+    expect(await callsIn20('var t = "x".repeat(4000);', 't.replace(/x(?<n>y)?/g, "")')).toBe(0);
+    expect(await callsIn20('var t = "x".repeat(4000);', 't.match(/x(?<n>y)?/g)')).toBe(0);
+  }, 30_000);
+  it('the nearest cases: the legal "$1" idiom, a template on the view, a template with no "$", and a lookbehind (not a named group) stay native and cheap', async () => {
+    expect(await callsIn20('var t = "ab".repeat(2000);', 't.replace(/(a)|b/g, "$1")')).toBeGreaterThanOrEqual(20);
+    expect(await callsIn20(`var t = ${VIEWISH(1600)};`, 't.replace(/"(\\w+)":/g, "$1=")')).toBeGreaterThanOrEqual(50);
+    expect(await callsIn20('var t = "x".repeat(4000);', 't.replace(/x/g, "y")')).toBeGreaterThanOrEqual(74);
+    expect(await callsIn20('var t = "x".repeat(4000);', 't.replace(/(?<=x)x/g, "y")')).toBeGreaterThanOrEqual(20);
+  }, 30_000);
+  it('the answers are the language\'s: templates on the native path, and named groups on the language\'s steps', async () => {
+    for (const expr of [
+      '["a-b-c".replace(/-(z)?/g, "[$1]"), "abab".replace(/(a)|b/g, "$1"), "a-b".replace(/-/g, "$$"), "a-b".replace(/-/g, "$&$&"), "a-b-c".replace(/(-)/g, "$01$2$<x>"), "ab".replace(/b/g, "$`$\'")]',
+      '["k1:v1,k2:v2".replace(/(?<k>\\w+):(?<v>\\w+)/g, "$<v>=$<k>"), "x-y".replace(/(?<d>-)/g, "$<d>$<d>$<"), "aXbX".match(/(?<c>X)/g), "x".replace(/(?<n>y)?x/g, "[$<n>]"), "a(?<b".replace(/\\(\\?<b/g, "!")]',
+    ]) {
+      const [got, want] = await both(expr);
+      expect(got, expr).toEqual(want);
+    }
   });
 });

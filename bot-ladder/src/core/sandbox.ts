@@ -894,7 +894,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var src = rapply(reSource, R, []), n = src.length;
     chars(n);
     var rw = refWidth(src, rapply(reUnicode, R, []) || (reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), reUnicodeSets !== undefined && rapply(reUnicodeSets, R, []));
-    b = { n: n, w: rw.w, k: rw.k, lb: rw.lb === true, sp: stringProps(src, reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])) };
+    b = { n: n, w: rw.w, k: rw.k, lb: rw.lb === true, sp: stringProps(src, reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), ng: namedGroups(src) };
     rapply(wmSet, sources, [R, b]);
     lastR = R; lastInfo = b;
     return b;
@@ -915,6 +915,31 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    * - a referenced group with no bound, or under a quantifier.
    * One fueled pass over the source.
    */
+  /**
+   * Whether a pattern may have a named group (R3b.2-1, D-84): the text "(?<" not followed by "=" or "!" (a lookbehind).
+   * Read from the text alone, so an escaped parenthesis or one in a class counts too: it only sends the pattern to the
+   * language's steps, never the other way. The engine builds a groups object at each match of such a pattern, work no
+   * native-path charge sees.
+   */
+  function namedGroups(src) {
+    for (var at = rapply(indexS, src, ['(?<', 0]); at >= 0; at = rapply(indexS, src, ['(?<', at + 3])) {
+      var c = at + 3 < src.length ? rapply(codeAt, src, [at + 3]) : 0;
+      if (c !== 61 && c !== 33) return true;
+    }
+    return false;
+  }
+  /**
+   * The "$" in a replacement template, each counted (R3b.2-1, D-84): the engine reads each reference at every match,
+   * and one that expands to nothing (a group that did not take part) adds nothing to the text made. Read before the
+   * native call; the template is a primitive text, so no bot code runs.
+   */
+  function dollars(r) {
+    chars(r.length);
+    var n = 0;
+    // "$$" is one reference, a "$" of the text made.
+    for (var i = rapply(indexS, r, ['$', 0]); i >= 0; i = rapply(indexS, r, ['$', i + (rapply(codeAt, r, [i + 1]) === 36 ? 2 : 1)])) n++;
+    return n;
+  }
   var NO_REFS = { w: 0, k: 0 }, UNBOUNDED = { w: Infinity, k: 1 }, BEHIND = { w: Infinity, k: 1, lb: true };
   function refWidth(src, uni, v) {
     var n = src.length, seen = 0;
@@ -1217,8 +1242,10 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       return r === null ? -1 : r.index;
     },
     [symMatch](string) {
-      // CR-12: a global match on an ordinary RegExp, natively; each match listed is charged after (AC-89's items).
-      if (typeof string === 'string' && ordinaryRE(this) && rapply(reGlobal, this, [])) {
+      // CR-12: a global match on an ordinary RegExp, natively; each match listed is charged after (AC-89's items). A
+      // pattern with a named group takes the language's steps: the engine builds a groups object at every match
+      // (R3b.2-1, D-84).
+      if (typeof string === 'string' && ordinaryRE(this) && rapply(reGlobal, this, []) && !sourceInfo(this).ng) {
         chargeNative(this, string);
         chars(string.length);
         var nm = natively(this, NATIVE_MATCH, [string]);
@@ -1238,8 +1265,13 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       }
     },
     [symReplace](string, replaceValue) {
-      // CR-12: a global replace with a text on an ordinary RegExp, natively; the text made is charged after.
-      if (typeof string === 'string' && typeof replaceValue === 'string' && ordinaryRE(this) && rapply(reGlobal, this, [])) {
+      // CR-12: a global replace with a text on an ordinary RegExp, natively; the text made is charged after. A pattern
+      // with a named group takes the language's steps, as in match (R3b.2-1, D-84).
+      if (typeof string === 'string' && typeof replaceValue === 'string' && ordinaryRE(this) && rapply(reGlobal, this, []) && !sourceInfo(this).ng) {
+        // Each "$" of the template is read at every match the call can make, at most one a place and one at the end
+        // (R3b.2-1, D-84): charged before, no bot code between.
+        var refs = dollars(replaceValue);
+        if (refs > 0) chars(refs * (string.length + 1) * NF.charsPerDollarRef);
         chargeNative(this, string);
         var nr = natively(this, NATIVE_REPLACE, [string, replaceValue]);
         chars(nr.length);

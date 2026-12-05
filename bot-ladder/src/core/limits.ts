@@ -24,6 +24,11 @@ export interface Limits {
      * show that work, about 16 to 18 ns a match natively.
      */
     charsPerRemovedMatch: number;
+    /**
+     * Characters charged for each "$" of a template at each match a native regex replace can make (R3b.2-1, D-84):
+     * the engine reads each reference at every match, about 6 to 13 ns natively, even one that adds nothing.
+     */
+    charsPerDollarRef: number;
     /** Steps for what a RegExp compile builds beyond its text, each kind at the worst measured (D-66). */
     /**
      * stringPropertyPlace: the steps a place of an exec of a property of strings with v (RM3a.R3-1, D-70): the engine
