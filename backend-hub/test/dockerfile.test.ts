@@ -55,10 +55,11 @@ describe('backend-hub/Dockerfile', () => {
     expect(stage(HUB, 'build').join('\n')).not.toMatch(/NODE_ENV/); // npm ci still installs the build's dev tools
   });
 
-  it('takes its files from backend-hub/, mult-streak/, tagging-doctor-worker/, heard-as-check-worker/, heard-as-check/src/core/ and the footer script, each let in by its .dockerignore', () => {
+  it('takes its files from backend-hub/, mult-streak/, tagging-doctor-worker/, heard-as-check-worker/, heard-as-check/src/core/, bot-ladder-worker/, bot-ladder/src/core/ and the footer script, each let in by its .dockerignore', () => {
     const copies = [...HUB.matchAll(/^COPY (?!--from)(\S+)/gm)].map((m) => m[1]);
     const roots = new Set(copies.map((c) => c.split('/')[0]));
-    expect([...roots].sort()).toEqual(['backend-hub', 'heard-as-check', 'heard-as-check-worker', 'mult-streak', 'scripts', 'tagging-doctor-worker']);
+    // Bot Ladder's two folders by Bot Ladder's CR-16 (its AC-48): the one assertion it changes.
+    expect([...roots].sort()).toEqual(['backend-hub', 'bot-ladder', 'bot-ladder-worker', 'heard-as-check', 'heard-as-check-worker', 'mult-streak', 'scripts', 'tagging-doctor-worker']);
     // Of the page, only its engine (S3-4, AC-66).
     expect(copies.filter((c) => c.startsWith('heard-as-check/'))).toEqual(['heard-as-check/src/core']);
     const allow = read('backend-hub/Dockerfile.dockerignore').split('\n').filter((l) => l.startsWith('!')).map((l) => l.slice(1));
@@ -164,5 +165,40 @@ describe('Heard-As Check\'s capture in the image (AC-2, AC-24, S3-4)', () => {
     expect(globMatch('heard-as-check-worker/src/**', 'heard-as-check-worker/srcx/a.ts')).toBe(false);
     expect(globMatch('**/*.md', 'heard-as-check-worker/README.md')).toBe(true);
     expect(globMatch('backend-hub/**', 'backend-hub/test/x.ts')).toBe(true);
+  });
+});
+
+describe('Bot Ladder\'s mount in the image (Bot Ladder CR-16, AC-48)', () => {
+  // Every source of each COPY from the context (all its words but the last).
+  const copies = [...HUB.matchAll(/^COPY (?!--from)(.+)$/gm)].flatMap((m) => m[1].trim().split(/\s+/).slice(0, -1));
+
+  it('of the page copies only its engine, bot-ladder/src/core, and of the mount its package.json, its lock and src/; not its tests', () => {
+    expect(copies.filter((c) => c.startsWith('bot-ladder/'))).toEqual(['bot-ladder/src/core']);
+    expect([...new Set(copies.filter((c) => c.startsWith('bot-ladder-worker/')))].sort()).toEqual(['bot-ladder-worker/package-lock.json', 'bot-ladder-worker/package.json', 'bot-ladder-worker/src']);
+    const ignore = read('backend-hub/Dockerfile.dockerignore');
+    for (const c of ['bot-ladder-worker/package.json', 'bot-ladder-worker/package-lock.json', 'bot-ladder-worker/src', 'bot-ladder/src/core']) expect(ignore, c).toMatch(new RegExp(`^!${c}$`, 'm'));
+    for (const p of ['bot-ladder-worker/test', 'bot-ladder-worker/vitest.config.ts', 'bot-ladder/test', 'bot-ladder/src/ui', 'bot-ladder/src/worker', 'bot-ladder/e2e', 'bot-ladder/package.json']) {
+      expect(ignore, p).not.toMatch(new RegExp(`^!${p}`, 'm'));
+      expect(copies.some((c) => c === p || c.startsWith(p + '/')), p).toBe(false);
+    }
+  });
+
+  it('names the mount, and installs QuickJS at the page\'s pinned version where the mount and /app/bot-ladder/src/core find it', () => {
+    const hub = stage(HUB, 'hub').join('\n');
+    expect(hub).toMatch(/^ENV BOT_LADDER_MOUNT=\/app\/bot-ladder-worker\/src\/mount\.ts$/m);
+    expect(hub).toContain('COPY bot-ladder/src/core /app/bot-ladder/src/core');
+    expect(hub).toContain('COPY --from=build /src/bot-ladder-worker/node_modules/quickjs-emscripten-core /app/bot-ladder/node_modules/quickjs-emscripten-core');
+    expect(hub).toContain('COPY --from=build /src/bot-ladder-worker/node_modules/@jitl/quickjs-ffi-types /app/bot-ladder/node_modules/@jitl/quickjs-ffi-types');
+    expect(hub).toContain('COPY --from=build /src/bot-ladder-worker/node_modules/@jitl /app/bot-ladder-worker/node_modules/@jitl');
+    expect(stage(HUB, 'build').join('\n')).toContain('npm --prefix bot-ladder-worker ci --omit=dev --ignore-scripts');
+    const page = JSON.parse(read('bot-ladder/package.json')) as { dependencies: Record<string, string> };
+    const worker = JSON.parse(read('bot-ladder-worker/package.json')) as { dependencies: Record<string, string> };
+    const lock = JSON.parse(read('bot-ladder-worker/package-lock.json')) as { packages: Record<string, { version?: string; integrity?: string; dev?: boolean }> };
+    for (const name of ['quickjs-emscripten-core', '@jitl/quickjs-wasmfile-release-sync']) {
+      expect(page.dependencies[name], name).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(worker.dependencies[name], name).toBe(page.dependencies[name]);
+      expect(lock.packages[`node_modules/${name}`], name).toMatchObject({ version: page.dependencies[name], integrity: expect.stringMatching(/^sha512-/) });
+    }
+    expect(lock.packages['node_modules/@jitl/quickjs-ffi-types']).toMatchObject({ version: page.dependencies['quickjs-emscripten-core'] });
   });
 });

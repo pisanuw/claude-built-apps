@@ -2,12 +2,13 @@
 # (mult-streak, Tagging Doctor's checker at /tagging-doctor, and Heard-As
 # Check's capture at /heard-as-check), on the checker's pinned TeX Live 2026
 # and veraPDF 1.30.4, with Chrome for Testing's headless shell and pdf.js for
-# the capture (Heard-As Check AC-2).
+# the capture (Heard-As Check AC-2), and Bot Ladder's runner at /bot-ladder
+# (Bot Ladder CR-16, AC-48).
 #
-# The build context is the repository's root, because the image takes five
+# The build context is the repository's root, because the image takes seven
 # folders: backend-hub/, mult-streak/, tagging-doctor-worker/,
-# heard-as-check-worker/ and heard-as-check/src/core/ (and the footer script
-# mult-streak's build runs).
+# heard-as-check-worker/, heard-as-check/src/core/, bot-ladder-worker/ and
+# bot-ladder/src/core/ (and the footer script mult-streak's build runs).
 # Build from the root:
 #   docker build -f backend-hub/Dockerfile -t backend-hub:dev .
 # backend-hub/Dockerfile.dockerignore keeps the rest of the repository out.
@@ -93,6 +94,13 @@ RUN if [ -n "$EXTRA_CA_PEM" ]; then printf '%s\n' "$EXTRA_CA_PEM" > /tmp/extra-c
  && rm -rf heard-as-check-worker/node_modules/pdfjs-dist/legacy heard-as-check-worker/node_modules/pdfjs-dist/types heard-as-check-worker/node_modules/pdfjs-dist/image_decoders \
  && find heard-as-check-worker/node_modules/pdfjs-dist -name '*.map' -delete \
  && rm -f /tmp/extra-ca.pem
+# Bot Ladder's mount runs QuickJS: the build the page loads and the library the
+# page's src/core calls, both at the page's pinned version (0.32.0, an exact
+# version in bot-ladder-worker/package.json and its lock; DECISIONS.md D-73).
+COPY bot-ladder-worker/package.json bot-ladder-worker/package-lock.json bot-ladder-worker/
+RUN if [ -n "$EXTRA_CA_PEM" ]; then printf '%s\n' "$EXTRA_CA_PEM" > /tmp/extra-ca.pem; export NODE_EXTRA_CA_CERTS=/tmp/extra-ca.pem; fi \
+ && npm --prefix bot-ladder-worker ci --omit=dev --ignore-scripts --no-audit --no-fund \
+ && rm -f /tmp/extra-ca.pem
 COPY mult-streak/tsconfig.json mult-streak/
 COPY mult-streak/src mult-streak/src
 COPY backend-hub/tsconfig.json backend-hub/
@@ -145,6 +153,19 @@ RUN groupadd --gid 10002 hacjob \
  && FONTCONFIG_FILE=/opt/hac-fontconfig/fonts.conf fc-cache -f \
  && chmod -R a+rX,go-w /opt/hac-fontconfig \
  && /opt/chrome/chrome-headless-shell --version | head -1 > /opt/versions/chromium
+# Bot Ladder's mount (CR-16, AC-48): TypeScript that Node runs itself, with the
+# QuickJS build in its node_modules, and of the page only its engine,
+# bot-ladder/src/core, which finds its QuickJS library in
+# /app/bot-ladder/node_modules (the package and the one it needs, from the same
+# lock). Bots run in the server's process, in worker threads, in QuickJS: no
+# job user and no child process (AC-41).
+COPY bot-ladder-worker/package.json /app/bot-ladder-worker/package.json
+COPY bot-ladder-worker/src /app/bot-ladder-worker/src
+COPY --from=build /src/bot-ladder-worker/node_modules/@jitl /app/bot-ladder-worker/node_modules/@jitl
+COPY bot-ladder/src/core /app/bot-ladder/src/core
+COPY --from=build /src/bot-ladder-worker/node_modules/quickjs-emscripten-core /app/bot-ladder/node_modules/quickjs-emscripten-core
+COPY --from=build /src/bot-ladder-worker/node_modules/@jitl/quickjs-ffi-types /app/bot-ladder/node_modules/@jitl/quickjs-ffi-types
+RUN printf '%s\n' '{ "private": true, "type": "module" }' > /app/bot-ladder/package.json
 # The jobs root belongs to the server user with mode 0711: the TeX user can
 # enter its own job folder by name but cannot list the others (AC-64).
 # mult-streak's activity file (./data, players' state) is the server's only:
@@ -162,5 +183,6 @@ ENV NODE_ENV=production \
     TAGGING_DOCTOR_CHECKER=/app/tagging-doctor-worker/src/mount.ts \
     TAGGING_DOCTOR_JOBS_ROOT=/jobs \
     HEARD_AS_CHECK_MOUNT=/app/heard-as-check-worker/src/mount.ts
+ENV BOT_LADDER_MOUNT=/app/bot-ladder-worker/src/mount.ts
 EXPOSE 10000
 CMD ["node", "--disable-warning=ExperimentalWarning", "dist/index.js"]

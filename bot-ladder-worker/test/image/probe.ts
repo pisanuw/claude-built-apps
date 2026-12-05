@@ -1,0 +1,112 @@
+/**
+ * Runs inside the hub's image (`node /probe/probe.ts <suite>`, test/image/harness.ts mounts this folder read-only):
+ * the mount's own code at BL_ROOT (default /app, the image's layout) plays the bots of AC-40, AC-41, AC-89, AC-97 and
+ * AC-99 (g) in worker threads with the hub's rules, at the container's 0.5 CPU and 512 MB, and prints one JSON line a
+ * case. The host's test reads the lines and holds them to the criteria. Not in the image: it is mounted at run time.
+ */
+import fs from 'node:fs';
+import type * as Core from '../../../bot-ladder/src/core/index.ts';
+import type * as Runner from '../../src/runner.ts';
+import type * as Round from '../../src/round.ts';
+import type * as Limits from '../../src/limits.ts';
+import type * as Interp from '../../src/interpreter.ts';
+import type * as Mount from '../../src/mount.ts';
+import { AC10_CHECKS, AC10_LOADS, HOST_PROBE } from './ac10-checks.ts';
+import { AC97_BOTS, AC89_BOTS, G_BOT, GROW, HOSTILE, R1F11 } from './bots.ts';
+
+const ROOT = process.env.BL_ROOT ?? '/app';
+const core = (await import(`${ROOT}/bot-ladder/src/core/index.ts`)) as typeof Core;
+const runner = (await import(`${ROOT}/bot-ladder-worker/src/runner.ts`)) as typeof Runner;
+const round = (await import(`${ROOT}/bot-ladder-worker/src/round.ts`)) as typeof Round;
+const limits = (await import(`${ROOT}/bot-ladder-worker/src/limits.ts`)) as typeof Limits;
+const interp = (await import(`${ROOT}/bot-ladder-worker/src/interpreter.ts`)) as typeof Interp;
+const mount = (await import(`${ROOT}/bot-ladder-worker/src/mount.ts`)) as typeof Mount;
+
+const out = (o: Record<string, unknown>) => process.stdout.write(JSON.stringify(o) + '\n');
+const house = (key: string): Core.BotSpec => {
+  const b = core.houseBot(key)!;
+  return { name: b.name, source: b.source, house: b.key };
+};
+const mine = (source: string): Core.BotSpec => ({ name: 'Your bot', source, house: null });
+const spec = (a: Core.BotSpec, b: Core.BotSpec, mapId = 'open-field') => ({ mapId, seed: 1, keepLogs: false, a, b });
+/** The processes of the container (its own pid namespace): the numbered entries of /proc. */
+const procs = () => fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n)).length;
+function result(r: Runner.PlayResult) {
+  if (r.kind !== 'done') return { kind: r.kind, stop: r.kind === 'void' ? r.stop.reason : undefined };
+  const o = r.outcome;
+  return { kind: 'done', outcome: o.kind, result: o.kind === 'replay' ? o.replay.result : undefined, status: o.kind === 'load-error' ? o.status : undefined, wallMs: Math.round(r.wallMs), callMs: r.callMs.map(Math.round), longestTickMs: r.longestTickMs.map((m) => +m.toFixed(1)) };
+}
+
+const SUITES: Record<string, () => Promise<void>> = {
+  async ac41() {
+    const factory = interp.hubSandboxes();
+    for (const [expr, want] of AC10_CHECKS) {
+      const l = core.BotSandbox.load(await factory(), 'function onTick(view, api) {}', { seed: 1, side: 0, info: {} });
+      if (!l.ok) throw new Error(JSON.stringify(l));
+      const r = l.sandbox.evalForTest(expr);
+      l.sandbox.dispose();
+      out({ case: 'ac10', expr, got: r.ok ? JSON.parse(r.json) : { error: r }, want });
+    }
+    for (const [source, status] of AC10_LOADS) {
+      const l = core.BotSandbox.load(await factory(), source, { seed: 1, side: 0, info: {} });
+      if (l.ok) l.sandbox.dispose();
+      out({ case: 'ac10-load', source, got: l.ok ? 'loaded' : l.status, want: status });
+    }
+    const before = procs();
+    let most = before;
+    const timer = setInterval(() => (most = Math.max(most, procs())), 2);
+    const r = await runner.threadPlayer()({ ...spec(mine(HOST_PROBE), house('idle')), keepLogs: true });
+    clearInterval(timer);
+    const log = r.kind === 'done' && r.outcome.kind === 'replay' ? r.outcome.replay.logs?.[0]?.[2] : null;
+    out({ case: 'host-probe', log, procsBefore: before, procsMost: most, procsAfter: procs(), ...result(r) });
+  },
+  async ac40() {
+    for (const [what, source] of HOSTILE) {
+      const t0 = Date.now();
+      const r = await runner.threadPlayer()(spec(mine(source), house('idle')));
+      out({ case: 'hostile', what, ms: Date.now() - t0, ...result(r) });
+    }
+    for (const [what, source] of GROW) {
+      global.gc?.();
+      const start = process.memoryUsage().rss;
+      let most = start;
+      const timer = setInterval(() => (most = Math.max(most, process.memoryUsage().rss)), 5);
+      const r = await runner.threadPlayer()(spec(mine(source), house('idle')));
+      clearInterval(timer);
+      out({ case: 'grow', what, overStartMb: +((Math.max(most, process.memoryUsage().rss) - start) / 1048576).toFixed(1), ...result(r) });
+    }
+    const t0 = Date.now();
+    const r = await runner.threadPlayer()(spec(mine(R1F11), house('idle')));
+    out({ case: 'r1f11', ms: Date.now() - t0, ...result(r) });
+    out({ case: 'self-test', ...(await mount.threadSelfTest()) });
+  },
+  async ac89() {
+    for (const [what, source] of AC89_BOTS) {
+      const t0 = Date.now();
+      const r = await runner.threadPlayer()(spec(mine(source), house('idle')));
+      out({ case: 'ac89', what, ms: Date.now() - t0, ...result(r) });
+    }
+  },
+  async ac97() {
+    const IDLE = house('idle');
+    for (const [what, source, uncharged] of AC97_BOTS) {
+      const t0 = Date.now();
+      const play = runner.threadPlayer(uncharged ? { threadUrl: new URL('./thread-uncharged.ts', import.meta.url) } : {});
+      const o = await round.runRound([{ id: 'm', entries: ['mine', 'idle'], match: spec(mine(source), IDLE) }], { play });
+      const end = o.ends[0] as { kind: string; stops?: { reason: string; running: number | null; runningMs: number; wallMs: number }[] };
+      out({ case: 'ac97', what, ms: Date.now() - t0, end: end.kind, stops: end.stops?.map((s) => ({ reason: s.reason, running: s.running, runningMs: Math.round(s.runningMs), wallMs: Math.round(s.wallMs) })), rejected: [...o.rejected], bound: limits.TIME_RULES.tickBoundMs });
+    }
+    const H = [house('rusher'), house('turtler')];
+    const o = await round.runRound([{ id: 'h', entries: ['rusher', 'turtler'], match: spec(H[0], H[1], 'corridor') }, { id: 'i', entries: ['idle', 'rusher'], match: spec(IDLE, H[0]) }, { id: 'j', entries: ['turtler', 'idle'], match: spec(H[1], IDLE, 'corridor') }], { play: runner.threadPlayer() });
+    out({ case: 'house', ends: o.ends.map((e) => e.kind), rejected: [...o.rejected] });
+  },
+  async ac99g() {
+    const r = await runner.threadPlayer()(spec({ name: 'A', source: G_BOT, house: null }, { name: 'B', source: G_BOT, house: null }));
+    out({ case: 'ac99g', sumMs: limits.TIME_RULES.sumMs, backstopMs: limits.TIME_RULES.backstopMs, ...result(r) });
+  },
+};
+
+const name = process.argv[2];
+if (!SUITES[name]) throw new Error(`no suite ${name}`);
+await SUITES[name]();
+process.exit(0);

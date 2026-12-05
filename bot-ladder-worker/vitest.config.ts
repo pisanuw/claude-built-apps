@@ -4,6 +4,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['test/**/*.test.ts'],
+    // The image tests need Docker and the hub's image: npm run test:image (vitest.image.config.ts).
+    exclude: ['test/image/**'],
     testTimeout: 60_000,
     // The runner's tests measure wall time against the hub's rules (a play's backstop, a tick's bound): one file at a
     // time, so they do not share the CPU with each other.
