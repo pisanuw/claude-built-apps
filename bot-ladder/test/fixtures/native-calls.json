@@ -87,7 +87,7 @@
   },
   {
    "name": "before",
-   "why": "A native method given only what was charged for, before the call: each text by its length, a search by the text and the needle, a pattern and its flags compiled, bytes allocated or copied and elements converted, a key list or a Map's entries by their number, a Proxy chain by its length. split's list of pieces is charged after, by its length: it calls no bot code. A compile's pattern is charged by its length and by what it builds before it is read (D-66); the reading's searches for a closing character each start past the last one found, and its cuts are of that charged text, so together they read it once. The ASCII and below-U+0300 checks scan a text charged by its length, with the bootstrap's own expressions.",
+   "why": "A native method given only what was charged for, before the call: each text by its length, a search by the text and the needle, a pattern and its flags compiled, bytes allocated or copied and elements converted, a key list or a Map's entries by their number, a Proxy chain by its length. split's list of pieces is charged after, by its length: it calls no bot code. A compile's pattern is charged by its length and by what it builds before it is read (D-66), and so is the pattern a refused compile builds first, so that a bad one throws its own SyntaxError (R3a.F2-4, D-72); the reading's searches for a closing character each start past the last one found, and its cuts are of that charged text, so together they read it once. The ASCII and below-U+0300 checks scan a text charged by its length, with the bootstrap's own expressions.",
    "sites": [
     "(anonymous) > (anonymous) > [k] | rapply(f, this, arguments)",
     "(anonymous) > (anonymous) > [k] | rapply(f, this, n === undefined ? [] : [size])",
@@ -107,6 +107,7 @@
     "[symReplace] | rapply(sliceS, S, [next, pos])",
     "chargedStringify | rapply(realStringify, JSONO, [value, visit, space])",
     "compile | rapply(realCompile, this, F === undefined ? [P] : [P, F])",
+    "compile | rconstruct(RealRE, F === undefined ? [P] : [P, F], RealRE)",
     "concat | rapply(orig.concat, s, args)",
     "escape | rapply(realEscape, RealRE, [s])",
     "find | rapply(orig[k], s, [x2, num(p)])",
