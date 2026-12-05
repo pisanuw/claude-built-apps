@@ -21,7 +21,7 @@ Times are Barcelona time (UTC+1), with UTC where a record uses it. The ledger is
 
 **Today (Fri 4 Dec), in flight**
 - **Bot Ladder, day 4 of 7** (projects/bot-ladder/README.md; the conductor started day 4 at 11:51, 10:51Z). **Milestone 2 is released**: PManager merged #46 at 12:47:20 (11:47:20Z, GitHub's merged_at) as fb3e30b from the approved head b5d0122, Deploy 47328338543 passed (the page only), and the live check passed at 12:49 (Save and bot versions shown, a match ran and replayed, 0 console errors) (releases/m2.md). PR #49 (milestone 3a) was retargeted to main at 11:49Z and now conflicts, because #46 went in as a squash: m3a's fix merges main into build/bot-ladder-m3 first. The Stage line is `build m3 (...)`. m3a's fix follows PManager's ruling of 3 Dec 23:47Z (option 3: the four named charges with CR-12, one diff check, a Manager re-check of those rows; Manager files the rest of AC-89's class as a change request). Two new T2 items of today, CR-13 and the schedule, were answered by the owner at 11:59Z, both option 1 (section 11); PManager passed them to the day-4 build session.
-- **UpvoteMe's schema move stopped at its pre-check** (11:04Z; run 47288489526, approved by the owner): "8 Data API statement(s) used them" (anon, 8 calls since 2026-09-01); every other row was as the plan expects, and nothing changed in the database. On the owner's "upvote stop now" (ledger 11:37Z), a Builder subagent of this session (strong tier) worked it from 11:37Z and pushed e0d93475c754b53642f723cb625064ef25f239d5 to `fix/upvoteme-app-schema` in pisanuw/upvote at 11:58Z (main merged in first as 9f6a70d; run record projects/upvoteme/runs/2026-12-04T1137Z-builder.json; ledger 11:58Z, 1dd2a86). Who sent the 8 statements stays unknown; none of this workflow's runs did. precheck.sql now gives WARN instead of STOP only for anon or authenticated statements that read 0 pages, returned no row beyond PostgREST's one row a call, and wrote nothing, while RLS is on all eight tables; every other case stays STOP. Its new sha256 is 7ad675fa3d50a994d107810fc0718ed5730b8c518d04347a4b15100eaeb44a33; the other four files are unchanged. A fresh Reviewer subagent (strong tier) started at about 12:00Z; it writes projects/upvoteme/build/review-upvoteme-app-schema-stop-fix.md and commits it to hintwise-workflow main. The item inbox/2026-12-03-upvoteme-fix-app-schema.md holds the STOP output.
+- **UpvoteMe's schema move stopped at its pre-check** (11:04Z; run 47288489526, approved by the owner): "8 Data API statement(s) used them" (anon, 8 calls since 2026-09-01); every other row was as the plan expects, and nothing changed in the database. On the owner's "upvote stop now" (ledger 11:37Z), a Builder subagent of this session (strong tier) worked it from 11:37Z and pushed e0d93475c754b53642f723cb625064ef25f239d5 to `fix/upvoteme-app-schema` in pisanuw/upvote at 11:58Z (main merged in first as 9f6a70d; run record projects/upvoteme/runs/2026-12-04T1137Z-builder.json; ledger 11:58Z, 1dd2a86). Who sent the 8 statements stays unknown; none of this workflow's runs did. precheck.sql now gives WARN instead of STOP only for anon or authenticated statements that read 0 pages, returned no row beyond PostgREST's one row a call, and wrote nothing, while RLS is on all eight tables; every other case stays STOP. Its new sha256 is 7ad675fa3d50a994d107810fc0718ed5730b8c518d04347a4b15100eaeb44a33; the other four files are unchanged. A fresh Reviewer (strong tier) approved it at 12:25Z; the new read-only pre-check run 47334184775 waits at the owner-approval gate (section 4, item 1). The item inbox/2026-12-03-upvoteme-fix-app-schema.md holds the STOP output.
 - **Releases today (all on the owner's yeses of the morning card, ledger 06:58Z, unless named):**
   - claude-built-apps #47, the analytics path mask: f77ef45 at 07:59 (06:59Z), `[skip netlify] [skip render]`; its server half `deploy-function app-events` run 47285635917 passed (ledger 11:04Z; projects/platform/releases/2026-12-04-analytics-mask-paths.md).
   - PasteMD #8, the limit on sign-in link requests: 8fdb8e6 at 08:01 (07:01Z), live 07:02Z.
@@ -40,7 +40,7 @@ Times are Barcelona time (UTC+1), with UTC where a record uses it. The ledger is
 - **The Watchdog's email of 3 Dec** was a false alarm (ledger 2026-12-04T01:31Z). A late slot checked 3 Dec before the build day ended at 21:51Z. The conductor's record exists: projects/bot-ladder/runs/2026-12-03T2151Z-conductor.json.
 - **The daily record for 3 Dec:** runs/2026/12/2026-12-04T0147Z-pmanager.json.
 - **Closed:** the six answered Heard-As items of 26 and 27 Nov (ledger 3 Dec 15:56Z).
-- **Footer redeploys:** rows 30 and 31 (leap-second-lab, letter-ledger) ran on 3 Dec, run 47105543812. Rows 32 and 33 (lockstep-lab, migration-diff-narrator) are due today at 13:23 (12:23Z), before the session start, so this session runs them (projects/platform/footer-redeploys.md).
+- **Footer redeploys:** rows 30 and 31 (leap-second-lab, letter-ledger) ran on 3 Dec, run 47105543812. Rows 32 and 33 (lockstep-lab, migration-diff-narrator) ran today, run 47333916747, both current; next are rows 34 and 35 on 5 Dec (projects/platform/footer-redeploys.md).
 
 ## 3. Current state
 
@@ -63,11 +63,12 @@ Times are Barcelona time (UTC+1), with UTC where a record uses it. The ledger is
 **First:** the takeover prompt's steps (move the routines, record the takeover, a short card, archive session_01JyJzMVTpddYonoR2pr3PZZ once you have started work). Re-check each item against git and the session records before starting it.
 
 1. **UpvoteMe's schema move after the STOP** (inbox/2026-12-03-upvoteme-fix-app-schema.md; docs/schema-move.md).
-   - Builder's fix is pushed (e0d9347; section 2). Check for the Reviewer's file projects/upvoteme/build/review-upvoteme-app-schema-stop-fix.md on hintwise-workflow main. The Reviewer subagent was started in the previous session and dies with it when that session is archived. If the file is missing, start a fresh Reviewer (strong tier until 7 Dec 03:00Z) on the diff 276485221c0d..e0d93475c754. Write its run record, and the Builder's is written.
-   - On APPROVE: copy precheck.sql into claude-built-apps platform/supabase/ops/upvoteme-schema-move/ with its new sha256 pin 7ad675fa… (the other four files and their pins are unchanged; the pins are in the item).
+   - Done in the previous session by 12:26Z: Builder's fix e0d9347; Reviewer APPROVE at e0d9347 (projects/upvoteme/build/review-upvoteme-app-schema-stop-fix.md, bdd54a9; minors RSF-1 to RSF-4 to the backlog); precheck.sql copied to claude-built-apps main (98f4d7f, sha256 7ad675fa…); the read-only pre-check run 47334184775 dispatched at 12:25:58Z, waiting at the owner-approval gate (https://github.com/pisanuw/claude-built-apps/actions/runs/47334184775). Run records for both subagents are written.
+   - When the owner approves it, read its verdict (counts only). GO: step 3 (migrate) needs the owner's yes per docs/schema-move.md. WARN: the owner accepts it or not, before migrate. STOP: back to Builder. RSF-1 says a filtered or ordered read that got nothing still STOPs, so a second STOP need not mean data was read.
    - Then the owner's approval, in GitHub, of a new precheck run. This is T3, and the owner's "upvote move yes" covers the plan only as far as the STOP.
    - UpvoteMe has had its one production deploy today (#11).
 2. **Bot Ladder** (projects/bot-ladder/README.md). Watch the build session (get_session; list_events with kinds assistant and result; the conductor's card log).
+   - **Update 14:47 Barcelona (13:47Z):** m3a's fix failed its check (Reviewer CHANGES at 8f44594: R3a.F1-1, R3a.F1-2 major; Manager REJECT on R3a.3-2) and came back to PManager. Second ruling, option 1 (ledger 13:47Z, c1171dd; told the build session): Builder fixes R3a.F1-1 to R3a.F1-3 (about 0.3 day), one fresh diff check, a Manager re-check of R3a.3-2 and R3a.F1-1. If it does not pass, it goes to the owner (T2). m3b is stacked on build/bot-ladder-m3b.
    - m3a's fix merges main into build/bot-ladder-m3 (PR #49 conflicts), then the four named charges with CR-12, one diff check, and a Manager re-check of those rows. Manager files the rest of AC-89's class as a change request for the owner; CR-13 already asks it (section 11).
    - Milestone 4's merge deploys the page and backend-hub once. That is the single hub release the owner approved ("2 yes to a b c"). It restarts the hub's apps and resets mult-streak's stored scores, which cannot be restored.
    - Milestone 5 carries CR-7's migration, so its release is T3. After it come the owner's two clicks, with copy-paste steps in the release item.
@@ -82,7 +83,7 @@ Times are Barcelona time (UTC+1), with UTC where a record uses it. The ledger is
    - the UpvoteMe STOP's status;
    - the owner's own submissions.
 4. **The daily record for 4 Dec** at the first check after 00:00Z (the 01:46Z check, 02:46 Barcelona, on 5 Dec).
-5. **Footer redeploys** at 13:23 Barcelona daily (trig_01GKvbahp1yX9r6mqrxHn7ud). Today's rows 32 and 33 fall before the takeover. Check footer-redeploys.md and today's Deploy runs before running them, so nothing runs twice. Skip an app already deployed that day.
+5. **Footer redeploys** at 13:23 Barcelona daily (trig_01GKvbahp1yX9r6mqrxHn7ud): rows 32 and 33 ran on 4 Dec (run 47333916747); next, rows 34 and 35 (misrepresentation-preflight, modulo-bias-microscope) on 5 Dec. Check footer-redeploys.md and that day's Deploy runs first, and skip an app already deployed that day.
 6. **Close the answered inbox items** that no Stage line names, after checking each has its answered line. They are 2026-12-03-bot-ladder-cr-10, -cr-11, -cr-12, -m2-fix1, -m2-fix2 and -m3a-escalation (ruled 3 Dec 23:47Z). 2026-11-26-platform-analytics-mask-paths is done only once every copy is released, which they now are, StepWise included.
 7. **Monitor's list for PManager** (reports/daily/2026-12-03.md and 2026-12-04.md, section 6):
    - the Rules guard failure of 3 Dec 17:48Z (run 47166612858): 25012b1, the evening card, also added two lines to .github/scripts/consistency-baseline.txt with no pull request or ledger line (2026-12-04.md section 3, item 1; routines/README.md, "A Rules guard email");
@@ -182,7 +183,7 @@ Times are Barcelona time, with UTC or Los Angeles time where the schedule uses i
 - **Owner's routines:** Finder 10:51 (01:51 LA); build "Build an idea I choose" 11:49 (02:49 LA; Bot Ladder's days); TPT 06:37.
 - **Workflow routines:** Monitor daily 08:13; Monitor weekly Mondays 07:37 (next 7 Dec, with proposals); Keeper Thursdays 08:43 (next 10 Dec); Marketer Mondays 10:23 (next 7 Dec).
 - **Workflow Actions (hintwise-workflow):** Watchdog 13:17 and 22:17 (12:17 and 21:17 UTC, often hours late); Rules guard on each push to a rule file; Needs-you email on each new card in inbox/cards/ (CommonMark since 4 Dec); Checks.
-- **The previous session's background subagent:** the UpvoteMe Reviewer (section 4, item 1). No other background process runs in this container.
+- No background process or subagent is running.
 
 ## 11. Open questions
 
@@ -192,6 +193,10 @@ Answered today, before any card (the owner's "1 yes 2 yes", 11:59Z; ledger and a
 1. **Bot Ladder CR-13** (inbox/2026-12-04-bot-ladder-cr-13.md; Manager's request for the rest of AC-89's class, filed 10:54Z): AC-89's "every other built-in is charged" becomes "the named built-ins are charged, and the hub's time rule (CR-10, widened to any work) bounds the rest". Answered option 1: go ahead, in milestone 3b before the one hub release (0.4 build day; change requests at 2.52 of 1).
 2. **Bot Ladder's schedule** (inbox/2026-12-04-bot-ladder-schedule.md): the ladder will not be live by day 7 (Mon 7 Dec if no run is skipped: README.md and PLAN.md count 1 Dec as day 1; the item says 8 December). Answered option 1: continue up to 4 more build days (days 8 to 11: M5, M6 polish, M7 launch) as `continue bot-ladder`; brick-by-constraint starts after.
 
+New at 13:59 Barcelona (12:59Z), not yet on a card (both T2, launch blockers per Manager, defaulting to recommendation 1 24 hours after their first card):
+- **Bot Ladder CR-14** (inbox/2026-12-04-bot-ladder-cr-14.md): AC-99 (d) with the regex lines; go ahead in m3b (0.05 build day). Recommendation 1.
+- **Bot Ladder CR-15** (inbox/2026-12-04-bot-ladder-cr-15.md): replace and replaceAll with a text pattern stay within their fuel; go ahead in m3b (0.1 build day; with CR-14, change requests reach 2.67 of 1). Recommendation 1.
+
 On the cards, with no default:
 3. **T3, renew MIRROR_TOKEN** in pisanuw/claude-built-apps (inbox/2026-12-03-pmanager-mirror-token.md), so the pisan-labs mirrors update again. Only the owner adds GitHub secrets.
 4. **Reject Set Netlify domain run 46309750088** at the gate (https://github.com/pisanuw/claude-built-apps/actions/runs/46309750088), waiting since 29 Nov (inbox/2026-12-03-keeper-set-netlify-domain-waiting.md). Auto mode refused PManager's cancel.
@@ -199,7 +204,7 @@ On the cards, with no default:
 6. **Heard-As Check:** one signed-in check and one CI check before Mon 14 Dec (inbox/2026-11-30-heard-as-check-posts-ready.md). Reply "hac checks done", "hac signed-in only" or "hac neither".
 
 Coming:
-- the UpvoteMe precheck rerun (T3, section 4 item 1);
+- the UpvoteMe pre-check run 47334184775 at the gate (T3, section 4 item 1; on the 18:46 card if not approved by then);
 - Bot Ladder milestone 5's release (CR-7's migration, T3) and the owner's two clicks after it.
 
 Closed in chat: the NVDA MCP idea (Mankoff's). The owner, 4 Dec: "No work on n da or windows machine". Do not raise it again.
@@ -250,20 +255,21 @@ The owner's own submissions (T1, nothing defaults): Screen Reader Journeys' W3C 
 - **Earlier sessions:** session_01JyJzMXY6RAmKb5w3vkqBjo ("PManager: Nov 18", depth 0, archived 20 Nov); session_01JyJzMZdo2cwHjA4hcPLrcu ("PManager: Nov 19", depth 1, archived 20 Nov); session_01JyJzMVBimGQPKqzrxuBkMX ("PManager: Nov 20", depth 2, archived 24 Nov 13:59 UTC); session_01JyJzMUrEkFwaycALEn2jxc ("PManager: Nov 24", depth 3, archived 30 Nov 11:29 UTC); session_01JyJzMZE22xXn5grfKJace9 (below).
 - **Earlier session: session_01JyJzMZE22xXn5grfKJace9 ("PManager: Nov 30"),** depth 4, archived 3 Dec 15:50 UTC.
 - **Previous session (writing this): session_01JyJzMVTpddYonoR2pr3PZZ ("PManager: Dec 3"),** lineage depth 5 of limit 8, parent session_01JyJzMZE22xXn5grfKJace9 (archived). Created 3 Dec 15:47:26 UTC; took over 3 Dec 15:49 UTC. Handed over at the handover check of 4 Dec (this commit), on used tokens over 500,000. The next session should read depth 6 of 8; after it, two more handovers fit before the limit (depth 8), and the one after that needs the owner to start a session by hand.
-- **Relay routines, aimed at the previous session since 3 Dec 15:49 UTC** (move them at takeover; recreate each aimed at the new session with the same cron and prompt, then delete the old one; registry/scheduled-tasks.md lists the same ids):
-  - trig_011NniuJwj1dUQwFVBX3SJ3g: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md; the 06:46 and 18:46 Barcelona checks write the Needs you card, emailed by pushing it to inbox/cards/);
-  - trig_017XzciCfUKnEPSr18UCGY8c: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
-  - trig_01UcmjZZBoDVP9TfcUt7CkHv: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
-  - trig_01GKvbahp1yX9r6mqrxHn7ud: "Footer redeploys, two apps a day", `CRON_TZ=Europe/Madrid 23 13 * * *`;
-  - one-shot trig_017SYnpjbPKqPNQtduQHiwCi: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
-  - one-shot trig_01NSP6TKgc3RCeL9taiqbhYM: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
+- **Current session: session_01JyJzMWtWTxjcvyK8VFFZoT ("PManager: Dec 4"),** lineage depth 6 of limit 8, parent session_01JyJzMVTpddYonoR2pr3PZZ. Created 4 Dec 13:52:49 UTC; took over 4 Dec 13:54 UTC (14:54 Barcelona): the six relay routines below moved to it at 13:53 to 13:54 UTC and the old ids deleted. Previous session session_01JyJzMVTpddYonoR2pr3PZZ archived at 4 Dec 13:55 UTC.
+- **Relay routines, aimed at the current session since 4 Dec 13:53 UTC** (move them at takeover; recreate each aimed at the new session with the same cron and prompt, then delete the old one; registry/scheduled-tasks.md lists the same ids):
+  - trig_01PfgkR8TUoDeFMiEFzWEzru (was trig_011NniuJwj1dUQwFVBX3SJ3g until 4 Dec): "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md; the 06:46 and 18:46 Barcelona checks write the Needs you card, emailed by pushing it to inbox/cards/);
+  - trig_01LXjvqP93nsXhJGKGxeDsQa (was trig_017XzciCfUKnEPSr18UCGY8c until 4 Dec): "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
+  - trig_0161NyhxLds1crRpKmy9v2mm (was trig_01UcmjZZBoDVP9TfcUt7CkHv until 4 Dec): "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
+  - trig_01U3DpufniDxDCUeW1Xea6q8 (was trig_01GKvbahp1yX9r6mqrxHn7ud until 4 Dec): "Footer redeploys, two apps a day", `CRON_TZ=Europe/Madrid 23 13 * * *`;
+  - one-shot trig_01Pg3D9aY3FDKfHVcD5UwJQf (was trig_017SYnpjbPKqPNQtduQHiwCi until 4 Dec): "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
+  - one-shot trig_01K5cC8jLAzzzkqfMNfmP565 (was trig_01NSP6TKgc3RCeL9taiqbhYM until 4 Dec): "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
 - **Leave alone** (not aimed at the relay):
   - the owner's routines: Finder trig_01NKR83ysfRfzGnpP4WyHJFk (`CRON_TZ=America/Los_Angeles 51 1 * * *`), "Build an idea I choose" trig_01BAP9nsXTtxTdpMiwk5GdXE (`CRON_TZ=America/Los_Angeles 49 2 * * *`), "TPT daily product builder" trig_013VN2RNYCwh2k3F2ZjgnK6U (`CRON_TZ=Europe/Madrid 37 6 * * *`);
   - the workflow routines: Monitor daily trig_01UYXZfnrmu5nBozbutpwJbq (`CRON_TZ=Europe/Madrid 13 8 * * *`), Monitor weekly trig_01LFVjPSBTNb6QCBKc1r37gg (`CRON_TZ=Europe/Madrid 37 7 * * 1`), Keeper trig_011fPUzUbmBx8UMYhjtwZCBH (`CRON_TZ=Europe/Madrid 43 8 * * 4`), Marketer trig_01753Q4m5drQMFdXXcnPDT5t (`CRON_TZ=Europe/Madrid 23 10 * * 1`);
   - the Elf Calculator and Elf K2-sub relay routines (pisanuw/kaggle-), aimed at their own sessions.
 - **Registry:** hintwise-workflow registry/scheduled-tasks.md lists every task; update the relay rows' ids after the move.
 - **Dated tasks:**
-  - 4 Dec: footer redeploys 13:23 (12:23Z, rows 32 and 33); the handover check 13:56 (12:56Z) and the session start 14:52 (13:52Z); Tagging Doctor's signed-in run is due (the owner's); the 18:46 card (17:46Z), the first emailed with CommonMark;
+  - 4 Dec: footer redeploys rows 32 and 33 done (12:26Z); the handover check 13:56 (12:56Z) and the session start 14:52 (13:52Z); Tagging Doctor's signed-in run is due (the owner's); the 18:46 card (17:46Z), the first emailed with CommonMark;
   - 5 Dec 01:46Z check: the daily record for 4 Dec;
   - Mon 7 Dec: the top tier's reset at 03:00Z, then the top-tier rechecks (Bot Ladder m2's fix2 and fix3 diff checks, and any approval given on the strong tier that touches security or data); Screen Reader Journeys' W3C submission and Qualified Overtime Checker's first post (the owner's); Monitor weekly 07:37 with its proposals; the Monday counts at the 07:46Z check ("not read" unless the owner added the credential); Marketer 10:23; Bot Ladder day 7 at 11:49 (10:49Z) if no run is skipped (day 1 was 1 Dec; the schedule item says 8 December);
   - Thu 10 Dec: Tagging Doctor's W3C submission (the owner's); Keeper 08:43, which reads the check-schema record;
