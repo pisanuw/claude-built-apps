@@ -51,16 +51,35 @@ function moduleUses(src: string): { spec: string | null }[] {
   const out: { spec: string | null }[] = [];
   const literal = (e: ts.Expression | undefined) => (e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : null);
   // A require made by createRequire (R3a.3-5 (2)): called at once, `createRequire(url)(name)`, or kept in a name and
-  // called later; `.resolve(name)` on it loads nothing and is not a use.
-  const isCreateRequire = (e: ts.Expression): boolean =>
-    ts.isCallExpression(e) && ((ts.isIdentifier(e.expression) && e.expression.text === 'createRequire') || (ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'createRequire'));
+  // called later; `.resolve(name)` on it loads nothing and is not a use. createRequire is followed under any name it
+  // is given (an aliased import, destructuring, a plain copy) and reached as a property by name or by a bracket, and a
+  // require called through `.call` or `.apply` is a use too (R3b.1-5).
+  const makers = new Set<string>(['createRequire']);
   const requires = new Set<string>();
+  const named = (e: ts.Expression | ts.PropertyName | undefined): string | null => (!e ? null : ts.isIdentifier(e) || ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e) ? e.text : null);
+  const isMaker = (e: ts.Expression): boolean =>
+    (ts.isIdentifier(e) && makers.has(e.text)) || (ts.isPropertyAccessExpression(e) && e.name.text === 'createRequire') || (ts.isElementAccessExpression(e) && named(e.argumentExpression) === 'createRequire');
+  const isCreateRequire = (e: ts.Expression): boolean => ts.isCallExpression(e) && isMaker(e.expression);
+  const isRequire = (e: ts.Expression): boolean => isCreateRequire(e) || (ts.isIdentifier(e) && requires.has(e.text));
   const collect = (n: ts.Node): void => {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && isCreateRequire(n.initializer)) requires.add(n.name.text);
+    if (ts.isImportSpecifier(n) && (n.propertyName ? named(n.propertyName) : n.name.text) === 'createRequire') makers.add(n.name.text);
+    if (ts.isBindingElement(n) && ts.isIdentifier(n.name) && (n.propertyName ? named(n.propertyName) : n.name.text) === 'createRequire') makers.add(n.name.text);
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+      if (isMaker(n.initializer)) makers.add(n.name.text);
+      if (isRequire(n.initializer)) requires.add(n.name.text);
+    }
     ts.forEachChild(n, collect);
   };
   const visit = (n: ts.Node): void => {
-    if (ts.isCallExpression(n) && (isCreateRequire(n.expression) || (ts.isIdentifier(n.expression) && requires.has(n.expression.text)))) out.push({ spec: literal(n.arguments[0]) });
+    if (ts.isCallExpression(n) && isRequire(n.expression)) out.push({ spec: literal(n.arguments[0]) });
+    if (ts.isCallExpression(n) && (ts.isPropertyAccessExpression(n.expression) || ts.isElementAccessExpression(n.expression)) && isRequire(n.expression.expression)) {
+      const how = ts.isPropertyAccessExpression(n.expression) ? n.expression.name.text : named(n.expression.argumentExpression);
+      if (how === 'call') out.push({ spec: literal(n.arguments[1]) });
+      else if (how === 'apply') {
+        const list = n.arguments[1];
+        out.push({ spec: list && ts.isArrayLiteralExpression(list) ? literal(list.elements[0]) : null });
+      } else if (how !== 'resolve') out.push({ spec: null });
+    }
     if (ts.isImportDeclaration(n)) {
       const c = n.importClause;
       const typeOnly = !!c && (c.isTypeOnly || (!c.name && !!c.namedBindings && ts.isNamedImports(c.namedBindings) && c.namedBindings.elements.length > 0 && c.namedBindings.elements.every((e) => e.isTypeOnly)));
@@ -74,6 +93,8 @@ function moduleUses(src: string): { spec: string | null }[] {
     ts.forEachChild(n, visit);
   };
   const file = ts.createSourceFile('x.ts', src, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
+  // Twice, so a name bound before the line that makes it a maker or a require is followed too.
+  collect(file);
   collect(file);
   visit(file);
   return out;
@@ -186,9 +207,18 @@ describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', (
       // R3a.3-5 (2): a require made by createRequire, called at once or through a name.
       "import { createRequire } from 'node:module'; const Q = createRequire(import.meta.url)('quickjs-emscripten');",
       "import module from 'node:module'; const req = module.createRequire(import.meta.url); const Q = req('quickjs-emscripten-core');",
+      // R3b.1-5: createRequire under another name, by a bracket, and a require called through .call or .apply.
+      "import { createRequire as cr } from 'node:module'; const Q = cr(import.meta.url)('quickjs-emscripten-core');",
+      "const { createRequire: cr } = await import('node:module'); const req = cr(import.meta.url); const Q = req('quickjs-emscripten-core');",
+      "const { createRequire } = await import('node:module'); const Q = createRequire(import.meta.url)('quickjs-emscripten-core');",
+      "import m from 'node:module'; const mk = m['createRequire']; const Q = mk(import.meta.url)('quickjs-emscripten-core');",
+      "import { createRequire } from 'node:module'; const Q = createRequire(import.meta.url).call(null, 'quickjs-emscripten-core');",
+      "import { createRequire } from 'node:module'; const req = createRequire(import.meta.url); const Q = req.apply(null, ['quickjs-emscripten-core']);",
     ]) expect(valueImports(form, LIB).filter((u) => u.spec !== 'node:module'), form).toHaveLength(1);
     // Its resolve loads nothing (the hub's loader reads the .wasm's path this way).
     expect(valueImports("import { createRequire } from 'node:module'; const p = createRequire(import.meta.url).resolve('quickjs-emscripten-core/wasm');", LIB)).toHaveLength(0);
+    // A require's other methods, or .apply with a list that is not written out, load a module whose name is unknown.
+    expect(moduleUses("import { createRequire as cr } from 'node:module'; const r = cr(import.meta.url); r.apply(null, names);").some((u) => u.spec === null)).toBe(true);
     for (const form of ["import type { QuickJSWASMModule } from 'quickjs-emscripten-core';", "import { type QuickJSContext } from 'quickjs-emscripten-core';", "export type { QuickJSContext } from 'quickjs-emscripten-core';", "const s = 'import(\"quickjs-emscripten-core\")'; // import('quickjs-emscripten-core')"]) expect(valueImports(form, LIB), form).toHaveLength(0);
     expect(CONTEXT.test(codeOnly('const r = mod.evalCode(source);'))).toBe(true);
   });

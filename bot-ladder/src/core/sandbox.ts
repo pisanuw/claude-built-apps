@@ -670,6 +670,9 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (growth > 0) chars((all ? (p.length === 0 ? s.length + 1 : s.length / p.length) : 1) * growth);
     var out = rapply(all ? realReplaceAll : realReplace, s, [p, r]);
     chars(out.length);
+    // Each match that shortens the text does work the text made does not show: the matches, counted from the lengths
+    // (each takes p.length - r.length away), no bot code between (R3b.1-2, D-77).
+    if (growth < 0) chars((s.length - out.length) / -growth * NF.charsPerRemovedMatch);
     return out;
   }
   /** GetSubstitution: a replacement template read in JavaScript, each piece charged before it is copied (D-61). */
@@ -1240,6 +1243,10 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
         chargeNative(this, string);
         var nr = natively(this, NATIVE_REPLACE, [string, replaceValue]);
         chars(nr.length);
+        // A match that removes or shortens its text does work the text made does not show. Each such match takes at
+        // least one character away, so the characters taken away bound their number; no bot code between (R3b.1-2,
+        // D-77). A match that keeps or grows its text is in the text made.
+        if (nr.length < string.length) chars((string.length - nr.length) * NF.charsPerRemovedMatch);
         return nr;
       }
       var rx = thisObject(this), S = toStr(string), len = S.length, fn = typeof replaceValue === 'function', tpl = fn ? '' : toStr(replaceValue);

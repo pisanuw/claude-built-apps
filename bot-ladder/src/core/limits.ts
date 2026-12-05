@@ -19,6 +19,11 @@ export interface Limits {
     stepsPerItem: number;
     bytesPerStep: number;
     conversionsPerStep: number;
+    /**
+     * Characters charged for each match a native replace removes or shortens (R3b.1-2, D-77): the output does not
+     * show that work, about 16 to 18 ns a match natively.
+     */
+    charsPerRemovedMatch: number;
     /** Steps for what a RegExp compile builds beyond its text, each kind at the worst measured (D-66). */
     /**
      * stringPropertyPlace: the steps a place of an exec of a property of strings with v (RM3a.R3-1, D-70): the engine

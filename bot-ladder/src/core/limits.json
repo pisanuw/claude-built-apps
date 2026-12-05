@@ -8,6 +8,7 @@
     "stepsPerItem": 3,
     "bytesPerStep": 256,
     "conversionsPerStep": 2,
+    "charsPerRemovedMatch": 2,
     "compile": {
       "property": 1800,
       "propertyCaseless": 8000,

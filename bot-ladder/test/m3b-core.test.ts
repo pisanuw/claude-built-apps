@@ -149,9 +149,29 @@ describe('CR-15, AC-100: replace and replaceAll with a text pattern, natively, c
     expect(out.map((o) => o.status)).toEqual(['fuel', 'fuel']);
     expect(Math.min(...out.map((o) => o.ms))).toBeLessThan(40);
   }, 30_000);
-  it('(c): charged after by the text made: a replacement that removes each quote costs less than one that keeps the length', async () => {
+  it('(c): charged after by the text made, and by each match removed (R3b.1-2): removing each quote costs more than replacing it', async () => {
     const setup = `var t = ${VIEWISH(1600)};`;
-    expect(await callsIn20(setup, 't.replaceAll(\'"\', "")')).toBeGreaterThan(await callsIn20(setup, 't.replaceAll(\'"\', "\'")'));
+    expect(await callsIn20(setup, 't.replaceAll(\'"\', "")')).toBeLessThan(await callsIn20(setup, 't.replaceAll(\'"\', "\'")'));
+  }, 30_000);
+  // R3b.1-2: a removing or shortening replace did work per match that its output did not show (Reviewer: 18 calls of
+  // "x".repeat(4000).replaceAll("x", "") a tick with no over-budget tick, 2.3 to 2.5 times the work of AC-99 (g)'s row
+  // for each unit of fuel). Each removed match is now charged after the call, on the text path and CR-12's regex path.
+  const DENSE: [string, string, string][] = [
+    ['a text pattern removed from 4,000 of it', 'var t = "x".repeat(4000);', 't.replaceAll("x", "")'],
+    ['two characters made one, 2,000 times', 'var t = "x".repeat(4000);', 't.replaceAll("xx", "y")'],
+    ['an ASCII map with its dots removed', 'var t = (".".repeat(60) + "#a\\n").repeat(64);', 't.replaceAll(".", "")'],
+    ['CR-12\'s regex path: /x/g removed from 4,000', 'var t = "x".repeat(4000);', 't.replace(/x/g, "")'],
+    ['CR-12\'s regex path: the map\'s dots by /\\./g', 'var t = (".".repeat(60) + "#a\\n").repeat(64);', 't.replace(/\\./g, "")'],
+    ['CR-12\'s regex path: /x|y/g, an alternation', 'var t = "x".repeat(4000);', 't.replace(/x|y/g, "")'],
+  ];
+  for (const [name, setup, expr] of DENSE) {
+    it(`R3b.1-2: ${name}: each removed match is charged, so at most 60 calls fit in 20 units (at aaa8a9a 120 to 376)`, async () => {
+      expect(await callsIn20(setup, expr)).toBeLessThanOrEqual(60);
+    }, 30_000);
+  }
+  it('R3b.1-2, the nearest cases: a replacement of the same length, on the text path and the regex path, is charged as before (80 and 76 calls in 20 units)', async () => {
+    expect(await callsIn20('var t = "x".repeat(4000);', 't.replaceAll("x", "y")')).toBe(80);
+    expect(await callsIn20('var t = "x".repeat(4000);', 't.replace(/x/g, "y")')).toBe(76);
   }, 30_000);
   // (d): every other form takes the language's steps, and gives the language's answer.
   const FORMS: [string, string][] = [
