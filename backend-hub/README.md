@@ -10,7 +10,7 @@ idle $7/month services collapse into one.
 |---|---|---|
 | `/mult-streak/` | [mult-streak](../mult-streak/) multiplication-streak game | live |
 | `/tagging-doctor/` | [Tagging Doctor](../tagging-doctor/)'s checker ([tagging-doctor-worker](../tagging-doctor-worker/)): LuaLaTeX and veraPDF, one job at a time; health at `/tagging-doctor/api/health` | mounted from Tagging Doctor's milestone 4b (CR-13); needs the Docker image |
-| `/bot-ladder/` | [Bot Ladder](../bot-ladder/)'s runner ([bot-ladder-worker](../bot-ladder-worker/)): the page's own sandbox in a worker thread, one match at a time under the heavy-job lock, with the wall-clock rules of its AC-46; health at `/bot-ladder/api/health`, no other route until its milestone 4 | built in Bot Ladder's milestone 3b, not deployed: loaded from `BOT_LADDER_MOUNT`, which the image sets in milestone 4 |
+| `/bot-ladder/` | [Bot Ladder](../bot-ladder/)'s runner ([bot-ladder-worker](../bot-ladder-worker/)): the page's own sandbox in a worker thread, one match at a time under the heavy-job lock, with the wall-clock rules of its AC-46; health at `/bot-ladder/api/health`, no other route until its milestone 4 | built in Bot Ladder's milestone 3b, not deployed until its milestone 4: loaded from `BOT_LADDER_MOUNT`, which the image sets (milestone 3b, CR-16); needs the Docker image |
 | `/chat/` | chatwithdigitalme (separate repo) | reserved, answers 501; **will not move** (checked 2026-11-18): it is a Python/FastAPI Docker app with scikit-learn and a SQLite database on a Render disk, and this hub is one Node process with no disk |
 | `/dsa/` | dsa-instructor (separate repo) | **stays standalone** — redirects to <https://ypdsa.pisan.me> |
 

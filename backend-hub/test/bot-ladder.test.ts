@@ -85,6 +85,10 @@ describe('Bot Ladder\'s mount in the hub', () => {
     expect(ok.headers.get('access-control-allow-origin')).toBe(BOT_LADDER_ORIGIN);
     const other = await fetch(`${base}/bot-ladder/api/health`, { headers: { origin: 'https://evil.example' } });
     expect(other.headers.get('access-control-allow-origin')).toBeNull();
+    // A preflight from another origin gets no CORS header at all (Bot Ladder AC-47, R3b.1-8).
+    const pre = await fetch(`${base}/bot-ladder/api/health`, { method: 'OPTIONS', headers: { origin: 'https://evil.example', 'access-control-request-method': 'GET' } });
+    expect([...pre.headers.keys()].filter((k) => k.startsWith('access-control-'))).toEqual([]);
+    expect([...other.headers.keys()].filter((k) => k.startsWith('access-control-'))).toEqual([]);
   });
 
   it('the mount, when it runs, takes every request under /bot-ladder with the prefix taken off', async () => {
