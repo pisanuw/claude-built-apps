@@ -176,6 +176,13 @@ describe('the hub\'s runner, in worker threads', () => {
     expect(exited).toBe(true);
   }, 30_000);
 
+  it('R3b.2-3 (3), S3-2: a thread that throws is a failed play, which also resolves only after the thread has exited', async () => {
+    let exited = false;
+    const r = await threadPlayer({ threadUrl: new URL('./thread-throw.ts', import.meta.url), onThread: (t) => { t.once('exit', () => (exited = true)); } })(spec(house('idle'), house('idle')));
+    expect(r).toMatchObject({ kind: 'failed', message: 'the thread threw before it answered' });
+    expect(exited).toBe(true);
+  }, 30_000);
+
   it('a thread that cannot run its match is a failed play, not a void', async () => {
     const r = await threadPlayer()({ ...spec(house('idle'), house('idle')), mapId: 'no-such-map' });
     expect(r.kind).toBe('failed');

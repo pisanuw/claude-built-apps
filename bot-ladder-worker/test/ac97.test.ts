@@ -60,11 +60,11 @@ describe('AC-97 and AC-46 (iii): unpriced work ends in a rejection after two voi
     if (r.kind === 'done' && r.outcome.kind === 'replay') expect(r.outcome.replay.result).toMatchObject({ forfeit: 'a', forfeitReason: 'fuel' });
   }, 60_000);
 
-  it('AC-97: a bot of these kinds that finishes inside 12 seconds (the 600-deep throw, priced by the fuel) gives the page\'s replay, byte for byte (R3b.1-6 (2))', async () => {
+  // AC-97's "where a bot of these kinds finishes inside 12 seconds" is the condition for comparing, not a time to
+  // assert: the replay is compared whenever the play ends in one (R3b.2-3 (1), D-86).
+  it('AC-97: a bot of these kinds that finishes (the 600-deep throw, priced by the fuel) gives the page\'s replay, byte for byte (R3b.1-6 (2))', async () => {
     const source = 'function deep(n) { if (n === 0) throw new Error("x"); return deep(n - 1) + 1; }\nfunction onTick() { for (var i = 0; i < 200; i++) { try { deep(600); } catch (e) {} } }';
-    const t0 = Date.now();
     const hub = await threadPlayer()({ mapId: 'open-field', seed: 1, keepLogs: true, a: mine(source), b: IDLE });
-    expect(Date.now() - t0).toBeLessThan(12_000);
     expect(hub.kind).toBe('done');
     if (hub.kind !== 'done' || hub.outcome.kind !== 'replay') throw new Error(JSON.stringify(hub).slice(0, 300));
     // The page's path (run-match.ts, as the page's worker runs it), on the same pinned build.

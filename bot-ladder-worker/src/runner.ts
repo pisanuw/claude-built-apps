@@ -69,7 +69,9 @@ export function runThread(request: (clock: SharedArrayBuffer) => ThreadRequest, 
         else reject(new Error(m.message ?? 'the match thread failed'));
       }));
     });
-    worker.once('error', (e) => finish(() => reject(e)));
+    // An uncaught throw or ERR_WORKER_OUT_OF_MEMORY: 'error' comes before 'exit', so this path waits for the exit too
+    // (S3-2 on every path, R3b.2-3 (3)).
+    worker.once('error', (e) => finish(() => void worker.terminate().then(() => reject(e))));
     worker.once('exit', (code) => finish(() => reject(new Error(`the match thread exited (${code})`))));
   });
 }

@@ -15,17 +15,22 @@ export const GROW: [string, string][] = [
   ['Map entries', 'var m = new Map(), n = 0;\nfunction onTick() { for (var i = 0; i < 2000; i++) m.set(n++, "v" + n); }'],
 ];
 
-/** R1.F1-1's bot at 150 levels: a stop swallowed frame after frame; it forfeits at once (AC-98's words on the page). */
-export const R1F11 = `function mk(f) { return { [Symbol.iterator]: function () { return { next: function () { return { value: 1, done: false }; }, return: function () { f(); for (;;) {} } }; } }; }
+/** R1.F1-1's 150-level nest: a stop swallowed frame after frame (the carried line's "nested form"). */
+const NEST = `function mk(f) { return { [Symbol.iterator]: function () { return { next: function () { return { value: 1, done: false }; }, return: function () { f(); for (;;) {} } }; } }; }
 function level(n) { if (n === 0) return function () { for (;;) {} }; var inner = level(n - 1); return function () { try { for (var x of mk(inner)) throw 0; } catch (e) {} }; }
-var deep = level(150);
+var deep = level(150);`;
+
+/** R1.F1-1's bot at 150 levels, in a tick: it forfeits at once (AC-98's words on the page). */
+export const R1F11 = `${NEST}
 function onTick(v, api) { deep(); api.move(1, 1, 1); }`;
 
-/** R1.F1-1's load forms: a swallowed stop at the top level, and in onStart; each is a load error "fuel" (R3b.1-6 (4)). */
-const SWALLOW = 'var it = { [Symbol.iterator]: function () { return { next: function () { return { value: 1, done: false }; }, return: function () { for (;;) {} } }; } };\ntry { for (var x of it) throw 0; } catch (e) {}';
+/**
+ * R1.F1-1's load forms, nested as in a tick: the 150-level nest run at the top level, and in onStart; each is a load
+ * error "fuel" (R3b.1-6 (4), R3b.2-3 (2): round 1's probe modes lt and ls).
+ */
 export const R1F11_LOADS: [string, string][] = [
-  ['at the top level', `${SWALLOW}\nfunction onTick() {}`],
-  ['in onStart', `function onStart() { ${SWALLOW.replace('\n', ' ')} }\nfunction onTick() {}`],
+  ['at the top level', `${NEST}\ndeep();\nfunction onTick(v, api) { api.move(1, 1, 1); }`],
+  ['in onStart', `${NEST}\nfunction onStart() { deep(); }\nfunction onTick(v, api) { api.move(1, 1, 1); }`],
 ];
 
 export const AC89_BOTS: [string, string][] = [
