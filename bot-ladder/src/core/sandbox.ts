@@ -807,7 +807,15 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     // set lastIndex to 0. Here it throws the same TypeError before the program changes, so no compile can change a
     // program between an exec's charge and the native exec, which may call a lastIndex's valueOf (R3a.F1-2). The old
     // program is kept, which only a bot that catches the error and uses the RegExp again can see (D-63).
-    if (hasMatcher(this)) { var lid = gd(this, 'lastIndex'); if (lid !== undefined && lid.writable === false) throw new TypeErr('lastIndex is read-only'); }
+    // The language reads the pattern and flags first: a bad pattern or bad flags throw their own SyntaxError before
+    // that TypeError (R3a.F2-4). So the pattern is built first with the captured RegExp, its compile charged above.
+    if (hasMatcher(this)) {
+      var lid = gd(this, 'lastIndex');
+      if (lid !== undefined && lid.writable === false) {
+        if (!hasMatcher(pattern)) rconstruct(RealRE, F === undefined ? [P] : [P, F], RealRE);
+        throw new TypeErr('lastIndex is read-only');
+      }
+    }
     // The source may change: the backreference test is read again, and an exec running around this call sees it
     // (R3a.3-2: a compile from lastIndex's valueOf).
     if (isObj(this)) { rapply(wmDelete, sources, [this]); lastR = undefined; }
@@ -826,8 +834,9 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    *   of compiles, read before and after the call, then charges the source compiled by then, after the call;
    * - before the call, by the places it may try times the characters it may compare at each: the source's length,
    *   which bounds the atoms one try compares between two of the engine's polls (R3a.3-1). A sticky exec tries one
-   *   place. A backreference compares the captured text again at each place: a group of bounded width w as a needle
-   *   of w, any other as the rest of the text (AC-99 (b));
+   *   place. A backreference compares the captured text again at each place: in a pattern the reading fully
+   *   understands, a group of bounded width w as a needle of w times its exact repeats; any other as the rest of the
+   *   text squared (AC-99 (b), D-72);
    * - after the call, by the characters scanned and copied into captures; a throw charges the most it could scan.
    */
   var realExec = REP.exec, wmDelete = RealWM.prototype['delete'], sources = new RealWM(), compiles = 0;
@@ -846,21 +855,29 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     return b;
   }
   /**
-   * What the backreferences compare at one place (AC-99 (b), R3a.F1-1): w, the sum over every backreference of
-   * the widest its group can hold times the most times the backreference is repeated (a quantifier on it, or on a
-   * group around it), and k, the sum of those repeats, so a place compares at most the smaller of w and k times
-   * the rest of the text. 0 with no backreference; Infinity when a referenced group has no bound or is under
-   * a quantifier, when a backreference is under a quantifier with no bound, and wherever the reading is not sure.
+   * What the backreferences compare at one place (AC-99 (b), R3a.F1-1, D-72): w, the sum over every backreference
+   * of the widest its group can hold times the times it is repeated by an exact quantifier ({n}) on it or on a group
+   * around it, and k, the sum of those repeats, so a place compares at most the smaller of w and k times the rest of
+   * the text. 0 with no backreference. This width bound is kept only for a pattern the reading fully understands
+   * (D-72, the owner's option 1); every other pattern with a backreference is charged as unbounded, the rest of the
+   * text squared, as at 000c3c2. Unbounded:
+   * - the reading is not sure: a syntax it does not know, or a count of the backslashes before a digit or a k that
+   *   differs from the opening scan's (an escape read with another length than the engine reads it);
+   * - a backreference after a choice the engine can back into (a "|", or a quantifier other than {n}), anywhere
+   *   before it in the source: each way back reaches it again (R3a.F2-1, Manager's F23);
+   * - a backreference under a quantifier other than {n} (R3a.F2-3), or under {n} with a choice inside the atom;
+   * - a backreference in a lookbehind, which compares the text before the place (R3a.F2-2);
+   * - a referenced group with no bound, or under a quantifier.
    * One fueled pass over the source.
    */
   var NO_REFS = { w: 0, k: 0 }, UNBOUNDED = { w: Infinity, k: 1 };
   function refWidth(src, uni, v) {
-    var n = src.length, any = false;
-    for (var k = 0; k < n - 1; k++) if (rapply(codeAt, src, [k]) === 92) { var c = rapply(codeAt, src, [++k]); if ((c >= 49 && c <= 57) || c === 107) { any = true; break; } }
-    if (!any) return NO_REFS;
-    var st = { s: src, i: 0, n: n, uni: uni, v: v, count: 0, width: [], quant: [], names: objCreate(null), uses: [], muls: [], bad: false };
+    var n = src.length, seen = 0;
+    for (var k = 0; k < n - 1; k++) if (rapply(codeAt, src, [k]) === 92) { var c = rapply(codeAt, src, [++k]); if ((c >= 49 && c <= 57) || c === 107) seen++; }
+    if (seen === 0) return NO_REFS;
+    var st = { s: src, i: 0, n: n, uni: uni, v: v, count: 0, width: [], quant: [], names: objCreate(null), uses: [], muls: [], bad: false, seen: 0, choices: 0, behind: 0, unsure: false, exact: true, quantified: false };
     alternatives(st, 0);
-    if (st.bad || st.i !== n) return UNBOUNDED;
+    if (st.bad || st.unsure || st.i !== n || st.seen !== seen) return UNBOUNDED;
     var total = 0, repeats = 0;
     for (var q = 0; q < st.uses.length; q++) {
       var x = st.uses[q];
@@ -882,6 +899,8 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       var w = sequence(st, depth);
       if (w > most) most = w;
       if (st.bad || peek(st, 0) !== 124) return most;
+      // A choice the engine can back into: a backreference after it is not bounded by its width (D-72).
+      st.choices++;
       st.i++;
     }
   }
@@ -890,22 +909,37 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     for (;;) {
       var c = peek(st, 0);
       if (c < 0 || c === 124 || c === 41 || st.bad) return total;
-      var before = st.count, used = st.uses.length, w = atom(st, depth);
+      var before = st.count, used = st.uses.length, choices = st.choices, w = atom(st, depth);
       if (st.bad) return total;
-      var q = quantifier(st);
-      if (q !== 1) for (var g = before + 1; g <= st.count; g++) st.quant[g] = true;
-      // A backreference in this atom is compared once for each repeat (R3a.F1-1): no bound makes it unbounded.
-      if (q !== 1 && q !== 1.5) for (var u = used; u < st.uses.length; u++) st.muls[u] = q === -1 ? Infinity : st.muls[u] * q;
-      if (q === -1) w = w > 0 ? Infinity : 0; else if (q !== 1.5) w = w * q;
-      if (q !== 1 && peek(st, 0) === 63) st.i++;
-      total += w;
+      var most = quantifier(st), holds = st.uses.length > used;
+      if (st.quantified) {
+        for (var g = before + 1; g <= st.count; g++) st.quant[g] = true;
+        if (peek(st, 0) === 63) st.i++;
+      }
+      if (!st.exact) {
+        // The engine chooses how many times: a choice it can back into (D-72), and a backreference in this atom is
+        // reached again on each way back, so it is unbounded (R3a.F2-3).
+        st.choices++;
+        if (holds) st.unsure = true;
+      } else if (most !== 1 && holds) {
+        // {n}: a backreference in the atom is compared once for each repeat (R3a.F1-1), unless the atom holds a choice,
+        // which a later repeat comes after.
+        if (most > 1 && st.choices > choices) st.unsure = true;
+        for (var u = used; u < st.uses.length; u++) st.muls[u] = st.muls[u] * most;
+      }
+      total += most === 0 || w === 0 ? 0 : w * most;
     }
   }
-  /** A quantifier at st.i, read: 1 for none, -1 for no bound, 1.5 for at most once (? or {1}), else its most repeats. */
+  /**
+   * A quantifier at st.i, read: its most repeats (Infinity for no bound, 1 for none). st.quantified tells whether there
+   * is one, and st.exact whether the count is fixed (none, {n} or {n,n}), so that the engine has no choice to make.
+   */
   function quantifier(st) {
     var c = peek(st, 0);
-    if (c === 42 || c === 43) { st.i++; return -1; }
-    if (c === 63) { st.i++; return 1.5; }
+    st.quantified = true; st.exact = false;
+    if (c === 42 || c === 43) { st.i++; return Infinity; }
+    if (c === 63) { st.i++; return 1; }
+    st.quantified = false; st.exact = true;
     if (c !== 123) return 1;
     var j = st.i + 1, lo = 0, hi = -2, digits = 0;
     for (; j < st.n && rapply(codeAt, st.s, [j]) >= 48 && rapply(codeAt, st.s, [j]) <= 57; j++) { lo = lo * 10 + rapply(codeAt, st.s, [j]) - 48; digits++; }
@@ -917,7 +951,10 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     }
     if (!(j < st.n && rapply(codeAt, st.s, [j]) === 125)) { if (st.uni) st.bad = true; return 1; }
     st.i = j + 1;
-    return hi === -1 ? -1 : hi === -2 ? (lo === 1 ? 1.5 : lo) : (hi === 1 && lo === 1 ? 1.5 : hi);
+    st.quantified = true;
+    if (hi === -2 || hi === lo) return lo;
+    st.exact = false;
+    return hi === -1 ? Infinity : hi;
   }
   function atom(st, depth) {
     var c = peek(st, 0), wide = st.uni ? 2 : 1;
@@ -927,13 +964,13 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (c === 92) return escape(st);
     if (c === 40) {
       st.i++;
-      var capture = true, zero = false;
+      var capture = true, zero = false, behind = false;
       if (peek(st, 0) === 63) {
         var d = peek(st, 1);
         capture = false;
         if (d === 58) st.i += 2;
         else if (d === 61 || d === 33) { st.i += 2; zero = true; }
-        else if (d === 60 && (peek(st, 2) === 61 || peek(st, 2) === 33)) { st.i += 3; zero = true; }
+        else if (d === 60 && (peek(st, 2) === 61 || peek(st, 2) === 33)) { st.i += 3; zero = true; behind = true; }
         else if (d === 60) {
           var close = rapply(indexS, st.s, ['>', st.i + 2]);
           if (close < 0) { st.bad = true; return 0; }
@@ -950,7 +987,10 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       }
       var num = 0;
       if (capture) { num = ++st.count; st.width[num] = Infinity; }
+      // A lookbehind is matched backwards, before the place: a backreference in it is not bounded here (D-72).
+      if (behind) st.behind++;
       var w = alternatives(st, depth + 1);
+      if (behind) st.behind--;
       if (peek(st, 0) !== 41) { st.bad = true; return 0; }
       st.i++;
       if (capture) st.width[num] = w;
@@ -961,19 +1001,27 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (st.uni && c >= 55296 && c <= 56319 && peek(st, 0) >= 56320 && peek(st, 0) <= 57343) { st.i++; return 2; }
     return 1;
   }
+  /** A backreference read: once at a place, unless a choice comes before it or it is in a lookbehind (D-72). */
+  function use(st, x) {
+    st.muls[st.uses.length] = 1; st.uses[st.uses.length] = x;
+    if (st.choices > 0 || st.behind > 0) st.unsure = true;
+  }
+  function isHex(c) { return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }
   function escape(st) {
     var d = peek(st, 1);
     if (d < 0) { st.bad = true; return 0; }
+    // Counted whatever it turns out to be, so refWidth can compare it with its opening scan (D-72).
+    if ((d >= 49 && d <= 57) || d === 107) st.seen++;
     if (d >= 49 && d <= 57) {
       var j = st.i + 1, num = 0;
       for (; j < st.n && rapply(codeAt, st.s, [j]) >= 48 && rapply(codeAt, st.s, [j]) <= 57; j++) num = num * 10 + rapply(codeAt, st.s, [j]) - 48;
-      st.muls[st.uses.length] = 1; st.uses[st.uses.length] = num; st.i = j;
+      use(st, num); st.i = j;
       return Infinity;
     }
     if (d === 107 && peek(st, 2) === 60) {
       var close = rapply(indexS, st.s, ['>', st.i + 3]);
       if (close < 0) { st.bad = true; return 0; }
-      st.muls[st.uses.length] = 1; st.uses[st.uses.length] = rapply(sliceS, st.s, [st.i + 3, close]); st.i = close + 1;
+      use(st, rapply(sliceS, st.s, [st.i + 3, close])); st.i = close + 1;
       return Infinity;
     }
     if (d === 98 || d === 66) { st.i += 2; return 0; }
@@ -989,9 +1037,25 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       st.i = e2 + 1;
       return 2;
     }
-    if (d === 117) { st.i += 6; return 1; }
-    if (d === 120) { st.i += 4; return 1; }
-    if (d === 99) { st.i += 3; return 1; }
+    // \\uHHHH, \\xHH and \\cX as the engine reads them (Manager's re-check at 2fad38f, (a)). Without the u flag, a \\u or
+    // \\x not followed by its hex digits is the letter alone, and a \\c not followed by a letter is a backslash, after
+    // which the c is read as a character; with u these are syntax errors, which no compiled pattern holds.
+    if (d === 117) {
+      if (isHex(peek(st, 2)) && isHex(peek(st, 3)) && isHex(peek(st, 4)) && isHex(peek(st, 5))) { st.i += 6; return 1; }
+      if (st.uni) { st.bad = true; return 0; }
+      st.i += 2; return 1;
+    }
+    if (d === 120) {
+      if (isHex(peek(st, 2)) && isHex(peek(st, 3))) { st.i += 4; return 1; }
+      if (st.uni) { st.bad = true; return 0; }
+      st.i += 2; return 1;
+    }
+    if (d === 99) {
+      var l = peek(st, 2);
+      if ((l >= 65 && l <= 90) || (l >= 97 && l <= 122)) { st.i += 3; return 1; }
+      if (st.uni) { st.bad = true; return 0; }
+      st.i += 1; return 1;
+    }
     st.i += 2;
     return (d === 68 || d === 87 || d === 83) && st.uni ? 2 : 1;
   }
@@ -1002,6 +1066,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       var c = rapply(codeAt, st.s, [st.i]);
       if (c === 92) {
         var d = peek(st, 1);
+        if ((d >= 49 && d <= 57) || d === 107) st.seen++;
         if (st.v && (d === 113 || ((d === 112 || d === 80) && peek(st, 2) === 123))) strings = true;
         st.i++;
         continue;
@@ -1020,6 +1085,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     // sticky try: the rest squared (D-61).
     if (info.w === Infinity) search(rest, rest);
     // Each backreference compares at most the rest of the text, once for each repeat (R3a.F1-1): k times the rest.
+    // Only for a pattern with no choice before a backreference and none in a lookbehind (refWidth, D-72).
     else if (info.w > 0) search(places, info.w < info.k * rest ? info.w : info.k * rest);
   }
   var NO_VALUE = {};

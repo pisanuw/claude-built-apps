@@ -822,3 +822,106 @@ describe('CR-12, AC-99: an ordinary RegExp on a text is split, replaced and matc
     }
   }, 120_000);
 });
+
+describe('The owner\'s option 1 (inbox 2026-12-04-bot-ladder-m3a-fix2): the width bound only for a pattern the reading fully understands (D-72)', () => {
+  /** One RegExp made and warmed at load; each tick runs `call` `calls` times. */
+  async function load(setup: string, call: string, calls = 1, fuelAtLoad = 2000) {
+    const l = BotSandbox.load(await factory(), `${setup}\nfunction onTick(v, api) { for (var c = 0; c < ${calls}; c++) { ${call}; } }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad } });
+    if (!l.ok) throw new Error(`${call}: ${JSON.stringify(l)}`);
+    return l.sandbox;
+  }
+  /** Two ticks, each must end "fuel", the fastest under 40 ms: the charge stops it before the native work (D-66's reason). */
+  async function stopsAtOnce(setup: string, call: string, calls = 1, fuelAtLoad = 2000) {
+    const s = await load(setup, call, calls, fuelAtLoad);
+    let fastest = Infinity;
+    for (let i = 0; i < 2; i++) {
+      const t0 = performance.now();
+      expect(s.tick('{}').status).toBe('fuel');
+      fastest = Math.min(fastest, performance.now() - t0);
+    }
+    s.dispose();
+    expect(fastest).toBeLessThan(40);
+  }
+  async function callsIn20(setup: string, expr: string) {
+    const l = BotSandbox.load(await factory(), `${setup}\nvar N = 0;\nfunction onTick(v, api) { if (v.k === 2) { api.log(String(N)); return; } N = 0; for (;;) { ${expr}; N++; } }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000, fuelPerTick: 20 } });
+    if (!l.ok) throw new Error(JSON.stringify(l));
+    l.sandbox.tick(JSON.stringify({ k: 1 }));
+    const n = Number(l.sandbox.tick(JSON.stringify({ k: 2 })).logs[0]);
+    l.sandbox.dispose();
+    return n;
+  }
+  const A = (n: number) => `"a".repeat(${n})`;
+  const sticky = (text: string, re: string) => `var t = ${text}, re = ${re}; re.lastIndex = 0; re.test(""); t.charCodeAt(0);`;
+  // Manager's F23 text: 3,000 a, 2,999 a, b, 3,000 a, so a quantifier before the backreference gives back 3,000 times.
+  const F23 = (mid = '') => `${A(3000)} + ${JSON.stringify(mid)} + ${A(2999)} + "b" + ${A(3000)}`;
+  const RUN = 're.lastIndex = 0; re.test(t)';
+
+  // R3a.F2-1 and Manager's (b): a choice before the backreference ("|", or a quantifier other than {n}), which the
+  // engine backs into and reaches the backreference again each time. At 2fad38f: "ok" ticks of 10 to 33 ms.
+  const CHOICE: [string, string, string, number, number?][] = [
+    ['R3a.F2-1\'s first row: (.{3000})(?:a|a){12}(?=\\1)c', A(6010), '/(.{3000})(?:a|a){12}(?=\\1)c/y', 1],
+    ['R3a.F2-1\'s second row: the same with {11}, two calls a tick', A(6010), '/(.{3000})(?:a|a){11}(?=\\1)c/y', 2],
+    ['R3a.F2-1\'s literal group of 3,000 at the rules\' fuelAtLoad of 20', A(6010), 'new RegExp("(" + "a".repeat(3000) + ")(?:a|a){12}(?=\\\\1)c", "y")', 1, 20],
+    ['Manager\'s F23: (.{3000})a*\\1', F23(), '/(.{3000})a*\\1/y', 1],
+    ['Manager\'s F24: (.{3000})a{0,3000}\\1', F23(), '/(.{3000})a{0,3000}\\1/y', 1],
+    ['{n} on an atom with a choice after the backreference: (?:(?=\\1)a?){12}', A(6010), '/(.{3000})(?:(?=\\1)a?){12}c/y', 1],
+  ];
+  for (const [name, text, re, calls, fal] of CHOICE) {
+    it(`a choice before the backreference: ${name} ends "fuel" in one call, charged the rest squared`, async () => {
+      await stopsAtOnce(sticky(text, re), RUN, calls, fal);
+    }, 30_000);
+  }
+  it('a backreference in a lookbehind, matched backwards, so a quantifier after it in the source comes first: (?<=\\1a*) ends "fuel" in one call', async () => {
+    await stopsAtOnce(sticky(A(12010), '/(.{6000})(?<=\\1a*)b/y'), RUN);
+  }, 30_000);
+  // R3a.F2-3: a backreference under a quantifier other than {n} is unbounded. With that clause taken out the first
+  // row is charged as one compare of 3,000 and runs (8f44594: "ok" at 0 units).
+  it('R3a.F2-3: (.{3000})(?:(?=\\1)a)*b, a backreference under *, ends "fuel" in one call', async () => {
+    await stopsAtOnce(sticky(A(6010), '/(.{3000})(?:(?=\\1)a)*b/y'), RUN);
+  }, 30_000);
+  it('R3a.F2-3: (.)\\1+ on 400 characters is the rest squared, D-61\'s named cost: "fuel" in one call', async () => {
+    await stopsAtOnce('var t = ' + JSON.stringify('{"id":12,"type":"worker","x":31,"y":17,"hp":40},'.repeat(10).slice(0, 400)) + ';', '/(.)\\1+/.test(t)');
+  }, 30_000);
+
+  // Manager's (a): \c, \u and \x without the u flag, read as the engine reads them. At 2fad38f the reading skipped a
+  // fixed count and swallowed the backreference (F18 to F21: "ok" ticks of 30 to 97 ms) or a quantifier after it.
+  const ESCAPES: [string, string, string][] = [
+    ['F18: \\c before \\1, (?=\\c\\1){10000}', `${A(3000)} + "\\\\c" + ${A(3000)} + "z"`, '/(.{3000})(?:(?=\\c\\1)){10000}b/y'],
+    ['F19: \\u before \\1', `${A(3000)} + "u" + ${A(3000)} + "xxz"`, '/(.{3000})(?:(?=\\u\\1xx)){10000}b/y'],
+    ['F20: \\x before \\1', `${A(3000)} + "x" + ${A(3000)} + "yz"`, '/(.{3000})(?:(?=\\x\\1y)){10000}b/y'],
+    ['F21: (?=\\c\\1) written 6,000 times', `${A(3000)} + "\\\\c" + ${A(3000)} + "z"`, 'new RegExp("(.{3000})" + "(?=\\\\c\\\\1)".repeat(6000) + "b", "y")'],
+    ['\\x before a*: the reading swallowed the quantifier', F23('x'), '/(.{3000})\\xa*\\1/y'],
+    ['\\u before a*', F23('u'), '/(.{3000})\\ua*\\1/y'],
+    ['\\u{2}: without u, a u twice, then a*', F23('uu'), '/(.{3000})\\u{2}a*\\1/y'],
+  ];
+  for (const [name, text, re] of ESCAPES) {
+    it(`an escape read as the engine reads it: ${name} ends "fuel" in one call`, async () => {
+      await stopsAtOnce(sticky(text, re), RUN);
+    }, 30_000);
+  }
+
+  // The nearest cases the old code got right stay as they were.
+  it('the nearest cases: (.{3000})\\1 with no choice before it (Manager\'s F26) stays "ok", ten calls a tick', async () => {
+    const s = await load(sticky(F23(), '/(.{3000})\\1/y'), RUN, 10);
+    for (let i = 0; i < 3; i++) expect(s.tick('{}').status).toBe('ok');
+    s.dispose();
+  }, 30_000);
+  it('the nearest cases: an escape read right keeps the width bound: (\\d)\\x41\\1, (\\d)\\cJ\\1, (\\d)\\u0041\\1 and (\\d)\\c\\1 on 400 characters fit as (\\d)\\1 does (80 calls in 20 units), and so do {n} and a "|" after the backreference', async () => {
+    const view = JSON.stringify('{"id":12,"type":"worker","x":31,"y":17,"hp":40},'.repeat(10).slice(0, 400));
+    for (const re of ['/(\\d)\\x41\\1/', '/(\\d)\\cJ\\1/', '/(\\d)\\u0041\\1/', '/(\\d)\\c\\1/', '/(\\d)\\1{2}x/', '/(\\d)\\1|zz/']) {
+      expect(await callsIn20(`var t = ${view};`, `${re}.test(t)`), re).toBeGreaterThanOrEqual(80);
+    }
+  }, 60_000);
+  it('the escapes mean what the engine reads (compared with Node)', async () => {
+    const code = '[/(a)\\c\\1/.test("a\\\\ca"), /(a)\\c\\1/.test("a\\\\cb"), /(a)\\u\\1/.test("aua"), /(a)\\x\\1/.test("axa"), /(a)\\x41\\1/.test("aAa"), /(a)\\cJ\\1/.test("a\\na"), /\\u{2}/.test("uu"), /(a)\\8/.test("a8")]';
+    expect(await valueOf(code)).toEqual(new Function(`return ${code}`)());
+  });
+
+  // R3a.F2-4: a refused compile builds the pattern first, so a bad pattern or bad flags throw their own SyntaxError.
+  it('R3a.F2-4: compile on a RegExp whose lastIndex cannot be written throws what the language throws for a bad pattern, bad flags and a RegExp with flags', async () => {
+    const make = (arg: string) => `(function () { var r = /a/; Object.defineProperty(r, "lastIndex", { value: 0, writable: false }); try { r.compile(${arg}); return "no throw"; } catch (e) { return e.name; } })()`;
+    for (const arg of ['"("', '"a", "zz"', '/b/g, "g"', '/b/g', '"b"']) expect(await valueOf(make(arg)), arg).toBe(new Function(`return ${make(arg)}`)());
+    // The kept program (D-63): the language replaces it and then throws; here it stays.
+    expect(await valueOf('(function () { var r = /a/; Object.defineProperty(r, "lastIndex", { value: 0, writable: false }); try { r.compile("("); } catch (e) {} try { r.compile(/b/g); } catch (e) {} return [r.source, r.flags]; })()')).toEqual(['a', '']);
+  });
+});
