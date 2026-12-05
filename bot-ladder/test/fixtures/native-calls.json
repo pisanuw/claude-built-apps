@@ -87,7 +87,7 @@
   },
   {
    "name": "before",
-   "why": "A native method given only what was charged for, before the call: each text by its length, a search by the text and the needle, a pattern and its flags compiled, bytes allocated or copied and elements converted, a key list or a Map's entries by their number, a Proxy chain by its length. split's list of pieces is charged after, by its length: it calls no bot code. A compile's pattern is charged by its length and by what it builds before it is read (D-66), and so is the pattern a refused compile builds first, so that a bad one throws its own SyntaxError (R3a.F2-4, D-72); the reading's searches for a closing character each start past the last one found, and its cuts are of that charged text, so together they read it once. The ASCII and below-U+0300 checks scan a text charged by its length, with the bootstrap's own expressions.",
+   "why": "A native method given only what was charged for, before the call: each text by its length, a search by the text and the needle, a pattern and its flags compiled, bytes allocated or copied and elements converted, a key list or a Map's entries by their number, a Proxy chain by its length. split's list of pieces is charged after, by its length: it calls no bot code. A compile's pattern is charged by its length and by what it builds before it is read (D-66), and so is the pattern a refused compile builds first, so that a bad one throws its own SyntaxError (R3a.F2-4, D-72); the reading's searches for a closing character each start past the last one found, and its cuts are of that charged text, so together they read it once. The ASCII and below-U+0300 checks scan a text charged by its length, with the bootstrap's own expressions. A pattern's source read for a lookbehind: two searches of a source charged by its length when it was read (D-74). replace and replaceAll with a text pattern and a text replacement without a \"$\" (read for one after its length is charged), when String.prototype and Object.prototype have no Symbol.replace of their own: charged before by the search and by the most the result can grow, and after by the text made; no bot code runs inside (CR-15, AC-100, D-75).",
    "sites": [
     "(anonymous) > (anonymous) > [k] | rapply(f, this, arguments)",
     "(anonymous) > (anonymous) > [k] | rapply(f, this, n === undefined ? [] : [size])",
@@ -151,7 +151,11 @@
     "PrivC | rconstruct(RealRE, [p, f], PrivC)",
     "natively | rapply(f, R, args)",
     "stringProps | rapply(indexS, P, ['}', i + 3])",
-    "stringProps | rapply(sliceS, P, [i + 3, close])"
+    "stringProps | rapply(sliceS, P, [i + 3, close])",
+    "noDollar | rapply(indexS, r, ['$'])",
+    "refWidth | rapply(indexS, src, ['(?<='])",
+    "refWidth | rapply(indexS, src, ['(?<!'])",
+    "nativeReplace | rapply(all ? realReplaceAll : realReplace, s, [p, r])"
    ]
   },
   {
@@ -426,7 +430,10 @@
     "natively | setProto(R, PRIV)",
     "natively | setProto(R, REP)",
     "run | setProto(swapped, REP)",
-    "compile | gd(this, 'lastIndex')"
+    "compile | gd(this, 'lastIndex')",
+    "plainTextReplace | getProto(SP)",
+    "plainTextReplace | gd(SP, symReplace)",
+    "plainTextReplace | gd(OP, symReplace)"
    ]
   },
   {

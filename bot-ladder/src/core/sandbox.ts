@@ -633,6 +633,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    */
   function replacing(t, all, pat, rep) {
     if (pat !== undefined && pat !== null) { var f = method(pat, symReplace); if (f) return rapply(f, pat, [t, rep]); }
+    if (typeof t === 'string' && typeof pat === 'string' && typeof rep === 'string' && plainTextReplace() && noDollar(rep)) return nativeReplace(t, all, pat, rep);
     var s = toStr(t), p = toStr(pat), fn = typeof rep === 'function', tpl = fn ? '' : toStr(rep);
     search(s.length, p.length);
     var at = objCreate(null), n = 0, adv = p.length > 0 ? p.length : 1;
@@ -647,6 +648,29 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       end = pos + p.length;
     }
     return out + part(s, end, s.length);
+  }
+  /**
+   * CR-15, AC-100: replace and replaceAll natively, when the receiver, the pattern and the replacement are texts and the
+   * replacement holds no "$" (D-75). The native method looks up the pattern's Symbol.replace again, through
+   * String.prototype and Object.prototype: plainTextReplace, read just before with no bot code between, holds that
+   * neither has one of its own and that String.prototype's prototype is Object.prototype, whose own prototype cannot
+   * change, so the lookup finds nothing and runs no bot code (D-61, rule 3). Charged before by the search (the text's
+   * length times the pattern's, AC-89) and by the most the result can grow, so the native call never builds more
+   * than was charged; after, by the text it made.
+   */
+  var realReplace = SP.replace, realReplaceAll = SP.replaceAll;
+  function plainTextReplace() {
+    return getProto(SP) === OP && gd(SP, symReplace) === undefined && gd(OP, symReplace) === undefined;
+  }
+  /** The replacement read for a "$", charged by its length before; with one it takes the language's steps. */
+  function noDollar(r) { chars(r.length); return rapply(indexS, r, ['$']) < 0; }
+  function nativeReplace(s, all, p, r) {
+    var growth = r.length - p.length;
+    search(s.length, p.length);
+    if (growth > 0) chars((all ? (p.length === 0 ? s.length + 1 : s.length / p.length) : 1) * growth);
+    var out = rapply(all ? realReplaceAll : realReplace, s, [p, r]);
+    chars(out.length);
+    return out;
   }
   /** GetSubstitution: a replacement template read in JavaScript, each piece charged before it is copied (D-61). */
   function substitute(matched, str, position, captures, named, tpl) {
@@ -867,7 +891,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var src = rapply(reSource, R, []), n = src.length;
     chars(n);
     var rw = refWidth(src, rapply(reUnicode, R, []) || (reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), reUnicodeSets !== undefined && rapply(reUnicodeSets, R, []));
-    b = { n: n, w: rw.w, k: rw.k, sp: stringProps(src, reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])) };
+    b = { n: n, w: rw.w, k: rw.k, lb: rw.lb === true, sp: stringProps(src, reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])) };
     rapply(wmSet, sources, [R, b]);
     lastR = R; lastInfo = b;
     return b;
@@ -888,11 +912,15 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    * - a referenced group with no bound, or under a quantifier.
    * One fueled pass over the source.
    */
-  var NO_REFS = { w: 0, k: 0 }, UNBOUNDED = { w: Infinity, k: 1 };
+  var NO_REFS = { w: 0, k: 0 }, UNBOUNDED = { w: Infinity, k: 1 }, BEHIND = { w: Infinity, k: 1, lb: true };
   function refWidth(src, uni, v) {
     var n = src.length, seen = 0;
     for (var k = 0; k < n - 1; k++) if (rapply(codeAt, src, [k]) === 92) { var c = rapply(codeAt, src, [++k]); if ((c >= 49 && c <= 57) || c === 107) seen++; }
     if (seen === 0) return NO_REFS;
+    // A lookbehind anywhere, with a backreference anywhere: the backreference may compare the text before the place,
+    // so the whole text bounds it, not the rest (R3a.F2-2, D-74). Read from the text itself, whatever the reading makes
+    // of the rest.
+    if (rapply(indexS, src, ['(?<=']) >= 0 || rapply(indexS, src, ['(?<!']) >= 0) return BEHIND;
     var st = { s: src, i: 0, n: n, uni: uni, v: v, count: 0, width: [], quant: [], names: objCreate(null), uses: [], muls: [], bad: false, seen: 0, choices: 0, behind: 0, unsure: false, exact: true, quantified: false };
     alternatives(st, 0);
     if (st.bad || st.unsure || st.i !== n || st.seen !== seen) return UNBOUNDED;
@@ -1096,12 +1124,14 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     return 0;
   }
   /** What one exec may compare, charged before the call: see builtinExec above. */
-  function chargeTries(info, rest, sticky) {
-    var places = sticky ? 1 : rest, m = info.n < rest ? info.n : rest;
+  function chargeTries(info, rest, sticky, len) {
+    // With a backreference that may sit in a lookbehind, the engine also tries the place at the text's end, and the
+    // backreference compares the text before the place: the whole text bounds it (R3a.F2-2, D-74).
+    var places = sticky ? 1 : info.lb ? rest + 1 : rest, m = info.n < rest ? info.n : rest, span = info.lb ? len : rest;
     search(places, m);
     // A group of no bound compares up to the rest of the text at each length it backtracks through, even in one
-    // sticky try: the rest squared (D-61).
-    if (info.w === Infinity) search(rest, rest);
+    // sticky try: the rest squared (D-61); with a lookbehind, the whole text squared.
+    if (info.w === Infinity) search(span, span);
     // Each backreference compares at most the rest of the text, once for each repeat (R3a.F1-1): k times the rest.
     // Only for a pattern with no choice before a backreference and none in a lookbehind (refWidth, D-72).
     else if (info.w > 0) search(places, info.w < info.k * rest ? info.w : info.k * rest);
@@ -1119,17 +1149,17 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var sticky = rapply(reSticky, R, []), global = rapply(reGlobal, R, []), start = 0;
     if ((sticky || global) && li > 0) start = li > S.length ? S.length : toInt(li);
     var info = sourceInfo(R), rest = S.length - start, before = compiles;
-    chargeTries(info, rest, sticky);
+    chargeTries(info, rest, sticky, S.length);
     var r;
     try { r = rapply(realExec, R, [S]); }
     catch (e) {
-      if (compiles !== before) chargeTries(sourceInfo(R), rest, false);
+      if (compiles !== before) chargeTries(sourceInfo(R), rest, false, S.length);
       chars(rest);
       throw e;
     }
     // A compile ran inside the call: the valueOf of a lastIndex that cannot be written (R3a.3-2). No bot code runs
     // between the call's return and this charge.
-    if (compiles !== before) chargeTries(sourceInfo(R), rest, false);
+    if (compiles !== before) chargeTries(sourceInfo(R), rest, false, S.length);
     if (old !== NO_VALUE && !(sticky || global)) rapply(rSet, undefined, [R, 'lastIndex', old]);
     var n = r === null ? (sticky ? (info.n < rest ? info.n : rest) : rest) : r.index + r[0].length - start;
     if (r !== null) for (var i = 0; i < r.length; i++) if (typeof r[i] === 'string') n += r[i].length;
@@ -1357,7 +1387,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     finally { setProto(R, REP); swapped = undefined; }
   }
   /** What a native split, replace or match compares, charged before: the places it tries times the pattern (R3a.3-1). */
-  function chargeNative(R, S) { chargeTries(sourceInfo(R), S.length, false); }
+  function chargeNative(R, S) { chargeTries(sourceInfo(R), S.length, false, S.length); }
   put(REP, 'exec', execW, 1);
   ['test', 'toString', symSearch, symMatch, symReplace, symSplit, symMatchAll].forEach(function (k) { put(REP, k, RE_METHODS[k], REP[k].length); });
   // %RegExpStringIteratorPrototype%, in JavaScript too: its next is a RegExpExec.

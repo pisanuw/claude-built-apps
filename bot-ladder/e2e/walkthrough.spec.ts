@@ -60,6 +60,17 @@ test('AC-99 (e): the starter with a regular expression split of the view text pl
   await expect(result(page)).not.toContainText(/forfeit|time budget/);
 });
 
+test('AC-100 (f): the starter with replaceAll of a text on the view text plays the Rusher on Open field and does not forfeit', async ({ page }) => {
+  const starter = await editor(page).inputValue();
+  const source = starter.replace(/function onTick\(view, api\) \{\n/, (m) => `${m}  var q1 = JSON.stringify(view).replaceAll('"', "'"); if (q1.length < 0) api.log(q1);\n`);
+  expect(source).not.toBe(starter);
+  await page.locator('#map').selectOption('open-field');
+  await runWith(page, source, 'rusher');
+  await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 20_000 });
+  await expect(result(page)).toContainText(/wins|draw/);
+  await expect(result(page)).not.toContainText(/forfeit|time budget/);
+});
+
 test('AC-17: the controls, and a theme switch in the middle of a replay redraws in the new palette', async ({ page }) => {
   await runBtn(page).click();
   await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 15_000 });

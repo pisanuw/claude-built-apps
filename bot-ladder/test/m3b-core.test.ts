@@ -3,8 +3,12 @@
  * charged once for each piece it makes, and R3a.3-5 (1), brand checks that need no throw (a throw builds a backtrace
  * as deep as the stack, on the bot's behalf).
  */
+import fs from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { BotSandbox, RULE_LIMITS } from '../src/core/index.ts';
+import { BotSandbox, HOUSE_BOTS, playMatch, RULE_LIMITS } from '../src/core/index.ts';
+import { sha256 } from '../src/core/sha256.ts';
+import { STARTER_BOT } from '../src/ui/starter.ts';
 import { factory } from './helpers.ts';
 
 async function ticks(source: string, n = 3) {
@@ -75,5 +79,99 @@ describe('RM3a.R3-1: a property of strings with v is charged at each place it is
     expect((await ticks('var re = /\\p{RGI_Emoji}/v; re.test("");\nfunction onTick() { re.test("ok"); }'))[0].status).toBe('ok');
     expect((await ticks('var t = "\\u{1F600}".repeat(500), re = /\\p{Emoji}/gu; re.test("");\nfunction onTick() { t.match(re); }'))[0].status).toBe('ok');
     expect((await ticks('var t = "a".repeat(500), re = /[\\q{abc|def}]/v; re.test("");\nfunction onTick() { re.test(t); }'))[0].status).toBe('ok');
+  });
+});
+
+/** Calls of expr that fit in 20 units of fuel, in one tick of fuelPerTick 20 (AC-99 (a)'s measure, D-67). */
+async function callsIn20(setup: string, expr: string) {
+  const l = BotSandbox.load(await factory(), `${setup}\nvar N = 0;\nfunction onTick(v, api) { if (v.k === 2) { api.log(String(N)); return; } N = 0; for (;;) { ${expr}; N++; } }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000, fuelPerTick: 20 } });
+  if (!l.ok) throw new Error(JSON.stringify(l));
+  l.sandbox.tick(JSON.stringify({ k: 1 }));
+  const n = Number(l.sandbox.tick(JSON.stringify({ k: 2 })).logs[0]);
+  l.sandbox.dispose();
+  return n;
+}
+/** The JSON of an expression in the sandbox, and in a fresh context of Node's (so no test changes this process's built-ins). */
+async function both(expr: string) {
+  const r = await ticks(`function onTick(v, api) { api.log(JSON.stringify(${expr})); }`, 1);
+  expect(r[0].status, expr).toBe('ok');
+  return [JSON.parse(r[0].logs[0]), JSON.parse(JSON.stringify(runInNewContext(expr)))];
+}
+const VIEWISH = (L: number) => JSON.stringify('{"id":12,"type":"worker","x":31,"y":17,"hp":40,"order":{"type":"mine","node":3}},'.repeat(Math.ceil(L / 80)).slice(0, L));
+
+describe('R3a.F2-2: a backreference in a lookbehind compares the text before the place: the whole text bounds it (D-74)', () => {
+  const T = 'var t = "a".repeat(6010);';
+  const ROWS: [string, string, string][] = [
+    ['the Reviewer\'s first row, sticky, at the text\'s end', '/(?<=(.{3000}))(?:(?<=\\1)){10000}b/y', 're.lastIndex = 6010; re.test(t)'],
+    ['the same with g', '/(?<=(.{3000}))(?:(?<=\\1)){10000}b/g', 're.lastIndex = 6010; re.test(t)'],
+    ['the same, sticky, one character before the end', '/(?<=(.{3000}))(?:(?<=\\1)){10000}b/y', 're.lastIndex = 6009; re.test(t)'],
+    ['an unbounded group, sticky, at the end (the Reviewer\'s fourth row)', '/(?<=(a+))(?:(?<=\\1)){10000}b/y', 're.lastIndex = 6010; re.test(t)'],
+  ];
+  for (const [name, re, call] of ROWS) {
+    it(`${name}: "fuel" in one call, before the engine compares (at 483eccb, "ok" ticks of 29 to 80 ms)`, async () => {
+      const out = await ticks(`${T} var re = ${re}; re.test(""); t.charCodeAt(0);\nfunction onTick() { ${call}; }`, 2);
+      expect(out.map((o) => o.status)).toEqual(['fuel', 'fuel']);
+      expect(Math.min(...out.map((o) => o.ms))).toBeLessThan(40);
+    }, 30_000);
+  }
+  it('the nearest cases: (\\d)\\1 with g at the text\'s end, and a lookbehind with no backreference, stay as they were', async () => {
+    const view = VIEWISH(400);
+    expect(await callsIn20(`var t = ${view}, re = /(\\d)\\1/g;`, 're.lastIndex = t.length; re.test(t)')).toBeGreaterThanOrEqual(80);
+    expect(await callsIn20(`var t = ${view};`, '/(?<=x)\\d/.test(t)')).toBeGreaterThanOrEqual(80);
+  }, 30_000);
+});
+
+describe('CR-15, AC-100: replace and replaceAll with a text pattern, natively, charged by the search and the text made (D-75)', () => {
+  const ROWS = JSON.parse(fs.readFileSync('test/fixtures/text-replace-1708872.json', 'utf8')) as { rows: { line: string; code: string; opponent: string; map: string; hash: string }[] };
+  it('(a): the starter with each line, against Idle, the Rusher and the Turtler on both maps: 0 over-budget ticks, and the replays of 1708872', async () => {
+    expect(ROWS.rows).toHaveLength(12);
+    for (const row of ROWS.rows) {
+      const src = STARTER_BOT.replace(/function onTick\(view, api\) \{\n/, (m) => `${m}${row.code}\n`);
+      expect(src).not.toBe(STARTER_BOT);
+      const opp = HOUSE_BOTS.find((b) => b.key === row.opponent)!;
+      const o = await playMatch(factory, { mapId: row.map, seed: 1, keepLogs: false, a: { name: 'My bot', source: src, house: null }, b: { name: opp.name, source: opp.source, house: opp.key } });
+      const name = `${row.line} v ${row.opponent} on ${row.map}`;
+      if (o.kind !== 'replay') throw new Error(`${name}: ${JSON.stringify(o)}`);
+      expect(o.replay.result.overBudget, name).toEqual([0, 0]);
+      expect(sha256(JSON.stringify(o.replay)), name).toBe(row.hash);
+    }
+  }, 180_000);
+  it('(b): replaceAll(\'"\', "\'") on 1,600 characters of JSON charges at most a quarter of a tick: 80 calls fit in 20 units', async () => {
+    expect(await callsIn20(`var t = ${VIEWISH(1600)};`, 't.replaceAll(\'"\', "\'")')).toBeGreaterThanOrEqual(80);
+  }, 30_000);
+  it('(c): charged before by the search: a text of 16,384 with a pattern of 4,000 ends "fuel" in one call, in milliseconds', async () => {
+    const out = await ticks('var t = "a".repeat(16384), p = "a".repeat(3999) + "b"; t.charCodeAt(0); p.charCodeAt(0);\nfunction onTick() { t.replaceAll(p, "x"); }', 2);
+    expect(out.map((o) => o.status)).toEqual(['fuel', 'fuel']);
+    expect(Math.min(...out.map((o) => o.ms))).toBeLessThan(40);
+  }, 30_000);
+  it('(c): charged before by the most the result can grow: an empty pattern and a replacement of 1,000 on 4,000 characters ends "fuel" before it builds 4 MB', async () => {
+    const out = await ticks('var t = "a".repeat(4000), r = "x".repeat(1000); t.charCodeAt(0); r.charCodeAt(0);\nfunction onTick() { t.replaceAll("", r); }', 2);
+    expect(out.map((o) => o.status)).toEqual(['fuel', 'fuel']);
+    expect(Math.min(...out.map((o) => o.ms))).toBeLessThan(40);
+  }, 30_000);
+  it('(c): charged after by the text made: a replacement that removes each quote costs less than one that keeps the length', async () => {
+    const setup = `var t = ${VIEWISH(1600)};`;
+    expect(await callsIn20(setup, 't.replaceAll(\'"\', "")')).toBeGreaterThan(await callsIn20(setup, 't.replaceAll(\'"\', "\'")'));
+  }, 30_000);
+  // (d): every other form takes the language's steps, and gives the language's answer.
+  const FORMS: [string, string][] = [
+    ['the native path itself', '["a-b-c".replaceAll("-", "+"), "a-b-c".replace("-", "+"), "aaa".replaceAll("", "."), "abc".replace("", "^"), "x".replaceAll("y", "z")]'],
+    ['a function replacement', '["a-b-c".replaceAll("-", function (m, i) { return "[" + i + "]"; }), "a-b".replace("-", function () { return "$&"; })]'],
+    ['a replacement with "$"', '["a-b-c".replaceAll("-", "<$&>"), "a-b-c".replace("-", "$`|$\'"), "a-b".replaceAll("-", "$$"), "a-b".replace("-", "$1")]'],
+    ['a receiver, pattern or replacement that is not a text', '[String.prototype.replaceAll.call(new String("a-b"), "-", "+"), "a-b".replaceAll(new String("-"), "+"), "a-b".replace("-", new String("+")), "a1b".replace({ toString: function () { return "1"; } }, "+"), "a-b".replaceAll("-", 7)]'],
+    ['a RegExp pattern', '["a-b-c".replaceAll(/-/g, "+"), "a-b-c".replace(/-/, "+")]'],
+    ['a Symbol.replace on String.prototype, read by a getter', '(function () { var n = 0; Object.defineProperty(String.prototype, Symbol.replace, { get: function () { n++; return undefined; }, configurable: true }); var r = ["a-b".replaceAll("-", "+"), "a-b".replace("-", "+"), n]; delete String.prototype[Symbol.replace]; return r; })()'],
+    ['a Symbol.replace on Object.prototype', '(function () { Object.prototype[Symbol.replace] = function (s, r) { return "mine:" + s + r; }; var x = ["a-b".replace("-", "+"), "a-b".replaceAll("-", "+")]; delete Object.prototype[Symbol.replace]; return x; })()'],
+    ['String.prototype given another prototype', '(function () { var p = Object.getPrototypeOf(String.prototype), seen = []; Object.setPrototypeOf(String.prototype, new Proxy({}, { get: function (t, k) { seen.push(typeof k); return undefined; } })); var r = "a-b".replaceAll("-", "+"); Object.setPrototypeOf(String.prototype, p); return [r, seen.length > 0]; })()'],
+  ];
+  for (const [name, expr] of FORMS) {
+    it(`(d): ${name} gives the language's answer`, async () => {
+      const [here, node] = await both(expr);
+      expect(here).toEqual(node);
+    });
+  }
+  it('(d): with String.prototype\'s Symbol.replace read by a getter, the native path is not taken: the getter runs as often as the language runs it', async () => {
+    const [here, node] = await both('(function () { var n = 0; Object.defineProperty(String.prototype, Symbol.replace, { get: function () { n++; return undefined; }, configurable: true }); "a-b-c".replaceAll("-", "+"); "x".replace("x", "y"); delete String.prototype[Symbol.replace]; return n; })()');
+    expect(here).toBe(node);
   });
 });
