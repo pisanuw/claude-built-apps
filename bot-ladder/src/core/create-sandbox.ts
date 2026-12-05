@@ -1,14 +1,17 @@
 /**
- * Makes one QuickJS module per bot, each with its own WebAssembly memory whose
- * maximum is rules.sandboxMemoryMaxBytes (src/core/sandbox.ts says why). The
- * compiled WebAssembly module is shared; only the memory and the instance are
- * new, which takes a few milliseconds. The memory counts the growths it
+ * The one place a QuickJS module is made (AC-90, CR-3): one module per bot, each with its own WebAssembly memory
+ * whose maximum is rules.sandboxMemoryMaxBytes (src/core/sandbox.ts says why). The compiled WebAssembly module is
+ * shared; only the memory and the instance are new, which takes a few milliseconds. The memory counts the growths it
  * refuses, which the sandbox reads as out of memory (AC-12).
+ *
+ * It takes the interpreter's build (the variant's script) and the loader of its compiled `.wasm` as arguments: the
+ * page's come from src/worker/quickjs-browser.ts (fetched from the app's origin), the hub's from
+ * bot-ladder-worker/ (read from its own files), and Node's tests' from src/worker/quickjs-node.ts. Both the page's
+ * worker and the hub build every sandbox through it; test/core-scan.test.ts fails if other code makes a module.
  */
-import variant from '@jitl/quickjs-wasmfile-release-sync';
-import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core';
-import { RULES } from '../core/rules.ts';
-import type { BotModule, QuickJSFactory } from '../core/sandbox.ts';
+import { newQuickJSWASMModuleFromVariant, newVariant, type QuickJSSyncVariant } from 'quickjs-emscripten-core';
+import { RULES } from './rules.ts';
+import type { BotModule, QuickJSFactory } from './sandbox.ts';
 
 /** The build's own initial memory (Emscripten's INITIAL_MEMORY, 16 MB), in 64 KB pages. */
 export const INITIAL_PAGES = 256;
@@ -27,8 +30,17 @@ export function quietPrintErr(expected: boolean, ...args: unknown[]): void {
   console.error(...args);
 }
 
-export function quickjsFactory(compiled: () => Promise<WebAssembly.Module>, maxBytes: number = RULES.sandboxMemoryMaxBytes): QuickJSFactory {
-  const maximum = Math.max(INITIAL_PAGES, Math.floor(maxBytes / 65536));
+export interface Interpreter {
+  /** The pinned QuickJS build's script (`@jitl/quickjs-wasmfile-release-sync`'s default export). */
+  variant: QuickJSSyncVariant;
+  /** Compiles the build's `.wasm` (once; the caller caches it). */
+  compiled: () => Promise<WebAssembly.Module>;
+}
+
+export function createSandbox(interpreter: Interpreter, maxBytes: number = RULES.sandboxMemoryMaxBytes): QuickJSFactory {
+  const { variant, compiled } = interpreter;
+  // 64 KB pages (a shift, since src/core has no division).
+  const maximum = Math.max(INITIAL_PAGES, maxBytes >>> 16);
   return async () => {
     const memory = new WebAssembly.Memory({ initial: INITIAL_PAGES, maximum });
     let refused = 0;
@@ -46,6 +58,10 @@ export function quickjsFactory(compiled: () => Promise<WebAssembly.Module>, maxB
     let expected = false;
     const emscriptenModule = { printErr: (...a: unknown[]) => quietPrintErr(expected, ...a) } as unknown as NonNullable<Parameters<typeof newVariant>[1]>['emscriptenModule'];
     const mod: BotModule = await newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmModule: await compiled(), wasmMemory: memory, emscriptenModule }));
+    // The memory itself, so a test reads its maximum by growing it (R3a.1-6); the number in bytes beside it, without a
+    // 32-bit shift (a maximum of 2 GB or more would be negative).
+    mod.memory = memory;
+    mod.memoryMaxBytes = maximum * 65536;
     mod.refusedGrowths = () => refused;
     mod.expectFreeAbort = () => {
       expected = true;

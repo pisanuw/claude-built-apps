@@ -1,11 +1,12 @@
 /**
  * The interpreter in the page's Web Worker: the pinned QuickJS build's `.wasm`,
  * served from the app's own origin (Vite copies it into the build), compiled
- * once a worker and given a capped memory for each bot (quickjs-factory.ts).
+ * once a worker and given a capped memory for each bot (src/core/create-sandbox.ts).
  */
 import wasmUrl from '@jitl/quickjs-wasmfile-release-sync/wasm?url';
 import type { QuickJSFactory } from '../core/sandbox.ts';
-import { quickjsFactory } from './quickjs-factory.ts';
+import variant from '@jitl/quickjs-wasmfile-release-sync';
+import { createSandbox } from '../core/create-sandbox.ts';
 
 let compiled: Promise<WebAssembly.Module> | null = null;
 
@@ -23,7 +24,7 @@ export function interpreterReady(): Promise<unknown> {
 }
 
 export function quickjsForBrowser(): QuickJSFactory {
-  return quickjsFactory(compile);
+  return createSandbox({ variant, compiled: compile });
 }
 
 export const QUICKJS_WASM_URL = wasmUrl;

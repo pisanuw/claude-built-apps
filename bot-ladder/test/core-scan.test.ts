@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import * as core from '../src/core/index.ts';
 
@@ -42,6 +43,30 @@ export function codeOnly(src: string, keepStrings = false): string {
 
 const CORE = files('src/core').filter((f) => f.endsWith('.ts'));
 
+/**
+ * Every module a source loads with a value: an import or export from it that is not type-only, a dynamic import and a
+ * require; `spec` is null when the module's name is not a literal (R3a.2-4 (1)).
+ */
+function moduleUses(src: string): { spec: string | null }[] {
+  const out: { spec: string | null }[] = [];
+  const literal = (e: ts.Expression | undefined) => (e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : null);
+  const visit = (n: ts.Node): void => {
+    if (ts.isImportDeclaration(n)) {
+      const c = n.importClause;
+      const typeOnly = !!c && (c.isTypeOnly || (!c.name && !!c.namedBindings && ts.isNamedImports(c.namedBindings) && c.namedBindings.elements.length > 0 && c.namedBindings.elements.every((e) => e.isTypeOnly)));
+      if (!typeOnly) out.push({ spec: literal(n.moduleSpecifier) });
+    } else if (ts.isExportDeclaration(n) && n.moduleSpecifier) {
+      const typeOnly = n.isTypeOnly || (!!n.exportClause && ts.isNamedExports(n.exportClause) && n.exportClause.elements.length > 0 && n.exportClause.elements.every((e) => e.isTypeOnly));
+      if (!typeOnly) out.push({ spec: literal(n.moduleSpecifier) });
+    } else if (ts.isCallExpression(n) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === 'require'))) {
+      out.push({ spec: literal(n.arguments[0]) });
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(ts.createSourceFile('x.ts', src, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS));
+  return out;
+}
+
 describe('AC-7: the core is pure', () => {
   it('finds the files', () => {
     expect(CORE.length).toBeGreaterThan(10);
@@ -63,6 +88,9 @@ describe('AC-7: the core is pure', () => {
         const [, isType, spec] = m;
         if (spec.startsWith('./') || spec.startsWith('../')) {
           expect(path.resolve(path.dirname(f), spec).startsWith(path.resolve('src/core')), `${f} imports ${spec}`).toBe(true);
+        } else if (f === path.join('src', 'core', 'create-sandbox.ts')) {
+          // The sandbox factory (AC-90) is the one file that makes a module: it needs the library's two functions.
+          expect(spec, `${f} imports ${spec}`).toBe('quickjs-emscripten-core');
         } else {
           expect([spec, !!isType], `${f} imports ${spec}`).toEqual(['quickjs-emscripten-core', true]);
         }
@@ -86,3 +114,70 @@ describe('AC-7: the core is pure', () => {
     expect(fs.readFileSync('src/worker/quickjs-browser.ts', 'utf8')).toMatch(/quickjs-wasmfile-release-sync\/wasm\?url/);
   });
 });
+
+/** Every TypeScript file under these folders that exists (bot-ladder-worker/ is the hub's mount, from milestone 3). */
+function sources(): string[] {
+  const roots = ['src', 'scripts', 'test', 'e2e', '../bot-ladder-worker/src', '../bot-ladder-worker/test'];
+  return roots.filter((r) => fs.existsSync(r)).flatMap((r) => files(r)).filter((f) => f.endsWith('.ts'));
+}
+
+describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', () => {
+  // The ways to make a QuickJS module (the library's constructors and loaders), and a runtime or context in it.
+  const MODULE = /\b(newQuickJSWASMModuleFromVariant|newQuickJSAsyncWASMModuleFromVariant|newQuickJSWASMModule|newQuickJSAsyncWASMModule|getQuickJS|getQuickJSSync|newVariant|newAsyncRuntime|newAsyncContext)\s*\(/;
+  // A module's own evalCode makes a runtime and a context with no interrupt handler and every intrinsic (R3a.1-6).
+  const CONTEXT = /\.(newRuntime|newContext|evalCode)\s*\(/;
+  // The spike measures the raw interpreter without the sandbox on purpose (AC-39 (h)); it is a script, not shipped.
+  const SPIKE = path.join('scripts', 'spike.ts');
+  const own = path.join('test', 'core-scan.test.ts');
+
+  it('only createSandbox makes a module, and only BotSandbox makes a runtime and a context', () => {
+    const all = sources();
+    expect(all).toContain(path.join('src', 'core', 'create-sandbox.ts'));
+    const makers = all.filter((f) => f !== own && MODULE.test(codeOnly(fs.readFileSync(f, 'utf8'))));
+    expect(makers).toEqual([path.join('src', 'core', 'create-sandbox.ts')]);
+    // Playwright's browser.newContext() is not the interpreter's: only files that reach QuickJS's types or modules count.
+    const quick = (f: string) => /quickjs|BotModule|QuickJSWASMModule/i.test(fs.readFileSync(f, 'utf8'));
+    const contexts = all.filter((f) => f !== own && f !== SPIKE && quick(f) && CONTEXT.test(codeOnly(fs.readFileSync(f, 'utf8'))));
+    expect(contexts).toEqual([path.join('src', 'core', 'sandbox.ts')]);
+  });
+
+  it('the scan sees another form of the same call: spaces before the bracket, and a call through an object', () => {
+    expect(MODULE.test(codeOnly('const m = await lib.newQuickJSWASMModuleFromVariant (v);'))).toBe(true);
+    expect(MODULE.test(codeOnly('// newQuickJSWASMModuleFromVariant(v) in a comment\nconst s = "newVariant(x)";'))).toBe(false);
+    expect(CONTEXT.test(codeOnly('qjs.newRuntime().newContext({})'))).toBe(true);
+  });
+
+  it('R3a.1-6, R3a.2-4 (1): in shipped code, only create-sandbox.ts takes a value from the QuickJS library, and only the two loaders take the build', () => {
+    // An import is the one way to reach the library's makers, whatever the call looks like after it (an alias,
+    // a namespace and a bracket, Manager's observation); a type-only import brings in nothing that runs. The file is
+    // read as a syntax tree, so a comment, a template literal or a computed name is seen for what it is (R3a.2-4 (1)).
+    const shipped = sources().filter((f) => f.startsWith('src' + path.sep) || f.startsWith(path.join('..', 'bot-ladder-worker', 'src')));
+    const LIB = /^quickjs-emscripten/;
+    const BUILD = /^@jitl\/quickjs/;
+    const valueImports = (src: string, lib: RegExp) => moduleUses(src).filter((u) => u.spec === null || lib.test(u.spec));
+    expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), LIB).length > 0)).toEqual([path.join('src', 'core', 'create-sandbox.ts')]);
+    expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), BUILD).length > 0).sort()).toEqual([path.join('src', 'worker', 'quickjs-browser.ts'), path.join('src', 'worker', 'quickjs-node.ts')]);
+    // No shipped file loads a module whose name is not written out (import(name), require(name)): its name is unknown.
+    expect(shipped.filter((f) => moduleUses(fs.readFileSync(f, 'utf8')).some((u) => u.spec === null))).toEqual([]);
+    // The rule sees each form: an alias, a namespace, a dynamic import, a require, a template literal, a comment
+    // inside the call, and a name that is computed; a type-only import passes.
+    for (const form of [
+      "import { newQuickJSWASMModuleFromVariant as make } from 'quickjs-emscripten-core';",
+      "import * as Q from 'quickjs-emscripten-core';",
+      "const Q = await import('quickjs-emscripten-core');",
+      "const Q = require('quickjs-emscripten');",
+      'const Q = await import(`quickjs-emscripten-core`);',
+      "const Q = await import(/* x */ 'quickjs-emscripten-core');",
+      'const n = "quickjs-emscripten-core"; const Q = await import(n);',
+      "export { newVariant } from 'quickjs-emscripten-core';",
+    ]) expect(valueImports(form, LIB), form).toHaveLength(1);
+    for (const form of ["import type { QuickJSWASMModule } from 'quickjs-emscripten-core';", "import { type QuickJSContext } from 'quickjs-emscripten-core';", "export type { QuickJSContext } from 'quickjs-emscripten-core';", "const s = 'import(\"quickjs-emscripten-core\")'; // import('quickjs-emscripten-core')"]) expect(valueImports(form, LIB), form).toHaveLength(0);
+    expect(CONTEXT.test(codeOnly('const r = mod.evalCode(source);'))).toBe(true);
+  });
+
+  it('the page\'s worker and Node build their sandboxes through createSandbox', () => {
+    for (const f of ['src/worker/quickjs-browser.ts', 'src/worker/quickjs-node.ts']) expect(fs.readFileSync(f, 'utf8'), f).toMatch(/import \{ createSandbox \} from '\.\.\/core\/create-sandbox\.ts'/);
+    expect(fs.existsSync('src/worker/quickjs-factory.ts')).toBe(false);
+  });
+});
+
