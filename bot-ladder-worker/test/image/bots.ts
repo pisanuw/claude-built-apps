@@ -48,6 +48,12 @@ export const AC97_BOTS: [string, string, boolean][] = [
   ['a built-in with its charge off (the test build)', 'function onTick() { for (var i = 0; i < 300; i++) "x".repeat(4000000).charCodeAt(1); }', true],
 ];
 
+/**
+ * AC-97's CR-17 bot: the rope read a few times a tick, so every tick is under AC-46 (iii)'s bound and the play holds
+ * past the backstop (Junior's "about 6 to 10 reads a tick"): void twice, then rejected by (ii) or the mixed case.
+ */
+export const ROPE_HOLD = (reads: number) => `var n = 0, big = "a"; for (var k = 0; k < 22; k++) big = big + big; big.charCodeAt(0);\nfunction onTick() { for (var i = 0; i < ${reads}; i++) { var y = big + "y"; if (y < big) n++; } }`;
+
 const UNIT = '{"id":12,"type":"worker","x":31,"y":17,"hp":40,"order":{"type":"mine","node":3}},';
 const text = (L: number) => JSON.stringify(UNIT.repeat(Math.ceil(L / UNIT.length)).slice(0, L).replace(/11|22|33|44|55|66|77|88|99|00/g, '12'));
 /** AC-99 (g)'s bot: two splits of 2,150 characters a tick, about 97% of its fuel (test/ac99g.test.ts). */

@@ -123,6 +123,39 @@ describe('the hub\'s runner, in worker threads', () => {
     expect(Date.now() - t0).toBeLessThan(2_000 + rules.tickBoundMs + 1_000);
   });
 
+  it('CR-17: the bound is read on the thread\'s CPU time while the call runs: a tick that waits 400 ms with no CPU (a paused container) is not stopped, one that spins 400 ms is stopped near 100 ms of CPU', async () => {
+    const threadUrl = new URL('./thread-pause.ts', import.meta.url);
+    const waited = await threadPlayer({ threadUrl })(spec(visitor(''), house('idle'), 'wait'));
+    expect(waited.kind).toBe('done');
+    if (waited.kind !== 'done') return;
+    expect(waited.longestTickMs[0]).toBeGreaterThan(390);
+    expect(waited.longestTickCpuMs![0]).toBeLessThan(50);
+    const spun = await threadPlayer({ threadUrl })(spec(visitor(''), house('idle'), 'spin'));
+    expect(spun).toMatchObject({ kind: 'void', stop: { reason: 'tick-bound', running: 0, clock: 'cpu' } });
+    if (spun.kind !== 'void') return;
+    expect(spun.stop.runningCpuMs!).toBeGreaterThan(100);
+    expect(spun.stop.runningMs).toBeLessThan(400);
+  }, 30_000);
+  it('CR-17: where the thread\'s CPU time cannot be read, the bound falls back to the wall clock at 250 ms: the same waiting tick is then stopped', async () => {
+    const threadUrl = new URL('./thread-pause.ts', import.meta.url);
+    const r = await threadPlayer({ threadUrl, cpuOf: () => null })(spec(visitor(''), house('idle'), 'wait'));
+    expect(r).toMatchObject({ kind: 'void', stop: { reason: 'tick-bound', running: 0, clock: 'wall', runningCpuMs: null } });
+    if (r.kind !== 'void') return;
+    expect(r.stop.runningMs).toBeGreaterThan(250);
+    expect(r.stop.runningMs).toBeLessThan(400);
+  }, 30_000);
+  it('CR-17: a real match records each bot\'s longest tick in its thread\'s CPU time beside the wall time', async () => {
+    const r = await threadPlayer()(spec(house('rusher'), house('turtler'), 'corridor'));
+    expect(r.kind).toBe('done');
+    if (r.kind !== 'done') return;
+    expect(r.longestTickCpuMs).not.toBeNull();
+    for (const side of [0, 1]) {
+      expect(r.longestTickCpuMs![side]).toBeGreaterThan(0);
+      // CPU time is never more than the wall time it ran in (one thread), give or take the reading's grain: the kernel
+      // adds a running thread's time to the counter at its scheduler tick, 4 ms here (CONFIG_HZ=250; D-92).
+      expect(r.longestTickCpuMs![side]).toBeLessThan(r.longestTickMs[side] + 4.1);
+    }
+  }, 60_000);
   it('AC-46: the backstop terminates a thread that runs on, and the round replays it and rejects the bot', async () => {
     // A bound and backstop scaled down: a tick of 20 ms is over a bound of 5 ms in both plays.
     const source = 'function deep(n) { if (n === 0) { for (var i = 0; i < 400; i++) { try { null.x; } catch (e) {} } return 0; } return deep(n - 1) + 1; }\nfunction onTick() { deep(300); }';

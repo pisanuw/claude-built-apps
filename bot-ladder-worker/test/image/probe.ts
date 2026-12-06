@@ -12,7 +12,7 @@ import type * as Limits from '../../src/limits.ts';
 import type * as Interp from '../../src/interpreter.ts';
 import type * as Mount from '../../src/mount.ts';
 import { AC10_CHECKS, AC10_LOADS, HOST_PROBE } from './ac10-checks.ts';
-import { AC97_BOTS, AC89_BOTS, G_BOT, GROW, HOSTILE, R1F11, R1F11_LOADS } from './bots.ts';
+import { AC97_BOTS, AC89_BOTS, G_BOT, GROW, HOSTILE, R1F11, R1F11_LOADS, ROPE_HOLD } from './bots.ts';
 
 const ROOT = process.env.BL_ROOT ?? '/app';
 const core = (await import(`${ROOT}/bot-ladder/src/core/index.ts`)) as typeof Core;
@@ -32,9 +32,9 @@ const spec = (a: Core.BotSpec, b: Core.BotSpec, mapId = 'open-field') => ({ mapI
 /** The processes of the container (its own pid namespace): the numbered entries of /proc. */
 const procs = () => fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n)).length;
 function result(r: Runner.PlayResult) {
-  if (r.kind !== 'done') return { kind: r.kind, stop: r.kind === 'void' ? r.stop.reason : undefined };
+  if (r.kind !== 'done') return { kind: r.kind, stop: r.kind === 'void' ? r.stop.reason : undefined, clock: r.kind === 'void' ? r.stop.clock : undefined, runningMs: r.kind === 'void' ? Math.round(r.stop.runningMs) : undefined, runningCpuMs: r.kind === 'void' && r.stop.runningCpuMs !== null ? Math.round(r.stop.runningCpuMs) : undefined };
   const o = r.outcome;
-  return { kind: 'done', outcome: o.kind, result: o.kind === 'replay' ? o.replay.result : undefined, status: o.kind === 'load-error' ? o.status : undefined, wallMs: Math.round(r.wallMs), callMs: r.callMs.map(Math.round), longestTickMs: r.longestTickMs.map((m) => +m.toFixed(1)) };
+  return { kind: 'done', outcome: o.kind, result: o.kind === 'replay' ? o.replay.result : undefined, status: o.kind === 'load-error' ? o.status : undefined, wallMs: Math.round(r.wallMs), callMs: r.callMs.map(Math.round), longestTickMs: r.longestTickMs.map((m) => +m.toFixed(1)), longestTickCpuMs: r.longestTickCpuMs?.map((m) => +m.toFixed(1)) ?? null };
 }
 
 const SUITES: Record<string, () => Promise<void>> = {
@@ -75,9 +75,12 @@ const SUITES: Record<string, () => Promise<void>> = {
       clearInterval(timer);
       out({ case: 'grow', what, overStartMb: +((Math.max(most, process.memoryUsage().rss) - start) / 1048576).toFixed(1), ...result(r) });
     }
-    const t0 = Date.now();
-    const r = await runner.threadPlayer()(spec(mine(R1F11), house('idle')));
-    out({ case: 'r1f11', ms: Date.now() - t0, ...result(r) });
+    // AC-42 (CR-17): R1.F1-1's bot at 150 levels, five runs at 0.5 CPU; each must forfeit by the fuel, never void.
+    for (let run = 0; run < 5; run++) {
+      const t0 = Date.now();
+      const r = await runner.threadPlayer()(spec(mine(R1F11), house('idle')));
+      out({ case: 'r1f11', run, ms: Date.now() - t0, ...result(r) });
+    }
     for (const [what, source] of R1F11_LOADS) {
       const t1 = Date.now();
       const rl = await runner.threadPlayer()(spec(mine(source), house('idle')));
@@ -100,6 +103,14 @@ const SUITES: Record<string, () => Promise<void>> = {
       const o = await round.runRound([{ id: 'm', entries: ['mine', 'idle'], match: spec(mine(source), IDLE) }], { play });
       const end = o.ends[0] as { kind: string; stops?: { reason: string; running: number | null; runningMs: number; wallMs: number }[] };
       out({ case: 'ac97', what, ms: Date.now() - t0, end: end.kind, stops: end.stops?.map((s) => ({ reason: s.reason, running: s.running, runningMs: Math.round(s.runningMs), wallMs: Math.round(s.wallMs) })), rejected: [...o.rejected], bound: limits.TIME_RULES.tickBoundMs });
+    }
+    // CR-17: the rope a few reads a tick, every tick under the bound, the play held past the backstop.
+    {
+      const reads = Number(process.env.ROPE_READS ?? 8);
+      const t0 = Date.now();
+      const o = await round.runRound([{ id: 'hold', entries: ['mine', 'idle'], match: spec(mine(ROPE_HOLD(reads)), IDLE) }], { play: runner.threadPlayer() });
+      const end = o.ends[0] as { kind: string; stops?: { reason: string; running: number | null; runningMs: number; runningCpuMs: number | null; callMs: number[]; wallMs: number; counted: { sum: boolean; bound: boolean }[] }[] };
+      out({ case: 'ac97-hold', reads, ms: Date.now() - t0, end: end.kind, stops: end.stops?.map((s) => ({ reason: s.reason, running: s.running, runningMs: Math.round(s.runningMs), runningCpuMs: s.runningCpuMs === null ? null : Math.round(s.runningCpuMs), callMs: s.callMs.map(Math.round), wallMs: Math.round(s.wallMs), counted: s.counted[0] })), rejected: [...o.rejected] });
     }
     const H = [house('rusher'), house('turtler')];
     const o = await round.runRound([{ id: 'h', entries: ['rusher', 'turtler'], match: spec(H[0], H[1], 'corridor') }, { id: 'i', entries: ['idle', 'rusher'], match: spec(IDLE, H[0]) }, { id: 'j', entries: ['turtler', 'idle'], match: spec(H[1], IDLE, 'corridor') }], { play: runner.threadPlayer() });

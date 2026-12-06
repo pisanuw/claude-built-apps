@@ -12,16 +12,27 @@ export interface TimeRules {
   singleCallMs: number;
   /** (ii), CR-10: a bot whose own calls summed over the play took longer than this is counted. */
   sumMs: number;
-  /** (iii), CR-13: one tick of `onTick` longer than this ends the play at once, and the bot is counted. */
+  /**
+   * (iii), CR-13 and CR-17: one tick of `onTick` that has used more than this of its own thread's CPU time ends the
+   * play at once, and the bot is counted (cpu.ts, D-92).
+   */
   tickBoundMs: number;
-  /** (iii): a load (the source's evaluation and `onStart`) longer than this, the same. */
+  /** (iii): a load (the source's evaluation and `onStart`) over this CPU time, the same. */
   loadBoundMs: number;
+  /**
+   * (iii)'s fallback (CR-17), used only for a play whose thread's CPU time cannot be read while a call runs: the
+   * wall clock, raised above what one pause of the 0.5 CPU quota (a period of 100 ms) adds to a legal tick.
+   */
+  wallTickBoundMs: number;
+  wallLoadBoundMs: number;
   /** How often the host reads the thread's clock while a play runs. */
   pollMs: number;
 }
 
-/** `tickBoundMs` at the hub's 0.5 CPU: far above a legal tick (4 ms or less there; AC-59 keeps the largest at 25 ms). */
+/** `tickBoundMs`, CPU time: far above a legal tick (4 ms of CPU or less; AC-59 keeps the largest at 25 ms). */
 export const TICK_BOUND_MS = 100;
+/** The wall-clock fallback: more than two periods of the quota (CR-17's example). */
+export const WALL_TICK_BOUND_MS = 250;
 
 export const TIME_RULES: TimeRules = {
   backstopMs: 20_000,
@@ -29,6 +40,8 @@ export const TIME_RULES: TimeRules = {
   sumMs: 12_000,
   tickBoundMs: TICK_BOUND_MS,
   loadBoundMs: TICK_BOUND_MS * RULE_LIMITS.fuelAtLoad,
+  wallTickBoundMs: WALL_TICK_BOUND_MS,
+  wallLoadBoundMs: WALL_TICK_BOUND_MS * RULE_LIMITS.fuelAtLoad,
   pollMs: 5,
 };
 

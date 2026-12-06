@@ -1,7 +1,7 @@
 /**
  * The mount's round queue (AC-45): one round runs at a time in the whole mount, so one match at a time; a round
- * asked for while another runs waits, at most 5 ladders, each once; a sixth is refused (the route answers 503 with
- * `Retry-After`, M4's AC-53). The admin's request and the scheduler use this same queue.
+ * asked for while another runs waits, at most 5 ladders, each once; a sixth is refused as full. The route's answer to
+ * it (503 with `Retry-After`) and the admin's request and the scheduler sharing this queue are AC-101, M4 (CR-18).
  */
 export const MAX_QUEUED = 5;
 export const RETRY_AFTER_S = 600;

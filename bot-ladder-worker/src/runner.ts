@@ -9,13 +9,14 @@ import type { MatchOutcome } from '../../bot-ladder/src/core/index.ts';
 import { TIME_RULES, type TimeRules } from './limits.ts';
 import { CLOCK, CLOCK_SLOTS, type MatchSpec, type ThreadRequest } from './protocol.ts';
 import { Watch, type Side, type Stop } from './watch.ts';
+import { threadCpu, type CpuReader } from './cpu.ts';
 
 export const THREAD_URL = new URL('./thread.ts', import.meta.url);
 /** The thread's own heap limits (MB): far above a match's needs, far under the hub's 512 MB (R3b.1-3, D-78). */
 export const THREAD_LIMITS = { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16 };
 
 export type PlayResult =
-  | { kind: 'done'; outcome: MatchOutcome; callMs: [number, number]; longestTickMs: [number, number]; wallMs: number }
+  | { kind: 'done'; outcome: MatchOutcome; callMs: [number, number]; longestTickMs: [number, number]; longestTickCpuMs: [number, number] | null; wallMs: number }
   | { kind: 'void'; stop: Stop }
   | { kind: 'failed'; message: string };
 
@@ -29,6 +30,8 @@ export interface ThreadOptions {
   onThread?: (w: Worker) => void;
   /** For tests: a thread entry of their own (AC-97's build with a charge turned off). */
   threadUrl?: URL;
+  /** For tests: reads a thread's CPU time by its kernel id (cpu.ts); a test gives null to force the wall clock. */
+  cpuOf?: (tid: number) => CpuReader | null;
 }
 
 /** Runs a request in a thread and watches it; resolves with the thread's answer, or the stop that ended it. */
@@ -39,6 +42,11 @@ export function runThread(request: (clock: SharedArrayBuffer) => ThreadRequest, 
   const clock = new Float64Array(sab);
   clock[CLOCK.side] = -1;
   const watch = new Watch(rules);
+  const cpuOf = opts.cpuOf ?? threadCpu;
+  // CR-17 (D-92): (iii)'s bound is read on the thread's CPU time once the thread has said its id and the host can
+  // read it; on the wall clock (the raised bound) when it cannot. Until the thread says, no call is running.
+  let cpu: CpuReader | null = null;
+  let clockKnown = false;
   return new Promise((resolve, reject) => {
     // No environment: the thread runs strangers' code, and the hub's env holds every app's secrets (R3b.1-3). A heap
     // limit of its own, so a thread that grew would be stopped by V8, not the whole hub by the container's limit.
@@ -50,15 +58,23 @@ export function runThread(request: (clock: SharedArrayBuffer) => ThreadRequest, 
       if (settled) return;
       settled = true;
       clearInterval(timer);
+      cpu?.close();
       f();
     };
     const read = () => {
+      if (!clockKnown && clock[CLOCK.tid] !== 0) {
+        const tid = clock[CLOCK.tid];
+        cpu = tid > 0 ? cpuOf(tid) : null;
+        watch.useClock(cpu === null ? 'wall' : 'cpu');
+        clockKnown = true;
+      }
       const side = clock[CLOCK.side];
-      watch.observe(side === 0 || side === 1 ? (side as Side) : null, clock[CLOCK.kind] === 0 ? 'load' : 'tick', clock[CLOCK.start], [clock[CLOCK.sum0], clock[CLOCK.sum1]], [clock[CLOCK.longest0], clock[CLOCK.longest1]]);
+      watch.observe(side === 0 || side === 1 ? (side as Side) : null, clock[CLOCK.kind] === 0 ? 'load' : 'tick', clock[CLOCK.start], [clock[CLOCK.sum0], clock[CLOCK.sum1]], [clock[CLOCK.longest0], clock[CLOCK.longest1]], clock[CLOCK.cpuStart], [clock[CLOCK.longestCpu0], clock[CLOCK.longestCpu1]]);
     };
     const timer = setInterval(() => {
       read();
-      const stop = watch.check(now());
+      // No reading before the clock is known (no call runs then), or once the thread has gone (null): (iii) waits.
+      const stop = watch.check(now(), clockKnown && cpu !== null ? (cpu as CpuReader).read() : null);
       if (stop) finish(() => void worker.terminate().then(() => resolve({ stop })));
     }, rules.pollMs);
     worker.once('message', (m: { ok: boolean; out?: unknown; message?: string }) => {
@@ -84,7 +100,8 @@ export function threadPlayer(opts: ThreadOptions = {}): Player {
       const r = await runThread((clock) => ({ kind: 'match', match, clock }), opts);
       if ('stop' in r) return { kind: 'void', stop: r.stop };
       const t1 = now();
-      return { kind: 'done', outcome: r.answer as MatchOutcome, callMs: r.watch.callMs(t1), longestTickMs: [r.watch.longest[0], r.watch.longest[1]], wallMs: t1 - t0 };
+      const longestTickCpuMs: [number, number] | null = r.watch.boundClock === 'cpu' ? [r.watch.longestCpu[0], r.watch.longestCpu[1]] : null;
+      return { kind: 'done', outcome: r.answer as MatchOutcome, callMs: r.watch.callMs(t1), longestTickMs: [r.watch.longest[0], r.watch.longest[1]], longestTickCpuMs, wallMs: t1 - t0 };
     } catch (e) {
       return { kind: 'failed', message: e instanceof Error ? e.message : String(e) };
     }

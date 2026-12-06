@@ -8,26 +8,40 @@ import { playMatch, type MatchOptions } from '../../bot-ladder/src/core/index.ts
 import { hubSandboxes } from './interpreter.ts';
 import { selfTestMatch } from './selftest-match.ts';
 import { CLOCK, type ThreadRequest } from './protocol.ts';
+import { ownThreadCpu, threadId } from './cpu.ts';
 
 const now = () => performance.timeOrigin + performance.now();
 
 async function main(req: ThreadRequest): Promise<unknown> {
   const clock = new Float64Array(req.clock);
   clock[CLOCK.side] = -1;
+  // CR-17 (D-92): this thread's kernel id, so the host reads its CPU time while a call runs; -1 when it cannot be
+  // read, and the host then bounds a tick on the wall clock. Written before any call starts.
+  const cpu = ownThreadCpu();
+  const tid = cpu === null ? -1 : threadId();
+  clock[CLOCK.tid] = tid;
   if (req.kind === 'self-test') return selfTestMatch(hubSandboxes());
+  // A failed reading is NaN, which passes no bound and sets no longest tick (never a stop it did not earn).
+  const cpuNow = () => (tid > 0 ? (cpu!.read() ?? Number.NaN) : 0);
   const opts: MatchOptions = {
     ...req.match,
     callClock: {
       start(side, kind) {
         clock[CLOCK.kind] = kind === 'load' ? 0 : 1;
+        clock[CLOCK.cpuStart] = cpuNow();
         clock[CLOCK.start] = now();
         clock[CLOCK.side] = side;
       },
       end(side) {
         const ms = now() - clock[CLOCK.start];
+        const cpuMs = cpuNow() - clock[CLOCK.cpuStart];
         clock[side === 0 ? CLOCK.sum0 : CLOCK.sum1] += ms;
-        const longest = side === 0 ? CLOCK.longest0 : CLOCK.longest1;
-        if (clock[CLOCK.kind] === 1 && ms > clock[longest]) clock[longest] = ms;
+        if (clock[CLOCK.kind] === 1) {
+          const longest = side === 0 ? CLOCK.longest0 : CLOCK.longest1;
+          if (ms > clock[longest]) clock[longest] = ms;
+          const longestCpu = side === 0 ? CLOCK.longestCpu0 : CLOCK.longestCpu1;
+          if (cpuMs > clock[longestCpu]) clock[longestCpu] = cpuMs;
+        }
         clock[CLOCK.side] = -1;
       },
     },

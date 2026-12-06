@@ -10,18 +10,18 @@ import { scripted, stubPlay, ticks, type Call } from './stub.ts';
 
 const MATCH: RoundMatch = { id: 'm1', entries: ['A', 'B'], match: { mapId: 'open-field', seed: 1, keepLogs: false, a: { name: 'A', source: '', house: null }, b: { name: 'B', source: '', house: null } } };
 /** S3-4's rules before CR-13: no tick or load bound, so (i) shows alone. */
-const NO_BOUND = { ...TIME_RULES, tickBoundMs: Infinity, loadBoundMs: Infinity };
+const NO_BOUND = { ...TIME_RULES, tickBoundMs: Infinity, loadBoundMs: Infinity, wallTickBoundMs: Infinity, wallLoadBoundMs: Infinity };
 
-async function round(plays: Call[][], rules = TIME_RULES) {
-  const play = scripted(plays, rules);
+async function round(plays: Call[][], rules = TIME_RULES, clock: 'cpu' | 'wall' = 'cpu') {
+  const play = scripted(plays, rules, clock);
   const lines: string[] = [];
   const out = await runRound([MATCH], { play, log: (l) => lines.push(l) });
   return { out, plays: play.count(), lines };
 }
 
 describe('AC-46: only deterministic limits decide a match; the wall clock voids, replays once, then rejects', () => {
-  it('the constants: a 20 s backstop, (i) 5 s in one call, (ii) 12 s summed, (iii) 100 ms a tick and 100 ms times fuelAtLoad a load', () => {
-    expect(TIME_RULES).toMatchObject({ backstopMs: 20_000, singleCallMs: 5_000, sumMs: 12_000, tickBoundMs: 100, loadBoundMs: 2_000 });
+  it('the constants: a 20 s backstop, (i) 5 s in one call, (ii) 12 s summed, (iii) 100 ms of CPU a tick and 100 ms times fuelAtLoad a load; the wall-clock fallback 250 ms (CR-17)', () => {
+    expect(TIME_RULES).toMatchObject({ backstopMs: 20_000, singleCallMs: 5_000, sumMs: 12_000, tickBoundMs: 100, loadBoundMs: 2_000, wallTickBoundMs: 250, wallLoadBoundMs: 5_000 });
     expect(TIME_LIMIT_REASON).toBe("stopped by the server's time limit");
   });
 
@@ -99,23 +99,82 @@ describe('AC-46: only deterministic limits decide a match; the wall clock voids,
     expect(r.longestTickMs).toEqual([3, 7]);
   });
 
-  it('rejectedBy: (i) in the second play; (ii) and (iii) only in both plays', () => {
-    const stop = (c: Partial<Record<'single' | 'sum' | 'bound', boolean>>[]) => ({ reason: 'backstop' as const, running: null, callMs: [0, 0] as [number, number], runningMs: 0, wallMs: 0, counted: c.map((x) => ({ single: false, sum: false, bound: false, ...x })) as never });
+  it('rejectedBy: (i) in the second play; (ii) or (iii) in both plays, the same rule or (CR-17) one in each', () => {
+    const stop = (c: Partial<Record<'single' | 'sum' | 'bound', boolean>>[]) => ({ reason: 'backstop' as const, running: null, callMs: [0, 0] as [number, number], runningMs: 0, runningCpuMs: null, clock: 'cpu' as const, wallMs: 0, counted: c.map((x) => ({ single: false, sum: false, bound: false, ...x })) as never });
     expect(rejectedBy(stop([{}, {}]), stop([{ single: true }, {}]))).toEqual([true, false]);
+    expect(rejectedBy(stop([{ single: true }, {}]), stop([{}, {}]))).toEqual([false, false]);
     expect(rejectedBy(stop([{ sum: true }, {}]), stop([{}, { sum: true }]))).toEqual([false, false]);
     expect(rejectedBy(stop([{}, { sum: true }]), stop([{}, { sum: true }]))).toEqual([false, true]);
     expect(rejectedBy(stop([{ bound: true }, {}]), stop([{}, {}]))).toEqual([false, false]);
+    expect(rejectedBy(stop([{ bound: true }, {}]), stop([{ bound: true }, {}]))).toEqual([true, false]);
+    // CR-17's mixed case, both orders; and each rule in one play only, still no one.
+    expect(rejectedBy(stop([{ bound: true }, {}]), stop([{ sum: true }, {}]))).toEqual([true, false]);
+    expect(rejectedBy(stop([{}, { sum: true }]), stop([{}, { bound: true }]))).toEqual([false, true]);
+    expect(rejectedBy(stop([{ bound: true }, {}]), stop([{}, { sum: true }]))).toEqual([false, false]);
   });
 
   it('the watch reads the thread\'s clock: the running call counts in the sums, and a stop between calls counts no one as running', () => {
     const w = new Watch(TIME_RULES);
     w.start(0);
-    w.observe(1, 'tick', 100, [1_000, 11_950], [5, 9]);
+    w.observe(1, 'tick', 100, [1_000, 11_950], [5, 9], 40, [2, 3]);
     expect(w.callMs(200)).toEqual([1_000, 12_050]);
-    expect(w.check(150)).toBeNull();
-    expect(w.check(201)).toMatchObject({ reason: 'tick-bound', running: 1, counted: [{ sum: false, bound: false }, { sum: true, bound: true, single: false }] });
-    w.observe(null, 'tick', 0, [1_000, 2_000], [5, 9]);
+    expect(w.check(150, 90)).toBeNull();
+    expect(w.check(201, 141)).toMatchObject({ reason: 'tick-bound', running: 1, runningCpuMs: 101, clock: 'cpu', counted: [{ sum: false, bound: false }, { sum: true, bound: true, single: false }] });
+    // A reading that failed (the thread has gone) checks no bound at that poll.
+    expect(w.check(5_000, null)).toBeNull();
+    w.observe(null, 'tick', 0, [1_000, 2_000], [5, 9], 0, [2, 3]);
     expect(w.nextDeadline(500)).toBe(20_000);
-    expect(w.check(20_000)).toMatchObject({ reason: 'backstop', running: null, counted: [{ single: false, sum: false, bound: false }, { single: false, sum: false, bound: false }] });
+    expect(w.check(20_000, null)).toMatchObject({ reason: 'backstop', running: null, runningCpuMs: null, counted: [{ single: false, sum: false, bound: false }, { single: false, sum: false, bound: false }] });
+    expect(w.longestCpu).toEqual([2, 3]);
+  });
+});
+
+describe('CR-17: AC-46 (iii) on the CPU time of the bot\'s own thread, the wall clock only as a fallback, and the mixed case', () => {
+  // At 0.5 CPU Docker pauses the container when a period's quota runs out: a legal tick of 4 ms of CPU has taken 55 to
+  // 90 ms of wall time in the hub's image (D-73), and a pause can be longer when other threads ran first.
+  it('a legal bot paused by the quota (4 ms of CPU, 90 ms of wall time a tick, one tick of 300 ms) is never stopped; its longest tick is recorded in both clocks', () => {
+    const play: Call[] = [[0, 'load', 5], [1, 'load', 5]];
+    for (let i = 0; i < 100; i++) play.push([0, 'tick', 90, 4], [1, 'tick', 2]);
+    play.push([0, 'tick', 300, 4]);
+    const r = stubPlay(play);
+    expect(r.kind).toBe('done');
+    if (r.kind !== 'done') return;
+    expect(r.longestTickCpuMs).toEqual([4, 2]);
+    expect(r.longestTickMs).toEqual([300, 2]);
+  });
+  it('on the CPU clock a tick is stopped when its CPU time passes 100 ms, however short or long its wall time', () => {
+    const fast = stubPlay([[0, 'load', 5], [1, 'load', 5], [0, 'tick', 150]]);
+    expect(fast).toMatchObject({ kind: 'void', stop: { reason: 'tick-bound', running: 0, clock: 'cpu' } });
+    expect((fast as { stop: { runningCpuMs: number } }).stop.runningCpuMs).toBeCloseTo(100, 3);
+    // Half its wall time on a CPU: stopped at 200 ms of wall time, 100 of CPU.
+    const paused = stubPlay([[0, 'load', 5], [1, 'load', 5], [0, 'tick', 1_000, 500]]);
+    expect(paused).toMatchObject({ kind: 'void', stop: { reason: 'tick-bound', clock: 'cpu' } });
+    expect((paused as { stop: { runningMs: number } }).stop.runningMs).toBeCloseTo(200, 3);
+    // A load: 2,000 ms of CPU.
+    expect(stubPlay([[0, 'load', 3_000, 2_100]])).toMatchObject({ kind: 'void', stop: { reason: 'load-bound', clock: 'cpu' } });
+    expect(stubPlay([[0, 'load', 3_000, 1_900], [1, 'load', 5]])).toMatchObject({ kind: 'done' });
+  });
+  it('on the wall-clock fallback the bound is 250 ms: a tick of 200 ms of wall time is not stopped, one of 260 ms is', () => {
+    expect(stubPlay([[0, 'load', 5], [1, 'load', 5], [0, 'tick', 200]], TIME_RULES, 'wall')).toMatchObject({ kind: 'done', longestTickCpuMs: null });
+    const r = stubPlay([[0, 'load', 5], [1, 'load', 5], [0, 'tick', 260, 4]], TIME_RULES, 'wall');
+    expect(r).toMatchObject({ kind: 'void', stop: { reason: 'tick-bound', clock: 'wall', runningCpuMs: null } });
+    expect((r as { stop: { runningMs: number } }).stop.runningMs).toBeCloseTo(250, 3);
+    expect(stubPlay([[0, 'load', 5_100, 10]], TIME_RULES, 'wall')).toMatchObject({ kind: 'void', stop: { reason: 'load-bound', clock: 'wall' } });
+  });
+  it('the mixed case: a stub stopped by (iii) in one play and by the backstop with (ii) counted in the other is rejected, in either order', async () => {
+    const bound: Call[] = [...ticks(5, 2, 2), [0, 'tick', 400]];
+    const slow = ticks(1000, 90, 30);
+    for (const plays of [[bound, slow], [slow, bound]]) {
+      const { out } = await round(plays);
+      const stops = (out.ends[0] as { stops: { reason: string }[] }).stops;
+      expect(stops.map((x) => x.reason).sort()).toEqual(['backstop', 'tick-bound']);
+      expect([...out.rejected]).toEqual([['A', TIME_LIMIT_REASON]]);
+    }
+  });
+  it('the mixed case\'s nearest cases: (iii) in one play and a backstop where its calls did not pass 12 s rejects no one; (ii) for one bot and (iii) for the other rejects no one', async () => {
+    const bound: Call[] = [...ticks(5, 2, 2), [0, 'tick', 400]];
+    expect((await round([bound, ticks(1000, 50, 50)])).out.rejected.size).toBe(0);
+    const boundB: Call[] = [...ticks(5, 2, 2), [1, 'tick', 400]];
+    expect((await round([boundB, ticks(1000, 90, 30)])).out.rejected.size).toBe(0);
   });
 });
