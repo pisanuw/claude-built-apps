@@ -197,7 +197,7 @@ describe('CR-15, AC-100: replace and replaceAll with a text pattern, natively, c
   });
 });
 
-describe('R3b.2-1: CR-12\'s native regex replace charges each "$" of a template at every match it can make; a named group takes the language\'s steps (D-84)', () => {
+describe('R3b.2-1: CR-12\'s native regex replace charges each "$" of a template at every match it can make (D-84)', () => {
   // The Reviewer's rows at 59e9ee2 (review-m3b-r2.md): every tick "ok", 13 to 261 ms a tick, on "x".repeat(4000).
   const ROWS: [string, string][] = [
     ['"$1" x 500 on /x(y)?/g', 'var t = "x".repeat(4000), r = "$1".repeat(500);\nfunction onTick() { t.replace(/x(y)?/g, r); }'],
@@ -211,23 +211,87 @@ describe('R3b.2-1: CR-12\'s native regex replace charges each "$" of a template 
       expect((await ticks(source)).map((t) => t.status)).toEqual(['fuel', 'fuel', 'fuel']);
     }, 30_000);
   }
-  // Another form of the same input: a named group makes the engine build a groups object at every match, which no
-  // native-path charge saw (D-84: 44 to 55 times its charge at 59e9ee2, by D-55's measure). It now takes the language's
-  // steps, where each match is a call of exec, charged as one.
-  it('a named group in a global replace or match takes the language\'s steps: 4,000 matches do not fit in 20 units (16 and 5 calls at 59e9ee2)', async () => {
-    expect(await callsIn20('var t = "x".repeat(4000);', 't.replace(/x(?<n>y)?/g, "")')).toBe(0);
-    expect(await callsIn20('var t = "x".repeat(4000);', 't.match(/x(?<n>y)?/g)')).toBe(0);
-  }, 30_000);
   it('the nearest cases: the legal "$1" idiom, a template on the view, a template with no "$", and a lookbehind (not a named group) stay native and cheap', async () => {
     expect(await callsIn20('var t = "ab".repeat(2000);', 't.replace(/(a)|b/g, "$1")')).toBeGreaterThanOrEqual(20);
     expect(await callsIn20(`var t = ${VIEWISH(1600)};`, 't.replace(/"(\\w+)":/g, "$1=")')).toBeGreaterThanOrEqual(50);
     expect(await callsIn20('var t = "x".repeat(4000);', 't.replace(/x/g, "y")')).toBeGreaterThanOrEqual(74);
     expect(await callsIn20('var t = "x".repeat(4000);', 't.replace(/(?<=x)x/g, "y")')).toBeGreaterThanOrEqual(20);
   }, 30_000);
-  it('the answers are the language\'s: templates on the native path, and named groups on the language\'s steps', async () => {
+  it('the answers are the language\'s: templates and named groups on the native path', async () => {
     for (const expr of [
       '["a-b-c".replace(/-(z)?/g, "[$1]"), "abab".replace(/(a)|b/g, "$1"), "a-b".replace(/-/g, "$$"), "a-b".replace(/-/g, "$&$&"), "a-b-c".replace(/(-)/g, "$01$2$<x>"), "ab".replace(/b/g, "$`$\'")]',
       '["k1:v1,k2:v2".replace(/(?<k>\\w+):(?<v>\\w+)/g, "$<v>=$<k>"), "x-y".replace(/(?<d>-)/g, "$<d>$<d>$<"), "aXbX".match(/(?<c>X)/g), "x".replace(/(?<n>y)?x/g, "[$<n>]"), "a(?<b".replace(/\\(\\?<b/g, "!")]',
+    ]) {
+      const [got, want] = await both(expr);
+      expect(got, expr).toEqual(want);
+    }
+  });
+});
+
+describe('R3b.3-2: a pattern with a named group stays native; its groups objects and its "$<" searches are charged (D-89)', () => {
+  const X = 'var t = "x".repeat(4000);';
+  const V = `var t = ${VIEWISH(1600)};`;
+  // D-84's dense form: 4,000 matches, each with a groups object. At 59e9ee2 it was native and charged nothing for the
+  // groups (16 and 5 calls in 20 units, 44 and 10 times its charge by D-55's measure); at 8e550f6 it took the
+  // language's steps (0 calls). Now native, and the groups charged: fewer calls than the unnamed form, but some.
+  it('the dense form costs more than the same pattern unnamed, and still fits a call in 20 units', async () => {
+    const namedMatch = await callsIn20(X, 't.match(/x(?<n>y)?/g)');
+    const plainMatch = await callsIn20(X, 't.match(/x(y)?/g)');
+    expect(namedMatch).toBeGreaterThanOrEqual(1);
+    expect(namedMatch * 2).toBeLessThan(plainMatch);
+    const namedReplace = await callsIn20(X, 't.replace(/x(?<n>y)?/g, "")');
+    const plainReplace = await callsIn20(X, 't.replace(/x(y)?/g, "")');
+    expect(namedReplace).toBeGreaterThanOrEqual(1);
+    expect(namedReplace * 4).toBeLessThan(plainReplace);
+    // A named replace counts its matches first with a match and builds each groups object twice: never cheaper than
+    // the match alone.
+    expect(namedReplace).toBeLessThanOrEqual(namedMatch);
+    // With no match at all, the count's own search is charged: about twice the unnamed replace's.
+    const A = 'var t = "a".repeat(4000);';
+    expect((await callsIn20(A, 't.replace(/(?<n>b)/g, "")')) * 2).toBeLessThan(await callsIn20(A, 't.replace(/(b)/g, "")'));
+    // Each named group adds to a match's groups object (about 0.2 us a group a match natively): eight cost far more
+    // than one, and the same eight groups unnamed cost less than one named.
+    const K = 'var t = "x".repeat(1000);';
+    const one = await callsIn20(K, 't.match(/x(?<n>y)?/g)');
+    expect((await callsIn20(K, 't.match(/x(?<a>y)?(?<b>y)?(?<c>y)?(?<d>y)?(?<e>y)?(?<f>y)?(?<g>y)?(?<h>y)?/g)')) * 3).toBeLessThan(one);
+    expect(await callsIn20(K, 't.match(/x(y)?(y)?(y)?(y)?(y)?(y)?(y)?(y)?/g)')).toBeGreaterThan(one);
+  }, 60_000);
+  // The Reviewer's sparse rows on the view (review-m3b-r3.md): at 59e9ee2 0.35 to 1.1 units a call, at 8e550f6 4 to 71.
+  it('the sparse named rows on the view are back near their cost at 59e9ee2 (the Reviewer\'s rows)', async () => {
+    expect(await callsIn20(V, 't.match(/"hp":(?<hp>\\d+)/g)')).toBeGreaterThanOrEqual(30);
+    expect(await callsIn20(V, 't.replace(/"hp":(?<hp>\\d+),/g, "")')).toBeGreaterThanOrEqual(15);
+    expect(await callsIn20(V, 't.match(/(?<n>\\d+)/g)')).toBeGreaterThanOrEqual(25);
+    expect(await callsIn20(V, 't.replace(/"(?<k>\\w+)":/g, "$<k>=")')).toBeGreaterThanOrEqual(10);
+  }, 60_000);
+  it('the starter with a named match line plays as with the unnamed line: no over-budget tick against Idle and the Rusher on both maps (4 of 4 forfeits at 8e550f6)', async () => {
+    // The Reviewer's two lines. A named replace on the whole view does 4 to 6 times its unnamed form's native work
+    // and is charged at the same ratio (D-89), so it does not fit a tick on a large view: a cost named in D-89.
+    for (const line of ['  var hp = JSON.stringify(view).match(/"hp":(?<hp>\\d+)/g);', '  var ns = JSON.stringify(view).match(/(?<n>\\d+)/g);']) {
+      const src = STARTER_BOT.replace(/function onTick\(view, api\) \{\n/, (m) => `${m}${line}\n`);
+      expect(src).not.toBe(STARTER_BOT);
+      for (const opp of ['idle', 'rusher']) for (const mapId of ['open-field', 'corridor']) {
+        const b = HOUSE_BOTS.find((h) => h.key === opp)!;
+        const o = await playMatch(factory, { mapId, seed: 1, keepLogs: false, a: { name: 'My bot', source: src, house: null }, b: { name: b.name, source: b.source, house: b.key } });
+        if (o.kind !== 'replay') throw new Error(JSON.stringify(o));
+        expect(o.replay.result.overBudget, `${line} v ${opp} ${mapId}`).toEqual([0, 0]);
+      }
+    }
+  }, 120_000);
+  // With a named group the engine searches the template from each "$<" for its ">" at every match; an unclosed one
+  // searches to the end (D-84: 1,600 of them on 40 matches took 33 ms).
+  it('a "$<" with no ">" costs its search at every match; the same count closed does not', async () => {
+    const T = 'var t = "x".repeat(400);';
+    const open = await callsIn20(`${T} var q = "$<".repeat(40);`, 't.replace(/x(?<n>y)?/g, q)');
+    const closed = await callsIn20(`${T} var q = "$<n>".repeat(40);`, 't.replace(/x(?<n>y)?/g, q)');
+    expect(open * 3).toBeLessThan(closed);
+    // Without a named group "$<" is a text: no search, no charge for one.
+    expect(await callsIn20(`${T} var q = "$<".repeat(40);`, 't.replace(/x(y)?/g, q)')).toBeGreaterThan(open * 3);
+  }, 60_000);
+  it('the answers are the language\'s: named matches and replaces, lastIndex before and after, an unclosed "$<", and a group named in a class or escaped', async () => {
+    for (const expr of [
+      '(function () { var r = /(?<a>x)/g; r.lastIndex = 3; var o = "xaxx".replace(r, "[$<a>]"); return [o, r.lastIndex]; })()',
+      '(function () { var r = /(?<a>x)(?<b>y)?/g; r.lastIndex = 2; var o = "xyxx".match(r); return [o, r.lastIndex]; })()',
+      '["xx".replace(/(?<n>x)/g, "$<n$<n>"), "xyz".replace(/(?<a>y)/g, "$<b>|$<a>"), "a(?<b)".replace(/[(?<]/g, "."), "a(?<b)".match(/\\(\\?<b/g), "".match(/(?<e>)/g), "abc".replace(/(?<e>)/g, "-")]',
     ]) {
       const [got, want] = await both(expr);
       expect(got, expr).toEqual(want);

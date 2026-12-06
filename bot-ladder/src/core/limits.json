@@ -10,6 +10,8 @@
     "conversionsPerStep": 2,
     "charsPerRemovedMatch": 2,
     "charsPerDollarRef": 1,
+    "charsPerGroupsObject": 8,
+    "charsPerNamedGroup": 16,
     "compile": {
       "property": 1800,
       "propertyCaseless": 8000,

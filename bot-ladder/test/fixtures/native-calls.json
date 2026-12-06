@@ -159,7 +159,10 @@
     "namedGroups | rapply(indexS, src, ['(?<', 0])",
     "namedGroups | rapply(indexS, src, ['(?<', at + 3])",
     "dollars | rapply(indexS, r, ['$', 0])",
-    "dollars | rapply(indexS, r, ['$', i + (rapply(codeAt, r, [i + 1]) === 36 ? 2 : 1)])"
+    "dollars | rapply(indexS, r, ['$', i + (rapply(codeAt, r, [i + 1]) === 36 ? 2 : 1)])",
+    "namedRefReach | rapply(indexS, r, ['$', 0])",
+    "namedRefReach | rapply(indexS, r, ['$', i + (rapply(codeAt, r, [i + 1]) === 36 ? 2 : 1)])",
+    "namedRefReach | rapply(indexS, r, ['>', i + 2])"
    ]
   },
   {
@@ -369,7 +372,8 @@
     "stringProps | rapply(codeAt, P, [i + 1])",
     "stringProps | rapply(codeAt, P, [i + 2])",
     "namedGroups | rapply(codeAt, src, [at + 3])",
-    "dollars | rapply(codeAt, r, [i + 1])"
+    "dollars | rapply(codeAt, r, [i + 1])",
+    "namedRefReach | rapply(codeAt, r, [i + 1])"
    ]
   },
   {

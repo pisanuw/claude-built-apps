@@ -29,6 +29,13 @@ export interface Limits {
      * the engine reads each reference at every match, about 6 to 13 ns natively, even one that adds nothing.
      */
     charsPerDollarRef: number;
+    /**
+     * Characters charged for the groups object the engine builds at each match of a pattern with a named group, in a
+     * native global match or replace (R3b.3-2, D-89): about 0.6 us a match natively, and charsPerNamedGroup more for
+     * each named group (about 0.1 us).
+     */
+    charsPerGroupsObject: number;
+    charsPerNamedGroup: number;
     /** Steps for what a RegExp compile builds beyond its text, each kind at the worst measured (D-66). */
     /**
      * stringPropertyPlace: the steps a place of an exec of a property of strings with v (RM3a.R3-1, D-70): the engine
