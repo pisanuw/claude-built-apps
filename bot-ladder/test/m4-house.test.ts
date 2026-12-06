@@ -156,13 +156,29 @@ describe('AC-22: Scout and counter', () => {
     expect(mixFor(0, 0)).toEqual({ brutes: 0, marines: 40 });
   });
 
-  it('against a bot of three marines to a brute it plays to the end with both kinds seen', async () => {
-    const r = await replayOf(house('scout'), bot(mixBot('marine', 'marine', 'marine', 'brute'), 'Three marines to a brute'), 'corridor', 2);
-    const read = readScout(r, 0);
-    expect(read.sawMarine).not.toBeNull();
-    expect(read.sawBrute).not.toBeNull();
-    expect(read.trained.filter(([t]) => t > Math.max(read.sawMarine!, read.sawBrute!)).every(([, k]) => k === 'brute')).toBe(true);
-  }, 60_000);
+  it('R4.2-4 (4): two free barracks in one tick follow the ratio too (what this tick trains counts as it is chosen)', () => {
+    // The bot's own onTick on a view of its own: two finished barracks, no army yet, ore for both.
+    const scout = HOUSE_BOTS.find((h) => h.key === 'scout')!.source;
+    const make = new Function(`${scout}\nreturn { onStart: onStart, onTick: onTick, saw: function (m, b) { nMarines = m; nBrutes = b; scoutSent = 0; } };`) as () => { onStart: (i: unknown) => void; onTick: (v: unknown, api: unknown) => void; saw: (m: number, b: number) => void };
+    const trainedWith = (marines: number, brutes: number, army: string[]) => {
+      const bot = make();
+      bot.onStart({ map: { width: 30, height: 30, walls: Array.from({ length: 30 }, () => '.'.repeat(30)) }, enemyStart: { x: 25, y: 25 } });
+      bot.saw(marines, brutes);
+      const trained: string[] = [];
+      const api = { train: (_id: number, kind: string) => void (kind !== 'worker' && trained.push(kind)), move: () => {}, mine: () => {}, build: () => {}, attackMove: () => {} };
+      const units = [...Array.from({ length: 6 }, (_, k) => ({ id: 10 + k, type: 'worker', x: 5, y: 5, order: { type: 'mine' } })), ...army.map((type, k) => ({ id: 50 + k, type, x: 6, y: 6, order: { type: 'idle' } }))];
+      const view = { tick: 900, ore: 1000, nodes: [], enemies: [], units, buildings: [{ id: 1, type: 'base', x: 5, y: 5, done: true, training: null }, { id: 2, type: 'barracks', x: 8, y: 7, done: true, training: null }, { id: 3, type: 'barracks', x: 7, y: 8, done: true, training: null }] };
+      bot.onTick(view, api);
+      return trained;
+    };
+    // Seen 3 marines to a brute, no army: a brute, then (with that brute counted) a marine; the old snapshot gave two brutes.
+    expect(trainedWith(3, 1, [])).toEqual(['brute', 'marine']);
+    // Another form: seen 1 to 1, with 2 brutes and no marine already: a marine, and (2 brutes to 1 marine still over 1:1) a marine.
+    expect(trainedWith(1, 1, ['brute', 'brute'])).toEqual(['marine', 'marine']);
+    // The nearest cases the snapshot got right: one kind seen gives that kind's counter at both barracks.
+    expect(trainedWith(4, 0, [])).toEqual(['brute', 'brute']);
+    expect(trainedWith(0, 4, [])).toEqual(['marine', 'marine']);
+  });
 
   it('trains marines while it has seen no combat unit', async () => {
     const r = await replayOf(house('scout'), house('idle'), 'open-field', 2);

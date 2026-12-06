@@ -116,11 +116,13 @@ function onTick(view, api) {
   }
 
   if (!base.training && workers.length < 6 && view.ore >= 50) api.train(base.id, 'worker');
+  // What this tick trains counts toward the mix as it is chosen, so two free barracks follow the ratio too.
+  var mix = army.slice();
   for (var r = 0; r < barracks.length; r++) {
     var bk = barracks[r];
     if (!bk.done || bk.training) continue;
-    var kind = counter(army);
-    if (view.ore >= (kind === 'brute' ? 125 : 75)) { api.train(bk.id, kind); made++; }
+    var kind = counter(mix);
+    if (view.ore >= (kind === 'brute' ? 125 : 75)) { api.train(bk.id, kind); made++; mix.push({ type: kind }); }
   }
 
   if (army.length >= 6) attacking = true;
