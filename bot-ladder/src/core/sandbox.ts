@@ -906,6 +906,8 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    * the text. 0 with no backreference. This width bound is kept only for a pattern the reading fully understands
    * (D-72, the owner's option 1); every other pattern with a backreference is charged as unbounded, the rest of the
    * text squared, as at 000c3c2. Unbounded:
+   * - any pattern with the v flag (D-88, the owner's option 2): its classes and properties of strings are choices the
+   *   engine backs into, and the reading only partly reads that syntax (R3a.F3-1);
    * - the reading is not sure: a syntax it does not know, or a count of the backslashes before a digit or a k that
    *   differs from the opening scan's (an escape read with another length than the engine reads it);
    * - a backreference after a choice the engine can back into (a "|", or a quantifier other than {n}), anywhere
@@ -947,8 +949,12 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (seen === 0) return NO_REFS;
     // A lookbehind anywhere, with a backreference anywhere: the backreference may compare the text before the place,
     // so the whole text bounds it, not the rest (R3a.F2-2, D-74). Read from the text itself, whatever the reading makes
-    // of the rest.
+    // of the rest. Before the v flag's rule below, since the whole text squared is the larger charge.
     if (rapply(indexS, src, ['(?<=']) >= 0 || rapply(indexS, src, ['(?<!']) >= 0) return BEHIND;
+    // The owner's option 2 (inbox 2026-12-05-bot-ladder-m3a-fix3, D-88): with the v flag the reading only partly reads
+    // the syntax (classes of strings, properties of strings, nested classes, set operations), so a backreference there
+    // is never bounded by the width: the rest of the text squared, as at 000c3c2 (R3a.F3-1).
+    if (v) return UNBOUNDED;
     var st = { s: src, i: 0, n: n, uni: uni, v: v, count: 0, width: [], quant: [], names: objCreate(null), uses: [], muls: [], bad: false, seen: 0, choices: 0, behind: 0, unsure: false, exact: true, quantified: false };
     alternatives(st, 0);
     if (st.bad || st.unsure || st.i !== n || st.seen !== seen) return UNBOUNDED;

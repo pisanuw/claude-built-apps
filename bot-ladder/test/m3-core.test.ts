@@ -924,4 +924,73 @@ describe('The owner\'s option 1 (inbox 2026-12-04-bot-ladder-m3a-fix2): the widt
     // The kept program (D-63): the language replaces it and then throws; here it stays.
     expect(await valueOf('(function () { var r = /a/; Object.defineProperty(r, "lastIndex", { value: 0, writable: false }); try { r.compile("("); } catch (e) {} try { r.compile(/b/g); } catch (e) {} return [r.source, r.flags]; })()')).toEqual(['a', '']);
   });
+
+  // The owner's option 2 (inbox 2026-12-05-bot-ladder-m3a-fix3, D-88): with the v flag, a backreference pays the rest
+  // squared whatever the reading says. R3a.F3-1: a class of strings or a property of strings is a choice the engine
+  // backs into that the reading did not count; at 483eccb these rows held "ok" ticks of 10 to 28 ms, and the {11} row
+  // a 31.3 s draw at the tick cap against Idle with no over-budget tick.
+  describe('The owner\'s option 2 (inbox 2026-12-05-bot-ladder-m3a-fix3): a backreference with the v flag pays the rest squared (D-88, R3a.F3-1)', () => {
+    const V_ROWS: [string, string, string, number, number?][] = [
+      ['R3a.F3-1\'s first row: (.{3000})[\\q{aa}a]{12}(?=\\1)c', A(6100), '/(.{3000})[\\q{aa}a]{12}(?=\\1)c/vy', 1],
+      ['R3a.F3-1\'s second row: the same with {11}, two calls a tick (the 31.3 s draw)', A(6100), '/(.{3000})[\\q{aa}a]{11}(?=\\1)c/vy', 2],
+      ['R3a.F3-1\'s third row: [\\q{aa|a}]{12}', A(6100), '/(.{3000})[\\q{aa|a}]{12}(?=\\1)c/vy', 1],
+      ['R3a.F3-1\'s third row: [\\q{}a]{12}, an empty string', A(6100), '/(.{3000})[\\q{}a]{12}(?=\\1)c/vy', 1],
+      ['[\\q{aa}a] written out 12 times, no quantifier', A(6100), `new RegExp("(.{3000})" + "[\\\\q{aa}a]".repeat(12) + "(?=\\\\1)c", "vy")`, 1],
+      ['a property of strings: \\p{RGI_Emoji}{12}', A(6100), '/(.{3000})\\p{RGI_Emoji}{12}(?=\\1)c/vy', 1],
+      ['a nested class: [[\\q{aa}]a]{12}', A(6100), '/(.{3000})[[\\q{aa}]a]{12}(?=\\1)c/vy', 1],
+      ['a set operation: [[\\q{aa}a]--[b]]{12}', A(6100), '/(.{3000})[[\\q{aa}a]--[b]]{12}(?=\\1)c/vy', 1],
+      ['a set operation: [[\\q{aa}a]&&[a\\q{aa}]]{12}', A(6100), '/(.{3000})[[\\q{aa}a]&&[a\\q{aa}]]{12}(?=\\1)c/vy', 1],
+      ['the first row made by new RegExp with the flags as a text', A(6100), 'new RegExp("(.{3000})[\\\\q{aa}a]{12}(?=\\\\1)c", "vy")', 1],
+      ['the first row given v by RegExp(re, flags)', A(6100), 'RegExp(/(.{3000})[\\q{aa}a]{12}(?=\\1)c/, "vy")', 1],
+      ['a named group: (?<g>.{3000})[\\q{aa}a]{12}(?=\\k<g>)c', A(6100), '/(?<g>.{3000})[\\q{aa}a]{12}(?=\\k<g>)c/vy', 1],
+      ['a literal group of 3,000 at the rules\' fuelAtLoad of 20', A(6100), 'new RegExp("(" + "a".repeat(3000) + ")[\\\\q{aa}a]{12}(?=\\\\1)c", "vy")', 1, 20],
+    ];
+    for (const [name, text, re, calls, fal] of V_ROWS) {
+      it(`${name} ends "fuel" in one call`, async () => {
+        await stopsAtOnce(sticky(text, re), RUN, calls, fal);
+      }, 30_000);
+    }
+    it('the {11} row as a whole bot against Idle forfeits by the 100-tick rule, not a draw at the cap', async () => {
+      const source = `${sticky(A(6100), '/(.{3000})[\\q{aa}a]{11}(?=\\1)c/vy')}\nfunction onTick(v, api) { for (var c = 0; c < 2; c++) { ${RUN}; } }`;
+      const idle = HOUSE_BOTS.find((b) => b.key === 'idle')!;
+      const o = await playMatch(factory, { mapId: 'open-field', seed: 1, keepLogs: false, a: { name: 'My bot', source, house: null }, b: { name: idle.name, source: idle.source, house: 'idle' } });
+      if (o.kind !== 'replay') throw new Error(JSON.stringify(o));
+      expect(o.replay.result.reason).toBe('forfeit');
+      expect(o.replay.result.forfeit).toBe('a');
+      expect(o.replay.result.ticks).toBeLessThan(200);
+    }, 60_000);
+
+    // The nearest cases the old code got right: without v the reading still decides, and a v pattern with no
+    // backreference has nothing to bound.
+    it('the nearest cases: the same backreferences under u keep the width bound: (\\d)\\1, (\\p{Nd})\\1 and a class after the backreference fit (80 calls in 20 units on 400 characters)', async () => {
+      const view = JSON.stringify('{"id":12,"type":"worker","x":31,"y":17,"hp":40},'.repeat(10).slice(0, 400));
+      for (const re of ['/(\\d)\\1/u', '/(\\p{Nd})\\1/u', '/(\\d)\\1[ab]/u', '/(\\d)\\1/']) {
+        expect(await callsIn20(`var t = ${view};`, `${re}.test(t)`), re).toBeGreaterThanOrEqual(80);
+      }
+    }, 60_000);
+    it('the nearest cases: (.{3000})\\1 under u with no choice before it (F26) stays "ok", ten calls a tick', async () => {
+      const s = await load(sticky(F23(), '/(.{3000})\\1/uy'), RUN, 10);
+      for (let i = 0; i < 3; i++) expect(s.tick('{}').status).toBe('ok');
+      s.dispose();
+    }, 30_000);
+    it('the nearest cases: a v pattern with no backreference is not charged for one: [\\q{aa}a]{3}c and \\p{L}+ fit as without v', async () => {
+      const view = JSON.stringify('{"id":12,"type":"worker","x":31,"y":17,"hp":40},'.repeat(10).slice(0, 400));
+      for (const [v, plain] of [['/[\\q{aa}a]{3}c/v', '/(?:aa|a){3}c/'], ['/\\p{L}+/v', '/\\p{L}+/u']]) {
+        const withV = await callsIn20(`var t = ${view};`, `${v}.test(t)`);
+        expect(withV, v).toBeGreaterThanOrEqual(80);
+        expect(withV, v).toBeGreaterThanOrEqual((await callsIn20(`var t = ${view};`, `${plain}.test(t)`)) / 2);
+      }
+    }, 60_000);
+    it('the cost the owner accepted: (\\d)\\1 with v on 400 characters pays the rest squared, under 80 calls in 20 units, as (\\p{Nd})\\1 with v did already', async () => {
+      const view = JSON.stringify('{"id":12,"type":"worker","x":31,"y":17,"hp":40},'.repeat(10).slice(0, 400));
+      const plain = await callsIn20(`var t = ${view};`, '/(\\d)\\1/v.test(t)');
+      expect(plain).toBeLessThan(80);
+      expect(plain).toBeGreaterThan(0);
+      expect(Math.abs(plain - await callsIn20(`var t = ${view};`, '/(\\p{Nd})\\1/v.test(t)'))).toBeLessThanOrEqual(2);
+    }, 60_000);
+    it('the v rows mean what the engine reads (compared with Node)', async () => {
+      const code = '[/^[\\q{aa}a]{3}$/v.test("aaaa"), /^[\\q{aa}a]{3}$/v.test("aaaaaaa"), /(a)[\\q{bb}b]\\1/v.test("abba"), /(a)[[\\q{bb}b]--[b]]\\1/v.test("abba"), /(a)[[\\q{bb}b]--[b]]\\1/v.test("aba"), /(\\d)\\1/v.test("x11")]';
+      expect(await valueOf(code)).toEqual(new Function(`return ${code}`)());
+    });
+  });
 });
