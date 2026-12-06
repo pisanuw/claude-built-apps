@@ -71,6 +71,28 @@ export function roundSize(n: number, cap: number = LIMITS.ladder.roundMatchCap):
 }
 
 /**
+ * The round robin's "circle" turns of `order`: each turn pairs every entry once (one sits out when the count is odd,
+ * a different one each turn), and the n - 1 (or n) turns hold every pair once. Each pair is written lower id first.
+ */
+export function circleTurns(order: readonly string[]): [string, string][][] {
+  const ring: (string | null)[] = order.length % 2 ? [...order, null] : [...order];
+  const n = ring.length;
+  const turns: [string, string][][] = [];
+  for (let turn = 0; turn < n - 1; turn++) {
+    const pairs: [string, string][] = [];
+    for (let k = 0; k < n / 2; k++) {
+      const a = ring[k];
+      const b = ring[n - 1 - k];
+      if (a !== null && b !== null) pairs.push(a < b ? [a, b] : [b, a]);
+    }
+    turns.push(pairs);
+    // Keep the first in place and turn the rest by one.
+    ring.splice(1, 0, ring.pop() as string | null);
+  }
+  return turns;
+}
+
+/**
  * The pairs, in the round-robin "circle" order of the entries shuffled by the round id: each turn of the circle pairs
  * every entry once (one sits out when the count is odd, a different one each turn), so the first pairs taken cover
  * every entry before any plays twice.
@@ -82,18 +104,7 @@ function circlePairs(ids: string[], roundId: string): [string, string][] {
     const j = Math.floor(rnd() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];
   }
-  const ring: (string | null)[] = order.length % 2 ? [...order, null] : order;
-  const n = ring.length;
-  const out: [string, string][] = [];
-  for (let turn = 0; turn < n - 1; turn++) {
-    for (let k = 0; k < n / 2; k++) {
-      const a = ring[k];
-      const b = ring[n - 1 - k];
-      if (a !== null && b !== null) out.push(a < b ? [a, b] : [b, a]);
-    }
-    // Keep the first in place and turn the rest by one.
-    ring.splice(1, 0, ring.pop() as string | null);
-  }
+  const out = circleTurns(order).flat();
   // The pairs that give an entry its first pair come first (with an odd count, the one that sat out the first turn
   // gets its pair next), so ceil(n / 2) pairs cover every entry; the others follow in the circle's order.
   const seen = new Set<string>();
@@ -109,25 +120,62 @@ function circlePairs(ids: string[], roundId: string): [string, string][] {
   return [...first, ...rest];
 }
 
-/** The round's matches in the order they are played: pair after pair, each on every map, sides swapped. */
+/**
+ * The pairs in turns of disjoint pairs, greedily in the pairs' own order: each turn takes every pair left that shares
+ * no entry with a pair already in it. For every pair of entries (an uncapped round) this is a full round robin.
+ */
+export function pairTurns(pairs: readonly [string, string][]): [string, string][][] {
+  const left = [...pairs];
+  const turns: [string, string][][] = [];
+  while (left.length) {
+    const used = new Set<string>();
+    const turn: [string, string][] = [];
+    for (let i = 0; i < left.length; ) {
+      const [a, b] = left[i];
+      if (used.has(a) || used.has(b)) {
+        i++;
+        continue;
+      }
+      used.add(a);
+      used.add(b);
+      turn.push(left[i]);
+      left.splice(i, 1);
+    }
+    turns.push(turn);
+  }
+  return turns;
+}
+
+/**
+ * The round's matches in the order they are played (R4.2-1, D-121): for each map and side in turn, the turns of
+ * disjoint pairs, so that consecutive matches share no entry where the pairs allow (the next pair is the first left in
+ * its turn that shares none with the match before). A bot whose plays are void therefore has its matches spread over
+ * the round, between other pairs' records, and the round's heartbeat keeps coming (AC-55). The set of matches and
+ * their seeds are AC-50's; only their order is this.
+ */
 export function planRound(roundId: string, entries: readonly RoundEntry[], cap: number = LIMITS.ladder.roundMatchCap): PlannedMatch[] {
   const byId = new Map(entries.map((e) => [e.entry_id, e]));
   if (byId.size !== entries.length) throw new Error('an entry is listed twice');
   const ids = [...byId.keys()].sort();
   if (ids.length < 2) return [];
   const take = pairsFor(ids.length, cap);
-  let pairs: [string, string][];
-  if (take === (ids.length * (ids.length - 1)) / 2) {
-    pairs = [];
-    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) pairs.push([ids[i], ids[j]]);
-  } else pairs = circlePairs(ids, roundId).slice(0, take);
+  // Every pair: the circle's turns of the entries in id order. A capped subset: its pairs in turns of disjoint pairs.
+  const turns = take === (ids.length * (ids.length - 1)) / 2 ? circleTurns(ids) : pairTurns(circlePairs(ids, roundId).slice(0, take));
   const out: PlannedMatch[] = [];
-  for (const [xi, yi] of pairs) {
-    const x = byId.get(xi) as RoundEntry;
-    const y = byId.get(yi) as RoundEntry;
-    for (const mapId of LADDER_MAPS) {
-      const seed = matchSeed(roundId, xi, yi, mapId);
-      out.push({ x, y, mapId, seed, xFirst: true }, { x, y, mapId, seed, xFirst: false });
+  let last: [string, string] | null = null;
+  for (const mapId of LADDER_MAPS) {
+    for (const xFirst of [true, false]) {
+      for (const turn of turns) {
+        const rest = [...turn];
+        while (rest.length) {
+          const prev: [string, string] | null = last;
+          const free: number = prev === null ? 0 : rest.findIndex(([a, b]) => !prev.includes(a) && !prev.includes(b));
+          const pick: [string, string] = rest.splice(Math.max(free, 0), 1)[0];
+          const [xi, yi] = pick;
+          out.push({ x: byId.get(xi) as RoundEntry, y: byId.get(yi) as RoundEntry, mapId, seed: matchSeed(roundId, xi, yi, mapId), xFirst });
+          last = pick;
+        }
+      }
     }
   }
   return out;

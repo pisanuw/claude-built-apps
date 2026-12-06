@@ -70,6 +70,37 @@ describe('AC-50: the round plan', () => {
     }
   });
 
+  it('R4.2-1: consecutive matches share no entry where the pairs allow (6 entries or more), and no entry plays more than 2 in a row (5 entries); the matches and seeds are the same set as pair by pair', () => {
+    const runOf = (plan: ReturnType<typeof planRound>) => {
+      let longest = 0;
+      let shared = 0;
+      const run = new Map<string, number>();
+      plan.forEach((m, i) => {
+        const ids = [m.x.entry_id, m.y.entry_id];
+        for (const k of [...run.keys()]) if (!ids.includes(k)) run.delete(k);
+        for (const id of ids) {
+          run.set(id, (run.get(id) ?? 0) + 1);
+          longest = Math.max(longest, run.get(id)!);
+        }
+        if (i && ids.some((id) => id === plan[i - 1].x.entry_id || id === plan[i - 1].y.entry_id)) shared++;
+      });
+      return { longest, shared };
+    };
+    // The case named: 10 entries, the lowest id's 54 matches no longer one after another.
+    expect(runOf(planRound(ROUND, entries(10)))).toEqual({ longest: 1, shared: 0 });
+    // Another form: every size a ladder's round can have, uncapped and capped.
+    for (const n of [6, 7, 8, 9, 11, 16, 19]) expect(runOf(planRound(ROUND, entries(n))), `${n}`).toEqual({ longest: 1, shared: 0 });
+    expect(runOf(planRound(ROUND, entries(5))).longest).toBe(2);
+    // The nearest case the old order got right: the same matches with the same seeds, pair by pair on every map and side.
+    for (const n of [5, 10, 19]) {
+      const plan = planRound(ROUND, entries(n));
+      const key = (m: (typeof plan)[number]) => `${m.x.entry_id}|${m.y.entry_id}|${m.mapId}|${m.xFirst}|${m.seed}`;
+      const pairs = [...new Set(plan.map((m) => `${m.x.entry_id}|${m.y.entry_id}`))];
+      const want = pairs.flatMap((p) => LADDER_MAPS.flatMap((mapId) => [true, false].map((xFirst) => `${p}|${mapId}|${xFirst}|${matchSeed(ROUND, p.split('|')[0], p.split('|')[1], mapId)}`)));
+      expect(plan.map(key).sort()).toEqual(want.sort());
+    }
+  });
+
   it('has nothing to play for fewer than two entries, and refuses an entry listed twice', () => {
     expect(planRound(ROUND, [])).toEqual([]);
     expect(planRound(ROUND, entries(1))).toEqual([]);
