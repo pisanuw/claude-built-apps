@@ -13,7 +13,7 @@ import type * as Interp from '../../src/interpreter.ts';
 import type * as Mount from '../../src/mount.ts';
 import { AC10_CHECKS, AC10_LOADS, HOST_PROBE } from './ac10-checks.ts';
 import { AC97_BOTS, AC89_BOTS, G_BOT, GROW, HOSTILE, R1F11, R1F11_LOADS, ROPE_HOLD } from './bots.ts';
-import { playWorst, worstBot } from './worst.ts';
+import { playWorst, WORST_BURN, worstBot } from './worst.ts';
 
 const ROOT = process.env.BL_ROOT ?? '/app';
 const core = (await import(`${ROOT}/bot-ladder/src/core/index.ts`)) as typeof Core;
@@ -123,22 +123,42 @@ const SUITES: Record<string, () => Promise<void>> = {
   // resident memory over the run against its start, and the container's memory at each release of the lock (after the
   // match's thread has exited) against its idle value before the sample.
   async ac59() {
+    // The container's memory: cgroup v2's memory.current, or v1's memory.usage_in_bytes (Docker here mounts v1).
     const cgroup = () => {
+      for (const f of ['/sys/fs/cgroup/memory.current', '/sys/fs/cgroup/memory/memory.usage_in_bytes']) {
+        try {
+          return Number(fs.readFileSync(f, 'utf8').trim());
+        } catch {
+          // not this cgroup version
+        }
+      }
+      return null;
+    };
+    // v1's memory.stat splits the usage: total_rss (anonymous memory) and total_cache (files read, reclaimable).
+    const cgroupRss = () => {
       try {
-        return Number(fs.readFileSync('/sys/fs/cgroup/memory.current', 'utf8').trim());
+        const m = /^total_rss (\d+)$/m.exec(fs.readFileSync('/sys/fs/cgroup/memory/memory.stat', 'utf8'));
+        return m ? Number(m[1]) : null;
       } catch {
         return null;
       }
     };
     const MB = (n: number) => +(n / 1048576).toFixed(1);
+    // The hub's idle value: the mount as the hub holds it between rounds, after its self-test at start (a one-tick match
+    // in a thread of its own, AC-43), before the sample.
+    out({ case: 'idle-self-test', ...(await mount.threadSelfTest()) });
     const idleCg = cgroup();
+    const idleCgRss = cgroupRss();
     const startRss = process.memoryUsage().rss;
     let most = startRss;
     const timer = setInterval(() => (most = Math.max(most, process.memoryUsage().rss)), 5);
     const releases: number[] = [];
+    const releasesRss: number[] = [];
     const afterMatch = () => {
       const c = cgroup();
       if (c !== null) releases.push(c);
+      const r = cgroupRss();
+      if (r !== null) releasesRss.push(r);
     };
     const show = (group: string, o: Round.RoundOutcome, what: (id: string) => Record<string, unknown>) => {
       for (const e of o.ends) {
@@ -164,8 +184,19 @@ const SUITES: Record<string, () => Promise<void>> = {
     for (const a of anchors) house30.push({ id: `${a}-${a}-open-field`, entries: [a, `${a}-2`], match: { ...spec(house(a), house(a)), seed: 5 } });
     const byId = new Map(house30.map((m) => [m.id, m]));
     show('house', await round.runRound(house30, { play: runner.threadPlayer(), afterMatch }), (id) => ({ id, map: byId.get(id)!.match.mapId }));
-    // The worst bot's burn: the largest with no call over the fuel in 600 ticks (fuel is counted, so this is the same
-    // on every machine), found in this process.
+    // The worst bot's burn (suite worst-burn finds it; fuel is counted, so it is the same on every machine). The
+    // matches' 0 over-budget calls and their mean fuel of 95 to 99% a call check it on every run.
+    const lo = WORST_BURN;
+    const worst: Round.RoundMatch[] = [['open-field', 7], ['open-field', 8], ['open-field', 9], ['ore-rush', 7], ['ore-rush', 8], ['corridor', 7], ['corridor', 8]].map(([m, seed]) => ({ id: `worst-${m}-${seed}`, entries: ['A', 'B'], match: { mapId: m as string, seed: seed as number, keepLogs: false, a: mine(worstBot(lo)), b: mine(worstBot(lo)) } }));
+    show('worst', await round.runRound(worst, { play: runner.threadPlayer({ threadUrl: new URL('./thread-worst.ts', import.meta.url) }), afterMatch }), (id) => ({ id }));
+    const ac89 = AC89_BOTS.map(([what, source], i) => ({ id: `ac89-${i}`, what, entries: ['mine', 'idle'] as [string, string], match: spec(mine(source), house('idle')) }));
+    show('ac89', await round.runRound(ac89, { play: runner.threadPlayer(), afterMatch }), (id) => ({ id, what: ac89.find((m) => m.id === id)!.what }));
+    show('g', await round.runRound([{ id: 'g', entries: ['A', 'B'], match: spec({ name: 'A', source: G_BOT, house: null }, { name: 'B', source: G_BOT, house: null }) }], { play: runner.threadPlayer(), afterMatch }), (id) => ({ id }));
+    clearInterval(timer);
+    out({ case: 'memory', startRssMb: MB(startRss), mostRssMb: MB(Math.max(most, process.memoryUsage().rss)), extraRssMb: MB(Math.max(most, process.memoryUsage().rss) - startRss), idleCgroupMb: idleCg === null ? null : MB(idleCg), releasesMb: releases.map(MB), highestReleaseOverIdleMb: idleCg === null || !releases.length ? null : MB(Math.max(...releases) - idleCg), idleCgroupRssMb: idleCgRss === null ? null : MB(idleCgRss), releasesRssMb: releasesRss.map(MB), highestReleaseRssOverIdleMb: idleCgRss === null || !releasesRss.length ? null : MB(Math.max(...releasesRss) - idleCgRss) });
+  },
+  // The worst bot's burn for AC-59's worst legal matches: the largest with no call over the fuel in 600 ticks.
+  async 'worst-burn'() {
     let lo = 0;
     let hi = 60_000;
     while (hi - lo > 250) {
@@ -175,13 +206,6 @@ const SUITES: Record<string, () => Promise<void>> = {
       else hi = mid;
     }
     out({ case: 'worst-burn', burn: lo });
-    const worst: Round.RoundMatch[] = [['open-field', 7], ['open-field', 8], ['open-field', 9], ['ore-rush', 7], ['ore-rush', 8], ['corridor', 7], ['corridor', 8]].map(([m, seed]) => ({ id: `worst-${m}-${seed}`, entries: ['A', 'B'], match: { mapId: m as string, seed: seed as number, keepLogs: false, a: mine(worstBot(lo)), b: mine(worstBot(lo)) } }));
-    show('worst', await round.runRound(worst, { play: runner.threadPlayer({ threadUrl: new URL('./thread-worst.ts', import.meta.url) }), afterMatch }), (id) => ({ id }));
-    const ac89 = AC89_BOTS.map(([what, source], i) => ({ id: `ac89-${i}`, what, entries: ['mine', 'idle'] as [string, string], match: spec(mine(source), house('idle')) }));
-    show('ac89', await round.runRound(ac89, { play: runner.threadPlayer(), afterMatch }), (id) => ({ id, what: ac89.find((m) => m.id === id)!.what }));
-    show('g', await round.runRound([{ id: 'g', entries: ['A', 'B'], match: spec({ name: 'A', source: G_BOT, house: null }, { name: 'B', source: G_BOT, house: null }) }], { play: runner.threadPlayer(), afterMatch }), (id) => ({ id }));
-    clearInterval(timer);
-    out({ case: 'memory', startRssMb: MB(startRss), mostRssMb: MB(Math.max(most, process.memoryUsage().rss)), extraRssMb: MB(Math.max(most, process.memoryUsage().rss) - startRss), idleCgroupMb: idleCg === null ? null : MB(idleCg), releasesMb: releases.map(MB), highestReleaseOverIdleMb: idleCg === null || !releases.length ? null : MB(Math.max(...releases) - idleCg) });
   },
   async ac99g() {
     const r = await runner.threadPlayer()(spec({ name: 'A', source: G_BOT, house: null }, { name: 'B', source: G_BOT, house: null }));

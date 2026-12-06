@@ -218,6 +218,35 @@ describe('a ladder round on the real schema', () => {
     expect((await sql(`select 1 from ${S}.rounds where ladder_id = $1`, [ladder]))).toHaveLength(0);
   });
 
+  it('AC-51: a ladder with 16 entries (house bots not counted) refuses another with "This ladder is full"; the anchors of every ladder are Rusher, Turtler and Scout and counter, and Idle is in none; a round of 19 plays the capped plan with every entry rated', async () => {
+    const ladder = await classLadder();
+    for (let i = 0; i < 16; i++) await enter(ladder, `function onTick() {} // strength ${i % 5}`, `bot ${i}`);
+    const user = randomUUID();
+    const f = rest.fetch();
+    const h = { authorization: `Bearer ${tokenFor(user)}`, 'content-type': 'application/json', prefer: 'return=representation' };
+    const bot = (await (await f(`http://db.test/rest/v1/bots?select=id`, { method: 'POST', headers: h, body: JSON.stringify({ name: 'one more' }) })).json()) as { id: string }[];
+    const v = (await (await f(`http://db.test/rest/v1/bot_versions?select=id`, { method: 'POST', headers: h, body: JSON.stringify({ bot_id: bot[0].id, source: 'x' }) })).json()) as { id: string }[];
+    await f(`http://db.test/rest/v1/rpc/join_ladder`, { method: 'POST', headers: h, body: JSON.stringify({ p_code: codes.get(ladder) }) });
+    const full = await f(`http://db.test/rest/v1/rpc/enter_ladder`, { method: 'POST', headers: h, body: JSON.stringify({ p_ladder: ladder, p_version: v[0].id }) });
+    expect(full.status).toBe(400);
+    expect(((await full.json()) as { message: string }).message).toBe('This ladder is full');
+    const keysOf = async (l: string) => (await sql<{ house_key: string }>(`select b.house_key from ${S}.entries e join ${S}.bots b on b.id = e.bot_id where e.ladder_id = $1 and b.house_key is not null order by 1`, [l])).map((r) => r.house_key);
+    for (const l of [HUMAN, '00000000-0000-4000-a000-000000000002', ladder]) expect(await keysOf(l), l).toEqual(['rusher', 'scout', 'turtler']);
+    expect(await sql(`select 1 from ${S}.entries e join ${S}.bots b on b.id = e.bot_id where b.house_key = 'idle'`)).toHaveLength(0);
+    // The round: 19 entries, 171 pairs, over the cap of 300 matches: 50 pairs, every entry in at least one.
+    const p = progress(ladder);
+    await runLadderRound(p, deps());
+    expect(p).toMatchObject({ status: 'done', total: 300, done: 300 });
+    const now = await entries(ladder);
+    expect(now).toHaveLength(19);
+    for (const e of now) {
+      expect(e.rounds, e.id).toBe(1);
+      expect(e.wins + e.draws + e.losses, e.id).toBeGreaterThanOrEqual(6);
+    }
+    // The anchors' ratings moved like any entry's.
+    expect(now.filter((e) => e.owner_id === null).some((e) => Number(e.rating) !== 1000)).toBe(true);
+  });
+
   it('a ladder that does not exist is refused as not found; the public ladder\'s round plays its anchors and entries', async () => {
     const p = progress(randomUUID());
     await runLadderRound(p, deps());

@@ -39,7 +39,7 @@ test.beforeEach(async ({ page }) => {
 test('AC-9: signed out, the starter bot against the Rusher shows a finished match within 15 seconds', async ({ page }) => {
   await expect(editor(page)).toHaveValue(/function onTick\(view, api\)/);
   await expect(page.locator('#opponent')).toHaveValue('rusher');
-  await expect(page.locator('#map option')).toHaveText([/^Open field \(\d+ by \d+\)$/, /^Corridor \(\d+ by \d+\)$/]);
+  await expect(page.locator('#map option')).toHaveText([/^Open field \(\d+ by \d+\)$/, /^Corridor \(\d+ by \d+\)$/, /^Ore rush \(\d+ by \d+\)$/]);
   await expect(status(page)).toHaveText('Run a match to see it here');
   const t0 = Date.now();
   await runBtn(page).click();
