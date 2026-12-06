@@ -4,7 +4,7 @@
  * what the bot's side could see, and which unit each accepted `train` command started.
  */
 import { describe, expect, it } from 'vitest';
-import { cheb, COMBAT_TYPES, resimulate, sees, type GameState, type Replay, type Side, type UnitType } from '../src/core/index.ts';
+import { cheb, COMBAT_TYPES, newGame, resimulate, sees, step, type GameState, type Replay, type Side, type UnitType } from '../src/core/index.ts';
 import { bot, house, replayOf } from './helpers.ts';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -41,20 +41,25 @@ interface ScoutRead {
 }
 
 export function readScout(r: Replay, side: Side): ScoutRead {
+  // The replay is checked (resimulate), then played once more tick by tick with its own commands, reading each
+  // tick's state as it goes (one pass: TickStates.at would clone and step from a snapshot for every tick).
   const re = resimulate(r);
   if (!re.ok) throw new Error(re.message);
-  const enemyBase = (s: GameState) => s.map.bases[1 - side];
+  const s: GameState = newGame(r.mapId, r.seed);
+  const enemyBase = s.map.bases[1 - side];
   const out: ScoutRead = { reached: null, sawMarine: null, sawBrute: null, trained: [] };
-  const byTick = new Map(r.ticks.map((t) => [t[0], side === 0 ? t[1] : t[2]]));
-  for (let t = 0; t <= r.result.ticks; t++) {
-    const s = re.states.at(t);
-    if (out.reached === null && s.entities.some((e) => e.side === side && e.type === 'worker' && cheb(e, enemyBase(s)) <= 8)) out.reached = t;
+  const byTick = new Map(r.ticks.map((t) => [t[0], t]));
+  while (s.tick < r.result.ticks && !s.result) {
+    const t = s.tick;
+    if (out.reached === null && s.entities.some((e) => e.side === side && e.type === 'worker' && cheb(e, enemyBase) <= 8)) out.reached = t;
     for (const e of s.entities) {
-      if (e.side === side || !sees(s, side, e)) continue;
+      if (e.side === side || (e.type !== 'marine' && e.type !== 'brute') || !sees(s, side, e)) continue;
       if (e.type === 'marine' && out.sawMarine === null) out.sawMarine = t;
       if (e.type === 'brute' && out.sawBrute === null) out.sawBrute = t;
     }
-    for (const c of byTick.get(t) ?? []) if (c[0] === 'train' && COMBAT_TYPES.includes(c[2])) out.trained.push([t, c[2]]);
+    const cmds = byTick.get(t);
+    for (const c of cmds ? (side === 0 ? cmds[1] : cmds[2]) : []) if (c[0] === 'train' && COMBAT_TYPES.includes(c[2])) out.trained.push([t, c[2]]);
+    step(s, cmds ? cmds[1] : null, cmds ? cmds[2] : null);
   }
   return out;
 }
