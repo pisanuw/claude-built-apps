@@ -893,7 +893,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (b !== undefined) return b;
     var src = rapply(reSource, R, []), n = src.length;
     chars(n);
-    var rw = refWidth(src, rapply(reUnicode, R, []) || (reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), reUnicodeSets !== undefined && rapply(reUnicodeSets, R, []));
+    var rw = refWidth(src, rapply(reUnicode, R, []), reUnicodeSets !== undefined && rapply(reUnicodeSets, R, []));
     b = { n: n, w: rw.w, k: rw.k, lb: rw.lb === true, sp: stringProps(src, reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), ng: namedGroups(src) };
     rapply(wmSet, sources, [R, b]);
     lastR = R; lastInfo = b;
@@ -973,7 +973,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     // the syntax (classes of strings, properties of strings, nested classes, set operations), so a backreference there
     // is never bounded by the width: the rest of the text squared, as at 000c3c2 (R3a.F3-1).
     if (v) return UNBOUNDED;
-    var st = { s: src, i: 0, n: n, uni: uni, v: v, count: 0, width: [], quant: [], names: objCreate(null), uses: [], muls: [], bad: false, seen: 0, choices: 0, behind: 0, unsure: false, exact: true, quantified: false };
+    var st = { s: src, i: 0, n: n, uni: uni, count: 0, width: [], quant: [], names: objCreate(null), uses: [], muls: [], bad: false, seen: 0, choices: 0, behind: 0, unsure: false, exact: true, quantified: false };
     alternatives(st, 0);
     if (st.bad || st.unsure || st.i !== n || st.seen !== seen) return UNBOUNDED;
     var total = 0, repeats = 0;
@@ -1127,7 +1127,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       var end = rapply(indexS, st.s, ['}', st.i + 3]);
       if (end < 0) { st.bad = true; return 0; }
       st.i = end + 1;
-      return st.v ? Infinity : 2;
+      return 2;
     }
     if (d === 117 && st.uni && peek(st, 2) === 123) {
       var e2 = rapply(indexS, st.s, ['}', st.i + 3]);
@@ -1157,20 +1157,23 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     st.i += 2;
     return (d === 68 || d === 87 || d === 83) && st.uni ? 2 : 1;
   }
-  /** A class: one character (two units in unicode mode); a v-mode class with strings has no fixed width. */
+  /**
+   * A class: one character (two units in unicode mode). Read only without the v flag: refWidth returns before the
+   * reading for any v pattern (D-88), so the reading has no v branches (R3a.F4-2); a v class with strings or a nested
+   * class would need them, and the reading must not be run on a v pattern without them.
+   */
   function klass(st) {
-    var depth = 0, strings = false;
+    var depth = 0;
     for (; st.i < st.n; st.i++) {
       var c = rapply(codeAt, st.s, [st.i]);
       if (c === 92) {
         var d = peek(st, 1);
         if ((d >= 49 && d <= 57) || d === 107) st.seen++;
-        if (st.v && (d === 113 || ((d === 112 || d === 80) && peek(st, 2) === 123))) strings = true;
         st.i++;
         continue;
       }
-      if (c === 91 && (depth === 0 || st.v)) { depth++; continue; }
-      if (c === 93) { depth--; if (depth === 0) { st.i++; return strings ? Infinity : st.uni ? 2 : 1; } }
+      if (c === 91 && depth === 0) { depth++; continue; }
+      if (c === 93) { depth--; if (depth === 0) { st.i++; return st.uni ? 2 : 1; } }
     }
     st.bad = true;
     return 0;
