@@ -54,8 +54,8 @@ export interface RoundOptions {
    * round, which then reads as stopped.
    */
   onEnd?: (end: MatchEnd) => Promise<boolean | void>;
-  /** Called when a match's first play has ended, whatever its end (M4: the round's progress, AC-53). */
-  onPlayed?: () => void;
+  /** Called when a match's first play has ended, whatever its end, and whether it was void (M4: the round's progress, AC-53). */
+  onPlayed?: (id: string, isVoid: boolean) => void;
 }
 
 /**
@@ -97,7 +97,7 @@ export async function runRound(matches: RoundMatch[], opts: RoundOptions): Promi
   for (const m of matches) {
     const r = await playOne(m);
     if (r === null) return { ends, rejected, stopped: true };
-    opts.onPlayed?.();
+    opts.onPlayed?.(m.id, r.kind === 'void');
     if (r.kind === 'void') {
       log(`bot-ladder: match ${m.id} void (${describe(r.stop)}); played again at the end of the round`);
       voids.push({ m, stop: r.stop });

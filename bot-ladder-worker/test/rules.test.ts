@@ -2,8 +2,6 @@
  * AC-46's tests with stub sandboxes (CR-10's (ii) and CR-13's (iii) beside S3-4's (i)): the void, the replay at
  * the end of the round, and who is rejected after a second void. The plays run on a clock of their own.
  */
-import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { TIME_LIMIT_REASON, TIME_RULES } from '../src/limits.ts';
 import { rejectedBy, runRound, type RoundMatch } from '../src/round.ts';
@@ -182,11 +180,12 @@ describe('CR-17: AC-46 (iii) on the CPU time of the bot\'s own thread, the wall 
 });
 
 describe('CR-21 (D-119): a round with onEnd keeps no match\'s end', () => {
-  /** The engine's collector, for a test that a dropped replay is freed. */
-  const collect = (() => {
-    setFlagsFromString('--expose-gc');
-    return runInNewContext('gc') as () => void;
-  })();
+  /** The engine's collector, for a test that a dropped replay is freed: vitest.config.ts starts the workers with --expose-gc. */
+  const collect = () => {
+    const gc = (globalThis as { gc?: () => void }).gc;
+    if (!gc) throw new Error('run with --expose-gc (vitest.config.ts)');
+    gc();
+  };
   const tick = () => new Promise<void>((r) => setImmediate(r));
   const matches = (n: number): RoundMatch[] => Array.from({ length: n }, (_, i) => ({ ...MATCH, id: `m${i}` }));
 

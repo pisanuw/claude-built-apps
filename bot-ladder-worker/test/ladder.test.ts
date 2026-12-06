@@ -12,7 +12,9 @@ import { createDb, DbError, type Db } from '../src/db.ts';
 import { forfeitReason, recordOf, runLadderRound, type RoundProgress } from '../src/ladder.ts';
 import { planRound, type PlannedMatch } from '../src/plan.ts';
 import { TIME_LIMIT_REASON } from '../src/limits.ts';
-import { fakePlayer } from './ladder-fakes.ts';
+import { fakeLoads, fakePlayer } from './ladder-fakes.ts';
+import { MatchLock, type HeavyLockLike } from '../src/lock.ts';
+import type { Player } from '../src/runner.ts';
 
 const S = 'app_bot_ladder';
 const KEY = 'test-runner-key-0123456789abcdef';
@@ -48,7 +50,7 @@ const codes = new Map<string, string>();
 
 const progress = (ladderId: string): RoundProgress => ({ id: 'hub-1', ladderId, by: 'admin', status: 'queued', roundId: null, done: 0, total: 0, note: null });
 const lines: string[] = [];
-const deps = (extra: Partial<Parameters<typeof runLadderRound>[1]> = {}) => ({ db, key: KEY, play: fakePlayer(), log: (l: string) => void lines.push(l), ...extra });
+const deps = (extra: Partial<Parameters<typeof runLadderRound>[1]> = {}) => ({ db, key: KEY, play: fakePlayer(), loads: fakeLoads, log: (l: string) => void lines.push(l), ...extra });
 const entries = (ladder: string) => sql<{ id: string; status: string; rating: string; wins: number; draws: number; losses: number; rounds: number; reject_reason: string | null; owner_id: string | null }>(`select * from ${S}.entries where ladder_id = $1 and status <> 'withdrawn' order by id`, [ladder]);
 
 beforeAll(async () => {
@@ -131,7 +133,7 @@ describe('a ladder round on the real schema', () => {
     for (const r of rows) expect(r).toMatchObject({ ticks: 0, has: false });
   });
 
-  it('R4.1-3: two entries whose bots both fail to load are both rejected; a load error is no game, so it credits the other bot nothing and moves no rating (D-111)', async () => {
+  it('R4.1-3: two entries whose bots both fail to load are both rejected; their matches are no game (both forfeit), so neither rating moves, and the bot that loads gains nothing from them (D-123)', async () => {
     const ladder = await classLadder();
     const one = await enter(ladder, 'function onTick( { // load error', 'one');
     const two = await enter(ladder, 'function onTick() { 10n // load error', 'two');
@@ -151,7 +153,51 @@ describe('a ladder round on the real schema', () => {
     for (const e of now.filter((x) => x.owner_id === null)) expect(e.wins + e.draws + e.losses, e.id).toBe(18);
     // Every planned match is still recorded: 6 entries, 15 pairs, 90 matches; the pair's 6 as forfeits.
     expect((await sql(`select 1 from ${S}.matches where round_id = $1`, [p.roundId]))).toHaveLength(90);
+    // The pair's 6 matches: both bots tried, neither loaded, recorded as a draw with both forfeiting (D-123).
+    const pair = await sql<{ forfeit: string; winner: string }>(`select m.forfeit, m.winner from ${S}.matches m join ${S}.entries a on a.version_id = m.a_version_id join ${S}.entries b on b.version_id = m.b_version_id where m.round_id = $1 and a.id in ($2, $3) and b.id in ($2, $3)`, [p.roundId, one, two]);
+    expect(pair).toHaveLength(6);
+    for (const r of pair) expect(r).toEqual({ forfeit: 'both', winner: 'draw' });
     // The nearest case the old code got right: one bot that does not load among loading ones is rejected (the test above).
+  });
+
+  it('R4.2-3: a bot that fails to load on the maps it would lose on is rated as losing them; the same bot that plays every map is no better off (D-123)', async () => {
+    const ladder = await classLadder();
+    const dodger = await enter(ladder, 'function onTick() {} // strength 0 // no load on corridor // no load on ore-rush', 'Dodger');
+    const honest = await enter(ladder, 'function onTick() {} // strength 0', 'Honest');
+    const p = progress(ladder);
+    await runLadderRound(p, deps());
+    expect(p.status).toBe('done');
+    const now = await entries(ladder);
+    const d = now.find((e) => e.id === dodger)!;
+    const h = now.find((e) => e.id === honest)!;
+    // Dodger: 6 losses on Open field and 12 load forfeits against the anchors, 2 draws and 4 forfeits against Honest.
+    expect(d).toMatchObject({ status: 'active', wins: 0, draws: 2, losses: 22, rounds: 1 });
+    expect(h).toMatchObject({ status: 'active', wins: 4, draws: 2, losses: 18, rounds: 1 });
+    expect(Number(d.rating)).toBeLessThan(Number(h.rating));
+    // Its forfeits are recorded with the other side the winner, as the standings count them.
+    const rows = await sql<{ forfeit: string | null; winner: string }>(`select m.forfeit, m.winner from ${S}.matches m join ${S}.entries e on e.version_id in (m.a_version_id, m.b_version_id) where e.id = $1 and m.round_id = $2 and m.map_id <> 'open-field'`, [dodger, p.roundId]);
+    expect(rows).toHaveLength(16);
+    for (const r of rows) expect(r.forfeit === 'a' ? r.winner === 'b' : r.winner === 'a').toBe(true);
+  });
+
+  it('R4.2-3, another form: a bot that fails to load only as side B is rated as losing those matches and winning the others', async () => {
+    const ladder = await classLadder();
+    const bot = await enter(ladder, 'function onTick() {} // strength 5 // no load as b', 'Side A only');
+    const p = progress(ladder);
+    await runLadderRound(p, deps());
+    expect((await entries(ladder)).find((e) => e.id === bot)).toMatchObject({ status: 'active', wins: 9, draws: 0, losses: 9, rounds: 1 });
+  });
+
+  it('R4.2-3: which load error is a game (recordOf): B not loading, or A not loading while B loads, is a rated forfeit; both, or B unknown, is no game', () => {
+    const e = (i: number) => ({ entry_id: `00000000-0000-4000-8000-00000000000${i}`, version_id: `00000000-0000-4000-c000-00000000000${i}`, rating: 1000, wins: 0, draws: 0, losses: 0, rounds: 0, house_key: null, source: 'x' });
+    const pm = { x: e(1), y: e(2), mapId: 'corridor', seed: 1, xFirst: false } as PlannedMatch;
+    const lost = (side: 0 | 1) => ({ kind: 'result', id: 'm', outcome: { kind: 'load-error', side, status: 'error', error: { message: 'x', line: 1 } } }) as unknown as Parameters<typeof recordOf>[2];
+    // xFirst false: side A is y.
+    expect(recordOf('r', pm, lost(1))).toMatchObject({ noGame: false, xScore: 0, forfeited: [{ who: 'x', cause: 'did not load: error' }], record: { winner: 'b', forfeit: 'a' } });
+    expect(recordOf('r', pm, lost(0), { ok: true })).toMatchObject({ noGame: false, xScore: 1, forfeited: [{ who: 'y' }], record: { winner: 'a', forfeit: 'b' } });
+    expect(recordOf('r', pm, lost(0), { ok: false, status: 'syntax' })).toMatchObject({ noGame: true, forfeited: [{ who: 'y', cause: 'did not load: error' }, { who: 'x', cause: 'did not load: syntax' }], record: { winner: 'draw', forfeit: 'both' } });
+    expect(recordOf('r', pm, lost(0), null)).toMatchObject({ noGame: true, forfeited: [{ who: 'y' }] });
+    expect(recordOf('r', pm, lost(0))).toMatchObject({ noGame: true, forfeited: [{ who: 'y' }] });
   });
 
   it('R4.1-5: a record that failed but was stored is counted when the retry says duplicate; one that fails twice is not counted, logged, and the round still finishes as done', async () => {
@@ -215,17 +261,90 @@ describe('a ladder round on the real schema', () => {
     expect(new Set(beats).size).toBe(19);
   });
 
+  it('R4.2-4 (2): an answer of duplicate does not move the heartbeat (the database\'s did not move); stored and stored without replay do', async () => {
+    const ladder = await classLadder();
+    await enter(ladder, 'function onTick() {} // strength 5 // big replay');
+    let n = 0;
+    const flaky: Db = {
+      ...db,
+      recordMatch: async (k, m) => {
+        // Match 1: stored, then its answer lost; the retry answers duplicate.
+        if (++n === 1) {
+          await db.recordMatch(k, m);
+          throw new DbError('record_match_with_key: the database did not answer (timeout)', 0, null);
+        }
+        return db.recordMatch(k, m);
+      },
+    };
+    let t = 0;
+    const beats: number[] = [];
+    const said: string[] = [];
+    const p = progress(ladder);
+    await runLadderRound(p, deps({ db: flaky, now: () => ++t, beforeMatch: async (beat) => (beats.push(beat), true), log: (l) => void said.push(l) }));
+    expect(p.status).toBe('done');
+    // The case named: match 2 is asked with the start's heartbeat (1), not a new one.
+    expect(beats.slice(0, 3)).toEqual([1, 1, 2]);
+    // Another form: the big replays' matches ("stored without replay") move it like any stored one.
+    expect(said.filter((l) => /stored without replay/.test(l)).length).toBeGreaterThanOrEqual(17);
+    expect(new Set(beats).size).toBe(35);
+  });
+
   it('R4.1-8 (3): a forfeit whose reason is neither time nor memory is named "errors" in the reject reason', () => {
     const e = (i: number) => ({ entry_id: `00000000-0000-4000-8000-00000000000${i}`, version_id: `00000000-0000-4000-c000-00000000000${i}`, rating: 1000, wins: 0, draws: 0, losses: 0, rounds: 0, house_key: null, source: 'x' });
     const pm: PlannedMatch = { x: e(1), y: e(2), mapId: 'open-field', seed: 1, xFirst: true } as PlannedMatch;
+    const causeOf = (r: ReturnType<typeof recordOf>) => r.forfeited[0]?.cause ?? null;
     const end = (forfeit: 'a' | 'b' | null, forfeitReason: string | null) => ({ kind: 'result', id: 'm', outcome: { kind: 'replay', replay: { result: { winner: forfeit === 'a' ? 'b' : 'a', ticks: 9, forfeit, forfeitReason } } } }) as unknown as Parameters<typeof recordOf>[2];
-    expect(recordOf('r', pm, end('a', 'errors')).cause).toBe('errors');
-    expect(recordOf('r', pm, end('b', null)).cause).toBe('errors');
+    expect(causeOf(recordOf('r', pm, end('a', 'errors')))).toBe('errors');
+    expect(causeOf(recordOf('r', pm, end('b', null)))).toBe('errors');
     // The nearest cases the old code got right: fuel and memory, and no forfeit at all.
-    expect(recordOf('r', pm, end('a', 'fuel')).cause).toBe('over its time budget');
-    expect(recordOf('r', pm, end('a', 'memory')).cause).toBe('out of memory');
-    expect(recordOf('r', pm, end(null, null)).cause).toBeNull();
+    expect(causeOf(recordOf('r', pm, end('a', 'fuel')))).toBe('over its time budget');
+    expect(causeOf(recordOf('r', pm, end('a', 'memory')))).toBe('out of memory');
+    expect(causeOf(recordOf('r', pm, end(null, null)))).toBeNull();
     expect(forfeitReason(new Set(['errors', 'over its time budget']))).toMatch(/\(errors, over its time budget\)/);
+  });
+
+  /**
+   * A round of 3 anchors and 7 people's entries (270 matches) on a virtual clock: each play, and each of the lock's
+   * rests, moves the clock and moves the round's stored times back by as much, so the database's own 10-minute rule
+   * sees the time pass. The entry `slow` picks (by id) voids every play, 20 s each; any other match takes 2 s.
+   */
+  async function slowRound(slow: (ids: string[]) => string) {
+    const ladder = await classLadder();
+    for (let i = 0; i < 7; i++) await enter(ladder, `function onTick() {} // strength ${i % 3} // slot ${i}`, `bot ${i}`);
+    const people = (await sql<{ id: string; source: string }>(`select e.id, v.source from ${S}.entries e join ${S}.bot_versions v on v.id = e.version_id where e.ladder_id = $1 and e.owner_id is not null order by e.id`, [ladder]));
+    const slowId = slow(people.map((x) => x.id));
+    const slot = /\/\/ slot \d+/.exec(people.find((x) => x.id === slowId)!.source)![0];
+    let t = 10_000_000;
+    const shift = async (ms: number) => {
+      t += ms;
+      await sql(`update ${S}.rounds set heartbeat_at = heartbeat_at - make_interval(secs => $1), started_at = started_at - make_interval(secs => $1) where ladder_id = $2 and status = 'running'`, [ms / 1000, ladder]);
+    };
+    const clock = { now: () => t, sleep: shift };
+    let owner: string | null = null;
+    const heavy: HeavyLockLike = { startedAt: 0, holder: () => owner, checkerBusyAt: () => null, acquire: async (o) => (owner ? { ok: false, reason: 'busy' } : ((owner = o), { ok: true, release: () => (owner = null) })) };
+    const lock = new MatchLock(heavy, clock);
+    const inner = fakePlayer();
+    const mark = <B extends { source: string }>(b: B): B => (b.source.includes(slot) ? { ...b, source: `${b.source} // over the bound` } : b);
+    const play = (async (m: Parameters<Player>[0]) => {
+      const r = await inner({ ...m, a: mark(m.a), b: mark(m.b) });
+      await shift(r.kind === 'void' ? 20_000 : 2_000);
+      return r;
+    }) as Player;
+    const p = progress(ladder);
+    await runLadderRound(p, deps({ play, beforeMatch: (beat) => lock.take(beat), afterMatch: () => lock.free(), now: clock.now }));
+    return { p, slowId, ladder, plays: inner.plays.length };
+  }
+
+  it('R4.2-1: a bot whose every play is void, at the lowest id of the people\'s entries, no longer stops the round: it finishes and the bot is rejected with AC-46\'s reason', async () => {
+    const { p, slowId, ladder } = await slowRound((ids) => ids[0]);
+    expect(p).toMatchObject({ status: 'done', done: 270, total: 270 });
+    expect((await entries(ladder)).find((e) => e.id === slowId)).toMatchObject({ status: 'rejected', reject_reason: TIME_LIMIT_REASON });
+  });
+
+  it('R4.2-1: the nearest case the old order got right: the slow bot at the highest id of the people\'s entries', async () => {
+    const { p, slowId, ladder } = await slowRound((ids) => ids[ids.length - 1]);
+    expect(p).toMatchObject({ status: 'done', done: 270 });
+    expect((await entries(ladder)).find((e) => e.id === slowId)).toMatchObject({ status: 'rejected', reject_reason: TIME_LIMIT_REASON });
   });
 
   it('AC-46 as stored: a bot over the bound in both plays is voided twice, rejected with "stopped by the server\'s time limit", and its void matches are not recorded', async () => {

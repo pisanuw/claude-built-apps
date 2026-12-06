@@ -10,7 +10,7 @@ import { hubInterpreter, hubSandboxes } from '../src/interpreter.ts';
 import { TIME_RULES } from '../src/limits.ts';
 import { threadSelfTest } from '../src/mount.ts';
 import { runRound } from '../src/round.ts';
-import { runThread, THREAD_LIMITS, threadPlayer, type PlayResult } from '../src/runner.ts';
+import { runThread, THREAD_LIMITS, threadLoader, threadPlayer, type PlayResult } from '../src/runner.ts';
 import { selfTestMatch } from '../src/selftest-match.ts';
 
 const house = (key: string): BotSpec => {
@@ -220,4 +220,25 @@ describe('the hub\'s runner, in worker threads', () => {
     const r = await threadPlayer()({ ...spec(house('idle'), house('idle')), mapId: 'no-such-map' });
     expect(r.kind).toBe('failed');
   });
+
+  it('R4.2-3 (D-123): the loader loads one side alone as the match would: a bot that throws in onStart on Corridor fails there and loads on Open field, as side A or B; a syntax error fails everywhere; a load stopped, or a thread that fails, is unknown (null)', async () => {
+    const dodger = visitor("function onStart(info) { if (info.map.id !== 'open-field') throw new Error('not this map'); }\nfunction onTick(view) { return []; }");
+    const load = threadLoader();
+    // The case named, through the real player too: side A does not load on Corridor, and the loader says side B (the Rusher) does.
+    const r = await threadPlayer()(spec(dodger, house('rusher'), 'corridor', 7));
+    expect(r).toMatchObject({ kind: 'done', outcome: { kind: 'load-error', side: 0, status: 'error' } });
+    expect(await load(spec(dodger, house('rusher'), 'corridor', 7), 1)).toEqual({ ok: true });
+    expect(await load(spec(house('rusher'), dodger, 'corridor', 7), 1)).toEqual({ ok: false, status: 'error' });
+    expect(await load(spec(dodger, house('rusher'), 'ore-rush', 7), 0)).toEqual({ ok: false, status: 'error' });
+    // The nearest case: on Open field it loads, as either side.
+    expect(await load(spec(dodger, house('rusher'), 'open-field', 7), 0)).toEqual({ ok: true });
+    expect(await load(spec(house('rusher'), dodger, 'open-field', 7), 1)).toEqual({ ok: true });
+    // Another form: a syntax error and a BigInt literal fail on every map.
+    expect(await load(spec(house('rusher'), visitor('function onTick( {'), 'open-field', 1), 1)).toEqual({ ok: false, status: 'syntax' });
+    expect(await load(spec(visitor('var x = 10n; function onTick() {}'), house('rusher'), 'corridor', 1), 0)).toEqual({ ok: false, status: 'bigint' });
+    // Unknown: a load past a scaled-down bound, and a thread that throws.
+    const slow = visitor('function deep(n) { if (n === 0) { for (var i = 0; i < 400; i++) { try { null.x; } catch (e) {} } return 0; } return deep(n - 1) + 1; }\nfunction onStart() { for (var k = 0; k < 50; k++) deep(300); }\nfunction onTick() {}');
+    expect(await threadLoader({ rules: { ...TIME_RULES, loadBoundMs: 2, wallLoadBoundMs: 2 } })(spec(house('rusher'), slow), 1)).toBeNull();
+    expect(await threadLoader({ threadUrl: new URL('./thread-throw.ts', import.meta.url) })(spec(house('rusher'), house('idle')), 1)).toBeNull();
+  }, 60_000);
 });

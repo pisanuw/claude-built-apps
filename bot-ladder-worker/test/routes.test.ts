@@ -390,7 +390,8 @@ describe('R4.1-4: a token the database refuses', () => {
       expect(await r.json()).toEqual({ error: 'Admins only.' });
       expect((await get(base, '/api/round/x', token)).status, token).toBe(403);
     }
-    expect(lines.filter((l) => /is_admin/.test(l))).toEqual([]);
+    // R4.2-4 (1): the 401s say nothing; the 403s (the anon key here, or a lost grant) are said once, however many.
+    expect(lines.filter((l) => /is_admin/.test(l))).toEqual([expect.stringMatching(/^bot-ladder: is_admin answered 403 \(is_admin: permission denied for function is_admin\); read as not an admin/)]);
     // The nearest cases the old code got right: an admin is let through; an outage is 502 and logged.
     expect((await get(base, '/api/round/x', ADMIN)).status).toBe(404);
     for (const token of ['gateway.token', 'down.token']) expect((await get(base, '/api/round/x', token)).status, token).toBe(502);
@@ -538,6 +539,31 @@ describe('AC-57 and AC-86: the scheduler', () => {
     // With nothing queued, the class ladder is asked for (its round is played; L1 and L2 spent nothing on the stub's day).
     expect(await m.scheduler.tick()).toEqual([{ ladderId: L(3), answer: 'started' }]);
     await m.queue.drained();
+  });
+
+  it('R4.2-4 (3): a running round\'s voids still to be played again count against the budget', async () => {
+    const db = stubDb();
+    db.entriesOf.set(L(1), [...ENTRIES.slice(0, 3), { ...anchor('x', 4), house_key: null, source: 'function onTick() {} // over the bound' }, { ...anchor('x', 5), house_key: null, source: 'function onTick() {} // strength 5' }]);
+    // The first pass plays through; the replays at the end are held.
+    const inner = fakePlayer();
+    let n = 0;
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const play = (async (m: Parameters<Player>[0]) => {
+      if (++n > 60) await held;
+      return inner(m);
+    }) as Player;
+    const { base, m } = await start({ db, play });
+    db.due = [due(L(1), { non_house_entries: 2 }), due(L(2), { non_house_entries: 16 }), due(L(3), { non_house_entries: 16, last_change: '2026-12-02T00:00:00Z' })];
+    expect((await post(base, { ladderId: L(1) })).status).toBe(202);
+    for (let i = 0; i < 200 && n <= 60; i++) await new Promise((r) => setTimeout(r, 5));
+    const r1 = m.rounds()[0];
+    expect(r1).toMatchObject({ done: 60, total: 60, replays: 24 });
+    // 600 - 24 left to replay: one class ladder of 300 fits, not two (counting 0 left, both would).
+    expect((await m.scheduler.tick()).map((a) => a.ladderId)).toEqual([L(2)]);
+    release();
+    await m.queue.drained();
+    expect(m.rounds()[0]).toMatchObject({ status: 'done', replays: 0 });
   });
 
   it('stops asking when the queue is full', async () => {

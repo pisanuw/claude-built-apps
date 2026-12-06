@@ -17,6 +17,8 @@ export interface DbConfig {
   url: string;
   anonKey: string;
   fetch?: typeof fetch;
+  /** Where the client says, once, that is_admin was refused with 403 (R4.2-4 (1)). */
+  log?: (line: string) => void;
 }
 
 /** A refusal or failure of a call, with PostgREST's code when it gave one (`55006` is "a round is running"). */
@@ -90,6 +92,7 @@ export interface Db {
 export function createDb(cfg: DbConfig): Db {
   const f = cfg.fetch ?? fetch;
   const base = cfg.url.replace(/\/+$/, '');
+  let said403 = false;
   const call = async (fn: string, args: Record<string, unknown>, token: string): Promise<unknown> => {
     let res: Response;
     try {
@@ -126,9 +129,15 @@ export function createDb(cfg: DbConfig): Db {
       try {
         return (await call('is_admin', {}, token)) === true;
       } catch (e) {
-        // A token the Data API refuses (not a JWT, expired, the anon key) is not an admin's: 401 or 403, not an
-        // outage (R4.1-4). No answer, or a 5xx, still throws.
-        if (e instanceof DbError && (e.status === 401 || e.status === 403)) return false;
+        // A token the Data API refuses (not a JWT, expired) is not an admin's: 401, not an outage (R4.1-4). A 403 is
+        // the anon key, or a grant the database lost: also "not an admin", but said once in the log, so that a lost
+        // grant shows (R4.2-4 (1)). No answer, or a 5xx, still throws.
+        if (e instanceof DbError && e.status === 401) return false;
+        if (e instanceof DbError && e.status === 403) {
+          if (!said403) cfg.log?.(`bot-ladder: is_admin answered 403 (${e.message}); read as not an admin. If no admin can run a round, check that authenticated may execute is_admin.`.slice(0, 300));
+          said403 = true;
+          return false;
+        }
         throw e;
       }
     },

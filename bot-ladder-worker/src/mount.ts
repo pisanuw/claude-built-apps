@@ -21,7 +21,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { MatchLock, REAL_CLOCK, type Clock, type HeavyLockLike } from './lock.ts';
 import { RoundQueue, type Asked } from './queue.ts';
 import { runRound, type RoundMatch, type RoundOutcome } from './round.ts';
-import { runThread, threadPlayer, type Player } from './runner.ts';
+import { runThread, threadLoader, threadPlayer, type Loader, type Player } from './runner.ts';
 import type { SelfTestOutcome } from './selftest-match.ts';
 import { TIME_RULES } from './limits.ts';
 import { createDb, type Db } from './db.ts';
@@ -54,6 +54,8 @@ export interface BotLadderOptions {
   /** For tests. */
   selfTest?: () => Promise<SelfTestOutcome>;
   play?: Player;
+  /** Loads one bot alone (D-123); the runner's thread loader when not given. */
+  loads?: Loader;
   clock?: Clock;
   selfTestEveryMs?: number;
   log?: (line: string) => void;
@@ -142,11 +144,12 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
   const clock = opts.clock ?? REAL_CLOCK;
   const log = opts.log ?? ((line: string) => console.log(line));
   const play = opts.play ?? threadPlayer();
+  const loads = opts.loads ?? threadLoader();
   const lock = new MatchLock(opts.heavy, clock);
   const queue = new RoundQueue((e) => log(`bot-ladder: a round failed (${e instanceof Error ? e.message : String(e)})`));
   let health: HealthView = { ok: true, sandbox: false, checkedAt: null };
   const key = env.RUNNER_KEY && env.RUNNER_KEY.length >= 16 ? env.RUNNER_KEY : null;
-  const db: Db | null = opts.db !== undefined ? opts.db : env.SUPABASE_URL && env.SUPABASE_ANON_KEY ? createDb({ url: env.SUPABASE_URL, anonKey: env.SUPABASE_ANON_KEY, fetch: opts.fetch }) : null;
+  const db: Db | null = opts.db !== undefined ? opts.db : env.SUPABASE_URL && env.SUPABASE_ANON_KEY ? createDb({ url: env.SUPABASE_URL, anonKey: env.SUPABASE_ANON_KEY, fetch: opts.fetch, log }) : null;
   const progress = new Map<string, RoundProgress>();
   let serial = 0;
 
@@ -280,7 +283,7 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
         return;
       }
       try {
-        await runLadderRound(p, { db, key, play, beforeMatch: (beat) => lock.take(beat), afterMatch: () => lock.free(), log, onStarted: notify, now: () => clock.now() });
+        await runLadderRound(p, { db, key, play, loads, beforeMatch: (beat) => lock.take(beat), afterMatch: () => lock.free(), log, onStarted: notify, now: () => clock.now() });
       } finally {
         notify();
         startedSignals.delete(p);
@@ -306,7 +309,7 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
     ask: (ladderId, size) => askLadder(ladderId, 'scheduler', size).answer,
     // Each queued or running round's matches not yet played; a round whose size the hub does not know yet (an admin's,
     // until its plan is made) as null: the scheduler counts it at its ladder's round size (R4.1-1).
-    pending: () => [...progress.values()].filter((x) => x.status === 'queued' || x.status === 'running').map((x) => ({ ladderId: x.ladderId, left: x.total === 0 ? null : Math.max(0, x.total - x.done) })),
+    pending: () => [...progress.values()].filter((x) => x.status === 'queued' || x.status === 'running').map((x) => ({ ladderId: x.ladderId, left: x.total === 0 ? null : Math.max(0, x.total - x.done) + (x.replays ?? 0) })),
     busy: () => new Set([...progress.values()].filter((x) => x.status === 'queued' || x.status === 'running').map((x) => x.ladderId)),
     log,
   });

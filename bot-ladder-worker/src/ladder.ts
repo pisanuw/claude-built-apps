@@ -16,6 +16,8 @@ import { houseBot, rateRound, storedRating, type BotSpec, type RatedGame } from 
 import { DbError, type Db, type FinishItem, type MatchRecord } from './db.ts';
 import { ANCHORS, planRound, roundSize, type DueRow, type PlannedMatch, type RoundEntry } from './plan.ts';
 import { runRound, type MatchEnd, type RoundMatch, type RoundOptions } from './round.ts';
+import type { LoadAnswer } from './protocol.ts';
+import type { Loader } from './runner.ts';
 import { readDue } from './scheduler.ts';
 
 export type RoundStatus = 'queued' | 'running' | 'done' | 'failed' | 'refused';
@@ -32,12 +34,19 @@ export interface RoundProgress {
   done: number;
   total: number;
   note: string | null;
+  /** Matches whose first play was void and that are still to be played again at the round's end (R4.2-4 (3)). */
+  replays?: number;
 }
 
 export interface LadderRoundDeps {
   db: Db;
   key: string;
   play: RoundOptions['play'];
+  /**
+   * Loads one side's bot alone (R4.2-3, D-123): when side A of a match fails to load, whether side B would have
+   * loaded decides between A's rated forfeit and no game. Without it, such a match is no game (D-111).
+   */
+  loads?: Loader;
   /**
    * Takes the hub's lock for one match, or answers false (the round stops). It is given the time of the round's last
    * heartbeat (its start, then each stored record), so that AC-87's 8 minutes count from it (S3-7, R4.1-7).
@@ -82,23 +91,41 @@ export function botOf(e: RoundEntry): BotSpec | null {
   return e.source === null ? null : { name: `entry ${e.entry_id}`, source: e.source, house: null };
 }
 
-/** The match's record: its `a` is the pair's `x` (the lower entry id), whichever side it played (D-102). */
-export function recordOf(roundId: string, p: PlannedMatch, end: Extract<MatchEnd, { kind: 'result' }>): { record: MatchRecord; xScore: 0 | 0.5 | 1; forfeited: ('x' | 'y')[]; cause: string | null; loadError: boolean } {
+/** An entry of the pair that forfeited the match, and why. */
+export interface Forfeited {
+  who: 'x' | 'y';
+  cause: string | null;
+}
+
+/**
+ * The match's record: its `a` is the pair's `x` (the lower entry id), whichever side it played (D-102). A load error
+ * (R4.2-3, D-123, amending D-111):
+ * - side B did not load: side A had loaded, so it is B's forfeit, a rated game (D-102);
+ * - side A did not load and side B loads alone (`bLoads`): A's forfeit, a rated game;
+ * - both did not load: no game, a draw with `forfeit: 'both'`, both tallied as forfeits and neither rated;
+ * - side A did not load and whether B loads is not known (no loader, or its load was stopped): no game, only A
+ *   tallied (D-111).
+ */
+export function recordOf(roundId: string, p: PlannedMatch, end: Extract<MatchEnd, { kind: 'result' }>, bLoads?: LoadAnswer | null): { record: MatchRecord; xScore: 0 | 0.5 | 1; forfeited: Forfeited[]; noGame: boolean } {
   const toPair = (side: 'a' | 'b'): 'a' | 'b' => ((side === 'a') === p.xFirst ? 'a' : 'b');
   const base = { round: roundId, aVersion: p.x.version_id, bVersion: p.y.version_id, mapId: p.mapId, seed: p.seed, aSideFirst: p.xFirst };
   const o = end.outcome;
   if (o.kind === 'load-error') {
     const loser = toPair(o.side === 0 ? 'a' : 'b');
-    // The engine loads side A, then side B, and stops at the first failure: the other bot may not have loaded either
-    // (R4.1-3). So this match is no game: it rates no one and credits the other bot nothing (D-111).
-    return { record: { ...base, winner: loser === 'a' ? 'b' : 'a', ticks: 0, forfeit: loser, replay: null }, xScore: loser === 'a' ? 0 : 1, forfeited: [loser === 'a' ? 'x' : 'y'], cause: `did not load: ${o.status}`, loadError: true };
+    const failed: Forfeited = { who: loser === 'a' ? 'x' : 'y', cause: `did not load: ${o.status}` };
+    if (o.side === 0 && bLoads && !bLoads.ok) {
+      const other: Forfeited = { who: failed.who === 'x' ? 'y' : 'x', cause: `did not load: ${bLoads.status}` };
+      return { record: { ...base, winner: 'draw', ticks: 0, forfeit: 'both', replay: null }, xScore: 0.5, forfeited: [failed, other], noGame: true };
+    }
+    const record: MatchRecord = { ...base, winner: loser === 'a' ? 'b' : 'a', ticks: 0, forfeit: loser, replay: null };
+    return { record, xScore: loser === 'a' ? 0 : 1, forfeited: [failed], noGame: o.side === 0 && !bLoads };
   }
   const r = o.replay.result;
   const winner = r.winner === 'draw' ? 'draw' : toPair(r.winner);
   const forfeit = r.forfeit === null || r.forfeit === 'both' ? r.forfeit : toPair(r.forfeit);
-  const forfeited: ('x' | 'y')[] = forfeit === 'both' ? ['x', 'y'] : forfeit === 'a' ? ['x'] : forfeit === 'b' ? ['y'] : [];
   const cause = r.forfeitReason === 'memory' ? 'out of memory' : r.forfeitReason === 'fuel' ? 'over its time budget' : forfeit !== null ? 'errors' : null;
-  return { record: { ...base, winner, ticks: r.ticks, forfeit, replay: o.replay }, xScore: winner === 'a' ? 1 : winner === 'b' ? 0 : 0.5, forfeited, cause, loadError: false };
+  const forfeited: Forfeited[] = (forfeit === 'both' ? ['x', 'y'] : forfeit === 'a' ? ['x'] : forfeit === 'b' ? ['y'] : []).map((who) => ({ who: who as 'x' | 'y', cause }));
+  return { record: { ...base, winner, ticks: r.ticks, forfeit, replay: o.replay }, xScore: winner === 'a' ? 1 : winner === 'b' ? 0 : 0.5, forfeited, noGame: false };
 }
 
 /** The size a ladder's round will have, from `due_ladders_with_key`'s count, for the round's `total` (D-105). */
@@ -161,13 +188,15 @@ export async function runLadderRound(progress: RoundProgress, deps: LadderRoundD
   const causes = new Map<string, Set<string>>();
   let refused: string | null = null;
   const onEnd = async (end: MatchEnd): Promise<boolean> => {
+    if (toReplay.delete(end.id)) progress.replays = Math.max(0, (progress.replays ?? 0) - 1);
     if (end.kind !== 'result') {
       if (end.kind === 'failed') log(`bot-ladder: match ${end.id} of round ${started.round_id} failed (${end.message}); not recorded`);
       return true;
     }
     const i = byId.get(end.id) as number;
     const p = plan[i];
-    const { record, xScore, forfeited, cause, loadError } = recordOf(started.round_id, p, end);
+    const { record, xScore, forfeited, noGame } = recordOf(started.round_id, p, end, bLoads.get(end.id));
+    bLoads.delete(end.id);
     // A record is tried twice (R4.1-5): it is idempotent, so a second answer of "duplicate" means the first was stored
     // and the game is counted. A round the database no longer reads as running (55006) records nothing more.
     let said: string | null = null;
@@ -187,22 +216,44 @@ export async function runLadderRound(progress: RoundProgress, deps: LadderRoundD
       return true;
     }
     if (said !== 'stored') log(`bot-ladder: match ${end.id} of round ${started.round_id}: ${said}`);
-    lastHeartbeat = now();
-    // A load error tallies the bot that failed to load and nothing else (R4.1-3, D-111).
-    if (!loadError) {
+    // Only a new row moves the database's heartbeat; "duplicate" does not (R4.2-4 (2)).
+    if (said === 'stored' || said === 'stored without replay') lastHeartbeat = now();
+    // No game (D-123): the bots that failed to load are tallied as forfeits, and nothing else.
+    if (!noGame) {
       games.push({ i, game: { a: p.x.entry_id, b: p.y.entry_id, score: xScore } });
       for (const who of [p.x.entry_id, p.y.entry_id]) played.set(who, (played.get(who) ?? 0) + 1);
     }
     for (const f of forfeited) {
-      const who = f === 'x' ? p.x.entry_id : p.y.entry_id;
-      if (loadError) played.set(who, (played.get(who) ?? 0) + 1);
+      const who = f.who === 'x' ? p.x.entry_id : p.y.entry_id;
+      if (noGame) played.set(who, (played.get(who) ?? 0) + 1);
       forfeits.set(who, (forfeits.get(who) ?? 0) + 1);
-      if (cause) (causes.get(who) ?? causes.set(who, new Set()).get(who))!.add(cause);
+      if (f.cause) (causes.get(who) ?? causes.set(who, new Set()).get(who))!.add(f.cause);
     }
     return true;
   };
   const before = deps.beforeMatch;
-  const out = await runRound(matches, { play: deps.play, beforeMatch: before ? () => before(lastHeartbeat) : undefined, afterMatch: deps.afterMatch, log, onEnd, onPlayed: () => void progress.done++ });
+  // When side A does not load, side B is loaded alone in the same play, under the lock (D-123).
+  const bLoads = new Map<string, LoadAnswer | null>();
+  const specOf = new Map(matches.map((m) => [m.match, m.id]));
+  const loads = deps.loads;
+  const play: RoundOptions['play'] = loads
+    ? async (spec) => {
+        const r = await deps.play(spec);
+        if (r.kind === 'done' && r.outcome.kind === 'load-error' && r.outcome.side === 0) bLoads.set(specOf.get(spec) as string, await loads(spec, 1));
+        return r;
+      }
+    : deps.play;
+  // The matches voided once and still to be played again, counted in the round's matches left (R4.2-4 (3)).
+  const toReplay = new Set<string>();
+  progress.replays = 0;
+  const onPlayed = (id: string, isVoid: boolean) => {
+    progress.done++;
+    if (isVoid) {
+      toReplay.add(id);
+      progress.replays = (progress.replays ?? 0) + 1;
+    }
+  };
+  const out = await runRound(matches, { play, beforeMatch: before ? () => before(lastHeartbeat) : undefined, afterMatch: deps.afterMatch, log, onEnd, onPlayed });
   if (out.stopped) return fail('failed', refused !== null ? `the database refused a match (${refused}); the round reads as failed after 10 minutes` : 'the heavy-job lock was not had for 8 minutes; the round reads as failed after 10 minutes');
 
   // Rejections: by time (AC-46), by forfeiting every match it played (AC-52), and an entry with no bot to play.

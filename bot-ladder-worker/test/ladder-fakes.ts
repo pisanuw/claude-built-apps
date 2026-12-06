@@ -2,12 +2,14 @@
  * A stand-in player for the ladder's tests (M4): it decides each match from the two bots without playing it, so a
  * round of 36 or 60 matches takes milliseconds. A house bot's strength is fixed (Scout and counter 3, Turtler 2,
  * Rusher 1); a test bot says what it does in a comment: `// strength N`, `// forfeit fuel`, `// forfeit memory`,
- * `// load error`, `// big replay` (a replay over 100 KB, AC-88) or `// over the bound` (a tick past AC-46 (iii)'s
+ * `// load error`, `// no load on <map>` or `// no load as b` (it fails to load on that map, or as side B, only, as a
+ * bot that throws in onStart),
+ * `// big replay` (a replay over 100 KB, AC-88) or `// over the bound` (a tick past AC-46 (iii)'s
  * bound in every play: void, then rejected). The higher strength wins; equal strengths draw.
  */
 import type { BotSpec, MatchOutcome } from '../../bot-ladder/src/core/index.ts';
 import type { MatchSpec } from '../src/protocol.ts';
-import type { Player, PlayResult } from '../src/runner.ts';
+import type { Loader, Player, PlayResult } from '../src/runner.ts';
 import { stubPlay, ticks } from './stub.ts';
 
 const HOUSE: Record<string, number> = { rusher: 1, turtler: 2, scout: 3 };
@@ -15,8 +17,14 @@ const HOUSE: Record<string, number> = { rusher: 1, turtler: 2, scout: 3 };
 export const strength = (b: BotSpec): number => (b.house ? (HOUSE[b.house] ?? 0) : Number(/\/\/ strength (\d+)/.exec(b.source)?.[1] ?? 0));
 const says = (b: BotSpec, what: string) => b.source.includes(`// ${what}`);
 
+/** Whether the bot fails to load on the map (as the core would find it). */
+export const failsToLoad = (b: BotSpec, mapId: string, side: 0 | 1): boolean => says(b, 'load error') || says(b, `no load on ${mapId}`) || (side === 1 && says(b, 'no load as b'));
+
+/** The stand-in's loader: one side's bot alone, by the same rule as the matches. */
+export const fakeLoads: Loader = async (m, side) => (failsToLoad(side === 0 ? m.a : m.b, m.mapId, side) ? { ok: false, status: 'syntax' } : { ok: true });
+
 export function fakeOutcome(m: MatchSpec): MatchOutcome {
-  for (const [side, b] of [[0, m.a], [1, m.b]] as const) if (says(b, 'load error')) return { kind: 'load-error', side, status: 'syntax', error: { message: 'SyntaxError', line: 1 } } as MatchOutcome;
+  for (const [side, b] of [[0, m.a], [1, m.b]] as const) if (failsToLoad(b, m.mapId, side)) return { kind: 'load-error', side, status: 'syntax', error: { message: 'SyntaxError', line: 1 } } as MatchOutcome;
   const f = [m.a, m.b].map((b) => (says(b, 'forfeit fuel') ? 'fuel' : says(b, 'forfeit memory') ? 'memory' : null));
   let winner: 'a' | 'b' | 'draw';
   let forfeit: 'a' | 'b' | 'both' | null = null;

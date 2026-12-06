@@ -7,7 +7,7 @@
 import { Worker } from 'node:worker_threads';
 import type { MatchOutcome } from '../../bot-ladder/src/core/index.ts';
 import { TIME_RULES, type TimeRules } from './limits.ts';
-import { CLOCK, CLOCK_SLOTS, type MatchSpec, type ThreadRequest } from './protocol.ts';
+import { CLOCK, CLOCK_SLOTS, type LoadAnswer, type MatchSpec, type ThreadRequest } from './protocol.ts';
 import { Watch, type Side, type Stop } from './watch.ts';
 import { threadCpu, type CpuReader } from './cpu.ts';
 
@@ -22,6 +22,12 @@ export type PlayResult =
 
 /** Plays one match once. The runner's own is `threadPlayer`; tests give stubs (AC-46's stub sandboxes). */
 export type Player = (match: MatchSpec) => Promise<PlayResult>;
+
+/**
+ * Loads one side's bot of a match alone, as the match would (R4.2-3, D-123): whether it loads, or null when that is
+ * not known (the load was stopped by AC-46's rules, or the thread failed). The runner's own is `threadLoader`.
+ */
+export type Loader = (match: MatchSpec, side: 0 | 1) => Promise<LoadAnswer | null>;
 
 export interface ThreadOptions {
   rules?: TimeRules;
@@ -104,6 +110,17 @@ export function threadPlayer(opts: ThreadOptions = {}): Player {
       return { kind: 'done', outcome: r.answer as MatchOutcome, callMs: r.watch.callMs(t1), longestTickMs: [r.watch.longest[0], r.watch.longest[1]], longestTickCpuMs, wallMs: t1 - t0 };
     } catch (e) {
       return { kind: 'failed', message: e instanceof Error ? e.message : String(e) };
+    }
+  };
+}
+
+export function threadLoader(opts: ThreadOptions = {}): Loader {
+  return async (match, side) => {
+    try {
+      const r = await runThread((clock) => ({ kind: 'load', match, side, clock }), opts);
+      return 'stop' in r ? null : (r.answer as LoadAnswer);
+    } catch {
+      return null;
     }
   };
 }

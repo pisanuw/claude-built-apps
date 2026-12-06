@@ -44,11 +44,15 @@ describe('the database client', () => {
 
   it('R4.1-4: is_admin answered 401 or 403 (a token that is not a JWT, an expired session, the anon key) is "not an admin"; no answer or a 5xx still throws', async () => {
     let answer: () => Response = () => new Response('true');
-    const db = createDb({ url: 'https://db.example', anonKey: 'anon', fetch: (async () => answer()) as unknown as typeof fetch });
+    const said: string[] = [];
+    const db = createDb({ url: 'https://db.example', anonKey: 'anon', fetch: (async () => answer()) as unknown as typeof fetch, log: (l) => said.push(l) });
     answer = () => new Response(JSON.stringify({ code: 'PGRST301', message: 'JWSError JWSInvalidSignature' }), { status: 401 });
     expect(await db.isAdmin('garbage')).toBe(false);
     answer = () => new Response(JSON.stringify({ code: '42501', message: 'permission denied for function is_admin' }), { status: 403 });
     expect(await db.isAdmin('anon')).toBe(false);
+    expect(await db.isAdmin('admin.with.lost.grant')).toBe(false);
+    // R4.2-4 (1): the 401 is not logged; the 403 is, once.
+    expect(said).toEqual([expect.stringMatching(/is_admin answered 403 \(is_admin: permission denied for function is_admin\)/)]);
     // The nearest cases the old code got right: an admin's true, and an outage.
     answer = () => new Response('true');
     expect(await db.isAdmin('admin')).toBe(true);
