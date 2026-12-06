@@ -183,6 +183,38 @@ describe('Bot Ladder\'s mount in the image (Bot Ladder CR-16, AC-48)', () => {
     }
   });
 
+  it('(M4) every part the image takes is in the build filter, and the mount\'s tests and the rest of the page are not (Bot Ladder SPEC section 6)', () => {
+    const paths = filterList('paths');
+    const ignored = filterList('ignoredPaths');
+    const deploys = (p: string) => paths.some((g) => globMatch(g, p)) && !ignored.some((g) => globMatch(g, p));
+    for (const c of new Set(copies.filter((x) => x.startsWith('bot-ladder')))) {
+      const inside = c.endsWith('.json') ? c : `${c}/x.ts`;
+      expect(deploys(inside), inside).toBe(true);
+    }
+    for (const p of ['bot-ladder/src/core/engine.ts', 'bot-ladder/src/core/limits.json', 'bot-ladder/src/core/maps/ore-rush.json', 'bot-ladder/src/core/house/scout.ts', 'bot-ladder-worker/src/mount.ts', 'bot-ladder-worker/package-lock.json']) {
+      expect(existsSync(path.join(REPO, p)), p).toBe(true);
+      expect(deploys(p), p).toBe(true);
+    }
+    for (const p of ['bot-ladder-worker/test/ladder.test.ts', 'bot-ladder-worker/test/image/probe.ts', 'bot-ladder-worker/vitest.config.ts', 'bot-ladder/src/ui/app.ts', 'bot-ladder/src/worker/match.worker.ts', 'bot-ladder/test/house.test.ts', 'bot-ladder/e2e/walkthrough.spec.ts', 'bot-ladder/package.json', 'bot-ladder/deploy/target.yml', 'bot-ladder/supabase/migrations/0001_init.sql', 'bot-ladder/README.md', 'bot-ladder-worker/README.md']) {
+      expect(deploys(p), p).toBe(false);
+    }
+  });
+
+  it('(M4) the deploy sets the mount\'s database settings (public by design), leaves the dev origin unset, and generates the runner key once with render.generateEnv (the owner\'s yes, 2026-12-01, (b))', () => {
+    const t = read('backend-hub/deploy/target.yml');
+    const anon = (JSON.parse(read('platform/supabase.json')) as { anonKey: string }).anonKey;
+    expect(t).toMatch(/^ {2}BOT_LADDER_SUPABASE_URL: https:\/\/auth\.hintwise\.org$/m);
+    expect(t).toContain(`  BOT_LADDER_SUPABASE_ANON_KEY: ${anon}\n`);
+    expect(t).not.toMatch(/^\s+BOT_LADDER_DEV_ORIGIN:/m);
+    expect(t).not.toMatch(/^\s+-?\s*BOT_LADDER_RUNNER_KEY:/m);
+    const gen = /^ {2}generateEnv:\n((?: {4}(?:- .*|#.*)\n)+)/m.exec(t);
+    expect(gen).not.toBeNull();
+    expect(gen![1].split('\n').filter((l) => l.startsWith('    - ')).map((l) => l.slice(6))).toEqual(['COOKIE_SECRET', 'BOT_LADDER_RUNNER_KEY']);
+    // Not forwarded from a repository secret: no new GitHub secret is needed.
+    const pass = /^envPassthrough:\n((?: {2}- .*\n)+)/m.exec(t)![1];
+    expect(pass).not.toContain('BOT_LADDER');
+  });
+
   it('names the mount, and installs QuickJS at the page\'s pinned version where the mount and /app/bot-ladder/src/core find it', () => {
     const hub = stage(HUB, 'hub').join('\n');
     expect(hub).toMatch(/^ENV BOT_LADDER_MOUNT=\/app\/bot-ladder-worker\/src\/mount\.ts$/m);

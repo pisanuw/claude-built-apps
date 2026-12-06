@@ -220,9 +220,9 @@ export const MOUNTS = {
   'heard-as-check': 'mounted',
   /**
    * Bot Ladder's runner: the page's own sandbox (bot-ladder/src/core) in a worker thread, one match at a time
-   * under the lock for heavy jobs, from bot-ladder-worker/src/mount.ts. Its only route is
-   * /bot-ladder/api/health until milestone 4 adds the round routes; elsewhere a stand-in answers
-   * `sandbox: false`.
+   * under the lock for heavy jobs, from bot-ladder-worker/src/mount.ts. Its routes are
+   * /bot-ladder/api/health and, from its milestone 4, the admins' round routes; its scheduler plays
+   * due ladders on the hub's runner key. Elsewhere a stand-in answers `sandbox: false`.
    */
   'bot-ladder': 'mounted',
   /**
