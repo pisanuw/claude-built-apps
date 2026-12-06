@@ -779,3 +779,5 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-03 [code] Platform analytics: hw-events.js makes the path canonical before data-mask (one /, unreserved escapes decoded, any case, :id from an encoded slash on).
 2026-12-03 [code] Platform analytics, review fixes: data-mask read like the path, longest prefix first, %40 and accented names in idLike, events.ts cleanPath canonical too.
 2026-12-03 [code] bot-ladder day 3: milestone 1 live-accepted; milestone 2's fix after the ruling (1708872) and a second fix (09179c1) on #46, each failing its one diff check on a two-tab sign-in case, back to the owner; milestone 3 split, m3a (fuel charged for native built-ins, the sandbox factory in src/core) built in #49 at 000c3c2 and reviewed in three rounds, escalated to PManager on the completeness of the charge.
+
+2026-12-06 [code] Platform favicon: favicon-link.html percent-encodes the spaces in its data: address so the HTML validator accepts it (same icon); the new-app guide says to encode own icons too.
