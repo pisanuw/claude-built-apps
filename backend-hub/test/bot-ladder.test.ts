@@ -250,6 +250,38 @@ describe('AC-87: a round takes the heavy-job lock for one match at a time, with 
     expect(heavy.holder()).toBe('capture');
   });
 
+  it('R4.2-2: after a match (its 6 s rest pending), a free lock is taken however old the heartbeat; a held one is given up 8 minutes after the heartbeat, or once the rest is over', async () => {
+    const clock = virtualClock();
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    clock.advance(AFTER_START_MS);
+    const lock = new MatchLock(heavy, clock);
+    // The real sequence: a match, free(), then the next take with a heartbeat 8.5 minutes old.
+    expect(await lock.take()).toBe(true);
+    lock.free();
+    const t0 = clock.now();
+    expect(await lock.take(t0 - 8.5 * 60_000)).toBe(true);
+    expect(clock.now() - t0).toBe(AFTER_MATCH_MS);
+    lock.free();
+    // The nearest case the old code got right: a heartbeat 7.9 minutes old, the lock taken after the rest.
+    const t1 = clock.now();
+    expect(await lock.take(t1 - 7.9 * 60_000)).toBe(true);
+    expect(clock.now() - t1).toBe(AFTER_MATCH_MS);
+    lock.free();
+    // Another form: the lock held by a capture. With an old heartbeat it is asked for once the rest is over, and given up then.
+    const held = await heavy.acquire('capture');
+    if (!held.ok) throw new Error('not held');
+    const t2 = clock.now();
+    expect(await lock.take(t2 - 9 * 60_000)).toBe(false);
+    expect(clock.now() - t2).toBe(AFTER_MATCH_MS);
+    // With a fresh heartbeat it is given up 8 minutes after the heartbeat.
+    lock.free();
+    const t3 = clock.now();
+    expect(await lock.take(t3 - 60_000)).toBe(false);
+    expect(clock.now() - t3).toBe(GIVE_UP_MS - 60_000);
+    expect(heavy.holder()).toBe('capture');
+    held.release();
+  });
+
   it('R4.1-7: the 8 minutes count from the round\'s last heartbeat when given (S3-7), from the wait\'s start when not; a free lock is taken however old the heartbeat', async () => {
     const clock = virtualClock();
     const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);

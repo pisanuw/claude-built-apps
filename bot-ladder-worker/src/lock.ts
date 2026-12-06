@@ -57,10 +57,12 @@ export class MatchLock {
 
   /**
    * Takes the lock for one match; false after 8 minutes without it, counted from `from` when given (the round's last
-   * heartbeat, S3-7, R4.1-7), otherwise from now.
+   * heartbeat, S3-7, R4.1-7), otherwise from now. The runner's own rests pending at the call (after the hub's start,
+   * after the last match, after a busy answer) are always waited out and the lock asked for at least once: it gives
+   * up only when the lock was refused, or its rests moved on, past the deadline (R4.2-2, D-122).
    */
   async take(from?: number): Promise<boolean> {
-    const since = from ?? this.clock.now();
+    const deadline = Math.max((from ?? this.clock.now()) + GIVE_UP_MS, this.notBefore());
     for (;;) {
       const now = this.clock.now();
       const wait = this.notBefore() - now;
@@ -73,8 +75,9 @@ export class MatchLock {
         }
         if (got.ok) got.release();
       }
-      if (this.clock.now() - since >= GIVE_UP_MS) return false;
-      await this.clock.sleep(Math.min(Math.max(wait, RETRY_MS), GIVE_UP_MS - (this.clock.now() - since)));
+      const left = deadline - this.clock.now();
+      if (left <= 0) return false;
+      await this.clock.sleep(Math.min(Math.max(wait, RETRY_MS), left));
     }
   }
 
