@@ -2,6 +2,8 @@
  * Limits outside `rulesSha256` (AC-89, CR-1): they decide how much fuel a call spends, never what a replay holds,
  * since a replay holds commands and is never re-run through a bot. `src/core/limits.json`:
  * - `runOnUnits`: a call that ran this many units past its tick's fuel forfeits at once (R1.F1-1, D-50);
+ * - `ladder`: the hub's round cap (AC-50: a round of more matches plays a subset of the pairs) and the cross-ladder
+ *   budget (AC-86: ladder matches in a UTC day across all ladders), set in milestone 4 from AC-59's sample (AC-1);
  * - `nativeFuel`: what a native built-in is charged, in steps of an empty loop (about 12 ns each in Node at full
  *   CPU, 5,000 to a unit of fuel), for the work the interpreter's interrupt counter does not see (D-49, D-53):
  *   characters produced or read, character comparisons of a search, characters of JSON, items listed, bytes
@@ -12,6 +14,10 @@ import limitsJson from './limits.json' with { type: 'json' };
 export interface Limits {
   version: number;
   runOnUnits: number;
+  ladder: {
+    roundMatchCap: number;
+    dailyMatchBudget: number;
+  };
   nativeFuel: {
     charsPerStep: number;
     comparisonsPerStep: number;

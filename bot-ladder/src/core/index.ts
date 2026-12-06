@@ -12,6 +12,7 @@ export * from './limits.ts';
 export * from './maps/index.ts';
 export * from './match.ts';
 export * from './replay.ts';
+export * from './rating.ts';
 export * from './rules.ts';
 export * from './sandbox.ts';
 export * from './sha256.ts';

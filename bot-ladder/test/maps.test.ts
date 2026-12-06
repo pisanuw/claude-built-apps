@@ -20,14 +20,16 @@ function bfs(m: GameMap, from: Point): Int32Array {
   return dist;
 }
 
-describe('AC-23: Open field and Corridor', () => {
-  it('has the two maps of milestone 1, with the sizes of SPEC section 4', () => {
-    expect(MAP_IDS).toEqual(['open-field', 'corridor']);
+describe('AC-23: Open field and Corridor, and AC-84: Ore rush', () => {
+  it('has the two maps of milestone 1 and Ore rush (milestone 4, with the hub), with the sizes of SPEC section 4', () => {
+    expect(MAP_IDS).toEqual(['open-field', 'corridor', 'ore-rush']);
+    expect([getMap('ore-rush').width, getMap('ore-rush').height]).toEqual([32, 32]);
+    expect(getMap('ore-rush').name).toBe('Ore rush');
     expect([getMap('open-field').width, getMap('open-field').height]).toEqual([32, 32]);
     expect([getMap('corridor').width, getMap('corridor').height]).toEqual([40, 24]);
   });
 
-  for (const id of ['open-field', 'corridor']) {
+  for (const id of ['open-field', 'corridor', 'ore-rush']) {
     describe(id, () => {
       const m = getMap(id);
       const rot = (p: Point) => ({ x: m.width - 1 - p.x, y: m.height - 1 - p.y });
