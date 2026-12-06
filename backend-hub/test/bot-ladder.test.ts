@@ -105,6 +105,38 @@ describe('Bot Ladder\'s mount in the hub', () => {
     expect(seen).toEqual(['GET /api/health']);
   });
 
+  it('R4.1-2: a mount whose handler rejects is answered 500 and the hub goes on serving every app; one that rejects after answering is left as it is', async () => {
+    const errors: unknown[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void errors.push(a));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => void unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const botLadder: BotLadderMount = {
+        handle: async (req, res) => {
+          await Promise.resolve();
+          if (req.url === '/after') {
+            res.writeHead(202, { 'content-type': 'application/json' });
+            res.end('{}');
+          }
+          throw new URIError('URI malformed');
+        },
+      };
+      const base = await listen(createHub({ multStreak: fakeMultStreak(), botLadder }).app);
+      const r = await fetch(`${base}/bot-ladder/api/round/%E0`);
+      expect(r.status).toBe(500);
+      expect(await r.json()).toEqual({ error: 'Something went wrong on the hub.' });
+      expect((await fetch(`${base}/bot-ladder/after`)).status).toBe(202);
+      expect((await fetch(`${base}/mult-streak/api/health`)).status).toBe(200);
+      expect((await fetch(`${base}/api/health`)).status).toBe(200);
+      expect(unhandled).toEqual([]);
+      expect(errors.length).toBe(2);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      spy.mockRestore();
+    }
+  });
+
   it('loadBotLadder: no BOT_LADDER_MOUNT, a module that fails or has no startBotLadder: the stand-in, with one line', async () => {
     const heavy = new HeavyJobs();
     const warn = vi.fn();
@@ -216,5 +248,29 @@ describe('AC-87: a round takes the heavy-job lock for one match at a time, with 
     expect(await lock.take()).toBe(false);
     expect(clock.now() - t0).toBe(GIVE_UP_MS);
     expect(heavy.holder()).toBe('capture');
+  });
+
+  it('R4.1-7: the 8 minutes count from the round\'s last heartbeat when given (S3-7), from the wait\'s start when not; a free lock is taken however old the heartbeat', async () => {
+    const clock = virtualClock();
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    clock.advance(AFTER_START_MS);
+    const held = await heavy.acquire('capture');
+    if (!held.ok) throw new Error('not held');
+    const lock = new MatchLock(heavy, clock);
+    // The heartbeat was 3 minutes ago (a void match and a wait since): the round gives up 5 minutes from now.
+    const beat = clock.now() - 3 * 60_000;
+    const t0 = clock.now();
+    expect(await lock.take(beat)).toBe(false);
+    expect(clock.now() - t0).toBe(GIVE_UP_MS - 3 * 60_000);
+    expect(clock.now() - beat).toBe(GIVE_UP_MS);
+    // The nearest case the old code got right: no heartbeat given, the full 8 minutes from now.
+    const t1 = clock.now();
+    expect(await lock.take()).toBe(false);
+    expect(clock.now() - t1).toBe(GIVE_UP_MS);
+    // A heartbeat more than 8 minutes old: the lock, once free, is still taken at once.
+    held.release();
+    expect(await lock.take(clock.now() - 9 * 60_000)).toBe(true);
+    expect(heavy.holder()).toBe('bot-ladder');
+    lock.free();
   });
 });

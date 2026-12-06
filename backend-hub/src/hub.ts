@@ -370,8 +370,14 @@ export function createHub(deps: HubDeps = {}): Hub {
   // Bot Ladder's mount reads its own requests; it has no route that runs a submitted source (AC-44).
   const botLadder = deps.botLadder ?? null;
   hub.use(BOT_LADDER_PREFIX, (req, res) => {
-    if (botLadder) void botLadder.handle(req, res);
-    else botLadderStandIn(req, res);
+    if (!botLadder) return botLadderStandIn(req, res);
+    // A rejection from the mount is answered 500 here and logged, never left unhandled: Node would end the hub,
+    // and every app on it (Bot Ladder R4.1-2).
+    botLadder.handle(req, res).catch((e: unknown) => {
+      console.error(`bot-ladder: a request failed (${e instanceof Error ? e.message : String(e)})`.slice(0, 300));
+      if (!res.headersSent) res.status(500).json({ error: 'Something went wrong on the hub.' });
+      else if (!res.writableEnded) res.end();
+    });
   });
 
   // Standalone apps live elsewhere on purpose; send visitors to the real home.
