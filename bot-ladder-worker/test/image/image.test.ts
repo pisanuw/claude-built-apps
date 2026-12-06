@@ -147,8 +147,8 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
     console.log(`AC-59 memory: ${JSON.stringify(mem)}`);
     expect(mem.extraRssMb).toBeLessThanOrEqual(100);
     // S3-2 (Senior's open item for AC-59's memory): the container's memory after each match, against its idle value
-    // after the mount's self-test, is recorded, not asserted: three runs read 28.1, 33.6 and 28.2 MB above idle against
-    // its 30 MB, the highest during the 40-unit worst matches (D-109, for Manager).
+    // after the mount's self-test, is recorded, not asserted: four runs read 28.1, 33.6, 28.2 and 30.9 MB above idle
+    // against its 30 MB, the highest during the 40-unit worst matches (D-109, for Manager).
     expect(mem.highestReleaseOverIdleMb).not.toBeNull();
   }, 1_300_000);
 
