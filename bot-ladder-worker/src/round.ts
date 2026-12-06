@@ -30,6 +30,11 @@ export type MatchEnd =
   | { id: string; kind: 'failed'; message: string };
 
 export interface RoundOutcome {
+  /**
+   * Each match's final end, when the round has no `onEnd`. With an `onEnd` (a ladder's round, M4) the ends are handed
+   * to it and not kept: each holds its replay and final state, and a round of 300 would hold them all until its end
+   * (CR-21, D-119).
+   */
   ends: MatchEnd[];
   /** Entries rejected in this round, each with its reason. */
   rejected: Map<string, string>;
@@ -81,10 +86,13 @@ export async function runRound(matches: RoundMatch[], opts: RoundOptions): Promi
       opts.afterMatch?.();
     }
   };
-  // Each final end is kept and handed on; false from onEnd stops the round.
+  // Each final end is handed to onEnd, or kept when there is none (never both); false from onEnd stops the round.
   const end = async (e: MatchEnd): Promise<boolean> => {
-    ends.push(e);
-    return opts.onEnd ? (await opts.onEnd(e)) !== false : true;
+    if (!opts.onEnd) {
+      ends.push(e);
+      return true;
+    }
+    return (await opts.onEnd(e)) !== false;
   };
   for (const m of matches) {
     const r = await playOne(m);

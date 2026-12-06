@@ -2,6 +2,8 @@
  * AC-46's tests with stub sandboxes (CR-10's (ii) and CR-13's (iii) beside S3-4's (i)): the void, the replay at
  * the end of the round, and who is rejected after a second void. The plays run on a clock of their own.
  */
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { TIME_LIMIT_REASON, TIME_RULES } from '../src/limits.ts';
 import { rejectedBy, runRound, type RoundMatch } from '../src/round.ts';
@@ -176,5 +178,57 @@ describe('CR-17: AC-46 (iii) on the CPU time of the bot\'s own thread, the wall 
     expect((await round([bound, ticks(1000, 50, 50)])).out.rejected.size).toBe(0);
     const boundB: Call[] = [...ticks(5, 2, 2), [1, 'tick', 400]];
     expect((await round([boundB, ticks(1000, 90, 30)])).out.rejected.size).toBe(0);
+  });
+});
+
+describe('CR-21 (D-119): a round with onEnd keeps no match\'s end', () => {
+  /** The engine's collector, for a test that a dropped replay is freed. */
+  const collect = (() => {
+    setFlagsFromString('--expose-gc');
+    return runInNewContext('gc') as () => void;
+  })();
+  const tick = () => new Promise<void>((r) => setImmediate(r));
+  const matches = (n: number): RoundMatch[] => Array.from({ length: n }, (_, i) => ({ ...MATCH, id: `m${i}` }));
+
+  it('hands each end to onEnd and keeps none: the earlier matches\' replays are freed while the round still runs', async () => {
+    const refs: WeakRef<object>[] = [];
+    const play = (async () => {
+      await tick();
+      // A replay of about 1 MB, as a long match's is.
+      const outcome = { kind: 'replay', replay: { ticks: Array.from({ length: 30_000 }, (_, t) => [t, 'move']), result: { winner: 'a' } }, final: { units: new Array(1000).fill(0) } };
+      refs.push(new WeakRef(outcome));
+      return { kind: 'done', outcome, callMs: [1, 1], longestTickMs: [1, 1], longestTickCpuMs: [1, 1], wallMs: 2 };
+    }) as unknown as Parameters<typeof runRound>[1]['play'];
+    let seen = 0;
+    let freedMidway = -1;
+    const out = await runRound(matches(12), {
+      play,
+      onEnd: async () => {
+        seen++;
+        if (seen === 10) {
+          await tick();
+          collect();
+          freedMidway = refs.slice(0, 9).filter((r) => r.deref() === undefined).length;
+        }
+      },
+    });
+    expect(seen).toBe(12);
+    expect(out).toMatchObject({ ends: [], stopped: false });
+    // The first 9 matches' outcomes are gone by the 10th match's end.
+    expect(freedMidway).toBe(9);
+  });
+
+  it('the nearest case the old code got right: with no onEnd (the mount\'s askRound) every end is kept and returned', async () => {
+    const out = await runRound(matches(3), { play: scripted([ticks(3, 1, 1)]) });
+    expect(out.ends.map((e) => [e.id, e.kind])).toEqual([['m0', 'result'], ['m1', 'result'], ['m2', 'result']]);
+  });
+
+  it('another form: a void match\'s end goes to onEnd after its second play, and is not kept either', async () => {
+    const got: string[] = [];
+    const over: Call[] = [...ticks(5, 2, 2), [0, 'tick', 400]];
+    const out = await runRound(matches(2), { play: scripted([ticks(3, 1, 1), over, over]), onEnd: async (e) => void got.push(`${e.id} ${e.kind}`) });
+    expect(got).toEqual(['m0 result', 'm1 void']);
+    expect(out.ends).toEqual([]);
+    expect(out.rejected.get('A')).toBe(TIME_LIMIT_REASON);
   });
 });
