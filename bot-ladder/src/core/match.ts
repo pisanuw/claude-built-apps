@@ -7,6 +7,7 @@ import type { QuickJSWASMModule } from 'quickjs-emscripten-core';
 import { forfeit, forfeitBoth, newGame, SIDE_NAMES, stateHash, step, type GameState, type Side } from './engine.ts';
 import { RULES } from './rules.ts';
 import { rulesSha256, type MatchResult, type Replay, type ReplayTick } from './replay.ts';
+import { LIMITS } from './limits.ts';
 import { BotSandbox, RULE_LIMITS, type BotError, type CallResult, type LoadFailure, type QuickJSFactory, type SandboxLimits } from './sandbox.ts';
 import { sha256 } from './sha256.ts';
 import { buildView, startInfo } from './view.ts';
@@ -60,6 +61,7 @@ export function playMatchWith(qa: QuickJSWASMModule, qb: QuickJSWASMModule, opts
     const logs: [number, 'a' | 'b', string][] = [];
     const errors: [number, 'a' | 'b', string, number | null][] = [];
     const overBudget: [number, number] = [0, 0];
+    const fuelPerTick = (opts.limits ?? RULE_LIMITS).fuelPerTick;
     const errorCount: [number, number] = [0, 0];
     while (!state.result) {
       const order: Side[] = state.tick % 2 === 0 ? [0, 1] : [1, 0];
@@ -74,6 +76,8 @@ export function playMatchWith(qa: QuickJSWASMModule, qb: QuickJSWASMModule, opts
         else if (r.status === 'fuel') {
           overBudget[side]++;
           if (overBudget[side] >= RULES.overBudgetForfeitTicks) forfeits[side] = 'fuel';
+          // A call that ran on far past its fuel (a stop swallowed by frame after frame) forfeits at once (R1.F1-1, D-50).
+          else if (r.fuel > fuelPerTick + LIMITS.runOnUnits) forfeits[side] = 'fuel';
         } else if (r.status === 'memory') forfeits[side] = 'memory';
         else {
           errorCount[side]++;

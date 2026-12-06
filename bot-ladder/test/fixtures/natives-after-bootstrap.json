@@ -1,0 +1,443 @@
+{
+ "about": "Every native function a bot can reach after the bootstrap (test/m3-core.test.ts walks globalThis, every value and accessor, their prototypes, and the prototypes reached only through an instance), each on one list with the reason it needs no charge. A native function on no list fails the test (R3a.1-1, D-53). Paths are the walk's first name for each function. \"engine\" is the second list (R3a.2-1): where the engine itself calls an intrinsic that no walk reaches, and how the bootstrap keeps that call from doing work no charge sees; each names rows of test/m3-core.test.ts that must end \"fuel\". It is read from QuickJS's own calls of an intrinsic (ctx->regexp_ctor, the built-in exec, js_object_toString, and the species defaults), not found by a walk.",
+ "lists": {
+  "bootstrap": {
+   "means": "the bootstrap's own JavaScript behind a native-looking face",
+   "groups": [
+    {
+     "why": "The bootstrap's own wrapper, made by bind so that it has no prototype property, as the language's Proxy has none: new reaches its JavaScript, which charges a key list (R3a.1-1).",
+     "paths": [
+      "globalThis.Proxy"
+     ]
+    }
+   ]
+  },
+  "stepped": {
+   "means": "work in steps the interrupt counter sees (a call, or the bot's own code)",
+   "groups": [
+    {
+     "why": "Steps an iterator by calls of its next method (and a callback), each call a poll of the interrupt counter: measured, 10 units for 100,000 steps of a native next (drop), so a long loop is stopped by the fuel.",
+     "paths": [
+      "%IteratorConcat%.__proto__.next",
+      "%IteratorConcat%.__proto__.return",
+      "%IteratorHelper%.__proto__.next",
+      "%IteratorHelper%.__proto__.return",
+      "%WrapForValidIterator%.__proto__.next",
+      "%WrapForValidIterator%.__proto__.return",
+      "globalThis.Iterator.concat",
+      "globalThis.Iterator.from",
+      "globalThis.Iterator.prototype.drop",
+      "globalThis.Iterator.prototype.every",
+      "globalThis.Iterator.prototype.filter",
+      "globalThis.Iterator.prototype.find",
+      "globalThis.Iterator.prototype.flatMap",
+      "globalThis.Iterator.prototype.forEach",
+      "globalThis.Iterator.prototype.map",
+      "globalThis.Iterator.prototype.reduce",
+      "globalThis.Iterator.prototype.some",
+      "globalThis.Iterator.prototype.take",
+      "globalThis.Iterator.prototype.toArray",
+      "globalThis.Map",
+      "globalThis.Map.groupBy",
+      "globalThis.Math.sumPrecise",
+      "globalThis.Object.fromEntries",
+      "globalThis.Object.groupBy",
+      "globalThis.Set",
+      "globalThis.Set.groupBy",
+      "globalThis.WeakMap",
+      "globalThis.WeakSet"
+     ]
+    },
+    {
+     "why": "Runs the bot's own generator body, which the interrupt counter sees.",
+     "paths": [
+      "%Generator%.__proto__.__proto__.next",
+      "%Generator%.__proto__.__proto__.return",
+      "%Generator%.__proto__.__proto__.throw"
+     ]
+    }
+   ]
+  },
+  "arguments": {
+   "means": "work over the call's own argument list",
+   "groups": [
+    {
+     "why": "Works over its own arguments, a list the bot's code or the bootstrap's fueled apply built (and turns each into a number, CR-10).",
+     "paths": [
+      "globalThis.Array",
+      "globalThis.Array.of",
+      "globalThis.Array.prototype.push",
+      "globalThis.Error.__proto__.call",
+      "globalThis.Math.hypot",
+      "globalThis.Math.max",
+      "globalThis.Math.min"
+     ]
+    }
+   ]
+  },
+  "bounded": {
+   "means": "constant work, or bounded by a small constant",
+   "groups": [
+    {
+     "why": "Constant work, or work bounded by a small constant (after a number coercion, CR-10, where it takes a number).",
+     "paths": [
+      "%Revocable%.revoke",
+      "globalThis.Array.[Symbol.species]<get>",
+      "globalThis.Array.prototype.at",
+      "globalThis.Array.prototype.entries",
+      "globalThis.Array.prototype.keys",
+      "globalThis.Array.prototype.pop",
+      "globalThis.Array.prototype.values",
+      "globalThis.ArrayBuffer.isView",
+      "globalThis.ArrayBuffer.prototype.byteLength<get>",
+      "globalThis.ArrayBuffer.prototype.detached<get>",
+      "globalThis.ArrayBuffer.prototype.maxByteLength<get>",
+      "globalThis.ArrayBuffer.prototype.resizable<get>",
+      "globalThis.Boolean",
+      "globalThis.Boolean.prototype.toString",
+      "globalThis.Boolean.prototype.valueOf",
+      "globalThis.DataView",
+      "globalThis.DataView.prototype.buffer<get>",
+      "globalThis.DataView.prototype.byteLength<get>",
+      "globalThis.DataView.prototype.byteOffset<get>",
+      "globalThis.DataView.prototype.getFloat16",
+      "globalThis.DataView.prototype.getFloat32",
+      "globalThis.DataView.prototype.getFloat64",
+      "globalThis.DataView.prototype.getInt16",
+      "globalThis.DataView.prototype.getInt32",
+      "globalThis.DataView.prototype.getInt8",
+      "globalThis.DataView.prototype.getUint16",
+      "globalThis.DataView.prototype.getUint32",
+      "globalThis.DataView.prototype.getUint8",
+      "globalThis.DataView.prototype.setFloat16",
+      "globalThis.DataView.prototype.setFloat32",
+      "globalThis.DataView.prototype.setFloat64",
+      "globalThis.DataView.prototype.setInt16",
+      "globalThis.DataView.prototype.setInt32",
+      "globalThis.DataView.prototype.setInt8",
+      "globalThis.DataView.prototype.setUint16",
+      "globalThis.DataView.prototype.setUint32",
+      "globalThis.DataView.prototype.setUint8",
+      "globalThis.Date.UTC",
+      "globalThis.Date.prototype.[Symbol.toPrimitive]",
+      "globalThis.Date.prototype.getDate",
+      "globalThis.Date.prototype.getDay",
+      "globalThis.Date.prototype.getFullYear",
+      "globalThis.Date.prototype.getHours",
+      "globalThis.Date.prototype.getMilliseconds",
+      "globalThis.Date.prototype.getMinutes",
+      "globalThis.Date.prototype.getMonth",
+      "globalThis.Date.prototype.getSeconds",
+      "globalThis.Date.prototype.getTime",
+      "globalThis.Date.prototype.setDate",
+      "globalThis.Date.prototype.setFullYear",
+      "globalThis.Date.prototype.setHours",
+      "globalThis.Date.prototype.setMilliseconds",
+      "globalThis.Date.prototype.setMinutes",
+      "globalThis.Date.prototype.setMonth",
+      "globalThis.Date.prototype.setSeconds",
+      "globalThis.Date.prototype.setTime",
+      "globalThis.Date.prototype.valueOf",
+      "globalThis.Error.__proto__",
+      "globalThis.Error.__proto__.caller<get>",
+      "globalThis.Error.__proto__.columnNumber<get>",
+      "globalThis.Error.__proto__.fileName<get>",
+      "globalThis.Error.__proto__.lineNumber<get>",
+      "globalThis.Error.isError",
+      "globalThis.Iterator",
+      "globalThis.Iterator.prototype.[Symbol.iterator]",
+      "globalThis.Iterator.prototype.[Symbol.toStringTag]<get>",
+      "globalThis.Iterator.prototype.[Symbol.toStringTag]<set>",
+      "globalThis.Iterator.prototype.constructor<get>",
+      "globalThis.Map.[Symbol.species]<get>",
+      "globalThis.Map.prototype.entries",
+      "globalThis.Map.prototype.keys",
+      "globalThis.Map.prototype.size<get>",
+      "globalThis.Map.prototype.values",
+      "globalThis.Math.abs",
+      "globalThis.Math.acos",
+      "globalThis.Math.acosh",
+      "globalThis.Math.asin",
+      "globalThis.Math.asinh",
+      "globalThis.Math.atan",
+      "globalThis.Math.atan2",
+      "globalThis.Math.atanh",
+      "globalThis.Math.cbrt",
+      "globalThis.Math.ceil",
+      "globalThis.Math.clz32",
+      "globalThis.Math.cos",
+      "globalThis.Math.cosh",
+      "globalThis.Math.exp",
+      "globalThis.Math.expm1",
+      "globalThis.Math.f16round",
+      "globalThis.Math.floor",
+      "globalThis.Math.fround",
+      "globalThis.Math.imul",
+      "globalThis.Math.log",
+      "globalThis.Math.log10",
+      "globalThis.Math.log1p",
+      "globalThis.Math.log2",
+      "globalThis.Math.pow",
+      "globalThis.Math.round",
+      "globalThis.Math.sign",
+      "globalThis.Math.sin",
+      "globalThis.Math.sinh",
+      "globalThis.Math.sqrt",
+      "globalThis.Math.tan",
+      "globalThis.Math.tanh",
+      "globalThis.Math.trunc",
+      "globalThis.Number.isFinite",
+      "globalThis.Number.isInteger",
+      "globalThis.Number.isNaN",
+      "globalThis.Number.isSafeInteger",
+      "globalThis.Number.prototype.valueOf",
+      "globalThis.Object",
+      "globalThis.Object.getPrototypeOf",
+      "globalThis.Object.isExtensible",
+      "globalThis.Reflect.getPrototypeOf",
+      "globalThis.Reflect.isExtensible",
+      "globalThis.RegExp.prototype.dotAll<get>",
+      "globalThis.RegExp.prototype.flags<get>",
+      "globalThis.RegExp.prototype.global<get>",
+      "globalThis.RegExp.prototype.hasIndices<get>",
+      "globalThis.RegExp.prototype.ignoreCase<get>",
+      "globalThis.RegExp.prototype.multiline<get>",
+      "globalThis.RegExp.prototype.sticky<get>",
+      "globalThis.RegExp.prototype.unicode<get>",
+      "globalThis.RegExp.prototype.unicodeSets<get>",
+      "globalThis.Set.[Symbol.species]<get>",
+      "globalThis.Set.prototype.entries",
+      "globalThis.Set.prototype.size<get>",
+      "globalThis.Set.prototype.values",
+      "globalThis.SharedArrayBuffer.prototype.byteLength<get>",
+      "globalThis.SharedArrayBuffer.prototype.growable<get>",
+      "globalThis.SharedArrayBuffer.prototype.maxByteLength<get>",
+      "globalThis.String.prototype.toString",
+      "globalThis.String.prototype.valueOf",
+      "globalThis.Symbol.keyFor",
+      "globalThis.Symbol.prototype.[Symbol.toPrimitive]",
+      "globalThis.Symbol.prototype.description<get>",
+      "globalThis.Symbol.prototype.valueOf",
+      "globalThis.Uint8ClampedArray.__proto__",
+      "globalThis.Uint8ClampedArray.__proto__.[Symbol.species]<get>",
+      "globalThis.Uint8ClampedArray.prototype.__proto__.[Symbol.toStringTag]<get>",
+      "globalThis.Uint8ClampedArray.prototype.__proto__.at",
+      "globalThis.Uint8ClampedArray.prototype.__proto__.buffer<get>",
+      "globalThis.Uint8ClampedArray.prototype.__proto__.byteLength<get>",
+      "globalThis.Uint8ClampedArray.prototype.__proto__.byteOffset<get>",
+      "globalThis.Uint8ClampedArray.prototype.__proto__.entries",
+      "globalThis.Uint8ClampedArray.prototype.__proto__.keys",
+      "globalThis.Uint8ClampedArray.prototype.__proto__.length<get>",
+      "globalThis.Uint8ClampedArray.prototype.__proto__.subarray",
+      "globalThis.Uint8ClampedArray.prototype.__proto__.values",
+      "globalThis.WeakMap.prototype.delete",
+      "globalThis.WeakMap.prototype.get",
+      "globalThis.WeakMap.prototype.getOrInsert",
+      "globalThis.WeakMap.prototype.getOrInsertComputed",
+      "globalThis.WeakMap.prototype.has",
+      "globalThis.WeakMap.prototype.set",
+      "globalThis.WeakSet.prototype.add",
+      "globalThis.WeakSet.prototype.delete",
+      "globalThis.WeakSet.prototype.has",
+      "globalThis.__proto__.__proto__<get>",
+      "globalThis.__proto__.toLocaleString",
+      "globalThis.__proto__.valueOf"
+     ]
+    },
+    {
+     "why": "One key defined, read or deleted on one object (a length made shorter frees what fueled code made, each element once; a long text key is made an atom, as o[s] does, CR-10; a Proxy's trap is the bot's own code).",
+     "paths": [
+      "globalThis.Object.defineProperty",
+      "globalThis.Object.getOwnPropertyDescriptor",
+      "globalThis.Reflect.defineProperty",
+      "globalThis.Reflect.deleteProperty",
+      "globalThis.Reflect.get",
+      "globalThis.Reflect.getOwnPropertyDescriptor",
+      "globalThis.Reflect.has",
+      "globalThis.Reflect.set",
+      "globalThis.__proto__.__defineGetter__",
+      "globalThis.__proto__.__defineSetter__"
+     ]
+    },
+    {
+     "why": "Once for each object: a fast array is made ordinary when it stops being extensible.",
+     "paths": [
+      "globalThis.Object.preventExtensions",
+      "globalThis.Reflect.preventExtensions"
+     ]
+    },
+    {
+     "why": "Bounded output: a number written in at most about 1,100 characters, or a date in a fixed format.",
+     "paths": [
+      "globalThis.Date.prototype.toISOString",
+      "globalThis.Date.prototype.toJSON",
+      "globalThis.Date.prototype.toString",
+      "globalThis.Number.prototype.toExponential",
+      "globalThis.Number.prototype.toFixed",
+      "globalThis.Number.prototype.toLocaleString",
+      "globalThis.Number.prototype.toPrecision",
+      "globalThis.Number.prototype.toString"
+     ]
+    },
+    {
+     "why": "Frees what the bot's own fueled calls added, each entry once.",
+     "paths": [
+      "globalThis.Map.prototype.clear",
+      "globalThis.Set.prototype.clear"
+     ]
+    }
+   ]
+  },
+  "CR-10": {
+   "means": "the same work as an operator, which no wrapper can charge: CR-10's time rule on the hub covers it (D-53)",
+   "groups": [
+    {
+     "why": "A backtrace from every frame, as a throw in the engine builds one, with each frame's function name copied into it (R3a.2-4 (2): a frame whose function has a 1 MB name copies 1 MB), and the message turned into text (R1.F1-3; 0.45 us a frame of a short name). The operator null.x, caught, builds the same backtrace.",
+     "paths": [
+      "globalThis.Error",
+      "globalThis.EvalError",
+      "globalThis.InternalError",
+      "globalThis.RangeError",
+      "globalThis.ReferenceError",
+      "globalThis.SyntaxError",
+      "globalThis.TypeError",
+      "globalThis.URIError"
+     ]
+    },
+    {
+     "why": "A backtrace, as a throw builds one, and the errors listed by calls of next, each a poll of the interrupt counter.",
+     "paths": [
+      "globalThis.AggregateError"
+     ]
+    },
+    {
+     "why": "A text turned into a number: the same work as the unary + operator (Manager's exception for number coercion; Math's functions do it too, and are listed under constant work).",
+     "paths": [
+      "globalThis.Number",
+      "globalThis.isFinite",
+      "globalThis.isNaN",
+      "globalThis.parseFloat",
+      "globalThis.parseInt"
+     ]
+    },
+    {
+     "why": "A prototype chain walked, as instanceof and a property read walk it (and a key made an atom).",
+     "paths": [
+      "globalThis.Error.__proto__.[Symbol.hasInstance]",
+      "globalThis.Object.setPrototypeOf",
+      "globalThis.Reflect.setPrototypeOf",
+      "globalThis.__proto__.__lookupGetter__",
+      "globalThis.__proto__.__lookupSetter__",
+      "globalThis.__proto__.__proto__<set>",
+      "globalThis.__proto__.isPrototypeOf"
+     ]
+    },
+    {
+     "why": "A string key hashed or compared whole: the same work as === on that string (1 MB: about 1 ms a call, as === on two 1 MB strings takes 0.4 to 0.5 ms).",
+     "paths": [
+      "globalThis.Map.prototype.delete",
+      "globalThis.Map.prototype.get",
+      "globalThis.Map.prototype.getOrInsert",
+      "globalThis.Map.prototype.getOrInsertComputed",
+      "globalThis.Map.prototype.has",
+      "globalThis.Map.prototype.set",
+      "globalThis.Object.is",
+      "globalThis.Set.prototype.add",
+      "globalThis.Set.prototype.delete",
+      "globalThis.Set.prototype.has"
+     ]
+    },
+    {
+     "why": "A key made an atom: the same work as o[s], once for each string value (Symbol.for, hasOwn, hasOwnProperty, propertyIsEnumerable).",
+     "paths": [
+      "globalThis.Object.hasOwn",
+      "globalThis.Symbol.for",
+      "globalThis.__proto__.hasOwnProperty",
+      "globalThis.__proto__.propertyIsEnumerable"
+     ]
+    },
+    {
+     "why": "A rope that + made is flattened on the first read of a character: the + operator's deferred work; otherwise constant.",
+     "paths": [
+      "globalThis.String.prototype.[Symbol.iterator]",
+      "globalThis.String.prototype.at",
+      "globalThis.String.prototype.charAt",
+      "globalThis.String.prototype.charCodeAt",
+      "globalThis.String.prototype.codePointAt"
+     ]
+    }
+   ]
+  }
+ },
+ "engine": [
+  {
+   "intrinsic": "%RegExp%, SpeciesConstructor's default",
+   "by": "RegExp.prototype[Symbol.split] and [Symbol.matchAll], when constructor is undefined, has no species, or the species is undefined",
+   "how": "Both are written in JavaScript (D-61): the species is read there, once each, and its default is RegExp as a bot sees it, which charges the compile of the pattern and the flags.",
+   "rows": [
+    "matchAll with no constructor",
+    "split with no constructor",
+    "a text split by a RegExp with no constructor",
+    "split with RegExp.prototype.constructor deleted",
+    "split with RegExp[Symbol.species] undefined"
+   ]
+  },
+  {
+   "intrinsic": "RegExpBuiltinExec, the built-in exec",
+   "by": "RegExpExec, when an object's exec is not callable: test, [Symbol.search], [Symbol.match], [Symbol.replace], [Symbol.split] and the RegExp String Iterator's next",
+   "how": "All of them are written in JavaScript over a RegExpExec of the bootstrap's, which falls back to the charged exec.",
+   "rows": [
+    "test with exec not callable",
+    "search with exec not callable",
+    "match with exec not callable",
+    "replace with exec not callable",
+    "split with RegExp.prototype.exec not callable",
+    "matchAll with RegExp.prototype.exec not callable"
+   ]
+  },
+  {
+   "intrinsic": "%Object.prototype.toString%",
+   "by": "Array.prototype.toString (and %TypedArray%.prototype.toString, the same function), when join is not callable",
+   "how": "Written in JavaScript: it calls the charged Object.prototype.toString.",
+   "rows": [
+    "Array.prototype.toString with no join (the fallback)",
+    "Array.prototype.toString with join not callable",
+    "%TypedArray%.prototype.toString with join not callable"
+   ]
+  },
+  {
+   "intrinsic": "%ArrayBuffer%, the species default",
+   "by": "ArrayBuffer.prototype.slice (and SharedArrayBuffer's), when the species is undefined",
+   "how": "The bytes copied are known from the numbers, and charged before the call, whatever constructor makes the new buffer.",
+   "rows": [
+    "ArrayBuffer.prototype.slice with no constructor"
+   ]
+  },
+  {
+   "intrinsic": "the typed array constructors, TypedArraySpeciesCreate's default",
+   "by": "%TypedArray%.prototype.slice, filter, map and subarray",
+   "how": "Each wrapper spends for the most elements it can walk before the call, and slice and filter for converting each too (another element type); subarray copies nothing.",
+   "rows": [
+    "a typed array's slice, filter and map with no constructor",
+    "slice to another element type, a species (one call)"
+   ]
+  },
+  {
+   "intrinsic": "%Array%, ArraySpeciesCreate's default",
+   "by": "Array.prototype's methods that make an array",
+   "how": "They are JavaScript (bootstrap-arrays.ts, D-23): every element is a step of fuel.",
+   "rows": [
+    "an array's slice with no constructor"
+   ]
+  },
+  {
+   "intrinsic": "IsArray through a chain of Proxies",
+   "by": "Array.isArray, Object.prototype.toString and JSON.stringify",
+   "how": "The Proxy constructor records each chain's length; Array.isArray and Object.prototype.toString are wrapped, and the bootstrap's own IsArray, which JSON's visitor uses, charge it before.",
+   "rows": [
+    "Array.isArray of a chain of 1,000 Proxies",
+    "Object.prototype.toString of the chain"
+   ]
+  }
+ ]
+}

@@ -121,7 +121,8 @@ describe('AC-6: the replay format', () => {
 
 describe('code review, milestone 1, round 1', () => {
   const looper = bot('function onTick() { for (;;) {} }', 'Looper');
-  const hog = bot('var k = []; function onTick(view) { if (view.tick === 99) for (;;) k.push(new ArrayBuffer(1 << 20)); }', 'Hog');
+  // Strings, flattened natively, which no charge reaches (CR-10); a buffer is charged by its bytes since R3a.1-1.
+  const hog = bot('var k = [], s = "x"; for (var i = 0; i < 18; i++) s = s + s; s.charCodeAt(0); function onTick(view) { if (view.tick === 99) for (;;) { var t = s + k.length; t.charCodeAt(0); k.push(t); } }', 'Hog');
 
   it('R1.1-12: two bots that reach the 100th over-budget tick together draw, whichever is called first', async () => {
     const r = await replayOf(looper, { ...looper, name: 'Looper 2' });

@@ -5,7 +5,8 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import type { QuickJSFactory } from '../core/sandbox.ts';
-import { quickjsFactory } from './quickjs-factory.ts';
+import variant from '@jitl/quickjs-wasmfile-release-sync';
+import { createSandbox } from '../core/create-sandbox.ts';
 
 let compiled: Promise<WebAssembly.Module> | null = null;
 
@@ -15,5 +16,5 @@ function compile(): Promise<WebAssembly.Module> {
 }
 
 export function quickjsForNode(maxBytes?: number): QuickJSFactory {
-  return quickjsFactory(compile, maxBytes);
+  return createSandbox({ variant, compiled: compile }, maxBytes);
 }

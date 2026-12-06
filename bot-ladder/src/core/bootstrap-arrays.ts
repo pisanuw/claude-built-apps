@@ -16,29 +16,29 @@
  * captured before the bot's code ran: nothing here reads a global or a
  * prototype method the bot could replace.
  */
-export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj, Str, mfloor, symSpecies, symSpreadable) {
+export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj, Str, mfloor, symSpecies, symSpreadable, TypeErr, RangeErr) {
   'use strict';
   var MAX = 9007199254740991;
-  function toObj(v) { if (v === null || v === undefined) throw new TypeError('Array.prototype method called on null or undefined'); return Obj(v); }
+  function toObj(v) { if (v === null || v === undefined) throw new TypeErr('Array.prototype method called on null or undefined'); return Obj(v); }
   function toInt(v) { var n = +v; if (n !== n || n === 0) return 0; if (n === Infinity || n === -Infinity) return n; return n < 0 ? -mfloor(-n) : mfloor(n); }
   function toLen(v) { var n = toInt(v); return n <= 0 ? 0 : n > MAX ? MAX : n; }
   function lenOf(o) { return toLen(o.length); }
   function rel(v, len) { var n = toInt(v); if (n === -Infinity) return 0; if (n < 0) return len + n < 0 ? 0 : len + n; return n < len ? n : len; }
-  function toStr(v) { if (typeof v === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string'); return Str(v); }
-  function callable(f) { if (typeof f !== 'function') throw new TypeError(Str(typeof f) + ' is not a function'); return f; }
+  function toStr(v) { if (typeof v === 'symbol') throw new TypeErr('Cannot convert a Symbol value to a string'); return Str(v); }
+  function callable(f) { if (typeof f !== 'function') throw new TypeErr(Str(typeof f) + ' is not a function'); return f; }
   // One descriptor for every element defined, with no prototype (a bot's Object.prototype.get cannot turn it into an accessor).
   // map and filter set D.value and call defProp inline: a call of put is one more step of fuel an element.
   var D = Obj.create(null); D.writable = true; D.enumerable = true; D.configurable = true;
   /** The callback with its thisArg, chosen once a call: a test inside the loop would be one more step of fuel an element. */
   function bound(cb, t) { return t === undefined ? cb : function (a, b, c) { return rapply(cb, t, [a, b, c]); }; }
   function put(A, k, v) { D.value = v; defProp(A, k, D); D.value = undefined; }
-  function arrayCreate(n) { if (n > 4294967295) throw new RangeError('Invalid array length'); return new ArrayC(n); }
+  function arrayCreate(n) { if (n > 4294967295) throw new RangeErr('Invalid array length'); return new ArrayC(n); }
   function speciesCreate(O, n) {
     if (!isArr(O)) return arrayCreate(n);
     var C = O.constructor;
     if (C !== null && (typeof C === 'object' || typeof C === 'function')) { C = C[symSpecies]; if (C === null) C = undefined; }
     if (C === undefined) return arrayCreate(n);
-    if (typeof C !== 'function') throw new TypeError('The species of an array is not a constructor');
+    if (typeof C !== 'function') throw new TypeErr('The species of an array is not a constructor');
     return new C(n);
   }
   function setLength(A, n) { A.length = n; }
@@ -49,7 +49,7 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
       var el = source[i];
       if (mapper) el = thisArg === undefined ? mapper(el, i, source) : rapply(mapper, thisArg, [el, i, source]);
       if (depth > 0 && isArr(el)) t = flatten(target, el, lenOf(el), t, depth - 1);
-      else { if (t >= MAX) throw new TypeError('The array is too long'); put(target, t, el); t++; }
+      else { if (t >= MAX) throw new TypeErr('The array is too long'); put(target, t, el); t++; }
     }
     return t;
   }
@@ -197,7 +197,7 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
       if (arguments.length > 1) acc = arguments[1];
       else {
         for (; k < len && !(k in O); k++) {}
-        if (k >= len) throw new TypeError('Reduce of empty array with no initial value');
+        if (k >= len) throw new TypeErr('Reduce of empty array with no initial value');
         acc = O[k++];
       }
       for (; k < len; k++) if (k in O) acc = cb(acc, O[k], k, O);
@@ -209,7 +209,7 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
       if (arguments.length > 1) acc = arguments[1];
       else {
         for (; k >= 0 && !(k in O); k--) {}
-        if (k < 0) throw new TypeError('Reduce of empty array with no initial value');
+        if (k < 0) throw new TypeErr('Reduce of empty array with no initial value');
         acc = O[k--];
       }
       for (; k >= 0; k--) if (k in O) acc = cb(acc, O[k], k, O);
@@ -227,7 +227,7 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
       if (arguments.length === 0) dc = 0;
       else if (arguments.length === 1) dc = len - s;
       else { dc = toInt(deleteCount); dc = dc < 0 ? 0 : dc > len - s ? len - s : dc; }
-      if (len + items - dc > MAX) throw new TypeError('The array would be too long');
+      if (len + items - dc > MAX) throw new TypeErr('The array would be too long');
       var A = speciesCreate(O, dc);
       for (k = 0; k < dc; k++) { from = s + k; if (from in O) put(A, k, O[from]); }
       setLength(A, dc);
@@ -253,7 +253,7 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
     unshift: function unshift() {
       var O = toObj(this), len = lenOf(O), n = arguments.length;
       if (n > 0) {
-        if (len + n > MAX) throw new TypeError('The array would be too long');
+        if (len + n > MAX) throw new TypeErr('The array would be too long');
         for (var k = len; k > 0; k--) { var from = k - 1, to = k + n - 1; if (from in O) O[to] = O[from]; else delete O[to]; }
         for (var j = 0; j < n; j++) O[j] = arguments[j];
       }
@@ -270,10 +270,10 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
         }
         if (spread) {
           var len = lenOf(E);
-          if (n + len > MAX) throw new TypeError('The array would be too long');
+          if (n + len > MAX) throw new TypeErr('The array would be too long');
           for (var k = 0; k < len; k++, n++) if (k in E) put(A, n, E[k]);
         } else {
-          if (n >= MAX) throw new TypeError('The array would be too long');
+          if (n >= MAX) throw new TypeErr('The array would be too long');
           put(A, n++, E);
         }
       }
@@ -305,7 +305,7 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
       else if (arguments.length === 1) skip = len - s;
       else { skip = toInt(skipCount); skip = skip < 0 ? 0 : skip > len - s ? len - s : skip; }
       var newLen = len + items - skip;
-      if (newLen > MAX) throw new TypeError('The array would be too long');
+      if (newLen > MAX) throw new TypeErr('The array would be too long');
       var A = arrayCreate(newLen), i = 0, r = s + skip, k;
       for (; i < s; i++) put(A, i, O[i]);
       for (k = 0; k < items; k++) put(A, i++, arguments[k + 2]);
@@ -314,7 +314,7 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
     },
     with: function (index, value) {
       var O = toObj(this), len = lenOf(O), r = toInt(index), at = r >= 0 ? r : len + r;
-      if (at >= len || at < 0) throw new RangeError('Invalid index');
+      if (at >= len || at < 0) throw new RangeErr('Invalid index');
       var A = arrayCreate(len);
       for (var k = 0; k < len; k++) put(A, k, k === at ? value : O[k]);
       return A;
@@ -325,7 +325,7 @@ export const ARRAY_METHODS = `function (AP, rapply, defProp, isArr, ArrayC, Obj,
 
   // String.raw reads raw.length and walks it in native code, so { raw: { length: 2 ** 53 - 1 } } never returned
   // (R1.1-4, round 3; D-25). Here, as for the walkers above: length read once, every step bytecode.
-  function toObject(v) { if (v === null || v === undefined) throw new TypeError('Cannot convert undefined or null to object'); return Obj(v); }
+  function toObject(v) { if (v === null || v === undefined) throw new TypeErr('Cannot convert undefined or null to object'); return Obj(v); }
   // A method, as the built-in is: no prototype, and not a constructor (R1.F1-4 (2)).
   var raw = { raw(template) {
     var subs = arguments.length - 1, lits = toObject(toObject(template).raw), len = toLen(lits.length), R = '', i = 0;

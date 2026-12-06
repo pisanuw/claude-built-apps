@@ -1,0 +1,365 @@
+{
+ "about": "The completeness check for short inputs (PManager's ruling of 2026-12-03T23:47Z on Manager's re-check at 000c3c2; D-66). Every text and RegExp function a bot can reach (String.prototype, RegExp.prototype, String, RegExp) is either here with rows, a short input whose work is many times its length (a class a compile builds, a text that normalize expands or whose marks it puts in order, a case map, a pattern compared at each place), or under 'linear' with the reason its work is bounded by what it is charged for. Each row's 'calls' calls in one tick take about half a millisecond or more of native work, measured once in a context with no bootstrap (scratch probes, D-66), several units of fuel: the tick must end 'fuel'. A charge that fell below about a sixth of the native work would let it end 'ok'. The controls are ordinary calls that must stay 'ok'. test/m3-core.test.ts reads this file.",
+ "rows": {
+  "RegExp": [
+   {
+    "setup": "",
+    "expr": "new RegExp(\"\\\\p{RGI_Emoji}\", \"v\")",
+    "calls": 1,
+    "native": "1.8 ms a call"
+   },
+   {
+    "setup": "",
+    "expr": "new RegExp(\"\\\\p{L}\", \"ui\")",
+    "calls": 4,
+    "native": "110 to 140 us a call"
+   },
+   {
+    "setup": "",
+    "expr": "new RegExp(\"\\\\p{L}\", \"u\")",
+    "calls": 20,
+    "native": "15 to 31 us a call"
+   },
+   {
+    "setup": "",
+    "expr": "new RegExp(\"[\\\\u0000-\\\\uffff]\", \"i\")",
+    "calls": 7,
+    "native": "72 to 75 us a call"
+   },
+   {
+    "setup": "",
+    "expr": "new RegExp(\"[a-z]\", \"i\")",
+    "calls": 40,
+    "native": "12 us a call"
+   },
+   {
+    "setup": "",
+    "expr": "new RegExp(\"[\\\\q{abc}]\", \"vi\")",
+    "calls": 30,
+    "native": "17 us a call"
+   },
+   {
+    "setup": "",
+    "expr": "new RegExp(\"(?i:[\\\\u0000-\\\\uffff])\")",
+    "calls": 7,
+    "native": "76 us a call"
+   }
+  ],
+  "RegExp.prototype.compile": [
+   {
+    "setup": "var r = /a/;",
+    "expr": "r.compile(\"\\\\p{L}\", \"ui\")",
+    "calls": 4,
+    "native": "110 to 140 us a call"
+   },
+   {
+    "setup": "var r = /a/;",
+    "expr": "r.compile(\"[\\\\u0000-\\\\uffff]\", \"i\")",
+    "calls": 7,
+    "native": "72 us a call"
+   }
+  ],
+  "String.prototype.match": [
+   {
+    "setup": "",
+    "expr": "\"x\".match(\"(?i:[\\\\u0000-\\\\uffff])\")",
+    "calls": 7,
+    "native": "a compile of 76 us a call"
+   },
+   {
+    "setup": "var t = \"a\".repeat(400), lit = new RegExp(\"a\".repeat(300) + \"b\"); lit.test(\"\");",
+    "expr": "t.match(lit)",
+    "calls": 10,
+    "native": "R3a.3-1: 120,000 comparisons a call"
+   }
+  ],
+  "String.prototype.matchAll": [
+   {
+    "setup": "",
+    "expr": "\"x\".matchAll(\"(?i:[\\\\u0000-\\\\uffff])\")",
+    "calls": 7,
+    "native": "a compile of 76 us a call"
+   }
+  ],
+  "String.prototype.search": [
+   {
+    "setup": "",
+    "expr": "\"x\".search(\"(?i:[\\\\u0000-\\\\uffff])\")",
+    "calls": 7,
+    "native": "a compile of 76 us a call"
+   },
+   {
+    "setup": "var t = \"a\".repeat(400), lit = new RegExp(\"a\".repeat(300) + \"b\"); lit.test(\"\");",
+    "expr": "t.search(lit)",
+    "calls": 10,
+    "native": "R3a.3-1"
+   }
+  ],
+  "String.prototype.split": [
+   {
+    "setup": "var t = \"a\".repeat(400), lit = new RegExp(\"a\".repeat(300) + \"b\"); lit.test(\"\");",
+    "expr": "t.split(lit)",
+    "calls": 10,
+    "native": "R3a.3-1"
+   }
+  ],
+  "String.prototype.replace": [
+   {
+    "setup": "var t = \"a\".repeat(400), lit = new RegExp(\"a\".repeat(300) + \"b\"); lit.test(\"\");",
+    "expr": "t.replace(lit, \"\")",
+    "calls": 10,
+    "native": "R3a.3-1"
+   }
+  ],
+  "String.prototype.replaceAll": [
+   {
+    "setup": "var t = \"a\".repeat(400), n = \"a\".repeat(30) + \"b\";",
+    "expr": "t.replaceAll(n, \"\")",
+    "calls": 40,
+    "native": "a search of 12,000 comparisons a call"
+   }
+  ],
+  "String.prototype.normalize": [
+   {
+    "setup": "var t = \"\\ufdfa\".repeat(100);",
+    "expr": "t.normalize(\"NFKC\")",
+    "calls": 2,
+    "native": "0.29 to 0.36 ms a call: 1,800 characters made of 100"
+   },
+   {
+    "setup": "var t = \"\\ufdfa\".repeat(100);",
+    "expr": "t.normalize(\"NFKD\")",
+    "calls": 5,
+    "native": "0.1 ms a call"
+   },
+   {
+    "setup": "var t = \"a\" + \"\\u0316\\u0301\".repeat(250);",
+    "expr": "t.normalize()",
+    "calls": 3,
+    "native": "marks put in order: 500 marks, about 0.2 ms"
+   },
+   {
+    "setup": "var t = \"\\u00bc\".repeat(100);",
+    "expr": "t.normalize(\"NFKC\")",
+    "calls": 9,
+    "native": "58 us a call (below U+0300)"
+   },
+   {
+    "setup": "var t = \"\\ud7a3\".repeat(100);",
+    "expr": "t.normalize(\"NFD\")",
+    "calls": 40,
+    "native": "13 us a call"
+   }
+  ],
+  "String.prototype.localeCompare": [
+   {
+    "setup": "var t = \"a\" + \"\\u0301\\u0316\\u0327\\u0300\".repeat(125), u = t + \"b\";",
+    "expr": "t.localeCompare(u)",
+    "calls": 1,
+    "native": "marks put in order in both: 500 marks each, about 0.6 ms"
+   },
+   {
+    "setup": "var t = \"\\ufdfa\".repeat(100), u = t + \"b\";",
+    "expr": "t.localeCompare(u)",
+    "calls": 9,
+    "native": "57 us a call"
+   }
+  ],
+  "String.prototype.toLowerCase": [
+   {
+    "setup": "var t = \"\\u03a3\".repeat(100);",
+    "expr": "t.toLowerCase()",
+    "calls": 50,
+    "native": "a final sigma at each: 10 us a call"
+   }
+  ],
+  "String.prototype.toLocaleLowerCase": [
+   {
+    "setup": "var t = \"\\u03a3\".repeat(100);",
+    "expr": "t.toLocaleLowerCase()",
+    "calls": 50,
+    "native": "as toLowerCase"
+   }
+  ],
+  "String.prototype.toUpperCase": [
+   {
+    "setup": "var t = \"\\u00df\".repeat(100);",
+    "expr": "t.toUpperCase()",
+    "calls": 200,
+    "native": "U+00DF becomes SS: 2.2 us a call"
+   },
+   {
+    "setup": "var t = \"\\ufb03\".repeat(100);",
+    "expr": "t.toUpperCase()",
+    "calls": 200,
+    "native": "3.1 us a call"
+   }
+  ],
+  "String.prototype.toLocaleUpperCase": [
+   {
+    "setup": "var t = \"\\u00df\".repeat(100);",
+    "expr": "t.toLocaleUpperCase()",
+    "calls": 200,
+    "native": "as toUpperCase"
+   }
+  ],
+  "RegExp.prototype.exec": [
+   {
+    "setup": "var t = \"a\".repeat(400), lit = new RegExp(\"a\".repeat(300) + \"b\"); lit.test(\"\");",
+    "expr": "lit.exec(t)",
+    "calls": 10,
+    "native": "R3a.3-1"
+   },
+   {
+    "setup": "var t = \"a\".repeat(2000);",
+    "expr": "/(a+)\\\\1b/.exec(t)",
+    "calls": 1,
+    "native": "a backreference of no bound: the rest squared"
+   }
+  ],
+  "RegExp.prototype.test": [
+   {
+    "setup": "var t = \"a\".repeat(400), lit = new RegExp(\"a\".repeat(300) + \"b\"); lit.test(\"\");",
+    "expr": "lit.test(t)",
+    "calls": 10,
+    "native": "R3a.3-1"
+   }
+  ],
+  "RegExp.prototype.Symbol.replace": [
+   {
+    "setup": "var t = \"a\".repeat(400), lit = new RegExp(\"a\".repeat(300) + \"b\"); lit.test(\"\");",
+    "expr": "lit[Symbol.replace](t, \"\")",
+    "calls": 10,
+    "native": "R3a.3-1"
+   }
+  ],
+  "RegExp.prototype.Symbol.match": [
+   {
+    "setup": "var t = \"a\".repeat(400), lit = new RegExp(\"a\".repeat(300) + \"b\"); lit.test(\"\");",
+    "expr": "lit[Symbol.match](t)",
+    "calls": 10,
+    "native": "R3a.3-1"
+   }
+  ],
+  "RegExp.prototype.Symbol.matchAll": [
+   {
+    "setup": "var t = \"a\".repeat(400), lit = new RegExp(\"a\".repeat(300) + \"b\", \"g\"); lit.test(\"\");",
+    "expr": "[...lit[Symbol.matchAll](t)]",
+    "calls": 10,
+    "native": "R3a.3-1, and a compile of the matcher"
+   }
+  ],
+  "RegExp.prototype.Symbol.search": [
+   {
+    "setup": "var t = \"a\".repeat(400), lit = new RegExp(\"a\".repeat(300) + \"b\"); lit.test(\"\");",
+    "expr": "lit[Symbol.search](t)",
+    "calls": 10,
+    "native": "R3a.3-1"
+   }
+  ],
+  "RegExp.prototype.Symbol.split": [
+   {
+    "setup": "var t = \"a\".repeat(400), lit = new RegExp(\"a\".repeat(300) + \"b\"); lit.test(\"\");",
+    "expr": "lit[Symbol.split](t)",
+    "calls": 10,
+    "native": "R3a.3-1"
+   }
+  ]
+ },
+ "linear": {
+  "String.prototype.at": "One character read: CR-10 for a rope (D-53).",
+  "String.prototype.charAt": "One character read: CR-10 for a rope (D-53).",
+  "String.prototype.charCodeAt": "One character read: CR-10 for a rope (D-53).",
+  "String.prototype.codePointAt": "One character read: CR-10 for a rope (D-53).",
+  "String.prototype.concat": "Its output is its inputs, charged by their length before (D-49).",
+  "String.prototype.isWellFormed": "One pass over the text, charged by its length before; no output.",
+  "String.prototype.toWellFormed": "One pass, its output as long as its input, charged by its length before.",
+  "String.prototype.indexOf": "A search charged by the text times the needle, before (AC-89's measure); a short needle compares little.",
+  "String.prototype.lastIndexOf": "As indexOf.",
+  "String.prototype.includes": "As indexOf.",
+  "String.prototype.endsWith": "One comparison of the needle's length, charged by it.",
+  "String.prototype.startsWith": "As endsWith.",
+  "String.prototype.substring": "A copy charged by its length, known from the numbers before (D-61).",
+  "String.prototype.substr": "As substring.",
+  "String.prototype.slice": "As substring.",
+  "String.prototype.repeat": "Its output is charged by its length before: a short input with a large count is charged by what it makes (D-49).",
+  "String.prototype.padEnd": "As repeat: by the padding it builds, before.",
+  "String.prototype.padStart": "As repeat.",
+  "String.prototype.trim": "One pass over the text, charged by its length before; the output is shorter.",
+  "String.prototype.trimEnd": "As trim.",
+  "String.prototype.trimRight": "The same function as trimEnd.",
+  "String.prototype.trimStart": "As trim.",
+  "String.prototype.trimLeft": "The same function as trimStart.",
+  "String.prototype.toString": "The value itself, no work.",
+  "String.prototype.valueOf": "The value itself, no work.",
+  "String.prototype.anchor": "A copy of the text and the argument with a fixed tag, charged by both before.",
+  "String.prototype.big": "A copy with a fixed tag, charged by the text before.",
+  "String.prototype.blink": "As big.",
+  "String.prototype.bold": "As big.",
+  "String.prototype.fixed": "As big.",
+  "String.prototype.fontcolor": "As anchor.",
+  "String.prototype.fontsize": "As anchor.",
+  "String.prototype.italics": "As big.",
+  "String.prototype.link": "As anchor.",
+  "String.prototype.small": "As big.",
+  "String.prototype.strike": "As big.",
+  "String.prototype.sub": "As big.",
+  "String.prototype.sup": "As big.",
+  "String.prototype.constructor": "String turns a value into text: a symbol by its description before, anything else by the bot's own toString (D-53).",
+  "String.prototype.Symbol.iterator": "Each step is a call of a native next, which the interrupt counter polls (D-53, \"stepped\").",
+  "RegExp.prototype.flags (getter)": "Reads each flag getter: constant work.",
+  "RegExp.prototype.source (getter)": "Escaped anew on each read: charged by its length, after (D-53).",
+  "RegExp.prototype.global (getter)": "One flag.",
+  "RegExp.prototype.ignoreCase (getter)": "One flag.",
+  "RegExp.prototype.multiline (getter)": "One flag.",
+  "RegExp.prototype.dotAll (getter)": "One flag.",
+  "RegExp.prototype.unicode (getter)": "One flag.",
+  "RegExp.prototype.unicodeSets (getter)": "One flag.",
+  "RegExp.prototype.sticky (getter)": "One flag.",
+  "RegExp.prototype.hasIndices (getter)": "One flag.",
+  "RegExp.prototype.toString": "The source and the flags, charged by their length.",
+  "RegExp.prototype.constructor": "The same function as RegExp (rows under RegExp).",
+  "String.fromCharCode": "One character an argument, charged by the number of arguments.",
+  "String.fromCodePoint": "As fromCharCode.",
+  "String.raw": "JavaScript (bootstrap-arrays.ts): its + of the parts is CR-10's operator.",
+  "RegExp.escape": "One pass, at most a few characters out for each in, charged by the text before.",
+  "RegExp.Symbol.species (getter)": "Returns this."
+ },
+ "controls": [
+  {
+   "setup": "",
+   "expr": "new RegExp(\"^marine$\", \"i\")",
+   "calls": 20
+  },
+  {
+   "setup": "",
+   "expr": "new RegExp(\"[a-z]+\")",
+   "calls": 20
+  },
+  {
+   "setup": "var row = \"12,34,56,78,\".repeat(6) + \"1234\";",
+   "expr": "/\\\\d+/.test(row)",
+   "calls": 20
+  },
+  {
+   "setup": "",
+   "expr": "\"abc\\u00e9\".normalize()",
+   "calls": 20
+  },
+  {
+   "setup": "",
+   "expr": "\"Marine\".toLowerCase()",
+   "calls": 100
+  },
+  {
+   "setup": "",
+   "expr": "\"alpha\".localeCompare(\"beta\")",
+   "calls": 50
+  },
+  {
+   "setup": "",
+   "expr": "\"Ren\\u00e9e\".localeCompare(\"Renee\")",
+   "calls": 20
+  }
+ ]
+}
