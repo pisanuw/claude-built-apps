@@ -123,7 +123,14 @@ export function createDb(cfg: DbConfig): Db {
   };
   return {
     async isAdmin(token) {
-      return (await call('is_admin', {}, token)) === true;
+      try {
+        return (await call('is_admin', {}, token)) === true;
+      } catch (e) {
+        // A token the Data API refuses (not a JWT, expired, the anon key) is not an admin's: 401 or 403, not an
+        // outage (R4.1-4). No answer, or a 5xx, still throws.
+        if (e instanceof DbError && (e.status === 401 || e.status === 403)) return false;
+        throw e;
+      }
     },
     async startRound(key, ladderId, total) {
       const v = (await call('start_round_with_key', { p_key: key, p_ladder: ladderId, p_total: total }, cfg.anonKey)) as { round_id?: unknown; entries?: unknown };

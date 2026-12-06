@@ -55,9 +55,12 @@ export class MatchLock {
     return Math.max(...starts);
   }
 
-  /** Takes the lock for one match; false after 8 minutes without it. */
-  async take(): Promise<boolean> {
-    const since = this.clock.now();
+  /**
+   * Takes the lock for one match; false after 8 minutes without it, counted from `from` when given (the round's last
+   * heartbeat, S3-7, R4.1-7), otherwise from now.
+   */
+  async take(from?: number): Promise<boolean> {
+    const since = from ?? this.clock.now();
     for (;;) {
       const now = this.clock.now();
       const wait = this.notBefore() - now;

@@ -81,9 +81,12 @@ export interface BotLadder {
   stop: () => void;
 }
 
-/** Reads a request's body, refusing one over `max` bytes before it is parsed. */
+/**
+ * Reads a request's body, refusing one over `max` bytes before it is parsed. Never rejects: a body that does not
+ * arrive whole (the client closed the connection, R4.1-2) gives null, like one over the cap.
+ */
 export function readBody(req: IncomingMessage, max: number = MAX_BODY_BYTES): Promise<string | null> {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     const declared = Number(req.headers['content-length']);
     if (Number.isFinite(declared) && declared > max) {
       req.resume();
@@ -103,7 +106,11 @@ export function readBody(req: IncomingMessage, max: number = MAX_BODY_BYTES): Pr
       parts.push(c);
     });
     req.on('end', () => resolve(over ? null : Buffer.concat(parts).toString('utf8')));
-    req.on('error', reject);
+    req.on('error', () => resolve(null));
+    req.on('aborted', () => resolve(null));
+    req.on('close', () => {
+      if (!req.complete) resolve(null);
+    });
   });
 }
 
@@ -126,6 +133,8 @@ export function corsFor(origin: string | undefined, devAllowed: boolean): Record
 
 /** The admin's routes: the preflight allows what the admin panel sends (its token and a JSON body). */
 const ADMIN_ROUTE = /^\/api\/(round|round\/[^/]+|runner-key-hash)$/;
+/** A round's id in the progress route: a hub id (`hub-...`) or a round's uuid, read as is, never decoded (R4.1-2). */
+const ROUND_ID = /^[a-z0-9-]{1,64}$/;
 
 export async function startBotLadder(env: Record<string, string | undefined>, opts: BotLadderOptions): Promise<BotLadder> {
   const devAllowed = Boolean(env.DEV_ORIGIN);
@@ -164,9 +173,24 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
   }, opts.selfTestEveryMs ?? SELF_TEST_EVERY_MS);
   timer.unref();
 
+  // Every throw in a route ends here as a 500, never as an unhandled rejection that would end the hub (R4.1-2).
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    try {
+      await route(req, res);
+    } catch (e) {
+      log(`bot-ladder: a request failed (${e instanceof Error ? `${e.name}: ${e.message}` : String(e)})`.slice(0, 300));
+      if (!res.headersSent && !res.destroyed) {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...corsFor(req.headers.origin, devAllowed) });
+        res.end(JSON.stringify({ error: 'Something went wrong on the hub.' }));
+      } else if (!res.writableEnded) res.end();
+    }
+  };
+
+  const route = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const cors = corsFor(req.headers.origin, devAllowed);
     const json = (status: number, body: unknown, extra: Record<string, string> = {}) => {
+      // A client that went away gets nothing written (R4.1-2).
+      if (res.destroyed || res.writableEnded) return;
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...cors, ...extra });
       res.end(JSON.stringify(body));
     };
@@ -202,7 +226,8 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
       return json(200, { sha256: sha256(key) });
     }
     if (!isPost) {
-      const id = decodeURIComponent(pathname.slice('/api/round/'.length));
+      const id = pathname.slice('/api/round/'.length);
+      if (!ROUND_ID.test(id)) return json(404, { error: 'No such round.' });
       const p = progress.get(id) ?? [...progress.values()].find((x) => x.roundId === id);
       return p ? json(200, view(p)) : json(404, { error: 'No such round.' });
     }
@@ -255,7 +280,7 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
         return;
       }
       try {
-        await runLadderRound(p, { db, key, play, beforeMatch: () => lock.take(), afterMatch: () => lock.free(), log, onStarted: notify });
+        await runLadderRound(p, { db, key, play, beforeMatch: (beat) => lock.take(beat), afterMatch: () => lock.free(), log, onStarted: notify, now: () => clock.now() });
       } finally {
         notify();
         startedSignals.delete(p);
@@ -278,8 +303,10 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
     db,
     key,
     now: () => clock.now(),
-    ask: (ladderId) => askLadder(ladderId, 'scheduler').answer,
-    pending: () => [...progress.values()].filter((x) => x.status === 'queued' || x.status === 'running').reduce((n, x) => n + Math.max(0, x.total - x.done), 0),
+    ask: (ladderId, size) => askLadder(ladderId, 'scheduler', size).answer,
+    // Each queued or running round's matches not yet played; a round whose size the hub does not know yet (an admin's,
+    // until its plan is made) as null: the scheduler counts it at its ladder's round size (R4.1-1).
+    pending: () => [...progress.values()].filter((x) => x.status === 'queued' || x.status === 'running').map((x) => ({ ladderId: x.ladderId, left: x.total === 0 ? null : Math.max(0, x.total - x.done) })),
     busy: () => new Set([...progress.values()].filter((x) => x.status === 'queued' || x.status === 'running').map((x) => x.ladderId)),
     log,
   });

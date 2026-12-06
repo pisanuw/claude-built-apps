@@ -6,7 +6,7 @@
  */
 import { LIMITS } from '../../bot-ladder/src/core/index.ts';
 import type { Db } from './db.ts';
-import { chooseLadders, type DueRow } from './plan.ts';
+import { ANCHORS, chooseLadders, roundSize, type DueRow } from './plan.ts';
 
 export const SCHEDULE_FIRST_MS = 5 * 60_000;
 export const SCHEDULE_EVERY_MS = 15 * 60_000;
@@ -18,9 +18,12 @@ export interface SchedulerOptions {
   key: string | null;
   now: () => number;
   /** Asks the mount's queue for a round of a ladder, as the scheduler (the admin's route asks the same queue). */
-  ask: (ladderId: string) => AskAnswer;
-  /** Matches already queued or running on the hub and not yet recorded (they count against the day's budget). */
-  pending: () => number;
+  ask: (ladderId: string, size: number) => AskAnswer;
+  /**
+   * The rounds queued or running on the hub, with the matches each has still to play (they count against the day's
+   * budget, R4.1-1); null for a round whose size is not known yet (an admin's, queued), counted at its ladder's size.
+   */
+  pending: () => { ladderId: string; left: number | null }[];
   /** The ladders whose round is queued or running on the hub now: neither asked again nor counted twice. */
   busy: () => ReadonlySet<string>;
   log: (line: string) => void;
@@ -86,10 +89,15 @@ export class Scheduler {
       const busy = this.o.busy();
       // Today's spending is every ladder's; the busy ones are left out of the choice, so theirs is taken off here.
       const spentBusy = rows.filter((r) => busy.has(r.ladder_id)).reduce((n, r) => n + Math.max(0, r.day_matches), 0);
-      const budget = (this.o.budget ?? LIMITS.ladder.dailyMatchBudget) - this.o.pending() - spentBusy;
+      const sizeOf = (ladderId: string) => {
+        const r = rows.find((x) => x.ladder_id === ladderId);
+        return r ? roundSize(r.non_house_entries + ANCHORS) : LIMITS.ladder.roundMatchCap;
+      };
+      const pending = this.o.pending().reduce((n, p) => n + (p.left ?? sizeOf(p.ladderId)), 0);
+      const budget = (this.o.budget ?? LIMITS.ladder.dailyMatchBudget) - pending - spentBusy;
       const asked: { ladderId: string; answer: AskAnswer }[] = [];
-      for (const { ladderId } of chooseLadders(rows.filter((r) => !busy.has(r.ladder_id)), this.o.now(), budget)) {
-        const answer = this.o.ask(ladderId);
+      for (const { ladderId, size } of chooseLadders(rows.filter((r) => !busy.has(r.ladder_id)), this.o.now(), budget)) {
+        const answer = this.o.ask(ladderId, size);
         asked.push({ ladderId, answer });
         if (answer === 'full' || answer === 'unavailable') break;
       }

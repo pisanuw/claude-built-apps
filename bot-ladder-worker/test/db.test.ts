@@ -42,6 +42,27 @@ describe('the database client', () => {
     await expect(down.isAdmin('t')).rejects.toThrow(/did not answer \(ECONNREFUSED\)/);
   });
 
+  it('R4.1-4: is_admin answered 401 or 403 (a token that is not a JWT, an expired session, the anon key) is "not an admin"; no answer or a 5xx still throws', async () => {
+    let answer: () => Response = () => new Response('true');
+    const db = createDb({ url: 'https://db.example', anonKey: 'anon', fetch: (async () => answer()) as unknown as typeof fetch });
+    answer = () => new Response(JSON.stringify({ code: 'PGRST301', message: 'JWSError JWSInvalidSignature' }), { status: 401 });
+    expect(await db.isAdmin('garbage')).toBe(false);
+    answer = () => new Response(JSON.stringify({ code: '42501', message: 'permission denied for function is_admin' }), { status: 403 });
+    expect(await db.isAdmin('anon')).toBe(false);
+    // The nearest cases the old code got right: an admin's true, and an outage.
+    answer = () => new Response('true');
+    expect(await db.isAdmin('admin')).toBe(true);
+    answer = () => new Response('<html>bad gateway</html>', { status: 502 });
+    await expect(db.isAdmin('t')).rejects.toMatchObject({ status: 502 });
+    answer = () => {
+      throw new Error('ECONNRESET');
+    };
+    await expect(db.isAdmin('t')).rejects.toMatchObject({ status: 0 });
+    // Another key function's 401 is not read as "no": it throws.
+    answer = () => new Response('{"message":"no"}', { status: 401 });
+    await expect(db.dueLadders('k')).rejects.toMatchObject({ status: 401 });
+  });
+
   it('AC-88: sends a replay of up to 100 KB, and none for one over (the match keeps its result)', async () => {
     const bodies: Record<string, unknown>[] = [];
     const db = createDb({ url: 'https://db.example', anonKey: 'anon', fetch: (async (_u: string, init: RequestInit) => {

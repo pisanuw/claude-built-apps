@@ -6,11 +6,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { sha256 } from '../../bot-ladder/src/core/index.ts';
 import { AFTER_START_MS, type HeavyLockLike } from '../src/lock.ts';
-import { APP_ORIGIN, MAX_BODY_BYTES, startBotLadder, type BotLadder } from '../src/mount.ts';
+import { APP_ORIGIN, MAX_BODY_BYTES, readBody, startBotLadder, type BotLadder } from '../src/mount.ts';
 import { MAX_QUEUED, RETRY_AFTER_S } from '../src/queue.ts';
 import { DbError, type Db } from '../src/db.ts';
 import type { DueRow } from '../src/plan.ts';
@@ -27,7 +27,12 @@ interface StubDb extends Db {
   due: DueRow[];
   live: Set<string>;
   failDue: boolean;
+  /** The entries a ladder's round starts with (ENTRIES when not set). */
+  entriesOf: Map<string, unknown[]>;
 }
+
+/** The three anchors and `n` people's entries (a ladder of n non-house entries). */
+const entriesOf = (n: number) => [...ENTRIES.slice(0, 3), ...Array.from({ length: n }, (_, i) => ({ ...anchor('x', 0), entry_id: `00000000-0000-4000-8000-1000000000${String(i).padStart(2, '0')}`, version_id: `00000000-0000-4000-c000-1000000000${String(i).padStart(2, '0')}`, house_key: null, source: `function onTick() {} // strength ${i % 5}` }))];
 
 function stubDb(): StubDb {
   const calls: string[] = [];
@@ -36,6 +41,7 @@ function stubDb(): StubDb {
     due: [],
     live: new Set(),
     failDue: false,
+    entriesOf: new Map(),
     isAdmin: async (token) => {
       calls.push(`is_admin ${token}`);
       if (token === 'broken.token') throw new DbError('is_admin: no answer', 0, null);
@@ -45,7 +51,7 @@ function stubDb(): StubDb {
       calls.push(`start ${ladderId} ${total}`);
       if (key !== KEY) throw new DbError('wrong key', 400, '42501');
       if (d.live.has(ladderId)) throw new DbError('A round is running for this ladder', 400, '55006');
-      return { round_id: randomUUID(), entries: ENTRIES };
+      return { round_id: randomUUID(), entries: d.entriesOf.get(ladderId) ?? ENTRIES };
     },
     recordMatch: async () => 'stored',
     finishRound: async (_k, round) => {
@@ -259,6 +265,139 @@ describe('AC-53: the round routes', () => {
   });
 });
 
+describe('R4.1-2: no request ends the hub', () => {
+  /** Sends a request's head and part of its body on a raw socket, then closes it. */
+  const cutOff = (base: string, head: string, part: string) =>
+    new Promise<void>((resolve) => {
+      const { port } = new URL(base);
+      const s = connect(Number(port), '127.0.0.1', () => {
+        s.write(head + part);
+        setTimeout(() => {
+          s.destroy();
+          resolve();
+        }, 50);
+      });
+      s.on('error', () => resolve());
+    });
+
+  it('a round id that is not one (a malformed escape, an escaped slash, capitals) is 404 for an admin, and the mount goes on answering', async () => {
+    const { base, m } = await start();
+    for (const id of ['%E0', '%E0%A4%A', '%2F', '%41BC', 'ABC', 'x'.repeat(65)]) {
+      const r = await get(base, `/api/round/${id}`);
+      expect(r.status, id).toBe(404);
+      expect(await r.json()).toEqual({ error: 'No such round.' });
+    }
+    // The nearest case the old code got right: a real id is read, a well formed unknown one is 404.
+    const asked = (await (await post(base, { ladderId: L(1) })).json()) as { id: string; roundId: string };
+    await m.queue.drained();
+    expect((await get(base, `/api/round/${asked.id}`)).status).toBe(200);
+    expect((await get(base, `/api/round/${asked.roundId}`)).status).toBe(200);
+    expect((await get(base, '/api/round/nope')).status).toBe(404);
+    expect((await fetch(`${base}/api/health`)).status).toBe(200);
+  });
+
+  it('an admin\'s POST whose body never arrives whole (the socket closed mid-body, with a length or chunked) takes no round, and the mount goes on answering', async () => {
+    const db = stubDb();
+    const { base, m, lines } = await start({ db });
+    const head = (extra: string) => `POST /api/round HTTP/1.1\r\nhost: hub\r\nauthorization: Bearer ${ADMIN}\r\ncontent-type: application/json\r\n${extra}\r\n`;
+    await cutOff(base, head('content-length: 500\r\n'), '{"ladderId":');
+    await cutOff(base, head('transfer-encoding: chunked\r\n'), 'c\r\n{"ladderId":\r\n');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(db.calls.filter((c) => c.startsWith('start'))).toEqual([]);
+    expect(m.rounds()).toEqual([]);
+    expect(lines.filter((l) => /a request failed/.test(l))).toEqual([]);
+    // The nearest case the old code got right: the same request sent whole.
+    expect((await post(base, { ladderId: L(1) })).status).toBe(202);
+    await m.queue.drained();
+    expect((await fetch(`${base}/api/health`)).status).toBe(200);
+  });
+
+  it('readBody resolves null, never rejects, for a request that errors, aborts or closes before its end', async () => {
+    const { EventEmitter } = await import('node:events');
+    const fake = (complete: boolean) => Object.assign(new EventEmitter(), { headers: {}, complete, resume: () => {} }) as unknown as Parameters<typeof readBody>[0];
+    for (const [event, arg] of [['error', new Error('ECONNRESET')], ['aborted', undefined], ['close', undefined]] as const) {
+      const req = fake(false);
+      const read = readBody(req);
+      (req as unknown as InstanceType<typeof EventEmitter>).emit(event, arg);
+      expect(await read, event).toBeNull();
+    }
+    // A body that ended whole is read, and its close afterwards changes nothing.
+    const ok = fake(true);
+    const read = readBody(ok);
+    const e = ok as unknown as InstanceType<typeof EventEmitter>;
+    e.emit('data', Buffer.from('{"a":1}'));
+    e.emit('end');
+    e.emit('close');
+    expect(await read).toBe('{"a":1}');
+  });
+
+  it('a route that throws is answered 500 and logged, with no unhandled rejection; one that throws after answering is ended', async () => {
+    const { m, lines } = await start();
+    const written: { status?: number; body?: string; ended: boolean } = { ended: false };
+    const req = { url: '/api/round/x', method: 'GET', headers: { get authorization(): string { throw new Error('boom'); } } };
+    const res = {
+      headersSent: false,
+      destroyed: false,
+      writableEnded: false,
+      writeHead(status: number) {
+        written.status = status;
+        this.headersSent = true;
+        return this;
+      },
+      end(body?: string) {
+        written.body = body;
+        written.ended = true;
+        this.writableEnded = true;
+      },
+    };
+    await m.handle(req as never, res as never);
+    expect(written).toEqual({ status: 500, body: JSON.stringify({ error: 'Something went wrong on the hub.' }), ended: true });
+    expect(lines.filter((l) => /a request failed \(Error: boom\)/.test(l))).toHaveLength(1);
+    // Headers already sent: the response is only ended.
+    const sent = { ...res, headersSent: true, writableEnded: false, writeHead: () => { throw new Error('written twice'); } };
+    await m.handle(req as never, sent as never);
+    expect(sent.writableEnded).toBe(true);
+  });
+});
+
+describe('R4.1-4: a token the database refuses', () => {
+  it('is answered 403 with no log line (the Data API\'s 401 or 403 through the real client); no answer or a 5xx is still 502 and logged', async () => {
+    const lines: string[] = [];
+    const m = await startBotLadder({ SUPABASE_URL: 'https://db.example', SUPABASE_ANON_KEY: 'anon', RUNNER_KEY: KEY }, {
+      heavy: lockFree(),
+      selfTest: async () => ({ ok: true, detail: 'ok' }),
+      fetch: (async (_url: string, init: RequestInit) => {
+        const token = (init.headers as Record<string, string>).authorization.slice('Bearer '.length);
+        if (token === 'expired.token') return new Response(JSON.stringify({ code: 'PGRST301', message: 'JWT expired' }), { status: 401 });
+        if (token === 'anon') return new Response(JSON.stringify({ code: '42501', message: 'permission denied for function is_admin' }), { status: 403 });
+        if (token === 'gateway.token') return new Response('<html>bad gateway</html>', { status: 502 });
+        if (token === 'down.token') throw new Error('ECONNREFUSED');
+        return new Response(token === ADMIN ? 'true' : 'false');
+      }) as unknown as typeof fetch,
+      scheduleFirstMs: 0,
+      scheduleEveryMs: 0,
+      log: (l) => lines.push(l),
+    });
+    mounts.push(m);
+    await m.ready;
+    const server = createServer((req, res) => void m.handle(req, res));
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    for (const token of ['expired.token', 'anon']) {
+      const r = await post(base, { ladderId: L(1) }, token);
+      expect(r.status, token).toBe(403);
+      expect(await r.json()).toEqual({ error: 'Admins only.' });
+      expect((await get(base, '/api/round/x', token)).status, token).toBe(403);
+    }
+    expect(lines.filter((l) => /is_admin/.test(l))).toEqual([]);
+    // The nearest cases the old code got right: an admin is let through; an outage is 502 and logged.
+    expect((await get(base, '/api/round/x', ADMIN)).status).toBe(404);
+    for (const token of ['gateway.token', 'down.token']) expect((await get(base, '/api/round/x', token)).status, token).toBe(502);
+    expect(lines.filter((l) => /is_admin failed/.test(l))).toHaveLength(2);
+  });
+});
+
 describe('AC-101: the admin\'s request and the scheduler share the queue', () => {
   it('while 5 ladders wait, a sixth request gets 503 with Retry-After', async () => {
     const play = gated();
@@ -345,6 +484,59 @@ describe('AC-57 and AC-86: the scheduler', () => {
     db.due.push(due(L(6)));
     expect(await m.scheduler.tick()).toEqual([{ ladderId: L(6), answer: 'queued' }]);
     play.open();
+    await m.queue.drained();
+  });
+
+  it('R4.1-1: a round it has queued counts at its size: two public ladders of 300 fill the day, and later looks ask for nothing (the reviewer\'s three looks)', async () => {
+    const db = stubDb();
+    const play = gated();
+    const { m } = await start({ db, play });
+    for (const l of [L(1), L(2), L(4)]) db.entriesOf.set(l, entriesOf(16));
+    db.due = [due(L(1), { kind: 'public', non_house_entries: 16 }), due(L(2), { kind: 'public', non_house_entries: 16 })];
+    expect((await m.scheduler.tick()).map((a) => a.answer)).toEqual(['started', 'queued']);
+    // A class ladder of 60 becomes due, then one of 300: neither is asked for, 600 stay committed.
+    db.due.push(due(L(3)));
+    expect(await m.scheduler.tick()).toEqual([]);
+    db.due.push(due(L(4), { non_house_entries: 16 }));
+    expect(await m.scheduler.tick()).toEqual([]);
+    expect(m.rounds().map((r) => r.ladderId)).toEqual([L(1), L(2)]);
+    play.open();
+    await m.queue.drained();
+    expect(m.rounds().reduce((n, r) => n + r.total, 0)).toBe(600);
+  });
+
+  it('R4.1-1: the nearest case the old code got right: with one public ladder of 300 queued, the next look still asks for a class ladder of 60', async () => {
+    const db = stubDb();
+    const play = gated();
+    const { m } = await start({ db, play });
+    db.entriesOf.set(L(1), entriesOf(16));
+    db.due = [due(L(1), { kind: 'public', non_house_entries: 16 })];
+    expect((await m.scheduler.tick()).map((a) => a.answer)).toEqual(['started']);
+    db.due.push(due(L(3)));
+    expect(await m.scheduler.tick()).toEqual([{ ladderId: L(3), answer: 'queued' }]);
+    play.open();
+    await m.queue.drained();
+  });
+
+  it('R4.1-1: an admin\'s queued round, whose size the hub does not know yet, counts at its ladder\'s size; one for a ladder not due, at the cap', async () => {
+    const db = stubDb();
+    const play = gated();
+    const { base, m } = await start({ db, play });
+    for (const l of [L(1), L(2), L(5)]) db.entriesOf.set(l, entriesOf(16));
+    db.due = [due(L(1), { kind: 'public', non_house_entries: 16 }), due(L(2), { non_house_entries: 16 }), due(L(3))];
+    // The admin starts L1 (300, running) and queues L2 (300, queued with no size yet).
+    expect((await post(base, { ladderId: L(1) })).status).toBe(202);
+    expect((await post(base, { ladderId: L(2) })).status).toBe(202);
+    expect(m.rounds().map((r) => [r.ladderId, r.status, r.total])).toEqual([[L(1), 'running', 300], [L(2), 'queued', 0]]);
+    // 600 - 300 - 300 = 0: the class ladder of 60 is not asked for.
+    expect(await m.scheduler.tick()).toEqual([]);
+    // Another form: the admin's queued round is for a ladder that is not due (no row), counted at the cap of 300.
+    db.due = [due(L(3))];
+    expect(await m.scheduler.tick()).toEqual([]);
+    play.open();
+    await m.queue.drained();
+    // With nothing queued, the class ladder is asked for (its round is played; L1 and L2 spent nothing on the stub's day).
+    expect(await m.scheduler.tick()).toEqual([{ ladderId: L(3), answer: 'started' }]);
     await m.queue.drained();
   });
 
