@@ -147,6 +147,9 @@ describe('AC-22: Scout and counter', () => {
     expect(mixFor(3, 1)).toEqual({ brutes: 30, marines: 10 });
     expect(mixFor(1, 3)).toEqual({ brutes: 10, marines: 30 });
     expect(mixFor(2, 2)).toEqual({ brutes: 20, marines: 20 });
+    // Manager's sighting in acceptance (AC-22): 5 marines and 2 brutes seen; the old rule copied it as 5 marines to 2 brutes.
+    expect(mixFor(5, 2, 7)).toEqual({ brutes: 5, marines: 2 });
+    expect(mixFor(5, 2, 35)).toEqual({ brutes: 25, marines: 10 });
     // The nearest cases the old code got right: one kind seen, or none.
     expect(mixFor(5, 0)).toEqual({ brutes: 40, marines: 0 });
     expect(mixFor(0, 4)).toEqual({ brutes: 0, marines: 40 });
