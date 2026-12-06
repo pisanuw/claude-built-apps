@@ -1,7 +1,8 @@
 /**
  * The mount in the hub's image at 0.5 CPU and 512 MB (Bot Ladder CR-16, AC-48): AC-41's allow-list and host probe,
  * AC-40's hostile and memory bots with R1.F1-1's, AC-89's three bots within 12 seconds, AC-97's kinds and AC-46
- * (iii)'s forms with the hub's own 100 ms bound of CPU time (CR-17), AC-42's R1.F1-1 runs, and AC-99 (g)'s pair. Each suite runs in a container of its own
+ * (iii)'s forms with the hub's own 100 ms bound of CPU time (CR-17), AC-42's R1.F1-1 runs, AC-99 (g)'s pair, and (M4) AC-59's
+ * sample with the worst legal matches of R3b.1-6 (3). Each suite runs in a container of its own
  * (harness.ts); the numbers it prints go to build/DECISIONS.md.
  */
 import { describe, expect, it } from 'vitest';
@@ -101,6 +102,52 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
     }
     expect(hold.rejected).toEqual([['mine', REASON]]);
   });
+
+  it('AC-59 (M4), R3b.1-6 (3), S3-2: 30 house matches average at most 4 s; 10 worst legal matches within 12 s; no one rejected or voided under any of AC-46\'s rules; the largest tick of any bot, (g)\'s pair included, at most 25 ms of its thread\'s CPU time; at most 100 MB of extra resident memory, and the container at most 30 MB above idle at each release of the lock', async () => {
+    type M = Line & { end: string; ms: number; result: { winner: string; reason: string; ticks: number; overBudget: number[] }; worst?: { over: number[]; minUnits: number[]; meanFuel: number; ticks: number }; callMs: number[]; longestTickMs: number[]; longestTickCpuMs: number[] | null };
+    const { lines, ms } = await runProbe('ac59', { timeoutMs: 1_200_000 });
+    show('ac59', lines as Line[], ms);
+    const of = (c: string) => lines.filter((l) => l.case === c) as M[];
+    const house = of('house');
+    expect(house).toHaveLength(30);
+    for (const l of house) expect(l.end, String(l.id)).toBe('result');
+    const mean = house.reduce((t, l) => t + l.ms, 0) / house.length;
+    console.log(`AC-59: the 30 house matches' mean ${mean.toFixed(0)} ms, longest ${Math.max(...house.map((l) => l.ms))} ms`);
+    expect(mean).toBeLessThanOrEqual(4_000);
+    const worst = of('worst');
+    expect(worst).toHaveLength(7);
+    for (const l of worst) {
+      expect(l, String(l.id)).toMatchObject({ end: 'result', result: { ticks: 3000, reason: 'cap', overBudget: [0, 0] } });
+      // AC-39 (e): 40 units a side throughout, 95 to 99% of the fuel a call.
+      expect(l.worst!.minUnits, String(l.id)).toEqual([40, 40]);
+      expect(l.worst!.meanFuel).toBeGreaterThanOrEqual(0.95);
+      expect(l.worst!.meanFuel).toBeLessThanOrEqual(0.99);
+    }
+    const ac89 = of('ac89');
+    expect(ac89).toHaveLength(3);
+    for (const l of ac89) expect(l, String(l.what)).toMatchObject({ end: 'result', result: { winner: 'b', reason: 'forfeit' } });
+    for (const l of [...worst, ...ac89]) expect(l.ms, String(l.id)).toBeLessThan(12_000);
+    // AC-99 (g)'s pair: held to the backstop and (ii), not to the 12 s.
+    const g = of('g')[0];
+    expect(g).toMatchObject({ end: 'result', result: { ticks: 3000, reason: 'cap', overBudget: [0, 0] } });
+    expect(g.ms).toBeLessThan(20_000);
+    for (const c of g.callMs) expect(c).toBeLessThan(12_000);
+    // R3b.1-6 (3): no one rejected, and no match void, under any of (i), (ii) and (iii), in any of the four groups.
+    for (const r of lines.filter((l) => String(l.case).endsWith('-round'))) expect(r, String(r.case)).toMatchObject({ rejected: [], stopped: false, voids: 0 });
+    // CR-17: every bot's largest tick in the CPU time of its thread, (g)'s pair included; the wall clock beside it.
+    const all = [...house, ...worst, ...ac89.filter((l) => l.result.ticks > 0), g];
+    for (const l of all) {
+      expect(l.longestTickCpuMs, String(l.id)).not.toBeNull();
+      for (const t of l.longestTickCpuMs!) expect(t, String(l.id)).toBeLessThanOrEqual(25);
+    }
+    const cpuMax = Math.max(...all.flatMap((l) => l.longestTickCpuMs!));
+    const wallMax = Math.max(...all.flatMap((l) => l.longestTickMs));
+    console.log(`AC-59: the largest tick, ${cpuMax} ms of its thread's CPU time; the longest on the wall clock, ${wallMax} ms (for information)`);
+    const mem = lines.find((l) => l.case === 'memory') as Line & { extraRssMb: number; highestReleaseOverIdleMb: number | null };
+    expect(mem.extraRssMb).toBeLessThanOrEqual(100);
+    expect(mem.highestReleaseOverIdleMb).not.toBeNull();
+    expect(mem.highestReleaseOverIdleMb!).toBeLessThanOrEqual(30);
+  }, 1_300_000);
 
   it('AC-99 (g): the pair at 97% of its fuel on split(/,/) plays 3,000 ticks to a result inside the backstop, neither rejected under AC-46 (ii) or (iii), and no tick over 25 ms of its thread\'s CPU time', async () => {
     type G = Line & { wallMs: number; callMs: number[]; longestTickMs: number[]; longestTickCpuMs: number[] | null; sumMs: number; backstopMs: number };

@@ -207,11 +207,16 @@ describe('the mount', () => {
     expect(next!.ends.map((e) => e.kind)).toEqual(['result']);
   });
 
-  it('AC-44: the only route is GET /api/health (and its preflight); every other path or method is 404', async () => {
+  it('AC-44: the routes are GET /api/health and, from M4, the admin\'s round routes of AC-53 (and their preflights); every other path is 404', async () => {
     const { m } = await start();
     const base = await serve(m);
-    for (const [method, p] of [['POST', '/api/health'], ['POST', '/api/run'], ['POST', '/api/round'], ['GET', '/api/round/1'], ['GET', '/'], ['PUT', '/api/match']]) {
+    for (const [method, p] of [['POST', '/api/health'], ['POST', '/api/run'], ['POST', '/api/match'], ['GET', '/'], ['PUT', '/api/match'], ['POST', '/api/round/1/run'], ['GET', '/api/rounds']]) {
       expect((await fetch(`${base}${p}`, { method })).status, `${method} ${p}`).toBe(404);
+    }
+    // The round routes exist and are the admin's (here with no database settings, 503 before anything else; the
+    // admin check and the rest are routes.test.ts). No route takes a source: a round plays the database's entries.
+    for (const [method, p] of [['POST', '/api/round'], ['GET', '/api/round/1'], ['GET', '/api/runner-key-hash']]) {
+      expect((await fetch(`${base}${p}`, { method })).status, `${method} ${p}`).toBe(503);
     }
     expect((await fetch(`${base}/api/health`, { method: 'OPTIONS', headers: { origin: APP_ORIGIN } })).status).toBe(204);
     expect((await fetch(`${base}/api/health`, { method: 'HEAD' })).status).toBe(200);

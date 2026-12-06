@@ -1,0 +1,157 @@
+/**
+ * The hub's calls of the database (AC-53, AC-54, AC-57): Supabase's Data API (PostgREST) on schema `app_bot_ladder`,
+ * with the app's public anon key. Two kinds of call:
+ * - `isAdmin(token)`: `is_admin()` as the caller, with the caller's own token, for the admin routes;
+ * - the four runner-key functions, as `anon`, with the hub's runner key as an argument.
+ * No service key, no table access: the functions check and store (SPEC section 5). Every answer is read with a size cap
+ * before it is parsed, and every call has a time limit.
+ */
+export const SCHEMA = 'app_bot_ladder';
+/** The largest answer read: `start_round_with_key` returns up to 19 sources of at most 64 KB each (about 1.3 MB). */
+export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
+export const CALL_TIMEOUT_MS = 20_000;
+/** A replay above this is sent as none (AC-88): the database would keep the match and drop the replay anyway. */
+export const REPLAY_CAP_BYTES = 102_400;
+
+export interface DbConfig {
+  url: string;
+  anonKey: string;
+  fetch?: typeof fetch;
+}
+
+/** A refusal or failure of a call, with PostgREST's code when it gave one (`55006` is "a round is running"). */
+export class DbError extends Error {
+  readonly status: number;
+  readonly code: string | null;
+  constructor(message: string, status: number, code: string | null) {
+    super(message);
+    this.name = 'DbError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** Reads a response body, stopping at `max` bytes (the rest is not read). */
+export async function readCapped(res: Response, max: number = MAX_ANSWER_BYTES): Promise<string> {
+  const len = Number(res.headers.get('content-length'));
+  if (Number.isFinite(len) && len > max) {
+    await res.body?.cancel();
+    throw new DbError(`the answer is over ${max} bytes`, res.status, null);
+  }
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) {
+      await reader.cancel();
+      throw new DbError(`the answer is over ${max} bytes`, res.status, null);
+    }
+    parts.push(value);
+  }
+  return Buffer.concat(parts).toString('utf8');
+}
+
+export interface MatchRecord {
+  round: string;
+  aVersion: string;
+  bVersion: string;
+  mapId: string;
+  seed: number;
+  aSideFirst: boolean;
+  winner: 'a' | 'b' | 'draw';
+  ticks: number;
+  forfeit: 'a' | 'b' | 'both' | null;
+  /** The replay, or null for none. */
+  replay: unknown;
+}
+
+export interface FinishItem {
+  entry_id: string;
+  rating?: number;
+  wins?: number;
+  draws?: number;
+  losses?: number;
+  rounds?: number;
+  reject_reason?: string;
+}
+
+export interface Db {
+  isAdmin(token: string): Promise<boolean>;
+  startRound(key: string, ladderId: string, total: number): Promise<{ round_id: string; entries: unknown[] }>;
+  recordMatch(key: string, m: MatchRecord): Promise<string>;
+  finishRound(key: string, roundId: string, results: FinishItem[]): Promise<unknown>;
+  dueLadders(key: string): Promise<unknown[]>;
+}
+
+export function createDb(cfg: DbConfig): Db {
+  const f = cfg.fetch ?? fetch;
+  const base = cfg.url.replace(/\/+$/, '');
+  const call = async (fn: string, args: Record<string, unknown>, token: string): Promise<unknown> => {
+    let res: Response;
+    try {
+      res = await f(`${base}/rest/v1/rpc/${fn}`, {
+        method: 'POST',
+        headers: { apikey: cfg.anonKey, authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-profile': SCHEMA, 'accept-profile': SCHEMA },
+        body: JSON.stringify(args),
+        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      });
+    } catch (e) {
+      throw new DbError(`${fn}: the database did not answer (${e instanceof Error ? e.message : String(e)})`, 0, null);
+    }
+    const text = await readCapped(res);
+    if (!res.ok) {
+      let code: string | null = null;
+      let message = text.slice(0, 300);
+      try {
+        const j = JSON.parse(text) as { code?: unknown; message?: unknown };
+        if (typeof j.code === 'string') code = j.code;
+        if (typeof j.message === 'string') message = j.message.slice(0, 300);
+      } catch {
+        // not JSON: the text's start is the message
+      }
+      throw new DbError(`${fn}: ${message}`, res.status, code);
+    }
+    return text === '' ? null : (JSON.parse(text) as unknown);
+  };
+  const asList = (v: unknown, fn: string): unknown[] => {
+    if (!Array.isArray(v)) throw new DbError(`${fn}: the answer is not a list`, 200, null);
+    return v;
+  };
+  return {
+    async isAdmin(token) {
+      return (await call('is_admin', {}, token)) === true;
+    },
+    async startRound(key, ladderId, total) {
+      const v = (await call('start_round_with_key', { p_key: key, p_ladder: ladderId, p_total: total }, cfg.anonKey)) as { round_id?: unknown; entries?: unknown };
+      if (!v || typeof v.round_id !== 'string') throw new DbError('start_round_with_key: no round id in the answer', 200, null);
+      return { round_id: v.round_id, entries: asList(v.entries, 'start_round_with_key') };
+    },
+    async recordMatch(key, m) {
+      const replay = m.replay !== null && Buffer.byteLength(JSON.stringify(m.replay)) <= REPLAY_CAP_BYTES ? m.replay : null;
+      const v = await call('record_match_with_key', {
+        p_key: key,
+        p_round: m.round,
+        p_a_version: m.aVersion,
+        p_b_version: m.bVersion,
+        p_map: m.mapId,
+        p_seed: m.seed,
+        p_a_side_first: m.aSideFirst,
+        p_winner: m.winner,
+        p_ticks: m.ticks,
+        p_forfeit: m.forfeit,
+        p_replay: replay,
+      }, cfg.anonKey);
+      return String(v);
+    },
+    async finishRound(key, roundId, results) {
+      return call('finish_round_with_key', { p_key: key, p_round: roundId, p_results: results }, cfg.anonKey);
+    },
+    async dueLadders(key) {
+      return asList(await call('due_ladders_with_key', { p_key: key }, cfg.anonKey), 'due_ladders_with_key');
+    },
+  };
+}

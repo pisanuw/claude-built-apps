@@ -1,0 +1,230 @@
+/**
+ * A ladder's round on the hub against the real schema (migration 0001 in PGlite, behind bot-ladder's stand-in for the
+ * Data API): AC-52, AC-54, AC-55, AC-56, AC-57 (the key functions as the hub calls them), AC-88 and AC-46's rejection
+ * as stored. The matches are decided by the stand-in player (ladder-fakes.ts), so a round takes milliseconds; the
+ * real plays are in runner.test.ts and the image's AC-59 sample.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PgRest, tokenFor } from '../../bot-ladder/test/pglite-rest.ts';
+import { rateRound, storedRating, type RatedGame } from '../../bot-ladder/src/core/index.ts';
+import { createDb, DbError, type Db } from '../src/db.ts';
+import { forfeitReason, runLadderRound, type RoundProgress } from '../src/ladder.ts';
+import { planRound } from '../src/plan.ts';
+import { TIME_LIMIT_REASON } from '../src/limits.ts';
+import { fakePlayer } from './ladder-fakes.ts';
+
+const S = 'app_bot_ladder';
+const KEY = 'test-runner-key-0123456789abcdef';
+const HUMAN = '00000000-0000-4000-a000-000000000001';
+
+let rest: PgRest;
+let db: Db;
+const sql = async <T = Record<string, unknown>>(q: string, params: unknown[] = []) => (await rest.db.query<T>(q, params)).rows;
+
+/** A person's bot entered in a ladder through the page's own requests; returns the entry id. */
+async function enter(ladder: string, source: string, name = 'bot'): Promise<string> {
+  const user = randomUUID();
+  const f = rest.fetch();
+  const h = { authorization: `Bearer ${tokenFor(user)}`, apikey: 'anon', 'content-type': 'application/json', prefer: 'return=representation' };
+  const bot = (await (await f(`http://db.test/rest/v1/bots?select=id`, { method: 'POST', headers: h, body: JSON.stringify({ name }) })).json()) as { id: string }[];
+  const v = (await (await f(`http://db.test/rest/v1/bot_versions?select=id`, { method: 'POST', headers: h, body: JSON.stringify({ bot_id: bot[0].id, source }) })).json()) as { id: string }[];
+  const code = codes.get(ladder);
+  if (code) expect((await f(`http://db.test/rest/v1/rpc/join_ladder`, { method: 'POST', headers: h, body: JSON.stringify({ p_code: code }) })).status).toBe(200);
+  const r = await f(`http://db.test/rest/v1/rpc/enter_ladder`, { method: 'POST', headers: h, body: JSON.stringify({ p_ladder: ladder, p_version: v[0].id }) });
+  expect(r.status, await r.clone().text()).toBe(200);
+  return (await r.json()) as string;
+}
+
+/** A class ladder of its own for a test (it gets the three anchors), so tests do not share standings. */
+async function classLadder(): Promise<string> {
+  const teacher = randomUUID();
+  const r = await rest.fetch()(`http://db.test/rest/v1/rpc/create_class_ladder`, { method: 'POST', headers: { authorization: `Bearer ${tokenFor(teacher)}`, 'content-type': 'application/json' }, body: JSON.stringify({ p_name: `Class ${teacher.slice(0, 6)}` }) });
+  const row = ((await r.json()) as { ladder_id: string; join_code: string }[])[0];
+  codes.set(row.ladder_id, row.join_code);
+  return row.ladder_id;
+}
+const codes = new Map<string, string>();
+
+const progress = (ladderId: string): RoundProgress => ({ id: 'hub-1', ladderId, by: 'admin', status: 'queued', roundId: null, done: 0, total: 0, note: null });
+const lines: string[] = [];
+const deps = (extra: Partial<Parameters<typeof runLadderRound>[1]> = {}) => ({ db, key: KEY, play: fakePlayer(), log: (l: string) => void lines.push(l), ...extra });
+const entries = (ladder: string) => sql<{ id: string; status: string; rating: string; wins: number; draws: number; losses: number; rounds: number; reject_reason: string | null; owner_id: string | null }>(`select * from ${S}.entries where ladder_id = $1 and status <> 'withdrawn' order by id`, [ladder]);
+
+beforeAll(async () => {
+  rest = await PgRest.start();
+  await sql(`insert into ${S}.runner_keys (key_sha256) values ($1)`, [createHash('sha256').update(KEY).digest('hex')]);
+  db = createDb({ url: 'http://db.test/', anonKey: 'anon-key', fetch: rest.fetch() });
+}, 60_000);
+afterAll(async () => {
+  await rest?.db.close();
+});
+
+describe('a ladder round on the real schema', () => {
+  it('AC-54: every planned match goes through record_match_with_key, the ratings are rating.ts\'s in the plan\'s order, and finish_round_with_key stores them and the counts', async () => {
+    const ladder = await classLadder();
+    const mine = await enter(ladder, 'function onTick() {} // strength 5');
+    const p = progress(ladder);
+    await runLadderRound(p, deps());
+    expect(p).toMatchObject({ status: 'done', done: 36, total: 36, note: null });
+    const round = (await sql<{ status: string; done: number; total: number; entry_ids: string[] }>(`select * from ${S}.rounds where id = $1`, [p.roundId]))[0];
+    expect(round).toMatchObject({ status: 'done', done: 36, total: 36 });
+    // 4 entries (the 3 anchors and mine): 6 pairs, each on 3 maps with sides swapped.
+    const matches = await sql<{ a_version_id: string; b_version_id: string; map_id: string; seed: string; a_side_first: boolean; winner: string }>(`select * from ${S}.matches where round_id = $1`, [p.roundId]);
+    expect(matches).toHaveLength(36);
+    expect(await sql(`select 1 from ${S}.replays r join ${S}.matches m on m.id = r.match_id where m.round_id = $1`, [p.roundId])).toHaveLength(36);
+    // The ratings again, from what the database recorded, in the plan's order.
+    const before = (await sql<{ id: string; version_id: string }>(`select id, version_id from ${S}.entries where ladder_id = $1`, [ladder])).filter((e) => round.entry_ids.includes(e.id));
+    const plan = planRound(p.roundId!, before.map((e) => ({ entry_id: e.id, version_id: e.version_id, rating: 1000, wins: 0, draws: 0, losses: 0, rounds: 0, house_key: null, source: null })));
+    const byVersion = new Map(before.map((e) => [e.version_id, e.id]));
+    const games: RatedGame[] = plan.map((pm) => {
+      const m = matches.find((x) => x.a_version_id === pm.x.version_id && x.b_version_id === pm.y.version_id && x.map_id === pm.mapId && x.a_side_first === pm.xFirst)!;
+      expect(Number(m.seed)).toBe(pm.seed);
+      return { a: byVersion.get(m.a_version_id)!, b: byVersion.get(m.b_version_id)!, score: m.winner === 'a' ? 1 : m.winner === 'b' ? 0 : 0.5 };
+    });
+    const want = rateRound(new Map(before.map((e) => [e.id, 1000])), games);
+    const now = await entries(ladder);
+    for (const e of now) {
+      expect(Number(e.rating), e.id).toBe(storedRating(want.get(e.id)!));
+      expect(e.rounds).toBe(1);
+      expect(e.status).toBe('active');
+      expect(e.wins + e.draws + e.losses).toBe(18);
+    }
+    // Mine has strength 5: it beats every anchor, 18 wins; the sum of ratings is kept to within rounding.
+    expect(now.find((e) => e.id === mine)).toMatchObject({ wins: 18, draws: 0, losses: 0 });
+    expect(Math.abs(now.reduce((s, e) => s + Number(e.rating), 0) - 4000)).toBeLessThanOrEqual(1);
+    // A finished round takes no more records and is not finished again (a repeat during a round: AC-55's test).
+    const m0 = plan[0];
+    await expect(db.recordMatch(KEY, { round: p.roundId!, aVersion: m0.x.version_id, bVersion: m0.y.version_id, mapId: m0.mapId, seed: m0.seed, aSideFirst: true, winner: 'a', ticks: 1, forfeit: null, replay: null })).rejects.toMatchObject({ code: '55006' });
+    await expect(db.finishRound(KEY, p.roundId!, [])).rejects.toMatchObject({ code: '55006' });
+  });
+
+  it('AC-52: an entry that forfeits every match it plays is rejected with the reason its owner reads, and its games move no rating; one that forfeits some is not', async () => {
+    const ladder = await classLadder();
+    const bad = await enter(ladder, 'function onTick() {} // forfeit fuel');
+    const some = await enter(ladder, 'function onTick() {} // strength 2');
+    const p = progress(ladder);
+    await runLadderRound(p, deps());
+    expect(p.status).toBe('done');
+    const now = await entries(ladder);
+    expect(now.find((e) => e.id === bad)).toMatchObject({ status: 'rejected', reject_reason: forfeitReason(new Set(['over its time budget'])), rounds: 0, wins: 0 });
+    expect(forfeitReason(new Set(['over its time budget']))).toMatch(/forfeited every match/);
+    expect(now.find((e) => e.id === some)).toMatchObject({ status: 'active', rounds: 1 });
+    // Its 24 forfeits are recorded as matches but counted for no one: each other entry's count is its 3 other pairs, 18 games.
+    expect(now.filter((e) => e.id !== bad).every((e) => e.wins + e.draws + e.losses === 18)).toBe(true);
+    // The owner reads the reason through the select policy on entries.
+    const owner = now.find((e) => e.id === bad)!.owner_id!;
+    const r = await rest.fetch()(`http://db.test/rest/v1/entries?select=status,reject_reason&id=eq.${bad}`, { headers: { authorization: `Bearer ${tokenFor(owner)}` } });
+    expect(await r.json()).toEqual([{ status: 'rejected', reject_reason: forfeitReason(new Set(['over its time budget'])) }]);
+    // A load error and memory are causes too.
+    expect(forfeitReason(new Set(['out of memory', 'did not load: syntax']))).toBe('It forfeited every match of a round (did not load: syntax, out of memory). Enter a new version to play again.');
+  });
+
+  it('AC-52 with a bot that does not load: rejected, its matches recorded as its forfeits with no replay', async () => {
+    const ladder = await classLadder();
+    const bad = await enter(ladder, 'function onTick( { // load error');
+    const p = progress(ladder);
+    await runLadderRound(p, deps());
+    expect((await entries(ladder)).find((e) => e.id === bad)).toMatchObject({ status: 'rejected', reject_reason: forfeitReason(new Set(['did not load: syntax'])) });
+    const rows = await sql<{ forfeit: string; ticks: number; has: boolean }>(`select m.forfeit, m.ticks, exists (select 1 from ${S}.replays r where r.match_id = m.id) as has from ${S}.matches m join ${S}.entries e on e.version_id in (m.a_version_id, m.b_version_id) where e.id = $1`, [bad]);
+    expect(rows).toHaveLength(18);
+    for (const r of rows) expect(r).toMatchObject({ ticks: 0, has: false });
+  });
+
+  it('AC-46 as stored: a bot over the bound in both plays is voided twice, rejected with "stopped by the server\'s time limit", and its void matches are not recorded', async () => {
+    const ladder = await classLadder();
+    const slow = await enter(ladder, 'function onTick() {} // over the bound');
+    const player = fakePlayer();
+    const p = progress(ladder);
+    await runLadderRound(p, deps({ play: player }));
+    expect(p.status).toBe('done');
+    expect((await entries(ladder)).find((e) => e.id === slow)).toMatchObject({ status: 'rejected', reject_reason: TIME_LIMIT_REASON });
+    const n = await sql<{ n: number }>(`select count(*)::int as n from ${S}.matches where round_id = $1`, [p.roundId]);
+    // 36 planned; its 18 are void (the first voided twice rejects it, its other 17 are not played again).
+    expect(n[0].n).toBe(18);
+    expect(player.plays.length).toBe(36 + 1);
+  });
+
+  it('AC-88: a match whose replay is over 100 KB is recorded with its result and no replay, and the round goes on', async () => {
+    const ladder = await classLadder();
+    const big = await enter(ladder, 'function onTick() {} // big replay // strength 4');
+    const p = progress(ladder);
+    await runLadderRound(p, deps());
+    expect(p.status).toBe('done');
+    const rows = await sql<{ has: boolean; winner: string }>(`select exists (select 1 from ${S}.replays r where r.match_id = m.id) as has, m.winner from ${S}.matches m join ${S}.entries e on e.version_id in (m.a_version_id, m.b_version_id) where e.id = $1 and m.round_id = $2`, [big, p.roundId]);
+    expect(rows).toHaveLength(18);
+    expect(rows.every((r) => !r.has)).toBe(true);
+    expect((await sql(`select 1 from ${S}.replays r join ${S}.matches m on m.id = r.match_id where m.round_id = $1`, [p.roundId])).length).toBe(36 - 18);
+    expect((await entries(ladder)).find((e) => e.id === big)).toMatchObject({ status: 'active', wins: 18 });
+  });
+
+  it('AC-55: a round that stops halfway keeps its matches, changes no rating, reads as failed after 10 minutes without a heartbeat, blocks nothing; a live one is refused (409 is only for a live round)', async () => {
+    const ladder = await classLadder();
+    await enter(ladder, 'function onTick() {} // strength 5');
+    let n = 0;
+    const p = progress(ladder);
+    await runLadderRound(p, deps({ beforeMatch: async () => n++ < 10 }));
+    expect(p.status).toBe('failed');
+    expect(p.note).toMatch(/lock was not had for 8 minutes/);
+    expect((await sql(`select 1 from ${S}.matches where round_id = $1`, [p.roundId]))).toHaveLength(10);
+    expect((await entries(ladder)).every((e) => Number(e.rating) === 1000 && e.rounds === 0)).toBe(true);
+    // AC-54: a repeated record_match_with_key for the same (round, pair, map, side) adds no row.
+    const m0 = (await sql<{ a_version_id: string; b_version_id: string; map_id: string; seed: string; a_side_first: boolean }>(`select * from ${S}.matches where round_id = $1 limit 1`, [p.roundId]))[0];
+    expect(await db.recordMatch(KEY, { round: p.roundId!, aVersion: m0.a_version_id, bVersion: m0.b_version_id, mapId: m0.map_id, seed: Number(m0.seed), aSideFirst: m0.a_side_first, winner: 'a', ticks: 1, forfeit: null, replay: null })).toBe('duplicate');
+    expect((await sql(`select 1 from ${S}.matches where round_id = $1`, [p.roundId]))).toHaveLength(10);
+    // Its heartbeat is fresh: a second round is refused while it is live.
+    const q = progress(ladder);
+    await runLadderRound(q, deps());
+    expect(q).toMatchObject({ status: 'refused', note: 'A round is running for this ladder.', roundId: null });
+    // Ten minutes without a heartbeat: failed, and the next round starts afresh and finishes.
+    await sql(`update ${S}.rounds set heartbeat_at = now() - interval '11 minutes' where id = $1`, [p.roundId]);
+    const due = (await db.dueLadders(KEY)) as { ladder_id: string; last_round_status: string }[];
+    expect(due.find((d) => d.ladder_id === ladder)!.last_round_status).toBe('failed');
+    const r = progress(ladder);
+    await runLadderRound(r, deps());
+    expect(r.status).toBe('done');
+    expect((await sql<{ status: string }>(`select status from ${S}.rounds where id = $1`, [p.roundId]))[0].status).toBe('failed');
+    expect((await sql(`select 1 from ${S}.matches where round_id = $1`, [p.roundId]))).toHaveLength(10);
+    expect((await entries(ladder)).every((e) => e.rounds === 1)).toBe(true);
+  });
+
+  it('AC-56: after a fourth round the first round\'s replays are gone, its matches and the standings stay', async () => {
+    const ladder = await classLadder();
+    await enter(ladder, 'function onTick() {} // strength 5');
+    const ids: string[] = [];
+    let standings: unknown = null;
+    for (let i = 0; i < 4; i++) {
+      const p = progress(ladder);
+      await runLadderRound(p, deps());
+      expect(p.status).toBe('done');
+      ids.push(p.roundId!);
+      if (i === 3) standings = await entries(ladder);
+    }
+    const kept = async (round: string) => (await sql(`select 1 from ${S}.replays r join ${S}.matches m on m.id = r.match_id where m.round_id = $1`, [round])).length;
+    expect(await kept(ids[0])).toBe(0);
+    expect((await sql(`select 1 from ${S}.matches where round_id = $1`, [ids[0]]))).toHaveLength(36);
+    for (const id of ids.slice(1)) expect(await kept(id)).toBe(36);
+    expect(await entries(ladder)).toEqual(standings);
+    expect((await entries(ladder)).every((e) => e.rounds === 4)).toBe(true);
+  });
+
+  it('AC-57: the key functions refuse a wrong or revoked key, and the round does not start', async () => {
+    const ladder = await classLadder();
+    await enter(ladder, 'function onTick() {} // strength 1');
+    const p = progress(ladder);
+    await runLadderRound(p, { ...deps(), key: 'a-wrong-key-0123456789abcdef' });
+    expect(p.status).toBe('failed');
+    await expect(db.dueLadders('a-wrong-key-0123456789abcdef')).rejects.toBeInstanceOf(DbError);
+    expect((await sql(`select 1 from ${S}.rounds where ladder_id = $1`, [ladder]))).toHaveLength(0);
+  });
+
+  it('a ladder that does not exist is refused as not found; the public ladder\'s round plays its anchors and entries', async () => {
+    const p = progress(randomUUID());
+    await runLadderRound(p, deps());
+    expect(p).toMatchObject({ status: 'refused', note: 'No such ladder.' });
+    await enter(HUMAN, 'function onTick() {} // strength 1');
+    const q = progress(HUMAN);
+    await runLadderRound(q, deps());
+    expect(q).toMatchObject({ status: 'done', total: 36 });
+  });
+});

@@ -1,7 +1,7 @@
 /**
  * Runs inside the hub's image (`node /probe/probe.ts <suite>`, test/image/harness.ts mounts this folder read-only):
- * the mount's own code at BL_ROOT (default /app, the image's layout) plays the bots of AC-40, AC-41, AC-89, AC-97 and
- * AC-99 (g) in worker threads with the hub's rules, at the container's 0.5 CPU and 512 MB, and prints one JSON line a
+ * the mount's own code at BL_ROOT (default /app, the image's layout) plays the bots of AC-40, AC-41, AC-89, AC-97,
+ * AC-99 (g) and M4's AC-59 sample in worker threads with the hub's rules, at the container's 0.5 CPU and 512 MB, and prints one JSON line a
  * case. The host's test reads the lines and holds them to the criteria. Not in the image: it is mounted at run time.
  */
 import fs from 'node:fs';
@@ -13,6 +13,7 @@ import type * as Interp from '../../src/interpreter.ts';
 import type * as Mount from '../../src/mount.ts';
 import { AC10_CHECKS, AC10_LOADS, HOST_PROBE } from './ac10-checks.ts';
 import { AC97_BOTS, AC89_BOTS, G_BOT, GROW, HOSTILE, R1F11, R1F11_LOADS, ROPE_HOLD } from './bots.ts';
+import { playWorst, worstBot } from './worst.ts';
 
 const ROOT = process.env.BL_ROOT ?? '/app';
 const core = (await import(`${ROOT}/bot-ladder/src/core/index.ts`)) as typeof Core;
@@ -115,6 +116,72 @@ const SUITES: Record<string, () => Promise<void>> = {
     const H = [house('rusher'), house('turtler')];
     const o = await round.runRound([{ id: 'h', entries: ['rusher', 'turtler'], match: spec(H[0], H[1], 'corridor') }, { id: 'i', entries: ['idle', 'rusher'], match: spec(IDLE, H[0]) }, { id: 'j', entries: ['turtler', 'idle'], match: spec(H[1], IDLE, 'corridor') }], { play: runner.threadPlayer() });
     out({ case: 'house', ends: o.ends.map((e) => e.kind), rejected: [...o.rejected] });
+  },
+  // AC-59 (M4), with R3b.1-6 (3) and S3-2: 30 matches among the house bots, then 10 worst legal matches (AC-39 (e)'s
+  // 40-unit match on seven maps and seeds, and the three bots of AC-89), and AC-99 (g)'s pair, each through the
+  // runner's own round (threads, watch, TIME_RULES, rejectedBy). Prints each match, then the memory: the process's
+  // resident memory over the run against its start, and the container's memory at each release of the lock (after the
+  // match's thread has exited) against its idle value before the sample.
+  async ac59() {
+    const cgroup = () => {
+      try {
+        return Number(fs.readFileSync('/sys/fs/cgroup/memory.current', 'utf8').trim());
+      } catch {
+        return null;
+      }
+    };
+    const MB = (n: number) => +(n / 1048576).toFixed(1);
+    const idleCg = cgroup();
+    const startRss = process.memoryUsage().rss;
+    let most = startRss;
+    const timer = setInterval(() => (most = Math.max(most, process.memoryUsage().rss)), 5);
+    const releases: number[] = [];
+    const afterMatch = () => {
+      const c = cgroup();
+      if (c !== null) releases.push(c);
+    };
+    const show = (group: string, o: Round.RoundOutcome, what: (id: string) => Record<string, unknown>) => {
+      for (const e of o.ends) {
+        if (e.kind !== 'result') {
+          out({ case: group, ...what(e.id), end: e.kind });
+          continue;
+        }
+        const res = (e.outcome as { replay?: { result: { winner: string; reason: string; ticks: number; overBudget: number[] } }; worst?: unknown });
+        out({ case: group, ...what(e.id), end: 'result', ms: Math.round(e.wallMs), result: res.replay?.result ? { winner: res.replay.result.winner, reason: res.replay.result.reason, ticks: res.replay.result.ticks, overBudget: res.replay.result.overBudget } : e.outcome.kind, worst: res.worst, callMs: e.callMs.map(Math.round), longestTickMs: e.longestTickMs.map((m) => +m.toFixed(1)), longestTickCpuMs: e.longestTickCpuMs?.map((m) => +m.toFixed(1)) ?? null });
+      }
+      out({ case: `${group}-round`, rejected: [...o.rejected], stopped: o.stopped, voids: o.ends.filter((e) => e.kind === 'void').length });
+    };
+    // 30 house matches: the anchors' three pairs on the three maps with sides swapped (18), each anchor against Idle
+    // on the three maps (9), and each anchor against itself on Open field (3).
+    const anchors = ['rusher', 'turtler', 'scout'];
+    const maps = ['open-field', 'corridor', 'ore-rush'];
+    const house30: Round.RoundMatch[] = [];
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) for (const m of maps) for (const swap of [false, true]) {
+      const [a, b] = swap ? [anchors[j], anchors[i]] : [anchors[i], anchors[j]];
+      house30.push({ id: `${a}-${b}-${m}`, entries: [a, b], match: { ...spec(house(a), house(b), m), seed: 3 } });
+    }
+    for (const a of anchors) for (const m of maps) house30.push({ id: `${a}-idle-${m}`, entries: [a, 'idle'], match: { ...spec(house(a), house('idle'), m), seed: 4 } });
+    for (const a of anchors) house30.push({ id: `${a}-${a}-open-field`, entries: [a, `${a}-2`], match: { ...spec(house(a), house(a)), seed: 5 } });
+    const byId = new Map(house30.map((m) => [m.id, m]));
+    show('house', await round.runRound(house30, { play: runner.threadPlayer(), afterMatch }), (id) => ({ id, map: byId.get(id)!.match.mapId }));
+    // The worst bot's burn: the largest with no call over the fuel in 600 ticks (fuel is counted, so this is the same
+    // on every machine), found in this process.
+    let lo = 0;
+    let hi = 60_000;
+    while (hi - lo > 250) {
+      const mid = Math.floor((lo + hi) / 2);
+      const r = await playWorst(interp.hubSandboxes(), [worstBot(mid), worstBot(mid)], 'open-field', 7, 600);
+      if (r.over[0] === 0 && r.over[1] === 0) lo = mid;
+      else hi = mid;
+    }
+    out({ case: 'worst-burn', burn: lo });
+    const worst: Round.RoundMatch[] = [['open-field', 7], ['open-field', 8], ['open-field', 9], ['ore-rush', 7], ['ore-rush', 8], ['corridor', 7], ['corridor', 8]].map(([m, seed]) => ({ id: `worst-${m}-${seed}`, entries: ['A', 'B'], match: { mapId: m as string, seed: seed as number, keepLogs: false, a: mine(worstBot(lo)), b: mine(worstBot(lo)) } }));
+    show('worst', await round.runRound(worst, { play: runner.threadPlayer({ threadUrl: new URL('./thread-worst.ts', import.meta.url) }), afterMatch }), (id) => ({ id }));
+    const ac89 = AC89_BOTS.map(([what, source], i) => ({ id: `ac89-${i}`, what, entries: ['mine', 'idle'] as [string, string], match: spec(mine(source), house('idle')) }));
+    show('ac89', await round.runRound(ac89, { play: runner.threadPlayer(), afterMatch }), (id) => ({ id, what: ac89.find((m) => m.id === id)!.what }));
+    show('g', await round.runRound([{ id: 'g', entries: ['A', 'B'], match: spec({ name: 'A', source: G_BOT, house: null }, { name: 'B', source: G_BOT, house: null }) }], { play: runner.threadPlayer(), afterMatch }), (id) => ({ id }));
+    clearInterval(timer);
+    out({ case: 'memory', startRssMb: MB(startRss), mostRssMb: MB(Math.max(most, process.memoryUsage().rss)), extraRssMb: MB(Math.max(most, process.memoryUsage().rss) - startRss), idleCgroupMb: idleCg === null ? null : MB(idleCg), releasesMb: releases.map(MB), highestReleaseOverIdleMb: idleCg === null || !releases.length ? null : MB(Math.max(...releases) - idleCg) });
   },
   async ac99g() {
     const r = await runner.threadPlayer()(spec({ name: 'A', source: G_BOT, house: null }, { name: 'B', source: G_BOT, house: null }));
