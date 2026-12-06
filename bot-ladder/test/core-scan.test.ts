@@ -108,7 +108,12 @@ const REQUIRE_LOADERS = [path.join('src', 'worker', 'quickjs-node.ts'), path.joi
  * - only the listed loaders load node:module (or module) with a value, and only as `import { createRequire } from`;
  * - the word createRequire, in code or in a string, is in no other file, and in a loader only as
  *   `createRequire(import.meta.url).resolve(`, which reads a path and loads nothing;
- * - no file names getBuiltinModule, Node's other way to reach node:module.
+ * - no file names getBuiltinModule, Node's other way to reach node:module;
+ * - no file reads a computed name on process (process[...] or process?.[...]), which reaches getBuiltinModule with
+ *   its name made at run time (R3b.3-3, D-91).
+ * What it closes: the names written out, and a computed name read straight off process. It does not close a lookup
+ * made at run time through another name for process (an alias, or globalThis read by a computed name): no rule over
+ * source text can (R3b.3-3). It guards the repository's own code, which a reviewer reads.
  * Returns what breaks the rule, empty when nothing does.
  */
 export function requireRule(file: string, src: string): string[] {
@@ -117,6 +122,7 @@ export function requireRule(file: string, src: string): string[] {
   const withStrings = codeOnly(src, true);
   const code = codeOnly(src);
   if (/getBuiltinModule/.test(withStrings)) bad.push('getBuiltinModule');
+  if (/\bprocess\s*(?:\?\.\s*)?\[/.test(code)) bad.push('a computed name on process');
   if (moduleUses(src).some((u) => u.spec === 'node:module' || u.spec === 'module')) {
     if (!loader) bad.push('node:module outside a loader');
     const imports = [...src.matchAll(/^import\s+([^;]*?)\s+from\s+['"](?:node:)?module['"]/gm)].map((m) => m[1].replace(/\s+/g, ' '));
@@ -267,11 +273,17 @@ describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', (
       "import * as m from 'node:module'; const Q = m['create' + 'Require'](import.meta.url)('quickjs-emscripten-core');",
       "const m = process.getBuiltinModule('module'); m.createRequire(import.meta.url)('quickjs-emscripten-core');",
       "const m = await import('module'); const Q = m.default.createRequire(import.meta.url)('quickjs-emscripten-core');",
+      // R3b.3-3 (review-m3b-r3.md): getBuiltinModule and createRequire by computed names, and the same with ?.[.
+      "const g = process['getBuiltin' + 'Module']; const m = g('module'); const Q = m['create' + 'Require'](import.meta.url)('quickjs-emscripten-core');",
+      "const m = process[['getBuiltin', 'Module'].join('')]('module'); m['create' + 'Require'](import.meta.url)('quickjs-emscripten-core');",
+      "const m = process?.['getBuiltin' + 'Module']?.('module');",
     ];
     for (const form of FORMS) {
       expect(requireRule(ORDINARY, form), form).not.toEqual([]);
       expect(requireRule(REQUIRE_LOADERS[0], form), form).not.toEqual([]);
     }
+    // The nearest case: process read by its names written out (the hub's port, an exit code) keeps the rule.
+    expect(requireRule(ORDINARY, "const port = Number(process.env.PORT ?? 3000); process.exitCode = 0; process.on('exit', () => {}); const x = process.env['X'];")).toEqual([]);
     // The loaders' own line, in an ordinary file, breaks it too; in a loader it passes.
     const LINE = "import { createRequire } from 'node:module'; const p = createRequire(import.meta.url).resolve('quickjs-emscripten-core/wasm');";
     expect(requireRule(ORDINARY, LINE)).not.toEqual([]);
