@@ -881,7 +881,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     // the syntax (classes of strings, properties of strings, nested classes, set operations), so a backreference there
     // is never bounded by the width: the rest of the text squared, as at 000c3c2 (R3a.F3-1).
     if (v) return UNBOUNDED;
-    var st ={ s: src, i: 0, n: n, uni: uni, v: v, count: 0, width: [], quant: [], names: objCreate(null), uses: [], muls: [], bad: false, seen: 0, choices: 0, behind: 0, unsure: false, exact: true, quantified: false };
+    var st = { s: src, i: 0, n: n, uni: uni, v: v, count: 0, width: [], quant: [], names: objCreate(null), uses: [], muls: [], bad: false, seen: 0, choices: 0, behind: 0, unsure: false, exact: true, quantified: false };
     alternatives(st, 0);
     if (st.bad || st.unsure || st.i !== n || st.seen !== seen) return UNBOUNDED;
     var total = 0, repeats = 0;
