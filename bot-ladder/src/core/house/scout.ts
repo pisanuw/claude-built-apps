@@ -1,10 +1,12 @@
 /**
  * House bot "Scout and counter" (AC-22): it sends a worker to look at the enemy's base, then trains the combat unit
- * that counters what it saw (brutes against marines, marines against brutes, a mix against both). Plain JavaScript,
- * run through the same sandbox as any bot. It came with the hub's milestone 4.
+ * that counters what it saw (brutes against marines, marines against brutes, against both a mix in the ratio of
+ * the marines to the brutes it saw). Plain JavaScript, run through the same sandbox as any bot. It came with the
+ * hub's milestone 4.
  */
 export default `// Scout and counter: one worker looks at the enemy's base early; the barracks then trains what beats what it saw.
-// Brutes against marines, marines against brutes, a mix of both when it saw both, marines until it has seen any.
+// Brutes against marines, marines against brutes; having seen both, a brute for each marine seen and a marine for
+// each brute; marines until it has seen any.
 var info = null;
 var scoutId = -1;
 var scoutSent = -1;
@@ -51,14 +53,15 @@ function lookout(base) {
   return { x: e.x, y: e.y };
 }
 
-// What beats what was seen: brutes against marines, marines against brutes; with both, the one it has fewer of.
+// What beats what was seen: brutes against marines, marines against brutes; with both, brutes and marines in the
+// ratio of the marines and brutes it saw (a brute for each marine seen, a marine for each brute).
 function counter(army) {
   if (nMarines && !nBrutes) return 'brute';
   if (nBrutes && !nMarines) return 'marine';
   if (nMarines && nBrutes) {
     var b = 0, m = 0;
     for (var i = 0; i < army.length; i++) { if (army[i].type === 'brute') b++; else m++; }
-    return b * nMarines <= m * nBrutes ? 'brute' : 'marine';
+    return b * nBrutes <= m * nMarines ? 'brute' : 'marine';
   }
   return 'marine';
 }

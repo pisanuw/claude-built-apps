@@ -4,13 +4,17 @@
  * what the bot's side could see, and which unit each accepted `train` command started.
  */
 import { describe, expect, it } from 'vitest';
-import { cheb, COMBAT_TYPES, newGame, resimulate, sees, step, type GameState, type Replay, type Side, type UnitType } from '../src/core/index.ts';
+import { cheb, COMBAT_TYPES, HOUSE_BOTS, newGame, resimulate, sees, step, type GameState, type Replay, type Side, type UnitType } from '../src/core/index.ts';
 import { bot, house, replayOf } from './helpers.ts';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 /** A bot of brutes only, to show the counter to brutes (the house bots train marines, or both). */
-export const BRUTES = `var info = null;
+export const BRUTES = mixBot('brute');
+
+/** The same bot training `kinds` in turn at its barracks (R4.1-6: three marines to a brute). */
+export function mixBot(...kinds: string[]): string {
+  return `var info = null, made = 0, KINDS = ${JSON.stringify(kinds)};
 function onStart(i) { info = i; }
 function onTick(view, api) {
   var base = null, bk = null, workers = [], army = [];
@@ -26,9 +30,11 @@ function onTick(view, api) {
     if (node && workers[w].order.type !== 'mine') api.mine(workers[w].id, node.id);
   }
   if (!base.training && workers.length < 6 && view.ore >= 50 && (bk || view.ore >= 200)) api.train(base.id, 'worker');
-  if (bk && bk.done && !bk.training && view.ore >= 125) api.train(bk.id, 'brute');
+  var kind = KINDS[made % KINDS.length];
+  if (bk && bk.done && !bk.training && view.ore >= (kind === 'brute' ? 125 : 75)) { api.train(bk.id, kind); made++; }
   for (var a = 0; a < army.length; a++) if (army.length >= 4 && army[a].order.type === 'idle') api.attackMove(army[a].id, info.enemyStart.x, info.enemyStart.y);
 }`;
+}
 
 interface ScoutRead {
   /** The first tick at which one of the side's workers stood within 8 cells of the enemy's base, or null. */
@@ -126,6 +132,34 @@ describe('AC-22: Scout and counter', () => {
     expect(after, JSON.stringify(read)).toContain('brute');
     expect(after).toContain('marine');
   }, 120_000);
+
+  it('R4.1-6: having seen both, it trains a brute for each marine seen and a marine for each brute (the counter of the mix, not the mix)', () => {
+    // The bot's own counter(), run on its source in plain JavaScript: units are added one by one as it chooses them.
+    const scout = HOUSE_BOTS.find((h) => h.key === 'scout')!.source;
+    const make = new Function(`${scout}\nreturn { counter: counter, saw: function (m, b) { nMarines = m; nBrutes = b; } };`) as () => { counter: (army: { type: string }[]) => string; saw: (m: number, b: number) => void };
+    const mixFor = (marines: number, brutes: number, n = 40) => {
+      const bot = make();
+      bot.saw(marines, brutes);
+      const army: { type: string }[] = [];
+      for (let i = 0; i < n; i++) army.push({ type: bot.counter(army) });
+      return { brutes: army.filter((u) => u.type === 'brute').length, marines: army.filter((u) => u.type === 'marine').length };
+    };
+    expect(mixFor(3, 1)).toEqual({ brutes: 30, marines: 10 });
+    expect(mixFor(1, 3)).toEqual({ brutes: 10, marines: 30 });
+    expect(mixFor(2, 2)).toEqual({ brutes: 20, marines: 20 });
+    // The nearest cases the old code got right: one kind seen, or none.
+    expect(mixFor(5, 0)).toEqual({ brutes: 40, marines: 0 });
+    expect(mixFor(0, 4)).toEqual({ brutes: 0, marines: 40 });
+    expect(mixFor(0, 0)).toEqual({ brutes: 0, marines: 40 });
+  });
+
+  it('against a bot of three marines to a brute it plays to the end with both kinds seen', async () => {
+    const r = await replayOf(house('scout'), bot(mixBot('marine', 'marine', 'marine', 'brute'), 'Three marines to a brute'), 'corridor', 2);
+    const read = readScout(r, 0);
+    expect(read.sawMarine).not.toBeNull();
+    expect(read.sawBrute).not.toBeNull();
+    expect(read.trained.filter(([t]) => t > Math.max(read.sawMarine!, read.sawBrute!)).every(([, k]) => k === 'brute')).toBe(true);
+  }, 60_000);
 
   it('trains marines while it has seen no combat unit', async () => {
     const r = await replayOf(house('scout'), house('idle'), 'open-field', 2);
