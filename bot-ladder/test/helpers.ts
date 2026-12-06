@@ -17,6 +17,9 @@ export async function play(a: BotSpec, b: BotSpec, mapId = 'open-field', seed = 
 }
 
 export async function replayOf(a: BotSpec, b: BotSpec, mapId = 'open-field', seed = 1, extra: Partial<MatchOptions> = {}): Promise<Replay> {
+  // A match runs without yielding to the event loop; a test of many matches in a row would otherwise keep vitest's
+  // worker from answering its runner for minutes on a loaded CI host ("Timeout calling onTaskUpdate", D-120).
+  await new Promise<void>((r) => setImmediate(r));
   const o = await play(a, b, mapId, seed, extra);
   if (o.kind !== 'replay') throw new Error(`no replay: ${JSON.stringify(o)}`);
   return o.replay;
