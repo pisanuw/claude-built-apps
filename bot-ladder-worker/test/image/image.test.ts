@@ -57,6 +57,14 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
       else expect(l, String(l.what)).toMatchObject({ outcome: 'load-error', status: 'fuel' });
       expect(l.ms as number, String(l.what)).toBeLessThan(20_000);
     }
+    // R4.2-3 (D-123): the loader in the image: the bot that throws off Open field fails on Corridor and loads on Open
+    // field; R1.F1-1's loads fail by the fuel, or are unknown (null) when stopped at the load's bound.
+    const loader = lines.filter((l) => l.case === 'loader');
+    expect(loader.map((l) => [l.what, l.got])).toEqual(expect.arrayContaining([['dodger on corridor', { ok: false, status: 'error' }], ['dodger on open-field', { ok: true }]]));
+    for (const l of loader.filter((x) => String(x.what).startsWith('R1.F1-1'))) {
+      if (l.got !== null) expect(l.got, String(l.what)).toEqual({ ok: false, status: 'fuel' });
+      expect(l.ms as number, String(l.what)).toBeLessThan(20_000);
+    }
     expect(lines.find((l) => l.case === 'self-test')).toMatchObject({ ok: true, detail: 'one tick played' });
   });
 

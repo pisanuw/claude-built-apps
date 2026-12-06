@@ -87,6 +87,18 @@ const SUITES: Record<string, () => Promise<void>> = {
       const rl = await runner.threadPlayer()(spec(mine(source), house('idle')));
       out({ case: 'r1f11-load', what, ms: Date.now() - t1, ...result(rl) });
     }
+    // R4.2-3 (D-123): the loader in the image, on a bot that throws in onStart off Open field, and R1.F1-1's loads.
+    const DODGER = "function onStart(info) { if (info.map.id !== 'open-field') throw new Error('not this map'); }\nfunction onTick(view) { return []; }";
+    for (const mapId of ['corridor', 'open-field']) {
+      const t2 = Date.now();
+      const got = await runner.threadLoader()({ ...spec(house('idle'), mine(DODGER)), mapId }, 1);
+      out({ case: 'loader', what: `dodger on ${mapId}`, ms: Date.now() - t2, got });
+    }
+    for (const [what, source] of R1F11_LOADS) {
+      const t3 = Date.now();
+      const got = await runner.threadLoader()(spec(house('idle'), mine(source)), 1);
+      out({ case: 'loader', what: `R1.F1-1 ${what}`, ms: Date.now() - t3, got });
+    }
     out({ case: 'self-test', ...(await mount.threadSelfTest()) });
   },
   async ac89() {
