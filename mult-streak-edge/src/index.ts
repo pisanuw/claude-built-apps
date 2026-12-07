@@ -1,7 +1,7 @@
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
 import { FileActivityStore } from './store.js';
-import { NoopEmailer, ResendEmailer, sendDigest, type Emailer } from './email.js';
+import { NoopEmailer, ResendEmailer, startDigests, type Emailer } from './email.js';
 
 function main(): void {
   const config = loadConfig();
@@ -22,13 +22,9 @@ function main(): void {
   const app = createApp({ store, emailer, cookieSecret: config.cookieSecret });
 
   // Background sweep: the one place that sends the idle digest (at most one
-  // every 15 minutes, email.ts). The Netlify function has no such process, so
-  // it sends none (README).
-  if (emailer.enabled) {
-    setInterval(() => {
-      void sendDigest(store, emailer, idleMs, Date.now(), (m) => console.warn('[sweep]', m));
-    }, 60_000).unref();
-  }
+  // every 15 minutes, counting the start as one: email.ts, startDigests). The
+  // Netlify function has no such process, so it sends none (README).
+  startDigests(store, emailer, idleMs, (m) => console.warn('[sweep]', m));
 
   app.listen(config.port, () => {
     console.log(

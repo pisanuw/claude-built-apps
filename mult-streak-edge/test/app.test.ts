@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import request from 'supertest';
+import { gzipSync } from 'node:zlib';
 import { createApp, errorKind, errorPlace, readCookie } from '../src/app.js';
 import { primeFactors } from '../src/game.js';
 import { MemoryActivityStore } from '../src/store.js';
@@ -404,6 +405,30 @@ describe('a request the routes cannot serve', () => {
     expect(big.status).toBe(413);
     expect(JSON.stringify(big.body)).not.toContain(SECRET);
     expect(lines).toEqual([]);
+  });
+
+  it('a body that is not the compression it says is a JSON 400 and no log line', async () => {
+    const lines: string[] = [];
+    const app = makeApp({ log: (l) => lines.push(l) });
+    const body = Buffer.from('{"answer":1}');
+    const cases: [string, Buffer][] = [
+      ['gzip', body],
+      ['gzip', gzipSync(body).subarray(0, 12)],
+      ['deflate', Buffer.from('xyz')],
+    ];
+    for (const [encoding, bytes] of cases) {
+      const r = await request(app).post('/api/answer').set('content-type', 'application/json').set('content-encoding', encoding).send(bytes);
+      expect(r.status, encoding).toBe(400);
+      expect(r.body).toEqual({ error: 'The request could not be read.' });
+    }
+    // A route's error with a code of zlib's form but a type of its own is not the parser's.
+    const store = new MemoryActivityStore();
+    const app2 = makeApp({ store, log: (l) => lines.push(l) });
+    store.touch = () => {
+      throw Object.assign(new Error('x'), { status: 400, code: 'Z_DATA_ERROR', type: 'mine' });
+    };
+    expect((await request(app2).get('/api/state')).status).toBe(500);
+    expect(lines).toHaveLength(1);
   });
 
   it('without a log given, the line goes to console.error', async () => {
