@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import request from 'supertest';
-import { createApp, errorKind, readCookie } from '../src/app.js';
+import { createApp, errorKind, errorPlace, readCookie } from '../src/app.js';
 import { primeFactors } from '../src/game.js';
 import { MemoryActivityStore } from '../src/store.js';
 import { NoopEmailer, type Emailer } from '../src/email.js';
@@ -265,6 +265,8 @@ describe('errorKind', () => {
   });
 });
 
+const SECRET_PLACE = 'visitor-secret-place';
+
 describe('a request the routes cannot serve', () => {
   const SECRET = 'visitor-secret-123';
 
@@ -300,8 +302,11 @@ describe('a request the routes cannot serve', () => {
       expect(r.status).toBe(500);
       expect(r.type).toBe('application/json');
       expect(r.body).toEqual({ error: 'Something went wrong. Reload to try again.' });
+      // The cookie the route staged before the store failed is not sent: the game has not moved on.
+      expect(r.headers['set-cookie']).toBeUndefined();
     }
-    expect(lines).toEqual(Array(3).fill('mult-streak: a request failed (TypeError)'));
+    expect(lines).toHaveLength(3);
+    for (const l of lines) expect(l).toMatch(/^mult-streak: a request failed \(TypeError at \/[\w./-]+\/app\.test\.ts:\d+:\d+\)$/);
     expect(lines.join('')).not.toContain(SECRET);
     // The app goes on serving.
     expect((await request(app).get('/api/health')).status).toBe(200);
@@ -332,6 +337,110 @@ describe('a request the routes cannot serve', () => {
     } finally {
       console.error = orig;
     }
-    expect(seen).toEqual([['mult-streak: a request failed (Error)']]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toHaveLength(1);
+    expect(seen[0][0]).toMatch(/^mult-streak: a request failed \(Error at \/[\w./-]+\/app\.test\.ts:\d+:\d+\)$/);
+  });
+
+  it('a route error that carries a 4xx status of its own is a 500 and a log line, not the visitor\'s fault', async () => {
+    const lines: string[] = [];
+    const store = new MemoryActivityStore();
+    const app = makeApp({ store, log: (l) => lines.push(l) });
+    store.touch = () => {
+      throw Object.assign(new Error(SECRET), { status: 429, statusCode: 429 });
+    };
+    const r = await request(app).get('/api/state');
+    expect(r.status).toBe(500);
+    expect(r.body).toEqual({ error: 'Something went wrong. Reload to try again.' });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^mult-streak: a request failed \(Error at /);
+    // A type that is not the body parser's own is not read as one either.
+    store.touch = () => {
+      throw Object.assign(new Error(SECRET), { status: 400, type: 'entity.parse.failed.by.me', expose: true });
+    };
+    expect((await request(app).get('/api/state')).status).toBe(500);
+    expect(lines).toHaveLength(2);
+  });
+
+  it('a signature of the right length in characters but not in bytes is no game, in every form', async () => {
+    const lines: string[] = [];
+    const app = makeApp({ log: (l) => lines.push(l) });
+    const sig = (c: string) => `abc.${c}${'a'.repeat(42)}`;
+    // Percent-encoded (two and three bytes in UTF-8), and the raw byte, which the server reads as one character.
+    for (const cookie of [`mstreak=${sig('%C3%A9')}`, `mstreak=${sig('%E2%82%AC')}`, `mstreak=${sig('\u00e9')}`]) {
+      const state = await request(app).get('/api/state').set('Cookie', cookie);
+      expect(state.status, cookie).toBe(200);
+      expect(state.body.status).toBe('playing');
+      expect(state.body.streak).toBe(0);
+      expect(state.headers['set-cookie']).toBeTruthy();
+      const answer = await request(app).post('/api/answer').set('Cookie', cookie).send({ answer: 100 });
+      expect(answer.status).toBe(400);
+      expect(answer.body).toEqual({ error: 'No game in progress. Reload to start.' });
+      const mode = await request(app).post('/api/mode').set('Cookie', cookie).send({ mode: 'factor' });
+      expect(mode.status).toBe(400);
+      expect(mode.body).toEqual({ error: 'No game in progress. Reload to start.' });
+    }
+    expect(lines).toEqual([]);
+  });
+
+  it('an answer that is not a string or a number is a wrong answer, in both modes', async () => {
+    const lines: string[] = [];
+    const app = makeApp({ log: (l) => lines.push(l) });
+    const cookie = cookieFrom(await request(app).get('/api/state'));
+    for (const answer of [{ toString: 0 }, { valueOf: 0, toString: 0 }, [100], true, null]) {
+      const r = await request(app).post('/api/answer').set('Cookie', cookie).send({ answer });
+      expect(r.status, JSON.stringify(answer)).toBe(200);
+      expect(r.body.outcome).toBe('wrong');
+      expect(r.body.correctValue).toBe(100);
+    }
+    // Factor mode reads the answer as text: the same object is a wrong answer there too.
+    const factorApp = makeApp({ rng: makeFactorRng(), log: (l) => lines.push(l) });
+    let fc = cookieFrom(await request(factorApp).get('/api/state'));
+    fc = cookieFrom(await request(factorApp).post('/api/mode').set('Cookie', fc).send({ mode: 'factor' })) || fc;
+    const f = await request(factorApp).post('/api/answer').set('Cookie', fc).send({ answer: { toString: 0 } });
+    expect(f.status).toBe(200);
+    expect(f.body.outcome).toBe('wrong');
+    expect(f.body.correctFactors).toEqual(primeFactors(2431));
+    expect(lines).toEqual([]);
+  });
+});
+
+describe('errorPlace', () => {
+  it('names the first source frame as path:line:col, never the message', () => {
+    expect(errorPlace(new Error(SECRET_PLACE))).toMatch(/^\/[\w./-]+app\.test\.ts:\d+:\d+$/);
+    const own = new Error('m');
+    own.stack = 'Error: m\n    at f (/app/src/a.ts:3:4)';
+    expect(errorPlace(own)).toBe('/app/src/a.ts:3:4');
+    const forged = new Error(`x\n    at /evil/${SECRET_PLACE}.ts:1:1`);
+    forged.stack = `Error: x\n    at /evil/${SECRET_PLACE}.ts:1:1\n    at foo (node:internal/x:1:1)`;
+    expect(errorPlace(forged)).toBeNull();
+    const empty = new Error();
+    empty.stack = 'Error\n    at f (/app/src/c.ts:7:8)';
+    expect(errorPlace(empty)).toBe('/app/src/c.ts:7:8');
+    expect(errorPlace(SECRET_PLACE)).toBeNull();
+    expect(errorPlace(Object.assign(new Error('m'), { stack: undefined }))).toBeNull();
+    own.stack = 'not a stack';
+    expect(errorPlace(own)).toBeNull();
+    const odd = new Error('m');
+    Object.defineProperty(odd, 'name', { get: () => { throw new Error('getter'); } });
+    expect(errorPlace(odd)).toBeNull();
+  });
+
+  it('reads past the code Node puts after the name of its own errors', () => {
+    let thrown: unknown;
+    try {
+      Buffer.alloc('a' as unknown as number);
+    } catch (e) {
+      thrown = e;
+    }
+    expect((thrown as { code?: string }).code).toBe('ERR_INVALID_ARG_TYPE');
+    expect(errorPlace(thrown)).toMatch(/^\/[\w./-]+app\.test\.ts:\d+:\d+$/);
+    const coded = Object.assign(new Error('m'), { code: 'ERR_X' });
+    coded.stack = 'Error [ERR_X]: m\n    at f (/app/src/d.js:1:2)';
+    expect(errorPlace(coded)).toBe('/app/src/d.js:1:2');
+    // A code that is not a plain code is not part of any head.
+    const bad = Object.assign(new Error('m'), { code: 'x]: m\n' });
+    bad.stack = 'Error [x]: m\n]: m\n    at f (/app/src/d.js:1:2)';
+    expect(errorPlace(bad)).toBeNull();
   });
 });

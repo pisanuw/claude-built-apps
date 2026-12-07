@@ -32,9 +32,10 @@ export function decodeState(value: string | undefined, secret: string): GameStat
   const body = value.slice(0, dot);
   const sig = value.slice(dot + 1);
   const expected = sign(body, secret);
-  // Constant-time compare to avoid timing leaks on the signature.
-  if (sig.length !== expected.length) return null;
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  // Constant-time compare to avoid timing leaks on the signature; timingSafeEqual takes buffers of one length.
+  const got = Buffer.from(sig);
+  const want = Buffer.from(expected);
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
   try {
     const json = Buffer.from(body, 'base64url').toString('utf8');
     const parsed = JSON.parse(json) as GameState;
