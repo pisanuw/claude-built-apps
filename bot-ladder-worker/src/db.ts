@@ -7,8 +7,13 @@
  * before it is parsed, and every call has a time limit.
  */
 export const SCHEMA = 'app_bot_ladder';
-/** The largest answer read: `start_round_with_key` returns up to 19 sources of at most 64 KB each (about 1.3 MB). */
-export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
+/**
+ * The largest answer read: `start_round_with_key` returns up to 16 people's sources of at most 65,536 bytes each, as
+ * JSON text, where a control character is written as six characters (`\u0001`): 16 x 6 x 65,536 = 6,291,456 bytes
+ * at worst, with the other fields and the anchors' house keys well under 8 MB (TR4-2). The bound is the JSON text,
+ * not the sources' bytes (D-107 counted the bytes).
+ */
+export const MAX_ANSWER_BYTES = 8 * 1024 * 1024;
 export const CALL_TIMEOUT_MS = 20_000;
 /**
  * A replay above this is not sent (AC-88): the database would keep the match and drop the replay anyway. In its

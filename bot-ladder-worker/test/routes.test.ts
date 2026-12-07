@@ -119,7 +119,9 @@ async function start(o: { db?: Db | null; key?: string | null; play?: Player; ok
   servers.push(server);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { m, base, lines };
+  // Moves the mount's clock on (a new UTC day for the hub's own count of plays, TR4-1).
+  const later = (ms: number) => void (t += ms);
+  return { m, base, lines, later };
 }
 
 const post = (base: string, body: unknown, token: string | null = ADMIN, extra: Record<string, string> = {}) =>
@@ -522,7 +524,7 @@ describe('AC-57 and AC-86: the scheduler', () => {
   it('R4.1-1: an admin\'s queued round, whose size the hub does not know yet, counts at its ladder\'s size; one for a ladder not due, at the cap', async () => {
     const db = stubDb();
     const play = gated();
-    const { base, m } = await start({ db, play });
+    const { base, m, later } = await start({ db, play });
     for (const l of [L(1), L(2), L(5)]) db.entriesOf.set(l, entriesOf(16));
     db.due = [due(L(1), { kind: 'public', non_house_entries: 16 }), due(L(2), { non_house_entries: 16 }), due(L(3))];
     // The admin starts L1 (300, running) and queues L2 (300, queued with no size yet).
@@ -536,7 +538,12 @@ describe('AC-57 and AC-86: the scheduler', () => {
     expect(await m.scheduler.tick()).toEqual([]);
     play.open();
     await m.queue.drained();
-    // With nothing queued, the class ladder is asked for (its round is played; L1 and L2 spent nothing on the stub's day).
+    // With nothing queued, the stub's rows still count nothing for L1 and L2, but the hub played their 600 (TR4-1): the
+    // class ladder waits for the next UTC day, and is asked for then.
+    expect(m.playedToday()).toBe(600);
+    expect(await m.scheduler.tick()).toEqual([]);
+    later(86_400_000);
+    expect(m.playedToday()).toBe(0);
     expect(await m.scheduler.tick()).toEqual([{ ladderId: L(3), answer: 'started' }]);
     await m.queue.drained();
   });

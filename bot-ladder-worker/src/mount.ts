@@ -27,7 +27,7 @@ import { TIME_RULES } from './limits.ts';
 import { createDb, type Db } from './db.ts';
 import { runLadderRound, type RoundProgress } from './ladder.ts';
 import { MAX_QUEUED, RETRY_AFTER_S } from './queue.ts';
-import { Scheduler, SCHEDULE_EVERY_MS, SCHEDULE_FIRST_MS } from './scheduler.ts';
+import { PlayCount, Scheduler, SCHEDULE_EVERY_MS, SCHEDULE_FIRST_MS } from './scheduler.ts';
 import { sha256 } from '../../bot-ladder/src/core/index.ts';
 
 export const APP_ORIGIN = 'https://bot-ladder.hintwise.org';
@@ -80,6 +80,10 @@ export interface BotLadder {
   rounds: () => RoundProgress[];
   scheduler: Scheduler;
   queue: RoundQueue;
+  /** The plays the mount started in this UTC day (TR4-1), which the scheduler's budget counts. */
+  playedToday: () => number;
+  /** The rounds whose start an admin's request may still wait for (TR4-6 (4)): none once each has ended. */
+  waiting: () => number;
   stop: () => void;
 }
 
@@ -89,6 +93,8 @@ export interface BotLadder {
  */
 export function readBody(req: IncomingMessage, max: number = MAX_BODY_BYTES): Promise<string | null> {
   return new Promise((resolve) => {
+    // A client that went away while is_admin was asked: its close has passed, so no event would come (TR4-6 (2)).
+    if (req.destroyed) return resolve(null);
     const declared = Number(req.headers['content-length']);
     if (Number.isFinite(declared) && declared > max) {
       req.resume();
@@ -143,7 +149,13 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
   const selfTest = opts.selfTest ?? threadSelfTest;
   const clock = opts.clock ?? REAL_CLOCK;
   const log = opts.log ?? ((line: string) => console.log(line));
-  const play = opts.play ?? threadPlayer();
+  // Every play the mount starts, first plays and the replays of voids, counts against the day's budget (TR4-1, TR4-4).
+  const played = new PlayCount(() => clock.now());
+  const playOne = opts.play ?? threadPlayer();
+  const play: Player = (spec) => {
+    played.add();
+    return playOne(spec);
+  };
   const loads = opts.loads ?? threadLoader();
   const lock = new MatchLock(opts.heavy, clock);
   const queue = new RoundQueue((e) => log(`bot-ladder: a round failed (${e instanceof Error ? e.message : String(e)})`));
@@ -274,15 +286,15 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
     let notify = () => {};
     startedSignals.set(p, new Promise<void>((r) => (notify = r)));
     const answer = queue.ask(ladderId, async () => {
-      if (checking) await checking;
-      if (!health.sandbox) {
-        p.status = 'failed';
-        p.note = 'the self-test failed; the round took no match';
-        log(`bot-ladder: round of ${ladderId} not run: the self-test failed`);
-        notify();
-        return;
-      }
+      // The signal goes however the round ends, the self-test's failure included (TR4-6 (4)).
       try {
+        if (checking) await checking;
+        if (!health.sandbox) {
+          p.status = 'failed';
+          p.note = 'the self-test failed; the round took no match';
+          log(`bot-ladder: round of ${ladderId} not run: the self-test failed`);
+          return;
+        }
         await runLadderRound(p, { db, key, play, loads, beforeMatch: (beat) => lock.take(beat), afterMatch: () => lock.free(), log, onStarted: notify, now: () => clock.now() });
       } finally {
         notify();
@@ -311,6 +323,7 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
     // until its plan is made) as null: the scheduler counts it at its ladder's round size (R4.1-1).
     pending: () => [...progress.values()].filter((x) => x.status === 'queued' || x.status === 'running').map((x) => ({ ladderId: x.ladderId, left: x.total === 0 ? null : Math.max(0, x.total - x.done) + (x.replays ?? 0) })),
     busy: () => new Set([...progress.values()].filter((x) => x.status === 'queued' || x.status === 'running').map((x) => x.ladderId)),
+    playedToday: () => played.today(),
     log,
   });
   const look = () => void scheduler.tick().catch((e: unknown) => log(`bot-ladder: the scheduler failed (${e instanceof Error ? e.message : String(e)})`));
@@ -346,6 +359,8 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
     rounds: () => [...progress.values()],
     scheduler,
     queue,
+    playedToday: () => played.today(),
+    waiting: () => startedSignals.size,
     stop: () => {
       clearInterval(timer);
       if (firstTimer) clearTimeout(firstTimer);

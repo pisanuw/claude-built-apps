@@ -218,10 +218,12 @@ export function isDue(l: DueRow, now: number): boolean {
  * The ladders to queue now, in order (AC-86): the due ladders, the two public ones first, then the class ladders by
  * their oldest change first; each takes its round's size from what is left of the day's budget, and one that does
  * not fit is left for the next day (a smaller one after it may still fit). `day_matches` is each ladder's count of
- * ladder matches in this UTC day, so what was spent today is their sum.
+ * ladder matches in this UTC day, so what was spent today is their sum, unless `spent` is given.
  */
-export function chooseLadders(rows: readonly DueRow[], now: number, budget: number = LIMITS.ladder.dailyMatchBudget, cap: number = LIMITS.ladder.roundMatchCap): { ladderId: string; size: number }[] {
-  let left = budget - rows.reduce((s, r) => s + Math.max(0, r.day_matches), 0);
+export function chooseLadders(rows: readonly DueRow[], now: number, budget: number = LIMITS.ladder.dailyMatchBudget, cap: number = LIMITS.ladder.roundMatchCap, spent?: number): { ladderId: string; size: number }[] {
+  // What was spent today: the rows' sum, or what the caller counted (the scheduler: the larger of the database's sum
+  // and the hub's own count of plays, TR4-1).
+  let left = budget - (spent ?? rows.reduce((s, r) => s + Math.max(0, r.day_matches), 0));
   const due = rows.filter((r) => isDue(r, now));
   const changed = (r: DueRow) => (r.last_change === null ? Number.POSITIVE_INFINITY : Date.parse(r.last_change));
   due.sort((a, b) => (a.kind === b.kind ? (a.kind === 'class' ? changed(a) - changed(b) || (a.ladder_id < b.ladder_id ? -1 : 1) : 0) : a.kind === 'public' ? -1 : 1));

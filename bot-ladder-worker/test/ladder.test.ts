@@ -237,20 +237,22 @@ describe('a ladder round on the real schema', () => {
   it('R4.1-7: each match\'s lock is asked with the round\'s last heartbeat: its start, then the time of each stored record; a void match moves it not', async () => {
     const ladder = await classLadder();
     await enter(ladder, 'function onTick() {} // strength 5');
+    // A clock that moves one step at each record the database is sent (and not when it is read, TR4-4's check reads it).
     let t = 0;
+    const ticking: Db = { ...db, recordMatch: async (k, m) => (t++, db.recordMatch(k, m)) };
     const beats: number[] = [];
     const p = progress(ladder);
-    await runLadderRound(p, deps({ now: () => ++t, beforeMatch: async (beat) => (beats.push(beat), true) }));
+    await runLadderRound(p, deps({ db: ticking, now: () => t, beforeMatch: async (beat) => (beats.push(beat), true) }));
     expect(p.status).toBe('done');
-    // 36 matches, each asked with the heartbeat of the record before it: 1 (the start), then 2, 3, ... 36.
-    expect(beats).toEqual(Array.from({ length: 36 }, (_, i) => i + 1));
+    // 36 matches, each asked with the heartbeat of the record before it: 0 (the start), then 1, 2, ... 35.
+    expect(beats).toEqual(Array.from({ length: 36 }, (_, i) => i));
     // Another form: a bot over the bound is voided (not recorded), so the match after a void is asked with the same heartbeat.
     const slow = await classLadder();
     await enter(slow, 'function onTick() {} // over the bound');
     t = 0;
     beats.length = 0;
     const q = progress(slow);
-    await runLadderRound(q, deps({ now: () => ++t, beforeMatch: async (beat) => (beats.push(beat), true) }));
+    await runLadderRound(q, deps({ db: ticking, now: () => t, beforeMatch: async (beat) => (beats.push(beat), true) }));
     expect(q.status).toBe('done');
     const repeats = beats.filter((b, i) => i > 0 && b === beats[i - 1]).length;
     // 37 plays (AC-46's test): its 18 matches void (the first one twice), the other 18 recorded. So 19 plays follow a
@@ -269,6 +271,7 @@ describe('a ladder round on the real schema', () => {
     const flaky: Db = {
       ...db,
       recordMatch: async (k, m) => {
+        t++;
         // Match 1: stored, then its answer lost; the retry answers duplicate.
         if (++n === 1) {
           await db.recordMatch(k, m);
@@ -281,10 +284,10 @@ describe('a ladder round on the real schema', () => {
     const beats: number[] = [];
     const said: string[] = [];
     const p = progress(ladder);
-    await runLadderRound(p, deps({ db: flaky, now: () => ++t, beforeMatch: async (beat) => (beats.push(beat), true), log: (l) => void said.push(l) }));
+    await runLadderRound(p, deps({ db: flaky, now: () => t, beforeMatch: async (beat) => (beats.push(beat), true), log: (l) => void said.push(l) }));
     expect(p.status).toBe('done');
-    // The case named: match 2 is asked with the start's heartbeat (1), not a new one.
-    expect(beats.slice(0, 3)).toEqual([1, 1, 2]);
+    // The case named: match 2 is asked with the start's heartbeat (0), not a new one; match 3 with match 2's record.
+    expect(beats.slice(0, 3)).toEqual([0, 0, 3]);
     // Another form: the matches with no replay ("stored without replay") move it like any stored one.
     expect(said.filter((l) => /stored without replay/.test(l)).length).toBeGreaterThanOrEqual(8);
     expect(new Set(beats).size).toBe(35);

@@ -28,6 +28,37 @@ export interface SchedulerOptions {
   busy: () => ReadonlySet<string>;
   log: (line: string) => void;
   budget?: number;
+  /**
+   * The plays the hub itself started in this UTC day, first plays and the replays of voids (TR4-1, TR4-4). The day's
+   * spending is the larger of it and the database's count of match rows, which a person can lower by deleting a
+   * class ladder or a bot (their matches go by cascade).
+   */
+  playedToday?: () => number;
+}
+
+/** The hub's own count of the plays it starts, by UTC day (TR4-1): kept in memory, so it starts again at a restart. */
+export class PlayCount {
+  private day = -1;
+  private n = 0;
+  private readonly now: () => number;
+  constructor(now: () => number) {
+    this.now = now;
+  }
+  private roll(): void {
+    const day = Math.floor(this.now() / 86_400_000);
+    if (day !== this.day) {
+      this.day = day;
+      this.n = 0;
+    }
+  }
+  add(): void {
+    this.roll();
+    this.n++;
+  }
+  today(): number {
+    this.roll();
+    return this.n;
+  }
 }
 
 const DUE_KINDS = new Set(['public', 'class']);
@@ -87,16 +118,18 @@ export class Scheduler {
         return [];
       }
       const busy = this.o.busy();
-      // Today's spending is every ladder's; the busy ones are left out of the choice, so theirs is taken off here.
-      const spentBusy = rows.filter((r) => busy.has(r.ladder_id)).reduce((n, r) => n + Math.max(0, r.day_matches), 0);
+      // Today's spending: every ladder's rows (the busy ones' too), or the hub's own count of its plays when that is
+      // larger (TR4-1: rows go with a deleted ladder or bot); plus what the queued and running rounds have still to play.
+      const rowsSpent = rows.reduce((n, r) => n + Math.max(0, r.day_matches), 0);
+      const spent = Math.max(rowsSpent, this.o.playedToday?.() ?? 0);
       const sizeOf = (ladderId: string) => {
         const r = rows.find((x) => x.ladder_id === ladderId);
         return r ? roundSize(r.non_house_entries + ANCHORS) : LIMITS.ladder.roundMatchCap;
       };
       const pending = this.o.pending().reduce((n, p) => n + (p.left ?? sizeOf(p.ladderId)), 0);
-      const budget = (this.o.budget ?? LIMITS.ladder.dailyMatchBudget) - pending - spentBusy;
+      const budget = (this.o.budget ?? LIMITS.ladder.dailyMatchBudget) - pending;
       const asked: { ladderId: string; answer: AskAnswer }[] = [];
-      for (const { ladderId, size } of chooseLadders(rows.filter((r) => !busy.has(r.ladder_id)), this.o.now(), budget)) {
+      for (const { ladderId, size } of chooseLadders(rows.filter((r) => !busy.has(r.ladder_id)), this.o.now(), budget, LIMITS.ladder.roundMatchCap, spent)) {
         const answer = this.o.ask(ladderId, size);
         asked.push({ ladderId, answer });
         if (answer === 'full' || answer === 'unavailable') break;
