@@ -85,7 +85,11 @@ test('a comment inside a list of target.yml hides none of its items (the runner 
   const text = readFileSync(new URL('../../backend-hub/deploy/target.yml', import.meta.url), 'utf8');
   const withComment = text.replace(/^( *)generateEnv:\n( *)- COOKIE_SECRET\n/m, '$1generateEnv:\n$2- COOKIE_SECRET\n$2# a second generated secret\n$2- SECOND_SECRET\n');
   assert.notEqual(withComment, text);
-  assert.deepEqual(parse(withComment).render.generateEnv, ['COOKIE_SECRET', 'SECOND_SECRET']);
+  // The list read with the comment is the list read without it, with SECOND_SECRET in its place: a secret the hub
+  // adds later changes neither side.
+  const without = parse(text).render.generateEnv;
+  assert.equal(without[0], 'COOKIE_SECRET');
+  assert.deepEqual(parse(withComment).render.generateEnv, ['COOKIE_SECRET', 'SECOND_SECRET', ...without.slice(1)]);
   assert.deepEqual(parse(withComment).envPassthrough, parse(text).envPassthrough);
 });
 
