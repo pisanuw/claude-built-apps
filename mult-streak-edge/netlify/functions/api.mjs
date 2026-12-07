@@ -2,29 +2,33 @@
 // by Netlify's CDN (publish dir dist/public); only /api/* runs here. It wraps
 // the same Express app the standalone server uses, via serverless-http.
 //
-// Note: a Netlify function has no persistent disk across invocations and no
-// background process, and a request never sends email, so the idle digest is
-// not sent from here. The game and the 24h lockout work fully (their state
-// lives in the signed cookie); the digest comes from the Render deployment. See README.
+// The game and the 24h lockout live in the signed cookie. For the idle digest,
+// an answer is recorded in the Netlify Blobs store (one small key, src/blobs.ts)
+// and this handler waits for that write before it answers; nothing else here
+// touches the store, and a request never sends email. The digest is sent by the
+// scheduled function digest.mjs. With email off (no RESEND_API or ADMIN_EMAIL)
+// nothing is recorded. See README.
 import serverless from 'serverless-http';
+import { connectLambda, getStore } from '@netlify/blobs';
 import { createApp } from '../../dist/app.js';
-import { FileActivityStore } from '../../dist/store.js';
-import { NoopEmailer, ResendEmailer } from '../../dist/email.js';
+import { BlobsActivityStore, STORE_NAME } from '../../dist/blobs.js';
 import { loadConfig } from '../../dist/config.js';
 
 const config = loadConfig();
-const store = new FileActivityStore(config.activityFile);
-const emailer =
-  config.resendApiKey && config.adminEmail
-    ? new ResendEmailer({ apiKey: config.resendApiKey, from: config.fromEmail, to: config.adminEmail })
-    : new NoopEmailer();
-
-// The emailer is read only for the health route's `email` flag.
-const app = createApp({
-  store,
-  emailer,
-  cookieSecret: config.cookieSecret,
+const emailOn = Boolean(config.resendApiKey && config.adminEmail);
+const store = new BlobsActivityStore(emailOn ? () => getStore(STORE_NAME) : null, {
+  log: (m) => console.warn('[activity]', m),
 });
+
+// The health route reads `enabled` only: whether the digest function can send.
+const emailer = {
+  enabled: emailOn,
+  send: async () => {
+    throw new Error('a request never sends: the digest function does');
+  },
+};
+
+const app = createApp({ store, emailer, cookieSecret: config.cookieSecret });
 const inner = serverless(app);
 
 export const handler = async (event, context) => {
@@ -34,5 +38,17 @@ export const handler = async (event, context) => {
       event.path = `/api${event.path.startsWith('/') ? '' : '/'}${event.path}`;
     }
   }
-  return inner(event, context);
+  if (emailOn) {
+    try {
+      // This function runs in Lambda compatibility mode: the store's access comes with each event.
+      connectLambda(event);
+    } catch {
+      // No store for this event: the write fails and logs one line; the game goes on.
+    }
+  }
+  try {
+    return await inner(event, context);
+  } finally {
+    await store.settle();
+  }
 };

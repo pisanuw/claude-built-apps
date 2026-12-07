@@ -21,9 +21,10 @@ function main(): void {
   const idleMs = config.idleMinutes * 60 * 1000;
   const app = createApp({ store, emailer, cookieSecret: config.cookieSecret });
 
-  // Background sweep: the one place that sends the idle digest (at most one
-  // every 15 minutes, counting the start as one: email.ts, startDigests). The
-  // Netlify function has no such process, so it sends none (README).
+  // Background sweep: the one place that sends the idle digest when run as a
+  // server (at most one every 15 minutes, counting the start as one: email.ts,
+  // startDigests). On Netlify there is no such process: the scheduled function
+  // netlify/functions/digest.mjs sends it instead (src/blobs.ts, README).
   startDigests(store, emailer, idleMs, (m) => console.warn('[sweep]', m));
 
   app.listen(config.port, () => {
