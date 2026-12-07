@@ -208,8 +208,10 @@ describe('The class guard for TR3a-1 to TR3a-3: the "must end fuel" rows under a
       }, 30_000);
     }
   }
+  // Since R3b.F3-1 (D-146) an own value or get on Object.prototype sends every call to the JavaScript steps, which are
+  // charged at each step, so the nearest case is a shorter view (800 at 5d75397, on the native path).
   it('the nearest case under the prelude: a legal line still plays "ok" with its command', async () => {
-    const s = await sandbox(`${HOSTILE}\nvar t = ${VIEW(800)};\nfunction onTick(v, api) { var p = t.split(/,/); if (p.length > 0) api.move(1, 2, 3); }`);
+    const s = await sandbox(`${HOSTILE}\nvar t = ${VIEW(100)};\nfunction onTick(v, api) { var p = t.split(/,/); if (p.length > 0) api.move(1, 2, 3); }`);
     expect(s.tick('{}')).toMatchObject({ status: 'ok', commands: [['move', 1, 2, 3]] });
     s.dispose();
   });
@@ -305,4 +307,67 @@ describe('R3b.F2-3 (D-142): a "(" that is no group does not lower split\'s bound
     const classed = await callsIn(T, 't.split(/,[((((((((((((((((((((]?/d)', 400);
     expect(classed).toBeLessThanOrEqual(plain);
   }, 60_000);
+});
+
+describe('R3b.F3-1 (D-146): no bot code runs in the native path\'s check, so none from the check to the engine\'s return', () => {
+  // The Reviewer's doors: a getter of the bot's on Object.prototype answers a descriptor read the check makes, and
+  // plants a getter that compiles another pattern where the twin's constructor reads Symbol.match.
+  const HEAD = `var big = "a".repeat(300) + "b", text = "a".repeat(4000), R = /,/g, armed = false, ran = 0;
+var execW = RegExp.prototype.exec, sg = Object.getOwnPropertyDescriptor(RegExp, Symbol.species).get;
+function desc(g) { var d = Object.create(null); d.get = g; d.configurable = true; return d; }
+function dv(v) { var d = Object.create(null); d.value = v; d.writable = true; d.configurable = true; return d; }`;
+  const DOORS: [string, string][] = [
+    // (d) exec made an accessor; Object.prototype.value answers execW and plants an own Symbol.match.
+    ['(d)', `var plant = desc(function () { ran++; delete R[Symbol.match]; R.compile(big, "g"); return true; });
+Object.defineProperty(RegExp.prototype, "exec", desc(function () { return execW; }));
+Object.defineProperty(Object.prototype, "value", desc(function () { if (armed) { armed = false; Object.defineProperty(R, Symbol.match, plant); } return execW; }));`],
+    // (e) the species made a data property; Object.prototype.get answers the species getter and plants.
+    ['(e)', `var plant = desc(function () { ran++; delete R[Symbol.match]; R.compile(big, "g"); return true; });
+Object.defineProperty(RegExp, Symbol.species, dv(RegExp));
+Object.defineProperty(Object.prototype, "get", desc(function () { if (armed) { armed = false; Object.defineProperty(R, Symbol.match, plant); } return sg; }));`],
+    // (f) as (d), but the plant is a prototype of the bot's between the RegExp and RegExp.prototype: no own key.
+    ['(f)', `var P = Object.create(RegExp.prototype);
+Object.defineProperty(P, Symbol.match, desc(function () { ran++; Object.setPrototypeOf(R, RegExp.prototype); R.compile(big, "g"); return true; }));
+Object.defineProperty(RegExp.prototype, "exec", desc(function () { return execW; }));
+Object.defineProperty(Object.prototype, "value", desc(function () { if (armed) { armed = false; Object.setPrototypeOf(R, P); } return execW; }));`],
+  ];
+  const CALLS: [string, string][] = [
+    ['match', 'RegExp.prototype[Symbol.match].call(R, text)'],
+    ['replace', 'RegExp.prototype[Symbol.replace].call(R, text, "y")'],
+    ['split', 'RegExp.prototype[Symbol.split].call(R, text)'],
+  ];
+  for (const [door, setup] of DOORS) {
+    for (const [name, call] of CALLS) {
+      it(`${door} on ${name}`, async () => {
+        const s = await sandbox(`${HEAD}\n${setup}\nfunction onTick(v, api) { if (v.k === 2) { api.log(ran + " " + R.source.length); return; } R.compile(",", "g"); armed = true; try { ${call}; } catch (e) {} }`);
+        const first = s.tick('{}');
+        const after = s.tick(JSON.stringify({ k: 2 }));
+        s.dispose();
+        // At 5d75397 every row was "ok" with "1 301": the plant ran between the charge and the engine's call, and the
+        // engine ran the 301-character pattern on the charge of ",". Now the check runs no getter, so nothing is planted:
+        // the pattern run is the one charged ("," on match and replace, "ok"; split takes the JavaScript steps, "fuel").
+        expect(after.logs[0], `${door} ${name}`).toBe('0 1');
+        expect(first.status, `${door} ${name}`).toBe(name === 'split' ? 'fuel' : 'ok');
+      }, 30_000);
+    }
+  }
+  it('the class guard\'s prelude turns each member the check reads into the other kind, with getters on Object.prototype for value, get, set and writable that answer as the check wants: every row still ends "fuel"', async () => {
+    const MEMBERS = ['"exec"', '"constructor"', 'Symbol.match', 'Symbol.replace', 'Symbol.split', 'Symbol.search', 'Symbol.matchAll', '"flags"', '"global"', '"ignoreCase"', '"multiline"', '"dotAll"', '"unicode"', '"unicodeSets"', '"sticky"', '"hasIndices"'].map((k) => ['RegExp.prototype', k]).concat([['RegExp', 'Symbol.species']]);
+    const ROWS = [
+      [`var t = "x".repeat(4000), re = /${'()'.repeat(30)}x/dg;`, 'RegExp.prototype[Symbol.match].call(re, t)'],
+      ['var t = "a".repeat(4000), re = new RegExp("a".repeat(3000) + "b", "g");', 'RegExp.prototype[Symbol.split].call(re, t)'],
+      ['var t = "a".repeat(4000), re = new RegExp("a".repeat(3000) + "b", "g");', 'RegExp.prototype[Symbol.replace].call(re, t, "")'],
+    ];
+    for (const [o, k] of MEMBERS) {
+      const prelude = `${HEAD}
+var O = ${o}, K = ${k}, d0 = Object.getOwnPropertyDescriptor(O, K), want = "value" in d0 ? d0.value : d0.get, reads = 0;
+Object.defineProperty(O, K, "value" in d0 ? desc(function () { reads++; return want; }) : dv(O === RegExp ? RegExp : want));
+["value", "get", "set", "writable"].forEach(function (f) { Object.defineProperty(Object.prototype, f, desc(function () { reads++; return want; })); });`;
+      for (const [setup, call] of ROWS) {
+        const s = await sandbox(`${prelude}\n${setup}\nfunction onTick(v, api) { ${call}; }`);
+        expect(s.tick('{}').status, `${o}[${k}] ${call}`).toBe('fuel');
+        s.dispose();
+      }
+    }
+  }, 120_000);
 });

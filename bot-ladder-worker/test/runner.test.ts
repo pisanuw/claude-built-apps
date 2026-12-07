@@ -164,6 +164,12 @@ describe('the hub\'s runner, in worker threads', () => {
     if (r.kind !== 'void') return;
     expect(r.stop.runningMs).toBeGreaterThan(250);
   }, 30_000);
+  it('R3b.F3-3 (D-148): an answer names the wall clock when its play fell back to it, and the CPU time when it did not', async () => {
+    const threadUrl = new URL('./thread-pause.ts', import.meta.url);
+    const ask = (mapId: string) => runThread((clock) => ({ kind: 'match', match: { ...spec(visitor(''), house('idle'), mapId) }, clock }), { threadUrl });
+    expect(await ask('still-answer')).toMatchObject({ threadClock: 'wall' });
+    expect(await ask('wait')).toMatchObject({ threadClock: 'cpu' });
+  }, 30_000);
   it('CR-17: a real match records each bot\'s longest tick in its thread\'s CPU time beside the wall time', async () => {
     const r = await threadPlayer()(spec(house('rusher'), house('turtler'), 'corridor'));
     expect(r.kind).toBe('done');

@@ -1461,20 +1461,19 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    * CR-12, AC-99: the native path. An ordinary RegExp, called with a text (and a text replacement, or a number
    * limit), is split, replaced or matched by the engine's own method, which makes no JavaScript call at each place it
    * tries, so an ordinary line costs about its native work. Ordinary (AC-99 (c)): a RegExp of this realm, neither a
-   * subclass nor a Proxy, extensible, with a writable lastIndex holding a number and no own property of a name the
-   * bootstrap or the engine reads (PLAIN_OWN, and the matcher symbols: the twin's constructor reads Symbol.match,
-   * R3b.F2-1, D-140), and whose prototype's exec, flags and flag getters, constructor, species and matcher methods are
-   * the ones the bootstrap took. The engine's method then runs on the RegExp's private twin (natively, D-97), whose
+   * subclass nor a Proxy, extensible, with a writable lastIndex holding a number and no other own key (R3b.F2-1,
+   * D-140: the twin's constructor reads Symbol.match), and whose prototype's exec, flags and flag getters,
+   * constructor, species and matcher methods are the ones the bootstrap took. The engine's method then runs on the RegExp's private twin (natively, D-97), whose
    * prototype is PRIV: it holds the engine's own exec, getters and methods and a private constructor for split's
    * matcher, so the engine reads only those and runs no bot code, and no charge can be skipped (D-61). Every other
-   * call takes the JavaScript steps.
+   * call takes the JavaScript steps. The check runs no bot code (R3b.F3-1, D-146), so none runs from it to the
+   * engine's return.
    * Charged before the call by the places tried times the pattern (R3a.3-1's bound, with the backreference's) and,
    * for split and match, the text read; after it, by the pieces or matches listed (AC-89's items) and, for replace,
    * the text made. The constants are AC-89's; the ratio of native time to charge is in D-66 (AC-99 (g)).
    */
   var NATIVE_SPLIT = REP[symSplit], NATIVE_REPLACE = REP[symReplace], NATIVE_MATCH = REP[symMatch], NATIVE_SEARCH = REP[symSearch], NATIVE_MATCHALL = REP[symMatchAll];
-  var reFlagsGet = gd(REP, 'flags').get, PRIV = objCreate(null), PLAIN_OWN = ['exec', 'flags', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky', 'hasIndices', 'constructor'];
-  var OWN_SYMBOLS = [symMatch, symReplace, symSplit, symSearch, symMatchAll];
+  var reFlagsGet = gd(REP, 'flags').get, PRIV = objCreate(null);
   var PLAIN_GETTERS = objCreate(null);
   ['flags', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky', 'hasIndices', 'source'].forEach(function (k) {
     var d = gd(REP, k);
@@ -1498,12 +1497,17 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   function protoValue(k) { var d = gd(REP, k); return d === undefined ? undefined : d.value; }
   function protoGetter(k) { var d = gd(REP, k); return d === undefined ? undefined : d.get; }
   function ordinaryRE(R) {
+    // R3b.F3-1 (D-146): no bot code runs in this check. Each descriptor read below is an object of Object.prototype's,
+    // so with no own value or get there (Object.prototype's own prototype is null and cannot change), a field the
+    // descriptor lacks reads undefined, not a getter of the bot's (doors (d) and (e): a member made the other kind).
+    // Read first, so every read after it is plain; the prototype is then held by getProto, so (f) has no code to run.
+    if (gd(OP, 'value') !== undefined || gd(OP, 'get') !== undefined) return false;
     if (!hasMatcher(R) || getProto(R) !== REP || !rIsExt(R)) return false;
     var li = gd(R, 'lastIndex');
     if (li === undefined || typeof li.value !== 'number' || li.writable !== true) return false;
-    for (var i = 0; i < PLAIN_OWN.length; i++) if (gd(R, PLAIN_OWN[i]) !== undefined) return false;
-    // R3b.F2-1 (D-140): an own matcher symbol, read by the twin's constructor (Symbol.match) or by a native step.
-    for (var j = 0; j < OWN_SYMBOLS.length; j++) if (gd(R, OWN_SYMBOLS[j]) !== undefined) return false;
+    // No own key but lastIndex, symbols included (R3b.F2-1, D-140; R3b.F3-1, D-146): nothing of the bot's is read on the
+    // RegExp itself. One native call, with no bot code (the RegExp is no Proxy: it has the matcher).
+    if (rOwnKeys(R).length !== 1) return false;
     if (protoValue('exec') !== execW || protoValue('constructor') !== RegExpW || protoGetter('flags') !== PLAIN_GETTERS.flags) return false;
     if (protoGetter('global') !== PLAIN_GETTERS.global || protoGetter('ignoreCase') !== PLAIN_GETTERS.ignoreCase || protoGetter('multiline') !== PLAIN_GETTERS.multiline) return false;
     if (protoGetter('dotAll') !== PLAIN_GETTERS.dotAll || protoGetter('unicode') !== PLAIN_GETTERS.unicode || protoGetter('unicodeSets') !== PLAIN_GETTERS.unicodeSets) return false;
@@ -1511,7 +1515,9 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (protoValue(symMatch) !== RE_METHODS[symMatch] || protoValue(symReplace) !== RE_METHODS[symReplace] || protoValue(symSplit) !== RE_METHODS[symSplit]) return false;
     if (protoValue(symSearch) !== RE_METHODS[symSearch] || protoValue(symMatchAll) !== RE_METHODS[symMatchAll]) return false;
     var sp = gd(RegExpW, symSpecies);
-    return sp !== undefined && sp.get === speciesGetter;
+    if (sp === undefined || sp.get !== speciesGetter) return false;
+    checkedAt = compiles;
+    return true;
   }
   /**
    * The engine's own method on an ordinary RegExp, run on its private twin (TR3a-2, D-97): a RegExp made by PrivC from
@@ -1521,10 +1527,14 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    * flags given, the twin takes the compiled pattern as it is (the engine compiles nothing; its source's reading is
    * charged already). lastIndex is copied in before the call and back after.
    */
-  var twins = new RealWM();
+  var twins = new RealWM(), checkedAt = -1;
   function natively(R, f, args) {
     var T = rapply(wmGet, twins, [R]);
     if (T === undefined) { T = rconstruct(RealRE, [R], PrivC); rapply(wmSet, twins, [R, T]); }
+    // A backstop (R3b.F3-1, D-146): ordinaryRE runs no bot code, nor does anything after it up to here, so no compile
+    // can have come between the check, the reading charged and the twin. Should one have, the engine is not run on a
+    // pattern the charge did not see.
+    if (compiles !== checkedAt) throw new TypeErr('the RegExp was compiled during the call');
     T.lastIndex = R.lastIndex;
     var r = rapply(f, T, args);
     // Reflect.set, which does not throw: the callers' charges after the call never wait on this write (R3b.F2-1).

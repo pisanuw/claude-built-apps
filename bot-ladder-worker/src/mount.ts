@@ -183,9 +183,12 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
     const run = (async () => {
       const r = await selfTest();
       health = { ok: true, sandbox: r.ok, checkedAt: new Date(clock.now()).toISOString() };
-      if (!r.ok) log(`bot-ladder: the self-test failed (${r.detail}); the runner takes no round`);
-      // Logged at the first pass and when the clock changes, not at every pass (R3b.F2-4, D-143).
-      else if (r.clock && r.clock !== loggedClock) {
+      // Logged at the first pass, at a pass after a failure, and when the clock changes, not at every pass (R3b.F2-4,
+      // D-143; R3b.F3-3, D-148).
+      if (!r.ok) {
+        loggedClock = undefined;
+        log(`bot-ladder: the self-test failed (${r.detail}); the runner takes no round`);
+      } else if (r.clock && r.clock !== loggedClock) {
         loggedClock = r.clock;
         log(`bot-ladder: the self-test passed; the time bound reads ${r.clock === 'cpu' ? "the thread's CPU time" : 'the wall clock'}`);
       }

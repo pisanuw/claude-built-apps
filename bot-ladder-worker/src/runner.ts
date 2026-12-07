@@ -101,7 +101,7 @@ export function runThread(request: (clock: SharedArrayBuffer) => ThreadRequest, 
       finish(() => void worker.terminate().then(() => {
         // The thread's own word on its clock (R3b.F2-4, D-143): it writes its id only once its counter has counted,
         // whether or not the host read the counter before the thread was gone.
-        if (m.ok) resolve({ answer: m.out, watch, threadClock: clock[CLOCK.tid] > 0 ? 'cpu' : 'wall' });
+        if (m.ok) resolve({ answer: m.out, watch, threadClock: clock[CLOCK.tid] > 0 && clock[CLOCK.cpuStill] !== 1 ? 'cpu' : 'wall' });
         else reject(new Error(m.message ?? 'the match thread failed'));
       }));
     });
