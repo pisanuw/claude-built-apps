@@ -78,7 +78,7 @@ test("backend-hub's target.yml: a Docker image from backend-hub/Dockerfile, the 
   assert.equal(cfg.env.IDLE_MINUTES, '5');
   assert.equal(cfg.env.FROM_EMAIL, 'mult-streak@hintwise.org');
   assert.deepEqual(cfg.envPassthrough, ['RESEND_API', 'ADMIN_EMAIL', 'COOKIE_SECRET']);
-  assert.deepEqual(cfg.render.generateEnv, ['COOKIE_SECRET']);
+  assert.deepEqual(cfg.render.generateEnv, ['COOKIE_SECRET', 'BOT_LADDER_RUNNER_KEY']);
 });
 
 test('a comment inside a list of target.yml hides none of its items (the runner reads them all)', () => {

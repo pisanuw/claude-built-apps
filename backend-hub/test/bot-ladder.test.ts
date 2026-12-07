@@ -161,11 +161,19 @@ describe('Bot Ladder\'s mount in the hub', () => {
   });
   it('TR3b-1: a mount whose handler rejects is answered 500 and logged, and the hub goes on', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const botLadder: BotLadderMount = { handle: async () => { throw new Error('boom'); } };
+    const botLadder: BotLadderMount = { handle: async () => { throw new Error('boom from what a visitor sent'); } };
     const base = await listen(createHub({ multStreak: fakeMultStreak(), botLadder }).app);
-    expect((await fetch(`${base}/bot-ladder/api/health`)).status).toBe(500);
+    // D-136: the hub's guard answers with the mount's own 500 and its CORS for the app's origin.
+    const r = await fetch(`${base}/bot-ladder/api/health`, { headers: { origin: 'https://bot-ladder.hintwise.org' } });
+    expect(r.status).toBe(500);
+    expect(await r.json()).toEqual({ error: 'Something went wrong on the hub.' });
+    expect(r.headers.get('access-control-allow-origin')).toBe('https://bot-ladder.hintwise.org');
+    // Another origin gets no CORS header.
+    expect((await fetch(`${base}/bot-ladder/api/health`, { headers: { origin: 'https://evil.example' } })).headers.get('access-control-allow-origin')).toBeNull();
     expect((await fetch(`${base}/mult-streak/api/health`)).status).toBe(200);
-    expect(err.mock.calls[0][0]).toMatch(/bot-ladder: a request failed \(boom\)/);
+    // One line with the error's kind only: never its message, which can carry what a visitor sent.
+    expect(err.mock.calls[0][0]).toMatch(/^bot-ladder: a request failed \(Error( at [^)]*)?\); the hub answered 500$/);
+    expect(err.mock.calls.flat().join('\n')).not.toContain('visitor sent');
     err.mockRestore();
   });
 

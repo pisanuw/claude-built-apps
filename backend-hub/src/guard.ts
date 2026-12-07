@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { CAPTURE_ORIGIN } from './capture.js';
 import { APP_ORIGIN } from './checker.js';
+import { BOT_LADDER_ORIGIN } from './bot-ladder.js';
 
 /**
  * A mount's failure stays one request's failure. The checker's and the
@@ -137,3 +138,11 @@ export const checkerFailed: FailAnswer = (req, res) => json(req, res, 500, { err
 export const CAPTURE_INTERNAL = 'The checker had an internal error. Try again.';
 export const captureFailed: FailAnswer = (req, res) =>
   json(req, res, 500, { error: CAPTURE_INTERNAL, reason: 'internal' }, corsFor(req, CAPTURE_ORIGIN));
+
+/**
+ * Bot Ladder's own 500 (bot-ladder-worker/src/mount.ts, its handler's catch), with the mount's CORS for the app's
+ * origin (D-136 of Bot Ladder's milestone 4).
+ */
+export const BOT_LADDER_INTERNAL = 'Something went wrong on the hub.';
+export const botLadderFailed: FailAnswer = (req, res) =>
+  json(req, res, 500, { error: BOT_LADDER_INTERNAL }, req.headers.origin === BOT_LADDER_ORIGIN ? { 'access-control-allow-origin': BOT_LADDER_ORIGIN, vary: 'Origin' } : { vary: 'Origin' });

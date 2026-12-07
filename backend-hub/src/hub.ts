@@ -5,7 +5,7 @@ import { createService, type Service } from 'mult-streak';
 import { BOT_LADDER_PREFIX, botLadderStandIn, type BotLadderMount } from './bot-ladder.js';
 import { CAPTURE_PREFIX, captureStandIn, type CaptureMount } from './capture.js';
 import { APP_ORIGIN, CHECKER_PREFIX, standIn, type CheckerMount } from './checker.js';
-import { captureFailed, checkerFailed, guarded } from './guard.js';
+import { botLadderFailed, captureFailed, checkerFailed, guarded } from './guard.js';
 
 /**
  * One lock for heavy jobs (Heard-As Check SPEC AC-19, D-29). The hub's
@@ -378,15 +378,13 @@ export function createHub(deps: HubDeps = {}): Hub {
 
   // Bot Ladder's mount reads its own requests; it has no route that runs a submitted source (AC-44).
   const botLadder = deps.botLadder ?? null;
+  // A rejection from the mount is answered at the boundary like the other mounts' (the guard: the mount's own 500 with
+  // its CORS, one log line with the error's kind only, a half-sent response cut off), never left unhandled: Node would
+  // end the hub, and every app on it (Bot Ladder TR3b-1; R4.1-2 and D-136 on milestone 4).
+  const botLadderHandle = botLadder ? guarded('bot-ladder', (req, res) => botLadder.handle(req, res), botLadderFailed) : null;
   hub.use(BOT_LADDER_PREFIX, (req, res) => {
-    if (!botLadder) return botLadderStandIn(req, res);
-    // A rejection from the mount is answered 500 here and logged, never left unhandled: Node would end the hub,
-    // and every app on it (Bot Ladder TR3b-1; R4.1-2 on milestone 4).
-    botLadder.handle(req, res).catch((e: unknown) => {
-      console.error(`bot-ladder: a request failed (${e instanceof Error ? e.message : String(e)})`.slice(0, 300));
-      if (!res.headersSent) res.status(500).json({ error: 'Something went wrong on the hub.' });
-      else if (!res.writableEnded) res.end();
-    });
+    if (!botLadderHandle) return botLadderStandIn(req, res);
+    botLadderHandle(req, res);
   });
 
   // Standalone apps live elsewhere on purpose; send visitors to the real home.
