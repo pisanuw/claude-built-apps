@@ -795,3 +795,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-07 [code] backend-hub: the process handler's log line says where a rejection was thrown (path:line:col), as the mount guard does, also for Node's own errors.
 2026-12-07 [code] tagging-doctor-worker: a job file that cannot be removed is retried at each expiry and holds up neither later jobs nor the queue; a path that is not a URL answers 404.
 2026-12-07 [code] heard-as-check-worker: a failed clean-up closes the runner; a memory sample or kill that throws is tried again; a log line cannot keep the lock; a non-URL path answers 404.
+2026-12-07 [code] mult-streak, mult-streak-edge: a request no longer waits for its idle emails, whose failure cannot reach it, and two sweeps at once send one email for one player.
