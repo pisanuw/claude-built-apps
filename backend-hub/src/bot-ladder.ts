@@ -63,7 +63,13 @@ export function botLadderStandIn(req: IncomingMessage, res: ServerResponse): voi
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...cors });
     res.end(JSON.stringify(body));
   };
-  const pathname = new URL(req.url ?? '/', 'http://hub').pathname;
+  // An address that cannot be read (`//`) is answered 404, not thrown (Bot Ladder TR3b-1).
+  let pathname: string | null = null;
+  try {
+    pathname = new URL(req.url ?? '/', 'http://hub').pathname;
+  } catch {
+    pathname = null;
+  }
   if (pathname === '/api/health' && req.method === 'GET') return json(200, { ok: true, sandbox: false, checkedAt: null });
   json(404, { error: 'Not found.' });
 }

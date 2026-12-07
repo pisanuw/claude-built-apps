@@ -347,13 +347,18 @@ export function createHub(deps: HubDeps = {}): Hub {
     // it is answered here and never reaches the checker; otherwise it counts as in flight until its
     // response ends. An OPTIONS preflight, a GET and a DELETE always reach the checker.
     if (req.method === 'POST') {
+      // Bot Ladder TR3b-3 (D-99): only a job request (POST /api/jobs) counts as a person told to wait, so a POST to any
+      // other path under the prefix does not make a round rest 65 s; and the checker's own "busy" is its queue-full
+      // 429. Who sends a job request is the checker's sign-in check, after this point, so an anonymous job request
+      // still counts (recorded in DECISIONS.md D-99).
+      const isJobs = (req.url ?? '').split('?')[0] === '/api/jobs';
       if (heavy.holder() !== null) {
-        heavy.checkerAnsweredBusy();
+        if (isJobs) heavy.checkerAnsweredBusy();
         return checkerBusy(req, res);
       }
       heavy.track(res);
       res.once('finish', () => {
-        if (res.statusCode === 503) heavy.checkerAnsweredBusy();
+        if (isJobs && res.statusCode === 429) heavy.checkerAnsweredBusy();
       });
     }
     if (checker) void checker.handle(req, res);
@@ -370,8 +375,14 @@ export function createHub(deps: HubDeps = {}): Hub {
   // Bot Ladder's mount reads its own requests; it has no route that runs a submitted source (AC-44).
   const botLadder = deps.botLadder ?? null;
   hub.use(BOT_LADDER_PREFIX, (req, res) => {
-    if (botLadder) void botLadder.handle(req, res);
-    else botLadderStandIn(req, res);
+    if (!botLadder) return botLadderStandIn(req, res);
+    // A rejection from the mount is answered 500 here and logged, never left unhandled: Node would end the hub,
+    // and every app on it (Bot Ladder TR3b-1; R4.1-2 on milestone 4).
+    botLadder.handle(req, res).catch((e: unknown) => {
+      console.error(`bot-ladder: a request failed (${e instanceof Error ? e.message : String(e)})`.slice(0, 300));
+      if (!res.headersSent) res.status(500).json({ error: 'Something went wrong on the hub.' });
+      else if (!res.writableEnded) res.end();
+    });
   });
 
   // Standalone apps live elsewhere on purpose; send visitors to the real home.

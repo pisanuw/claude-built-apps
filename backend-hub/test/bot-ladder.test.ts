@@ -105,6 +105,36 @@ describe('Bot Ladder\'s mount in the hub', () => {
     expect(seen).toEqual(['GET /api/health']);
   });
 
+  it('TR3b-1: GET /bot-ladder/// (an address that names no host) is answered 404 by the real mount and by the stand-in, and the hub still answers /mult-streak/', async () => {
+    const { startBotLadder } = await import('../../bot-ladder-worker/src/mount.ts');
+    const mount = await startBotLadder({}, { basePath: '/bot-ladder', heavy: new HeavyJobs(), selfTest: async () => ({ ok: true, detail: 'one tick played' }), log: () => {} });
+    const sendRaw = (base: string, path: string) => new Promise<number>((resolve, reject) => {
+      // fetch would normalize the path; the request is sent as written, as curl --path-as-is does.
+      const u = new URL(base);
+      import('node:http').then(({ request }) => {
+        const r = request({ host: u.hostname, port: u.port, path, method: 'GET' }, (res) => { res.resume(); resolve(res.statusCode ?? 0); });
+        r.on('error', reject);
+        r.end();
+      }, reject);
+    });
+    for (const botLadder of [mount as BotLadderMount, undefined]) {
+      const base = await listen(createHub({ multStreak: fakeMultStreak(), botLadder }).app);
+      for (const path of ['/bot-ladder///', '/bot-ladder///[', '/bot-ladder//x']) expect(await sendRaw(base, path), path).toBe(404);
+      expect((await fetch(`${base}/mult-streak/api/health`)).status).toBe(200);
+      expect((await fetch(`${base}/bot-ladder/api/health`)).status).toBe(200);
+    }
+    mount.stop();
+  });
+  it('TR3b-1: a mount whose handler rejects is answered 500 and logged, and the hub goes on', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const botLadder: BotLadderMount = { handle: async () => { throw new Error('boom'); } };
+    const base = await listen(createHub({ multStreak: fakeMultStreak(), botLadder }).app);
+    expect((await fetch(`${base}/bot-ladder/api/health`)).status).toBe(500);
+    expect((await fetch(`${base}/mult-streak/api/health`)).status).toBe(200);
+    expect(err.mock.calls[0][0]).toMatch(/bot-ladder: a request failed \(boom\)/);
+    err.mockRestore();
+  });
+
   it('loadBotLadder: no BOT_LADDER_MOUNT, a module that fails or has no startBotLadder: the stand-in, with one line', async () => {
     const heavy = new HeavyJobs();
     const warn = vi.fn();
@@ -156,20 +186,43 @@ describe('AC-87: a round takes the heavy-job lock for one match at a time, with 
     lock.free();
   });
 
-  it('the checker\'s own busy answer (its queue full) counts the same', async () => {
+  it('the checker\'s own busy answer (its queue full: 429, Retry-After 60, as tagging-doctor-worker answers it) counts the same (TR3b-3)', async () => {
     const clock = virtualClock();
     const checker = {
       handle: async (_req: IncomingMessage, res: ServerResponse) => {
-        res.writeHead(503, { 'retry-after': '60' });
+        res.writeHead(429, { 'retry-after': '60', connection: 'close' });
+        res.end('{"error":"The checker is busy.","reason":"busy"}');
+      },
+    } as CheckerMount;
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    const base = await listen(createHub({ multStreak: fakeMultStreak(), checker, heavy }).app);
+    expect((await fetch(`${base}/tagging-doctor/api/jobs?mainFile=main.tex`, { method: 'POST', body: 'zip' })).status).toBe(429);
+    await vi.waitFor(() => expect(heavy.checkerBusyAt()).toBe(clock.now()));
+    const lock = new MatchLock(heavy, clock);
+    expect(lock.notBefore()).toBe(Math.max(heavy.startedAt + AFTER_START_MS, clock.now() + AFTER_BUSY_MS));
+  });
+
+  it('TR3b-3: the nearest cases: a 503 from the checker (its sign-in check unavailable) and a POST to another path, during a match or not, make no round rest', async () => {
+    const clock = virtualClock();
+    const checker = {
+      handle: async (_req: IncomingMessage, res: ServerResponse) => {
+        res.writeHead(503, {});
         res.end('{}');
       },
     } as CheckerMount;
     const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
     const base = await listen(createHub({ multStreak: fakeMultStreak(), checker, heavy }).app);
     expect((await fetch(`${base}/tagging-doctor/api/jobs`, { method: 'POST', body: 'zip' })).status).toBe(503);
-    await vi.waitFor(() => expect(heavy.checkerBusyAt()).toBe(clock.now()));
+    expect((await fetch(`${base}/tagging-doctor/api/anything`, { method: 'POST', body: 'x' })).status).toBe(503);
     const lock = new MatchLock(heavy, clock);
-    expect(lock.notBefore()).toBe(Math.max(heavy.startedAt + AFTER_START_MS, clock.now() + AFTER_BUSY_MS));
+    clock.advance(AFTER_START_MS);
+    expect(await lock.take()).toBe(true);
+    // During a match: the hub answers busy itself; only a job request is counted.
+    expect((await fetch(`${base}/tagging-doctor/anything`, { method: 'POST', body: 'x' })).status).toBe(503);
+    expect(heavy.checkerBusyAt()).toBeNull();
+    expect((await fetch(`${base}/tagging-doctor/api/jobs?mainFile=main.tex`, { method: 'POST', body: 'zip' })).status).toBe(503);
+    expect(heavy.checkerBusyAt()).toBe(clock.now());
+    lock.free();
   });
 
   it('a capture asked for again within 6 seconds of a match\'s end gets the lock; the next match waits the 6 seconds', async () => {
