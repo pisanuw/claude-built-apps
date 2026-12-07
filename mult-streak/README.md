@@ -70,3 +70,10 @@ or free-tier spin-down resets it. `IDLE_MINUTES` is set to 5 so the email fires
 within the warm window. This is the documented trade of choosing a file store
 over a database. The game and lockout are unaffected (their state is in the
 cookie).
+
+The store keeps at most 10,000 players (the longest idle go first), drops a
+player once the idle email is sent or after a day without activity, and writes
+the file at most once every 5 seconds rather than on each request, so a
+request's cost does not grow with the number of players seen
+(`src/store.ts`). The changes of the last few seconds before the process ends
+are not written.
