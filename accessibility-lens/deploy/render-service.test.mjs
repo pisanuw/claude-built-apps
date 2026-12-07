@@ -1,10 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { parse } from 'yaml';
 import { describeService, normalPath, renderBuildFilter, renderRootDir, renderRuntime, renderServicePatch } from './render-service.mjs';
-
-/** One `key: value` line of a target.yml (this job installs no YAML parser). */
-const field = (text, key) => new RegExp(`^\\s*${key}:\\s*(.+?)\\s*$`, 'm').exec(text)?.[1];
 
 test('a Node service keeps its build and start commands (backward compatible)', () => {
   // backend-hub/deploy/target.yml before CR-13, as the runner read it.
@@ -47,35 +45,12 @@ test("tagging-doctor-worker's target.yml is gone (CR-13, AC-36): the Deploy work
 
 // --- An existing service (D-108): what the runner changes besides the plan and the env ---
 
-/** The `- item` lines under `key:` (this job installs no YAML parser). */
-const listAfter = (text, key) => {
-  const m = new RegExp(`^(\\s*)${key}:\\s*\\n((?:\\1\\s+- .*\\n)+)`, 'm').exec(text);
-  return m ? m[2].split('\n').filter(Boolean).map((l) => l.replace(/^\s*- /, '').replace(/^'(.*)'$/, '$1')) : undefined;
-};
-const unquote = (v) => v?.replace(/^'(.*)'$/, '$1');
-/** backend-hub/deploy/target.yml, read field by field into the shape the runner gets from its YAML parser. */
+/**
+ * backend-hub/deploy/target.yml, read with the YAML parser the runner uses (deploy.mjs), so the test sees what the
+ * deploy sees: a comment inside a list, quoting or a reordered key cannot change the result.
+ */
 function hubYml() {
-  const text = readFileSync(new URL('../../backend-hub/deploy/target.yml', import.meta.url), 'utf8');
-  const f = (k) => unquote(field(text, k));
-  return {
-    provider: f('provider'),
-    projectName: f('projectName'),
-    directory: f('directory'),
-    build: f('build'),
-    env: { IDLE_MINUTES: f('IDLE_MINUTES'), FROM_EMAIL: f('FROM_EMAIL'), TAGGING_DOCTOR_SUPABASE_URL: f('TAGGING_DOCTOR_SUPABASE_URL'), ...(field(text, 'TAGGING_DOCTOR_CHECKER') ? { TAGGING_DOCTOR_CHECKER: 'set' } : {}) },
-    envPassthrough: listAfter(text, 'envPassthrough'),
-    render: {
-      runtime: f('runtime'),
-      rootDir: f('rootDir'),
-      dockerfilePath: f('dockerfilePath'),
-      dockerContext: f('dockerContext'),
-      plan: f('plan'),
-      region: f('region'),
-      healthCheckPath: f('healthCheckPath'),
-      generateEnv: listAfter(text, 'generateEnv'),
-      buildFilter: { paths: listAfter(text, 'paths'), ignoredPaths: listAfter(text, 'ignoredPaths') },
-    },
-  };
+  return parse(readFileSync(new URL('../../backend-hub/deploy/target.yml', import.meta.url), 'utf8')) ?? {};
 }
 /** backend-hub as Render reports it before the switch (GET /services?name=backend-hub). */
 const nativeHub = {
@@ -104,6 +79,14 @@ test("backend-hub's target.yml: a Docker image from backend-hub/Dockerfile, the 
   assert.equal(cfg.env.FROM_EMAIL, 'mult-streak@hintwise.org');
   assert.deepEqual(cfg.envPassthrough, ['RESEND_API', 'ADMIN_EMAIL', 'COOKIE_SECRET']);
   assert.deepEqual(cfg.render.generateEnv, ['COOKIE_SECRET']);
+});
+
+test('a comment inside a list of target.yml hides none of its items (the runner reads them all)', () => {
+  const text = readFileSync(new URL('../../backend-hub/deploy/target.yml', import.meta.url), 'utf8');
+  const withComment = text.replace(/^( *)generateEnv:\n( *)- COOKIE_SECRET\n/m, '$1generateEnv:\n$2- COOKIE_SECRET\n$2# a second generated secret\n$2- SECOND_SECRET\n');
+  assert.notEqual(withComment, text);
+  assert.deepEqual(parse(withComment).render.generateEnv, ['COOKIE_SECRET', 'SECOND_SECRET']);
+  assert.deepEqual(parse(withComment).envPassthrough, parse(text).envPassthrough);
 });
 
 test('the native backend-hub becomes Docker in one update: runtime, Docker details, root directory and build filter', () => {
