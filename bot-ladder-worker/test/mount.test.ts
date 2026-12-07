@@ -118,6 +118,22 @@ describe('the mount', () => {
     expect(lines.join('\n')).toMatch(/self-test failed \(tick memory\)/);
   });
 
+  it('R3b.F2-4 (D-143): the clock the self-test names is logged at its first pass and when it changes, not at every pass', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const clocks: ('cpu' | 'wall')[] = ['cpu', 'cpu', 'cpu', 'wall', 'wall'];
+      let i = 0;
+      const { lines } = await start({}, true, { selfTestEveryMs: 20, selfTest: async () => ({ ok: true, detail: 'one tick played', clock: clocks[Math.min(i++, clocks.length - 1)] }) });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(i).toBeGreaterThanOrEqual(5);
+      expect(lines.filter((l) => l.includes('the self-test passed'))).toEqual([
+        "bot-ladder: the self-test passed; the time bound reads the thread's CPU time",
+        'bot-ladder: the self-test passed; the time bound reads the wall clock',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('AC-43: the self-test runs again at most every 10 minutes, and not while a round runs', async () => {
     // The mount's timer on vitest's clock, not the real one (R3b.1-6 (5)).
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });

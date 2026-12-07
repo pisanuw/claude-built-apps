@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Service } from 'mult-streak';
-import { createHub, HeavyJobs } from '../src/hub.js';
+import { createHub, HeavyJobs, jobsPath } from '../src/hub.js';
 import { BOT_LADDER_ORIGIN, botLadderEnv, loadBotLadder, type BotLadderMount } from '../src/bot-ladder.js';
 import type { CheckerMount } from '../src/checker.js';
 import type { CaptureMount } from '../src/capture.js';
@@ -306,12 +306,45 @@ describe('AC-87: a round takes the heavy-job lock for one match at a time, with 
         res.end('{"error":"The checker is busy.","reason":"busy"}');
       },
     } as CheckerMount;
-    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    // Its queue full: a job running and the waiting places taken (R3b.F2-2: the 429 counts only with the queue busy).
+    const heavy = new HeavyJobs(async () => ({ running: 1, waiting: 3, uploading: 0 }), clock.now);
     const base = await listen(createHub({ multStreak: fakeMultStreak(), checker, heavy }).app);
     expect((await fetch(`${base}/tagging-doctor/api/jobs?mainFile=main.tex`, { method: 'POST', body: 'zip' })).status).toBe(429);
     await vi.waitFor(() => expect(heavy.checkerBusyAt()).toBe(clock.now()));
     const lock = new MatchLock(heavy, clock);
     expect(lock.notBefore()).toBe(Math.max(heavy.startedAt + AFTER_START_MS, clock.now() + AFTER_BUSY_MS));
+  });
+
+  it('R3b.F2-2 (D-141): the checker\'s 429 for a person\'s own hourly limit, with its queue idle, sets no rest: one such request a minute for 9 minutes, and the runner still gets the lock', async () => {
+    const clock = virtualClock();
+    const checker = {
+      handle: async (_req: IncomingMessage, res: ServerResponse) => {
+        // tagging-doctor-worker's answer for reason "hourly-limit" (src/server.ts, jobs.ts): 429 and a long Retry-After.
+        res.writeHead(429, { 'retry-after': '1740', connection: 'close' });
+        res.end('{"error":"You have used this hour\'s checks.","reason":"hourly-limit"}');
+      },
+    } as CheckerMount;
+    const counts = vi.fn(async () => ({ running: 0, waiting: 0, uploading: 0 }));
+    const heavy = new HeavyJobs(counts, clock.now);
+    const base = await listen(createHub({ multStreak: fakeMultStreak(), checker, heavy }).app);
+    clock.advance(AFTER_START_MS);
+    for (let i = 0; i < 9; i++) {
+      expect((await fetch(`${base}/tagging-doctor/api/jobs?mainFile=main.tex`, { method: 'POST', body: 'zip' })).status).toBe(429);
+      clock.advance(60_000);
+    }
+    await vi.waitFor(() => expect(counts.mock.calls.length).toBeGreaterThanOrEqual(9));
+    expect(heavy.checkerBusyAt()).toBeNull();
+    const lock = new MatchLock(heavy, clock);
+    expect(await lock.take()).toBe(true);
+    lock.free();
+    // The same 429 while the checker holds a job: a rest (its queue is busy).
+    counts.mockResolvedValue({ running: 1, waiting: 0, uploading: 0 });
+    expect((await fetch(`${base}/tagging-doctor/api/jobs`, { method: 'POST', body: 'zip' })).status).toBe(429);
+    await vi.waitFor(() => expect(heavy.checkerBusyAt()).toBe(clock.now()));
+    // And a parsed path the checker routes as a job request counts the same (R3b.F2-4).
+    expect(jobsPath('/api/./jobs?x=1')).toBe(true);
+    expect(jobsPath('/api/jobsx')).toBe(false);
+    expect(jobsPath('//')).toBe(false);
   });
 
   it('TR3b-3: the nearest cases: a 503 from the checker (its sign-in check unavailable) and a POST to another path, during a match or not, make no round rest', async () => {

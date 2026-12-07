@@ -41,7 +41,7 @@ export interface ThreadOptions {
 }
 
 /** Runs a request in a thread and watches it; resolves with the thread's answer, or the stop that ended it. */
-export function runThread(request: (clock: SharedArrayBuffer) => ThreadRequest, opts: ThreadOptions = {}): Promise<{ answer: unknown; watch: Watch } | { stop: Stop }> {
+export function runThread(request: (clock: SharedArrayBuffer) => ThreadRequest, opts: ThreadOptions = {}): Promise<{ answer: unknown; watch: Watch; threadClock: BoundClock } | { stop: Stop }> {
   const rules = opts.rules ?? TIME_RULES;
   const now = opts.now ?? (() => performance.timeOrigin + performance.now());
   const sab = new SharedArrayBuffer(CLOCK_SLOTS * 8);
@@ -82,8 +82,12 @@ export function runThread(request: (clock: SharedArrayBuffer) => ThreadRequest, 
         cpu = null;
         watch.useClock('wall');
       }
+      // The finished calls' sums before the running side (R3b.F2-4, D-143): the thread adds a call to its sums and then
+      // clears the side, so a call that ends between the two reads is missed once, never counted twice.
+      const sums: [number, number] = [clock[CLOCK.sum0], clock[CLOCK.sum1]];
+      const cpuSums: [number, number] = [clock[CLOCK.cpuSum0], clock[CLOCK.cpuSum1]];
       const side = clock[CLOCK.side];
-      watch.observe(side === 0 || side === 1 ? (side as Side) : null, clock[CLOCK.kind] === 0 ? 'load' : 'tick', clock[CLOCK.start], [clock[CLOCK.sum0], clock[CLOCK.sum1]], [clock[CLOCK.longest0], clock[CLOCK.longest1]], clock[CLOCK.cpuStart], [clock[CLOCK.longestCpu0], clock[CLOCK.longestCpu1]], [clock[CLOCK.cpuSum0], clock[CLOCK.cpuSum1]]);
+      watch.observe(side === 0 || side === 1 ? (side as Side) : null, clock[CLOCK.kind] === 0 ? 'load' : 'tick', clock[CLOCK.start], sums, [clock[CLOCK.longest0], clock[CLOCK.longest1]], clock[CLOCK.cpuStart], [clock[CLOCK.longestCpu0], clock[CLOCK.longestCpu1]], cpuSums);
     };
     const timer = setInterval(() => {
       read();
@@ -95,7 +99,9 @@ export function runThread(request: (clock: SharedArrayBuffer) => ThreadRequest, 
       read();
       // Resolved once the thread has exited, so the round frees the hub's lock only then (S3-2, R3b.1-4 (3)).
       finish(() => void worker.terminate().then(() => {
-        if (m.ok) resolve({ answer: m.out, watch });
+        // The thread's own word on its clock (R3b.F2-4, D-143): it writes its id only once its counter has counted,
+        // whether or not the host read the counter before the thread was gone.
+        if (m.ok) resolve({ answer: m.out, watch, threadClock: clock[CLOCK.tid] > 0 ? 'cpu' : 'wall' });
         else reject(new Error(m.message ?? 'the match thread failed'));
       }));
     });

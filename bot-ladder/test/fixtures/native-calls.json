@@ -1,7 +1,7 @@
 {
  "about": "Every call of code that is not the bootstrap's own JavaScript, from a function of the bootstrap that runs when a bot calls it (src/core/sandbox.ts and bootstrap-arrays.ts, read as a syntax tree by test/bootstrap-scan.ts): each on one group with the reason the value it hands on is charged, or needs no charge (Manager's re-check of AC-89 at a762aee, point 5; D-61). A call on no group fails test/bootstrap-source.test.ts, and so does a listed call that is gone. A site is the names of the functions around it, then its text.",
  "privateRecords": {
-  "why": "Objects of the bootstrap's own that no bot can reach, so a read of their properties when a bot calls is safe: the originals taken before the bot ran (orig), the constants (NF), the call's commands and log lines (out, logs), the descriptors made once with no prototype (D, DD, CD), and two descriptors read once (abMax, sabMax), and the names of the properties of strings a compile is charged for (STRING_PROPS), and the native path's lists (CR-12): the names an ordinary RegExp may not hold as its own (PLAIN_OWN, an array read below its length), the flag getters taken at the top (PLAIN_GETTERS, no prototype), and the bootstrap's own matcher methods (RE_METHODS, read by their own keys).",
+  "why": "Objects of the bootstrap's own that no bot can reach, so a read of their properties when a bot calls is safe: the originals taken before the bot ran (orig), the constants (NF), the call's commands and log lines (out, logs), the descriptors made once with no prototype (D, DD, CD), and two descriptors read once (abMax, sabMax), and the names of the properties of strings a compile is charged for (STRING_PROPS), and the native path's lists (CR-12): the names an ordinary RegExp may not hold as its own (PLAIN_OWN, an array read below its length, and OWN_SYMBOLS, the matcher symbols it may not hold either, R3b.F2-1), the flag getters taken at the top (PLAIN_GETTERS, no prototype), and the bootstrap's own matcher methods (RE_METHODS, read by their own keys).",
   "names": [
    "orig",
    "NF",
@@ -14,6 +14,7 @@
    "STRING_PROPS",
    "CD",
    "PLAIN_OWN",
+   "OWN_SYMBOLS",
    "PLAIN_GETTERS",
    "RE_METHODS"
   ]
@@ -433,6 +434,7 @@
     "revive | rDelete(val, k)",
     "wrapperValue | gopd(x, 'length')",
     "builtinExec | rapply(rSet, undefined, [R, 'lastIndex', num])",
+    "natively | rapply(rSet, undefined, [R, 'lastIndex', T.lastIndex])",
     "builtinExec | rapply(rSet, undefined, [R, 'lastIndex', old])",
     "fixedProp | defProp(o, k, CD)",
     "protoValue | gd(REP, k)",
@@ -441,6 +443,7 @@
     "ordinaryRE | rIsExt(R)",
     "ordinaryRE | gd(R, 'lastIndex')",
     "ordinaryRE | gd(R, PLAIN_OWN[i])",
+    "ordinaryRE | gd(R, OWN_SYMBOLS[j])",
     "ordinaryRE | gd(RegExpW, symSpecies)",
     "compile | gd(this, 'lastIndex')",
     "plainTextReplace | getProto(SP)",

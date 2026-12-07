@@ -236,3 +236,73 @@ describe('TR3b-2: a property of strings with v is charged at the place at the te
     expect(await callsIn('var re = /a|b/;', 're.test("")')).toBeGreaterThanOrEqual(1000);
   });
 });
+
+describe('R3b.F2-1 (D-140): an own accessor on the RegExp runs no bot code inside the native path, and no charge after the call can be skipped', () => {
+  const G30 = '()'.repeat(30);
+  // The Reviewer's (a): the getter makes lastIndex read-only, so the old copy-back threw after the engine's work.
+  const A = (call: string) => `var X = "x".repeat(1000);
+function mk() { var R = new RegExp("${G30}x", "dg");
+  Object.defineProperty(R, Symbol.match, { get: function () { Object.defineProperty(R, "lastIndex", { writable: false }); return true; } }); return R; }
+function onTick(v, api) { var R = mk(); try { ${call}; } catch (e) {} }`;
+  // (b) and (c): the getter compiles another pattern after the charge.
+  const B = (to: string, flags: string, call: string) => `var big = ${to}, text = "a".repeat(4000), R = /,/g, armed = false;
+Object.defineProperty(R, Symbol.match, { get: function () { if (armed) { armed = false; R.compile(big, "${flags}"); } return true; }, configurable: true });
+function onTick(v, api) { if (v.k === 2) { api.log(String(armed) + " " + R.source.length); return; } R.compile(",", "g"); armed = true; try { ${call}; } catch (e) {} }`;
+  const CALLS: [string, string][] = [
+    ['match', 'RegExp.prototype[Symbol.match].call(R, X)'],
+    ['replace', 'RegExp.prototype[Symbol.replace].call(R, X, "y")'],
+    ['split', 'RegExp.prototype[Symbol.split].call(R, X)'],
+  ];
+  for (const [name, call] of CALLS) {
+    it(`(a) on ${name}: "fuel" in one call ("ok" at 4a763c1)`, async () => {
+      const s = await sandbox(A(call));
+      expect(s.tick('{}').status).toBe('fuel');
+      expect(s.tick('{}').status).toBe('fuel');
+      s.dispose();
+    }, 30_000);
+    const c = call.replace('X', 'text');
+    it(`(b) and (c) on ${name}: no pattern is swapped in after the charge: the getter does not run, or what it compiled is charged`, async () => {
+      for (const [to, flags] of [['"a".repeat(300) + "b"', 'g'], [`"${G30}a"`, 'dg']] as const) {
+        const s = await sandbox(B(to, flags, c));
+        const first = s.tick('{}');
+        // At 4a763c1 the getter ran inside the native path and the tick was "ok" on the swapped pattern ("false 301").
+        const after = s.tick(JSON.stringify({ k: 2 }));
+        s.dispose();
+        // The language's split constructs its splitter from the RegExp (a RegExp's own Symbol.match is read there, as
+        // the language reads it), so its getter runs and compiles, and the splitter's compile and every match are
+        // charged: "fuel". On match and replace the getter is never read now: "ok" on the pattern charged.
+        if (after.logs[0] === 'true 1') expect(first.status, `${to} ${flags}`).toBe('ok');
+        else expect(first.status, `${to} ${flags}`).toBe('fuel');
+        if (name !== 'split') expect(after.logs[0], `${to} ${flags}`).toBe('true 1');
+      }
+    }, 30_000);
+  }
+  it('(a) as a whole bot against Idle forfeits by the fuel on tick 99 (at 4a763c1, 1,496 "ok" ticks first)', async () => {
+    expect(await againstIdle(A('RegExp.prototype[Symbol.match].call(R, X)'))).toMatchObject({ reason: 'forfeit', forfeit: 'a', forfeitReason: 'fuel', ticks: 99 });
+  }, 60_000);
+  it('the class guard on the RegExp itself: an accessor on each matcher symbol, on Symbol.species and Symbol.iterator, and on a name outside the list; the rows still end "fuel" and no getter runs in the native path', async () => {
+    const own = `function hostile(R) { var d = Object.create(null); d.get = function () { reads++; return undefined; }; d.configurable = true;
+  [Symbol.match, Symbol.replace, Symbol.split, Symbol.search, Symbol.matchAll, Symbol.species, Symbol.iterator, "foo"].forEach(function (k) { Object.defineProperty(R, k, d); }); return R; }
+var reads = 0;`;
+    for (const [setup, call] of [
+      [`var t = "x".repeat(4000), re = hostile(/${G30}x/dg);`, 'RegExp.prototype[Symbol.match].call(re, t)'],
+      ['var t = "a".repeat(4000), re = hostile(new RegExp("a".repeat(3000) + "b", "g"));', 'RegExp.prototype[Symbol.split].call(re, t)'],
+      ['var t = "a".repeat(4000), re = hostile(new RegExp("a".repeat(3000) + "b", "g"));', 'RegExp.prototype[Symbol.replace].call(re, t, "")'],
+    ] as const) {
+      const s = await sandbox(`${own}\n${setup}\nfunction onTick(v, api) { if (v.k === 2) { api.log(String(reads)); return; } ${call}; }`);
+      expect(s.tick('{}').status, call).toBe('fuel');
+      s.dispose();
+    }
+    // The nearest case: an ordinary RegExp with no own key but lastIndex still takes the native path (its row's calls).
+    expect(await callsIn(`var t = ${VIEW(2150)};`, 't.split(/,/)')).toBeGreaterThanOrEqual(40);
+  }, 60_000);
+});
+
+describe('R3b.F2-3 (D-142): a "(" that is no group does not lower split\'s bound', () => {
+  it('a class of 20 "(" added to /,/d charges no less (17 and 34 calls in 400 units at 4a763c1)', async () => {
+    const T = 'var t = ",".repeat(4000);';
+    const plain = await callsIn(T, 't.split(/,/d)', 400);
+    const classed = await callsIn(T, 't.split(/,[((((((((((((((((((((]?/d)', 400);
+    expect(classed).toBeLessThanOrEqual(plain);
+  }, 60_000);
+});

@@ -72,12 +72,26 @@ export class HeavyJobs implements HeavyLock {
 
   /**
    * Records a busy answer to a heavy job: a Tagging Doctor job request (the hub's own 503 while the lock is held, or
-   * the checker's queue-full 429), or a Heard-As Check capture or CI check answered 503 during a match (CR-23). Bot
-   * Ladder waits 65 seconds after it before a match (AC-87), so the retry the answer asks for, 60 seconds later,
-   * finds the lock free.
+   * the checker's own 429 when its queue is in fact busy, `checkerAnsweredBusyIfQueued`, D-141), or a Heard-As Check
+   * capture or CI check answered 503 while Bot Ladder's runner holds the lock (CR-23, D-137). Bot Ladder waits 65
+   * seconds after it before a match (AC-87), so the retry the answer asks for, 60 seconds later, finds the lock free.
    */
   checkerAnsweredBusy(): void {
     this.busyAt = this.now();
+  }
+
+  /**
+   * The checker answered a job request 429: a rest only if its queue holds a job, so a 429 for a person's own hourly
+   * limit, with the checker idle, sets none (Bot Ladder R3b.F2-2, D-141). A failed read of the counts sets none.
+   */
+  async checkerAnsweredBusyIfQueued(): Promise<void> {
+    const at = this.now();
+    try {
+      const q = await this.checkerQueue();
+      if (q.running + q.waiting + q.uploading > 0) this.busyAt = at;
+    } catch {
+      // No counts: no rest. The hub's own busy answer during a match still counts.
+    }
   }
 
   async acquire(owner: string): Promise<Acquired> {
@@ -128,6 +142,15 @@ export class HeavyJobs implements HeavyLock {
  * has an empty queue; an answer that is not the checker's health throws,
  * which `acquire` treats as busy.
  */
+/** A Tagging Doctor job request: `/api/jobs` on the parsed path, as the checker routes it (R3b.F2-4). */
+export function jobsPath(url: string | undefined): boolean {
+  try {
+    return new URL(url ?? '/', 'http://hub').pathname === '/api/jobs';
+  } catch {
+    return false;
+  }
+}
+
 export async function checkerQueue(checker: CheckerMount | null): Promise<Queue> {
   if (!checker) return { running: 0, waiting: 0, uploading: 0 };
   const text = await new Promise<string>((resolve, reject) => {
@@ -354,18 +377,20 @@ export function createHub(deps: HubDeps = {}): Hub {
     // it is answered here and never reaches the checker; otherwise it counts as in flight until its
     // response ends. An OPTIONS preflight, a GET and a DELETE always reach the checker.
     if (req.method === 'POST') {
-      // Bot Ladder TR3b-3 (D-99): only a job request (POST /api/jobs) counts as a person told to wait, so a POST to any
-      // other path under the prefix does not make a round rest 65 s; and the checker's own "busy" is its queue-full
-      // 429. Who sends a job request is the checker's sign-in check, after this point, so an anonymous job request
-      // still counts (recorded in DECISIONS.md D-99).
-      const isJobs = (req.url ?? '').split('?')[0] === '/api/jobs';
+      // Bot Ladder TR3b-3 (D-99): only a job request (POST /api/jobs, on the parsed path as the checker routes it,
+      // R3b.F2-4) counts as a person told to wait, so a POST to any other path under the prefix does not make a round
+      // rest 65 s. Who sends a job request is the checker's sign-in check, after this point, so an anonymous job
+      // request still counts (recorded in DECISIONS.md D-99).
+      const isJobs = jobsPath(req.url);
       if (heavy.holder() !== null) {
         if (isJobs) heavy.checkerAnsweredBusy();
         return checkerBusy(req, res);
       }
       heavy.track(res);
+      // The checker's 429 is "busy" only when its queue is full; it also answers 429 to a person over their hourly
+      // limit or allowance of cut-short uploads, with nothing busy (R3b.F2-2, D-141). So its own counts decide.
       res.once('finish', () => {
-        if (isJobs && res.statusCode === 429) heavy.checkerAnsweredBusy();
+        if (isJobs && res.statusCode === 429) void heavy.checkerAnsweredBusyIfQueued();
       });
     }
     if (checkerHandle) checkerHandle(req, res);

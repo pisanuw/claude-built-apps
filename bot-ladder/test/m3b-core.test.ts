@@ -174,7 +174,8 @@ describe('CR-15, AC-100: replace and replaceAll with a text pattern, natively, c
   it('R3b.1-2, the nearest cases: a replacement of the same length, on the text path and the regex path, is charged as before (80 and 75 calls in 20 units)', async () => {
     expect(await callsIn20('var t = "x".repeat(4000);', 't.replaceAll("x", "y")')).toBe(80);
     // 76 at 59e9ee2: R3b.2-1's scan of the template for "$" (D-84) reads its one character before the call.
-    expect(await callsIn20('var t = "x".repeat(4000);', 't.replace(/x/g, "y")')).toBe(75);
+    // 74 since R3b.F2-1 (D-140): ordinaryRE also looks for five own matcher symbols, interpreter steps of its own.
+    expect(await callsIn20('var t = "x".repeat(4000);', 't.replace(/x/g, "y")')).toBe(74);
   }, 30_000);
   // (d): every other form takes the language's steps, and gives the language's answer.
   const FORMS: [string, string][] = [

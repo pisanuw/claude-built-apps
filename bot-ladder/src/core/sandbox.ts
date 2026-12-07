@@ -1416,10 +1416,10 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
         var ns = natively(this, NATIVE_SPLIT, limit === undefined ? [string] : [string, limit]);
         items(ns.length);
         // Each successful exec builds the whole result (R3b.F1-1, D-93; and the groups object, Manager's row at
-        // bc26a5a). An exec that makes a piece adds the match's text and each capture as pieces, and between two such
-        // execs at most one succeeds without one (an empty match where the last piece ended), so the successful execs
-        // are at most twice the pieces over (groups + 1), plus one.
-        if (is.g > 0 || is.d) execArrays(is, 2 * ((ns.length + is.g) / (is.g + 1) | 0) + 1, string.length);
+        // bc26a5a). An exec that makes a piece adds at least one piece, and between two such execs at most one succeeds
+        // without one (an empty match where the last piece ended), so the successful execs are at most twice the
+        // pieces, plus one. Not divided by the groups: their count may be over (R3b.F2-3, D-142).
+        if (is.g > 0 || is.d) execArrays(is, 2 * ns.length + 1, string.length);
         return ns;
       }
       var rx = thisObject(this), S = toStr(string), C = speciesOf(rx, RegExpW), flags = toStr(rx.flags), bits = flagBits(flags), unicode = (bits & 2) !== 0;
@@ -1461,18 +1461,20 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    * CR-12, AC-99: the native path. An ordinary RegExp, called with a text (and a text replacement, or a number
    * limit), is split, replaced or matched by the engine's own method, which makes no JavaScript call at each place it
    * tries, so an ordinary line costs about its native work. Ordinary (AC-99 (c)): a RegExp of this realm, neither a
-   * subclass nor a Proxy, extensible, whose only own property is a writable lastIndex holding a number, and whose
-   * prototype's exec, flags and flag getters, constructor, species and matcher methods are the ones the bootstrap
-   * took. Then, for the call only, its prototype is PRIV, which holds the engine's own exec, getters and methods and
-   * a private constructor for split's matcher: so the engine reads only those and runs no bot code, and no charge can
-   * be skipped (D-61). The prototype is put back when the call returns or throws, and, should the fuel stop the call
-   * inside the engine, before the next call of the bot (run, below). Every other call takes the JavaScript steps.
+   * subclass nor a Proxy, extensible, with a writable lastIndex holding a number and no own property of a name the
+   * bootstrap or the engine reads (PLAIN_OWN, and the matcher symbols: the twin's constructor reads Symbol.match,
+   * R3b.F2-1, D-140), and whose prototype's exec, flags and flag getters, constructor, species and matcher methods are
+   * the ones the bootstrap took. The engine's method then runs on the RegExp's private twin (natively, D-97), whose
+   * prototype is PRIV: it holds the engine's own exec, getters and methods and a private constructor for split's
+   * matcher, so the engine reads only those and runs no bot code, and no charge can be skipped (D-61). Every other
+   * call takes the JavaScript steps.
    * Charged before the call by the places tried times the pattern (R3a.3-1's bound, with the backreference's) and,
    * for split and match, the text read; after it, by the pieces or matches listed (AC-89's items) and, for replace,
    * the text made. The constants are AC-89's; the ratio of native time to charge is in D-66 (AC-99 (g)).
    */
   var NATIVE_SPLIT = REP[symSplit], NATIVE_REPLACE = REP[symReplace], NATIVE_MATCH = REP[symMatch], NATIVE_SEARCH = REP[symSearch], NATIVE_MATCHALL = REP[symMatchAll];
   var reFlagsGet = gd(REP, 'flags').get, PRIV = objCreate(null), PLAIN_OWN = ['exec', 'flags', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky', 'hasIndices', 'constructor'];
+  var OWN_SYMBOLS = [symMatch, symReplace, symSplit, symSearch, symMatchAll];
   var PLAIN_GETTERS = objCreate(null);
   ['flags', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky', 'hasIndices', 'source'].forEach(function (k) {
     var d = gd(REP, k);
@@ -1493,13 +1495,15 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   defProp(PRIV, symMatch, { value: NATIVE_MATCH });
   defProp(PRIV, symSearch, { value: NATIVE_SEARCH });
   defProp(PRIV, symMatchAll, { value: NATIVE_MATCHALL });
-    function protoValue(k) { var d = gd(REP, k); return d === undefined ? undefined : d.value; }
+  function protoValue(k) { var d = gd(REP, k); return d === undefined ? undefined : d.value; }
   function protoGetter(k) { var d = gd(REP, k); return d === undefined ? undefined : d.get; }
   function ordinaryRE(R) {
     if (!hasMatcher(R) || getProto(R) !== REP || !rIsExt(R)) return false;
     var li = gd(R, 'lastIndex');
     if (li === undefined || typeof li.value !== 'number' || li.writable !== true) return false;
     for (var i = 0; i < PLAIN_OWN.length; i++) if (gd(R, PLAIN_OWN[i]) !== undefined) return false;
+    // R3b.F2-1 (D-140): an own matcher symbol, read by the twin's constructor (Symbol.match) or by a native step.
+    for (var j = 0; j < OWN_SYMBOLS.length; j++) if (gd(R, OWN_SYMBOLS[j]) !== undefined) return false;
     if (protoValue('exec') !== execW || protoValue('constructor') !== RegExpW || protoGetter('flags') !== PLAIN_GETTERS.flags) return false;
     if (protoGetter('global') !== PLAIN_GETTERS.global || protoGetter('ignoreCase') !== PLAIN_GETTERS.ignoreCase || protoGetter('multiline') !== PLAIN_GETTERS.multiline) return false;
     if (protoGetter('dotAll') !== PLAIN_GETTERS.dotAll || protoGetter('unicode') !== PLAIN_GETTERS.unicode || protoGetter('unicodeSets') !== PLAIN_GETTERS.unicodeSets) return false;
@@ -1523,7 +1527,8 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     if (T === undefined) { T = rconstruct(RealRE, [R], PrivC); rapply(wmSet, twins, [R, T]); }
     T.lastIndex = R.lastIndex;
     var r = rapply(f, T, args);
-    R.lastIndex = T.lastIndex;
+    // Reflect.set, which does not throw: the callers' charges after the call never wait on this write (R3b.F2-1).
+    rapply(rSet, undefined, [R, 'lastIndex', T.lastIndex]);
     return r;
   }
   /** What a native split, replace or match compares, charged before: the places it tries times the pattern (R3a.3-1). */
