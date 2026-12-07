@@ -60,7 +60,7 @@ export async function threadSelfTest(): Promise<SelfTestOutcome> {
     const r = await runThread((clock) => ({ kind: 'self-test', clock }), { rules: TIME_RULES });
     if ('stop' in r) return { ok: false, detail: `stopped: ${r.stop.reason}` };
     // R3b.F1-2 (D-93): the stored result says which clock the time bound reads on this host.
-    return { ...(r.answer as SelfTestOutcome), clock: r.watch.boundClock };
+    return { ...(r.answer as SelfTestOutcome), clock: r.threadClock };
   } catch (e) {
     return { ok: false, detail: e instanceof Error ? e.message : String(e) };
   }
@@ -94,12 +94,17 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
   // The self-test running now, if any: a round waits for it before its first match, so a self-test and a match never
   // run at once (AC-45, R3b.1-4 (1)), and reads its answer (AC-43, R3b.1-4 (2)).
   let checking: Promise<HealthView> | null = null;
+  let loggedClock: SelfTestOutcome['clock'] | undefined;
   const check = (): Promise<HealthView> => {
     const run = (async () => {
       const r = await selfTest();
       health = { ok: true, sandbox: r.ok, checkedAt: new Date(clock.now()).toISOString() };
       if (!r.ok) log(`bot-ladder: the self-test failed (${r.detail}); the runner takes no round`);
-      else if (r.clock) log(`bot-ladder: the self-test passed; the time bound reads ${r.clock === 'cpu' ? "the thread's CPU time" : 'the wall clock'}`);
+      // Logged at the first pass and when the clock changes, not at every pass (R3b.F2-4, D-143).
+      else if (r.clock && r.clock !== loggedClock) {
+        loggedClock = r.clock;
+        log(`bot-ladder: the self-test passed; the time bound reads ${r.clock === 'cpu' ? "the thread's CPU time" : 'the wall clock'}`);
+      }
       return health;
     })();
     checking = run;
