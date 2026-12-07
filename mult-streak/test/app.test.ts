@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import request from 'supertest';
-import { createApp } from '../src/app.js';
+import { createApp, errorKind, readCookie } from '../src/app.js';
 import { primeFactors } from '../src/game.js';
 import { MemoryActivityStore } from '../src/store.js';
 import { NoopEmailer, type Emailer } from '../src/email.js';
@@ -229,5 +229,109 @@ describe('POST /api/answer – factor mode', () => {
     expect(last?.body.outcome).toBe('won');
     expect(last?.body.streak).toBe(10);
     expect(last?.body.status).toBe('locked');
+  });
+});
+
+describe('readCookie', () => {
+  it('reads the game cookie among others, decoded, as before', () => {
+    expect(readCookie(undefined)).toBeUndefined();
+    expect(readCookie('')).toBeUndefined();
+    expect(readCookie('mstreak=abc.def')).toBe('abc.def');
+    expect(readCookie('theme=dark; mstreak=a%2Eb%3D')).toBe('a.b=');
+    expect(readCookie('theme=dark')).toBeUndefined();
+  });
+
+  it('a value that does not decode is no cookie, in every form', () => {
+    for (const bad of ['%', '%zz', '%E0%A4%A', 'abc%', '%C3%28', 'a.b%ZZ'])
+      expect(readCookie(`mstreak=${bad}`), bad).toBeUndefined();
+    expect(readCookie('theme=dark; mstreak=%; lang=en')).toBeUndefined();
+  });
+
+  it('another cookie that does not decode is not read at all', () => {
+    expect(readCookie('other=%; mstreak=abc.def')).toBe('abc.def');
+  });
+});
+
+describe('errorKind', () => {
+  it('names an error by a plain-word name, never its message', () => {
+    expect(errorKind(new RangeError('secret'))).toBe('RangeError');
+    expect(errorKind('secret')).toBe('string');
+    expect(errorKind(undefined)).toBe('undefined');
+    for (const name of [undefined, 42, 'X\nforged line', ''])
+      expect(errorKind(Object.assign(new Error('secret'), { name })), String(name)).toBe('Error');
+    const odd = new Error('secret');
+    Object.defineProperty(odd, 'name', { get: () => { throw new Error('getter'); } });
+    expect(errorKind(odd)).toBe('unknown');
+  });
+});
+
+describe('a request the routes cannot serve', () => {
+  const SECRET = 'visitor-secret-123';
+
+  it('a game cookie that does not decode starts a new game (GET) and is no game (POST)', async () => {
+    const lines: string[] = [];
+    const app = makeApp({ log: (l) => lines.push(l) });
+    for (const bad of ['%', '%E0%A4%A']) {
+      const state = await request(app).get('/api/state').set('Cookie', `mstreak=${bad}`);
+      expect(state.status).toBe(200);
+      expect(state.body.status).toBe('playing');
+      expect(state.headers['set-cookie']).toBeTruthy();
+      expect((await request(app).post('/api/answer').set('Cookie', `mstreak=${bad}`).send({ answer: 1 })).status).toBe(400);
+      expect((await request(app).post('/api/mode').set('Cookie', `mstreak=${bad}`).send({ mode: 'factor' })).status).toBe(400);
+    }
+    expect(lines).toEqual([]);
+  });
+
+  it('a store that throws: each route answers a JSON 500 and logs the kind only', async () => {
+    const lines: string[] = [];
+    const store = new MemoryActivityStore();
+    const app = makeApp({ store, log: (l) => lines.push(l) });
+    const cookie = cookieFrom(await request(app).get('/api/state'));
+    store.touch = () => {
+      throw new TypeError(`disk full at ${SECRET}`);
+    };
+    const answers = [
+      await request(app).get('/api/state').set('Cookie', cookie),
+      await request(app).post('/api/answer').set('Cookie', cookie).send({ answer: 100 }),
+      // 'mult' again: the test's rng of 0 never finds a factor problem.
+      await request(app).post('/api/mode').set('Cookie', cookie).send({ mode: 'mult' }),
+    ];
+    for (const r of answers) {
+      expect(r.status).toBe(500);
+      expect(r.type).toBe('application/json');
+      expect(r.body).toEqual({ error: 'Something went wrong. Reload to try again.' });
+    }
+    expect(lines).toEqual(Array(3).fill('mult-streak: a request failed (TypeError)'));
+    expect(lines.join('')).not.toContain(SECRET);
+    // The app goes on serving.
+    expect((await request(app).get('/api/health')).status).toBe(200);
+  });
+
+  it('a body that is not JSON, or too large, is a JSON 4xx and no log line', async () => {
+    const lines: string[] = [];
+    const app = makeApp({ log: (l) => lines.push(l) });
+    const bad = await request(app).post('/api/answer').set('content-type', 'application/json').send(`{"answer": ${SECRET}`);
+    expect(bad.status).toBe(400);
+    expect(bad.body).toEqual({ error: 'The request could not be read.' });
+    const big = await request(app).post('/api/answer').set('content-type', 'application/json').send(JSON.stringify({ answer: 'x'.repeat(17 * 1024) }));
+    expect(big.status).toBe(413);
+    expect(JSON.stringify(big.body)).not.toContain(SECRET);
+    expect(lines).toEqual([]);
+  });
+
+  it('without a log given, the line goes to console.error', async () => {
+    const store = new MemoryActivityStore();
+    store.touch = () => {
+      throw new Error(SECRET);
+    };
+    const seen: unknown[][] = [];
+    const orig = console.error;
+    console.error = (...a: unknown[]) => void seen.push(a);
+    try {
+      expect((await request(makeApp({ store })).get('/api/state')).status).toBe(500);
+    } finally {
+      console.error = orig;
+    }
+    expect(seen).toEqual([['mult-streak: a request failed (Error)']]);
   });
 });

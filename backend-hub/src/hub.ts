@@ -4,6 +4,7 @@ import express, { type Express } from 'express';
 import { createService, type Service } from 'mult-streak';
 import { CAPTURE_PREFIX, captureStandIn, type CaptureMount } from './capture.js';
 import { APP_ORIGIN, CHECKER_PREFIX, standIn, type CheckerMount } from './checker.js';
+import { captureFailed, checkerFailed, guarded } from './guard.js';
 
 /**
  * One lock for heavy jobs (Heard-As Check SPEC AC-19, D-29). The hub's
@@ -306,6 +307,8 @@ export function createHub(deps: HubDeps = {}): Hub {
   // req.url, which is what the checker's routes expect.
   const checker = deps.checker ?? null;
   const heavy = deps.heavy ?? new HeavyJobs(() => checkerQueue(checker));
+  // A throw or rejection from a mount is answered here and logged, never left unhandled (guard.ts).
+  const checkerHandle = checker ? guarded('tagging-doctor', (req, res) => checker.handle(req, res), checkerFailed) : null;
   hub.use(CHECKER_PREFIX, (req, res) => {
     // AC-19 (a), S3-3: every POST under the prefix is a job request. While a capture holds the lock
     // it is answered here and never reaches the checker; otherwise it counts as in flight until its
@@ -314,14 +317,15 @@ export function createHub(deps: HubDeps = {}): Hub {
       if (heavy.holder() !== null) return checkerBusy(req, res);
       heavy.track(res);
     }
-    if (checker) void checker.handle(req, res);
+    if (checkerHandle) checkerHandle(req, res);
     else standIn(req, res);
   });
 
   // Heard-As Check's capture mount reads its raw request itself (a PDF body of up to 10 MB).
   const capture = deps.capture ?? null;
+  const captureHandle = capture ? guarded('heard-as-check', (req, res) => capture.handle(req, res), captureFailed) : null;
   hub.use(CAPTURE_PREFIX, (req, res) => {
-    if (capture) void capture.handle(req, res);
+    if (captureHandle) captureHandle(req, res);
     else captureStandIn(req, res);
   });
 
