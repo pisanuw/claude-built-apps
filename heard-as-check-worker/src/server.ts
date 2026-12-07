@@ -67,6 +67,15 @@ class HttpError extends Error {
   }
 }
 
+/** A result's "sent" mark, from a 'finish' listener: a throw there would be an uncaught exception, which ends the hub. */
+export function fetchedSafely(fetched: () => void): void {
+  try {
+    fetched();
+  } catch {
+    /* the result stays until the sweep's ten minutes */
+  }
+}
+
 function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
   res.end(JSON.stringify(body));
@@ -333,7 +342,7 @@ export function createHandler(d: ServerDeps) {
     const r = d.jobs.result(ciOwner(key), id);
     if (!r) throw new HttpError(404, MESSAGES.interrupted, 'not-found');
     res.writeHead(200, { ...cors, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-length': String(r.bytes.length) });
-    res.once('finish', r.fetched);
+    res.once('finish', () => fetchedSafely(r.fetched));
     res.end(r.bytes);
     return 'ci-run';
   }
@@ -395,7 +404,7 @@ export function createHandler(d: ServerDeps) {
       const r = d.jobs.result(userId, id);
       if (!r) throw new HttpError(409, job.failure?.message ?? 'The check has not finished.', 'not-ready');
       res.writeHead(200, { ...cors, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-length': String(r.bytes.length) });
-      res.once('finish', r.fetched);
+      res.once('finish', () => fetchedSafely(r.fetched));
       res.end(r.bytes);
       return 'result';
     }

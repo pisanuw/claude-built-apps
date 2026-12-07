@@ -107,7 +107,14 @@ export async function startCapture(env: Record<string, string | undefined>, opts
         return st;
       });
   const ready = attempt();
-  const timer = setInterval(() => jobs.sweep(), 60_000);
+  // A throw in a timer would be an uncaught exception, which ends the hub: one log line instead.
+  const timer = setInterval(() => {
+    try {
+      jobs.sweep();
+    } catch {
+      log.log('error', { reason: 'internal' });
+    }
+  }, 60_000);
   timer.unref();
   const handle = createHandler({
     allowedOrigins: cfg.allowedOrigins,
