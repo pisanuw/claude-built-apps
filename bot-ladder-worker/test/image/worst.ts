@@ -10,8 +10,8 @@ import type * as Core from '../../../bot-ladder/src/core/index.ts';
 const ROOT = process.env.BL_ROOT ?? '/app';
 const core = (await import(`${ROOT}/bot-ladder/src/core/index.ts`)) as typeof Core;
 
-/** The burn that keeps the worst bot at 96% of its fuel with no call over it (probe.ts's suite worst-burn, D-109). */
-export const WORST_BURN = 4218;
+/** The burn that keeps the worst bot at 96% of its fuel with no call over it (probe.ts's suite worst-burn, D-109; found again after m3b's fix was merged, D-136: 4,218 before). */
+export const WORST_BURN = 3750;
 
 export const worstBot = (burn: number): string => `
 var info = null, flip = 0;
