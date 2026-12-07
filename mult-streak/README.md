@@ -20,13 +20,17 @@ answer resets it to zero. Reach **10 in a row** and you win a crown and are
   problem are stored in the cookie, HMAC-signed with `COOKIE_SECRET` so a player
   cannot forge a streak or clear a lockout by editing it. (Clearing cookies
   starts a fresh anonymous player; that is inherent to cookie identity.)
-- **"Player stopped" email.** The one piece of server-side state is a small JSON
-  file tracking each player's last activity. When a player has been idle past a
-  threshold (`IDLE_MINUTES`, default 5 here), the server emails `ADMIN_EMAIL`
-  from `mult-streak@hintwise.org` via Resend. The email fires from a 60-second
-  background sweep and also opportunistically whenever any request comes in, so
-  you get a note shortly after someone stops (or when the next person plays).
-  The email reports the anonymous id prefix and the streak they stopped at.
+- **"Players stopped" digest.** The one piece of server-side state is a small
+  JSON file tracking each player's last activity. A player who answered at
+  least one problem and has been idle past a threshold (`IDLE_MINUTES`, default
+  5 here) counts as stopped; a visitor who only loaded the page never does. A
+  60-second background sweep, the only place that sends, emails `ADMIN_EMAIL`
+  from `mult-streak@hintwise.org` via Resend at most once every 15 minutes,
+  whatever the traffic: the number of players who stopped since the last
+  digest, then up to 20 of them (anonymous id prefix, streak, minutes idle,
+  last active), then "and N more". A request never sends. A player is in at
+  most one digest that was sent; a digest whose send fails keeps its players
+  for the next one. The time of the last digest is kept in the file too.
 
 ## Run locally
 
@@ -72,7 +76,7 @@ over a database. The game and lockout are unaffected (their state is in the
 cookie).
 
 The store keeps at most 10,000 players (the longest idle go first), drops a
-player once the idle email is sent or after a day without activity, and writes
+player once they are in a digest that was sent or after a day without activity, and writes
 the file at most once every 5 seconds rather than on each request, so a
 request's cost does not grow with the number of players seen
 (`src/store.ts`). The changes of the last few seconds before the process ends

@@ -13,13 +13,13 @@ import {
 } from './game.js';
 import { COOKIE_NAME, decodeState, encodeState, newId } from './cookie.js';
 import type { ActivityStore } from './store.js';
-import { sweepIdle, type Emailer } from './email.js';
+import type { Emailer } from './email.js';
 
 export interface AppDeps {
   store: ActivityStore;
+  /** Only its `enabled` is read here (the health route): the app's requests never send (email.ts, sendDigest). */
   emailer: Emailer;
   cookieSecret: string;
-  idleMs: number;
   /** Injectable clock and rng for deterministic tests. */
   now?: () => number;
   rng?: () => number;
@@ -175,19 +175,11 @@ export function createApp(deps: AppDeps): Express {
   }
 
   /**
-   * Record activity and opportunistically email anyone who has gone idle. The request does not wait for the sends:
-   * it answers at once, and whatever happens to them (sweepIdle logs nothing here) never reaches it.
+   * Record activity, and whether it was an answer: only a player who answered is ever in the idle digest. A request
+   * never sends email; the digest goes from the background sweep (email.ts, sendDigest).
    */
-  function recordAndSweep(state: GameState): void {
-    deps.store.touch(state.id, state.streak, now());
-    sweepIdle(deps.store, deps.emailer, deps.idleMs, now()).catch((e: unknown) => {
-      try {
-        const place = errorPlace(e);
-        log(`mult-streak: the idle email sweep failed (${errorKind(e)}${place ? ` at ${place}` : ''})`);
-      } catch {
-        /* nothing more to do */
-      }
-    });
+  function record(state: GameState, answered = false): void {
+    deps.store.touch(state.id, state.streak, now(), answered);
   }
 
   app.get('/api/health', (_req, res) => {
@@ -198,7 +190,7 @@ export function createApp(deps: AppDeps): Express {
     const current = decodeState(readCookie(req.headers.cookie), deps.cookieSecret);
     const state = ensureProblem(current ?? newGame(newId(), 'mult', rng), now(), rng);
     writeCookie(res, state);
-    recordAndSweep(state);
+    record(state);
     res.json(viewState(state, now()));
   }));
 
@@ -210,7 +202,7 @@ export function createApp(deps: AppDeps): Express {
     }
     const result = applyAnswer(current, answerOf(req.body), now(), rng);
     writeCookie(res, result.state);
-    recordAndSweep(result.state);
+    record(result.state, true);
     res.json({
       ...viewState(result.state, now()),
       outcome: result.outcome,
@@ -236,7 +228,7 @@ export function createApp(deps: AppDeps): Express {
     }
     const state = setMode(current, mode, rng);
     writeCookie(res, state);
-    recordAndSweep(state);
+    record(state);
     res.json(viewState(state, now()));
   }));
 

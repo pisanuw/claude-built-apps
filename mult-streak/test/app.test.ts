@@ -3,7 +3,7 @@ import request from 'supertest';
 import { createApp, errorKind, errorPlace, readCookie } from '../src/app.js';
 import { primeFactors } from '../src/game.js';
 import { MemoryActivityStore } from '../src/store.js';
-import { NoopEmailer, sweepIdle, type Emailer } from '../src/email.js';
+import { DIGEST_EVERY_MS, NoopEmailer, sendDigest, type Emailer } from '../src/email.js';
 
 const secret = 'test-secret';
 
@@ -13,7 +13,6 @@ function makeApp(overrides: Partial<Parameters<typeof createApp>[0]> = {}) {
     store: new MemoryActivityStore(),
     emailer: new NoopEmailer(),
     cookieSecret: secret,
-    idleMs: 15 * 60 * 1000,
     rng: () => 0,
     ...overrides,
   });
@@ -109,99 +108,104 @@ describe('POST /api/answer – mult mode', () => {
     expect(after.body.status).toBe('locked');
   });
 
-  it('triggers an idle email via the request sweep', async () => {
+});
+
+describe('the idle digest', () => {
+  const IDLE_MS = 15 * 60 * 1000;
+  const MIN = 60_000;
+  /** An emailer that keeps what it was asked to send. */
+  function keeping() {
+    const sent: { subject: string; text: string }[] = [];
+    const emailer: Emailer = {
+      enabled: true,
+      async send(subject, text) {
+        sent.push({ subject, text });
+      },
+    };
+    return { emailer, sent };
+  }
+  /** The background sweep, as serve.ts runs it: once a minute from `from` to `to`. */
+  async function sweeps(store: MemoryActivityStore, emailer: Emailer, from: number, to: number): Promise<void> {
+    for (let t = from; t <= to; t += MIN) await sendDigest(store, emailer, IDLE_MS, t);
+  }
+
+  it('1,000 idle players who each answered once give one email in 15 minutes: the count, 20 lines, "and 980 more"', async () => {
     let clock = 0;
+    const store = new MemoryActivityStore();
+    const { emailer, sent } = keeping();
+    const app = makeApp({ store, emailer, now: () => clock });
+    for (let i = 0; i < 1000; i++) {
+      const cookie = cookieFrom(await request(app).get('/api/state'));
+      expect((await request(app).post('/api/answer').set('Cookie', cookie).send({ answer: 100 })).status).toBe(200);
+    }
+    // A request never sends: not while the players play, nor once they are idle.
+    clock = 20 * MIN;
+    await request(app).get('/api/state');
+    expect(sent).toEqual([]);
+    // The sweep runs every minute for a quarter of an hour: one email.
+    await sweeps(store, emailer, 20 * MIN, 20 * MIN + DIGEST_EVERY_MS - MIN);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toBe('1000 players stopped playing');
+    const lines = sent[0].text.split('\n');
+    expect(lines[0]).toBe('1000 players stopped answering multiplication problems since the last digest.');
+    const players = lines.filter((l) => l.startsWith('Anonymous player '));
+    expect(players).toHaveLength(20);
+    for (const l of players) expect(l).toMatch(/^Anonymous player [0-9a-f]{8}: their streak when they stopped was 1; idle for about 20 minute\(s\); last active 1970-01-01T00:00:00\.000Z\.$/);
+    expect(lines.at(-1)).toBe('and 980 more');
+    expect(lines).toHaveLength(1 + 1 + 20 + 1);
+    // They were in a digest that was sent: none of them is in another one.
+    await sweeps(store, emailer, 20 * MIN + DIGEST_EVERY_MS, 20 * MIN + 3 * DIGEST_EVERY_MS);
+    expect(sent).toHaveLength(1);
+  }, 60_000);
+
+  it('a visitor who never answered is never in a digest, whatever else they did', async () => {
+    let clock = 0;
+    const store = new MemoryActivityStore();
+    const { emailer, sent } = keeping();
+    const app = makeApp({ store, emailer, now: () => clock });
+    // A loads the page twice and changes the mode; B answers once.
+    const a = cookieFrom(await request(app).get('/api/state'));
+    await request(app).get('/api/state').set('Cookie', a);
+    await request(app).post('/api/mode').set('Cookie', a).send({ mode: 'mult' });
+    const b = cookieFrom(await request(app).get('/api/state'));
+    await request(app).post('/api/answer').set('Cookie', b).send({ answer: 1 });
+    const [idA, idB] = store.all().map((x) => x.id);
+    clock = 20 * MIN;
+    await sweeps(store, emailer, clock, clock + 3 * DIGEST_EVERY_MS);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toBe('1 player stopped playing');
+    expect(sent[0].text).toContain(`Anonymous player ${idB.slice(0, 8)}:`);
+    expect(sent.map((x) => x.text).join('')).not.toContain(idA.slice(0, 8));
+  });
+
+  it('a failed send carries its players to the next digest', async () => {
+    let clock = 0;
+    const store = new MemoryActivityStore();
+    let fail = true;
     const sent: string[] = [];
     const emailer: Emailer = {
       enabled: true,
-      async send(subject) {
-        sent.push(subject);
+      async send(_subject, text) {
+        if (fail) throw new Error('Resend down');
+        sent.push(text);
       },
     };
-    const app = makeApp({ emailer, now: () => clock });
+    const app = makeApp({ store, emailer, now: () => clock });
     const a = cookieFrom(await request(app).get('/api/state'));
     await request(app).post('/api/answer').set('Cookie', a).send({ answer: 100 });
-    clock = 20 * 60 * 1000;
-    await request(app).get('/api/state');
-    expect(sent.length).toBeGreaterThanOrEqual(1);
-  });
-});
-
-describe('the idle email on a request', () => {
-  const IDLE_MS = 15 * 60 * 1000;
-  /** An emailer whose sends end only when the test says so. */
-  function heldEmailer() {
-    const sends: { subject: string; done: () => void; fail: () => void }[] = [];
-    const emailer: Emailer = {
-      enabled: true,
-      send: (subject) =>
-        new Promise<void>((resolve, reject) => sends.push({ subject, done: resolve, fail: () => reject(new Error('Resend down')) })),
-    };
-    return { emailer, sends };
-  }
-  const turn = () => new Promise((r) => setImmediate(r));
-
-  it('the request answers without waiting for the sends, and a failed send never reaches it', async () => {
-    let clock = 0;
-    const lines: string[] = [];
-    const { emailer, sends } = heldEmailer();
-    const app = makeApp({ emailer, now: () => clock, log: (l) => lines.push(l) });
-    await request(app).get('/api/state');
-    clock = 20 * 60 * 1000;
-    // The provider never answers this send: the request is answered all the same.
-    const answered = await Promise.race([
-      request(app).get('/api/state').then((r) => r.status),
-      new Promise((r) => setTimeout(() => r('still waiting'), 2_000)),
-    ]);
-    expect(answered).toBe(200);
-    expect(sends).toHaveLength(1);
-    sends[0].fail();
-    await turn();
-    expect(lines).toEqual([]);
-    expect((await request(app).get('/api/health')).status).toBe(200);
-  });
-
-  it("the request's sweep and the 60-second sweep send one email for one idle player", async () => {
-    let clock = 0;
-    const store = new MemoryActivityStore();
-    const { emailer, sends } = heldEmailer();
-    const app = makeApp({ store, emailer, now: () => clock });
-    await request(app).get('/api/state');
-    clock = 20 * 60 * 1000;
-    // A second visitor: the request's sweep starts the first player's email and does not wait for it.
-    expect((await request(app).get('/api/state')).status).toBe(200);
-    expect(sends).toHaveLength(1);
-    // The 60-second sweep runs while that send is under way (serve.ts gives it the same store).
-    const background = sweepIdle(store, emailer, IDLE_MS, clock);
-    expect(sends).toHaveLength(1);
-    sends[0].done();
-    expect(await background).toBe(0);
-    await turn();
-    expect(store.idleUnnotified(IDLE_MS, clock)).toEqual([]);
-    // And after it, no sweep sends it again.
-    expect(await sweepIdle(store, emailer, IDLE_MS, clock + 60_000)).toBe(0);
-    expect(sends).toHaveLength(1);
-  });
-
-  it('a sweep that fails is one log line, never the request’s', async () => {
-    const clock = 0;
-    const lines: string[] = [];
-    const store = new MemoryActivityStore();
-    const { emailer } = heldEmailer();
-    const app = makeApp({ store, emailer, now: () => clock, log: (l) => lines.push(l) });
-    store.idleUnnotified = () => {
-      throw new RangeError('visitor-secret-sweep');
-    };
-    const r = await request(app).get('/api/state');
-    expect(r.status).toBe(200);
-    expect(r.headers['set-cookie']).toBeTruthy();
-    await turn();
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^mult-streak: the idle email sweep failed \(RangeError at \/[\w./-]+\/app\.test\.ts:\d+:\d+\)$/);
-    // A log that throws there is dropped too.
-    const quiet = makeApp({ store, emailer, now: () => clock, log: () => { throw new Error('log'); } });
-    expect((await request(quiet).get('/api/state')).status).toBe(200);
-    await turn();
+    clock = 20 * MIN;
+    expect(await sendDigest(store, emailer, IDLE_MS, clock)).toBe(0);
+    // Another player stops meanwhile; the provider answers again.
+    const b = cookieFrom(await request(app).get('/api/state'));
+    await request(app).post('/api/answer').set('Cookie', b).send({ answer: 100 });
+    fail = false;
+    await sweeps(store, emailer, clock + MIN, clock + DIGEST_EVERY_MS - MIN);
+    expect(sent).toEqual([]);
+    clock += DIGEST_EVERY_MS;
+    expect(await sendDigest(store, emailer, IDLE_MS, clock)).toBe(2);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/^2 players stopped/);
+    expect(store.all()).toEqual([]);
   });
 });
 
