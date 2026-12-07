@@ -1,5 +1,5 @@
 import { KEEP_MS, MAX_ENTRIES, MemoryActivityStore, type Activity, type ActivityStore } from './store.js';
-import { DIGEST_LINES, sendDigest, type Emailer } from './email.js';
+import { DIGEST_EVERY_MS, DIGEST_LINES, sendDigest, type Emailer } from './email.js';
 
 /**
  * mult-streak-edge's idle digest on Netlify (owner, 7 December 2026, question 4,
@@ -10,7 +10,9 @@ import { DIGEST_LINES, sendDigest, type Emailer } from './email.js';
  *   write of one small key, `a/<minute>/<id>`, holding the time and the streak:
  *   no read, no other key, the same work whatever the store holds. A request
  *   that is not an answer writes nothing, so a visitor who never answered is
- *   never stored. A request never sends.
+ *   never stored. A request never sends. When the store fails, the instance
+ *   stops writing for a minute (one log line), so an answer waits at most
+ *   SETTLE_MS once, not on every answer.
  * - The scheduled function (netlify/functions/digest.mjs, every 15 minutes)
  *   lists the keys, keeps the newest key of each player, at most MAX_ENTRIES
  *   players (the longest idle go first) and none past KEEP_MS, and sends the
@@ -23,16 +25,24 @@ import { DIGEST_LINES, sendDigest, type Emailer } from './email.js';
  * writes need no read. The minute in the key name lets the sweep tell who is
  * idle from the listing alone; it reads values only for the lines it prints.
  *
- * The sweep counts time in whole minutes (`at`, the minute the run started):
- * Netlify starts a scheduled run a few seconds after its minute, and the hub's
- * rule, at most one digest in 15 minutes from the last attempt, would otherwise
- * skip every other run. Two runs at once send one digest: the one that writes
- * the digest record first (a conditional write) sends, the other sends nothing.
+ * The digest is counted in the schedule's quarter hours (`digestSlot`): at most
+ * one per slot, whenever in its slot a run starts, so a late run does not make
+ * the next one wait. Who is idle is counted in whole minutes. Two runs in one
+ * slot send one digest: the one that writes the digest record first (a
+ * conditional write) sends, and the email carries the slot as Resend's
+ * Idempotency-Key (netlify.ts), so the provider too sends one per slot.
+ *
+ * Every key is removed by the sweep only, one delete each, until a deadline in
+ * the run: the store stays bounded while answers come more slowly than a run
+ * deletes (thousands a run). Above that it grows while the load lasts; the
+ * listing is then cut at `listPages` (newest first), the players beyond it are
+ * dropped unsent, as the cap drops the longest idle, and no player is in two
+ * digests.
  */
 
 /** The Netlify Blobs store both functions open (site-wide, so it outlives a deploy). */
 export const STORE_NAME = 'mult-streak-activity';
-/** The digest record: `{ lastDigestAt, sentThrough }`. */
+/** The digest record: `{ lastDigestAt, sentThrough }`, `lastDigestAt` being the slot of the last attempt. */
 export const DIGEST_KEY = 'digest';
 export const MINUTE = 60_000;
 
@@ -44,20 +54,31 @@ const TOP = 10 ** DIGITS - 1;
 const ID = /^[A-Za-z0-9-]{1,64}$/;
 const KEY = /^a\/(\d{10})\/([A-Za-z0-9-]{1,64})$/;
 
-/** What one scheduled run may do at most, so it stays far inside Netlify's 30 seconds. */
+/** What one scheduled run may do, so it ends inside Netlify's 30 seconds. Times are from the run's start. */
 export interface SweepLimits {
   /** Pages of the listing (Netlify returns up to 1,000 keys a page). */
   listPages: number;
-  /** Keys deleted in one run; the rest wait for the next. */
-  deletes: number;
   /** Requests to the store at once. */
   concurrency: number;
+  /** The listing stops here, as if cut. */
+  listByMs: number;
+  /** No claim, so no email, starts after this; the players wait for the next slot. */
+  claimByMs: number;
+  /** No delete starts after this; the rest wait for the next run. */
+  deleteByMs: number;
 }
 
-export const LIMITS: SweepLimits = { listPages: 30, deletes: 1_000, concurrency: 16 };
+export const LIMITS: SweepLimits = { listPages: 30, concurrency: 16, listByMs: 8_000, claimByMs: 12_000, deleteByMs: 22_000 };
 
-/** How long a request waits for its write before it answers anyway. */
-export const SETTLE_MS = 2_000;
+/** How long a request waits for its write before it answers anyway (the write's own limit is shorter: netlify.ts). */
+export const SETTLE_MS = 500;
+/** After a write fails or is late, the instance records no answer for this long. */
+export const PAUSE_MS = 60_000;
+
+/** The start of the schedule's quarter hour that holds `now`: the digest's unit of time. */
+export function digestSlot(now: number): number {
+  return Math.floor(now / DIGEST_EVERY_MS) * DIGEST_EVERY_MS;
+}
 
 /** The part of a Netlify Blobs store (`@netlify/blobs` Store) used here, so tests run on a fake. */
 export interface BlobStore {
@@ -90,7 +111,7 @@ function minuteEnd(minute: number): number {
 }
 
 /** An error's name for a log line, never its message (it can carry a URL). */
-function kind(err: unknown): string {
+export function kind(err: unknown): string {
   try {
     return err instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,40}$/.test(err.name) ? err.name : typeof err;
   } catch {
@@ -112,34 +133,54 @@ function safeLog(log: ((msg: string) => void) | undefined): (msg: string) => voi
 /**
  * The request side's store (netlify/functions/api.mjs): `touch` with `answered`
  * starts the one write for that answer, and the handler waits for it with
- * `settle()` before it answers (Netlify may freeze the function once it has
- * answered). Everything else is the digest's (runDigest), so the rest of the
- * interface is empty here. With no store (email off), nothing is recorded.
+ * `settle()`, at most SETTLE_MS, before it answers (Netlify may freeze the
+ * function once it has answered; the write's own time limit is shorter, so it
+ * is over by then and cannot land after a digest that covers its minute). A
+ * write that fails or is late pauses recording in this instance for PAUSE_MS,
+ * with one log line; answers in the pause are not recorded. Everything else is
+ * the digest's (runDigest), so the rest of the interface is empty here. With
+ * no store (email off), nothing is recorded.
  */
 export class BlobsActivityStore implements ActivityStore {
   private pending: Promise<void>[] = [];
+  private pausedUntil = Number.NEGATIVE_INFINITY;
   private readonly log: (msg: string) => void;
   private readonly settleMs: number;
+  private readonly pauseMs: number;
+  private readonly clock: () => number;
 
   constructor(
     private readonly blobs: (() => BlobStore) | null,
-    opts: { log?: (msg: string) => void; settleMs?: number } = {},
+    opts: { log?: (msg: string) => void; settleMs?: number; pauseMs?: number; clock?: () => number } = {},
   ) {
     this.log = safeLog(opts.log);
     this.settleMs = opts.settleMs ?? SETTLE_MS;
+    this.pauseMs = opts.pauseMs ?? PAUSE_MS;
+    this.clock = opts.clock ?? Date.now;
   }
 
   touch(id: string, streak: number, now: number, answered = false): void {
-    if (!this.blobs || !answered || !ID.test(id) || !Number.isFinite(now)) return;
+    if (!this.blobs || !answered || !ID.test(id) || !Number.isFinite(now) || this.paused()) return;
     this.pending.push(this.write(this.blobs, activityKey(id, now), { lastActivity: now, streak }));
+  }
+
+  private paused(): boolean {
+    return this.clock() < this.pausedUntil;
+  }
+
+  /** Starts the pause, with one line for it: a failure inside a pause says nothing more. */
+  private pause(why: string): void {
+    if (this.paused()) return;
+    this.pausedUntil = this.clock() + this.pauseMs;
+    this.log(`an answer was not recorded (${why}); answers are not recorded for ${Math.round(this.pauseMs / 1000)} s`);
   }
 
   private async write(blobs: () => BlobStore, key: string, value: { lastActivity: number; streak: number }): Promise<void> {
     try {
       await blobs().setJSON(key, value);
     } catch (err) {
-      // Best effort: the game goes on, and the player's next answer is recorded.
-      this.log(`an answer was not recorded (${kind(err)})`);
+      // Best effort: the game goes on.
+      this.pause(kind(err));
     }
   }
 
@@ -149,12 +190,17 @@ export class BlobsActivityStore implements ActivityStore {
     this.pending = [];
     if (pending.length === 0) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let late = false;
     const limit = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, this.settleMs);
+      timer = setTimeout(() => {
+        late = true;
+        resolve();
+      }, this.settleMs);
       timer.unref?.();
     });
     await Promise.race([Promise.all(pending), limit]);
     clearTimeout(timer);
+    if (late) this.pause('no answer from the store in time');
   }
 
   idleUnnotified(): Activity[] {
@@ -232,8 +278,10 @@ async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>
 export interface StorePlan {
   /** The newest key of each player kept, the newest first; at most MAX_ENTRIES. */
   current: Entry[];
-  /** Keys to delete: a player's older keys, keys past the day, players over the cap, players already sent. */
+  /** Keys to delete, in this order: past the day, a player's older keys, players over the cap. */
   drop: string[];
+  /** Keys of players already in a digest (`sentThrough`): no run counts them again, so they go last. */
+  covered: string[];
 }
 
 /** What the listing says, before any value is read. */
@@ -242,17 +290,21 @@ export function planStore(keys: string[], at: number, sentThrough: number | null
   entries.sort((a, b) => b.minute - a.minute || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const seen = new Set<string>();
   const current: Entry[] = [];
-  const drop: string[] = [];
+  const expired: string[] = [];
+  const stale: string[] = [];
+  const over: string[] = [];
+  const covered: string[] = [];
   for (const e of entries) {
-    const stale = seen.has(e.id);
+    const older = seen.has(e.id);
     seen.add(e.id);
-    if (stale || at - minuteEnd(e.minute) > keepMs || (sentThrough !== null && e.minute <= sentThrough) || current.length >= maxEntries) {
-      drop.push(e.key);
-    } else {
-      current.push(e);
-    }
+    if (at - minuteEnd(e.minute) > keepMs) expired.push(e.key);
+    else if (older) stale.push(e.key);
+    else if (sentThrough !== null && e.minute <= sentThrough) covered.push(e.key);
+    else if (current.length >= maxEntries) over.push(e.key);
+    else current.push(e);
   }
-  return { current, drop };
+  // The oldest first in each group: they are the ones a cut listing would stop showing.
+  return { current, drop: [...expired.reverse(), ...stale.reverse(), ...over.reverse()], covered: covered.reverse() };
 }
 
 export interface DigestDeps {
@@ -262,9 +314,14 @@ export interface DigestDeps {
   now: number;
   log?: (msg: string) => void;
   limits?: Partial<SweepLimits>;
+  /** The clock of the run's deadlines (tests give their own). */
+  clock?: () => number;
 }
 
-/** Emailer that first claims the digest in the store; when another run has claimed it, it sends nothing. */
+/**
+ * Emailer that first claims the digest in the store; when another run has
+ * claimed it, it sends nothing. Its errors carry no message of the store's.
+ */
 class ClaimingEmailer implements Emailer {
   readonly enabled: boolean;
   lost = false;
@@ -278,7 +335,12 @@ class ClaimingEmailer implements Emailer {
   }
 
   async send(subject: string, text: string): Promise<void> {
-    const etag = await this.claim();
+    let etag: string | null;
+    try {
+      etag = await this.claim();
+    } catch (err) {
+      throw new Error(err instanceof ClaimRefused ? err.message : `the digest record was not written (${kind(err)})`);
+    }
     if (etag === null) {
       this.lost = true;
       throw new Error('another run claimed this digest');
@@ -288,18 +350,62 @@ class ClaimingEmailer implements Emailer {
   }
 }
 
+/** A claim the run refuses itself, with its own words. */
+class ClaimRefused extends Error {}
+
+interface Reads {
+  exact: Map<string, { lastActivity: number; streak: number }>;
+  corrupt: Set<string>;
+  /** Why nothing may be sent this run, or null. */
+  stop: string | null;
+}
+
+/**
+ * Reads the values of the longest idle (to the minute: within one minute, by
+ * key) until DIGEST_LINES are good, at most twice that many. A value that is
+ * not the game's is dropped and the next player read instead.
+ */
+async function readLines(blobs: BlobStore, idle: Entry[]): Promise<Reads> {
+  const exact = new Map<string, { lastActivity: number; streak: number }>();
+  const corrupt = new Set<string>();
+  let reads = 0;
+  for (let i = 0; i < idle.length && exact.size < DIGEST_LINES; ) {
+    const batch = idle.slice(i, i + DIGEST_LINES - exact.size);
+    i += batch.length;
+    reads += batch.length;
+    if (reads > 2 * DIGEST_LINES) return { exact, corrupt, stop: 'too many players could not be read; nothing sent' };
+    const got = await Promise.all(batch.map((e) => blobs.getWithMetadata(e.key, { type: 'json' })));
+    for (const [j, e] of batch.entries()) {
+      const g = got[j];
+      if (!g) return { exact, corrupt, stop: 'the store changed during the run; the next run sends' };
+      const v = (typeof g.data === 'object' && g.data !== null ? g.data : {}) as Record<string, unknown>;
+      const lastActivity = finite(v.lastActivity);
+      const streak = finite(v.streak);
+      if (lastActivity !== null && streak !== null && Math.floor(lastActivity / MINUTE) === e.minute) {
+        exact.set(e.key, { lastActivity, streak });
+      } else {
+        corrupt.add(e.key);
+      }
+    }
+  }
+  return { exact, corrupt, stop: null };
+}
+
 /**
  * One scheduled run: reads the store and sends the digest with the hub's
- * `sendDigest` (at most one every 15 minutes, only players who answered, at
- * most 20 lines, then how many more). A digest that was sent drops its players
- * (its record's `sentThrough`, then their keys); a send that fails keeps them
- * for the next digest, 15 minutes on. Then it deletes what the store no longer
- * needs, at most `limits.deletes` keys. It does not reject. Returns the number
- * of players in the digest it sent.
+ * `sendDigest` (at most one per quarter-hour slot, only players who answered,
+ * at most 20 lines, then how many more). A digest that was sent drops its
+ * players (its record's `sentThrough` first, then their keys); a send that
+ * fails keeps them for the next slot. Then it deletes what the store no longer
+ * needs until `deleteByMs`. It does not reject. Returns the number of players
+ * in the digest it sent.
  */
 export async function runDigest(deps: DigestDeps): Promise<number> {
   const log = safeLog(deps.log);
   const limits = { ...LIMITS, ...deps.limits };
+  const clock = deps.clock ?? Date.now;
+  const started = clock();
+  const since = () => clock() - started;
   try {
     if (!deps.emailer.enabled) return 0;
     if (!Number.isFinite(deps.idleMs) || deps.idleMs < 0) {
@@ -307,124 +413,98 @@ export async function runDigest(deps: DigestDeps): Promise<number> {
       return 0;
     }
     const { blobs, idleMs } = deps;
+    // Who is idle: in whole minutes. The interval and the record: in the schedule's slots.
     const at = Math.floor(deps.now / MINUTE) * MINUTE;
+    const slot = digestSlot(deps.now);
     const record = await readRecord(blobs);
 
     const keys: string[] = [];
-    let complete = true;
+    let cut = false;
     let pages = 0;
     for await (const page of blobs.list({ prefix: PREFIX, paginate: true })) {
-      if (pages === limits.listPages) {
-        complete = false;
+      for (const b of page.blobs) keys.push(b.key);
+      if (++pages >= limits.listPages || since() > limits.listByMs) {
+        cut = true;
         break;
       }
-      pages++;
-      for (const b of page.blobs) keys.push(b.key);
     }
+    if (cut) log(`idle digest: the listing stopped at ${keys.length} keys; players past them, the longest idle, are dropped unsent`);
     const plan = planStore(keys, at, record.sentThrough);
 
     // Idle for sure: written no later than idleMs before `at` (the newest key of the minute is the player's last).
     const idleThrough = Math.floor((at - idleMs + 1) / MINUTE) - 1;
     const idle = plan.current.filter((e) => e.minute <= idleThrough).sort((a, b) => a.minute - b.minute || (a.key < b.key ? -1 : 1));
-    // The lines show the longest idle (to the minute: within one minute, by key), so only they are read; the
-    // others count by their key alone. A value that is not the game's is dropped, and the next player read instead.
-    const exact = new Map<string, { lastActivity: number; streak: number }>();
-    const corrupt = new Set<string>();
-    let reads = 0;
-    for (let i = 0; i < idle.length && exact.size < DIGEST_LINES; ) {
-      const batch = idle.slice(i, i + DIGEST_LINES - exact.size);
-      i += batch.length;
-      reads += batch.length;
-      if (reads > 2 * DIGEST_LINES) {
-        log('idle digest: too many players could not be read; nothing sent');
-        return 0;
-      }
-      const got = await Promise.all(batch.map((e) => blobs.getWithMetadata(e.key, { type: 'json' })));
-      for (const [j, e] of batch.entries()) {
-        const g = got[j];
-        if (!g) {
-          log('idle digest: the store changed during the run; the next run sends');
-          return 0;
+    const reads = await readLines(blobs, idle);
+    if (reads.stop) log(`idle digest: ${reads.stop}`);
+
+    let sent = 0;
+    let recorded = false;
+    const sentKeys: string[] = [];
+    if (!reads.stop) {
+      const players = plan.current
+        .filter((e) => !reads.corrupt.has(e.key))
+        .map((e) => {
+          const v = reads.exact.get(e.key);
+          // A key not read counts as written at the end of its minute, so it is idle only if idle for sure.
+          const a: Activity = { id: e.id, lastActivity: v ? v.lastActivity : minuteEnd(e.minute), streak: v ? v.streak : 0, emailed: false, answered: true };
+          return { a, read: v !== undefined };
+        })
+        .sort((x, y) => x.a.lastActivity - y.a.lastActivity || Number(y.read) - Number(x.read))
+        .map((x) => x.a);
+      // The record holds the slot of the last attempt, and `at` is inside this run's slot, so sendDigest's
+      // "15 minutes since the last" is "a later slot".
+      const snapshot = new DigestSnapshot(players, record.lastDigestAt);
+      const keyOf = new Map(plan.current.map((e) => [e.id, e.key]));
+
+      const emailer = new ClaimingEmailer(deps.emailer, async () => {
+        if (since() > limits.claimByMs) throw new ClaimRefused('the run is too late to send; the next slot sends');
+        // Without the record's ETag no write can be sure to be the only one: send nothing (the players stay).
+        if (record.exists && record.etag === null) throw new ClaimRefused('the digest record has no ETag');
+        const value = { lastDigestAt: slot, sentThrough: record.sentThrough };
+        const res = await blobs.setJSON(DIGEST_KEY, value, record.etag !== null ? { onlyIfMatch: record.etag } : { onlyIfNew: true });
+        return res.modified ? (res.etag ?? '') : null;
+      });
+      sent = await sendDigest(snapshot, emailer, idleMs, at, (m) => {
+        if (!emailer.lost) log(m);
+      });
+      if (emailer.lost) log('idle digest: another run sent this one');
+
+      if (sent > 0) {
+        // First, before anything optional: once this is written, the players just sent are in no later digest.
+        try {
+          const value = { lastDigestAt: slot, sentThrough: Math.max(idleThrough, record.sentThrough ?? idleThrough) };
+          const res = await blobs.setJSON(DIGEST_KEY, value, emailer.etag ? { onlyIfMatch: emailer.etag } : {});
+          recorded = res.modified;
+          if (!recorded) log('idle digest: the record changed after the send; it was not written');
+        } catch (err) {
+          log(`idle digest: the record after the send was not written (${kind(err)})`);
         }
-        const v = (typeof g.data === 'object' && g.data !== null ? g.data : {}) as Record<string, unknown>;
-        const lastActivity = finite(v.lastActivity);
-        const streak = finite(v.streak);
-        if (lastActivity !== null && streak !== null && Math.floor(lastActivity / MINUTE) === e.minute) {
-          exact.set(e.key, { lastActivity, streak });
-        } else {
-          corrupt.add(e.key);
+        for (const id of snapshot.emailed) {
+          const key = keyOf.get(id);
+          if (key) sentKeys.push(key);
         }
       }
     }
-    const players = plan.current
-      .filter((e) => !corrupt.has(e.key))
-      .map((e) => {
-        const v = exact.get(e.key);
-        // A key not read counts as written at the end of its minute, so it is idle only if idle for sure.
-        const a: Activity = { id: e.id, lastActivity: v ? v.lastActivity : minuteEnd(e.minute), streak: v ? v.streak : 0, emailed: false, answered: true };
-        return { a, read: v !== undefined };
-      })
-      .sort((x, y) => x.a.lastActivity - y.a.lastActivity || Number(y.read) - Number(x.read))
-      .map((x) => x.a);
-    const snapshot = new DigestSnapshot(players, record.lastDigestAt);
-    const keyOf = new Map(plan.current.map((e) => [e.id, e.key]));
 
-    const emailer = new ClaimingEmailer(deps.emailer, async () => {
-      // Without the record's ETag no write can be sure to be the only one: send nothing (the players stay).
-      if (record.exists && record.etag === null) throw new Error('the digest record has no ETag');
-      const value = { lastDigestAt: at, sentThrough: record.sentThrough };
-      const res = await blobs.setJSON(DIGEST_KEY, value, record.etag !== null ? { onlyIfMatch: record.etag } : { onlyIfNew: true });
-      return res.modified ? (res.etag ?? '') : null;
-    });
-    const sent = await sendDigest(snapshot, emailer, idleMs, at, (m) => {
-      if (!emailer.lost) log(m);
-    });
-    if (emailer.lost) log('idle digest: another run sent this one');
-
-    const remove: string[] = [];
-    if (sent > 0) {
-      // Once this is written, the players just sent are in no later digest, whether or not their keys go below.
-      try {
-        const value = { lastDigestAt: at, sentThrough: complete ? idleThrough : record.sentThrough };
-        const res = await blobs.setJSON(DIGEST_KEY, value, emailer.etag ? { onlyIfMatch: emailer.etag } : {});
-        if (!res.modified) log('idle digest: the record changed after the send; it was not written');
-      } catch (err) {
-        log(`idle digest: the record after the send was not written (${kind(err)})`);
-      }
-      for (const id of snapshot.emailed) {
-        const key = keyOf.get(id);
-        if (key) remove.push(key);
-      }
-    }
-    remove.push(...corrupt, ...plan.drop);
+    // The keys that would be counted again come first; those the record covers, last.
+    const remove = [...(recorded ? [] : sentKeys), ...plan.drop, ...reads.corrupt, ...plan.covered, ...(recorded ? sentKeys : [])];
     let failed = 0;
-    await pool(remove.slice(0, limits.deletes), limits.concurrency, async (key) => {
+    let left = 0;
+    await pool(remove, limits.concurrency, async (key) => {
+      if (since() > limits.deleteByMs) {
+        left++;
+        return;
+      }
       try {
         await blobs.delete(key);
       } catch {
         failed++;
       }
     });
-    if (failed > 0) log(`idle digest: ${failed} key(s) not deleted; the next run tries again`);
+    if (failed > 0 || left > 0) log(`idle digest: ${failed + left} key(s) not deleted; the next run goes on`);
     return sent;
   } catch (err) {
     log(`idle digest: the run failed (${kind(err)})`);
     return 0;
-  }
-}
-
-/**
- * The consistency for the scheduled function's store: strong when Netlify gave
- * the function an uncached URL (functions in the modern format do), else
- * eventual, which still sends at most one digest (its conditional write is
- * checked by the store) but may miss what changed in the last minute.
- */
-export function blobsConsistency(context: unknown = (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext ?? process.env.NETLIFY_BLOBS_CONTEXT): 'strong' | 'eventual' {
-  try {
-    if (typeof context !== 'string' || !context) return 'eventual';
-    const data = JSON.parse(Buffer.from(context, 'base64').toString('utf8')) as { uncachedEdgeURL?: unknown };
-    return typeof data.uncachedEdgeURL === 'string' && data.uncachedEdgeURL ? 'strong' : 'eventual';
-  } catch {
-    return 'eventual';
   }
 }

@@ -5,90 +5,23 @@ import { digestText, DIGEST_EVERY_MS, type Emailer } from '../src/email.js';
 import type { Activity } from '../src/store.js';
 import {
   activityKey,
-  blobsConsistency,
   BlobsActivityStore,
   DIGEST_KEY,
+  digestSlot,
+  LIMITS,
   MINUTE,
+  PAUSE_MS,
   planStore,
   runDigest,
+  SETTLE_MS,
   type BlobStore,
 } from '../src/blobs.js';
+import { FakeBlobs, id, tick } from './fake-blobs.js';
 
-/** A minute boundary, as a scheduled run's minute is. */
+/** A slot boundary (12:00 UTC), as a scheduled run's quarter hour starts. */
 const T0 = Date.UTC(2026, 11, 7, 12, 0, 0);
 const IDLE = 5 * MINUTE;
-const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
-
-type SetOptions = { onlyIfMatch?: string; onlyIfNew?: boolean };
-
-/** An in-memory Netlify Blobs store: conditional writes by ETag, listing in key order in pages, every op async. */
-class FakeBlobs implements BlobStore {
-  data = new Map<string, { value: string; etag: string }>();
-  ops: string[] = [];
-  pageSize = 1000;
-  failSet: (key: string) => boolean = () => false;
-  failDelete: (key: string) => boolean = () => false;
-  failList = false;
-  /** Reads without the ETag, as Netlify's local dev server answers; `listEtags` false drops it from listings too. */
-  readEtags = true;
-  listEtags = true;
-  beforeGet: (key: string) => void = () => {};
-  private n = 0;
-
-  async setJSON(key: string, value: unknown, options: SetOptions = {}) {
-    await tick();
-    this.ops.push(`set ${key}`);
-    if (this.failSet(key)) throw new Error('down');
-    const cur = this.data.get(key);
-    if (options.onlyIfNew && cur) return { modified: false };
-    if (options.onlyIfMatch !== undefined && (!cur || cur.etag !== options.onlyIfMatch)) return { modified: false };
-    const etag = `"e${++this.n}"`;
-    this.data.set(key, { value: JSON.stringify(value), etag });
-    return { modified: true, etag };
-  }
-
-  async getWithMetadata(key: string) {
-    await tick();
-    this.ops.push(`get ${key}`);
-    this.beforeGet(key);
-    const cur = this.data.get(key);
-    return cur ? { data: JSON.parse(cur.value) as unknown, etag: this.readEtags ? cur.etag : undefined } : null;
-  }
-
-  async *list({ prefix }: { prefix: string; paginate: true }) {
-    this.ops.push('list');
-    if (this.failList) throw new Error('down');
-    const keys = [...this.data.keys()].filter((k) => k.startsWith(prefix)).sort();
-    for (let i = 0; i < keys.length; i += this.pageSize) {
-      await tick();
-      yield { blobs: keys.slice(i, i + this.pageSize).map((key) => ({ key, etag: this.listEtags ? this.data.get(key)!.etag : undefined })) };
-    }
-  }
-
-  async delete(key: string) {
-    await tick();
-    this.ops.push(`delete ${key}`);
-    if (this.failDelete(key)) throw new Error('down');
-    this.data.delete(key);
-  }
-
-  /** The activity keys held. */
-  activity(): string[] {
-    return [...this.data.keys()].filter((k) => k.startsWith('a/'));
-  }
-
-  record(): { lastDigestAt: unknown; sentThrough: unknown } | null {
-    const r = this.data.get(DIGEST_KEY);
-    return r ? JSON.parse(r.value) : null;
-  }
-
-  /** An answer as the request path writes it. */
-  answer(id: string, streak: number, at: number): void {
-    this.data.set(activityKey(id, at), { value: JSON.stringify({ lastActivity: at, streak }), etag: `"e${++this.n}"` });
-  }
-}
-
-const id = (i: number) => `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`;
+const QUARTER = DIGEST_EVERY_MS;
 
 function recorder() {
   const sends: { subject: string; text: string }[] = [];
@@ -176,18 +109,35 @@ describe('the request path (api.mjs)', () => {
     expect(store.all()).toEqual([]);
   });
 
-  it('a write that fails is one log line; the request still answers', async () => {
+  it('a write that fails is one log line by kind, and the instance records nothing for a minute', async () => {
     const blobs = new FakeBlobs();
     blobs.failSet = () => true;
     const lines: string[] = [];
-    const store = new BlobsActivityStore(() => blobs, { log: (m) => lines.push(m) });
-    const app = createApp({ store, emailer: { enabled: true, send: async () => {} }, cookieSecret: 's', rng: () => 0 });
+    let now = T0;
+    const store = new BlobsActivityStore(() => blobs, { log: (m) => lines.push(m), clock: () => now });
+    const app = createApp({ store, emailer: { enabled: true, send: async () => {} }, cookieSecret: 's', rng: () => 0, now: () => now });
     const first = await request(app).get('/api/state');
     const ans = await request(app).post('/api/answer').set('Cookie', cookieFrom(first)).send({ answer: '100' });
     await store.settle();
     expect(ans.status).toBe(200);
     expect(ans.body.outcome).toBe('correct');
-    expect(lines).toEqual(['an answer was not recorded (Error)']);
+    expect(lines).toEqual(['an answer was not recorded (Error); answers are not recorded for 60 s']);
+    expect(blobs.ops).toHaveLength(1);
+    // In the pause: no write, no wait, no line.
+    for (let i = 0; i < 5; i++) {
+      now += 10_000;
+      store.touch(id(i), i, now, true);
+      await store.settle();
+    }
+    expect(blobs.ops).toHaveLength(1);
+    expect(lines).toHaveLength(1);
+    // After it: the next answer is written again.
+    now = T0 + PAUSE_MS;
+    blobs.failSet = () => false;
+    store.touch(id(9), 1, now, true);
+    await store.settle();
+    expect(blobs.ops).toHaveLength(2);
+    expect(blobs.activity()).toEqual([activityKey(id(9), now)]);
     // A store that cannot even be opened is the same line; a log that throws changes nothing.
     const broken = new BlobsActivityStore(
       () => {
@@ -203,13 +153,25 @@ describe('the request path (api.mjs)', () => {
     await expect(broken.settle()).resolves.toBeUndefined();
   });
 
-  it('a request waits for its write at most settleMs', async () => {
-    const hang: BlobStore = { ...new FakeBlobs(), setJSON: () => new Promise(() => {}) } as unknown as BlobStore;
-    const store = new BlobsActivityStore(() => hang, { settleMs: 20 });
+  it('a request waits for its write at most SETTLE_MS (half a second), then the instance pauses with one line', async () => {
+    expect(SETTLE_MS).toBe(500);
+    let calls = 0;
+    const hang = {
+      setJSON: () => {
+        calls++;
+        return new Promise(() => {});
+      },
+    } as unknown as BlobStore;
+    const lines: string[] = [];
+    const store = new BlobsActivityStore(() => hang, { settleMs: 20, log: (m) => lines.push(m) });
     store.touch(id(1), 1, T0, true);
     const started = Date.now();
     await store.settle();
     expect(Date.now() - started).toBeLessThan(1000);
+    expect(lines).toEqual(['an answer was not recorded (no answer from the store in time); answers are not recorded for 60 s']);
+    store.touch(id(2), 1, T0, true);
+    await store.settle();
+    expect(calls).toBe(1);
   });
 
   it('records only answers, by an id the game made, at a real time', async () => {
@@ -232,12 +194,18 @@ describe('the request path (api.mjs)', () => {
   });
 });
 
-describe('activityKey', () => {
+describe('activityKey and digestSlot', () => {
   it('lists the newest minute first, and the same minute is the same key', () => {
     const older = activityKey(id(1), T0);
     const newer = activityKey(id(1), T0 + MINUTE);
     expect([older, newer].sort()).toEqual([newer, older]);
     expect(activityKey(id(1), T0 + 59_999)).toBe(older);
+  });
+
+  it('a slot is the quarter hour of the schedule', () => {
+    expect(digestSlot(T0)).toBe(T0);
+    expect(digestSlot(T0 + QUARTER - 1)).toBe(T0);
+    expect(digestSlot(T0 + QUARTER + 70_000)).toBe(T0 + QUARTER);
   });
 });
 
@@ -263,7 +231,7 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     expect(lines).toHaveLength(2 + 20 + 1);
     expect(lines.at(-1)).toBe('and 980 more');
     expect(blobs.activity()).toEqual([]);
-    expect(blobs.record()).toEqual({ lastDigestAt: at, sentThrough: Math.floor(T0 / MINUTE) });
+    expect(blobs.record()).toEqual({ lastDigestAt: T0, sentThrough: Math.floor(T0 / MINUTE) });
   });
 
   it('two overlapping runs send one digest', async () => {
@@ -291,7 +259,7 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     expect(sends).toHaveLength(1);
   });
 
-  it('a failed send keeps its players for the next digest, 15 minutes on', async () => {
+  it('a failed send keeps its players for the next digest, in the next slot', async () => {
     const blobs = new FakeBlobs();
     for (let i = 0; i < 3; i++) blobs.answer(id(i), i, T0);
     const { emailer, sends } = held();
@@ -302,11 +270,11 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     expect(await first).toBe(0);
     expect(lines).toEqual(['idle digest of 3 player(s) failed: Error: down']);
     expect(blobs.activity()).toHaveLength(3);
-    expect(blobs.record()).toEqual({ lastDigestAt: T0 + 10 * MINUTE, sentThrough: null });
+    expect(blobs.record()).toEqual({ lastDigestAt: T0, sentThrough: null });
     blobs.answer(id(9), 7, T0 + MINUTE);
-    for (let m = 11; m < 25; m++) expect(await run(blobs, emailer, T0 + m * MINUTE), `minute ${m}`).toBe(0);
+    for (let m = 11; m < 15; m++) expect(await run(blobs, emailer, T0 + m * MINUTE), `minute ${m}`).toBe(0);
     expect(sends).toHaveLength(1);
-    const next = run(blobs, emailer, T0 + 25 * MINUTE);
+    const next = run(blobs, emailer, T0 + 15 * MINUTE);
     await until(() => sends.length === 2);
     expect(sends[1].subject).toBe('4 players stopped playing');
     sends[1].done();
@@ -314,7 +282,7 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     expect(blobs.activity()).toEqual([]);
   });
 
-  it('a send whose claim cannot be written sends nothing and keeps its players', async () => {
+  it('a claim the store refuses sends nothing, keeps its players, and logs no message of the store\'s', async () => {
     const blobs = new FakeBlobs();
     blobs.answer(id(1), 1, T0);
     blobs.failSet = (key) => key === DIGEST_KEY;
@@ -322,7 +290,8 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     const lines: string[] = [];
     expect(await run(blobs, emailer, T0 + 10 * MINUTE, { log: (m) => lines.push(m) })).toBe(0);
     expect(sends).toEqual([]);
-    expect(lines).toEqual(['idle digest of 1 player(s) failed: Error: down']);
+    expect(lines).toEqual(['idle digest of 1 player(s) failed: Error: the digest record was not written (Error)']);
+    expect(lines.join()).not.toContain('secret-path');
     blobs.failSet = () => false;
     expect(await run(blobs, emailer, T0 + 11 * MINUTE)).toBe(1);
   });
@@ -339,7 +308,7 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     sends[0].done();
     expect(await p).toBe(2);
     expect(blobs.activity()).toEqual([activityKey('P', now + 1000)]);
-    const next = run(blobs, emailer, now + DIGEST_EVERY_MS);
+    const next = run(blobs, emailer, now + QUARTER);
     await until(() => sends.length === 2);
     expect(sends[1].text).toContain('Anonymous player P: their streak when they stopped was 4');
     sends[1].done();
@@ -353,7 +322,7 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     const { emailer, sends } = recorder();
     const lines: string[] = [];
     expect(await run(blobs, emailer, T0 + 10 * MINUTE, { log: (m) => lines.push(m) })).toBe(3);
-    expect(lines).toEqual(['idle digest: 3 key(s) not deleted; the next run tries again']);
+    expect(lines).toEqual(['idle digest: 3 key(s) not deleted; the next run goes on']);
     expect(blobs.activity()).toHaveLength(3);
     blobs.failDelete = () => false;
     blobs.answer(id(5), 1, T0 + 12 * MINUTE);
@@ -362,15 +331,18 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     expect(blobs.activity()).toEqual([]);
   });
 
-  it('when the record after the send is not written, the deleted keys still keep the players out', async () => {
+  it('when the record after the send is not written, the sent keys are deleted first and keep the players out', async () => {
     const blobs = new FakeBlobs();
     blobs.answer(id(1), 1, T0);
+    for (let i = 0; i < 5; i++) blobs.answer(id(2), 1, T0 - (i + 1) * MINUTE);
     let sets = 0;
     blobs.failSet = (key) => key === DIGEST_KEY && ++sets === 2;
     const { emailer, sends } = recorder();
     const lines: string[] = [];
-    expect(await run(blobs, emailer, T0 + 10 * MINUTE, { log: (m) => lines.push(m) })).toBe(1);
+    expect(await run(blobs, emailer, T0 + 10 * MINUTE, { log: (m) => lines.push(m) })).toBe(2);
     expect(lines).toEqual(['idle digest: the record after the send was not written (Error)']);
+    const deletes = blobs.ops.filter((o) => o.startsWith('delete'));
+    expect(deletes.slice(0, 2).sort()).toEqual([`delete ${activityKey(id(1), T0)}`, `delete ${activityKey(id(2), T0 - MINUTE)}`].sort());
     expect(blobs.activity()).toEqual([]);
     expect(await run(blobs, emailer, T0 + 25 * MINUTE)).toBe(0);
     expect(sends).toHaveLength(1);
@@ -398,16 +370,21 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     expect(await run(blobs, emailer, T0 + 6 * MINUTE)).toBe(1);
   });
 
-  it('runs every 15 minutes, each started a few seconds late, send a digest each quarter hour', async () => {
+  it('at most one digest per slot, whenever in its slot a run starts: a late run does not make the next one wait', async () => {
     const blobs = new FakeBlobs();
-    blobs.answer('P', 1, T0);
     const { emailer, sends } = recorder();
-    expect(await run(blobs, emailer, T0 + 15 * MINUTE + 9_000)).toBe(1);
-    blobs.answer('Q', 1, T0 + 16 * MINUTE);
-    // A manual run in between sends nothing.
-    expect(await run(blobs, emailer, T0 + 22 * MINUTE)).toBe(0);
-    expect(await run(blobs, emailer, T0 + 30 * MINUTE + 500)).toBe(1);
-    expect(sends).toHaveLength(2);
+    // The review's row (minutes:seconds after 12:00): 16:10, 30:03, 45:03, 61:05, 76:01, 90:02, 105:02.
+    const starts = [16 * 60 + 10, 30 * 60 + 3, 45 * 60 + 3, 61 * 60 + 5, 76 * 60 + 1, 90 * 60 + 2, 105 * 60 + 2].map((s) => T0 + s * 1000);
+    const counts: number[] = [];
+    for (const [i, at] of starts.entries()) {
+      blobs.answer(id(i), 1, at - 7 * MINUTE);
+      // Idle only by the manual run below, which is in the same slot and sends nothing: it waits for the next slot.
+      blobs.answer(id(100 + i), 1, at - 4 * MINUTE);
+      counts.push(await run(blobs, emailer, at));
+      expect(await run(blobs, emailer, at + 5 * MINUTE)).toBe(0);
+    }
+    expect(counts).toEqual([1, 2, 2, 2, 2, 2, 2]);
+    expect(sends).toHaveLength(7);
   });
 
   it('a player past the day is dropped, never sent', async () => {
@@ -428,24 +405,25 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     expect(sends[0].subject).toBe('10000 players stopped playing');
     expect(sends[0].text).not.toContain(new Date(T0 - 20 * MINUTE).toISOString());
     expect(sends[0].text.split('\n').at(-1)).toBe('and 9980 more');
-    // At most 1,000 deletes a run; the record keeps the rest out of the next digests until they are gone.
-    expect(blobs.ops.filter((o) => o.startsWith('delete'))).toHaveLength(1000);
-    for (let m = 15; m <= 165; m += 15) expect(await run(blobs, emailer, T0 + m * MINUTE)).toBe(0);
     expect(blobs.activity()).toEqual([]);
+    expect(await run(blobs, emailer, T0 + QUARTER)).toBe(0);
     expect(sends).toHaveLength(1);
   });
 
-  it('a listing past its pages sends what it saw, and the players it did not see wait for the next digest', async () => {
+  it('a listing past its pages is logged; the players past it are dropped unsent, and none is sent twice', async () => {
     const blobs = new FakeBlobs();
     blobs.pageSize = 10;
     for (let i = 0; i < 30; i++) blobs.answer(id(i), 1, T0 - (30 + i) * MINUTE);
     const { emailer, sends } = recorder();
+    const lines: string[] = [];
     const limits = { listPages: 2 };
-    expect(await run(blobs, emailer, T0, { limits })).toBe(20);
-    expect(blobs.record()).toEqual({ lastDigestAt: T0, sentThrough: null });
+    expect(await run(blobs, emailer, T0, { limits, log: (m) => lines.push(m) })).toBe(20);
+    expect(lines).toEqual(['idle digest: the listing stopped at 20 keys; players past them, the longest idle, are dropped unsent']);
+    expect(blobs.record()).toEqual({ lastDigestAt: T0, sentThrough: Math.floor(T0 / MINUTE) - 6 });
     expect(blobs.activity()).toHaveLength(10);
-    expect(await run(blobs, emailer, T0 + 15 * MINUTE, { limits })).toBe(10);
-    expect(sends.map((s) => s.subject)).toEqual(['20 players stopped playing', '10 players stopped playing']);
+    expect(await run(blobs, emailer, T0 + QUARTER, { limits })).toBe(0);
+    expect(blobs.activity()).toEqual([]);
+    expect(sends.map((s) => s.subject)).toEqual(['20 players stopped playing']);
   });
 
   it('nothing idle: one read of the record, the listing, no claim and no email', async () => {
@@ -470,20 +448,26 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     expect(blobs.activity()).toEqual([]);
   });
 
-  it('too many values that are not the game\'s: nothing sent', async () => {
+  it('too many values that are not the game\'s: nothing sent, and those read are still deleted', async () => {
     const blobs = new FakeBlobs();
     for (let i = 0; i < 41; i++) blobs.data.set(activityKey(id(i), T0), { value: '{}', etag: `"x${i}"` });
+    blobs.answer(id(0), 1, T0 - MINUTE);
     const { emailer, sends } = recorder();
     const lines: string[] = [];
     expect(await run(blobs, emailer, T0 + 10 * MINUTE, { log: (m) => lines.push(m) })).toBe(0);
     expect(lines).toEqual(['idle digest: too many players could not be read; nothing sent']);
     expect(sends).toEqual([]);
+    // The 40 read and the older key of id(0) are gone; the one not read is left for the next run.
+    expect(blobs.activity()).toEqual([activityKey(id(40), T0)]);
+    expect(await run(blobs, emailer, T0 + 11 * MINUTE)).toBe(0);
+    expect(blobs.activity()).toEqual([]);
   });
 
-  it('a key deleted while the run reads: nothing sent, the next run sends', async () => {
+  it('a key deleted while the run reads: nothing sent, the clean-up still runs, the next run sends', async () => {
     const blobs = new FakeBlobs();
     blobs.answer('P', 1, T0);
     blobs.answer('Q', 1, T0);
+    blobs.answer('Q', 1, T0 - MINUTE);
     blobs.beforeGet = (key) => {
       if (key.endsWith('/P')) blobs.data.delete(key);
     };
@@ -491,6 +475,7 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     const lines: string[] = [];
     expect(await run(blobs, emailer, T0 + 10 * MINUTE, { log: (m) => lines.push(m) })).toBe(0);
     expect(lines).toEqual(['idle digest: the store changed during the run; the next run sends']);
+    expect(blobs.activity()).toEqual([activityKey('Q', T0)]);
     blobs.beforeGet = () => {};
     expect(await run(blobs, emailer, T0 + 11 * MINUTE)).toBe(1);
     expect(sends).toHaveLength(1);
@@ -502,7 +487,7 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     blobs.answer('P', 1, T0);
     const { emailer } = recorder();
     expect(await run(blobs, emailer, T0 + 10 * MINUTE)).toBe(1);
-    expect(blobs.record()).toEqual({ lastDigestAt: T0 + 10 * MINUTE, sentThrough: Math.floor(T0 / MINUTE) + 4 });
+    expect(blobs.record()).toEqual({ lastDigestAt: T0, sentThrough: Math.floor(T0 / MINUTE) + 4 });
     expect(blobs.ops).toContain(`set ${DIGEST_KEY}`);
   });
 
@@ -510,7 +495,7 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     const blobs = new FakeBlobs();
     blobs.answer('P', 1, T0);
     const { emailer, sends } = recorder();
-    blobs.data.set(DIGEST_KEY, { value: JSON.stringify({ lastDigestAt: T0 - DIGEST_EVERY_MS, sentThrough: null }), etag: '"r"' });
+    blobs.data.set(DIGEST_KEY, { value: JSON.stringify({ lastDigestAt: T0 - QUARTER, sentThrough: null }), etag: '"r"' });
     blobs.readEtags = false;
     blobs.listEtags = false;
     const lines: string[] = [];
@@ -530,11 +515,11 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
     const lines: string[] = [];
     const p = run(blobs, emailer, T0 + 10 * MINUTE, { log: (m) => lines.push(m) });
     await until(() => sends.length === 1);
-    blobs.data.set(DIGEST_KEY, { value: JSON.stringify({ lastDigestAt: T0 + 10 * MINUTE, sentThrough: 1 }), etag: '"other"' });
+    blobs.data.set(DIGEST_KEY, { value: JSON.stringify({ lastDigestAt: T0, sentThrough: 1 }), etag: '"other"' });
     sends[0].done();
     expect(await p).toBe(1);
     expect(lines).toEqual(['idle digest: the record changed after the send; it was not written']);
-    expect(blobs.record()).toEqual({ lastDigestAt: T0 + 10 * MINUTE, sentThrough: 1 });
+    expect(blobs.record()).toEqual({ lastDigestAt: T0, sentThrough: 1 });
   });
 
   it('does not reject, and does nothing with email off or an idle time that is not a number', async () => {
@@ -557,8 +542,116 @@ describe('runDigest (digest.mjs, every 15 minutes)', () => {
   });
 });
 
+describe('a run inside its 30 seconds (the deadlines)', () => {
+  it('a slow listing stops at listByMs, as if cut, and says so', async () => {
+    const blobs = new FakeBlobs();
+    blobs.pageSize = 1;
+    blobs.cost.list = 3_000;
+    for (let i = 0; i < 5; i++) blobs.answer(id(i), 1, T0 - (10 + i) * MINUTE);
+    const lines: string[] = [];
+    const { emailer } = recorder();
+    expect(await run(blobs, emailer, T0, { clock: blobs.clock, log: (m) => lines.push(m) })).toBe(3);
+    expect(lines[0]).toBe('idle digest: the listing stopped at 3 keys; players past them, the longest idle, are dropped unsent');
+  });
+
+  it('no claim, so no email, after claimByMs: the players wait for the next slot', async () => {
+    const blobs = new FakeBlobs();
+    blobs.cost.get = 7_000;
+    blobs.answer(id(1), 1, T0);
+    const lines: string[] = [];
+    const { emailer, sends } = recorder();
+    expect(await run(blobs, emailer, T0 + 10 * MINUTE, { clock: blobs.clock, log: (m) => lines.push(m) })).toBe(0);
+    expect(lines).toEqual(['idle digest of 1 player(s) failed: Error: the run is too late to send; the next slot sends']);
+    expect(sends).toEqual([]);
+    expect(blobs.record()).toBeNull();
+    expect(blobs.activity()).toHaveLength(1);
+    blobs.cost.get = 0;
+    expect(await run(blobs, emailer, T0 + 15 * MINUTE, { clock: blobs.clock })).toBe(1);
+  });
+
+  it('no delete starts after deleteByMs; the rest wait for the next run', async () => {
+    const blobs = new FakeBlobs();
+    blobs.cost.delete = 1_000;
+    for (let i = 0; i < 40; i++) blobs.answer('P', 1, T0 - i * MINUTE);
+    const lines: string[] = [];
+    const { emailer } = recorder();
+    await run(blobs, emailer, T0, { clock: blobs.clock, log: (m) => lines.push(m), limits: { concurrency: 1 } });
+    // 23 started by 22 s (the first at 0 s); 39 older keys in all.
+    expect(blobs.ops.filter((o) => o.startsWith('delete'))).toHaveLength(LIMITS.deleteByMs / 1000 + 1);
+    expect(lines).toEqual([`idle digest: ${39 - (LIMITS.deleteByMs / 1000 + 1)} key(s) not deleted; the next run goes on`]);
+  });
+});
+
+describe('the order of the deletes, when the deadline comes first', () => {
+  it('keys past the day, older keys and players over the cap go before the keys of players already sent', async () => {
+    const blobs = new FakeBlobs();
+    blobs.cost.delete = 1_000;
+    // 30 players sent at an earlier digest, then 5 older keys of a player still playing and 5 keys past the day.
+    for (let i = 0; i < 30; i++) blobs.answer(id(i), 1, T0 - 60 * MINUTE);
+    blobs.data.set(DIGEST_KEY, { value: JSON.stringify({ lastDigestAt: T0 - QUARTER, sentThrough: Math.floor(T0 / MINUTE) - 50 }), etag: '"r"' });
+    blobs.answer('P', 1, T0);
+    for (let i = 1; i <= 5; i++) blobs.answer('P', 1, T0 - i * MINUTE);
+    for (let i = 0; i < 5; i++) blobs.answer(id(100 + i), 1, T0 - 25 * 60 * MINUTE);
+    const { emailer } = recorder();
+    await run(blobs, emailer, T0, { clock: blobs.clock, limits: { concurrency: 1, deleteByMs: 12_000 } });
+    const left = blobs.activity();
+    // 13 deletes: the 5 past the day, the 5 older keys, then 3 of the 30 already sent.
+    expect(left).toHaveLength(1 + 27);
+    expect(left).toContain(activityKey('P', T0));
+    expect(left.filter((k) => k.endsWith('/P'))).toHaveLength(1);
+    expect(left.some((k) => k.includes(id(100).slice(0, 8)))).toBe(false);
+  });
+});
+
+describe('under load (review R-ED.1-1)', () => {
+  /** Runs every quarter hour, each a few seconds late, with what one run can do set by the store's op costs. */
+  async function quarterHours(blobs: FakeBlobs, n: number, arrivals: (q: number) => number, firstId: { n: number }) {
+    const { emailer, sends } = recorder();
+    let counted = 0;
+    let most = 0;
+    for (let q = 1; q <= n; q++) {
+      const start = T0 + (q - 1) * QUARTER;
+      const count = arrivals(q);
+      for (let i = 0; i < count; i++) blobs.answer(id(firstId.n++), 1, start + Math.floor((i * QUARTER) / Math.max(1, count)));
+      blobs.now = 0;
+      counted += await runDigest({ blobs, emailer, idleMs: IDLE, now: T0 + q * QUARTER + 4_000, clock: blobs.clock, log: () => {} });
+      most = Math.max(most, blobs.activity().length);
+    }
+    return { sends, counted, most };
+  }
+
+  function loadStore(): FakeBlobs {
+    const blobs = new FakeBlobs();
+    blobs.keepOps = false;
+    // What a run can do: a list page 100 ms, a read 30 ms, a delete 5 ms (16 at once in Netlify: 5 ms each in turn here).
+    blobs.cost = { list: 100, get: 30, set: 30, delete: 5 };
+    return blobs;
+  }
+
+  it('2,000 new players a quarter hour for a day: the store stays bounded and each player is in exactly one digest', async () => {
+    const blobs = loadStore();
+    const ids = { n: 0 };
+    const { sends, counted, most } = await quarterHours(blobs, 96 + 4, (q) => (q <= 96 ? 2000 : 0), ids);
+    expect(ids.n).toBe(192_000);
+    expect(counted).toBe(192_000);
+    expect(most).toBeLessThan(5_000);
+    expect(blobs.activity()).toEqual([]);
+    expect(sends.length).toBeLessThanOrEqual(100);
+  }, 60_000);
+
+  it('a burst of 45,000 players in four minutes: one digest, then none, and the store empties', async () => {
+    const blobs = loadStore();
+    const ids = { n: 0 };
+    for (let i = 0; i < 45_000; i++) blobs.answer(id(ids.n++), 1, T0 + Math.floor(i / 11_250) * MINUTE + (i % 1000));
+    const { sends, counted } = await quarterHours(blobs, 16, () => 0, ids);
+    expect(sends.map((s) => s.subject)).toEqual(['10000 players stopped playing']);
+    expect(counted).toBe(10_000);
+    expect(blobs.activity()).toEqual([]);
+  }, 60_000);
+});
+
 describe('planStore', () => {
-  it('keeps the newest key of each player and drops older keys, keys past the day, players sent and players over the cap', () => {
+  it('keeps the newest key of each player; drops keys past the day, older keys and players over the cap, and those already sent last', () => {
     const at = T0 + 60 * MINUTE;
     const keys = [
       activityKey('A', T0 + 50 * MINUTE),
@@ -571,29 +664,7 @@ describe('planStore', () => {
     ];
     const plan = planStore(keys, at, Math.floor(T0 / MINUTE), 24 * 60 * MINUTE, 2);
     expect(plan.current.map((e) => e.id)).toEqual(['A', 'B']);
-    expect(plan.drop.sort()).toEqual([keys[1], keys[2], keys[3], keys[5]].sort());
-  });
-});
-
-describe('blobsConsistency', () => {
-  const ctx = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64');
-  it('strong only when the function has an uncached URL', () => {
-    expect(blobsConsistency(ctx({ edgeURL: 'https://e', uncachedEdgeURL: 'https://u', token: 't' }))).toBe('strong');
-    expect(blobsConsistency(ctx({ edgeURL: 'https://e', token: 't' }))).toBe('eventual');
-    expect(blobsConsistency(ctx({ uncachedEdgeURL: '' }))).toBe('eventual');
-    expect(blobsConsistency('not base64 json')).toBe('eventual');
-    expect(blobsConsistency(undefined)).toBe('eventual');
-    expect(blobsConsistency(42)).toBe('eventual');
-  });
-
-  it('reads the context Netlify gives the function', () => {
-    const before = process.env.NETLIFY_BLOBS_CONTEXT;
-    process.env.NETLIFY_BLOBS_CONTEXT = ctx({ uncachedEdgeURL: 'https://u' });
-    try {
-      expect(blobsConsistency()).toBe('strong');
-    } finally {
-      if (before === undefined) delete process.env.NETLIFY_BLOBS_CONTEXT;
-      else process.env.NETLIFY_BLOBS_CONTEXT = before;
-    }
+    expect(plan.drop).toEqual([keys[2], keys[1], keys[5]]);
+    expect(plan.covered).toEqual([keys[3]]);
   });
 });
