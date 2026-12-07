@@ -174,10 +174,20 @@ export function createApp(deps: AppDeps): Express {
     });
   }
 
-  /** Record activity and opportunistically email anyone who has gone idle. */
-  async function recordAndSweep(state: GameState): Promise<void> {
+  /**
+   * Record activity and opportunistically email anyone who has gone idle. The request does not wait for the sends:
+   * it answers at once, and whatever happens to them (sweepIdle logs nothing here) never reaches it.
+   */
+  function recordAndSweep(state: GameState): void {
     deps.store.touch(state.id, state.streak, now());
-    await sweepIdle(deps.store, deps.emailer, deps.idleMs, now());
+    sweepIdle(deps.store, deps.emailer, deps.idleMs, now()).catch((e: unknown) => {
+      try {
+        const place = errorPlace(e);
+        log(`mult-streak: the idle email sweep failed (${errorKind(e)}${place ? ` at ${place}` : ''})`);
+      } catch {
+        /* nothing more to do */
+      }
+    });
   }
 
   app.get('/api/health', (_req, res) => {
@@ -188,7 +198,7 @@ export function createApp(deps: AppDeps): Express {
     const current = decodeState(readCookie(req.headers.cookie), deps.cookieSecret);
     const state = ensureProblem(current ?? newGame(newId(), 'mult', rng), now(), rng);
     writeCookie(res, state);
-    await recordAndSweep(state);
+    recordAndSweep(state);
     res.json(viewState(state, now()));
   }));
 
@@ -200,7 +210,7 @@ export function createApp(deps: AppDeps): Express {
     }
     const result = applyAnswer(current, answerOf(req.body), now(), rng);
     writeCookie(res, result.state);
-    await recordAndSweep(result.state);
+    recordAndSweep(result.state);
     res.json({
       ...viewState(result.state, now()),
       outcome: result.outcome,
@@ -226,7 +236,7 @@ export function createApp(deps: AppDeps): Express {
     }
     const state = setMode(current, mode, rng);
     writeCookie(res, state);
-    await recordAndSweep(state);
+    recordAndSweep(state);
     res.json(viewState(state, now()));
   }));
 

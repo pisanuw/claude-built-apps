@@ -62,10 +62,20 @@ function describe(a: Activity, now: number): string {
 }
 
 /**
+ * The players whose email a sweep has taken and not yet finished, by store. The request's sweep and the 60-second
+ * sweep share a store, and a sweep that starts while another one's sends are under way skips these players.
+ */
+const sending = new WeakMap<ActivityStore, Set<string>>();
+
+/**
  * Email about every player idle past the threshold who has not been emailed
  * yet, then mark them so we do not email twice for the same idle period.
  * Best-effort: a send failure is logged and the player is left unmarked so a
  * later sweep can retry. Returns the number of emails sent.
+ *
+ * The players are taken before the first send starts (that part runs at
+ * once, before any other sweep can), so two sweeps never send one email
+ * twice; each is given back when its send ends, sent or failed.
  */
 export async function sweepIdle(
   store: ActivityStore,
@@ -75,7 +85,14 @@ export async function sweepIdle(
   log: (msg: string) => void = () => {},
 ): Promise<number> {
   if (!emailer.enabled) return 0;
-  const idle = store.idleUnnotified(idleMs, now);
+  let taken = sending.get(store);
+  if (!taken) {
+    taken = new Set();
+    sending.set(store, taken);
+  }
+  const mine = taken;
+  const idle = store.idleUnnotified(idleMs, now).filter((a) => !mine.has(a.id));
+  for (const a of idle) mine.add(a.id);
   let sent = 0;
   for (const a of idle) {
     try {
@@ -87,6 +104,8 @@ export async function sweepIdle(
       sent += 1;
     } catch (err) {
       log(`idle email for ${a.id.slice(0, 8)} failed: ${String(err).slice(0, 160)}`);
+    } finally {
+      mine.delete(a.id);
     }
   }
   return sent;
