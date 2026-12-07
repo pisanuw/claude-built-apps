@@ -10,6 +10,8 @@ export const SELF_TEST_BOT = 'function onTick(view, api) { api.log("tick " + vie
 export interface SelfTestOutcome {
   ok: boolean;
   detail: string;
+  /** R3b.F1-2 (D-93): the clock AC-46's time bound reads on this host, set by the thread's self-test. */
+  clock?: 'cpu' | 'wall';
 }
 
 export async function selfTestMatch(newModule: QuickJSFactory): Promise<SelfTestOutcome> {

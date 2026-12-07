@@ -7,8 +7,8 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { playMatch, type MatchOptions } from '../../bot-ladder/src/core/index.ts';
 import { hubSandboxes } from './interpreter.ts';
 import { selfTestMatch } from './selftest-match.ts';
-import { CLOCK, type ThreadRequest } from './protocol.ts';
-import { ownThreadCpu, threadId } from './cpu.ts';
+import { CLOCK, counterStill, type ThreadRequest } from './protocol.ts';
+import { ownThreadCpu, threadId, usable } from './cpu.ts';
 
 const now = () => performance.timeOrigin + performance.now();
 
@@ -16,8 +16,9 @@ async function main(req: ThreadRequest): Promise<unknown> {
   const clock = new Float64Array(req.clock);
   clock[CLOCK.side] = -1;
   // CR-17 (D-92): this thread's kernel id, so the host reads its CPU time while a call runs; -1 when it cannot be
-  // read, and the host then bounds a tick on the wall clock. Written before any call starts.
-  const cpu = ownThreadCpu();
+  // read, and the host then bounds a tick on the wall clock. Written before any call starts. R3b.F1-2 (D-93): by now
+  // the thread has loaded its modules, so a counter that counts is above 0; one that reads 0 is no clock.
+  const cpu = usable(ownThreadCpu());
   const tid = cpu === null ? -1 : threadId();
   clock[CLOCK.tid] = tid;
   if (req.kind === 'self-test') return selfTestMatch(hubSandboxes());
@@ -36,6 +37,10 @@ async function main(req: ThreadRequest): Promise<unknown> {
         const ms = now() - clock[CLOCK.start];
         const cpuMs = cpuNow() - clock[CLOCK.cpuStart];
         clock[side === 0 ? CLOCK.sum0 : CLOCK.sum1] += ms;
+        // CR-19 (D-94): the bot's own calls in its thread's CPU time, for AC-46 (iv). A failed reading adds nothing.
+        if (cpuMs >= 0) clock[side === 0 ? CLOCK.cpuSum0 : CLOCK.cpuSum1] += cpuMs;
+        // R3b.F1-2 (D-93): a long call with not a nanosecond on the counter: the counter does not count.
+        if (counterStill(tid, ms, cpuMs)) clock[CLOCK.cpuStill] = 1;
         if (clock[CLOCK.kind] === 1) {
           const longest = side === 0 ? CLOCK.longest0 : CLOCK.longest1;
           if (ms > clock[longest]) clock[longest] = ms;

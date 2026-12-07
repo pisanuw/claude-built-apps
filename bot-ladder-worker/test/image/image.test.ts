@@ -56,7 +56,7 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
       else expect(l, String(l.what)).toMatchObject({ outcome: 'load-error', status: 'fuel' });
       expect(l.ms as number, String(l.what)).toBeLessThan(20_000);
     }
-    expect(lines.find((l) => l.case === 'self-test')).toMatchObject({ ok: true, detail: 'one tick played' });
+    expect(lines.find((l) => l.case === 'self-test')).toMatchObject({ ok: true, detail: 'one tick played', clock: 'cpu' });
   });
 
   it('AC-89 (the hub\'s half): each of the three bots forfeits by the fuel, its match within 12 seconds', async () => {
@@ -100,6 +100,39 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
       expect(x.wallMs).toBeLessThan(20_000 + 2_000);
     }
     expect(hold.rejected).toEqual([['mine', REASON]]);
+  });
+
+  it('AC-97 and AC-46 (iv) (CR-19): R3b.3-1\'s pairs, two copies each, are void twice at the backstop and both bots rejected; AC-99 (g)\'s pair and house matches are not; each bot\'s CPU time in each play is printed', async () => {
+    type P = Line & { end: string; stops: { reason: string; cpuMs: number[] | null; counted: { cpuSum: boolean }[] }[] | undefined; rejected: [string, string][]; sumCpuBoundMs: number };
+    const { lines, ms } = await runProbe('cr19', { timeoutMs: 1_200_000 });
+    show('cr19', lines as Line[], ms);
+    const pairs = lines.filter((l) => l.case === 'cr19-pair') as P[];
+    expect(pairs).toHaveLength(8);
+    for (const p of pairs) {
+      expect(p.end, String(p.what)).toBe('void');
+      expect(p.stops, String(p.what)).toHaveLength(2);
+      for (const s of p.stops!) {
+        expect(s.reason).toBe('backstop');
+        for (const c of s.cpuMs!) expect(c, String(p.what)).toBeGreaterThan(p.sumCpuBoundMs);
+      }
+      expect(p.rejected.map((r) => r[0]).sort(), String(p.what)).toEqual(['A', 'B']);
+    }
+    const legal = lines.filter((l) => l.case === 'cr19-legal') as (Line & { end: string; callCpuMs: number[] | null; rejected: unknown[] })[];
+    expect(legal).toHaveLength(4);
+    for (const l of legal) {
+      expect(l.end, String(l.what)).toBe('result');
+      expect(l.rejected).toEqual([]);
+      for (const c of l.callCpuMs!) expect(c, String(l.what)).toBeLessThan(pairs[0].sumCpuBoundMs);
+    }
+  }, 1_300_000);
+
+  it('R3b.F1-1 (D-93): 30 groups with dg on 600 characters against Idle ends in a result by the fuel, not a rejection; the pair on 300 is not void; the control without d plays to the cap', async () => {
+    const { lines, ms } = await runProbe('f1');
+    show('f1', lines as Line[], ms);
+    const by = (w: string) => lines.find((l) => String(l.what).startsWith(w)) as Line & { end: string; result: Record<string, unknown>; rejected: unknown[] };
+    expect(by('dg on 600')).toMatchObject({ end: 'result', result: { forfeit: 'a', forfeitReason: 'fuel' }, rejected: [] });
+    expect(by('dg on 300')).toMatchObject({ end: 'result', result: { forfeitReason: 'fuel' }, rejected: [] });
+    expect(by('g on 600')).toMatchObject({ end: 'result', result: { reason: 'cap', overBudget: [0, 0] }, rejected: [] });
   });
 
   it('AC-99 (g): the pair at 97% of its fuel on split(/,/) plays 3,000 ticks to a result inside the backstop, neither rejected under AC-46 (ii) or (iii), and no tick over 25 ms of its thread\'s CPU time', async () => {

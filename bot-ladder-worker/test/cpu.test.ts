@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { describe, expect, it } from 'vitest';
-import { cpuReader, ownThreadCpu, threadCpu, threadId } from '../src/cpu.ts';
+import { cpuReader, ownThreadCpu, threadCpu, threadId, usable } from '../src/cpu.ts';
+import { counterStill } from '../src/protocol.ts';
 
 describe('cpu.ts: a thread\'s CPU time', () => {
   it('reads this thread\'s own CPU time, which grows with work and not with waiting', () => {
@@ -12,8 +13,10 @@ describe('cpu.ts: a thread\'s CPU time', () => {
     const r = ownThreadCpu()!;
     expect(r).not.toBeNull();
     const a = r.read()!;
-    const end = performance.now() + 30;
-    while (performance.now() < end) { /* spin */ }
+    // Spin until the counter has moved 20 ms, not for a wall time: a busy host gives this thread less than a CPU (the
+    // two older wall-clock forms failed under load, HANDOFF.md). The 10 s are only a stop for a counter that never moves.
+    const end = performance.now() + 10_000;
+    while (r.read()! - a <= 20 && performance.now() < end) { /* spin */ }
     const b = r.read()!;
     expect(b - a).toBeGreaterThan(20);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
@@ -31,6 +34,27 @@ describe('cpu.ts: a thread\'s CPU time', () => {
     await new Promise((res) => w.once('exit', res));
     expect(r.read()).toBeNull();
     r.close();
+  });
+  it('R3b.F1-2: a counter is the clock only if it has counted: one that reads 0 (or fails) is closed and gives no reader', () => {
+    let closed = 0;
+    const stub = (v: number | null) => ({ read: () => v, close: () => void closed++ });
+    expect(usable(stub(0))).toBeNull();
+    expect(usable(stub(null))).toBeNull();
+    expect(closed).toBe(2);
+    const live = stub(0.4);
+    expect(usable(live)).toBe(live);
+    expect(usable(null)).toBeNull();
+    expect(closed).toBe(2);
+    // This thread has run code, so its own counter is usable here.
+    const own = usable(ownThreadCpu());
+    expect(own).not.toBeNull();
+    own!.close();
+  });
+  it('R3b.F1-2: a finished call over 50 ms of wall time with not a nanosecond of CPU shows a counter that does not count; the nearest cases do not', () => {
+    expect(counterStill(12, 51, 0)).toBe(true);
+    expect(counterStill(12, 50, 0)).toBe(false);
+    expect(counterStill(12, 400, 0.001)).toBe(false);
+    expect(counterStill(-1, 400, 0)).toBe(false);
   });
   it('no reader where the file is missing, or holds no number', () => {
     expect(cpuReader('/proc/self/task/0/schedstat')).toBeNull();

@@ -66,6 +66,17 @@ export function cpuReader(file: string): CpuReader | null {
   return reader;
 }
 
+/**
+ * A reader only if its counter has counted (R3b.F1-2, D-93): a thread or process that has run code has a CPU time
+ * above 0, so a reading of 0 (a kernel that prints the file but does not count) is no clock. Closed otherwise.
+ */
+export function usable(r: CpuReader | null): CpuReader | null {
+  if (r === null) return null;
+  const v = r.read();
+  if (v !== null && v > 0) return r;
+  r.close();
+  return null;
+}
 /** The calling thread's own CPU time. */
 export const ownThreadCpu = (): CpuReader | null => cpuReader('/proc/thread-self/schedstat');
 /** Another thread of this process, by its kernel id. */

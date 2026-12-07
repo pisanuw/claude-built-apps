@@ -130,19 +130,39 @@ describe('the hub\'s runner, in worker threads', () => {
     if (waited.kind !== 'done') return;
     expect(waited.longestTickMs[0]).toBeGreaterThan(390);
     expect(waited.longestTickCpuMs![0]).toBeLessThan(50);
+    // R3b.F1-3: the spin has no end of its own; the test waits for the host's stop (the backstop would end it too).
     const spun = await threadPlayer({ threadUrl })(spec(visitor(''), house('idle'), 'spin'));
     expect(spun).toMatchObject({ kind: 'void', stop: { reason: 'tick-bound', running: 0, clock: 'cpu' } });
     if (spun.kind !== 'void') return;
     expect(spun.stop.runningCpuMs!).toBeGreaterThan(100);
-    expect(spun.stop.runningMs).toBeLessThan(400);
   }, 30_000);
   it('CR-17: where the thread\'s CPU time cannot be read, the bound falls back to the wall clock at 250 ms: the same waiting tick is then stopped', async () => {
     const threadUrl = new URL('./thread-pause.ts', import.meta.url);
-    const r = await threadPlayer({ threadUrl, cpuOf: () => null })(spec(visitor(''), house('idle'), 'wait'));
+    // R3b.F1-3 (D-93): the tick waits 5 s, so only a poll late by more than 4.75 s could miss the bound; the fallback's
+    // bound is itself a wall time, the one wall-time condition this test keeps.
+    const r = await threadPlayer({ threadUrl, cpuOf: () => null })(spec(visitor(''), house('idle'), 'wait5'));
     expect(r).toMatchObject({ kind: 'void', stop: { reason: 'tick-bound', running: 0, clock: 'wall', runningCpuMs: null } });
     if (r.kind !== 'void') return;
     expect(r.stop.runningMs).toBeGreaterThan(250);
-    expect(r.stop.runningMs).toBeLessThan(400);
+    expect(r.stop.runningMs).toBeLessThan(5_000);
+  }, 30_000);
+  it('R3b.F1-2: a counter that opens and reads 0 is no clock: the play falls back to the wall clock at 250 ms', async () => {
+    const threadUrl = new URL('./thread-pause.ts', import.meta.url);
+    let closed = 0;
+    const zero = () => ({ read: () => 0, close: () => void closed++ });
+    const r = await threadPlayer({ threadUrl, cpuOf: zero })(spec(visitor(''), house('idle'), 'wait5'));
+    expect(r).toMatchObject({ kind: 'void', stop: { reason: 'tick-bound', clock: 'wall', runningCpuMs: null } });
+    expect(closed).toBe(1);
+    // The nearest case: a counter that counts is the clock, and the same tick (5 s with no CPU) is never stopped by (iii).
+    const ok = await threadPlayer({ threadUrl, rules: { ...TIME_RULES, backstopMs: 2_000 } })(spec(visitor(''), house('idle'), 'wait5'));
+    expect(ok).toMatchObject({ kind: 'void', stop: { reason: 'backstop', clock: 'cpu' } });
+  }, 30_000);
+  it('R3b.F1-2: a counter that stops moving mid-play (a 100 ms tick that left it where it was) sends the rest of the play to the wall clock', async () => {
+    const threadUrl = new URL('./thread-pause.ts', import.meta.url);
+    const r = await threadPlayer({ threadUrl })(spec(visitor(''), house('idle'), 'still'));
+    expect(r).toMatchObject({ kind: 'void', stop: { reason: 'tick-bound', running: 0, clock: 'wall', runningCpuMs: null } });
+    if (r.kind !== 'void') return;
+    expect(r.stop.runningMs).toBeGreaterThan(250);
   }, 30_000);
   it('CR-17: a real match records each bot\'s longest tick in its thread\'s CPU time beside the wall time', async () => {
     const r = await threadPlayer()(spec(house('rusher'), house('turtler'), 'corridor'));
@@ -184,7 +204,8 @@ describe('the hub\'s runner, in worker threads', () => {
   }, 60_000);
 
   it('AC-43: the self-test plays one tick in a thread of its own and passes', async () => {
-    expect(await threadSelfTest()).toEqual({ ok: true, detail: 'one tick played' });
+    // R3b.F1-2: the stored result names the clock the time bound reads here.
+    expect(await threadSelfTest()).toEqual({ ok: true, detail: 'one tick played', clock: 'cpu' });
   });
 
   it('R3b.1-3: the match thread starts with no environment and with a heap limit of its own', async () => {

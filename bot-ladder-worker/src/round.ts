@@ -4,7 +4,8 @@
  * - (i) its bot was running when the thread was killed, in one call of more than 5 s (S3-4), in the second play;
  * - (ii) its own calls took more than 12 s in the first play and again in the second (CR-10);
  * - (iii) in each of the two plays one tick or its load ran past the bound (CR-13), on its thread's CPU time (CR-17);
- * - (CR-17) the mixed case: in each of the two plays it was counted under (ii) or (iii), whichever held in each.
+ * - (iv) (CR-19) in a play void at the backstop, its own calls used more than `sumCpuBoundMs` of its thread's CPU time;
+ * - (CR-17, CR-19) the mixed case: in each of the two plays it was counted under (ii), (iii) or (iv), whichever held.
  * If none holds for either bot, the match stays void and logged, and no one is rejected. Time decides only this.
  */
 import type { MatchOutcome } from '../../bot-ladder/src/core/index.ts';
@@ -25,7 +26,7 @@ export interface RoundLog {
 }
 
 export type MatchEnd =
-  | { id: string; kind: 'result'; outcome: MatchOutcome; callMs: [number, number]; longestTickMs: [number, number]; longestTickCpuMs: [number, number] | null; wallMs: number; plays: number }
+  | { id: string; kind: 'result'; outcome: MatchOutcome; callMs: [number, number]; longestTickMs: [number, number]; longestTickCpuMs: [number, number] | null; callCpuMs: [number, number] | null; wallMs: number; plays: number }
   | { id: string; kind: 'void'; stops: Stop[] }
   | { id: string; kind: 'failed'; message: string };
 
@@ -46,18 +47,19 @@ export interface RoundOptions {
 }
 
 /**
- * Which entries of a match void twice are rejected, by the rules above: (i) in the second play; (ii) or (iii) in each
- * play, the same rule in both or (CR-17) one in each.
+ * Which entries of a match void twice are rejected, by the rules above: (i) in the second play; (ii), (iii) or (iv) in
+ * each play, the same rule in both or (CR-17, CR-19) one in each.
  */
 export function rejectedBy(first: Stop, second: Stop): [boolean, boolean] {
-  const either = (stop: Stop, s: Side) => stop.counted[s].sum || stop.counted[s].bound;
+  const either = (stop: Stop, s: Side) => stop.counted[s].sum || stop.counted[s].bound || stop.counted[s].cpuSum;
   return ([0, 1] as const).map((s) => second.counted[s].single || (either(first, s) && either(second, s))) as [boolean, boolean];
 }
 
 function describe(stop: Stop): string {
   const who = stop.running === null ? 'between calls' : `side ${stop.running === 0 ? 'A' : 'B'} running`;
   const cpu = stop.runningCpuMs === null ? '' : `, ${Math.round(stop.runningCpuMs)} ms of CPU`;
-  return `${stop.reason} after ${Math.round(stop.wallMs)} ms, ${who}${cpu}, calls ${Math.round(stop.callMs[0])} and ${Math.round(stop.callMs[1])} ms (bound on the ${stop.clock === 'cpu' ? 'thread\'s CPU time' : 'wall clock'})`;
+  const sums = stop.cpuMs === null ? '' : `, ${Math.round(stop.cpuMs[0])} and ${Math.round(stop.cpuMs[1])} ms of CPU`;
+  return `${stop.reason} after ${Math.round(stop.wallMs)} ms, ${who}${cpu}, calls ${Math.round(stop.callMs[0])} and ${Math.round(stop.callMs[1])} ms${sums} (bound on the ${stop.clock === 'cpu' ? 'thread\'s CPU time' : 'wall clock'})`;
 }
 
 export async function runRound(matches: RoundMatch[], opts: RoundOptions): Promise<RoundOutcome> {
@@ -65,10 +67,15 @@ export async function runRound(matches: RoundMatch[], opts: RoundOptions): Promi
   const ends: MatchEnd[] = [];
   const rejected = new Map<string, string>();
   const voids: { m: RoundMatch; stop: Stop }[] = [];
+  // R3b.F1-2 (D-93): which clock each play's time bound read, for the round's last log line.
+  const clocks = { cpu: 0, wall: 0 };
   const playOne = async (m: RoundMatch): Promise<PlayResult | null> => {
     if (opts.beforeMatch && !(await opts.beforeMatch())) return null;
     try {
-      return await opts.play(m.match);
+      const r = await opts.play(m.match);
+      if (r.kind === 'done') clocks[r.clock]++;
+      else if (r.kind === 'void') clocks[r.stop.clock]++;
+      return r;
     } finally {
       opts.afterMatch?.();
     }
@@ -101,10 +108,11 @@ export async function runRound(matches: RoundMatch[], opts: RoundOptions): Promi
       log(`bot-ladder: entry ${m.entries[side]} rejected: ${TIME_LIMIT_REASON}`);
     });
   }
+  log(`bot-ladder: round of ${matches.length} matches played; the time bound read the thread's CPU time in ${clocks.cpu} plays and the wall clock in ${clocks.wall}`);
   return { ends, rejected, stopped: false };
 }
 
 function endOf(m: RoundMatch, r: Exclude<PlayResult, { kind: 'void' }>, plays: number): MatchEnd {
   if (r.kind === 'failed') return { id: m.id, kind: 'failed', message: r.message };
-  return { id: m.id, kind: 'result', outcome: r.outcome, callMs: r.callMs, longestTickMs: r.longestTickMs, longestTickCpuMs: r.longestTickCpuMs, wallMs: r.wallMs, plays };
+  return { id: m.id, kind: 'result', outcome: r.outcome, callMs: r.callMs, longestTickMs: r.longestTickMs, longestTickCpuMs: r.longestTickCpuMs, callCpuMs: r.callCpuMs, wallMs: r.wallMs, plays };
 }

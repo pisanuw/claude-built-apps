@@ -36,13 +36,16 @@ export function stubPlay(calls: Call[], rules: TimeRules = TIME_RULES, clock: Bo
     const stop = w.check(t, c);
     if (stop) return { kind: 'void', stop };
   }
-  return { kind: 'done', outcome: STUB_OUTCOME, callMs: w.callMs(t), longestTickMs: [w.longest[0], w.longest[1]], longestTickCpuMs: clock === 'cpu' ? [w.longestCpu[0], w.longestCpu[1]] : null, wallMs: t };
+  return { kind: 'done', outcome: STUB_OUTCOME, callMs: w.callMs(t), longestTickMs: [w.longest[0], w.longest[1]], longestTickCpuMs: clock === 'cpu' ? [w.longestCpu[0], w.longestCpu[1]] : null, callCpuMs: clock === 'cpu' ? w.cpuCallMs : null, clock, wallMs: t };
 }
 
-/** Loads of 5 ms each, then `ticks` ticks: side A's tick takes `a` ms, side B's `b` ms. */
-export function ticks(n: number, a: number, b: number): Call[] {
+/**
+ * Loads of 5 ms each, then `ticks` ticks: side A's tick takes `a` ms, side B's `b` ms, and (CR-19) `aCpu` and `bCpu`
+ * ms of their threads' CPU time (the wall time when not given; less when the host is slow or the quota paused them).
+ */
+export function ticks(n: number, a: number, b: number, aCpu = a, bCpu = b): Call[] {
   const out: Call[] = [[0, 'load', 5], [1, 'load', 5]];
-  for (let i = 0; i < n; i++) out.push([0, 'tick', a], [1, 'tick', b]);
+  for (let i = 0; i < n; i++) out.push([0, 'tick', a, aCpu], [1, 'tick', b, bCpu]);
   return out;
 }
 

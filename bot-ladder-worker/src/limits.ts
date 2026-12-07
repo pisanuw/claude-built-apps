@@ -25,12 +25,22 @@ export interface TimeRules {
    */
   wallTickBoundMs: number;
   wallLoadBoundMs: number;
+  /**
+   * (iv), CR-19 (D-94): in a play void at the backstop, a bot whose own calls used more than this of its thread's CPU
+   * time is counted. Set from the hub's image at 0.5 CPU, between the most a legal bot used in a play and the least
+   * each bot of R3b.3-1's pairs used (DECISIONS.md D-94).
+   */
+  sumCpuBoundMs: number;
+  /** (iv)'s fallback where the CPU time cannot be read: the bot's own calls summed on the wall clock (CR-19 (c)). */
+  sumWallBoundMs: number;
   /** How often the host reads the thread's clock while a play runs. */
   pollMs: number;
 }
 
 /** `tickBoundMs`, CPU time: far above a legal tick (4 ms of CPU or less; AC-59 keeps the largest at 25 ms). */
 export const TICK_BOUND_MS = 100;
+/** (iv), CR-19: see TimeRules.sumCpuBoundMs and D-94 for the measurements. */
+export const SUM_CPU_BOUND_MS = 3_500;
 /** The wall-clock fallback: more than two periods of the quota (CR-17's example). */
 export const WALL_TICK_BOUND_MS = 250;
 
@@ -42,6 +52,8 @@ export const TIME_RULES: TimeRules = {
   loadBoundMs: TICK_BOUND_MS * RULE_LIMITS.fuelAtLoad,
   wallTickBoundMs: WALL_TICK_BOUND_MS,
   wallLoadBoundMs: WALL_TICK_BOUND_MS * RULE_LIMITS.fuelAtLoad,
+  sumCpuBoundMs: SUM_CPU_BOUND_MS,
+  sumWallBoundMs: 8_000,
   pollMs: 5,
 };
 
