@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MemoryActivityStore, FileActivityStore, KEEP_MS, MAX_ENTRIES, type Activity, type StoreLimits } from '../src/store.js';
-import { DIGEST_EVERY_MS, digestText, NoopEmailer, ResendEmailer, sendDigest, type Emailer } from '../src/email.js';
+import { DIGEST_EVERY_MS, digestText, NoopEmailer, ResendEmailer, sendDigest, startDigests, type Emailer } from '../src/email.js';
 
 const IDLE = 15 * 60 * 1000;
 
@@ -51,6 +51,30 @@ describe('MemoryActivityStore', () => {
     s.touch('d', 0, 5);
     expect(s.all().map((x) => x.id)).toEqual(['c', 'a', 'd']);
     expect(s.all().find((x) => x.id === 'a')?.streak).toBe(4);
+  });
+
+  it('over the cap the visitors who never answered go first, then the longest idle player', () => {
+    const s = new MemoryActivityStore({ maxEntries: 3 });
+    s.touch('p1', 1, 1, true);
+    s.touch('v1', 0, 2);
+    s.touch('p2', 1, 3, true);
+    s.touch('v2', 0, 4);
+    expect(s.all().map((x) => x.id)).toEqual(['p1', 'p2', 'v2']);
+    // A visitor who answers is a player from then on.
+    s.touch('v2', 1, 5, true);
+    s.touch('p3', 1, 6, true);
+    expect(s.all().map((x) => x.id)).toEqual(['p2', 'v2', 'p3']);
+  });
+
+  it('10,000 visitors without a cookie do not push out a player who answered: the player is in the digest', async () => {
+    const s = new MemoryActivityStore();
+    s.touch('player-1', 4, 0, true);
+    for (let i = 0; i < 10_000; i++) s.touch(`visitor-${i}`, 0, 1 + i);
+    expect(s.all()).toHaveLength(10_000);
+    const sent: string[] = [];
+    const emailer: Emailer = { enabled: true, async send(_s, text) { sent.push(text); } };
+    expect(await sendDigest(s, emailer, IDLE, 6 * 60_000 + IDLE)).toBe(1);
+    expect(sent[0]).toContain('Anonymous player player-1:');
   });
 
   it('a player with no activity for keepMs is dropped at the next touch, emailed or not', () => {
@@ -167,7 +191,8 @@ describe('FileActivityStore', () => {
     s1.flush();
     expect(existsSync(file)).toBe(true);
 
-    const s2 = new FileActivityStore(file);
+    // Loaded within the day the store keeps a player.
+    const s2 = new FileActivityStore(file, { now: () => 1000 });
     expect(s2.all().find((x) => x.id === 'a')?.streak).toBe(7);
   });
 
@@ -230,7 +255,7 @@ describe('FileActivityStore', () => {
       null,
     ];
     writeFileSync(file, JSON.stringify(rows));
-    const s = new FileActivityStore(file, { maxEntries: 2 });
+    const s = new FileActivityStore(file, { maxEntries: 2, now: () => 100 });
     expect(s.all().map((x) => x.id)).toEqual(['mid', 'late']);
     expect(s.all().map((x) => x.answered)).toEqual([false, true]);
     expect(s.idleUnnotified(5, 100).map((x) => x.id)).toEqual(['mid', 'late']);
@@ -245,13 +270,25 @@ describe('FileActivityStore', () => {
     s1.touch('b', 0, 30);
     s1.setLastDigestAt(1234);
     s1.flush();
-    const s2 = new FileActivityStore(file);
+    const s2 = new FileActivityStore(file, { now: () => 2000 });
     expect(s2.lastDigestAt()).toBe(1234);
     expect(s2.all().map((x) => [x.id, x.streak, x.answered])).toEqual([['a', 2, true], ['b', 0, false]]);
     writeFileSync(file, JSON.stringify({ lastDigestAt: 'x', players: 'y' }));
     const s3 = new FileActivityStore(file);
     expect(s3.lastDigestAt()).toBeNull();
     expect(s3.all()).toEqual([]);
+  });
+
+  it('a player from the file past the day is not loaded', () => {
+    const file = path.join(dir, 'a.json');
+    const DAY = 24 * 60 * 60 * 1000;
+    writeFileSync(file, JSON.stringify({ lastDigestAt: null, players: [
+      { id: 'old', lastActivity: 0, streak: 1, emailed: false, answered: true },
+      { id: 'edge', lastActivity: DAY, streak: 1, emailed: false, answered: true },
+      { id: 'new', lastActivity: 3 * DAY - 1000, streak: 2, emailed: false, answered: true },
+    ] }));
+    expect(new FileActivityStore(file, { now: () => 2 * DAY }).all().map((x) => x.id)).toEqual(['edge', 'new']);
+    expect(new FileActivityStore(file, { now: () => 3 * DAY }).all().map((x) => x.id)).toEqual(['new']);
   });
 
   it('a file that is not a list of players, or not JSON, starts empty', () => {
@@ -334,6 +371,79 @@ describe('sendDigest', () => {
     sends[1].done();
     expect(await next).toBe(2);
     expect(s.all()).toEqual([]);
+  });
+
+  it('a player who plays again while the digest is sent stays for the next one', async () => {
+    const s = new MemoryActivityStore();
+    const MIN = 60_000;
+    s.touch('P', 3, 0, true);
+    s.touch('Q', 1, 0, true);
+    const { emailer, sends } = held();
+    const p = sendDigest(s, emailer, 5 * MIN, 6 * MIN);
+    // P answers again while the provider has not answered.
+    s.touch('P', 4, 6 * MIN + 1000, true);
+    sends[0].done();
+    expect(await p).toBe(2);
+    expect(s.all().map((x) => [x.id, x.streak])).toEqual([['P', 4]]);
+    const next = sendDigest(s, emailer, 5 * MIN, 6 * MIN + DIGEST_EVERY_MS);
+    expect(sends).toHaveLength(2);
+    expect(sends[1].text).toContain('Anonymous player P: their streak when they stopped was 4');
+    sends[1].done();
+    expect(await next).toBe(1);
+    // markEmailed with no time drops whatever entry there is, as before.
+    s.touch('R', 0, 0, true);
+    s.markEmailed('R');
+    expect(s.all()).toEqual([]);
+  });
+
+  it('a digest is written to the file at once: a restart neither sends it again nor sends early', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'mstreak-flush-'));
+    try {
+      const file = path.join(dir, 'a.json');
+      const sent: string[] = [];
+      const emailer: Emailer = { enabled: true, async send(subject) { sent.push(subject); } };
+      // A write delay far longer than the test: only the digest's own write reaches the file.
+      const one = new FileActivityStore(file, { writeDelayMs: 3_600_000, now: () => 0 });
+      one.touch('a', 1, 0, true);
+      expect(await sendDigest(one, emailer, IDLE, IDLE)).toBe(1);
+      const two = new FileActivityStore(file, { writeDelayMs: 3_600_000, now: () => IDLE + 60_000 });
+      expect(two.lastDigestAt()).toBe(IDLE);
+      expect(two.all()).toEqual([]);
+      expect(await sendDigest(two, emailer, IDLE, IDLE + 60_000)).toBe(0);
+      // A failed send is written too: the attempt, and its players kept.
+      const failing: Emailer = { enabled: true, async send() { throw new Error('down'); } };
+      two.touch('b', 1, IDLE, true);
+      expect(await sendDigest(two, failing, IDLE, IDLE + DIGEST_EVERY_MS)).toBe(0);
+      const three = new FileActivityStore(file, { now: () => IDLE + DIGEST_EVERY_MS });
+      expect(three.lastDigestAt()).toBe(IDLE + DIGEST_EVERY_MS);
+      expect(three.all().map((x) => x.id)).toEqual(['b']);
+      expect(sent).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('the start counts as a digest: the first one goes 15 minutes after it at the earliest', async () => {
+    const s = new MemoryActivityStore();
+    s.touch('a', 1, 0, true);
+    const sent: string[] = [];
+    const emailer: Emailer = { enabled: true, async send(subject) { sent.push(subject); } };
+    let clock = IDLE;
+    const timer = startDigests(s, emailer, IDLE, () => {}, { everyMs: 2, now: () => clock });
+    try {
+      expect(s.lastDigestAt()).toBe(IDLE);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(sent).toEqual([]);
+      clock = IDLE + DIGEST_EVERY_MS;
+      await new Promise((r) => setTimeout(r, 30));
+      expect(sent).toEqual(['1 player stopped playing']);
+    } finally {
+      clearInterval(timer ?? undefined);
+    }
+    // With email off there is no sweep and nothing is counted.
+    const off = new MemoryActivityStore();
+    expect(startDigests(off, new NoopEmailer(), IDLE)).toBeNull();
+    expect(off.lastDigestAt()).toBeNull();
   });
 
   it('a sweep while the provider has not answered sends nothing', async () => {

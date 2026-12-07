@@ -2,7 +2,7 @@ import type { Express } from 'express';
 import { createApp } from './app.js';
 import { loadConfig, type Config } from './config.js';
 import { FileActivityStore } from './store.js';
-import { NoopEmailer, ResendEmailer, sendDigest, type Emailer } from './email.js';
+import { NoopEmailer, ResendEmailer, startDigests, type Emailer } from './email.js';
 
 export interface Service {
   app: Express;
@@ -10,7 +10,8 @@ export interface Service {
   emailer: Emailer;
   /**
    * Arm the background idle sweep (unref'd, once per minute), the one place
-   * that sends the idle digest (at most one every 15 minutes, email.ts).
+   * that sends the idle digest (at most one every 15 minutes, counting the
+   * start as one: email.ts, startDigests).
    * Separate from construction so tests and embedders opt in explicitly; the
    * standalone entry and the backend hub both call it when email is enabled.
    */
@@ -41,10 +42,7 @@ export function createService(env: NodeJS.ProcessEnv = process.env): Service {
   const app = createApp({ store, emailer, cookieSecret: config.cookieSecret });
 
   const startSweep = (): void => {
-    if (!emailer.enabled) return;
-    setInterval(() => {
-      void sendDigest(store, emailer, idleMs, Date.now(), (m) => console.warn('[sweep]', m));
-    }, 60_000).unref();
+    startDigests(store, emailer, idleMs, (m) => console.warn('[sweep]', m));
   };
 
   return { app, config, emailer, startSweep };

@@ -78,14 +78,15 @@ export function digestText(players: Activity[], now: number): { subject: string;
 
 /**
  * The idle digest, the only email the app sends. It is sent from one place, the
- * background sweep (serve.ts, once a minute); a request never sends. It goes at
- * most once every DIGEST_EVERY_MS, counted from the last attempt, which the
- * store keeps (in its file), so every process that reads the file keeps to it.
- * It lists the players who answered at least one problem and have been idle
- * for `idleMs`; a visitor who only loaded the page is never in one. A digest
- * that was sent drops its players, so a player is in at most one; a send that
- * fails keeps them for the next digest. It does not reject. Returns the number
- * of players in the digest it sent.
+ * background sweep (startDigests, once a minute); a request never sends. It
+ * goes at most once every DIGEST_EVERY_MS, counted from the last attempt (or
+ * the process's start, startDigests), which the store keeps and writes to its
+ * file as soon as the send ends. It lists the players who answered at least
+ * one problem and have been idle for `idleMs`; a visitor who only loaded the
+ * page is never in one. A digest that was sent drops its players, so a player
+ * is in at most one, except one who played again while it was being sent, who
+ * stays for the next; a send that fails keeps them all for the next digest. It
+ * does not reject. Returns the number of players in the digest it sent.
  */
 export async function sendDigest(
   store: ActivityStore,
@@ -106,10 +107,13 @@ export async function sendDigest(
     try {
       await emailer.send(subject, text);
     } catch (err) {
+      store.flush();
       log(`idle digest of ${players.length} player(s) failed: ${String(err).slice(0, 160)}`);
       return 0;
     }
-    for (const a of players) store.markEmailed(a.id);
+    for (const a of players) store.markEmailed(a.id, a.lastActivity);
+    // At once, not in the store's few seconds: a restart then neither sends these players again nor sends early.
+    store.flush();
     return players.length;
   } catch (err) {
     try {
@@ -119,4 +123,26 @@ export async function sendDigest(
     }
     return 0;
   }
+}
+
+/**
+ * Arms the background sweep, the one place that sends the digest: once every
+ * `everyMs` (a minute), unref'd, and only when email is on. The start counts as
+ * a digest: the first one goes DIGEST_EVERY_MS after it at the earliest, so
+ * "at most one every 15 minutes" also holds across a restart or a deploy, which
+ * on the hub starts with no file. Returns the timer, or null.
+ */
+export function startDigests(
+  store: ActivityStore,
+  emailer: Emailer,
+  idleMs: number,
+  log: (msg: string) => void = () => {},
+  opts: { everyMs?: number; now?: () => number } = {},
+): ReturnType<typeof setInterval> | null {
+  if (!emailer.enabled) return null;
+  const now = opts.now ?? Date.now;
+  store.setLastDigestAt(now());
+  const timer = setInterval(() => void sendDigest(store, emailer, idleMs, now(), log), opts.everyMs ?? 60_000);
+  timer.unref?.();
+  return timer;
 }

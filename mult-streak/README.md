@@ -30,7 +30,9 @@ answer resets it to zero. Reach **10 in a row** and you win a crown and are
   digest, then up to 20 of them (anonymous id prefix, streak, minutes idle,
   last active), then "and N more". A request never sends. A player is in at
   most one digest that was sent; a digest whose send fails keeps its players
-  for the next one. The time of the last digest is kept in the file too.
+  for the next one. The time of the last digest is written to the file as soon
+  as a digest is sent, and each start of the server counts as a digest, so the
+  first one after a start or a deploy goes 15 minutes later at the earliest.
 
 ## Run locally
 
@@ -69,14 +71,16 @@ none live in the repo.
 
 ## Note on the file store
 
-The activity file persists only while Render keeps the instance warm; a redeploy
-or free-tier spin-down resets it. `IDLE_MINUTES` is set to 5 so the email fires
-within the warm window. This is the documented trade of choosing a file store
-over a database. The game and lockout are unaffected (their state is in the
-cookie).
+The activity file persists while the hub's Render instance runs (it is always
+on); each deploy resets it. On the hub `IDLE_MINUTES` is 5: a player who
+answered counts as stopped after 5 minutes without activity and is in the next
+digest. This is the documented trade of choosing a file store over a database.
+The game and lockout are unaffected (their state is in the cookie).
 
-The store keeps at most 10,000 players (the longest idle go first), drops a
-player once they are in a digest that was sent or after a day without activity, and writes
+The store keeps at most 10,000 players (over that, the visitors who never
+answered go first, then the longest idle players), drops a player once they are
+in a digest that was sent or after a day without activity (also when the file is
+loaded), and writes
 the file at most once every 5 seconds rather than on each request, so a
 request's cost does not grow with the number of players seen
 (`src/store.ts`). The changes of the last few seconds before the process ends
