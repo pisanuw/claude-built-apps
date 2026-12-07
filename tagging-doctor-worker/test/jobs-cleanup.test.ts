@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync as realRm, writeFileSync } f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Logger } from '../src/log.ts';
 
 const failing: { dir: string; match: ((p: string) => boolean) | null } = { dir: '', match: null };
 vi.mock('node:fs', async (importOriginal) => {
@@ -21,6 +22,7 @@ vi.mock('node:fs', async (importOriginal) => {
 });
 
 const { Jobs, resetRoot } = await import('../src/jobs.ts');
+const { createLogger } = await import('../src/log.ts');
 const { inspectUpload } = await import('../src/zip.ts');
 const { makeZip } = await import('./zipmaker.ts');
 
@@ -39,7 +41,12 @@ const settle = async (until: () => boolean) => {
 };
 
 /** Jobs whose runner writes a file in the job's folder and a PDF, with a clock the test moves. */
-function makeJobs(logs: string[], clock: { t: number }, log?: (e: string, f?: Record<string, unknown>) => void) {
+function makeJobs(
+  logs: string[],
+  clock: { t: number },
+  log?: (e: string, f?: Record<string, unknown>) => void,
+  logger?: Logger,
+) {
   resetRoot(root);
   return new Jobs({
     cfg: { jobsRoot: root, texCacheSource: '', jobLimitMs: 120_000, retentionMs: 30 * MIN, maxWaiting: 3, perUserPerHour: 5 },
@@ -52,7 +59,7 @@ function makeJobs(logs: string[], clock: { t: number }, log?: (e: string, f?: Re
         return { ok: true, result: null, failure: null, logTail: [], pdf };
       },
     },
-    log: { log: log ?? ((e, f) => logs.push(`${e} ${JSON.stringify(f ?? {})}`)) },
+    log: logger ?? { log: log ?? ((e, f) => logs.push(`${e} ${JSON.stringify(f ?? {})}`)) },
     user: null,
     afterJob: () => {},
     now: () => clock.t,
@@ -165,5 +172,21 @@ describe('a job whose files cannot be removed', () => {
     failing.match = null;
     jobs.expire();
     expect(existsSync(slot.file)).toBe(false);
+  });
+
+  it('the logger cannot throw: a write that fails when a job is queued or finished leaves nothing held', async () => {
+    const write = (l: string) => {
+      if (l.includes('"event":"job-queued"') || l.includes('"event":"job-finished"')) throw new Error('stdout closed');
+    };
+    const jobs = makeJobs([], { t: 1 }, undefined, createLogger(write));
+    const a = jobs.submit('u1', ZIP, 'main.tex', ENTRIES);
+    // Deleted while it runs: it is forgotten once it ends, after its job-finished line.
+    expect(jobs.remove('u1', a.id)).toBe(true);
+    const b = jobs.submit('u2', ZIP, 'main.tex', ENTRIES);
+    await settle(() => b.finishedAt !== null);
+    expect(b.status).toBe('done');
+    expect(jobs.counts()).toEqual({ running: 0, waiting: 0 });
+    expect(existsSync(path.join(root, `${a.id}.out`))).toBe(false);
+    expect(existsSync(path.join(root, `${b.id}.out`))).toBe(true);
   });
 });
