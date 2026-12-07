@@ -215,6 +215,20 @@ describe('Bot Ladder\'s mount in the image (Bot Ladder CR-16, AC-48)', () => {
     expect(pass).not.toContain('BOT_LADDER');
   });
 
+  it('(M4) the hub\'s env sets MALLOC_ARENA_MAX to 2, once, as a string, in the top-level env (the owner\'s "arena yes", 2026-12-07; Bot Ladder D-127)', () => {
+    const t = read('backend-hub/deploy/target.yml');
+    // The env block: from "env:" to the next top-level key.
+    const env = /^env:\n((?:(?: {2}.*)?\n)+?)(?=^\S)/m.exec(t);
+    expect(env).not.toBeNull();
+    expect(env![1].split('\n').filter((l) => /^ {2}MALLOC_ARENA_MAX:/.test(l))).toEqual(["  MALLOC_ARENA_MAX: '2'"]);
+    expect(t.match(/MALLOC_ARENA_MAX:/g)).toHaveLength(1);
+    // Not a secret, and not generated.
+    expect(/^envPassthrough:\n((?: {2}- .*\n)+)/m.exec(t)![1]).not.toContain('MALLOC');
+    expect(/^ {2}generateEnv:\n((?: {4}(?:- .*|#.*)\n)+)/m.exec(t)![1]).not.toContain('MALLOC');
+    // The image does not set it itself, so target.yml is the one place it comes from (and the image tests read it there).
+    expect(read('backend-hub/Dockerfile')).not.toContain('MALLOC_ARENA_MAX');
+  });
+
   it('names the mount, and installs QuickJS at the page\'s pinned version where the mount and /app/bot-ladder/src/core find it', () => {
     const hub = stage(HUB, 'hub').join('\n');
     expect(hub).toMatch(/^ENV BOT_LADDER_MOUNT=\/app\/bot-ladder-worker\/src\/mount\.ts$/m);

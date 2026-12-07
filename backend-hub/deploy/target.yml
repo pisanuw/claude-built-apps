@@ -58,6 +58,15 @@ env:
   # The runner key is BOT_LADDER_RUNNER_KEY under generateEnv, below.
   BOT_LADDER_SUPABASE_URL: https://auth.hintwise.org
   BOT_LADDER_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE
+  # The whole hub's memory allocator (glibc): at most two malloc arenas. The
+  # worker threads (Bot Ladder's matches) otherwise spread over up to 8 arenas
+  # a CPU, which keep their memory after the threads end; with 2 the plateau
+  # was about 20 MB lower in the image (Bot Ladder D-125, D-127). The owner's
+  # "arena yes", 2026-12-07 (hintwise-workflow decisions/2026-12.md). Undo:
+  # the deploy only adds or updates a Render service's variables, so taking
+  # this line out leaves it set; delete it on the service (Render's API or
+  # dashboard) as well, then redeploy.
+  MALLOC_ARENA_MAX: '2'
 
 # Secret values forwarded from the workflow environment (GitHub repo secrets).
 # Names only; values never live in this file.
