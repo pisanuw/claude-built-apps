@@ -281,6 +281,52 @@ describe('sweepIdle', () => {
   });
 });
 
+describe('sweepIdle, two at once', () => {
+  it('sends one email for one player; a send that fails is given back for a later sweep', async () => {
+    const s = new MemoryActivityStore();
+    s.touch('a', 3, 0);
+    s.touch('b', 4, 0);
+    const sends: { subject: string; done: () => void; fail: () => void }[] = [];
+    const emailer: Emailer = {
+      enabled: true,
+      send: (subject) => new Promise<void>((resolve, reject) => sends.push({ subject, done: resolve, fail: () => reject(new Error('down')) })),
+    };
+    const first = sweepIdle(s, emailer, IDLE, IDLE + 1);
+    const second = sweepIdle(s, emailer, IDLE, IDLE + 1);
+    // The first sweep took both players before its first send: the second has none to send.
+    expect(await second).toBe(0);
+    expect(sends.map((x) => x.subject)).toEqual(['A player stopped playing (streak 3)']);
+    sends[0].fail();
+    await new Promise((r) => setImmediate(r));
+    sends[1].done();
+    expect(await first).toBe(1);
+    expect(sends).toHaveLength(2);
+    // 'a' failed and was given back: a later sweep sends it, once.
+    const third = sweepIdle(s, emailer, IDLE, IDLE + 2);
+    const fourth = sweepIdle(s, emailer, IDLE, IDLE + 2);
+    expect(await fourth).toBe(0);
+    sends[2].done();
+    expect(await third).toBe(1);
+    expect(sends.map((x) => x.subject)).toEqual([
+      'A player stopped playing (streak 3)',
+      'A player stopped playing (streak 4)',
+      'A player stopped playing (streak 3)',
+    ]);
+    expect(await sweepIdle(s, emailer, IDLE, IDLE + 3)).toBe(0);
+  });
+
+  it('sweeps of two stores do not hold each other up', async () => {
+    const a = new MemoryActivityStore();
+    const b = new MemoryActivityStore();
+    a.touch('x', 0, 0);
+    b.touch('x', 0, 0);
+    const calls: string[] = [];
+    const emailer: Emailer = { enabled: true, async send(subject) { calls.push(subject); } };
+    expect(await Promise.all([sweepIdle(a, emailer, IDLE, IDLE + 1), sweepIdle(b, emailer, IDLE, IDLE + 1)])).toEqual([1, 1]);
+    expect(calls).toHaveLength(2);
+  });
+});
+
 describe('ResendEmailer', () => {
   it('posts to the Resend API and resolves on 200', async () => {
     let captured: any = null;

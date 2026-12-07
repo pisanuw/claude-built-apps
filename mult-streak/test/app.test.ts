@@ -3,7 +3,7 @@ import request from 'supertest';
 import { createApp, errorKind, errorPlace, readCookie } from '../src/app.js';
 import { primeFactors } from '../src/game.js';
 import { MemoryActivityStore } from '../src/store.js';
-import { NoopEmailer, type Emailer } from '../src/email.js';
+import { NoopEmailer, sweepIdle, type Emailer } from '../src/email.js';
 
 const secret = 'test-secret';
 
@@ -124,6 +124,84 @@ describe('POST /api/answer – mult mode', () => {
     clock = 20 * 60 * 1000;
     await request(app).get('/api/state');
     expect(sent.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('the idle email on a request', () => {
+  const IDLE_MS = 15 * 60 * 1000;
+  /** An emailer whose sends end only when the test says so. */
+  function heldEmailer() {
+    const sends: { subject: string; done: () => void; fail: () => void }[] = [];
+    const emailer: Emailer = {
+      enabled: true,
+      send: (subject) =>
+        new Promise<void>((resolve, reject) => sends.push({ subject, done: resolve, fail: () => reject(new Error('Resend down')) })),
+    };
+    return { emailer, sends };
+  }
+  const turn = () => new Promise((r) => setImmediate(r));
+
+  it('the request answers without waiting for the sends, and a failed send never reaches it', async () => {
+    let clock = 0;
+    const lines: string[] = [];
+    const { emailer, sends } = heldEmailer();
+    const app = makeApp({ emailer, now: () => clock, log: (l) => lines.push(l) });
+    await request(app).get('/api/state');
+    clock = 20 * 60 * 1000;
+    // The provider never answers this send: the request is answered all the same.
+    const answered = await Promise.race([
+      request(app).get('/api/state').then((r) => r.status),
+      new Promise((r) => setTimeout(() => r('still waiting'), 2_000)),
+    ]);
+    expect(answered).toBe(200);
+    expect(sends).toHaveLength(1);
+    sends[0].fail();
+    await turn();
+    expect(lines).toEqual([]);
+    expect((await request(app).get('/api/health')).status).toBe(200);
+  });
+
+  it("the request's sweep and the 60-second sweep send one email for one idle player", async () => {
+    let clock = 0;
+    const store = new MemoryActivityStore();
+    const { emailer, sends } = heldEmailer();
+    const app = makeApp({ store, emailer, now: () => clock });
+    await request(app).get('/api/state');
+    clock = 20 * 60 * 1000;
+    // A second visitor: the request's sweep starts the first player's email and does not wait for it.
+    expect((await request(app).get('/api/state')).status).toBe(200);
+    expect(sends).toHaveLength(1);
+    // The 60-second sweep runs while that send is under way (serve.ts gives it the same store).
+    const background = sweepIdle(store, emailer, IDLE_MS, clock);
+    expect(sends).toHaveLength(1);
+    sends[0].done();
+    expect(await background).toBe(0);
+    await turn();
+    expect(store.idleUnnotified(IDLE_MS, clock)).toEqual([]);
+    // And after it, no sweep sends it again.
+    expect(await sweepIdle(store, emailer, IDLE_MS, clock + 60_000)).toBe(0);
+    expect(sends).toHaveLength(1);
+  });
+
+  it('a sweep that fails is one log line, never the request’s', async () => {
+    const clock = 0;
+    const lines: string[] = [];
+    const store = new MemoryActivityStore();
+    const { emailer } = heldEmailer();
+    const app = makeApp({ store, emailer, now: () => clock, log: (l) => lines.push(l) });
+    store.idleUnnotified = () => {
+      throw new RangeError('visitor-secret-sweep');
+    };
+    const r = await request(app).get('/api/state');
+    expect(r.status).toBe(200);
+    expect(r.headers['set-cookie']).toBeTruthy();
+    await turn();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^mult-streak: the idle email sweep failed \(RangeError at \/[\w./-]+\/app\.test\.ts:\d+:\d+\)$/);
+    // A log that throws there is dropped too.
+    const quiet = makeApp({ store, emailer, now: () => clock, log: () => { throw new Error('log'); } });
+    expect((await request(quiet).get('/api/state')).status).toBe(200);
+    await turn();
   });
 });
 
