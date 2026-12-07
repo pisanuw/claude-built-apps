@@ -190,6 +190,25 @@ describe('AC-28: tokens, origins and ownership', () => {
     expect((await fetch(`${base}/api/jobs/${id}`, { method: 'PUT', headers: auth() })).status).toBe(405);
     expect((await fetch(`${base}/api/jobs/${id}/pdf`, { method: 'DELETE', headers: auth() })).status).toBe(405);
   });
+
+  it('answers 404, not an internal error, for a target that is not a URL path', async () => {
+    const port = Number(new URL(base).port);
+    // By raw socket: fetch would turn a backslash into a slash.
+    const raw = (target: string) =>
+      new Promise<string>((done) => {
+        let got = '';
+        const sock = connect(port, '127.0.0.1', () => sock.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+        sock.on('data', (d) => (got += String(d)));
+        sock.on('close', () => done(got));
+      });
+    for (const target of ['/\\', '//']) {
+      const answer = await raw(target);
+      expect(answer, target).toMatch(/^HTTP\/1\.1 404 /);
+      expect(answer).toContain('{"error":"Not found."}');
+    }
+    const requests = logLines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'request');
+    expect(requests.slice(-2).map((l) => [l.code, l.reason])).toEqual([[404, 'not-found'], [404, 'not-found']]);
+  });
 });
 
 describe('AC-32: the upload, as the API answers it', () => {
