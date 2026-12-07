@@ -4,7 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Jobs } from '../src/jobs.ts';
 import { startChecker, type Checker } from '../src/mount.ts';
 import type { RunResult, Spawner } from '../src/sandbox.ts';
 import { UNAVAILABLE_MESSAGE } from '../src/server.ts';
@@ -91,5 +92,24 @@ describe('startChecker', () => {
     const base = await serve(checker);
     // No token: 401 before any call to Supabase.
     expect((await fetch(`${base}/api/jobs/${'a'.repeat(32)}`)).status).toBe(401);
+  });
+});
+
+describe('the expiry timer', () => {
+  it('a throw in it is one error line, not an uncaught exception; the next round runs again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const expire = vi.spyOn(Jobs.prototype, 'expire').mockImplementationOnce(() => {
+      throw new Error('expire failed');
+    });
+    try {
+      checker = await startChecker({ ...ENV, JOBS_ROOT: root, TEX_UID: 'none' }, { spawner: passing, verify: async () => null, write: (l) => lines.push(l) });
+      expect(() => vi.advanceTimersByTime(60_000)).not.toThrow();
+      expect(lines.filter((l) => l.includes('"event":"error"') && l.includes('"reason":"internal"'))).toHaveLength(1);
+      vi.advanceTimersByTime(60_000);
+      expect(expire).toHaveBeenCalledTimes(2);
+    } finally {
+      expire.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

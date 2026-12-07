@@ -61,7 +61,14 @@ export async function startChecker(env: Record<string, string | undefined>, opts
   };
   const runner = new TexRunner({ user, texBin: cfg.texBin, verapdfHome: cfg.verapdfHome, spawner, settle: afterJob });
   const jobs = new Jobs({ cfg, runner, log, user, afterJob });
-  const timer = setInterval(() => jobs.expire(), 60_000);
+  // A throw in a timer would be an uncaught exception, which ends the hub: one log line instead.
+  const timer = setInterval(() => {
+    try {
+      jobs.expire();
+    } catch {
+      log.log('error', { reason: 'internal' });
+    }
+  }, 60_000);
   timer.unref();
 
   const handle = createHandler({
