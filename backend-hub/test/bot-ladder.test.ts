@@ -105,9 +105,11 @@ describe('Bot Ladder\'s mount in the hub', () => {
     expect(seen).toEqual(['GET /api/health']);
   });
 
-  it('TR3b-1: GET /bot-ladder/// (an address that names no host) is answered 404 by the real mount and by the stand-in, and the hub still answers /mult-streak/', async () => {
-    const { startBotLadder } = await import('../../bot-ladder-worker/src/mount.ts');
-    const mount = await startBotLadder({}, { basePath: '/bot-ladder', heavy: new HeavyJobs(), selfTest: async () => ({ ok: true, detail: 'one tick played' }), log: () => {} });
+  it('TR3b-1: GET /bot-ladder/// (an address that names no host) to a mount that rejects on it, as bc26a5a\'s did, is answered 500 and the hub still answers /mult-streak/; the stand-in answers it 404', async () => {
+    // bc26a5a's handler: the address parsed outside any try, in an async function (bot-ladder-worker's own test sends
+    // the same request to the real mount, which now answers 404).
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const old: BotLadderMount = { handle: async (req, res) => { new URL(req.url ?? '/', 'http://hub'); res.writeHead(200); res.end('{}'); } };
     const sendRaw = (base: string, path: string) => new Promise<number>((resolve, reject) => {
       // fetch would normalize the path; the request is sent as written, as curl --path-as-is does.
       const u = new URL(base);
@@ -117,13 +119,13 @@ describe('Bot Ladder\'s mount in the hub', () => {
         r.end();
       }, reject);
     });
-    for (const botLadder of [mount as BotLadderMount, undefined]) {
+    for (const [botLadder, want] of [[old, 500], [undefined, 404]] as const) {
       const base = await listen(createHub({ multStreak: fakeMultStreak(), botLadder }).app);
-      for (const path of ['/bot-ladder///', '/bot-ladder///[', '/bot-ladder//x']) expect(await sendRaw(base, path), path).toBe(404);
+      for (const path of ['/bot-ladder///', '/bot-ladder///[']) expect(await sendRaw(base, path), path).toBe(want);
       expect((await fetch(`${base}/mult-streak/api/health`)).status).toBe(200);
       expect((await fetch(`${base}/bot-ladder/api/health`)).status).toBe(200);
     }
-    mount.stop();
+    err.mockRestore();
   });
   it('TR3b-1: a mount whose handler rejects is answered 500 and logged, and the hub goes on', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
