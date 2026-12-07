@@ -1,17 +1,19 @@
-import { errorKind } from './guard.js';
+import { errorKind, errorPlace } from './guard.js';
 
 /**
  * The hub's last line of defence. A promise that rejects with nobody to handle
  * it belongs to one request or one job of one mount; by default Node ends the
  * process on it, which drops every request and job in flight on every app the
- * hub serves. So the hub logs one line, with the error's kind only (no
- * message, URL or user data), and goes on serving. An uncaught exception is
- * left to Node's default: the process ends and Render restarts it.
+ * hub serves. So the hub logs one line, with the error's kind and where it
+ * was thrown (path:line:col, as the mount guard does; no message, URL or user
+ * data), and goes on serving. An uncaught exception is left to Node's default:
+ * the process ends and Render restarts it.
  */
 export function onUnhandledRejection(log: (line: string) => void = (line) => console.error(line)): (reason: unknown) => void {
   return (reason) => {
     try {
-      log(`backend-hub: a promise was rejected and nothing handled it (${errorKind(reason)}); the hub goes on serving`);
+      const place = errorPlace(reason);
+      log(`backend-hub: a promise was rejected and nothing handled it (${errorKind(reason)}${place ? ` at ${place}` : ''}); the hub goes on serving`);
     } catch {
       /* a failed log line must not end the hub either */
     }

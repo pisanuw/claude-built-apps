@@ -80,23 +80,36 @@ describe('the real hub in a process of its own', () => {
     const child = startChild(['--import', 'tsx', 'test/fixtures/stray-rejection.ts'], { PATH: process.env.PATH });
     expect(await child.ended).toBe(0);
     expect(child.stdout()).toBe('still up\n');
-    expect(child.stderr()).toBe('backend-hub: a promise was rejected and nothing handled it (TypeError); the hub goes on serving\n');
+    expect(child.stderr()).toMatch(
+      /^backend-hub: a promise was rejected and nothing handled it \(TypeError at \/[\w./-]+\/test\/fixtures\/stray-rejection\.ts:\d+:\d+\); the hub goes on serving\n$/,
+    );
     expect(child.stderr()).not.toContain(SECRET);
   });
 });
 
 describe('process.ts', () => {
-  it('onUnhandledRejection logs the kind only, and a log that throws is dropped', () => {
+  it('onUnhandledRejection logs the kind and where it was thrown only, and a log that throws is dropped', () => {
     const lines: string[] = [];
     const h = onUnhandledRejection((l) => lines.push(l));
     h(new RangeError(SECRET));
     h(SECRET);
-    h(Object.assign(new Error(SECRET), { name: `X\n${SECRET}` }));
-    expect(lines).toEqual([
-      'backend-hub: a promise was rejected and nothing handled it (RangeError); the hub goes on serving',
-      'backend-hub: a promise was rejected and nothing handled it (string); the hub goes on serving',
-      'backend-hub: a promise was rejected and nothing handled it (Error); the hub goes on serving',
-    ]);
+    const renamed = Object.assign(new Error(SECRET), { name: `X\n${SECRET}` });
+    h(renamed);
+    let coded: unknown;
+    try {
+      Buffer.alloc(SECRET as unknown as number);
+    } catch (e) {
+      coded = e;
+    }
+    h(coded);
+    const here = '\\/[\\w./-]+\\/process\\.test\\.ts:\\d+:\\d+';
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toMatch(new RegExp(`^backend-hub: a promise was rejected and nothing handled it \\(RangeError at ${here}\\); the hub goes on serving$`));
+    expect(lines[1]).toBe('backend-hub: a promise was rejected and nothing handled it (string); the hub goes on serving');
+    // A name that is not a plain word is logged as Error; its place is read past the head whole, so no part of it.
+    expect(lines[2]).toMatch(new RegExp(`^backend-hub: a promise was rejected and nothing handled it \\(Error at ${here}\\); the hub goes on serving$`));
+    expect(lines[3]).toMatch(new RegExp(`^backend-hub: a promise was rejected and nothing handled it \\(TypeError ERR_INVALID_ARG_TYPE at ${here}\\); the hub goes on serving$`));
+    expect(lines.join('\n')).not.toContain(SECRET);
     expect(() =>
       onUnhandledRejection(() => {
         throw new Error('log');
@@ -112,7 +125,7 @@ describe('process.ts', () => {
     expect(proc.listenerCount('uncaughtException')).toBe(0);
     proc.emit('unhandledRejection', new TypeError(SECRET));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain('(TypeError)');
+    expect(lines[0]).toContain('(TypeError at ');
   });
 
   it('startOrExit exits 1 on a failed start, and not on a good one', async () => {

@@ -45,7 +45,8 @@ const FRAME = /^ {4}at (?:[^\n]*? \()?(?:file:\/\/)?(\/[\w./-]{1,200}\.[cm]?[jt]
 
 /**
  * Where the error was thrown, for the log: the first frame of its stack that names a source file (path:line:col),
- * or null. The stack's head (the name and message) is skipped whole, so nothing of the message is read as a frame.
+ * or null. The stack's head (the name, Node's code, the message) is skipped whole, so nothing of the message is read
+ * as a frame.
  */
 export function errorPlace(e: unknown): string | null {
   try {
@@ -53,8 +54,12 @@ export function errorPlace(e: unknown): string | null {
     const stack = e.stack;
     const message = e.message;
     if (typeof stack !== 'string' || typeof message !== 'string') return null;
-    // V8 writes `Name: message`, or `Name` alone for an empty message (`Name: ` once source maps rewrite it).
-    const heads = [`${String(e.name)}: ${message}\n`, ...(message ? [] : [`${String(e.name)}\n`])];
+    // V8 writes `Name: message`, or `Name` alone for an empty message (`Name: ` once source maps rewrite it);
+    // Node's own errors carry their code after the name: `Name [CODE]: message`.
+    const name = String(e.name);
+    const code = (e as { code?: unknown }).code;
+    const names = typeof code === 'string' && CODE.test(code) ? [name, `${name} [${code}]`] : [name];
+    const heads = names.flatMap((n) => [`${n}: ${message}\n`, ...(message ? [] : [`${n}\n`])]);
     const head = heads.find((h) => stack.startsWith(h));
     if (head === undefined) return null;
     for (const line of stack.slice(head.length).split('\n')) {
