@@ -71,9 +71,10 @@ export class HeavyJobs implements HeavyLock {
   }
 
   /**
-   * Records a busy answer to a Tagging Doctor `POST`: the hub's own while the lock is held, or the checker's own
-   * 503 (its queue full). Bot Ladder waits 65 seconds after it before a match (AC-87), so the retry the answer asks
-   * for, 60 seconds later, finds the lock free.
+   * Records a busy answer to a heavy job: a Tagging Doctor job request (the hub's own 503 while the lock is held, or
+   * the checker's queue-full 429), or a Heard-As Check capture or CI check answered 503 during a match (CR-23). Bot
+   * Ladder waits 65 seconds after it before a match (AC-87), so the retry the answer asks for, 60 seconds later,
+   * finds the lock free.
    */
   checkerAnsweredBusy(): void {
     this.busyAt = this.now();
@@ -167,6 +168,9 @@ export async function checkerQueue(checker: CheckerMount | null): Promise<Queue>
   if ([out.running, out.waiting, out.uploading].some(Number.isNaN)) throw new Error('checker queue unreadable');
   return out;
 }
+
+/** The owner name Bot Ladder's runner takes the heavy-job lock under (bot-ladder-worker/src/lock.ts, LOCK_OWNER). */
+export const BOT_LADDER_LOCK_OWNER = 'bot-ladder';
 
 /** The checker's own words when it is busy (tagging-doctor-worker/src/jobs.ts, BUSY_MESSAGE). */
 export const CHECKER_BUSY = 'The checker is busy, try again in a minute.';
@@ -372,6 +376,15 @@ export function createHub(deps: HubDeps = {}): Hub {
   const capture = deps.capture ?? null;
   const captureHandle = capture ? guarded('heard-as-check', (req, res) => capture.handle(req, res), captureFailed) : null;
   hub.use(CAPTURE_PREFIX, (req, res) => {
+    // Bot Ladder CR-23 (AC-87): a capture or a CI check (a POST) that the capture answers busy (503, Retry-After 60)
+    // while a match holds the lock makes the round rest 65 s, as a refused Tagging Doctor job does, so the retry finds
+    // the lock free. A GET never counts: the capture's health route reads the lock on every call.
+    if (req.method === 'POST') {
+      const duringMatch = heavy.holder() === BOT_LADDER_LOCK_OWNER;
+      res.once('finish', () => {
+        if (res.statusCode === 503 && (duringMatch || heavy.holder() === BOT_LADDER_LOCK_OWNER)) heavy.checkerAnsweredBusy();
+      });
+    }
     if (captureHandle) captureHandle(req, res);
     else captureStandIn(req, res);
   });

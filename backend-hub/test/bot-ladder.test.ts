@@ -11,6 +11,7 @@ import type { Service } from 'mult-streak';
 import { createHub, HeavyJobs } from '../src/hub.js';
 import { BOT_LADDER_ORIGIN, botLadderEnv, loadBotLadder, type BotLadderMount } from '../src/bot-ladder.js';
 import type { CheckerMount } from '../src/checker.js';
+import type { CaptureMount } from '../src/capture.js';
 import { AFTER_BUSY_MS, AFTER_MATCH_MS, AFTER_START_MS, GIVE_UP_MS, MatchLock } from '../../bot-ladder-worker/src/lock.ts';
 
 function fakeMultStreak(): Service {
@@ -226,6 +227,75 @@ describe('AC-87: a round takes the heavy-job lock for one match at a time, with 
     expect(clock.now()).toBeGreaterThanOrEqual(busyAt! + AFTER_BUSY_MS);
     expect(reached[0]).toBeLessThan(clock.now());
     lock.free();
+  });
+
+  it('CR-23 (S3-3): a Heard-As Check capture answered busy during a match, sent again after its Retry-After, gets the lock before the next match starts', async () => {
+    const clock = virtualClock();
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    // The capture as heard-as-check-worker answers: busy (503, Retry-After 60) while anything holds the lock, else it
+    // takes the lock for its job.
+    const got: number[] = [];
+    const capture: CaptureMount = {
+      handle: async (req: IncomingMessage, res: ServerResponse) => {
+        if (req.method === 'POST' && heavy.holder() === null) {
+          const a = await heavy.acquire('capture');
+          if (a.ok) {
+            got.push(clock.now());
+            a.release();
+            res.writeHead(202, { 'content-type': 'application/json' });
+            return void res.end('{}');
+          }
+        }
+        if (req.method === 'GET') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return void res.end(JSON.stringify({ busy: heavy.holder() !== null }));
+        }
+        res.writeHead(503, { 'retry-after': '60', connection: 'close' });
+        res.end('{"error":"The checker is busy, try again in a minute.","reason":"busy"}');
+      },
+    };
+    const base = await listen(createHub({ multStreak: fakeMultStreak(), capture, heavy }).app);
+    const lock = new MatchLock(heavy, clock);
+    clock.advance(AFTER_START_MS);
+    expect(await lock.take()).toBe(true);
+    // The nearest case: the capture's health (a GET) during the match reads the lock and makes no round rest.
+    expect((await fetch(`${base}/heard-as-check/api/health`)).status).toBe(200);
+    expect(heavy.checkerBusyAt()).toBeNull();
+    // A capture, and a CI check (another POST path), during the match: busy, recorded when.
+    for (const path of ['/heard-as-check/api/jobs', '/heard-as-check/api/ci/check']) {
+      const busy = await fetch(`${base}${path}`, { method: 'POST', body: 'pdf' });
+      expect(busy.status, path).toBe(503);
+      expect(busy.headers.get('retry-after')).toBe('60');
+    }
+    await vi.waitFor(() => expect(heavy.checkerBusyAt()).toBe(clock.now()));
+    const busyAt = heavy.checkerBusyAt()!;
+    clock.advance(3_000);
+    lock.free();
+    // Its retry 60 s later finds the lock free and takes it.
+    clock.advance(60_000 - 3_000);
+    expect((await fetch(`${base}/heard-as-check/api/jobs`, { method: 'POST', body: 'pdf' })).status).toBe(202);
+    expect(got).toEqual([busyAt + 60_000]);
+    // The next match starts 65 s after the busy answer, after the capture.
+    expect(await lock.take()).toBe(true);
+    expect(clock.now()).toBeGreaterThanOrEqual(busyAt + AFTER_BUSY_MS);
+    lock.free();
+  });
+
+  it('CR-23, the nearest case: a capture\'s 503 when no match holds the lock (its own queue, or the self-test\'s) makes no round rest', async () => {
+    const clock = virtualClock();
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    const capture: CaptureMount = {
+      handle: async (_req: IncomingMessage, res: ServerResponse) => {
+        res.writeHead(503, { 'retry-after': '60', connection: 'close' });
+        res.end('{}');
+      },
+    };
+    const base = await listen(createHub({ multStreak: fakeMultStreak(), capture, heavy }).app);
+    expect((await fetch(`${base}/heard-as-check/api/jobs`, { method: 'POST', body: 'pdf' })).status).toBe(503);
+    const a = await heavy.acquire('capture');
+    expect((await fetch(`${base}/heard-as-check/api/jobs`, { method: 'POST', body: 'pdf' })).status).toBe(503);
+    if (a.ok) a.release();
+    expect(heavy.checkerBusyAt()).toBeNull();
   });
 
   it('the checker\'s own busy answer (its queue full: 429, Retry-After 60, as tagging-doctor-worker answers it) counts the same (TR3b-3)', async () => {
