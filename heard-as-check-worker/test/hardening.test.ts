@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Jobs } from '../src/jobs.ts';
-import { createLogger } from '../src/log.ts';
+import { createLogger, type Logger } from '../src/log.ts';
 import { Monitor } from '../src/memory.ts';
 import { DriverRunner } from '../src/runner.ts';
 import { fetchedSafely } from '../src/server.ts';
@@ -34,10 +34,13 @@ async function until(f: () => boolean) {
   for (let i = 0; i < 2_000 && !f(); i++) await turn();
 }
 
-function jobsWith(runner: StandInRunner, write: (l: string) => void) {
+/** A logger that throws when `write` does (createLogger never does), for the guards at each call. */
+const rawLogger = (write: (l: string) => void): Logger => ({ log: (event, fields = {}) => write(JSON.stringify({ event, ...fields })) });
+
+function jobsWith(runner: StandInRunner, write: (l: string) => void, log: Logger = rawLogger(write)) {
   const root = mkdtempSync(path.join(tmpdir(), 'hac-hard-'));
   roots.push(root);
-  const jobs = new Jobs({ root, runner, log: createLogger(write), jobUid: null, jobGid: null, keepMs: 600_000, heldBytes: 40 * 2 ** 20 });
+  const jobs = new Jobs({ root, runner, log, jobUid: null, jobGid: null, keepMs: 600_000, heldBytes: 40 * 2 ** 20 });
   const up = path.join(root, 'upload.part');
   writeFileSync(up, PDF);
   return { jobs, up };
@@ -80,6 +83,23 @@ describe("a job's last steps (jobs.ts)", () => {
     expect(job.status).toBe('done');
     expect(release).toHaveBeenCalledTimes(1);
     await jobs.idle();
+    expect(unhandled).toEqual([]);
+  });
+
+  it("the logger cannot throw: a write that fails at the job's start still releases the lock", async () => {
+    const runner = new StandInRunner();
+    runner.auto = () => ({ ok: true, output: Buffer.from('{}'), summary: summary() });
+    const write = (l: string) => {
+      if (l.includes('"event":"job-started"')) throw new Error('stdout closed');
+    };
+    const { jobs, up } = jobsWith(runner, write, createLogger(write));
+    const release = vi.fn();
+    const job = jobs.start('owner', up, release);
+    await until(() => release.mock.calls.length > 0);
+    expect(job.status).toBe('done');
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(() => createLogger(() => { throw new Error('x'); }).log('error', { reason: 'internal' })).not.toThrow();
+    await turn();
     expect(unhandled).toEqual([]);
   });
 
@@ -147,7 +167,7 @@ describe('the runner (runner.ts)', () => {
       cfg,
       staticDir: '/s',
       driverPath: '/d',
-      log: createLogger((l) => {
+      log: rawLogger((l) => {
         if (l.includes('"event":"job-killed"')) throw new Error('log failed');
       }),
       // A driver that runs until it is killed.
