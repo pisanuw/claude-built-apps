@@ -144,7 +144,7 @@ From `platform/brand/README.md`:
 ### The favicon
 
 - An app with its own icon keeps it. Chess TD keeps its chess piece, for example.
-- An app with none uses the HintWise icon: paste the tag in `platform/brand/favicon-link.html` into `<head>`. It's an inline SVG, so there's no file to serve.
+- An app with none uses the HintWise icon: paste the tag in `platform/brand/favicon-link.html` into `<head>`. It's an inline SVG, so there's no file to serve. Its `data:` address is percent-encoded (space as `%20`, `<` as `%3C`, `>` as `%3E`, `#` as `%23`) so the HTML validator accepts it; encode an app's own inline icon the same way.
 - `platform/brand/favicon.ico`, `hintwise-icon-*.png` and `apple-touch-icon.png` are there if a manifest needs PNGs.
 
 ### Light and dark mode

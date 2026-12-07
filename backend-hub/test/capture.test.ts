@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import type { Service } from 'mult-streak';
-import { CAPTURE_UNAVAILABLE, captureEnv, loadCapture } from '../src/capture.js';
+import { CAPTURE_ORIGIN, CAPTURE_UNAVAILABLE, captureEnv, captureStandIn, loadCapture } from '../src/capture.js';
 import { createHub, HeavyJobs, MOUNTS } from '../src/hub.js';
 
 function fakeMultStreak(): Service {
@@ -110,5 +110,18 @@ describe('the mount in the hub', () => {
     // The hub's own health and the other mounts are untouched.
     expect((await request(app).get('/api/health')).status).toBe(200);
     expect((await request(app).get('/tagging-doctor/api/health')).body.compile).toBe(false);
+  });
+  it('the stand-in answers a path that does not parse as a URL with its 503, not a throw; health still parses', () => {
+    const call = (url: string) => {
+      const res = { writeHead: vi.fn(), end: vi.fn() };
+      captureStandIn({ url, method: 'GET', headers: { origin: CAPTURE_ORIGIN } } as never, res as never);
+      return res.writeHead.mock.calls[0] as [number, Record<string, string>];
+    };
+    for (const url of ['/\\', '//', '/\\x']) {
+      const [status, headers] = call(url);
+      expect(status, url).toBe(503);
+      expect(headers['access-control-allow-origin']).toBe(CAPTURE_ORIGIN);
+    }
+    expect(call('/api/health?x=1')[0]).toBe(200);
   });
 });

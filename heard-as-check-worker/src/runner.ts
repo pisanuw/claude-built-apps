@@ -404,11 +404,14 @@ export class DriverRunner implements Runner {
         monitor.stop();
         clearTimeout(timer);
         req.signal?.removeEventListener('abort', onAbort);
-        void this.cleanup().then((c) => {
-          if (c.killed || c.removed) this.o.log.log('cleanup', { job: req.id, killed: c.killed, removed: c.removed });
-          if (c.clear === false) this.o.log.log('job-user-alive', { job: req.id });
-          settle(c.clear !== false);
-        });
+        this.cleanup()
+          .then((c) => {
+            if (c.killed || c.removed) this.o.log.log('cleanup', { job: req.id, killed: c.killed, removed: c.removed });
+            if (c.clear === false) this.o.log.log('job-user-alive', { job: req.id });
+            settle(c.clear !== false);
+          })
+          // A clean-up that failed proves nothing: the job ends as not clean (its folder is kept), never unhandled.
+          .catch(() => settle(false));
       };
       const settle = (clean: boolean) => {
         const summary: RunSummary = {
@@ -445,10 +448,14 @@ export class DriverRunner implements Runner {
         if (d.bytes !== payload.length) return finish();
         req.onStage?.('validating');
         const argv = engineArgv({ node: process.execPath, enginePath: eng.enginePath, coreDir: eng.coreDir, uid: cfg.jobUid, gid: cfg.jobGid, root: process.getuid?.() === 0 });
-        void runEngine(argv, req.ci.input, payload, (c) => (engine = c), this.o.spawnEngine).then((e) => {
-          engineOut = e;
-          finish();
-        });
+        runEngine(argv, req.ci.input, payload, (c) => (engine = c), this.o.spawnEngine).then(
+          (e) => {
+            engineOut = e;
+            finish();
+          },
+          // An engine that could not start: no answer, so the job fails as 'engine-failed' (settle, below).
+          () => finish(),
+        );
       };
       child.on('close', () => afterDriver());
     });

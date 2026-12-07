@@ -200,9 +200,14 @@ export class Jobs {
       .finally(() => {
         // A recursive delete as root, while a process of the job user could swap a folder for a link, could
         // delete outside the job (R2.1-2): only when every process of the job user is gone.
-        if (clean && !this.o.runner.unsafe?.()) rmSync(dir, { recursive: true, force: true });
-        // The upload, if never moved, is still in the root's own folder (0711, the server user's): always deleted.
-        rmSync(upload, { force: true });
+        try {
+          if (clean && !this.o.runner.unsafe?.()) rmSync(dir, { recursive: true, force: true });
+          // The upload, if never moved, is still in the root's own folder (0711, the server user's): always deleted.
+          rmSync(upload, { force: true });
+        } catch {
+          // Left for the sweep; the lock is still released below, so the next job can run.
+          this.o.log.log('error', { job: id, reason: 'internal' });
+        }
         job.finishedAt = this.now();
         job.stage = null;
         this.running = null;
@@ -220,6 +225,14 @@ export class Jobs {
         // A job deleted while it ran is forgotten now.
         if (job.abort.signal.aborted) this.forget(job);
         for (const w of this.idleWaiters.splice(0)) w();
+      })
+      // A throw above is one log line, never a rejection nobody holds (which ends the hub).
+      .catch(() => {
+        try {
+          this.o.log.log('error', { job: id, reason: 'internal' });
+        } catch {
+          /* nothing more to do */
+        }
       });
     return job;
   }

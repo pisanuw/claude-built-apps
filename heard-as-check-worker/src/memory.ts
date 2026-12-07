@@ -131,7 +131,14 @@ export class Monitor {
 
   start(): void {
     this.last = Date.now();
-    this.timer = setInterval(() => this.tick(), this.o.periodMs);
+    this.timer = setInterval(() => {
+      // A sample that cannot be read is skipped (the job's time limit still holds), never an uncaught exception.
+      try {
+        this.tick();
+      } catch {
+        /* the next sample */
+      }
+    }, this.o.periodMs);
     this.tick();
   }
 
