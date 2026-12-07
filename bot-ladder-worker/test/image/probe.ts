@@ -15,7 +15,7 @@ import type * as Ladder from '../../src/ladder.ts';
 import type * as Db from '../../src/db.ts';
 import type * as Lock from '../../src/lock.ts';
 import { AC10_CHECKS, AC10_LOADS, HOST_PROBE } from './ac10-checks.ts';
-import { AC97_BOTS, AC89_BOTS, G_BOT, GROW, HOSTILE, R1F11, R1F11_LOADS, ROPE_HOLD, SPAMMER } from './bots.ts';
+import { AC97_BOTS, AC89_BOTS, CR19_PAIRS, F1_BOT, G_BOT, GROW, HOSTILE, R1F11, R1F11_LOADS, ROPE_HOLD, SPAMMER } from './bots.ts';
 import { playWorst, WORST_BURN, worstBot } from './worst.ts';
 
 const ROOT = process.env.BL_ROOT ?? '/app';
@@ -39,9 +39,9 @@ const spec = (a: Core.BotSpec, b: Core.BotSpec, mapId = 'open-field') => ({ mapI
 /** The processes of the container (its own pid namespace): the numbered entries of /proc. */
 const procs = () => fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n)).length;
 function result(r: Runner.PlayResult) {
-  if (r.kind !== 'done') return { kind: r.kind, stop: r.kind === 'void' ? r.stop.reason : undefined, clock: r.kind === 'void' ? r.stop.clock : undefined, runningMs: r.kind === 'void' ? Math.round(r.stop.runningMs) : undefined, runningCpuMs: r.kind === 'void' && r.stop.runningCpuMs !== null ? Math.round(r.stop.runningCpuMs) : undefined };
+  if (r.kind !== 'done') return { kind: r.kind, stop: r.kind === 'void' ? r.stop.reason : undefined, clock: r.kind === 'void' ? r.stop.clock : undefined, runningMs: r.kind === 'void' ? Math.round(r.stop.runningMs) : undefined, runningCpuMs: r.kind === 'void' && r.stop.runningCpuMs !== null ? Math.round(r.stop.runningCpuMs) : undefined, cpuMs: r.kind === 'void' ? r.stop.cpuMs?.map(Math.round) ?? null : undefined };
   const o = r.outcome;
-  return { kind: 'done', outcome: o.kind, result: o.kind === 'replay' ? o.replay.result : undefined, status: o.kind === 'load-error' ? o.status : undefined, wallMs: Math.round(r.wallMs), callMs: r.callMs.map(Math.round), longestTickMs: r.longestTickMs.map((m) => +m.toFixed(1)), longestTickCpuMs: r.longestTickCpuMs?.map((m) => +m.toFixed(1)) ?? null };
+  return { kind: 'done', outcome: o.kind, result: o.kind === 'replay' ? o.replay.result : undefined, status: o.kind === 'load-error' ? o.status : undefined, wallMs: Math.round(r.wallMs), callMs: r.callMs.map(Math.round), longestTickMs: r.longestTickMs.map((m) => +m.toFixed(1)), longestTickCpuMs: r.longestTickCpuMs?.map((m) => +m.toFixed(1)) ?? null, callCpuMs: r.callCpuMs?.map(Math.round) ?? null, clock: r.clock };
 }
 
 // The container's memory: cgroup v2's memory.current, or v1's memory.usage_in_bytes (Docker here mounts v1).
@@ -295,6 +295,39 @@ const SUITES: Record<string, () => Promise<void>> = {
       else hi = mid;
     }
     out({ case: 'worst-burn', burn: lo });
+  },
+  /** CR-19 (D-94): each bot's own CPU time in each play, for R3b.3-1's pairs (two copies each) and the legal matches. */
+  async cr19() {
+    const stops = (e: Round.MatchEnd) => (e.kind === 'void' ? e.stops.map((s) => ({ reason: s.reason, wallMs: Math.round(s.wallMs), callMs: s.callMs.map(Math.round), cpuMs: s.cpuMs?.map(Math.round) ?? null, counted: s.counted, clock: s.clock })) : undefined);
+    const only = process.env.CR19_ONLY;
+    for (const [what, source] of CR19_PAIRS) {
+      if (only && !what.includes(only)) continue;
+      for (let copy = 1; copy <= Number(process.env.CR19_COPIES ?? 2); copy++) {
+        const t0 = Date.now();
+        const o = await round.runRound([{ id: 'p', entries: ['A', 'B'], match: spec(mine(source), mine(source)) }], { play: runner.threadPlayer() });
+        const e = o.ends[0];
+        out({ case: 'cr19-pair', what, copy, ms: Date.now() - t0, end: e.kind, stops: stops(e), rejected: [...o.rejected], sumCpuBoundMs: limits.TIME_RULES.sumCpuBoundMs });
+      }
+    }
+    if (only) return;
+    for (let run = 1; run <= 2; run++) {
+      const o = await round.runRound([{ id: 'g', entries: ['A', 'B'], match: spec({ name: 'A', source: G_BOT, house: null }, { name: 'B', source: G_BOT, house: null }) }], { play: runner.threadPlayer() });
+      const e = o.ends[0];
+      out({ case: 'cr19-legal', what: "AC-99 (g)'s pair", run, end: e.kind, callMs: e.kind === 'result' ? e.callMs.map(Math.round) : undefined, callCpuMs: e.kind === 'result' ? e.callCpuMs?.map(Math.round) ?? null : undefined, stops: stops(e), rejected: [...o.rejected] });
+    }
+    const H = [house('rusher'), house('turtler')];
+    const o = await round.runRound([{ id: 'h', entries: ['rusher', 'turtler'], match: spec(H[0], H[1], 'corridor') }, { id: 't', entries: ['turtler', 'turtler2'], match: spec(H[1], H[1], 'corridor') }], { play: runner.threadPlayer() });
+    for (const e of o.ends) out({ case: 'cr19-legal', what: `house ${e.id}`, end: e.kind, callMs: e.kind === 'result' ? e.callMs.map(Math.round) : undefined, callCpuMs: e.kind === 'result' ? e.callCpuMs?.map(Math.round) ?? null : undefined, rejected: [...o.rejected] });
+  },
+  /** R3b.F1-1 (D-93): the Reviewer's whole bots, priced now, and their controls without d. */
+  async f1() {
+    const IDLE = house('idle');
+    for (const [what, a, b] of [['dg on 600 against Idle', F1_BOT('dg', 600), null], ['g on 600 against Idle (control)', F1_BOT('g', 600), null], ['dg on 300, a pair', F1_BOT('dg', 300), F1_BOT('dg', 300)]] as const) {
+      const t0 = Date.now();
+      const o = await round.runRound([{ id: 'f', entries: ['A', 'B'], match: spec(mine(a), b === null ? IDLE : mine(b)) }], { play: runner.threadPlayer() });
+      const e = o.ends[0];
+      out({ case: 'f1', what, ms: Date.now() - t0, end: e.kind, plays: e.kind === 'result' ? e.plays : undefined, result: e.kind === 'result' && e.outcome.kind === 'replay' ? e.outcome.replay.result : undefined, stops: e.kind === 'void' ? e.stops.map((s) => s.reason) : undefined, rejected: [...o.rejected] });
+    }
   },
   async ac99g() {
     const r = await runner.threadPlayer()(spec({ name: 'A', source: G_BOT, house: null }, { name: 'B', source: G_BOT, house: null }));

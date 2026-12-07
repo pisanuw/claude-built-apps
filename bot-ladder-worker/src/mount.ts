@@ -127,9 +127,19 @@ export async function threadSelfTest(): Promise<SelfTestOutcome> {
   try {
     const r = await runThread((clock) => ({ kind: 'self-test', clock }), { rules: TIME_RULES });
     if ('stop' in r) return { ok: false, detail: `stopped: ${r.stop.reason}` };
-    return r.answer as SelfTestOutcome;
+    // R3b.F1-2 (D-93): the stored result says which clock the time bound reads on this host.
+    return { ...(r.answer as SelfTestOutcome), clock: r.watch.boundClock };
   } catch (e) {
     return { ok: false, detail: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** A request's path, or null when its address cannot be read (TR3b-1, D-99). */
+export function pathOf(url: string | undefined): string | null {
+  try {
+    return new URL(url ?? '/', 'http://hub').pathname;
+  } catch {
+    return null;
   }
 }
 
@@ -173,6 +183,7 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
       const r = await selfTest();
       health = { ok: true, sandbox: r.ok, checkedAt: new Date(clock.now()).toISOString() };
       if (!r.ok) log(`bot-ladder: the self-test failed (${r.detail}); the runner takes no round`);
+      else if (r.clock) log(`bot-ladder: the self-test passed; the time bound reads ${r.clock === 'cpu' ? "the thread's CPU time" : 'the wall clock'}`);
       return health;
     })();
     checking = run;
@@ -188,7 +199,8 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
   }, opts.selfTestEveryMs ?? SELF_TEST_EVERY_MS);
   timer.unref();
 
-  // Every throw in a route ends here as a 500, never as an unhandled rejection that would end the hub (R4.1-2).
+  // TR3b-1 (D-99; m4's D-113 brought down): no request ends the hub. Every route runs inside a try, and a failure is
+  // answered 500 and logged; the hub catches a rejection too.
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
       await route(req, res);
@@ -209,7 +221,9 @@ export async function startBotLadder(env: Record<string, string | undefined>, op
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...cors, ...extra });
       res.end(JSON.stringify(body));
     };
-    const pathname = new URL(req.url ?? '/', 'http://hub').pathname;
+    // An address that cannot be read (`//`, which names no host) is no route: 404 (TR3b-1).
+    const pathname = pathOf(req.url);
+    if (pathname === null) return json(404, { error: 'Not found.' });
     const allowed = 'access-control-allow-origin' in cors;
     if (pathname === '/api/health' && req.method === 'OPTIONS') {
       // The preflight's own headers only for an origin CORS allows: any other origin gets no CORS header (AC-47).

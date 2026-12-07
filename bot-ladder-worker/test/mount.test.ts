@@ -76,6 +76,29 @@ async function start(env: Record<string, string> = {}, ok = true, extra: Partial
 }
 
 describe('the mount', () => {
+  it('TR3b-1 (D-99): an address that cannot be read (//, which names no host) is answered 404, and a route that throws is answered 500; neither rejects', async () => {
+    const { m, lines } = await start();
+    const base = await serve(m);
+    const { request } = await import('node:http');
+    const raw = (path: string) => new Promise<number>((resolve, reject) => {
+      // Sent as written (fetch would normalize it), as curl --path-as-is sends it.
+      const u = new URL(base);
+      const r = request({ host: u.hostname, port: u.port, path, method: 'GET' }, (res) => { res.resume(); resolve(res.statusCode ?? 0); });
+      r.on('error', reject);
+      r.end();
+    });
+    for (const path of ['//', '//[', '//x']) expect(await raw(path), path).toBe(404);
+    expect((await fetch(`${base}/api/health`)).status).toBe(200);
+    // A route that throws (here the request's address cannot even be read): 500, logged, and the promise resolves.
+    const req = { headers: {}, get url(): string { throw new Error('unreadable'); }, method: 'GET' } as unknown as Parameters<BotLadder['handle']>[0];
+    const head: number[] = [];
+    let body = '';
+    const res = { headersSent: false, destroyed: false, writableEnded: false, writeHead: (st: number) => void head.push(st), end: (b: string) => void (body = b) } as unknown as Parameters<BotLadder['handle']>[1];
+    await expect(m.handle(req, res)).resolves.toBeUndefined();
+    expect(head).toEqual([500]);
+    expect(JSON.parse(body)).toEqual({ error: 'Something went wrong on the hub.' });
+    expect(lines.join('\n')).toMatch(/a request failed \(Error: unreadable\)/);
+  });
   it('AC-43: health is the stored self-test, { ok: true, sandbox: true }; the route never runs one', async () => {
     const { m, runs } = await start();
     const base = await serve(m);

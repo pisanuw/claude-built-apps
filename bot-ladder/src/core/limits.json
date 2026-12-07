@@ -16,6 +16,9 @@
     "charsPerDollarRef": 1,
     "charsPerGroupsObject": 8,
     "charsPerNamedGroup": 16,
+    "charsPerCapture": 2,
+    "charsPerIndices": 32,
+    "charsPerIndexPair": 16,
     "compile": {
       "property": 1800,
       "propertyCaseless": 8000,

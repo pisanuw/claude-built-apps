@@ -54,6 +54,20 @@ export const AC97_BOTS: [string, string, boolean][] = [
  */
 export const ROPE_HOLD = (reads: number) => `var n = 0, big = "a"; for (var k = 0; k < 22; k++) big = big + big; big.charCodeAt(0);\nfunction onTick() { for (var i = 0; i < ${reads}; i++) { var y = big + "y"; if (y < big) n++; } }`;
 
+/**
+ * CR-19's pairs (AC-97, R3b.3-1): an ordinary line on a text the bot builds, once a tick, every tick inside the fuel
+ * and under (iii)'s bound; two such bots hold each play to the backstop.
+ */
+export const CR19_PAIRS: [string, string][] = [
+  ['split(/\\s*,\\s*/) on 1,300 spaces', 'var t = " ".repeat(1300); t.charCodeAt(0);\nfunction onTick(view, api) { var p = t.split(/\\s*,\\s*/); if (p.length < 0) api.log(p[0]); }'],
+  ['split(/\\s*,\\s*/) on 1,800 spaces', 'var t = " ".repeat(1800); t.charCodeAt(0);\nfunction onTick(view, api) { var p = t.split(/\\s*,\\s*/); if (p.length < 0) api.log(p[0]); }'],
+  ['replace(/(?=x*)/g, "") on 1,600 x', 'var t = "x".repeat(1600); t.charCodeAt(0);\nfunction onTick(view, api) { var p = t.replace(/(?=x*)/g, ""); if (p.length < 0) api.log(p); }'],
+  ['replace(/(?=x*)/g, "") on 2,000 x', 'var t = "x".repeat(2000); t.charCodeAt(0);\nfunction onTick(view, api) { var p = t.replace(/(?=x*)/g, ""); if (p.length < 0) api.log(p); }'],
+];
+
+/** R3b.F1-1's whole bot (D-93): a global match with 30 capture groups, d or not, on L characters, once a tick. */
+export const F1_BOT = (flags: string, L: number) => `var X = "x".repeat(${L}), R = /${'()'.repeat(30)}x/${flags}; X.charCodeAt(0);\nfunction onTick(view, api) { X.match(R); }`;
+
 const UNIT = '{"id":12,"type":"worker","x":31,"y":17,"hp":40,"order":{"type":"mine","node":3}},';
 const text = (L: number) => JSON.stringify(UNIT.repeat(Math.ceil(L / UNIT.length)).slice(0, L).replace(/11|22|33|44|55|66|77|88|99|00/g, '12'));
 /** AC-99 (g)'s bot: two splits of 2,150 characters a tick, about 97% of its fuel (test/ac99g.test.ts). */

@@ -25,6 +25,8 @@ export interface Counted {
   sum: boolean;
   /** (iii): its tick or load ran past the bound. */
   bound: boolean;
+  /** (iv), CR-19: at the backstop, its own calls had used more than `sumCpuBoundMs` of its thread's CPU time (`sumWallBoundMs` of wall time on the fallback). */
+  cpuSum: boolean;
 }
 
 export interface Stop {
@@ -40,6 +42,8 @@ export interface Stop {
   runningCpuMs: number | null;
   /** What (iii)'s bound was read on in this play. */
   clock: BoundClock;
+  /** Each bot's own calls in its thread's CPU time, the running one too when it could be read (null on the wall clock). */
+  cpuMs: [number, number] | null;
   wallMs: number;
 }
 
@@ -51,6 +55,7 @@ export class Watch {
   private cpuStart = 0;
   private clock: BoundClock = 'cpu';
   private readonly sums: [number, number] = [0, 0];
+  private readonly cpuSums: [number, number] = [0, 0];
   /** The longest tick of each bot, in ms of wall time (AC-59 records it beside the CPU time, for information). */
   readonly longest: [number, number] = [0, 0];
   /** The longest tick of each bot, in ms of its thread's CPU time (AC-59, AC-99 (g), CR-17). */
@@ -63,6 +68,11 @@ export class Watch {
 
   start(now: number): void {
     this.started = now;
+  }
+
+  /** Each bot's own calls so far in its thread's CPU time (CR-19), finished calls only. */
+  get cpuCallMs(): [number, number] {
+    return [this.cpuSums[0], this.cpuSums[1]];
   }
 
   /** The clock (iii)'s bound is read on for this play (the runner sets 'wall' when the CPU time cannot be read). */
@@ -84,9 +94,10 @@ export class Watch {
   callEnded(side: Side, now: number, cpu: number): void {
     const ms = now - this.callStart;
     this.sums[side] += ms;
+    const cpuMs = cpu - this.cpuStart;
+    if (cpuMs >= 0) this.cpuSums[side] += cpuMs;
     if (this.kind === 'tick') {
       if (ms > this.longest[side]) this.longest[side] = ms;
-      const cpuMs = cpu - this.cpuStart;
       if (cpuMs > this.longestCpu[side]) this.longestCpu[side] = cpuMs;
     }
     this.running = null;
@@ -96,7 +107,9 @@ export class Watch {
    * The state as the thread's shared clock shows it (the runner's way; a stub play calls `callStarted` and
    * `callEnded` instead): the running call, if any, and the finished calls' sums and longest ticks.
    */
-  observe(running: Side | null, kind: CallKind, callStart: number, sums: [number, number], longest: [number, number], cpuStart: number, longestCpu: [number, number]): void {
+  observe(running: Side | null, kind: CallKind, callStart: number, sums: [number, number], longest: [number, number], cpuStart: number, longestCpu: [number, number], cpuSums: [number, number] = [0, 0]): void {
+    this.cpuSums[0] = cpuSums[0];
+    this.cpuSums[1] = cpuSums[1];
     this.running = running;
     this.kind = kind;
     this.callStart = callStart;
@@ -137,12 +150,15 @@ export class Watch {
     else if (now - this.started >= r.backstopMs) reason = 'backstop';
     if (reason === null) return null;
     const callMs = this.callMs(now);
+    // CR-19 (D-94): each bot's own CPU time, with the running call's when the host could read it.
+    const cpuOf = this.clock === 'cpu' ? (([0, 1] as const).map((side) => this.cpuSums[side] + (this.running === side && cpuMs !== null && cpuMs > 0 ? cpuMs : 0)) as [number, number]) : null;
     const counted = ([0, 1] as const).map((side) => ({
       single: this.running === side && elapsed > r.singleCallMs,
       sum: callMs[side] > r.sumMs,
       bound: reason !== 'backstop' && this.running === side,
+      cpuSum: reason === 'backstop' && (cpuOf === null ? callMs[side] > r.sumWallBoundMs : cpuOf[side] > r.sumCpuBoundMs),
     })) as [Counted, Counted];
-    return { reason, running: this.running, counted, callMs, runningMs: elapsed, runningCpuMs: cpuMs, clock: this.clock, wallMs: now - this.started };
+    return { reason, running: this.running, counted, callMs, runningMs: elapsed, runningCpuMs: cpuMs, clock: this.clock, cpuMs: cpuOf, wallMs: now - this.started };
   }
 
   /**

@@ -76,7 +76,9 @@ describe('RM3a.R3-1: a property of strings with v is charged at each place it is
     });
   }
   it('the nearest cases: one test of a short name, an emoji class without v (a class of code points), and \\q strings stay cheap', async () => {
-    expect((await ticks('var re = /\\p{RGI_Emoji}/v; re.test("");\nfunction onTick() { re.test("ok"); }'))[0].status).toBe('ok');
+    // TR3b-2 (D-99): the place at the text's end is charged too, so a test of one character ("o", two places) is the
+    // nearest case that fits a tick; "ok" (three places, about 2 units of native work by the Reviewer's 150-call row, about 39 us a place) does not.
+    expect((await ticks('var re = /\\p{RGI_Emoji}/v; re.test("");\nfunction onTick() { re.test("o"); }'))[0].status).toBe('ok');
     expect((await ticks('var t = "\\u{1F600}".repeat(500), re = /\\p{Emoji}/gu; re.test("");\nfunction onTick() { t.match(re); }'))[0].status).toBe('ok');
     expect((await ticks('var t = "a".repeat(500), re = /[\\q{abc|def}]/v; re.test("");\nfunction onTick() { re.test(t); }'))[0].status).toBe('ok');
   });
