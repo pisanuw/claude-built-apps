@@ -1,6 +1,6 @@
 /** The hub's database client (db.ts): the size cap on every answer before it is parsed, errors, and AC-88's cap. */
 import { describe, expect, it } from 'vitest';
-import { createDb, DbError, MAX_ANSWER_BYTES, readCapped, REPLAY_CAP_BYTES, SCHEMA, type MatchRecord } from '../src/db.ts';
+import { createDb, DbError, isTooLargeMark, MAX_ANSWER_BYTES, readCapped, REPLAY_CAP_BYTES, replayToSend, SCHEMA, tooLargeMark, type MatchRecord } from '../src/db.ts';
 import { botOf, readEntries } from '../src/ladder.ts';
 
 /** A body sent in chunks with no length, so the cap is met while reading. */
@@ -67,20 +67,42 @@ describe('the database client', () => {
     await expect(db.dueLadders('k')).rejects.toMatchObject({ status: 401 });
   });
 
-  it('AC-88: sends a replay of up to 100 KB, and none for one over (the match keeps its result)', async () => {
+  it('AC-88 (CR-20): sends a replay of up to 100 KB, and for one over it the mark with its size, never the replay (the match keeps its result)', async () => {
     const bodies: Record<string, unknown>[] = [];
     const db = createDb({ url: 'https://db.example', anonKey: 'anon', fetch: (async (_u: string, init: RequestInit) => {
       bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
       return new Response('"stored"');
     }) as unknown as typeof fetch });
     const rec = (replay: unknown): MatchRecord => ({ round: 'r', aVersion: 'a', bVersion: 'b', mapId: 'open-field', seed: 1, aSideFirst: true, winner: 'a', ticks: 9, forfeit: null, replay });
-    const sized = (n: number) => ({ pad: 'x'.repeat(n - '{"pad":""}'.length) });
+    const sized = (n: number, ch = 'x') => ({ pad: ch.repeat(n - '{"pad":""}'.length) });
     expect(JSON.stringify(sized(REPLAY_CAP_BYTES)).length).toBe(REPLAY_CAP_BYTES);
+    // The nearest case the old code got right: exactly the cap is sent as the replay.
     expect(await db.recordMatch('k', rec(sized(REPLAY_CAP_BYTES)))).toBe('stored');
     await db.recordMatch('k', rec(sized(REPLAY_CAP_BYTES + 1)));
     await db.recordMatch('k', rec(null));
-    expect(bodies.map((b) => (b.p_replay === null ? null : JSON.stringify(b.p_replay).length))).toEqual([REPLAY_CAP_BYTES, null, null]);
+    expect(JSON.stringify(bodies[0].p_replay).length).toBe(REPLAY_CAP_BYTES);
+    expect(bodies[1].p_replay).toEqual({ tooLarge: true, bytes: REPLAY_CAP_BYTES + 1 });
+    expect(bodies[2].p_replay).toBeNull();
     expect(bodies[1]).toMatchObject({ p_winner: 'a', p_ticks: 9, p_seed: 1, p_a_side_first: true, p_map: 'open-field' });
+    // Another form: the cap is in bytes, not characters. 'é' is two bytes, so the text is under the cap in length and
+    // over it in bytes, and its mark gives the bytes.
+    const wide = sized(REPLAY_CAP_BYTES - 10, 'é');
+    expect(JSON.stringify(wide).length).toBeLessThan(REPLAY_CAP_BYTES);
+    await db.recordMatch('k', rec(wide));
+    expect(bodies[3].p_replay).toEqual({ tooLarge: true, bytes: Buffer.byteLength(JSON.stringify(wide)) });
+    expect(JSON.stringify(bodies[3]).length).toBeLessThan(400);
+  });
+
+  it('CR-20: the mark is told from a replay by its two keys only', () => {
+    expect(replayToSend(undefined)).toBeNull();
+    expect(isTooLargeMark(tooLargeMark(REPLAY_CAP_BYTES + 1))).toBe(true);
+    expect(isTooLargeMark({ tooLarge: true, bytes: REPLAY_CAP_BYTES })).toBe(false);
+    expect(isTooLargeMark({ tooLarge: true, bytes: 2.5e5 + 0.5 })).toBe(false);
+    expect(isTooLargeMark({ tooLarge: 'yes', bytes: 2e5 })).toBe(false);
+    expect(isTooLargeMark({ tooLarge: true, bytes: 2e5, v: 1 })).toBe(false);
+    expect(isTooLargeMark({ v: 1, ticks: [], result: {} })).toBe(false);
+    expect(isTooLargeMark([true, 2e5])).toBe(false);
+    expect(isTooLargeMark(null)).toBe(false);
   });
 
   it('checks the entries a round starts with, and finds each entry\'s bot (an unknown house key has none)', () => {

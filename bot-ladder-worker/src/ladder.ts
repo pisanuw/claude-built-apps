@@ -4,7 +4,8 @@
  *
  * - `start_round_with_key` gives the round id and the entries; the plan (plan.ts) comes from them.
  * - Each match with a result is recorded at once with `record_match_with_key`, which is also the round's heartbeat
- *   (AC-55); a replay over 100 KB goes as none, and the match keeps its result (AC-88).
+ *   (AC-55); a replay over 100 KB goes as the mark that says so, with its size (AC-88, CR-20), and the match keeps
+ *   its result.
  * - A void match is not recorded (AC-46); a time rejection comes from round.ts.
  * - An entry that forfeited every match it played in the round is rejected with the reason (AC-52).
  * - The ratings: Elo over the round's results in the plan's order (D-102); the games of a rejected entry move no

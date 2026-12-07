@@ -10,8 +10,40 @@ export const SCHEMA = 'app_bot_ladder';
 /** The largest answer read: `start_round_with_key` returns up to 19 sources of at most 64 KB each (about 1.3 MB). */
 export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 export const CALL_TIMEOUT_MS = 20_000;
-/** A replay above this is sent as none (AC-88): the database would keep the match and drop the replay anyway. */
+/**
+ * A replay above this is not sent (AC-88): the database would keep the match and drop the replay anyway. In its
+ * place the hub sends the mark below (CR-20, D-126).
+ */
 export const REPLAY_CAP_BYTES = 102_400;
+
+/**
+ * What the hub stores in place of a replay over the cap (AC-88, CR-20, D-126): that it was too large, and its size in
+ * bytes as JSON text. It goes where the replay would (`replays.replay`, through `record_match_with_key`'s `p_replay`;
+ * no new migration), so `match_replay` returns it, and AC-56's retention removes it as it removes a replay. A replay
+ * always has `v` and `ticks`, which the mark never has.
+ */
+export interface TooLargeMark {
+  tooLarge: true;
+  bytes: number;
+}
+
+export function tooLargeMark(bytes: number): TooLargeMark {
+  return { tooLarge: true, bytes };
+}
+
+/** Whether a stored replay is the hub's mark (for M5's page, AC-61): exactly the mark's two keys. */
+export function isTooLargeMark(v: unknown): v is TooLargeMark {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  return Object.keys(o).length === 2 && o.tooLarge === true && Number.isSafeInteger(o.bytes) && (o.bytes as number) > REPLAY_CAP_BYTES;
+}
+
+/** The replay as sent: itself up to the cap, the mark with its size above it, none for none. */
+export function replayToSend(replay: unknown): unknown {
+  if (replay === null || replay === undefined) return null;
+  const bytes = Buffer.byteLength(JSON.stringify(replay));
+  return bytes <= REPLAY_CAP_BYTES ? replay : tooLargeMark(bytes);
+}
 
 export interface DbConfig {
   url: string;
@@ -67,7 +99,7 @@ export interface MatchRecord {
   winner: 'a' | 'b' | 'draw';
   ticks: number;
   forfeit: 'a' | 'b' | 'both' | null;
-  /** The replay, or null for none. */
+  /** The replay, or null for none; one over the cap is sent as its mark (CR-20). */
   replay: unknown;
 }
 
@@ -147,7 +179,7 @@ export function createDb(cfg: DbConfig): Db {
       return { round_id: v.round_id, entries: asList(v.entries, 'start_round_with_key') };
     },
     async recordMatch(key, m) {
-      const replay = m.replay !== null && Buffer.byteLength(JSON.stringify(m.replay)) <= REPLAY_CAP_BYTES ? m.replay : null;
+      const replay = replayToSend(m.replay);
       const v = await call('record_match_with_key', {
         p_key: key,
         p_round: m.round,

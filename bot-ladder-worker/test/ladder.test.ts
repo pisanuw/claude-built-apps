@@ -8,7 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PgRest, tokenFor } from '../../bot-ladder/test/pglite-rest.ts';
 import { rateRound, storedRating, type RatedGame } from '../../bot-ladder/src/core/index.ts';
-import { createDb, DbError, type Db } from '../src/db.ts';
+import { createDb, DbError, isTooLargeMark, REPLAY_CAP_BYTES, type Db } from '../src/db.ts';
 import { forfeitReason, recordOf, runLadderRound, type RoundProgress } from '../src/ladder.ts';
 import { planRound, type PlannedMatch } from '../src/plan.ts';
 import { TIME_LIMIT_REASON } from '../src/limits.ts';
@@ -263,7 +263,8 @@ describe('a ladder round on the real schema', () => {
 
   it('R4.2-4 (2): an answer of duplicate does not move the heartbeat (the database\'s did not move); stored and stored without replay do', async () => {
     const ladder = await classLadder();
-    await enter(ladder, 'function onTick() {} // strength 5 // big replay');
+    // Its matches as side B do not load, so they are stored with no replay (a big replay is now stored as its mark, CR-20).
+    await enter(ladder, 'function onTick() {} // strength 5 // no load as b');
     let n = 0;
     const flaky: Db = {
       ...db,
@@ -284,8 +285,8 @@ describe('a ladder round on the real schema', () => {
     expect(p.status).toBe('done');
     // The case named: match 2 is asked with the start's heartbeat (1), not a new one.
     expect(beats.slice(0, 3)).toEqual([1, 1, 2]);
-    // Another form: the big replays' matches ("stored without replay") move it like any stored one.
-    expect(said.filter((l) => /stored without replay/.test(l)).length).toBeGreaterThanOrEqual(17);
+    // Another form: the matches with no replay ("stored without replay") move it like any stored one.
+    expect(said.filter((l) => /stored without replay/.test(l)).length).toBeGreaterThanOrEqual(8);
     expect(new Set(beats).size).toBe(35);
   });
 
@@ -361,16 +362,22 @@ describe('a ladder round on the real schema', () => {
     expect(player.plays.length).toBe(36 + 1);
   });
 
-  it('AC-88: a match whose replay is over 100 KB is recorded with its result and no replay, and the round goes on', async () => {
+  it('AC-88 (CR-20): a match whose replay is over 100 KB is recorded with its result and, in place of the replay, the mark with its size; the round goes on', async () => {
     const ladder = await classLadder();
     const big = await enter(ladder, 'function onTick() {} // big replay // strength 4');
     const p = progress(ladder);
     await runLadderRound(p, deps());
     expect(p.status).toBe('done');
-    const rows = await sql<{ has: boolean; winner: string }>(`select exists (select 1 from ${S}.replays r where r.match_id = m.id) as has, m.winner from ${S}.matches m join ${S}.entries e on e.version_id in (m.a_version_id, m.b_version_id) where e.id = $1 and m.round_id = $2`, [big, p.roundId]);
+    const rows = await sql<{ replay: Record<string, unknown> | null; winner: string }>(`select (select r.replay from ${S}.replays r where r.match_id = m.id) as replay, m.winner from ${S}.matches m join ${S}.entries e on e.version_id in (m.a_version_id, m.b_version_id) where e.id = $1 and m.round_id = $2`, [big, p.roundId]);
     expect(rows).toHaveLength(18);
-    expect(rows.every((r) => !r.has)).toBe(true);
-    expect((await sql(`select 1 from ${S}.replays r join ${S}.matches m on m.id = r.match_id where m.round_id = $1`, [p.roundId])).length).toBe(36 - 18);
+    for (const r of rows) {
+      expect(isTooLargeMark(r.replay)).toBe(true);
+      expect(r.replay!.bytes as number).toBeGreaterThan(REPLAY_CAP_BYTES);
+    }
+    // The nearest case: the other 18 matches keep their replays, which are not marks.
+    const others = await sql<{ replay: Record<string, unknown> }>(`select r.replay from ${S}.replays r join ${S}.matches m on m.id = r.match_id where m.round_id = $1`, [p.roundId]);
+    expect(others).toHaveLength(36);
+    expect(others.filter((r) => !isTooLargeMark(r.replay) && r.replay.v === 1)).toHaveLength(18);
     expect((await entries(ladder)).find((e) => e.id === big)).toMatchObject({ status: 'active', wins: 18 });
   });
 
