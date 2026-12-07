@@ -242,11 +242,15 @@ export class DriverRunner implements Runner {
 
   private async cleanupNow(decide: boolean): Promise<Cleanup> {
     const c = this.o.cleanup ? await this.o.cleanup({ sweep: decide }) : await this.stopAndSweep(decide);
-    if (c.clear === false && decide && !this.failedClosed) {
-      this.failedClosed = true;
-      this.failedCause = c.alive === false ? 'kill-helper-failed' : 'job-user-alive';
-    }
+    if (c.clear === false && decide) this.failClosed(c.alive === false ? 'kill-helper-failed' : 'job-user-alive');
     return c;
+  }
+
+  /** No job runs again in this process; the first cause is kept (R2.1-2, R2.F-1). */
+  private failClosed(cause: 'job-user-alive' | 'kill-helper-failed'): void {
+    if (this.failedClosed) return;
+    this.failedClosed = true;
+    this.failedCause = cause;
   }
 
   /** The check before a job: every process of the job user stopped, or the runner fails closed (R2.1-2, R2.2-2). */
@@ -371,9 +375,10 @@ export class DriverRunner implements Runner {
         periodMs: this.limits.sampleMs,
         cgroup: findCgroup(cfg.cgroupDir),
         read: this.o.read,
+        // The kill first: a log line that throws must not leave the job running over its limit.
         onKill: (why: Kill, at) => {
-          this.o.log.log('job-killed', { job: req.id, reason: why, jobMB: Math.round(at.job / 2 ** 20), containerMB: at.container === null ? undefined : Math.round(at.container / 2 ** 20) });
           killAll(why);
+          this.o.log.log('job-killed', { job: req.id, reason: why, jobMB: Math.round(at.job / 2 ** 20), containerMB: at.container === null ? undefined : Math.round(at.container / 2 ** 20) });
         },
       });
       monitor.start();
@@ -405,12 +410,21 @@ export class DriverRunner implements Runner {
         clearTimeout(timer);
         req.signal?.removeEventListener('abort', onAbort);
         this.cleanup()
-          .then((c) => {
-            if (c.killed || c.removed) this.o.log.log('cleanup', { job: req.id, killed: c.killed, removed: c.removed });
-            if (c.clear === false) this.o.log.log('job-user-alive', { job: req.id });
-            settle(c.clear !== false);
-          })
-          // A clean-up that failed proves nothing: the job ends as not clean (its folder is kept), never unhandled.
+          .then(
+            (c) => {
+              if (c.killed || c.removed) this.o.log.log('cleanup', { job: req.id, killed: c.killed, removed: c.removed });
+              if (c.clear === false) this.o.log.log('job-user-alive', { job: req.id });
+              settle(c.clear !== false);
+            },
+            () => {
+              // A clean-up that failed proves nothing: the job ends as not clean (its folder is kept), and the runner
+              // fails closed, as when the in-uid kill proved nothing (R2.F-1), so the sweep never deletes as root
+              // where a process of the job user may still be alive (R2.1-2).
+              this.failClosed('kill-helper-failed');
+              settle(false);
+            },
+          )
+          // Never unhandled: a throw above ends the job as not clean.
           .catch(() => settle(false));
       };
       const settle = (clean: boolean) => {

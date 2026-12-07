@@ -4,7 +4,7 @@
  * capture itself runs in the image tests.
  */
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -344,6 +344,26 @@ describe('sign-in and origins (AC-16)', () => {
     const m = await mount();
     expect((await m.call('/api/nope', { token: 'token-of-person-a' })).status).toBe(404);
     expect((await m.call('/api/jobs', { method: 'GET', token: 'token-of-person-a' })).status).toBe(405);
+  });
+
+  it('answers 404, not an internal error, for a target that is not a URL path', async () => {
+    const m = await mount();
+    const port = Number(new URL((await m.call('/api/health')).url).port);
+    // By raw socket: fetch would turn a backslash into a slash.
+    const raw = (target: string) =>
+      new Promise<string>((done) => {
+        let got = '';
+        const sock = connect(port, '127.0.0.1', () => sock.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+        sock.on('data', (d) => (got += String(d)));
+        sock.on('close', () => done(got));
+      });
+    for (const target of ['/\\', '//']) {
+      const answer = await raw(target);
+      expect(answer, target).toMatch(/^HTTP\/1\.1 404 /);
+      expect(answer).toContain('"error":"Not found."');
+    }
+    const requests = m.lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'request');
+    expect(requests.slice(-2).map((l) => [l.code, l.reason])).toEqual([[404, 'not-found'], [404, 'not-found']]);
   });
 });
 
