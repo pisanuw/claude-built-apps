@@ -29,7 +29,8 @@ health check Render probes. The checker's own health route is
 is mounted with `hub.use('/<name>', app)`; the hub adds a root index, a root
 health check, and a `301` from `/<name>` to `/<name>/` so the mounted page's
 relative fetch paths resolve. mult-streak is consumed as a
-`file:../mult-streak` dependency and its idle-email sweep is armed by
+`file:../mult-streak` dependency and its idle-digest sweep (one email at most
+every 15 minutes, the start counting as one) is armed by
 `startBackgroundJobs()`.
 
 ## The Docker image

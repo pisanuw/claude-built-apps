@@ -797,3 +797,6 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-07 [code] heard-as-check-worker: a failed clean-up closes the runner; a memory sample or kill that throws is tried again; a log line cannot keep the lock; a non-URL path answers 404.
 2026-12-07 [code] mult-streak, mult-streak-edge: a request no longer waits for its idle emails, whose failure cannot reach it, and two sweeps at once send one email for one player.
 2026-12-07 [code] mult-streak, mult-streak-edge: the per-player idle email is a digest, at most one every 15 minutes, of players who answered and then stopped; only the background sweep sends.
+2026-12-07 [code] mult-streak, mult-streak-edge: a digest keeps a player who played again while it was sent, is written to the file at once, and the start counts as one; bad compression is a 400.
+2026-12-07 [code] mult-streak, mult-streak-edge: over the store's cap the visitors who never answered go before the players, and players past the day are not loaded from the file.
+2026-12-07 [code] tagging-doctor-worker, heard-as-check-worker: the logger cannot throw, so no log line can keep the hub's lock or leave a job running or unforgotten.
