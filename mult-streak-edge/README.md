@@ -16,15 +16,18 @@ player out for 24 hours. Players are anonymous, identified by a signed cookie,
 and **all game state (streak, lockout) lives in that cookie**, so the game and
 the lockout work exactly as on Render.
 
-The one real difference is the **"player stopped" email**. That feature needs
-the server to remember each player's last activity, which means persistent
-server-side storage. Netlify Functions have no shared disk between invocations,
-so the file-based store cannot reliably retain that data here. As a result:
+The one real difference is the **"players stopped" digest** (at most one email
+every 15 minutes listing the players who answered and then went idle; see
+[`../mult-streak`](../mult-streak)). That feature needs the server to remember
+each player's last activity, which means persistent server-side storage, and a
+background sweep to send it: a request never sends. Netlify Functions have no
+shared disk between invocations and no long-running process. As a result:
 
 - The game and 24h lockout: **fully working** on Netlify.
-- The idle-notification email: **not dependable** on Netlify. For the email,
-  use the Render deployment ([`../mult-streak`](../mult-streak)), which has a
-  warm instance and a background sweep.
+- The digest: **not sent** from Netlify. For the email, use the Render
+  deployment ([`../mult-streak`](../mult-streak)), which has a warm instance and
+  the background sweep. Run locally (`npm run dev`), this package has the same
+  sweep.
 
 This split is a direct consequence of choosing a file store over a database;
 both deployments are otherwise the same code.
