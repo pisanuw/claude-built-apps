@@ -90,6 +90,20 @@ describe('the stand-in (no checker)', () => {
     expect(pre.status).toBe(204);
     expect(pre.headers['access-control-allow-methods']).toContain('POST');
   });
+
+  it('a path that does not parse as a URL gets the 503 with CORS, not a throw; health still parses', () => {
+    const call = (url: string) => {
+      const res = { writeHead: vi.fn(), end: vi.fn() };
+      standIn({ url, method: 'GET', headers: { origin: APP_ORIGIN } } as never, res as never);
+      return res.writeHead.mock.calls[0] as [number, Record<string, string>];
+    };
+    for (const url of ['/\\', '//', '/\\x']) {
+      const [status, headers] = call(url);
+      expect(status, url).toBe(503);
+      expect(headers['access-control-allow-origin']).toBe(APP_ORIGIN);
+    }
+    expect(call('/api/health?x=1')[0]).toBe(200);
+  });
 });
 
 describe('the hub with the real checker mounted (TeX not run: its self-test fails here, AC-82 c)', () => {

@@ -1,6 +1,10 @@
 import { loadCapture } from './capture.js';
 import { loadChecker } from './checker.js';
 import { checkerQueue, createHub, HeavyJobs } from './hub.js';
+import { keepServingOnRejection, startOrExit } from './process.js';
+
+// A rejection nobody handled is logged and the hub goes on serving (process.ts).
+keepServingOnRejection();
 
 async function main(): Promise<void> {
   const port = Number(process.env.PORT ?? 3000);
@@ -24,4 +28,4 @@ async function main(): Promise<void> {
   server.headersTimeout = 75_000;
 }
 
-void main();
+void startOrExit(main);
