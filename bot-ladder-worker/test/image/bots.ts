@@ -58,3 +58,23 @@ const UNIT = '{"id":12,"type":"worker","x":31,"y":17,"hp":40,"order":{"type":"mi
 const text = (L: number) => JSON.stringify(UNIT.repeat(Math.ceil(L / UNIT.length)).slice(0, L).replace(/11|22|33|44|55|66|77|88|99|00/g, '12'));
 /** AC-99 (g)'s bot: two splits of 2,150 characters a tick, about 97% of its fuel (test/ac99g.test.ts). */
 export const G_BOT = `var t = ${text(2150)}; t.charCodeAt(0);\nfunction onTick(view, api) { var n = 0; for (var i = 0; i < 2; i++) n += t.split(/,/).length; if (n < 0) api.log(n); }`;
+
+/**
+ * The spammer fixture of AC-6 (bot-ladder/test/fixtures/spammer.ts, which the image does not take), for CR-21's round
+ * sample: every command the rules accept on every tick, so its replays are the largest legal ones (up to about 760 KB
+ * against itself). image-checks.test.ts holds it equal to the fixture.
+ */
+export const SPAMMER = `
+var flip = 0;
+function onTick(view, api) {
+  flip = 1 - flip;
+  for (var i = 0; i < view.buildings.length; i++) {
+    var b = view.buildings[i];
+    if (b.done && !b.training) api.train(b.id, b.type === 'base' ? 'worker' : 'marine');
+  }
+  for (var j = 0; j < view.units.length; j++) {
+    var u = view.units[j];
+    api.move(u.id, (u.x + (flip ? 1 : 30)) % 32, (u.y + (flip ? 30 : 1)) % 24);
+  }
+}
+`;

@@ -2,9 +2,11 @@
  * The mount in the hub's image at 0.5 CPU and 512 MB (Bot Ladder CR-16, AC-48): AC-41's allow-list and host probe,
  * AC-40's hostile and memory bots with R1.F1-1's, AC-89's three bots within 12 seconds, AC-97's kinds and AC-46
  * (iii)'s forms with the hub's own 100 ms bound of CPU time (CR-17), AC-42's R1.F1-1 runs, AC-99 (g)'s pair, and (M4) AC-59's
- * sample with the worst legal matches of R3b.1-6 (3). Each suite runs in a container of its own
- * (harness.ts); the numbers it prints go to build/DECISIONS.md.
+ * sample with the worst legal matches of R3b.1-6 (3) and CR-21's round with large replays. Each suite runs in a
+ * container of its own (harness.ts), with the hub's env from target.yml; the numbers it prints go to
+ * build/DECISIONS.md. CR-21's round waits 2 s after each match's end to read the memory, as AC-59 asks (D-128).
  */
+import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { runProbe } from './harness.ts';
 
@@ -159,6 +161,38 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
     // against its 30 MB, the highest during the 40-unit worst matches (D-109, for Manager).
     expect(mem.highestReleaseOverIdleMb).not.toBeNull();
   }, 1_300_000);
+
+  it('AC-59 (CR-21): a round of 60 matches with large replays (42 with the spammer fixture) through runLadderRound, with the hub\'s target.yml env: no growth (the mean of the last 10 readings at most 10 MB above readings 11 to 20) and the highest reading at most 40 MB above readings 11 to 20, at each release of the lock and 2 s after each match\'s end; each replay over 100 KB sent as its mark', async () => {
+    type R = { mb: number; anonMb: number; heapMb: number };
+    const { lines, ms } = await runProbe('round', { timeoutMs: 2_400_000 });
+    show('round', lines as Line[], ms);
+    // Every reading in full, for the record (build/m4-memory/), when ROUND_OUT names a file.
+    if (process.env.ROUND_OUT) writeFileSync(process.env.ROUND_OUT, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    expect(lines.find((l) => l.case === 'round-self-test')).toMatchObject({ ok: true });
+    const matches = lines.filter((l) => l.case === 'round-match') as (Line & { spammer: boolean; replayBytes: number; mark: number | null; ms: number; ticks: number })[];
+    const end = lines.find((l) => l.case === 'round-end') as Line & { status: string; done: number; total: number; idle: R[]; releases: R[]; after2s: R[]; arena: string | null };
+    expect(end).toMatchObject({ status: 'done', done: 60, total: 60 });
+    expect(end.arena).toBe(process.env.HUB_ENV_LEAVE_OUT?.includes('MALLOC_ARENA_MAX') ? null : '2');
+    expect(matches).toHaveLength(60);
+    expect(matches.filter((m) => m.spammer).length).toBeGreaterThanOrEqual(24);
+    // AC-88 (CR-20) in the image: what the hub sends for a replay is at most 100 KB, the mark for every larger one.
+    for (const m of matches) expect(m.replayBytes).toBeLessThanOrEqual(102_400);
+    expect(matches.filter((m) => m.mark !== null).length).toBeGreaterThanOrEqual(24);
+    for (const m of matches.filter((x) => x.mark !== null)) expect(m.mark!).toBeGreaterThan(102_400);
+    const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+    const idle = mean(end.idle.map((r) => r.mb));
+    for (const [series, rs] of [['at each release', end.releases], ['2 s after each end', end.after2s]] as const) {
+      expect(rs, series).toHaveLength(60);
+      const mb = rs.map((r) => r.mb);
+      const plateau = mean(mb.slice(10, 20));
+      const growth = mean(mb.slice(-10)) - plateau;
+      const high = Math.max(...mb) - plateau;
+      const anon = rs.map((r) => r.anonMb);
+      console.log(`CR-21 ${series}: readings 11-20 ${plateau.toFixed(1)} MB; last 10 ${(growth >= 0 ? '+' : '') + growth.toFixed(1)} MB; highest ${(high >= 0 ? '+' : '') + high.toFixed(1)} MB above 11-20; idle ${end.idle.map((r) => r.mb).join(', ')} MB, highest ${(Math.max(...mb) - idle).toFixed(1)} MB above the idle mean (the option's bound, 40, for information); anonymous: 11-20 ${mean(anon.slice(10, 20)).toFixed(1)}, last 10 ${mean(anon.slice(-10)).toFixed(1)}, highest ${Math.max(...anon).toFixed(1)}; arena ${end.arena}`);
+      expect(growth, series).toBeLessThanOrEqual(10);
+      expect(high, series).toBeLessThanOrEqual(40);
+    }
+  }, 2_500_000);
 
   it('AC-99 (g): the pair at 97% of its fuel on split(/,/) plays 3,000 ticks to a result inside the backstop, neither rejected under AC-46 (ii) or (iii), and no tick over 25 ms of its thread\'s CPU time', async () => {
     type G = Line & { wallMs: number; callMs: number[]; longestTickMs: number[]; longestTickCpuMs: number[] | null; sumMs: number; backstopMs: number };
