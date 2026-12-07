@@ -96,14 +96,19 @@ export function errorPlace(e: unknown): string | null {
 /** The body parser's error types (body-parser, raw-body): a body this app could not read, the client's fault. */
 const BODY_ERROR = /^(?:entity\.(?:parse\.failed|too\.large|verify\.failed)|(?:encoding|charset)\.unsupported|request\.(?:aborted|size\.invalid))$/;
 
+/** zlib's error codes: a body sent as gzip or deflate that is not. The body parser passes zlib's error on with no type. */
+const ZLIB_CODE = /^Z_[A-Z_]{1,30}$/;
+
 /**
- * The 4xx status the body parser gave its error (a body too large, or not JSON), else null. Only the body parser's
- * errors: a route's error with a status of its own is the server's failure, answered 500 and logged.
+ * The 4xx status the body parser gave its error (a body too large, not JSON, or not the compression it says), else
+ * null. Only the body parser's errors: a route's error with a status of its own is the server's failure, answered
+ * 500 and logged.
  */
 function clientStatus(e: unknown): number | null {
   try {
-    const { status, type } = (e ?? {}) as { status?: unknown; type?: unknown };
-    if (typeof type !== 'string' || !BODY_ERROR.test(type)) return null;
+    const { status, type, code } = (e ?? {}) as { status?: unknown; type?: unknown; code?: unknown };
+    const parsers = typeof type === 'string' ? BODY_ERROR.test(type) : typeof code === 'string' && ZLIB_CODE.test(code);
+    if (!parsers) return null;
     return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 500 ? status : null;
   } catch {
     return null;
