@@ -22,6 +22,23 @@ test('footer links the projects page and email, naming the app in the subject', 
   assert.ok(html.includes('Want something like this for your own work?'));
 });
 
+test('"More apps" links hintwise.org (owner, 7 Dec 2026; studio.hintwise.org now answers 301 there)', () => {
+  assert.equal(PROJECTS_URL, 'https://hintwise.org/');
+  assert.equal(PROJECTS_LABEL, 'hintwise.org');
+  const html = footerHtml('app');
+  assert.ok(html.includes('More apps: <a href="https://hintwise.org/">hintwise.org</a></p>'));
+  assert.ok(!html.includes('studio.hintwise.org'));
+});
+
+test('footerHtml takes another "More apps" link and changes nothing else', () => {
+  const other = footerHtml('app', { projectsUrl: 'https://studio.hintwise.org/', projectsLabel: 'studio.hintwise.org' });
+  assert.equal(
+    other,
+    footerHtml('app').replace('<a href="https://hintwise.org/">hintwise.org</a>', '<a href="https://studio.hintwise.org/">studio.hintwise.org</a>'),
+  );
+  assert.equal(footerHtml('app', {}), footerHtml('app'));
+});
+
 test('footer shows the HintWise icon above the text, decorative and self-coloured', () => {
   const html = footerHtml('app');
   assert.ok(html.includes(`<aside aria-label="About the builder">${LOGO_SVG}<p>`));

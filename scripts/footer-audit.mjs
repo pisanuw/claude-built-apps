@@ -8,7 +8,12 @@
  *   node scripts/footer-audit.mjs --json   # one JSON array
  *
  * Statuses:
- *   current    the footer is byte-identical to footerHtml(app)
+ *   current    the footer is byte-identical to footerHtml(app), or to
+ *              footerHtml(app) with the old "More apps" link
+ *              (OLD_PROJECTS_LINK, studio.hintwise.org, which answers 301 to
+ *              hintwise.org): the owner, 7 Dec 2026, "7dec18:46 yes all",
+ *              moved the link to hintwise.org with no app redeployed for it,
+ *              so each app picks the new link up at its next deploy
  *   stale      a footer from before the logo (11 Nov 2026): the app needs a deploy
  *   differs    a footer with the logo, but other bytes differ (an older text,
  *              another app name, or a build that minified its style)
@@ -44,6 +49,9 @@ export const OWN_REPO_APPS = Object.freeze([
 ]);
 
 const NEEDS_ATTENTION = new Set(['stale', 'differs', 'duplicate', 'missing', 'error']);
+
+/** The footer's "More apps" link until 7 Dec 2026: a footer with it still counts as current. */
+export const OLD_PROJECTS_LINK = Object.freeze({ projectsUrl: 'https://studio.hintwise.org/', projectsLabel: 'studio.hintwise.org' });
 
 /** Every app in this repository with a deploy/target.yml: { app, dir, host, footerOff, provider }. */
 export function repoTargets(root = REPO) {
@@ -81,12 +89,12 @@ export function footersIn(html) {
     .map((rest) => '<site-footer' + rest.slice(0, rest.indexOf(end) + end.length));
 }
 
-/** The status of one page's footer against footerHtml(app). */
+/** The status of one page's footer against footerHtml(app), with today's or the old "More apps" link. */
 export function classify(html, app, { footerOff = false } = {}) {
   const found = footersIn(html);
   if (found.length === 0) return footerOff ? 'off' : 'missing';
   if (found.length > 1) return 'duplicate';
-  if (found[0] === footerHtml(app)) return 'current';
+  if (found[0] === footerHtml(app) || found[0] === footerHtml(app, OLD_PROJECTS_LINK)) return 'current';
   return found[0].includes('class="mark"') ? 'differs' : 'stale';
 }
 

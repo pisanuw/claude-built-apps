@@ -783,3 +783,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-06 [code] Platform favicon: favicon-link.html percent-encodes the spaces in its data: address so the HTML validator accepts it (same icon); the new-app guide says to encode own icons too.
 
 2026-12-07 [code] backend-hub: a malformed request could end the hub process; fixed in mult-streak and mult-streak-edge (JSON 500 and a kind-only log line for any route error). The hub logs a rejection nobody handled and goes on serving, and a failed start exits 1; the mount guard cannot throw in its own failure path, says what it did and where, and drops staged headers; the checker's and the capture's background work and timers cannot end the process (#53).
+2026-12-07 [code] Footer: "More apps" links hintwise.org (owner, 7 Dec; studio.hintwise.org 301s there). footer-audit counts the old link as current, so no app redeploys for it.
