@@ -197,7 +197,7 @@ export function findBigIntLiteral(source: string): number | null {
  */
 export function bootstrap(seed: number, side: number, limits: SandboxLimits): string {
   const apiMethods = API_NAMES.filter((n) => n !== 'random' && n !== 'log')
-    .map((n) => `${n}: function () { var c = [${JSON.stringify(n)}]; for (var i = 0; i < arguments.length && i < 4; i++) c[c.length] = arg(arguments[i]); out[out.length] = c; }`)
+    .map((n) => `${n}: function () { var c = objCreate(null), k = 0; c[k++] = ${JSON.stringify(n)}; for (var i = 0; i < arguments.length && i < 4; i++) c[k++] = arg(arguments[i]); c.n = k; out[nOut++] = c; }`)
     .join(',\n      ');
   return `(function () {
   'use strict';
@@ -476,6 +476,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   var symSpecies = Symbol.species, speciesGetter = gd({ get x() { return this; } }, 'x').get, symMatch = Symbol.match, symMatchAll = Symbol.matchAll, symSearch = Symbol.search, symSplit = Symbol.split, symReplace = Symbol.replace, symIter = Symbol.iterator, symTag = Symbol.toStringTag;
   var RealRE = RegExp, REP = RealRE.prototype, reSource = gd(REP, 'source').get, reGlobal = gd(REP, 'global').get, reSticky = gd(REP, 'sticky').get, RealProxy = Proxy, proxyRevocable = Proxy.revocable;
   var reIgnoreCase = gd(REP, 'ignoreCase').get, reUnicode = gd(REP, 'unicode').get, reSetsD = gd(REP, 'unicodeSets'), reUnicodeSets = reSetsD === undefined ? undefined : reSetsD.get, realExecTop = REP.exec;
+  var reIndicesD = gd(REP, 'hasIndices'), reHasIndices = reIndicesD === undefined ? undefined : reIndicesD.get;
   /**
    * Text the case maps, normalize and localeCompare do little work for: only ASCII (no decomposition, no mark to put
    * in order, no case map that grows), and only characters below U+0300 (no combining mark, so no run of marks to put
@@ -863,7 +864,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     }
     // The source may change: the backreference test is read again, and an exec running around this call sees it
     // (R3a.3-2: a compile from lastIndex's valueOf).
-    if (isObj(this)) { rapply(wmDelete, sources, [this]); lastR = undefined; }
+    if (isObj(this)) { rapply(wmDelete, sources, [this]); rapply(wmDelete, twins, [this]); lastR = undefined; }
     compiles++;
     return rapply(realCompile, this, F === undefined ? [P] : [P, F]);
   } }.compile, 2);
@@ -894,7 +895,8 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var src = rapply(reSource, R, []), n = src.length;
     chars(n);
     var rw = refWidth(src, rapply(reUnicode, R, []), reUnicodeSets !== undefined && rapply(reUnicodeSets, R, []));
-    b = { n: n, w: rw.w, k: rw.k, lb: rw.lb === true, sp: stringProps(src, reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), ng: namedGroups(src) };
+    var ng = namedGroups(src);
+    b = { n: n, w: rw.w, k: rw.k, lb: rw.lb === true, sp: stringProps(src, reUnicodeSets !== undefined && rapply(reUnicodeSets, R, [])), ng: ng, g: captureGroups(src, ng), d: reHasIndices !== undefined && rapply(reHasIndices, R, []) === true };
     rapply(wmSet, sources, [R, b]);
     lastR = R; lastInfo = b;
     return b;
@@ -933,6 +935,38 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   }
   /** The groups objects of "matches" matches of a pattern with "ng" named groups (R3b.3-2, D-89). */
   function groupsObjects(matches, ng) { chars(matches * (NF.charsPerGroupsObject + ng * NF.charsPerNamedGroup)); }
+  /**
+   * How many capture groups a pattern may have (R3b.F1-1, D-93): each "(" not followed by "?", and each named group.
+   * Read from the text alone, so an escaped parenthesis or one in a class counts too: it only charges more, never
+   * less. At most 255, the most this engine compiles ("too many captures"), so the bound still holds.
+   */
+  function captureGroups(src, ng) {
+    var n = ng;
+    for (var at = rapply(indexS, src, ['(', 0]); at >= 0 && n < 255; at = rapply(indexS, src, ['(', at + 1])) {
+      if (at + 1 >= src.length || rapply(codeAt, src, [at + 1]) !== 63) n++;
+    }
+    return n < 255 ? n : 255;
+  }
+  /**
+   * The capture groups of a pattern that its charge at each place does not already price, on a text of "len"
+   * (R3b.F1-1, D-93). chargeTries charges each place by the pattern's length, at most the text's: a group takes at
+   * least two characters of the source ("()"), so that charge prices one group for every two characters it counts. Only
+   * groups beyond it (many groups on a text shorter than the pattern) are charged again at each match.
+   */
+  function unpricedGroups(info, len) { var m = info.n < len ? info.n : len, u = info.g - (m >> 1); return u > 0 ? u : 0; }
+  /**
+   * What the engine builds at each of "execs" successful execs of a native match, split or replace on a text of "len",
+   * beyond the matched text (R3b.F1-1, D-93): an entry for each capture group the place's charge does not price, and
+   * with the d flag the indices array and a [start, end] pair for the match and each group; and for a named group
+   * the groups object, and with d indices.groups beside it (R3b.3-2, D-89). Known exactly once the call returns, so
+   * charged after it with no bot code between, or before it from a count.
+   */
+  function execArrays(info, execs, len) {
+    if (execs <= 0) return;
+    var u = unpricedGroups(info, len);
+    if (u > 0 || info.d) chars(execs * (u * NF.charsPerCapture + (info.d ? NF.charsPerIndices + (info.g + 1) * NF.charsPerIndexPair : 0)));
+    if (info.ng > 0) groupsObjects(info.d ? 2 * execs : execs, info.ng);
+  }
   /**
    * With a named group, the engine searches the template from each "$<" for its ">" at every match (D-84: an unclosed
    * "$<" searches to the end). The characters one match's searches read, found in one pass: every "$<" before the
@@ -973,11 +1007,13 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     // the syntax (classes of strings, properties of strings, nested classes, set operations), so a backreference there
     // is never bounded by the width: the rest of the text squared, as at 000c3c2 (R3a.F3-1).
     if (v) return UNBOUNDED;
-    var st = { s: src, i: 0, n: n, uni: uni, count: 0, width: [], quant: [], names: objCreate(null), uses: [], muls: [], bad: false, seen: 0, choices: 0, behind: 0, unsure: false, exact: true, quantified: false };
+    // The reading's notes are records with no prototype and a counter beside them (TR3a-3, D-96): an index set on a plain
+    // array goes up to Array.prototype first, where a bot's accessor would take a backreference out of the charge.
+    var st = { s: src, i: 0, n: n, uni: uni, count: 0, width: objCreate(null), quant: objCreate(null), names: objCreate(null), uses: objCreate(null), nu: 0, muls: objCreate(null), bad: false, seen: 0, choices: 0, behind: 0, unsure: false, exact: true, quantified: false };
     alternatives(st, 0);
     if (st.bad || st.unsure || st.i !== n || st.seen !== seen) return UNBOUNDED;
     var total = 0, repeats = 0;
-    for (var q = 0; q < st.uses.length; q++) {
+    for (var q = 0; q < st.nu; q++) {
       var x = st.uses[q];
       if (typeof x === 'string') { x = st.names[x]; if (x === undefined) return UNBOUNDED; }
       if (!(x >= 1 && x <= st.count) || st.quant[x] === true) return UNBOUNDED;
@@ -1007,9 +1043,9 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     for (;;) {
       var c = peek(st, 0);
       if (c < 0 || c === 124 || c === 41 || st.bad) return total;
-      var before = st.count, used = st.uses.length, choices = st.choices, w = atom(st, depth);
+      var before = st.count, used = st.nu, choices = st.choices, w = atom(st, depth);
       if (st.bad) return total;
-      var most = quantifier(st), holds = st.uses.length > used;
+      var most = quantifier(st), holds = st.nu > used;
       if (st.quantified) {
         for (var g = before + 1; g <= st.count; g++) st.quant[g] = true;
         if (peek(st, 0) === 63) st.i++;
@@ -1023,7 +1059,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
         // {n}: a backreference in the atom is compared once for each repeat (R3a.F1-1), unless the atom holds a choice,
         // which a later repeat comes after.
         if (most > 1 && st.choices > choices) st.unsure = true;
-        for (var u = used; u < st.uses.length; u++) st.muls[u] = st.muls[u] * most;
+        for (var u = used; u < st.nu; u++) st.muls[u] = st.muls[u] * most;
       }
       total += most === 0 || w === 0 ? 0 : w * most;
     }
@@ -1101,7 +1137,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   }
   /** A backreference read: once at a place, unless a choice comes before it or it is in a lookbehind (D-72). */
   function use(st, x) {
-    st.muls[st.uses.length] = 1; st.uses[st.uses.length] = x;
+    st.muls[st.nu] = 1; st.uses[st.nu] = x; st.nu++;
     if (st.choices > 0 || st.behind > 0) st.unsure = true;
   }
   function isHex(c) { return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }
@@ -1190,8 +1226,9 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     // Each backreference compares at most the rest of the text, once for each repeat (R3a.F1-1): k times the rest.
     // Only for a pattern with no choice before a backreference and none in a lookbehind (refWidth, D-72).
     else if (info.w > 0) search(places, info.w < info.k * rest ? info.w : info.k * rest);
-    // A property of strings is tried string by string at each place, whatever its source's length (RM3a.R3-1).
-    if (info.sp > 0) charge(places * info.sp * NF.compile.stringPropertyPlace);
+    // A property of strings is tried string by string at each place, whatever its source's length (RM3a.R3-1), the
+    // place at the text's end too: an empty text, or lastIndex at the end, is still one place (TR3b-2, D-99).
+    if (info.sp > 0) charge((sticky ? 1 : rest + 1) * info.sp * NF.compile.stringPropertyPlace);
   }
   var NO_VALUE = {};
   function builtinExec(R, S) {
@@ -1219,6 +1256,8 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var n = r === null ? (sticky ? (info.n < rest ? info.n : rest) : rest) : r.index + r[0].length - start;
     if (r !== null) for (var i = 0; i < r.length; i++) if (typeof r[i] === 'string') n += r[i].length;
     chars(n);
+    // With d, the indices the result holds (R3b.F1-1, D-93), as the native path charges them.
+    if (r !== null) { var ia = compiles !== before ? sourceInfo(R) : info; if (ia.d) execArrays(ia, 1, rest); }
     return r;
   }
   /** RegExpExec: the object's own exec when it is callable, otherwise the charged built-in, never the native one. */
@@ -1271,13 +1310,15 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     [symMatch](string) {
       // CR-12: a global match on an ordinary RegExp, natively; each match listed is charged after (AC-89's items). A
       // pattern with a named group stays native too: the groups object the engine builds at each match is charged
-      // after, by the matches made, with no bot code between (R3b.3-2, D-89; D-84 had sent it to the language's steps).
+      // after, by the matches made, with no bot code between (R3b.3-2, D-89; D-84 had sent it to the language's steps),
+      // and so are each match's captures and, with d, its indices (R3b.F1-1, D-93).
       if (typeof string === 'string' && ordinaryRE(this) && rapply(reGlobal, this, [])) {
-        var ngm = sourceInfo(this).ng;
+        var im = sourceInfo(this);
         chargeNative(this, string);
         chars(string.length);
         var nm = natively(this, NATIVE_MATCH, [string]);
-        if (nm !== null) { items(nm.length); if (ngm > 0) groupsObjects(nm.length, ngm); }
+        // The exec result's captures and, with d, its indices at each match (R3b.F1-1, D-93), with the groups objects.
+        if (nm !== null) { items(nm.length); execArrays(im, nm.length, string.length); }
         return nm;
       }
       var rx = thisObject(this), S = toStr(string), bits = flagBits(toStr(rx.flags));
@@ -1297,19 +1338,25 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       if (typeof string === 'string' && typeof replaceValue === 'string' && ordinaryRE(this) && rapply(reGlobal, this, [])) {
         // Each "$" of the template is read at every match the call can make, at most one a place and one at the end
         // (R3b.2-1, D-84): charged before, no bot code between.
-        var refs = dollars(replaceValue), ngr = sourceInfo(this).ng;
+        var refs = dollars(replaceValue), ir = sourceInfo(this);
         if (refs > 0) chars(refs * (string.length + 1) * NF.charsPerDollarRef);
-        if (ngr > 0) {
-          // A pattern with a named group stays native (R3b.3-2, D-89): its matches are counted first with the engine's
-          // own global match on the same RegExp, charged as match is. It starts at lastIndex 0 and leaves it at 0, as
-          // the replace does. Then each match's groups object (built by the count and again by the replace) and each
-          // "$<" search of the template are charged before the replace.
+        if (ir.ng > 0 || ir.d) {
+          // A pattern with a named group stays native (R3b.3-2, D-89), and so does one with the d flag (R3b.F1-1, D-93):
+          // its matches are counted first with the engine's own global match on the same RegExp, charged as match is.
+          // It starts at lastIndex 0 and leaves it at 0, as the replace does. Then what each match builds (its
+          // captures, indices and groups objects, by the count and again by the replace) and each "$<" search of the
+          // template are charged before the replace, so a throw inside the replace skips no charge.
           chargeNative(this, string);
           chars(string.length);
           var cm = natively(this, NATIVE_MATCH, [string]), cn = cm === null ? 0 : cm.length;
           items(cn);
-          groupsObjects(2 * cn, ngr);
-          if (refs > 0 && cn > 0) chars(cn * namedRefReach(replaceValue));
+          execArrays(ir, 2 * cn, string.length);
+          if (ir.ng > 0 && refs > 0 && cn > 0) chars(cn * namedRefReach(replaceValue));
+        } else if (unpricedGroups(ir, string.length) > 0) {
+          // Unnamed capture groups without d, more than the place's charge prices (R3b.F1-1, D-93): each match builds
+          // an entry for each group. The matches are at most the places, so that bound is charged before; it needs no
+          // count, and a pattern no longer than its text pays nothing more.
+          chars((string.length + 1) * unpricedGroups(ir, string.length) * NF.charsPerCapture);
         }
         chargeNative(this, string);
         var nr = natively(this, NATIVE_REPLACE, [string, replaceValue]);
@@ -1363,10 +1410,16 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       // CR-12: a split of a text on an ordinary RegExp, natively: the places it tries and the text read before, its
       // pieces after (AC-89's items).
       if (typeof string === 'string' && (limit === undefined || typeof limit === 'number') && ordinaryRE(this)) {
+        var is = sourceInfo(this);
         chargeNative(this, string);
         chars(string.length);
         var ns = natively(this, NATIVE_SPLIT, limit === undefined ? [string] : [string, limit]);
         items(ns.length);
+        // Each successful exec builds the whole result (R3b.F1-1, D-93; and the groups object, Manager's row at
+        // bc26a5a). An exec that makes a piece adds the match's text and each capture as pieces, and between two such
+        // execs at most one succeeds without one (an empty match where the last piece ended), so the successful execs
+        // are at most twice the pieces over (groups + 1), plus one.
+        if (is.g > 0 || is.d) execArrays(is, 2 * ((ns.length + is.g) / (is.g + 1) | 0) + 1, string.length);
         return ns;
       }
       var rx = thisObject(this), S = toStr(string), C = speciesOf(rx, RegExpW), flags = toStr(rx.flags), bits = flagBits(flags), unicode = (bits & 2) !== 0;
@@ -1440,8 +1493,7 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
   defProp(PRIV, symMatch, { value: NATIVE_MATCH });
   defProp(PRIV, symSearch, { value: NATIVE_SEARCH });
   defProp(PRIV, symMatchAll, { value: NATIVE_MATCHALL });
-  var swapped;
-  function protoValue(k) { var d = gd(REP, k); return d === undefined ? undefined : d.value; }
+    function protoValue(k) { var d = gd(REP, k); return d === undefined ? undefined : d.value; }
   function protoGetter(k) { var d = gd(REP, k); return d === undefined ? undefined : d.get; }
   function ordinaryRE(R) {
     if (!hasMatcher(R) || getProto(R) !== REP || !rIsExt(R)) return false;
@@ -1457,12 +1509,22 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var sp = gd(RegExpW, symSpecies);
     return sp !== undefined && sp.get === speciesGetter;
   }
-  /** The engine's own method on an ordinary RegExp, with PRIV as its prototype for the call only. */
+  /**
+   * The engine's own method on an ordinary RegExp, run on its private twin (TR3a-2, D-97): a RegExp made by PrivC from
+   * it, with PRIV as its prototype from birth, kept for it in a map of the bootstrap's and dropped where compile drops
+   * the cached reading. The bot's RegExp is never given PRIV, so a fuel stop inside the engine, even one a native step
+   * turns into an error the bot catches, leaves nothing of the engine's within its reach. Made from a RegExp with no
+   * flags given, the twin takes the compiled pattern as it is (the engine compiles nothing; its source's reading is
+   * charged already). lastIndex is copied in before the call and back after.
+   */
+  var twins = new RealWM();
   function natively(R, f, args) {
-    swapped = R;
-    setProto(R, PRIV);
-    try { return rapply(f, R, args); }
-    finally { setProto(R, REP); swapped = undefined; }
+    var T = rapply(wmGet, twins, [R]);
+    if (T === undefined) { T = rconstruct(RealRE, [R], PrivC); rapply(wmSet, twins, [R, T]); }
+    T.lastIndex = R.lastIndex;
+    var r = rapply(f, T, args);
+    R.lastIndex = T.lastIndex;
+    return r;
   }
   /** What a native split, replace or match compares, charged before: the places it tries times the pattern (R3a.3-1). */
   function chargeNative(R, S) { chargeTries(sourceInfo(R), S.length, false, S.length); }
@@ -1923,7 +1985,14 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     });
   });
 
-  var out = [], logs = [], logCount = 0;
+  // The answer's lists are records with no prototype and a count beside them, and the answer's text is written here
+  // from primitives only (TR3a-1, D-95): an index set on a plain array would run a setter a bot put on
+  // Array.prototype, and the native JSON of an array reads toJSON from Array.prototype. stringify is given only a
+  // text, a number, a boolean or null, for which the language reads no toJSON.
+  var out = objCreate(null), nOut = 0, logs = objCreate(null), nLogs = 0, logCount = 0;
+  function listText(rec, k) { var t = '['; for (var i = 0; i < k; i++) t += (i ? ',' : '') + stringify(rec[i]); return t + ']'; }
+  function commandsText() { var t = '['; for (var i = 0; i < nOut; i++) t += (i ? ',' : '') + listText(out[i], out[i].n); return t + ']'; }
+  function answer(head, over, tail) { return '[' + head + ',' + listText(logs, nLogs) + ',' + (over ? 'true' : 'false') + (tail ? ',"E"' : '') + ']'; }
   function cut(v, n) { return v.length > n ? rapply(sliceS, v, [0, n]) : v; }
   /** A thrown value as [message, line], read here so a huge string is never copied out of the interpreter. */
   function describe(e) {
@@ -1963,17 +2032,14 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
         if (logCount >= ${limits.logLinesPerMatch}) { logCount++; return; }
         var s = '';
         for (var i = 0; i < arguments.length; i++) s += (i ? ' ' : '') + fmt(arguments[i]);
-        logs[logs.length] = s.length > ${limits.logLineChars} ? rapply(sliceS, s, [0, ${limits.logLineChars}]) : s;
+        logs[nLogs++] = s.length > ${limits.logLineChars} ? rapply(sliceS, s, [0, ${limits.logLineChars}]) : s;
         logCount++;
       }
   });
   // kind 0: load (onStart); 1: a tick; 2: the log lines of the call that ran out of fuel.
   return function run(kind, json) {
-    // A native call the fuel stopped inside the engine left its RegExp's prototype as PRIV: put back before any bot
-    // code runs again (CR-12).
-    if (swapped !== undefined) { setProto(swapped, REP); swapped = undefined; }
-    if (kind === 2) return stringify([[], logs, logCount > ${limits.logLinesPerMatch}]);
-    out = []; logs = [];
+    if (kind === 2) return answer('[]', logCount > ${limits.logLinesPerMatch}, false);
+    out = objCreate(null); nOut = 0; logs = objCreate(null); nLogs = 0;
     var arg = parse(json), failed = null;
     if (kind === 0 && typeof onTick !== 'function') return 'N';
     try {
@@ -1987,8 +2053,8 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
       failed = describe(e);
     }
     try { new AB(${MEMORY_PROBE_BYTES}); } catch (e) { return 'M'; }
-    if (failed) return stringify([failed, logs, logCount > ${limits.logLinesPerMatch}, 'E']);
-    return stringify([out, logs, logCount > ${limits.logLinesPerMatch}]);
+    if (failed) return answer(listText(failed, 2), logCount > ${limits.logLinesPerMatch}, true);
+    return answer(commandsText(), logCount > ${limits.logLinesPerMatch}, false);
   };
 })()`;
 }

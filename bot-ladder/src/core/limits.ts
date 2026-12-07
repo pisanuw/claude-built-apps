@@ -36,6 +36,15 @@ export interface Limits {
      */
     charsPerGroupsObject: number;
     charsPerNamedGroup: number;
+    /**
+     * R3b.F1-1 (D-93): the engine builds the whole exec result at every match a native match, split or replace makes,
+     * though a global match keeps only the matched text: charsPerCapture for each capture group's entry, and with the
+     * d flag (hasIndices) charsPerIndices for the indices array and charsPerIndexPair for each [start, end] pair in it
+     * (one for the match and one for each group), plus a groups object for indices.groups when a group is named.
+     */
+    charsPerCapture: number;
+    charsPerIndices: number;
+    charsPerIndexPair: number;
     /** Steps for what a RegExp compile builds beyond its text, each kind at the worst measured (D-66). */
     /**
      * stringPropertyPlace: the steps a place of an exec of a property of strings with v (RM3a.R3-1, D-70): the engine

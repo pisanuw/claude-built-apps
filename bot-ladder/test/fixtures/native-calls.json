@@ -149,7 +149,7 @@
     "escape | rapply(sliceS, st.s, [st.i + 3, close])",
     "escape | rapply(indexS, st.s, ['}', st.i + 3])",
     "PrivC | rconstruct(RealRE, [p, f], PrivC)",
-    "natively | rapply(f, R, args)",
+    "natively | rapply(f, T, args)",
     "stringProps | rapply(indexS, P, ['}', i + 3])",
     "stringProps | rapply(sliceS, P, [i + 3, close])",
     "noDollar | rapply(indexS, r, ['$'])",
@@ -158,6 +158,8 @@
     "nativeReplace | rapply(all ? realReplaceAll : realReplace, s, [p, r])",
     "namedGroups | rapply(indexS, src, ['(?<', 0])",
     "namedGroups | rapply(indexS, src, ['(?<', at + 3])",
+    "captureGroups | rapply(indexS, src, ['(', 0])",
+    "captureGroups | rapply(indexS, src, ['(', at + 1])",
     "dollars | rapply(indexS, r, ['$', 0])",
     "dollars | rapply(indexS, r, ['$', i + (rapply(codeAt, r, [i + 1]) === 36 ? 2 : 1)])",
     "namedRefReach | rapply(indexS, r, ['$', 0])",
@@ -213,12 +215,10 @@
   },
   {
    "name": "host",
-   "why": "The runner's own JSON, outside the bot's call: the host's view, and the call's answer, which holds commands of numbers, booleans, null and texts of at most 64 characters (R3a.1-7), at most 200 log lines of 200 characters, and an error's words cut to 300 characters.",
+   "why": "The runner's own JSON, outside the bot's call: the host's view, and the call's answer, written by hand from records with no prototype (TR3a-1, D-95): stringify is given only one primitive at a time (a command's name or argument: a number, a boolean, null or a text of at most 64 characters, R3a.1-7; a log line of at most 200 characters, at most 200 of them; an error's words cut to 300 characters), for which the language reads no toJSON.",
    "sites": [
     "run | parse(json)",
-    "run | stringify([[], logs, logCount > 200])",
-    "run | stringify([failed, logs, logCount > 200, 'E'])",
-    "run | stringify([out, logs, logCount > 200])"
+    "listText | stringify(rec[i])"
    ]
   },
   {
@@ -321,6 +321,9 @@
     "builtinExec | rapply(reSticky, R, [])",
     "chainOf | rapply(wmGet, proxyDepth, [v])",
     "compile | rapply(wmDelete, sources, [this])",
+    "compile | rapply(wmDelete, twins, [this])",
+    "natively | rapply(wmGet, twins, [R])",
+    "natively | rapply(wmSet, twins, [R, T])",
     "dateOnly | rapply(codeAt, s, [0])",
     "dateOnly | rapply(codeAt, s, [i])",
     "digit | rapply(codeAt, s, [i])",
@@ -353,6 +356,7 @@
     "flagsOf | rapply(reUnicodeSets, R, [])",
     "sourceInfo | rapply(reUnicode, R, [])",
     "sourceInfo | rapply(reUnicodeSets, R, [])",
+    "sourceInfo | rapply(reHasIndices, R, [])",
     "modifierI | rapply(codeAt, P, [j])",
     "compileCost | rapply(codeAt, P, [i])",
     "compileCost | rapply(codeAt, P, [i + 1])",
@@ -372,6 +376,7 @@
     "stringProps | rapply(codeAt, P, [i + 1])",
     "stringProps | rapply(codeAt, P, [i + 2])",
     "namedGroups | rapply(codeAt, src, [at + 3])",
+    "captureGroups | rapply(codeAt, src, [at + 1])",
     "dollars | rapply(codeAt, r, [i + 1])",
     "namedRefReach | rapply(codeAt, r, [i + 1])"
    ]
@@ -437,9 +442,6 @@
     "ordinaryRE | gd(R, 'lastIndex')",
     "ordinaryRE | gd(R, PLAIN_OWN[i])",
     "ordinaryRE | gd(RegExpW, symSpecies)",
-    "natively | setProto(R, PRIV)",
-    "natively | setProto(R, REP)",
-    "run | setProto(swapped, REP)",
     "compile | gd(this, 'lastIndex')",
     "plainTextReplace | getProto(SP)",
     "plainTextReplace | gd(SP, symReplace)",
@@ -448,7 +450,7 @@
   },
   {
    "name": "make",
-   "why": "One object made: a plain or null-prototype object, a Proxy (a constructor check's Proxy, whose construct trap returns at once), an array of a length with no elements, a Date from a number (a text is parsed by safeParse, charged), a typed array that views a buffer (nothing is copied), a Set or a WeakMap of the bootstrap's own, a String object (its text is not copied), the memory probe of 64 KB.",
+   "why": "One object made: a plain or null-prototype object, a native RegExp's private twin made from it with no flags given (its compiled pattern taken as it is, TR3a-2, D-97), a Proxy (a constructor check's Proxy, whose construct trap returns at once), an array of a length with no elements, a Date from a number (a text is parsed by safeParse, charged), a typed array that views a buffer (nothing is copied), a Set or a WeakMap of the bootstrap's own, a String object (its text is not copied), the memory probe of 64 KB.",
    "sites": [
     "(anonymous) > W | rconstruct(Real, arguments, nt)",
     "(anonymous) > arrayCreate | new ArrayC(n)",
@@ -477,7 +479,15 @@
     "shield | new RealProxy(handler, { get: function (h, name) { var trap = h[name]; if (typeof trap !== 'function') return trap; if (name !== 'ownKeys') return function () { return rapply(trap, h, arguments); }; return function (target) { var copy = listOf(rapply(trap, h, [target])), n = copy.length; charge(n * n / NF.comparisonsPerStep); keysOf(target); return copy; }; } })",
     "toDescriptor | objCreate(null)",
     "toObject | Obj(v)",
-    "refWidth | objCreate(null)"
+    "refWidth | objCreate(null)",
+    "move | objCreate(null)",
+    "attack | objCreate(null)",
+    "attackMove | objCreate(null)",
+    "mine | objCreate(null)",
+    "build | objCreate(null)",
+    "train | objCreate(null)",
+    "run | objCreate(null)",
+    "natively | rconstruct(RealRE, [R], PrivC)"
    ]
   }
  ]
