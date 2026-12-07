@@ -3,7 +3,7 @@
  * plays no match. Side A's one tick, chosen by the match's `mapId`: 'wait' waits 400 ms with no CPU (`Atomics.wait`, as
  * a paused container does), 'wait5' the same for 5 s, 'spin' spins on the CPU until the host stops it (R3b.F1-3: no
  * wall-time limit), and 'still' first plays a tick of 100 ms whose counter reading does not move (R3b.F1-2: a counter
- * that does not count), then waits 5 s. Never shipped.
+ * that does not count), then waits 5 s ('still-answer': the same, then answers at once; R3b.F3-3). Never shipped.
  */
 import { parentPort, workerData } from 'node:worker_threads';
 import { ownThreadCpu, threadId } from '../src/cpu.ts';
@@ -37,7 +37,7 @@ const spin = (): never => { for (;;) Math.sqrt(2); };
 const mode = req.match.mapId;
 call(0, 0, () => {});
 call(1, 0, () => {});
-if (mode === 'still') call(0, 1, () => wait(100), true);
-call(0, 1, () => (mode === 'spin' ? spin() : wait(mode === 'wait' ? 400 : 5_000)));
+if (mode === 'still' || mode === 'still-answer') call(0, 1, () => wait(100), true);
+call(0, 1, () => (mode === 'spin' ? spin() : mode === 'still-answer' ? undefined : wait(mode === 'wait' ? 400 : 5_000)));
 call(1, 1, () => {});
 parentPort!.postMessage({ ok: true, out: { kind: 'replay', replay: { result: { winner: 'draw', reason: 'cap' } } } });
