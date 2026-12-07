@@ -78,7 +78,8 @@ export function digestText(players: Activity[], now: number): { subject: string;
 
 /**
  * The idle digest, the only email the app sends. It is sent from one place, the
- * background sweep (startDigests, once a minute); a request never sends. It
+ * background sweep (startDigests, once a minute; on Netlify, mult-streak-edge's
+ * scheduled function, through src/blobs.ts there); a request never sends. It
  * goes at most once every DIGEST_EVERY_MS, counted from the last attempt (or
  * the process's start, startDigests), which the store keeps and writes to its
  * file as soon as the send ends. It lists the players who answered at least

@@ -16,21 +16,48 @@ player out for 24 hours. Players are anonymous, identified by a signed cookie,
 and **all game state (streak, lockout) lives in that cookie**, so the game and
 the lockout work exactly as on Render.
 
-The one real difference is the **"players stopped" digest** (at most one email
-every 15 minutes listing the players who answered and then went idle; see
-[`../mult-streak`](../mult-streak)). That feature needs the server to remember
-each player's last activity, which means persistent server-side storage, and a
-background sweep to send it: a request never sends. Netlify Functions have no
-shared disk between invocations and no long-running process. As a result:
+The one real difference is how the **"players stopped" digest** is sent (at
+most one email every 15 minutes listing the players who answered and then went
+idle; see [`../mult-streak`](../mult-streak)). That feature needs the server to
+remember each player's last activity and a background sweep to send it: a
+request never sends. Netlify Functions have no shared disk between invocations
+and no long-running process, so on Netlify (since the owner's decision of
+7 December 2026, question 4):
 
-- The game and 24h lockout: **fully working** on Netlify.
-- The digest: **not sent** from Netlify. For the email, use the Render
-  deployment ([`../mult-streak`](../mult-streak)), which has a warm instance and
-  the background sweep. Run locally (`npm run dev`), this package has the same
-  sweep.
+- **The players are kept in Netlify Blobs**, in a site-wide store
+  `mult-streak-activity`. An answer is recorded as one small key
+  (`a/<minute>/<player id>`, holding the time and the streak), written blind:
+  no read, no other key, the same work however many players are stored. A page
+  load or a mode change writes nothing, so a visitor who never answered is
+  never stored, and a player's last activity is their last answer (on the
+  hub, their last request of any kind). The API function waits for that one
+  write before it answers.
+- **A Netlify Scheduled Function sends the digest every 15 minutes**
+  ([`netlify/functions/digest.mjs`](./netlify/functions/digest.mjs)). It lists
+  the keys, keeps each player's newest one, at most 10,000 players (the
+  longest idle go first) and none past a day, and calls mult-streak's own
+  `sendDigest`: the same rules and the same wording as the hub. Two runs at
+  once send one digest (the first to write the digest record, a conditional
+  write, sends). A digest that was sent drops its players; a send that fails
+  keeps them for the next one. The run counts time in whole minutes, since
+  Netlify starts a run a few seconds after its minute.
+- **Why keys, not the hub's store in shared blobs:** the API function runs in
+  Netlify's Lambda compatibility mode, where Blobs reads are eventually
+  consistent only, so a read-change-write of a shared blob could lose
+  activity. The minute in the key name tells the sweep who is idle from the
+  listing alone; it reads values only for the 20 lines it prints. Within one
+  minute the lines are in key order, not to the millisecond.
+- **Cost** (Netlify's docs, read 7 December 2026): scheduled functions are
+  billed as ordinary function compute (GB-hours), Blobs has no meter of its
+  own on credit-based plans, and a scheduled run stops after 30 seconds; one
+  run here does at most 30 list pages, 40 reads and 1,000 deletes.
+- **Limits:** the 10,000-player cap and the day are applied by the sweep, so
+  between two runs the store can briefly hold more. Scheduled functions run
+  only on the published deploy, not on Deploy Previews.
 
-This split is a direct consequence of choosing a file store over a database;
-both deployments are otherwise the same code.
+Run locally (`npm run dev`), this package uses mult-streak's file store and
+background sweep instead. Without `RESEND_API` and `ADMIN_EMAIL` nothing is
+recorded and nothing is sent; `GET /api/health` says `email: false`.
 
 ## Architecture on Netlify
 
@@ -39,6 +66,9 @@ both deployments are otherwise the same code.
 - `netlify/functions/api.mjs` wraps the same Express app with `serverless-http`;
   [`netlify.toml`](./netlify.toml) routes `/api/*` to it and serves the SPA
   otherwise.
+- `netlify/functions/digest.mjs` is the scheduled digest (`config.schedule`,
+  `*/15 * * * *`, declared in the file because the deploy runner writes its own
+  `netlify.toml`); both functions share `src/blobs.ts`.
 
 ## Run locally
 
@@ -49,7 +79,7 @@ production):
 cd mult-streak-edge
 npm install
 npm run dev      # http://localhost:3000
-npm test         # 42 tests
+npm test         # 165 tests
 ```
 
 ## Deploy

@@ -800,3 +800,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-07 [code] mult-streak, mult-streak-edge: a digest keeps a player who played again while it was sent, is written to the file at once, and the start counts as one; bad compression is a 400.
 2026-12-07 [code] mult-streak, mult-streak-edge: over the store's cap the visitors who never answered go before the players, and players past the day are not loaded from the file.
 2026-12-07 [code] tagging-doctor-worker, heard-as-check-worker: the logger cannot throw, so no log line can keep the hub's lock or leave a job running or unforgotten.
+2026-12-07 [code] mult-streak-edge: on Netlify, answers go to Netlify Blobs (one key each) and a scheduled function sends the same digest every 15 minutes; two runs at once send one.

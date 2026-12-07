@@ -10,8 +10,9 @@ import path from 'node:path';
  * Caveat (documented in the README): a file store persists only while the host
  * keeps the same disk. On Render (backend-hub, always on) it survives between
  * requests and resets at each deploy. On serverless (Netlify) it does not
- * persist across invocations at all, and there is no background sweep, which
- * is why the digest is sent from the Render deployment, not the Netlify one.
+ * persist across invocations at all and there is no background sweep, so
+ * mult-streak-edge's Netlify functions keep the players in Netlify Blobs and
+ * send the digest from a scheduled function (mult-streak-edge/src/blobs.ts).
  *
  * Every request touches the store, so what a request costs here does not grow
  * with the number of players ever seen: players are kept in the order they
