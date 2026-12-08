@@ -319,12 +319,17 @@ export function supabaseStore(client: StoreClient, userId: string): BotStore {
         run<unknown[]>(client.from('saved_replays').select('id,label,replay,created_at').order('created_at')),
         run<unknown[]>(client.from('entries').select('id,ladder_id,bot_id,version_id,status,reject_reason,rating,wins,draws,losses,rounds,created_at').order('created_at')),
         run<unknown[]>(client.from('ladder_members').select('ladder_id,role,joined_at').eq('user_id', userId)),
-        run<unknown[]>(client.from('ladders').select('id,name,join_code,created_at').eq('owner_id', userId)),
+        run<{ id: string }[]>(client.from('ladders').select('id,name,created_at').eq('owner_id', userId)),
         run<unknown[]>(client.from('visits').select('first_seen,last_seen').eq('user_id', userId)),
       ]);
       const bad = reads.find((r) => !r.ok);
       if (bad && !bad.ok) return fail(bad.message);
       const v = reads.map((r) => (r.ok ? (r.value ?? []) : [])) as unknown[][];
+      // The join code of each ladder one teaches, through the teacher's own function (0004, CR-27).
+      const codes = await Promise.all((v[6] as { id: string }[]).map((l) => run<string>(client.rpc('class_join_code', { p_ladder: l.id }))));
+      const noCode = codes.find((c) => !c.ok);
+      if (noCode && !noCode.ok) return fail(noCode.message);
+      v[6] = (v[6] as { id: string }[]).map((l, i) => ({ ...l, join_code: codes[i].ok ? codes[i].value : null }));
       return ok({
         app: 'bot-ladder' as const,
         exportedAt: now.toISOString(),

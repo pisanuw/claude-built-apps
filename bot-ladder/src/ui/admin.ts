@@ -1,6 +1,6 @@
 /**
  * Screen 7 (SPEC section 4; US-14): the admin panel at `#/admin` (also `/admin`), AC-72 and AC-73.
- * - The people who signed in (`admin_users()`: email, display name, first and last seen, bots, entries; newest
+ * - The people who signed in or set a display name (`admin_users()`, 0004: email, display name, first and last seen, bots, entries; newest
  *   first, up to 2,000), with "Remove name" (`admin_hide('handle')`) and, beside a removed one, "Allow a new one"
  *   (`admin_unlock`, migration 0002; AC-93, AC-94).
  * - Every ladder, class ladders too (`admin_ladders()`), with its last round's status, done, total and note, a
@@ -14,6 +14,8 @@ import { el, errorLine, retryBox, when } from './dom.ts';
 import { ALLOW_NEW, botLink, loadStandings, noteTail, whoOf, NOT_FOUND, NO_LADDER_HERE, type PageCtx } from './ladder.ts';
 
 export { ALLOW_NEW };
+/** First and last seen of a person who set a display name without the page's sign-in (0004, CR-26). */
+export const NOT_SEEN = 'Not through the page';
 export const NOT_IN_STANDINGS = 'Bots in this ladder\'s matches that are no longer in its standings (withdrawn or rejected)';
 /** Failed progress polls in a row before the panel stops following a round (R5.1-7 (3)). */
 export const POLL_TRIES = 3;
@@ -160,7 +162,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
     for (const u of list) {
       const locked = locks.has(lockKey('handle', u.userId));
       const mod = u.handle !== null || locked ? modButton('handle', u.userId, 'Remove name', `Remove the display name "${u.handle ?? ''}"? Its owner cannot choose another until you allow a new one.`) : '';
-      body.append(el('tr', { 'data-user': u.userId }, el('td', {}, u.email), el('td', {}, u.handle ?? (locked ? '(removed)' : '')), el('td', {}, when(u.firstSeen)), el('td', {}, when(u.lastSeen)), el('td', {}, String(u.bots)), el('td', {}, String(u.entries)), el('td', {}, mod)));
+      body.append(el('tr', { 'data-user': u.userId }, el('td', {}, u.email), el('td', {}, u.handle ?? (locked ? '(removed)' : '')), el('td', {}, u.firstSeen ? when(u.firstSeen) : NOT_SEEN), el('td', {}, u.lastSeen ? when(u.lastSeen) : NOT_SEEN), el('td', {}, String(u.bots)), el('td', {}, String(u.entries)), el('td', {}, mod)));
     }
     return el(
       'div',

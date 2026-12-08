@@ -186,8 +186,11 @@ describe('AC-25: the schema, row level security, the seeds and the grants', () =
     const admin = (await import('../../platform/supabase-admin.mjs' as string)) as { strangerSql: (schema: string, uid: string) => string; queryResult: (r: unknown) => unknown };
     const results = await db.exec(`${admin.strangerSql(S, uid(0xfff))}\ncommit;`);
     const visible = admin.queryResult(results.map((r) => r.rows).flat()) as Record<string, number>;
-    expect(Object.keys(visible).sort()).toEqual(['bot_versions', 'bots', 'entries', 'ladder_members', 'ladders', 'players', 'saved_replays', 'visits']);
+    // Since 0004 (CR-27) authenticated has column grants on ladders, not a table grant, so the query (which lists the
+    // tables by has_table_privilege) leaves it out; the stranger's own count of it, through those columns, follows.
+    expect(Object.keys(visible).sort()).toEqual(['bot_versions', 'bots', 'entries', 'ladder_members', 'players', 'saved_replays', 'visits']);
     for (const [t, n] of Object.entries(visible)) expect(n, t).toBe(0);
+    expect(await as(uid(0xfff), `select count(*)::int as n from ${S}.ladders`)).toEqual([{ n: 0 }]);
     // And there are real rows to hide.
     expect(Number((await su<{ n: string }>(`select count(*) as n from ${S}.bots`))[0].n)).toBeGreaterThan(4);
   });
@@ -204,7 +207,8 @@ describe('AC-25: the schema, row level security, the seeds and the grants', () =
     expect(publicExec).toEqual([]);
     const visitor = ['house_bots', 'ladder_matches', 'match_replay', 'public_ladders', 'public_standings'];
     const keyFns = ['due_ladders_with_key', 'finish_round_with_key', 'record_match_with_key', 'start_round_with_key'];
-    const user = ['bot_source', 'class_members', 'class_standings', 'create_class_ladder', 'delete_class_ladder', 'delete_my_data', 'enter_ladder', 'join_ladder', 'ladder_rounds', 'remove_member', 'rotate_code', 'touch_visit', 'withdraw_entry'];
+    // class_join_code from migration 0004 (CR-27).
+    const user = ['bot_source', 'class_join_code', 'class_members', 'class_standings', 'create_class_ladder', 'delete_class_ladder', 'delete_my_data', 'enter_ladder', 'join_ladder', 'ladder_rounds', 'remove_member', 'rotate_code', 'touch_visit', 'withdraw_entry'];
     // admin_locks and admin_unlock from migration 0002 (CR-7, AC-93).
     const adminFns = ['admin_hide', 'admin_ladders', 'admin_locks', 'admin_unlock', 'admin_users', 'is_admin', 'register_runner_key'];
     expect(await can('anon')).toEqual([...visitor, ...keyFns].sort());
@@ -847,9 +851,11 @@ describe('the database rejects a stranger at every turn (a change of person)', (
     await as(A, `select ${S}.touch_visit()`);
   });
   it('A signs out and C signs in: nothing of A\'s reaches C', async () => {
-    for (const t of ['players', 'bots', 'bot_versions', 'entries', 'saved_replays', 'visits', 'ladder_members', 'ladders']) {
+    for (const t of ['players', 'bots', 'bot_versions', 'entries', 'saved_replays', 'visits', 'ladder_members']) {
       expect(await as(C, `select * from ${S}.${t}`), t).toEqual([]);
     }
+    // ladders: every column a signed-in person may read (0004, CR-27: not join_code).
+    expect(await as(C, `select id, kind, track, name, owner_id, created_at from ${S}.ladders`)).toEqual([]);
   });
 });
 

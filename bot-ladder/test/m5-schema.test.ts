@@ -4,6 +4,8 @@
  *   `admin_unlock`; the lock is keyed where the owner's delete cannot reach it, blocks only its own field, and an id
  *   that does not exist changes nothing. This is acceptance/m1.md's probe of "Re-check at 2b4b4cc", now refused.
  * - 0003_match_list_mark.sql (AC-61 with CR-20; D-126's spec issue; D-158): `ladder_matches.replay_too_large`.
+ * - 0004_people_and_join_code.sql (CR-26, CR-27; D-172): `admin_users()` from `players` too, and the join code
+ *   readable only through `class_join_code()`.
  * AC-93 (e), every M1 test of AC-26 unchanged on 0001 plus 0002, is test/schema.test.ts, which applies every file.
  */
 import fs from 'node:fs';
@@ -96,8 +98,8 @@ describe('AC-94: one string in one file', () => {
     const raised = [...sql.matchAll(/raise exception '([^']*admin[^']*)'/g)].map((m) => m[1]).filter((t) => t.includes('allows a new one'));
     expect(raised).toEqual([LOCKED_TEXT, LOCKED_TEXT]);
   });
-  it('0001 is not edited: it still holds admin_hide without a lock, and 0002 and 0003 are new files', () => {
-    expect(FILES).toEqual(['0001_init.sql', '0002_moderation_locks.sql', '0003_match_list_mark.sql']);
+  it('0001 is not edited: it still holds admin_hide without a lock, and 0002 to 0004 are new files', () => {
+    expect(FILES).toEqual(['0001_init.sql', '0002_moderation_locks.sql', '0003_match_list_mark.sql', '0004_people_and_join_code.sql']);
     expect(fs.readFileSync(path.join(MIGRATIONS, '0001_init.sql'), 'utf8')).not.toMatch(/moderation_locks/);
   });
 });
@@ -356,5 +358,87 @@ describe('0003: the match list says which match holds the mark for a replay too 
       [S],
     );
     expect(can).toEqual([{ anon: true, auth: true, pub: false }]);
+  });
+});
+
+describe('0004 (CR-26): admin_users() lists every person with a display name, also one who never touched', () => {
+  const EVE = uid(0xe5);
+  const VIS = uid(0xe6);
+  beforeAll(async () => {
+    await su('insert into auth.users (id, email) values ($1, $2), ($3, $4)', [EVE, 'eve@example.com', VIS, 'visitor@example.com']);
+  });
+
+  it('a handle set through the Data API alone is listed, with first and last seen null; a visit without a handle still is; Remove name works on it', async () => {
+    await as(EVE, `insert into ${S}.players (handle) values ('Eve_rude')`);
+    await as(EVE, `insert into ${S}.bots (name) values ('Evebot')`);
+    await as(VIS, `select ${S}.touch_visit()`);
+    const rows = await as<{ user_id: string; email: string; handle: string | null; first_seen: Date | null; last_seen: Date | null; bots: number; entries: number }>(ADM, `select * from ${S}.admin_users()`);
+    expect(rows.find((r) => r.user_id === EVE)).toEqual({ user_id: EVE, email: 'eve@example.com', handle: 'Eve_rude', first_seen: null, last_seen: null, bots: 1, entries: 0 });
+    const v = rows.find((r) => r.user_id === VIS)!;
+    expect(v.handle).toBeNull();
+    expect(v.first_seen).toBeInstanceOf(Date);
+    // One row a person, also for one with both rows.
+    expect(new Set(rows.map((r) => r.user_id)).size).toBe(rows.length);
+    await hide('handle', EVE);
+    expect(await su(`select handle from ${S}.players where user_id = $1`, [EVE])).toEqual([{ handle: null }]);
+    expect(await failure(as(EVE, `update ${S}.players set handle = 'Eve_again'`))).toContain(LOCKED_TEXT);
+    await unlock('handle', EVE);
+  });
+
+  it('keeps its result columns, its refusal and its grant', async () => {
+    expect(await failure(as(OWNER, `select * from ${S}.admin_users()`))).toMatch(/permission denied/);
+    expect(await failure(as(null, `select * from ${S}.admin_users()`))).toMatch(/permission denied/);
+    const [r] = await su<{ res: string }>(`select pg_get_function_result(p.oid) as res from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1 and p.proname = 'admin_users'`, [S]);
+    expect(r.res).toBe('TABLE(user_id uuid, email text, handle text, first_seen timestamp with time zone, last_seen timestamp with time zone, bots integer, entries integer)');
+  });
+});
+
+describe('0004 (CR-27): a member reads the ladder but not its join code; the teacher reads it through class_join_code()', () => {
+  const TEACH = uid(0x7e);
+  const STU = uid(0x5e);
+  let ladder: string;
+  let code: string;
+  beforeAll(async () => {
+    await su('insert into auth.users (id, email) values ($1, $2), ($3, $4)', [TEACH, 'teach@example.com', STU, 'stu@example.com']);
+    const [c] = await as<{ ladder_id: string; join_code: string }>(TEACH, `select * from ${S}.create_class_ladder('Code class')`);
+    ladder = c.ladder_id;
+    code = c.join_code;
+    await as(STU, `select ${S}.join_ladder($1)`, [code]);
+  });
+
+  it('a student reads the row\'s other columns, and select join_code is refused, before and after Rotate; the teacher is refused it too, and reads it by the function', async () => {
+    expect(await as(STU, `select id, kind, track, name, owner_id from ${S}.ladders where id = $1`, [ladder])).toEqual([{ id: ladder, kind: 'class', track: null, name: 'Code class', owner_id: TEACH }]);
+    for (const who of [STU, TEACH]) {
+      expect(await failure(as(who, `select join_code from ${S}.ladders where id = $1`, [ladder]))).toMatch(/permission denied/);
+      expect(await failure(as(who, `select * from ${S}.ladders`))).toMatch(/permission denied/);
+    }
+    expect(await as(TEACH, `select ${S}.class_join_code($1) as c`, [ladder])).toEqual([{ c: code }]);
+    const [{ c: next }] = await as<{ c: string }>(TEACH, `select ${S}.rotate_code($1) as c`, [ladder]);
+    expect(next).not.toBe(code);
+    expect(await failure(as(STU, `select join_code from ${S}.ladders where id = $1`, [ladder]))).toMatch(/permission denied/);
+    expect(await as(TEACH, `select ${S}.class_join_code($1) as c`, [ladder])).toEqual([{ c: next }]);
+  });
+
+  it('class_join_code says "Not found" to a member, a stranger, an admin and for a public ladder, and is not a visitor\'s', async () => {
+    for (const who of [STU, OTHER, ADM]) expect(await failure(as(who, `select ${S}.class_join_code($1)`, [ladder])), who).toMatch(/Not found/);
+    expect(await failure(as(TEACH, `select ${S}.class_join_code($1)`, [HUMAN]))).toMatch(/Not found/);
+    expect(await failure(as(null, `select ${S}.class_join_code($1)`, [ladder]))).toMatch(/permission denied/);
+    const [can] = await su<{ anon: boolean; auth: boolean; pub: boolean; definer: boolean; path: boolean }>(
+      `select has_function_privilege('anon', p.oid, 'EXECUTE') as anon, has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth,
+         exists (select 1 from aclexplode(p.proacl) a where a.grantee = 0) as pub, p.prosecdef as definer,
+         exists (select 1 from unnest(p.proconfig) c where c = 'search_path=""') as path
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1 and p.proname = 'class_join_code'`,
+      [S],
+    );
+    expect(can).toEqual({ anon: false, auth: true, pub: false, definer: true, path: true });
+  });
+
+  it('the teacher still renames the ladder (0001\'s column grant), and joining, rotating and deleting work through their functions', async () => {
+    expect(await as(TEACH, `update ${S}.ladders set name = 'Code class two' where id = $1 returning id`, [ladder])).toEqual([{ id: ladder }]);
+    expect(await as(STU, `update ${S}.ladders set name = 'Mine now' where id = $1 returning id`, [ladder])).toEqual([]);
+    const [{ c: now }] = await as<{ c: string }>(TEACH, `select ${S}.class_join_code($1) as c`, [ladder]);
+    expect(await as(OTHER, `select ${S}.join_ladder($1) as l`, [now])).toEqual([{ l: ladder }]);
+    await as(TEACH, `select ${S}.delete_class_ladder($1)`, [ladder]);
+    expect(await su(`select 1 from ${S}.ladders where id = $1`, [ladder])).toEqual([]);
   });
 });

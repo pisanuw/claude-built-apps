@@ -25,8 +25,9 @@
 # note. It also ships milestones 3a, 3b and 4's page code (src/core and the
 # worker), which reached main without a page deploy because this file did not
 # change then (Manager's live acceptance of m3a, AC-89's page clause; D-157).
-# `supabase: true` applies the two new migrations, 0002_moderation_locks.sql
-# (CR-7) and 0003_match_list_mark.sql (D-158), both touching only
+# `supabase: true` applies the three new migrations, 0002_moderation_locks.sql
+# (CR-7), 0003_match_list_mark.sql (D-158) and 0004_people_and_join_code.sql
+# (CR-26, CR-27; D-172; both went ahead on 2026-12-08), all touching only
 # app_bot_ladder: this release needs the owner's yes (a migration after the
 # first deploy). The page calls backend-hub only for the admin's "Run round
 # now" and "Authorize the runner"; this pull request changes no path in the

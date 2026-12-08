@@ -302,7 +302,7 @@ describe('AC-36: Export my data', () => {
     expect(d.savedReplays).toHaveLength(1);
     expect(d.entries).toHaveLength(1);
     expect(d.memberships).toEqual([expect.objectContaining({ role: 'teacher' })]);
-    expect(d.teaching).toEqual([expect.objectContaining({ name: 'My class' })]);
+    expect(d.teaching).toEqual([expect.objectContaining({ name: 'My class', join_code: expect.stringMatching(/^[A-Z0-9]{8}$/) })]);
     expect(d.visits).toHaveLength(1);
     const text = exportFile(d).text;
     for (const other of ['Other', 'Theirs', 'OTHER-PERSON-SOURCE', 'OTHER-PERSON-REPLAY', B, bs.value.bot.id]) expect(text, other).not.toContain(other);

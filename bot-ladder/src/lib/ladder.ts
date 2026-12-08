@@ -123,8 +123,9 @@ export interface AdminUser {
   userId: string;
   email: string;
   handle: string | null;
-  firstSeen: string;
-  lastSeen: string;
+  /** Null for a person who set a display name without the page's sign-in (0004, CR-26). */
+  firstSeen: string | null;
+  lastSeen: string | null;
   bots: number;
   entries: number;
 }
@@ -286,14 +287,15 @@ export function supabaseLadder(client: StoreClient): LadderStore {
       return map(await rpc<unknown>('match_replay', { p_match: matchId }), readReplayAnswer);
     },
     async myClasses(userId) {
-      // The join code is asked for only for the ladders the person teaches, so it is in no student's answers (R5.1-6).
-      const [ladders, codes] = await Promise.all([
-        run<{ id: string; name: string; owner_id: string }[]>(client.from('ladders').select('id,name,owner_id').eq('kind', 'class').order('created_at')),
-        run<{ id: string; join_code: string | null }[]>(client.from('ladders').select('id,join_code').eq('kind', 'class').eq('owner_id', userId)),
-      ]);
+      // A member may not read join_code (0004, CR-27): the teacher reads each code through class_join_code, at most
+      // 5 calls (the limit of ladders one teaches).
+      const ladders = await run<{ id: string; name: string; owner_id: string }[]>(client.from('ladders').select('id,name,owner_id').eq('kind', 'class').order('created_at'));
       if (!ladders.ok) return ladders;
-      if (!codes.ok) return codes;
-      const code = new Map((codes.value ?? []).map((c) => [c.id, c.join_code]));
+      const taught = (ladders.value ?? []).filter((l) => l.owner_id === userId);
+      const codes = await Promise.all(taught.map((l) => rpc<string>('class_join_code', { p_ladder: l.id })));
+      const bad = codes.find((c) => !c.ok);
+      if (bad && !bad.ok) return bad;
+      const code = new Map(taught.map((l, i) => [l.id, (codes[i] as { ok: true; value: string }).value ?? null]));
       return ok((ladders.value ?? []).map((l) => ({ id: l.id, name: l.name, role: l.owner_id === userId ? ('teacher' as const) : ('student' as const), joinCode: l.owner_id === userId ? (code.get(l.id) ?? null) : null })));
     },
     async createClass(name) {
@@ -345,7 +347,7 @@ export function supabaseLadder(client: StoreClient): LadderStore {
       return map(await rpc<boolean>('is_admin'), (v) => v === true);
     },
     async adminUsers() {
-      const r = await rpc<{ user_id: string; email: string; handle: string | null; first_seen: string; last_seen: string; bots: number; entries: number }[]>('admin_users');
+      const r = await rpc<{ user_id: string; email: string; handle: string | null; first_seen: string | null; last_seen: string | null; bots: number; entries: number }[]>('admin_users');
       return map(r, (v) => (v ?? []).map((u) => ({ userId: u.user_id, email: u.email, handle: u.handle, firstSeen: u.first_seen, lastSeen: u.last_seen, bots: u.bots, entries: u.entries })));
     },
     async adminLadders() {

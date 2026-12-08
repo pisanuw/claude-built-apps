@@ -18,7 +18,7 @@ import { LOCKED_TEXT } from '../src/lib/moderation.ts';
 import { supabaseStore, type BotStore, type StoreClient } from '../src/lib/store.ts';
 import type { Person } from '../src/ui/account.ts';
 import { SAVE_WITHOUT_NAME } from '../src/ui/account.ts';
-import { ALLOW_NEW, NOT_IN_STANDINGS, POLL_TRIES } from '../src/ui/admin.ts';
+import { ALLOW_NEW, NOT_IN_STANDINGS, NOT_SEEN, POLL_TRIES } from '../src/ui/admin.ts';
 import { AGENT_FILE_NAME, agentFile } from '../src/ui/agent.ts';
 import { mountApp, resultLines, runOn, type AccountDeps, type App } from '../src/ui/app.ts';
 import { NO_CLASSES, WRONG_CODE } from '../src/ui/classes.ts';
@@ -1186,7 +1186,7 @@ describe('code review round 1 of milestone 5', () => {
     expect(again.hidden).toBe(true);
   });
 
-  it('R5.1-6, the page\'s part: a student\'s requests never ask for the join code; the teacher still gets it', async () => {
+  it('R5.1-6 and CR-27 (0004): a student\'s page never asks for the join code and the database refuses it; the teacher\'s page reads it through class_join_code', async () => {
     await handle(TEA, 'Teacher');
     const cls = await supabaseLadder(clientFor(TEA.id)).createClass('Code class');
     if (!cls.ok) throw new Error(cls.message);
@@ -1200,11 +1200,29 @@ describe('code review round 1 of milestone 5', () => {
       }) as unknown as StoreClient;
     const student = await supabaseLadder(watched(BOB.id)).myClasses(BOB.id);
     expect(student).toEqual({ ok: true, value: [{ id: cls.value.id, name: 'Code class', role: 'student', joinCode: null }] });
-    const asked = urls.filter((u) => u.includes('join_code'));
-    expect(asked.length).toBeGreaterThan(0);
-    expect(asked.every((u) => u.includes(`owner_id=eq.${BOB.id}`))).toBe(true);
+    expect(urls.filter((u) => u.includes('join_code'))).toEqual([]);
+    const direct = await clientFor(BOB.id).from('ladders').select('join_code').eq('id', cls.value.id);
+    expect(direct.error?.message).toMatch(/permission denied/);
+    urls.length = 0;
     const teacher = await supabaseLadder(watched(TEA.id)).myClasses(TEA.id);
     expect(teacher).toEqual({ ok: true, value: [{ id: cls.value.id, name: 'Code class', role: 'teacher', joinCode: cls.value.joinCode }] });
+    expect(urls.some((u) => u.endsWith('/rpc/class_join_code'))).toBe(true);
+    const t = page({ first: TEA });
+    t.go(`#/class/${cls.value.id}`);
+    await vi.waitFor(() => expect(t.$('#join-code-now')?.textContent).toBe(cls.value.joinCode));
+  });
+
+  it('CR-26 (0004): a person who set a display name through the Data API alone is in the admin\'s people list, with Remove name', async () => {
+    await clientFor(BOB.id).from('players').insert({ handle: 'Bob_rude' });
+    const p = page({ first: ADM, hub: stubHub() });
+    p.go('#/admin');
+    await vi.waitFor(() => expect(p.$('table.people')).not.toBeNull());
+    const bobRow = () => p.$$('table.people tbody tr').find((r) => r.textContent?.includes('bob@example.com'))!;
+    await vi.waitFor(() => expect(bobRow()).toBeTruthy());
+    expect([...bobRow().querySelectorAll('td')].map((c) => c.textContent).slice(0, 4)).toEqual(['bob@example.com', 'Bob_rude', NOT_SEEN, NOT_SEEN]);
+    click(bobRow().querySelector<HTMLElement>('button.hide'));
+    await vi.waitFor(() => expect(bobRow().querySelector('button.allow-new')?.textContent).toBe(ALLOW_NEW));
+    expect(await su(`select handle from ${SCHEMA}.players where user_id = $1`, [BOB.id])).toEqual([{ handle: null }]);
   });
 });
 
