@@ -232,3 +232,5 @@ table.standings th, table.standings td, table.matches th, table.matches td, tabl
 .docs dl dd { margin: 0.1rem 0 0 1rem; }
 .docs dl.io-nested { margin: 0.25rem 0 0.5rem; }
 .docs-fuel { border-left: 3px solid var(--line); padding-left: 0.75rem; }
+/* A link that is its sentence's whole text is a control, so it gets the 44 px of AC-76 however it wraps. */
+.docs-agent a { display: inline-flex; align-items: center; min-height: 44px; }

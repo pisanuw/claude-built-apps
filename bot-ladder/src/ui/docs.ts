@@ -164,7 +164,7 @@ export function mountDocsPage(root: HTMLElement): void {
       el('h3', { id: 'docs-answers-heading' }, 'Answers to the usual questions'),
       answers,
       el('p', { id: 'docs-fuel', class: 'docs-fuel' }, fuelLine(SIZES)),
-      el('p', {}, el('a', { href: '#/agent' }, 'The same in one Markdown file, for a coding agent'), '.'),
+      el('p', { class: 'docs-agent' }, el('a', { href: '#/agent' }, 'The same in one Markdown file, for a coding agent'), '.'),
     ),
   );
 }
