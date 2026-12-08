@@ -5,11 +5,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { footerHtml } from './site-footer.mjs';
-import { OWN_REPO_APPS, audit, classify, footersIn, repoTargets, stripScripts, summarize } from './footer-audit.mjs';
+import { OLD_PROJECTS_LINK, OWN_REPO_APPS, audit, classify, footersIn, repoTargets, stripScripts, summarize } from './footer-audit.mjs';
 
 const page = (body) => `<!doctype html><html><head><title>x</title></head><body><main>app</main>${body}</body></html>`;
 const current = footerHtml('demo');
 const noLogo = current.replace(/<svg class="mark"[\s\S]*?<\/svg>/, '');
+const NEW_LINK = '<a href="https://hintwise.org/">hintwise.org</a>';
+const OLD_LINK = '<a href="https://studio.hintwise.org/">studio.hintwise.org</a>';
+/** The footer an app deployed before 7 Dec 2026 serves: today's, with the old "More apps" link. */
+const oldLink = current.replace(NEW_LINK, OLD_LINK);
 
 test('the current footer, once, is current', () => {
   assert.equal(classify(page(current), 'demo'), 'current');
@@ -18,6 +22,23 @@ test('the current footer, once, is current', () => {
 test('a footer without the logo is stale', () => {
   assert.notEqual(noLogo, current);
   assert.equal(classify(page(noLogo), 'demo'), 'stale');
+});
+
+test('the footer with the new "More apps" link is current, and so is one with the old studio.hintwise.org link (owner, 7 Dec 2026)', () => {
+  assert.ok(current.includes(NEW_LINK) && !current.includes('studio.hintwise.org'));
+  assert.notEqual(oldLink, current);
+  assert.ok(oldLink.includes(OLD_LINK));
+  assert.equal(footerHtml('demo', OLD_PROJECTS_LINK), oldLink);
+  assert.equal(classify(page(current), 'demo'), 'current');
+  assert.equal(classify(page(oldLink), 'demo'), 'current');
+});
+
+test('the old link changes nothing else: a pre-logo footer with it is stale, other differences still differ', () => {
+  assert.equal(classify(page(oldLink.replace(/<svg class="mark"[\s\S]*?<\/svg>/, '')), 'demo'), 'stale');
+  assert.equal(classify(page(footerHtml('other', OLD_PROJECTS_LINK)), 'demo'), 'differs');
+  assert.equal(classify(page(current.replace(NEW_LINK, '<a href="https://example.org/">example.org</a>')), 'demo'), 'differs');
+  assert.equal(classify(page(current.replace(NEW_LINK, '<a href="https://studio.hintwise.org/">hintwise.org</a>')), 'demo'), 'differs');
+  assert.equal(classify(page(oldLink + current), 'demo'), 'duplicate');
 });
 
 test('a footer with the logo but other bytes differs (another app name, a minified style)', () => {
@@ -78,6 +99,7 @@ test('audit fetches each host, classifies it, and reports errors and pages it ca
   const pages = {
     'https://a.hintwise.org/': { ok: true, status: 200, body: page(footerHtml('a')) },
     'https://b.hintwise.org/': { ok: true, status: 200, body: page(noLogo) },
+    'https://e.hintwise.org/': { ok: true, status: 200, body: page(footerHtml('e', OLD_PROJECTS_LINK)) },
     'https://c.hintwise.org/': { ok: false, status: 503, body: 'down' },
   };
   const fetchImpl = async (url) => {
@@ -92,9 +114,10 @@ test('audit fetches each host, classifies it, and reports errors and pages it ca
       { app: 'c', host: 'c.hintwise.org' },
       { app: 'd', host: 'd.hintwise.org' },
       { app: 'hub', host: null, provider: 'render' },
+      { app: 'e', host: 'e.hintwise.org' },
     ],
     { fetchImpl, concurrency: 2 },
   );
-  assert.deepEqual(results.map((r) => r.status), ['current', 'stale', 'error', 'error', 'no-page']);
-  assert.deepEqual(summarize(results), { current: 1, stale: 1, error: 2, 'no-page': 1 });
+  assert.deepEqual(results.map((r) => r.status), ['current', 'stale', 'error', 'error', 'no-page', 'current']);
+  assert.deepEqual(summarize(results), { current: 2, stale: 1, error: 2, 'no-page': 1 });
 });
