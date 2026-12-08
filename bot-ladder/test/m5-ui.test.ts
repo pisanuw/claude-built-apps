@@ -22,8 +22,8 @@ import { ALLOW_NEW, NOT_IN_STANDINGS, POLL_TRIES } from '../src/ui/admin.ts';
 import { AGENT_FILE_NAME, agentFile } from '../src/ui/agent.ts';
 import { mountApp, resultLines, runOn, type AccountDeps, type App } from '../src/ui/app.ts';
 import { NO_CLASSES, WRONG_CODE } from '../src/ui/classes.ts';
-import { ALREADY_ENTERED, NOTE_NEEDED, NOTE_WITH_NEXT } from '../src/ui/entry.ts';
-import { COULD_NOT_LOAD_STANDINGS, LOADING_STANDINGS, NO_ENTRIES, NO_LONGER_KEPT, NOT_FOUND, SELF_DECLARED, TOO_LARGE, winRate } from '../src/ui/ladder.ts';
+import { ALREADY_ENTERED, NOTE_NEEDED, REJECTED_HERE } from '../src/ui/entry.ts';
+import { COULD_NOT_LOAD_STANDINGS, LOADING_STANDINGS, mountBotPage, NO_ENTRIES, NO_LONGER_KEPT, NOT_FOUND, SELF_DECLARED, TOO_LARGE, winRate } from '../src/ui/ladder.ts';
 import { JOIN_ADMINS, JOIN_TEACHER, PRIVACY_ADMINS, PRIVACY_PARAGRAPHS, PRIVACY_RUNNER, PRIVACY_VISITS } from '../src/ui/privacy.ts';
 import type { RunMatch } from '../src/ui/runner.ts';
 import { runRequest } from '../src/worker/run-match.ts';
@@ -1440,7 +1440,7 @@ describe('code review round 2 of milestone 5', () => {
     expect(document.activeElement).toBe(item().querySelector('.entry-box .save-status'));
   });
 
-  it('R5.2-4: Enter on the version already entered asks nothing and sends nothing, and says what to do; for an agent bot, that a new note goes with the next version', async () => {
+  it('R5.2-4: Enter on the version already entered asks nothing and sends nothing, and says what to do, in both tracks', async () => {
     await handle(ANN, 'Ann');
     const h = await savedBot(ANN, 'Samehuman');
     const g = await savedBot(ANN, 'Sameagent');
@@ -1455,7 +1455,7 @@ describe('code review round 2 of milestone 5', () => {
     expect(item(h.botId).querySelector('.entry-box .save-status')?.textContent).toBe(ALREADY_ENTERED);
     type(item(g.botId).querySelector<HTMLTextAreaElement>('textarea.entry-note')!, 'A new note.');
     click(item(g.botId).querySelector<HTMLElement>('.enter-ladder'));
-    expect(item(g.botId).querySelector('.entry-box .save-status')?.textContent).toBe(`${ALREADY_ENTERED} ${NOTE_WITH_NEXT}`);
+    expect(item(g.botId).querySelector('.entry-box .save-status')?.textContent).toBe(ALREADY_ENTERED);
     expect(asked).toEqual([]);
     expect(await su(`select count(*)::int as n from ${SCHEMA}.entries where owner_id = $1`, [ANN.id])).toEqual([{ n: 2 }]);
   });
@@ -1520,5 +1520,167 @@ describe('Manager\'s re-check at 9608ea4', () => {
     await vi.waitFor(() => expect(human()).toBeTruthy());
     click(human().querySelector<HTMLElement>('.show-entries'));
     await vi.waitFor(() => expect(human().querySelector(`.gone-list li[data-bot="${b.botId}"] a.bot-link`)?.getAttribute('href')).toBe(`#/bot/${HUMAN}/${b.botId}`));
+  });
+});
+
+// ---- Code review round 3 (R5.3-2, R5.3-3): the nearest forms, the surviving mutations, four small points -------
+
+describe('code review round 3 of milestone 5', () => {
+  const settle = () => new Promise<void>((r) => setTimeout(r, 40));
+
+  it('R5.3-2 (4): on a person\'s bot page, a signed-in person who is not an admin sees nothing of the admin\'s action, and a visitor\'s page never asks is_admin()', async () => {
+    await handle(ANN, 'Ann');
+    const a = await goneBot(ANN, 'Plainbot');
+    const o = page({ first: ANN });
+    o.go(`#/bot/${HUMAN}/${a.botId}`);
+    await vi.waitFor(() => expect(o.$('table.matches')).not.toBeNull());
+    await settle();
+    expect(o.$('#bot-admin').childElementCount).toBe(0);
+    expect(o.$('#bot-admin').textContent).toBe('');
+    const spy = spyLadder({}, () => null);
+    const v = page({ ladder: spy.store });
+    v.go(`#/bot/${HUMAN}/${a.botId}`);
+    await vi.waitFor(() => expect(v.$('table.matches')).not.toBeNull());
+    await settle();
+    expect(spy.count('isAdmin')).toBe(0);
+    expect(spy.count('adminLocks')).toBe(0);
+  });
+
+  it('R5.3-2 (4) and R5.3-3 (2): a failed read of the locks on the bot page offers Retry; a refused click gives the button back with the reason', async () => {
+    await handle(ANN, 'Ann');
+    const a = await goneBot(ANN, 'Failbot');
+    let locksFail = true;
+    let hideFail = true;
+    const real = supabaseLadder(clientFor(ADM.id));
+    const spy = spyLadder(
+      {
+        adminLocks: async () => (locksFail ? { ok: false as const, message: 'Bot Ladder could not do that: boom' } : real.adminLocks()),
+        adminHide: async (k: Parameters<LadderStore['adminHide']>[0], id: string) => (hideFail ? { ok: false as const, message: 'Bot Ladder could not do that: refused' } : real.adminHide(k, id)),
+      },
+      () => ADM.id,
+    );
+    const p = page({ first: ADM, ladder: spy.store });
+    p.go(`#/bot/${HUMAN}/${a.botId}`);
+    await vi.waitFor(() => expect(p.$('#bot-admin').textContent).toContain('Could not read what an admin removed. Bot Ladder could not do that: boom'));
+    locksFail = false;
+    click(byText(p.$('#bot-admin'), 'button', 'Retry'));
+    await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe('Rename bot'));
+    click(p.$('#bot-admin-name'));
+    await vi.waitFor(() => expect(p.$('#bot-admin-status').textContent).toBe('Bot Ladder could not do that: refused'));
+    expect(p.$<HTMLButtonElement>('#bot-admin-name').disabled).toBe(false);
+    hideFail = false;
+    click(p.$('#bot-admin-name'));
+    await vi.waitFor(() => expect(p.$('#bot-heading').textContent).toBe('Renamed bot'));
+  });
+
+  it('R5.3-3 (3): the bot page\'s rename with no confirm given asks nothing and does nothing', async () => {
+    await handle(ANN, 'Ann');
+    const a = await goneBot(ANN, 'Askbot');
+    const spy = spyLadder({}, () => ADM.id);
+    const root = document.createElement('div');
+    document.body.append(root);
+    mountBotPage(root, { ladder: spy.store, person: ADM, live: () => true }, HUMAN, a.botId);
+    await vi.waitFor(() => expect(root.querySelector('#bot-admin-name')?.textContent).toBe('Rename bot'));
+    (root.querySelector('#bot-admin-name') as HTMLElement).click();
+    await settle();
+    expect(spy.count('adminHide')).toBe(0);
+    expect(await su(`select name from ${SCHEMA}.bots where id = $1`, [a.botId])).toEqual([{ name: 'Askbot' }]);
+  });
+
+  it('R5.3-2 (4): Enter on a withdrawn version enters it again, and a version entered in one ladder can be entered in another', async () => {
+    await handle(ANN, 'Ann');
+    await handle(TEA, 'Teacher');
+    const cls = await supabaseLadder(clientFor(TEA.id)).createClass('Second ladder');
+    if (!cls.ok) throw new Error(cls.message);
+    expect((await supabaseLadder(clientFor(ANN.id)).joinClass(cls.value.joinCode)).ok).toBe(true);
+    const w = await savedBot(ANN, 'Backagain');
+    const e = await enter(ANN, HUMAN, w.versionId);
+    expect((await supabaseLadder(clientFor(ANN.id)).withdraw(e)).ok).toBe(true);
+    const asked: string[] = [];
+    const p = page({ first: ANN, confirm: (t) => (asked.push(t), true) });
+    p.go('#/my-bots');
+    const item = () => p.$(`.bot-item[data-bot="${w.botId}"]`);
+    await vi.waitFor(() => expect(item()?.querySelector('.enter-ladder')).toBeTruthy());
+    click(item().querySelector<HTMLElement>('.enter-ladder'));
+    await vi.waitFor(() => expect(item()?.querySelector('.entry-list')?.textContent).toContain('Human bots: version 1, pending'));
+    // The same version, now pending in Human bots, into the class ladder.
+    const sel = item().querySelector<HTMLSelectElement>('select.entry-ladder')!;
+    sel.value = cls.value.id;
+    sel.dispatchEvent(new Event('change'));
+    click(item().querySelector<HTMLElement>('.enter-ladder'));
+    await vi.waitFor(() => expect(item()?.querySelector('.entry-list')?.textContent).toContain('Second ladder: version 1, pending'));
+    expect(asked).toEqual([]);
+  });
+
+  it('R5.3-2 (1) and (2): a version rejected in that ladder is refused in the database\'s words before any question; an agent bot\'s entered version with its note removed says "already entered", not that a note is needed', async () => {
+    await handle(ANN, 'Ann');
+    const r = await savedBot(ANN, 'Rejbot');
+    await enter(ANN, HUMAN, r.versionId);
+    await su(`update ${SCHEMA}.entries set status = 'rejected', reject_reason = 'It forfeited every match of a round.' where version_id = $1`, [r.versionId]);
+    const v2 = await supabaseStore(clientFor(ANN.id), ANN.id).saveVersion(r.botId, 'function onTick(view, api) { /* rej v2 */ }');
+    if (!v2.ok || v2.value === 'unchanged') throw new Error('no version 2');
+    await enter(ANN, HUMAN, v2.value.id);
+    const g = await savedBot(ANN, 'Notebot');
+    await enter(ANN, AGENT, g.versionId, 'A note.');
+    expect((await supabaseLadder(clientFor(ADM.id)).adminHide('note', g.botId)).ok).toBe(true);
+    const asked: string[] = [];
+    const p = page({ first: ANN, confirm: (t) => (asked.push(t), true) });
+    p.go('#/my-bots');
+    await vi.waitFor(() => expect(p.$$('.entry-box')).toHaveLength(2));
+    const item = (id: string) => p.$(`.bot-item[data-bot="${id}"]`);
+    const versions = item(r.botId).querySelector<HTMLSelectElement>('select[aria-label^="Version of"]')!;
+    versions.value = r.versionId;
+    click(item(r.botId).querySelector<HTMLElement>('.enter-ladder'));
+    expect(item(r.botId).querySelector('.entry-box .save-status')?.textContent).toBe(REJECTED_HERE);
+    expect(item(g.botId).querySelector<HTMLTextAreaElement>('textarea.entry-note')!.value).toBe('');
+    click(item(g.botId).querySelector<HTMLElement>('.enter-ladder'));
+    expect(item(g.botId).querySelector('.entry-box .save-status')?.textContent).toBe(ALREADY_ENTERED);
+    expect(item(g.botId).querySelector<HTMLElement>('.note-box .save-error')!.hidden).toBe(true);
+    expect(asked).toEqual([]);
+    expect(await su(`select count(*)::int as n from ${SCHEMA}.entries where owner_id = $1`, [ANN.id])).toEqual([{ n: 3 }]);
+  });
+
+  it('R5.3-2 (3): when a ladder read fails in the reload after Withdraw, the line stays under the bot with the focus, and "Try again" keeps it', async () => {
+    await handle(ANN, 'Ann');
+    const w = await savedBot(ANN, 'Wbot');
+    await enter(ANN, HUMAN, w.versionId);
+    let failNext = false;
+    const real = () => supabaseLadder(clientFor(ANN.id));
+    const spy = spyLadder(
+      {
+        myEntries: async () => {
+          if (failNext) {
+            failNext = false;
+            return { ok: false as const, message: 'Network error.' };
+          }
+          return real().myEntries();
+        },
+      },
+      () => ANN.id,
+    );
+    const p = page({ first: ANN, ladder: spy.store });
+    p.go('#/my-bots');
+    const item = () => p.$(`.bot-item[data-bot="${w.botId}"]`);
+    await vi.waitFor(() => expect(item()?.querySelector('.entry-list .withdraw')).toBeTruthy());
+    failNext = true;
+    click(item().querySelector<HTMLElement>('.entry-list .withdraw'));
+    await vi.waitFor(() => expect(p.text()).toContain('The ladders could not be read: Network error.'));
+    const line = () => item().querySelector<HTMLElement>('.entry-notice');
+    expect(line()?.textContent).toBe('Withdrew Wbot from Human bots.');
+    expect(document.activeElement).toBe(line());
+    click(p.$('button.entries-again'));
+    await vi.waitFor(() => expect(item()?.querySelector('.entry-box')).toBeTruthy());
+    expect(line()?.textContent).toBe('Withdrew Wbot from Human bots.');
+    expect(document.activeElement).toBe(line());
+  });
+
+  it('R5.3-3 (1): the panel\'s ladder line does not double a round note\'s full stop', async () => {
+    const id = await round(HUMAN, [{ a: V.rusher, b: V.turtler, map: 'open-field', replay: houseReplay }]);
+    await su(`update ${SCHEMA}.rounds set note = 'No such ladder.' where id = $1`, [id]);
+    const p = page({ first: ADM, hub: stubHub() });
+    p.go('#/admin');
+    const human = () => p.$$('.admin-ladder').find((l) => l.querySelector('h4')?.textContent === 'Human bots')!;
+    await vi.waitFor(() => expect(human()?.querySelector('.ladder-summary')?.textContent).toContain('Note: No such ladder.'));
+    expect(human().querySelector('.ladder-summary')?.textContent).not.toContain('..');
   });
 });

@@ -13,7 +13,8 @@ import { el } from './dom.ts';
 export const NOTE_MAX = 500;
 export const NOTE_NEEDED = 'An agent bot needs a note of at most 500 characters: the agent, the prompt or time limit, and what the agent was given.';
 export const ALREADY_ENTERED = 'This version is already entered. Save a new version to enter it again.';
-export const NOTE_WITH_NEXT = 'A new note goes in with the next version you enter.';
+/** The database's words for a version rejected in that ladder (0001's enter_ladder), said before any request (R5.3-2 (1)). */
+export const REJECTED_HERE = 'This version was rejected in this ladder: enter a new version.';
 
 /** What My bots read once for every bot's entry controls. */
 export interface EntryContext {
@@ -119,16 +120,16 @@ export function entryControls(ctx: EntryContext, bot: { id: string; name: string
     const v = version();
     if (!v) return;
     const agent = isAgent();
+    // A version the database would refuse in that ladder, already entered or rejected there: nothing to ask and
+    // nothing to send, before the note is looked at (R5.2-4; R5.3-2 (1) and (2)). A note does not change it, and an
+    // admin may have removed the note, so the page promises nothing about the next version's note.
+    const here = ctx.entries.filter((e) => e.botId === bot.id && e.ladderId === ladderSel.value && e.versionId === v.id);
+    if (here.some((e) => e.status === 'pending' || e.status === 'active')) return void (status.textContent = ALREADY_ENTERED);
+    if (here.some((e) => e.status === 'rejected')) return void (status.textContent = REJECTED_HERE);
     const text = note.value.trim();
     if (agent && (text.length === 0 || [...note.value].length > NOTE_MAX)) {
       noteError.textContent = NOTE_NEEDED;
       noteError.hidden = false;
-      return;
-    }
-    // The version already entered there: nothing to ask and nothing to send; the database would refuse it (R5.2-4).
-    const same = ctx.entries.some((e) => e.botId === bot.id && e.ladderId === ladderSel.value && e.versionId === v.id && (e.status === 'pending' || e.status === 'active'));
-    if (same) {
-      status.textContent = agent ? `${ALREADY_ENTERED} ${NOTE_WITH_NEXT}` : ALREADY_ENTERED;
       return;
     }
     const ask = replaceText(ctx, bot.name, bot.id, ladderSel.value, v.version, versionOf);

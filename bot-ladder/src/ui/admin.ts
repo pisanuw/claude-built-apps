@@ -11,7 +11,7 @@
  */
 import type { AdminLadder, AdminLock, AdminUser, Hub, LadderMatch, LadderStore, LockKind, RoundProgress, Standing } from '../lib/ladder.ts';
 import { el, errorLine, retryBox, when } from './dom.ts';
-import { ALLOW_NEW, botLink, loadStandings, whoOf, NOT_FOUND, NO_LADDER_HERE, type PageCtx } from './ladder.ts';
+import { ALLOW_NEW, botLink, loadStandings, noteTail, whoOf, NOT_FOUND, NO_LADDER_HERE, type PageCtx } from './ladder.ts';
 
 export { ALLOW_NEW };
 export const NOT_IN_STANDINGS = 'Bots in this ladder\'s matches that are no longer in its standings (withdrawn or rejected)';
@@ -179,7 +179,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
 
   const summaryOf = (l: AdminLadder) => {
     const kind = l.kind === 'public' ? `public, ${l.track === 'agent' ? 'agent' : 'human'} track` : `class ladder of ${l.teacher ?? '(no display name)'}`;
-    const last = l.lastRound ? `Last round: ${l.lastStatus}, ${l.lastDone} of ${l.lastTotal} matches, started ${when(l.lastStartedAt)}${l.lastNote ? `. Note: ${l.lastNote}` : ''}.` : 'No round yet.';
+    const last = l.lastRound ? `Last round: ${l.lastStatus}, ${l.lastDone} of ${l.lastTotal} matches, started ${when(l.lastStartedAt)}${noteTail(l.lastNote, 'Note: ')}.` : 'No round yet.';
     return `${kind}; ${l.entries} ${l.entries === 1 ? 'entry' : 'entries'}. ${last}`;
   };
 
@@ -284,9 +284,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
   function follow(p: RoundProgress, line: HTMLElement, ended: () => void, first?: string): void {
     const later = ctx.later ?? ((f, ms) => void setTimeout(f, ms));
     const show = (x: RoundProgress) => {
-      // The hub's notes end with their own full stop, which is not doubled (R5.2-2).
-      const note = x.note ? `. ${x.note.replace(/\.+$/, '')}` : '';
-      line.textContent = `Round ${x.status}: ${x.done} of ${x.total} matches${note}.`;
+      line.textContent = `Round ${x.status}: ${x.done} of ${x.total} matches${noteTail(x.note)}.`;
     };
     show(p);
     if (first) line.textContent = `${first} ${line.textContent}`;

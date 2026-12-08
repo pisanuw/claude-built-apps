@@ -13,7 +13,7 @@ import { MAP_FILES } from '../core/maps/index.ts';
 import { resimulate, type Replay } from '../core/replay.ts';
 import type { LadderMatch, LadderStore, Standing, Track } from '../lib/ladder.ts';
 import type { Person } from './account.ts';
-import { el, errorLine, retryBox, when } from './dom.ts';
+import { el, retryBox, when } from './dom.ts';
 import { Viewer, type ViewerDeps } from './viewer.ts';
 
 export const LOADING_STANDINGS = 'Loading the standings...';
@@ -25,6 +25,11 @@ export const NOT_FOUND = 'Not found';
 export const NO_LADDER_HERE = 'The ladders need the live site: this preview has no database.';
 export const SELF_DECLARED = 'self-declared';
 export const ALLOW_NEW = 'Allow a new one';
+
+/** ". <note>" for a line that ends with its own full stop: the hub's notes end with one, which is not doubled (R5.2-2, R5.3-3 (1)). */
+export function noteTail(note: string | null | undefined, label = ''): string {
+  return note ? `. ${label}${note.replace(/\.+$/, '')}` : '';
+}
 
 export interface PageCtx {
   ladder: LadderStore | null;
@@ -282,12 +287,14 @@ async function botAdmin(box: HTMLElement, ctx: PageCtx, botId: string, name: str
   if (!ctx.live() || !admin.ok || !admin.value) return;
   const locks = await store.adminLocks();
   if (!ctx.live()) return;
-  if (!locks.ok) return void box.replaceChildren(errorLine(`Could not read what an admin removed. ${locks.message}`));
+  // A failed read of the locks offers Retry, as every failure state of the milestone does (R5.3-3 (2)).
+  if (!locks.ok) return retryBox(box, `Could not read what an admin removed. ${locks.message}`, () => void botAdmin(box, ctx, botId, name, again, focus));
   const locked = locks.value.some((l) => l.kind === 'bot_name' && l.targetId === botId);
   const b = el('button', { type: 'button', id: 'bot-admin-name', class: locked ? 'allow-new' : 'hide', 'data-kind': 'bot_name' }, locked ? ALLOW_NEW : 'Rename bot');
   const status = el('p', { id: 'bot-admin-status', role: 'status' });
   b.addEventListener('click', () => {
-    if (!locked && !(ctx.confirm ?? (() => true))(`Rename "${name}" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.`)) return;
+    // No confirm given is a no: a rename that locks is never made without its question (R5.3-3 (3)).
+    if (!locked && !(ctx.confirm ?? (() => false))(`Rename "${name}" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.`)) return;
     b.disabled = true;
     void (locked ? store.adminUnlock('bot_name', botId) : store.adminHide('bot_name', botId)).then((r) => {
       if (!ctx.live()) return;

@@ -319,6 +319,11 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
   );
   root.replaceChildren(section);
 
+  const tryAgain = (again: () => void) => {
+    const b = el('button', { type: 'button', class: 'entries-again' }, 'Try again');
+    b.addEventListener('click', again);
+    return b;
+  };
   const retry = (box: HTMLElement, message: string, again: () => void) => {
     const b = el('button', { type: 'button' }, 'Try again');
     b.addEventListener('click', again);
@@ -328,6 +333,8 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
   /** What every bot's entry controls read, once a load (milestone 5); null without the ladders or when a read failed. */
   let entryCtx: EntryContext | null = null;
   let entryProblem: string | null = null;
+  /** The line of the change that reloaded the list, kept for a bot's item when its entry controls cannot be drawn. */
+  let shownNotice: Notice | undefined;
   async function loadEntryContext(notice?: Notice): Promise<void> {
     entryCtx = null;
     entryProblem = null;
@@ -344,6 +351,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
   }
 
   async function loadBots(notice?: Notice): Promise<void> {
+    shownNotice = notice;
     botsBox.replaceChildren(el('p', { role: 'status' }, 'Loading your bots...'));
     const [r] = await Promise.all([store.listBots(), loadEntryContext(notice)]);
     if (!live()) return;
@@ -353,7 +361,9 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
       botsBox.replaceChildren(el('p', { class: 'empty' }, NO_BOTS));
       return;
     }
-    botsBox.replaceChildren(...(entryProblem ? [el('p', { class: 'save-error', role: 'alert' }, entryProblem)] : []), el('ul', { class: 'bot-list' }, ...r.value.map(botItem)));
+    // A failed ladder read has its own Try again, which keeps the change's line (R5.3-2 (3)).
+    const problem = entryProblem ? [el('p', { class: 'save-error', role: 'alert' }, entryProblem), tryAgain(() => void loadBots(notice))] : [];
+    botsBox.replaceChildren(...problem, el('ul', { class: 'bot-list' }, ...r.value.map(botItem)));
     // The change's own line, under its bot, takes the focus the reload took away (R5.1-9 (2)).
     botsBox.querySelector<HTMLElement>('.entry-notice')?.focus();
   }
@@ -442,6 +452,8 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
       const byId = new Map(b.versions.map((v) => [v.id, v.version]));
       li.append(entryControls(entryCtx, { id: b.id, name: title.textContent ?? b.name }, () => (byId.has(versions.value) ? { id: versions.value, version: byId.get(versions.value)! } : null), (id) => byId.get(id) ?? null));
     }
+    // Without the controls, the change's line is still said under its bot, and takes the focus (R5.3-2 (3)).
+    else if (shownNotice?.botId === b.id) li.append(el('p', { class: 'save-status entry-notice', role: 'status', tabindex: '-1' }, shownNotice.text));
     return li;
   }
 
