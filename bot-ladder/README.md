@@ -2,6 +2,8 @@
 
 Live: [bot-ladder.hintwise.org](https://bot-ladder.hintwise.org)
 
+![The starter bot against the Rusher on Open field: the editor at the left, the replay playing at the right](./demo.gif)
+
 ## What this is
 
 Bot Ladder is a tiny real-time strategy game that you do not play with the
@@ -20,7 +22,8 @@ instructors who want a class project with a scoreboard.
 ## Write your first bot
 
 1. Open the page. The editor holds a starter bot that mines and trains
-   workers but never fights.
+   workers but never fights. In the editor, Tab types two spaces; to leave
+   it by keyboard, press Escape, then Tab.
 2. Pick an opponent, one of the four house bots (Idle, Rusher, Turtler, or
    Scout and counter), a map (Open field, Corridor or Ore rush) and a seed (a
    number that fixes what `api.random` returns, so the same seed plays the
@@ -30,9 +33,10 @@ instructors who want a class project with a scoreboard.
    viewer focused, Space plays and pauses, the arrow keys step a tick, and
    Home and End go to the start and the end. A line under the picture says
    what each side has at the tick shown.
-4. The result says who won and why. What your bot wrote with `api.log` and
-   the errors it threw are in the bot console, with the tick of each line.
-   "Vision" shades the cells a player could not see at that tick.
+4. The result says who won and why. What your bot wrote with `api.log`, the
+   errors it threw and the commands the game dropped (with the reason, such
+   as "a base trains only workers") are in the bot console, with the tick of
+   each line. "Vision" shades the cells a player could not see at that tick.
 
 The starter bot loses to the Rusher; making it win is the first job. Your
 text stays in the editor when you reload the page (in this browser only), and
@@ -142,6 +146,10 @@ JavaScript in your page or on the server.
   commands and the match goes on.
 - **Names and notes** that people write are always shown as text, never as
   page code, and HintWise admins can remove an abusive name or note.
+- **The page's own rules:** a content security policy (the browser's list of
+  what the page may load and run) allows scripts and the interpreter only
+  from the app's own address, and connections only to the sign-in service,
+  the HintWise server and the sign-in check.
 
 ## Developing
 
