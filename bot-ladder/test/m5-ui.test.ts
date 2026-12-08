@@ -1460,3 +1460,65 @@ describe('code review round 2 of milestone 5', () => {
     expect(await su(`select count(*)::int as n from ${SCHEMA}.entries where owner_id = $1`, [ANN.id])).toEqual([{ n: 2 }]);
   });
 });
+
+// ---- Manager's re-check at 9608ea4: every list links a bot's name to its page (AC-72), and minor (f) ----------
+
+describe('Manager\'s re-check at 9608ea4', () => {
+  it('AC-72, probe 1 by clicks: a withdrawn bot whose replays are gone (one removed, one the too-large mark) is reached from the Rusher\'s list, and renamed from its page', async () => {
+    await handle(BOB, 'Bob');
+    const q = await savedBot(BOB, 'Quiet bot');
+    const e = await enter(BOB, HUMAN, q.versionId);
+    await round(HUMAN, [
+      { a: V.rusher, b: q.versionId, map: 'open-field', replay: null },
+      { a: V.rusher, b: q.versionId, map: 'corridor', replay: { tooLarge: true, bytes: 250_000 } },
+    ]);
+    expect((await supabaseLadder(clientFor(BOB.id)).withdraw(e)).ok).toBe(true);
+    expect((await clientFor(BOB.id).from('bots').update({ name: 'Rude later name' }).eq('id', q.botId)).error).toBeNull();
+    const spy = pastTheLadders500(() => ADM.id);
+    const p = page({ first: ADM, ladder: spy.store, hub: stubHub() });
+    // #/ladder, then the Rusher's row, then the withdrawn bot's name in its rows: no Watch in either.
+    p.go('#/ladder');
+    await vi.waitFor(() => expect(p.$('table.standings')).not.toBeNull());
+    const rusher = p.$$('table.standings a.bot-link').find((a) => a.textContent === 'Rusher')!;
+    p.go(rusher.getAttribute('href')!);
+    await vi.waitFor(() => expect(p.$('table.matches')).not.toBeNull());
+    const rows = p.$$('table.matches tbody tr').filter((r) => r.textContent?.includes('Rude later name'));
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.querySelector('a.watch'))).toEqual([null, null]);
+    expect(rows.map((r) => r.lastElementChild?.textContent).sort()).toEqual([NO_LONGER_KEPT, TOO_LARGE].sort());
+    for (const r of rows) {
+      const link = r.querySelector<HTMLAnchorElement>('td a.bot-link')!;
+      expect(link.textContent).toBe('Rude later name');
+      expect(link.getAttribute('href')).toBe(`#/bot/${HUMAN}/${q.botId}`);
+      expect(r.querySelector('td')?.textContent).toBe('Rude later name (Bob)');
+    }
+    p.go(rows[0].querySelector('td a.bot-link')!.getAttribute('href')!);
+    await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe('Rename bot'));
+    click(p.$('#bot-admin-name'));
+    await vi.waitFor(() => expect(p.$('#bot-heading').textContent).toBe('Renamed bot'));
+    expect(await su(`select name from ${SCHEMA}.bots where id = $1`, [q.botId])).toEqual([{ name: 'Renamed bot' }]);
+    // Each opponent in the bot's own list links back too.
+    expect(p.$$('table.matches td a.bot-link').map((a) => a.getAttribute('href'))).toEqual([`#/bot/${HUMAN}/${BOT_ID.rusher}`, `#/bot/${HUMAN}/${BOT_ID.rusher}`]);
+  });
+
+  it('the class page\'s match list and the panel\'s list of bots that left link each bot to its page', async () => {
+    await handle(TEA, 'Teacher');
+    const cls = await supabaseLadder(clientFor(TEA.id)).createClass('Links class');
+    if (!cls.ok) throw new Error(cls.message);
+    await round(cls.value.id, [{ a: V.rusher, b: V.turtler, map: 'corridor', replay: null, aFirst: false }]);
+    const t = page({ first: TEA });
+    t.go(`#/class/${cls.value.id}`);
+    await vi.waitFor(() => expect(t.$('#class-matches table')).not.toBeNull());
+    expect([...t.$('#class-matches tbody tr').querySelectorAll('td a.bot-link')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Turtler', `#/bot/${cls.value.id}/00000000-0000-4000-b000-000000000003`],
+      ['Rusher', `#/bot/${cls.value.id}/${BOT_ID.rusher}`],
+    ]);
+    const b = await goneBot(BOB, 'Linkedgone');
+    const p = page({ first: ADM, hub: stubHub() });
+    p.go('#/admin');
+    const human = () => p.$$('.admin-ladder').find((l) => l.querySelector('h4')?.textContent === 'Human bots')!;
+    await vi.waitFor(() => expect(human()).toBeTruthy());
+    click(human().querySelector<HTMLElement>('.show-entries'));
+    await vi.waitFor(() => expect(human().querySelector(`.gone-list li[data-bot="${b.botId}"] a.bot-link`)?.getAttribute('href')).toBe(`#/bot/${HUMAN}/${b.botId}`));
+  });
+});

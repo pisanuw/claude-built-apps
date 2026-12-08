@@ -230,3 +230,35 @@ test('AC-72: a person who is not an admin sees "Not found" at /admin; an admin\'
     await admin.context.close();
   }
 });
+
+test('AC-72 by clicks (Manager\'s re-check at 9608ea4, probe 1): from the ladder to a withdrawn bot whose replays are gone, and "Rename bot" on its page', async ({ browser, baseURL }) => {
+  await asUser(BOB.id, `insert into ${S}.players (handle) values ('Bob') on conflict do nothing`);
+  const [{ id: bot }] = await asUser<{ id: string }>(BOB.id, `insert into ${S}.bots (name) values ('Quiet bot') returning id`);
+  const [{ id: version }] = await asUser<{ id: string }>(BOB.id, `insert into ${S}.bot_versions (bot_id, source) values ($1, 'function onTick(view, api) { /* quiet */ }') returning id`, [bot]);
+  const [{ e }] = await asUser<{ e: string }>(BOB.id, `select ${S}.enter_ladder($1, $2, null) as e`, [HUMAN, version]);
+  await round(HUMAN, [
+    { a: V.rusher, b: version, map: 'open-field', replay: null },
+    { a: V.rusher, b: version, map: 'corridor', replay: { tooLarge: true, bytes: 276_562 } },
+  ]);
+  await asUser(BOB.id, `select ${S}.withdraw_entry($1)`, [e]);
+  await asUser(BOB.id, `update ${S}.bots set name = 'Rude later name' where id = $1`, [bot]);
+  const admin = await personPage(browser, baseURL, ADMIN);
+  try {
+    const a = admin.page;
+    await a.goto('/#/ladder');
+    await a.locator('table.standings a.bot-link', { hasText: 'Rusher' }).click();
+    const rows = a.locator('table.matches tbody tr', { hasText: 'Rude later name' });
+    await expect(rows).toHaveCount(2);
+    await expect(rows.locator('a.watch')).toHaveCount(0);
+    await expect(rows.filter({ hasText: 'This replay was too large to keep' })).toHaveCount(1);
+    await expect(rows.filter({ hasText: 'This replay is no longer kept.' })).toHaveCount(1);
+    await rows.filter({ hasText: 'This replay was too large to keep' }).locator('a.bot-link', { hasText: 'Rude later name' }).click();
+    await expect(a.locator('#bot-heading')).toHaveText('Rude later name');
+    await a.locator('#bot-admin-name', { hasText: 'Rename bot' }).click();
+    await expect(a.locator('#bot-heading')).toHaveText('Renamed bot');
+    await expect(a.locator('#bot-admin-name')).toHaveText('Allow a new one');
+    expect(admin.dialogs).toEqual(['confirm: Rename "Rude later name" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.']);
+  } finally {
+    await admin.context.close();
+  }
+});

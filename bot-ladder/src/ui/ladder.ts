@@ -184,6 +184,16 @@ export interface Player {
   who: string;
 }
 
+/**
+ * A bot's name as a link to its page in that ladder, with the rest of its label ("Annbot" linked, then " (Ann)").
+ * Every list that names a bot links it, so an admin reaches its page by clicks also when the row has no replay to
+ * watch (AC-72; Manager's re-check at 9608ea4).
+ */
+export function botLink(ladderId: string, p: Player, withWho = true): HTMLElement {
+  const a = el('a', { href: `#/bot/${ladderId}/${p.botId}`, class: 'bot-link' }, p.bot);
+  return withWho ? el('span', { class: 'bot-label' }, a, labelOf(p).slice(p.bot.length)) : a;
+}
+
 /** "Annbot (Ann)", "Rusher (House bot)" or "Annbot (no display name)". */
 export function labelOf(p: Player): string {
   return p.who.startsWith('(') ? `${p.bot} ${p.who}` : `${p.bot} (${p.who})`;
@@ -226,7 +236,7 @@ export function matchesTable(ms: LadderMatch[], ladderId: string, botId: string)
       el(
         'tr',
         { 'data-match': m.matchId },
-        el('td', {}, labelOf(opp)),
+        el('td', {}, botLink(ladderId, opp)),
         el('td', {}, sideOf(m, botId)),
         el('td', {}, mapName(m.mapId)),
         el('td', {}, resultFor(m, botId)),

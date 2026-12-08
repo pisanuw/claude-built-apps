@@ -114,7 +114,12 @@ begin
       on conflict do nothing;
     update app_bot_ladder.players set handle = null where user_id = p_id;
   else
-    -- A house bot has no owner to lock out and no note; its name is the house's own.
+    -- A house bot's name is the house's own, with no owner to lock out and no note: it is not moderated, as a house
+    -- anchor's entry is not withdrawn (D-22). Without this, a rename would stand with no lock to lift (minor (f) of
+    -- Manager's re-check at 9608ea4).
+    if exists (select 1 from app_bot_ladder.bots where id = p_id and owner_id is null) then
+      raise exception 'A house bot is not moderated' using errcode = 'P0001';
+    end if;
     insert into app_bot_ladder.moderation_locks (kind, bot_id)
       select p_kind, b.id from app_bot_ladder.bots b where b.id = p_id and b.owner_id is not null
       on conflict do nothing;

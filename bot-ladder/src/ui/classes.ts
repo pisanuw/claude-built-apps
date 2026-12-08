@@ -7,7 +7,7 @@
  */
 import type { ClassLadder, LadderMatch, LadderStore, Member } from '../lib/ladder.ts';
 import { el, errorLine, retryBox, when } from './dom.ts';
-import { loadStandings, mapName, NOT_FOUND, NO_LADDER_HERE, playersOf, replayCell, type PageCtx } from './ladder.ts';
+import { botLink, loadStandings, mapName, NOT_FOUND, NO_LADDER_HERE, playersOf, replayCell, type PageCtx } from './ladder.ts';
 import { joinNote } from './privacy.ts';
 
 export const NO_CLASSES = 'You are not in a class ladder yet. Create one or enter a join code.';
@@ -98,7 +98,7 @@ function matchRows(ms: LadderMatch[], ladderId: string): HTMLElement {
     const result = m.winner === 'draw' ? 'Draw' : `${m.winner === 'a' ? m.aBot : m.bBot} won`;
     // The columns are the replay's sides, as its viewer names them (R5.1-2).
     const [pa, pb] = playersOf(m);
-    body.append(el('tr', { 'data-match': m.matchId }, el('td', {}, pa.bot), el('td', {}, pb.bot), el('td', {}, mapName(m.mapId)), el('td', {}, result), el('td', {}, when(m.createdAt)), el('td', {}, replayCell(m, ladderId))));
+    body.append(el('tr', { 'data-match': m.matchId }, el('td', {}, botLink(ladderId, pa, false)), el('td', {}, botLink(ladderId, pb, false)), el('td', {}, mapName(m.mapId)), el('td', {}, result), el('td', {}, when(m.createdAt)), el('td', {}, replayCell(m, ladderId))));
   }
   return el('div', { class: 'table-wrap' }, el('table', { class: 'matches' }, el('thead', {}, el('tr', {}, ...['Player A', 'Player B', 'Map', 'Result', 'Date', 'Replay'].map((h) => el('th', { scope: 'col' }, h)))), body));
 }

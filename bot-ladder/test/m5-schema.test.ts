@@ -262,7 +262,7 @@ describe('AC-93: the locks of migration 0002', () => {
     expect(await su(`select handle from ${S}.players where user_id = $1`, [OTHER])).toEqual([{ handle: 'Bystander2' }]);
   });
 
-  it('(f) admin_hide and admin_unlock on an id that does not exist change nothing and raise nothing; a house bot is not locked', async () => {
+  it('(f) admin_hide and admin_unlock on an id that does not exist change nothing and raise nothing; a house bot is refused and keeps its name', async () => {
     const before = await locks();
     for (const kind of ['handle', 'bot_name', 'note', 'entry']) {
       expect(await failure(hide(kind, NEVER))).toBe('no error');
@@ -272,10 +272,10 @@ describe('AC-93: the locks of migration 0002', () => {
     expect(await failure(hide('handle', rude))).toBe('no error');
     expect(await failure(hide('note', OWNER))).toBe('no error');
     expect(await locks()).toEqual(before);
-    await hide('bot_name', RUSHER_BOT);
+    // A house bot: refused, as an anchor's entry is (D-22), so nothing is left that admin_unlock cannot undo (minor (f)).
+    for (const kind of ['bot_name', 'note']) expect(await failure(hide(kind, RUSHER_BOT))).toBe('P0001 A house bot is not moderated');
     expect(await locks()).toEqual(before);
-    expect(await su(`select name from ${S}.bots where id = $1`, [RUSHER_BOT])).toEqual([{ name: 'Renamed bot' }]);
-    await su(`update ${S}.bots set name = 'Rusher' where id = $1`, [RUSHER_BOT]);
+    expect(await su(`select name from ${S}.bots where id = $1`, [RUSHER_BOT])).toEqual([{ name: 'Rusher' }]);
   });
 
   it('an operator\'s own SQL (no request role) is not held back by the lock', async () => {

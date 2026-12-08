@@ -11,7 +11,7 @@
  */
 import type { AdminLadder, AdminLock, AdminUser, Hub, LadderMatch, LadderStore, LockKind, RoundProgress, Standing } from '../lib/ladder.ts';
 import { el, errorLine, retryBox, when } from './dom.ts';
-import { ALLOW_NEW, labelOf, loadStandings, whoOf, NOT_FOUND, NO_LADDER_HERE, type PageCtx } from './ladder.ts';
+import { ALLOW_NEW, botLink, loadStandings, whoOf, NOT_FOUND, NO_LADDER_HERE, type PageCtx } from './ladder.ts';
 
 export { ALLOW_NEW };
 export const NOT_IN_STANDINGS = 'Bots in this ladder\'s matches that are no longer in its standings (withdrawn or rejected)';
@@ -259,7 +259,8 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
           el(
             'li',
             { 'data-bot': id },
-            `${labelOf({ bot: b.name, botId: id, who: whoOf(b.handle, false) })} `,
+            botLink(ladderId, { bot: b.name, botId: id, who: whoOf(b.handle, false) }),
+            ' ',
             modButton('bot_name', id, 'Rename bot', `Rename "${b.name}" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.`),
           ),
         ),
