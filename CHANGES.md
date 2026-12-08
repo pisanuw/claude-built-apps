@@ -810,3 +810,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-08 [code] bot-ladder: milestone 5: ladder, bot and match pages, entries, class ladders, agent track, admin panel, privacy note; migrations 0002 (moderation locks) and 0003 (match list).
 2026-12-08 [code] bot-ladder day 8: m5 built, three reviews, AC-72 escalated to PManager; fix approved and accepted on its branch; release waits on the owner.
 2026-12-08 [code] platform: check-schema counts column-level grants (has_any_column_privilege): the stranger check counts such tables and an anon column grant fails it; DELETE stays table-level.
+2026-12-08 [code] bot-ladder day 8 (continued): m5 released and live-accepted; m6a (viewer keys, README, /docs) approved and accepted, release waits a day.
