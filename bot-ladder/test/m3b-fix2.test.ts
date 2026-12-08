@@ -393,18 +393,24 @@ function onTick(v, api) { if (v.k === 2) { api.log(ran + " " + R.source.length);
       expect(first.status, name).toBe('ok');
     }, 30_000);
   }
-  it('the class scan: a getter on Object.prototype for every property name the bootstrap\'s text reads, and on the first 64 index keys of Object.prototype and Array.prototype, runs at no RegExp call', async () => {
+  it('the class scan: a getter and a setter on Object.prototype for every property name the bootstrap\'s text reads and the engine\'s exec result names, on the first 64 index keys (Array.prototype too) and on the well-known symbols, run at no RegExp call', async () => {
     const text = fs.readFileSync(new URL('../src/core/sandbox.ts', import.meta.url), 'utf8');
     const names = new Set<string>();
     for (const m of text.matchAll(/\.([A-Za-z_$][\w$]*)/g)) names.add(m[1]);
     for (const m of text.matchAll(/([A-Za-z_$][\w$]*)\s*:/g)) names.add(m[1]);
-    // get, set and value send every call to the JavaScript steps (D-146); __proto__ is Object.prototype's own accessor.
-    for (const k of ['get', 'set', 'value', '__proto__']) names.delete(k);
+    // The engine's names on an exec result, which no text of the bootstrap's spells.
+    for (const k of ['index', 'groups', 'indices', 'input']) names.add(k);
+    // get and value send every call to the JavaScript steps (D-146), so they are left out; __proto__ is
+    // Object.prototype's own accessor. What the scan covers: a read or a write, falling to Object.prototype, of these
+    // names, the first 64 index keys (on Array.prototype too) and the well-known symbols, on the calls below. It does
+    // not cover another object's members, or a door with no bot code in it (R3b.F4b-2, D-155).
+    for (const k of ['get', 'value', '__proto__']) names.delete(k);
     expect(names.size).toBeGreaterThan(300);
     const CALLS = [
       '"a,b".match(/,/g)', '"a,b".match(/(,)/g)', '"a,b".match(/(?<c>,)/g)', '"a,b".match(/,/dg)', '"a,b".match(/,/gu)',
       '"a,b".replace(/,/g, "-")', '"a,b".replace(/(,)/g, "$1")', '"a,b".replace(/(?<c>,)/g, "$<c>")', '"a,b".replace(/,/dg, "-")',
-      '"a,b".replaceAll(/,/g, "-")', '"a,b".replaceAll(",", "-")',
+      // Not a text pattern: the language itself reads its Symbol.replace through String.prototype (R3b.F4b-2, D-155).
+      '"a,b".replaceAll(/,/g, "-")',
       '"a,b".split(/,/)', '"a,b".split(/(,)/)', '"a,b".split(/,/y)', '"a,b".split(/,/, 1)', '"a,b".split(/,/d)',
       '"aa".match(/(a)\\1/g)', '"aaa".match(/(a){2}\\1/g)', '"aa".match(/(a+)\\1/g)', '"ab".match(/(?<=a)b/g)', '"a".match(/[a]/gv)', '"aa".match(/(?<n>a)\\k<n>/g)',
       '/,/.exec("a,b")', '/,/.test("a,b")', '"a,b".search(/,/)', '[..."a,b".matchAll(/,/g)]', '(function () { var r = /,/; r.compile("b", "g"); return "abc".match(r); })()', '"a,b".match(new RegExp(/,/g, "y"))',
@@ -415,11 +421,12 @@ function watch(o, k) {
   var d0 = gopd(o, k), d = nd();
   d.configurable = true;
   d.get = function () { if (on) { on = false; seen.push(String(k)); on = true; } return d0 === undefined ? undefined : d0.get !== undefined ? d0.get.call(this) : d0.value; };
-  d.set = function (v) { var e = nd(); e.value = v; e.writable = true; e.enumerable = true; e.configurable = true; dp(this, k, e); };
+  d.set = function (v) { if (on) { on = false; seen.push("set " + String(k)); on = true; } var e = nd(); e.value = v; e.writable = true; e.enumerable = true; e.configurable = true; dp(this, k, e); };
   dp(o, k, d);
 }
 NAMES.forEach(function (k) { watch(OPR, k); });
 for (var i = 0; i < 64; i++) { watch(OPR, i); watch(Array.prototype, i); }
+Object.getOwnPropertyNames(Symbol).forEach(function (n) { if (typeof Symbol[n] === 'symbol') watch(OPR, Symbol[n]); });
 var CALLS = [${CALLS.map((c) => `function () { return ${c}; }`).join(', ')}];
 function onTick(v, api) {
   var out = [];
@@ -432,4 +439,34 @@ function onTick(v, api) {
     expect(r.status).toBe('ok');
     expect(r.logs[0]).toBe('none');
   }, 60_000);
+});
+
+describe('R3b.F4b-1 (D-154): exec on a lastIndex that cannot be written is charged from the text\'s start', () => {
+  const BIG = 'var big = "a".repeat(300) + "b", text = "a".repeat(4000), calls = 0;';
+  const V = (answer: string, call: string) => `${BIG}
+var R = new RegExp(big, "g");
+Object.defineProperty(R, "lastIndex", { value: { valueOf: function () { calls++; return ${answer}; } }, writable: false });
+function onTick(v, api) { try { ${call}; } catch (e) {} }`;
+  for (const [name, call] of [['(v1) exec', 'R.exec(text)'], ['(v3) test', 'R.test(text)']] as const) {
+    it(`${name}: a valueOf answering the text's length, then 0, ends "fuel" in one call ("ok", 0 units, at 8462658); the honest valueOf too`, async () => {
+      for (const answer of ['(calls % 2) === 1 ? text.length : 0', '0']) {
+        const s = await sandbox(V(answer, call));
+        expect(s.tick('{}').status, `${name} ${answer}`).toBe('fuel');
+        s.dispose();
+      }
+    }, 30_000);
+  }
+  it('(v1c): one valueOf that leaves lastIndex a read-only 0 and answers the length ends "fuel" in one call', async () => {
+    const s = await sandbox(`${BIG}
+function onTick(v, api) { var R = new RegExp(big, "g"); R.lastIndex = { valueOf: function () { Object.defineProperty(R, "lastIndex", { value: 0, writable: false }); return text.length; } }; try { R.test(text); } catch (e) {} }`);
+    expect(s.tick('{}').status).toBe('fuel');
+    s.dispose();
+  }, 30_000);
+  it('the nearest case: a writable lastIndex given as an object at the text\'s end is charged from there, "ok"', async () => {
+    const s = await sandbox(`${BIG}
+var R = new RegExp(big, "g");
+function onTick(v, api) { R.lastIndex = { valueOf: function () { return text.length; } }; R.exec(text); }`);
+    expect(s.tick('{}').status).toBe('ok');
+    s.dispose();
+  }, 30_000);
 });

@@ -1239,7 +1239,10 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
     var li = R.lastIndex, old = NO_VALUE;
     if (typeof li !== 'number') {
       var num = toLength(li);
+      // A number that cannot be written back (R3b.F4b-1, D-154): the engine reads lastIndex again, and a valueOf may
+      // answer another number, so the places are charged from the text's start, the most it can try.
       if (rapply(rSet, undefined, [R, 'lastIndex', num])) old = li;
+      else num = 0;
       li = num;
     }
     var sticky = rapply(reSticky, R, []), global = rapply(reGlobal, R, []), start = 0;
@@ -1475,7 +1478,8 @@ export function bootstrap(seed: number, side: number, limits: SandboxLimits): st
    * matcher, so the engine reads only those and runs no bot code, and no charge can be skipped (D-61). Every other
    * call takes the JavaScript steps. The check runs no bot code (R3b.F3-1, D-146), nor does the reading (its records
    * have every field they are read by as their own, R3b.F4-1, D-151), so none runs from the check to the engine's
-   * return; the suite's class scan holds that (m3b-fix2.test.ts).
+   * return. The suite's class scan (m3b-fix2.test.ts) holds one part of that: no read or write of a name the
+   * bootstrap or the engine uses falls to Object.prototype, on the calls it makes (R3b.F4b-2, D-155).
    * Charged before the call by the places tried times the pattern (R3a.3-1's bound, with the backreference's) and,
    * for split and match, the text read; after it, by the pieces or matches listed (AC-89's items) and, for replace,
    * the text made. The constants are AC-89's; the ratio of native time to charge is in D-66 (AC-99 (g)).
