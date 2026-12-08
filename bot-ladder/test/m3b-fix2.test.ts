@@ -8,6 +8,7 @@
  * - TR3a-3 (D-96): the backreference reading keeps its notes in records with no prototype;
  * - the class guard for the three: the "must end fuel" rows again under a hostile prelude.
  */
+import fs from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { BotSandbox, HOUSE_BOTS, playMatch, RULE_LIMITS } from '../src/core/index.ts';
@@ -370,4 +371,65 @@ Object.defineProperty(O, K, "value" in d0 ? desc(function () { reads++; return w
       }
     }
   }, 120_000);
+});
+
+describe('R3b.F4-1 and F4-2 (D-151, D-152): the reading runs no bot code either, and the class scan', () => {
+  const H = (what: string, call: string) => `var big = "a".repeat(300) + "b", text = "a".repeat(4000), R = /,/g, armed = false, ran = 0;
+function desc(g) { var d = Object.create(null); d.get = g; d.configurable = true; return d; }
+Object.defineProperty(Object.prototype, "lb", desc(function () { if (armed) { armed = false; ran++; R.compile(big, "g"); ${what} } return false; }));
+function onTick(v, api) { if (v.k === 2) { api.log(ran + " " + R.source.length); return; } R.compile(",", "g"); armed = true; try { ${call}; } catch (e) {} try { ${call}; } catch (e) {} }`;
+  const ROWS: [string, string, string][] = [
+    ['(h1) match', '', 'text.match(R)'], ['(h1) replace', '', 'text.replace(R, "y")'], ['(h1) split', '', 'text.split(R)'],
+    ['(h2) match', '"p".split(/;/);', 'text.match(R)'], ['(h2) replace', '"p".split(/;/);', 'text.replace(R, "y")'], ['(h2) split', '"p".split(/;/);', 'text.split(R)'],
+    ['(h5) exec', '', 'R.exec(text)'],
+  ];
+  for (const [name, what, call] of ROWS) {
+    it(`${name}: the getter on Object.prototype.lb never runs, and the pattern run is the one charged ("ok 1 301" at a115fa9)`, async () => {
+      const s = await sandbox(H(what, call));
+      const first = s.tick('{}');
+      const after = s.tick(JSON.stringify({ k: 2 }));
+      s.dispose();
+      expect(after.logs[0], name).toBe('0 1');
+      expect(first.status, name).toBe('ok');
+    }, 30_000);
+  }
+  it('the class scan: a getter on Object.prototype for every property name the bootstrap\'s text reads, and on the first 64 index keys of Object.prototype and Array.prototype, runs at no RegExp call', async () => {
+    const text = fs.readFileSync(new URL('../src/core/sandbox.ts', import.meta.url), 'utf8');
+    const names = new Set<string>();
+    for (const m of text.matchAll(/\.([A-Za-z_$][\w$]*)/g)) names.add(m[1]);
+    for (const m of text.matchAll(/([A-Za-z_$][\w$]*)\s*:/g)) names.add(m[1]);
+    // get, set and value send every call to the JavaScript steps (D-146); __proto__ is Object.prototype's own accessor.
+    for (const k of ['get', 'set', 'value', '__proto__']) names.delete(k);
+    expect(names.size).toBeGreaterThan(300);
+    const CALLS = [
+      '"a,b".match(/,/g)', '"a,b".match(/(,)/g)', '"a,b".match(/(?<c>,)/g)', '"a,b".match(/,/dg)', '"a,b".match(/,/gu)',
+      '"a,b".replace(/,/g, "-")', '"a,b".replace(/(,)/g, "$1")', '"a,b".replace(/(?<c>,)/g, "$<c>")', '"a,b".replace(/,/dg, "-")',
+      '"a,b".replaceAll(/,/g, "-")', '"a,b".replaceAll(",", "-")',
+      '"a,b".split(/,/)', '"a,b".split(/(,)/)', '"a,b".split(/,/y)', '"a,b".split(/,/, 1)', '"a,b".split(/,/d)',
+      '"aa".match(/(a)\\1/g)', '"aaa".match(/(a){2}\\1/g)', '"aa".match(/(a+)\\1/g)', '"ab".match(/(?<=a)b/g)', '"a".match(/[a]/gv)', '"aa".match(/(?<n>a)\\k<n>/g)',
+      '/,/.exec("a,b")', '/,/.test("a,b")', '"a,b".search(/,/)', '[..."a,b".matchAll(/,/g)]', '(function () { var r = /,/; r.compile("b", "g"); return "abc".match(r); })()', '"a,b".match(new RegExp(/,/g, "y"))',
+    ];
+    const src = `var NAMES = ${JSON.stringify([...names])}, seen = [], on = false, dp = Object.defineProperty, gopd = Object.getOwnPropertyDescriptor, OPR = Object.prototype;
+function nd() { return Object.create(null); }
+function watch(o, k) {
+  var d0 = gopd(o, k), d = nd();
+  d.configurable = true;
+  d.get = function () { if (on) { on = false; seen.push(String(k)); on = true; } return d0 === undefined ? undefined : d0.get !== undefined ? d0.get.call(this) : d0.value; };
+  d.set = function (v) { var e = nd(); e.value = v; e.writable = true; e.enumerable = true; e.configurable = true; dp(this, k, e); };
+  dp(o, k, d);
+}
+NAMES.forEach(function (k) { watch(OPR, k); });
+for (var i = 0; i < 64; i++) { watch(OPR, i); watch(Array.prototype, i); }
+var CALLS = [${CALLS.map((c) => `function () { return ${c}; }`).join(', ')}];
+function onTick(v, api) {
+  var out = [];
+  for (var j = 0; j < CALLS.length; j++) { seen = []; on = true; try { CALLS[j](); } catch (e) { on = false; seen.push("threw " + e); } on = false; if (seen.length > 0) out.push(j + ": " + seen.join(" ")); }
+  api.log(out.length === 0 ? "none" : out.join("; "));
+}`;
+    const s = await sandbox(src, 20_000, 2_000);
+    const r = s.tick('{}');
+    s.dispose();
+    expect(r.status).toBe('ok');
+    expect(r.logs[0]).toBe('none');
+  }, 60_000);
 });
