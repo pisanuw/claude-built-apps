@@ -807,3 +807,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-07 [code] tagging-doctor-worker, heard-as-check-worker: the logger cannot throw, so no log line can keep the hub's lock or leave a job running or unforgotten.
 2026-12-07 [code] mult-streak-edge: on Netlify, answers go to Netlify Blobs (one key each) and a scheduled function sends the same digest every 15 minutes; two runs at once send one.
 2026-12-07 [code] mult-streak-edge: the Netlify digest counts in quarter hours, deletes to a deadline so it keeps up under load, ends inside 30 s; a failing store pauses answers a minute.
+2026-12-08 [code] platform: check-schema counts column-level grants (has_any_column_privilege): the stranger check counts such tables and an anon column grant fails it; DELETE stays table-level.
