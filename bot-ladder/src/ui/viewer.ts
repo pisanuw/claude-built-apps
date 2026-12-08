@@ -7,6 +7,7 @@
  */
 import type { GameState, Side } from '../core/engine.ts';
 import type { Replay, TickStates } from '../core/replay.ts';
+import { isUnitType } from '../core/rules.ts';
 import { drawList, paint, paletteFrom, type DrawItem, type Palette } from './draw.ts';
 
 export const EMPTY_TEXT = 'Run a match to see it here';
@@ -35,6 +36,21 @@ export const VISION_CHOICES: readonly [string, string][] = [
 
 type Mode = 'empty' | 'running' | 'error' | 'replay';
 
+/** The live region's least time between two updates while playing (AC-19: at most once a second). */
+export const LIVE_EVERY_MS = 1000;
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** "Tick 812 of 2040: A has 9 units and 2 buildings, B has 7 units and 1 building" (AC-19). */
+export function tickSummary(state: GameState, last: number): string {
+  const side = (s: Side) => {
+    const mine = state.entities.filter((e) => e.side === s && e.hp > 0);
+    const units = mine.filter((e) => isUnitType(e.type)).length;
+    return `${s === 0 ? 'A' : 'B'} has ${count(units, 'unit')} and ${count(mine.length - units, 'building')}`;
+  };
+  return `Tick ${state.tick} of ${last}: ${side(0)}, ${side(1)}`;
+}
+
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -57,6 +73,10 @@ export class Viewer {
   private readonly speedBtn: HTMLButtonElement;
   private readonly tickLabel: HTMLElement;
   private readonly visionSelect: HTMLSelectElement;
+  /** The polite live region under the canvas (AC-19). */
+  readonly live: HTMLElement;
+  private liveAt = Number.NEGATIVE_INFINITY;
+  private frameNow: number | null = null;
   private vision: Side | null = null;
   private readonly deps: Required<Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelRaf'>> & ViewerDeps;
   private states: TickStates | null = null;
@@ -87,7 +107,9 @@ export class Viewer {
     this.cancelBtn = el('button', { type: 'button' }, 'Cancel');
     this.againBtn = el('button', { type: 'button' }, 'Run again');
     this.status.append(this.statusText, this.cancelBtn, this.againBtn);
-    this.canvas = el('canvas', { class: 'viewer-canvas', role: 'img', 'aria-label': 'The replay of the match' });
+    // Focusable, so the keys of AC-19 work on it; its name says how.
+    this.canvas = el('canvas', { class: 'viewer-canvas', role: 'img', tabindex: '0', 'aria-label': 'The replay of the match. Space plays and pauses, the arrows step a tick, Home and End go to the first and last tick.' });
+    this.live = el('p', { class: 'viewer-live', 'aria-live': 'polite' });
     this.controls = el('div', { class: 'viewer-controls', role: 'group', 'aria-label': 'Replay controls' });
     this.backBtn = el('button', { type: 'button', 'aria-label': 'Step one tick back' }, '◀ 1');
     this.playBtn = el('button', { type: 'button', 'aria-label': 'Play' }, 'Play');
@@ -100,7 +122,8 @@ export class Viewer {
     const visionLabel = el('label', { class: 'viewer-vision-label' }, 'Vision ');
     visionLabel.append(this.visionSelect);
     this.controls.append(this.backBtn, this.playBtn, this.fwdBtn, this.speedBtn, this.scrub, this.tickLabel, visionLabel);
-    root.append(this.status, this.canvas, this.controls);
+    root.append(this.status, this.canvas, this.live, this.controls);
+    root.addEventListener('keydown', (ev) => this.onKey(ev));
 
     this.cancelBtn.addEventListener('click', () => this.deps.onCancel?.());
     this.againBtn.addEventListener('click', () => this.deps.onRunAgain?.());
@@ -129,6 +152,7 @@ export class Viewer {
     this.showStatus(text, {});
     this.canvas.hidden = true;
     this.controls.hidden = true;
+    this.live.textContent = '';
   }
 
   setRunning(): void {
@@ -137,6 +161,7 @@ export class Viewer {
     this.showStatus(RUNNING_TEXT, { cancel: true });
     this.canvas.hidden = true;
     this.controls.hidden = true;
+    this.live.textContent = '';
   }
 
   /** A failed run, in plain words, with Run again (AC-20) when this viewer has a way to run again (R5.1-9 (4)). */
@@ -146,6 +171,24 @@ export class Viewer {
     this.showStatus(text, { again: this.deps.onRunAgain !== undefined, error: true });
     this.canvas.hidden = true;
     this.controls.hidden = true;
+    this.live.textContent = '';
+  }
+
+  /**
+   * AC-19's keys, with the focus on the canvas or the viewer itself: Space plays and pauses, the arrows step one tick,
+   * Home and End go to the first and last tick. A focused button, the scrub bar and the vision list keep their own keys.
+   */
+  onKey(ev: KeyboardEvent): void {
+    if (this.mode !== 'replay' || !this.states) return;
+    const t = ev.target as HTMLElement | null;
+    if (t && t !== this.canvas && t !== this.root && /^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
+    if (ev.key === ' ' || ev.key === 'Spacebar') this.playing ? this.pause() : this.play();
+    else if (ev.key === 'ArrowLeft') this.stepBy(-1);
+    else if (ev.key === 'ArrowRight') this.stepBy(1);
+    else if (ev.key === 'Home') this.stepBy(-this.tick);
+    else if (ev.key === 'End') this.stepBy(this.states.last - this.tick);
+    else return;
+    ev.preventDefault();
   }
 
   show(replay: Replay, states: TickStates): void {
@@ -232,6 +275,16 @@ export class Viewer {
     this.rafId = null;
     this.playBtn.textContent = 'Play';
     this.playBtn.setAttribute('aria-label', 'Play');
+    // On a pause the line says the tick it stopped on.
+    if (this.mode === 'replay' && this.states) this.say(true);
+  }
+
+  /** The live region's line for the tick shown; while playing, at most once every LIVE_EVERY_MS. */
+  private say(now = false): void {
+    if (!this.states) return;
+    if (!now && this.playing && this.frameNow !== null && this.frameNow - this.liveAt < LIVE_EVERY_MS) return;
+    this.live.textContent = tickSummary(this.states.at(this.tick), this.states.last);
+    if (this.playing && this.frameNow !== null) this.liveAt = this.frameNow;
   }
 
   /** One animation frame: advances by the ticks the elapsed time is worth at the current speed. */
@@ -242,6 +295,7 @@ export class Viewer {
       const whole = Math.floor(this.carry);
       if (whole > 0) {
         this.carry -= whole;
+        this.frameNow = now;
         this.seek(this.tick + whole);
       }
     }
@@ -268,6 +322,7 @@ export class Viewer {
     this.tickLabel.textContent = `Tick ${this.tick} of ${this.states.last}`;
     this.canvas.dataset.tick = String(this.tick);
     this.canvas.dataset.vision = this.visionSelect.value;
+    this.say();
     this.deps.onTickShown?.(this.tick);
   }
 

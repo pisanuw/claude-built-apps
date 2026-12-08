@@ -10,7 +10,7 @@ import { loadErrorText, mountApp, resultLines } from '../src/ui/app.ts';
 import { drawList, paint, paletteFrom, TOKENS, type Palette } from '../src/ui/draw.ts';
 import { LOAD_MS, LOAD_TEXT, STALL_MS, STALL_TEXT, workerRunner, type RunMatch, type WorkerLike } from '../src/ui/runner.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
-import { EMPTY_TEXT, RUNNING_TEXT, TICKS_PER_SECOND, Viewer } from '../src/ui/viewer.ts';
+import { EMPTY_TEXT, RUNNING_TEXT, TICKS_PER_SECOND, tickSummary, Viewer } from '../src/ui/viewer.ts';
 import type { RunAnswer, RunResult } from '../src/worker/protocol.ts';
 import { handleRun, runRequest } from '../src/worker/run-match.ts';
 import { bot, factory, house, replayOf } from './helpers.ts';
@@ -709,5 +709,80 @@ describe('the worker runner and the worker code', () => {
     expect(broken).toEqual({ type: 'failed', message: 'The sandbox could not run the match: no memory' });
     const bad = await runRequest(factory, { type: 'run', mapId: 'open-field', seed: 1, source: 'function onTick( {', opponent: 'idle' });
     expect(bad).toMatchObject({ type: 'load-error', side: 'a', status: 'syntax' });
+  });
+});
+
+describe('AC-19: the viewer by keyboard, and its live region', () => {
+  function shown() {
+    const box = document.createElement('div');
+    document.body.append(box);
+    const c = clock();
+    const v = new Viewer(box, { readToken: (t) => LIGHT[t] ?? '', raf: c.raf, cancelRaf: c.cancelRaf });
+    v.show(rusherReplay, states(rusherReplay));
+    const key = (k: string, target: HTMLElement = v.canvas) => {
+      const ev = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+      target.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    return { box, v, c, key };
+  }
+
+  it('with the focus on the canvas: Space plays and pauses, the arrows step one tick, Home and End go to the first and last tick', () => {
+    const { v, key } = shown();
+    expect(v.canvas.tabIndex).toBe(0);
+    expect(v.canvas.getAttribute('aria-label')).toMatch(/^The replay of the match\. Space plays and pauses/);
+    expect(key('ArrowRight')).toBe(true);
+    expect(key('ArrowRight')).toBe(true);
+    expect(v.currentTick).toBe(2);
+    key('ArrowLeft');
+    expect(v.currentTick).toBe(1);
+    key('End');
+    expect(v.currentTick).toBe(v.lastTick);
+    key('Home');
+    expect(v.currentTick).toBe(0);
+    key(' ');
+    expect(v.isPlaying).toBe(true);
+    key(' ');
+    expect(v.isPlaying).toBe(false);
+    // Another key is left alone, and a focused button keeps its own keys.
+    expect(key('a')).toBe(false);
+    const play = [...v.root.querySelectorAll('button')].find((b) => b.textContent === 'Play')!;
+    expect(key(' ', play)).toBe(false);
+    expect(v.isPlaying).toBe(false);
+  });
+
+  it('says the tick and each side\'s units and buildings in a polite live region, at most once a second while playing', () => {
+    const { v, c, key } = shown();
+    expect(v.live.getAttribute('aria-live')).toBe('polite');
+    expect(v.live.textContent).toBe(tickSummary(v.stateNow()!, v.lastTick));
+    expect(v.live.textContent).toMatch(/^Tick 0 of \d+: A has \d+ units? and \d+ buildings?, B has \d+ units? and \d+ buildings?$/);
+    const s = v.stateNow()!;
+    const units = (side: 0 | 1) => s.entities.filter((e) => e.side === side && e.hp > 0 && ['worker', 'marine', 'brute'].includes(e.type)).length;
+    expect(v.live.textContent).toContain(`A has ${units(0)} unit`);
+    key('End');
+    expect(v.live.textContent).toMatch(new RegExp(`^Tick ${v.lastTick} of ${v.lastTick}:`));
+    key('Home');
+    v.play();
+    c.frame(0);
+    c.frame(100); // tick 1: the first line while playing is said at once
+    const first = v.live.textContent;
+    expect(first).toMatch(/^Tick 1 of /);
+    c.frame(500); // ticks later, under a second: not said again
+    expect(v.currentTick).toBeGreaterThan(1);
+    expect(v.live.textContent).toBe(first);
+    c.frame(1200); // a second after the last line
+    expect(v.live.textContent).toMatch(new RegExp(`^Tick ${v.currentTick} of `));
+    v.pause();
+    expect(v.live.textContent).toMatch(new RegExp(`^Tick ${v.currentTick} of `));
+  });
+
+  it('a one-word count is singular, and the region is empty before a replay', () => {
+    const box = document.createElement('div');
+    document.body.append(box);
+    const v = new Viewer(box, { readToken: () => '', raf: () => 0, cancelRaf: () => {} });
+    expect(v.live.textContent).toBe('');
+    const s = states(rusherReplay).at(0);
+    const one = { ...s, entities: s.entities.filter((e) => e.side === 1 || e.type === 'base').slice(0, 1) };
+    expect(tickSummary(one, 10)).toMatch(/^Tick 0 of 10: A has 0 units and 1 building, B has 0 units and 0 buildings$/);
   });
 });

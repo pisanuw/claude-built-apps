@@ -132,6 +132,8 @@ button.primary { background: var(--accent); color: var(--on-accent); border-colo
 .viewer-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
 .viewer-controls input[type='range'] { flex: 1 1 10rem; min-height: 44px; accent-color: var(--accent); }
 .viewer-tick { color: var(--muted); font-variant-numeric: tabular-nums; }
+.viewer-live { margin: 0.25rem 0; color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; min-height: 1.3em; }
+.viewer-canvas:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
 .result { margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-left: 4px solid var(--accent); background: var(--surface); }
 .result p { margin: 0.25rem 0; }
 .console { margin: 0; padding-left: 1.5rem; max-height: 12rem; overflow: auto; font: 0.875rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
