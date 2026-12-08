@@ -62,6 +62,15 @@ class HttpError extends Error {
   }
 }
 
+/** The request's URL. A target that is not a URL's path (`/\`, `//`) names no route: 404, not an internal error. */
+function urlOf(target: string | undefined): URL {
+  try {
+    return new URL(target ?? '/', 'http://worker');
+  } catch {
+    throw new HttpError(404, 'Not found.', 'not-found');
+  }
+}
+
 function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
   const text = JSON.stringify(body);
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
@@ -197,7 +206,7 @@ export function createHandler(d: ServerDeps) {
   });
 
   async function route(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>): Promise<string> {
-    const url = new URL(req.url ?? '/', 'http://worker');
+    const url = urlOf(req.url);
     const method = req.method ?? 'GET';
     const origin = req.headers.origin;
 

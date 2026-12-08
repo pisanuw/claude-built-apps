@@ -84,6 +84,15 @@ function send(res: ServerResponse, status: number, body: unknown, headers: Recor
 const JOB_ROUTE = /^\/api\/jobs\/([0-9a-f]{32})(\/result)?$/;
 const CI_RUN_ROUTE = /^\/api\/ci\/runs\/([0-9a-f]{32})$/;
 
+/** The request's URL. A target that is not a URL's path (`/\`, `//`) names no route: 404, not an internal error. */
+function urlOf(target: string | undefined): URL {
+  try {
+    return new URL(target ?? '/', 'http://mount');
+  } catch {
+    throw new HttpError(404, 'Not found.', 'not-found');
+  }
+}
+
 /** True when the client has already gone, before its body was read. */
 function gone(req: IncomingMessage): boolean {
   return req.destroyed || req.readableAborted || (req.socket?.destroyed === true && !req.complete);
@@ -348,7 +357,7 @@ export function createHandler(d: ServerDeps) {
   }
 
   async function route(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>): Promise<string> {
-    const url = new URL(req.url ?? '/', 'http://mount');
+    const url = urlOf(req.url);
     const method = req.method ?? 'GET';
     if (url.pathname === '/api/health') {
       if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, 'Use GET.', 'other');

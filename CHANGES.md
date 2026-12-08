@@ -795,3 +795,15 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 
 2026-12-07 [code] backend-hub: a malformed request could end the hub process; fixed in mult-streak and mult-streak-edge (JSON 500 and a kind-only log line for any route error). The hub logs a rejection nobody handled and goes on serving, and a failed start exits 1; the mount guard cannot throw in its own failure path, says what it did and where, and drops staged headers; the checker's and the capture's background work and timers cannot end the process (#53).
 2026-12-07 [code] Footer: "More apps" links hintwise.org (owner, 7 Dec; studio.hintwise.org 301s there). footer-audit counts the old link as current, so no app redeploys for it.
+2026-12-07 [code] mult-streak, mult-streak-edge: the activity store keeps at most 10,000 players for at most a day, drops a player once emailed, and writes its file at most every 5 seconds.
+2026-12-07 [code] mult-streak, mult-streak-edge: a cookie or answer the game cannot use is the visitor's mistake, not a 500; only body errors get a 4xx; a 500 sets no cookie; the log says where.
+2026-12-07 [code] backend-hub: the process handler's log line says where a rejection was thrown (path:line:col), as the mount guard does, also for Node's own errors.
+2026-12-07 [code] tagging-doctor-worker: a job file that cannot be removed is retried at each expiry and holds up neither later jobs nor the queue; a path that is not a URL answers 404.
+2026-12-07 [code] heard-as-check-worker: a failed clean-up closes the runner; a memory sample or kill that throws is tried again; a log line cannot keep the lock; a non-URL path answers 404.
+2026-12-07 [code] mult-streak, mult-streak-edge: a request no longer waits for its idle emails, whose failure cannot reach it, and two sweeps at once send one email for one player.
+2026-12-07 [code] mult-streak, mult-streak-edge: the per-player idle email is a digest, at most one every 15 minutes, of players who answered and then stopped; only the background sweep sends.
+2026-12-07 [code] mult-streak, mult-streak-edge: a digest keeps a player who played again while it was sent, is written to the file at once, and the start counts as one; bad compression is a 400.
+2026-12-07 [code] mult-streak, mult-streak-edge: over the store's cap the visitors who never answered go before the players, and players past the day are not loaded from the file.
+2026-12-07 [code] tagging-doctor-worker, heard-as-check-worker: the logger cannot throw, so no log line can keep the hub's lock or leave a job running or unforgotten.
+2026-12-07 [code] mult-streak-edge: on Netlify, answers go to Netlify Blobs (one key each) and a scheduled function sends the same digest every 15 minutes; two runs at once send one.
+2026-12-07 [code] mult-streak-edge: the Netlify digest counts in quarter hours, deletes to a deadline so it keeps up under load, ends inside 30 s; a failing store pauses answers a minute.

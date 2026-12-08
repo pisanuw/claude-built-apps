@@ -131,15 +131,17 @@ export class Monitor {
 
   start(): void {
     this.last = Date.now();
-    this.timer = setInterval(() => {
-      // A sample that cannot be read is skipped (the job's time limit still holds), never an uncaught exception.
+    // A sample that cannot be read is skipped (the job's time limit still holds): never an uncaught exception in the
+    // timer, and the first sample never fails the job's start (its driver is already running, its limit not yet set).
+    const sample = () => {
       try {
         this.tick();
       } catch {
         /* the next sample */
       }
-    }, this.o.periodMs);
-    this.tick();
+    };
+    this.timer = setInterval(sample, this.o.periodMs);
+    sample();
   }
 
   tick(now = Date.now()): void {
@@ -151,9 +153,11 @@ export class Monitor {
     this.peakJob = Math.max(this.peakJob, job);
     if (container !== null) this.peakContainer = Math.max(this.peakContainer, container);
     if (this.killed) return;
-    if (job > this.o.jobLimit) this.killed = 'memory';
-    else if (container !== null && container > this.o.containerLimit) this.killed = 'container-memory';
-    if (this.killed) this.o.onKill(this.killed, { job, container });
+    const why: Kill | null = job > this.o.jobLimit ? 'memory' : container !== null && container > this.o.containerLimit ? 'container-memory' : null;
+    if (!why) return;
+    // Marked once onKill has returned: a kill that throws is tried again at the next sample, not lost.
+    this.o.onKill(why, { job, container });
+    this.killed = why;
   }
 
   stop(): void {

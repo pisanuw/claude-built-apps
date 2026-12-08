@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Jobs } from '../src/jobs.ts';
-import { createLogger } from '../src/log.ts';
+import { createLogger, type Logger } from '../src/log.ts';
 import { Monitor } from '../src/memory.ts';
 import { DriverRunner } from '../src/runner.ts';
 import { fetchedSafely } from '../src/server.ts';
@@ -34,10 +34,13 @@ async function until(f: () => boolean) {
   for (let i = 0; i < 2_000 && !f(); i++) await turn();
 }
 
-function jobsWith(runner: StandInRunner, write: (l: string) => void) {
+/** A logger that throws when `write` does (createLogger never does), for the guards at each call. */
+const rawLogger = (write: (l: string) => void): Logger => ({ log: (event, fields = {}) => write(JSON.stringify({ event, ...fields })) });
+
+function jobsWith(runner: StandInRunner, write: (l: string) => void, log: Logger = rawLogger(write)) {
   const root = mkdtempSync(path.join(tmpdir(), 'hac-hard-'));
   roots.push(root);
-  const jobs = new Jobs({ root, runner, log: createLogger(write), jobUid: null, jobGid: null, keepMs: 600_000, heldBytes: 40 * 2 ** 20 });
+  const jobs = new Jobs({ root, runner, log, jobUid: null, jobGid: null, keepMs: 600_000, heldBytes: 40 * 2 ** 20 });
   const up = path.join(root, 'upload.part');
   writeFileSync(up, PDF);
   return { jobs, up };
@@ -60,6 +63,42 @@ describe("a job's last steps (jobs.ts)", () => {
     expect(release).toHaveBeenCalledTimes(1);
     expect(lines.some((l) => l.includes('"event":"error"') && l.includes('"reason":"internal"'))).toBe(true);
     expect(lines.some((l) => l.includes('"event":"job-finished"'))).toBe(true);
+    await turn();
+    expect(unhandled).toEqual([]);
+  });
+
+  it('a throw while its folder is removed, and a log that throws for it: the lock is still released', async () => {
+    const runner = new StandInRunner();
+    runner.auto = () => ({ ok: true, output: Buffer.from('{}'), summary: summary() });
+    (runner as StandInRunner & { unsafe: () => boolean }).unsafe = () => {
+      throw new Error('unsafe failed');
+    };
+    const { jobs, up } = jobsWith(runner, (l) => {
+      if (l.includes('"event":"error"')) throw new Error('log failed');
+    });
+    const release = vi.fn();
+    const job = jobs.start('owner', up, release);
+    await until(() => job.finishedAt !== null);
+    for (let i = 0; i < 5; i++) await turn();
+    expect(job.status).toBe('done');
+    expect(release).toHaveBeenCalledTimes(1);
+    await jobs.idle();
+    expect(unhandled).toEqual([]);
+  });
+
+  it("the logger cannot throw: a write that fails at the job's start still releases the lock", async () => {
+    const runner = new StandInRunner();
+    runner.auto = () => ({ ok: true, output: Buffer.from('{}'), summary: summary() });
+    const write = (l: string) => {
+      if (l.includes('"event":"job-started"')) throw new Error('stdout closed');
+    };
+    const { jobs, up } = jobsWith(runner, write, createLogger(write));
+    const release = vi.fn();
+    const job = jobs.start('owner', up, release);
+    await until(() => release.mock.calls.length > 0);
+    expect(job.status).toBe('done');
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(() => createLogger(() => { throw new Error('x'); }).log('error', { reason: 'internal' })).not.toThrow();
     await turn();
     expect(unhandled).toEqual([]);
   });
@@ -102,6 +141,11 @@ describe('the runner (runner.ts)', () => {
     expect(await r.run({ id: 'a'.repeat(32), file: '/f', jobDir: '/j', verapdf: true })).toMatchObject({ ok: false, reason: 'unreadable', clean: false });
     await turn();
     expect(unhandled).toEqual([]);
+    // It proves nothing about the job user's processes: the runner fails closed, so the sweep deletes nothing as
+    // root and no job runs again in this process, as when the in-uid kill proved nothing (R2.1-2, R2.F-1).
+    expect(r.unsafe()).toBe(true);
+    expect(r.unsafeReason()).toBe('kill-helper-failed');
+    expect(await r.prepare('d'.repeat(32))).toBe(false);
     // The nearest case: a clean-up that answers ends the job clean, as before.
     const ok = new DriverRunner({
       cfg,
@@ -114,6 +158,27 @@ describe('the runner (runner.ts)', () => {
       limits: { windDownMs: 0 },
     });
     expect(await ok.run({ id: 'b'.repeat(32), file: '/f', jobDir: '/j', verapdf: true })).toMatchObject({ ok: false, reason: 'unreadable', clean: true });
+    expect(ok.unsafe()).toBe(false);
+  });
+
+  it('a log line that throws when the job is over its memory: the job is still killed', async () => {
+    let reads = 0;
+    const r = new DriverRunner({
+      cfg,
+      staticDir: '/s',
+      driverPath: '/d',
+      log: rawLogger((l) => {
+        if (l.includes('"event":"job-killed"')) throw new Error('log failed');
+      }),
+      // A driver that runs until it is killed.
+      spawnDriver: driver(`await new Promise(()=>{ setInterval(()=>{}, 1000); });`),
+      read: { job: () => (++reads > 1 ? 301 * 2 ** 20 : 0), container: () => null },
+      cleanup: () => ({ killed: 0, removed: 0 }),
+      limits: { windDownMs: 0, sampleMs: 1 },
+    });
+    expect(await r.run({ id: 'f'.repeat(32), file: '/f', jobDir: '/j', verapdf: true })).toMatchObject({ ok: false, reason: 'memory' });
+    await turn();
+    expect(unhandled).toEqual([]);
   });
 
   it('an engine that cannot be started: the CI job fails as engine-failed, and nothing is unhandled', async () => {
@@ -160,6 +225,43 @@ describe('timers and listeners', () => {
     await until(() => reads >= 4);
     m.stop();
     expect(reads).toBeGreaterThanOrEqual(4);
+  });
+
+  it('a first sample that throws does not fail the start; the timer samples on', async () => {
+    let reads = 0;
+    const m = new Monitor({
+      uid: 10002,
+      jobLimit: 10,
+      containerLimit: 10,
+      periodMs: 1,
+      cgroup: null,
+      onKill: () => undefined,
+      read: {
+        job: () => {
+          if (++reads === 1) throw new Error('/proc unreadable');
+          return 0;
+        },
+        container: () => 0,
+      },
+    });
+    expect(() => m.start()).not.toThrow();
+    await until(() => reads >= 3);
+    m.stop();
+    expect(m.samples).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a kill that throws is tried again at the next sample, not lost', () => {
+    const onKill = vi.fn((): void => {
+      if (onKill.mock.calls.length === 1) throw new Error('kill failed');
+    });
+    const m = new Monitor({ uid: 10002, jobLimit: 10, containerLimit: 10 ** 15, periodMs: 100, cgroup: null, onKill, read: { job: () => 11, container: () => null } });
+    expect(() => m.tick(0)).toThrow('kill failed');
+    expect(m.killed).toBeNull();
+    m.tick(100);
+    expect(onKill).toHaveBeenCalledTimes(2);
+    expect(m.killed).toBe('memory');
+    m.tick(200);
+    expect(onKill).toHaveBeenCalledTimes(2);
   });
 
   it("the sweep's timer: a throw is one error line, and the next round runs", async () => {

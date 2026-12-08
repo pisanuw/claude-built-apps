@@ -269,6 +269,35 @@ describe('where the error was thrown (R-HC.1-3)', () => {
     expect(errorPlace(SECRET)).toBeNull();
     expect(errorPlace(Object.assign(new Error('m'), { stack: undefined }))).toBeNull();
   });
+
+  it('reads past the code Node puts after the name of its own errors', async () => {
+    const thrown: unknown[] = [];
+    try {
+      Buffer.alloc('a' as unknown as number);
+    } catch (e) {
+      thrown.push(e);
+    }
+    const app = express().use((_req, res) => {
+      res.end('x');
+      try {
+        res.setHeader('x-late', '1');
+      } catch (e) {
+        thrown.push(e);
+      }
+    });
+    await request(app).get('/');
+    expect(thrown.map((e) => (e as { code?: string }).code)).toEqual(['ERR_INVALID_ARG_TYPE', 'ERR_HTTP_HEADERS_SENT']);
+    for (const e of thrown) expect(errorPlace(e)).toMatch(/^\/[\w./-]+guard\.test\.ts:\d+:\d+$/);
+    const coded = Object.assign(new Error('m'), { code: 'ERR_X' });
+    coded.stack = 'Error [ERR_X]: m\n    at f (/app/src/d.js:1:2)';
+    expect(errorPlace(coded)).toBe('/app/src/d.js:1:2');
+    coded.stack = 'Error [ERR_X]\n    at f (/app/src/e.js:1:2)';
+    expect(errorPlace(Object.assign(coded, { message: '' }))).toBe('/app/src/e.js:1:2');
+    // A code that is not a plain code is no head: the message after it is not read as frames.
+    const bad = Object.assign(new Error('m'), { code: `x]: m\n    at /evil/${SECRET}.ts:1:1` });
+    bad.stack = `Error [${bad.code}]: m\n    at /evil/${SECRET}.ts:1:1`;
+    expect(errorPlace(bad)).toBeNull();
+  });
 });
 
 describe("the guard's 500 (R-HC.1-4)", () => {

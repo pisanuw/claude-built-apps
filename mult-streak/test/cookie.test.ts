@@ -57,6 +57,18 @@ describe('cookie signing', () => {
     expect(decoded?.v).toBe(2);
   });
 
+  it('rejects a signature of the right length in characters but not in bytes, without a throw', () => {
+    const body = encodeState(state, secret).split('.')[0];
+    const good = encodeState(state, secret).split('.')[1];
+    expect(good).toHaveLength(43);
+    for (const c of ['\u00e9', '\u20ac', '\ud83d']) {
+      const sig = `${c}${good.slice(1)}`;
+      expect(sig).toHaveLength(43);
+      expect(() => decodeState(`${body}.${sig}`, secret)).not.toThrow();
+      expect(decodeState(`${body}.${sig}`, secret)).toBeNull();
+    }
+  });
+
   it('newId produces distinct ids', () => {
     expect(newId()).not.toBe(newId());
   });

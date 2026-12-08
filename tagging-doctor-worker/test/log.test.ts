@@ -30,6 +30,13 @@ describe('the logger writes only fields from its fixed list (AC-64)', () => {
     ).toEqual({ job: '[redacted]', status: '[redacted]', reason: '[redacted]', ms: '[redacted]', ok: '[redacted]' });
   });
 
+  it('never throws: a line that cannot be written is lost', () => {
+    const log = createLogger(() => {
+      throw new Error('stdout closed');
+    });
+    expect(() => log.log('job-queued', { job: 'a'.repeat(32) })).not.toThrow();
+  });
+
   it('writes one JSON line with the time and the event', () => {
     const lines: string[] = [];
     createLogger((l) => lines.push(l), () => 0).log('start', { port: 10000 });
