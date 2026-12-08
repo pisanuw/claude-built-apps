@@ -458,7 +458,8 @@ export function hubClient(token: () => Promise<string | null>, fetcher: typeof f
       const r = await call<RoundProgress>('POST', '/api/round', { ladderId });
       if (r.ok) return r;
       const d = r.data;
-      const running = r.status === 409 && d && typeof d.id === 'string' && typeof d.status === 'string' ? (d as unknown as RoundProgress) : undefined;
+      // Only the running round's own progress is followed: the hub's other 409 carries the refused request (R5.2-2).
+      const running = r.status === 409 && d && typeof d.id === 'string' && (d.status === 'queued' || d.status === 'running') ? (d as unknown as RoundProgress) : undefined;
       return running ? { ok: false, message: r.message, running } : { ok: false, message: r.message };
     },
     progress: async (id) => plain(await call<RoundProgress>('GET', `/api/round/${encodeURIComponent(id)}`)),

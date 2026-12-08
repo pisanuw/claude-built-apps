@@ -11,9 +11,9 @@
  */
 import type { AdminLadder, AdminLock, AdminUser, Hub, LadderMatch, LadderStore, LockKind, RoundProgress, Standing } from '../lib/ladder.ts';
 import { el, errorLine, retryBox, when } from './dom.ts';
-import { loadStandings, NOT_FOUND, NO_LADDER_HERE, type PageCtx } from './ladder.ts';
+import { ALLOW_NEW, labelOf, loadStandings, whoOf, NOT_FOUND, NO_LADDER_HERE, type PageCtx } from './ladder.ts';
 
-export const ALLOW_NEW = 'Allow a new one';
+export { ALLOW_NEW };
 export const NOT_IN_STANDINGS = 'Bots in this ladder\'s matches that are no longer in its standings (withdrawn or rejected)';
 /** Failed progress polls in a row before the panel stops following a round (R5.1-7 (3)). */
 export const POLL_TRIES = 3;
@@ -105,18 +105,31 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
     await Promise.all([loadPeople(), ...[...opened.values()].map((f) => f())]);
   }
 
+  /** The focus after a moderation click: the same field's new button in the same part, or else that part's heading. */
+  function refocus(where: HTMLElement | null, key: string): void {
+    if (!where || !ctx.live() || !where.isConnected) return;
+    const again = where.querySelector<HTMLElement>(`button[data-mod="${key}"]`);
+    if (again) return again.focus();
+    const head = where.querySelector<HTMLElement>('h4') ?? where;
+    head.tabIndex = -1;
+    head.focus();
+  }
+
   /** The moderation buttons: "Remove ..." with admin_hide, or "Allow a new one" with admin_unlock for a locked field. */
   function modButton(kind: LockKind | 'entry', id: string, label: string, confirmText: string): HTMLElement {
     const box = el('span', { class: 'mod' });
     const locked = kind !== 'entry' && locks.has(lockKey(kind, id));
-    const b = el('button', { type: 'button', class: locked ? 'allow-new' : 'hide', 'data-kind': kind }, locked ? ALLOW_NEW : label);
+    const key = lockKey(kind as LockKind, id);
+    const b = el('button', { type: 'button', class: locked ? 'allow-new' : 'hide', 'data-kind': kind, 'data-mod': key }, locked ? ALLOW_NEW : label);
     b.addEventListener('click', () => {
       if (!locked && !ctx.confirm(confirmText)) return;
       b.disabled = true;
+      // Where the click was: the focus goes back there once the part is drawn again (R5.2-3 (5)).
+      const where = b.closest<HTMLElement>('.admin-ladder, #admin-people, #admin-locks');
       const done = locked ? store.adminUnlock(kind as LockKind, id) : store.adminHide(kind, id);
       void done.then((r) => {
         if (!ctx.live()) return;
-        if (r.ok) void afterChange();
+        if (r.ok) void afterChange().then(() => refocus(where, key));
         else {
           b.disabled = false;
           box.append(errorLine(r.message));
@@ -201,9 +214,12 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
     const gone = el('div', { class: 'admin-gone' });
     const show = el('button', { type: 'button', class: 'show-entries' }, 'Show the entries');
     const ladder = l.kind === 'public' ? ({ kind: 'public', track: l.track ?? 'human' } as const) : ({ kind: 'class', id: l.id } as const);
-    const load = async () => {
-      const rows = await loadStandings(entries, ctx, ladder, { ladderId: l.id, agent: l.track === 'agent', extraHeading: 'Moderation', extra: (s) => entryMod(s) });
-      if (rows && ctx.live()) await loadGone(l.id, rows, gone);
+    const load = async (): Promise<void> => {
+      // A failed read leaves no list behind, and its Retry reads both again (R5.2-3 (7)).
+      const rows = await loadStandings(entries, ctx, ladder, { ladderId: l.id, agent: l.track === 'agent', extraHeading: 'Moderation', extra: (s) => entryMod(s), onRetry: () => void load() });
+      if (!ctx.live()) return;
+      if (rows) await loadGone(l.id, rows, gone);
+      else gone.replaceChildren();
       refresh();
     };
     show.addEventListener('click', () => {
@@ -243,7 +259,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
           el(
             'li',
             { 'data-bot': id },
-            `${b.name} (${b.handle ?? '(no display name)'}) `,
+            `${labelOf({ bot: b.name, botId: id, who: whoOf(b.handle, false) })} `,
             modButton('bot_name', id, 'Rename bot', `Rename "${b.name}" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.`),
           ),
         ),
@@ -267,7 +283,9 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
   function follow(p: RoundProgress, line: HTMLElement, ended: () => void, first?: string): void {
     const later = ctx.later ?? ((f, ms) => void setTimeout(f, ms));
     const show = (x: RoundProgress) => {
-      line.textContent = `Round ${x.status}: ${x.done} of ${x.total} matches${x.note ? `. ${x.note}` : ''}.`;
+      // The hub's notes end with their own full stop, which is not doubled (R5.2-2).
+      const note = x.note ? `. ${x.note.replace(/\.+$/, '')}` : '';
+      line.textContent = `Round ${x.status}: ${x.done} of ${x.total} matches${note}.`;
     };
     show(p);
     if (first) line.textContent = `${first} ${line.textContent}`;

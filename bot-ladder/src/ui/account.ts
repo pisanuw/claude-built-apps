@@ -8,7 +8,7 @@
 import type { Replay } from '../core/replay.ts';
 import { emailCodeButton, googleButton } from '../lib/auth.ts';
 import type { LadderStore } from '../lib/ladder.ts';
-import { isLocked } from '../lib/moderation.ts';
+import { isLocked, LOCKED_TEXT } from '../lib/moderation.ts';
 import { exportFile, HANDLE_RULE, NO_CHANGES, type BotStore, type BotSummary, type SavedReplayInfo } from '../lib/store.ts';
 import { markPendingSave, pendingSave, type KeyStore } from './draft.ts';
 import { entryControls, type EntryContext, type Notice } from './entry.ts';
@@ -125,6 +125,11 @@ export class SaveFlow {
       });
       const err = el('p', { id: 'display-name-error', class: 'save-error', role: 'alert' });
       err.hidden = true;
+      // A name the lock refused earlier in this page: its sentence is beside the field from the start (R5.2-3 (3)).
+      if (locked) {
+        err.textContent = `Your display name: ${LOCKED_TEXT}`;
+        err.hidden = false;
+      }
       // AC-94: after the lock's refusal, shown beside the field in the database's words, the save can go on
       // without a display name, so nothing else on the screen is disabled.
       const skip = el('button', { type: 'button', id: 'display-name-skip' }, SAVE_WITHOUT_NAME);
@@ -157,9 +162,11 @@ export class SaveFlow {
             this.nameLockedEra = null;
             done(true);
           } else {
+            if (isLocked(r.message)) locked = true;
             err.textContent = isLocked(r.message) ? `Your display name: ${r.message}` : r.message;
             err.hidden = false;
-            skip.hidden = !isLocked(r.message);
+            // Once the lock has refused a name, the way on stays, also after a refusal of another rule (R5.2-3 (3)).
+            skip.hidden = !locked;
           }
         });
       });
@@ -340,7 +347,8 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     botsBox.replaceChildren(el('p', { role: 'status' }, 'Loading your bots...'));
     const [r] = await Promise.all([store.listBots(), loadEntryContext(notice)]);
     if (!live()) return;
-    if (!r.ok) return retry(botsBox, r.message, () => void loadBots());
+    // The change's line waits through a failed reload and its Retry (R5.2-3 (6)).
+    if (!r.ok) return retry(botsBox, r.message, () => void loadBots(notice));
     if (r.value.length === 0) {
       botsBox.replaceChildren(el('p', { class: 'empty' }, NO_BOTS));
       return;

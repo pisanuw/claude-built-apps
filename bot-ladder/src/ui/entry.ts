@@ -12,6 +12,8 @@ import { el } from './dom.ts';
 
 export const NOTE_MAX = 500;
 export const NOTE_NEEDED = 'An agent bot needs a note of at most 500 characters: the agent, the prompt or time limit, and what the agent was given.';
+export const ALREADY_ENTERED = 'This version is already entered. Save a new version to enter it again.';
+export const NOTE_WITH_NEXT = 'A new note goes in with the next version you enter.';
 
 /** What My bots read once for every bot's entry controls. */
 export interface EntryContext {
@@ -123,6 +125,12 @@ export function entryControls(ctx: EntryContext, bot: { id: string; name: string
       noteError.hidden = false;
       return;
     }
+    // The version already entered there: nothing to ask and nothing to send; the database would refuse it (R5.2-4).
+    const same = ctx.entries.some((e) => e.botId === bot.id && e.ladderId === ladderSel.value && e.versionId === v.id && (e.status === 'pending' || e.status === 'active'));
+    if (same) {
+      status.textContent = agent ? `${ALREADY_ENTERED} ${NOTE_WITH_NEXT}` : ALREADY_ENTERED;
+      return;
+    }
     const ask = replaceText(ctx, bot.name, bot.id, ladderSel.value, v.version, versionOf);
     if (ask && !ctx.confirm(ask)) return;
     enterBtn.disabled = true;
@@ -150,7 +158,8 @@ export function entryControls(ctx: EntryContext, bot: { id: string; name: string
         if (!ctx.confirm(`Withdraw ${bot.name} from ${ladderLabel(ctx, e.ladderId)}? It stops playing and leaves the standings. Its past matches stay visible unless you delete the bot.`)) return;
         void ctx.store.withdraw(e.id).then((r) => {
           if (!ctx.live()) return;
-          if (r.ok) ctx.reload();
+          // Its line, under the bot, takes the focus the reload took away (R5.2-3 (6)).
+          if (r.ok) ctx.reload({ botId: bot.id, text: `Withdrew ${bot.name} from ${ladderLabel(ctx, e.ladderId)}.` });
           else li.append(el('span', { class: 'save-error' }, r.message));
         });
       });

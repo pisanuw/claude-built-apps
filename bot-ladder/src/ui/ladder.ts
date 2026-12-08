@@ -13,7 +13,7 @@ import { MAP_FILES } from '../core/maps/index.ts';
 import { resimulate, type Replay } from '../core/replay.ts';
 import type { LadderMatch, LadderStore, Standing, Track } from '../lib/ladder.ts';
 import type { Person } from './account.ts';
-import { el, retryBox, when } from './dom.ts';
+import { el, errorLine, retryBox, when } from './dom.ts';
 import { Viewer, type ViewerDeps } from './viewer.ts';
 
 export const LOADING_STANDINGS = 'Loading the standings...';
@@ -24,6 +24,7 @@ export const TOO_LARGE = 'This replay was too large to keep';
 export const NOT_FOUND = 'Not found';
 export const NO_LADDER_HERE = 'The ladders need the live site: this preview has no database.';
 export const SELF_DECLARED = 'self-declared';
+export const ALLOW_NEW = 'Allow a new one';
 
 export interface PageCtx {
   ladder: LadderStore | null;
@@ -33,6 +34,8 @@ export interface PageCtx {
   viewer?: Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelRaf'>;
   /** Called with a viewer this page mounted, so the app can dispose of it when the page goes. */
   ownViewer?: (v: Viewer) => void;
+  /** Asks before an admin's removal (the app's confirm). */
+  confirm?: (text: string) => boolean;
 }
 
 export function mapName(id: string): string {
@@ -65,6 +68,8 @@ export interface StandingsOptions {
   extraHeading?: string;
   /** Called instead of the failure state when the database says "Not found" (a class ladder's non-member). */
   onNotFound?: () => void;
+  /** What the failure state's Retry does instead of reading the standings again (the admin's whole entries box, R5.2-3 (7)). */
+  onRetry?: () => void;
 }
 
 /** The standings table (AC-60): rank, handle, bot name, rating, wins, draws, losses, win rate with its interval, rounds. */
@@ -108,7 +113,7 @@ export async function loadStandings(box: HTMLElement, ctx: PageCtx, ladder: { ki
     return null;
   }
   if (!r.ok) {
-    retryBox(box, `${COULD_NOT_LOAD_STANDINGS} ${r.message}`, () => void loadStandings(box, ctx, ladder, o));
+    retryBox(box, `${COULD_NOT_LOAD_STANDINGS} ${r.message}`, o.onRetry ?? (() => void loadStandings(box, ctx, ladder, o)));
     return null;
   }
   const entered = r.value.filter((s) => !s.house);
@@ -211,7 +216,8 @@ export function roundNames(ms: LadderMatch[]): Map<string, string> {
 
 /** The recent matches of a bot (AC-61: opponent, map, result, round, date), with the side it played. */
 export function matchesTable(ms: LadderMatch[], ladderId: string, botId: string): HTMLElement {
-  const head = ['Opponent', 'Side', 'Map', 'Result', 'Round', 'Date', 'Replay'];
+  // "Played as": the side this page's bot played, not the opponent's (Manager's minor (e)).
+  const head = ['Opponent', 'Played as', 'Map', 'Result', 'Round', 'Date', 'Replay'];
   const rounds = roundNames(ms);
   const body = el('tbody');
   for (const m of ms) {
@@ -254,12 +260,43 @@ async function findRow(ctx: PageCtx, ladderId: string, botId: string): Promise<{
   return s.ok ? { ok: true, row: s.value.find((r) => r.botId === botId) ?? null, agent: false } : s;
 }
 
+/**
+ * An admin's action on a bot's page (AC-72; R5.2-1): "Rename bot", or "Allow a new one" when its name is locked, for
+ * a person's bot. The page exists for every bot with a match, and every place a bot's name shows links to it, so a
+ * name stays in reach also after the bot left the standings and the ladder's newest 500 matches.
+ */
+async function botAdmin(box: HTMLElement, ctx: PageCtx, botId: string, name: string, again: () => void, focus: boolean): Promise<void> {
+  const store = ctx.ladder;
+  if (!ctx.person || !store) return;
+  const admin = await store.isAdmin();
+  if (!ctx.live() || !admin.ok || !admin.value) return;
+  const locks = await store.adminLocks();
+  if (!ctx.live()) return;
+  if (!locks.ok) return void box.replaceChildren(errorLine(`Could not read what an admin removed. ${locks.message}`));
+  const locked = locks.value.some((l) => l.kind === 'bot_name' && l.targetId === botId);
+  const b = el('button', { type: 'button', id: 'bot-admin-name', class: locked ? 'allow-new' : 'hide', 'data-kind': 'bot_name' }, locked ? ALLOW_NEW : 'Rename bot');
+  const status = el('p', { id: 'bot-admin-status', role: 'status' });
+  b.addEventListener('click', () => {
+    if (!locked && !(ctx.confirm ?? (() => true))(`Rename "${name}" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.`)) return;
+    b.disabled = true;
+    void (locked ? store.adminUnlock('bot_name', botId) : store.adminHide('bot_name', botId)).then((r) => {
+      if (!ctx.live()) return;
+      if (r.ok) return again();
+      b.disabled = false;
+      status.textContent = r.message;
+    });
+  });
+  box.replaceChildren(el('p', {}, 'HintWise admin: ', b), status);
+  if (focus) b.focus();
+}
+
 /** `#/bot/<ladder>/<bot>` (AC-61, AC-65): the bot's row and its recent matches, also after it is withdrawn. */
-export function mountBotPage(root: HTMLElement, ctx: PageCtx, ladderId: string, botId: string): void {
+export function mountBotPage(root: HTMLElement, ctx: PageCtx, ladderId: string, botId: string, focusAdmin = false): void {
   const heading = el('h2', { id: 'bot-heading' }, 'A bot');
   const info = el('div', { id: 'bot-info' });
+  const adminBox = el('div', { id: 'bot-admin' });
   const box = el('div', { id: 'bot-matches' }, el('p', { role: 'status', class: 'loading' }, 'Loading the matches...'));
-  root.replaceChildren(el('section', { class: 'pane', 'aria-labelledby': 'bot-heading' }, heading, info, el('h3', {}, 'Recent matches'), box));
+  root.replaceChildren(el('section', { class: 'pane', 'aria-labelledby': 'bot-heading' }, heading, info, adminBox, el('h3', {}, 'Recent matches'), box));
   if (!ctx.ladder) {
     box.replaceChildren(el('p', {}, NO_LADDER_HERE));
     return;
@@ -286,6 +323,8 @@ export function mountBotPage(root: HTMLElement, ctx: PageCtx, ladderId: string, 
       if (!r.house && ctx.person) info.append(el('p', {}, el('a', { href: `#/version/${r.versionId}` }, 'Read its source'), ' (if its owner shares it, or you teach this class).'));
     } else info.append(el('p', { class: 'muted' }, 'Not in the standings now (withdrawn or replaced by a newer version). Its past matches stay here.'));
     box.replaceChildren(ms.value.length ? matchesTable(ms.value, ladderId, botId) : el('p', { class: 'empty' }, 'No matches yet: the next round plays them.'));
+    const house = r ? r.house : first ? (first.aBotId === botId ? first.aHouse : first.bHouse) : true;
+    if (!house) await botAdmin(adminBox, ctx, botId, name, () => mountBotPage(root, ctx, ladderId, botId, true), focusAdmin);
   })();
 }
 
