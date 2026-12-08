@@ -113,9 +113,10 @@ export class Viewer {
     // role="status" names it for assistive technology and in an accessibility snapshot (AC-75); it is polite.
     this.live = el('p', { class: 'viewer-live', role: 'status', 'aria-live': 'polite' });
     this.controls = el('div', { class: 'viewer-controls', role: 'group', 'aria-label': 'Replay controls' });
-    this.backBtn = el('button', { type: 'button', 'aria-label': 'Step one tick back' }, '◀ 1');
+    // The name holds the visible "1" (AC-75: axe's label-content-name-mismatch); the arrow is a picture of the direction.
+    this.backBtn = el('button', { type: 'button', 'aria-label': 'Back 1 tick' }, '◀ 1');
     this.playBtn = el('button', { type: 'button', 'aria-label': 'Play' }, 'Play');
-    this.fwdBtn = el('button', { type: 'button', 'aria-label': 'Step one tick forward' }, '1 ▶');
+    this.fwdBtn = el('button', { type: 'button', 'aria-label': 'Forward 1 tick' }, '1 ▶');
     this.speedBtn = el('button', { type: 'button', 'aria-label': 'Speed 1x, press for 4x' }, '1x');
     this.scrub = el('input', { type: 'range', min: '0', max: '0', value: '0', step: '1', 'aria-label': 'Tick' });
     this.tickLabel = el('span', { class: 'viewer-tick', 'aria-hidden': 'true' });

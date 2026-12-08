@@ -18,6 +18,8 @@ import { Viewer, type ViewerDeps } from './viewer.ts';
 
 export const LOADING_STANDINGS = 'Loading the standings...';
 export const NO_ENTRIES = 'No bots have been entered yet.';
+/** The empty standings' way on (AC-77): where a bot is entered. */
+export const HOW_TO_ENTER = 'To enter one, save your bot, then use Enter on My bots.';
 export const COULD_NOT_LOAD_STANDINGS = 'Could not load the standings.';
 export const NO_LONGER_KEPT = 'This replay is no longer kept.';
 export const TOO_LARGE = 'This replay was too large to keep';
@@ -122,7 +124,8 @@ export async function loadStandings(box: HTMLElement, ctx: PageCtx, ladder: { ki
     return null;
   }
   const entered = r.value.filter((s) => !s.house);
-  box.replaceChildren(...(entered.length === 0 ? [el('p', { class: 'empty' }, NO_ENTRIES)] : []), standingsTable(r.value, o));
+  const howTo = () => el('p', { class: 'empty' }, NO_ENTRIES, ' ', HOW_TO_ENTER.replace(/My bots\.$/, ''), el('a', { href: '#/my-bots' }, 'My bots'), '.');
+  box.replaceChildren(...(entered.length === 0 ? [howTo()] : []), standingsTable(r.value, o));
   return r.value;
 }
 

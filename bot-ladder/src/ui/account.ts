@@ -31,10 +31,16 @@ export function when(iso: string): string {
 }
 
 export const SIGN_IN_TO_SAVE = 'Sign in to save your bot. It stays in the editor, and it is saved as soon as you are signed in.';
+/** An empty state's sentence with its words "home page" a link to the editor (AC-77: plain words and a way on). */
+export function withHomeLink(text: string): HTMLElement {
+  const at = text.indexOf('home page');
+  if (at < 0) return el('p', { class: 'empty' }, text);
+  return el('p', { class: 'empty' }, text.slice(0, at), el('a', { href: '#/' }, 'home page'), text.slice(at + 'home page'.length));
+}
 export const NAME_FIRST = 'Give your bot a name first.';
 export const BOT_GONE = 'This bot is no longer in your account. Press New bot to save the text as a new bot.';
 export const NO_BOTS = 'No bots yet. Write one on the home page and press Save.';
-export const NO_REPLAYS = 'No saved replays yet. After a match, press Save replay.';
+export const NO_REPLAYS = 'No saved replays yet. Run a match on the home page, then press Save replay.';
 /** After "Not now" on the display-name form (R2.F1-4 (3)). */
 export const NAME_LATER = 'Not saved. Save asks for a display name again.';
 /** Beside the display-name field when an admin removed the person's name (AC-94): the save can go on without one. */
@@ -358,7 +364,8 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     // The change's line waits through a failed reload and its Retry (R5.2-3 (6)).
     if (!r.ok) return retry(botsBox, r.message, () => void loadBots(notice));
     if (r.value.length === 0) {
-      botsBox.replaceChildren(el('p', { class: 'empty' }, NO_BOTS));
+      // AC-77: the empty state's way on is a link to the editor, in the sentence's own words.
+      botsBox.replaceChildren(withHomeLink(NO_BOTS));
       return;
     }
     // A failed ladder read has its own Try again, which keeps the change's line (R5.3-2 (3)).
@@ -463,7 +470,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     if (!live()) return;
     if (!r.ok) return retry(replaysBox, r.message, () => void loadReplays());
     if (r.value.length === 0) {
-      replaysBox.replaceChildren(el('p', { class: 'empty' }, NO_REPLAYS));
+      replaysBox.replaceChildren(withHomeLink(NO_REPLAYS));
       return;
     }
     replaysBox.replaceChildren(el('ul', { class: 'replay-list' }, ...r.value.map(replayItem)));

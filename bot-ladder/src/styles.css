@@ -100,6 +100,10 @@ a { color: var(--accent); }
 @media (max-width: 639.98px) {
   .top-bar { position: relative; }
   .top-bar .hw-signin { position: static; }
+  /* AC-76: on a phone the name keeps its line (it was squeezed to a letter a line) and the page links take a row of
+     their own under it. */
+  .top-bar h1 { flex: 1 1 auto; white-space: nowrap; overflow-wrap: normal; }
+  .top-bar .top-nav { order: 3; flex: 1 1 100%; }
 }
 .top-bar .hw-signin { flex: none; margin-left: 0; }
 .signin-note { color: var(--muted); font-size: 0.875rem; }
@@ -150,6 +154,13 @@ button.primary { background: var(--accent); color: var(--on-accent); border-colo
 .hw-signin-button:focus-visible, .hw-signin-text:focus-visible { outline-color: var(--accent); }
 .hw-signin-google-logo svg > path:first-of-type { fill: var(--g-fill); }
 .hw-signin-glyph { color: var(--muted); }
+/* AC-76: 44 by 44 px targets on a phone: the round icon buttons below 640 px (the template draws them 40 px), the email
+   field, and a Watch link in a narrow table. */
+@media (max-width: 639.98px) {
+  .hw-signin-icon { width: 44px; height: 44px; }
+}
+.hw-signin-panel input[type='email'] { height: 44px; border-radius: 22px; }
+a.watch { display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px; text-align: center; }
 .hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--line); }
 .hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
 .hw-signin-hint { color: var(--muted); }

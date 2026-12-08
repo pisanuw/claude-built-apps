@@ -8,7 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
  */
 const editor = (page: Page) => page.locator('#bot-source');
 const tick = (page: Page) => page.locator('.viewer-tick');
-const fwd = (page: Page) => page.getByRole('button', { name: 'Step one tick forward' });
+const fwd = (page: Page) => page.getByRole('button', { name: 'Forward 1 tick' });
 
 async function run(page: Page, source: string, opponent = 'idle'): Promise<void> {
   await editor(page).fill(source);
