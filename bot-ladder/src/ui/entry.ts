@@ -125,7 +125,8 @@ export function entryControls(ctx: EntryContext, bot: { id: string; name: string
     // admin may have removed the note, so the page promises nothing about the next version's note.
     const here = ctx.entries.filter((e) => e.botId === bot.id && e.ladderId === ladderSel.value && e.versionId === v.id);
     if (here.some((e) => e.status === 'pending' || e.status === 'active')) return void (status.textContent = ALREADY_ENTERED);
-    if (here.some((e) => e.status === 'rejected')) return void (status.textContent = REJECTED_HERE);
+    // A reject reason stays when the entry is later withdrawn, and the database refuses on either (R5.F1-1).
+    if (here.some((e) => e.status === 'rejected' || e.rejectReason !== null)) return void (status.textContent = REJECTED_HERE);
     const text = note.value.trim();
     if (agent && (text.length === 0 || [...note.value].length > NOTE_MAX)) {
       noteError.textContent = NOTE_NEEDED;

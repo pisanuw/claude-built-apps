@@ -211,3 +211,9 @@ table.standings th, table.standings td, table.matches th, table.matches td, tabl
 .admin-ladder-list, .lock-list, .class-list { padding-left: 1.25rem; }
 .replay-gone { color: var(--muted); }
 .mod { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
+
+/* The docs page (AC-79). */
+.docs .rules-table th[scope="row"] { text-align: left; }
+.docs dl dt { font-weight: 600; margin-top: 0.5rem; }
+.docs dl dd { margin: 0.1rem 0 0 1rem; }
+.docs-fuel { border-left: 3px solid var(--line); padding-left: 0.75rem; }

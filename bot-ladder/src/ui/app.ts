@@ -22,6 +22,7 @@ import { mountAdmin } from './admin.ts';
 import { mountAgentPage } from './agent.ts';
 import { mountClassesPage, mountClassPage } from './classes.ts';
 import { mountBotPage, mountLadderPage, mountMatchPage, type PageCtx } from './ladder.ts';
+import { mountDocsPage } from './docs.ts';
 import { mountPrivacyPage } from './privacy.ts';
 import { BotConsole } from './console.ts';
 import { clearAside, clearDraft, defaultStore, markOffered, markPendingSave, pendingSave, readAside, readDraft, setAside, writeDraft, type KeyStore } from './draft.ts';
@@ -200,7 +201,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const adminLink = el('a', { href: '#/admin', id: 'admin-link' }, 'Admin');
   adminLink.hidden = true;
   const privacyLink = el('a', { href: '#/privacy', id: 'privacy-link' }, 'Privacy');
-  nav.append(homeLink, ladderLink, classesLink, myBotsLink, adminLink, privacyLink);
+  const docsLink = el('a', { href: '#/docs', id: 'docs-link' }, 'Docs');
+  nav.append(homeLink, ladderLink, classesLink, myBotsLink, adminLink, docsLink, privacyLink);
   const header = el('header', { class: 'top-bar' }, el('h1', {}, 'Bot Ladder'), nav, el('hw-theme-toggle'), signin);
 
   // ---- Editor -------------------------------------------------------------
@@ -696,6 +698,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     if (h === '#/classes') return (r, d) => mountClassesPage(r, d);
     if (h === '#/agent') return (r, d) => mountAgentPage(r, d);
     if (h === '#/privacy') return (r) => mountPrivacyPage(r);
+    if (h === '#/docs') return (r) => mountDocsPage(r);
     if (h === '#/admin') return (r, d) => mountAdmin(r, d);
     const two = new RegExp(`^#/bot/(${UUID})/(${UUID})$`).exec(h);
     if (two) return (r, d) => mountBotPage(r, d, two[1], two[2]);
@@ -708,7 +711,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   }
   if (!deps.location) {
     // `/admin`, `/ladder`, `/classes`, `/agent` and `/privacy` (served as the page by the site's fallback) open the hash route.
-    const m = /^\/(admin|ladder|classes|agent|privacy)$/.exec(window.location.pathname);
+    const m = /^\/(admin|ladder|classes|agent|privacy|docs)$/.exec(window.location.pathname);
     if (m && !window.location.hash) history.replaceState(null, '', `/#/${m[1]}`);
     window.addEventListener('hashchange', () => route());
   }

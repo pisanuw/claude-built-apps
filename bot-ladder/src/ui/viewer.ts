@@ -182,7 +182,10 @@ export class Viewer {
     if (this.mode !== 'replay' || !this.states) return;
     const t = ev.target as HTMLElement | null;
     if (t && t !== this.canvas && t !== this.root && /^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
-    if (ev.key === ' ' || ev.key === 'Spacebar') this.playing ? this.pause() : this.play();
+    if (ev.key === ' ' || ev.key === 'Spacebar') {
+      if (this.playing) this.pause();
+      else this.play();
+    }
     else if (ev.key === 'ArrowLeft') this.stepBy(-1);
     else if (ev.key === 'ArrowRight') this.stepBy(1);
     else if (ev.key === 'Home') this.stepBy(-this.tick);
