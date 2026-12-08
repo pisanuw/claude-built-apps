@@ -26,6 +26,9 @@ const ALLOWED_HOSTS: Record<string, string> = {
   'github.com': 'supabase-js: documentation links inside its warning messages; never requested',
   localhost: "supabase-js: auth-js's default address for a local server, unused because the client is given auth.hintwise.org",
   'www.w3.org': 'XML namespace names (SVG, XHTML) in the sign-in icons; never requested',
+  // Milestone 5.
+  'backend-hub-wk2e.onrender.com': "SPEC section 6, Hosts: the hub, from M5, for the admin's \"Run round now\" and \"Authorize the runner\" only",
+  'bot-ladder.hintwise.org': "the app's own address, written in the file for coding agents (AC-71); the page requests nothing from it but itself",
 };
 
 let out: string;

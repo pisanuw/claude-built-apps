@@ -117,7 +117,7 @@ export function messageFor(err: PgError | null | undefined, table = ''): string 
 
 type Res<T> = { data: T | null; error: PgError | null };
 
-async function run<T>(p: PromiseLike<Res<T>>, table = ''): Promise<Outcome<T>> {
+export async function run<T>(p: PromiseLike<Res<T>>, table = ''): Promise<Outcome<T>> {
   try {
     const { data, error } = await p;
     if (error) return { ok: false, message: messageFor(error, table) };

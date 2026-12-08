@@ -68,6 +68,7 @@ export class Viewer {
   private lastTime: number | null = null;
   private carry = 0;
   mode: Mode = 'empty';
+  private readonly onTheme = () => this.redraw();
   /** What the last draw drew, and with which colours (tests read these). */
   drawn: { tick: number; items: DrawItem[]; palette: Palette } | null = null;
 
@@ -109,7 +110,7 @@ export class Viewer {
     this.speedBtn.addEventListener('click', () => this.setSpeed(this.speed === 1 ? 4 : 1));
     this.scrub.addEventListener('input', () => this.seek(Number(this.scrub.value)));
     this.visionSelect.addEventListener('change', () => this.setVision(this.visionSelect.value === 'a' ? 0 : this.visionSelect.value === 'b' ? 1 : null));
-    document.addEventListener('hw-themechange', () => this.redraw());
+    document.addEventListener('hw-themechange', this.onTheme);
     this.setEmpty();
   }
 
@@ -217,6 +218,12 @@ export class Viewer {
     this.playBtn.textContent = 'Pause';
     this.playBtn.setAttribute('aria-label', 'Pause');
     this.rafId = this.deps.raf((t) => this.frame(t));
+  }
+
+  /** Stops the viewer and its theme listener, for a page that mounts a viewer of its own and then goes (a match page). */
+  dispose(): void {
+    this.pause();
+    document.removeEventListener('hw-themechange', this.onTheme);
   }
 
   pause(): void {

@@ -7,8 +7,11 @@
  */
 import type { Replay } from '../core/replay.ts';
 import { emailCodeButton, googleButton } from '../lib/auth.ts';
+import type { LadderStore } from '../lib/ladder.ts';
+import { isLocked } from '../lib/moderation.ts';
 import { exportFile, HANDLE_RULE, NO_CHANGES, type BotStore, type BotSummary, type SavedReplayInfo } from '../lib/store.ts';
 import { markPendingSave, pendingSave, type KeyStore } from './draft.ts';
+import { entryControls, type EntryContext } from './entry.ts';
 
 export interface Person {
   id: string;
@@ -34,6 +37,8 @@ export const NO_BOTS = 'No bots yet. Write one on the home page and press Save.'
 export const NO_REPLAYS = 'No saved replays yet. After a match, press Save replay.';
 /** After "Not now" on the display-name form (R2.F1-4 (3)). */
 export const NAME_LATER = 'Not saved. Save asks for a display name again.';
+/** Beside the display-name field when an admin removed the person's name (AC-94): the save can go on without one. */
+export const SAVE_WITHOUT_NAME = 'Save without a display name';
 
 /**
  * Opens the top bar's email form for "Email code" under Save (AC-38). It waits for the click that asked to finish:
@@ -73,6 +78,8 @@ export class SaveFlow {
   private era = 0;
   /** Settles the open display-name form; a change of person settles it with false (R2.1-4). */
   private settleName: ((kept: boolean) => void) | null = null;
+  /** The era in which the database said this person's name was removed by an admin: saves then go on without one (AC-94). */
+  private nameLockedEra: number | null = null;
 
   constructor(d: SaveFlowDeps) {
     this.d = d;
@@ -114,6 +121,15 @@ export class SaveFlow {
       });
       const err = el('p', { id: 'display-name-error', class: 'save-error', role: 'alert' });
       err.hidden = true;
+      // AC-94: after the lock's refusal, shown beside the field in the database's words, the save can go on
+      // without a display name, so nothing else on the screen is disabled.
+      const skip = el('button', { type: 'button', id: 'display-name-skip' }, SAVE_WITHOUT_NAME);
+      skip.hidden = true;
+      skip.addEventListener('click', () => {
+        if (this.settleName !== done) return;
+        this.nameLockedEra = this.era;
+        done(true);
+      });
       const form = el(
         'form',
         { class: 'display-name-form' },
@@ -123,16 +139,21 @@ export class SaveFlow {
         go,
         later,
         err,
+        skip,
       );
       form.addEventListener('submit', (ev) => {
         ev.preventDefault();
         go.disabled = true;
+        // "Not now" waits for the answer, so a name being saved is not left half-asked (R2.F2-3).
+        later.disabled = true;
         void store.setDisplayName(input.value).then((r) => {
           go.disabled = false;
+          later.disabled = false;
           if (r.ok) done(true);
           else {
-            err.textContent = r.message;
+            err.textContent = isLocked(r.message) ? `Your display name: ${r.message}` : r.message;
             err.hidden = false;
+            skip.hidden = !isLocked(r.message);
           }
         });
       });
@@ -165,7 +186,7 @@ export class SaveFlow {
       const name = await store.displayName();
       if (gone()) return false;
       if (!name.ok) return refuse(name.message);
-      if (name.value === null && !(await this.askName(store))) return false;
+      if (name.value === null && this.nameLockedEra !== era && !(await this.askName(store))) return false;
       if (gone()) return false;
       const ed = this.d.editor();
       if (ed.bot) {
@@ -240,6 +261,8 @@ export class SaveFlow {
 
 export interface MyBotsDeps {
   store: BotStore | null;
+  /** The ladders, for each bot's entry controls (milestone 5); absent in a build without them. */
+  ladder?: { store: LadderStore; userId: string };
   confirm: (text: string) => boolean;
   download: (name: string, text: string) => void;
   open: (source: string, bot: { id: string; name: string }) => void;
@@ -289,16 +312,34 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     box.replaceChildren(el('p', { class: 'save-error', role: 'alert' }, message), b);
   };
 
+  /** What every bot's entry controls read, once a load (milestone 5); null without the ladders or when a read failed. */
+  let entryCtx: EntryContext | null = null;
+  let entryProblem: string | null = null;
+  async function loadEntryContext(): Promise<void> {
+    entryCtx = null;
+    entryProblem = null;
+    const l = d.ladder;
+    if (!l) return;
+    const [pub, classes, entries] = await Promise.all([l.store.publicLadders(), l.store.myClasses(l.userId), l.store.myEntries()]);
+    const bad = [pub, classes, entries].find((x) => !x.ok);
+    if (bad && !bad.ok) {
+      entryProblem = `The ladders could not be read: ${bad.message}`;
+      return;
+    }
+    if (!pub.ok || !classes.ok || !entries.ok) return;
+    entryCtx = { store: l.store, publicLadders: pub.value, classes: classes.value, entries: entries.value, confirm: d.confirm, reload: () => void loadBots(), live };
+  }
+
   async function loadBots(): Promise<void> {
     botsBox.replaceChildren(el('p', { role: 'status' }, 'Loading your bots...'));
-    const r = await store.listBots();
+    const [r] = await Promise.all([store.listBots(), loadEntryContext()]);
     if (!live()) return;
     if (!r.ok) return retry(botsBox, r.message, () => void loadBots());
     if (r.value.length === 0) {
       botsBox.replaceChildren(el('p', { class: 'empty' }, NO_BOTS));
       return;
     }
-    botsBox.replaceChildren(el('ul', { class: 'bot-list' }, ...r.value.map(botItem)));
+    botsBox.replaceChildren(...(entryProblem ? [el('p', { class: 'save-error', role: 'alert' }, entryProblem)] : []), el('ul', { class: 'bot-list' }, ...r.value.map(botItem)));
   }
 
   function botItem(b: BotSummary): HTMLElement {
@@ -337,15 +378,23 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
         }
       });
     });
-    const rename = el('input', { type: 'text', maxlength: '40', 'aria-label': `New name for ${b.name}` });
+    const renameErrId = `rename-error-${b.id}`;
+    const rename = el('input', { type: 'text', maxlength: '40', 'aria-label': `New name for ${b.name}`, 'aria-describedby': renameErrId });
     rename.value = b.name;
     const renameBtn = el('button', { type: 'button', class: 'rename' }, 'Rename');
+    // AC-94: a name an admin removed is refused in the database's words, beside the field.
+    const renameError = el('p', { class: 'save-error rename-error', role: 'alert', id: renameErrId });
+    renameError.hidden = true;
     renameBtn.addEventListener('click', () => {
+      renameError.hidden = true;
       void store.renameBot(b.id, rename.value).then((r) => {
         if (r.ok) {
           title.textContent = r.value;
           status.textContent = `Renamed to ${r.value}.`;
           if (d.openBotId() === b.id) d.renamedOpenBot(r.value);
+        } else if (isLocked(r.message)) {
+          renameError.textContent = `The name of this bot: ${r.message}`;
+          renameError.hidden = false;
         } else status.textContent = r.message;
       });
     });
@@ -370,8 +419,13 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
       ...(latest ? [el('div', { class: 'bot-row' }, versions, open)] : []),
       el('div', { class: 'bot-row' }, el('label', { for: shareId, class: 'inline' }, share, ' Share source'), link),
       el('div', { class: 'bot-row' }, rename, renameBtn, del),
+      renameError,
       status,
     );
+    if (entryCtx && latest) {
+      const byId = new Map(b.versions.map((v) => [v.id, v.version]));
+      li.append(entryControls(entryCtx, { id: b.id, name: title.textContent ?? b.name }, () => (byId.has(versions.value) ? { id: versions.value, version: byId.get(versions.value)! } : null), (id) => byId.get(id) ?? null));
+    }
     return li;
   }
 

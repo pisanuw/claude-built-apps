@@ -1,0 +1,216 @@
+/**
+ * Screen 7 (SPEC section 4; US-14): the admin panel at `#/admin` (also `/admin`), AC-72 and AC-73.
+ * - The people who signed in (`admin_users()`: email, display name, first and last seen, bots, entries; newest
+ *   first, up to 2,000), with "Remove name" (`admin_hide('handle')`) and, beside a removed one, "Allow a new one"
+ *   (`admin_unlock`, migration 0002; AC-93, AC-94).
+ * - Every ladder, class ladders too (`admin_ladders()`), with its last round's status, done, total and note, a
+ *   "Run round now" button that asks the hub (AC-53) and shows the round's progress, and its entries with the
+ *   moderation of an entry, a note and a bot name.
+ * - "Authorize the runner": the hub's key hash, stored with `register_runner_key` (AC-57).
+ * A person who is not an admin sees "Not found", and `admin_users()` refuses them in the database.
+ */
+import type { AdminLadder, AdminLock, AdminUser, Hub, LadderStore, LockKind, RoundProgress, Standing } from '../lib/ladder.ts';
+import { el, errorLine, retryBox, when } from './dom.ts';
+import { loadStandings, NOT_FOUND, NO_LADDER_HERE, type PageCtx } from './ladder.ts';
+
+export const ALLOW_NEW = 'Allow a new one';
+
+export interface AdminCtx extends PageCtx {
+  hub: Hub | null;
+  confirm: (text: string) => boolean;
+  /** Waits before the next progress poll (tests pass their own). */
+  later?: (f: () => void, ms: number) => void;
+}
+
+const lockKey = (kind: LockKind, id: string) => `${kind}:${id}`;
+
+/** `#/admin`. */
+export function mountAdmin(root: HTMLElement, ctx: AdminCtx): void {
+  const section = el('section', { class: 'pane admin', 'aria-labelledby': 'admin-heading' }, el('h2', { id: 'admin-heading' }, 'Admin'));
+  const notFound = () => root.replaceChildren(el('section', { class: 'pane', id: 'not-found' }, el('h2', {}, NOT_FOUND)));
+  if (!ctx.ladder) return void root.replaceChildren(el('section', { class: 'pane' }, el('p', {}, NO_LADDER_HERE)));
+  if (!ctx.person) return notFound();
+  const store = ctx.ladder;
+  root.replaceChildren(el('section', { class: 'pane' }, el('p', { role: 'status' }, 'Loading...')));
+  void store.isAdmin().then((yes) => {
+    if (!ctx.live()) return;
+    if (!yes) return notFound();
+    root.replaceChildren(section);
+    build(section, ctx, store);
+  });
+}
+
+function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
+  const runnerStatus = el('p', { id: 'runner-status', role: 'status' });
+  const authorize = el('button', { type: 'button', id: 'authorize-runner', class: 'primary' }, 'Authorize the runner');
+  authorize.addEventListener('click', () => {
+    if (!ctx.hub) return void (runnerStatus.textContent = 'This build has no hub.');
+    authorize.disabled = true;
+    runnerStatus.textContent = "Asking the hub for its key's hash...";
+    void ctx.hub.runnerKeyHash().then(async (h) => {
+      if (!ctx.live()) return;
+      if (!h.ok) {
+        authorize.disabled = false;
+        return void (runnerStatus.textContent = h.message);
+      }
+      const r = await store.registerRunnerKey(h.value);
+      authorize.disabled = false;
+      if (!ctx.live()) return;
+      runnerStatus.textContent = r.ok ? `The runner is authorized (key hash ${h.value.slice(0, 12)}...). Rounds can run now; any older key is revoked.` : r.message;
+    });
+  });
+  const people = el('div', { id: 'admin-people' });
+  const ladders = el('div', { id: 'admin-ladders' });
+  const locksBox = el('div', { id: 'admin-locks' });
+  section.append(
+    el('h3', {}, 'The runner'),
+    el('p', {}, 'Rounds run on the hub with its own runner key. Authorize it once (and again after the key changes); then "Run round now" and the hub\'s scheduler can play rounds.'),
+    authorize,
+    runnerStatus,
+    el('h3', {}, 'Ladders'),
+    ladders,
+    el('h3', {}, 'People who signed in'),
+    people,
+    el('h3', {}, 'Removed names and notes'),
+    locksBox,
+  );
+
+  let locks = new Set<string>();
+  async function loadAll(): Promise<void> {
+    const l = await store.adminLocks();
+    if (!ctx.live()) return;
+    locks = new Set(l.ok ? l.value.map((x) => lockKey(x.kind, x.targetId)) : []);
+    if (l.ok) locksBox.replaceChildren(lockList(l.value));
+    else retryBox(locksBox, l.message, () => void loadAll());
+    await Promise.all([loadPeople(), loadLadders()]);
+  }
+
+  /** The moderation buttons: "Remove ..." with admin_hide, or "Allow a new one" with admin_unlock for a locked field. */
+  function modButton(kind: LockKind | 'entry', id: string, label: string, confirmText: string): HTMLElement {
+    const box = el('span', { class: 'mod' });
+    const locked = kind !== 'entry' && locks.has(lockKey(kind, id));
+    const b = el('button', { type: 'button', class: locked ? 'allow-new' : 'hide', 'data-kind': kind }, locked ? ALLOW_NEW : label);
+    b.addEventListener('click', () => {
+      if (!locked && !ctx.confirm(confirmText)) return;
+      b.disabled = true;
+      const done = locked ? store.adminUnlock(kind as LockKind, id) : store.adminHide(kind, id);
+      void done.then((r) => {
+        if (!ctx.live()) return;
+        if (r.ok) void loadAll();
+        else {
+          b.disabled = false;
+          box.append(errorLine(r.message));
+        }
+      });
+    });
+    box.append(b);
+    return box;
+  }
+
+  function lockList(list: AdminLock[]): HTMLElement {
+    if (list.length === 0) return el('p', { class: 'empty' }, 'Nothing is removed.');
+    const what = (l: AdminLock) => (l.kind === 'handle' ? `The display name of ${l.email ?? 'a person'}` : l.kind === 'note' ? `The agent note of "${l.botName ?? 'a bot'}" (${l.email ?? ''})` : `The bot name now "${l.botName ?? ''}" (${l.email ?? ''})`);
+    return el('ul', { class: 'lock-list' }, ...list.map((l) => el('li', {}, `${what(l)}, removed ${when(l.lockedAt)}. `, modButton(l.kind, l.targetId, ALLOW_NEW, ''))));
+  }
+
+  async function loadPeople(): Promise<void> {
+    people.replaceChildren(el('p', { role: 'status' }, 'Loading the people who signed in...'));
+    const r = await store.adminUsers();
+    if (!ctx.live()) return;
+    if (!r.ok) return retryBox(people, r.message, () => void loadPeople());
+    if (r.value.length === 0) return void people.replaceChildren(el('p', { class: 'empty' }, 'Nobody has signed in yet.'));
+    people.replaceChildren(peopleTable(r.value));
+  }
+
+  function peopleTable(list: AdminUser[]): HTMLElement {
+    const body = el('tbody');
+    for (const u of list) {
+      const locked = locks.has(lockKey('handle', u.userId));
+      const mod = u.handle !== null || locked ? modButton('handle', u.userId, 'Remove name', `Remove the display name "${u.handle ?? ''}"? Its owner cannot choose another until you allow a new one.`) : '';
+      body.append(el('tr', { 'data-user': u.userId }, el('td', {}, u.email), el('td', {}, u.handle ?? (locked ? '(removed)' : '')), el('td', {}, when(u.firstSeen)), el('td', {}, when(u.lastSeen)), el('td', {}, String(u.bots)), el('td', {}, String(u.entries)), el('td', {}, mod)));
+    }
+    return el(
+      'div',
+      { class: 'table-wrap' },
+      el('table', { class: 'people' }, el('thead', {}, el('tr', {}, ...['Email', 'Display name', 'First seen', 'Last seen', 'Bots', 'Entries', ''].map((h) => el('th', { scope: 'col' }, h)))), body),
+    );
+  }
+
+  async function loadLadders(): Promise<void> {
+    ladders.replaceChildren(el('p', { role: 'status' }, 'Loading the ladders...'));
+    const r = await store.adminLadders();
+    if (!ctx.live()) return;
+    if (!r.ok) return retryBox(ladders, r.message, () => void loadLadders());
+    ladders.replaceChildren(el('ul', { class: 'admin-ladder-list' }, ...r.value.map(ladderItem)));
+  }
+
+  function ladderItem(l: AdminLadder): HTMLElement {
+    const kind = l.kind === 'public' ? `public, ${l.track === 'agent' ? 'agent' : 'human'} track` : `class ladder of ${l.teacher ?? '(no display name)'}`;
+    const last = l.lastRound ? `Last round: ${l.lastStatus}, ${l.lastDone} of ${l.lastTotal} matches, started ${when(l.lastStartedAt)}${l.lastNote ? `. Note: ${l.lastNote}` : ''}.` : 'No round yet.';
+    const progress = el('p', { class: 'round-progress', role: 'status' });
+    const run = el('button', { type: 'button', class: 'run-round' }, 'Run round now');
+    run.addEventListener('click', () => {
+      if (!ctx.hub) return void (progress.textContent = 'This build has no hub.');
+      run.disabled = true;
+      progress.textContent = 'Asking the hub for a round...';
+      void ctx.hub.askRound(l.id).then((r) => {
+        if (!ctx.live()) return;
+        if (!r.ok) {
+          run.disabled = false;
+          return void (progress.textContent = r.message);
+        }
+        follow(r.value, progress, () => (run.disabled = false));
+      });
+    });
+    const entries = el('div', { class: 'admin-entries' });
+    const show = el('button', { type: 'button', class: 'show-entries' }, 'Show the entries');
+    show.addEventListener('click', () => {
+      show.hidden = true;
+      const ladder = l.kind === 'public' ? ({ kind: 'public', track: l.track ?? 'human' } as const) : ({ kind: 'class', id: l.id } as const);
+      void loadStandings(entries, ctx, ladder, { ladderId: l.id, agent: l.track === 'agent', extraHeading: 'Moderation', extra: (s) => entryMod(s) });
+    });
+    return el('li', { class: 'admin-ladder', 'data-ladder': l.id }, el('h4', {}, l.name), el('p', {}, `${kind}; ${l.entries} ${l.entries === 1 ? 'entry' : 'entries'}. ${last}`), el('div', { class: 'bot-row' }, run, show), progress, entries);
+  }
+
+  function entryMod(s: Standing): HTMLElement | null {
+    if (s.house) return null;
+    const box = el('div', { class: 'bot-row' });
+    box.append(modButton('entry', s.entryId, 'Withdraw entry', `Withdraw the entry of "${s.botName}"? It stops playing; its owner can enter a new version.`));
+    box.append(modButton('bot_name', s.botId, 'Rename bot', `Rename "${s.botName}" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.`));
+    if (s.agentNote || locks.has(lockKey('note', s.botId))) box.append(modButton('note', s.botId, 'Remove note', 'Remove this agent note? Its owner cannot write another until you allow a new one.'));
+    return box;
+  }
+
+  /** Polls the hub's progress of a round every 3 seconds until it ends (AC-53). */
+  function follow(p: RoundProgress, line: HTMLElement, ended: () => void): void {
+    const later = ctx.later ?? ((f, ms) => void setTimeout(f, ms));
+    const show = (x: RoundProgress) => {
+      line.textContent = `Round ${x.status}: ${x.done} of ${x.total} matches${x.note ? `. ${x.note}` : ''}.`;
+    };
+    show(p);
+    const tick = () => {
+      if (!ctx.live()) return;
+      if (!['queued', 'running'].includes(p.status)) {
+        ended();
+        void loadLadders();
+        return;
+      }
+      later(() => {
+        if (!ctx.live() || !ctx.hub) return;
+        void ctx.hub.progress(p.id).then((r) => {
+          if (!ctx.live()) return;
+          if (!r.ok) {
+            line.textContent = r.message;
+            return ended();
+          }
+          p = r.value;
+          show(p);
+          tick();
+        });
+      }, 3000);
+    };
+    tick();
+  }
+
+  void loadAll();
+}

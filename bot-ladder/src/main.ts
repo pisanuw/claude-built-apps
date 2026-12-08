@@ -2,6 +2,7 @@
 import './lib/hw-theme.js';
 import './styles.css';
 import { defaultRedirect, mountSignIn, onAuth, signInWithGoogle } from './lib/auth';
+import { hubClient, supabaseLadder } from './lib/ladder';
 import { supabaseStore, type StoreClient } from './lib/store';
 import { getSupabase, hasSupabase } from './lib/supabase';
 import { openEmailPanel } from './ui/account';
@@ -21,8 +22,19 @@ const account: AccountDeps | undefined = hasSupabase()
     }
   : undefined;
 
+// The ladders (milestone 5) read the same database, signed out too; the hub's admin routes carry the admin's token.
+const ladder = hasSupabase() ? supabaseLadder(getSupabase() as unknown as StoreClient) : undefined;
+const hub = hasSupabase()
+  ? hubClient(async () => {
+      const { data } = await getSupabase().auth.getSession();
+      return data.session?.access_token ?? null;
+    })
+  : undefined;
+
 mountApp(root, {
   runMatch: workerRunner(),
   mountSignIn: hasSupabase() ? (el) => void mountSignIn(el) : undefined,
   account,
+  ladder,
+  hub,
 });

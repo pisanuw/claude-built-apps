@@ -1,0 +1,864 @@
+// @vitest-environment jsdom
+/**
+ * Milestone 5's screens under jsdom, with the real stores (src/lib/ladder.ts, src/lib/store.ts) through supabase-js
+ * against migrations 0001 to 0003 on PGlite (test/pglite-rest.ts), each request as the person whose token it
+ * carries, so row level security, the grants and the functions decide, as on the live service. The hub's routes
+ * are a stub. AC-60 to AC-73, AC-85, AC-93's page side and AC-94, AC-98; and the change of person on the new
+ * screens (nothing of A's reaches B's view).
+ */
+import { createHash } from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Replay } from '../src/core/replay.ts';
+import { API_FUNCTIONS } from '../src/core/api.ts';
+import { HOUSE_BOTS } from '../src/core/house/index.ts';
+import { BUILDING_TYPES, RULES, UNIT_TYPES } from '../src/core/rules.ts';
+import { hubClient, isTooLargeMark, readReplayAnswer, supabaseLadder, type Hub, type LadderStore, type RoundProgress } from '../src/lib/ladder.ts';
+import { LOCKED_TEXT } from '../src/lib/moderation.ts';
+import { supabaseStore, type StoreClient } from '../src/lib/store.ts';
+import type { Person } from '../src/ui/account.ts';
+import { SAVE_WITHOUT_NAME } from '../src/ui/account.ts';
+import { ALLOW_NEW } from '../src/ui/admin.ts';
+import { AGENT_FILE_NAME, agentFile } from '../src/ui/agent.ts';
+import { mountApp, resultLines, runOn, type AccountDeps, type App } from '../src/ui/app.ts';
+import { NO_CLASSES, WRONG_CODE } from '../src/ui/classes.ts';
+import { NOTE_NEEDED } from '../src/ui/entry.ts';
+import { COULD_NOT_LOAD_STANDINGS, LOADING_STANDINGS, NO_ENTRIES, NO_LONGER_KEPT, NOT_FOUND, SELF_DECLARED, TOO_LARGE, winRate } from '../src/ui/ladder.ts';
+import { JOIN_ADMINS, JOIN_TEACHER, PRIVACY_ADMINS, PRIVACY_PARAGRAPHS, PRIVACY_RUNNER, PRIVACY_VISITS } from '../src/ui/privacy.ts';
+import type { RunMatch } from '../src/ui/runner.ts';
+import { runRequest } from '../src/worker/run-match.ts';
+import { factory, house, replayOf } from './helpers.ts';
+import { PgRest, SCHEMA, tokenFor } from './pglite-rest.ts';
+
+beforeAll(() => {
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
+    return new Proxy({}, { get: (_t, k) => (k === 'canvas' ? this : () => {}), set: () => true });
+  } as unknown as HTMLCanvasElement['getContext'];
+});
+afterEach(() => document.body.replaceChildren());
+
+const uid = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
+const ANN: Person = { id: uid(0xa5), email: 'ann@example.com' };
+const BOB: Person = { id: uid(0xb5), email: 'bob@example.com' };
+const TEA: Person = { id: uid(0x75), email: 'tea@example.com' };
+const ADM: Person = { id: uid(0xad5), email: 'admin@example.com' };
+const HUMAN = '00000000-0000-4000-a000-000000000001';
+const AGENT = '00000000-0000-4000-a000-000000000002';
+const V = { rusher: '00000000-0000-4000-c000-000000000002', turtler: '00000000-0000-4000-c000-000000000003', scout: '00000000-0000-4000-c000-000000000004' };
+const BOT_ID = { rusher: '00000000-0000-4000-b000-000000000002' };
+const KEY = 'runner-key-for-tests-0123456789abcdef';
+const XSS = '<img src=x onerror=alert(1)>';
+
+let rest: PgRest;
+let houseReplay: Replay;
+const su = async <R = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await rest.db.query<R>(sql, params)).rows;
+const clientFor = (who: string | null): StoreClient =>
+  createClient('https://auth.example.test', 'anon-key', { db: { schema: SCHEMA }, global: { fetch: rest.fetch() }, ...(who ? { accessToken: async () => tokenFor(who) } : {}) }) as unknown as StoreClient;
+
+beforeAll(async () => {
+  rest = await PgRest.start();
+  for (const p of [ANN, BOB, TEA, ADM]) await rest.addUser(p.id, p.email ?? undefined);
+  await su('insert into platform.admins (user_id) values ($1)', [ADM.id]);
+  await su(`insert into ${SCHEMA}.runner_keys (key_sha256) values ($1)`, [createHash('sha256').update(KEY, 'utf8').digest('hex')]);
+  houseReplay = await replayOf(house('rusher'), house('turtler'), 'open-field', 1, { keepLogs: false });
+}, 60_000);
+afterAll(async () => {
+  await rest.db.close();
+});
+beforeEach(async () => {
+  await su(`delete from ${SCHEMA}.rounds`);
+  await su(`delete from ${SCHEMA}.ladders where kind = 'class'`);
+  await su(`delete from ${SCHEMA}.bots where owner_id is not null`);
+  for (const t of ['players', 'visits', 'moderation_locks']) await su(`delete from ${SCHEMA}.${t}`);
+});
+
+/** The page with the account's callbacks; the ladder store follows the person, as the one client does live. */
+function page(o: { first?: Person | null; hub?: Hub; confirm?: (t: string) => boolean; download?: (n: string, t: string, type?: string) => void; runMatch?: RunMatch; later?: (f: () => void, ms: number) => void; ladder?: LadderStore | null } = {}) {
+  let cb: ((p: Person | null) => void) | null = null;
+  let who: string | null = o.first?.id ?? null;
+  const proxy: StoreClient = { from: (t) => clientFor(who).from(t), rpc: (f, a) => clientFor(who).rpc(f, a) };
+  const account: AccountDeps = {
+    onPerson: (f) => {
+      cb = f;
+      f(o.first ?? null);
+    },
+    storeFor: (id) => supabaseStore(clientFor(id), id),
+    signInWithGoogle: () => {},
+    openEmailCode: () => {},
+  };
+  const root = document.createElement('div');
+  document.body.append(root);
+  const location = { hash: '' };
+  const runMatch: RunMatch = o.runMatch ?? ((req) => ({ done: runRequest(factory, { type: 'run', ...req }), cancel: () => {} }));
+  const app: App = mountApp(root, {
+    runMatch,
+    readToken: () => '#888888',
+    raf: () => 0,
+    cancelRaf: () => {},
+    storage: null,
+    account,
+    confirm: o.confirm ?? (() => true),
+    download: o.download,
+    location,
+    visible: () => true,
+    ladder: o.ladder === null ? undefined : (o.ladder ?? supabaseLadder(proxy)),
+    hub: o.hub,
+    later: o.later,
+  });
+  const $ = <T extends HTMLElement = HTMLElement>(sel: string) => root.querySelector(sel) as T;
+  const $$ = (sel: string) => [...root.querySelectorAll<HTMLElement>(sel)];
+  const go = (hash: string) => {
+    location.hash = hash;
+    app.route();
+  };
+  const as = (p: Person | null) => {
+    who = p?.id ?? null;
+    cb?.(p);
+  };
+  return { root, app, $, $$, go, as, text: () => root.querySelector('#other-page')?.textContent ?? '' };
+}
+const click = (e: HTMLElement | null | undefined) => {
+  if (!e) throw new Error('no element');
+  e.click();
+};
+const type = (e: HTMLInputElement | HTMLTextAreaElement, v: string) => {
+  e.value = v;
+  e.dispatchEvent(new Event('input'));
+};
+const submit = (f: HTMLElement | null) => f?.dispatchEvent(new Event('submit', { cancelable: true }));
+const byText = (root: ParentNode, sel: string, text: string) => [...root.querySelectorAll<HTMLElement>(sel)].find((e) => e.textContent === text);
+
+// ---- Fixtures in the database, made as the people would make them ------------------------------------------
+
+async function handle(p: Person, h: string) {
+  await clientFor(p.id).from('players').insert({ handle: h });
+}
+async function savedBot(p: Person, name: string, source = `function onTick(view, api) { /* ${name} ${Math.random()} */ }`) {
+  const r = await supabaseStore(clientFor(p.id), p.id).saveNewBot(name, source);
+  if (!r.ok) throw new Error(r.message);
+  return { botId: r.value.bot.id, versionId: r.value.version.id };
+}
+async function enter(p: Person, ladder: string, version: string, note: string | null = null) {
+  const r = await supabaseLadder(clientFor(p.id)).enter(ladder, version, note);
+  if (!r.ok) throw new Error(r.message);
+  return r.value;
+}
+/** A round of the hub, recorded through the key functions as the hub records it. */
+async function round(ladder: string, matches: { a: string; b: string; map: string; replay: unknown }[]) {
+  const r = (await su<{ r: { round_id: string } }>(`select ${SCHEMA}.start_round_with_key($1, $2, $3) as r`, [KEY, ladder, matches.length]))[0].r;
+  for (const m of matches) {
+    await su(`select ${SCHEMA}.record_match_with_key($1, $2, $3, $4, $5, 1, true, 'a', $6, null, $7)`, [KEY, r.round_id, m.a, m.b, m.map, houseReplay.result.ticks, m.replay === null ? null : JSON.stringify(m.replay)]);
+  }
+  await su(`select ${SCHEMA}.finish_round_with_key($1, $2, '[]')`, [KEY, r.round_id]);
+  return r.round_id;
+}
+async function matchId(ladder: string, map: string) {
+  return (await su<{ id: string }>(`select id from ${SCHEMA}.matches where ladder_id = $1 and map_id = $2 order by created_at desc limit 1`, [ladder, map]))[0].id;
+}
+
+// ---- AC-60: the ladder page ---------------------------------------------------------------------------------
+
+describe('AC-60: the ladder page, signed out', () => {
+  it('shows the loading words, then the human standings with the anchors and "No bots have been entered yet."; the agent tab the same', async () => {
+    const { $, go, text, $$ } = page();
+    go('#/ladder');
+    expect(text()).toContain(LOADING_STANDINGS);
+    await vi.waitFor(() => expect(text()).toContain(NO_ENTRIES));
+    const rows = $$('table.standings tbody tr');
+    expect(rows.map((r) => r.querySelector('.bot-link')?.textContent).sort()).toEqual(['Rusher', 'Scout and counter', 'Turtler']);
+    for (const r of rows) {
+      expect(r.textContent).toContain('House bot');
+      expect(r.textContent).toContain('No games yet');
+    }
+    const head = [...$$('table.standings th')].map((h) => h.textContent);
+    expect(head).toEqual(['Rank', 'Display name', 'Bot', 'Rating', 'Wins', 'Draws', 'Losses', 'Win rate (95% interval)', 'Rounds']);
+    expect($('#tab-human').getAttribute('aria-selected')).toBe('true');
+    go('#/ladder/agent');
+    await vi.waitFor(() => expect($$('table.standings th').map((h) => h.textContent)).toContain('Note'));
+    expect($('#tab-agent').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('lists entered bots in rating order with rank, handle, bot, rating, wins, draws, losses, the win rate with its interval and rounds', async () => {
+    await handle(ANN, 'Ann');
+    const a = await savedBot(ANN, 'Ann bot');
+    await enter(ANN, HUMAN, a.versionId);
+    await su(`update ${SCHEMA}.entries set rating = 1033.4, wins = 7, draws = 1, losses = 2, rounds = 2, status = 'active' where version_id = $1`, [a.versionId]);
+    const { go, $$, text } = page();
+    go('#/ladder');
+    await vi.waitFor(() => expect($$('table.standings tbody tr').length).toBe(4));
+    expect(text()).not.toContain(NO_ENTRIES);
+    const first = $$('table.standings tbody tr')[0];
+    expect([...first.querySelectorAll('td')].map((c) => c.textContent)).toEqual(['1', 'Ann', 'Ann bot v1', '1033', '7', '1', '2', winRate({ wins: 7, draws: 1, losses: 2 }), '2']);
+    expect(winRate({ wins: 7, draws: 1, losses: 2 })).toBe('70% (40% to 89%)');
+    expect(first.querySelector('a.bot-link')?.getAttribute('href')).toBe(`#/bot/${HUMAN}/${a.botId}`);
+  });
+
+  it('on failure says it could not load them and offers Retry, which loads them', async () => {
+    const real = supabaseLadder(clientFor(null));
+    let fail = true;
+    const flaky: LadderStore = { ...real, standings: async (l) => (fail ? { ok: false, message: 'Could not reach Bot Ladder. Check your connection and try again.' } : real.standings(l)) };
+    const { go, root, text } = page({ ladder: flaky });
+    go('#/ladder');
+    await vi.waitFor(() => expect(text()).toContain(COULD_NOT_LOAD_STANDINGS));
+    fail = false;
+    click(byText(root, 'button', 'Retry'));
+    await vi.waitFor(() => expect(text()).toContain('Rusher'));
+  });
+
+  it('a build without the database says so rather than loading for ever', () => {
+    const { go, text } = page({ ladder: null });
+    go('#/ladder');
+    expect(text()).toContain('this preview has no database');
+  });
+});
+
+// ---- AC-63, AC-64, AC-65, AC-70: entering from My bots -------------------------------------------------------
+
+describe('AC-63 to AC-65 and AC-70: entering a version, a newer one, withdrawing, and the agent track', () => {
+  it('enters a version as pending; a newer version asks first, withdraws the old entry and starts at 1000; Withdraw takes it out of the standings', async () => {
+    await handle(ANN, 'Ann');
+    const a = await savedBot(ANN, 'Climber');
+    const asked: string[] = [];
+    const p = page({ first: ANN, confirm: (t) => (asked.push(t), true) });
+    p.go('#/my-bots');
+    await vi.waitFor(() => expect(p.$('.entry-box')).not.toBeNull());
+    const item = () => p.$('.bot-item');
+    const sel = item().querySelector('select.entry-ladder') as HTMLSelectElement;
+    expect([...sel.options].map((o) => o.textContent)).toEqual(['Human bots', 'Agent bots (the agent track)']);
+    click(item().querySelector<HTMLElement>('.enter-ladder'));
+    await vi.waitFor(() => expect(item()?.querySelector('.entry-list')?.textContent).toContain('Human bots: version 1, pending: it plays in the next round.'));
+    expect(asked).toEqual([]);
+    // A bot in the human track is not offered the agent ladder (a bot is in one track only).
+    expect([...(item().querySelector('select.entry-ladder') as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['Human bots']);
+
+    // A newer version.
+    await su(`update ${SCHEMA}.entries set status = 'active', rating = 1040 where version_id = $1`, [a.versionId]);
+    const v2 = await supabaseStore(clientFor(ANN.id), ANN.id).saveVersion(a.botId, 'function onTick(view, api) { /* v2 */ }');
+    expect(v2.ok).toBe(true);
+    p.go('#/');
+    p.go('#/my-bots');
+    await vi.waitFor(() => expect(item()?.querySelector('.entry-list')?.textContent).toContain('active, rating 1040'));
+    click(item().querySelector<HTMLElement>('.enter-ladder'));
+    await vi.waitFor(() => expect(item()?.querySelector('.entry-list')?.textContent).toContain('version 2, pending'));
+    expect(asked).toEqual(['Enter version 2 of Climber in Human bots? Your entry of version 1 is withdrawn: it stays in the history and is not scheduled again. Version 2 starts at rating 1000.']);
+    expect(await su(`select status, rating::int as rating from ${SCHEMA}.entries where bot_id = $1 order by created_at`, [a.botId])).toEqual([
+      { status: 'withdrawn', rating: 1040 },
+      { status: 'pending', rating: 1000 },
+    ]);
+    // Cancel at the question changes nothing.
+    asked.length = 0;
+
+    // Withdraw.
+    click(item().querySelector<HTMLElement>('.entry-list .withdraw'));
+    await vi.waitFor(() => expect(item()?.querySelector('.entry-list')).toBeNull());
+    expect(asked[0]).toMatch(/^Withdraw Climber from Human bots\? It stops playing and leaves the standings/);
+    const s = page();
+    s.go('#/ladder');
+    await vi.waitFor(() => expect(s.text()).toContain(NO_ENTRIES));
+  });
+
+  it('a version answered No at the question is not entered', async () => {
+    await handle(ANN, 'Ann');
+    const a = await savedBot(ANN, 'Shy');
+    await enter(ANN, HUMAN, a.versionId);
+    await supabaseStore(clientFor(ANN.id), ANN.id).saveVersion(a.botId, 'function onTick(view, api) { /* shy 2 */ }');
+    const p = page({ first: ANN, confirm: () => false });
+    p.go('#/my-bots');
+    await vi.waitFor(() => expect(p.$('.enter-ladder')).not.toBeNull());
+    click(p.$('.enter-ladder'));
+    expect(await su(`select count(*)::int as n from ${SCHEMA}.entries where bot_id = $1`, [a.botId])).toEqual([{ n: 1 }]);
+  });
+
+  it('shows a rejected entry with its reason (AC-52), and the database\'s limit of 3 entries a ladder in its words', async () => {
+    await handle(ANN, 'Ann');
+    const bots = [await savedBot(ANN, 'One'), await savedBot(ANN, 'Two'), await savedBot(ANN, 'Three'), await savedBot(ANN, 'Four')];
+    for (const b of bots.slice(0, 3)) await enter(ANN, HUMAN, b.versionId);
+    await su(`update ${SCHEMA}.entries set status = 'rejected', reject_reason = 'forfeited every match' where version_id = $1`, [bots[0].versionId]);
+    await enter(ANN, HUMAN, (await savedBot(ANN, 'Five')).versionId);
+    const p = page({ first: ANN });
+    p.go('#/my-bots');
+    await vi.waitFor(() => expect(p.text()).toContain('rejected: forfeited every match. Enter a new version to play again'));
+    const four = [...p.root.querySelectorAll<HTMLElement>('.bot-item')].find((li) => li.querySelector('h3')?.textContent === 'Four')!;
+    click(four.querySelector<HTMLElement>('.enter-ladder'));
+    await vi.waitFor(() => expect(four.textContent).toContain('You can have at most 3 entries in a ladder.'));
+  });
+
+  it('"Agent bot" needs a note; with one, the entry goes in the agent ladder and the standings show the note as self-declared', async () => {
+    await handle(ANN, 'Ann');
+    await savedBot(ANN, 'Agent made');
+    const p = page({ first: ANN });
+    p.go('#/my-bots');
+    await vi.waitFor(() => expect(p.$('.entry-box')).not.toBeNull());
+    const sel = p.$<HTMLSelectElement>('select.entry-ladder');
+    sel.value = AGENT;
+    sel.dispatchEvent(new Event('change'));
+    expect((p.$('.note-box') as HTMLElement).hidden).toBe(false);
+    click(p.$('.enter-ladder'));
+    expect(p.$('.note-box .save-error').textContent).toBe(NOTE_NEEDED);
+    type(p.$<HTMLTextAreaElement>('textarea.entry-note'), 'n'.repeat(501));
+    click(p.$('.enter-ladder'));
+    expect(p.$('.note-box .save-error').hidden).toBe(false);
+    type(p.$<HTMLTextAreaElement>('textarea.entry-note'), 'Written by a coding agent in one hour from the agent file.');
+    click(p.$('.enter-ladder'));
+    await vi.waitFor(() => expect(p.$('.entry-list')?.textContent).toContain('Agent bots: version 1, pending'));
+    expect([...p.$<HTMLSelectElement>('select.entry-ladder').options].map((o) => o.textContent)).toEqual(['Agent bots (the agent track)']);
+    const s = page();
+    s.go('#/ladder/agent');
+    await vi.waitFor(() => expect(s.$('.note-cell .badge')).not.toBeNull());
+    const row = s.$$('table.standings tbody tr').find((r) => r.textContent?.includes('Agent made'))!;
+    expect(row.querySelector('.note-cell')?.textContent).toBe(`Written by a coding agent in one hour from the agent file. ${SELF_DECLARED}`);
+    s.go('#/ladder');
+    await vi.waitFor(() => expect(s.text()).toContain(NO_ENTRIES));
+  });
+});
+
+// ---- AC-61, AC-62: bot and match pages ------------------------------------------------------------------------
+
+describe('AC-61 and AC-62: a bot\'s matches, a replay, a mark and a removed replay', () => {
+  it('a standings row opens the bot\'s matches; each says Watch, "This replay was too large to keep" or "This replay is no longer kept."', async () => {
+    await round(HUMAN, [
+      { a: V.rusher, b: V.turtler, map: 'open-field', replay: houseReplay },
+      { a: V.rusher, b: V.scout, map: 'corridor', replay: { tooLarge: true, bytes: 250_000 } },
+      { a: V.turtler, b: V.rusher, map: 'ore-rush', replay: null },
+    ]);
+    const p = page();
+    p.go('#/ladder');
+    await vi.waitFor(() => expect(p.$('a.bot-link')).not.toBeNull());
+    p.go(p.$('a.bot-link').getAttribute('href')!);
+    await vi.waitFor(() => expect(p.$('table.matches')).not.toBeNull());
+    expect(p.$('#bot-heading').textContent).toBe('Rusher');
+    const rows = p.$$('table.matches tbody tr');
+    const cells = (map: string) => [...rows.find((r) => r.textContent?.includes(map))!.querySelectorAll('td')].map((c) => c.textContent);
+    expect(cells('Open field').slice(0, 3)).toEqual(['Turtler (House bot)', 'Open field', 'Won']);
+    expect(cells('Open field')[5]).toBe('Watch');
+    expect(cells('Corridor')[5]).toBe(TOO_LARGE);
+    expect(cells('Ore rush')[2]).toBe('Lost');
+    expect(cells('Ore rush')[5]).toBe(NO_LONGER_KEPT);
+    // The mark is not offered as a replay: only one Watch link.
+    expect(p.$$('table.matches a.watch')).toHaveLength(1);
+  });
+
+  it('a match opens in the viewer with its replay, signed out; the mark never opens in the viewer; a removed replay says so', async () => {
+    await round(HUMAN, [
+      { a: V.rusher, b: V.turtler, map: 'open-field', replay: houseReplay },
+      { a: V.rusher, b: V.scout, map: 'corridor', replay: { tooLarge: true, bytes: 250_000 } },
+      { a: V.turtler, b: V.rusher, map: 'ore-rush', replay: null },
+    ]);
+    const p = page();
+    p.go(`#/match/${HUMAN}/${await matchId(HUMAN, 'open-field')}`);
+    await vi.waitFor(() => expect(p.app.viewer).toBeTruthy());
+    await vi.waitFor(() => expect(p.$('#match-viewer canvas')).not.toBeNull());
+    expect((p.$('#match-viewer canvas') as HTMLCanvasElement).hidden).toBe(false);
+    expect(p.$('#match-line').textContent).toContain(`Rusher (House bot) against Turtler (House bot) on Open field, seed 1: Rusher won on tick ${houseReplay.result.ticks}.`);
+    p.go(`#/match/${HUMAN}/${await matchId(HUMAN, 'corridor')}`);
+    await vi.waitFor(() => expect(p.$('#match-replay').textContent).toContain(TOO_LARGE));
+    expect(p.$('#match-viewer')).toBeNull();
+    expect(p.$('#match-replay canvas')).toBeNull();
+    p.go(`#/match/${HUMAN}/${await matchId(HUMAN, 'ore-rush')}`);
+    await vi.waitFor(() => expect(p.$('#match-replay').textContent).toBe(NO_LONGER_KEPT));
+  });
+
+  it('a withdrawn bot\'s page still lists its past matches (AC-65)', async () => {
+    await handle(ANN, 'Ann');
+    const a = await savedBot(ANN, 'Retired');
+    const e = await enter(ANN, HUMAN, a.versionId);
+    await round(HUMAN, [{ a: a.versionId, b: V.rusher, map: 'open-field', replay: houseReplay }]);
+    await supabaseLadder(clientFor(ANN.id)).withdraw(e);
+    const p = page();
+    p.go(`#/bot/${HUMAN}/${a.botId}`);
+    await vi.waitFor(() => expect(p.$('table.matches')).not.toBeNull());
+    expect(p.$('#bot-heading').textContent).toBe('Retired');
+    expect(p.text()).toContain('Not in the standings now');
+  });
+
+  it('a class ladder\'s match: "Not found" and nothing else for a non-member and a visitor; it plays for a member and for a HintWise admin', async () => {
+    await handle(TEA, 'Teacher');
+    const cls = await supabaseLadder(clientFor(TEA.id)).createClass('Period 3');
+    if (!cls.ok) throw new Error(cls.message);
+    await round(cls.value.id, [{ a: V.rusher, b: V.turtler, map: 'open-field', replay: houseReplay }]);
+    const m = await matchId(cls.value.id, 'open-field');
+    for (const who of [null, BOB]) {
+      const p = page({ first: who });
+      p.go(`#/match/${cls.value.id}/${m}`);
+      await vi.waitFor(() => expect(p.$('#not-found')).not.toBeNull());
+      expect(p.text()).toBe(NOT_FOUND);
+      p.go(`#/bot/${cls.value.id}/${BOT_ID.rusher}`);
+      await vi.waitFor(() => expect(p.$('#not-found')).not.toBeNull());
+      expect(p.text()).toBe(NOT_FOUND);
+    }
+    for (const who of [TEA, ADM]) {
+      const p = page({ first: who });
+      p.go(`#/match/${cls.value.id}/${m}`);
+      await vi.waitFor(() => expect(p.$('#match-viewer canvas')).not.toBeNull());
+    }
+  });
+
+  it('readReplayAnswer and isTooLargeMark read only the hub\'s exact mark as a mark', () => {
+    expect(readReplayAnswer(null)).toEqual({ kind: 'gone' });
+    expect(readReplayAnswer({ tooLarge: true, bytes: 9 })).toEqual({ kind: 'too-large', bytes: 9 });
+    for (const x of [{ tooLarge: true }, { tooLarge: 'yes', bytes: 9 }, { tooLarge: true, bytes: 9, v: 1 }, [1], 'x', { tooLarge: true, bytes: -1 }, { tooLarge: true, bytes: 1.5 }]) expect(isTooLargeMark(x)).toBe(false);
+    expect(readReplayAnswer({ v: 1 })).toEqual({ kind: 'replay', replay: { v: 1 } });
+  });
+});
+
+// ---- AC-66 to AC-69: class ladders -----------------------------------------------------------------------------
+
+describe('AC-66 to AC-69: class ladders', () => {
+  it('create gives a join code; a wrong code says so; joining shows the ladder and its note; a student enters a bot there', async () => {
+    await handle(TEA, 'Teacher');
+    await handle(BOB, 'Bob');
+    const t = page({ first: TEA });
+    t.go('#/classes');
+    await vi.waitFor(() => expect(t.text()).toContain(NO_CLASSES));
+    type(t.$<HTMLInputElement>('#class-name'), 'CS 101 period 3');
+    submit(t.$('#create-form'));
+    await vi.waitFor(() => expect(t.$('#create-status').textContent).toMatch(/^Created\. The join code is [A-HJ-NP-Z2-9]{8}\.$/));
+    const code = /([A-Z0-9]{8})\.$/.exec(t.$('#create-status').textContent!)![1];
+    await vi.waitFor(() => expect(t.$('.class-list')?.textContent).toContain('CS 101 period 3 (you teach it)'));
+
+    const b = page({ first: BOB });
+    b.go('#/classes');
+    await vi.waitFor(() => expect(b.$('#join-form')).not.toBeNull());
+    expect(b.$('#join-note').textContent).toBe(`${JOIN_TEACHER} ${JOIN_ADMINS} Read the privacy note.`);
+    expect(b.$('#join-note a').getAttribute('href')).toBe('#/privacy');
+    type(b.$<HTMLInputElement>('#join-code'), 'ZZZZZZZZ');
+    submit(b.$('#join-form'));
+    await vi.waitFor(() => expect(b.$('#join-error').textContent).toBe(WRONG_CODE));
+    type(b.$<HTMLInputElement>('#join-code'), code.toLowerCase());
+    submit(b.$('#join-form'));
+    await vi.waitFor(() => expect(b.$('#class-heading')?.textContent).toBe('CS 101 period 3'));
+    await vi.waitFor(() => expect(b.$$('table.standings tbody tr')).toHaveLength(3));
+    // Joining twice changes nothing.
+    expect((await supabaseLadder(clientFor(BOB.id)).joinClass(code)).ok).toBe(true);
+    expect(await su(`select count(*)::int as n from ${SCHEMA}.ladder_members where user_id = $1`, [BOB.id])).toEqual([{ n: 1 }]);
+    // The student enters a bot in the class ladder from My bots.
+    await savedBot(BOB, 'Student bot');
+    b.go('#/my-bots');
+    await vi.waitFor(() => expect(b.$('select.entry-ladder')).not.toBeNull());
+    const sel = b.$<HTMLSelectElement>('select.entry-ladder');
+    expect([...sel.options].map((o) => o.textContent)).toEqual(['Human bots', 'Agent bots (the agent track)', 'Class: CS 101 period 3']);
+    sel.selectedIndex = 2;
+    sel.dispatchEvent(new Event('change'));
+    click(b.$('.enter-ladder'));
+    await vi.waitFor(() => expect(b.$('.entry-list')?.textContent).toContain('CS 101 period 3: version 1, pending'));
+  });
+
+  it('the teacher sees every member, reads the sources entered, withdraws an entry, removes a member, rotates the code and deletes the ladder; the bots stay', async () => {
+    await handle(TEA, 'Teacher');
+    await handle(BOB, 'Bob');
+    const cls = await supabaseLadder(clientFor(TEA.id)).createClass('Robotics club');
+    if (!cls.ok) throw new Error(cls.message);
+    await supabaseLadder(clientFor(BOB.id)).joinClass(cls.value.joinCode);
+    const bb = await savedBot(BOB, 'Bob bot');
+    await enter(BOB, cls.value.id, bb.versionId);
+    const asked: string[] = [];
+    const t = page({ first: TEA, confirm: (x) => (asked.push(x), true) });
+    t.go(`#/class/${cls.value.id}`);
+    await vi.waitFor(() => expect(t.$('table.members')).not.toBeNull());
+    expect(t.$$('table.members tbody tr').map((r) => [...r.querySelectorAll('td')].slice(0, 2).map((c) => c.textContent))).toEqual([
+      ['Teacher', 'teacher'],
+      ['Bob', 'student'],
+    ]);
+    const bobRow = t.$$('table.standings tbody tr').find((r) => r.textContent?.includes('Bob bot'))!;
+    expect(bobRow.querySelector('a[href^="#/version/"]')?.getAttribute('href')).toBe(`#/version/${bb.versionId}`);
+    // The source through bot_source, as the teacher.
+    expect((await supabaseStore(clientFor(TEA.id), TEA.id).readSource(bb.versionId)).ok).toBe(true);
+    // Withdraw the entry.
+    click(bobRow.querySelector<HTMLElement>('.withdraw-entry'));
+    await vi.waitFor(() => expect(t.$$('table.standings tbody tr').some((r) => r.textContent?.includes('Bob bot'))).toBe(false));
+    expect(asked.pop()).toMatch(/^Withdraw Bob bot from this ladder\?/);
+    // Rotate the code: the old one stops working.
+    const old = cls.value.joinCode;
+    await vi.waitFor(() => expect(t.$('#rotate-code')).not.toBeNull());
+    click(t.$('#rotate-code'));
+    await vi.waitFor(() => expect(t.$('#join-code-now').textContent).not.toBe(old));
+    expect((await supabaseLadder(clientFor(ANN.id)).joinClass(old)).ok).toBe(false);
+    // Remove the member.
+    await vi.waitFor(() => expect(t.$('.remove-member')).not.toBeNull());
+    click(t.$('.remove-member'));
+    await vi.waitFor(() => expect(t.$$('table.members tbody tr')).toHaveLength(1));
+    expect(asked.pop()).toBe('Remove Bob from Robotics club? Their entries here are withdrawn.');
+    // Delete the ladder.
+    click(t.$('#delete-class'));
+    await vi.waitFor(() => expect(t.$('#classes-heading')).not.toBeNull());
+    expect(asked.pop()).toBe('Delete Robotics club? Its entries, rounds, matches and replays are deleted. The bots stay with their owners.');
+    expect(await su(`select count(*)::int as n from ${SCHEMA}.ladders where id = $1`, [cls.value.id])).toEqual([{ n: 0 }]);
+    expect(await su(`select name from ${SCHEMA}.bots where id = $1`, [bb.botId])).toEqual([{ name: 'Bob bot' }]);
+  });
+
+  it('a student sees the standings and the join note, not the members; a non-member and a visitor get "Not found"', async () => {
+    await handle(TEA, 'Teacher');
+    const cls = await supabaseLadder(clientFor(TEA.id)).createClass('Quiet class');
+    if (!cls.ok) throw new Error(cls.message);
+    await supabaseLadder(clientFor(BOB.id)).joinClass(cls.value.joinCode);
+    const s = page({ first: BOB });
+    s.go(`#/class/${cls.value.id}`);
+    await vi.waitFor(() => expect(s.$$('table.standings tbody tr')).toHaveLength(3));
+    expect(s.$('#join-note')).not.toBeNull();
+    expect(s.$('table.members')).toBeNull();
+    for (const who of [ANN, null]) {
+      const n = page({ first: who });
+      n.go(`#/class/${cls.value.id}`);
+      await vi.waitFor(() => expect(n.$('#not-found')).not.toBeNull());
+      expect(n.text()).toBe(NOT_FOUND);
+    }
+  });
+});
+
+// ---- AC-71: the file for coding agents --------------------------------------------------------------------------
+
+describe('AC-71: "Give this to your coding agent"', () => {
+  it('Download gives one Markdown file with the rules table, every api function, every unit and building, the starter, the replay format and the house bots', () => {
+    const got: [string, string, string | undefined][] = [];
+    const p = page({ download: (n, t, ty) => got.push([n, t, ty]) });
+    p.go('#/agent');
+    click(p.$('#agent-download'));
+    expect(got).toHaveLength(1);
+    const [name, text, ty] = got[0];
+    expect(name).toBe(AGENT_FILE_NAME);
+    expect(ty).toBe('text/markdown');
+    expect(text).toBe(agentFile());
+    for (const f of API_FUNCTIONS) {
+      expect(text).toContain(`\`${f.name}\``);
+      expect(text).toContain(f.signature);
+    }
+    for (const u of [...UNIT_TYPES, ...BUILDING_TYPES]) expect(text).toMatch(new RegExp(`^\\| ${u} \\|`, 'm'));
+    expect(text).toContain(`| worker | ${RULES.units.worker.hp} | ${RULES.units.worker.vision} |`);
+    for (const b of HOUSE_BOTS) expect(text).toContain(b.name);
+    expect(text).toContain('## The starter bot');
+    expect(text).toContain('function onTick(view, api)');
+    expect(text).toContain('## The replay format');
+    expect(text).toContain('`rulesSha256`');
+    expect(p.$('#agent-status').textContent).toBe(`Downloaded ${AGENT_FILE_NAME}.`);
+  });
+});
+
+// ---- AC-72, AC-73: the admin panel and the privacy note ------------------------------------------------------------
+
+function stubHub(): Hub & { asked: string[] } {
+  const asked: string[] = [];
+  let n = 0;
+  return {
+    asked,
+    askRound: async (ladderId) => {
+      asked.push(ladderId);
+      return { ok: true, value: { id: 'hub-1', roundId: null, ladderId, status: 'queued', done: 0, total: 0, note: null } };
+    },
+    progress: async (id) => {
+      n++;
+      const p: RoundProgress = n === 1 ? { id, roundId: 'r', ladderId: HUMAN, status: 'running', done: 2, total: 6, note: null } : { id, roundId: 'r', ladderId: HUMAN, status: 'done', done: 6, total: 6, note: null };
+      return { ok: true, value: p };
+    },
+    runnerKeyHash: async () => ({ ok: true, value: createHash('sha256').update('the-hubs-own-key-0123456789', 'utf8').digest('hex') }),
+  };
+}
+
+describe('AC-72: the admin panel', () => {
+  it('a non-admin, and a visitor, see "Not found", and admin_users() refuses them', async () => {
+    for (const who of [ANN, null]) {
+      const p = page({ first: who });
+      p.go('#/admin');
+      await vi.waitFor(() => expect(p.$('#not-found')).not.toBeNull());
+      expect(p.text()).toBe(NOT_FOUND);
+      expect(p.$('#admin-link').hidden).toBe(true);
+    }
+    expect(await supabaseLadder(clientFor(ANN.id)).adminUsers()).toEqual({ ok: false, message: 'Sign in again, then try once more.' });
+  });
+
+  it('an admin sees the people who signed in, every ladder with its last round, runs a round with its progress, and authorizes the runner', async () => {
+    await handle(ANN, 'Ann');
+    await clientFor(ANN.id).rpc('touch_visit');
+    await handle(TEA, 'Teacher');
+    const cls = await supabaseLadder(clientFor(TEA.id)).createClass('Admin sees me');
+    if (!cls.ok) throw new Error(cls.message);
+    await round(HUMAN, [{ a: V.rusher, b: V.turtler, map: 'open-field', replay: houseReplay }]);
+    const hub = stubHub();
+    const waits: (() => void)[] = [];
+    const p = page({ first: ADM, hub, later: (f) => void waits.push(f) });
+    await vi.waitFor(() => expect(p.$('#admin-link').hidden).toBe(false));
+    p.go('#/admin');
+    await vi.waitFor(() => expect(p.$('table.people')).not.toBeNull());
+    const people = p.$$('table.people tbody tr').map((r) => [...r.querySelectorAll('td')].map((c) => c.textContent));
+    expect(people.find((r) => r[0] === 'ann@example.com')?.slice(1, 2)).toEqual(['Ann']);
+    expect(people.some((r) => r[0] === 'admin@example.com')).toBe(true);
+    await vi.waitFor(() => expect(p.$$('.admin-ladder')).toHaveLength(3));
+    expect(p.$$('.admin-ladder h4').map((h) => h.textContent)).toEqual(['Human bots', 'Agent bots', 'Admin sees me']);
+    const human = p.$$('.admin-ladder')[0];
+    expect(human.textContent).toMatch(/Last round: done, 1 of 1 matches/);
+    expect(p.$$('.admin-ladder')[2].textContent).toContain('class ladder of Teacher');
+    // Run round now, and its progress until it ends.
+    click(human.querySelector<HTMLElement>('.run-round'));
+    await vi.waitFor(() => expect(human.querySelector('.round-progress')?.textContent).toBe('Round queued: 0 of 0 matches.'));
+    expect(hub.asked).toEqual([HUMAN]);
+    expect((human.querySelector('.run-round') as HTMLButtonElement).disabled).toBe(true);
+    waits.shift()!();
+    await vi.waitFor(() => expect(human.querySelector('.round-progress')?.textContent).toBe('Round running: 2 of 6 matches.'));
+    waits.shift()!();
+    await vi.waitFor(() => expect(p.$$('.admin-ladder')[0].querySelector('.round-progress')?.textContent ?? 'reloaded').toBeTruthy());
+    // Authorize the runner: the hub's hash is stored, and any older key revoked.
+    click(p.$('#authorize-runner'));
+    await vi.waitFor(() => expect(p.$('#runner-status').textContent).toMatch(/^The runner is authorized/));
+    const keys = await su<{ key_sha256: string; revoked: boolean }>(`select key_sha256, revoked_at is not null as revoked from ${SCHEMA}.runner_keys order by created_at`);
+    expect(keys.at(-1)).toEqual({ key_sha256: createHash('sha256').update('the-hubs-own-key-0123456789', 'utf8').digest('hex'), revoked: false });
+    expect(keys.slice(0, -1).every((k) => k.revoked)).toBe(true);
+    await su(`update ${SCHEMA}.runner_keys set revoked_at = null where key_sha256 = $1`, [createHash('sha256').update(KEY, 'utf8').digest('hex')]);
+  });
+
+  it('the hub\'s refusal is shown in its words, with its Retry-After', async () => {
+    const hub = hubClient(async () => 'tok', async () => new Response(JSON.stringify({ error: 'The queue is full (5 ladders wait). Try again later.' }), { status: 503, headers: { 'retry-after': '60' } }));
+    expect(await hub.askRound(HUMAN)).toEqual({ ok: false, message: 'The queue is full (5 ladders wait). Try again later. The hub asks to try again in 60 seconds.' });
+    const down = hubClient(async () => 'tok', async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    expect((await down.runnerKeyHash()).ok).toBe(false);
+    expect(await hubClient(async () => null).progress('x')).toEqual({ ok: false, message: 'Sign in again, then try once more.' });
+    const seen: [string, RequestInit | undefined][] = [];
+    const good = hubClient(async () => 'tok', async (u, init) => {
+      seen.push([String(u), init]);
+      return new Response(JSON.stringify({ sha256: 'f'.repeat(64) }), { status: 200 });
+    });
+    expect(await good.runnerKeyHash()).toEqual({ ok: true, value: 'f'.repeat(64) });
+    expect(seen[0][0]).toBe('https://backend-hub-wk2e.onrender.com/bot-ladder/api/runner-key-hash');
+    expect((seen[0][1]?.headers as Record<string, string>).authorization).toBe('Bearer tok');
+    const bad = hubClient(async () => 'tok', async () => new Response('{"sha256":"nope"}', { status: 200 }));
+    expect(await bad.runnerKeyHash()).toEqual({ ok: false, message: 'The hub sent no key hash.' });
+    const noJson = hubClient(async () => 'tok', async () => new Response('oops', { status: 502 }));
+    expect(await noJson.progress('x')).toEqual({ ok: false, message: 'The hub answered 502.' });
+  });
+
+  it('moderation: Remove name, Rename bot, Remove note and Withdraw entry; beside what was removed, "Allow a new one", after which the owner\'s field takes a new value (AC-93, AC-94)', async () => {
+    await handle(ANN, 'RudeWord');
+    await clientFor(ANN.id).rpc('touch_visit');
+    const a = await savedBot(ANN, 'Rude bot');
+    await enter(ANN, AGENT, a.versionId, 'A rude note');
+    const p = page({ first: ADM, hub: stubHub() });
+    p.go('#/admin');
+    await vi.waitFor(() => expect(p.$('table.people')).not.toBeNull());
+    const annRow = () => p.$$('table.people tbody tr').find((r) => r.textContent?.includes('ann@example.com'))!;
+    click(annRow().querySelector<HTMLElement>('button.hide'));
+    await vi.waitFor(() => expect(annRow().querySelector('button.allow-new')?.textContent).toBe(ALLOW_NEW));
+    expect(annRow().textContent).toContain('(removed)');
+    expect(p.$('#admin-locks').textContent).toContain('The display name of ann@example.com');
+    // The agent ladder's entries: rename the bot, remove the note.
+    const agentItem = () => p.$$('.admin-ladder').find((l) => l.querySelector('h4')?.textContent === 'Agent bots')!;
+    click(agentItem().querySelector<HTMLElement>('.show-entries'));
+    await vi.waitFor(() => expect(agentItem().querySelector('button[data-kind="bot_name"]')).not.toBeNull());
+    click(agentItem().querySelector<HTMLElement>('button[data-kind="bot_name"]'));
+    await vi.waitFor(() => expect(p.$('#admin-locks').textContent).toContain('The bot name now "Renamed bot"'));
+    click(agentItem().querySelector<HTMLElement>('.show-entries'));
+    await vi.waitFor(() => expect(agentItem().querySelector('button[data-kind="note"]')).not.toBeNull());
+    expect(agentItem().querySelector('button[data-kind="bot_name"]')?.textContent).toBe(ALLOW_NEW);
+    click(agentItem().querySelector<HTMLElement>('button[data-kind="note"]'));
+    await vi.waitFor(() => expect(p.$('#admin-locks').textContent).toContain('The agent note of "Renamed bot"'));
+    expect(await su(`select name, agent_note from ${SCHEMA}.bots where id = $1`, [a.botId])).toEqual([{ name: 'Renamed bot', agent_note: '' }]);
+
+    // The owner: each field refuses, beside it, in the database's words (AC-94).
+    const o = page({ first: ANN });
+    o.go('#/my-bots');
+    await vi.waitFor(() => expect(o.$('.bot-item')).not.toBeNull());
+    const item = o.$('.bot-item');
+    type(item.querySelector('input[aria-label^="New name"]') as HTMLInputElement, 'Rude bot');
+    click(item.querySelector<HTMLElement>('.rename'));
+    await vi.waitFor(() => expect(item.querySelector('.rename-error')?.textContent).toBe(`The name of this bot: ${LOCKED_TEXT}`));
+    const nameInput = item.querySelector('input[aria-label^="New name"]') as HTMLInputElement;
+    expect(nameInput.getAttribute('aria-describedby')).toBe(item.querySelector('.rename-error')?.id);
+    expect(nameInput.disabled).toBe(false);
+    // The note, in the entry step.
+    await supabaseStore(clientFor(ANN.id), ANN.id).saveVersion(a.botId, 'function onTick(view, api) { /* v2 */ }');
+    o.go('#/');
+    o.go('#/my-bots');
+    await vi.waitFor(() => expect(o.$('.entry-box')).not.toBeNull());
+    type(o.$<HTMLTextAreaElement>('textarea.entry-note'), 'Another rude note');
+    click(o.$('.enter-ladder'));
+    await vi.waitFor(() => expect(o.$('.note-box .save-error').textContent).toBe(`Your agent note: ${LOCKED_TEXT}`));
+    // The display name, in the Save step: the refusal beside the field, and the save can go on without one.
+    o.go('#/');
+    type(o.$<HTMLTextAreaElement>('#bot-source'), 'function onTick(view, api) { /* new */ }');
+    click(o.$('#new-bot'));
+    type(o.$<HTMLInputElement>('#bot-name'), 'Polite bot');
+    click(o.$('#save'));
+    await vi.waitFor(() => expect(o.$('#display-name')).not.toBeNull());
+    type(o.$<HTMLInputElement>('#display-name'), 'RudeWord2');
+    submit(o.$('.display-name-form'));
+    await vi.waitFor(() => expect(o.$('#display-name-error').textContent).toBe(`Your display name: ${LOCKED_TEXT}`));
+    expect(o.$('#display-name-skip').hidden).toBe(false);
+    expect(o.$('#display-name-skip').textContent).toBe(SAVE_WITHOUT_NAME);
+    click(o.$('#display-name-skip'));
+    await vi.waitFor(() => expect(o.$('#save-area').textContent).toBe('Saved Polite bot, version 1.'));
+
+    // The admin allows a new name; the owner's rename then succeeds at once.
+    click(annRow().querySelector<HTMLElement>('button.allow-new'));
+    await vi.waitFor(() => expect(annRow().querySelector('button.allow-new')).toBeNull());
+    const allowName = [...p.root.querySelectorAll<HTMLElement>('#admin-locks button.allow-new')].find((b) => b.closest('li')?.textContent?.includes('bot name'))!;
+    click(allowName);
+    await vi.waitFor(() => expect(p.$('#admin-locks').textContent).not.toContain('The bot name now'));
+    o.go('#/my-bots');
+    await vi.waitFor(() => expect(o.$('.bot-item')).not.toBeNull());
+    const renamed = [...o.root.querySelectorAll<HTMLElement>('.bot-item')].find((li) => li.querySelector('h3')?.textContent === 'Renamed bot')!;
+    type(renamed.querySelector('input[aria-label^="New name"]') as HTMLInputElement, 'Kind bot');
+    click(renamed.querySelector<HTMLElement>('.rename'));
+    await vi.waitFor(() => expect(renamed.querySelector('h3')?.textContent).toBe('Kind bot'));
+    expect((await supabaseStore(clientFor(ANN.id), ANN.id).setDisplayName('Ann')).ok).toBe(true);
+    // Withdraw entry.
+    const entryBtn = () => agentItem().querySelector<HTMLElement>('button[data-kind="entry"]');
+    click(agentItem().querySelector<HTMLElement>('.show-entries'));
+    await vi.waitFor(() => expect(entryBtn()).not.toBeNull());
+    click(entryBtn());
+    await vi.waitFor(async () => expect(await su(`select count(*)::int as n from ${SCHEMA}.entries where bot_id = $1 and status in ('pending', 'active')`, [a.botId])).toEqual([{ n: 0 }]));
+  });
+});
+
+describe('AC-73: the sign-in record and the privacy note', () => {
+  it('signing in records first and last seen; the note says so, says what admins can see and that the runner reads entered sources', async () => {
+    page({ first: BOB });
+    await vi.waitFor(async () => expect(await su(`select count(*)::int as n from ${SCHEMA}.visits where user_id = $1`, [BOB.id])).toEqual([{ n: 1 }]));
+    const p = page();
+    p.go('#/privacy');
+    const note = p.$('#privacy-note').textContent ?? '';
+    for (const s of [PRIVACY_VISITS, PRIVACY_ADMINS, PRIVACY_RUNNER]) expect(note).toContain(s);
+    expect(PRIVACY_PARAGRAPHS).toContain(PRIVACY_VISITS);
+    expect(PRIVACY_VISITS).toMatch(/first and the last time.*at most once an hour.*No other tracking is added\./);
+    expect(PRIVACY_ADMINS).toBe('HintWise admins can see every ladder, class ladders too (handles, bot names, results and replays), to remove abusive names.');
+    expect(PRIVACY_RUNNER).toMatch(/runner reads the source of every bot entered/);
+    expect(`${JOIN_TEACHER} ${JOIN_ADMINS}`).toBe('Your teacher can read the code of bots you enter here. HintWise admins can also see this ladder (names, results and replays) to remove abusive names.');
+    expect(p.$('#privacy-link').getAttribute('href')).toBe('#/privacy');
+  });
+});
+
+// ---- AC-85: text is text -----------------------------------------------------------------------------------------
+
+describe('AC-85: every string a person wrote enters the page as text', () => {
+  it('a bot name, an agent note, a class ladder name and a saved replay label made of markup show as text and make no element', async () => {
+    await handle(TEA, 'Teacher');
+    const a = await savedBot(TEA, XSS);
+    await enter(TEA, AGENT, a.versionId, XSS);
+    const cls = await supabaseLadder(clientFor(TEA.id)).createClass(XSS);
+    if (!cls.ok) throw new Error(cls.message);
+    await enter(TEA, cls.value.id, a.versionId);
+    await round(AGENT, [{ a: a.versionId, b: V.rusher, map: 'open-field', replay: houseReplay }]);
+    await clientFor(TEA.id).from('saved_replays').insert({ label: XSS, replay: houseReplay });
+    await clientFor(TEA.id).rpc('touch_visit');
+    const pages: [Person | null, string, string][] = [
+      [null, '#/ladder/agent', 'table.standings'],
+      [null, `#/bot/${AGENT}/${a.botId}`, 'table.matches'],
+      [null, `#/match/${AGENT}/${await matchId(AGENT, 'open-field')}`, '#match-line a'],
+      [TEA, '#/classes', '.class-list'],
+      [TEA, `#/class/${cls.value.id}`, 'table.members'],
+      [TEA, '#/my-bots', '.replay-list'],
+    ];
+    for (const [who, hash, ready] of pages) {
+      const p = page({ first: who });
+      p.go(hash);
+      await vi.waitFor(() => expect(p.$(ready)).not.toBeNull());
+      expect(p.root.querySelector('img'), hash).toBeNull();
+      expect(p.text(), hash).toContain(XSS);
+    }
+    const adm = page({ first: ADM, hub: stubHub() });
+    adm.go('#/admin');
+    await vi.waitFor(() => expect(adm.$$('.admin-ladder').length).toBeGreaterThan(2));
+    click(adm.$$('.admin-ladder').find((l) => l.querySelector('h4')?.textContent === 'Agent bots')!.querySelector<HTMLElement>('.show-entries'));
+    await vi.waitFor(() => expect(adm.text()).toContain(`${XSS} ${SELF_DECLARED}`));
+    expect(adm.root.querySelector('img')).toBeNull();
+    expect(adm.text()).toContain(XSS);
+  });
+});
+
+// ---- AC-98: the words of a forfeit by fuel at once ------------------------------------------------------------------
+
+const NESTED = `function mk(f) { return { [Symbol.iterator]: function () { return { next: function () { return { value: 1, done: false }; }, return: function () { f(); for (;;) {} } }; } }; }
+function level(n) { if (n === 0) return function () { for (;;) {} }; var inner = level(n - 1); return function () { try { for (var x of mk(inner)) throw 0; } catch (e) {} }; }
+var deep = level(150);
+function onTick(v, api) { deep(); api.move(1, 1, 1); }`;
+
+describe('AC-98: a call far past its fuel', () => {
+  it('the 150-level bot of R1.F1-1 against Idle: the result line and the note say it ran far past its budget on tick N, and never the 100-tick words', async () => {
+    const r = await runRequest(factory, { type: 'run', mapId: 'open-field', seed: 1, source: NESTED, opponent: 'idle' });
+    if (r.type !== 'replay') throw new Error(r.type);
+    const n = r.replay.result.ticks;
+    expect(runOn(r.replay, 0)).toBe(true);
+    expect(resultLines(r.replay)).toEqual([`Your bot ran far past its time budget on tick ${n} and forfeits.`, `Your bot ran far past its time budget on tick ${n}. That tick's commands were not used.`]);
+    const text = resultLines(r.replay).join(' ');
+    expect(text).not.toContain('used its whole time budget on 100 ticks');
+    expect(text).not.toContain('at 100 it forfeits');
+    // On the page.
+    const p = page();
+    type(p.$<HTMLTextAreaElement>('#bot-source'), NESTED);
+    p.$<HTMLSelectElement>('#opponent').value = 'idle';
+    await p.app.run();
+    expect(p.$('#result').textContent).toContain(`Your bot ran far past its time budget on tick ${n} and forfeits.`);
+  });
+
+  it('a forfeit by the 100-tick rule keeps the words of AC-11; earlier over-budget ticks are said beside a run-on', async () => {
+    const r = await runRequest(factory, { type: 'run', mapId: 'open-field', seed: 1, source: 'function onTick(view, api) { for (;;) {} }', opponent: 'idle' });
+    if (r.type !== 'replay') throw new Error(r.type);
+    expect(runOn(r.replay, 0)).toBe(false);
+    expect(resultLines(r.replay)[0]).toBe(`Idle wins: Your bot used its whole time budget on ${RULES.overBudgetForfeitTicks} ticks and forfeits (tick ${r.replay.result.ticks}).`);
+    const made = structuredClone(r.replay);
+    made.result.overBudget = [3, 0];
+    expect(runOn(made, 0)).toBe(true);
+    expect(resultLines(made)[1]).toBe(`Your bot ran far past its time budget on tick ${made.result.ticks}. That tick's commands were not used. Before that it used its whole time budget on 2 ticks.`);
+    made.result.forfeit = 'b';
+    made.result.winner = 'a';
+    made.result.overBudget = [0, 1];
+    expect(resultLines(made)[0]).toBe(`Idle ran far past its time budget on tick ${made.result.ticks} and forfeits.`);
+  });
+});
+
+// ---- A change of person on the new screens ------------------------------------------------------------------------
+
+describe('a change of person: nothing of A\'s reaches B\'s view', () => {
+  it('A on her class page and her admin panel signs out; B signs in: B gets "Not found" and his own My bots, with none of A\'s entries', async () => {
+    await handle(TEA, 'Teacher');
+    const cls = await supabaseLadder(clientFor(TEA.id)).createClass('Private class');
+    if (!cls.ok) throw new Error(cls.message);
+    const tb = await savedBot(TEA, 'Teacher bot');
+    await enter(TEA, HUMAN, tb.versionId);
+    const p = page({ first: TEA });
+    p.go(`#/class/${cls.value.id}`);
+    await vi.waitFor(() => expect(p.$('table.members')).not.toBeNull());
+    p.as(null);
+    expect(p.$('#not-found')).not.toBeNull();
+    expect(p.text()).not.toContain('Private class');
+    p.as(BOB);
+    await vi.waitFor(() => expect(p.$('#not-found')).not.toBeNull());
+    expect(p.text()).toBe(NOT_FOUND);
+    p.go('#/my-bots');
+    await vi.waitFor(() => expect(p.text()).toContain('No bots yet'));
+    expect(p.text()).not.toContain('Teacher bot');
+    p.go('#/classes');
+    await vi.waitFor(() => expect(p.text()).toContain(NO_CLASSES));
+
+    const adm = page({ first: ADM, hub: stubHub() });
+    adm.go('#/admin');
+    await vi.waitFor(() => expect(adm.$('table.people')).not.toBeNull());
+    adm.as(BOB);
+    await vi.waitFor(() => expect(adm.$('#not-found')).not.toBeNull());
+    expect(adm.text()).not.toContain('admin@example.com');
+    expect(adm.$('#admin-link').hidden).toBe(true);
+  });
+
+  it('an answer for A that arrives after B signed in is dropped', async () => {
+    const real = supabaseLadder(clientFor(null));
+    const releases: (() => void)[] = [];
+    const held: LadderStore = {
+      ...real,
+      standings: (l) =>
+        new Promise((res) => {
+          releases.push(() => void real.standings(l).then(res));
+        }),
+    };
+    const p = page({ first: ANN, ladder: held });
+    p.go('#/ladder');
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    p.as(BOB);
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    releases[0]();
+    // A's answer arrives: nothing is drawn from it; B's page still waits for its own.
+    await vi.waitFor(async () => expect((await real.standings({ kind: 'public', track: 'human' })).ok).toBe(true));
+    await new Promise<void>((r) => setImmediate(r));
+    expect(p.$('table.standings')).toBeNull();
+    expect(p.text()).toContain(LOADING_STANDINGS);
+    releases[1]();
+    await vi.waitFor(() => expect(p.$('table.standings')).not.toBeNull());
+  });
+});
