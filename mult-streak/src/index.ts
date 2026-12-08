@@ -3,8 +3,8 @@ import { createService } from './serve.js';
 function main(): void {
   const { app, config, emailer, startSweep } = createService();
 
-  // Background sweep so the idle email fires even with no further traffic.
-  // This is what makes the email reliable on a persistent host like Render.
+  // Background sweep: the one place that sends the idle digest, also with no
+  // further traffic. This is what makes the email reliable on a persistent host like Render.
   startSweep();
 
   app.listen(config.port, () => {

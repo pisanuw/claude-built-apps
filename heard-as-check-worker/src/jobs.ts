@@ -205,8 +205,13 @@ export class Jobs {
           // The upload, if never moved, is still in the root's own folder (0711, the server user's): always deleted.
           rmSync(upload, { force: true });
         } catch {
-          // Left for the sweep; the lock is still released below, so the next job can run.
-          this.o.log.log('error', { job: id, reason: 'internal' });
+          // Left for the sweep; the lock is still released below, so the next job can run (a log line that throws
+          // must not stop that either).
+          try {
+            this.o.log.log('error', { job: id, reason: 'internal' });
+          } catch {
+            /* the lock is released below */
+          }
         }
         job.finishedAt = this.now();
         job.stage = null;

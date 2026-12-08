@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import request from 'supertest';
-import { createApp, errorKind, readCookie } from '../src/app.js';
+import { gzipSync } from 'node:zlib';
+import { createApp, errorKind, errorPlace, readCookie } from '../src/app.js';
 import { primeFactors } from '../src/game.js';
 import { MemoryActivityStore } from '../src/store.js';
-import { NoopEmailer, type Emailer } from '../src/email.js';
+import { DIGEST_EVERY_MS, NoopEmailer, sendDigest, type Emailer } from '../src/email.js';
 
 const secret = 'test-secret';
 
@@ -13,7 +14,6 @@ function makeApp(overrides: Partial<Parameters<typeof createApp>[0]> = {}) {
     store: new MemoryActivityStore(),
     emailer: new NoopEmailer(),
     cookieSecret: secret,
-    idleMs: 15 * 60 * 1000,
     rng: () => 0,
     ...overrides,
   });
@@ -109,21 +109,104 @@ describe('POST /api/answer – mult mode', () => {
     expect(after.body.status).toBe('locked');
   });
 
-  it('triggers an idle email via the request sweep', async () => {
+});
+
+describe('the idle digest', () => {
+  const IDLE_MS = 15 * 60 * 1000;
+  const MIN = 60_000;
+  /** An emailer that keeps what it was asked to send. */
+  function keeping() {
+    const sent: { subject: string; text: string }[] = [];
+    const emailer: Emailer = {
+      enabled: true,
+      async send(subject, text) {
+        sent.push({ subject, text });
+      },
+    };
+    return { emailer, sent };
+  }
+  /** The background sweep, as serve.ts runs it: once a minute from `from` to `to`. */
+  async function sweeps(store: MemoryActivityStore, emailer: Emailer, from: number, to: number): Promise<void> {
+    for (let t = from; t <= to; t += MIN) await sendDigest(store, emailer, IDLE_MS, t);
+  }
+
+  it('1,000 idle players who each answered once give one email in 15 minutes: the count, 20 lines, "and 980 more"', async () => {
     let clock = 0;
+    const store = new MemoryActivityStore();
+    const { emailer, sent } = keeping();
+    const app = makeApp({ store, emailer, now: () => clock });
+    for (let i = 0; i < 1000; i++) {
+      const cookie = cookieFrom(await request(app).get('/api/state'));
+      expect((await request(app).post('/api/answer').set('Cookie', cookie).send({ answer: 100 })).status).toBe(200);
+    }
+    // A request never sends: not while the players play, nor once they are idle.
+    clock = 20 * MIN;
+    await request(app).get('/api/state');
+    expect(sent).toEqual([]);
+    // The sweep runs every minute for a quarter of an hour: one email.
+    await sweeps(store, emailer, 20 * MIN, 20 * MIN + DIGEST_EVERY_MS - MIN);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toBe('1000 players stopped playing');
+    const lines = sent[0].text.split('\n');
+    expect(lines[0]).toBe('1000 players stopped answering multiplication problems since the last digest.');
+    const players = lines.filter((l) => l.startsWith('Anonymous player '));
+    expect(players).toHaveLength(20);
+    for (const l of players) expect(l).toMatch(/^Anonymous player [0-9a-f]{8}: their streak when they stopped was 1; idle for about 20 minute\(s\); last active 1970-01-01T00:00:00\.000Z\.$/);
+    expect(lines.at(-1)).toBe('and 980 more');
+    expect(lines).toHaveLength(1 + 1 + 20 + 1);
+    // They were in a digest that was sent: none of them is in another one.
+    await sweeps(store, emailer, 20 * MIN + DIGEST_EVERY_MS, 20 * MIN + 3 * DIGEST_EVERY_MS);
+    expect(sent).toHaveLength(1);
+  }, 60_000);
+
+  it('a visitor who never answered is never in a digest, whatever else they did', async () => {
+    let clock = 0;
+    const store = new MemoryActivityStore();
+    const { emailer, sent } = keeping();
+    const app = makeApp({ store, emailer, now: () => clock });
+    // A loads the page twice and changes the mode; B answers once.
+    const a = cookieFrom(await request(app).get('/api/state'));
+    await request(app).get('/api/state').set('Cookie', a);
+    await request(app).post('/api/mode').set('Cookie', a).send({ mode: 'mult' });
+    const b = cookieFrom(await request(app).get('/api/state'));
+    await request(app).post('/api/answer').set('Cookie', b).send({ answer: 1 });
+    const [idA, idB] = store.all().map((x) => x.id);
+    clock = 20 * MIN;
+    await sweeps(store, emailer, clock, clock + 3 * DIGEST_EVERY_MS);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toBe('1 player stopped playing');
+    expect(sent[0].text).toContain(`Anonymous player ${idB.slice(0, 8)}:`);
+    expect(sent.map((x) => x.text).join('')).not.toContain(idA.slice(0, 8));
+  });
+
+  it('a failed send carries its players to the next digest', async () => {
+    let clock = 0;
+    const store = new MemoryActivityStore();
+    let fail = true;
     const sent: string[] = [];
     const emailer: Emailer = {
       enabled: true,
-      async send(subject) {
-        sent.push(subject);
+      async send(_subject, text) {
+        if (fail) throw new Error('Resend down');
+        sent.push(text);
       },
     };
-    const app = makeApp({ emailer, now: () => clock });
+    const app = makeApp({ store, emailer, now: () => clock });
     const a = cookieFrom(await request(app).get('/api/state'));
     await request(app).post('/api/answer').set('Cookie', a).send({ answer: 100 });
-    clock = 20 * 60 * 1000;
-    await request(app).get('/api/state');
-    expect(sent.length).toBeGreaterThanOrEqual(1);
+    clock = 20 * MIN;
+    expect(await sendDigest(store, emailer, IDLE_MS, clock)).toBe(0);
+    // Another player stops meanwhile; the provider answers again.
+    const b = cookieFrom(await request(app).get('/api/state'));
+    await request(app).post('/api/answer').set('Cookie', b).send({ answer: 100 });
+    fail = false;
+    await sweeps(store, emailer, clock + MIN, clock + DIGEST_EVERY_MS - MIN);
+    expect(sent).toEqual([]);
+    clock += DIGEST_EVERY_MS;
+    expect(await sendDigest(store, emailer, IDLE_MS, clock)).toBe(2);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/^2 players stopped/);
+    expect(store.all()).toEqual([]);
   });
 });
 
@@ -265,6 +348,8 @@ describe('errorKind', () => {
   });
 });
 
+const SECRET_PLACE = 'visitor-secret-place';
+
 describe('a request the routes cannot serve', () => {
   const SECRET = 'visitor-secret-123';
 
@@ -300,8 +385,11 @@ describe('a request the routes cannot serve', () => {
       expect(r.status).toBe(500);
       expect(r.type).toBe('application/json');
       expect(r.body).toEqual({ error: 'Something went wrong. Reload to try again.' });
+      // The cookie the route staged before the store failed is not sent: the game has not moved on.
+      expect(r.headers['set-cookie']).toBeUndefined();
     }
-    expect(lines).toEqual(Array(3).fill('mult-streak: a request failed (TypeError)'));
+    expect(lines).toHaveLength(3);
+    for (const l of lines) expect(l).toMatch(/^mult-streak: a request failed \(TypeError at \/[\w./-]+\/app\.test\.ts:\d+:\d+\)$/);
     expect(lines.join('')).not.toContain(SECRET);
     // The app goes on serving.
     expect((await request(app).get('/api/health')).status).toBe(200);
@@ -319,6 +407,30 @@ describe('a request the routes cannot serve', () => {
     expect(lines).toEqual([]);
   });
 
+  it('a body that is not the compression it says is a JSON 400 and no log line', async () => {
+    const lines: string[] = [];
+    const app = makeApp({ log: (l) => lines.push(l) });
+    const body = Buffer.from('{"answer":1}');
+    const cases: [string, Buffer][] = [
+      ['gzip', body],
+      ['gzip', gzipSync(body).subarray(0, 12)],
+      ['deflate', Buffer.from('xyz')],
+    ];
+    for (const [encoding, bytes] of cases) {
+      const r = await request(app).post('/api/answer').set('content-type', 'application/json').set('content-encoding', encoding).send(bytes);
+      expect(r.status, encoding).toBe(400);
+      expect(r.body).toEqual({ error: 'The request could not be read.' });
+    }
+    // A route's error with a code of zlib's form but a type of its own is not the parser's.
+    const store = new MemoryActivityStore();
+    const app2 = makeApp({ store, log: (l) => lines.push(l) });
+    store.touch = () => {
+      throw Object.assign(new Error('x'), { status: 400, code: 'Z_DATA_ERROR', type: 'mine' });
+    };
+    expect((await request(app2).get('/api/state')).status).toBe(500);
+    expect(lines).toHaveLength(1);
+  });
+
   it('without a log given, the line goes to console.error', async () => {
     const store = new MemoryActivityStore();
     store.touch = () => {
@@ -332,6 +444,110 @@ describe('a request the routes cannot serve', () => {
     } finally {
       console.error = orig;
     }
-    expect(seen).toEqual([['mult-streak: a request failed (Error)']]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toHaveLength(1);
+    expect(seen[0][0]).toMatch(/^mult-streak: a request failed \(Error at \/[\w./-]+\/app\.test\.ts:\d+:\d+\)$/);
+  });
+
+  it('a route error that carries a 4xx status of its own is a 500 and a log line, not the visitor\'s fault', async () => {
+    const lines: string[] = [];
+    const store = new MemoryActivityStore();
+    const app = makeApp({ store, log: (l) => lines.push(l) });
+    store.touch = () => {
+      throw Object.assign(new Error(SECRET), { status: 429, statusCode: 429 });
+    };
+    const r = await request(app).get('/api/state');
+    expect(r.status).toBe(500);
+    expect(r.body).toEqual({ error: 'Something went wrong. Reload to try again.' });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^mult-streak: a request failed \(Error at /);
+    // A type that is not the body parser's own is not read as one either.
+    store.touch = () => {
+      throw Object.assign(new Error(SECRET), { status: 400, type: 'entity.parse.failed.by.me', expose: true });
+    };
+    expect((await request(app).get('/api/state')).status).toBe(500);
+    expect(lines).toHaveLength(2);
+  });
+
+  it('a signature of the right length in characters but not in bytes is no game, in every form', async () => {
+    const lines: string[] = [];
+    const app = makeApp({ log: (l) => lines.push(l) });
+    const sig = (c: string) => `abc.${c}${'a'.repeat(42)}`;
+    // Percent-encoded (two and three bytes in UTF-8), and the raw byte, which the server reads as one character.
+    for (const cookie of [`mstreak=${sig('%C3%A9')}`, `mstreak=${sig('%E2%82%AC')}`, `mstreak=${sig('\u00e9')}`]) {
+      const state = await request(app).get('/api/state').set('Cookie', cookie);
+      expect(state.status, cookie).toBe(200);
+      expect(state.body.status).toBe('playing');
+      expect(state.body.streak).toBe(0);
+      expect(state.headers['set-cookie']).toBeTruthy();
+      const answer = await request(app).post('/api/answer').set('Cookie', cookie).send({ answer: 100 });
+      expect(answer.status).toBe(400);
+      expect(answer.body).toEqual({ error: 'No game in progress. Reload to start.' });
+      const mode = await request(app).post('/api/mode').set('Cookie', cookie).send({ mode: 'factor' });
+      expect(mode.status).toBe(400);
+      expect(mode.body).toEqual({ error: 'No game in progress. Reload to start.' });
+    }
+    expect(lines).toEqual([]);
+  });
+
+  it('an answer that is not a string or a number is a wrong answer, in both modes', async () => {
+    const lines: string[] = [];
+    const app = makeApp({ log: (l) => lines.push(l) });
+    const cookie = cookieFrom(await request(app).get('/api/state'));
+    for (const answer of [{ toString: 0 }, { valueOf: 0, toString: 0 }, [100], true, null]) {
+      const r = await request(app).post('/api/answer').set('Cookie', cookie).send({ answer });
+      expect(r.status, JSON.stringify(answer)).toBe(200);
+      expect(r.body.outcome).toBe('wrong');
+      expect(r.body.correctValue).toBe(100);
+    }
+    // Factor mode reads the answer as text: the same object is a wrong answer there too.
+    const factorApp = makeApp({ rng: makeFactorRng(), log: (l) => lines.push(l) });
+    let fc = cookieFrom(await request(factorApp).get('/api/state'));
+    fc = cookieFrom(await request(factorApp).post('/api/mode').set('Cookie', fc).send({ mode: 'factor' })) || fc;
+    const f = await request(factorApp).post('/api/answer').set('Cookie', fc).send({ answer: { toString: 0 } });
+    expect(f.status).toBe(200);
+    expect(f.body.outcome).toBe('wrong');
+    expect(f.body.correctFactors).toEqual(primeFactors(2431));
+    expect(lines).toEqual([]);
+  });
+});
+
+describe('errorPlace', () => {
+  it('names the first source frame as path:line:col, never the message', () => {
+    expect(errorPlace(new Error(SECRET_PLACE))).toMatch(/^\/[\w./-]+app\.test\.ts:\d+:\d+$/);
+    const own = new Error('m');
+    own.stack = 'Error: m\n    at f (/app/src/a.ts:3:4)';
+    expect(errorPlace(own)).toBe('/app/src/a.ts:3:4');
+    const forged = new Error(`x\n    at /evil/${SECRET_PLACE}.ts:1:1`);
+    forged.stack = `Error: x\n    at /evil/${SECRET_PLACE}.ts:1:1\n    at foo (node:internal/x:1:1)`;
+    expect(errorPlace(forged)).toBeNull();
+    const empty = new Error();
+    empty.stack = 'Error\n    at f (/app/src/c.ts:7:8)';
+    expect(errorPlace(empty)).toBe('/app/src/c.ts:7:8');
+    expect(errorPlace(SECRET_PLACE)).toBeNull();
+    expect(errorPlace(Object.assign(new Error('m'), { stack: undefined }))).toBeNull();
+    own.stack = 'not a stack';
+    expect(errorPlace(own)).toBeNull();
+    const odd = new Error('m');
+    Object.defineProperty(odd, 'name', { get: () => { throw new Error('getter'); } });
+    expect(errorPlace(odd)).toBeNull();
+  });
+
+  it('reads past the code Node puts after the name of its own errors', () => {
+    let thrown: unknown;
+    try {
+      Buffer.alloc('a' as unknown as number);
+    } catch (e) {
+      thrown = e;
+    }
+    expect((thrown as { code?: string }).code).toBe('ERR_INVALID_ARG_TYPE');
+    expect(errorPlace(thrown)).toMatch(/^\/[\w./-]+app\.test\.ts:\d+:\d+$/);
+    const coded = Object.assign(new Error('m'), { code: 'ERR_X' });
+    coded.stack = 'Error [ERR_X]: m\n    at f (/app/src/d.js:1:2)';
+    expect(errorPlace(coded)).toBe('/app/src/d.js:1:2');
+    // A code that is not a plain code is not part of any head.
+    const bad = Object.assign(new Error('m'), { code: 'x]: m\n' });
+    bad.stack = 'Error [x]: m\n]: m\n    at f (/app/src/d.js:1:2)';
+    expect(errorPlace(bad)).toBeNull();
   });
 });

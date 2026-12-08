@@ -60,10 +60,18 @@ export interface Logger {
   log(event: LogEvent, fields?: LogFields): void;
 }
 
+/**
+ * The logger never throws: a line that cannot be written is lost, and the caller goes on (a throw at a log line
+ * could otherwise keep the hub's lock, leave a job running or leave it unforgotten).
+ */
 export function createLogger(write: (line: string) => void, now: () => number = Date.now): Logger {
   return {
     log(event, fields = {}) {
-      write(JSON.stringify({ t: new Date(now()).toISOString(), event, ...clean(fields) }));
+      try {
+        write(JSON.stringify({ t: new Date(now()).toISOString(), event, ...clean(fields) }));
+      } catch {
+        /* the line is lost */
+      }
     },
   };
 }

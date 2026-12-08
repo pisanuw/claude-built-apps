@@ -47,47 +47,103 @@ export class ResendEmailer implements Emailer {
   }
 }
 
+/** At most one digest in this time, whatever the traffic. */
+export const DIGEST_EVERY_MS = 15 * 60 * 1000;
+/** The players a digest lists one by one; beyond them it says how many more. */
+export const DIGEST_LINES = 20;
+
+/** One player's line: the short id, the streak, the minutes idle and when last active. */
 function describe(a: Activity, now: number): string {
   const mins = Math.round((now - a.lastActivity) / 60000);
   const shortId = a.id.slice(0, 8);
   const note =
     a.streak >= 10
-      ? `They reached a winning streak of ${a.streak} and are now locked out for 24 hours.`
-      : `Their streak when they stopped was ${a.streak}.`;
-  return (
-    `Anonymous player ${shortId} has stopped answering multiplication problems.\n` +
-    `${note}\n` +
-    `Idle for about ${mins} minute(s); last active ${new Date(a.lastActivity).toISOString()}.`
-  );
+      ? `reached a winning streak of ${a.streak} and is now locked out for 24 hours`
+      : `their streak when they stopped was ${a.streak}`;
+  return `Anonymous player ${shortId}: ${note}; idle for about ${mins} minute(s); last active ${new Date(a.lastActivity).toISOString()}.`;
+}
+
+/** The digest's subject and text: the count first, then at most DIGEST_LINES players, then how many more. */
+export function digestText(players: Activity[], now: number): { subject: string; text: string } {
+  const n = players.length;
+  const who = `${n} player${n === 1 ? '' : 's'}`;
+  const lines = [
+    `${who} stopped answering multiplication problems since the last digest.`,
+    '',
+    ...players.slice(0, DIGEST_LINES).map((a) => describe(a, now)),
+    ...(n > DIGEST_LINES ? [`and ${n - DIGEST_LINES} more`] : []),
+  ];
+  return { subject: `${who} stopped playing`, text: lines.join('\n') };
 }
 
 /**
- * Email about every player idle past the threshold who has not been emailed
- * yet, then mark them so we do not email twice for the same idle period.
- * Best-effort: a send failure is logged and the player is left unmarked so a
- * later sweep can retry. Returns the number of emails sent.
+ * The idle digest, the only email the app sends. It is sent from one place, the
+ * background sweep (startDigests, once a minute; on Netlify, mult-streak-edge's
+ * scheduled function, through src/blobs.ts there); a request never sends. It
+ * goes at most once every DIGEST_EVERY_MS, counted from the last attempt (or
+ * the process's start, startDigests), which the store keeps and writes to its
+ * file as soon as the send ends. It lists the players who answered at least
+ * one problem and have been idle for `idleMs`; a visitor who only loaded the
+ * page is never in one. A digest that was sent drops its players, so a player
+ * is in at most one, except one who played again while it was being sent, who
+ * stays for the next; a send that fails keeps them all for the next digest. It
+ * does not reject. Returns the number of players in the digest it sent.
  */
-export async function sweepIdle(
+export async function sendDigest(
   store: ActivityStore,
   emailer: Emailer,
   idleMs: number,
   now: number,
   log: (msg: string) => void = () => {},
 ): Promise<number> {
-  if (!emailer.enabled) return 0;
-  const idle = store.idleUnnotified(idleMs, now);
-  let sent = 0;
-  for (const a of idle) {
+  try {
+    if (!emailer.enabled) return 0;
+    const last = store.lastDigestAt();
+    if (last !== null && now >= last && now - last < DIGEST_EVERY_MS) return 0;
+    const players = store.idleUnnotified(idleMs, now).filter((a) => a.answered);
+    if (players.length === 0) return 0;
+    // The interval starts before the send, so a sweep that runs while this one waits on the provider sends nothing.
+    store.setLastDigestAt(now);
+    const { subject, text } = digestText(players, now);
     try {
-      await emailer.send(
-        `A player stopped playing (streak ${a.streak})`,
-        describe(a, now),
-      );
-      store.markEmailed(a.id);
-      sent += 1;
+      await emailer.send(subject, text);
     } catch (err) {
-      log(`idle email for ${a.id.slice(0, 8)} failed: ${String(err).slice(0, 160)}`);
+      store.flush();
+      log(`idle digest of ${players.length} player(s) failed: ${String(err).slice(0, 160)}`);
+      return 0;
     }
+    for (const a of players) store.markEmailed(a.id, a.lastActivity);
+    // At once, not in the store's few seconds: a restart then neither sends these players again nor sends early.
+    store.flush();
+    return players.length;
+  } catch (err) {
+    try {
+      log(`idle digest failed: ${String(err).slice(0, 160)}`);
+    } catch {
+      /* nothing more to do */
+    }
+    return 0;
   }
-  return sent;
+}
+
+/**
+ * Arms the background sweep, the one place that sends the digest: once every
+ * `everyMs` (a minute), unref'd, and only when email is on. The start counts as
+ * a digest: the first one goes DIGEST_EVERY_MS after it at the earliest, so
+ * "at most one every 15 minutes" also holds across a restart or a deploy, which
+ * on the hub starts with no file. Returns the timer, or null.
+ */
+export function startDigests(
+  store: ActivityStore,
+  emailer: Emailer,
+  idleMs: number,
+  log: (msg: string) => void = () => {},
+  opts: { everyMs?: number; now?: () => number } = {},
+): ReturnType<typeof setInterval> | null {
+  if (!emailer.enabled) return null;
+  const now = opts.now ?? Date.now;
+  store.setLastDigestAt(now());
+  const timer = setInterval(() => void sendDigest(store, emailer, idleMs, now(), log), opts.everyMs ?? 60_000);
+  timer.unref?.();
+  return timer;
 }

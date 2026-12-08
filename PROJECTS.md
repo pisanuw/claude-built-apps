@@ -21,12 +21,13 @@ See its [README](./accessibility-lens/README.md) and
 
 A multiplication-streak game: solve two 2-3 digit factors, ten correct in a row
 wins a 24-hour crown, a wrong answer resets the streak. Anonymous cookie identity,
-game state in a signed cookie, and a "player stopped" email to the admin via
-Resend. `mult-streak` runs on **Render** behind the shared
-[`backend-hub`](./backend-hub) service at `/mult-streak/` (where the idle email
-is reliable); `mult-streak-edge` is the same game on **Netlify** (game works
-fully; email is Render-only, by the nature of serverless). Both built from the
-config-driven deploy pipeline.
+game state in a signed cookie, and a digest email to the admin via Resend, at
+most one every 15 minutes, of the players who answered and then stopped.
+`mult-streak` runs on **Render** behind the shared
+[`backend-hub`](./backend-hub) service at `/mult-streak/` (where its background
+sweep sends the digest); `mult-streak-edge` is the same game on **Netlify**, where
+answers are kept in Netlify Blobs and a scheduled function sends the same digest
+every 15 minutes. Both built from the config-driven deploy pipeline.
 
 ### [`backend-hub/`](./backend-hub)
 

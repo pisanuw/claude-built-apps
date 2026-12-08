@@ -18,7 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, chownSync, cpSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Config } from './config.ts';
-import type { Logger } from './log.ts';
+import type { LogEvent, LogFields, Logger } from './log.ts';
 import { chownTree, type User } from './sandbox.ts';
 import type { Failure, JobFolder, JobResult, Runner } from './runner.ts';
 import { UploadError, unpack, type Entry } from './zip.ts';
@@ -95,6 +95,8 @@ export class Jobs {
   private readonly uploading = new Map<string, number>();
   private uploadingTotal = 0;
   private idleWaiters: (() => void)[] = [];
+  /** Files and folders of jobs that could not be removed when they should have been: retried at each expiry. */
+  private readonly leftovers = new Set<string>();
   private readonly now: () => number;
   private readonly o: JobsOptions;
 
@@ -183,15 +185,17 @@ export class Jobs {
     this.uploadingTotal++;
     const file = path.join(this.o.cfg.jobsRoot, `upload-${randomBytes(16).toString('hex')}.part`);
     let held = true;
+    // It does not throw: the place is freed first, and a file that cannot be removed now goes at an expiry. It also
+    // runs in the backstop's timer, where a throw would be an uncaught exception, which ends the hub.
     const release = () => {
       if (!held) return;
       held = false;
       clearTimeout(backstop);
-      rmSync(file, { force: true });
       const n = (this.uploading.get(userId) ?? 1) - 1;
       if (n > 0) this.uploading.set(userId, n);
       else this.uploading.delete(userId);
       this.uploadingTotal--;
+      this.discard(file);
     };
     const backstop = setTimeout(release, holdMs);
     backstop.unref();
@@ -262,14 +266,18 @@ export class Jobs {
     return true;
   }
 
-  /** Deletes every job that ended more than 30 minutes ago (AC-34). */
+  /**
+   * Deletes every job that ended more than 30 minutes ago (AC-34), and what could not be removed before. A file or
+   * folder that cannot be removed does not stop the jobs after it: it is tried again at the next expiry.
+   */
   expire(): number {
+    for (const p of [...this.leftovers]) this.discard(p);
     let n = 0;
-    for (const job of this.jobs.values()) {
+    for (const job of [...this.jobs.values()]) {
       const until = this.expiresAt(job);
       if (until !== null && until <= this.now()) {
         this.forget(job);
-        this.o.log.log('job-expired', { job: job.id });
+        this.note('job-expired', { job: job.id });
         n++;
       }
     }
@@ -295,11 +303,31 @@ export class Jobs {
     return path.join(this.o.cfg.jobsRoot, `${id}.out`);
   }
 
+  /** The job's record goes at once; its files too, or at an expiry when one cannot be removed now. It does not throw. */
   private forget(job: Job) {
-    rmSync(this.zipPath(job.id), { force: true });
-    rmSync(this.folder(job.id).dir, { recursive: true, force: true });
-    rmSync(this.outDir(job.id), { recursive: true, force: true });
     this.jobs.delete(job.id);
+    for (const p of [this.zipPath(job.id), this.folder(job.id).dir, this.outDir(job.id)]) this.discard(p, job.id);
+  }
+
+  /** Removes a job's file or folder; one that cannot be removed now is kept in `leftovers`, logged once. It does not throw. */
+  private discard(p: string, job?: string): void {
+    try {
+      rmSync(p, { recursive: true, force: true });
+      this.leftovers.delete(p);
+    } catch {
+      if (this.leftovers.has(p)) return;
+      this.leftovers.add(p);
+      this.note('error', { job, reason: 'internal' });
+    }
+  }
+
+  /** A log line that cannot throw: a failed log line must not leave a job running or the queue stopped. */
+  private note(event: LogEvent, fields: LogFields): void {
+    try {
+      this.o.log.log(event, fields);
+    } catch {
+      /* nothing more to do */
+    }
   }
 
   private prepare(job: Job): JobFolder {
@@ -340,7 +368,8 @@ export class Jobs {
     this.runningAbort = new AbortController();
     job.status = 'running';
     job.startedAt = this.now();
-    this.o.log.log('job-started', { job: id });
+    // Between here and the try's finally a throw would leave `running` set, and no job would run again.
+    this.note('job-started', { job: id });
     try {
       const folder = this.prepare(job);
       const outcome = await this.o.runner.run(
@@ -367,18 +396,14 @@ export class Jobs {
         e instanceof UploadError
           ? { kind: 'bad-upload', message: e.message, error: null }
           : { kind: 'internal', message: 'The checker could not run this job.', error: null };
-      this.o.log.log('error', { job: id, reason: e instanceof UploadError ? 'bad-upload' : 'internal' });
+      this.note('error', { job: id, reason: e instanceof UploadError ? 'bad-upload' : 'internal' });
     } finally {
-      try {
-        rmSync(this.folder(id).dir, { recursive: true, force: true });
-      } catch {
-        // Left for the next start's reset of the jobs root; the job still ends and the next one runs.
-        this.o.log.log('error', { job: id, reason: 'internal' });
-      }
       job.finishedAt = this.now();
       job.entries = [];
       this.running = null;
       this.runningAbort = null;
+      // A folder that cannot be removed now is removed at an expiry; the job still ends and the next one runs.
+      this.discard(this.folder(id).dir, id);
     }
     this.o.log.log('job-finished', {
       job: id,
