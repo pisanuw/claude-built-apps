@@ -138,7 +138,18 @@ export function requireRule(file: string, src: string): string[] {
   return bad;
 }
 
+/** The core files that may divide, because nothing of the game imports them (M4's ratings, D-100). */
+const RATING_ONLY = [path.join('src', 'core', 'rating.ts')];
+
 describe('AC-7: the core is pure', () => {
+  it('rating.ts, the one file that divides, is imported by no other core file but the index (its numbers never reach game state)', () => {
+    expect(CORE).toContain(RATING_ONLY[0]);
+    for (const f of CORE) {
+      if (f === RATING_ONLY[0] || f.endsWith(path.join('core', 'index.ts'))) continue;
+      expect(fs.readFileSync(f, 'utf8'), f).not.toMatch(/rating(\.ts)?'/);
+    }
+  });
+
   it('finds the files', () => {
     expect(CORE.length).toBeGreaterThan(10);
     expect(codeOnly('a / b // c\n"x/y" `${1}/` /* / */ d')).toBe('a / b \n"" ""  d');
@@ -151,7 +162,9 @@ describe('AC-7: the core is pure', () => {
       for (const bad of [/Math\.random/, /\bDate\b/, /\bperformance\b/, /\bsetTimeout\b/, /\bsetInterval\b/, /\bwindow\b/, /\bdocument\b/, /\bglobalThis\b/, /\bprocess\b/, /\brequire\s*\(/, /\bimport\s*\(/, /\bfetch\b/, /\bnavigator\b/, /\bself\b/, /\bTextEncoder\b/, /\bcrypto\b/]) {
         expect(code, `${f}: ${bad}`).not.toMatch(bad);
       }
-      expect(code.includes('/'), `${f}: a division (or a regular expression) in the code`).toBe(false);
+      // rating.ts (M4: Elo and the Wilson interval) divides, and is the one file that may: no game state reads it,
+      // which the test below holds (no other core file imports it), so its numbers never reach a replay (AC-7).
+      if (!RATING_ONLY.includes(f)) expect(code.includes('/'), `${f}: a division (or a regular expression) in the code`).toBe(false);
     });
     it(`${f}: imports only core files, rules and maps as JSON, and the interpreter's types`, () => {
       const src = fs.readFileSync(f, 'utf8');

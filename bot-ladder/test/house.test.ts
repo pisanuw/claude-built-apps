@@ -12,11 +12,12 @@ const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const FIRST_MAP = MAP_FILES[0].id;
 
 describe('AC-21: the house bots', () => {
-  it('are Idle, Rusher and Turtler, each a plain source file in src/core/house/', () => {
+  it('are Idle, Rusher, Turtler and (milestone 4, AC-22) Scout and counter, each a plain source file in src/core/house/', () => {
     expect(HOUSE_BOTS.map((b) => [b.key, b.name])).toEqual([
       ['idle', 'Idle'],
       ['rusher', 'Rusher'],
       ['turtler', 'Turtler'],
+      ['scout', 'Scout and counter'],
     ]);
     for (const b of HOUSE_BOTS) {
       expect(fs.existsSync(`src/core/house/${b.key}.ts`)).toBe(true);

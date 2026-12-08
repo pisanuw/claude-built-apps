@@ -335,9 +335,9 @@ describe('AC-9, AC-11 to AC-13: the home page', () => {
     lines.forEach((l, i) => {
       if (/^\s*api\.\w+\(/.test(l)) expect(lines[i - 1], l).toMatch(/^\s*\/\/ api\./);
     });
-    expect([...$<HTMLSelectElement>('#opponent').options].map((o) => o.value)).toEqual(['idle', 'rusher', 'turtler']);
+    expect([...$<HTMLSelectElement>('#opponent').options].map((o) => o.value)).toEqual(['idle', 'rusher', 'turtler', 'scout']);
     expect($<HTMLSelectElement>('#opponent').value).toBe('rusher');
-    expect([...$<HTMLSelectElement>('#map').options].map((o) => o.value)).toEqual(['open-field', 'corridor']);
+    expect([...$<HTMLSelectElement>('#map').options].map((o) => o.value)).toEqual(['open-field', 'corridor', 'ore-rush']);
     expect($<HTMLButtonElement>('#run').textContent).toBe('Run');
     expect(root.querySelector('header hw-theme-toggle + #signin')).not.toBeNull();
     expect($('#signin').textContent).toBe('Sign-in is off in this preview.');

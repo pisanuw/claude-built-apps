@@ -11,6 +11,7 @@ import type { Service } from 'mult-streak';
 import { createHub, HeavyJobs, jobsPath } from '../src/hub.js';
 import { BOT_LADDER_ORIGIN, botLadderEnv, loadBotLadder, type BotLadderMount } from '../src/bot-ladder.js';
 import type { CheckerMount } from '../src/checker.js';
+import type { CaptureMount } from '../src/capture.js';
 import { AFTER_BUSY_MS, AFTER_MATCH_MS, AFTER_START_MS, GIVE_UP_MS, MatchLock } from '../../bot-ladder-worker/src/lock.ts';
 
 function fakeMultStreak(): Service {
@@ -105,6 +106,38 @@ describe('Bot Ladder\'s mount in the hub', () => {
     expect(seen).toEqual(['GET /api/health']);
   });
 
+  it('R4.1-2: a mount whose handler rejects is answered 500 and the hub goes on serving every app; one that rejects after answering is left as it is', async () => {
+    const errors: unknown[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void errors.push(a));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => void unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const botLadder: BotLadderMount = {
+        handle: async (req, res) => {
+          await Promise.resolve();
+          if (req.url === '/after') {
+            res.writeHead(202, { 'content-type': 'application/json' });
+            res.end('{}');
+          }
+          throw new URIError('URI malformed');
+        },
+      };
+      const base = await listen(createHub({ multStreak: fakeMultStreak(), botLadder }).app);
+      const r = await fetch(`${base}/bot-ladder/api/round/%E0`);
+      expect(r.status).toBe(500);
+      expect(await r.json()).toEqual({ error: 'Something went wrong on the hub.' });
+      expect((await fetch(`${base}/bot-ladder/after`)).status).toBe(202);
+      expect((await fetch(`${base}/mult-streak/api/health`)).status).toBe(200);
+      expect((await fetch(`${base}/api/health`)).status).toBe(200);
+      expect(unhandled).toEqual([]);
+      expect(errors.length).toBe(2);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      spy.mockRestore();
+    }
+  });
+
   it('TR3b-1: GET /bot-ladder/// (an address that names no host) to a mount that rejects on it, as bc26a5a\'s did, is answered 500 and the hub still answers /mult-streak/; the stand-in answers it 404', async () => {
     // bc26a5a's handler: the address parsed outside any try, in an async function (bot-ladder-worker's own test sends
     // the same request to the real mount, which now answers 404).
@@ -129,11 +162,19 @@ describe('Bot Ladder\'s mount in the hub', () => {
   });
   it('TR3b-1: a mount whose handler rejects is answered 500 and logged, and the hub goes on', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const botLadder: BotLadderMount = { handle: async () => { throw new Error('boom'); } };
+    const botLadder: BotLadderMount = { handle: async () => { throw new Error('boom from what a visitor sent'); } };
     const base = await listen(createHub({ multStreak: fakeMultStreak(), botLadder }).app);
-    expect((await fetch(`${base}/bot-ladder/api/health`)).status).toBe(500);
+    // D-136: the hub's guard answers with the mount's own 500 and its CORS for the app's origin.
+    const r = await fetch(`${base}/bot-ladder/api/health`, { headers: { origin: 'https://bot-ladder.hintwise.org' } });
+    expect(r.status).toBe(500);
+    expect(await r.json()).toEqual({ error: 'Something went wrong on the hub.' });
+    expect(r.headers.get('access-control-allow-origin')).toBe('https://bot-ladder.hintwise.org');
+    // Another origin gets no CORS header.
+    expect((await fetch(`${base}/bot-ladder/api/health`, { headers: { origin: 'https://evil.example' } })).headers.get('access-control-allow-origin')).toBeNull();
     expect((await fetch(`${base}/mult-streak/api/health`)).status).toBe(200);
-    expect(err.mock.calls[0][0]).toMatch(/bot-ladder: a request failed \(boom\)/);
+    // One line with the error's kind only: never its message, which can carry what a visitor sent.
+    expect(err.mock.calls[0][0]).toMatch(/^bot-ladder: a request failed \(Error( at [^)]*)?\); the hub answered 500$/);
+    expect(err.mock.calls.flat().join('\n')).not.toContain('visitor sent');
     err.mockRestore();
   });
 
@@ -186,6 +227,75 @@ describe('AC-87: a round takes the heavy-job lock for one match at a time, with 
     expect(clock.now()).toBeGreaterThanOrEqual(busyAt! + AFTER_BUSY_MS);
     expect(reached[0]).toBeLessThan(clock.now());
     lock.free();
+  });
+
+  it('CR-23 (S3-3): a Heard-As Check capture answered busy during a match, sent again after its Retry-After, gets the lock before the next match starts', async () => {
+    const clock = virtualClock();
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    // The capture as heard-as-check-worker answers: busy (503, Retry-After 60) while anything holds the lock, else it
+    // takes the lock for its job.
+    const got: number[] = [];
+    const capture: CaptureMount = {
+      handle: async (req: IncomingMessage, res: ServerResponse) => {
+        if (req.method === 'POST' && heavy.holder() === null) {
+          const a = await heavy.acquire('capture');
+          if (a.ok) {
+            got.push(clock.now());
+            a.release();
+            res.writeHead(202, { 'content-type': 'application/json' });
+            return void res.end('{}');
+          }
+        }
+        if (req.method === 'GET') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return void res.end(JSON.stringify({ busy: heavy.holder() !== null }));
+        }
+        res.writeHead(503, { 'retry-after': '60', connection: 'close' });
+        res.end('{"error":"The checker is busy, try again in a minute.","reason":"busy"}');
+      },
+    };
+    const base = await listen(createHub({ multStreak: fakeMultStreak(), capture, heavy }).app);
+    const lock = new MatchLock(heavy, clock);
+    clock.advance(AFTER_START_MS);
+    expect(await lock.take()).toBe(true);
+    // The nearest case: the capture's health (a GET) during the match reads the lock and makes no round rest.
+    expect((await fetch(`${base}/heard-as-check/api/health`)).status).toBe(200);
+    expect(heavy.checkerBusyAt()).toBeNull();
+    // A capture, and a CI check (another POST path), during the match: busy, recorded when.
+    for (const path of ['/heard-as-check/api/jobs', '/heard-as-check/api/ci/check']) {
+      const busy = await fetch(`${base}${path}`, { method: 'POST', body: 'pdf' });
+      expect(busy.status, path).toBe(503);
+      expect(busy.headers.get('retry-after')).toBe('60');
+    }
+    await vi.waitFor(() => expect(heavy.checkerBusyAt()).toBe(clock.now()));
+    const busyAt = heavy.checkerBusyAt()!;
+    clock.advance(3_000);
+    lock.free();
+    // Its retry 60 s later finds the lock free and takes it.
+    clock.advance(60_000 - 3_000);
+    expect((await fetch(`${base}/heard-as-check/api/jobs`, { method: 'POST', body: 'pdf' })).status).toBe(202);
+    expect(got).toEqual([busyAt + 60_000]);
+    // The next match starts 65 s after the busy answer, after the capture.
+    expect(await lock.take()).toBe(true);
+    expect(clock.now()).toBeGreaterThanOrEqual(busyAt + AFTER_BUSY_MS);
+    lock.free();
+  });
+
+  it('CR-23, the nearest case: a capture\'s 503 when no match holds the lock (its own queue, or the self-test\'s) makes no round rest', async () => {
+    const clock = virtualClock();
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    const capture: CaptureMount = {
+      handle: async (_req: IncomingMessage, res: ServerResponse) => {
+        res.writeHead(503, { 'retry-after': '60', connection: 'close' });
+        res.end('{}');
+      },
+    };
+    const base = await listen(createHub({ multStreak: fakeMultStreak(), capture, heavy }).app);
+    expect((await fetch(`${base}/heard-as-check/api/jobs`, { method: 'POST', body: 'pdf' })).status).toBe(503);
+    const a = await heavy.acquire('capture');
+    expect((await fetch(`${base}/heard-as-check/api/jobs`, { method: 'POST', body: 'pdf' })).status).toBe(503);
+    if (a.ok) a.release();
+    expect(heavy.checkerBusyAt()).toBeNull();
   });
 
   it('the checker\'s own busy answer (its queue full: 429, Retry-After 60, as tagging-doctor-worker answers it) counts the same (TR3b-3)', async () => {
@@ -304,5 +414,61 @@ describe('AC-87: a round takes the heavy-job lock for one match at a time, with 
     expect(await lock.take()).toBe(false);
     expect(clock.now() - t0).toBe(GIVE_UP_MS);
     expect(heavy.holder()).toBe('capture');
+  });
+
+  it('R4.2-2: after a match (its 6 s rest pending), a free lock is taken however old the heartbeat; a held one is given up 8 minutes after the heartbeat, or once the rest is over', async () => {
+    const clock = virtualClock();
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    clock.advance(AFTER_START_MS);
+    const lock = new MatchLock(heavy, clock);
+    // The real sequence: a match, free(), then the next take with a heartbeat 8.5 minutes old.
+    expect(await lock.take()).toBe(true);
+    lock.free();
+    const t0 = clock.now();
+    expect(await lock.take(t0 - 8.5 * 60_000)).toBe(true);
+    expect(clock.now() - t0).toBe(AFTER_MATCH_MS);
+    lock.free();
+    // The nearest case the old code got right: a heartbeat 7.9 minutes old, the lock taken after the rest.
+    const t1 = clock.now();
+    expect(await lock.take(t1 - 7.9 * 60_000)).toBe(true);
+    expect(clock.now() - t1).toBe(AFTER_MATCH_MS);
+    lock.free();
+    // Another form: the lock held by a capture. With an old heartbeat it is asked for once the rest is over, and given up then.
+    const held = await heavy.acquire('capture');
+    if (!held.ok) throw new Error('not held');
+    const t2 = clock.now();
+    expect(await lock.take(t2 - 9 * 60_000)).toBe(false);
+    expect(clock.now() - t2).toBe(AFTER_MATCH_MS);
+    // With a fresh heartbeat it is given up 8 minutes after the heartbeat.
+    lock.free();
+    const t3 = clock.now();
+    expect(await lock.take(t3 - 60_000)).toBe(false);
+    expect(clock.now() - t3).toBe(GIVE_UP_MS - 60_000);
+    expect(heavy.holder()).toBe('capture');
+    held.release();
+  });
+
+  it('R4.1-7: the 8 minutes count from the round\'s last heartbeat when given (S3-7), from the wait\'s start when not; a free lock is taken however old the heartbeat', async () => {
+    const clock = virtualClock();
+    const heavy = new HeavyJobs(async () => ({ running: 0, waiting: 0, uploading: 0 }), clock.now);
+    clock.advance(AFTER_START_MS);
+    const held = await heavy.acquire('capture');
+    if (!held.ok) throw new Error('not held');
+    const lock = new MatchLock(heavy, clock);
+    // The heartbeat was 3 minutes ago (a void match and a wait since): the round gives up 5 minutes from now.
+    const beat = clock.now() - 3 * 60_000;
+    const t0 = clock.now();
+    expect(await lock.take(beat)).toBe(false);
+    expect(clock.now() - t0).toBe(GIVE_UP_MS - 3 * 60_000);
+    expect(clock.now() - beat).toBe(GIVE_UP_MS);
+    // The nearest case the old code got right: no heartbeat given, the full 8 minutes from now.
+    const t1 = clock.now();
+    expect(await lock.take()).toBe(false);
+    expect(clock.now() - t1).toBe(GIVE_UP_MS);
+    // A heartbeat more than 8 minutes old: the lock, once free, is still taken at once.
+    held.release();
+    expect(await lock.take(clock.now() - 9 * 60_000)).toBe(true);
+    expect(heavy.holder()).toBe('bot-ladder');
+    lock.free();
   });
 });

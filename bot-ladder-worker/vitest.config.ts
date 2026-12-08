@@ -10,6 +10,8 @@ export default defineConfig({
     // The runner's tests measure wall time against the hub's rules (a play's backstop, a tick's bound): one file at a
     // time, so they do not share the CPU with each other.
     fileParallelism: false,
+    // rules.test.ts's CR-21 test collects garbage to see that a round keeps no match's end (R4.2-4 (4)).
+    poolOptions: { forks: { execArgv: ['--expose-gc'] }, threads: { execArgv: ['--expose-gc'] } },
     coverage: {
       provider: 'v8',
       reporter: ['text'],

@@ -1,6 +1,10 @@
 {
   "version": 1,
   "runOnUnits": 8,
+  "ladder": {
+    "roundMatchCap": 300,
+    "dailyMatchBudget": 600
+  },
   "nativeFuel": {
     "charsPerStep": 4,
     "comparisonsPerStep": 16,

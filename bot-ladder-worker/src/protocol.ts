@@ -6,7 +6,12 @@ export type MatchSpec = Omit<MatchOptions, 'onTick' | 'onCall' | 'callClock'>;
 
 export type ThreadRequest =
   | { kind: 'match'; match: MatchSpec; clock: SharedArrayBuffer }
-  | { kind: 'self-test'; clock: SharedArrayBuffer };
+  | { kind: 'self-test'; clock: SharedArrayBuffer }
+  /** Loads one side's bot of the match alone, under the same rules (R4.2-3, D-123): the answer is a LoadAnswer. */
+  | { kind: 'load'; match: MatchSpec; side: 0 | 1; clock: SharedArrayBuffer };
+
+/** Whether a bot loads: its source's evaluation and its `onStart`, as the match would run them. */
+export type LoadAnswer = { ok: true } | { ok: false; status: string };
 
 /**
  * The shared clock's slots (a Float64Array), written by the thread only: the running side (-1 between calls), its

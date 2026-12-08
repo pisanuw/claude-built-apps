@@ -1,9 +1,12 @@
 /**
  * The mount in the hub's image at 0.5 CPU and 512 MB (Bot Ladder CR-16, AC-48): AC-41's allow-list and host probe,
  * AC-40's hostile and memory bots with R1.F1-1's, AC-89's three bots within 12 seconds, AC-97's kinds and AC-46
- * (iii)'s forms with the hub's own 100 ms bound of CPU time (CR-17), AC-42's R1.F1-1 runs, and AC-99 (g)'s pair. Each suite runs in a container of its own
- * (harness.ts); the numbers it prints go to build/DECISIONS.md.
+ * (iii)'s forms with the hub's own 100 ms bound of CPU time (CR-17), AC-42's R1.F1-1 runs, AC-99 (g)'s pair, and (M4) AC-59's
+ * sample with the worst legal matches of R3b.1-6 (3) and CR-21's round with large replays. Each suite runs in a
+ * container of its own (harness.ts), with the hub's env from target.yml; the numbers it prints go to
+ * build/DECISIONS.md. CR-21's round waits 2 s after each match's end to read the memory, as AC-59 asks (D-128).
  */
+import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { runProbe } from './harness.ts';
 
@@ -56,6 +59,14 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
       else expect(l, String(l.what)).toMatchObject({ outcome: 'load-error', status: 'fuel' });
       expect(l.ms as number, String(l.what)).toBeLessThan(20_000);
     }
+    // R4.2-3 (D-123): the loader in the image: the bot that throws off Open field fails on Corridor and loads on Open
+    // field; R1.F1-1's loads fail by the fuel, or are unknown (null) when stopped at the load's bound.
+    const loader = lines.filter((l) => l.case === 'loader');
+    expect(loader.map((l) => [l.what, l.got])).toEqual(expect.arrayContaining([['dodger on corridor', { ok: false, status: 'error' }], ['dodger on open-field', { ok: true }]]));
+    for (const l of loader.filter((x) => String(x.what).startsWith('R1.F1-1'))) {
+      if (l.got !== null) expect(l.got, String(l.what)).toEqual({ ok: false, status: 'fuel' });
+      expect(l.ms as number, String(l.what)).toBeLessThan(20_000);
+    }
     expect(lines.find((l) => l.case === 'self-test')).toMatchObject({ ok: true, detail: 'one tick played', clock: 'cpu' });
   });
 
@@ -101,6 +112,87 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
     }
     expect(hold.rejected).toEqual([['mine', REASON]]);
   });
+
+  it('AC-59 (M4), R3b.1-6 (3), S3-2: 30 house matches average at most 4 s; 10 worst legal matches within 15 s, read with the sample run alone (CR-24); no one rejected or voided under any of AC-46\'s rules; the largest tick of any bot, (g)\'s pair included, at most 25 ms of its thread\'s CPU time; at most 100 MB of extra resident memory; the container\'s memory at each release of the lock recorded (S3-2)', async () => {
+    type M = Line & { end: string; ms: number; result: { winner: string; reason: string; ticks: number; overBudget: number[] }; worst?: { over: number[]; minUnits: number[]; meanFuel: number; ticks: number }; callMs: number[]; longestTickMs: number[]; longestTickCpuMs: number[] | null };
+    const { lines, ms } = await runProbe('ac59', { timeoutMs: 1_200_000 });
+    show('ac59', lines as Line[], ms);
+    const of = (c: string) => lines.filter((l) => l.case === c) as M[];
+    const house = of('house');
+    expect(house).toHaveLength(30);
+    for (const l of house) expect(l.end, String(l.id)).toBe('result');
+    const mean = house.reduce((t, l) => t + l.ms, 0) / house.length;
+    console.log(`AC-59: the 30 house matches' mean ${mean.toFixed(0)} ms, longest ${Math.max(...house.map((l) => l.ms))} ms`);
+    expect(mean).toBeLessThanOrEqual(4_000);
+    const worst = of('worst');
+    expect(worst).toHaveLength(7);
+    for (const l of worst) {
+      expect(l, String(l.id)).toMatchObject({ end: 'result', result: { ticks: 3000, reason: 'cap', overBudget: [0, 0] } });
+      // AC-39 (e): 40 units a side throughout, 95 to 99% of the fuel a call.
+      expect(l.worst!.minUnits, String(l.id)).toEqual([40, 40]);
+      expect(l.worst!.meanFuel).toBeGreaterThanOrEqual(0.95);
+      expect(l.worst!.meanFuel).toBeLessThanOrEqual(0.99);
+    }
+    const ac89 = of('ac89');
+    expect(ac89).toHaveLength(3);
+    for (const l of ac89) expect(l, String(l.what)).toMatchObject({ end: 'result', result: { winner: 'b', reason: 'forfeit' } });
+    for (const l of [...worst, ...ac89]) expect(l.ms, String(l.id)).toBeLessThan(15_000);
+    // AC-99 (g)'s pair: held to the backstop and (ii), not to the 15 s.
+    const g = of('g')[0];
+    expect(g).toMatchObject({ end: 'result', result: { ticks: 3000, reason: 'cap', overBudget: [0, 0] } });
+    expect(g.ms).toBeLessThan(20_000);
+    for (const c of g.callMs) expect(c).toBeLessThan(12_000);
+    // R3b.1-6 (3): no one rejected, and no match void, under any of (i), (ii) and (iii), in any of the four groups.
+    for (const r of lines.filter((l) => String(l.case).endsWith('-round'))) expect(r, String(r.case)).toMatchObject({ rejected: [], stopped: false, voids: 0 });
+    // CR-17: every bot's largest tick in the CPU time of its thread, (g)'s pair included; the wall clock beside it.
+    const all = [...house, ...worst, ...ac89.filter((l) => l.result.ticks > 0), g];
+    for (const l of all) {
+      expect(l.longestTickCpuMs, String(l.id)).not.toBeNull();
+      for (const t of l.longestTickCpuMs!) expect(t, String(l.id)).toBeLessThanOrEqual(25);
+    }
+    const cpuMax = Math.max(...all.flatMap((l) => l.longestTickCpuMs!));
+    const wallMax = Math.max(...all.flatMap((l) => l.longestTickMs));
+    console.log(`AC-59: the largest tick, ${cpuMax} ms of its thread's CPU time; the longest on the wall clock, ${wallMax} ms (for information)`);
+    const mem = lines.find((l) => l.case === 'memory') as Line & { extraRssMb: number; highestReleaseOverIdleMb: number | null; highestReleaseRssOverIdleMb: number | null };
+    console.log(`AC-59 memory: ${JSON.stringify(mem)}`);
+    expect(mem.extraRssMb).toBeLessThanOrEqual(100);
+    // S3-2 (Senior's open item for AC-59's memory): the container's memory after each match, against its idle value
+    // after the mount's self-test, is recorded, not asserted: four runs read 28.1, 33.6, 28.2 and 30.9 MB above idle
+    // against its 30 MB, the highest during the 40-unit worst matches (D-109, for Manager).
+    expect(mem.highestReleaseOverIdleMb).not.toBeNull();
+  }, 1_300_000);
+
+  it('AC-59 (CR-21): a round of 60 matches with large replays (42 with the spammer fixture) through runLadderRound, with the hub\'s target.yml env: no growth (the mean of the last 10 readings at most 10 MB above readings 11 to 20) and the highest reading at most 40 MB above readings 11 to 20, at each release of the lock and 2 s after each match\'s end; each replay over 100 KB sent as its mark', async () => {
+    type R = { mb: number; anonMb: number; heapMb: number };
+    const { lines, ms } = await runProbe('round', { timeoutMs: 2_400_000 });
+    show('round', lines as Line[], ms);
+    // Every reading in full, for the record (build/m4-memory/), when ROUND_OUT names a file.
+    if (process.env.ROUND_OUT) writeFileSync(process.env.ROUND_OUT, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    expect(lines.find((l) => l.case === 'round-self-test')).toMatchObject({ ok: true });
+    const matches = lines.filter((l) => l.case === 'round-match') as (Line & { spammer: boolean; replayBytes: number; mark: number | null; ms: number; ticks: number })[];
+    const end = lines.find((l) => l.case === 'round-end') as Line & { status: string; done: number; total: number; idle: R[]; releases: R[]; after2s: R[]; arena: string | null };
+    expect(end).toMatchObject({ status: 'done', done: 60, total: 60 });
+    expect(end.arena).toBe(process.env.HUB_ENV_LEAVE_OUT?.includes('MALLOC_ARENA_MAX') ? null : '2');
+    expect(matches).toHaveLength(60);
+    expect(matches.filter((m) => m.spammer).length).toBeGreaterThanOrEqual(24);
+    // AC-88 (CR-20) in the image: what the hub sends for a replay is at most 100 KB, the mark for every larger one.
+    for (const m of matches) expect(m.replayBytes).toBeLessThanOrEqual(102_400);
+    expect(matches.filter((m) => m.mark !== null).length).toBeGreaterThanOrEqual(24);
+    for (const m of matches.filter((x) => x.mark !== null)) expect(m.mark!).toBeGreaterThan(102_400);
+    const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+    const idle = mean(end.idle.map((r) => r.mb));
+    for (const [series, rs] of [['at each release', end.releases], ['2 s after each end', end.after2s]] as const) {
+      expect(rs, series).toHaveLength(60);
+      const mb = rs.map((r) => r.mb);
+      const plateau = mean(mb.slice(10, 20));
+      const growth = mean(mb.slice(-10)) - plateau;
+      const high = Math.max(...mb) - plateau;
+      const anon = rs.map((r) => r.anonMb);
+      console.log(`CR-21 ${series}: readings 11-20 ${plateau.toFixed(1)} MB; last 10 ${(growth >= 0 ? '+' : '') + growth.toFixed(1)} MB; highest ${(high >= 0 ? '+' : '') + high.toFixed(1)} MB above 11-20; idle ${end.idle.map((r) => r.mb).join(', ')} MB, highest ${(Math.max(...mb) - idle).toFixed(1)} MB above the idle mean (the option's bound, 40, for information); anonymous: 11-20 ${mean(anon.slice(10, 20)).toFixed(1)}, last 10 ${mean(anon.slice(-10)).toFixed(1)}, highest ${Math.max(...anon).toFixed(1)}; arena ${end.arena}`);
+      expect(growth, series).toBeLessThanOrEqual(10);
+      expect(high, series).toBeLessThanOrEqual(40);
+    }
+  }, 2_500_000);
 
   it('AC-97 and AC-46 (iv) (CR-19): R3b.3-1\'s pairs, two copies each, are void twice at the backstop and both bots rejected; AC-99 (g)\'s pair and house matches are not; each bot\'s CPU time in each play is printed', async () => {
     type P = Line & { end: string; stops: { reason: string; cpuMs: number[] | null; counted: { cpuSum: boolean }[] }[] | undefined; rejected: [string, string][]; sumCpuBoundMs: number };

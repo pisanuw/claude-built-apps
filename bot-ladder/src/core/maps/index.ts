@@ -1,10 +1,11 @@
 /**
- * The maps (AC-23). A map file is a grid of rows: '.' open ground, '#' wall,
+ * The maps (AC-23, and AC-84's "Ore rush", which came with the hub's milestone 4). A map file is a grid of rows: '.' open ground, '#' wall,
  * 'o' an ore node, 'A' and 'B' the two bases. Maps are mirror-symmetric under a
  * 180-degree rotation, so either side starts with the same distances.
  */
 import openField from './open-field.json' with { type: 'json' };
 import corridor from './corridor.json' with { type: 'json' };
+import oreRush from './ore-rush.json' with { type: 'json' };
 
 export interface MapFile {
   id: string;
@@ -32,7 +33,7 @@ export interface GameMap {
   text: string;
 }
 
-export const MAP_FILES: readonly MapFile[] = [openField, corridor];
+export const MAP_FILES: readonly MapFile[] = [openField, corridor, oreRush];
 export const MAP_IDS: readonly string[] = MAP_FILES.map((m) => m.id);
 
 export function parseMap(file: MapFile): GameMap {

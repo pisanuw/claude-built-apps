@@ -31,6 +31,11 @@ export type MatchEnd =
   | { id: string; kind: 'failed'; message: string };
 
 export interface RoundOutcome {
+  /**
+   * Each match's final end, when the round has no `onEnd`. With an `onEnd` (a ladder's round, M4) the ends are handed
+   * to it and not kept: each holds its replay and final state, and a round of 300 would hold them all until its end
+   * (CR-21, D-119).
+   */
   ends: MatchEnd[];
   /** Entries rejected in this round, each with its reason. */
   rejected: Map<string, string>;
@@ -44,6 +49,14 @@ export interface RoundOptions {
   beforeMatch?: () => Promise<boolean>;
   afterMatch?: () => void;
   log?: RoundLog;
+  /**
+   * Called with each match's final end, as it comes: a result or failure at once, a void only after its second play
+   * (M4: the round records each result as it ends, which is the round's heartbeat, AC-55). Answering false stops the
+   * round, which then reads as stopped.
+   */
+  onEnd?: (end: MatchEnd) => Promise<boolean | void>;
+  /** Called when a match's first play has ended, whatever its end, and whether it was void (M4: the round's progress, AC-53). */
+  onPlayed?: (id: string, isVoid: boolean) => void;
 }
 
 /**
@@ -80,33 +93,42 @@ export async function runRound(matches: RoundMatch[], opts: RoundOptions): Promi
       opts.afterMatch?.();
     }
   };
+  // Each final end is handed to onEnd, or kept when there is none (never both); false from onEnd stops the round.
+  const end = async (e: MatchEnd): Promise<boolean> => {
+    if (!opts.onEnd) {
+      ends.push(e);
+      return true;
+    }
+    return (await opts.onEnd(e)) !== false;
+  };
   for (const m of matches) {
     const r = await playOne(m);
     if (r === null) return { ends, rejected, stopped: true };
+    opts.onPlayed?.(m.id, r.kind === 'void');
     if (r.kind === 'void') {
       log(`bot-ladder: match ${m.id} void (${describe(r.stop)}); played again at the end of the round`);
       voids.push({ m, stop: r.stop });
-    } else ends.push(endOf(m, r, 1));
+    } else if (!(await end(endOf(m, r, 1)))) return { ends, rejected, stopped: true };
   }
   for (const { m, stop } of voids) {
     // An entry rejected earlier in this round plays no more (its matches stay void).
     if (m.entries.some((e) => rejected.has(e))) {
-      ends.push({ id: m.id, kind: 'void', stops: [stop] });
+      if (!(await end({ id: m.id, kind: 'void', stops: [stop] }))) return { ends, rejected, stopped: true };
       continue;
     }
     const r = await playOne(m);
     if (r === null) return { ends, rejected, stopped: true };
     if (r.kind !== 'void') {
-      ends.push(endOf(m, r, 2));
+      if (!(await end(endOf(m, r, 2)))) return { ends, rejected, stopped: true };
       continue;
     }
     log(`bot-ladder: match ${m.id} void again (${describe(r.stop)})`);
-    ends.push({ id: m.id, kind: 'void', stops: [stop, r.stop] });
     rejectedBy(stop, r.stop).forEach((rej, side) => {
       if (!rej) return;
       rejected.set(m.entries[side], TIME_LIMIT_REASON);
       log(`bot-ladder: entry ${m.entries[side]} rejected: ${TIME_LIMIT_REASON}`);
     });
+    if (!(await end({ id: m.id, kind: 'void', stops: [stop, r.stop] }))) return { ends, rejected, stopped: true };
   }
   log(`bot-ladder: round of ${matches.length} matches played; the time bound read the thread's CPU time in ${clocks.cpu} plays and the wall clock in ${clocks.wall}`);
   return { ends, rejected, stopped: false };

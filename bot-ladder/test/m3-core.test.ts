@@ -103,7 +103,10 @@ describe('AC-89: native built-ins are charged fuel for their work', () => {
 
   it('the house bots\' replays are byte-identical to what they were before the charge (36 matches, fixture of 1708872)', async () => {
     const now: Record<string, string> = {};
-    for (const a of HOUSE_BOTS) for (const b of HOUSE_BOTS) for (const m of MAP_FILES) for (const seed of [1, 7]) {
+    // The fixture's set: the three house bots and the two maps of 1708872 (M4 added Scout and counter and Ore rush).
+    const BOTS = HOUSE_BOTS.filter((h) => ['idle', 'rusher', 'turtler'].includes(h.key));
+    const MAPS = MAP_FILES.filter((f) => ['open-field', 'corridor'].includes(f.id));
+    for (const a of BOTS) for (const b of BOTS) for (const m of MAPS) for (const seed of [1, 7]) {
       const o = await playMatch(factory, { mapId: m.id, seed, a: { name: a.name, source: a.source, house: a.key }, b: { name: b.name, source: b.source, house: b.key }, keepLogs: true });
       if (o.kind !== 'replay') throw new Error('no replay');
       now[`${a.key}-${b.key}-${m.id}-${seed}`] = sha256(JSON.stringify(o.replay));

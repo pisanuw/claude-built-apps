@@ -701,6 +701,24 @@ describe('AC-26: the four runner-key functions, rounds and matches', () => {
     expect(await failure(as(null, `select ${S}.match_replay($1)`, [uid(0x404)]))).toMatch(/Not found/);
     expect(await as(null, `select count(*)::int as n from ${S}.ladder_matches($1, $2)`, [AGENT, '00000000-0000-4000-b000-000000000004'])).toEqual([{ n: 0 }]);
   });
+
+  it('(AC-88, CR-20) the hub\'s mark for a replay too large to keep is stored where the replay would be and a visitor reads it through match_replay, with the match\'s result; AC-56\'s retention removes it as it removes a replay', async () => {
+    const r = await startRound(AGENT);
+    const mark = { tooLarge: true, bytes: 276_562 };
+    expect(await record(r.round_id, HOUSE_VERSION.rusher, HOUSE_VERSION.scout, { replay: mark })).toBe('stored');
+    await finish(r.round_id, []);
+    const [m] = await as<{ match_id: string; winner: string; has_replay: boolean; b_bot: string }>(null, `select match_id, winner, has_replay, b_bot from ${S}.ladder_matches($1) where round_id = $2`, [AGENT, r.round_id]);
+    // The list shows the match with its result; has_replay is true for a mark as for a replay (D-126; M5's page reads the mark).
+    expect(m).toMatchObject({ winner: 'a', has_replay: true, b_bot: 'Scout and counter' });
+    expect(await as(null, `select ${S}.match_replay($1) as r`, [m.match_id])).toEqual([{ r: mark }]);
+    // Retention: once three newer rounds of the ladder have finished, the mark is gone like any replay.
+    for (let i = 0; i < 3; i++) {
+      const n = await startRound(AGENT);
+      await record(n.round_id, HOUSE_VERSION.rusher, HOUSE_VERSION.scout, { replay: { v: 1, mapId: 'open-field' } });
+      await finish(n.round_id, []);
+    }
+    expect(await as(null, `select ${S}.match_replay($1) as r`, [m.match_id])).toEqual([{ r: null }]);
+  });
 });
 
 describe('AC-26: visits, admin and delete_my_data', () => {

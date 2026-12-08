@@ -5,7 +5,7 @@ import { createService, type Service } from 'mult-streak';
 import { BOT_LADDER_PREFIX, botLadderStandIn, type BotLadderMount } from './bot-ladder.js';
 import { CAPTURE_PREFIX, captureStandIn, type CaptureMount } from './capture.js';
 import { APP_ORIGIN, CHECKER_PREFIX, standIn, type CheckerMount } from './checker.js';
-import { captureFailed, checkerFailed, guarded } from './guard.js';
+import { botLadderFailed, captureFailed, checkerFailed, guarded } from './guard.js';
 
 /**
  * One lock for heavy jobs (Heard-As Check SPEC AC-19, D-29). The hub's
@@ -71,9 +71,10 @@ export class HeavyJobs implements HeavyLock {
   }
 
   /**
-   * Records a busy answer to a Tagging Doctor job request: the hub's own while the lock is held, or the checker's own
-   * 429 when its queue is in fact busy (`checkerAnsweredBusyIfQueued`). Bot Ladder waits 65 seconds after it before a
-   * match (AC-87), so the retry the answer asks for, 60 seconds later, finds the lock free.
+   * Records a busy answer to a heavy job: a Tagging Doctor job request (the hub's own 503 while the lock is held, or
+   * the checker's own 429 when its queue is in fact busy, `checkerAnsweredBusyIfQueued`, D-141), or a Heard-As Check
+   * capture or CI check answered 503 while Bot Ladder's runner holds the lock (CR-23, D-137). Bot Ladder waits 65
+   * seconds after it before a match (AC-87), so the retry the answer asks for, 60 seconds later, finds the lock free.
    */
   checkerAnsweredBusy(): void {
     this.busyAt = this.now();
@@ -191,6 +192,9 @@ export async function checkerQueue(checker: CheckerMount | null): Promise<Queue>
   return out;
 }
 
+/** The owner name Bot Ladder's runner takes the heavy-job lock under (bot-ladder-worker/src/lock.ts, LOCK_OWNER). */
+export const BOT_LADDER_LOCK_OWNER = 'bot-ladder';
+
 /** The checker's own words when it is busy (tagging-doctor-worker/src/jobs.ts, BUSY_MESSAGE). */
 export const CHECKER_BUSY = 'The checker is busy, try again in a minute.';
 
@@ -244,9 +248,9 @@ export const MOUNTS = {
   'heard-as-check': 'mounted',
   /**
    * Bot Ladder's runner: the page's own sandbox (bot-ladder/src/core) in a worker thread, one match at a time
-   * under the lock for heavy jobs, from bot-ladder-worker/src/mount.ts. Its only route is
-   * /bot-ladder/api/health until milestone 4 adds the round routes; elsewhere a stand-in answers
-   * `sandbox: false`.
+   * under the lock for heavy jobs, from bot-ladder-worker/src/mount.ts. Its routes are
+   * /bot-ladder/api/health and, from its milestone 4, the admins' round routes; its scheduler plays
+   * due ladders on the hub's runner key. Elsewhere a stand-in answers `sandbox: false`.
    */
   'bot-ladder': 'mounted',
   /**
@@ -397,21 +401,28 @@ export function createHub(deps: HubDeps = {}): Hub {
   const capture = deps.capture ?? null;
   const captureHandle = capture ? guarded('heard-as-check', (req, res) => capture.handle(req, res), captureFailed) : null;
   hub.use(CAPTURE_PREFIX, (req, res) => {
+    // Bot Ladder CR-23 (AC-87): a capture or a CI check (a POST) that the capture answers busy (503, Retry-After 60)
+    // while a match holds the lock makes the round rest 65 s, as a refused Tagging Doctor job does, so the retry finds
+    // the lock free. A GET never counts: the capture's health route reads the lock on every call.
+    if (req.method === 'POST') {
+      const duringMatch = heavy.holder() === BOT_LADDER_LOCK_OWNER;
+      res.once('finish', () => {
+        if (res.statusCode === 503 && (duringMatch || heavy.holder() === BOT_LADDER_LOCK_OWNER)) heavy.checkerAnsweredBusy();
+      });
+    }
     if (captureHandle) captureHandle(req, res);
     else captureStandIn(req, res);
   });
 
   // Bot Ladder's mount reads its own requests; it has no route that runs a submitted source (AC-44).
   const botLadder = deps.botLadder ?? null;
+  // A rejection from the mount is answered at the boundary like the other mounts' (the guard: the mount's own 500 with
+  // its CORS, one log line with the error's kind only, a half-sent response cut off), never left unhandled: Node would
+  // end the hub, and every app on it (Bot Ladder TR3b-1; R4.1-2 and D-136 on milestone 4).
+  const botLadderHandle = botLadder ? guarded('bot-ladder', (req, res) => botLadder.handle(req, res), botLadderFailed) : null;
   hub.use(BOT_LADDER_PREFIX, (req, res) => {
-    if (!botLadder) return botLadderStandIn(req, res);
-    // A rejection from the mount is answered 500 here and logged, never left unhandled: Node would end the hub,
-    // and every app on it (Bot Ladder TR3b-1; R4.1-2 on milestone 4).
-    botLadder.handle(req, res).catch((e: unknown) => {
-      console.error(`bot-ladder: a request failed (${e instanceof Error ? e.message : String(e)})`.slice(0, 300));
-      if (!res.headersSent) res.status(500).json({ error: 'Something went wrong on the hub.' });
-      else if (!res.writableEnded) res.end();
-    });
+    if (!botLadderHandle) return botLadderStandIn(req, res);
+    botLadderHandle(req, res);
   });
 
   // Standalone apps live elsewhere on purpose; send visitors to the real home.

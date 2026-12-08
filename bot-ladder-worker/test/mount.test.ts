@@ -2,11 +2,11 @@
  * The mount's routes, health and runner (AC-43, AC-44, AC-45, AC-47), with stub plays and a clock of its own; the
  * real thread's self-test is in runner.test.ts.
  */
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer, IncomingMessage, type Server } from 'node:http';
+import { connect, Socket, type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AFTER_START_MS, type HeavyLockLike } from '../src/lock.ts';
-import { APP_ORIGIN, corsFor, DEV_ORIGIN, startBotLadder, type BotLadder } from '../src/mount.ts';
+import { APP_ORIGIN, corsFor, DEV_ORIGIN, readBody, startBotLadder, type BotLadder } from '../src/mount.ts';
 import { MAX_QUEUED, RoundQueue } from '../src/queue.ts';
 import type { RoundMatch, RoundOutcome } from '../src/round.ts';
 import { scripted, ticks } from './stub.ts';
@@ -209,6 +209,72 @@ describe('the mount', () => {
     }
   });
 
+  it('TR4-6 (4): a ladder\'s round asked for while a self-test runs, which then fails, ends as failed and leaves no signal waiting; one that runs leaves none either', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let release: (() => void) | null = null;
+      let n = 0;
+      const db = { isAdmin: async () => false, startRound: async () => ({ round_id: '00000000-0000-4000-b000-000000000001', entries: [] }), recordMatch: async () => 'stored', finishRound: async () => null, dueLadders: async () => [] };
+      const { m } = await start({ RUNNER_KEY: 'k'.repeat(32) }, true, {
+        db,
+        selfTestEveryMs: 20,
+        selfTest: async () => {
+          n++;
+          if (n !== 2) return { ok: true, detail: 'one tick played' };
+          await new Promise<void>((r) => (release = r));
+          return { ok: false, detail: 'tick memory' };
+        },
+      });
+      // The nearest case: a round that runs (no entries, so no match) leaves no signal.
+      expect(m.askLadder('00000000-0000-4000-a000-000000000001', 'admin').answer).toBe('started');
+      await m.queue.drained();
+      expect(m.waiting()).toBe(0);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(release).not.toBeNull();
+      const asked = m.askLadder('00000000-0000-4000-a000-000000000002', 'admin');
+      expect(asked.answer).toBe('started');
+      expect(m.waiting()).toBe(1);
+      release!();
+      await m.queue.drained();
+      expect(m.rounds().find((r) => r.ladderId.endsWith('2'))).toMatchObject({ status: 'failed', note: 'the self-test failed; the round took no match' });
+      expect(m.waiting()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('TR4-6 (2): readBody answers null at once for a request whose client has gone (its close has passed), and reads a live one', async () => {
+    const gone = new IncomingMessage(new Socket());
+    gone.destroy();
+    expect(await readBody(gone)).toBeNull();
+    // Another form: a real request whose client went away before the body was read.
+    let seen: Promise<string | null> | null = null;
+    let closed: () => void = () => {};
+    const wasClosed = new Promise<void>((r) => (closed = r));
+    const server = createServer((req) => {
+      req.on('close', () => {
+        seen = readBody(req);
+        closed();
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    const sock = connect(port, '127.0.0.1', () => {
+      sock.write('POST /api/round HTTP/1.1\r\nhost: h\r\ncontent-length: 40\r\n\r\n{"ladderId":');
+      setTimeout(() => sock.destroy(), 20);
+    });
+    sock.on('error', () => {});
+    await wasClosed;
+    expect(await seen).toBeNull();
+    // The nearest case: a live request's body is read.
+    const live = createServer(async (req, res) => res.end(String(await readBody(req))));
+    await new Promise<void>((r) => live.listen(0, '127.0.0.1', r));
+    const got = await fetch(`http://127.0.0.1:${(live.address() as AddressInfo).port}/`, { method: 'POST', body: '{"ladderId":"x"}' });
+    expect(await got.text()).toBe('{"ladderId":"x"}');
+    server.close();
+    live.close();
+  });
+
   it('R3b.1-4 (2): rounds asked for while a self-test runs, which then fails, take no match and end as stopped', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
@@ -263,11 +329,16 @@ describe('the mount', () => {
     expect(next!.ends.map((e) => e.kind)).toEqual(['result']);
   });
 
-  it('AC-44: the only route is GET /api/health (and its preflight); every other path or method is 404', async () => {
+  it('AC-44: the routes are GET /api/health and, from M4, the admin\'s round routes of AC-53 (and their preflights); every other path is 404', async () => {
     const { m } = await start();
     const base = await serve(m);
-    for (const [method, p] of [['POST', '/api/health'], ['POST', '/api/run'], ['POST', '/api/round'], ['GET', '/api/round/1'], ['GET', '/'], ['PUT', '/api/match']]) {
+    for (const [method, p] of [['POST', '/api/health'], ['POST', '/api/run'], ['POST', '/api/match'], ['GET', '/'], ['PUT', '/api/match'], ['POST', '/api/round/1/run'], ['GET', '/api/rounds']]) {
       expect((await fetch(`${base}${p}`, { method })).status, `${method} ${p}`).toBe(404);
+    }
+    // The round routes exist and are the admin's (here with no database settings, 503 before anything else; the
+    // admin check and the rest are routes.test.ts). No route takes a source: a round plays the database's entries.
+    for (const [method, p] of [['POST', '/api/round'], ['GET', '/api/round/1'], ['GET', '/api/runner-key-hash']]) {
+      expect((await fetch(`${base}${p}`, { method })).status, `${method} ${p}`).toBe(503);
     }
     expect((await fetch(`${base}/api/health`, { method: 'OPTIONS', headers: { origin: APP_ORIGIN } })).status).toBe(204);
     expect((await fetch(`${base}/api/health`, { method: 'HEAD' })).status).toBe(200);

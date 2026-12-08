@@ -3,8 +3,9 @@
 # One Render instance serving several low-traffic backends behind path
 # prefixes ($7/service/month adds up when each idle app has its own service).
 # Currently mounted: /mult-streak, /tagging-doctor (Tagging Doctor's
-# checker, CR-13) and /heard-as-check (Heard-As Check's capture, its
-# milestone 2). Reserved: /chat (chatwithdigitalme).
+# checker, CR-13), /heard-as-check (Heard-As Check's capture, its
+# milestone 2) and /bot-ladder (Bot Ladder's runner and rounds, its
+# milestones 3 and 4, one release). Reserved: /chat (chatwithdigitalme).
 # /dsa (dsa-instructor) stays standalone and redirects to ypdsa.pisan.me;
 # see backend-hub/README.md for the migration recipe.
 #
@@ -30,8 +31,9 @@ directory: backend-hub
 # Non-secret runtime values for the mounted apps (the hub itself only reads
 # PORT, which Render injects).
 env:
-  # Idle threshold before the "player stopped" email fires. Kept at 5 minutes
-  # so the email reliably sends before a free Render instance spins down.
+  # mult-streak: minutes without an answer after which a player counts as
+  # stopped. Stopped players are sent in one digest email, at most one every
+  # 15 minutes (PManager's backend-hub follow-ups), not one email a player.
   IDLE_MINUTES: '5'
   FROM_EMAIL: mult-streak@hintwise.org
   # Tagging Doctor's checker (mounted at /tagging-doctor). It holds no secret:
@@ -48,6 +50,24 @@ env:
   HEARD_AS_CHECK_SUPABASE_URL: https://auth.hintwise.org
   HEARD_AS_CHECK_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE
   HEARD_AS_CHECK_ALLOWED_ORIGIN: https://heard-as-check.hintwise.org
+  # Bot Ladder's runner (mounted at /bot-ladder; Bot Ladder SPEC section 6). No
+  # secret here either: the same public anon key, with which the hub asks the
+  # database is_admin() with an admin's own token and calls the four runner-key
+  # functions, which check the hub's runner key themselves. The hub passes it
+  # every BOT_LADDER_* variable with the prefix taken off; the image sets
+  # BOT_LADDER_MOUNT itself. BOT_LADDER_DEV_ORIGIN stays unset in production.
+  # The runner key is BOT_LADDER_RUNNER_KEY under generateEnv, below.
+  BOT_LADDER_SUPABASE_URL: https://auth.hintwise.org
+  BOT_LADDER_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE
+  # The whole hub's memory allocator (glibc): at most two malloc arenas. The
+  # worker threads (Bot Ladder's matches) otherwise spread over up to 8 arenas
+  # a CPU, which keep their memory after the threads end; with 2 the plateau
+  # was about 20 MB lower in the image (Bot Ladder D-125, D-127). The owner's
+  # "arena yes", 2026-12-07 (hintwise-workflow decisions/2026-12.md). Undo:
+  # the deploy only adds or updates a Render service's variables, so taking
+  # this line out leaves it set; delete it on the service (Render's API or
+  # dashboard) as well, then redeploy.
+  MALLOC_ARENA_MAX: '2'
 
 # Secret values forwarded from the workflow environment (GitHub repo secrets).
 # Names only; values never live in this file.
@@ -72,6 +92,10 @@ render:
   # From Heard-As Check's milestone 6 the image also takes the page's engine,
   # heard-as-check/src/core/ (its CI check runs it): a change there deploys
   # the hub, and the rest of heard-as-check/ still does not (SPEC section 6).
+  # Bot Ladder (its milestone 4, released with milestone 3): the mount's parts
+  # the image takes, and of the page only its engine, bot-ladder/src/core/
+  # (from now on a change there deploys the hub, so it changes only on a hub
+  # day); its tests and the rest of bot-ladder/ deploy nothing here.
   buildFilter:
     paths:
       - backend-hub/**
@@ -84,6 +108,10 @@ render:
       - heard-as-check-worker/package.json
       - heard-as-check-worker/package-lock.json
       - heard-as-check/src/core/**
+      - bot-ladder-worker/src/**
+      - bot-ladder-worker/package.json
+      - bot-ladder-worker/package-lock.json
+      - bot-ladder/src/core/**
       - scripts/site-footer.mjs
     ignoredPaths:
       - '**/*.md'
@@ -96,6 +124,11 @@ render:
   # cookies once, which for a game is fine).
   generateEnv:
     - COOKIE_SECRET
+    # Bot Ladder's runner key (the owner's yes, 2026-12-01: "2 yes to a b c",
+    # (b)): 32 random bytes generated once on the service, never logged; an
+    # admin stores its SHA-256 with "Authorize the runner" (Bot Ladder AC-72),
+    # and every round, scheduled or asked for, runs on it.
+    - BOT_LADDER_RUNNER_KEY
   # Paid compute plan since 10 Nov 2026 (owner): 0.5 CPU, 512 MB, $7/month,
   # always on. Render renamed "starter" to the compute plan 0.5c-512mb; use
   # its current name so the deploy sees no change to make.
