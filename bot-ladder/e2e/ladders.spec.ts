@@ -32,11 +32,12 @@ async function asUser<R = Record<string, unknown>>(who: string, sql: string, par
 }
 const su = async <R = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await rest.db.query<R>(sql, params)).rows;
 
-async function round(ladder: string, matches: { a: string; b: string; map: string; replay: unknown }[]): Promise<string[]> {
+/** `aFirst` false: the record's `a` played as the replay's player B, as the hub records half of all matches (R5.1-2). */
+async function round(ladder: string, matches: { a: string; b: string; map: string; replay: unknown; aFirst?: boolean }[]): Promise<string[]> {
   const r = (await su<{ r: { round_id: string } }>(`select ${S}.start_round_with_key($1, $2, $3) as r`, [KEY, ladder, matches.length]))[0].r;
   const ids: string[] = [];
   for (const m of matches) {
-    await su(`select ${S}.record_match_with_key($1, $2, $3, $4, $5, 1, true, 'a', 900, null, $6)`, [KEY, r.round_id, m.a, m.b, m.map, m.replay === null ? null : JSON.stringify(m.replay)]);
+    await su(`select ${S}.record_match_with_key($1, $2, $3, $4, $5, 1, $7, 'a', 900, null, $6)`, [KEY, r.round_id, m.a, m.b, m.map, m.replay === null ? null : JSON.stringify(m.replay), m.aFirst ?? true]);
     ids.push((await su<{ id: string }>(`select id from ${S}.matches where round_id = $1 and map_id = $2`, [r.round_id, m.map]))[0].id);
   }
   await su(`select ${S}.finish_round_with_key($1, $2, '[]')`, [KEY, r.round_id]);
@@ -86,7 +87,7 @@ async function personPage(browser: Browser, baseURL: string | undefined, who: ty
 test('AC-60 to AC-62: a visitor reads the standings, opens a bot\'s matches and watches one; a mark and a removed replay each have their sentence', async ({ browser, baseURL }) => {
   const [watch, mark, gone] = await round(HUMAN, [
     { a: V.rusher, b: V.turtler, map: 'open-field', replay },
-    { a: V.rusher, b: V.scout, map: 'corridor', replay: { tooLarge: true, bytes: 276_562 } },
+    { a: V.rusher, b: V.scout, map: 'corridor', replay: { tooLarge: true, bytes: 276_562 }, aFirst: false },
     { a: V.rusher, b: V.turtler, map: 'ore-rush', replay: null },
   ]);
   const { page, context } = await personPage(browser, baseURL, null);
@@ -102,10 +103,11 @@ test('AC-60 to AC-62: a visitor reads the standings, opens a bot\'s matches and 
     await expect(page.locator('table.matches a.watch')).toHaveCount(1);
     await page.locator(`tr[data-match="${watch}"] a.watch`).click();
     await expect(page.locator('#match-viewer canvas.viewer-canvas')).toBeVisible();
-    await expect(page.locator('#match-line')).toContainText('Rusher (House bot) against Turtler (House bot) on Open field');
-    // The mark, opened by its address: the sentence, and no viewer.
+    await expect(page.locator('#match-line')).toContainText('Player A: Rusher (House bot). Player B: Turtler (House bot). On Open field');
+    // The mark, opened by its address: the sentence, and no viewer. The Rusher played it as player B (R5.1-2).
     await page.goto(`/#/match/${HUMAN}/${mark}`);
     await expect(page.locator('#match-replay')).toContainText('This replay was too large to keep');
+    await expect(page.locator('#match-line')).toContainText('Player A: Scout and counter (House bot). Player B: Rusher (House bot). On Corridor');
     await expect(page.locator('#match-replay canvas')).toHaveCount(0);
     await page.goto(`/#/match/${HUMAN}/${gone}`);
     await expect(page.locator('#match-replay')).toHaveText('This replay is no longer kept.');

@@ -5,7 +5,7 @@
  * the ladder, bot and match pages (src/ui/ladder.ts), the classes (src/ui/classes.ts), the page for coding agents
  * (src/ui/agent.ts), the privacy note (src/ui/privacy.ts) and the admin panel (src/ui/admin.ts). The routes are in
  * the address's hash: `#/my-bots`, `#/version/<id>`, `#/ladder`, `#/ladder/agent`, `#/bot/<ladder>/<bot>`,
- * `#/match/<ladder>/<match>`, `#/classes`, `#/class/<id>`, `#/agent`, `#/privacy` and `#/admin`; anything else is
+ * `#/match/<ladder>/<match>[/<bot>]`, `#/classes`, `#/class/<id>`, `#/agent`, `#/privacy` and `#/admin`; anything else is
  * home. An address such as `/admin` or `/ladder` (one segment, which the site serves as the page) opens the same.
  */
 import { HOUSE_BOTS } from '../core/house/index.ts';
@@ -506,8 +506,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       adminLink.hidden = true;
       if (p && deps.ladder) {
         const asked = epoch;
-        void deps.ladder.isAdmin().then((yes) => {
-          if (asked === epoch) adminLink.hidden = !yes;
+        void deps.ladder.isAdmin().then((r) => {
+          if (asked === epoch) adminLink.hidden = !(r.ok && r.value);
         });
       }
       keptNote.hidden = true;
@@ -624,9 +624,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
           else v.dispose();
         },
       };
+      // On the real address the hash change routes once by itself; a test's location has no listener (R5.1-9 (1)).
       const go = (hash: string) => {
+        const same = loc.hash === hash;
         loc.hash = hash;
-        route();
+        if (deps.location || same) route();
       };
       page(other, { ...ctx, confirm: confirmFn, go, hub: deps.hub ?? null, later: deps.later, download: deps.download ?? browserDownload });
       return;
@@ -695,8 +697,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     if (h === '#/agent') return (r, d) => mountAgentPage(r, d);
     if (h === '#/privacy') return (r) => mountPrivacyPage(r);
     if (h === '#/admin') return (r, d) => mountAdmin(r, d);
-    const two = new RegExp(`^#/(bot|match)/(${UUID})/(${UUID})$`).exec(h);
-    if (two) return two[1] === 'bot' ? (r, d) => mountBotPage(r, d, two[2], two[3]) : (r, d) => mountMatchPage(r, d, two[2], two[3]);
+    const two = new RegExp(`^#/bot/(${UUID})/(${UUID})$`).exec(h);
+    if (two) return (r, d) => mountBotPage(r, d, two[1], two[2]);
+    // A match's address may carry a bot of the match (R5.1-5), whose list holds the match also when it is old.
+    const match = new RegExp(`^#/match/(${UUID})/(${UUID})(?:/(${UUID}))?$`).exec(h);
+    if (match) return (r, d) => mountMatchPage(r, d, match[1], match[2], match[3]);
     const cls = new RegExp(`^#/class/(${UUID})$`).exec(h);
     if (cls) return (r, d) => mountClassPage(r, d, cls[1]);
     return null;

@@ -139,11 +139,11 @@ export class Viewer {
     this.controls.hidden = true;
   }
 
-  /** A failed run, in plain words, with Run again (AC-20). */
+  /** A failed run, in plain words, with Run again (AC-20) when this viewer has a way to run again (R5.1-9 (4)). */
   setError(text: string): void {
     this.pause();
     this.mode = 'error';
-    this.showStatus(text, { again: true, error: true });
+    this.showStatus(text, { again: this.deps.onRunAgain !== undefined, error: true });
     this.canvas.hidden = true;
     this.controls.hidden = true;
   }

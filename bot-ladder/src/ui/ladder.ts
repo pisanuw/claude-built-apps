@@ -4,7 +4,8 @@
  * its own without signing in for a public ladder and says "Not found" and nothing else to a non-member of a class
  * ladder (AC-62). A class ladder's standings use the same table (src/ui/classes.ts).
  *
- * Routes: `#/ladder` (Human bots), `#/ladder/agent`, `#/bot/<ladder id>/<bot id>`, `#/match/<ladder id>/<match id>`.
+ * Routes: `#/ladder` (Human bots), `#/ladder/agent`, `#/bot/<ladder id>/<bot id>`, `#/match/<ladder id>/<match id>`,
+ * and `#/match/<ladder id>/<match id>/<bot id>` from a bot's list (R5.1-5).
  * Every string a person wrote goes in as text (AC-85).
  */
 import { wilson } from '../core/rating.ts';
@@ -162,20 +163,72 @@ export function resultFor(m: LadderMatch, botId: string): string {
 }
 
 /** What the match list offers for a match's replay (AC-61): "Watch", or the sentence for a mark or a removed replay. */
-export function replayCell(m: LadderMatch, ladderId: string): HTMLElement {
+export function replayCell(m: LadderMatch, ladderId: string, botId?: string): HTMLElement {
   if (m.tooLarge) return el('span', { class: 'replay-gone' }, TOO_LARGE);
-  if (m.hasReplay) return el('a', { href: `#/match/${ladderId}/${m.matchId}`, class: 'watch' }, 'Watch');
+  // The link carries a bot of the match, so its page reads that bot's list and finds the match also when it is older
+  // than the ladder's newest 500 (R5.1-5).
+  if (m.hasReplay) return el('a', { href: `#/match/${ladderId}/${m.matchId}/${botId ?? m.aBotId}`, class: 'watch' }, 'Watch');
   return el('span', { class: 'replay-gone' }, NO_LONGER_KEPT);
 }
 
-/** The recent matches of a bot (AC-61: opponent, map, result, round, date). */
+/** One side of a match as the replay has it: player A or player B (R5.1-2). */
+export interface Player {
+  bot: string;
+  botId: string;
+  /** "Ann", "House bot" or "(no display name)". */
+  who: string;
+}
+
+/** "Annbot (Ann)", "Rusher (House bot)" or "Annbot (no display name)". */
+export function labelOf(p: Player): string {
+  return p.who.startsWith('(') ? `${p.bot} ${p.who}` : `${p.bot} (${p.who})`;
+}
+
+/** The match's two sides in the replay's order, player A first (the record's `a` played A when `aSideFirst`). */
+export function playersOf(m: LadderMatch): [Player, Player] {
+  const a: Player = { bot: m.aBot, botId: m.aBotId, who: whoOf(m.aHandle, m.aHouse) };
+  const b: Player = { bot: m.bBot, botId: m.bBotId, who: whoOf(m.bHandle, m.bHouse) };
+  return m.aSideFirst ? [a, b] : [b, a];
+}
+
+/** "Player A" or "Player B": the side a bot played in a match. */
+export function sideOf(m: LadderMatch, botId: string): string {
+  return playersOf(m)[0].botId === botId ? 'Player A' : 'Player B';
+}
+
+/**
+ * A round's name in a match list: the time its first listed match was played, which tells one round from the
+ * next (a round's id said nothing to a visitor; Manager's minor (c) of acceptance/m5.md).
+ */
+export function roundNames(ms: LadderMatch[]): Map<string, string> {
+  const first = new Map<string, string>();
+  for (const m of ms) {
+    const t = first.get(m.roundId);
+    if (t === undefined || m.createdAt < t) first.set(m.roundId, m.createdAt);
+  }
+  return new Map([...first].map(([id, t]) => [id, `Round of ${when(t)}`]));
+}
+
+/** The recent matches of a bot (AC-61: opponent, map, result, round, date), with the side it played. */
 export function matchesTable(ms: LadderMatch[], ladderId: string, botId: string): HTMLElement {
-  const head = ['Opponent', 'Map', 'Result', 'Round', 'Date', 'Replay'];
+  const head = ['Opponent', 'Side', 'Map', 'Result', 'Round', 'Date', 'Replay'];
+  const rounds = roundNames(ms);
   const body = el('tbody');
   for (const m of ms) {
-    const mine = m.aBotId === botId;
-    const opp = mine ? `${m.bBot} (${whoOf(m.bHandle, m.bHandle === null)})` : `${m.aBot} (${whoOf(m.aHandle, m.aHandle === null)})`;
-    body.append(el('tr', { 'data-match': m.matchId }, el('td', {}, opp), el('td', {}, mapName(m.mapId)), el('td', {}, resultFor(m, botId)), el('td', {}, m.roundId.slice(0, 8)), el('td', {}, when(m.createdAt)), el('td', {}, replayCell(m, ladderId))));
+    const opp = playersOf(m).find((x) => x.botId !== botId) ?? playersOf(m)[1];
+    body.append(
+      el(
+        'tr',
+        { 'data-match': m.matchId },
+        el('td', {}, labelOf(opp)),
+        el('td', {}, sideOf(m, botId)),
+        el('td', {}, mapName(m.mapId)),
+        el('td', {}, resultFor(m, botId)),
+        el('td', { 'data-round': m.roundId }, rounds.get(m.roundId) ?? ''),
+        el('td', {}, when(m.createdAt)),
+        el('td', {}, replayCell(m, ladderId, botId)),
+      ),
+    );
   }
   return el('div', { class: 'table-wrap' }, el('table', { class: 'matches' }, el('thead', {}, el('tr', {}, ...head.map((h) => el('th', { scope: 'col' }, h)))), body));
 }
@@ -225,7 +278,7 @@ export function mountBotPage(root: HTMLElement, ctx: PageCtx, ladderId: string, 
     const name = r?.botName ?? (first ? (first.aBotId === botId ? first.aBot : first.bBot) : null);
     if (!name) return notFound(root);
     heading.textContent = name;
-    const handle = r ? whoOf(r.handle, r.house) : first ? whoOf(first.aBotId === botId ? first.aHandle : first.bHandle, false) : '';
+    const handle = r ? whoOf(r.handle, r.house) : first ? (first.aBotId === botId ? whoOf(first.aHandle, first.aHouse) : whoOf(first.bHandle, first.bHouse)) : '';
     info.replaceChildren(el('p', {}, `By ${handle}.`));
     if (r) {
       info.append(el('p', {}, `Version ${r.version}, rating ${Math.round(r.rating)}: ${r.wins} wins, ${r.draws} draws, ${r.losses} losses in ${r.rounds} ${r.rounds === 1 ? 'round' : 'rounds'}. Win rate ${winRate(r)}.`));
@@ -236,17 +289,22 @@ export function mountBotPage(root: HTMLElement, ctx: PageCtx, ladderId: string, 
   })();
 }
 
-/** "Rusher (House bot) won on tick 812 against Turtler": the match in words, for the match page. */
+/**
+ * The match in words, for the match page, with which bot was player A and which player B (R5.1-2): "Player A:
+ * Rusher (House bot). Player B: Annbot (Ann). On Open field, seed 1: Rusher won on tick 812."
+ */
 export function matchLine(m: LadderMatch): string {
-  const a = `${m.aBot} (${whoOf(m.aHandle, m.aHandle === null)})`;
-  const b = `${m.bBot} (${whoOf(m.bHandle, m.bHandle === null)})`;
+  const [pa, pb] = playersOf(m);
   const result = m.winner === 'draw' ? 'A draw' : `${m.winner === 'a' ? m.aBot : m.bBot} won`;
   const forfeit = m.forfeit === 'both' ? ', both forfeited' : m.forfeit ? `, ${m.forfeit === 'a' ? m.aBot : m.bBot} forfeited` : '';
-  return `${a} against ${b} on ${mapName(m.mapId)}, seed ${m.seed}: ${result} on tick ${m.ticks}${forfeit}.`;
+  return `Player A: ${labelOf(pa)}. Player B: ${labelOf(pb)}. On ${mapName(m.mapId)}, seed ${m.seed}: ${result} on tick ${m.ticks}${forfeit}.`;
 }
 
-/** `#/match/<ladder>/<match>` (AC-61, AC-62). */
-export function mountMatchPage(root: HTMLElement, ctx: PageCtx, ladderId: string, matchId: string): void {
+/**
+ * `#/match/<ladder>/<match>` (AC-61, AC-62). With a bot's id, the match is looked for in that bot's newest 500
+ * matches rather than the ladder's (R5.1-5): a bot's page links matches the ladder's 500 may no longer hold.
+ */
+export function mountMatchPage(root: HTMLElement, ctx: PageCtx, ladderId: string, matchId: string, botId?: string): void {
   const heading = el('h2', { id: 'match-heading' }, 'A match');
   const line = el('p', { id: 'match-line' });
   const box = el('div', { id: 'match-replay' }, el('p', { role: 'status', class: 'loading' }, 'Loading the replay...'));
@@ -257,17 +315,18 @@ export function mountMatchPage(root: HTMLElement, ctx: PageCtx, ladderId: string
   }
   const store = ctx.ladder;
   void (async () => {
-    const [ms, rep] = await Promise.all([store.matches(ladderId), store.replay(matchId)]);
+    const [ms, rep] = await Promise.all([store.matches(ladderId, botId), store.replay(matchId)]);
     if (!ctx.live()) return;
     if ((!ms.ok && ms.message === NOT_FOUND) || (!rep.ok && rep.message === NOT_FOUND)) return notFound(root);
     if (!rep.ok) {
-      retryBox(box, `Could not load the replay. ${rep.message}`, () => mountMatchPage(root, ctx, ladderId, matchId));
+      retryBox(box, `Could not load the replay. ${rep.message}`, () => mountMatchPage(root, ctx, ladderId, matchId, botId));
       return;
     }
     const m = ms.ok ? ms.value.find((x) => x.matchId === matchId) : undefined;
     if (m) {
-      heading.textContent = `${m.aBot} against ${m.bBot}`;
-      line.replaceChildren(matchLine(m), ' ', el('a', { href: `#/bot/${ladderId}/${m.aBotId}` }, m.aBot), ' · ', el('a', { href: `#/bot/${ladderId}/${m.bBotId}` }, m.bBot));
+      const [pa, pb] = playersOf(m);
+      heading.textContent = `${pa.bot} against ${pb.bot}`;
+      line.replaceChildren(matchLine(m), ' ', el('a', { href: `#/bot/${ladderId}/${pa.botId}` }, pa.bot), ' · ', el('a', { href: `#/bot/${ladderId}/${pb.botId}` }, pb.bot));
     }
     const a = rep.value;
     if (a.kind === 'gone') return void box.replaceChildren(el('p', { class: 'replay-gone' }, NO_LONGER_KEPT));

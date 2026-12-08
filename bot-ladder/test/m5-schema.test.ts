@@ -309,11 +309,45 @@ describe('0003: the match list says which match holds the mark for a replay too 
     ]);
   });
 
-  it('keeps 0001\'s columns in their order, adds one at the end, and keeps the grant: anyone, signed in or not', async () => {
+  it('a long replay that compresses small and holds a key named tooLarge is a replay; the stored size is tested before any value is read (R5.1-4)', async () => {
+    const r = (await as<{ r: { round_id: string } }>(null, `select ${S}.start_round_with_key($1, $2, 1) as r`, [KEY, HUMAN]))[0].r;
+    await as(null, `select ${S}.record_match_with_key($1, $2, $3, $4, 'open-field', 7, true, 'a', 1200, null, $5)`, [KEY, r.round_id, RUSHER_V, SCOUT_V, JSON.stringify({ tooLarge: true, bytes: 9, pad: 'z'.repeat(3000) })]);
+    await as(null, `select ${S}.finish_round_with_key($1, $2, '[]')`, [KEY, r.round_id]);
+    const sizes = await su<{ stored: number; text: number }>(
+      `select pg_column_size(replay) as stored, octet_length(replay::text) as text from ${S}.replays where match_id = (select id from ${S}.matches where round_id = $1)`,
+      [r.round_id],
+    );
+    // The case the size test alone would get wrong: stored in under 200 bytes, read as over 3,000.
+    expect(sizes[0].stored).toBeLessThanOrEqual(200);
+    expect(sizes[0].text).toBeGreaterThan(3000);
+    const rows = await as<{ has_replay: boolean; replay_too_large: boolean }>(null, `select has_replay, replay_too_large from ${S}.ladder_matches($1) where round_id = $2`, [HUMAN, r.round_id]);
+    expect(rows).toEqual([{ has_replay: true, replay_too_large: false }]);
+    // The order of the tests: pg_column_size, which reads no value, first; then the exact length of the few short ones.
+    const src = (await su<{ src: string }>(`select prosrc as src from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1 and p.proname = 'ladder_matches'`, [S]))[0].src;
+    const size = src.indexOf('pg_column_size(r.replay) > 200 then false');
+    expect(size).toBeGreaterThan(0);
+    expect(size).toBeLessThan(src.indexOf('octet_length(r.replay::text) <= 200'));
+  });
+
+  it('a_house and b_house say which side is a house bot; a person with no display name is not one (R5.1-1)', async () => {
+    const bot = await newBot(OWNER, 'Nameless bot');
+    const v = await newVersion(OWNER, bot);
+    const r = (await as<{ r: { round_id: string } }>(null, `select ${S}.start_round_with_key($1, $2, 1) as r`, [KEY, HUMAN]))[0].r;
+    await as(null, `select ${S}.record_match_with_key($1, $2, $3, $4, 'corridor', 7, false, 'b', 1200, null, null)`, [KEY, r.round_id, v, RUSHER_V]);
+    await as(null, `select ${S}.finish_round_with_key($1, $2, '[]')`, [KEY, r.round_id]);
+    const rows = await as<{ a_handle: string | null; b_handle: string | null; a_house: boolean; b_house: boolean; a_side_first: boolean }>(
+      null,
+      `select a_handle, b_handle, a_house, b_house, a_side_first from ${S}.ladder_matches($1) where round_id = $2`,
+      [HUMAN, r.round_id],
+    );
+    expect(rows).toEqual([{ a_handle: null, b_handle: null, a_house: false, b_house: true, a_side_first: false }]);
+  });
+
+  it('keeps 0001\'s columns in their order, adds three at the end, and keeps the grant: anyone, signed in or not', async () => {
     const cols = await su<{ args: string }>(`select pg_get_function_result(p.oid) as args from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1 and p.proname = 'ladder_matches'`, [S]);
     expect(cols).toHaveLength(1);
     expect(cols[0].args).toBe(
-      'TABLE(match_id uuid, round_id uuid, map_id text, seed bigint, a_side_first boolean, winner text, ticks integer, forfeit text, a_bot text, a_handle text, b_bot text, b_handle text, created_at timestamp with time zone, has_replay boolean, a_bot_id uuid, b_bot_id uuid, replay_too_large boolean)',
+      'TABLE(match_id uuid, round_id uuid, map_id text, seed bigint, a_side_first boolean, winner text, ticks integer, forfeit text, a_bot text, a_handle text, b_bot text, b_handle text, created_at timestamp with time zone, has_replay boolean, a_bot_id uuid, b_bot_id uuid, replay_too_large boolean, a_house boolean, b_house boolean)',
     );
     const can = await su<{ anon: boolean; auth: boolean; pub: boolean }>(
       `select has_function_privilege('anon', p.oid, 'EXECUTE') as anon, has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth,

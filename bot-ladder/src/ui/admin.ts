@@ -9,11 +9,14 @@
  * - "Authorize the runner": the hub's key hash, stored with `register_runner_key` (AC-57).
  * A person who is not an admin sees "Not found", and `admin_users()` refuses them in the database.
  */
-import type { AdminLadder, AdminLock, AdminUser, Hub, LadderStore, LockKind, RoundProgress, Standing } from '../lib/ladder.ts';
+import type { AdminLadder, AdminLock, AdminUser, Hub, LadderMatch, LadderStore, LockKind, RoundProgress, Standing } from '../lib/ladder.ts';
 import { el, errorLine, retryBox, when } from './dom.ts';
 import { loadStandings, NOT_FOUND, NO_LADDER_HERE, type PageCtx } from './ladder.ts';
 
 export const ALLOW_NEW = 'Allow a new one';
+export const NOT_IN_STANDINGS = 'Bots in this ladder\'s matches that are no longer in its standings (withdrawn or rejected)';
+/** Failed progress polls in a row before the panel stops following a round (R5.1-7 (3)). */
+export const POLL_TRIES = 3;
 
 export interface AdminCtx extends PageCtx {
   hub: Hub | null;
@@ -32,9 +35,11 @@ export function mountAdmin(root: HTMLElement, ctx: AdminCtx): void {
   if (!ctx.person) return notFound();
   const store = ctx.ladder;
   root.replaceChildren(el('section', { class: 'pane' }, el('p', { role: 'status' }, 'Loading...')));
-  void store.isAdmin().then((yes) => {
+  void store.isAdmin().then((r) => {
     if (!ctx.live()) return;
-    if (!yes) return notFound();
+    // A failure to ask is not a "no": it is said, with Retry (R5.1-7 (4)).
+    if (!r.ok) return retryBox(root, `Could not check whether you are a HintWise admin. ${r.message}`, () => mountAdmin(root, ctx));
+    if (!r.value) return notFound();
     root.replaceChildren(section);
     build(section, ctx, store);
   });
@@ -76,13 +81,28 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
   );
 
   let locks = new Set<string>();
-  async function loadAll(): Promise<void> {
+  /** The opened entries of each ladder, read again after a moderation click (R5.1-7 (1)). */
+  const opened = new Map<string, () => Promise<void>>();
+  async function loadLocks(): Promise<void> {
     const l = await store.adminLocks();
     if (!ctx.live()) return;
     locks = new Set(l.ok ? l.value.map((x) => lockKey(x.kind, x.targetId)) : []);
     if (l.ok) locksBox.replaceChildren(lockList(l.value));
-    else retryBox(locksBox, l.message, () => void loadAll());
+    else retryBox(locksBox, l.message, () => void afterChange());
+  }
+  async function loadAll(): Promise<void> {
+    await loadLocks();
+    if (!ctx.live()) return;
     await Promise.all([loadPeople(), loadLadders()]);
+  }
+  /**
+   * After a moderation click: the removed fields, the people and the opened entries are read again in place. The
+   * ladders' list stays, with its opened tables and a running round's progress line (R5.1-7 (1)).
+   */
+  async function afterChange(): Promise<void> {
+    await loadLocks();
+    if (!ctx.live()) return;
+    await Promise.all([loadPeople(), ...[...opened.values()].map((f) => f())]);
   }
 
   /** The moderation buttons: "Remove ..." with admin_hide, or "Allow a new one" with admin_unlock for a locked field. */
@@ -96,7 +116,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
       const done = locked ? store.adminUnlock(kind as LockKind, id) : store.adminHide(kind, id);
       void done.then((r) => {
         if (!ctx.live()) return;
-        if (r.ok) void loadAll();
+        if (r.ok) void afterChange();
         else {
           b.disabled = false;
           box.append(errorLine(r.message));
@@ -114,7 +134,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
   }
 
   async function loadPeople(): Promise<void> {
-    people.replaceChildren(el('p', { role: 'status' }, 'Loading the people who signed in...'));
+    if (!people.firstChild) people.replaceChildren(el('p', { role: 'status' }, 'Loading the people who signed in...'));
     const r = await store.adminUsers();
     if (!ctx.live()) return;
     if (!r.ok) return retryBox(people, r.message, () => void loadPeople());
@@ -166,24 +186,69 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
       progress.textContent = 'Asking the hub for a round...';
       void ctx.hub.askRound(l.id).then((r) => {
         if (!ctx.live()) return;
-        if (!r.ok) {
-          run.disabled = false;
-          return void (progress.textContent = r.message);
-        }
-        follow(r.value, progress, () => {
+        const ended = () => {
           run.disabled = false;
           refresh();
-        });
+        };
+        if (r.ok) return follow(r.value, progress, ended);
+        // A round already running (409): its progress is followed from here too (R5.1-7 (2)).
+        if (r.running) return follow(r.running, progress, ended, r.message);
+        run.disabled = false;
+        progress.textContent = r.message;
       });
     });
     const entries = el('div', { class: 'admin-entries' });
+    const gone = el('div', { class: 'admin-gone' });
     const show = el('button', { type: 'button', class: 'show-entries' }, 'Show the entries');
+    const ladder = l.kind === 'public' ? ({ kind: 'public', track: l.track ?? 'human' } as const) : ({ kind: 'class', id: l.id } as const);
+    const load = async () => {
+      const rows = await loadStandings(entries, ctx, ladder, { ladderId: l.id, agent: l.track === 'agent', extraHeading: 'Moderation', extra: (s) => entryMod(s) });
+      if (rows && ctx.live()) await loadGone(l.id, rows, gone);
+      refresh();
+    };
     show.addEventListener('click', () => {
       show.hidden = true;
-      const ladder = l.kind === 'public' ? ({ kind: 'public', track: l.track ?? 'human' } as const) : ({ kind: 'class', id: l.id } as const);
-      void loadStandings(entries, ctx, ladder, { ladderId: l.id, agent: l.track === 'agent', extraHeading: 'Moderation', extra: (s) => entryMod(s) });
+      opened.set(l.id, load);
+      void load();
     });
-    return el('li', { class: 'admin-ladder', 'data-ladder': l.id }, el('h4', {}, l.name), summary, el('div', { class: 'bot-row' }, run, show), progress, entries);
+    return el('li', { class: 'admin-ladder', 'data-ladder': l.id }, el('h4', {}, l.name), summary, el('div', { class: 'bot-row' }, run, show), progress, entries, gone);
+  }
+
+  /**
+   * The bots of a ladder's matches that are not in its standings (withdrawn or rejected): their names stay on the
+   * public match lists, so each has "Rename bot" too (AC-72; R5.1-3).
+   */
+  async function loadGone(ladderId: string, rows: Standing[], box: HTMLElement): Promise<void> {
+    const r = await store.matches(ladderId);
+    if (!ctx.live()) return;
+    if (!r.ok) return retryBox(box, `Could not read this ladder's matches. ${r.message}`, () => void loadGone(ladderId, rows, box));
+    const inStandings = new Set(rows.map((x) => x.botId));
+    const seen = new Map<string, { name: string; handle: string | null }>();
+    const add = (m: LadderMatch, side: 'a' | 'b') => {
+      const id = side === 'a' ? m.aBotId : m.bBotId;
+      if ((side === 'a' ? m.aHouse : m.bHouse) || inStandings.has(id) || seen.has(id)) return;
+      seen.set(id, { name: side === 'a' ? m.aBot : m.bBot, handle: side === 'a' ? m.aHandle : m.bHandle });
+    };
+    for (const m of r.value) {
+      add(m, 'a');
+      add(m, 'b');
+    }
+    if (seen.size === 0) return void box.replaceChildren();
+    box.replaceChildren(
+      el('p', {}, `${NOT_IN_STANDINGS}:`),
+      el(
+        'ul',
+        { class: 'gone-list' },
+        ...[...seen].map(([id, b]) =>
+          el(
+            'li',
+            { 'data-bot': id },
+            `${b.name} (${b.handle ?? '(no display name)'}) `,
+            modButton('bot_name', id, 'Rename bot', `Rename "${b.name}" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.`),
+          ),
+        ),
+      ),
+    );
   }
 
   function entryMod(s: Standing): HTMLElement | null {
@@ -195,13 +260,18 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
     return box;
   }
 
-  /** Polls the hub's progress of a round every 3 seconds until it ends (AC-53). */
-  function follow(p: RoundProgress, line: HTMLElement, ended: () => void): void {
+  /**
+   * Polls the hub's progress of a round every 3 seconds until it ends (AC-53). A failed poll is tried again, up to
+   * POLL_TRIES in a row, before the line says so and stops (R5.1-7 (3)). `first` is said before the first progress.
+   */
+  function follow(p: RoundProgress, line: HTMLElement, ended: () => void, first?: string): void {
     const later = ctx.later ?? ((f, ms) => void setTimeout(f, ms));
     const show = (x: RoundProgress) => {
       line.textContent = `Round ${x.status}: ${x.done} of ${x.total} matches${x.note ? `. ${x.note}` : ''}.`;
     };
     show(p);
+    if (first) line.textContent = `${first} ${line.textContent}`;
+    let failed = 0;
     const tick = () => {
       if (!ctx.live()) return;
       if (!['queued', 'running'].includes(p.status)) return ended();
@@ -210,9 +280,15 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
         void ctx.hub.progress(p.id).then((r) => {
           if (!ctx.live()) return;
           if (!r.ok) {
-            line.textContent = r.message;
-            return ended();
+            failed++;
+            if (failed >= POLL_TRIES) {
+              line.textContent = `${r.message} The panel stopped following this round; "Run round now" shows it again while it runs.`;
+              return ended();
+            }
+            line.textContent = `${r.message} Trying again...`;
+            return tick();
           }
+          failed = 0;
           p = r.value;
           show(p);
           tick();

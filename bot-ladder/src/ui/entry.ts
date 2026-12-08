@@ -19,10 +19,19 @@ export interface EntryContext {
   publicLadders: PublicLadder[];
   classes: ClassLadder[];
   entries: MyEntry[];
+  /** The person's bots' own agent notes, which start each note box (R5.1-9 (3)). */
+  notes: Map<string, string>;
   confirm: (text: string) => boolean;
-  /** Reloads My bots after a change. */
-  reload: () => void;
+  /** Reloads My bots after a change; `notice` is shown under that bot's controls afterwards (R5.1-9 (2)). */
+  reload: (notice?: Notice) => void;
+  /** A line to show under one bot's controls, from the change that reloaded the list. */
+  notice?: Notice;
   live: () => boolean;
+}
+
+export interface Notice {
+  botId: string;
+  text: string;
 }
 
 interface LadderChoice {
@@ -67,7 +76,8 @@ export function replaceText(ctx: Pick<EntryContext, 'publicLadders' | 'classes' 
 function statusText(e: MyEntry): string {
   if (e.status === 'pending') return 'pending: it plays in the next round';
   if (e.status === 'active') return `active, rating ${Math.round(e.rating)}`;
-  if (e.status === 'rejected') return `rejected: ${e.rejectReason ?? 'no reason given'}. Enter a new version to play again`;
+  // The reason is a sentence with its own full stop, which is not doubled (Manager's minor (a) of acceptance/m5.md).
+  if (e.status === 'rejected') return `rejected: ${(e.rejectReason ?? 'no reason given').replace(/\.+$/, '')}. Enter a new version to play again`;
   return e.status;
 }
 
@@ -86,6 +96,7 @@ export function entryControls(ctx: EntryContext, bot: { id: string; name: string
   }
   const noteId = `note-${bot.id}`;
   const note = el('textarea', { id: noteId, class: 'entry-note', maxlength: String(NOTE_MAX), rows: '3', 'aria-describedby': `${noteId}-hint ${noteId}-error` });
+  note.value = ctx.notes.get(bot.id) ?? '';
   const noteHint = el('p', { class: 'hint', id: `${noteId}-hint` }, 'Required for an agent bot (at most 500 characters): the agent, the prompt or time limit, what the agent was given. The standings show it as self-declared.');
   const noteError = el('p', { class: 'save-error', role: 'alert', id: `${noteId}-error` });
   noteError.hidden = true;
@@ -95,7 +106,11 @@ export function entryControls(ctx: EntryContext, bot: { id: string; name: string
   ladderSel.addEventListener('change', showNote);
   showNote();
   const enterBtn = el('button', { type: 'button', class: 'enter-ladder' }, 'Enter');
-  const status = el('p', { class: 'save-status', role: 'status' });
+  const status = el('p', { class: 'save-status', role: 'status', tabindex: '-1' });
+  if (ctx.notice?.botId === bot.id) {
+    status.textContent = ctx.notice.text;
+    status.classList.add('entry-notice');
+  }
   enterBtn.addEventListener('click', () => {
     noteError.hidden = true;
     status.textContent = '';
@@ -116,8 +131,7 @@ export function entryControls(ctx: EntryContext, bot: { id: string; name: string
       enterBtn.disabled = false;
       if (!ctx.live()) return;
       if (r.ok) {
-        status.textContent = `Entered ${bot.name} version ${v.version} in ${ladderLabel(ctx, ladderId)}. It is pending until its first round.`;
-        ctx.reload();
+        ctx.reload({ botId: bot.id, text: `Entered ${bot.name} version ${v.version} in ${ladderLabel(ctx, ladderId)}. It is pending until its first round.` });
       } else if (agent && isLocked(r.message)) {
         // AC-94: beside the note, the database's words unchanged; nothing else is disabled.
         noteError.textContent = `Your agent note: ${r.message}`;

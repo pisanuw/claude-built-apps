@@ -41,6 +41,12 @@ export interface LadderMatch {
   roundId: string;
   mapId: string;
   seed: number;
+  /**
+   * The record's `a` is the pair's first entry, whichever side it played (the hub plays each pair both ways
+   * round): true when it played as the replay's player A, false when it played as player B (R5.1-2).
+   * `winner` and `forfeit` are in the record's terms, `a` and `b`, not the replay's sides.
+   */
+  aSideFirst: boolean;
   winner: 'a' | 'b' | 'draw';
   ticks: number;
   forfeit: 'a' | 'b' | 'both' | null;
@@ -50,6 +56,9 @@ export interface LadderMatch {
   bHandle: string | null;
   aBotId: string;
   bBotId: string;
+  /** The side is a house bot (0003). A null handle alone does not say so: it is also a person with no display name (R5.1-1). */
+  aHouse: boolean;
+  bHouse: boolean;
   createdAt: string;
   /** A row in `replays`: a replay or the hub's mark. */
   hasReplay: boolean;
@@ -160,11 +169,14 @@ export interface LadderStore {
   members(ladderId: string): Promise<Outcome<Member[]>>;
   removeMember(ladderId: string, userId: string): Promise<Outcome<void>>;
   myEntries(): Promise<Outcome<MyEntry[]>>;
+  /** The person's own bots' agent notes, by bot id (an empty note is none), to start the entry's note box (R5.1-9 (3)). */
+  myNotes(userId: string): Promise<Outcome<Map<string, string>>>;
   enter(ladderId: string, versionId: string, note: string | null): Promise<Outcome<string>>;
   withdraw(entryId: string): Promise<Outcome<void>>;
   rounds(ladderId: string): Promise<Outcome<Round[]>>;
   // ---- admins
-  isAdmin(): Promise<boolean>;
+  /** Whether the person is a HintWise admin; a failure to ask is a failure, not a no (R5.1-7 (4)). */
+  isAdmin(): Promise<Outcome<boolean>>;
   adminUsers(): Promise<Outcome<AdminUser[]>>;
   adminLadders(): Promise<Outcome<AdminLadder[]>>;
   adminLocks(): Promise<Outcome<AdminLock[]>>;
@@ -214,6 +226,7 @@ interface MatchRow {
   round_id: string;
   map_id: string;
   seed: number | string;
+  a_side_first: boolean;
   winner: 'a' | 'b' | 'draw';
   ticks: number;
   forfeit: 'a' | 'b' | 'both' | null;
@@ -226,6 +239,8 @@ interface MatchRow {
   a_bot_id: string;
   b_bot_id: string;
   replay_too_large?: boolean | null;
+  a_house?: boolean | null;
+  b_house?: boolean | null;
 }
 
 const matchOf = (r: MatchRow): LadderMatch => ({
@@ -233,6 +248,7 @@ const matchOf = (r: MatchRow): LadderMatch => ({
   roundId: r.round_id,
   mapId: r.map_id,
   seed: Number(r.seed),
+  aSideFirst: r.a_side_first !== false,
   winner: r.winner,
   ticks: r.ticks,
   forfeit: r.forfeit,
@@ -242,6 +258,8 @@ const matchOf = (r: MatchRow): LadderMatch => ({
   bHandle: r.b_handle,
   aBotId: r.a_bot_id,
   bBotId: r.b_bot_id,
+  aHouse: r.a_house === true,
+  bHouse: r.b_house === true,
   createdAt: r.created_at,
   hasReplay: r.has_replay,
   tooLarge: r.replay_too_large === true,
@@ -268,11 +286,15 @@ export function supabaseLadder(client: StoreClient): LadderStore {
       return map(await rpc<unknown>('match_replay', { p_match: matchId }), readReplayAnswer);
     },
     async myClasses(userId) {
-      const ladders = await run<{ id: string; name: string; owner_id: string; join_code: string | null }[]>(client.from('ladders').select('id,name,owner_id,join_code,kind').eq('kind', 'class').order('created_at'));
+      // The join code is asked for only for the ladders the person teaches, so it is in no student's answers (R5.1-6).
+      const [ladders, codes] = await Promise.all([
+        run<{ id: string; name: string; owner_id: string }[]>(client.from('ladders').select('id,name,owner_id').eq('kind', 'class').order('created_at')),
+        run<{ id: string; join_code: string | null }[]>(client.from('ladders').select('id,join_code').eq('kind', 'class').eq('owner_id', userId)),
+      ]);
       if (!ladders.ok) return ladders;
-      return ok(
-        (ladders.value ?? []).map((l) => ({ id: l.id, name: l.name, role: l.owner_id === userId ? ('teacher' as const) : ('student' as const), joinCode: l.owner_id === userId ? l.join_code : null })),
-      );
+      if (!codes.ok) return codes;
+      const code = new Map((codes.value ?? []).map((c) => [c.id, c.join_code]));
+      return ok((ladders.value ?? []).map((l) => ({ id: l.id, name: l.name, role: l.owner_id === userId ? ('teacher' as const) : ('student' as const), joinCode: l.owner_id === userId ? (code.get(l.id) ?? null) : null })));
     },
     async createClass(name) {
       const r = await rpc<{ ladder_id: string; join_code: string }[]>('create_class_ladder', { p_name: name });
@@ -305,6 +327,10 @@ export function supabaseLadder(client: StoreClient): LadderStore {
       );
       return map(r, (v) => (v ?? []).map((e) => ({ id: e.id, ladderId: e.ladder_id, botId: e.bot_id, versionId: e.version_id, status: e.status, rejectReason: e.reject_reason, rating: Number(e.rating) })));
     },
+    async myNotes(userId) {
+      const r = await run<{ id: string; agent_note: string | null }[]>(client.from('bots').select('id,agent_note').eq('owner_id', userId), 'bots');
+      return map(r, (v) => new Map((v ?? []).filter((b) => b.agent_note).map((b) => [b.id, b.agent_note as string])));
+    },
     async enter(ladderId, versionId, note) {
       return rpc<string>('enter_ladder', { p_ladder: ladderId, p_version: versionId, p_note: note });
     },
@@ -316,8 +342,7 @@ export function supabaseLadder(client: StoreClient): LadderStore {
       return map(r, (v) => (v ?? []).map((x) => ({ id: x.id, status: x.status, total: x.total, done: x.done, startedAt: x.started_at, finishedAt: x.finished_at, note: x.note })));
     },
     async isAdmin() {
-      const r = await rpc<boolean>('is_admin');
-      return r.ok && r.value === true;
+      return map(await rpc<boolean>('is_admin'), (v) => v === true);
     },
     async adminUsers() {
       const r = await rpc<{ user_id: string; email: string; handle: string | null; first_seen: string; last_seen: string; bots: number; entries: number }[]>('admin_users');
@@ -388,9 +413,12 @@ export interface RoundProgress {
   note: string | null;
 }
 
+/** "Run round now"'s answer: on a 409 the hub sends the running round's progress too, so the page can follow it (R5.1-7 (2)). */
+export type AskAnswer = { ok: true; value: RoundProgress } | { ok: false; message: string; running?: RoundProgress };
+
 export interface Hub {
   /** "Run round now": 202 with the progress, or the hub's words for a refusal (403, 409, 503 with Retry-After). */
-  askRound(ladderId: string): Promise<Outcome<RoundProgress>>;
+  askRound(ladderId: string): Promise<AskAnswer>;
   progress(id: string): Promise<Outcome<RoundProgress>>;
   runnerKeyHash(): Promise<Outcome<string>>;
 }
@@ -399,7 +427,8 @@ export const HUB_UNREACHABLE = 'Could not reach the hub. It may be starting; try
 
 /** The hub's routes with the admin's own token (`token` reads the current session's). */
 export function hubClient(token: () => Promise<string | null>, fetcher: typeof fetch = (...a) => fetch(...a), base = HUB_URL): Hub {
-  async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Outcome<T>> {
+  type Refusal = { ok: false; message: string; status?: number; data?: Record<string, unknown> | null };
+  async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ ok: true; value: T } | Refusal> {
     const t = await token();
     if (!t) return { ok: false, message: 'Sign in again, then try once more.' };
     let res: Response;
@@ -421,14 +450,21 @@ export function hubClient(token: () => Promise<string | null>, fetcher: typeof f
     if (res.ok && data) return { ok: true, value: data as T };
     const said = typeof data?.error === 'string' ? data.error : `The hub answered ${res.status}.`;
     const retry = res.headers.get('retry-after');
-    return { ok: false, message: retry ? `${said} The hub asks to try again in ${retry} seconds.` : said };
+    return { ok: false, message: retry ? `${said} The hub asks to try again in ${retry} seconds.` : said, status: res.status, data };
   }
+  const plain = <T>(r: { ok: true; value: T } | Refusal): Outcome<T> => (r.ok ? r : { ok: false, message: r.message });
   return {
-    askRound: (ladderId) => call<RoundProgress>('POST', '/api/round', { ladderId }),
-    progress: (id) => call<RoundProgress>('GET', `/api/round/${encodeURIComponent(id)}`),
+    async askRound(ladderId) {
+      const r = await call<RoundProgress>('POST', '/api/round', { ladderId });
+      if (r.ok) return r;
+      const d = r.data;
+      const running = r.status === 409 && d && typeof d.id === 'string' && typeof d.status === 'string' ? (d as unknown as RoundProgress) : undefined;
+      return running ? { ok: false, message: r.message, running } : { ok: false, message: r.message };
+    },
+    progress: async (id) => plain(await call<RoundProgress>('GET', `/api/round/${encodeURIComponent(id)}`)),
     async runnerKeyHash() {
       const r = await call<{ sha256?: unknown }>('GET', '/api/runner-key-hash');
-      if (!r.ok) return r;
+      if (!r.ok) return plain(r);
       return typeof r.value.sha256 === 'string' && /^[0-9a-f]{64}$/.test(r.value.sha256) ? ok(r.value.sha256) : { ok: false, message: 'The hub sent no key hash.' };
     },
   };
