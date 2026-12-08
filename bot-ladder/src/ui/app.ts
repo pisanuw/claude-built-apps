@@ -26,7 +26,7 @@ import { mountDocsPage } from './docs.ts';
 import { EDITOR_HINT, wireEditorKeys } from './editor-keys.ts';
 import { mountPrivacyPage } from './privacy.ts';
 import { BotConsole } from './console.ts';
-import { clearAside, clearDraft, defaultStore, markOffered, markPendingSave, pendingSave, readAside, readDraft, setAside, writeDraft, type KeyStore } from './draft.ts';
+import { clearAside, clearDraft, defaultStore, markOffered, markPendingSave, pendingSave, readAside, readDraft, retargetPendingSave, setAside, writeDraft, type KeyStore } from './draft.ts';
 import type { RunHandle, RunMatch } from './runner.ts';
 import { PAST_STARTER_SHAS, STARTER_BOT } from './starter.ts';
 import { Viewer, type ViewerDeps } from './viewer.ts';
@@ -327,6 +327,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const unsaved = (than: string | null = null) => editor.value !== STARTER_BOT && editor.value !== than && sha256(editor.value) !== loadedSha;
   function edited(): void {
     if (person) draftOwner = person.id;
+    // Text changed after Save was pressed signed out is what gets saved at the sign-in (RM2.R6-1).
+    else if (pendingSave(storage)) retargetPendingSave(storage, sha256(editor.value));
     keepDraft();
   }
   function showEditing(): void {
@@ -470,12 +472,15 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     let known = false;
     /**
      * Shows the line under the editor that offers the kept text back (R2.3-1). Its text is written each time it is
-     * shown, so it is announced (R2.F1-4 (4)). Once the person has seen it, later reports show it again and ask
+     * shown, after it is shown, so it is announced (R2.F1-4 (4), R2.F2-3 (3)). Once the person has seen it, later reports show it again and ask
      * nothing (R2.F1-4 (2)); a tab behind, which they cannot see, does not record that, so the tab in front still asks.
      */
     const offerKept = () => {
-      keptText.textContent = KEPT_NOTE;
+      // Shown first, then written: a live region that appears with its text already in it is often not announced
+      // (R2.F2-3 (3)).
+      keptText.textContent = '';
       keptNote.hidden = false;
+      keptText.textContent = KEPT_NOTE;
       if (canAsk()) markOffered(storage);
     };
     /**
@@ -576,10 +581,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
           // (R2.2-2); Cancel keeps it under the editor (R2.F1-1).
           if (editor.value === STARTER_BOT) {
             putInEditor(aside.source, aside.bot, aside.name, now, aside.loaded ?? null);
-            // A save asked for signed out was for the starter, not for this (R2.2-6 (2)).
-            markPendingSave(storage, false);
+            // A save asked for signed out for the starter is not for this (R2.2-6 (2)); one for another tab's text stays
+            // for that tab (RM2.R6-1).
+            if (pendingSave(storage, Date.now(), STARTER_SHA)) markPendingSave(storage, false);
             clearAside(storage);
-          } else if (pendingSave(storage)) keptWaits = true;
+          } else if (pendingSave(storage, Date.now(), sha256(editor.value))) keptWaits = true;
           else askKept(ASIDE_CONFIRM, aside, now);
         }
         // Text typed signed out is adopted by the person who signs in (AC-38). Only a change is written, so a second

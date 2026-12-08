@@ -6,6 +6,7 @@
  * Every answer from the store is shown in words; nothing here throws.
  */
 import type { Replay } from '../core/replay.ts';
+import { sha256 } from '../core/sha256.ts';
 import { emailCodeButton, googleButton } from '../lib/auth.ts';
 import type { LadderStore } from '../lib/ladder.ts';
 import { isLocked, LOCKED_TEXT } from '../lib/moderation.ts';
@@ -101,7 +102,8 @@ export class SaveFlow {
 
   /** Signed out: asks for a sign-in, keeps the text, and saves once signed in (AC-38). */
   private askSignIn(): void {
-    markPendingSave(this.d.storage, true);
+    // The mark names the text Save was pressed for: another tab with other text does not take it (RM2.R6-1).
+    markPendingSave(this.d.storage, true, Date.now(), sha256(this.d.editor().source));
     // The template's own buttons, with the Google mark of the branding rules; the label always shows here.
     const google = googleButton(() => this.d.signInWithGoogle());
     const email = emailCodeButton(() => this.d.openEmailCode());
@@ -243,7 +245,7 @@ export class SaveFlow {
     this.d.area.replaceChildren();
     // The tab that hears the sign-in with the mark set takes it at once and saves, as at 1708872 (D-65: the Web Lock
     // of D-58 is taken out; a second tab that still sees the mark may save too, R2.F1-3, carried to milestone 5).
-    if (this.d.person() && pendingSave(this.d.storage)) {
+    if (this.d.person() && pendingSave(this.d.storage, Date.now(), sha256(this.d.editor().source))) {
       markPendingSave(this.d.storage, false);
       return this.save();
     }
@@ -382,7 +384,8 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     const status = el('p', { class: 'save-status', role: 'status' });
     const versions = el('select', { 'aria-label': `Version of ${b.name}` });
     for (const v of b.versions) versions.append(el('option', { value: v.id }, `Version ${v.version}, ${when(v.createdAt)}`));
-    const open = el('button', { type: 'button', class: 'open-version' }, 'Open in editor');
+    // Each name holds its bot's, so a screen reader's list of buttons tells them apart (R2.1-8 (8), AC-75).
+    const open = el('button', { type: 'button', class: 'open-version', 'aria-label': `Open in editor: ${b.name}` }, 'Open in editor');
     open.addEventListener('click', () => {
       void store.readSource(versions.value).then((s) => {
         // An answer after the person left "My bots" opens nothing (R2.3-7 (5)).
@@ -414,7 +417,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     const renameErrId = `rename-error-${b.id}`;
     const rename = el('input', { type: 'text', maxlength: '40', 'aria-label': `New name for ${b.name}`, 'aria-describedby': renameErrId });
     rename.value = b.name;
-    const renameBtn = el('button', { type: 'button', class: 'rename' }, 'Rename');
+    const renameBtn = el('button', { type: 'button', class: 'rename', 'aria-label': `Rename: ${b.name}` }, 'Rename');
     // AC-94: a name an admin removed is refused in the database's words, beside the field.
     const renameError = el('p', { class: 'save-error rename-error', role: 'alert', id: renameErrId });
     renameError.hidden = true;
@@ -431,7 +434,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
         } else status.textContent = r.message;
       });
     });
-    const del = el('button', { type: 'button', class: 'delete-bot' }, 'Delete');
+    const del = el('button', { type: 'button', class: 'delete-bot', 'aria-label': `Delete: ${b.name}` }, 'Delete');
     del.addEventListener('click', () => {
       const n = b.versions.length;
       if (!d.confirm(`Delete ${title.textContent}? Its ${n} ${n === 1 ? 'version' : 'versions'}, its ladder entries and the matches they played are deleted too.`)) return;
@@ -478,7 +481,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
 
   function replayItem(x: SavedReplayInfo): HTMLElement {
     const status = el('span', { class: 'save-status', role: 'status' });
-    const open = el('button', { type: 'button', class: 'open-replay' }, 'Open');
+    const open = el('button', { type: 'button', class: 'open-replay', 'aria-label': `Open: ${x.label}` }, 'Open');
     open.addEventListener('click', () => {
       void store.openSavedReplay(x.id).then((r) => {
         if (!live()) return;
@@ -486,7 +489,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
         else status.textContent = r.message;
       });
     });
-    const del = el('button', { type: 'button', class: 'delete-replay' }, 'Delete');
+    const del = el('button', { type: 'button', class: 'delete-replay', 'aria-label': `Delete: ${x.label}` }, 'Delete');
     del.addEventListener('click', () => {
       if (!d.confirm(`Delete the saved replay "${x.label}"?`)) return;
       void store.deleteSavedReplay(x.id).then((r) => {

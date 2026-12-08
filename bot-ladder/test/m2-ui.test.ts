@@ -71,6 +71,42 @@ beforeAll(async () => {
   logReplay = await replayOf(bot('function onTick(view, api) { if (view.tick < 3) api.log("seen", view.tick); if (view.tick === 1) api.log("second"); }'), house('rusher'), 'open-field', 1);
 });
 
+/**
+ * A count read once it has stopped changing: the same on four reads in a row, a database round trip apart (R2.F3-2
+ * (1)). Another tab's save in flight lands first; this waits on the answers, and fails only after two seconds.
+ */
+async function settledCount(read: () => Promise<number>): Promise<number> {
+  let last = await read();
+  let same = 0;
+  for (let i = 0; i < 200 && same < 3; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+    const now = await read();
+    same = now === last ? same + 1 : 0;
+    last = now;
+  }
+  return last;
+}
+
+describe('R2.1-8 (8): each button in My bots is named for its bot or replay', () => {
+  it('Open in editor, Rename and Delete name the bot; a replay\'s Open and Delete name its label', async () => {
+    const { ann } = await annWithBotFor('Alpha');
+    const two = await ann.saveNewBot('Beta', 'function onTick() { /* 2 */ }');
+    if (!two.ok) throw new Error(two.message);
+    const kept = await ann.saveReplay('A good one', logReplay);
+    if (!kept.ok) throw new Error(kept.message);
+    const { $, go, root } = page({ account: account(A).deps });
+    go('#/my-bots');
+    await vi.waitFor(() => expect(root.querySelectorAll('.open-version')).toHaveLength(2));
+    await vi.waitFor(() => expect($('.open-replay')).not.toBeNull());
+    const names = (sel: string) => [...root.querySelectorAll(sel)].map((b) => b.getAttribute('aria-label')).sort();
+    expect(names('.open-version')).toEqual(['Open in editor: Alpha', 'Open in editor: Beta']);
+    expect(names('.rename')).toEqual(['Rename: Alpha', 'Rename: Beta']);
+    expect(names('.delete-bot')).toEqual(['Delete: Alpha', 'Delete: Beta']);
+    expect(names('.open-replay')).toEqual(['Open: A good one']);
+    expect(names('.delete-replay')).toEqual(['Delete: A good one']);
+  });
+});
+
 describe('AC-14: the bot console follows the tick being shown', () => {
   it('marks the lines of the tick shown as the viewer moves, and lists only them with "Only the tick shown"', () => {
     const { app, $ } = page();
@@ -996,6 +1032,29 @@ describe('code review, milestone 2, round 2', () => {
     acc.as(A);
     expect(asked).toEqual([]);
     expect(app.editor.value).toBe(STARTER_BOT);
+  });
+
+  it('R2.F2-3 (3): the kept line is shown before its text is written, so a screen reader announces it', async () => {
+    const { bot: b } = await withBot('Old bot');
+    const storage = memStore();
+    storage.setItem(DRAFT_KEY, JSON.stringify({ source: 'function onTick() { /* D1 */ }', bot: b, name: b.name, owner: A.id }));
+    const acc = account();
+    const { app, $ } = page({ storage, account: acc.deps, confirm: () => false });
+    type(app.editor, 'function onTick() { /* X */ }');
+    // Whether the line was hidden at the moment its text was written (a setter on the element itself).
+    const writes: boolean[] = [];
+    const text = $('#kept-text');
+    const own = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!;
+    Object.defineProperty(text, 'textContent', {
+      get: () => own.get!.call(text),
+      set: (v: string) => {
+        if (v) writes.push($('#kept-note').hidden);
+        own.set!.call(text, v);
+      },
+    });
+    acc.as(A);
+    expect(writes).toEqual([false]);
+    expect($('#kept-text').textContent).toBe(KEPT_NOTE);
   });
 
   it('R2.2-2, R2.F1-1: text set aside while nobody was reported is settled when its owner is back over other text: asked, and Cancel keeps it under the editor', async () => {
@@ -1954,18 +2013,69 @@ describe('the fix after the diff check: R2.F1-1 to R2.F1-5, and the third fix: R
           } else {
             await vi.waitFor(() => expect(status(c.root), label).toBe('Saved New bot, version 1.'));
             // The tab in front knows its text is saved: its next Save makes no second bot.
-            const before = (await newBots()).length;
+            // R2.F3-2 (1): tab A may still be saving (R2.F1-3): the count is read once it has stopped changing.
+            const before = await settledCount(async () => (await newBots()).length);
             click(c.$('#save'));
             await vi.waitFor(() => expect(status(c.root), label).toBe(NO_CHANGES));
             expect(await newBots(), label).toHaveLength(before);
           }
-          // R2.F1-3, carried to milestone 5: tab A may save the same text once more, as at 1708872.
-          expect((await newBots()).length, label).toBeLessThanOrEqual(2);
+          // R2.F1-3, carried to milestone 5: tab A may save the same text once more, as at 1708872. Its save has landed
+          // before the next case resets the database (R2.F3-2 (1)).
+          expect(await settledCount(async () => (await newBots()).length), label).toBeLessThanOrEqual(2);
           views.flush();
           document.body.replaceChildren();
         }
       }
     }
+  });
+
+  it('RM2.R6-1: Save in tab 1, and the sign-in heard first by tab 2 (its top bar): tab 2 does not take the mark for its starter, and tab 1 saves', async () => {
+    const twoTabs = async () => (await rest.db.query(`select id from ${SCHEMA}.bots where name = 'Two tabs'`)).rows;
+    for (const withKept of [false, true]) {
+      const label = withKept ? 'kept text' : 'no kept text';
+      await ann();
+      const shared = memStore();
+      const acc1 = account(A);
+      const t1 = page({ storage: shared, account: acc1.deps, confirm: () => true });
+      const acc2 = account(A);
+      const t2 = page({ storage: shared, account: acc2.deps, confirm: () => true });
+      if (withKept) {
+        type(t1.$<HTMLInputElement>('#bot-name'), 'Half done');
+        type(t1.app.editor, HALF);
+      }
+      acc1.as(null);
+      acc2.as(null);
+      type(t1.$<HTMLInputElement>('#bot-name'), 'Two tabs');
+      type(t1.app.editor, NEW);
+      click(t1.$('#save'));
+      expect(status(t1.root), label).toContain(SIGN_IN_TO_SAVE);
+      // Tab 2 hears the sign-in first (it was signed in from there), then tab 1.
+      acc2.as(A);
+      expect(status(t2.root), label).not.toContain(NAME_FIRST);
+      expect(pendingSave(shared), label).toBe(true);
+      acc1.as(A);
+      await vi.waitFor(() => expect(status(t1.root), label).toBe('Saved Two tabs, version 1.'));
+      expect(await twoTabs(), label).toHaveLength(1);
+      expect(status(t2.root), label).toBe('');
+      document.body.replaceChildren();
+    }
+  });
+
+  it('RM2.R6-1: text changed after Save was pressed signed out is the text saved at the sign-in', async () => {
+    await ann();
+    const storage = memStore();
+    const acc = account(null);
+    const t = page({ storage, account: acc.deps });
+    type(t.$<HTMLInputElement>('#bot-name'), 'Edited later');
+    type(t.app.editor, 'function onTick() { /* FIRST */ }');
+    click(t.$('#save'));
+    type(t.app.editor, 'function onTick() { /* SECOND */ }');
+    expect(pendingSave(storage, Date.now(), sha256('function onTick() { /* SECOND */ }'))).toBe(true);
+    expect(pendingSave(storage, Date.now(), sha256('function onTick() { /* FIRST */ }'))).toBe(false);
+    acc.as(A);
+    await vi.waitFor(() => expect(status(t.root)).toBe('Saved Edited later, version 1.'));
+    const rows = (await rest.db.query<{ source: string }>(`select v.source from ${SCHEMA}.bot_versions v join ${SCHEMA}.bots b on b.id = v.bot_id where b.name = 'Edited later'`)).rows;
+    expect(rows.map((r) => r.source)).toEqual(['function onTick() { /* SECOND */ }']);
   });
 
   it('AC-38 (Manager\'s re-check at 09179c1): two tabs at the starter after a sign-out; Save in tab 1 and the emailed code there: tab 1 saves, with or without kept text', async () => {
@@ -2148,6 +2258,33 @@ describe('the fix after the diff check: R2.F1-1 to R2.F1-5, and the third fix: R
     a1.as(null);
     a2.as(null);
     expect(st2.map.get(ASIDE_KEY)).toContain('NEWEST');
+  });
+
+  it('R2.F2-3 (1): at a sign-out, a tab gives way only to newer text of the same person, and a new bot with a name counts as newer', () => {
+    const MINE = 'function onTick() { /* A-TAB */ }';
+    // (a) The stored draft is another person's unsaved text: this tab's own unsaved text is set aside all the same.
+    {
+      const storage = memStore();
+      const acc = account(A);
+      const { app } = page({ storage, account: acc.deps });
+      type(app.editor, MINE);
+      storage.setItem(DRAFT_KEY, JSON.stringify({ source: 'function onTick() { /* B-TEXT */ }', bot: null, name: '', owner: B.id, loaded: null }));
+      acc.as(null);
+      expect(JSON.parse(storage.map.get(ASIDE_KEY) ?? 'null')?.source).toBe(MINE);
+    }
+    document.body.replaceChildren();
+    // (b) The stored draft is the same person's starter with a name typed (a new bot about to be saved): newer, so this
+    // tab gives way and does not set its older text aside over it.
+    {
+      const storage = memStore();
+      const acc = account(A);
+      const { app } = page({ storage, account: acc.deps });
+      type(app.editor, MINE);
+      storage.setItem(DRAFT_KEY, JSON.stringify({ source: STARTER_BOT, bot: null, name: 'Named', owner: A.id, loaded: sha256(STARTER_BOT) }));
+      acc.as(null);
+      expect(storage.map.has(ASIDE_KEY)).toBe(false);
+      expect(app.editor.value).toBe(STARTER_BOT);
+    }
   });
 
   it('R2.F1-2: a tab\'s unsaved text is set aside when another tab reset, opened a version or saved, in both orders; R2.3-4\'s newer text still wins', async () => {

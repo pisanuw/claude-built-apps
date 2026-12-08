@@ -104,20 +104,39 @@ export function clearAside(store: KeyStore | null): void {
   }
 }
 
-/** Marks (with the time) or clears the "save after sign-in" of AC-38. */
-export function markPendingSave(store: KeyStore | null, on: boolean, now: number = Date.now()): void {
+/**
+ * Marks (with the time, and the hash of the text Save was pressed for) or clears the "save after sign-in" of AC-38.
+ * With the hash, only a tab that still holds that text saves it at the sign-in (RM2.R6-1, R2.F1-3).
+ */
+export function markPendingSave(store: KeyStore | null, on: boolean, now: number = Date.now(), sha: string | null = null): void {
   try {
-    if (on) store?.setItem(PENDING_SAVE_KEY, String(now));
+    if (on) store?.setItem(PENDING_SAVE_KEY, sha ? `${now} ${sha}` : String(now));
     else store?.removeItem(PENDING_SAVE_KEY);
   } catch {
     // As above.
   }
 }
 
-/** True when a save was asked for signed out in the last PENDING_SAVE_MS (an older mark, or one in another form, is not). */
-export function pendingSave(store: KeyStore | null, now: number = Date.now()): boolean {
+/** The text changed after Save was pressed signed out: the mark follows it, keeping its time (RM2.R6-1). */
+export function retargetPendingSave(store: KeyStore | null, sha: string): void {
   try {
-    const at = Number(store?.getItem(PENDING_SAVE_KEY) ?? NaN);
+    const mark = store?.getItem(PENDING_SAVE_KEY);
+    if (!mark) return;
+    store?.setItem(PENDING_SAVE_KEY, `${mark.split(' ')[0]} ${sha}`);
+  } catch {
+    // As above.
+  }
+}
+
+/**
+ * True when a save was asked for signed out in the last PENDING_SAVE_MS (an older mark, or one in another form, is
+ * not), and, when `sha` is given and the mark names a text, for that text.
+ */
+export function pendingSave(store: KeyStore | null, now: number = Date.now(), sha: string | null = null): boolean {
+  try {
+    const [time, markSha] = (store?.getItem(PENDING_SAVE_KEY) ?? '').split(' ');
+    const at = time === '' ? Number.NaN : Number(time);
+    if (sha && markSha && markSha !== sha) return false;
     return Number.isFinite(at) && at <= now && now - at < PENDING_SAVE_MS;
   } catch {
     return false;
