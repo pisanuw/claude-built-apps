@@ -15,7 +15,7 @@ const LIVE_ENV = `VITE_SUPABASE_URL=https://auth.hintwise.org VITE_SUPABASE_ANON
 // Ports of their own for a run beside another session's: BL_PREVIEW_PORT and BL_LIVE_PORT.
 const PREVIEW = Number(process.env.BL_PREVIEW_PORT ?? 4183);
 const LIVE = Number(process.env.BL_LIVE_PORT ?? 4184);
-const LIVE_SPECS = /(^|[\\/])(hosts|signin|accounts)\.spec\.ts$/;
+const LIVE_SPECS = /(^|[\\/])(hosts|signin|accounts|ladders)\.spec\.ts$/;
 /** The steps AC-92 runs in all three engines. */
 const RECURSION = /deep recursion/;
 

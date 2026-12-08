@@ -540,8 +540,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
         const stored = readDraft(storage);
         const mine = stored?.source === editor.value;
         const newer = !mine && stored !== null && stored.owner === draftOwner && ((stored.source !== STARTER_BOT && sha256(stored.source) !== (stored.loaded ?? null)) || (!stored.bot && stored.name !== ''));
-        const keep = unsaved() || (!openBot && botName.value !== '');
         const slot = readAside(storage);
+        // A name typed on the starter is not text that replaces a kept text of the same person (R2.F3-1).
+        const keep = unsaved() || (!openBot && botName.value !== '' && slot?.owner !== draftOwner);
         if (keep && (mine || (!newer && (slot?.owner !== draftOwner || slot.offered === true)))) setAside(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner, loaded: loadedSha });
         putInEditor(STARTER_BOT, null, '', null, STARTER_SHA, mine);
       }

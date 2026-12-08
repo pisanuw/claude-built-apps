@@ -144,9 +144,20 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
     ladders.replaceChildren(el('ul', { class: 'admin-ladder-list' }, ...r.value.map(ladderItem)));
   }
 
-  function ladderItem(l: AdminLadder): HTMLElement {
+  const summaryOf = (l: AdminLadder) => {
     const kind = l.kind === 'public' ? `public, ${l.track === 'agent' ? 'agent' : 'human'} track` : `class ladder of ${l.teacher ?? '(no display name)'}`;
     const last = l.lastRound ? `Last round: ${l.lastStatus}, ${l.lastDone} of ${l.lastTotal} matches, started ${when(l.lastStartedAt)}${l.lastNote ? `. Note: ${l.lastNote}` : ''}.` : 'No round yet.';
+    return `${kind}; ${l.entries} ${l.entries === 1 ? 'entry' : 'entries'}. ${last}`;
+  };
+
+  function ladderItem(l: AdminLadder): HTMLElement {
+    const summary = el('p', { class: 'ladder-summary' }, summaryOf(l));
+    /** After a round ends: the ladder's line read again, in place, so the progress line stays. */
+    const refresh = () =>
+      void store.adminLadders().then((r) => {
+        const now = r.ok ? r.value.find((x) => x.id === l.id) : undefined;
+        if (ctx.live() && now) summary.textContent = summaryOf(now);
+      });
     const progress = el('p', { class: 'round-progress', role: 'status' });
     const run = el('button', { type: 'button', class: 'run-round' }, 'Run round now');
     run.addEventListener('click', () => {
@@ -159,7 +170,10 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
           run.disabled = false;
           return void (progress.textContent = r.message);
         }
-        follow(r.value, progress, () => (run.disabled = false));
+        follow(r.value, progress, () => {
+          run.disabled = false;
+          refresh();
+        });
       });
     });
     const entries = el('div', { class: 'admin-entries' });
@@ -169,7 +183,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
       const ladder = l.kind === 'public' ? ({ kind: 'public', track: l.track ?? 'human' } as const) : ({ kind: 'class', id: l.id } as const);
       void loadStandings(entries, ctx, ladder, { ladderId: l.id, agent: l.track === 'agent', extraHeading: 'Moderation', extra: (s) => entryMod(s) });
     });
-    return el('li', { class: 'admin-ladder', 'data-ladder': l.id }, el('h4', {}, l.name), el('p', {}, `${kind}; ${l.entries} ${l.entries === 1 ? 'entry' : 'entries'}. ${last}`), el('div', { class: 'bot-row' }, run, show), progress, entries);
+    return el('li', { class: 'admin-ladder', 'data-ladder': l.id }, el('h4', {}, l.name), summary, el('div', { class: 'bot-row' }, run, show), progress, entries);
   }
 
   function entryMod(s: Standing): HTMLElement | null {
@@ -190,11 +204,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
     show(p);
     const tick = () => {
       if (!ctx.live()) return;
-      if (!['queued', 'running'].includes(p.status)) {
-        ended();
-        void loadLadders();
-        return;
-      }
+      if (!['queued', 'running'].includes(p.status)) return ended();
       later(() => {
         if (!ctx.live() || !ctx.hub) return;
         void ctx.hub.progress(p.id).then((r) => {
