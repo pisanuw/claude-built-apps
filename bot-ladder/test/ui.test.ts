@@ -325,7 +325,8 @@ describe('AC-9, AC-11 to AC-13: the home page', () => {
     expect(STARTER_BOT).toMatch(/function onTick\(view, api\)/);
     // The owner's directive (2026-12-02): the starter points at what a visitor can reach, and names no file they cannot open.
     expect(STARTER_BOT).not.toMatch(/\w+\.json/);
-    expect(STARTER_BOT.split('\n')[2]).toBe('// The rules page, /docs, comes in a later version; each api call is explained below.');
+    // Since /docs is live (Manager's minor (d) of acceptance/m6a.md), the starter points at it.
+    expect(STARTER_BOT.split('\n')[2]).toBe('// The Docs page (/docs) has the rules and the whole API; each api call is also explained below.');
     // Every api call is explained in the comment just above it (or beside it, for the ideas at the end).
     const lines = STARTER_BOT.split('\n');
     for (const name of ['move', 'attack', 'attackMove', 'mine', 'build', 'train', 'random', 'log']) {
@@ -764,16 +765,25 @@ describe('AC-19: the viewer by keyboard, and its live region', () => {
     key('Home');
     v.play();
     c.frame(0);
-    c.frame(100); // tick 1: the first line while playing is said at once
-    const first = v.live.textContent;
-    expect(first).toMatch(/^Tick 1 of /);
+    c.frame(100); // tick 1: tick 0 was just said, so the first line while playing waits its second
+    expect(v.currentTick).toBe(1);
+    expect(v.live.textContent).toMatch(/^Tick 0 of /);
     c.frame(500); // ticks later, under a second: not said again
     expect(v.currentTick).toBeGreaterThan(1);
-    expect(v.live.textContent).toBe(first);
-    c.frame(1200); // a second after the last line
+    expect(v.live.textContent).toMatch(/^Tick 0 of /);
+    c.frame(1200); // a second after play started
     expect(v.live.textContent).toMatch(new RegExp(`^Tick ${v.currentTick} of `));
+    const said = v.currentTick;
+    c.frame(1500); // ticks on, not yet said
+    expect(v.currentTick).toBeGreaterThan(said);
+    expect(v.live.textContent).toMatch(new RegExp(`^Tick ${said} of `));
+    // A pause says the tick it stopped on, also one not said yet (R6a.1-4 (2)).
     v.pause();
     expect(v.live.textContent).toMatch(new RegExp(`^Tick ${v.currentTick} of `));
+    expect(v.currentTick).not.toBe(said);
+    // Back to "nothing run yet": the region is emptied.
+    v.setEmpty();
+    expect(v.live.textContent).toBe('');
   });
 
   it('a one-word count is singular, and the region is empty before a replay', () => {
@@ -784,5 +794,57 @@ describe('AC-19: the viewer by keyboard, and its live region', () => {
     const s = states(rusherReplay).at(0);
     const one = { ...s, entities: s.entities.filter((e) => e.side === 1 || e.type === 'base').slice(0, 1) };
     expect(tickSummary(one, 10)).toMatch(/^Tick 0 of 10: A has 0 units and 1 building, B has 0 units and 0 buildings$/);
+  });
+});
+
+describe('AC-19 after code review round 1 of m6a (R6a.1-4) and Manager\'s minor (b)', () => {
+  function shown() {
+    const box = document.createElement('div');
+    document.body.append(box);
+    const c = clock();
+    const v = new Viewer(box, { readToken: (t) => LIGHT[t] ?? '', raf: c.raf, cancelRaf: c.cancelRaf });
+    v.show(rusherReplay, states(rusherReplay));
+    const key = (k: string, mods: KeyboardEventInit = {}) => {
+      const ev = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods });
+      v.canvas.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    return { v, c, key };
+  }
+
+  it('leaves keys with Alt, Ctrl or Meta to the browser, and Shift+Space and a held Space do nothing', () => {
+    const { v, key } = shown();
+    key('ArrowRight');
+    for (const mods of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      expect(key('ArrowLeft', mods)).toBe(false);
+      expect(key('Home', mods)).toBe(false);
+      expect(key(' ', mods)).toBe(false);
+    }
+    expect(v.currentTick).toBe(1);
+    expect(key(' ', { shiftKey: true })).toBe(false);
+    expect(v.isPlaying).toBe(false);
+    expect(key(' ')).toBe(true);
+    expect(v.isPlaying).toBe(true);
+    expect(key(' ', { repeat: true })).toBe(false);
+    expect(v.isPlaying).toBe(true);
+    // Shift with an arrow is still a step.
+    v.pause();
+    expect(key('ArrowRight', { shiftKey: true })).toBe(true);
+  });
+
+  it('a restart from the last tick says one line, not two in a moment', () => {
+    const { v, c, key } = shown();
+    key('End');
+    const lines: string[] = [];
+    new MutationObserver(() => lines.push(v.live.textContent ?? '')).observe(v.live, { childList: true, characterData: true, subtree: true });
+    lines.length = 0;
+    key(' ');
+    c.frame(0);
+    c.frame(150);
+    c.frame(300);
+    return Promise.resolve().then(() => {
+      expect(v.currentTick).toBeGreaterThan(0);
+      expect(lines.filter((l) => l !== '')).toEqual([expect.stringMatching(/^Tick 0 of /)]);
+    });
   });
 });

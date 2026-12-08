@@ -76,6 +76,7 @@ export class Viewer {
   /** The polite live region under the canvas (AC-19). */
   readonly live: HTMLElement;
   private liveAt = Number.NEGATIVE_INFINITY;
+  private startQuiet = false;
   private frameNow: number | null = null;
   private vision: Side | null = null;
   private readonly deps: Required<Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelRaf'>> & ViewerDeps;
@@ -182,6 +183,10 @@ export class Viewer {
     if (this.mode !== 'replay' || !this.states) return;
     const t = ev.target as HTMLElement | null;
     if (t && t !== this.canvas && t !== this.root && /^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
+    // A key with Alt, Ctrl or Meta is the browser's (Alt+Left is Back); Shift+Space too, and a held Space does not
+    // toggle again on every repeat (R6a.1-4 (1)).
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if ((ev.key === ' ' || ev.key === 'Spacebar') && (ev.shiftKey || ev.repeat)) return;
     if (ev.key === ' ' || ev.key === 'Spacebar') {
       if (this.playing) this.pause();
       else this.play();
@@ -259,6 +264,9 @@ export class Viewer {
     if (!this.states || this.playing) return;
     if (this.tick >= this.states.last) this.seek(0);
     this.playing = true;
+    // The tick play starts on was just said (by the seek, a step or the pause), so the first line while playing waits
+    // its second like the others: a restart from the end says one line, not two in 30 ms (Manager's minor (b)).
+    this.startQuiet = true;
     this.lastTime = null;
     this.carry = 0;
     this.playBtn.textContent = 'Pause';
@@ -285,6 +293,11 @@ export class Viewer {
   /** The live region's line for the tick shown; while playing, at most once every LIVE_EVERY_MS. */
   private say(now = false): void {
     if (!this.states) return;
+    if (!now && this.playing && this.frameNow !== null && this.startQuiet) {
+      this.startQuiet = false;
+      this.liveAt = this.frameNow;
+      return;
+    }
     if (!now && this.playing && this.frameNow !== null && this.frameNow - this.liveAt < LIVE_EVERY_MS) return;
     this.live.textContent = tickSummary(this.states.at(this.tick), this.states.last);
     if (this.playing && this.frameNow !== null) this.liveAt = this.frameNow;

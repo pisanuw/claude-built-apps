@@ -21,9 +21,10 @@ instructors who want a class project with a scoreboard.
 
 1. Open the page. The editor holds a starter bot that mines and trains
    workers but never fights.
-2. Pick an opponent (Idle, Rusher or Turtler), a map (Open field or
-   Corridor) and a seed (a number that fixes the map's details), and press
-   **Run**.
+2. Pick an opponent, one of the four house bots (Idle, Rusher, Turtler, or
+   Scout and counter), a map (Open field, Corridor or Ore rush) and a seed (a
+   number that fixes what `api.random` returns, so the same seed plays the
+   same match again), and press **Run**.
 3. The match runs in your browser, then the viewer shows it: play and pause,
    one tick back or forward, the scrub bar, and 1x or 4x speed. With the
    viewer focused, Space plays and pauses, the arrow keys step a tick, and
@@ -54,9 +55,10 @@ which runs once with the map, your side and both start positions.
   whole number below `n`, the same in every replay; the only randomness) and
   `api.log(...)` (a line in the bot console).
 
-The page's **Docs** (`/docs`) has the full API, the rules table with every
-number (costs, hit points, ranges, the tick cap) and the answers to the
-questions people ask, all made from the game's own rules file
+The page's **Docs** (`/docs`) has the full API (every field of `view` and
+`info`, and every `api` function), the rules table and every other number
+(costs, hit points, ranges, the tick cap, memory, the log's limits) and the
+answers to the questions people ask, all made from the game's own rules file
 ([`src/core/rules.json`](./src/core/rules.json)).
 
 ## Ladders and classes
@@ -118,9 +120,12 @@ abusive names.
 A bot is code from someone you do not know, so it never runs as normal
 JavaScript in your page or on the server.
 
-- It runs in QuickJS, a small JavaScript interpreter compiled to WebAssembly,
-  inside a Web Worker. It has no way to reach the page, your cookies, the
-  network or the computer: no `fetch`, no timers, no browser or Node objects.
+- It runs in QuickJS, a small JavaScript interpreter compiled to WebAssembly
+  (code the browser runs at near native speed, shut off from the page),
+  inside a Web Worker (a background thread of the page). It has no way to
+  reach the page, your cookies, the network or the computer: no `fetch`, no
+  timers, and none of the objects the browser or Node.js (JavaScript on a
+  server) give a program.
 - **Time:** each tick gets a fixed amount of work, counted by the interpreter
   itself, so it is the same on every computer. A tick that goes over has its
   commands dropped and is counted; a bot that goes over on 100 ticks

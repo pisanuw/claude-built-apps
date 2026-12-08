@@ -1,6 +1,7 @@
 /** Shared test helpers: the Node interpreter, a match between house bots, and a seeded random source. */
 import { houseBot, playMatch, type BotSpec, type MatchOptions, type MatchOutcome, type Replay } from '../src/core/index.ts';
 import { quickjsForNode } from '../src/worker/quickjs-node.ts';
+import { STARTER_BOT } from '../src/ui/starter.ts';
 
 export const factory = quickjsForNode();
 
@@ -36,3 +37,15 @@ export function rng(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+/**
+ * The starter bot as it was at 1708872, whose replays test/fixtures/*-1708872.json hold (Manager's m3 evidence). Only
+ * its third line, a comment, has changed since (m6a round 2, Manager's minor (d)); the source hash in a replay is of
+ * the bytes, so these tests keep the old line and the fixtures stay as Manager recorded them.
+ */
+export const STARTER_NOW_LINE = '// The Docs page (/docs) has the rules and the whole API; each api call is also explained below.\n';
+export const STARTER_1708872_LINE = '// The rules page, /docs, comes in a later version; each api call is explained below.\n';
+export const STARTER_1708872 = (() => {
+  if (STARTER_BOT.split(STARTER_NOW_LINE).length !== 2) throw new Error('the starter changed again: compare it with 1708872');
+  return STARTER_BOT.replace(STARTER_NOW_LINE, STARTER_1708872_LINE);
+})();

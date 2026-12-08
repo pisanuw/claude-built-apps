@@ -8,6 +8,7 @@ import { API_FUNCTIONS } from '../core/api.ts';
 import { HOUSE_BOTS } from '../core/house/index.ts';
 import { MAP_FILES } from '../core/maps/index.ts';
 import { BUILDING_TYPES, RULES, UNIT_TYPES } from '../core/rules.ts';
+import { ioParagraph } from './bot-io.ts';
 import { el } from './dom.ts';
 import { STARTER_BOT } from './starter.ts';
 
@@ -43,10 +44,8 @@ export function agentFile(): string {
   lines.push('', '### Answers to the usual questions', '');
   for (const [k, v] of Object.entries(r.answers)) lines.push(`- **${k}**: ${v}`);
   lines.push('', '## The bot API', '');
-  lines.push(
-    '`onStart(info)` (optional) runs once with the map size, your side and the rules. `onTick(view, api)` runs every tick. `view` has `tick`, `ore`, `supply`, your own `units` and `buildings` (id, type, x, y, hp, current order), the `enemies` you can see, and `nodes` (seen or remembered).',
-    '',
-  );
+  // What a bot is given: one text with the /docs page (src/ui/bot-io.ts; R6a.1-1).
+  lines.push(ioParagraph(), '', '`api` has:', '');
   for (const f of API_FUNCTIONS) lines.push(`- \`${f.signature}\` (\`${f.name}\`): ${f.doc}`);
   lines.push('', '## The starter bot', '', '```js', STARTER_BOT.trimEnd(), '```', '');
   lines.push('## The replay format', '');

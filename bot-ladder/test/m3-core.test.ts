@@ -9,7 +9,7 @@ import { BotSandbox, createSandbox, HOUSE_BOTS, LIMITS, MAP_FILES, playMatch, RU
 import { SEMANTIC_EXPRESSIONS } from './m3a-semantics.ts';
 import { sha256 } from '../src/core/sha256.ts';
 import { quickjsForNode } from '../src/worker/quickjs-node.ts';
-import { bot, factory, house, replayOf } from './helpers.ts';
+import { bot, factory, house, replayOf, STARTER_1708872 } from './helpers.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
 
 const BEFORE = JSON.parse(fs.readFileSync('test/fixtures/house-replays-before-ac89.json', 'utf8')) as Record<string, string>;
@@ -816,8 +816,8 @@ describe('CR-12, AC-99: an ordinary RegExp on a text is split, replaced and matc
   it('AC-99 (d): each of the ten lines on the starter against the Rusher on Open field: no over-budget tick, and the replay of 1708872', async () => {
     const rusher = HOUSE_BOTS.find((b) => b.key === 'rusher')!;
     for (const row of TEN.rows) {
-      const src = STARTER_BOT.replace(/function onTick\(view, api\) \{\n/, (m) => `${m}${row.code}\n`);
-      expect(src, row.name).not.toBe(STARTER_BOT);
+      const src = STARTER_1708872.replace(/function onTick\(view, api\) \{\n/, (m) => `${m}${row.code}\n`);
+      expect(src, row.name).not.toBe(STARTER_1708872);
       const o = await playMatch(factory, { mapId: 'open-field', seed: 1, keepLogs: false, a: { name: 'My bot', source: src, house: null }, b: { name: rusher.name, source: rusher.source, house: 'rusher' } });
       if (o.kind !== 'replay') throw new Error(`${row.name}: ${JSON.stringify(o)}`);
       expect(o.replay.result.overBudget, row.name).toEqual([0, 0]);
