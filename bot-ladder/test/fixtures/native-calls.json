@@ -1,7 +1,7 @@
 {
  "about": "Every call of code that is not the bootstrap's own JavaScript, from a function of the bootstrap that runs when a bot calls it (src/core/sandbox.ts and bootstrap-arrays.ts, read as a syntax tree by test/bootstrap-scan.ts): each on one group with the reason the value it hands on is charged, or needs no charge (Manager's re-check of AC-89 at a762aee, point 5; D-61). A call on no group fails test/bootstrap-source.test.ts, and so does a listed call that is gone. A site is the names of the functions around it, then its text.",
  "privateRecords": {
-  "why": "Objects of the bootstrap's own that no bot can reach, so a read of their properties when a bot calls is safe: the originals taken before the bot ran (orig), the constants (NF), the call's commands and log lines (out, logs), the descriptors made once with no prototype (D, DD, CD), and two descriptors read once (abMax, sabMax), and the names of the properties of strings a compile is charged for (STRING_PROPS), and the native path's lists (CR-12): the names an ordinary RegExp may not hold as its own (PLAIN_OWN, an array read below its length), the flag getters taken at the top (PLAIN_GETTERS, no prototype), and the bootstrap's own matcher methods (RE_METHODS, read by their own keys).",
+  "why": "Objects of the bootstrap's own that no bot can reach, so a read of their properties when a bot calls is safe: the originals taken before the bot ran (orig), the constants (NF), the call's commands and log lines (out, logs), the descriptors made once with no prototype (D, DD, CD), and two descriptors read once (abMax, sabMax), and the names of the properties of strings a compile is charged for (STRING_PROPS), and the native path's lists (CR-12): the flag getters taken at the top (PLAIN_GETTERS, no prototype), and the bootstrap's own matcher methods (RE_METHODS, read by their own keys).",
   "names": [
    "orig",
    "NF",
@@ -13,7 +13,6 @@
    "sabMax",
    "STRING_PROPS",
    "CD",
-   "PLAIN_OWN",
    "PLAIN_GETTERS",
    "RE_METHODS"
   ]
@@ -87,7 +86,7 @@
   },
   {
    "name": "before",
-   "why": "A native method given only what was charged for, before the call: each text by its length, a search by the text and the needle, a pattern and its flags compiled, bytes allocated or copied and elements converted, a key list or a Map's entries by their number, a Proxy chain by its length. split's list of pieces is charged after, by its length: it calls no bot code. A compile's pattern is charged by its length and by what it builds before it is read (D-66), and so is the pattern a refused compile builds first, so that a bad one throws its own SyntaxError (R3a.F2-4, D-72); the reading's searches for a closing character each start past the last one found, and its cuts are of that charged text, so together they read it once. The ASCII and below-U+0300 checks scan a text charged by its length, with the bootstrap's own expressions.",
+   "why": "A native method given only what was charged for, before the call: each text by its length, a search by the text and the needle, a pattern and its flags compiled, bytes allocated or copied and elements converted, a key list or a Map's entries by their number, a Proxy chain by its length. split's list of pieces is charged after, by its length: it calls no bot code. A compile's pattern is charged by its length and by what it builds before it is read (D-66), and so is the pattern a refused compile builds first, so that a bad one throws its own SyntaxError (R3a.F2-4, D-72); the reading's searches for a closing character each start past the last one found, and its cuts are of that charged text, so together they read it once. The ASCII and below-U+0300 checks scan a text charged by its length, with the bootstrap's own expressions. A pattern's source read for a lookbehind: two searches of a source charged by its length when it was read (D-74). replace and replaceAll with a text pattern and a text replacement without a \"$\" (read for one after its length is charged), when String.prototype and Object.prototype have no Symbol.replace of their own: charged before by the search and by the most the result can grow, and after by the text made; no bot code runs inside (CR-15, AC-100, D-75).",
    "sites": [
     "(anonymous) > (anonymous) > [k] | rapply(f, this, arguments)",
     "(anonymous) > (anonymous) > [k] | rapply(f, this, n === undefined ? [] : [size])",
@@ -149,7 +148,22 @@
     "escape | rapply(sliceS, st.s, [st.i + 3, close])",
     "escape | rapply(indexS, st.s, ['}', st.i + 3])",
     "PrivC | rconstruct(RealRE, [p, f], PrivC)",
-    "natively | rapply(f, R, args)"
+    "natively | rapply(f, T, args)",
+    "stringProps | rapply(indexS, P, ['}', i + 3])",
+    "stringProps | rapply(sliceS, P, [i + 3, close])",
+    "noDollar | rapply(indexS, r, ['$'])",
+    "refWidth | rapply(indexS, src, ['(?<='])",
+    "refWidth | rapply(indexS, src, ['(?<!'])",
+    "nativeReplace | rapply(all ? realReplaceAll : realReplace, s, [p, r])",
+    "namedGroups | rapply(indexS, src, ['(?<', 0])",
+    "namedGroups | rapply(indexS, src, ['(?<', at + 3])",
+    "captureGroups | rapply(indexS, src, ['(', 0])",
+    "captureGroups | rapply(indexS, src, ['(', at + 1])",
+    "dollars | rapply(indexS, r, ['$', 0])",
+    "dollars | rapply(indexS, r, ['$', i + (rapply(codeAt, r, [i + 1]) === 36 ? 2 : 1)])",
+    "namedRefReach | rapply(indexS, r, ['$', 0])",
+    "namedRefReach | rapply(indexS, r, ['$', i + (rapply(codeAt, r, [i + 1]) === 36 ? 2 : 1)])",
+    "namedRefReach | rapply(indexS, r, ['>', i + 2])"
    ]
   },
   {
@@ -200,12 +214,10 @@
   },
   {
    "name": "host",
-   "why": "The runner's own JSON, outside the bot's call: the host's view, and the call's answer, which holds commands of numbers, booleans, null and texts of at most 64 characters (R3a.1-7), at most 200 log lines of 200 characters, and an error's words cut to 300 characters.",
+   "why": "The runner's own JSON, outside the bot's call: the host's view, and the call's answer, written by hand from records with no prototype (TR3a-1, D-95): stringify is given only one primitive at a time (a command's name or argument: a number, a boolean, null or a text of at most 64 characters, R3a.1-7; a log line of at most 200 characters, at most 200 of them; an error's words cut to 300 characters), for which the language reads no toJSON.",
    "sites": [
     "run | parse(json)",
-    "run | stringify([[], logs, logCount > 200])",
-    "run | stringify([failed, logs, logCount > 200, 'E'])",
-    "run | stringify([out, logs, logCount > 200])"
+    "listText | stringify(rec[i])"
    ]
   },
   {
@@ -216,6 +228,7 @@
     "(anonymous) > callable | new TypeErr(Str(typeof f) + ' is not a function')",
     "(anonymous) > concat | new TypeErr('The array would be too long')",
     "(anonymous) > flatten | new TypeErr('The array is too long')",
+    "stale | new TypeErr('the RegExp was compiled during the call')",
     "(anonymous) > reduce | new TypeErr('Reduce of empty array with no initial value')",
     "(anonymous) > reduceRight | new TypeErr('Reduce of empty array with no initial value')",
     "(anonymous) > speciesCreate | new TypeErr('The species of an array is not a constructor')",
@@ -308,13 +321,18 @@
     "builtinExec | rapply(reSticky, R, [])",
     "chainOf | rapply(wmGet, proxyDepth, [v])",
     "compile | rapply(wmDelete, sources, [this])",
+    "compile | rapply(wmDelete, twins, [this])",
+    "stale | rapply(wmDelete, sources, [R])",
+    "stale | rapply(wmDelete, twins, [R])",
+    "natively | rapply(wmGet, twins, [R])",
+    "natively | rapply(wmSet, twins, [R, T])",
     "dateOnly | rapply(codeAt, s, [0])",
     "dateOnly | rapply(codeAt, s, [i])",
     "digit | rapply(codeAt, s, [i])",
     "hasMatcher | rapply(reGlobal, v, [])",
     "isBuffer | rapply(abLen, v, [])",
     "isBuffer | rapply(sabLen, v, [])",
-    "isTyped | rapply(taLength, v, [])",
+    "isTyped | rapply(taTag, v, [])",
     "listStringify > prop | rapply(boolValueOf, x, [])",
     "made | rapply(wmSet, proxyDepth, [p, chainOf(target) + 1])",
     "mostOf | rapply(abMax.get, buf, [])",
@@ -340,6 +358,7 @@
     "flagsOf | rapply(reUnicodeSets, R, [])",
     "sourceInfo | rapply(reUnicode, R, [])",
     "sourceInfo | rapply(reUnicodeSets, R, [])",
+    "sourceInfo | rapply(reHasIndices, R, [])",
     "modifierI | rapply(codeAt, P, [j])",
     "compileCost | rapply(codeAt, P, [i])",
     "compileCost | rapply(codeAt, P, [i + 1])",
@@ -354,7 +373,14 @@
     "escape | rapply(codeAt, st.s, [j])",
     "klass | rapply(codeAt, st.s, [st.i])",
     "[symMatch] | rapply(reGlobal, this, [])",
-    "[symReplace] | rapply(reGlobal, this, [])"
+    "[symReplace] | rapply(reGlobal, this, [])",
+    "stringProps | rapply(codeAt, P, [i])",
+    "stringProps | rapply(codeAt, P, [i + 1])",
+    "stringProps | rapply(codeAt, P, [i + 2])",
+    "namedGroups | rapply(codeAt, src, [at + 3])",
+    "captureGroups | rapply(codeAt, src, [at + 1])",
+    "dollars | rapply(codeAt, r, [i + 1])",
+    "namedRefReach | rapply(codeAt, r, [i + 1])"
    ]
   },
   {
@@ -409,6 +435,7 @@
     "revive | rDelete(val, k)",
     "wrapperValue | gopd(x, 'length')",
     "builtinExec | rapply(rSet, undefined, [R, 'lastIndex', num])",
+    "natively | rapply(rSet, undefined, [R, 'lastIndex', T.lastIndex])",
     "builtinExec | rapply(rSet, undefined, [R, 'lastIndex', old])",
     "fixedProp | defProp(o, k, CD)",
     "protoValue | gd(REP, k)",
@@ -416,17 +443,19 @@
     "ordinaryRE | getProto(R)",
     "ordinaryRE | rIsExt(R)",
     "ordinaryRE | gd(R, 'lastIndex')",
-    "ordinaryRE | gd(R, PLAIN_OWN[i])",
     "ordinaryRE | gd(RegExpW, symSpecies)",
-    "natively | setProto(R, PRIV)",
-    "natively | setProto(R, REP)",
-    "run | setProto(swapped, REP)",
-    "compile | gd(this, 'lastIndex')"
+    "ordinaryRE | gd(OP, 'value')",
+    "ordinaryRE | gd(OP, 'get')",
+    "ordinaryRE | rOwnKeys(R)",
+    "compile | gd(this, 'lastIndex')",
+    "plainTextReplace | getProto(SP)",
+    "plainTextReplace | gd(SP, symReplace)",
+    "plainTextReplace | gd(OP, symReplace)"
    ]
   },
   {
    "name": "make",
-   "why": "One object made: a plain or null-prototype object, a Proxy (a constructor check's Proxy, whose construct trap returns at once), an array of a length with no elements, a Date from a number (a text is parsed by safeParse, charged), a typed array that views a buffer (nothing is copied), a Set or a WeakMap of the bootstrap's own, a String object (its text is not copied), the memory probe of 64 KB.",
+   "why": "One object made: a plain or null-prototype object, a native RegExp's private twin made from it with no flags given (its compiled pattern taken as it is, TR3a-2, D-97), a Proxy (a constructor check's Proxy, whose construct trap returns at once), an array of a length with no elements, a Date from a number (a text is parsed by safeParse, charged), a typed array that views a buffer (nothing is copied), a Set or a WeakMap of the bootstrap's own, a String object (its text is not copied), the memory probe of 64 KB.",
    "sites": [
     "(anonymous) > W | rconstruct(Real, arguments, nt)",
     "(anonymous) > arrayCreate | new ArrayC(n)",
@@ -455,7 +484,15 @@
     "shield | new RealProxy(handler, { get: function (h, name) { var trap = h[name]; if (typeof trap !== 'function') return trap; if (name !== 'ownKeys') return function () { return rapply(trap, h, arguments); }; return function (target) { var copy = listOf(rapply(trap, h, [target])), n = copy.length; charge(n * n / NF.comparisonsPerStep); keysOf(target); return copy; }; } })",
     "toDescriptor | objCreate(null)",
     "toObject | Obj(v)",
-    "refWidth | objCreate(null)"
+    "refWidth | objCreate(null)",
+    "move | objCreate(null)",
+    "attack | objCreate(null)",
+    "attackMove | objCreate(null)",
+    "mine | objCreate(null)",
+    "build | objCreate(null)",
+    "train | objCreate(null)",
+    "run | objCreate(null)",
+    "natively | rconstruct(RealRE, [R], PrivC)"
    ]
   }
  ]

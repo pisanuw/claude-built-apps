@@ -1,0 +1,33 @@
+{
+  "name": "bot-ladder-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Bot Ladder's mount for backend-hub: the page's own sandbox (bot-ladder/src/core) in a worker thread, one match at a time, with the hub's wall-clock rules (AC-40 to AC-48, AC-87).",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && node --disable-warning=ExperimentalWarning --input-type=module -e \"await import('./src/mount.ts'); await import('./src/thread.ts'); console.log('src loads under node type stripping')\"",
+    "test": "vitest run",
+    "coverage": "vitest run --coverage",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src test",
+    "test:image": "vitest run --config vitest.image.config.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@types/node": "^22.10.2",
+    "@vitest/coverage-v8": "^2.1.8",
+    "eslint": "^9.17.0",
+    "globals": "^15.14.0",
+    "typescript": "^5.6.3",
+    "typescript-eslint": "^8.19.0",
+    "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0"
+  }
+}

@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import express, { type Express } from 'express';
 import { createService, type Service } from 'mult-streak';
+import { BOT_LADDER_PREFIX, botLadderStandIn, type BotLadderMount } from './bot-ladder.js';
 import { CAPTURE_PREFIX, captureStandIn, type CaptureMount } from './capture.js';
 import { APP_ORIGIN, CHECKER_PREFIX, standIn, type CheckerMount } from './checker.js';
 import { captureFailed, checkerFailed, guarded } from './guard.js';
@@ -40,6 +41,10 @@ export interface HeavyLock {
   acquire(owner: string): Promise<Acquired>;
   /** Who holds the lock, or null. */
   holder(): string | null;
+  /** When Tagging Doctor was last answered busy (ms since the epoch), or null (Bot Ladder AC-87). */
+  checkerBusyAt(): number | null;
+  /** When the hub started (ms since the epoch): Bot Ladder starts no match for 2 minutes after it (AC-87). */
+  readonly startedAt: number;
 }
 
 export class HeavyJobs implements HeavyLock {
@@ -47,13 +52,45 @@ export class HeavyJobs implements HeavyLock {
   /** `POST`s under /tagging-doctor that the hub has passed on and whose responses have not ended. */
   checkerInFlight = 0;
   private readonly checkerQueue: () => Promise<Queue>;
+  private busyAt: number | null = null;
+  readonly startedAt: number;
+  private readonly now: () => number;
 
-  constructor(queue: () => Promise<Queue> = async () => ({ running: 0, waiting: 0, uploading: 0 })) {
+  constructor(queue: () => Promise<Queue> = async () => ({ running: 0, waiting: 0, uploading: 0 }), now: () => number = Date.now) {
     this.checkerQueue = queue;
+    this.now = now;
+    this.startedAt = now();
   }
 
   holder(): string | null {
     return this.owner;
+  }
+
+  checkerBusyAt(): number | null {
+    return this.busyAt;
+  }
+
+  /**
+   * Records a busy answer to a Tagging Doctor job request: the hub's own while the lock is held, or the checker's own
+   * 429 when its queue is in fact busy (`checkerAnsweredBusyIfQueued`). Bot Ladder waits 65 seconds after it before a
+   * match (AC-87), so the retry the answer asks for, 60 seconds later, finds the lock free.
+   */
+  checkerAnsweredBusy(): void {
+    this.busyAt = this.now();
+  }
+
+  /**
+   * The checker answered a job request 429: a rest only if its queue holds a job, so a 429 for a person's own hourly
+   * limit, with the checker idle, sets none (Bot Ladder R3b.F2-2, D-141). A failed read of the counts sets none.
+   */
+  async checkerAnsweredBusyIfQueued(): Promise<void> {
+    const at = this.now();
+    try {
+      const q = await this.checkerQueue();
+      if (q.running + q.waiting + q.uploading > 0) this.busyAt = at;
+    } catch {
+      // No counts: no rest. The hub's own busy answer during a match still counts.
+    }
   }
 
   async acquire(owner: string): Promise<Acquired> {
@@ -104,6 +141,15 @@ export class HeavyJobs implements HeavyLock {
  * has an empty queue; an answer that is not the checker's health throws,
  * which `acquire` treats as busy.
  */
+/** A Tagging Doctor job request: `/api/jobs` on the parsed path, as the checker routes it (R3b.F2-4). */
+export function jobsPath(url: string | undefined): boolean {
+  try {
+    return new URL(url ?? '/', 'http://hub').pathname === '/api/jobs';
+  } catch {
+    return false;
+  }
+}
+
 export async function checkerQueue(checker: CheckerMount | null): Promise<Queue> {
   if (!checker) return { running: 0, waiting: 0, uploading: 0 };
   const text = await new Promise<string>((resolve, reject) => {
@@ -197,6 +243,13 @@ export const MOUNTS = {
    */
   'heard-as-check': 'mounted',
   /**
+   * Bot Ladder's runner: the page's own sandbox (bot-ladder/src/core) in a worker thread, one match at a time
+   * under the lock for heavy jobs, from bot-ladder-worker/src/mount.ts. Its only route is
+   * /bot-ladder/api/health until milestone 4 adds the round routes; elsewhere a stand-in answers
+   * `sandbox: false`.
+   */
+  'bot-ladder': 'mounted',
+  /**
    * RESERVED for chatwithdigitalme (https://github.com/pisanorg/... , Render
    * service chatwithdigitalme). Not yet moved: its repo is separate. Export an
    * app factory from that project, add it as a file:/git dependency, and mount
@@ -223,6 +276,7 @@ const STANDALONE_URLS: Partial<Record<MountName, string>> = {
 const MOUNT_LINKS: Partial<Record<MountName, string>> = {
   'tagging-doctor': `${CHECKER_PREFIX}/api/health`,
   'heard-as-check': `${CAPTURE_PREFIX}/api/health`,
+  'bot-ladder': `${BOT_LADDER_PREFIX}/api/health`,
 };
 
 export interface HubDeps {
@@ -240,6 +294,11 @@ export interface HubDeps {
   capture?: CaptureMount | null;
   /** The lock for heavy jobs; by default one that reads `checker`'s queue. */
   heavy?: HeavyJobs;
+  /**
+   * Bot Ladder's runner, started by index.ts (loadBotLadder) with `heavy`. Null or absent mounts the stand-in,
+   * which answers `sandbox: false`.
+   */
+  botLadder?: BotLadderMount | null;
 }
 
 export interface Hub {
@@ -314,8 +373,21 @@ export function createHub(deps: HubDeps = {}): Hub {
     // it is answered here and never reaches the checker; otherwise it counts as in flight until its
     // response ends. An OPTIONS preflight, a GET and a DELETE always reach the checker.
     if (req.method === 'POST') {
-      if (heavy.holder() !== null) return checkerBusy(req, res);
+      // Bot Ladder TR3b-3 (D-99): only a job request (POST /api/jobs, on the parsed path as the checker routes it,
+      // R3b.F2-4) counts as a person told to wait, so a POST to any other path under the prefix does not make a round
+      // rest 65 s. Who sends a job request is the checker's sign-in check, after this point, so an anonymous job
+      // request still counts (recorded in DECISIONS.md D-99).
+      const isJobs = jobsPath(req.url);
+      if (heavy.holder() !== null) {
+        if (isJobs) heavy.checkerAnsweredBusy();
+        return checkerBusy(req, res);
+      }
       heavy.track(res);
+      // The checker's 429 is "busy" only when its queue is full; it also answers 429 to a person over their hourly
+      // limit or allowance of cut-short uploads, with nothing busy (R3b.F2-2, D-141). So its own counts decide.
+      res.once('finish', () => {
+        if (isJobs && res.statusCode === 429) void heavy.checkerAnsweredBusyIfQueued();
+      });
     }
     if (checkerHandle) checkerHandle(req, res);
     else standIn(req, res);
@@ -327,6 +399,19 @@ export function createHub(deps: HubDeps = {}): Hub {
   hub.use(CAPTURE_PREFIX, (req, res) => {
     if (captureHandle) captureHandle(req, res);
     else captureStandIn(req, res);
+  });
+
+  // Bot Ladder's mount reads its own requests; it has no route that runs a submitted source (AC-44).
+  const botLadder = deps.botLadder ?? null;
+  hub.use(BOT_LADDER_PREFIX, (req, res) => {
+    if (!botLadder) return botLadderStandIn(req, res);
+    // A rejection from the mount is answered 500 here and logged, never left unhandled: Node would end the hub,
+    // and every app on it (Bot Ladder TR3b-1; R4.1-2 on milestone 4).
+    botLadder.handle(req, res).catch((e: unknown) => {
+      console.error(`bot-ladder: a request failed (${e instanceof Error ? e.message : String(e)})`.slice(0, 300));
+      if (!res.headersSent) res.status(500).json({ error: 'Something went wrong on the hub.' });
+      else if (!res.writableEnded) res.end();
+    });
   });
 
   // Standalone apps live elsewhere on purpose; send visitors to the real home.

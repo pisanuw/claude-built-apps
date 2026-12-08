@@ -18,3 +18,7 @@
 !heard-as-check-worker/src
 !heard-as-check-worker/static
 !heard-as-check/src/core
+!bot-ladder-worker/package.json
+!bot-ladder-worker/package-lock.json
+!bot-ladder-worker/src
+!bot-ladder/src/core

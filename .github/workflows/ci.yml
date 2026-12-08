@@ -2129,6 +2129,44 @@ jobs:
       - name: Build
         run: npm run build
 
+  bot-ladder-worker:
+    name: bot-ladder-worker
+    runs-on: ubuntu-latest
+    # A play that never ends (a thread the runner failed to stop) fails the job here, not at the 6-hour limit.
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: bot-ladder-worker
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            bot-ladder-worker/package-lock.json
+            bot-ladder/package-lock.json
+
+      # The mount runs the page's own src/core, whose QuickJS library is in bot-ladder's node_modules.
+      - name: Install bot-ladder
+        run: npm --prefix ../bot-ladder ci
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test with coverage
+        run: npm run coverage
+
+      - name: Build
+        run: npm run build
+
   heard-as-check:
     name: heard-as-check
     runs-on: ubuntu-latest

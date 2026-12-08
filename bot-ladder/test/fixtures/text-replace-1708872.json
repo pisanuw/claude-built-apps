@@ -1,0 +1,89 @@
+{
+ "about": "AC-100 (a): the starter with each of CR-15's two lines, against Idle, the Rusher and the Turtler on both maps, seed 1: the SHA-256 of each replay at 1708872 (made by the builder's script, the harness of acceptance/m3a/scripts/legal-text.mjs, on a copy of 1708872; D-75).",
+ "rows": [
+  {
+   "line": "q1",
+   "code": "  var q1 = JSON.stringify(view).replaceAll('\"', \"'\"); if (q1.length < 0) api.log(q1);",
+   "opponent": "idle",
+   "map": "open-field",
+   "hash": "c3abb0a2b063bd4af72f6c2210e01858d0ddf8e4d888553def7b2aec9580e6bd"
+  },
+  {
+   "line": "q1",
+   "code": "  var q1 = JSON.stringify(view).replaceAll('\"', \"'\"); if (q1.length < 0) api.log(q1);",
+   "opponent": "idle",
+   "map": "corridor",
+   "hash": "0c204d1f09cb428576fe104a0ae8ae9a61709adf6f57c186d54d33daa5f149ad"
+  },
+  {
+   "line": "q1",
+   "code": "  var q1 = JSON.stringify(view).replaceAll('\"', \"'\"); if (q1.length < 0) api.log(q1);",
+   "opponent": "rusher",
+   "map": "open-field",
+   "hash": "4c5f0e10889401d36eef976d0d4e4022e882493f9ff81cfc804bf8bf72ba1598"
+  },
+  {
+   "line": "q1",
+   "code": "  var q1 = JSON.stringify(view).replaceAll('\"', \"'\"); if (q1.length < 0) api.log(q1);",
+   "opponent": "rusher",
+   "map": "corridor",
+   "hash": "dab6725df5ddbddd27b1ea1403b53aa3bc74ff9100c802084a739aeb838c16f1"
+  },
+  {
+   "line": "q1",
+   "code": "  var q1 = JSON.stringify(view).replaceAll('\"', \"'\"); if (q1.length < 0) api.log(q1);",
+   "opponent": "turtler",
+   "map": "open-field",
+   "hash": "64f0faada3b68f2921550aa28efe93880c49b713aa5ddf9e779e1d5c4200513e"
+  },
+  {
+   "line": "q1",
+   "code": "  var q1 = JSON.stringify(view).replaceAll('\"', \"'\"); if (q1.length < 0) api.log(q1);",
+   "opponent": "turtler",
+   "map": "corridor",
+   "hash": "89e6c442e2669b86674b4d37d138b2f40aaf94d28d5d45e09cc3f732a788f010"
+  },
+  {
+   "line": "q2",
+   "code": "  var q2 = JSON.stringify(view).replace('\"', \"'\"); if (q2.length < 0) api.log(q2);",
+   "opponent": "idle",
+   "map": "open-field",
+   "hash": "e84c56f94f52f5f3e2783e1ab7feacb6ee333160857a8e07965e9ddb9e258f89"
+  },
+  {
+   "line": "q2",
+   "code": "  var q2 = JSON.stringify(view).replace('\"', \"'\"); if (q2.length < 0) api.log(q2);",
+   "opponent": "idle",
+   "map": "corridor",
+   "hash": "5c44236068f0d9d412ac0059a612c087c33af1a6ae156486bbfaf01b0cac6924"
+  },
+  {
+   "line": "q2",
+   "code": "  var q2 = JSON.stringify(view).replace('\"', \"'\"); if (q2.length < 0) api.log(q2);",
+   "opponent": "rusher",
+   "map": "open-field",
+   "hash": "2a8d791549ec8c82a8d328f85e98866aa0b6c883fee3f992ad652ada7028d413"
+  },
+  {
+   "line": "q2",
+   "code": "  var q2 = JSON.stringify(view).replace('\"', \"'\"); if (q2.length < 0) api.log(q2);",
+   "opponent": "rusher",
+   "map": "corridor",
+   "hash": "d26264a45e3ca397313cab43c4d4d65b64a9935402730fcfbf0f0527ad17b58c"
+  },
+  {
+   "line": "q2",
+   "code": "  var q2 = JSON.stringify(view).replace('\"', \"'\"); if (q2.length < 0) api.log(q2);",
+   "opponent": "turtler",
+   "map": "open-field",
+   "hash": "8a1227d95b2a9a55266c21ec334beec8b638241bff0a4f76a6259e81d887ae6f"
+  },
+  {
+   "line": "q2",
+   "code": "  var q2 = JSON.stringify(view).replace('\"', \"'\"); if (q2.length < 0) api.log(q2);",
+   "opponent": "turtler",
+   "map": "corridor",
+   "hash": "546b9155b5073ffc028d4a975f04eb59c92da9b08800ddbc22bf7e07b9074f07"
+  }
+ ]
+}

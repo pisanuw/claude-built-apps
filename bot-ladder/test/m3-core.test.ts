@@ -944,6 +944,9 @@ describe('The owner\'s option 1 (inbox 2026-12-04-bot-ladder-m3a-fix2): the widt
       ['the first row given v by RegExp(re, flags)', A(6100), 'RegExp(/(.{3000})[\\q{aa}a]{12}(?=\\1)c/, "vy")', 1],
       ['a named group: (?<g>.{3000})[\\q{aa}a]{12}(?=\\k<g>)c', A(6100), '/(?<g>.{3000})[\\q{aa}a]{12}(?=\\k<g>)c/vy', 1],
       ['a literal group of 3,000 at the rules\' fuelAtLoad of 20', A(6100), 'new RegExp("(" + "a".repeat(3000) + ")[\\\\q{aa}a]{12}(?=\\\\1)c", "vy")', 1, 20],
+      // R3a.F4-2: v given by compile, on a RegExp whose bounded width was read and cached under u first, so the row
+      // holds only if compile clears the cached facts.
+      ['v given by compile on a RegExp warmed under u', A(6100), '(function () { var r = /(.{3000})\\1/u; r.test(""); r.compile("(.{3000})[\\\\q{aa}a]{12}(?=\\\\1)c", "vy"); return r; })()', 1],
     ];
     for (const [name, text, re, calls, fal] of V_ROWS) {
       it(`${name} ends "fuel" in one call`, async () => {
@@ -987,6 +990,16 @@ describe('The owner\'s option 1 (inbox 2026-12-04-bot-ladder-m3a-fix2): the widt
       expect(plain).toBeLessThan(80);
       expect(plain).toBeGreaterThan(0);
       expect(Math.abs(plain - await callsIn20(`var t = ${view};`, '/(\\p{Nd})\\1/v.test(t)'))).toBeLessThanOrEqual(2);
+    }, 60_000);
+    // R3a.F4-1: the cost in words. On a whole view one call of a v backreference pattern uses more than a tick's
+    // fuel, so the starter with AC-99 (d)'s backreference line plus v forfeits; without v it fits (AC-99 (d)).
+    it('the starter with AC-99 (d)\'s line /(\\d)\\1/ given v forfeits by the 100-tick rule on tick 99 against Idle', async () => {
+      const src = STARTER_BOT.replace(/function onTick\(view, api\) \{\n/, (m) => `${m}  var q = /(\\d)\\1/v.test(JSON.stringify(view));\n`);
+      expect(src).not.toBe(STARTER_BOT);
+      const idle = HOUSE_BOTS.find((b) => b.key === 'idle')!;
+      const o = await playMatch(factory, { mapId: 'open-field', seed: 1, keepLogs: false, a: { name: 'My bot', source: src, house: null }, b: { name: idle.name, source: idle.source, house: 'idle' } });
+      if (o.kind !== 'replay') throw new Error(JSON.stringify(o));
+      expect([o.replay.result.reason, o.replay.result.forfeit, o.replay.result.ticks]).toEqual(['forfeit', 'a', 99]);
     }, 60_000);
     it('the v rows mean what the engine reads (compared with Node)', async () => {
       const code = '[/^[\\q{aa}a]{3}$/v.test("aaaa"), /^[\\q{aa}a]{3}$/v.test("aaaaaaa"), /(a)[\\q{bb}b]\\1/v.test("abba"), /(a)[[\\q{bb}b]--[b]]\\1/v.test("abba"), /(a)[[\\q{bb}b]--[b]]\\1/v.test("aba"), /(\\d)\\1/v.test("x11")]';
