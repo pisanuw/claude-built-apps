@@ -86,11 +86,15 @@ describe('AC-95: one sentence for each reason of the table, from the engine\'s r
     expectDrop('build by a marine', one([['build', marine, 'barracks', 10, 10]], cloneState(withMarine)), 'wrong_type', 'a marine cannot build; only workers build');
     expectDrop('attack by a worker', one([['attack', w, enemy]]), 'wrong_type', 'a worker cannot attack; only marines and brutes attack');
     expectDrop('move by a base', one([['move', base, 1, 1]]), 'wrong_type', 'a base cannot move; only workers, marines and brutes move');
+    // R6b.1-3: attackMove has its own words, not attack's.
+    expectDrop('attackMove by a worker', one([['attackMove', w, 3, 3]]), 'wrong_type', 'a worker cannot attackMove; only marines and brutes do');
     expectDrop('a base trains a brute', one([['train', base, 'brute']]), 'wrong_type', 'a base trains only workers');
     expectDrop('a worker trains', one([['train', w, 'worker']]), 'wrong_type', 'a worker cannot train; bases and barracks train units');
     const site = cloneState(s0);
     const rax = put(site, 0, 'barracks', 9, 9, { built: 3 }).id;
     expectDrop('an unfinished barracks', one([['train', rax, 'marine']], site), 'wrong_type', 'the barracks is not finished yet');
+    // R6b.1-3: a barracks never trains a worker, finished or not, so waiting would not help.
+    expectDrop('an unfinished barracks asked for a worker', one([['train', rax, 'worker']], cloneState(site)), 'wrong_type', 'a barracks trains only marines and brutes');
     const done = cloneState(s0);
     const rax2 = put(done, 0, 'barracks', 9, 9).id;
     done.ore[0] = 1000;
@@ -101,6 +105,9 @@ describe('AC-95: one sentence for each reason of the table, from the engine\'s r
     const fight = cloneState(s0);
     const m2 = put(fight, 0, 'marine', 8, 8).id;
     expectDrop('an enemy it cannot see', one([['attack', m2, enemy]], fight), 'bad_target', `your side cannot see an enemy ${enemy} now`);
+    // R6b.1-3: an attack on your own unit or building is not about sight.
+    expectDrop('an attack on your own worker', one([['attack', m2, w]], cloneState(fight)), 'bad_target', `${w} is one of your own`);
+    expectDrop('an attack on your own base', one([['attack', m2, base]], cloneState(fight)), 'bad_target', `${base} is one of your own`);
     const poor = cloneState(s0);
     poor.ore[0] = 10;
     expectDrop('build without enough ore', one([['build', w, 'barracks', 10, 10]], poor), 'no_ore', `a barracks costs ${RULES.buildings.barracks.cost} ore, more than you have`);

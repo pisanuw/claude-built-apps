@@ -83,6 +83,20 @@ export class SaveFlow {
   private busyEra: number | null = null;
   /** Counts changes of person: an answer that arrives after one is dropped (R2.1-1). */
   private era = 0;
+  /**
+   * Whether Save was pressed signed out in this tab, and its mark not yet taken (R6b.1-1). Only this tab's edits move
+   * the mark to new text: the mark is shared by every tab, and a key typed in another tab is not a Save.
+   */
+  private pressedHere = false;
+
+  get savePressedHere(): boolean {
+    return this.pressedHere;
+  }
+
+  /** The mark was cleared (Reset to starter, New bot): this tab's press is over too. */
+  forgetSavePress(): void {
+    this.pressedHere = false;
+  }
   /** Settles the open display-name form; a change of person settles it with false (R2.1-4). */
   private settleName: ((kept: boolean) => void) | null = null;
   /**
@@ -104,6 +118,7 @@ export class SaveFlow {
   private askSignIn(): void {
     // The mark names the text Save was pressed for: another tab with other text does not take it (RM2.R6-1).
     markPendingSave(this.d.storage, true, Date.now(), sha256(this.d.editor().source));
+    this.pressedHere = true;
     // The template's own buttons, with the Google mark of the branding rules; the label always shows here.
     const google = googleButton(() => this.d.signInWithGoogle());
     const email = emailCodeButton(() => this.d.openEmailCode());
@@ -241,6 +256,8 @@ export class SaveFlow {
    */
   personChanged(): Promise<boolean> | null {
     this.era++;
+    // Whoever takes the mark, a sign-in ends this tab's press; a later edit here moves nothing.
+    this.pressedHere = false;
     this.settleName?.(false);
     this.d.area.replaceChildren();
     // The tab that hears the sign-in with the mark set takes it at once and saves, as at 1708872 (D-65: the Web Lock

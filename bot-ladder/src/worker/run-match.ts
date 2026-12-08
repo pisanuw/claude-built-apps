@@ -57,6 +57,18 @@ class DropLog {
   }
 }
 
+/**
+ * A finished match with its drops in words. Should putting them into words ever throw, the match is kept and the
+ * drops are left out, as for a page that did not ask (R6b.1-5 (4)): a drop list is never worth a lost match.
+ */
+function withDrops(replay: Replay, drops: DropLog): RunResult {
+  try {
+    return { type: 'replay', replay, drops: drops.words(replay) };
+  } catch {
+    return { type: 'replay', replay };
+  }
+}
+
 /** The visitor's bot as named in replays. */
 export const YOUR_BOT = 'Your bot';
 
@@ -102,7 +114,7 @@ export async function runRequest(newModule: QuickJSFactory, req: RunRequest, pos
       ...(drops ? { onDrop: (tick: number, side: Side, raw: unknown, reason: DropReason) => drops.add(tick, side, raw, reason) } : {}),
     });
     if (out.kind === 'load-error') return { type: 'load-error', side: out.side === 0 ? 'a' : 'b', status: out.status, error: out.error };
-    return drops ? { type: 'replay', replay: out.replay, drops: drops.words(out.replay) } : { type: 'replay', replay: out.replay };
+    return drops ? withDrops(out.replay, drops) : { type: 'replay', replay: out.replay };
   } catch (e) {
     return { type: 'failed', message: `The sandbox could not run the match: ${e instanceof Error ? e.message : String(e)}` };
   }

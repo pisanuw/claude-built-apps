@@ -167,10 +167,12 @@ export const DROP_SENTENCES: Readonly<Record<ShownDropReason, (raw: unknown, c: 
     const t = e ? e.type : 'that';
     if (name === 'train') {
       if (!e || isUnitType(e.type)) return `a ${t} cannot train; ${listOf(TRAINERS.map(plural))} train units`;
-      if (!isFinished(e)) return `the ${t} is not finished yet`;
-      return `a ${t} trains only ${listOf(RULES.buildings[e.type as BuildingType].trains.map(plural))}`;
+      const trains: readonly string[] = RULES.buildings[e.type as BuildingType].trains;
+      if (!trains.includes(argAt(raw, 2) as string)) return `a ${t} trains only ${listOf(trains.map(plural))}`;
+      return `the ${t} is not finished yet`;
     }
     if (name === 'move') return `a ${t} cannot move; only ${listOf(MOVERS.map(plural))} move`;
+    if (name === 'attackMove') return `a ${t} cannot attackMove; only ${listOf(COMBAT_TYPES.map(plural))} do`;
     if (name === 'mine') return `a ${t} cannot mine; only workers mine`;
     if (name === 'build') return `a ${t} cannot build; only workers build`;
     return `a ${t} cannot attack; only ${listOf(COMBAT_TYPES.map(plural))} attack`;
@@ -179,7 +181,11 @@ export const DROP_SENTENCES: Readonly<Record<ShownDropReason, (raw: unknown, c: 
     const at = argAt(raw, 0) === 'build' ? 3 : 2;
     return `${shown(argAt(raw, at))}, ${shown(argAt(raw, at + 1))} is outside the map, which is ${c.state.map.width} by ${c.state.map.height} (x and y from 0)`;
   },
-  bad_target: (raw) => (argAt(raw, 0) === 'mine' ? `your side knows no ore node ${shown(argAt(raw, 2))}` : `your side cannot see an enemy ${shown(argAt(raw, 2))} now`),
+  bad_target: (raw, c) => {
+    if (argAt(raw, 0) === 'mine') return `your side knows no ore node ${shown(argAt(raw, 2))}`;
+    if (typeOf(c, argAt(raw, 2))?.side === c.side) return `${shown(argAt(raw, 2))} is one of your own`;
+    return `your side cannot see an enemy ${shown(argAt(raw, 2))} now`;
+  },
   no_ore: (raw) => {
     const type = argAt(raw, 0) === 'build' ? 'barracks' : argAt(raw, 2);
     const cost = type === 'barracks' ? RULES.buildings.barracks.cost : typeof type === 'string' && isUnitType(type) ? RULES.units[type].cost : null;

@@ -6,7 +6,7 @@
   "description": "Bot Ladder: write a JavaScript bot for a tiny real-time strategy game, test it against house bots in the browser, and watch the replay.",
   "license": "MIT",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.6"
   },
   "scripts": {
     "dev": "vite",

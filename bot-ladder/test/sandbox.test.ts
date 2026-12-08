@@ -1176,16 +1176,32 @@ describe('code review, carried to milestone 2', () => {
     });
 
     it('takes time in proportion to the size, from the 64 KB cap to four times it, for the shortest repeated units, and the review\'s source holds no worker', async () => {
-      // No wall-clock limit (R2.3-7 (1)): two sizes are compared. The fastest of five runs is taken, so that one pause
-      // of the host does not decide.
-      const time = (f: () => unknown) => {
-        let best = Infinity;
+      // No wall-clock limit (R2.3-7 (1)): two sizes are compared. Each is timed as the fastest of five runs, the two
+      // sizes taking turns (after one run each to warm up), so a slow spell of a shared host weighs on both. A slow
+      // spell can still last longer than one size's runs (R6b.1-6: 8.8 times once, on CI), so the comparison is made up
+      // to three times and holds if any time holds. That does not loosen the bound: a scan that is quadratic is about
+      // 16 times as slow at four times the size every time, and fails all three.
+      const ratio = (small: () => unknown, large: () => unknown): [number, number] => {
+        small();
+        large();
+        let [a, b] = [Infinity, Infinity];
         for (let i = 0; i < 5; i++) {
-          const t0 = performance.now();
-          f();
-          best = Math.min(best, performance.now() - t0);
+          let t0 = performance.now();
+          small();
+          a = Math.min(a, performance.now() - t0);
+          t0 = performance.now();
+          large();
+          b = Math.min(b, performance.now() - t0);
         }
-        return best;
+        return [a, b];
+      };
+      const timed = (small: () => unknown, large: () => unknown, holds: (a: number, b: number) => boolean): [number, number] => {
+        let last: [number, number] = [0, 0];
+        for (let attempt = 0; attempt < 3; attempt++) {
+          last = ratio(small, large);
+          if (holds(...last)) break;
+        }
+        return last;
       };
       // The six shortest repeated units, and R2.3-5's three whose comments do end (quadratic in the scan of 1708872).
       const ending = (u: string, end: string) => (k: number) => u.repeat(k) + end;
@@ -1199,7 +1215,7 @@ describe('code review, carried to milestone 2', () => {
         // A practice run has no size cap, so the scan is timed beyond the 64 KB of a saved bot too.
         const cap = make(65536);
         const four = make(262144);
-        const [t64, t256] = [time(() => callsImport(cap)), time(() => callsImport(four))];
+        const [t64, t256] = timed(() => callsImport(cap), () => callsImport(four), (a, b) => b < 8 * a + 2);
         // Four times the size: linear time is about four times as long, quadratic sixteen times. Without the memo of
         // the line ends, 'import//' takes about 16 times as long (R2.3-7 (3)).
         expect(t256, unit).toBeLessThan(8 * t64 + 2);
@@ -1213,7 +1229,7 @@ describe('code review, carried to milestone 2', () => {
         if (!loaded.ok) throw new Error(JSON.stringify(loaded));
         loaded.sandbox.dispose();
       };
-      const [t12, t24] = [time(load(12)), time(load(24))];
+      const [t12, t24] = timed(load(12), load(24), (a, b) => b < 4 * a + 5);
       expect(t24).toBeLessThan(4 * t12 + 5);
       expect(callsImport(`import${'/**/'.repeat(40)}(`)).toBe(true);
     });

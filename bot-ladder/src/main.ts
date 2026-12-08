@@ -47,7 +47,8 @@ const hub = hasSupabase()
 
 mountApp(root, {
   runMatch: workerRunner(),
-  mountSignIn: hasSupabase() ? (el) => void mountSignIn(el) : undefined,
+  // The top bar's Google button keeps the route too (R6b.1-2), as the Save prompt's does.
+  mountSignIn: hasSupabase() ? (el) => void mountSignIn(el, { beforeGoogle: () => rememberRoute(tabStore, location.hash) }) : undefined,
   account,
   ladder,
   hub,

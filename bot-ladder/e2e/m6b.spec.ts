@@ -85,6 +85,37 @@ test('AC-16: under the policy, with the footer the deploy adds, a match runs, th
   expect([...refused, ...events]).toEqual([]);
 });
 
+test('R6b.1-7: a page of another origin that frames the app under the policy shows nothing of it; without the policy it would', async ({ page, context, baseURL }) => {
+  const csp = policy();
+  expect(csp).toContain("frame-ancestors 'none'");
+  const OTHER = 'https://framer.example';
+  await context.route(`${OTHER}/**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><title>Other</title><iframe id="f" src="${baseURL}/" width="800" height="600"></iframe>` }));
+  let withPolicy = true;
+  await context.route(`${baseURL}/**`, async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, headers: withPolicy ? { ...r.headers(), 'content-security-policy': csp } : r.headers() });
+  });
+  const appIn = async () => {
+    const f = page.frames().find((x) => x !== page.mainFrame());
+    if (!f) return 0;
+    return f.locator('#bot-source').count().catch(() => 0);
+  };
+  // The control first: with no policy the frame shows the app, so the probe can see it.
+  withPolicy = false;
+  await page.goto(`${OTHER}/`);
+  await expect.poll(appIn, { timeout: 15_000 }).toBe(1);
+  // Under the policy the frame stays blank: the browser refuses to put the app in it.
+  withPolicy = true;
+  await page.goto(`${OTHER}/?again`);
+  await page.waitForTimeout(1500);
+  expect(await appIn()).toBe(0);
+  const f = page.frames().find((x) => x !== page.mainFrame());
+  expect(f?.url() ?? '').not.toBe(`${baseURL}/`);
+  // The app itself, opened directly, still works under the same policy.
+  await page.goto('/');
+  await expect(editor(page)).toBeVisible();
+});
+
 test('AC-96: the tick-3 bot against Idle reads both dropped commands in the console; a bot with no bad command reads none', async ({ page }) => {
   await page.goto('/');
   await runWith(page, TICK3);

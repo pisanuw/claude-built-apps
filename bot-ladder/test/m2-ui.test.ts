@@ -1004,6 +1004,23 @@ describe('code review, milestone 2, round 2', () => {
     expect(app.editor.hasAttribute('aria-invalid')).toBe(false);
   });
 
+  it('R6b.1-5 (7), M13: a practice match asks the worker for its dropped commands (AC-95, AC-96)', async () => {
+    const asked: Parameters<RunMatch>[0][] = [];
+    const { app } = page({ runMatch: (req) => (asked.push(req), { done: runRequest(factory, { type: 'run', ...req }), cancel: () => {} }) });
+    await app.run();
+    expect(asked).toHaveLength(1);
+    expect(asked[0].drops).toBe(true);
+  });
+
+  it('R6b.1-5 (3): the starter is pinned by its hash, so changing it fails here until its old hash is in PAST_STARTER_SHAS', () => {
+    const shipped = '6c4842a3f0bd476b83881baff8cfc1f65261077966d0777509644f6b1a615b7b';
+    const now = sha256(STARTER_BOT);
+    if (now !== shipped) {
+      expect.fail(`STARTER_BOT changed: add the old hash ${shipped} to PAST_STARTER_SHAS (src/ui/starter.ts), then pin the new one, ${now}, here`);
+    }
+    expect(PAST_STARTER_SHAS).not.toContain(now);
+  });
+
   it('R6a.2-4: a stored draft that holds an older release\'s starter untouched is the starter: no question over it, and the kept text comes back', () => {
     expect(PAST_STARTER_SHAS).toContain(sha256(STARTER_1708872));
     expect(PAST_STARTER_SHAS).not.toContain(sha256(STARTER_BOT));
@@ -2059,6 +2076,64 @@ describe('the fix after the diff check: R2.F1-1 to R2.F1-5, and the third fix: R
       expect(status(t2.root), label).toBe('');
       document.body.replaceChildren();
     }
+  });
+
+  it('R6b.1-1: Save in tab 1, one key typed in tab 2 (signed out), then the sign-in, in both orders: tab 1\'s text is saved, and tab 2 saves nothing', async () => {
+    const bots = async () => (await rest.db.query<{ name: string }>(`select name from ${SCHEMA}.bots order by name`)).rows.map((r) => r.name);
+    for (const order of ['tab1-first', 'tab2-first'] as const) {
+      await ann();
+      const shared = memStore();
+      const acc1 = account(null);
+      const t1 = page({ storage: shared, account: acc1.deps, confirm: () => true });
+      const acc2 = account(null);
+      const t2 = page({ storage: shared, account: acc2.deps, confirm: () => true });
+      type(t1.$<HTMLInputElement>('#bot-name'), 'Tab one');
+      type(t1.app.editor, 'function onTick() { /* TAB-ONE */ }');
+      click(t1.$('#save'));
+      expect(status(t1.root), order).toContain(SIGN_IN_TO_SAVE);
+      type(t2.$<HTMLInputElement>('#bot-name'), 'Tab two');
+      type(t2.app.editor, 'function onTick() { /* TAB-TWO */ }');
+      // The mark still names tab 1's text.
+      expect(pendingSave(shared, Date.now(), sha256('function onTick() { /* TAB-ONE */ }')), order).toBe(true);
+      if (order === 'tab1-first') {
+        acc1.as(A);
+        acc2.as(A);
+      } else {
+        acc2.as(A);
+        acc1.as(A);
+      }
+      await vi.waitFor(() => expect(status(t1.root), order).toBe('Saved Tab one, version 1.'));
+      expect(status(t2.root), order).toBe('');
+      expect(await bots(), order).not.toContain('Tab two');
+      expect((await bots()).filter((n) => n === 'Tab one'), order).toHaveLength(1);
+      document.body.replaceChildren();
+    }
+  });
+
+  it('R6b.1-1, with the email link\'s new tab: Save and more typing in tab 1, a key in tab 2, then the link opens tab 3 signed in: only tab 1\'s latest text is saved', async () => {
+    const versions = async () => (await rest.db.query<{ name: string; source: string }>(`select b.name, v.source from ${SCHEMA}.bot_versions v join ${SCHEMA}.bots b on b.id = v.bot_id where b.owner_id is not null order by b.name`)).rows;
+    await ann();
+    const shared = memStore();
+    const acc1 = account(null);
+    const t1 = page({ storage: shared, account: acc1.deps, confirm: () => true });
+    const acc2 = account(null);
+    const t2 = page({ storage: shared, account: acc2.deps, confirm: () => true });
+    type(t1.$<HTMLInputElement>('#bot-name'), 'Tab one');
+    type(t1.app.editor, 'function onTick() { /* FIRST */ }');
+    click(t1.$('#save'));
+    // Tab 1 pressed Save, so its own later typing moves the mark (RM2.R6-1); tab 2's does not (R6b.1-1).
+    type(t1.app.editor, 'function onTick() { /* LATEST */ }');
+    type(t2.$<HTMLInputElement>('#bot-name'), 'Tab two');
+    type(t2.app.editor, 'function onTick() { /* TAB-TWO */ }');
+    expect(pendingSave(shared, Date.now(), sha256('function onTick() { /* LATEST */ }'))).toBe(true);
+    // The emailed link opens a new tab, signed in from its start, and the session reaches the other two.
+    const acc3 = account(A);
+    const t3 = page({ storage: shared, account: acc3.deps, confirm: () => true });
+    acc1.as(A);
+    acc2.as(A);
+    await vi.waitFor(async () => expect(await versions()).toEqual([{ name: 'Tab one', source: 'function onTick() { /* LATEST */ }' }]));
+    expect(status(t2.root)).toBe('');
+    expect(status(t3.root)).not.toContain('Tab two');
   });
 
   it('RM2.R6-1: text changed after Save was pressed signed out is the text saved at the sign-in', async () => {

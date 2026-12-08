@@ -39,7 +39,8 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
-      command: `env ${LIVE_ENV} npx vite build --outDir dist-live && npx vite preview --outDir dist-live --port ${LIVE} --strictPort`,
+      // Its policy file too: e2e/polish.spec.ts puts it on every page of its steps (R6b.1-5 (6)).
+      command: `env ${LIVE_ENV} npx vite build --outDir dist-live && node --experimental-strip-types scripts/csp.ts dist-live && npx vite preview --outDir dist-live --port ${LIVE} --strictPort`,
       url: `http://localhost:${LIVE}`,
       reuseExistingServer: true,
       timeout: 120_000,

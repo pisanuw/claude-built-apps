@@ -859,6 +859,17 @@ describe('a change of person: nothing of A\'s reaches B\'s view', () => {
     expect(adm.$('#admin-link').hidden).toBe(true);
   });
 
+  it('R6b.1-5 (7), M14: the class page says it is loading from the first moment, while the person\'s classes are read', async () => {
+    const real = supabaseLadder(clientFor(null));
+    let release = () => {};
+    const held: LadderStore = { ...real, myClasses: (id) => new Promise((res) => (release = () => void real.myClasses(id).then(res))) };
+    const p = page({ first: ANN, ladder: held });
+    p.go('#/class/2b1f0c3e-0000-4000-8000-0000000000aa');
+    await vi.waitFor(() => expect(p.$('#standings')).not.toBeNull());
+    expect(p.$('#standings p[role="status"]')?.textContent).toBe(LOADING_STANDINGS);
+    release();
+  });
+
   it('an answer for A that arrives after B signed in is dropped', async () => {
     const real = supabaseLadder(clientFor(null));
     const releases: (() => void)[] = [];

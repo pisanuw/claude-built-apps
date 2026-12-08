@@ -21,6 +21,8 @@ describe('AC-16: the page\'s content security policy', () => {
     expect(directive('worker-src')).toEqual(["'self'"]);
     expect(directive('default-src')).toEqual(["'self'"]);
     expect(directive('object-src')).toEqual(["'none'"]);
+    // R6b.1-7.
+    expect(directive('frame-ancestors')).toEqual(["'none'"]);
   });
 
   it('allows the theme\'s head script, the footer\'s style, the sign-in panel\'s style and the two style attributes of Google\'s G, by hash', async () => {

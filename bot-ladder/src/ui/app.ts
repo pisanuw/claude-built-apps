@@ -327,8 +327,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const unsaved = (than: string | null = null) => editor.value !== STARTER_BOT && editor.value !== than && sha256(editor.value) !== loadedSha;
   function edited(): void {
     if (person) draftOwner = person.id;
-    // Text changed after Save was pressed signed out is what gets saved at the sign-in (RM2.R6-1).
-    else if (pendingSave(storage)) retargetPendingSave(storage, sha256(editor.value));
+    // Text changed after Save was pressed signed out is what gets saved at the sign-in (RM2.R6-1), only in the tab
+    // where Save was pressed: another tab's keys do not move the shared mark (R6b.1-1).
+    else if (save?.savePressedHere && pendingSave(storage)) retargetPendingSave(storage, sha256(editor.value));
     keepDraft();
   }
   function showEditing(): void {
@@ -353,11 +354,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     putInEditor(STARTER_BOT, null, '', null, STARTER_SHA);
     clearDraft(storage);
     markPendingSave(storage, false);
+    save?.forgetSavePress();
   });
   newBotBtn.addEventListener('click', () => {
     openBot = null;
     botName.value = '';
     markPendingSave(storage, false);
+    save?.forgetSavePress();
     edited();
     showEditing();
   });

@@ -338,7 +338,7 @@ export function mountBotPage(root: HTMLElement, ctx: PageCtx, ladderId: string, 
     const handle = r ? whoOf(r.handle, r.house) : first ? (first.aBotId === botId ? whoOf(first.aHandle, first.aHouse) : whoOf(first.bHandle, first.bHouse)) : '';
     info.replaceChildren(el('p', {}, `By ${handle}.`));
     if (r) {
-      info.append(el('p', {}, `Version ${r.version}, rating ${Math.round(r.rating)}: ${r.wins} wins, ${r.draws} draws, ${r.losses} losses in ${r.rounds} ${r.rounds === 1 ? 'round' : 'rounds'}. Win rate ${winRate(r)}.`));
+      info.append(el('p', {}, `Version ${r.version}, rating ${Math.round(r.rating)}: ${r.wins} wins, ${r.draws} draws, ${r.losses} losses in ${r.rounds} ${r.rounds === 1 ? 'round' : 'rounds'}. ${r.wins + r.draws + r.losses ? `Win rate ${winRate(r)}` : 'Win rate: no games yet'}.`));
       if (row.agent && r.agentNote) info.append(el('p', { class: 'agent-note' }, 'Note: ', r.agentNote, ' ', el('span', { class: 'badge' }, SELF_DECLARED)));
       if (!r.house && ctx.person) info.append(el('p', {}, el('a', { href: `#/version/${r.versionId}` }, 'Read its source'), ' (if its owner shares it, or you teach this class).'));
     } else info.append(el('p', { class: 'muted' }, 'Not in the standings now (withdrawn or replaced by a newer version). Its past matches stay here.'));

@@ -7,8 +7,8 @@
  * - the interpreter's WebAssembly, from the app's own origin: 'wasm-unsafe-eval' only, never 'unsafe-eval';
  * - Supabase, the platform's analytics and the hub (connect-src), the Turnstile hosts of SPEC section 6, and the
  *   match worker (worker-src 'self').
- * vite.config.ts writes it to dist/_headers, which Netlify serves on every path (the worker's script too, so the
- * worker runs under the same policy).
+ * This script writes it to dist/_headers itself, as the last step of `npm run build` and of Playwright's preview
+ * server; Netlify serves it on every path (the worker's script too, so the worker runs under the same policy).
  */
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -53,6 +53,8 @@ export function contentSecurityPolicy(): string {
     ['object-src', ["'none'"]],
     ['base-uri', ["'self'"]],
     ['form-action', ["'self'"]],
+    // R6b.1-7.
+    ['frame-ancestors', ["'none'"]],
   ];
   return directives.map(([k, v]) => `${k} ${v.join(' ')}`).join('; ');
 }

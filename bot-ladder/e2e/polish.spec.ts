@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test';
 import { PgRest } from '../test/pglite-rest';
 import { house, replayOf } from '../test/helpers';
-import { axe, serious, sideways, smallControls } from './a11y';
+import { axe, brokenWords, serious, sideways, smallControls } from './a11y';
 import { auth, CORS, signIn, USER } from './stubs';
 
 /**
@@ -52,10 +53,33 @@ test.beforeAll(async () => {
 
 type Mode = 'db' | 'hold' | 'fail';
 
+/**
+ * The policy Netlify serves (AC-16), as scripts/csp.ts wrote it beside the live build (playwright.config.ts), put on
+ * every page of these steps, so the signed-in screens, the email panel and the admin panel run under it too
+ * (R6b.1-5 (6)). Every refusal the browser reports fails the step that caused it.
+ */
+function livePolicy(): string {
+  const m = /Content-Security-Policy: (.+)/.exec(readFileSync('dist-live/_headers', 'utf8'));
+  if (!m) throw new Error('dist-live/_headers holds no policy');
+  return m[1].trim();
+}
+const refused: string[] = [];
+test.afterEach(() => {
+  expect(refused.splice(0), 'the content security policy refused something').toEqual([]);
+});
+
 /** The outside services; `mode` says how the Data API answers: the database, never (loading), or a 500 (failing). */
-async function serve(context: BrowserContext, mode: () => Mode): Promise<{ release: () => void }> {
+async function serve(context: BrowserContext, mode: () => Mode, baseURL: string | undefined): Promise<{ release: () => void }> {
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
+  const csp = livePolicy();
+  await context.route(`${baseURL}/**`, async (route: Route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, headers: { ...r.headers(), 'content-security-policy': csp } });
+  });
+  context.on('console', (m) => {
+    if (/content security policy|content-security-policy|refused to/i.test(m.text())) refused.push(m.text());
+  });
   await context.route('https://challenges.cloudflare.com/**', (r) => r.fulfill({ status: 200, body: '', contentType: 'text/javascript' }));
   await context.route('https://backend-hub-wk2e.onrender.com/**', async (route: Route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
@@ -64,6 +88,8 @@ async function serve(context: BrowserContext, mode: () => Mode): Promise<{ relea
   await context.route('https://auth.hintwise.org/**', async (route: Route) => {
     const req = route.request();
     const u = new URL(req.url());
+    // Google's round trip, as it ends: back to the redirect address with a code (R6b.1-2).
+    if (u.pathname === '/auth/v1/authorize') return route.fulfill({ status: 302, headers: { location: `${u.searchParams.get('redirect_to')}?code=probe-code` } });
     if (!u.pathname.startsWith('/rest/v1/')) return auth(route);
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const m = mode();
@@ -80,7 +106,7 @@ async function serve(context: BrowserContext, mode: () => Mode): Promise<{ relea
 
 async function personPage(browser: Browser, baseURL: string | undefined, who: typeof USER | null, mode: () => Mode = () => 'db', o: { theme?: 'light' | 'dark'; width?: number } = {}) {
   const context = await browser.newContext({ baseURL, colorScheme: o.theme ?? 'light', viewport: { width: o.width ?? 1280, height: 900 } });
-  const { release } = await serve(context, mode);
+  const { release } = await serve(context, mode, baseURL);
   const page = await context.newPage();
   const dialogs: string[] = [];
   page.on('dialog', (d) => {
@@ -284,7 +310,9 @@ test('AC-76: at 375 px the editor, viewer, standings, class page and admin panel
         await open();
         const s = await sideways(page);
         const small = await smallControls(page);
-        if (s > 0 || small.length) at[`${who}: ${name}`] = { sideways: s, small };
+        // Manager's re-check of m6b: a table keeps its words whole and scrolls in its own box.
+        const broken = await brokenWords(page);
+        if (s > 0 || small.length || broken.length) at[`${who}: ${name}`] = { sideways: s, small, broken };
       }
     } finally {
       await context.close();
@@ -412,3 +440,20 @@ for (const theme of ['light', 'dark'] as const) {
     }
   });
 }
+
+test('R6b.1-2: the top bar\'s Google button keeps the route across the round trip; from Home nothing is kept', async ({ browser, baseURL }) => {
+  const version = '2b1f0c3e-0000-4000-8000-000000000001';
+  for (const [start, back] of [[`/#/version/${version}`, `#/version/${version}`], ['/#/ladder/agent', '#/ladder/agent'], ['/', '']] as const) {
+    const { page, context } = await personPage(browser, baseURL, null);
+    try {
+      await page.goto(start);
+      await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
+      await Promise.all([page.waitForURL(/\?code=probe-code/), page.getByRole('button', { name: 'Sign in with Google' }).click()]);
+      await expect.poll(() => new URL(page.url()).hash, { timeout: 5000 }).toBe(back);
+      expect(new URL(page.url()).search).toBe('?code=probe-code');
+      expect(await page.evaluate(() => sessionStorage.getItem('bot-ladder.returnRoute'))).toBeNull();
+    } finally {
+      await context.close();
+    }
+  }
+});
