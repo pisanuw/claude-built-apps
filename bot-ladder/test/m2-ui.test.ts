@@ -1989,6 +1989,68 @@ describe('the fix after the diff check: R2.F1-1 to R2.F1-5, and the third fix: R
     }
   });
 
+  it('R2.F3-1 (milestone 5): a name typed on the starter does not replace a kept text that waits, in one tab and in both two-tab orders; a name over an empty slot is still kept', async () => {
+    for (const form of ['one tab', 'tab 1 first', 'tab 2 first'] as const) {
+      await ann();
+      const saved = await account().deps.storeFor(A.id).saveNewBot('Old', 'function onTick() { /* OLD */ }');
+      if (!saved.ok) throw new Error(saved.message);
+      const storage = memStore();
+      storage.setItem(ASIDE_KEY, JSON.stringify({ source: HALF, bot: null, name: 'Half done', owner: A.id }));
+      storage.setItem(DRAFT_KEY, JSON.stringify({ source: 'function onTick() { /* OTHER */ }', bot: null, name: '', owner: A.id }));
+      const acc1 = account(A);
+      // Cancel at the kept text's question: HALF waits, offered (D-57); OK to "Reset to starter".
+      const t1 = page({ storage, account: acc1.deps, confirm: (t) => t !== ASIDE_CONFIRM });
+      expect(JSON.parse(storage.map.get(ASIDE_KEY)!).offered, form).toBe(true);
+      const acc2 = form === 'one tab' ? null : account(A);
+      const t2 = acc2 ? page({ storage, account: acc2.deps }) : null;
+      click(t1.$('#reset-starter'));
+      type(t1.$<HTMLInputElement>('#bot-name'), 'x');
+      if (t2) {
+        t2.go('#/my-bots');
+        await vi.waitFor(() => expect(t2.$('.open-version')).not.toBeNull());
+        click(t2.$('.open-version'));
+        await vi.waitFor(() => expect(t2.app.editor.value).toContain('OLD'));
+      }
+      if (form === 'tab 2 first') acc2?.as(null);
+      acc1.as(null);
+      if (form === 'tab 1 first') acc2?.as(null);
+      expect(storage.map.get(ASIDE_KEY), form).toContain('Half done');
+      document.body.replaceChildren();
+    }
+    // The nearest case the old code got right: with no kept text waiting, a name typed on the starter is kept.
+    await ann();
+    const storage = memStore();
+    const acc = account(A);
+    const one = page({ storage, account: acc.deps });
+    type(one.$<HTMLInputElement>('#bot-name'), 'Only a name');
+    acc.as(null);
+    expect(JSON.parse(storage.map.get(ASIDE_KEY)!).name).toBe('Only a name');
+  });
+
+  it('R2.F2-3 (milestone 5): "Not now" waits while a display name is being saved, and works again after the answer', async () => {
+    await ann();
+    await rest.db.query(`delete from ${SCHEMA}.players where user_id = $1`, [A.id]);
+    const acc = account(A);
+    let release: () => void = () => {};
+    const plain = acc.deps.storeFor;
+    acc.deps.storeFor = (id) => {
+      const s = plain(id);
+      return { ...s, setDisplayName: (h: string) => new Promise((res) => (release = () => void s.setDisplayName(h).then(res))) };
+    };
+    const { $ } = page({ account: acc.deps });
+    type($<HTMLInputElement>('#bot-name'), 'Named later');
+    click($('#save'));
+    await vi.waitFor(() => expect($('#display-name')).not.toBeNull());
+    type($<HTMLInputElement>('#display-name'), 'x');
+    $('.display-name-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(($('#display-name-later') as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await vi.waitFor(() => expect($('#display-name-error').hidden).toBe(false));
+    expect(($('#display-name-later') as HTMLButtonElement).disabled).toBe(false);
+    // The refusal here is the rule's, not the lock's, so no "Save without a display name".
+    expect($('#display-name-skip').hidden).toBe(true);
+  });
+
   it('R2.F2-2: newer unsaved text in a tab whose text is not the stored draft replaces an older kept text left by Cancel, as the line says (Reviewer\'s test, four forms, both orders)', async () => {
     const T2 = 'function onTick() { /* T2-NEWER */ }';
     for (const did of ['reset', 'open', 'save', 'nothing'] as const) {

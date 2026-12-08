@@ -213,3 +213,20 @@ test('AC-29: the first visit follows the device setting, the switch flips at onc
   expect(order).toEqual(['h1', 'nav', 'hw-theme-toggle', 'div']);
   await expect(page.locator('#signin')).toHaveText('Sign-in is off in this preview.');
 });
+
+// AC-98 (CR-11 (a), D-50): R1.F1-1's bot at 150 levels runs far past its fuel on its first tick and forfeits at once.
+const NESTED = `function mk(f) { return { [Symbol.iterator]: function () { return { next: function () { return { value: 1, done: false }; }, return: function () { f(); for (;;) {} } }; } }; }
+function level(n) { if (n === 0) return function () { for (;;) {} }; var inner = level(n - 1); return function () { try { for (var x of mk(inner)) throw 0; } catch (e) {} }; }
+var deep = level(150);
+function onTick(v, api) { deep(); api.move(1, 1, 1); }`;
+
+test('AC-98: a call far past its fuel reads "ran far past its time budget on tick N", never the 100-tick words', async ({ page }) => {
+  await runWith(page, NESTED, 'idle');
+  await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 30_000 });
+  await expect(result(page)).toContainText(/^Your bot ran far past its time budget on tick (\d+) and forfeits\./);
+  const text = (await result(page).textContent()) ?? '';
+  const n = /on tick (\d+) and forfeits/.exec(text)![1];
+  expect(text).toContain(`Your bot ran far past its time budget on tick ${n}. That tick's commands were not used.`);
+  expect(text).not.toContain('used its whole time budget on 100 ticks');
+  expect(text).not.toContain('at 100 it forfeits');
+});

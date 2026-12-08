@@ -1,8 +1,12 @@
 /**
  * The page (SPEC section 4): screen 1, home (the editor with the starter bot, the opponent, map and seed, Run,
  * the replay viewer, the result and the bot console), which works signed out (AC-9); and, signed in, Save, "Save
- * replay" and screen 2, "My bots" (src/ui/account.ts), with a shared version's page beside it. The routes are in
- * the address's hash: `#/my-bots` and `#/version/<id>`; anything else is home.
+ * replay" and screen 2, "My bots" (src/ui/account.ts), with a shared version's page beside it. Milestone 5 adds
+ * the ladder, bot and match pages (src/ui/ladder.ts), the classes (src/ui/classes.ts), the page for coding agents
+ * (src/ui/agent.ts), the privacy note (src/ui/privacy.ts) and the admin panel (src/ui/admin.ts). The routes are in
+ * the address's hash: `#/my-bots`, `#/version/<id>`, `#/ladder`, `#/ladder/agent`, `#/bot/<ladder>/<bot>`,
+ * `#/match/<ladder>/<match>[/<bot>]`, `#/classes`, `#/class/<id>`, `#/agent`, `#/privacy` and `#/admin`; anything else is
+ * home. An address such as `/admin` or `/ladder` (one segment, which the site serves as the page) opens the same.
  */
 import { HOUSE_BOTS } from '../core/house/index.ts';
 import { MAP_FILES } from '../core/maps/index.ts';
@@ -10,9 +14,15 @@ import { resimulate, type Replay } from '../core/replay.ts';
 import { RULES } from '../core/rules.ts';
 import { ASYNC_MEMORY, ASYNC_WORD } from '../core/sandbox.ts';
 import { sha256 } from '../core/sha256.ts';
+import type { Hub, LadderStore } from '../lib/ladder.ts';
 import type { BotStore } from '../lib/store.ts';
 import type { RunResult } from '../worker/protocol.ts';
 import { mountMyBots, mountVersionPage, SaveFlow, type Person } from './account.ts';
+import { mountAdmin } from './admin.ts';
+import { mountAgentPage } from './agent.ts';
+import { mountClassesPage, mountClassPage } from './classes.ts';
+import { mountBotPage, mountLadderPage, mountMatchPage, type PageCtx } from './ladder.ts';
+import { mountPrivacyPage } from './privacy.ts';
 import { BotConsole } from './console.ts';
 import { clearAside, clearDraft, defaultStore, markOffered, markPendingSave, pendingSave, readAside, readDraft, setAside, writeDraft, type KeyStore } from './draft.ts';
 import type { RunHandle, RunMatch } from './runner.ts';
@@ -37,10 +47,16 @@ export interface AppDeps extends Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelR
   /** Browser storage for the draft (AC-15); default localStorage, wrapped. */
   storage?: KeyStore | null;
   confirm?: (text: string) => boolean;
-  /** Saves a file for the visitor (the export, AC-36). */
-  download?: (name: string, text: string) => void;
+  /** Saves a file for the visitor (the export, AC-36; the file for coding agents, AC-71). */
+  download?: (name: string, text: string, type?: string) => void;
   /** The page's address hash and its change event (tests pass their own). */
   location?: { hash: string };
+  /** The ladders (milestone 5), for visitors too; absent in a build without the Supabase values. */
+  ladder?: LadderStore;
+  /** The hub's admin routes ("Run round now", "Authorize the runner"). */
+  hub?: Hub;
+  /** Waits between the admin panel's progress polls (tests pass their own). */
+  later?: (f: () => void, ms: number) => void;
   /**
    * Whether this tab can ask a question now: a browser answers false at once to confirm() from a tab behind
    * (R2.F1-1). Default: the document is visible.
@@ -106,16 +122,32 @@ export function resultLines(replay: Replay): string[] {
       lines.push(
         r.forfeitReason === 'memory'
           ? `${who}: ${loser} ran out of memory (${RULES.memoryLimitBytes / 1048576} MB) on tick ${r.ticks} and forfeits.`
-          : `${who}: ${loser} used its whole time budget on ${RULES.overBudgetForfeitTicks} ticks and forfeits (tick ${r.ticks}).`,
+          : runOn(replay, r.forfeit === 'a' ? 0 : 1)
+            ? `${loser} ran far past its time budget on tick ${r.ticks} and forfeits.`
+            : `${who}: ${loser} used its whole time budget on ${RULES.overBudgetForfeitTicks} ticks and forfeits (tick ${r.ticks}).`,
       );
     }
   }
-  if (r.overBudget[0] > 0) {
+  if (runOn(replay, 0)) {
+    // AC-98 (CR-11 (a), D-50): a call far past its fuel forfeits at once; the 100-tick words are not this forfeit's.
+    const before = r.overBudget[0] - 1;
+    lines.push(`Your bot ran far past its time budget on tick ${r.ticks}. That tick's commands were not used.${before > 0 ? ` Before that it used its whole time budget on ${before} ${before === 1 ? 'tick' : 'ticks'}.` : ''}`);
+  } else if (r.overBudget[0] > 0) {
     const n = r.overBudget[0];
     lines.push(`Bot used its whole time budget on ${n} ${n === 1 ? 'tick' : 'ticks'}${n >= RULES.overBudgetForfeitTicks ? '' : `; at ${RULES.overBudgetForfeitTicks} it forfeits`}. ${n === 1 ? "That tick's" : "Those ticks'"} commands were not used.`);
   }
   if (r.errors[0] > 0) lines.push(`Your bot threw an error on ${r.errors[0]} ${r.errors[0] === 1 ? 'tick' : 'ticks'}; those ticks' commands were not used (see the bot console).`);
   return lines;
+}
+
+/**
+ * A forfeit by fuel at once (D-50): the call ran on far past its fuel, by more than `runOnUnits`, so the bot
+ * forfeited with `forfeitReason: 'fuel'` before it reached `overBudgetForfeitTicks` over-budget ticks (AC-98).
+ */
+export function runOn(replay: Replay, side: 0 | 1): boolean {
+  const r = replay.result;
+  const mine = r.forfeit === (side === 0 ? 'a' : 'b') || r.forfeit === 'both';
+  return r.reason === 'forfeit' && mine && r.forfeitReason === 'fuel' && r.overBudget[side] < RULES.overBudgetForfeitTicks;
 }
 
 /** For a visitor's bot that forfeited for memory and mentions `async`: why, since an async function is never freed (R1.F1-2). */
@@ -139,14 +171,17 @@ export function loadErrorText(r: Extract<RunResult, { type: 'load-error' }>): st
 }
 
 /** Saves a text file through a link (the export, AC-36). */
-export function browserDownload(name: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+export function browserDownload(name: string, text: string, type = 'application/json'): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = el('a', { href: url, download: name });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/** An id in a route. */
+const UUID = '[0-9a-f-]{36}';
 
 export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const storage = deps.storage === undefined ? defaultStore() : deps.storage;
@@ -157,9 +192,15 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const signin = el('div', { id: 'signin', class: 'signin-slot', role: 'region', 'aria-label': 'Account' });
   const nav = el('nav', { class: 'top-nav', 'aria-label': 'Pages' });
   const homeLink = el('a', { href: '#/' }, 'Home');
+  const ladderLink = el('a', { href: '#/ladder', id: 'ladder-link' }, 'Ladder');
+  const classesLink = el('a', { href: '#/classes', id: 'classes-link' }, 'Classes');
   const myBotsLink = el('a', { href: '#/my-bots', id: 'my-bots-link' }, 'My bots');
   myBotsLink.hidden = true;
-  nav.append(homeLink, myBotsLink);
+  classesLink.hidden = true;
+  const adminLink = el('a', { href: '#/admin', id: 'admin-link' }, 'Admin');
+  adminLink.hidden = true;
+  const privacyLink = el('a', { href: '#/privacy', id: 'privacy-link' }, 'Privacy');
+  nav.append(homeLink, ladderLink, classesLink, myBotsLink, adminLink, privacyLink);
   const header = el('header', { class: 'top-bar' }, el('h1', {}, 'Bot Ladder'), nav, el('hw-theme-toggle'), signin);
 
   // ---- Editor -------------------------------------------------------------
@@ -238,6 +279,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   let store: BotStore | null = null;
   /** Counts changes of person: an answer asked for before one is dropped when it arrives (R2.1-1). */
   let epoch = 0;
+  /** Counts the pages shown: an answer for a page that has gone, or for another person, is dropped. */
+  let pageGen = 0;
+  let pageViewer: Viewer | null = null;
 
   // ---- The draft (AC-15) ----------------------------------------------------
   /** The saved bot the editor's text belongs to, or null for a new one. */
@@ -458,6 +502,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       person = p;
       store = p ? account.storeFor(p.id) : null;
       myBotsLink.hidden = !p;
+      classesLink.hidden = !p;
+      adminLink.hidden = true;
+      if (p && deps.ladder) {
+        const asked = epoch;
+        void deps.ladder.isAdmin().then((r) => {
+          if (asked === epoch) adminLink.hidden = !(r.ok && r.value);
+        });
+      }
       keptNote.hidden = true;
       // A person who leaves takes what was on the screen with them: a replay, its result and its console (R2.1-1).
       // What was shown signed out stays for the person who signs in. At the page's first report the person who leaves
@@ -488,8 +540,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
         const stored = readDraft(storage);
         const mine = stored?.source === editor.value;
         const newer = !mine && stored !== null && stored.owner === draftOwner && ((stored.source !== STARTER_BOT && sha256(stored.source) !== (stored.loaded ?? null)) || (!stored.bot && stored.name !== ''));
-        const keep = unsaved() || (!openBot && botName.value !== '');
         const slot = readAside(storage);
+        // A name typed on the starter is not text that replaces a kept text of the same person (R2.F3-1).
+        const keep = unsaved() || (!openBot && botName.value !== '' && slot?.owner !== draftOwner);
         if (keep && (mine || (!newer && (slot?.owner !== draftOwner || slot.offered === true)))) setAside(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner, loaded: loadedSha });
         putInEditor(STARTER_BOT, null, '', null, STARTER_SHA, mine);
       }
@@ -546,12 +599,41 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
 
   // ---- Routes ---------------------------------------------------------------
   function route(): void {
+    pageGen++;
+    pageViewer?.dispose();
+    pageViewer = null;
     const h = loc.hash;
     const version = /^#\/version\/([0-9a-f-]{36})$/.exec(h);
-    if (h === '#/my-bots' || version) {
+    const known = h === '#/my-bots' || version;
+    const page = known ? null : ladderRoute(h);
+    if (known || page) {
       home.hidden = true;
       other.hidden = false;
       viewer.pause();
+    }
+    if (page) {
+      const gen = pageGen;
+      const asked = epoch;
+      const ctx: PageCtx = {
+        ladder: deps.ladder ?? null,
+        person,
+        live: () => gen === pageGen && asked === epoch,
+        viewer: { readToken: deps.readToken, raf: deps.raf, cancelRaf: deps.cancelRaf },
+        ownViewer: (v) => {
+          if (gen === pageGen) pageViewer = v;
+          else v.dispose();
+        },
+      };
+      // On the real address the hash change routes once by itself; a test's location has no listener (R5.1-9 (1)).
+      const go = (hash: string) => {
+        const same = loc.hash === hash;
+        loc.hash = hash;
+        if (deps.location || same) route();
+      };
+      page(other, { ...ctx, confirm: confirmFn, go, hub: deps.hub ?? null, later: deps.later, download: deps.download ?? browserDownload });
+      return;
+    }
+    if (known) {
       // An answer that arrives after a change of person is the last person's: it is dropped (R2.1-1).
       const asked = epoch;
       const still = () => asked === epoch;
@@ -560,6 +642,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       else
         mountMyBots(other, {
           store,
+          ladder: deps.ladder && person ? { store: deps.ladder, userId: person.id } : undefined,
           confirm: confirmFn,
           download: deps.download ?? browserDownload,
           open: (source, bot) => still() && openInEditor(source, bot),
@@ -604,7 +687,31 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     other.replaceChildren();
     home.hidden = false;
   }
-  if (!deps.location) window.addEventListener('hashchange', () => route());
+
+  type PageDeps = PageCtx & { confirm: (t: string) => boolean; go: (hash: string) => void; hub: Hub | null; later?: (f: () => void, ms: number) => void; download: (name: string, text: string, type?: string) => void };
+  /** Milestone 5's pages by their address, or null for another address. */
+  function ladderRoute(h: string): ((root: HTMLElement, d: PageDeps) => void) | null {
+    if (h === '#/ladder' || h === '#/ladder/human') return (r, d) => mountLadderPage(r, d, 'human');
+    if (h === '#/ladder/agent') return (r, d) => mountLadderPage(r, d, 'agent');
+    if (h === '#/classes') return (r, d) => mountClassesPage(r, d);
+    if (h === '#/agent') return (r, d) => mountAgentPage(r, d);
+    if (h === '#/privacy') return (r) => mountPrivacyPage(r);
+    if (h === '#/admin') return (r, d) => mountAdmin(r, d);
+    const two = new RegExp(`^#/bot/(${UUID})/(${UUID})$`).exec(h);
+    if (two) return (r, d) => mountBotPage(r, d, two[1], two[2]);
+    // A match's address may carry a bot of the match (R5.1-5), whose list holds the match also when it is old.
+    const match = new RegExp(`^#/match/(${UUID})/(${UUID})(?:/(${UUID}))?$`).exec(h);
+    if (match) return (r, d) => mountMatchPage(r, d, match[1], match[2], match[3]);
+    const cls = new RegExp(`^#/class/(${UUID})$`).exec(h);
+    if (cls) return (r, d) => mountClassPage(r, d, cls[1]);
+    return null;
+  }
+  if (!deps.location) {
+    // `/admin`, `/ladder`, `/classes`, `/agent` and `/privacy` (served as the page by the site's fallback) open the hash route.
+    const m = /^\/(admin|ladder|classes|agent|privacy)$/.exec(window.location.pathname);
+    if (m && !window.location.hash) history.replaceState(null, '', `/#/${m[1]}`);
+    window.addEventListener('hashchange', () => route());
+  }
   route();
 
   if (deps.mountSignIn) deps.mountSignIn(signin);

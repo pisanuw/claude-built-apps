@@ -18,15 +18,17 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = path.join(HERE, '..', 'supabase', 'migrations');
-const migration = fs
+// Each migration file in its order; each runs once in production (platform.migrations records it).
+const migrationFiles = fs
   .readdirSync(MIGRATIONS)
   .filter((f) => f.endsWith('.sql'))
   .sort()
-  .map((f) => fs.readFileSync(path.join(MIGRATIONS, f), 'utf8'))
-  .join('\n');
+  .map((f) => fs.readFileSync(path.join(MIGRATIONS, f), 'utf8'));
+const migration = migrationFiles.join('\n');
 
 const S = 'app_bot_ladder';
-const TABLES = ['bot_versions', 'bots', 'entries', 'ladder_members', 'ladders', 'matches', 'players', 'replays', 'rounds', 'runner_keys', 'saved_replays', 'visits'];
+// moderation_locks from migration 0002 (CR-7, AC-93).
+const TABLES = ['bot_versions', 'bots', 'entries', 'ladder_members', 'ladders', 'matches', 'moderation_locks', 'players', 'replays', 'rounds', 'runner_keys', 'saved_replays', 'visits'];
 const HUMAN = '00000000-0000-4000-a000-000000000001';
 const AGENT = '00000000-0000-4000-a000-000000000002';
 const HOUSE_VERSION = { idle: '00000000-0000-4000-c000-000000000001', rusher: '00000000-0000-4000-c000-000000000002', turtler: '00000000-0000-4000-c000-000000000003', scout: '00000000-0000-4000-c000-000000000004' };
@@ -121,8 +123,12 @@ async function finish(round: string, results: unknown[], key = KEY) {
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(SUPABASE_STAND_IN);
-  await db.exec(migration);
-  await db.exec(migration);
+  // Each file is applied twice in turn (0001 twice, as AC-25 asks, then 0002 twice, ...): a later file may change
+  // what 0001 made (0003 adds a column to ladder_matches), so 0001 is not run again after it (D-158).
+  for (const file of migrationFiles) {
+    await db.exec(file);
+    await db.exec(file);
+  }
   for (const [id, email] of [[A, 'a@example.com'], [B, 'b@example.com'], [C, 'c@example.com'], [T, 't@example.com'], [ST, 's@example.com'], [ADM, 'admin@example.com']]) {
     await su('insert into auth.users (id, email) values ($1, $2)', [id, email]);
   }
@@ -180,8 +186,11 @@ describe('AC-25: the schema, row level security, the seeds and the grants', () =
     const admin = (await import('../../platform/supabase-admin.mjs' as string)) as { strangerSql: (schema: string, uid: string) => string; queryResult: (r: unknown) => unknown };
     const results = await db.exec(`${admin.strangerSql(S, uid(0xfff))}\ncommit;`);
     const visible = admin.queryResult(results.map((r) => r.rows).flat()) as Record<string, number>;
+    // Since 0004 (CR-27) authenticated has column grants on ladders, not a table grant; since the platform's #57 the
+    // query lists a table with column grants too, so ladders is counted (0 rows). The direct count below says the same.
     expect(Object.keys(visible).sort()).toEqual(['bot_versions', 'bots', 'entries', 'ladder_members', 'ladders', 'players', 'saved_replays', 'visits']);
     for (const [t, n] of Object.entries(visible)) expect(n, t).toBe(0);
+    expect(await as(uid(0xfff), `select count(*)::int as n from ${S}.ladders`)).toEqual([{ n: 0 }]);
     // And there are real rows to hide.
     expect(Number((await su<{ n: string }>(`select count(*) as n from ${S}.bots`))[0].n)).toBeGreaterThan(4);
   });
@@ -198,8 +207,10 @@ describe('AC-25: the schema, row level security, the seeds and the grants', () =
     expect(publicExec).toEqual([]);
     const visitor = ['house_bots', 'ladder_matches', 'match_replay', 'public_ladders', 'public_standings'];
     const keyFns = ['due_ladders_with_key', 'finish_round_with_key', 'record_match_with_key', 'start_round_with_key'];
-    const user = ['bot_source', 'class_members', 'class_standings', 'create_class_ladder', 'delete_class_ladder', 'delete_my_data', 'enter_ladder', 'join_ladder', 'ladder_rounds', 'remove_member', 'rotate_code', 'touch_visit', 'withdraw_entry'];
-    const adminFns = ['admin_hide', 'admin_ladders', 'admin_users', 'is_admin', 'register_runner_key'];
+    // class_join_code from migration 0004 (CR-27).
+    const user = ['bot_source', 'class_join_code', 'class_members', 'class_standings', 'create_class_ladder', 'delete_class_ladder', 'delete_my_data', 'enter_ladder', 'join_ladder', 'ladder_rounds', 'remove_member', 'rotate_code', 'touch_visit', 'withdraw_entry'];
+    // admin_locks and admin_unlock from migration 0002 (CR-7, AC-93).
+    const adminFns = ['admin_hide', 'admin_ladders', 'admin_locks', 'admin_unlock', 'admin_users', 'is_admin', 'register_runner_key'];
     expect(await can('anon')).toEqual([...visitor, ...keyFns].sort());
     expect(await can('authenticated')).toEqual([...visitor, ...user, ...adminFns].sort());
     expect(fns.length).toBeGreaterThan(visitor.length + keyFns.length + user.length + adminFns.length);
@@ -214,7 +225,7 @@ describe('AC-25: the schema, row level security, the seeds and the grants', () =
       );
       expect(p, t).toEqual({ s: false, i: false, u: false, d: false });
     }
-    for (const t of ['rounds', 'matches', 'replays', 'runner_keys']) {
+    for (const t of ['rounds', 'matches', 'replays', 'runner_keys', 'moderation_locks']) {
       expect((await su<{ s: boolean }>(`select has_any_column_privilege('authenticated', $1, 'SELECT') as s`, [`${S}.${t}`]))[0].s, t).toBe(false);
     }
   });
@@ -801,7 +812,8 @@ describe('AC-27: every person\'s row goes with the account', () => {
     );
     for (const f of fks) expect(f.action, `${f.tbl}.${f.cols} -> ${f.ref}`).toBe('c');
     const toUsers = new Set(fks.filter((f) => f.ref === 'auth.users').map((f) => f.tbl.replace(`${S}.`, '')));
-    expect([...toUsers].sort()).toEqual(['bot_versions', 'bots', 'entries', 'ladder_members', 'ladders', 'players', 'saved_replays', 'visits']);
+    // moderation_locks (0002): a handle's lock is keyed by the person's id (AC-93 (a)).
+    expect([...toUsers].sort()).toEqual(['bot_versions', 'bots', 'entries', 'ladder_members', 'ladders', 'moderation_locks', 'players', 'saved_replays', 'visits']);
   });
 
   it("deleting an account leaves no row of the person's, other players' rows unchanged, and the matches that involved their bots gone", async () => {
@@ -839,9 +851,11 @@ describe('the database rejects a stranger at every turn (a change of person)', (
     await as(A, `select ${S}.touch_visit()`);
   });
   it('A signs out and C signs in: nothing of A\'s reaches C', async () => {
-    for (const t of ['players', 'bots', 'bot_versions', 'entries', 'saved_replays', 'visits', 'ladder_members', 'ladders']) {
+    for (const t of ['players', 'bots', 'bot_versions', 'entries', 'saved_replays', 'visits', 'ladder_members']) {
       expect(await as(C, `select * from ${S}.${t}`), t).toEqual([]);
     }
+    // ladders: every column a signed-in person may read (0004, CR-27: not join_code).
+    expect(await as(C, `select id, kind, track, name, owner_id, created_at from ${S}.ladders`)).toEqual([]);
   });
 });
 
