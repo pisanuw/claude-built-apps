@@ -113,7 +113,7 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
     expect(hold.rejected).toEqual([['mine', REASON]]);
   });
 
-  it('AC-59 (M4), R3b.1-6 (3), S3-2: 30 house matches average at most 4 s; 10 worst legal matches within 12 s; no one rejected or voided under any of AC-46\'s rules; the largest tick of any bot, (g)\'s pair included, at most 25 ms of its thread\'s CPU time; at most 100 MB of extra resident memory; the container\'s memory at each release of the lock recorded (S3-2)', async () => {
+  it('AC-59 (M4), R3b.1-6 (3), S3-2: 30 house matches average at most 4 s; 10 worst legal matches within 15 s, read with the sample run alone (CR-24); no one rejected or voided under any of AC-46\'s rules; the largest tick of any bot, (g)\'s pair included, at most 25 ms of its thread\'s CPU time; at most 100 MB of extra resident memory; the container\'s memory at each release of the lock recorded (S3-2)', async () => {
     type M = Line & { end: string; ms: number; result: { winner: string; reason: string; ticks: number; overBudget: number[] }; worst?: { over: number[]; minUnits: number[]; meanFuel: number; ticks: number }; callMs: number[]; longestTickMs: number[]; longestTickCpuMs: number[] | null };
     const { lines, ms } = await runProbe('ac59', { timeoutMs: 1_200_000 });
     show('ac59', lines as Line[], ms);
@@ -136,8 +136,8 @@ describe('Bot Ladder\'s mount in the hub\'s image, at 0.5 CPU and 512 MB', () =>
     const ac89 = of('ac89');
     expect(ac89).toHaveLength(3);
     for (const l of ac89) expect(l, String(l.what)).toMatchObject({ end: 'result', result: { winner: 'b', reason: 'forfeit' } });
-    for (const l of [...worst, ...ac89]) expect(l.ms, String(l.id)).toBeLessThan(12_000);
-    // AC-99 (g)'s pair: held to the backstop and (ii), not to the 12 s.
+    for (const l of [...worst, ...ac89]) expect(l.ms, String(l.id)).toBeLessThan(15_000);
+    // AC-99 (g)'s pair: held to the backstop and (ii), not to the 15 s.
     const g = of('g')[0];
     expect(g).toMatchObject({ end: 'result', result: { ticks: 3000, reason: 'cap', overBudget: [0, 0] } });
     expect(g.ms).toBeLessThan(20_000);
