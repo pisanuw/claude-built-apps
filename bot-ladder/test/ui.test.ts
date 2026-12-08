@@ -812,7 +812,7 @@ describe('AC-19 after code review round 1 of m6a (R6a.1-4) and Manager\'s minor 
     return { v, c, key };
   }
 
-  it('leaves keys with Alt, Ctrl or Meta to the browser, and Shift+Space and a held Space do nothing', () => {
+  it('leaves keys with Alt, Ctrl or Meta and Shift+Space to the browser, and a held Space toggles once and does not scroll', () => {
     const { v, key } = shown();
     key('ArrowRight');
     for (const mods of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
@@ -825,8 +825,13 @@ describe('AC-19 after code review round 1 of m6a (R6a.1-4) and Manager\'s minor 
     expect(v.isPlaying).toBe(false);
     expect(key(' ')).toBe(true);
     expect(v.isPlaying).toBe(true);
-    expect(key(' ', { repeat: true })).toBe(false);
+    // R6a.2-1: a repeat is taken (no page scroll) and changes nothing.
+    expect(key(' ', { repeat: true })).toBe(true);
     expect(v.isPlaying).toBe(true);
+    v.pause();
+    expect(key(' ', { repeat: true })).toBe(true);
+    expect(v.isPlaying).toBe(false);
+    v.play();
     // Shift with an arrow is still a step.
     v.pause();
     expect(key('ArrowRight', { shiftKey: true })).toBe(true);

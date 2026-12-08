@@ -53,3 +53,12 @@ function onTick(view, api) {
   // api.random(n)                           // a whole number from 0 to n - 1, the same every replay
 }
 `;
+
+/**
+ * The SHA-256 of each starter the page shipped before this one (R6a.2-4). A stored draft that still holds one of them
+ * untouched is the starter, not text the visitor typed: at load it becomes the current starter.
+ */
+export const PAST_STARTER_SHAS: readonly string[] = [
+  // Until m6a (f109cd1): "The rules page, /docs, comes in a later version" (D-185).
+  '888c795e2e624ddcdda77f588f44652c53fd140a88539397002410422293dc83',
+];

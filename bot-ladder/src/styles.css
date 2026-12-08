@@ -139,6 +139,8 @@ button.primary { background: var(--accent); color: var(--on-accent); border-colo
 .console { margin: 0; padding-left: 1.5rem; max-height: 12rem; overflow: auto; font: 0.875rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 .console-empty { color: var(--muted); margin: 0; }
 .console .console-error { color: var(--error); }
+/* A dropped command (AC-96): its words say so ("was dropped"); the colour, the map's ore colour, only adds to them. */
+.console .console-drop { color: var(--bl-node); }
 .console .console-note { color: var(--muted); list-style: none; }
 
 /* The sign-in bar and panel in the page's theme: Google's Light or Dark button values as tokens, the panel on
@@ -164,6 +166,7 @@ input[type='text'] { box-sizing: border-box; min-height: 44px; padding: 0.25rem 
 input[readonly] { color: var(--muted); }
 .editing-note, .hint, .muted { color: var(--muted); }
 .editing-note { margin: 0.5rem 0 0; font-size: 0.875rem; overflow-wrap: anywhere; }
+.editor-hint { margin: 0.25rem 0; color: var(--muted); font-size: 0.875rem; }
 .save-area:empty { display: none; }
 .save-status { margin: 0.5rem 0; overflow-wrap: anywhere; }
 .save-error { color: var(--error); font-weight: 600; overflow-wrap: anywhere; }
@@ -216,4 +219,5 @@ table.standings th, table.standings td, table.matches th, table.matches td, tabl
 .docs .rules-table th[scope="row"] { text-align: left; }
 .docs dl dt { font-weight: 600; margin-top: 0.5rem; }
 .docs dl dd { margin: 0.1rem 0 0 1rem; }
+.docs dl.io-nested { margin: 0.25rem 0 0.5rem; }
 .docs-fuel { border-left: 3px solid var(--line); padding-left: 0.75rem; }

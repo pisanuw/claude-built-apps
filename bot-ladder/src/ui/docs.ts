@@ -13,7 +13,7 @@ import SIZES from '../lib/fuel-sizes.json';
 import { INFO_FIELDS, VIEW_FIELDS, type Field } from './bot-io.ts';
 import { el } from './dom.ts';
 
-const cell = (v: unknown) => (v === null || v === undefined ? '-' : Array.isArray(v) ? v.join(', ') || '-' : String(v));
+export const cell = (v: unknown) => (v === null || v === undefined ? '-' : Array.isArray(v) ? v.join(', ') || '-' : String(v));
 
 /** The rules table's columns: every key a unit or a building has in rules.json, in this order, with a plain heading. */
 export const TABLE_COLUMNS: readonly [string, string][] = [
@@ -39,7 +39,7 @@ export const LIMITS_LIST: readonly [string, string][] = [
   ['startOre', 'Ore at the start'],
   ['startWorkers', 'Workers at the start'],
   ['nodeOre', 'Ore in each node'],
-  ['fuelPerTick', 'Fuel units each call of onTick is given'],
+  ['fuelPerTick', 'Fuel units added for each call of onTick (the count carries over)'],
   ['fuelAtLoad', 'Fuel units for loading the source and onStart together'],
   ['overBudgetForfeitTicks', 'Ticks over budget that forfeit a bot'],
   ['memoryLimitBytes', 'Memory a bot may hold, in bytes'],
@@ -95,20 +95,43 @@ export function answerText(text: string): string {
 /** The rules table: one row per unit and building, a cell for every key it has in rules.json (data-key). */
 export function rulesTable(): HTMLElement {
   const body = el('tbody');
+  for (const [t, cells] of tableRows()) body.append(el('tr', { 'data-thing': t }, el('th', { scope: 'row' }, t), ...cells.map((c, i) => el('td', { 'data-key': TABLE_COLUMNS[i][0] }, c))));
+  return el('div', { class: 'table-wrap' }, el('table', { class: 'rules-table' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Thing'), ...TABLE_COLUMNS.map(([, h]) => el('th', { scope: 'col' }, h)))), body));
+}
+
+const sentence = (t: string) => `${t.charAt(0).toUpperCase()}${t.slice(1)}.`;
+
+function fieldList(id: string | null, fields: readonly Field[]): HTMLElement {
+  return el(
+    'dl',
+    id ? { class: 'io-list', id } : { class: 'io-list io-nested' },
+    ...fields.flatMap((f) => [
+      el('dt', { 'data-field': f.name }, el('code', {}, f.name), ...(f.parts ? [' (', ...f.parts.flatMap((p, i) => [...(i ? [', '] : []), el('code', {}, p)]), ')'] : [])),
+      el('dd', {}, sentence(f.doc), ...(f.nested ? [fieldList(null, f.nested)] : [])),
+    ]),
+  );
+}
+
+/** The list above the table, as sentences; the agent file has the same (R6a.2-3). */
+export function numberLines(): string[] {
+  const r = RULES;
+  const f = r.fuelPerTick;
+  return [
+    `Each player starts with a base, ${r.startWorkers} workers and ${r.startOre} ore. Ore nodes hold ${r.nodeOre} ore each.`,
+    `A match lasts at most ${r.tickCap} ticks, with at most ${r.maxUnitsPerPlayer} units a player.`,
+    `Each call of onTick gets between ${f} and ${2 * f} units of fuel (the count carries over from the last call); a bot over its budget on ${r.overBudgetForfeitTicks} ticks forfeits. Loading and onStart together get ${r.fuelAtLoad} units.`,
+    `Memory: ${mb(r.memoryLimitBytes)} a bot; a bot that passes it forfeits.`,
+    `Maps: ${MAP_FILES.map((m) => `${m.name} (${m.width} by ${m.height})`).join(', ')}.`,
+  ];
+}
+
+/** Each unit and building with its value for every column of TABLE_COLUMNS. */
+export function tableRows(): [string, string[]][] {
   const rows: [string, Record<string, unknown>][] = [
     ...UNIT_TYPES.map((t): [string, Record<string, unknown>] => [t, RULES.units[t] as unknown as Record<string, unknown>]),
     ...BUILDING_TYPES.map((t): [string, Record<string, unknown>] => [t, RULES.buildings[t] as unknown as Record<string, unknown>]),
   ];
-  for (const [t, v] of rows) body.append(el('tr', { 'data-thing': t }, el('th', { scope: 'row' }, t), ...TABLE_COLUMNS.map(([k]) => el('td', { 'data-key': k }, cell(v[k])))));
-  return el('div', { class: 'table-wrap' }, el('table', { class: 'rules-table' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Thing'), ...TABLE_COLUMNS.map(([, h]) => el('th', { scope: 'col' }, h)))), body));
-}
-
-function fieldList(id: string, fields: readonly Field[]): HTMLElement {
-  return el(
-    'dl',
-    { class: 'io-list', id },
-    ...fields.flatMap((f) => [el('dt', { 'data-field': f.name }, el('code', {}, f.name), ...(f.parts ? [' (', ...f.parts.flatMap((p, i) => [...(i ? [', '] : []), el('code', {}, p)]), ')'] : [])), el('dd', {}, `${f.doc.charAt(0).toUpperCase()}${f.doc.slice(1)}.`)]),
-  );
+  return rows.map(([t, v]) => [t, TABLE_COLUMNS.map(([k]) => cell(v[k]))]);
 }
 
 /** `#/docs`. */
@@ -120,7 +143,6 @@ export function mountDocsPage(root: HTMLElement): void {
   for (const f of API_FUNCTIONS) api.append(el('dt', {}, el('code', {}, f.signature)), el('dd', {}, f.doc));
   const limits = el('dl', { class: 'limits-list', id: 'docs-limits' });
   for (const [k, label] of LIMITS_LIST) limits.append(el('dt', { 'data-key': k }, label, ' ', el('code', {}, k)), el('dd', {}, topValue(k)));
-  const f = r.fuelPerTick;
   root.replaceChildren(
     el(
       'section',
@@ -135,15 +157,7 @@ export function mountDocsPage(root: HTMLElement): void {
       el('h4', {}, 'api, the orders you can give'),
       api,
       el('h3', { id: 'docs-rules' }, 'The rules'),
-      el(
-        'ul',
-        { id: 'docs-numbers' },
-        el('li', {}, `Each player starts with a base, ${r.startWorkers} workers and ${r.startOre} ore. Ore nodes hold ${r.nodeOre} ore each.`),
-        el('li', {}, `A match lasts at most ${r.tickCap} ticks, with at most ${r.maxUnitsPerPlayer} units a player.`),
-        el('li', {}, `Each call of onTick gets between ${f} and ${2 * f} units of fuel (the count carries over from the last call); a bot over its budget on ${r.overBudgetForfeitTicks} ticks forfeits. Loading and onStart together get ${r.fuelAtLoad} units.`),
-        el('li', {}, `Memory: ${mb(r.memoryLimitBytes)} a bot; a bot that passes it forfeits.`),
-        el('li', {}, `Maps: ${MAP_FILES.map((m) => `${m.name} (${m.width} by ${m.height})`).join(', ')}.`),
-      ),
+      el('ul', { id: 'docs-numbers' }, ...numberLines().map((t) => el('li', {}, t))),
       rulesTable(),
       el('h4', {}, 'Every limit, with its name in the rules file'),
       limits,

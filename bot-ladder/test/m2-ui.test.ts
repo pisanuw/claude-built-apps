@@ -17,9 +17,9 @@ import { LOG_CUT, NOTHING_THIS_TICK } from '../src/ui/console.ts';
 import { ASIDE_KEY, DRAFT_KEY, PENDING_SAVE_KEY, PENDING_SAVE_MS, markPendingSave, pendingSave, type KeyStore } from '../src/ui/draft.ts';
 import { drawList, type DrawItem } from '../src/ui/draw.ts';
 import type { RunMatch } from '../src/ui/runner.ts';
-import { STARTER_BOT } from '../src/ui/starter.ts';
+import { PAST_STARTER_SHAS, STARTER_BOT } from '../src/ui/starter.ts';
 import { runRequest } from '../src/worker/run-match.ts';
-import { bot, factory, house, replayOf } from './helpers.ts';
+import { bot, factory, house, replayOf, STARTER_1708872 } from './helpers.ts';
 import { PgRest, SCHEMA, tokenFor } from './pglite-rest.ts';
 
 beforeAll(() => {
@@ -966,6 +966,36 @@ describe('code review, milestone 2, round 2', () => {
     expect(app.editor.value).toBe(STARTER_BOT);
     expect($('#editor-error').hidden).toBe(true);
     expect(app.editor.hasAttribute('aria-invalid')).toBe(false);
+  });
+
+  it('R6a.2-4: a stored draft that holds an older release\'s starter untouched is the starter: no question over it, and the kept text comes back', () => {
+    expect(PAST_STARTER_SHAS).toContain(sha256(STARTER_1708872));
+    expect(PAST_STARTER_SHAS).not.toContain(sha256(STARTER_BOT));
+    const kept = 'function onTick() { /* ANN-KEPT */ }';
+    for (const starter of [STARTER_BOT, STARTER_1708872]) {
+      const storage = memStore();
+      // As a sign-out leaves them: the person's text set aside, the starter in the draft with its hash as loaded.
+      storage.setItem(ASIDE_KEY, JSON.stringify({ source: kept, bot: null, name: '', owner: A.id, loaded: null }));
+      storage.setItem(DRAFT_KEY, JSON.stringify({ source: starter, bot: null, name: '', owner: null, loaded: sha256(starter) }));
+      const asked: string[] = [];
+      const acc = account();
+      const { app } = page({ storage, account: acc.deps, confirm: (t) => (asked.push(t), true) });
+      expect(app.editor.value, 'the current starter at load').toBe(STARTER_BOT);
+      expect(JSON.parse(storage.map.get(DRAFT_KEY)!).source).toBe(STARTER_BOT);
+      acc.as(A);
+      expect(asked).toEqual([]);
+      expect(app.editor.value).toBe(kept);
+    }
+    // An old starter set aside (a sign-out over it) is nothing to put back: it is dropped at load.
+    const storage = memStore();
+    storage.setItem(ASIDE_KEY, JSON.stringify({ source: STARTER_1708872, bot: null, name: '', owner: A.id, loaded: null }));
+    const acc = account();
+    const asked: string[] = [];
+    const { app } = page({ storage, account: acc.deps, confirm: (t) => (asked.push(t), true) });
+    expect(storage.map.has(ASIDE_KEY)).toBe(false);
+    acc.as(A);
+    expect(asked).toEqual([]);
+    expect(app.editor.value).toBe(STARTER_BOT);
   });
 
   it('R2.2-2, R2.F1-1: text set aside while nobody was reported is settled when its owner is back over other text: asked, and Cancel keeps it under the editor', async () => {

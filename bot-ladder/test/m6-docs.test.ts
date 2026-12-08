@@ -8,7 +8,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { API_FUNCTIONS } from '../src/core/api.ts';
-import { newGame } from '../src/core/engine.ts';
+import { newGame, step } from '../src/core/engine.ts';
 import { MAP_FILES } from '../src/core/maps/index.ts';
 import { BUILDING_TYPES, RULES, UNIT_TYPES } from '../src/core/rules.ts';
 import { buildView, startInfo } from '../src/core/view.ts';
@@ -16,8 +16,8 @@ import { about, fuelConstants, fuelLine, measureSize, type FuelKind } from '../s
 import SIZES from '../src/lib/fuel-sizes.json';
 import { agentFile } from '../src/ui/agent.ts';
 import { mountApp } from '../src/ui/app.ts';
-import { fieldText, INFO_FIELDS, ioParagraph, VIEW_FIELDS } from '../src/ui/bot-io.ts';
-import { ANSWER_HEADINGS, answerText, headingOf, LIMITS_LIST, mountDocsPage, TABLE_COLUMNS } from '../src/ui/docs.ts';
+import { fieldText, INFO_FIELDS, ioParagraph, ORDER_TYPES, VIEW_FIELDS } from '../src/ui/bot-io.ts';
+import { ANSWER_HEADINGS, answerText, headingOf, LIMITS_LIST, mountDocsPage, numberLines, TABLE_COLUMNS, tableRows } from '../src/ui/docs.ts';
 import { factory } from './helpers.ts';
 
 afterEach(() => document.body.replaceChildren());
@@ -110,9 +110,9 @@ describe('AC-79: the docs page, the bot API (R6a.1-1)', () => {
   it('names every field of the view onTick gets, from the engine’s own buildView, with the fields of each item', () => {
     const root = docs();
     const { view } = fullView();
-    const listed = [...root.querySelectorAll('#docs-view dt')].map((d) => d.getAttribute('data-field'));
+    const listed = [...root.querySelectorAll('#docs-view > dt')].map((d) => d.getAttribute('data-field'));
     expect(listed).toEqual(Object.keys(view));
-    const parts = (name: string) => [...root.querySelectorAll(`#docs-view dt[data-field="${name}"] code`)].slice(1).map((c) => c.textContent);
+    const parts = (name: string) => [...root.querySelectorAll(`#docs-view > dt[data-field="${name}"] code`)].slice(1).map((c) => c.textContent);
     expect(parts('supply')).toEqual(Object.keys(view.supply));
     for (const list of ['units', 'buildings', 'enemies', 'nodes'] as const) {
       expect(view[list].length, list).toBeGreaterThan(0);
@@ -125,8 +125,8 @@ describe('AC-79: the docs page, the bot API (R6a.1-1)', () => {
   it('names every field of the info onStart gets, from the engine’s own startInfo, with the parts of each', () => {
     const root = docs();
     const { info } = fullView();
-    expect([...root.querySelectorAll('#docs-info dt')].map((d) => d.getAttribute('data-field'))).toEqual(Object.keys(info));
-    const parts = (name: string) => [...root.querySelectorAll(`#docs-info dt[data-field="${name}"] code`)].slice(1).map((c) => c.textContent);
+    expect([...root.querySelectorAll('#docs-info > dt')].map((d) => d.getAttribute('data-field'))).toEqual(Object.keys(info));
+    const parts = (name: string) => [...root.querySelectorAll(`#docs-info > dt[data-field="${name}"] code`)].slice(1).map((c) => c.textContent);
     for (const k of ['map', 'start', 'enemyStart', 'rules'] as const) expect(parts(k), k).toEqual(Object.keys(info[k]));
     expect(parts('side')).toEqual([]);
     expect(root.querySelector('#docs-info')!.previousElementSibling!.textContent).toMatch(/^onStart\(info\)/);
@@ -145,6 +145,51 @@ describe('AC-79: the docs page, the bot API (R6a.1-1)', () => {
     const root = docs();
     expect([...root.querySelectorAll('#docs-api dt')].map((d) => d.textContent)).toEqual(API_FUNCTIONS.map((f) => f.signature));
     expect([...root.querySelectorAll('#docs-api dd')].map((d) => d.textContent)).toEqual(API_FUNCTIONS.map((f) => f.doc));
+  });
+});
+
+describe('m6b: one level further, and the agent file says the same (R6a.2-2, R6a.2-3, Manager\u2019s (e))', () => {
+  it('a unit\u2019s order and a building\u2019s training: every key an order of each kind has, and every order type, from the engine', () => {
+    const s = newGame('open-field', 1);
+    const v0 = buildView(s, 0);
+    const [w1, w2, w3] = v0.units;
+    const base = v0.buildings[0];
+    s.ore[0] = 1000;
+    step(s, [['move', w1.id, 6, 6], ['mine', w2.id, v0.nodes[0].id], ['build', w3.id, 'barracks', 9, 9], ['train', base.id, 'worker']], null);
+    const v = buildView(s, 0);
+    const orders = v.units.map((u) => u.order);
+    const kinds = new Set(orders.map((o) => o.type));
+    expect([...kinds].sort()).toEqual(['build', 'idle', 'mine', 'move']);
+    const root = docs();
+    const order = root.querySelector('#docs-view > dd dt[data-field="order"]')!;
+    const orderParts = [...order.querySelectorAll('code')].slice(1).map((c) => c.textContent);
+    for (const o of orders) for (const k of Object.keys(o)) expect(orderParts, `${o.type}.${k}`).toContain(k);
+    // attack's target, which no state at tick 1 has: the view's own type names it.
+    expect(orderParts).toEqual(['type', 'x', 'y', 'target', 'node']);
+    const orderText = order.nextElementSibling!.textContent!;
+    for (const t of ORDER_TYPES) expect(orderText).toContain(`'${t}'`);
+    expect([...ORDER_TYPES].slice(1).sort()).toEqual(['attack', 'attackMove', 'build', 'mine', 'move']);
+    const training = v.buildings[0].training!;
+    expect(training).not.toBeNull();
+    const tr = root.querySelector('#docs-view > dd dt[data-field="training"]')!;
+    expect([...tr.querySelectorAll('code')].slice(1).map((c) => c.textContent)).toEqual(Object.keys(training));
+    expect(root.textContent).toContain('ticksLeft');
+  });
+
+  it('the limits list says the fuel count carries over; the agent file has the same rules sentences, every column and the plain headings', () => {
+    const root = docs();
+    const fuel = root.querySelector('#docs-limits dt[data-key="fuelPerTick"]')!.textContent!;
+    expect(fuel).toContain('(the count carries over)');
+    const file = agentFile();
+    expect(file).not.toMatch(/\b1 unit of fuel\b/);
+    for (const t of numberLines()) expect(file).toContain(`- ${t}`);
+    expect(file).toContain(`| Thing | ${TABLE_COLUMNS.map(([, h]) => h).join(' | ')} |`);
+    for (const [t, cells] of tableRows()) expect(file).toContain(`| ${t} | ${cells.join(' | ')} |`);
+    for (const k of Object.keys(RULES.answers)) expect(file).toContain(`- **${headingOf(k)}** (\`${k}\`): `);
+    expect(file).toContain(`overBudgetForfeitTicks (${RULES.overBudgetForfeitTicks})`);
+    // The nested fields reach the agent file through the same text.
+    expect(file).toContain('`order` of each item');
+    expect(file).toContain('`ticksLeft`');
   });
 });
 

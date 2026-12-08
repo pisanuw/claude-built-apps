@@ -110,7 +110,8 @@ export class Viewer {
     this.status.append(this.statusText, this.cancelBtn, this.againBtn);
     // Focusable, so the keys of AC-19 work on it; its name says how.
     this.canvas = el('canvas', { class: 'viewer-canvas', role: 'img', tabindex: '0', 'aria-label': 'The replay of the match. Space plays and pauses, the arrows step a tick, Home and End go to the first and last tick.' });
-    this.live = el('p', { class: 'viewer-live', 'aria-live': 'polite' });
+    // role="status" names it for assistive technology and in an accessibility snapshot (AC-75); it is polite.
+    this.live = el('p', { class: 'viewer-live', role: 'status', 'aria-live': 'polite' });
     this.controls = el('div', { class: 'viewer-controls', role: 'group', 'aria-label': 'Replay controls' });
     this.backBtn = el('button', { type: 'button', 'aria-label': 'Step one tick back' }, '◀ 1');
     this.playBtn = el('button', { type: 'button', 'aria-label': 'Play' }, 'Play');
@@ -186,7 +187,12 @@ export class Viewer {
     // A key with Alt, Ctrl or Meta is the browser's (Alt+Left is Back); Shift+Space too, and a held Space does not
     // toggle again on every repeat (R6a.1-4 (1)).
     if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
-    if ((ev.key === ' ' || ev.key === 'Spacebar') && (ev.shiftKey || ev.repeat)) return;
+    if ((ev.key === ' ' || ev.key === 'Spacebar') && ev.shiftKey) return;
+    // A held Space toggles once; its repeats are still the viewer's, so the page does not scroll on each (R6a.2-1).
+    if ((ev.key === ' ' || ev.key === 'Spacebar') && ev.repeat) {
+      ev.preventDefault();
+      return;
+    }
     if (ev.key === ' ' || ev.key === 'Spacebar') {
       if (this.playing) this.pause();
       else this.play();
