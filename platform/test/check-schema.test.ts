@@ -39,6 +39,33 @@ describe('schema check SQL', () => {
   it('quotes the schema as a literal', () => {
     expect(schemaFactsSql("a'b")).toContain("'a''b'");
   });
+
+  // has_table_privilege is false for a role that holds only column-level
+  // grants (e.g. bot-ladder's `grant select (id, kind, ...) on ladders to
+  // authenticated`); has_any_column_privilege is true for a grant on the whole
+  // table or on any one column.
+  it('counts an anon grant on any column for SELECT, INSERT and UPDATE, and on the table for DELETE', () => {
+    const q = schemaFactsSql('app_x');
+    const anon = q.slice(q.indexOf('(has_'), q.indexOf(' as anon_access')).replace(/\s+/g, ' ');
+    expect(anon).toBe(
+      "(has_any_column_privilege('anon', c.oid, 'SELECT') or has_any_column_privilege('anon', c.oid, 'INSERT')"
+      + " or has_any_column_privilege('anon', c.oid, 'UPDATE') or has_table_privilege('anon', c.oid, 'DELETE'))",
+    );
+  });
+
+  it('counts, as a stranger, every table it can select from, wholly or by some columns', () => {
+    const q = strangerSql('app_x', '00000000-0000-4000-8000-000000000000');
+    expect(q.endsWith("where n.nspname = 'app_x' and c.relkind in ('r', 'p') and has_any_column_privilege('authenticated', c.oid, 'SELECT');")).toBe(true);
+    expect(q).not.toContain('has_table_privilege');
+  });
+
+  // PostgreSQL allows count(*), which names no column, to a role with SELECT
+  // on any one column; a whole-row reference such as count(t) needs them all.
+  it('counts rows with count(*) in both queries, so column-level SELECT is enough', () => {
+    for (const q of [schemaFactsSql('app_x'), strangerSql('app_x', '00000000-0000-4000-8000-000000000000')]) {
+      expect(q).toContain("query_to_xml(format('select count(*) as c from %I.%I', n.nspname, c.relname), false, true, '')");
+    }
+  });
 });
 
 describe('queryResult', () => {
@@ -76,7 +103,7 @@ describe('schemaFindings', () => {
     );
     expect(f.errors).toEqual([
       'app_x.files: row level security is off',
-      'app_x.files: the anon role has table access (share rows through a security definer function instead)',
+      'app_x.files: the anon role has access to the table or some of its columns (share rows through a security definer function instead)',
       'app_x.files: a signed-in stranger sees 2 of 3 row(s)',
       'app_x.share(): security definer without a fixed search_path',
     ]);

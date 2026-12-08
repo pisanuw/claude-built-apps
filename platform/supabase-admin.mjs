@@ -420,8 +420,23 @@ async function waitServed(schema, list, { tries = 12, delayMs = 5000 } = {}) {
 
 // ---- Schema security check -------------------------------------------------
 
-/** SQL expression: the exact row count of table `<alias>.relname` in schema n, run as the current role. */
+/**
+ * SQL expression: the exact row count of table `<alias>.relname` in schema n,
+ * run as the current role. `count(*)` names no column, so PostgreSQL allows it
+ * to a role with SELECT on any one column (execMain.c, ExecCheckOneRelPerms:
+ * "allow the query if we have SELECT on any column of the rel, as per SQL
+ * spec"); `count(t)`, a whole-row reference, would need every column. Keep it
+ * `count(*)`, so a table with only column-level grants is counted too.
+ */
 const ROWS = (alias) => `(xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', n.nspname, ${alias}.relname), false, true, '')))[1]::text::int`;
+
+/**
+ * SQL expression: true when `role` holds `privilege` on table c or on any of
+ * its columns. has_table_privilege alone is false for a role that holds only
+ * column-level grants, such as `grant select (id, name) on t to authenticated`.
+ * SELECT, INSERT, UPDATE and REFERENCES have a column form; DELETE does not.
+ */
+const anyColumn = (role, privilege) => `has_any_column_privilege(${lit(role)}, c.oid, ${lit(privilege)})`;
 
 /** Pure: SQL (run as postgres) describing every table and risky function of `schema`. */
 export function schemaFactsSql(schema) {
@@ -430,8 +445,8 @@ export function schemaFactsSql(schema) {
   'tables', (select coalesce(json_agg(t order by t.name), '[]'::json) from (
     select c.relname as name, c.relrowsecurity as rls,
       (select count(*) from pg_policies p where p.schemaname = n.nspname and p.tablename = c.relname)::int as policies,
-      (has_table_privilege('anon', c.oid, 'SELECT') or has_table_privilege('anon', c.oid, 'INSERT')
-        or has_table_privilege('anon', c.oid, 'UPDATE') or has_table_privilege('anon', c.oid, 'DELETE')) as anon_access,
+      (${anyColumn('anon', 'SELECT')} or ${anyColumn('anon', 'INSERT')}
+        or ${anyColumn('anon', 'UPDATE')} or has_table_privilege('anon', c.oid, 'DELETE')) as anon_access,
       ${ROWS('c')} as rows
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = ${s} and c.relkind in ('r', 'p')) t),
@@ -445,7 +460,9 @@ export function schemaFactsSql(schema) {
 /**
  * Pure: SQL that counts, per table of `schema`, the rows a signed-in user with
  * id `uid` (nobody's real id) can see. SET LOCAL keeps the role and claims to
- * this transaction, which the API ends; nothing is written.
+ * this transaction, which the API ends; nothing is written. Every table the
+ * role can select from, wholly or by some columns, is counted; a table it
+ * cannot read at all is left out, since counting it would fail the query.
  */
 export function strangerSql(schema, uid) {
   const claims = JSON.stringify({ sub: uid, role: 'authenticated' });
@@ -455,7 +472,7 @@ set local request.jwt.claims = ${lit(claims)};
 set local request.jwt.claim.sub = ${lit(uid)};
 select coalesce(json_object_agg(c.relname, ${ROWS('c')}), '{}'::json) as result
 from pg_class c join pg_namespace n on n.oid = c.relnamespace
-where n.nspname = ${lit(schema)} and c.relkind in ('r', 'p') and has_table_privilege('authenticated', c.oid, 'SELECT');`;
+where n.nspname = ${lit(schema)} and c.relkind in ('r', 'p') and ${anyColumn('authenticated', 'SELECT')};`;
 }
 
 /** Pure: the first `result` value anywhere in a query response. */
@@ -494,7 +511,7 @@ export function schemaFindings(schema, facts, visible, lints) {
   for (const t of facts?.tables ?? []) {
     if (!t.rls) errors.push(`${schema}.${t.name}: row level security is off`);
     else if (!t.policies) warnings.push(`${schema}.${t.name}: RLS is on but has no policy, so the app cannot use it`);
-    if (t.anon_access) errors.push(`${schema}.${t.name}: the anon role has table access (share rows through a security definer function instead)`);
+    if (t.anon_access) errors.push(`${schema}.${t.name}: the anon role has access to the table or some of its columns (share rows through a security definer function instead)`);
     const seen = visible?.[t.name];
     const shared = SHARED_TABLES[`${schema}.${t.name}`];
     if (typeof seen === 'number' && seen > 0) {
