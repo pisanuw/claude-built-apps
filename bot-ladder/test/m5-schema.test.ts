@@ -408,7 +408,8 @@ describe('0004 (CR-27): a member reads the ladder but not its join code; the tea
 
   it('a student reads the row\'s other columns, and select join_code is refused, before and after Rotate; the teacher is refused it too, and reads it by the function', async () => {
     expect(await as(STU, `select id, kind, track, name, owner_id from ${S}.ladders where id = $1`, [ladder])).toEqual([{ id: ladder, kind: 'class', track: null, name: 'Code class', owner_id: TEACH }]);
-    for (const who of [STU, TEACH]) {
+    // AC-66: the student, a signed-in stranger and the teacher alike (R5.F2-2).
+    for (const who of [STU, OTHER, TEACH]) {
       expect(await failure(as(who, `select join_code from ${S}.ladders where id = $1`, [ladder]))).toMatch(/permission denied/);
       expect(await failure(as(who, `select * from ${S}.ladders`))).toMatch(/permission denied/);
     }

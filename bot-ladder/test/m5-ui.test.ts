@@ -1702,3 +1702,41 @@ describe('code review round 3 of milestone 5', () => {
     expect(human().querySelector('.ladder-summary')?.textContent).not.toContain('..');
   });
 });
+
+// ---- The one diff check of 3d40c2a..d63dc47 (review-m5-fix2.md) ---------------------------------------------------
+
+describe('the fix check after 0004 joined', () => {
+  it('R5.F2-3: a taught ladder deleted between the two reads is left out of the class list and the export; another failure still fails them', async () => {
+    await handle(TEA, 'Teacher');
+    const kept = await supabaseLadder(clientFor(TEA.id)).createClass('Kept class');
+    const gone = await supabaseLadder(clientFor(TEA.id)).createClass('Gone class');
+    if (!kept.ok || !gone.ok) throw new Error('no ladders');
+    const NEVER = '00000000-0000-4000-8000-00000000dead';
+    let mode: 'gone' | 'error' = 'gone';
+    // The second read meets the ladder as deleted (an id class_join_code does not know), or an error that is not "Not found".
+    const racing: StoreClient = {
+      from: (t) => clientFor(TEA.id).from(t),
+      rpc: (f, a) =>
+        f === 'class_join_code' && (a as { p_ladder?: string })?.p_ladder === gone.value.id
+          ? mode === 'gone'
+            ? clientFor(TEA.id).rpc(f, { p_ladder: NEVER })
+            : clientFor(TEA.id).rpc('no_such_function', {})
+          : clientFor(TEA.id).rpc(f, a),
+    };
+    const list = await supabaseLadder(racing).myClasses(TEA.id);
+    expect(list).toEqual({ ok: true, value: [{ id: kept.value.id, name: 'Kept class', role: 'teacher', joinCode: kept.value.joinCode }] });
+    const exported = await supabaseStore(racing, TEA.id).exportData();
+    if (!exported.ok) throw new Error(exported.message);
+    expect(exported.value.teaching).toEqual([expect.objectContaining({ id: kept.value.id, name: 'Kept class', join_code: kept.value.joinCode })]);
+    mode = 'error';
+    expect((await supabaseLadder(racing).myClasses(TEA.id)).ok).toBe(false);
+    expect((await supabaseStore(racing, TEA.id).exportData()).ok).toBe(false);
+  });
+
+  it('Manager\'s minor: the admin\'s people list is headed for both kinds of person in it', async () => {
+    const p = page({ first: ADM, hub: stubHub() });
+    p.go('#/admin');
+    await vi.waitFor(() => expect(p.$('table.people')).not.toBeNull());
+    expect(p.$$('#other-page h3').map((h) => h.textContent)).toContain('People who signed in or set a display name');
+  });
+});

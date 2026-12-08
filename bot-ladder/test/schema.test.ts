@@ -186,9 +186,9 @@ describe('AC-25: the schema, row level security, the seeds and the grants', () =
     const admin = (await import('../../platform/supabase-admin.mjs' as string)) as { strangerSql: (schema: string, uid: string) => string; queryResult: (r: unknown) => unknown };
     const results = await db.exec(`${admin.strangerSql(S, uid(0xfff))}\ncommit;`);
     const visible = admin.queryResult(results.map((r) => r.rows).flat()) as Record<string, number>;
-    // Since 0004 (CR-27) authenticated has column grants on ladders, not a table grant, so the query (which lists the
-    // tables by has_table_privilege) leaves it out; the stranger's own count of it, through those columns, follows.
-    expect(Object.keys(visible).sort()).toEqual(['bot_versions', 'bots', 'entries', 'ladder_members', 'players', 'saved_replays', 'visits']);
+    // Since 0004 (CR-27) authenticated has column grants on ladders, not a table grant; since the platform's #57 the
+    // query lists a table with column grants too, so ladders is counted (0 rows). The direct count below says the same.
+    expect(Object.keys(visible).sort()).toEqual(['bot_versions', 'bots', 'entries', 'ladder_members', 'ladders', 'players', 'saved_replays', 'visits']);
     for (const [t, n] of Object.entries(visible)) expect(n, t).toBe(0);
     expect(await as(uid(0xfff), `select count(*)::int as n from ${S}.ladders`)).toEqual([{ n: 0 }]);
     // And there are real rows to hide.

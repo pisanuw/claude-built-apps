@@ -327,9 +327,10 @@ export function supabaseStore(client: StoreClient, userId: string): BotStore {
       const v = reads.map((r) => (r.ok ? (r.value ?? []) : [])) as unknown[][];
       // The join code of each ladder one teaches, through the teacher's own function (0004, CR-27).
       const codes = await Promise.all((v[6] as { id: string }[]).map((l) => run<string>(client.rpc('class_join_code', { p_ladder: l.id }))));
-      const noCode = codes.find((c) => !c.ok);
+      // A ladder deleted between the reads answers "Not found" and is left out; any other failure fails the export (R5.F2-3).
+      const noCode = codes.find((c) => !c.ok && c.message !== 'Not found');
       if (noCode && !noCode.ok) return fail(noCode.message);
-      v[6] = (v[6] as { id: string }[]).map((l, i) => ({ ...l, join_code: codes[i].ok ? codes[i].value : null }));
+      v[6] = (v[6] as { id: string }[]).flatMap((l, i) => (codes[i].ok ? [{ ...l, join_code: codes[i].value }] : []));
       return ok({
         app: 'bot-ladder' as const,
         exportedAt: now.toISOString(),

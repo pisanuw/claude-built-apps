@@ -293,10 +293,14 @@ export function supabaseLadder(client: StoreClient): LadderStore {
       if (!ladders.ok) return ladders;
       const taught = (ladders.value ?? []).filter((l) => l.owner_id === userId);
       const codes = await Promise.all(taught.map((l) => rpc<string>('class_join_code', { p_ladder: l.id })));
-      const bad = codes.find((c) => !c.ok);
+      // "Not found" for a ladder taught: it was deleted between the two reads (another tab), so it is left out; any
+      // other failure fails the list (R5.F2-3).
+      const gone = new Set(taught.filter((_l, i) => !codes[i].ok && (codes[i] as { message: string }).message === 'Not found').map((l) => l.id));
+      const bad = codes.find((c) => !c.ok && c.message !== 'Not found');
       if (bad && !bad.ok) return bad;
-      const code = new Map(taught.map((l, i) => [l.id, (codes[i] as { ok: true; value: string }).value ?? null]));
-      return ok((ladders.value ?? []).map((l) => ({ id: l.id, name: l.name, role: l.owner_id === userId ? ('teacher' as const) : ('student' as const), joinCode: l.owner_id === userId ? (code.get(l.id) ?? null) : null })));
+      const code = new Map(taught.map((l, i) => [l.id, codes[i].ok ? ((codes[i] as { ok: true; value: string }).value ?? null) : null]));
+      const kept = (ladders.value ?? []).filter((l) => !gone.has(l.id));
+      return ok(kept.map((l) => ({ id: l.id, name: l.name, role: l.owner_id === userId ? ('teacher' as const) : ('student' as const), joinCode: l.owner_id === userId ? (code.get(l.id) ?? null) : null })));
     },
     async createClass(name) {
       const r = await rpc<{ ladder_id: string; join_code: string }[]>('create_class_ladder', { p_name: name });

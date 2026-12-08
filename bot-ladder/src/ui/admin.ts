@@ -76,7 +76,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
     runnerStatus,
     el('h3', {}, 'Ladders'),
     ladders,
-    el('h3', {}, 'People who signed in'),
+    el('h3', {}, 'People who signed in or set a display name'),
     people,
     el('h3', {}, 'Removed names and notes'),
     locksBox,
@@ -149,11 +149,11 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
   }
 
   async function loadPeople(): Promise<void> {
-    if (!people.firstChild) people.replaceChildren(el('p', { role: 'status' }, 'Loading the people who signed in...'));
+    if (!people.firstChild) people.replaceChildren(el('p', { role: 'status' }, 'Loading the people...'));
     const r = await store.adminUsers();
     if (!ctx.live()) return;
     if (!r.ok) return retryBox(people, r.message, () => void loadPeople());
-    if (r.value.length === 0) return void people.replaceChildren(el('p', { class: 'empty' }, 'Nobody has signed in yet.'));
+    if (r.value.length === 0) return void people.replaceChildren(el('p', { class: 'empty' }, 'Nobody has signed in or set a display name yet.'));
     people.replaceChildren(peopleTable(r.value));
   }
 
