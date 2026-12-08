@@ -118,7 +118,7 @@ Every HintWise app has the same "built by" footer: the HintWise icon, then the o
 - **Layout:** don't make `body` a row flexbox, or the footer sits beside the app. Column flex and grid are fine (`:host` spans every grid column).
 - **CSP:** a `style-src` without `'unsafe-inline'` must list `FOOTER_STYLE_CSP` (today `'sha256-4VDViIffTKl8oDDJg58VHCVBOHSQm7GPM7eZ1fAKuzc='`). Otherwise the browser drops the style, and the footer shows unstyled and left-aligned (PasteMD, 11 Nov).
 - **Live check:** `curl -s https://<slug>.hintwise.org/ | grep -c data-site-footer` prints 1.
-- **Every app at once:** `node scripts/footer-audit.mjs` compares each live app's footer with `footerHtml()` today (read-only; exit 1 when any app is stale, differs, missing or duplicated). Keeper runs it every week (owner, 18 Nov 2026). A stale footer in an option A app means the app has not been deployed since the footer changed.
+- **Every app at once:** `node scripts/footer-audit.mjs` compares each live app's footer with `footerHtml()` today (read-only; exit 1 when any app is stale, differs, missing or duplicated). Keeper runs it every week (owner, 18 Nov 2026). A stale footer in an option A app means the app has not been deployed since the footer changed. A footer whose "More apps" link is still the old studio.hintwise.org (it answers 301 to hintwise.org) counts as current: the link moved to hintwise.org on 7 Dec 2026 with no app redeployed for it.
 - **Changing the footer:**
   - Only the owner changes the wording. Edit `scripts/site-footer.mjs` and run `node --test scripts/site-footer.test.mjs`.
   - Apps in this repo pick it up on their next deploy; a manual Deploy run with `all` costs credits for every app.
@@ -144,7 +144,7 @@ From `platform/brand/README.md`:
 ### The favicon
 
 - An app with its own icon keeps it. Chess TD keeps its chess piece, for example.
-- An app with none uses the HintWise icon: paste the tag in `platform/brand/favicon-link.html` into `<head>`. It's an inline SVG, so there's no file to serve.
+- An app with none uses the HintWise icon: paste the tag in `platform/brand/favicon-link.html` into `<head>`. It's an inline SVG, so there's no file to serve. Its `data:` address is percent-encoded (space as `%20`, `<` as `%3C`, `>` as `%3E`, `#` as `%23`) so the HTML validator accepts it; encode an app's own inline icon the same way.
 - `platform/brand/favicon.ico`, `hintwise-icon-*.png` and `apple-touch-icon.png` are there if a manifest needs PNGs.
 
 ### Light and dark mode

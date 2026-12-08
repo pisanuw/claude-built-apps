@@ -28,10 +28,16 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const PROJECTS_URL = 'https://studio.hintwise.org/';
+/**
+ * The "More apps" link: hintwise.org since 7 Dec 2026 (owner, "7dec18:46 yes
+ * all"); before, studio.hintwise.org, which now answers 301 to hintwise.org.
+ * footer-audit.mjs counts a footer with the old link as current, so no app is
+ * redeployed for the new one: each picks it up at its next deploy.
+ */
+export const PROJECTS_URL = 'https://hintwise.org/';
 export const CONTACT_EMAIL = 'builder@hintwise.org';
 /** Visible text for PROJECTS_URL: the URL without its scheme and extension. */
-export const PROJECTS_LABEL = 'studio.hintwise.org';
+export const PROJECTS_LABEL = 'hintwise.org';
 /** Yusuf Pisan's academic page. Not known yet: while empty, the footer omits the link. */
 export const ACADEMIC_URL = 'https://pisanorg.github.io/yusuf/';
 /** Visible text for ACADEMIC_URL. */
@@ -78,10 +84,11 @@ const escapeHtml = (s) =>
 
 /**
  * The footer markup for one app. `app` names the app in the email subject.
- * `academicUrl` (default ACADEMIC_URL) adds " &middot; Academic page" to the fourth
- * line; an empty value leaves it out.
+ * `projectsUrl` and `projectsLabel` (default PROJECTS_URL and PROJECTS_LABEL)
+ * are the "More apps" link; footer-audit.mjs passes the old one to recognise
+ * a footer from before 7 Dec 2026.
  */
-export function footerHtml(app) {
+export function footerHtml(app, { projectsUrl = PROJECTS_URL, projectsLabel = PROJECTS_LABEL } = {}) {
   const subject = encodeURIComponent(app ? `Project idea (via ${app})` : 'Project idea');
   const mailto = `mailto:${CONTACT_EMAIL}?subject=${escapeHtml(subject)}`;
   return (
@@ -92,7 +99,7 @@ export function footerHtml(app) {
     `Want something like this for your own work? <span class="nb">Email <a href="${mailto}">${CONTACT_EMAIL}</a>.</span><br>` +
     `Paid projects welcome, <span class="nb">interesting ones may be done for free&nbsp;:-)</span><br>` +
     `Academic page: <a href="${ACADEMIC_URL}">${ACADEMIC_LABEL}</a><br>` +
-    `More apps: <a href="${PROJECTS_URL}">${PROJECTS_LABEL}</a>` +
+    `More apps: <a href="${projectsUrl}">${projectsLabel}</a>` +
     `</p><p>Yusuf Pisan, Chief Education Officer, HintWise</p></aside></template></site-footer>`
   );
 }

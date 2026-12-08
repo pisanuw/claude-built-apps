@@ -302,3 +302,42 @@ describe('R3a.2-1: a slot frees itself', () => {
     expect(jobs.reserve('u').ok).toBe(true);
   });
 });
+
+describe('a throw at the end of a job, outside its catch (the pump)', () => {
+  it('is one error line, no rejection nobody holds, and the next job still runs', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const logs: string[] = [];
+      let thrown = false;
+      const jobs = new Jobs({
+        cfg: { jobsRoot: root, texCacheSource: cache, jobLimitMs: 120_000, retentionMs: 30 * 60_000, maxWaiting: 3, perUserPerHour: 5 },
+        runner: { run: async ({ folder }) => ok(folder.dir) },
+        log: {
+          log: (e, f) => {
+            if (e === 'job-finished' && !thrown) {
+              thrown = true;
+              throw new Error('the log could not be written');
+            }
+            logs.push(`${e} ${JSON.stringify(f ?? {})}`);
+          },
+        },
+        user: { uid: me, gid: process.getgid?.() ?? 0 },
+        afterJob: () => {},
+        now: () => t,
+      });
+      const a = jobs.submit('u1', ZIP, 'main.tex', ENTRIES);
+      const b = jobs.submit('u2', ZIP, 'main.tex', ENTRIES);
+      for (let i = 0; i < 50 && b.status !== 'done'; i++) await tick();
+      expect(a.status).toBe('done');
+      expect(b.status).toBe('done');
+      expect(logs).toContain('error {"reason":"internal"}');
+      expect(logs.filter((l) => l.startsWith('job-finished'))).toHaveLength(1);
+      await tick();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+});

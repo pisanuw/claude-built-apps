@@ -225,7 +225,7 @@ export class Jobs {
     this.accepted.set(userId, [...(this.accepted.get(userId) ?? []), job.createdAt]);
     this.queue.push(id);
     this.o.log.log('job-queued', { job: id, waiting: this.queue.length });
-    void this.pump();
+    this.next();
     return job;
   }
 
@@ -315,6 +315,19 @@ export class Jobs {
     return f;
   }
 
+  /** Runs the next job. A throw in the pump is one log line, never a rejection nobody holds (which ends the hub). */
+  private next(): void {
+    this.pump().catch(() => {
+      try {
+        this.o.log.log('error', { reason: 'internal' });
+      } catch {
+        /* nothing more to do */
+      }
+      // A job that failed after it ended leaves the queue to the next one (each pump takes one job: this ends).
+      if (this.running === null && this.queue.length > 0) this.next();
+    });
+  }
+
   private async pump(): Promise<void> {
     if (this.running) return;
     const id = this.queue.shift();
@@ -356,7 +369,12 @@ export class Jobs {
           : { kind: 'internal', message: 'The checker could not run this job.', error: null };
       this.o.log.log('error', { job: id, reason: e instanceof UploadError ? 'bad-upload' : 'internal' });
     } finally {
-      rmSync(this.folder(id).dir, { recursive: true, force: true });
+      try {
+        rmSync(this.folder(id).dir, { recursive: true, force: true });
+      } catch {
+        // Left for the next start's reset of the jobs root; the job still ends and the next one runs.
+        this.o.log.log('error', { job: id, reason: 'internal' });
+      }
       job.finishedAt = this.now();
       job.entries = [];
       this.running = null;
@@ -371,6 +389,6 @@ export class Jobs {
       runs: job.result?.runs,
     });
     if (job.deleted) this.forget(job);
-    void this.pump();
+    this.next();
   }
 }

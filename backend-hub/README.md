@@ -71,6 +71,11 @@ restarts every mount: mult-streak's file store and the checker's jobs reset.
 5. Add the app as a dependency here, mount it in `src/hub.ts` (flip its
    `MOUNTS` entry from `reserved` to `mounted`), add its env to
    `deploy/target.yml`, and cover the mount in `test/hub.test.ts`.
+   A mount whose handler is async goes through `guarded` (`src/guard.ts`),
+   never `void handle(req, res)`; an Express sub-app's async routes pass
+   their rejections to `next` and the app has an error handler (as
+   `mult-streak/src/app.ts` does). A rejection nobody handles is still only
+   logged (`src/process.ts`), but its request gets no answer.
 6. After the hub deploy is verified, delete the app's old Render service in
    the dashboard.
 

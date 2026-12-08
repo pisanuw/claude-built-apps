@@ -1,4 +1,4 @@
-import express, { type Express, type Request, type Response } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -25,9 +25,59 @@ export interface AppDeps {
   rng?: () => number;
   /** Serve the static UI from here (defaults to ./public). */
   publicDir?: string;
+  /** Where a failed request's one line goes (defaults to console.error). */
+  log?: (line: string) => void;
 }
 
 const COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+/**
+ * The game's cookie value from a Cookie header. A value that does not decode
+ * is no cookie: the visitor starts a new game, as with a cookie that does not
+ * verify.
+ */
+export function readCookie(header: string | undefined): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k !== COOKIE_NAME) continue;
+    try {
+      return decodeURIComponent(v.join('='));
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+/** The error's kind for the log: its name when it is a plain word, never its message. */
+export function errorKind(e: unknown): string {
+  try {
+    if (!(e instanceof Error)) return typeof e;
+    return typeof e.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,40}$/.test(e.name) ? e.name : 'Error';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** A 4xx status the body parser gave its error (a body too large, or not JSON), else null. */
+function clientStatus(e: unknown): number | null {
+  try {
+    const status = (e as { status?: unknown } | null)?.status;
+    return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 500 ? status : null;
+  } catch {
+    return null;
+  }
+}
+
+type AsyncRoute = (req: Request, res: Response) => Promise<void>;
+
+/** Express 4 does not catch an async route's rejection: hand it to the error handler. */
+function route(fn: AsyncRoute) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    fn(req, res).catch(next);
+  };
+}
 
 /** Public-facing view of state (never leaks the unguessable correct answer). */
 function viewState(state: GameState, now: number) {
@@ -50,6 +100,7 @@ function viewState(state: GameState, now: number) {
 export function createApp(deps: AppDeps): Express {
   const now = deps.now ?? (() => Date.now());
   const rng = deps.rng ?? Math.random;
+  const log = deps.log ?? ((line: string) => console.error(line));
   // Resolve the static dir defensively. When this module is bundled into a
   // serverless function, import.meta.url can be undefined, so guard it: in that
   // case we simply do not serve static files (the CDN serves the page) and only
@@ -65,16 +116,6 @@ export function createApp(deps: AppDeps): Express {
 
   const app = express();
   app.use(express.json({ limit: '16kb' }));
-
-  function readCookie(req: Request): string | undefined {
-    const header = req.headers.cookie;
-    if (!header) return undefined;
-    for (const part of header.split(';')) {
-      const [k, ...v] = part.trim().split('=');
-      if (k === COOKIE_NAME) return decodeURIComponent(v.join('='));
-    }
-    return undefined;
-  }
 
   function writeCookie(res: Response, state: GameState): void {
     const value = encodeState(state, deps.cookieSecret);
@@ -96,16 +137,16 @@ export function createApp(deps: AppDeps): Express {
     res.json({ status: 'ok', email: deps.emailer.enabled });
   });
 
-  app.get('/api/state', async (req, res) => {
-    const current = decodeState(readCookie(req), deps.cookieSecret);
+  app.get('/api/state', route(async (req, res) => {
+    const current = decodeState(readCookie(req.headers.cookie), deps.cookieSecret);
     const state = ensureProblem(current ?? newGame(newId(), 'mult', rng), now(), rng);
     writeCookie(res, state);
     await recordAndSweep(state);
     res.json(viewState(state, now()));
-  });
+  }));
 
-  app.post('/api/answer', async (req, res) => {
-    const current = decodeState(readCookie(req), deps.cookieSecret);
+  app.post('/api/answer', route(async (req, res) => {
+    const current = decodeState(readCookie(req.headers.cookie), deps.cookieSecret);
     if (!current) {
       res.status(400).json({ error: 'No game in progress. Reload to start.' });
       return;
@@ -120,10 +161,10 @@ export function createApp(deps: AppDeps): Express {
       correctValue: result.outcome === 'wrong' ? result.correctValue : undefined,
       correctFactors: result.outcome === 'wrong' ? result.correctFactors : undefined,
     });
-  });
+  }));
 
-  app.post('/api/mode', async (req, res) => {
-    const current = decodeState(readCookie(req), deps.cookieSecret);
+  app.post('/api/mode', route(async (req, res) => {
+    const current = decodeState(readCookie(req.headers.cookie), deps.cookieSecret);
     if (!current) {
       res.status(400).json({ error: 'No game in progress. Reload to start.' });
       return;
@@ -141,10 +182,23 @@ export function createApp(deps: AppDeps): Express {
     writeCookie(res, state);
     await recordAndSweep(state);
     res.json(viewState(state, now()));
-  });
+  }));
 
   if (publicDir && fs.existsSync(publicDir)) {
     app.use(express.static(publicDir));
   }
+
+  // Any error a route or the body parser passes on: a JSON answer and one log line with the error's kind only
+  // (no message, URL or cookie, any of which can carry what a visitor sent). Express's own handler would log
+  // the stack, message included.
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction): void => {
+    const status = clientStatus(err);
+    if (status === null) log(`mult-streak: a request failed (${errorKind(err)})`);
+    if (res.headersSent) {
+      if (!res.writableEnded) res.destroy();
+      return;
+    }
+    res.status(status ?? 500).json({ error: status ? 'The request could not be read.' : 'Something went wrong. Reload to try again.' });
+  });
   return app;
 }

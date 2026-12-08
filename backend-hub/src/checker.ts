@@ -63,7 +63,12 @@ export function standIn(req: IncomingMessage, res: ServerResponse): void {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...cors });
     res.end(JSON.stringify(body));
   };
-  const pathname = new URL(req.url ?? '/', 'http://hub').pathname;
+  let pathname = '';
+  try {
+    pathname = new URL(req.url ?? '/', 'http://hub').pathname;
+  } catch {
+    // A path that does not parse is no route of the mount's: the 503 below, not a throw out of the stand-in.
+  }
   if (pathname === '/api/health') {
     json(200, { status: 'ok', compile: false, texlive: 'unknown', verapdf: 'unknown', selfTest: null });
     return;
