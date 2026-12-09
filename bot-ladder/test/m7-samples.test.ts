@@ -666,11 +666,17 @@ describe('m7 fix 4: the diff check of 0c0ff7c (R7.F3-1 to R7.F3-4) and Manager\'
     const status = () => p.root.querySelector('#samples-status')!.textContent;
     p.choose(SAMPLE_BOTS[0].key);
     expect(status()).toBe(sampleOpened(SAMPLE_BOTS[0].name));
+    const line = p.root.querySelector('#samples-status') as HTMLElement;
+    expect(line.style.minHeight).toBe('');
     p.typeText(`${SAMPLE_BOTS[0].source}// mine\n`);
     expect(status()).toBe('');
-    // The nearest case: opening another sample says so again.
+    // R7.F4-2: the emptied line keeps the height its text had (jsdom lays nothing out, so 0px here; the Playwright
+    // step measures it).
+    expect(line.style.minHeight).toBe('0px');
+    // The nearest case: opening another sample says so again, at the line's own height.
     p.choose(SAMPLE_BOTS[1].key);
     expect(status()).toBe(sampleOpened(SAMPLE_BOTS[1].name));
+    expect(line.style.minHeight).toBe('');
     (p.root.querySelector('#reset-starter') as HTMLButtonElement).click();
     expect(p.editor.value).toBe(STARTER_BOT);
     expect(status()).toBe('');

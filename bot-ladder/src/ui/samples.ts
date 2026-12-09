@@ -800,7 +800,10 @@ export function samplesList(open: (sample: SampleBot) => boolean): HTMLDetailsEl
     button.addEventListener('click', () => {
       // Emptied first, so the same words after a second sample are announced again.
       status.textContent = '';
-      if (open(s)) status.textContent = sampleOpened(s.name);
+      if (!open(s)) return;
+      // A height kept from an emptied line (R7.F4-2) gives way to this one's own.
+      status.style.minHeight = '';
+      status.textContent = sampleOpened(s.name);
     });
     return el('li', {}, button, ' ', el('span', { id: blurbId, class: 'sample-blurb' }, s.blurb));
   });

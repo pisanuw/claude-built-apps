@@ -378,7 +378,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   // minor (ii)): a key typed, or any other text put in (putInEditor).
   const sampleStatus = samples.querySelector<HTMLElement>('#samples-status');
   const clearSampleStatus = () => {
-    if (sampleStatus) sampleStatus.textContent = '';
+    if (!sampleStatus || sampleStatus.textContent === '') return;
+    // R7.F4-2: the emptied line keeps the height its text had (one line, or two where the fonts wrap it), so the
+    // editor below does not move up under the first key. The next sample's line lets it go (samplesList).
+    sampleStatus.style.minHeight = `${sampleStatus.offsetHeight}px`;
+    sampleStatus.textContent = '';
   };
   editor.addEventListener('input', () => {
     clearSampleStatus();

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { SAMPLE_BOTS } from '../src/ui/samples.ts';
 import { axe, serious, sideways, smallControls } from './a11y';
@@ -81,8 +82,20 @@ for (const [label, size] of [['desktop', { width: 1280, height: 900 }], ['phone'
   });
 }
 
-test('R7.F4-1 and R7.F4-2: at 375 by 740 a sample opens with the editor on screen, and the first key does not move it', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 740 });
+// 320 px too: there the status line wraps to two lines, as it did at 375 px on CI's fonts.
+// Under the site's own policy (dist/_headers), since the kept height is set through the element's style object.
+for (const width of [375, 320]) test(`R7.F4-1 and R7.F4-2: at ${width} by 740 a sample opens with the editor on screen, and the first key does not move it`, async ({ page, context, baseURL }) => {
+  const csp = /Content-Security-Policy: (.+)/.exec(readFileSync('dist/_headers', 'utf8'))![1].trim();
+  await context.route(`${baseURL}/**`, async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, headers: { ...r.headers(), 'content-security-policy': csp } });
+  });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __csp: string[] };
+    w.__csp = [];
+    document.addEventListener('securitypolicyviolation', (e) => w.__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
+  });
+  await page.setViewportSize({ width, height: 740 });
   await page.goto('/');
   const editor = page.locator('#bot-source');
   await editor.fill(TYPED);
@@ -103,5 +116,7 @@ test('R7.F4-1 and R7.F4-2: at 375 by 740 a sample opens with the editor on scree
   await expect(page.locator('#samples-status')).toHaveText(`Opened the sample "${SAMPLE_BOTS[3].name}" in the editor.`);
   await page.keyboard.type('x');
   await expect(page.locator('#samples-status')).toHaveText('');
-  expect(await top()).toBe(before);
+  // Within a pixel: the kept height is the line's offsetHeight, a whole number of pixels.
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
 });
