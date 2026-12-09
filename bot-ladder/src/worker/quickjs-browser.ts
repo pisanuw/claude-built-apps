@@ -7,20 +7,13 @@ import wasmUrl from '@jitl/quickjs-wasmfile-release-sync/wasm?url';
 import type { QuickJSFactory } from '../core/sandbox.ts';
 import variant from '@jitl/quickjs-wasmfile-release-sync';
 import { createSandbox } from '../core/create-sandbox.ts';
-import { InterpreterDownloadError } from './run-match.ts';
+import { downloadInterpreter } from './run-match.ts';
 
 let compiled: Promise<WebAssembly.Module> | null = null;
 
 function compile(): Promise<WebAssembly.Module> {
-  compiled ??= fetch(wasmUrl)
-    .catch(() => {
-      // fetch() rejects only when the network failed (an HTTP error is an answer): plain words, not the browser's.
-      throw new InterpreterDownloadError();
-    })
-    .then(async (r) => {
-      if (!r.ok) throw new Error(`The interpreter could not be loaded (HTTP ${r.status}).`);
-      return WebAssembly.compile(await r.arrayBuffer());
-    });
+  // A network failure, before the answer or during its body, has plain words, not the browser's (D-209, D-212).
+  compiled ??= downloadInterpreter(wasmUrl);
   return compiled;
 }
 

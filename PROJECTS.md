@@ -1425,11 +1425,12 @@ QuickJS compiled to WebAssembly, in a Web Worker, with a WebAssembly memory of
 a fixed maximum, no host function at all, and a fuel budget counted in the
 interpreter's own interrupts, so the same bot spends the same fuel on any
 machine; built-ins that walk an array or read a string are rewritten or
-charged by size, and `Date`, `Math.random`, `BigInt`, `eval`, `Promise` and
-async functions are out. Practice needs no sign-in: write a bot, run it against
-one of four house bots in a few seconds, and scrub the replay with a bot
-console that shows its log lines, its errors and every command the engine
-dropped, with the reason. Signed in, bots are saved with every version in a
+charged by size, `Date` is frozen at 1 January 1970, and `Math.random`,
+`BigInt`, `eval`, `Promise` and async functions are out. Practice needs no
+sign-in: write a bot, run it against one of four house bots in a few seconds,
+and scrub the replay with a bot console that shows its log lines, its errors
+and the commands the engine dropped (the first 100 of each player's), with
+the reason. Signed in, bots are saved with every version in a
 schema of the app's own with row level security; entering one in a ladder
 queues it for the next round, which a mount on backend-hub plays in worker
 threads with the same sandbox and the same interpreter build as the page,
@@ -1438,7 +1439,8 @@ rule that voids and then rejects a bot that is slow outside its fuel, and a
 lock that keeps rounds out of the way of the hub's other heavy jobs. Teachers
 get class ladders with join codes; a separate track takes bots a coding agent
 wrote, with a self-declared note and a Markdown file of the rules to hand to
-the agent; admins can run a round, hide abusive names and read a sign-in log.
+the agent; admins can run a round, hide abusive names and see who has signed
+in, with each person's first and last visit.
 The page has a content security policy that allows the interpreter only from
 its own origin, keyboard control of the viewer, a live region, and a 375 px
 layout checked by Playwright and axe. The honest limitation: rounds run on one

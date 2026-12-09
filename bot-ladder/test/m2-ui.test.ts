@@ -2190,6 +2190,20 @@ describe('the fix after the diff check: R2.F1-1 to R2.F1-5, and the third fix: R
     expect(await versions()).toEqual([{ name: 'Tab two', source: 'function onTick() { /* TAB-TWO */ }' }]);
   });
 
+  it('R7.1-4 (1): with no tab storage (sessionStorage refused), the press is kept in memory and the edited text is saved at the sign-in', async () => {
+    const versions = async () => (await rest.db.query<{ source: string }>(`select v.source from ${SCHEMA}.bot_versions v join ${SCHEMA}.bots b on b.id = v.bot_id where b.name = 'No tab store'`)).rows.map((r) => r.source);
+    await ann();
+    const acc = account(null);
+    const t = page({ storage: memStore(), tabStorage: null, account: acc.deps });
+    type(t.$<HTMLInputElement>('#bot-name'), 'No tab store');
+    type(t.app.editor, 'function onTick() { /* FIRST */ }');
+    click(t.$('#save'));
+    type(t.app.editor, 'function onTick() { /* EDITED */ }');
+    acc.as(A);
+    await vi.waitFor(() => expect(status(t.root)).toBe('Saved No tab store, version 1.'));
+    expect(await versions()).toEqual(['function onTick() { /* EDITED */ }']);
+  });
+
   it('R6b.2-1: Reset to starter and New bot end this tab\'s press, as the sign-in does', async () => {
     const versions = async () => (await rest.db.query<{ name: string }>(`select b.name from ${SCHEMA}.bots b where b.owner_id is not null`)).rows;
     await ann();

@@ -126,21 +126,30 @@ test('AC-12: a bot that allocates without end runs out of memory and forfeits; t
 test('deep recursion is an error the bot console shows, not a crash of the page or the worker', async ({ page }) => {
   // Plain recursion, and recursion through a getter (more of the browser's own stack for each level: rules.json maxStackBytes).
   const src = 'var o = {}; Object.defineProperty(o, "x", { get: function () { return o.x; } });\nfunction f(n) { return f(n + 1) + 1; }\nfunction onTick(view) { if (view.tick < 2) f(0); else if (view.tick < 4) o.x; }';
-  await runWith(page, src);
-  await expect(result(page)).toContainText(/wins|draw/, { timeout: 20_000 });
   // AC-92 (M7, CR-29): under heavy load the browser's own stack for the worker can run out before maxStackBytes stops
   // the recursion (D-197). The bot then forfeits in these words, with the console's line for that tick, and is never
-  // said to be out of memory. On an idle machine, the usual case, the match goes on as on the hub (D-207).
-  const forfeit = /Your bot recursed deeper than this browser allows on tick (\d+) and forfeits\./.exec((await result(page).textContent()) ?? '');
-  if (forfeit) {
-    test.info().annotations.push({ type: 'AC-92', description: `the browser's own stack ran out on tick ${forfeit[1]} (CR-29's words)` });
-    await expect(page.locator('#bot-console li.console-error').last()).toHaveText(`Tick ${forfeit[1]}: InternalError: stack overflow (the bot recursed deeper than this browser allows)`);
-  } else {
-    await expect(result(page)).toContainText('Your bot threw an error on 4 ticks');
-    await expect(page.locator('#bot-console li')).toHaveText([/^Tick 0: InternalError: stack overflow/, /^Tick 1: /, /^Tick 2: InternalError: stack overflow/, /^Tick 3: /]);
+  // said to be out of memory. But AC-92's M2 part still holds: at least one of three runs must end the ordinary way
+  // (four errors, the match goes on), so a browser whose stack never fits maxStackBytes fails here (R7.1-1, D-211).
+  let ordinary = false;
+  for (let run = 0; run < 3 && !ordinary; run++) {
+    if (run > 0) await page.reload();
+    await runWith(page, src);
+    await expect(result(page)).toContainText(/wins|draw/, { timeout: 20_000 });
+    // In every run: never out of memory.
+    await expect(result(page)).not.toContainText('out of memory');
+    const forfeit = /Your bot recursed deeper than this browser allows on tick (\d+) and forfeits\./.exec((await result(page).textContent()) ?? '');
+    if (forfeit) {
+      test.info().annotations.push({ type: 'AC-92', description: `run ${run + 1}: the browser's own stack ran out on tick ${forfeit[1]} (CR-29's words)` });
+      console.log(`AC-92: run ${run + 1} of the recursion step: the browser's own stack ran out on tick ${forfeit[1]}`);
+      await expect(page.locator('#bot-console li.console-error').last()).toHaveText(`Tick ${forfeit[1]}: InternalError: stack overflow (the bot recursed deeper than this browser allows)`);
+    } else {
+      await expect(result(page)).toContainText('Your bot threw an error on 4 ticks');
+      await expect(page.locator('#bot-console li')).toHaveText([/^Tick 0: InternalError: stack overflow/, /^Tick 1: /, /^Tick 2: InternalError: stack overflow/, /^Tick 3: /]);
+      ordinary = true;
+    }
   }
-  // AC-92: the bot does not forfeit as out of memory (also run in Firefox and WebKit).
-  await expect(result(page)).not.toContainText('out of memory');
+  // AC-92's M2 part: maxStackBytes fits this browser's stack, at least when the machine is not overloaded.
+  expect(ordinary, 'AC-92: in three runs the recursion never ended as an ordinary error').toBe(true);
 });
 
 test('AC-13: a syntax error shows under the editor with its line and no match starts; a throw at tick T goes to the bot console', async ({ page }) => {

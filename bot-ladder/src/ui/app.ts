@@ -48,7 +48,7 @@ export interface AppDeps extends Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelR
   account?: AccountDeps;
   /** Browser storage for the draft (AC-15); default localStorage, wrapped. */
   storage?: KeyStore | null;
-  /** This tab's own storage (the page passes sessionStorage) for the Save press (R6b.2-1); default: in memory. */
+  /** This tab's own storage (the page passes sessionStorage) for the Save press (R6b.2-1); absent or null: in memory. */
   tabStorage?: KeyStore | null;
   confirm?: (text: string) => boolean;
   /** Saves a file for the visitor (the export, AC-36; the file for coding agents, AC-71). */
@@ -463,7 +463,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       area: saveArea,
       replayArea,
       storage,
-      tabStorage: deps.tabStorage === undefined ? memoryStore() : deps.tabStorage,
+      // A tab whose sessionStorage cannot be had keeps its press in memory, as before R6b.2-1 (R7.1-4 (1)).
+      tabStorage: deps.tabStorage ?? memoryStore(),
       store: () => store,
       person: () => person,
       editor: () => ({ source: editor.value, bot: openBot, name: botName.value }),

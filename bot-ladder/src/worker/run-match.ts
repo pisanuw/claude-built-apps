@@ -93,6 +93,28 @@ export class InterpreterDownloadError extends Error {
   }
 }
 
+/**
+ * Fetches and compiles the interpreter's `.wasm`. A network failure, before the answer (`fetch()` rejects) or while its
+ * body arrives (`arrayBuffer()` rejects: a connection cut part-way, R7.1-2), is an InterpreterDownloadError; an HTTP
+ * error keeps its status in the words, and a body that is not WebAssembly keeps the compiler's error.
+ */
+export async function downloadInterpreter(url: string, fetchFn: (url: string) => Promise<Pick<Response, 'ok' | 'status' | 'arrayBuffer'>> = fetch): Promise<WebAssembly.Module> {
+  let r: Pick<Response, 'ok' | 'status' | 'arrayBuffer'>;
+  try {
+    r = await fetchFn(url);
+  } catch {
+    throw new InterpreterDownloadError();
+  }
+  if (!r.ok) throw new Error(`The interpreter could not be loaded (HTTP ${r.status}).`);
+  let body: ArrayBuffer;
+  try {
+    body = await r.arrayBuffer();
+  } catch {
+    throw new InterpreterDownloadError();
+  }
+  return WebAssembly.compile(body);
+}
+
 /** The words for InterpreterDownloadError, beside the slow download's (src/ui/runner.ts LOAD_TEXT). */
 export const DOWNLOAD_FAILED_TEXT = 'The match could not start: the program that runs bots could not be downloaded. Check your connection and press Run again.';
 
