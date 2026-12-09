@@ -250,9 +250,9 @@ function onTick(view, api) {
 
 const SCOUT_AND_RAID = `// Scout and raid: find the enemy's barracks, then hit it before the base.
 // From tick 300, when the enemy has had time to place a barracks, one worker walks to a lookout 4 cells from the enemy's
-// start, inside a worker's sight of 5 cells, and goes again every 500 ticks until a barracks is found. The bot remembers
-// every enemy building it has seen, since view.enemies holds only what is in sight now, and marines in groups of five
-// attack the remembered barracks first.
+// start, inside a worker's sight of 5 cells; it goes again 500 ticks later only while no barracks is known and the raid
+// has not begun (the raid, at five marines, usually begins first). The bot remembers every enemy building it has seen,
+// since view.enemies holds only what is in sight now, and marines in groups of five attack the remembered barracks first.
 
 var info = null;
 var tries = 0;
@@ -297,8 +297,9 @@ function nearestNode(view, p) {
 }
 
 // Where the scout looks from: 4 cells short of the enemy's start on the way from ours, or the nearest open cell to that
-// which is still at most 4 cells from the start. A worker sees 5 cells, so from there it sees the enemy's base and what
-// stands around it.
+// which is still at most 4 cells from the start. A worker sees 5 cells, and the scout turns home once it is within 1 cell
+// of the lookout, so at most 5 cells from the start: it sees the enemy's base and the cells on our side of it. A barracks
+// beside or behind the base, on the far side from us, can be out of its sight.
 function lookout(base) {
   var e = info.enemyStart;
   var cx = e.x - 4 * sign(e.x - base.x), cy = e.y - 4 * sign(e.y - base.y);
@@ -364,8 +365,9 @@ function onTick(view, api) {
     scoutId = -1;
     nextTrip = view.tick + 500;
   }
-  // A trip starts when it is time, no barracks is known yet and the raid has not begun. The scout is a mining worker,
-  // the last in the list (the first one builds), and it goes back to mining when it comes home.
+  // A trip starts when it is time (tick 300, then 500 ticks after the last trip), no barracks is known yet and the raid
+  // has not begun, so once five marines have set off there is no other trip. The scout is a mining worker, the last in
+  // the list (the first one builds), and it goes back to mining when it comes home.
   if (scoutId < 0 && view.tick >= nextTrip && knownBarracks() === 0 && !attacking && workers.length > 2) {
     var pick = workers.length - 1;
     if (workers[pick] === builder) pick--;
@@ -453,6 +455,7 @@ var waveSent = false;
 var nextKind = 0;      // 0: a brute next, 1: a marine next
 var waypoints = null;  // cells for the explorer to visit, nearest to our base first (made on the first tick)
 var explorerId = -1;   // the worker out looking for ore, or -1
+var nextExplorer = 0;  // the tick from which a new explorer may be sent (300 ticks after one is killed)
 var sentTo = null;     // the waypoint the explorer was last sent to
 
 function onStart(startInfo) {
@@ -533,14 +536,20 @@ function onTick(view, api) {
   workers.forEach(function (w) {
     if (w.id === explorerId) explorer = w;
   });
+  // An explorer that was killed: the next one waits 300 ticks, so it does not walk at once into the same enemy.
+  if (explorerId >= 0 && !explorer) {
+    explorerId = -1;
+    nextExplorer = view.tick + 300;
+  }
   if (knownOre >= 600 || waypoints.length === 0) explorerId = -1;
-  else if (!explorer && workers.length > 2) {
+  else if (!explorer && view.tick >= nextExplorer && workers.length > 2) {
     explorer = workers[workers.length - 1] === builder ? workers[workers.length - 2] : workers[workers.length - 1];
     explorerId = explorer.id;
     sentTo = null;
   }
   if (explorerId >= 0 && explorer) {
-    // A waypoint reached, or one the explorer stopped short of, is done; the next one is the target.
+    // A waypoint reached, or one the explorer stopped short of (idle after the move to it: its only order, since it
+    // never builds), is done; the next one is the target.
     if (sentTo === waypoints[0] && (dist(explorer, waypoints[0]) <= 2 || explorer.order.type === 'idle')) waypoints.shift();
     if (waypoints.length > 0 && sentTo !== waypoints[0]) {
       sentTo = waypoints[0];
@@ -558,21 +567,23 @@ function onTick(view, api) {
     if (w.order.type === 'mine') miners[w.order.node] = (miners[w.order.node] || 0) + 1;
   });
 
-  // Two barracks once there are 10 workers, one at a time.
+  // Two barracks once there are 10 workers, one at a time, built by a worker that is not the explorer, so its walk
+  // goes on.
   var sites = barracks.filter(function (b) { return !b.done; });
-  if (barracks.length < 2 && sites.length === 0 && !builder && workers.length >= 10 && view.ore >= 150) {
+  var stayers = workers.filter(function (w) { return w.id !== explorerId; });
+  if (barracks.length < 2 && sites.length === 0 && !builder && workers.length >= 10 && stayers.length > 0 && view.ore >= 150) {
     var spots = [[3, 1], [1, 3], [3, 3], [4, 1], [1, 4], [4, 4]];
     var s = spots[tries % spots.length];
     tries++;
     var x = base.x + s[0] * toEnemy.x, y = base.y + s[1] * toEnemy.y;
     if (isFree(view, x, y)) {
-      builder = workers[workers.length - 1];
+      builder = stayers[stayers.length - 1];
       // api.build(workerId, 'barracks', x, y): place a barracks and build it.
       api.build(builder.id, 'barracks', x, y);
     }
   }
-  if (sites.length > 0 && !builder && workers.length > 0) {
-    builder = workers[0];
+  if (sites.length > 0 && !builder && stayers.length > 0) {
+    builder = stayers[0];
     // api.build on our own unfinished site resumes it.
     api.build(builder.id, 'barracks', sites[0].x, sites[0].y);
   }

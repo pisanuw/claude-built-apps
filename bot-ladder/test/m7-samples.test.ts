@@ -561,3 +561,96 @@ describe('CR-32: Scout and raid and Economy boom play the plan their header name
     expect(boom).toContain('one worker walks out across the map to find more nodes');
   });
 });
+
+describe('m7 fix 4: the diff check of 0c0ff7c (R7.F3-1 to R7.F3-4) and Manager\'s minors (i) and (ii)', () => {
+  const cheb = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  const source = (key: string) => SAMPLE_BOTS.find((s) => s.key === key)!.source;
+  const worker = (id: number, x: number, y: number, order: Record<string, unknown> = { type: 'mine', node: 9 }) => ({ id, type: 'worker', x, y, hp: 20, order, carry: 0 });
+  /** Ten mining workers, away from the barracks spots; the last one, id 19, is the one the boom sends to look for ore. */
+  const ten = (explorerOrder?: Record<string, unknown>) => Array.from({ length: 10 }, (_, i) => worker(10 + i, 10 + (i % 3), 10 + Math.floor(i / 3), i === 9 && explorerOrder ? explorerOrder : { type: 'mine', node: 9 }));
+
+  it('R7.F3-1: the header says a second trip comes only before the raid, and on the default map against Idle there is one trip', async () => {
+    const head = header(source('scout-and-raid')).join(' ');
+    expect(head).toContain('it goes again 500 ticks later only while no barracks is known and the raid has not begun');
+    expect(head).not.toContain('goes again every 500 ticks until a barracks is found');
+    expect(source('scout-and-raid')).toMatch(/so once five marines have set off there is no other trip/);
+    const replay = await practice(source('scout-and-raid'), 'idle');
+    const trips = (replay.logs ?? []).filter(([, side, line]) => side === 'a' && line.startsWith('Scout at the lookout'));
+    // Idle has no barracks to find, and the raid has begun before a second trip is due.
+    expect(trips.length).toBe(1);
+    expect(trips[0][2]).toMatch(/0 of them barracks$/);
+  }, 60_000);
+
+  it('R7.F3-2: the barracks goes to a worker other than the explorer, and the explorer keeps walking', () => {
+    const b = botOf(source('economy-boom'));
+    b.onStart(INFO);
+    const { api, calls } = recorder();
+    // 300 ore known (under 600), 200 in the bank, ten workers: an explorer is sent, and a barracks is placed.
+    b.onTick(viewWith(ten(), { nodes: [{ id: 9, x: 8, y: 3, amount: 300, visible: true, seenAt: 400 }], supply: { used: 10, max: 40 } }), api);
+    const move = calls.find((c) => c[0] === 'move');
+    const build = calls.find((c) => c[0] === 'build');
+    expect(move?.[1]).toBe(19);
+    expect(build, 'a barracks is placed').toBeTruthy();
+    expect(build![1]).not.toBe(19);
+    // The next tick, the explorer on its way: no order of the build's for it, and it is not sent again.
+    const next = recorder();
+    b.onTick(viewWith(ten({ type: 'move', x: move![2], y: move![3] }), { tick: 401, ore: 50, nodes: [{ id: 9, x: 8, y: 3, amount: 300, visible: true, seenAt: 401 }], supply: { used: 10, max: 40 } }), next.api);
+    expect(next.calls.filter((c) => c[1] === 19)).toEqual([]);
+  });
+
+  it('R7.F3-3: the comment says what the scout sees, and it turns home at most 5 cells from the start, the start in sight', async () => {
+    const src = source('scout-and-raid');
+    expect(src).toContain("so at most 5 cells from the start: it sees the enemy's base and the cells on our side of it");
+    expect(src).not.toContain("and what\n// stands around it");
+    const replay = await practice(src, 'rusher');
+    // Scout and raid sends `move` only to its scout.
+    const scoutId = replay.ticks.flatMap(([, mine]) => mine).find((c) => c[0] === 'move')![1] as number;
+    const line = (replay.logs ?? []).find(([, side, l]) => side === 'a' && l.startsWith('Scout at the lookout'))!;
+    const sim = resimulate(replay);
+    if (!sim.ok) throw new Error('the replay did not re-simulate');
+    const st = sim.states.at(line[0]);
+    const scout = st.entities.find((e) => e.id === scoutId)!;
+    const start = st.entities.find((e) => e.side === 1 && e.type === 'base')!;
+    expect(cheb(scout, start)).toBeLessThanOrEqual(5);
+  }, 60_000);
+
+  it('R7.F3-4: after an explorer is killed, the next one waits 300 ticks', () => {
+    const b = botOf(source('economy-boom'));
+    b.onStart(INFO);
+    const lowOre = (tick: number) => ({ tick, ore: 0, nodes: [{ id: 9, x: 8, y: 3, amount: 300, visible: true, seenAt: tick }], supply: { used: 10, max: 40 } });
+    const movesAt = (tick: number, units: unknown[]) => {
+      const r = recorder();
+      b.onTick(viewWith(units, lowOre(tick)), r.api);
+      return r.calls.filter((c) => c[0] === 'move').map((c) => c[1]);
+    };
+    expect(movesAt(400, ten())).toEqual([19]);
+    // Worker 19 is gone (killed): nine left.
+    const nine = ten().slice(0, 9);
+    expect(movesAt(401, nine)).toEqual([]);
+    expect(movesAt(700, nine)).toEqual([]);
+    expect(movesAt(701, nine)).toEqual([18]);
+  });
+
+  it("Manager's (i): a sample opens with the caret and the scroll at its start, so its header shows", () => {
+    const p = page(memStore());
+    p.choose(SAMPLE_BOTS[2].key);
+    expect(p.editor.value).toBe(SAMPLE_BOTS[2].source);
+    expect([p.editor.selectionStart, p.editor.selectionEnd, p.editor.scrollTop]).toEqual([0, 0, 0]);
+    expect(document.activeElement).toBe(p.editor);
+  });
+
+  it("Manager's (ii): the status line goes at the next edit, and when other text is put in (Reset)", () => {
+    const p = page(memStore(), [true]);
+    const status = () => p.root.querySelector('#samples-status')!.textContent;
+    p.choose(SAMPLE_BOTS[0].key);
+    expect(status()).toBe(sampleOpened(SAMPLE_BOTS[0].name));
+    p.typeText(`${SAMPLE_BOTS[0].source}// mine\n`);
+    expect(status()).toBe('');
+    // The nearest case: opening another sample says so again.
+    p.choose(SAMPLE_BOTS[1].key);
+    expect(status()).toBe(sampleOpened(SAMPLE_BOTS[1].name));
+    (p.root.querySelector('#reset-starter') as HTMLButtonElement).click();
+    expect(p.editor.value).toBe(STARTER_BOT);
+    expect(status()).toBe('');
+  });
+});

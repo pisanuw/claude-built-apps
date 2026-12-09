@@ -37,6 +37,9 @@ test('AC-102 (d): a sample opens from the Samples list, asks over typed text, su
   await choose.click();
   await expect(editor).toHaveValue(sample.source);
   expect(asked.length).toBe(2);
+  // Manager's minor (i) of the re-check at 0c0ff7c: the sample opens at its start, header in view, with the focus.
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate((e: HTMLTextAreaElement) => [e.selectionStart, e.scrollTop])).toEqual([0, 0]);
 
   await page.reload();
   await expect(editor).toHaveValue(sample.source);

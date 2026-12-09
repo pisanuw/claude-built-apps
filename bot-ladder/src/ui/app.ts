@@ -260,7 +260,10 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       save.forgetSavePress();
       saveArea.replaceChildren();
     }
-    // R7.F2-4: the editor, often off screen under the open list on a phone, takes the focus.
+    // R7.F2-4: the editor, often off screen under the open list on a phone, takes the focus, with the caret at the
+    // start, so the sample's header (its plan) is what shows, not its last lines (Manager's minor (i)).
+    editor.setSelectionRange(0, 0);
+    editor.scrollTop = 0;
     editor.focus();
     return true;
   });
@@ -369,11 +372,21 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     botName.readOnly = !!openBot;
     newBotBtn.hidden = !openBot;
   }
-  editor.addEventListener('input', () => edited());
+  // The Samples list's status line names the sample in the editor; once the text changes it no longer does (Manager's
+  // minor (ii)): a key typed, or any other text put in (putInEditor).
+  const sampleStatus = samples.querySelector<HTMLElement>('#samples-status');
+  const clearSampleStatus = () => {
+    if (sampleStatus) sampleStatus.textContent = '';
+  };
+  editor.addEventListener('input', () => {
+    clearSampleStatus();
+    edited();
+  });
   botName.addEventListener('input', () => edited());
   /** Puts text in the editor without asking: the starter, a version, or a draft set aside; `write` false keeps the stored draft as it is. */
   function putInEditor(source: string, bot: { id: string; name: string } | null, name: string, owner: string | null, loaded: string | null, write = true): void {
     editor.value = source;
+    clearSampleStatus();
     // The last Run's load error was about the text now gone (R7.F2-4).
     editorError.hidden = true;
     editorError.textContent = '';
