@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { API_FUNCTIONS } from '../src/core/api.ts';
-import type { Replay } from '../src/core/replay.ts';
+import { resimulate, type Replay } from '../src/core/replay.ts';
 import { sha256 } from '../src/core/sha256.ts';
 import type { BotStore } from '../src/lib/store.ts';
 import { SIGN_IN_TO_SAVE, type Person } from '../src/ui/account.ts';
@@ -520,5 +520,44 @@ describe('R7.F2-4: a sample clears the last error and says that it opened', () =
     expect(editor.value).toBe(STARTER_BOT);
     expect($('#editor-error').hidden).toBe(true);
     expect(editor.hasAttribute('aria-invalid')).toBe(false);
+  });
+});
+
+describe('CR-32: Scout and raid and Economy boom play the plan their header names (page runner, default map)', () => {
+  const cheb = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  const logsOf = (r: Replay) => (r.logs ?? []).filter(([, side]) => side === 'a').map(([, , line]) => line);
+
+  it("Scout and raid's scout sees an enemy building against the Rusher, and the bot then knows the barracks", async () => {
+    const replay = await practice(SAMPLE_BOTS.find((s) => s.key === 'scout-and-raid')!.source, 'rusher');
+    const sim = resimulate(replay);
+    if (!sim.ok) throw new Error('the replay did not re-simulate');
+    // The first tick on which a worker of ours, away from home (more than 10 cells from our base), has an enemy
+    // building within a worker's sight (rules.json: vision 5).
+    let seen = -1;
+    for (let t = 0; t <= replay.result.ticks && seen < 0; t++) {
+      const st = sim.states.at(t);
+      const base = st.entities.find((e) => e.side === 0 && e.type === 'base');
+      if (!base) break;
+      const away = st.entities.filter((e) => e.side === 0 && e.type === 'worker' && cheb(e, base) > 10);
+      if (away.some((w) => st.entities.some((e) => e.side === 1 && (e.type === 'base' || e.type === 'barracks') && cheb(e, w) <= 5))) seen = t;
+    }
+    expect(seen, 'a tick on which the scout sees an enemy building').toBeGreaterThanOrEqual(300);
+    const report = logsOf(replay).find((l) => l.startsWith('Scout at the lookout'));
+    expect(report).toMatch(/knows [1-9]\d* enemy buildings, [1-9]\d* of them barracks$/);
+  }, 60_000);
+
+  it("Economy boom's wave against Idle is at least 6 units", async () => {
+    const replay = await practice(SAMPLE_BOTS.find((s) => s.key === 'economy-boom')!.source, 'idle');
+    const wave = logsOf(replay).map((l) => /^Wave of (\d+) units on tick (\d+)$/.exec(l)).find((m) => m);
+    expect(wave, 'the wave went').toBeTruthy();
+    expect(Number(wave![1])).toBeGreaterThanOrEqual(6);
+    expect(replay.result.winner).toBe('a');
+  }, 60_000);
+
+  it('the two headers say what the bots do now: a lookout within sight of the start, and a worker that looks for ore', () => {
+    const scout = header(SAMPLE_BOTS.find((s) => s.key === 'scout-and-raid')!.source).join(' ');
+    expect(scout).toContain("4 cells from the enemy's start, inside a worker's sight of 5 cells");
+    const boom = header(SAMPLE_BOTS.find((s) => s.key === 'economy-boom')!.source).join(' ');
+    expect(boom).toContain('one worker walks out across the map to find more nodes');
   });
 });
