@@ -28,6 +28,7 @@ import { mountPrivacyPage } from './privacy.ts';
 import { BotConsole } from './console.ts';
 import { clearAside, clearDraft, defaultStore, markOffered, memoryStore, markPendingSave, pendingSave, readAside, readDraft, retargetPendingSave, setAside, writeDraft, type KeyStore } from './draft.ts';
 import type { RunHandle, RunMatch } from './runner.ts';
+import { sampleConfirm, samplesList } from './samples.ts';
 import { PAST_STARTER_SHAS, STARTER_BOT } from './starter.ts';
 import { Viewer, type ViewerDeps } from './viewer.ts';
 
@@ -249,10 +250,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   for (const m of MAP_FILES) map.append(el('option', { value: m.id }, `${m.name} (${m.width} by ${m.height})`));
   const seed = el('input', { id: 'seed', type: 'number', min: '1', max: '999999', step: '1', value: '1', inputmode: 'numeric' });
   const runBtn = el('button', { id: 'run', type: 'button', class: 'primary' }, 'Run');
+  // AC-102 (d): a sample opens as a version does, asking first when unsaved text would go (openInEditor, below).
+  const samples = samplesList((sample) => openInEditor(sample.source, null, sampleConfirm(sample.name)));
   const editorPane = el(
     'section',
     { class: 'pane editor-pane', 'aria-labelledby': 'editor-heading' },
     el('h2', { id: 'editor-heading' }, 'Your bot'),
+    samples,
     el('label', { for: 'bot-source' }, "Your bot's JavaScript: onTick(view, api) runs every tick"),
     editorHint,
     editor,
@@ -382,9 +386,12 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   });
   showEditing();
 
-  /** Puts a source in the editor, as a saved bot's version or as a new bot; asks first when unsaved text would go (R2.1-5). */
-  function openInEditor(source: string, bot: { id: string; name: string } | null): void {
-    if (unsaved(source) && !confirmFn(OPEN_CONFIRM)) return;
+  /**
+   * Puts a source in the editor, as a saved bot's version or as a new bot (a version, or a sample: AC-102 (d)); asks
+   * first, in `question`'s words, when unsaved text would go (R2.1-5).
+   */
+  function openInEditor(source: string, bot: { id: string; name: string } | null, question = OPEN_CONFIRM): void {
+    if (unsaved(source) && !confirmFn(question)) return;
     putInEditor(source, bot, '', person?.id ?? null, sha256(source));
     loc.hash = '#/';
     route();

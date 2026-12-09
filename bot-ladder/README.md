@@ -42,6 +42,11 @@ The starter bot loses to the Rusher; making it win is the first job. Your
 text stays in the editor when you reload the page (in this browser only), and
 **Reset to starter** puts the starter bot back after asking.
 
+For examples, open **Samples** above the editor: five complete bots, each a
+different plan (Guard post, Brute push, Scout and raid, Economy boom and Focus
+fire), commented on every order they give. Choosing one puts it in the editor;
+if your text there is not saved, the page asks first.
+
 ## The bot API
 
 A bot is one JavaScript source with a function `onTick(view, api)`, which

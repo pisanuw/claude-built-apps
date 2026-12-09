@@ -178,6 +178,13 @@ input[readonly] { color: var(--muted); }
 .editing-note, .hint, .muted { color: var(--muted); }
 .editing-note { margin: 0.5rem 0 0; font-size: 0.875rem; overflow-wrap: anywhere; }
 .editor-hint { margin: 0.25rem 0; color: var(--muted); font-size: 0.875rem; }
+/* AC-102 (d): the Samples list above the editor; closed, it is one line, so the editor does not move at load. */
+.samples { margin: 0 0 0.5rem; }
+.samples summary { cursor: pointer; font-weight: 600; min-height: 44px; display: list-item; line-height: 44px; }
+.samples-note { margin: 0.25rem 0; color: var(--muted); font-size: 0.875rem; }
+.sample-list { list-style: none; margin: 0.25rem 0 0.5rem; padding: 0; }
+.sample-list li { margin: 0.25rem 0; overflow-wrap: anywhere; }
+.sample-blurb { color: var(--muted); font-size: 0.875rem; }
 .save-area:empty { display: none; }
 .save-status { margin: 0.5rem 0; overflow-wrap: anywhere; }
 .save-error { color: var(--error); font-weight: 600; overflow-wrap: anywhere; }

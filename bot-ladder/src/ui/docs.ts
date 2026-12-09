@@ -12,6 +12,7 @@ import { fuelLine } from '../lib/fuel-sizes.ts';
 import SIZES from '../lib/fuel-sizes.json';
 import { INFO_FIELDS, VIEW_FIELDS, type Field } from './bot-io.ts';
 import { el } from './dom.ts';
+import { SAMPLE_BOTS } from './samples.ts';
 
 export const cell = (v: unknown) => (v === null || v === undefined ? '-' : Array.isArray(v) ? v.join(', ') || '-' : String(v));
 
@@ -134,6 +135,18 @@ export function tableRows(): [string, string[]][] {
   return rows.map(([t, v]) => [t, TABLE_COLUMNS.map(([k]) => cell(v[k]))]);
 }
 
+/**
+ * The sample bots by plan name, each with its blurb, from the same list as the home page's Samples (AC-102 (e)); their
+ * code is not shown here, only where to open it.
+ */
+export function samplesSection(): HTMLElement[] {
+  return [
+    el('h3', { id: 'docs-samples-heading' }, 'Sample bots'),
+    el('p', {}, 'Each is a complete bot, commented on every api call, that you can open in the editor from the Samples list on the ', el('a', { href: '#/' }, 'home page'), ', run, and change.'),
+    el('dl', { class: 'samples-docs', id: 'docs-samples' }, ...SAMPLE_BOTS.flatMap((s) => [el('dt', { 'data-sample': s.key }, s.name), el('dd', {}, sentence(s.blurb))])),
+  ];
+}
+
 /** `#/docs`. */
 export function mountDocsPage(root: HTMLElement): void {
   const r = RULES;
@@ -156,6 +169,7 @@ export function mountDocsPage(root: HTMLElement): void {
       fieldList('docs-view', VIEW_FIELDS),
       el('h4', {}, 'api, the orders you can give'),
       api,
+      ...samplesSection(),
       el('h3', { id: 'docs-rules' }, 'The rules'),
       el('ul', { id: 'docs-numbers' }, ...numberLines().map((t) => el('li', {}, t))),
       rulesTable(),
