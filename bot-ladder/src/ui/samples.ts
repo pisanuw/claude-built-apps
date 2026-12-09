@@ -69,8 +69,9 @@ function onTick(view, api) {
   nodes.sort(function (a, b) { return dist(a, base) - dist(b, base); });
   nodes = nodes.slice(0, 2);
 
-  // One barracks as soon as there is ore for it. Spots are tried on the enemy's side of the base, one a tick.
-  if (!barracks && !builder && view.ore >= 150) {
+  // One barracks as soon as there is ore for it, and a worker to build it. Spots are tried on the enemy's side of the
+  // base, one a tick.
+  if (!barracks && !builder && workers.length > 0 && view.ore >= 150) {
     var spots = [[3, 3], [3, 2], [2, 3], [4, 2], [2, 4]];
     var s = spots[tries % spots.length];
     tries++;
@@ -236,8 +237,13 @@ function onTick(view, api) {
       // api.attackMove: the group of three sets off.
       api.attackMove(b.id, info.enemyStart.x, info.enemyStart.y);
     });
+    // The brutes not sent yet, counted after this group: the ones sent earlier are out fighting, not at home.
+    var home = 0;
+    brutes.forEach(function (b) {
+      if (!sent[b.id]) home++;
+    });
     // api.log(...values): a line in the bot console, at the tick it was written.
-    api.log('Three brutes set off; brutes still at home:', brutes.length - 3);
+    api.log('Three brutes set off; brutes still at home:', home);
   }
 }
 `;
@@ -685,15 +691,24 @@ export const SAMPLE_BOTS: readonly SampleBot[] = [
 /** The words asked before a sample replaces text that is not saved, as for a saved version (R2.1-5, D-217). */
 export const sampleConfirm = (name: string) => `Open the sample "${name}" in the editor? Your text there is replaced; saved versions stay.`;
 
+/** The polite line under the list once a sample is in the editor (R7.F2-4). */
+export const sampleOpened = (name: string) => `Opened the sample "${name}" in the editor.`;
+
 /**
  * The home page's "Samples" list (AC-102 (d)): a disclosure whose summary is reachable by keyboard, and a button for
- * each sample named by its plan, with its blurb beside it as the button's description. `open` decides whether to ask.
+ * each sample named by its plan, with its blurb beside it as the button's description. `open` decides whether to ask,
+ * and answers whether the sample went in; when it did, a polite status line says so (R7.F2-4).
  */
-export function samplesList(open: (sample: SampleBot) => void): HTMLDetailsElement {
+export function samplesList(open: (sample: SampleBot) => boolean): HTMLDetailsElement {
+  const status = el('p', { id: 'samples-status', class: 'samples-note', role: 'status' });
   const items = SAMPLE_BOTS.map((s) => {
     const blurbId = `sample-blurb-${s.key}`;
     const button = el('button', { type: 'button', class: 'sample-open', 'data-sample': s.key, 'aria-describedby': blurbId }, s.name);
-    button.addEventListener('click', () => open(s));
+    button.addEventListener('click', () => {
+      // Emptied first, so the same words after a second sample are announced again.
+      status.textContent = '';
+      if (open(s)) status.textContent = sampleOpened(s.name);
+    });
     return el('li', {}, button, ' ', el('span', { id: blurbId, class: 'sample-blurb' }, s.blurb));
   });
   return el(
@@ -702,5 +717,6 @@ export function samplesList(open: (sample: SampleBot) => void): HTMLDetailsEleme
     el('summary', {}, `Samples: ${SAMPLE_BOTS.length} example bots to read and run`),
     el('p', { class: 'samples-note' }, 'Each opens in the editor in place of your text; if that text is not saved, the page asks first. The Docs page lists them too.'),
     el('ul', { class: 'sample-list' }, ...items),
+    status,
   );
 }

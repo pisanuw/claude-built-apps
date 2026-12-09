@@ -251,7 +251,19 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const seed = el('input', { id: 'seed', type: 'number', min: '1', max: '999999', step: '1', value: '1', inputmode: 'numeric' });
   const runBtn = el('button', { id: 'run', type: 'button', class: 'primary' }, 'Run');
   // AC-102 (d): a sample opens as a version does, asking first when unsaved text would go (openInEditor, below).
-  const samples = samplesList((sample) => openInEditor(sample.source, null, sampleConfirm(sample.name)));
+  const samples = samplesList((sample) => {
+    if (!openInEditor(sample.source, null, sampleConfirm(sample.name))) return false;
+    // R7.F2-2: a Save this tab pressed signed out was for the text the sample replaced, so it is over, as at Reset and
+    // New bot, and its line goes. Another tab's press stays its own (R6b.1-1).
+    if (save?.savePressedHere) {
+      markPendingSave(storage, false);
+      save.forgetSavePress();
+      saveArea.replaceChildren();
+    }
+    // R7.F2-4: the editor, often off screen under the open list on a phone, takes the focus.
+    editor.focus();
+    return true;
+  });
   const editorPane = el(
     'section',
     { class: 'pane editor-pane', 'aria-labelledby': 'editor-heading' },
@@ -362,6 +374,10 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   /** Puts text in the editor without asking: the starter, a version, or a draft set aside; `write` false keeps the stored draft as it is. */
   function putInEditor(source: string, bot: { id: string; name: string } | null, name: string, owner: string | null, loaded: string | null, write = true): void {
     editor.value = source;
+    // The last Run's load error was about the text now gone (R7.F2-4).
+    editorError.hidden = true;
+    editorError.textContent = '';
+    editor.removeAttribute('aria-invalid');
     openBot = bot;
     botName.value = bot?.name ?? name;
     draftOwner = owner;
@@ -388,13 +404,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
 
   /**
    * Puts a source in the editor, as a saved bot's version or as a new bot (a version, or a sample: AC-102 (d)); asks
-   * first, in `question`'s words, when unsaved text would go (R2.1-5).
+   * first, in `question`'s words, when unsaved text would go (R2.1-5). Answers whether it went in (Cancel: false).
    */
-  function openInEditor(source: string, bot: { id: string; name: string } | null, question = OPEN_CONFIRM): void {
-    if (unsaved(source) && !confirmFn(question)) return;
+  function openInEditor(source: string, bot: { id: string; name: string } | null, question = OPEN_CONFIRM): boolean {
+    if (unsaved(source) && !confirmFn(question)) return false;
     putInEditor(source, bot, '', person?.id ?? null, sha256(source));
     loc.hash = '#/';
     route();
+    return true;
   }
 
   // ---- Matches and replays --------------------------------------------------

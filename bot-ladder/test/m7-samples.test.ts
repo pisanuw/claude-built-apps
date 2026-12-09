@@ -5,16 +5,18 @@
  * default map with no forfeit, (d) opened from the home page's "Samples" list, asking first over unsaved text, and
  * (e) listed on /docs from the same list.
  */
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { API_FUNCTIONS } from '../src/core/api.ts';
 import type { Replay } from '../src/core/replay.ts';
 import { sha256 } from '../src/core/sha256.ts';
-import { mountApp, OPEN_CONFIRM } from '../src/ui/app.ts';
+import type { BotStore } from '../src/lib/store.ts';
+import { SIGN_IN_TO_SAVE, type Person } from '../src/ui/account.ts';
+import { mountApp, OPEN_CONFIRM, type AccountDeps } from '../src/ui/app.ts';
 import { INFO_FIELDS, VIEW_FIELDS } from '../src/ui/bot-io.ts';
 import { mountDocsPage } from '../src/ui/docs.ts';
-import { DRAFT_KEY, readDraft, type KeyStore } from '../src/ui/draft.ts';
+import { DRAFT_KEY, markPendingSave, PENDING_SAVE_KEY, readDraft, type KeyStore } from '../src/ui/draft.ts';
 import type { RunMatch } from '../src/ui/runner.ts';
-import { SAMPLE_BOTS, sampleConfirm } from '../src/ui/samples.ts';
+import { SAMPLE_BOTS, sampleConfirm, sampleOpened } from '../src/ui/samples.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
 import { runRequest } from '../src/worker/run-match.ts';
 import { factory } from './helpers.ts';
@@ -288,5 +290,235 @@ describe('AC-102 (e): /docs lists every sample from the same list', () => {
     }
     expect(root.querySelector('#docs-samples-heading')!.textContent).toBe('Sample bots');
     expect(root.querySelector('a[href="#/"]')).not.toBeNull();
+  });
+});
+
+/** A sample's onStart and onTick, run as plain JavaScript in this process (for a view the matches rarely reach). */
+function botOf(source: string): { onStart: (info: unknown) => void; onTick: (view: unknown, api: unknown) => void } {
+  return new Function(`${source}\nreturn { onStart: onStart, onTick: onTick };`)();
+}
+
+/** An api that records every call as [name, ...args]. */
+function recorder() {
+  const calls: unknown[][] = [];
+  const api = new Proxy({}, { get: (_t, name) => (...args: unknown[]) => void calls.push([name, ...args]) });
+  return { api, calls };
+}
+
+const INFO = { side: 'a', map: { id: 'open-field', name: 'Open field', width: 32, height: 32, walls: Array.from({ length: 32 }, () => '.'.repeat(32)) }, start: { x: 4, y: 4 }, enemyStart: { x: 27, y: 27 }, rules: {} };
+const BASE = { id: 1, type: 'base', x: 4, y: 4, hp: 500, done: true, progress: 0, training: null };
+function viewWith(units: unknown[], extra: Record<string, unknown> = {}) {
+  return { tick: 400, side: 'a', ore: 200, supply: { used: units.length, max: 40 }, units, buildings: [BASE], enemies: [], nodes: [{ id: 9, x: 8, y: 3, amount: 300, visible: true, seenAt: 400 }], ...extra };
+}
+
+describe('R7.F2-1: Guard post with no worker and no barracks', () => {
+  it('throws nothing and trains a worker again, where it threw on every tick', () => {
+    const b = botOf(SAMPLE_BOTS.find((s) => s.key === 'guard-post')!.source);
+    b.onStart(INFO);
+    const { api, calls } = recorder();
+    expect(() => b.onTick(viewWith([]), api)).not.toThrow();
+    expect(calls).toEqual([['train', 1, 'worker']]);
+  });
+
+  it('the nearest case: with a worker it still places the barracks first', () => {
+    const b = botOf(SAMPLE_BOTS.find((s) => s.key === 'guard-post')!.source);
+    b.onStart(INFO);
+    const { api, calls } = recorder();
+    b.onTick(viewWith([{ id: 5, type: 'worker', x: 5, y: 5, hp: 20, order: { type: 'mine', node: 9 }, carry: 0 }]), api);
+    expect(calls[0]).toEqual(['build', 5, 'barracks', 7, 7]);
+  });
+
+  it('no sample throws on a view with a base and nothing else, with ore to spend', () => {
+    for (const s of SAMPLE_BOTS) {
+      const b = botOf(s.source);
+      b.onStart(INFO);
+      const { api } = recorder();
+      expect(() => b.onTick(viewWith([]), api), s.key).not.toThrow();
+      expect(() => b.onTick(viewWith([], { tick: 0, nodes: [] }), api), `${s.key} at tick 0 with no node`).not.toThrow();
+    }
+  });
+});
+
+describe("R7.F2-3: Brute push's console line counts only the brutes not yet sent", () => {
+  const brute = (id: number, x: number, y: number, order: Record<string, unknown> = { type: 'idle' }) => ({ id, type: 'brute', x, y, hp: 120, order, carry: 0 });
+  const barracks = { id: 2, type: 'barracks', x: 6, y: 7, hp: 250, done: true, progress: 120, training: null };
+
+  it('the second wave says 0 at home while the first is out, and 1 with a brute still on its way to the rally point', () => {
+    const b = botOf(SAMPLE_BOTS.find((s) => s.key === 'brute-push')!.source);
+    b.onStart(INFO);
+    // The rally point is 4 cells from the base toward the enemy: (8, 8).
+    const first = recorder();
+    b.onTick(viewWith([brute(11, 8, 8), brute(12, 8, 9), brute(13, 9, 8)], { buildings: [BASE, barracks], ore: 0 }), first.api);
+    expect(first.calls.filter((c) => c[0] === 'log')).toEqual([['log', 'Three brutes set off; brutes still at home:', 0]]);
+    const out = { type: 'attackMove', x: 27, y: 27 };
+    const second = recorder();
+    b.onTick(viewWith([brute(11, 15, 15, out), brute(12, 15, 16, out), brute(13, 16, 15, out), brute(14, 8, 8), brute(15, 8, 9), brute(16, 9, 8), brute(17, 5, 6)], { buildings: [BASE, barracks], ore: 0 }), second.api);
+    // The old count (brutes.length - 3) said 4 here.
+    expect(second.calls.filter((c) => c[0] === 'log')).toEqual([['log', 'Three brutes set off; brutes still at home:', 1]]);
+  });
+});
+
+function tabStore(): KeyStore & { map: Map<string, string> } {
+  return memStore();
+}
+
+/** The page with an account whose store records saves, signed out at first; `signIn` reports Ann. */
+function accountPage(storage: KeyStore, answers: boolean[] = []) {
+  let report: (p: Person | null) => void = () => {};
+  const saved: string[] = [];
+  const ok = <T>(value: T) => Promise.resolve({ ok: true as const, value });
+  const store = new Proxy({} as Record<string, unknown>, {
+    get: (_t, k) => {
+      if (k === 'userId') return 'ann';
+      if (k === 'displayName') return () => ok('Ann');
+      if (k === 'saveNewBot')
+        return (name: string, source: string) => {
+          saved.push(source);
+          return ok({ bot: { id: 'b1', name }, version: { id: 'v1', version: 1, createdAt: '2026-12-09T12:00:00Z', sourceSha256: sha256(source) } });
+        };
+      if (k === 'touchVisit') return () => Promise.resolve();
+      return () => ok([]);
+    },
+  }) as unknown as BotStore;
+  const account: AccountDeps = {
+    onPerson: (cb) => {
+      report = cb;
+      cb(null);
+    },
+    storeFor: () => store,
+    signInWithGoogle: () => {},
+    openEmailCode: () => {},
+  };
+  const asked: string[] = [];
+  const root = document.createElement('div');
+  document.body.append(root);
+  mountApp(root, { runMatch: noRun, readToken: () => '#888888', raf: () => 0, cancelRaf: () => {}, storage, tabStorage: tabStore(), account, location: { hash: '' }, visible: () => true, confirm: (t) => (asked.push(t), answers.shift() ?? true) });
+  const $ = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
+  const typeIn = (sel: string, v: string) => {
+    const e = $<HTMLInputElement>(sel);
+    e.value = v;
+    e.dispatchEvent(new Event('input'));
+  };
+  const signIn = async () => {
+    report({ id: 'ann', email: 'ann@example.org' });
+    for (let i = 0; i < 10; i++) await new Promise<void>((r) => setTimeout(r, 0));
+  };
+  return { root, $, typeIn, saved, signIn, asked, choose: (key: string) => $<HTMLButtonElement>(`#samples button[data-sample="${key}"]`).click() };
+}
+
+describe('R7.F2-2: a sample ends a Save this tab pressed signed out', () => {
+  const sample = SAMPLE_BOTS[1];
+
+  it('unchanged: the mark and the sign-in line go, and the sign-in saves nothing', async () => {
+    const storage = memStore();
+    const p = accountPage(storage);
+    p.typeIn('#bot-name', 'Mine');
+    p.typeIn('#bot-source', 'function onTick(view, api) { /* X */ }');
+    p.$<HTMLButtonElement>('#save').click();
+    await vi.waitFor(() => expect(p.$('#save-area').textContent).toContain(SIGN_IN_TO_SAVE));
+    expect(storage.map.has(PENDING_SAVE_KEY)).toBe(true);
+    p.choose(sample.key);
+    expect(p.asked).toEqual([sampleConfirm(sample.name)]);
+    expect(p.$<HTMLTextAreaElement>('#bot-source').value).toBe(sample.source);
+    expect(storage.map.has(PENDING_SAVE_KEY)).toBe(false);
+    expect(p.$('#save-area').textContent).toBe('');
+    await p.signIn();
+    expect(p.saved).toEqual([]);
+  });
+
+  it('edited after it opened, with a name typed: the sign-in still saves nothing the visitor did not press Save for', async () => {
+    const storage = memStore();
+    const p = accountPage(storage);
+    p.typeIn('#bot-name', 'Mine');
+    p.typeIn('#bot-source', 'function onTick(view, api) { /* X */ }');
+    p.$<HTMLButtonElement>('#save').click();
+    await vi.waitFor(() => expect(storage.map.has(PENDING_SAVE_KEY)).toBe(true));
+    p.choose(sample.key);
+    p.typeIn('#bot-source', `${sample.source}// mine\n`);
+    p.typeIn('#bot-name', 'Copied');
+    await p.signIn();
+    expect(p.saved).toEqual([]);
+  });
+
+  it('the nearest case: Cancel keeps the press, and the sign-in saves the text Save was pressed for', async () => {
+    const storage = memStore();
+    const p = accountPage(storage, [false]);
+    p.typeIn('#bot-name', 'Mine');
+    p.typeIn('#bot-source', 'function onTick(view, api) { /* X */ }');
+    p.$<HTMLButtonElement>('#save').click();
+    await vi.waitFor(() => expect(storage.map.has(PENDING_SAVE_KEY)).toBe(true));
+    p.choose(sample.key);
+    expect(storage.map.has(PENDING_SAVE_KEY)).toBe(true);
+    expect(p.$('#save-area').textContent).toContain(SIGN_IN_TO_SAVE);
+    await p.signIn();
+    expect(p.saved).toEqual(['function onTick(view, api) { /* X */ }']);
+  });
+
+  it("another tab's press stays: a mark this tab did not write is left for that tab", () => {
+    const storage = memStore();
+    markPendingSave(storage, true, Date.now(), sha256('other tab text'));
+    const before = storage.map.get(PENDING_SAVE_KEY);
+    const p = accountPage(storage);
+    p.choose(sample.key);
+    expect(p.$<HTMLTextAreaElement>('#bot-source').value).toBe(sample.source);
+    expect(storage.map.get(PENDING_SAVE_KEY)).toBe(before);
+  });
+});
+
+describe('R7.F2-4: a sample clears the last error and says that it opened', () => {
+  const failing: RunMatch = () => ({ done: Promise.resolve({ type: 'load-error', side: 'a', status: 'syntax', error: { message: 'SyntaxError: unexpected token', line: 1 } }), cancel: () => {} });
+
+  function errorPage(answers: boolean[] = []) {
+    const root = document.createElement('div');
+    document.body.append(root);
+    const app = mountApp(root, { runMatch: failing, readToken: () => '#888888', raf: () => 0, cancelRaf: () => {}, storage: memStore(), location: { hash: '' }, confirm: () => answers.shift() ?? true });
+    const $ = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
+    return { app, $ };
+  }
+
+  it('the error line and aria-invalid go, the status line names the sample, and the editor has the focus', async () => {
+    const { app, $ } = errorPage();
+    const editor = $<HTMLTextAreaElement>('#bot-source');
+    editor.value = 'function onTick(view, api) { ) }';
+    editor.dispatchEvent(new Event('input'));
+    await app.run();
+    expect($('#editor-error').hidden).toBe(false);
+    expect($('#editor-error').textContent).toBe('Line 1: SyntaxError: unexpected token');
+    expect(editor.getAttribute('aria-invalid')).toBe('true');
+    $<HTMLButtonElement>(`#samples button[data-sample="${SAMPLE_BOTS[0].key}"]`).click();
+    expect(editor.value).toBe(SAMPLE_BOTS[0].source);
+    expect($('#editor-error').hidden).toBe(true);
+    expect($('#editor-error').textContent).toBe('');
+    expect(editor.hasAttribute('aria-invalid')).toBe(false);
+    expect($('#samples-status').getAttribute('role')).toBe('status');
+    expect($('#samples-status').textContent).toBe(sampleOpened(SAMPLE_BOTS[0].name));
+    expect(document.activeElement).toBe(editor);
+  });
+
+  it('the nearest case: Cancel keeps the error, says nothing and leaves the focus on the button', async () => {
+    const { app, $ } = errorPage([false]);
+    const editor = $<HTMLTextAreaElement>('#bot-source');
+    editor.value = 'function onTick(view, api) { ) }';
+    editor.dispatchEvent(new Event('input'));
+    await app.run();
+    const button = $<HTMLButtonElement>(`#samples button[data-sample="${SAMPLE_BOTS[2].key}"]`);
+    button.focus();
+    button.click();
+    expect($('#editor-error').hidden).toBe(false);
+    expect(editor.getAttribute('aria-invalid')).toBe('true');
+    expect($('#samples-status').textContent).toBe('');
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('another way the text is replaced, Reset to starter, clears it too', async () => {
+    const { app, $ } = errorPage([true]);
+    const editor = $<HTMLTextAreaElement>('#bot-source');
+    editor.value = 'function onTick(view, api) { ) }';
+    editor.dispatchEvent(new Event('input'));
+    await app.run();
+    $<HTMLButtonElement>('#reset-starter').click();
+    expect(editor.value).toBe(STARTER_BOT);
+    expect($('#editor-error').hidden).toBe(true);
+    expect(editor.hasAttribute('aria-invalid')).toBe(false);
   });
 });
