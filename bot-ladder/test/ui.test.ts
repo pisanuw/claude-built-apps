@@ -12,7 +12,7 @@ import { LOAD_MS, LOAD_TEXT, STALL_MS, STALL_TEXT, workerRunner, type RunMatch, 
 import { STARTER_BOT } from '../src/ui/starter.ts';
 import { EMPTY_TEXT, RUNNING_TEXT, TICKS_PER_SECOND, tickSummary, Viewer } from '../src/ui/viewer.ts';
 import type { RunAnswer, RunResult } from '../src/worker/protocol.ts';
-import { handleRun, runRequest } from '../src/worker/run-match.ts';
+import { DOWNLOAD_FAILED_TEXT, handleRun, InterpreterDownloadError, runRequest } from '../src/worker/run-match.ts';
 import { bot, factory, house, replayOf } from './helpers.ts';
 
 /** A 2D context that records what it was asked to do. */
@@ -670,6 +670,11 @@ describe('the worker runner and the worker code', () => {
       const broken: typeof factory = () => Promise.reject(new Error('The interpreter could not be loaded (HTTP 404).'));
       await handleRun(() => Promise.reject(new Error('The interpreter could not be loaded (HTTP 404).')), broken, req, (a) => posted.push(a));
       expect(posted).toEqual([{ type: 'failed', message: 'The sandbox could not run the match: The interpreter could not be loaded (HTTP 404).' }]);
+      // Manager's minor (f) of m6b: the .wasm's download failed on the network: the plain words, no 'ready'.
+      const offline: RunAnswer[] = [];
+      await handleRun(() => Promise.reject(new InterpreterDownloadError()), broken, req, (a) => offline.push(a));
+      expect(offline).toEqual([{ type: 'failed', message: DOWNLOAD_FAILED_TEXT }]);
+      expect(DOWNLOAD_FAILED_TEXT).not.toContain('Failed to fetch');
     });
   });
 

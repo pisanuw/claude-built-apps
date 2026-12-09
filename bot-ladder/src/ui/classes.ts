@@ -22,7 +22,7 @@ export interface ClassPageCtx extends PageCtx {
 /** The person's class ladders, with the words for an empty list. */
 function classList(list: ClassLadder[]): HTMLElement {
   if (list.length === 0) return el('p', { class: 'empty' }, NO_CLASSES);
-  return el('ul', { class: 'class-list' }, ...list.map((c) => el('li', {}, el('a', { href: `#/class/${c.id}` }, c.name), ' ', el('span', { class: 'muted' }, c.role === 'teacher' ? '(you teach it)' : '(student)'))));
+  return el('ul', { class: 'class-list' }, ...list.map((c) => el('li', {}, el('a', { href: `#/class/${c.id}`, class: 'class-link' }, c.name), ' ', el('span', { class: 'muted' }, c.role === 'teacher' ? '(you teach it)' : '(student)'))));
 }
 
 /** `#/classes`. */

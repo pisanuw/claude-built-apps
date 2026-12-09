@@ -14,7 +14,7 @@ import { BOT_GONE, NAME_FIRST, NAME_LATER, NO_BOTS, NO_REPLAYS, openEmailPanel, 
 import { ASIDE_CONFIRM, DELETE_KEPT_CONFIRM, KEPT_NOTE, mountApp, OPEN_CONFIRM, PUT_BACK_CONFIRM, RESET_CONFIRM, SAVED_ASIDE_CONFIRM, type AccountDeps, type App } from '../src/ui/app.ts';
 import { sha256 } from '../src/core/sha256.ts';
 import { LOG_CUT, NOTHING_THIS_TICK } from '../src/ui/console.ts';
-import { ASIDE_KEY, DRAFT_KEY, PENDING_SAVE_KEY, PENDING_SAVE_MS, markPendingSave, pendingSave, type KeyStore } from '../src/ui/draft.ts';
+import { ASIDE_KEY, DRAFT_KEY, PENDING_SAVE_KEY, PENDING_SAVE_MS, SAVE_PRESS_KEY, markPendingSave, pendingSave, type KeyStore } from '../src/ui/draft.ts';
 import { drawList, type DrawItem } from '../src/ui/draw.ts';
 import type { RunMatch } from '../src/ui/runner.ts';
 import { PAST_STARTER_SHAS, STARTER_BOT } from '../src/ui/starter.ts';
@@ -44,12 +44,14 @@ interface PageOpts {
   runMatch?: RunMatch;
   /** Whether the tab is in front (R2.F1-1); default true. */
   visible?: () => boolean;
+  /** This tab's own storage (sessionStorage in the page, R6b.2-1); default: the page's in-memory one. */
+  tabStorage?: KeyStore | null;
 }
 function page(o: PageOpts = {}) {
   const root = document.createElement('div');
   document.body.append(root);
   const location = { hash: '' };
-  const app: App = mountApp(root, { runMatch: o.runMatch ?? nodeRunner, readToken: () => '#888888', raf: () => 0, cancelRaf: () => {}, storage: o.storage ?? memStore(), account: o.account, confirm: o.confirm ?? (() => true), download: o.download, location, visible: o.visible ?? (() => true) });
+  const app: App = mountApp(root, { runMatch: o.runMatch ?? nodeRunner, readToken: () => '#888888', raf: () => 0, cancelRaf: () => {}, storage: o.storage ?? memStore(), account: o.account, confirm: o.confirm ?? (() => true), download: o.download, location, visible: o.visible ?? (() => true), ...(o.tabStorage !== undefined ? { tabStorage: o.tabStorage } : {}) });
   const $ = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
   const go = (hash: string) => {
     location.hash = hash;
@@ -2134,6 +2136,87 @@ describe('the fix after the diff check: R2.F1-1 to R2.F1-5, and the third fix: R
     await vi.waitFor(async () => expect(await versions()).toEqual([{ name: 'Tab one', source: 'function onTick() { /* LATEST */ }' }]));
     expect(status(t2.root)).toBe('');
     expect(status(t3.root)).not.toContain('Tab two');
+  });
+
+  it('R6b.2-1: Save signed out, the tab reloads, the text changes, then the sign-in: the changed text is saved (and without a change, the first)', async () => {
+    const versions = async () => (await rest.db.query<{ source: string }>(`select v.source from ${SCHEMA}.bot_versions v join ${SCHEMA}.bots b on b.id = v.bot_id where b.name = 'Reloaded'`)).rows.map((r) => r.source);
+    for (const edit of [true, false]) {
+      await ann();
+      const shared = memStore();
+      const tab = memStore();
+      const before = page({ storage: shared, tabStorage: tab, account: account(null).deps });
+      type(before.$<HTMLInputElement>('#bot-name'), 'Reloaded');
+      type(before.app.editor, 'function onTick() { /* FIRST */ }');
+      click(before.$('#save'));
+      expect(status(before.root)).toContain(SIGN_IN_TO_SAVE);
+      // The reload: the page goes, and a new one starts on the same storage and the same tab's storage, signed out
+      // (its first report is nobody, which must not end the press).
+      document.body.replaceChildren();
+      const acc = account(null);
+      const after = page({ storage: shared, tabStorage: tab, account: acc.deps });
+      expect(after.app.editor.value).toBe('function onTick() { /* FIRST */ }');
+      if (edit) type(after.app.editor, 'function onTick() { /* AFTER-RELOAD */ }');
+      acc.as(A);
+      await vi.waitFor(() => expect(status(after.root), String(edit)).toBe('Saved Reloaded, version 1.'));
+      expect(await versions(), String(edit)).toEqual([edit ? 'function onTick() { /* AFTER-RELOAD */ }' : 'function onTick() { /* FIRST */ }']);
+      // The sign-in ended the press.
+      expect(tab.map.has(SAVE_PRESS_KEY), String(edit)).toBe(false);
+      document.body.replaceChildren();
+    }
+  });
+
+  it('R6b.2-1: a tab that pressed Save earlier does not move a mark another tab\'s later Save wrote: the last press is saved', async () => {
+    const versions = async () => (await rest.db.query<{ name: string; source: string }>(`select b.name, v.source from ${SCHEMA}.bot_versions v join ${SCHEMA}.bots b on b.id = v.bot_id where b.owner_id is not null order by b.name`)).rows;
+    await ann();
+    const shared = memStore();
+    const acc1 = account(null);
+    const t1 = page({ storage: shared, tabStorage: memStore(), account: acc1.deps });
+    const acc2 = account(null);
+    const t2 = page({ storage: shared, tabStorage: memStore(), account: acc2.deps });
+    type(t1.$<HTMLInputElement>('#bot-name'), 'Tab one');
+    type(t1.app.editor, 'function onTick() { /* TAB-ONE */ }');
+    click(t1.$('#save'));
+    // The marks carry their times: the second press is a later millisecond.
+    const t0 = Date.now();
+    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(t0));
+    type(t2.$<HTMLInputElement>('#bot-name'), 'Tab two');
+    type(t2.app.editor, 'function onTick() { /* TAB-TWO */ }');
+    click(t2.$('#save'));
+    type(t1.app.editor, 'function onTick() { /* TAB-ONE-AGAIN */ }');
+    expect(pendingSave(shared, Date.now(), sha256('function onTick() { /* TAB-TWO */ }'))).toBe(true);
+    acc1.as(A);
+    acc2.as(A);
+    await vi.waitFor(() => expect(status(t2.root)).toBe('Saved Tab two, version 1.'));
+    expect(await versions()).toEqual([{ name: 'Tab two', source: 'function onTick() { /* TAB-TWO */ }' }]);
+  });
+
+  it('R6b.2-1: Reset to starter and New bot end this tab\'s press, as the sign-in does', async () => {
+    const versions = async () => (await rest.db.query<{ name: string }>(`select b.name from ${SCHEMA}.bots b where b.owner_id is not null`)).rows;
+    await ann();
+    const tab = memStore();
+    const t = page({ storage: memStore(), tabStorage: tab, account: account(null).deps });
+    type(t.$<HTMLInputElement>('#bot-name'), 'Pressed');
+    type(t.app.editor, 'function onTick() { /* PRESSED */ }');
+    click(t.$('#save'));
+    expect(tab.map.has(SAVE_PRESS_KEY)).toBe(true);
+    click(t.$('#reset-starter'));
+    expect(tab.map.has(SAVE_PRESS_KEY)).toBe(false);
+    document.body.replaceChildren();
+    // New bot is offered with a bot open: a signed-in save opens one, then the person signs out and presses Save.
+    const acc = account(A);
+    const tab2 = memStore();
+    const u = page({ storage: memStore(), tabStorage: tab2, account: acc.deps });
+    type(u.$<HTMLInputElement>('#bot-name'), 'Open one');
+    type(u.app.editor, 'function onTick() { /* OPEN */ }');
+    click(u.$('#save'));
+    await vi.waitFor(() => expect(status(u.root)).toBe('Saved Open one, version 1.'));
+    acc.as(null);
+    type(u.app.editor, 'function onTick() { /* OPEN 2 */ }');
+    click(u.$('#save'));
+    expect(tab2.map.has(SAVE_PRESS_KEY)).toBe(true);
+    click(u.$('#new-bot'));
+    expect(tab2.map.has(SAVE_PRESS_KEY)).toBe(false);
+    expect(await versions()).toHaveLength(1);
   });
 
   it('RM2.R6-1: text changed after Save was pressed signed out is the text saved at the sign-in', async () => {

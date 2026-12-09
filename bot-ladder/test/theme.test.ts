@@ -5,7 +5,7 @@
  * grid in both themes.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { mountApp } from '../src/ui/app.ts';
 import { TOKENS } from '../src/ui/draw.ts';
@@ -14,8 +14,10 @@ const sha = (s: string | Uint8Array, enc: 'hex' | 'base64') => createHash('sha25
 
 // In this repository: compare with the source, so a platform change fails here until the copy is updated.
 const SOURCE = '../platform/src/theme/'; // from the app's package folder; '../../platform/...' one level deeper
-const HW_THEME_SHA256 = sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex');
-const THEME_INIT_CSP = `'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'`;
+// In the pisan-labs mirror (this folder alone) the platform is not there, and the two comparisons with it are skipped.
+const PLATFORM = existsSync(`${SOURCE}hw-theme.js`);
+const HW_THEME_SHA256 = PLATFORM ? sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex') : '';
+const THEME_INIT_CSP = PLATFORM ? `'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'` : '';
 const html = readFileSync('index.html', 'utf8');
 const css = readFileSync('src/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -35,14 +37,14 @@ const ratio = (a: number[], b: number[]) => {
 };
 
 describe('the light and dark mode switch', () => {
-  it('hw-theme.js is the platform copy, unchanged', () => {
+  it.skipIf(!PLATFORM)('hw-theme.js is the platform copy, unchanged', () => {
     expect(sha(readFileSync('src/lib/hw-theme.js'), 'hex')).toBe(HW_THEME_SHA256);
   });
   it('the head snippet runs before any stylesheet, unchanged', () => {
     const head = html.slice(0, html.indexOf('</head>'));
     const m = head.match(/<script>([^<]*hw-theme[^<]*)<\/script>/);
     expect(m).not.toBeNull();
-    expect(`'sha256-${sha(m![1], 'base64')}'`).toBe(THEME_INIT_CSP);
+    if (PLATFORM) expect(`'sha256-${sha(m![1], 'base64')}'`).toBe(THEME_INIT_CSP);
     const stylesheet = head.search(/<link[^>]+stylesheet|<style/);
     expect(stylesheet === -1 || head.indexOf(m![0]) < stylesheet).toBe(true);
   });

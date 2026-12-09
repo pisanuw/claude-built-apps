@@ -12,7 +12,7 @@ import { HOUSE_BOTS } from '../core/house/index.ts';
 import { MAP_FILES } from '../core/maps/index.ts';
 import { resimulate, type Replay } from '../core/replay.ts';
 import { RULES } from '../core/rules.ts';
-import { ASYNC_MEMORY, ASYNC_WORD } from '../core/sandbox.ts';
+import { ASYNC_MEMORY, ASYNC_WORD, HOST_STACK_ERROR } from '../core/sandbox.ts';
 import { sha256 } from '../core/sha256.ts';
 import type { Hub, LadderStore } from '../lib/ladder.ts';
 import type { BotStore } from '../lib/store.ts';
@@ -26,7 +26,7 @@ import { mountDocsPage } from './docs.ts';
 import { EDITOR_HINT, wireEditorKeys } from './editor-keys.ts';
 import { mountPrivacyPage } from './privacy.ts';
 import { BotConsole } from './console.ts';
-import { clearAside, clearDraft, defaultStore, markOffered, markPendingSave, pendingSave, readAside, readDraft, retargetPendingSave, setAside, writeDraft, type KeyStore } from './draft.ts';
+import { clearAside, clearDraft, defaultStore, markOffered, memoryStore, markPendingSave, pendingSave, readAside, readDraft, retargetPendingSave, setAside, writeDraft, type KeyStore } from './draft.ts';
 import type { RunHandle, RunMatch } from './runner.ts';
 import { PAST_STARTER_SHAS, STARTER_BOT } from './starter.ts';
 import { Viewer, type ViewerDeps } from './viewer.ts';
@@ -48,6 +48,8 @@ export interface AppDeps extends Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelR
   account?: AccountDeps;
   /** Browser storage for the draft (AC-15); default localStorage, wrapped. */
   storage?: KeyStore | null;
+  /** This tab's own storage (the page passes sessionStorage) for the Save press (R6b.2-1); default: in memory. */
+  tabStorage?: KeyStore | null;
   confirm?: (text: string) => boolean;
   /** Saves a file for the visitor (the export, AC-36; the file for coding agents, AC-71). */
   download?: (name: string, text: string, type?: string) => void;
@@ -113,7 +115,7 @@ export function resultLines(replay: Replay): string[] {
   const opp = replay.b.name;
   if (r.winner === 'draw') {
     if (r.reason === 'cap') lines.push(`A draw at the tick cap (${r.ticks} ticks): equal value on both sides.`);
-    else if (r.reason === 'forfeit') lines.push(`A draw: both bots forfeited on tick ${r.ticks} (${r.forfeitReason === 'memory' ? 'out of memory' : 'their whole time budget'}).`);
+    else if (r.reason === 'forfeit') lines.push(`A draw: both bots forfeited on tick ${r.ticks} (${hostStackForfeit(replay, 0) ? 'your bot recursed deeper than this browser allows' : r.forfeitReason === 'memory' ? 'out of memory' : 'their whole time budget'}).`);
     else lines.push(`A draw: both bases fell on tick ${r.ticks}.`);
   } else {
     const who = r.winner === 'a' ? 'Your bot wins' : `${opp} wins`;
@@ -122,7 +124,9 @@ export function resultLines(replay: Replay): string[] {
     else {
       const loser = r.forfeit === 'a' ? 'Your bot' : opp;
       lines.push(
-        r.forfeitReason === 'memory'
+        hostStackForfeit(replay, r.forfeit === 'a' ? 0 : 1)
+          ? `${who}: ${loser} recursed deeper than this browser allows on tick ${r.ticks} and forfeits.`
+          : r.forfeitReason === 'memory'
           ? `${who}: ${loser} ran out of memory (${RULES.memoryLimitBytes / 1048576} MB) on tick ${r.ticks} and forfeits.`
           : runOn(replay, r.forfeit === 'a' ? 0 : 1)
             ? `${loser} ran far past its time budget on tick ${r.ticks} and forfeits.`
@@ -152,11 +156,22 @@ export function runOn(replay: Replay, side: 0 | 1): boolean {
   return r.reason === 'forfeit' && mine && r.forfeitReason === 'fuel' && r.overBudget[side] < RULES.overBudgetForfeitTicks;
 }
 
+/**
+ * AC-92 (CR-29): the side's memory forfeit was the browser's own stack running out (the worker's line on the forfeit
+ * tick, run-match.ts withHostStack), not a full memory, so the page says the bot recursed too deep.
+ */
+export function hostStackForfeit(replay: Replay, side: 0 | 1): boolean {
+  const r = replay.result;
+  const name = side === 0 ? 'a' : 'b';
+  if (r.reason !== 'forfeit' || r.forfeitReason !== 'memory' || (r.forfeit !== name && r.forfeit !== 'both')) return false;
+  return (replay.errors ?? []).some(([tick, s, message]) => tick === r.ticks && s === name && message === HOST_STACK_ERROR);
+}
+
 /** For a visitor's bot that forfeited for memory and mentions `async`: why, since an async function is never freed (R1.F1-2). */
 export function memoryNote(replay: Replay, source: string): string | null {
   const r = replay.result;
   const mine = r.forfeit === 'a' || r.forfeit === 'both';
-  return mine && r.forfeitReason === 'memory' && ASYNC_WORD.test(source) ? ASYNC_MEMORY : null;
+  return mine && r.forfeitReason === 'memory' && !hostStackForfeit(replay, 0) && ASYNC_WORD.test(source) ? ASYNC_MEMORY : null;
 }
 
 /** What the editor shows for a bot that could not start, with its line (AC-13). */
@@ -166,7 +181,8 @@ export function loadErrorText(r: Extract<RunResult, { type: 'load-error' }>): st
     case 'fuel':
       return 'Your bot used its whole time budget while loading (its code outside onTick, and onStart).';
     case 'memory':
-      return 'Your bot ran out of memory while loading.';
+      // onStart's call ran out of the browser's own stack (AC-92, CR-29): the recursion, not the memory.
+      return r.error.message === HOST_STACK_ERROR ? 'Your bot recursed deeper than this browser allows while loading (in onStart).' : 'Your bot ran out of memory while loading.';
     default:
       return `${at}${r.error.message}`;
   }
@@ -447,6 +463,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       area: saveArea,
       replayArea,
       storage,
+      tabStorage: deps.tabStorage === undefined ? memoryStore() : deps.tabStorage,
       store: () => store,
       person: () => person,
       editor: () => ({ source: editor.value, bot: openBot, name: botName.value }),

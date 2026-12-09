@@ -6,7 +6,7 @@ import { dropSentence, SIDE_NAMES, type DropReason, type Side } from '../core/en
 import { houseBot } from '../core/house/index.ts';
 import { playMatch } from '../core/match.ts';
 import { resimulate, type Replay } from '../core/replay.ts';
-import type { BotModule, QuickJSFactory } from '../core/sandbox.ts';
+import { HOST_STACK_ERROR, type BotModule, type QuickJSFactory } from '../core/sandbox.ts';
 import type { PracticeDrops, RunAnswer, RunRequest, RunResult } from './protocol.ts';
 
 /** At most this many dropped commands a player a match are carried (AC-96: 100, apart from the 200 log lines). */
@@ -69,6 +69,33 @@ function withDrops(replay: Replay, drops: DropLog): RunResult {
   }
 }
 
+/**
+ * AC-92 (CR-29): a bot whose call ran out of the browser's own stack forfeits as out of memory in the replay's result,
+ * as on the hub. The practice replay's error list gets that tick's line with the sandbox's words, so the console names
+ * the recursion and the result line can say so (src/ui/app.ts, hostStackForfeit), in a saved replay too. Only a match
+ * where it happened changes; every other answer is byte for byte as before.
+ */
+export function withHostStack(replay: Replay, sides: [boolean, boolean]): Replay {
+  if (!sides[0] && !sides[1]) return replay;
+  const lines = ([0, 1] as const).filter((s) => sides[s]).map((s): [number, 'a' | 'b', string, null] => [replay.result.ticks, SIDE_NAMES[s], HOST_STACK_ERROR, null]);
+  return { ...replay, errors: [...(replay.errors ?? []), ...lines] };
+}
+
+/**
+ * The interpreter's `.wasm` could not be fetched at all: the network failed, not the server (Manager's minor (f) of
+ * m6b). The browser's own words ("Failed to fetch", "NetworkError when attempting to fetch resource.", "Load failed")
+ * say nothing to a bot writer, so the page says what the slow download's limit says, and Run works again.
+ */
+export class InterpreterDownloadError extends Error {
+  constructor() {
+    super('The interpreter could not be downloaded.');
+    this.name = 'InterpreterDownloadError';
+  }
+}
+
+/** The words for InterpreterDownloadError, beside the slow download's (src/ui/runner.ts LOAD_TEXT). */
+export const DOWNLOAD_FAILED_TEXT = 'The match could not start: the program that runs bots could not be downloaded. Check your connection and press Run again.';
+
 /** The visitor's bot as named in replays. */
 export const YOUR_BOT = 'Your bot';
 
@@ -85,7 +112,7 @@ export async function handleRun(ready: () => Promise<unknown>, newModule: QuickJ
     await ready();
     first = await newModule();
   } catch (e) {
-    post({ type: 'failed', message: `The sandbox could not run the match: ${e instanceof Error ? e.message : String(e)}` });
+    post({ type: 'failed', message: e instanceof InterpreterDownloadError ? DOWNLOAD_FAILED_TEXT : `The sandbox could not run the match: ${e instanceof Error ? e.message : String(e)}` });
     return;
   }
   post({ type: 'ready' });
@@ -101,6 +128,7 @@ export async function runRequest(newModule: QuickJSFactory, req: RunRequest, pos
   const opponent = houseBot(req.opponent);
   if (!opponent) return { type: 'failed', message: 'That opponent does not exist.' };
   const drops = req.drops ? new DropLog() : null;
+  const hostStack: [boolean, boolean] = [false, false];
   try {
     const out = await playMatch(newModule, {
       mapId: req.mapId,
@@ -111,10 +139,14 @@ export async function runRequest(newModule: QuickJSFactory, req: RunRequest, pos
       onTick: (tick) => {
         if (tick % 100 === 0) post({ type: 'progress', tick });
       },
+      onCall: (side, r) => {
+        if (r.status === 'memory' && r.error?.message === HOST_STACK_ERROR) hostStack[side] = true;
+      },
       ...(drops ? { onDrop: (tick: number, side: Side, raw: unknown, reason: DropReason) => drops.add(tick, side, raw, reason) } : {}),
     });
     if (out.kind === 'load-error') return { type: 'load-error', side: out.side === 0 ? 'a' : 'b', status: out.status, error: out.error };
-    return drops ? withDrops(out.replay, drops) : { type: 'replay', replay: out.replay };
+    const replay = withHostStack(out.replay, hostStack);
+    return drops ? withDrops(replay, drops) : { type: 'replay', replay };
   } catch (e) {
     return { type: 'failed', message: `The sandbox could not run the match: ${e instanceof Error ? e.message : String(e)}` };
   }

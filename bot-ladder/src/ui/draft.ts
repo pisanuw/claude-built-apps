@@ -117,6 +117,29 @@ export function markPendingSave(store: KeyStore | null, on: boolean, now: number
   }
 }
 
+/**
+ * This tab's Save press (R6b.2-1): the time of the mark this tab wrote, in the tab's own sessionStorage, which keeps
+ * it over a reload and the round trip to Google's sign-in; the emailed link's new tab has none. Only while the shared
+ * mark still carries that time does this tab's typing move it, so after another tab's later Save it does not.
+ */
+export const SAVE_PRESS_KEY = 'bot-ladder.savePressedHere';
+
+/** The time part of the save-after-sign-in mark, as written, or null when there is none. */
+export function pendingSaveTime(store: KeyStore | null): string | null {
+  try {
+    const time = (store?.getItem(PENDING_SAVE_KEY) ?? '').split(' ')[0];
+    return time === '' ? null : time;
+  } catch {
+    return null;
+  }
+}
+
+/** A store in memory, for a page given no tab storage: the press then lasts as long as the page (as before R6b.2-1). */
+export function memoryStore(): KeyStore {
+  const map = new Map<string, string>();
+  return { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: (k) => void map.delete(k) };
+}
+
 /** The text changed after Save was pressed signed out: the mark follows it, keeping its time (RM2.R6-1). */
 export function retargetPendingSave(store: KeyStore | null, sha: string): void {
   try {

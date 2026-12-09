@@ -143,7 +143,10 @@ JavaScript in your page or on the server.
   `import()`. Write `onTick` as a plain function: a match never waits.
 - **Errors:** a syntax error stops the match before it starts and shows its
   line under the editor; an error thrown during a tick drops that tick's
-  commands and the match goes on.
+  commands and the match goes on. A recursion with no end is such an error
+  ("InternalError: stack overflow"). On a very busy device the browser's own
+  stack can run out first; the bot then forfeits, and the page says it
+  recursed deeper than this browser allows.
 - **Names and notes** that people write are always shown as text, never as
   page code, and HintWise admins can remove an abusive name or note.
 - **The page's own rules:** a content security policy (the browser's list of
