@@ -265,6 +265,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     editor.setSelectionRange(0, 0);
     editor.scrollTop = 0;
     editor.focus();
+    // With the caret at the start, focus() alone may leave the editor just below a phone's screen (R7.F4-1).
+    editor.scrollIntoView?.({ block: 'nearest' });
     return true;
   });
   const editorPane = el(

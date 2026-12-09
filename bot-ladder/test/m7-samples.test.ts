@@ -574,6 +574,9 @@ describe('m7 fix 4: the diff check of 0c0ff7c (R7.F3-1 to R7.F3-4) and Manager\'
     expect(head).toContain('it goes again 500 ticks later only while no barracks is known and the raid has not begun');
     expect(head).not.toContain('goes again every 500 ticks until a barracks is found');
     expect(source('scout-and-raid')).toMatch(/so once five marines have set off there is no other trip/);
+    // R7.F4-3: the comment beside the console line gives both conditions too.
+    expect(source('scout-and-raid')).toContain('may go again 500\n      // ticks later, if no barracks was found and the raid has not begun.');
+    expect(source('scout-and-raid')).not.toContain('goes again later\n      // if no barracks was found.');
     const replay = await practice(source('scout-and-raid'), 'idle');
     const trips = (replay.logs ?? []).filter(([, side, line]) => side === 'a' && line.startsWith('Scout at the lookout'));
     // Idle has no barracks to find, and the raid has begun before a second trip is due.
@@ -613,6 +616,25 @@ describe('m7 fix 4: the diff check of 0c0ff7c (R7.F3-1 to R7.F3-4) and Manager\'
     const start = st.entities.find((e) => e.side === 1 && e.type === 'base')!;
     expect(cheb(scout, start)).toBeLessThanOrEqual(5);
   }, 60_000);
+
+  it('R7.F4-4: resuming an unfinished barracks goes to a worker other than the explorer, even when it is first', () => {
+    const b = botOf(source('economy-boom'));
+    b.onStart(INFO);
+    const site = { id: 3, type: 'barracks', x: 7, y: 5, hp: 250, done: false, progress: 30, training: null };
+    const low = (tick: number) => ({ tick, ore: 0, nodes: [{ id: 9, x: 8, y: 3, amount: 300, visible: true, seenAt: tick }], supply: { used: 10, max: 40 } });
+    // Tick 400: worker 19 is sent to walk (last in the list), and a worker resumes the site.
+    const first = recorder();
+    b.onTick(viewWith(ten(), { ...low(400), buildings: [BASE, site] }), first.api);
+    expect(first.calls.find((c) => c[0] === 'move')?.[1]).toBe(19);
+    // Tick 401: the explorer now first in the list, walking; no worker has a build order (the builder was killed).
+    const walking = worker(19, 12, 12, { type: 'move', x: 1, y: 1 });
+    const units = [walking, ...ten().slice(0, 9).filter((w) => w.id !== 10)];
+    const next = recorder();
+    b.onTick(viewWith(units, { ...low(401), buildings: [BASE, site] }), next.api);
+    const resume = next.calls.find((c) => c[0] === 'build');
+    expect(resume, 'the site is resumed').toEqual(['build', 11, 'barracks', 7, 5]);
+    expect(next.calls.filter((c) => c[1] === 19)).toEqual([]);
+  });
 
   it('R7.F3-4: after an explorer is killed, the next one waits 300 ticks', () => {
     const b = botOf(source('economy-boom'));

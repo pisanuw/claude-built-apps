@@ -182,6 +182,8 @@ input[readonly] { color: var(--muted); }
 .samples { margin: 0 0 0.5rem; }
 .samples summary { cursor: pointer; font-weight: 600; min-height: 44px; display: list-item; line-height: 44px; }
 .samples-note { margin: 0.25rem 0; color: var(--muted); font-size: 0.875rem; }
+/* R7.F4-2: one line's height kept when the status is emptied at the first key, so the editor does not move up. */
+#samples-status { min-height: 1.3125rem; }
 .sample-list { list-style: none; margin: 0.25rem 0 0.5rem; padding: 0; }
 .sample-list li { margin: 0.25rem 0; overflow-wrap: anywhere; }
 .sample-blurb { color: var(--muted); font-size: 0.875rem; }

@@ -377,8 +377,8 @@ function onTick(view, api) {
   if (scout) {
     var spot = lookout(base);
     if (dist(scout, spot) <= 1) {
-      // At the lookout: what it sees now is already in known (above). It joins the miners below, and goes again later
-      // if no barracks was found.
+      // At the lookout: what it sees now is already in known (above). It joins the miners below, and may go again 500
+      // ticks later, if no barracks was found and the raid has not begun.
       scoutId = -1;
       nextTrip = view.tick + 500;
       workers.push(scout);

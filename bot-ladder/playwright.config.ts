@@ -28,6 +28,8 @@ export default defineConfig({
     // AC-92: the recursion step in Firefox and WebKit too, whose workers have stacks of their own (rules.json maxStackBytes).
     { name: 'firefox', testMatch: /walkthrough\.spec\.ts$/, grep: RECURSION, use: { ...devices['Desktop Firefox'], baseURL: `http://localhost:${PREVIEW}` } },
     { name: 'webkit', testMatch: /walkthrough\.spec\.ts$/, grep: RECURSION, use: { ...devices['Desktop Safari'], baseURL: `http://localhost:${PREVIEW}` } },
+    // R7.F4-1: WebKit is the engine whose focus() alone leaves the editor below a phone's screen, so the step runs there too.
+    { name: 'webkit-samples', testMatch: /samples\.spec\.ts$/, grep: /R7\.F4-1/, use: { ...devices['Desktop Safari'], baseURL: `http://localhost:${PREVIEW}` } },
     { name: 'live-build', testMatch: LIVE_SPECS, use: { baseURL: `http://localhost:${LIVE}` } },
   ],
   webServer: [

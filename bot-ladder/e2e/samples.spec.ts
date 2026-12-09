@@ -80,3 +80,28 @@ for (const [label, size] of [['desktop', { width: 1280, height: 900 }], ['phone'
     expect(await sideways(page)).toBe(0);
   });
 }
+
+test('R7.F4-1 and R7.F4-2: at 375 by 740 a sample opens with the editor on screen, and the first key does not move it', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto('/');
+  const editor = page.locator('#bot-source');
+  await editor.fill(TYPED);
+  await page.locator('#samples summary').click();
+  // As a visitor reading the open list: the page scrolled so that the editor's top is at the screen's bottom edge, the
+  // list above it (the Reviewer's case, where focus() alone left the editor off screen).
+  await editor.evaluate((e) => window.scrollBy(0, e.getBoundingClientRect().top - window.innerHeight));
+  expect(await editor.evaluate((e) => Math.round(e.getBoundingClientRect().top))).toBe(await page.evaluate(() => window.innerHeight));
+  page.once('dialog', (d) => void d.accept());
+  await page.locator('#samples').getByRole('button', { name: SAMPLE_BOTS[3].name, exact: true }).click();
+  await expect(editor).toHaveValue(SAMPLE_BOTS[3].source);
+  await expect(editor).toBeFocused();
+  const top = () => editor.evaluate((e) => e.getBoundingClientRect().top);
+  const innerHeight = await page.evaluate(() => window.innerHeight);
+  const before = await top();
+  expect(before).toBeGreaterThanOrEqual(0);
+  expect(before).toBeLessThanOrEqual(innerHeight - 200);
+  await expect(page.locator('#samples-status')).toHaveText(`Opened the sample "${SAMPLE_BOTS[3].name}" in the editor.`);
+  await page.keyboard.type('x');
+  await expect(page.locator('#samples-status')).toHaveText('');
+  expect(await top()).toBe(before);
+});
