@@ -15,7 +15,7 @@ const LIVE_ENV = `VITE_SUPABASE_URL=https://auth.hintwise.org VITE_SUPABASE_ANON
 // Ports of their own for a run beside another session's: BL_PREVIEW_PORT and BL_LIVE_PORT.
 const PREVIEW = Number(process.env.BL_PREVIEW_PORT ?? 4183);
 const LIVE = Number(process.env.BL_LIVE_PORT ?? 4184);
-const LIVE_SPECS = /(^|[\\/])(hosts|signin|accounts|ladders)\.spec\.ts$/;
+const LIVE_SPECS = /(^|[\\/])(hosts|signin|accounts|ladders|polish)\.spec\.ts$/;
 /** The steps AC-92 runs in all three engines. */
 const RECURSION = /deep recursion/;
 
@@ -32,13 +32,15 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `npx vite build && npx vite preview --port ${PREVIEW} --strictPort`,
+      // The policy file too (AC-16): e2e/m6b.spec.ts applies dist/_headers as Netlify does.
+      command: `npx vite build && node --experimental-strip-types scripts/csp.ts dist && npx vite preview --port ${PREVIEW} --strictPort`,
       url: `http://localhost:${PREVIEW}`,
       reuseExistingServer: true,
       timeout: 120_000,
     },
     {
-      command: `env ${LIVE_ENV} npx vite build --outDir dist-live && npx vite preview --outDir dist-live --port ${LIVE} --strictPort`,
+      // Its policy file too: e2e/polish.spec.ts puts it on every page of its steps (R6b.1-5 (6)).
+      command: `env ${LIVE_ENV} npx vite build --outDir dist-live && node --experimental-strip-types scripts/csp.ts dist-live && npx vite preview --outDir dist-live --port ${LIVE} --strictPort`,
       url: `http://localhost:${LIVE}`,
       reuseExistingServer: true,
       timeout: 120_000,

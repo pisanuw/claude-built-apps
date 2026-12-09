@@ -6,6 +6,7 @@
  * Every answer from the store is shown in words; nothing here throws.
  */
 import type { Replay } from '../core/replay.ts';
+import { sha256 } from '../core/sha256.ts';
 import { emailCodeButton, googleButton } from '../lib/auth.ts';
 import type { LadderStore } from '../lib/ladder.ts';
 import { isLocked, LOCKED_TEXT } from '../lib/moderation.ts';
@@ -31,10 +32,16 @@ export function when(iso: string): string {
 }
 
 export const SIGN_IN_TO_SAVE = 'Sign in to save your bot. It stays in the editor, and it is saved as soon as you are signed in.';
+/** An empty state's sentence with its words "home page" a link to the editor (AC-77: plain words and a way on). */
+export function withHomeLink(text: string): HTMLElement {
+  const at = text.indexOf('home page');
+  if (at < 0) return el('p', { class: 'empty' }, text);
+  return el('p', { class: 'empty' }, text.slice(0, at), el('a', { href: '#/' }, 'home page'), text.slice(at + 'home page'.length));
+}
 export const NAME_FIRST = 'Give your bot a name first.';
 export const BOT_GONE = 'This bot is no longer in your account. Press New bot to save the text as a new bot.';
 export const NO_BOTS = 'No bots yet. Write one on the home page and press Save.';
-export const NO_REPLAYS = 'No saved replays yet. After a match, press Save replay.';
+export const NO_REPLAYS = 'No saved replays yet. Run a match on the home page, then press Save replay.';
 /** After "Not now" on the display-name form (R2.F1-4 (3)). */
 export const NAME_LATER = 'Not saved. Save asks for a display name again.';
 /** Beside the display-name field when an admin removed the person's name (AC-94): the save can go on without one. */
@@ -76,6 +83,20 @@ export class SaveFlow {
   private busyEra: number | null = null;
   /** Counts changes of person: an answer that arrives after one is dropped (R2.1-1). */
   private era = 0;
+  /**
+   * Whether Save was pressed signed out in this tab, and its mark not yet taken (R6b.1-1). Only this tab's edits move
+   * the mark to new text: the mark is shared by every tab, and a key typed in another tab is not a Save.
+   */
+  private pressedHere = false;
+
+  get savePressedHere(): boolean {
+    return this.pressedHere;
+  }
+
+  /** The mark was cleared (Reset to starter, New bot): this tab's press is over too. */
+  forgetSavePress(): void {
+    this.pressedHere = false;
+  }
   /** Settles the open display-name form; a change of person settles it with false (R2.1-4). */
   private settleName: ((kept: boolean) => void) | null = null;
   /**
@@ -95,7 +116,9 @@ export class SaveFlow {
 
   /** Signed out: asks for a sign-in, keeps the text, and saves once signed in (AC-38). */
   private askSignIn(): void {
-    markPendingSave(this.d.storage, true);
+    // The mark names the text Save was pressed for: another tab with other text does not take it (RM2.R6-1).
+    markPendingSave(this.d.storage, true, Date.now(), sha256(this.d.editor().source));
+    this.pressedHere = true;
     // The template's own buttons, with the Google mark of the branding rules; the label always shows here.
     const google = googleButton(() => this.d.signInWithGoogle());
     const email = emailCodeButton(() => this.d.openEmailCode());
@@ -233,11 +256,13 @@ export class SaveFlow {
    */
   personChanged(): Promise<boolean> | null {
     this.era++;
+    // Whoever takes the mark, a sign-in ends this tab's press; a later edit here moves nothing.
+    this.pressedHere = false;
     this.settleName?.(false);
     this.d.area.replaceChildren();
     // The tab that hears the sign-in with the mark set takes it at once and saves, as at 1708872 (D-65: the Web Lock
     // of D-58 is taken out; a second tab that still sees the mark may save too, R2.F1-3, carried to milestone 5).
-    if (this.d.person() && pendingSave(this.d.storage)) {
+    if (this.d.person() && pendingSave(this.d.storage, Date.now(), sha256(this.d.editor().source))) {
       markPendingSave(this.d.storage, false);
       return this.save();
     }
@@ -358,7 +383,8 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     // The change's line waits through a failed reload and its Retry (R5.2-3 (6)).
     if (!r.ok) return retry(botsBox, r.message, () => void loadBots(notice));
     if (r.value.length === 0) {
-      botsBox.replaceChildren(el('p', { class: 'empty' }, NO_BOTS));
+      // AC-77: the empty state's way on is a link to the editor, in the sentence's own words.
+      botsBox.replaceChildren(withHomeLink(NO_BOTS));
       return;
     }
     // A failed ladder read has its own Try again, which keeps the change's line (R5.3-2 (3)).
@@ -375,7 +401,8 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     const status = el('p', { class: 'save-status', role: 'status' });
     const versions = el('select', { 'aria-label': `Version of ${b.name}` });
     for (const v of b.versions) versions.append(el('option', { value: v.id }, `Version ${v.version}, ${when(v.createdAt)}`));
-    const open = el('button', { type: 'button', class: 'open-version' }, 'Open in editor');
+    // Each name holds its bot's, so a screen reader's list of buttons tells them apart (R2.1-8 (8), AC-75).
+    const open = el('button', { type: 'button', class: 'open-version', 'aria-label': `Open in editor: ${b.name}` }, 'Open in editor');
     open.addEventListener('click', () => {
       void store.readSource(versions.value).then((s) => {
         // An answer after the person left "My bots" opens nothing (R2.3-7 (5)).
@@ -407,7 +434,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     const renameErrId = `rename-error-${b.id}`;
     const rename = el('input', { type: 'text', maxlength: '40', 'aria-label': `New name for ${b.name}`, 'aria-describedby': renameErrId });
     rename.value = b.name;
-    const renameBtn = el('button', { type: 'button', class: 'rename' }, 'Rename');
+    const renameBtn = el('button', { type: 'button', class: 'rename', 'aria-label': `Rename: ${b.name}` }, 'Rename');
     // AC-94: a name an admin removed is refused in the database's words, beside the field.
     const renameError = el('p', { class: 'save-error rename-error', role: 'alert', id: renameErrId });
     renameError.hidden = true;
@@ -424,7 +451,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
         } else status.textContent = r.message;
       });
     });
-    const del = el('button', { type: 'button', class: 'delete-bot' }, 'Delete');
+    const del = el('button', { type: 'button', class: 'delete-bot', 'aria-label': `Delete: ${b.name}` }, 'Delete');
     del.addEventListener('click', () => {
       const n = b.versions.length;
       if (!d.confirm(`Delete ${title.textContent}? Its ${n} ${n === 1 ? 'version' : 'versions'}, its ladder entries and the matches they played are deleted too.`)) return;
@@ -463,7 +490,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
     if (!live()) return;
     if (!r.ok) return retry(replaysBox, r.message, () => void loadReplays());
     if (r.value.length === 0) {
-      replaysBox.replaceChildren(el('p', { class: 'empty' }, NO_REPLAYS));
+      replaysBox.replaceChildren(withHomeLink(NO_REPLAYS));
       return;
     }
     replaysBox.replaceChildren(el('ul', { class: 'replay-list' }, ...r.value.map(replayItem)));
@@ -471,7 +498,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
 
   function replayItem(x: SavedReplayInfo): HTMLElement {
     const status = el('span', { class: 'save-status', role: 'status' });
-    const open = el('button', { type: 'button', class: 'open-replay' }, 'Open');
+    const open = el('button', { type: 'button', class: 'open-replay', 'aria-label': `Open: ${x.label}` }, 'Open');
     open.addEventListener('click', () => {
       void store.openSavedReplay(x.id).then((r) => {
         if (!live()) return;
@@ -479,7 +506,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
         else status.textContent = r.message;
       });
     });
-    const del = el('button', { type: 'button', class: 'delete-replay' }, 'Delete');
+    const del = el('button', { type: 'button', class: 'delete-replay', 'aria-label': `Delete: ${x.label}` }, 'Delete');
     del.addEventListener('click', () => {
       if (!d.confirm(`Delete the saved replay "${x.label}"?`)) return;
       void store.deleteSavedReplay(x.id).then((r) => {

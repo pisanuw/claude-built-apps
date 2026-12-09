@@ -124,6 +124,83 @@ export interface Drop {
   reason: DropReason;
   /** The command's name when it had one, for the tick's log. */
   name: string;
+  /** The command as the bot sent it, for MatchOptions.onDrop (AC-95, CR-28); nothing else reads it. */
+  raw: unknown;
+}
+
+/** The drops a bot writer is told of (AC-95): all but `superseded` and `unchanged`. */
+export type ShownDropReason = Exclude<DropReason, 'superseded' | 'unchanged'>;
+
+/** What a sentence of DROP_SENTENCES may read: the state at the start of the drop's tick, and the bot's side. */
+export interface DropContext {
+  state: GameState;
+  side: Side;
+}
+
+const plural = (t: string) => (t.endsWith('s') ? t : `${t}s`);
+const listOf = (xs: readonly string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+const argAt = (raw: unknown, i: number): unknown => (Array.isArray(raw) ? raw[i] : undefined);
+const shown = (v: unknown) => (typeof v === 'string' ? JSON.stringify(v.slice(0, 20)) : typeof v === 'number' || typeof v === 'boolean' || v === null ? String(v) : typeof v);
+const typeOf = (c: DropContext, id: unknown) => (isInt(id) ? findEntity(c.state, id) : undefined);
+const MOVERS = (Object.keys(RULES.units) as UnitType[]).filter((t) => RULES.units[t].moveTicks);
+const TRAINERS = (Object.keys(RULES.buildings) as BuildingType[]).filter((t) => RULES.buildings[t].trains.length > 0);
+
+/**
+ * The plain reason for each drop a bot writer is told of (AC-95), from the engine's reason code, the raw command and
+ * the state at the tick's start. One sentence a reason; `wrong_type` and `bad_arg` say what the command needs.
+ */
+export const DROP_SENTENCES: Readonly<Record<ShownDropReason, (raw: unknown, c: DropContext) => string>> = {
+  unknown_command: (raw) => (Array.isArray(raw) && typeof raw[0] === 'string' ? `${shown(raw[0])} is not a command; the commands are ${listOf(COMMAND_NAMES)}` : 'it is not a command: a command is a list that starts with its name'),
+  bad_arg: (raw) => {
+    const name = argAt(raw, 0);
+    if (name === 'train') return 'train needs a building id and a unit type: worker, marine or brute';
+    if (name === 'build') return "build needs a worker id, 'barracks' and the cell's x and y as whole numbers";
+    if (name === 'attack') return 'attack needs your unit id and the target id as whole numbers';
+    if (name === 'mine') return 'mine needs a worker id and a node id as whole numbers';
+    return `${typeof name === 'string' ? name : 'the command'} needs a unit id, x and y as whole numbers`;
+  },
+  unknown_id: (raw) => `there is no unit or building ${shown(argAt(raw, 1))}`,
+  not_owner: (raw) => `${shown(argAt(raw, 1))} is not one of your units or buildings`,
+  wrong_type: (raw, c) => {
+    const name = argAt(raw, 0);
+    const e = typeOf(c, argAt(raw, 1));
+    const t = e ? e.type : 'that';
+    if (name === 'train') {
+      if (!e || isUnitType(e.type)) return `a ${t} cannot train; ${listOf(TRAINERS.map(plural))} train units`;
+      const trains: readonly string[] = RULES.buildings[e.type as BuildingType].trains;
+      if (!trains.includes(argAt(raw, 2) as string)) return `a ${t} trains only ${listOf(trains.map(plural))}`;
+      return `the ${t} is not finished yet`;
+    }
+    if (name === 'move') return `a ${t} cannot move; only ${listOf(MOVERS.map(plural))} move`;
+    if (name === 'attackMove') return `a ${t} cannot attackMove; only ${listOf(COMBAT_TYPES.map(plural))} do`;
+    if (name === 'mine') return `a ${t} cannot mine; only workers mine`;
+    if (name === 'build') return `a ${t} cannot build; only workers build`;
+    return `a ${t} cannot attack; only ${listOf(COMBAT_TYPES.map(plural))} attack`;
+  },
+  out_of_map: (raw, c) => {
+    const at = argAt(raw, 0) === 'build' ? 3 : 2;
+    return `${shown(argAt(raw, at))}, ${shown(argAt(raw, at + 1))} is outside the map, which is ${c.state.map.width} by ${c.state.map.height} (x and y from 0)`;
+  },
+  bad_target: (raw, c) => {
+    if (argAt(raw, 0) === 'mine') return `your side knows no ore node ${shown(argAt(raw, 2))}`;
+    if (typeOf(c, argAt(raw, 2))?.side === c.side) return `${shown(argAt(raw, 2))} is one of your own`;
+    return `your side cannot see an enemy ${shown(argAt(raw, 2))} now`;
+  },
+  no_ore: (raw) => {
+    const type = argAt(raw, 0) === 'build' ? 'barracks' : argAt(raw, 2);
+    const cost = type === 'barracks' ? RULES.buildings.barracks.cost : typeof type === 'string' && isUnitType(type) ? RULES.units[type].cost : null;
+    return `a ${typeof type === 'string' ? type : 'unit'} costs ${cost ?? 'more'} ore, more than you have`;
+  },
+  blocked: (raw) => `the cell ${shown(argAt(raw, 3))}, ${shown(argAt(raw, 4))} is a wall or taken, as far as your side knows`,
+  busy: (raw, c) => `the ${typeOf(c, argAt(raw, 1))?.type ?? 'building'} is already training a unit`,
+  supply_full: () => `you have ${RULES.maxUnitsPerPlayer} units, the most a player may have (units in training count)`,
+  too_many: () => `only the first ${MAX_COMMANDS_PER_TICK} commands of a tick are read`,
+};
+
+/** The sentence for a drop, or null for the two a bot writer is not told of (`superseded`, `unchanged`). */
+export function dropSentence(reason: DropReason, raw: unknown, c: DropContext): string | null {
+  if (reason === 'superseded' || reason === 'unchanged') return null;
+  return DROP_SENTENCES[reason](raw, c);
 }
 
 export interface StepOutcome {
@@ -385,6 +462,8 @@ function updateMemory(state: GameState): void {
 
 interface Checked {
   ok: true;
+  /** The command as the bot sent it (AC-95). */
+  raw?: unknown;
   /** The entity the command is for: at most one command an entity a tick. */
   key: number;
   cmd: Command;
@@ -514,16 +593,17 @@ function applySide(state: GameState, side: Side, raw: readonly unknown[] | null,
   const order: number[] = [];
   raw.forEach((r, i) => {
     if (i >= MAX_COMMANDS_PER_TICK) {
-      out.dropped.push({ side, reason: 'too_many', name: '' });
+      out.dropped.push({ side, reason: 'too_many', name: '', raw: r });
       return;
     }
     const c = checkCommand(state, side, r);
     if (!c.ok) {
-      out.dropped.push({ side, reason: c.reason, name: c.name });
+      out.dropped.push({ side, reason: c.reason, name: c.name, raw: r });
       return;
     }
+    c.raw = r;
     const prev = winners.get(c.key);
-    if (prev) out.dropped.push({ side, reason: 'superseded', name: prev.cmd[0] });
+    if (prev) out.dropped.push({ side, reason: 'superseded', name: prev.cmd[0], raw: prev.raw });
     else order.push(c.key);
     winners.set(c.key, c);
   });
@@ -534,11 +614,11 @@ function applySide(state: GameState, side: Side, raw: readonly unknown[] | null,
       // Checked again: an earlier train this tick may have spent the ore or the last supply.
       const type = c.cmd[2];
       if (state.ore[side] < RULES.units[type].cost) {
-        out.dropped.push({ side, reason: 'no_ore', name: 'train' });
+        out.dropped.push({ side, reason: 'no_ore', name: 'train', raw: c.raw });
         continue;
       }
       if (supplyUsed(state, side) >= RULES.maxUnitsPerPlayer) {
-        out.dropped.push({ side, reason: 'supply_full', name: 'train' });
+        out.dropped.push({ side, reason: 'supply_full', name: 'train', raw: c.raw });
         continue;
       }
       state.ore[side] -= RULES.units[type].cost;
@@ -548,7 +628,7 @@ function applySide(state: GameState, side: Side, raw: readonly unknown[] | null,
     }
     const next = orderOf(c.cmd) as Order;
     if (sameOrder(e.order, next)) {
-      out.dropped.push({ side, reason: 'unchanged', name: c.cmd[0] });
+      out.dropped.push({ side, reason: 'unchanged', name: c.cmd[0], raw: c.raw });
       continue;
     }
     e.order = next;

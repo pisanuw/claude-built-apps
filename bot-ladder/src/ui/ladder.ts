@@ -18,6 +18,8 @@ import { Viewer, type ViewerDeps } from './viewer.ts';
 
 export const LOADING_STANDINGS = 'Loading the standings...';
 export const NO_ENTRIES = 'No bots have been entered yet.';
+/** The empty standings' way on (AC-77): where a bot is entered. */
+export const HOW_TO_ENTER = 'To enter one, save your bot, then use Enter on My bots.';
 export const COULD_NOT_LOAD_STANDINGS = 'Could not load the standings.';
 export const NO_LONGER_KEPT = 'This replay is no longer kept.';
 export const TOO_LARGE = 'This replay was too large to keep';
@@ -122,7 +124,8 @@ export async function loadStandings(box: HTMLElement, ctx: PageCtx, ladder: { ki
     return null;
   }
   const entered = r.value.filter((s) => !s.house);
-  box.replaceChildren(...(entered.length === 0 ? [el('p', { class: 'empty' }, NO_ENTRIES)] : []), standingsTable(r.value, o));
+  const howTo = () => el('p', { class: 'empty' }, NO_ENTRIES, ' ', HOW_TO_ENTER.replace(/My bots\.$/, ''), el('a', { href: '#/my-bots' }, 'My bots'), '.');
+  box.replaceChildren(...(entered.length === 0 ? [howTo()] : []), standingsTable(r.value, o));
   return r.value;
 }
 
@@ -335,7 +338,7 @@ export function mountBotPage(root: HTMLElement, ctx: PageCtx, ladderId: string, 
     const handle = r ? whoOf(r.handle, r.house) : first ? (first.aBotId === botId ? whoOf(first.aHandle, first.aHouse) : whoOf(first.bHandle, first.bHouse)) : '';
     info.replaceChildren(el('p', {}, `By ${handle}.`));
     if (r) {
-      info.append(el('p', {}, `Version ${r.version}, rating ${Math.round(r.rating)}: ${r.wins} wins, ${r.draws} draws, ${r.losses} losses in ${r.rounds} ${r.rounds === 1 ? 'round' : 'rounds'}. Win rate ${winRate(r)}.`));
+      info.append(el('p', {}, `Version ${r.version}, rating ${Math.round(r.rating)}: ${r.wins} wins, ${r.draws} draws, ${r.losses} losses in ${r.rounds} ${r.rounds === 1 ? 'round' : 'rounds'}. ${r.wins + r.draws + r.losses ? `Win rate ${winRate(r)}` : 'Win rate: no games yet'}.`));
       if (row.agent && r.agentNote) info.append(el('p', { class: 'agent-note' }, 'Note: ', r.agentNote, ' ', el('span', { class: 'badge' }, SELF_DECLARED)));
       if (!r.house && ctx.person) info.append(el('p', {}, el('a', { href: `#/version/${r.versionId}` }, 'Read its source'), ' (if its owner shares it, or you teach this class).'));
     } else info.append(el('p', { class: 'muted' }, 'Not in the standings now (withdrawn or replaced by a newer version). Its past matches stay here.'));

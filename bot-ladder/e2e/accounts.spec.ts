@@ -332,7 +332,14 @@ test('R2.F2-1: with no kept text, the email link\'s tab in front shows the save,
   try {
     await expect(c.locator('#save-area')).toHaveText('Saved New link two, version 1.', { timeout: 10_000 });
     await expect.poll(() => botsNamed('New link two')).toBeGreaterThanOrEqual(1);
-    const before = await botsNamed('New link two');
+    // R2.F3-2 (1): tab A may still be saving (R2.F1-3); the count is read once it has stopped changing.
+    let before = await botsNamed('New link two');
+    for (let same = 0; same < 3; ) {
+      await c.waitForTimeout(100);
+      const now = await botsNamed('New link two');
+      same = now === before ? same + 1 : 0;
+      before = now;
+    }
     await c.locator('#save').click();
     await expect(c.locator('#save-area')).toHaveText('No changes to save');
     expect(await botsNamed('New link two')).toBe(before);

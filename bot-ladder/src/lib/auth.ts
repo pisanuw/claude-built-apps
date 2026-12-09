@@ -632,6 +632,8 @@ export interface SignInOptions {
   deleteOptions?: Omit<DeleteOptions, 'client'>;
   client?: AuthClient;
   redirectTo?: string;
+  /** Called right before the page leaves for Google's sign-in (Bot Ladder keeps the route there: R6b.1-2). */
+  beforeGoogle?: () => void;
   /** Client for platform.ensure_profile; default: `client` when it has `schema`, false to skip. */
   profileClient?: ProfileClient | false;
   /** Sends the email (a code and a link); default sendMagicLink with the app's env. */
@@ -1021,7 +1023,10 @@ export function mountSignIn(el: HTMLElement, opts: SignInOptions = {}): () => vo
       el.append(toggle, out, panel);
     } else {
       pendingSwitch = null;
-      const google = googleButton(() => void signInWithGoogle(redirectTo, client));
+      const google = googleButton(() => {
+        opts.beforeGoogle?.();
+        void signInWithGoogle(redirectTo, client);
+      });
       toggle = emailCodeButton(() => setOpen(!open, true));
       if (pendingFinish) {
         const offer = pendingFinish;

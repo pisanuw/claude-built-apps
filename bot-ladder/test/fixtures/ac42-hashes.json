@@ -1,21 +1,21 @@
 {
  "the starter against the Rusher on Open field": {
-  "hash": "775b9883f61867c64eb2583458a3630611e8a590d797e5efcc5df4901e22e4ca",
+  "hash": "04e3b53e23217f9c6979620aa4b0d50d7e1482cf2eae7cfef5a13423aa36589c",
   "type": "replay",
   "result": "b base tick 1016"
  },
  "the starter against the Turtler on Corridor": {
-  "hash": "0543f0d5f97c2ede8dbf81939281d9606bd2f3c4de7f0e8e245768c8ccf5e7c2",
+  "hash": "1f89e1264aa6e1ed49165ee78fab764478c1f5d1fe876d1b519ef0b4d5221696",
   "type": "replay",
   "result": "b base tick 1959"
  },
  "the starter against Idle, seed 7": {
-  "hash": "ef1fced6e6021f4a2054265b56e10f2e67277916f48f2eb086e8b4b73c77a735",
+  "hash": "cd5363e4f23479925fd3fada89aeeed488a3df7a6a5115a5f7334c6c64400a9f",
   "type": "replay",
   "result": "a cap tick 3000"
  },
  "the starter against the Rusher on Corridor, seed 42": {
-  "hash": "b878d9cb9d902e3fabee854e60ebf005bdd73af6e7327dbec493458399605c8a",
+  "hash": "34b3d1462e83e87f9daa3977bb811976cce79ebc29882014253cd227351e725b",
   "type": "replay",
   "result": "b base tick 828"
  },
@@ -50,12 +50,12 @@
   "result": "b forfeit fuel tick 99"
  },
  "a regular expression line of AC-99: a backreference on the view text": {
-  "hash": "2a4387cd92b33cc54c0d91620270b1bd0731d1ffbdf2a55ab685320b5b416bc7",
+  "hash": "2322c4001aff90ab8480b7728b0c4aa40cf35225a772b7216a7bf49bbc0259a0",
   "type": "replay",
   "result": "b base tick 1016"
  },
  "a regular expression line of AC-99: the view text split by /,/": {
-  "hash": "c43f5e3c52faaaccfb32fa23f103e11e0e5c3f4232a49c840d7f887782def9e7",
+  "hash": "46290924e75ae755d6b0971ea05119f0b9d2ac8c019faef2918728c55c9dd6d3",
   "type": "replay",
   "result": "b base tick 1016"
  },
@@ -90,7 +90,7 @@
   "result": "b base tick 1918"
  },
  "a bot that sorts and stringifies its units each tick": {
-  "hash": "2b95b453ad9961e1e10537e4dca79485dfc35f42e7e8aa4f3f850d31d80e6d04",
+  "hash": "6d112b7381dce215db2354cfda7873fd96cb4f0d8dbb767ded180e6d28ad035b",
   "type": "replay",
   "result": "b base tick 1959"
  },

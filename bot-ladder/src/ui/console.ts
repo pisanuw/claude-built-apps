@@ -2,19 +2,28 @@
  * The bot console beside the viewer (AC-14): the visitor's bot's log lines and the errors it threw, in tick order,
  * with "Log cut off" when the match's cap was reached (the sandbox keeps at most rules.logLinesPerMatch lines of
  * rules.logLineChars characters, AC-6). The lines of the tick being shown are marked and scrolled into view as the
- * viewer moves, and "Only the tick shown" lists just those (D-27).
+ * viewer moves, and "Only the tick shown" lists just those (D-27). After a practice run it also lists the commands the
+ * engine dropped for the visitor's bot (AC-96), with a cap of their own; a stored replay holds none, and then the
+ * console says nothing about them.
  */
 import type { Replay } from '../core/replay.ts';
+import type { PracticeDrops } from '../worker/protocol.ts';
 
 export const CONSOLE_EMPTY = 'Lines your bot logs with api.log, and errors it throws, appear here with their tick.';
+/** The same after a practice run, which also carries the dropped commands (AC-96). */
+export const CONSOLE_EMPTY_RUN = 'Lines your bot logs with api.log, errors it throws and commands the game dropped appear here with their tick.';
 export const LOG_CUT = 'Log cut off';
+export const DROPS_CUT = 'Dropped commands cut off';
 export const NOTHING_THIS_TICK = 'Nothing on this tick.';
 
 interface Row {
   tick: number;
   text: string;
-  cls: 'console-log' | 'console-error';
+  cls: 'console-log' | 'console-error' | 'console-drop';
 }
+
+/** A drop's line after "Tick 3: " (AC-96): "train brute was dropped: a base trains only workers". */
+export const dropLine = (command: string, reason: string) => `${command} was dropped: ${reason}`;
 
 export class BotConsole {
   readonly root: HTMLElement;
@@ -24,6 +33,7 @@ export class BotConsole {
   private readonly quiet: HTMLElement;
   private rows: Row[] = [];
   private cut = false;
+  private dropsCut = false;
   private tick = 0;
 
   constructor(root: HTMLElement) {
@@ -53,14 +63,20 @@ export class BotConsole {
     this.onlyBox.addEventListener('change', () => this.render());
   }
 
-  /** The visitor's bot's lines (side A) of a replay, or none. */
-  setReplay(replay: Replay | null): void {
+  /**
+   * The visitor's bot's lines (side A) of a replay, or none, and its dropped commands when the replay comes from a
+   * run just made (`drops`); the opponent's drops are not shown (AC-96).
+   */
+  setReplay(replay: Replay | null, drops?: PracticeDrops): void {
     const rows: [number, number, string, Row['cls']][] = [];
     for (const [tick, side, text] of replay?.logs ?? []) if (side === 'a') rows.push([tick, 0, text, 'console-log']);
     for (const [tick, side, message, line] of replay?.errors ?? []) if (side === 'a') rows.push([tick, 1, `${message}${line ? ` (line ${line})` : ''}`, 'console-error']);
+    for (const d of replay ? (drops?.list ?? []) : []) if (d.side === 'a') rows.push([d.tick, 2, dropLine(d.command, d.reason), 'console-drop']);
     rows.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
     this.rows = rows.map(([tick, , text, cls]) => ({ tick, text, cls }));
     this.cut = !!replay?.logCut?.[0];
+    this.dropsCut = !!(replay && drops?.cut[0]);
+    this.empty.textContent = replay && drops ? CONSOLE_EMPTY_RUN : CONSOLE_EMPTY;
     this.tick = 0;
     this.render();
   }
@@ -95,10 +111,11 @@ export class BotConsole {
         return li;
       }),
     );
-    if (this.cut && !only) {
+    for (const [on, text] of [[this.cut, LOG_CUT], [this.dropsCut, DROPS_CUT]] as const) {
+      if (!on || only) continue;
       const li = document.createElement('li');
       li.className = 'console-note';
-      li.textContent = LOG_CUT;
+      li.textContent = text;
       this.list.append(li);
     }
     this.empty.hidden = this.rows.length > 0;

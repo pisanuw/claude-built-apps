@@ -16,17 +16,19 @@ import { ASYNC_MEMORY, ASYNC_WORD } from '../core/sandbox.ts';
 import { sha256 } from '../core/sha256.ts';
 import type { Hub, LadderStore } from '../lib/ladder.ts';
 import type { BotStore } from '../lib/store.ts';
-import type { RunResult } from '../worker/protocol.ts';
+import type { PracticeDrops, RunResult } from '../worker/protocol.ts';
 import { mountMyBots, mountVersionPage, SaveFlow, type Person } from './account.ts';
 import { mountAdmin } from './admin.ts';
 import { mountAgentPage } from './agent.ts';
 import { mountClassesPage, mountClassPage } from './classes.ts';
 import { mountBotPage, mountLadderPage, mountMatchPage, type PageCtx } from './ladder.ts';
+import { mountDocsPage } from './docs.ts';
+import { EDITOR_HINT, wireEditorKeys } from './editor-keys.ts';
 import { mountPrivacyPage } from './privacy.ts';
 import { BotConsole } from './console.ts';
-import { clearAside, clearDraft, defaultStore, markOffered, markPendingSave, pendingSave, readAside, readDraft, setAside, writeDraft, type KeyStore } from './draft.ts';
+import { clearAside, clearDraft, defaultStore, markOffered, markPendingSave, pendingSave, readAside, readDraft, retargetPendingSave, setAside, writeDraft, type KeyStore } from './draft.ts';
 import type { RunHandle, RunMatch } from './runner.ts';
-import { STARTER_BOT } from './starter.ts';
+import { PAST_STARTER_SHAS, STARTER_BOT } from './starter.ts';
 import { Viewer, type ViewerDeps } from './viewer.ts';
 
 /** The signed-in part of the page: who is signed in, their store, and the ways to sign in. */
@@ -70,7 +72,7 @@ export interface App {
   console: BotConsole;
   run(): Promise<void>;
   /** Shows a replay (one just played, or a saved one) in the viewer; false when it cannot be read. */
-  showReplay(replay: unknown, source?: string): boolean;
+  showReplay(replay: unknown, source?: string, drops?: PracticeDrops): boolean;
   route(): void;
   save: SaveFlow | null;
 }
@@ -200,11 +202,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const adminLink = el('a', { href: '#/admin', id: 'admin-link' }, 'Admin');
   adminLink.hidden = true;
   const privacyLink = el('a', { href: '#/privacy', id: 'privacy-link' }, 'Privacy');
-  nav.append(homeLink, ladderLink, classesLink, myBotsLink, adminLink, privacyLink);
+  const docsLink = el('a', { href: '#/docs', id: 'docs-link' }, 'Docs');
+  nav.append(homeLink, ladderLink, classesLink, myBotsLink, adminLink, docsLink, privacyLink);
   const header = el('header', { class: 'top-bar' }, el('h1', {}, 'Bot Ladder'), nav, el('hw-theme-toggle'), signin);
 
   // ---- Editor -------------------------------------------------------------
-  const editor = el('textarea', { id: 'bot-source', class: 'code', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', rows: '24', 'aria-describedby': 'editor-error' });
+  const editor = el('textarea', { id: 'bot-source', class: 'code', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', rows: '24', 'aria-describedby': 'editor-hint editor-error' });
+  wireEditorKeys(editor);
+  const editorHint = el('p', { id: 'editor-hint', class: 'editor-hint' }, EDITOR_HINT);
   const editorError = el('p', { id: 'editor-error', class: 'editor-error', role: 'alert' });
   editorError.hidden = true;
   const botName = el('input', { id: 'bot-name', type: 'text', maxlength: '40', autocomplete: 'off', placeholder: 'My first bot' });
@@ -233,6 +238,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     { class: 'pane editor-pane', 'aria-labelledby': 'editor-heading' },
     el('h2', { id: 'editor-heading' }, 'Your bot'),
     el('label', { for: 'bot-source' }, "Your bot's JavaScript: onTick(view, api) runs every tick"),
+    editorHint,
     editor,
     editorError,
     el('div', { class: 'run-bar' }, el('label', { for: 'opponent' }, 'Opponent'), opponent, el('label', { for: 'map' }, 'Map'), map, el('label', { for: 'seed' }, 'Seed'), seed, runBtn),
@@ -297,6 +303,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
    * asks (R2.1-5), and only unsaved text is set aside at a sign-out (R2.2-3). Kept in the draft across a reload.
    */
   let loadedSha: string | null = STARTER_SHA;
+  const isPastStarter = (source: string) => PAST_STARTER_SHAS.includes(sha256(source));
   const draft = readDraft(storage);
   editor.value = draft?.source ?? STARTER_BOT;
   if (draft) {
@@ -304,13 +311,25 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     botName.value = draft.bot?.name ?? draft.name;
     draftOwner = draft.owner;
     loadedSha = draft.loaded ?? null;
+    // An untouched starter of an older release is the starter, not typed text (R6a.2-4).
+    if (!draft.bot && isPastStarter(draft.source)) {
+      editor.value = STARTER_BOT;
+      loadedSha = STARTER_SHA;
+      writeDraft(storage, { ...draft, source: STARTER_BOT, loaded: STARTER_SHA });
+    }
   }
+  // The same for text set aside at a sign-out: an old starter there is nothing to put back.
+  const asideAtLoad = readAside(storage);
+  if (asideAtLoad && !asideAtLoad.bot && isPastStarter(asideAtLoad.source)) clearAside(storage);
   function keepDraft(): void {
     writeDraft(storage, { source: editor.value, bot: openBot, name: botName.value, owner: draftOwner, loaded: loadedSha });
   }
   const unsaved = (than: string | null = null) => editor.value !== STARTER_BOT && editor.value !== than && sha256(editor.value) !== loadedSha;
   function edited(): void {
     if (person) draftOwner = person.id;
+    // Text changed after Save was pressed signed out is what gets saved at the sign-in (RM2.R6-1), only in the tab
+    // where Save was pressed: another tab's keys do not move the shared mark (R6b.1-1).
+    else if (save?.savePressedHere && pendingSave(storage)) retargetPendingSave(storage, sha256(editor.value));
     keepDraft();
   }
   function showEditing(): void {
@@ -335,11 +354,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     putInEditor(STARTER_BOT, null, '', null, STARTER_SHA);
     clearDraft(storage);
     markPendingSave(storage, false);
+    save?.forgetSavePress();
   });
   newBotBtn.addEventListener('click', () => {
     openBot = null;
     botName.value = '';
     markPendingSave(storage, false);
+    save?.forgetSavePress();
     edited();
     showEditing();
   });
@@ -356,7 +377,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   // ---- Matches and replays --------------------------------------------------
   let shown: { replay: Replay; source: string } | null = null;
 
-  function showReplay(replay: unknown, source = ''): boolean {
+  function showReplay(replay: unknown, source = '', drops?: PracticeDrops): boolean {
     const sim = resimulate(replay);
     if (!sim.ok) {
       viewer.setError(sim.reason === 'format' ? 'The replay could not be read.' : sim.message);
@@ -368,7 +389,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     }
     const r = replay as Replay;
     shown = { replay: r, source };
-    botConsole.setReplay(r);
+    botConsole.setReplay(r, drops);
     viewer.show(r, sim.states);
     const note = memoryNote(r, source);
     result.replaceChildren(...[...resultLines(r), ...(note ? [note] : [])].map((t) => el('p', {}, t)));
@@ -389,7 +410,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     viewer.setRunning();
     runBtn.disabled = true;
     const seedValue = Math.max(1, Math.min(999999, Math.trunc(Number(seed.value)) || 1));
-    const req = { mapId: map.value, seed: seedValue, source: editor.value, opponent: opponent.value };
+    // `drops`: the worker also says which commands the engine dropped, for the console (AC-95, AC-96).
+    const req = { mapId: map.value, seed: seedValue, source: editor.value, opponent: opponent.value, drops: true };
     const handle = deps.runMatch(req);
     current = handle;
     const r = await handle.done;
@@ -414,7 +436,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       } else viewer.setError(`The house bot could not start: ${text}`);
       return;
     }
-    showReplay(r.replay, req.source);
+    showReplay(r.replay, req.source, r.drops);
   }
   runBtn.addEventListener('click', () => void run());
 
@@ -453,12 +475,15 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     let known = false;
     /**
      * Shows the line under the editor that offers the kept text back (R2.3-1). Its text is written each time it is
-     * shown, so it is announced (R2.F1-4 (4)). Once the person has seen it, later reports show it again and ask
+     * shown, after it is shown, so it is announced (R2.F1-4 (4), R2.F2-3 (3)). Once the person has seen it, later reports show it again and ask
      * nothing (R2.F1-4 (2)); a tab behind, which they cannot see, does not record that, so the tab in front still asks.
      */
     const offerKept = () => {
-      keptText.textContent = KEPT_NOTE;
+      // Shown first, then written: a live region that appears with its text already in it is often not announced
+      // (R2.F2-3 (3)).
+      keptText.textContent = '';
       keptNote.hidden = false;
+      keptText.textContent = KEPT_NOTE;
       if (canAsk()) markOffered(storage);
     };
     /**
@@ -559,10 +584,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
           // (R2.2-2); Cancel keeps it under the editor (R2.F1-1).
           if (editor.value === STARTER_BOT) {
             putInEditor(aside.source, aside.bot, aside.name, now, aside.loaded ?? null);
-            // A save asked for signed out was for the starter, not for this (R2.2-6 (2)).
-            markPendingSave(storage, false);
+            // A save asked for signed out for the starter is not for this (R2.2-6 (2)); one for another tab's text stays
+            // for that tab (RM2.R6-1).
+            if (pendingSave(storage, Date.now(), STARTER_SHA)) markPendingSave(storage, false);
             clearAside(storage);
-          } else if (pendingSave(storage)) keptWaits = true;
+          } else if (pendingSave(storage, Date.now(), sha256(editor.value))) keptWaits = true;
           else askKept(ASIDE_CONFIRM, aside, now);
         }
         // Text typed signed out is adopted by the person who signs in (AC-38). Only a change is written, so a second
@@ -696,6 +722,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     if (h === '#/classes') return (r, d) => mountClassesPage(r, d);
     if (h === '#/agent') return (r, d) => mountAgentPage(r, d);
     if (h === '#/privacy') return (r) => mountPrivacyPage(r);
+    if (h === '#/docs') return (r) => mountDocsPage(r);
     if (h === '#/admin') return (r, d) => mountAdmin(r, d);
     const two = new RegExp(`^#/bot/(${UUID})/(${UUID})$`).exec(h);
     if (two) return (r, d) => mountBotPage(r, d, two[1], two[2]);
@@ -708,7 +735,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   }
   if (!deps.location) {
     // `/admin`, `/ladder`, `/classes`, `/agent` and `/privacy` (served as the page by the site's fallback) open the hash route.
-    const m = /^\/(admin|ladder|classes|agent|privacy)$/.exec(window.location.pathname);
+    const m = /^\/(admin|ladder|classes|agent|privacy|docs)$/.exec(window.location.pathname);
     if (m && !window.location.hash) history.replaceState(null, '', `/#/${m[1]}`);
     window.addEventListener('hashchange', () => route());
   }

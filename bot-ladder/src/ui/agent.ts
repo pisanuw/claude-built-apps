@@ -6,14 +6,13 @@
  */
 import { API_FUNCTIONS } from '../core/api.ts';
 import { HOUSE_BOTS } from '../core/house/index.ts';
-import { MAP_FILES } from '../core/maps/index.ts';
-import { BUILDING_TYPES, RULES, UNIT_TYPES } from '../core/rules.ts';
+import { RULES } from '../core/rules.ts';
+import { ioParagraph } from './bot-io.ts';
+import { answerText, headingOf, numberLines, TABLE_COLUMNS, tableRows } from './docs.ts';
 import { el } from './dom.ts';
 import { STARTER_BOT } from './starter.ts';
 
 export const AGENT_FILE_NAME = 'bot-ladder-for-agents.md';
-
-const cell = (v: unknown) => (v === null || v === undefined ? '-' : String(v));
 
 /** The Markdown file for a coding agent (AC-71). */
 export function agentFile(): string {
@@ -24,29 +23,18 @@ export function agentFile(): string {
     'Bot Ladder is a tiny real-time strategy game played by bots written in JavaScript. Write one source file with a function `onTick(view, api)`, and optionally `onStart(info)`. Test it at https://bot-ladder.hintwise.org against the house bots, then enter it in the agent ladder with a note that says which agent wrote it, with what prompt or time limit, and what it was given. The note is shown as self-declared.',
     '',
   );
+  // The same sentences, table and answers as the /docs page (R6a.2-3), so the two cannot disagree.
   lines.push('## The rules', '');
-  lines.push(`- Each player starts with a base, ${r.startWorkers} workers and ${r.startOre} ore. Ore nodes hold ${r.nodeOre} ore each.`);
-  lines.push(`- A match lasts at most ${r.tickCap} ticks. At most ${r.maxUnitsPerPlayer} units a player.`);
-  lines.push(`- Time: each call of onTick gets ${r.fuelPerTick} unit of fuel (the interpreter's interrupt counter); a bot over budget on ${r.overBudgetForfeitTicks} ticks forfeits. Loading and onStart together get ${r.fuelAtLoad} units.`);
-  lines.push(`- Memory: ${r.memoryLimitBytes / 1048576} MB a bot; a bot that passes it forfeits.`);
-  lines.push(`- Maps: ${MAP_FILES.map((m) => `${m.name} (${m.width} by ${m.height})`).join(', ')}.`, '');
-  lines.push('| Thing | Hit points | Vision | Move ticks | Cost | Build ticks | Range | Damage | Cooldown |');
-  lines.push('|---|---|---|---|---|---|---|---|---|');
-  for (const t of UNIT_TYPES) {
-    const u = r.units[t];
-    lines.push(`| ${t} | ${u.hp} | ${u.vision} | ${cell(u.moveTicks)} | ${cell(u.cost)} | ${cell(u.buildTicks)} | ${cell(u.range)} | ${cell(u.damage)} | ${cell(u.cooldown)} |`);
-  }
-  for (const t of BUILDING_TYPES) {
-    const b = r.buildings[t];
-    lines.push(`| ${t} | ${b.hp} | ${b.vision} | - | ${cell(b.cost)} | ${cell(b.buildTicks)} | - | - | - |`);
-  }
+  for (const t of numberLines()) lines.push(`- ${t}`);
+  lines.push('');
+  lines.push(`| Thing | ${TABLE_COLUMNS.map(([, h]) => h).join(' | ')} |`);
+  lines.push(`|---|${TABLE_COLUMNS.map(() => '---').join('|')}|`);
+  for (const [t, cells] of tableRows()) lines.push(`| ${t} | ${cells.join(' | ')} |`);
   lines.push('', '### Answers to the usual questions', '');
-  for (const [k, v] of Object.entries(r.answers)) lines.push(`- **${k}**: ${v}`);
+  for (const [k, v] of Object.entries(r.answers)) lines.push(`- **${headingOf(k)}** (\`${k}\`): ${answerText(String(v))}`);
   lines.push('', '## The bot API', '');
-  lines.push(
-    '`onStart(info)` (optional) runs once with the map size, your side and the rules. `onTick(view, api)` runs every tick. `view` has `tick`, `ore`, `supply`, your own `units` and `buildings` (id, type, x, y, hp, current order), the `enemies` you can see, and `nodes` (seen or remembered).',
-    '',
-  );
+  // What a bot is given: one text with the /docs page (src/ui/bot-io.ts; R6a.1-1).
+  lines.push(ioParagraph(), '', '`api` has:', '');
   for (const f of API_FUNCTIONS) lines.push(`- \`${f.signature}\` (\`${f.name}\`): ${f.doc}`);
   lines.push('', '## The starter bot', '', '```js', STARTER_BOT.trimEnd(), '```', '');
   lines.push('## The replay format', '');

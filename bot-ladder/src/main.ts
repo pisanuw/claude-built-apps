@@ -7,7 +7,18 @@ import { supabaseStore, type StoreClient } from './lib/store';
 import { getSupabase, hasSupabase } from './lib/supabase';
 import { openEmailPanel } from './ui/account';
 import { mountApp, type AccountDeps } from './ui/app';
+import { rememberRoute, restoreRoute } from './ui/return-route';
 import { workerRunner } from './ui/runner';
+
+const tabStore = (() => {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+})();
+// The page the person left for Google's sign-in from (R2.1-8 (2)).
+restoreRoute(tabStore, location, (url) => history.replaceState(history.state, '', url));
 
 const root = document.getElementById('app');
 if (!root) throw new Error('index.html needs <div id="app">');
@@ -17,7 +28,10 @@ const account: AccountDeps | undefined = hasSupabase()
   ? {
       onPerson: (cb) => void onAuth((u) => cb(u ? { id: u.id, email: u.email ?? null } : null)),
       storeFor: (id) => supabaseStore(getSupabase() as unknown as StoreClient, id),
-      signInWithGoogle: () => void signInWithGoogle(defaultRedirect()),
+      signInWithGoogle: () => {
+        rememberRoute(tabStore, location.hash);
+        void signInWithGoogle(defaultRedirect());
+      },
       openEmailCode: () => openEmailPanel(),
     }
   : undefined;
@@ -33,7 +47,8 @@ const hub = hasSupabase()
 
 mountApp(root, {
   runMatch: workerRunner(),
-  mountSignIn: hasSupabase() ? (el) => void mountSignIn(el) : undefined,
+  // The top bar's Google button keeps the route too (R6b.1-2), as the Save prompt's does.
+  mountSignIn: hasSupabase() ? (el) => void mountSignIn(el, { beforeGoogle: () => rememberRoute(tabStore, location.hash) }) : undefined,
   account,
   ladder,
   hub,

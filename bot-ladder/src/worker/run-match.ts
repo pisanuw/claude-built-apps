@@ -2,10 +2,72 @@
  * What the match worker does with one request, without the worker around it
  * (so a test can call it in Node with the Node interpreter).
  */
+import { dropSentence, SIDE_NAMES, type DropReason, type Side } from '../core/engine.ts';
 import { houseBot } from '../core/house/index.ts';
 import { playMatch } from '../core/match.ts';
+import { resimulate, type Replay } from '../core/replay.ts';
 import type { BotModule, QuickJSFactory } from '../core/sandbox.ts';
-import type { RunAnswer, RunRequest, RunResult } from './protocol.ts';
+import type { PracticeDrops, RunAnswer, RunRequest, RunResult } from './protocol.ts';
+
+/** At most this many dropped commands a player a match are carried (AC-96: 100, apart from the 200 log lines). */
+export const DROPS_PER_MATCH = 100;
+
+const word = (v: unknown) => (typeof v === 'string' ? v.slice(0, 20) : typeof v === 'number' || typeof v === 'boolean' || v === null ? String(v) : typeof v);
+
+/** A raw command in a bot writer's words: "train brute", "move to 1, 1", "attack 12" (AC-96's line). */
+export function commandText(raw: unknown): string {
+  if (!Array.isArray(raw) || typeof raw[0] !== 'string') return 'a command that is not a list with a name';
+  const [name, , a, b, c] = raw as unknown[];
+  switch (name) {
+    case 'train':
+      return `train ${word(a)}`;
+    case 'move':
+    case 'attackMove':
+      return `${name} to ${word(a)}, ${word(b)}`;
+    case 'attack':
+      return `attack ${word(a)}`;
+    case 'mine':
+      return `mine node ${word(a)}`;
+    case 'build':
+      return `build ${word(a)} at ${word(b)}, ${word(c)}`;
+    default:
+      return word(name);
+  }
+}
+
+/** The drops of one match, kept as the engine gave them, then put into words with the state of each one's tick. */
+class DropLog {
+  private readonly kept: [number, Side, unknown, DropReason][] = [];
+  private readonly count: [number, number] = [0, 0];
+
+  add(tick: number, side: Side, raw: unknown, reason: DropReason): void {
+    if (reason === 'superseded' || reason === 'unchanged') return;
+    if (this.count[side]++ < DROPS_PER_MATCH) this.kept.push([tick, side, raw, reason]);
+  }
+
+  words(replay: Replay): PracticeDrops {
+    const cut: [boolean, boolean] = [this.count[0] > DROPS_PER_MATCH, this.count[1] > DROPS_PER_MATCH];
+    if (this.kept.length === 0) return { list: [], cut };
+    const sim = resimulate(replay);
+    if (!sim.ok) return { list: [], cut };
+    return {
+      list: this.kept.map(([tick, side, raw, reason]) => ({ tick, side: SIDE_NAMES[side], command: commandText(raw), reason: dropSentence(reason, raw, { state: sim.states.at(tick), side }) as string })),
+      cut,
+    };
+  }
+}
+
+/**
+ * A finished match with its drops in words. Should putting them into words ever throw, the match is kept and the
+ * drops are left out, as for a page that did not ask (R6b.1-5 (4)): a drop list is never worth a lost match.
+ */
+function withDrops(replay: Replay, drops: DropLog): RunResult {
+  try {
+    return { type: 'replay', replay, drops: drops.words(replay) };
+  } catch {
+    return { type: 'replay', replay };
+  }
+}
 
 /** The visitor's bot as named in replays. */
 export const YOUR_BOT = 'Your bot';
@@ -38,6 +100,7 @@ export async function handleRun(ready: () => Promise<unknown>, newModule: QuickJ
 export async function runRequest(newModule: QuickJSFactory, req: RunRequest, post: (a: RunAnswer) => void = () => {}): Promise<RunResult> {
   const opponent = houseBot(req.opponent);
   if (!opponent) return { type: 'failed', message: 'That opponent does not exist.' };
+  const drops = req.drops ? new DropLog() : null;
   try {
     const out = await playMatch(newModule, {
       mapId: req.mapId,
@@ -48,9 +111,10 @@ export async function runRequest(newModule: QuickJSFactory, req: RunRequest, pos
       onTick: (tick) => {
         if (tick % 100 === 0) post({ type: 'progress', tick });
       },
+      ...(drops ? { onDrop: (tick: number, side: Side, raw: unknown, reason: DropReason) => drops.add(tick, side, raw, reason) } : {}),
     });
     if (out.kind === 'load-error') return { type: 'load-error', side: out.side === 0 ? 'a' : 'b', status: out.status, error: out.error };
-    return { type: 'replay', replay: out.replay };
+    return drops ? withDrops(out.replay, drops) : { type: 'replay', replay: out.replay };
   } catch (e) {
     return { type: 'failed', message: `The sandbox could not run the match: ${e instanceof Error ? e.message : String(e)}` };
   }

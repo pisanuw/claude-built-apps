@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { BotSandbox, HOUSE_BOTS, playMatch, RULE_LIMITS } from '../src/core/index.ts';
 import { sha256 } from '../src/core/sha256.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
-import { factory } from './helpers.ts';
+import { factory, STARTER_1708872 } from './helpers.ts';
 
 async function ticks(source: string, n = 3) {
   const l = BotSandbox.load(await factory(), source, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000 } });
@@ -128,8 +128,8 @@ describe('CR-15, AC-100: replace and replaceAll with a text pattern, natively, c
   it('(a): the starter with each line, against Idle, the Rusher and the Turtler on both maps: 0 over-budget ticks, and the replays of 1708872', async () => {
     expect(ROWS.rows).toHaveLength(12);
     for (const row of ROWS.rows) {
-      const src = STARTER_BOT.replace(/function onTick\(view, api\) \{\n/, (m) => `${m}${row.code}\n`);
-      expect(src).not.toBe(STARTER_BOT);
+      const src = STARTER_1708872.replace(/function onTick\(view, api\) \{\n/, (m) => `${m}${row.code}\n`);
+      expect(src).not.toBe(STARTER_1708872);
       const opp = HOUSE_BOTS.find((b) => b.key === row.opponent)!;
       const o = await playMatch(factory, { mapId: row.map, seed: 1, keepLogs: false, a: { name: 'My bot', source: src, house: null }, b: { name: opp.name, source: opp.source, house: opp.key } });
       const name = `${row.line} v ${row.opponent} on ${row.map}`;

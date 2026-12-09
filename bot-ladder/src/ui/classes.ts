@@ -7,7 +7,7 @@
  */
 import type { ClassLadder, LadderMatch, LadderStore, Member } from '../lib/ladder.ts';
 import { el, errorLine, retryBox, when } from './dom.ts';
-import { botLink, loadStandings, mapName, NOT_FOUND, NO_LADDER_HERE, playersOf, replayCell, type PageCtx } from './ladder.ts';
+import { botLink, loadStandings, LOADING_STANDINGS, mapName, NOT_FOUND, NO_LADDER_HERE, playersOf, replayCell, type PageCtx } from './ladder.ts';
 import { joinNote } from './privacy.ts';
 
 export const NO_CLASSES = 'You are not in a class ladder yet. Create one or enter a join code.';
@@ -107,7 +107,8 @@ function matchRows(ms: LadderMatch[], ladderId: string): HTMLElement {
 export function mountClassPage(root: HTMLElement, ctx: ClassPageCtx, ladderId: string): void {
   const heading = el('h2', { id: 'class-heading' }, 'A class ladder');
   const teacherBox = el('div', { id: 'teacher-tools' });
-  const standings = el('div', { id: 'standings' });
+  // Words from the first moment, while the person's classes are read (AC-77: loading in plain words).
+  const standings = el('div', { id: 'standings' }, el('p', { role: 'status', class: 'loading' }, LOADING_STANDINGS));
   const matches = el('div', { id: 'class-matches' });
   const section = el('section', { class: 'pane class-page', 'aria-labelledby': 'class-heading' }, heading);
   root.replaceChildren(section);

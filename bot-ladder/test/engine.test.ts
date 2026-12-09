@@ -197,7 +197,7 @@ describe('AC-5: impossible commands are dropped with a reason, and nothing makes
     expect(out.dropped.filter((d) => d.reason === 'superseded').length).toBe(2);
     const again = step(s, [['mine', myWorker, near]], null);
     expect(again.accepted[0]).toEqual([]);
-    expect(again.dropped).toEqual([{ side: 0, reason: 'unchanged', name: 'mine' }]);
+    expect(again.dropped).toEqual([{ side: 0, reason: 'unchanged', name: 'mine', raw: ['mine', myWorker, near] }]);
     // A second train in one tick finds the building busy.
     const t = cloneState(s0);
     expect(step(t, [['train', myBase, 'worker']], null).accepted[0]).toEqual([['train', myBase, 'worker']]);
@@ -443,13 +443,13 @@ describe('R1.3-4 (carried to M2): build and mine are checked against what the si
     const own = put(s, 0, 'barracks', w.x, w.y + 3);
     const node = buildView(s, 0).nodes[0];
     for (const [x, y] of [[seenEnemy.x, seenEnemy.y], [own.x, own.y], [node.x, node.y]]) {
-      expect(step(s, [['build', w.id, 'barracks', x, y]], null).dropped, `${x},${y}`).toEqual([{ side: 0, reason: 'blocked', name: 'build' }]);
+      expect(step(s, [['build', w.id, 'barracks', x, y]], null).dropped, `${x},${y}`).toEqual([{ side: 0, reason: 'blocked', name: 'build', raw: ['build', w.id, 'barracks', x, y] }]);
     }
     const c = newGame('corridor', 1);
     c.ore = [400, 400];
     const cw = units(c, 0)[0];
     expect(c.map.walls[2 * c.map.width + 12]).toBe(1);
-    expect(step(c, [['build', cw.id, 'barracks', 12, 2]], null).dropped).toEqual([{ side: 0, reason: 'blocked', name: 'build' }]);
+    expect(step(c, [['build', cw.id, 'barracks', 12, 2]], null).dropped).toEqual([{ side: 0, reason: 'blocked', name: 'build', raw: ['build', cw.id, 'barracks', 12, 2] }]);
   });
 
   it('a mine on a remembered node emptied out of sight is accepted; the view keeps the node until the worker sees the cell, then the order ends', () => {
@@ -480,7 +480,7 @@ describe('R1.3-4 (carried to M2): build and mine are checked against what the si
     const near = buildView(s, 0).nodes;
     const far = s.nodes.find((n) => !near.some((m) => m.id === n.id))!;
     const w = units(s, 0)[0];
-    expect(step(s, [['mine', w.id, far.id]], null).dropped).toEqual([{ side: 0, reason: 'bad_target', name: 'mine' }]);
+    expect(step(s, [['mine', w.id, far.id]], null).dropped).toEqual([{ side: 0, reason: 'bad_target', name: 'mine', raw: ['mine', w.id, far.id] }]);
     expect(step(s, [['mine', w.id, near[0].id]], null).accepted[0]).toEqual([['mine', w.id, near[0].id]]);
     const ore = s.ore[0];
     expect(runUntil(s, () => s.ore[0] > ore, 400)).toBe(true);

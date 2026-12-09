@@ -33,6 +33,21 @@
 # now" and "Authorize the runner"; this pull request changes no path in the
 # hub's build filter.
 #
+# Milestone 6 (polish; part m6a, 2026-12-08): a page release alone. The viewer
+# by keyboard with its live region (AC-19), the in-app docs page at /docs
+# (AC-79), the README for players and instructors (AC-78) and the findings
+# carried from milestone 5. No migration; no path in the hub's build filter.
+#
+# Milestone 6, part m6b (2026-12-09): a page release alone. The content
+# security policy (dist/_headers, written by scripts/csp.ts at the end of the
+# build; AC-16), the console's dropped commands (AC-95, AC-96), the keyboard,
+# phone and empty, loading and failing states (AC-75 to AC-77) and the
+# carried minors. No migration. It changes bot-ladder/src/core/ by CR-28's
+# two things only (MatchOptions.onDrop and the reason table beside
+# DropReason), which are in the hub's build filter: the merge is
+# `[skip render]`, so the hub does not redeploy, and its next deploy carries
+# the unused change (PLAN.md, "Rule for page milestones", the one exception).
+#
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
 

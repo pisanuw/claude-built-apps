@@ -4,7 +4,7 @@
  * Web Worker and, from milestone 3, on the hub.
  */
 import type { QuickJSWASMModule } from 'quickjs-emscripten-core';
-import { forfeit, forfeitBoth, newGame, SIDE_NAMES, stateHash, step, type GameState, type Side } from './engine.ts';
+import { forfeit, forfeitBoth, newGame, SIDE_NAMES, stateHash, step, type DropReason, type GameState, type Side } from './engine.ts';
 import { RULES } from './rules.ts';
 import { rulesSha256, type MatchResult, type Replay, type ReplayTick } from './replay.ts';
 import { LIMITS } from './limits.ts';
@@ -35,6 +35,11 @@ export interface MatchOptions {
    * tick. The hub's runner times the calls with it, from outside the thread (AC-46); it may not change anything.
    */
   callClock?: { start: (side: Side, kind: 'load' | 'tick') => void; end: (side: Side) => void };
+  /**
+   * Practice only (AC-95, CR-28): called for each command the engine drops, with the tick, the side, the command as
+   * the bot sent it and the reason code. It may not change anything; the hub's runner passes none.
+   */
+  onDrop?: (tick: number, side: Side, raw: unknown, reason: DropReason) => void;
 }
 
 export type MatchOutcome =
@@ -101,6 +106,7 @@ export function playMatchWith(qa: QuickJSWASMModule, qb: QuickJSWASMModule, opts
       if (state.result) break;
       const tick = state.tick;
       const out = step(state, raw[0], raw[1]);
+      if (opts.onDrop) for (const d of out.dropped) opts.onDrop(tick, d.side, d.raw, d.reason);
       if (out.accepted[0].length || out.accepted[1].length) ticks.push([tick, out.accepted[0], out.accepted[1]]);
       opts.onTick?.(state.tick);
     }

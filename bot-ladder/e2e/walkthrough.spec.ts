@@ -74,10 +74,10 @@ test('AC-100 (f): the starter with replaceAll of a text on the view text plays t
 test('AC-17: the controls, and a theme switch in the middle of a replay redraws in the new palette', async ({ page }) => {
   await runBtn(page).click();
   await expect(page.locator('canvas.viewer-canvas')).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('button', { name: 'Step one tick forward' }).click();
-  await page.getByRole('button', { name: 'Step one tick forward' }).click();
+  await page.getByRole('button', { name: 'Forward 1 tick' }).click();
+  await page.getByRole('button', { name: 'Forward 1 tick' }).click();
   await expect(page.locator('.viewer-tick')).toHaveText(/^Tick 2 of/);
-  await page.getByRole('button', { name: 'Step one tick back' }).click();
+  await page.getByRole('button', { name: 'Back 1 tick' }).click();
   await expect(page.locator('.viewer-tick')).toHaveText(/^Tick 1 of/);
   await page.getByRole('button', { name: 'Speed 1x, press for 4x' }).click();
   await page.getByRole('button', { name: 'Play' }).click();

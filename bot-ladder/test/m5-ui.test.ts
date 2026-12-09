@@ -859,6 +859,17 @@ describe('a change of person: nothing of A\'s reaches B\'s view', () => {
     expect(adm.$('#admin-link').hidden).toBe(true);
   });
 
+  it('R6b.1-5 (7), M14: the class page says it is loading from the first moment, while the person\'s classes are read', async () => {
+    const real = supabaseLadder(clientFor(null));
+    let release = () => {};
+    const held: LadderStore = { ...real, myClasses: (id) => new Promise((res) => (release = () => void real.myClasses(id).then(res))) };
+    const p = page({ first: ANN, ladder: held });
+    p.go('#/class/2b1f0c3e-0000-4000-8000-0000000000aa');
+    await vi.waitFor(() => expect(p.$('#standings')).not.toBeNull());
+    expect(p.$('#standings p[role="status"]')?.textContent).toBe(LOADING_STANDINGS);
+    release();
+  });
+
   it('an answer for A that arrives after B signed in is dropped', async () => {
     const real = supabaseLadder(clientFor(null));
     const releases: (() => void)[] = [];
@@ -1544,22 +1555,27 @@ describe('Manager\'s re-check at 9608ea4', () => {
 // ---- Code review round 3 (R5.3-2, R5.3-3): the nearest forms, the surviving mutations, four small points -------
 
 describe('code review round 3 of milestone 5', () => {
-  const settle = () => new Promise<void>((r) => setTimeout(r, 40));
 
   it('R5.3-2 (4): on a person\'s bot page, a signed-in person who is not an admin sees nothing of the admin\'s action, and a visitor\'s page never asks is_admin()', async () => {
     await handle(ANN, 'Ann');
     const a = await goneBot(ANN, 'Plainbot');
-    const o = page({ first: ANN });
+    // The non-admin's own is_admin() answer is waited for, not the clock (R5.F1-2).
+    // (The top bar's Admin link asks too: every call made is waited for.)
+    let answered = 0;
+    const mine = spyLadder({ isAdmin: async () => supabaseLadder(clientFor(ANN.id)).isAdmin().finally(() => answered++) }, () => ANN.id);
+    const o = page({ first: ANN, ladder: mine.store });
     o.go(`#/bot/${HUMAN}/${a.botId}`);
     await vi.waitFor(() => expect(o.$('table.matches')).not.toBeNull());
-    await settle();
+    await vi.waitFor(() => expect(answered).toBe(2));
+    expect(mine.count('isAdmin')).toBe(2);
+    expect(mine.count('adminLocks')).toBe(0);
     expect(o.$('#bot-admin').childElementCount).toBe(0);
     expect(o.$('#bot-admin').textContent).toBe('');
     const spy = spyLadder({}, () => null);
     const v = page({ ladder: spy.store });
     v.go(`#/bot/${HUMAN}/${a.botId}`);
+    // Signed out, the page returns before any request: nothing to wait for.
     await vi.waitFor(() => expect(v.$('table.matches')).not.toBeNull());
-    await settle();
     expect(spy.count('isAdmin')).toBe(0);
     expect(spy.count('adminLocks')).toBe(0);
   });
@@ -1599,8 +1615,8 @@ describe('code review round 3 of milestone 5', () => {
     document.body.append(root);
     mountBotPage(root, { ladder: spy.store, person: ADM, live: () => true }, HUMAN, a.botId);
     await vi.waitFor(() => expect(root.querySelector('#bot-admin-name')?.textContent).toBe('Rename bot'));
+    // A "no" returns before any request, so this is checked at once.
     (root.querySelector('#bot-admin-name') as HTMLElement).click();
-    await settle();
     expect(spy.count('adminHide')).toBe(0);
     expect(await su(`select name from ${SCHEMA}.bots where id = $1`, [a.botId])).toEqual([{ name: 'Askbot' }]);
   });
@@ -1738,5 +1754,30 @@ describe('the fix check after 0004 joined', () => {
     p.go('#/admin');
     await vi.waitFor(() => expect(p.$('table.people')).not.toBeNull());
     expect(p.$$('#other-page h3').map((h) => h.textContent)).toContain('People who signed in or set a display name');
+  });
+});
+
+// ---- Carried to milestone 6 (review-index.md): R5.F1-1 -----------------------------------------------------------
+
+describe('milestone 6: findings carried from milestone 5', () => {
+  it('R5.F1-1: a version whose rejected entry was later withdrawn is refused in the database\'s words, with no question', async () => {
+    await handle(ANN, 'Ann');
+    const r = await savedBot(ANN, 'Rejwbot');
+    const e = await enter(ANN, HUMAN, r.versionId);
+    await su(`update ${SCHEMA}.entries set status = 'rejected', reject_reason = 'It forfeited every match of a round.' where id = $1`, [e]);
+    expect((await supabaseLadder(clientFor(ANN.id)).withdraw(e)).ok).toBe(true);
+    expect(await su(`select status, reject_reason is not null as reason from ${SCHEMA}.entries where id = $1`, [e])).toEqual([{ status: 'withdrawn', reason: true }]);
+    const v2 = await supabaseStore(clientFor(ANN.id), ANN.id).saveVersion(r.botId, 'function onTick(view, api) { /* rejw v2 */ }');
+    if (!v2.ok || v2.value === 'unchanged') throw new Error('no version 2');
+    await enter(ANN, HUMAN, v2.value.id);
+    const asked: string[] = [];
+    const p = page({ first: ANN, confirm: (t) => (asked.push(t), true) });
+    p.go('#/my-bots');
+    const item = () => p.$(`.bot-item[data-bot="${r.botId}"]`);
+    await vi.waitFor(() => expect(item()?.querySelector('.entry-box')).toBeTruthy());
+    item().querySelector<HTMLSelectElement>('select[aria-label^="Version of"]')!.value = r.versionId;
+    click(item().querySelector<HTMLElement>('.enter-ladder'));
+    expect(item().querySelector('.entry-box .save-status')?.textContent).toBe(REJECTED_HERE);
+    expect(asked).toEqual([]);
   });
 });

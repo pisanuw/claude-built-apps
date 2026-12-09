@@ -10,7 +10,7 @@ import { loadErrorText, mountApp, resultLines } from '../src/ui/app.ts';
 import { drawList, paint, paletteFrom, TOKENS, type Palette } from '../src/ui/draw.ts';
 import { LOAD_MS, LOAD_TEXT, STALL_MS, STALL_TEXT, workerRunner, type RunMatch, type WorkerLike } from '../src/ui/runner.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
-import { EMPTY_TEXT, RUNNING_TEXT, TICKS_PER_SECOND, Viewer } from '../src/ui/viewer.ts';
+import { EMPTY_TEXT, RUNNING_TEXT, TICKS_PER_SECOND, tickSummary, Viewer } from '../src/ui/viewer.ts';
 import type { RunAnswer, RunResult } from '../src/worker/protocol.ts';
 import { handleRun, runRequest } from '../src/worker/run-match.ts';
 import { bot, factory, house, replayOf } from './helpers.ts';
@@ -325,7 +325,8 @@ describe('AC-9, AC-11 to AC-13: the home page', () => {
     expect(STARTER_BOT).toMatch(/function onTick\(view, api\)/);
     // The owner's directive (2026-12-02): the starter points at what a visitor can reach, and names no file they cannot open.
     expect(STARTER_BOT).not.toMatch(/\w+\.json/);
-    expect(STARTER_BOT.split('\n')[2]).toBe('// The rules page, /docs, comes in a later version; each api call is explained below.');
+    // Since /docs is live (Manager's minor (d) of acceptance/m6a.md), the starter points at it.
+    expect(STARTER_BOT.split('\n')[2]).toBe('// The Docs page (/docs) has the rules and the whole API; each api call is also explained below.');
     // Every api call is explained in the comment just above it (or beside it, for the ideas at the end).
     const lines = STARTER_BOT.split('\n');
     for (const name of ['move', 'attack', 'attackMove', 'mine', 'build', 'train', 'random', 'log']) {
@@ -709,5 +710,146 @@ describe('the worker runner and the worker code', () => {
     expect(broken).toEqual({ type: 'failed', message: 'The sandbox could not run the match: no memory' });
     const bad = await runRequest(factory, { type: 'run', mapId: 'open-field', seed: 1, source: 'function onTick( {', opponent: 'idle' });
     expect(bad).toMatchObject({ type: 'load-error', side: 'a', status: 'syntax' });
+  });
+});
+
+describe('AC-19: the viewer by keyboard, and its live region', () => {
+  function shown() {
+    const box = document.createElement('div');
+    document.body.append(box);
+    const c = clock();
+    const v = new Viewer(box, { readToken: (t) => LIGHT[t] ?? '', raf: c.raf, cancelRaf: c.cancelRaf });
+    v.show(rusherReplay, states(rusherReplay));
+    const key = (k: string, target: HTMLElement = v.canvas) => {
+      const ev = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+      target.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    return { box, v, c, key };
+  }
+
+  it('with the focus on the canvas: Space plays and pauses, the arrows step one tick, Home and End go to the first and last tick', () => {
+    const { v, key } = shown();
+    expect(v.canvas.tabIndex).toBe(0);
+    expect(v.canvas.getAttribute('aria-label')).toMatch(/^The replay of the match\. Space plays and pauses/);
+    expect(key('ArrowRight')).toBe(true);
+    expect(key('ArrowRight')).toBe(true);
+    expect(v.currentTick).toBe(2);
+    key('ArrowLeft');
+    expect(v.currentTick).toBe(1);
+    key('End');
+    expect(v.currentTick).toBe(v.lastTick);
+    key('Home');
+    expect(v.currentTick).toBe(0);
+    key(' ');
+    expect(v.isPlaying).toBe(true);
+    key(' ');
+    expect(v.isPlaying).toBe(false);
+    // Another key is left alone, and a focused button keeps its own keys.
+    expect(key('a')).toBe(false);
+    const play = [...v.root.querySelectorAll('button')].find((b) => b.textContent === 'Play')!;
+    expect(key(' ', play)).toBe(false);
+    expect(v.isPlaying).toBe(false);
+  });
+
+  it('says the tick and each side\'s units and buildings in a polite live region, at most once a second while playing', () => {
+    const { v, c, key } = shown();
+    expect(v.live.getAttribute('aria-live')).toBe('polite');
+    expect(v.live.textContent).toBe(tickSummary(v.stateNow()!, v.lastTick));
+    expect(v.live.textContent).toMatch(/^Tick 0 of \d+: A has \d+ units? and \d+ buildings?, B has \d+ units? and \d+ buildings?$/);
+    const s = v.stateNow()!;
+    const units = (side: 0 | 1) => s.entities.filter((e) => e.side === side && e.hp > 0 && ['worker', 'marine', 'brute'].includes(e.type)).length;
+    expect(v.live.textContent).toContain(`A has ${units(0)} unit`);
+    key('End');
+    expect(v.live.textContent).toMatch(new RegExp(`^Tick ${v.lastTick} of ${v.lastTick}:`));
+    key('Home');
+    v.play();
+    c.frame(0);
+    c.frame(100); // tick 1: tick 0 was just said, so the first line while playing waits its second
+    expect(v.currentTick).toBe(1);
+    expect(v.live.textContent).toMatch(/^Tick 0 of /);
+    c.frame(500); // ticks later, under a second: not said again
+    expect(v.currentTick).toBeGreaterThan(1);
+    expect(v.live.textContent).toMatch(/^Tick 0 of /);
+    c.frame(1200); // a second after play started
+    expect(v.live.textContent).toMatch(new RegExp(`^Tick ${v.currentTick} of `));
+    const said = v.currentTick;
+    c.frame(1500); // ticks on, not yet said
+    expect(v.currentTick).toBeGreaterThan(said);
+    expect(v.live.textContent).toMatch(new RegExp(`^Tick ${said} of `));
+    // A pause says the tick it stopped on, also one not said yet (R6a.1-4 (2)).
+    v.pause();
+    expect(v.live.textContent).toMatch(new RegExp(`^Tick ${v.currentTick} of `));
+    expect(v.currentTick).not.toBe(said);
+    // Back to "nothing run yet": the region is emptied.
+    v.setEmpty();
+    expect(v.live.textContent).toBe('');
+  });
+
+  it('a one-word count is singular, and the region is empty before a replay', () => {
+    const box = document.createElement('div');
+    document.body.append(box);
+    const v = new Viewer(box, { readToken: () => '', raf: () => 0, cancelRaf: () => {} });
+    expect(v.live.textContent).toBe('');
+    const s = states(rusherReplay).at(0);
+    const one = { ...s, entities: s.entities.filter((e) => e.side === 1 || e.type === 'base').slice(0, 1) };
+    expect(tickSummary(one, 10)).toMatch(/^Tick 0 of 10: A has 0 units and 1 building, B has 0 units and 0 buildings$/);
+  });
+});
+
+describe('AC-19 after code review round 1 of m6a (R6a.1-4) and Manager\'s minor (b)', () => {
+  function shown() {
+    const box = document.createElement('div');
+    document.body.append(box);
+    const c = clock();
+    const v = new Viewer(box, { readToken: (t) => LIGHT[t] ?? '', raf: c.raf, cancelRaf: c.cancelRaf });
+    v.show(rusherReplay, states(rusherReplay));
+    const key = (k: string, mods: KeyboardEventInit = {}) => {
+      const ev = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods });
+      v.canvas.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    return { v, c, key };
+  }
+
+  it('leaves keys with Alt, Ctrl or Meta and Shift+Space to the browser, and a held Space toggles once and does not scroll', () => {
+    const { v, key } = shown();
+    key('ArrowRight');
+    for (const mods of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      expect(key('ArrowLeft', mods)).toBe(false);
+      expect(key('Home', mods)).toBe(false);
+      expect(key(' ', mods)).toBe(false);
+    }
+    expect(v.currentTick).toBe(1);
+    expect(key(' ', { shiftKey: true })).toBe(false);
+    expect(v.isPlaying).toBe(false);
+    expect(key(' ')).toBe(true);
+    expect(v.isPlaying).toBe(true);
+    // R6a.2-1: a repeat is taken (no page scroll) and changes nothing.
+    expect(key(' ', { repeat: true })).toBe(true);
+    expect(v.isPlaying).toBe(true);
+    v.pause();
+    expect(key(' ', { repeat: true })).toBe(true);
+    expect(v.isPlaying).toBe(false);
+    v.play();
+    // Shift with an arrow is still a step.
+    v.pause();
+    expect(key('ArrowRight', { shiftKey: true })).toBe(true);
+  });
+
+  it('a restart from the last tick says one line, not two in a moment', () => {
+    const { v, c, key } = shown();
+    key('End');
+    const lines: string[] = [];
+    new MutationObserver(() => lines.push(v.live.textContent ?? '')).observe(v.live, { childList: true, characterData: true, subtree: true });
+    lines.length = 0;
+    key(' ');
+    c.frame(0);
+    c.frame(150);
+    c.frame(300);
+    return Promise.resolve().then(() => {
+      expect(v.currentTick).toBeGreaterThan(0);
+      expect(lines.filter((l) => l !== '')).toEqual([expect.stringMatching(/^Tick 0 of /)]);
+    });
   });
 });

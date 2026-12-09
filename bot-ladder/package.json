@@ -6,11 +6,11 @@
   "description": "Bot Ladder: write a JavaScript bot for a tiny real-time strategy game, test it against house bots in the browser, and watch the replay.",
   "license": "MIT",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.6"
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "build": "tsc -p tsconfig.json --noEmit && vite build && node --experimental-strip-types scripts/csp.ts dist",
     "preview": "vite preview",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
@@ -31,6 +31,7 @@
     "@playwright/test": "^1.65.0",
     "@types/node": "^22.20.7",
     "@vitest/coverage-v8": "^2.1.8",
+    "axe-core": "4.14.0",
     "eslint": "^9.17.0",
     "globals": "^15.14.0",
     "jsdom": "^25.0.1",
