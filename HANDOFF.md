@@ -212,7 +212,16 @@ The owner's own submissions (nothing defaults): Tue 15 Dec, Screen Reader Journe
 ### Scheduling
 - **Earlier sessions:** session_01JyJzMXY6RAmKb5w3vkqBjo ("PManager: Nov 18", depth 0, archived 20 Nov); session_01JyJzMZdo2cwHjA4hcPLrcu ("PManager: Nov 19", depth 1, archived 20 Nov); session_01JyJzMVBimGQPKqzrxuBkMX ("PManager: Nov 20", depth 2, archived 24 Nov 13:59 UTC); session_01JyJzMUrEkFwaycALEn2jxc ("PManager: Nov 24", depth 3, archived 30 Nov 11:29 UTC); session_01JyJzMZE22xXn5grfKJace9 ("PManager: Nov 30", depth 4, archived 3 Dec 15:50 UTC); session_01JyJzMVTpddYonoR2pr3PZZ ("PManager: Dec 3", depth 5, archived 4 Dec 13:55 UTC).
 - **Previous session (writing this): session_01JyJzMWtWTxjcvyK8VFFZoT ("PManager: Dec 4"),** lineage depth 6 of limit 8, parent session_01JyJzMVTpddYonoR2pr3PZZ (archived). Created 4 Dec 13:52:49 UTC; took over 4 Dec 13:54 UTC. Handed over at the handover check of 10 Dec (this commit), on used tokens over 500,000. The next session should read depth 7 of 8; after it, one more handover fits (depth 8), and the one after that needs the owner to start a session by hand.
-- **Relay routines, aimed at the previous session since 4 Dec 13:53 UTC** (move them at takeover; recreate each aimed at the new session with the same name, cron and prompt, then delete the old one; registry/scheduled-tasks.md lists the same ids):
+- **Current session: session_01JyJzMY6Ub4Sub4pfK5MBTW ("PManager: Dec 10"),** lineage depth 7 of limit 8 (get_session), parent session_01JyJzMWtWTxjcvyK8VFFZoT. Created 10 Dec 13:52:48 UTC; took over 10 Dec 13:53 UTC (14:53 Barcelona). The next handover fits (depth 8); the one after that needs the owner to start a session by hand.
+- **Relay routines, aimed at the current session since 10 Dec 13:53 UTC** (the old ids, deleted at the takeover, in brackets):
+  - trig_01HntF3jdDPQRuwzDgkpNcK4 (was trig_01PfgkR8TUoDeFMiEFzWEzru): the check every 2 hours;
+  - trig_015d3oYD4pb45wXn1B5AboH5 (was trig_01LXjvqP93nsXhJGKGxeDsQa): the handover check;
+  - trig_014hQ2bqxpoX9i4tuN7Xjxco (was trig_0161NyhxLds1crRpKmy9v2mm): the session start;
+  - trig_01A4XtYuULdFuBBYVAL6g9Ax (was trig_01U3DpufniDxDCUeW1Xea6q8): footer redeploys;
+  - one-shot trig_013HwjFEth7LjzXe437ysp4V (was trig_01Pg3D9aY3FDKfHVcD5UwJQf): reporting zone ends, 2027-01-05T08:37Z;
+  - one-shot trig_01FemPPtQCkXENtf5QDgJ6yj (was trig_01K5cC8jLAzzzkqfMNfmP565): the server move again, 2027-01-15T13:37Z.
+- **Previous session archive:** pending (session_01JyJzMWtWTxjcvyK8VFFZoT).
+- **Relay routines, as they were until the takeover of 10 Dec (old ids, all deleted)** (move them at takeover; recreate each aimed at the new session with the same name, cron and prompt, then delete the old one; registry/scheduled-tasks.md lists the same ids):
   - trig_01PfgkR8TUoDeFMiEFzWEzru: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
   - trig_01LXjvqP93nsXhJGKGxeDsQa: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
   - trig_0161NyhxLds1crRpKmy9v2mm: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
