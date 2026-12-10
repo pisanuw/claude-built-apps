@@ -10,7 +10,7 @@ import { buttonNameRule } from '../src/engine/rules/buttonName.js';
 import { viewportZoomRule } from '../src/engine/rules/viewportZoom.js';
 import { duplicateIdRule } from '../src/engine/rules/duplicateId.js';
 import { positiveTabindexRule } from '../src/engine/rules/positiveTabindex.js';
-import { contrastRule, textSize } from '../src/engine/rules/contrast.js';
+import { contrastRule } from '../src/engine/rules/contrast.js';
 
 function doc(html: string): Document {
   return new JSDOM(html).window.document;
@@ -194,6 +194,20 @@ describe('linkTextRule', () => {
     expect(linkTextRule.evaluate(doc('<a href="/"><img alt="Home" style="display:block;display:none"></a>'))).toHaveLength(1);
     expect(linkTextRule.evaluate(doc('<a href="/"><img alt="Home" style="display:none;display:block"></a>'))).toHaveLength(0);
   });
+  it('reads the last visibility declaration', () => {
+    expect(
+      linkTextRule.evaluate(doc('<a href="/"><span style="visibility:visible;visibility:hidden">Home</span></a>')),
+    ).toHaveLength(1);
+    expect(
+      linkTextRule.evaluate(doc('<a href="/"><span style="visibility:hidden;visibility:visible">Home</span></a>')),
+    ).toHaveLength(0);
+  });
+  // RAL.3-4: an unclosed comment runs to the end of the style, as in CSS.
+  it('ignores a declaration inside an unclosed comment', () => {
+    expect(
+      linkTextRule.evaluate(doc('<a href="/"><img alt="Home" style="display:none;/*x;display:inline"></a>')),
+    ).toHaveLength(1);
+  });
   it('names a link from an image\'s aria-label, aria-labelledby or title, and an svg role="img"', () => {
     for (const html of [
       '<a href="/"><img src="l.png" alt="" aria-label="Home"></a>',
@@ -374,234 +388,27 @@ describe('contrastRule', () => {
     expect(contrastRule.evaluate(doc('<span style="color:#bbb"></span>'))).toHaveLength(0);
   });
 
-  // #949494 on white is about 3.03:1: passes for large text, fails for other text.
+  // #949494 on white is about 3.03:1: it would pass as large text, and fails as other text.
   const MID = '#949494';
-  it('passes 3.03:1 for large text (24px)', () => {
-    expect(
-      contrastRule.evaluate(doc(`<h1 style="color:${MID};font-size:24px">Big heading</h1>`)),
-    ).toHaveLength(0);
-  });
-  it('passes 3.03:1 for large text given in pt (18pt)', () => {
-    expect(contrastRule.evaluate(doc(`<p style="color:${MID};font-size:18pt">Big</p>`))).toHaveLength(0);
-  });
-  it('fails 3.03:1 just under the large size (23px, normal weight)', () => {
-    const issues = contrastRule.evaluate(
-      doc(`<p style="color:${MID};font-size:23px;font-weight:400">Text</p>`),
-    );
-    expect(issues).toHaveLength(1);
-    expect(issues[0].impact).toMatch(/4\.5:1 minimum for text of this size/);
-    expect(issues[0].suggestedFix).toMatch(/at least 4\.5:1/);
-  });
-  it('passes 3.03:1 for 18.66px text made bold by an inline weight', () => {
-    expect(
-      contrastRule.evaluate(doc(`<p style="color:${MID};font-size:18.66px;font-weight:700">B</p>`)),
-    ).toHaveLength(0);
-    expect(
-      contrastRule.evaluate(
-        doc(`<div style="font-weight:700"><span style="color:${MID};font-size:19px">B</span></div>`),
-      ),
-    ).toHaveLength(0);
-  });
-  // RAL.1-3: a weight that comes only from the tag may be undone by a stylesheet.
-  it('treats a weight from the tag alone as unknown: 4.5:1 with the bold note', () => {
+  it('uses 4.5:1 for all text, large or not', () => {
     for (const html of [
-      `<h3 style="color:${MID};font-size:19px">Heading</h3>`,
-      `<style>h2{font-weight:400}</style><h2 style="color:${MID};font-size:20px">Light heading</h2>`,
-      `<style>th{font-weight:normal}</style><table><tr><th style="color:${MID};font-size:20px">Col</th></tr></table>`,
-      `<strong style="color:${MID};font-size:19px">B</strong>`,
-      `<strong><span style="color:${MID};font-size:19px">B</span></strong>`,
-      `<div style="font-weight:700"><h3 style="color:${MID};font-size:19px">Restyled heading?</h3></div>`,
-      `<p style="color:${MID};font-size:23px">No weight set</p>`,
+      `<h1 style="color:${MID};font-size:32px">Big heading</h1>`,
+      `<p style="color:${MID};font-size:18pt">Big</p>`,
+      `<p style="color:${MID};font-size:20px;font-weight:bold">Bold</p>`,
+      `<p style="color:${MID};font-size:12px">Small</p>`,
     ]) {
       const issues = contrastRule.evaluate(doc(html));
       expect(issues, html).toHaveLength(1);
-      expect(issues[0].impact, html).toMatch(/If this text is bold .* its weight is not set inline/);
+      expect(issues[0].impact, html).toMatch(/below the 4\.5:1 minimum\./);
+      expect(issues[0].suggestedFix, html).toMatch(/at least 4\.5:1/);
     }
   });
-  it('fails 3.03:1 for 19px text whose inline weight is normal, even in a heading', () => {
-    expect(
-      contrastRule.evaluate(doc(`<h3 style="color:${MID};font-size:19px;font-weight:normal">H</h3>`)),
-    ).toHaveLength(1);
-    expect(
-      contrastRule.evaluate(doc(`<p style="color:${MID};font-size:19px;font-weight:600">P</p>`)),
-    ).toHaveLength(1);
+  it('says large text would pass when the ratio is 3:1 or more', () => {
+    const [issue] = contrastRule.evaluate(doc(`<p style="color:${MID}">Body</p>`));
+    expect(issue.impact).toMatch(/If this text is large \(at least 24px, or 18\.66px bold\), the minimum is 3:1 and it passes/);
   });
-  it('takes the size and weight from an inline-styled ancestor', () => {
-    const d = doc(
-      `<div style="font-size:20px;font-weight:bold"><span style="color:${MID}">Inherited</span></div>`,
-    );
-    expect(contrastRule.evaluate(d)).toHaveLength(0);
-  });
-  it('reads !important values', () => {
-    expect(
-      contrastRule.evaluate(doc(`<p style="color:${MID};font-size:30px !important">Big</p>`)),
-    ).toHaveLength(0);
-  });
-  it('fails large text below 3:1, and says the large-text minimum', () => {
-    const issues = contrastRule.evaluate(doc('<h1 style="color:#bbbbbb;font-size:32px">Faint</h1>'));
-    expect(issues).toHaveLength(1);
-    expect(issues[0].impact).toMatch(/below the 3:1 minimum for large text/);
-    expect(issues[0].suggestedFix).toMatch(/at least 3:1/);
-  });
-  it('uses 4.5:1 when the size is not set inline, and says it passes if large', () => {
-    const issues = contrastRule.evaluate(doc(`<h1 style="color:${MID}">Big heading</h1>`));
-    expect(issues).toHaveLength(1);
-    expect(issues[0].impact).toMatch(/If this text is large .* it passes/);
-  });
-  it('treats relative units as unknown size (em, rem, %)', () => {
-    for (const size of ['2em', '2rem', '200%', 'xx-large']) {
-      const issues = contrastRule.evaluate(
-        doc(`<p style="color:${MID};font-size:${size}">Big?</p>`),
-      );
-      expect(issues).toHaveLength(1);
-      expect(issues[0].impact).toMatch(/cannot tell/);
-    }
-  });
-  it('gives no large-text note when the ratio is below 3:1 and the size is unknown', () => {
-    const [issue] = contrastRule.evaluate(doc('<p style="color:#cccccc">faint</p>'));
+  it('gives no large-text note when the ratio is below 3:1', () => {
+    const [issue] = contrastRule.evaluate(doc('<h1 style="color:#bbbbbb;font-size:32px">Faint</h1>'));
     expect(issue.impact).not.toMatch(/If this text is large/);
-  });
-});
-
-describe('textSize', () => {
-  it('classifies inline sizes', () => {
-    const el = (html: string): Element => doc(html).body.firstElementChild!;
-    expect(textSize(el('<p style="font-size:24px">x</p>'))).toBe('large');
-    expect(textSize(el('<p style="font-size:14px">x</p>'))).toBe('normal');
-    expect(textSize(el('<p style="font-size:14pt;font-weight:bolder">x</p>'))).toBe('large');
-    expect(textSize(el('<p style="font-size:.5px">x</p>'))).toBe('normal');
-    expect(textSize(el('<p>x</p>'))).toBe('unknown-size');
-    expect(textSize(el('<p style="font-size:20px">x</p>'))).toBe('unknown-weight');
-    expect(textSize(el('<p style="font-size:20px;font-weight:300">x</p>'))).toBe('normal');
-  });
-  it('is large only when all of the text is, and normal when a run is known to be small', () => {
-    const el = (html: string): Element => doc(html).body.querySelector('[style*="color"]')!;
-    expect(textSize(el('<div style="color:#000;font-size:24px">A<br><span style="font-size:12px">b</span></div>'))).toBe('normal');
-    expect(textSize(el('<div style="color:#000;font-size:24px">A <span style="font-size:30px">B</span></div>'))).toBe('large');
-    expect(textSize(el('<div style="color:#000;font-size:24px">A <small>b</small></div>'))).toBe('unknown-size');
-    // Text in a descendant with its own colour is checked on its own.
-    expect(textSize(el('<div style="color:#000;font-size:24px">A <span style="color:#111;font-size:12px">b</span></div>'))).toBe('large');
-  });
-});
-
-// RAL.1-2: probes from the round 1 review. Each failed WCAG 1.4.3 in Chromium
-// (computed size and weight) and was flagged on main, but passed at c5dca00.
-// RAL.2-2: a descendant's text is left out of its parent's check only when the rule checks the descendant itself.
-describe('contrastRule: text in a descendant the rule does not check counts for the parent', () => {
-  const MID = '#949494';
-  const parent = (child: string) => `<div style="color:${MID};font-size:24px">Price ${child}</div>`;
-  for (const child of [
-    '<span style="color:inherit;font-size:12px">per month</span>',
-    '<span style="color:currentColor;font-size:12px">per month</span>',
-    '<span style="color:unset;font-size:12px">per month</span>',
-    '<small style="color:inherit">per month</small>',
-    '<span style="color:#94949;font-size:12px">per month</span>',
-    '<span style="color:var(--muted);font-size:12px">per month</span>',
-    '<span style="color:hsl(0,0%,58%);font-size:12px">per month</span>',
-    '<span style="color:darkgray;font-size:12px">per month</span>',
-    `<span aria-hidden="true" style="color:${MID};font-size:12px">per month</span>`,
-    `<span role="presentation" style="color:${MID};font-size:12px">per month</span>`,
-  ]) {
-    it(`flags the parent: ${child}`, () => {
-      const issues = contrastRule.evaluate(doc(parent(child)));
-      expect(issues).toHaveLength(1);
-      expect(issues[0].selector).toBe('div');
-      expect(issues[0].suggestedFix).toMatch(/at least 4\.5:1/);
-    });
-  }
-  it('still leaves out a descendant it checks on its own (a readable colour)', () => {
-    const issues = contrastRule.evaluate(doc(parent(`<span style="color:#111;font-size:12px">per month</span>`)));
-    expect(issues).toHaveLength(0);
-  });
-  it('reads an !important colour', () => {
-    expect(contrastRule.evaluate(doc(`<p style="color:${MID} !important;font-size:12px">x</p>`))).toHaveLength(1);
-  });
-});
-
-// RAL.2-3: size and weight come from the declaration the browser uses.
-describe('contrastRule: the last declaration of a property wins', () => {
-  const MID = '#949494';
-  for (const html of [
-    `<p style="color:${MID};font-size:24px;font-size:1rem">Body</p>`,
-    `<p style="color:${MID};font-size:24px;font-size:clamp(14px,2vw,16px)">Body</p>`,
-    `<p style="color:${MID};font-size:24px;font-size:12px">Body</p>`,
-    `<div style="font-size:24px;font-size:1rem"><span style="color:${MID}">Body</span></div>`,
-    `<p style="color:${MID};font-size:20px;font-weight:bold;font-weight:normal">Body</p>`,
-    `<span style="color:${MID};font-size:20px;font-weight:700;font-weight:400">Body</span>`,
-    `<div style="color:${MID};font-size:24px">Price <span style="/* small */font-size:12px">per month</span></div>`,
-    `<p style="color:${MID};font-size:12px !important;font-size:24px">Body</p>`,
-  ]) {
-    it(`flags: ${html}`, () => {
-      expect(contrastRule.evaluate(doc(html))).toHaveLength(1);
-    });
-  }
-  it('still passes when the last declaration is the large one', () => {
-    expect(contrastRule.evaluate(doc(`<p style="color:${MID};font-size:1rem;font-size:24px">Big</p>`))).toHaveLength(0);
-    expect(
-      contrastRule.evaluate(doc(`<span style="color:${MID};font-size:20px;font-weight:400;font-weight:700">Bold</span>`)),
-    ).toHaveLength(0);
-  });
-});
-
-// RAL.2-8: the guards no test covered.
-describe('contrastRule: guards', () => {
-  const MID = '#949494';
-  it('a font shorthand on the way resets the weight (M5)', () => {
-    const html = `<div style="font-weight:bold"><span style="font:20px serif"><span style="color:${MID};font-size:20px">Body</span></span></div>`;
-    const issues = contrastRule.evaluate(doc(html));
-    expect(issues).toHaveLength(1);
-    expect(issues[0].impact).toMatch(/If this text is bold/);
-  });
-  it('a known small run outweighs an unknown one, and an unknown size outweighs an unknown weight (M8)', () => {
-    const [small] = contrastRule.evaluate(
-      doc(`<div style="color:${MID};font-size:24px">A <span style="font-size:12px">b</span> <small>c</small></div>`),
-    );
-    expect(small.impact).toMatch(/for text of this size/);
-    expect(textSize(doc(`<div style="color:#000;font-size:20px">A <small>b</small></div>`).body.firstElementChild!)).toBe(
-      'unknown-size',
-    );
-    const [unknown] = contrastRule.evaluate(doc(`<div style="color:${MID};font-size:20px">A <small>b</small></div>`));
-    expect(unknown.impact).toMatch(/If this text is large/);
-  });
-});
-
-describe('contrastRule: text whose size the scan cannot know is never large', () => {
-  const MID = '#949494'; // 3.03:1 on white
-  const flagged: Array<[string, string]> = [
-    ['inline-sized child', `<div style="color:${MID};font-size:24px">Price<br><span style="font-size:12px">per month</span></div>`],
-    ['table cell, inline-sized child', `<table><tr><td style="color:${MID};font-size:24px">Price<br><span style="font-size:12px">per month</span></td></tr></table>`],
-    ['small child', `<p style="color:${MID};font-size:24px">Title <small>caption</small></p>`],
-    ['class-sized child', `<style>.note{font-size:12px}</style><p style="color:${MID};font-size:24px">Title <span class="note">caption</span></p>`],
-    ['font shorthand on the element', `<div style="font-size:24px"><span style="font:12px serif;color:${MID}">small</span></div>`],
-    ['font size attribute on the way', `<div style="font-size:24px"><font size="2"><span style="color:${MID}">old mail</span></font></div>`],
-    ['small element', `<div style="font-size:24px"><small style="color:${MID}">fine print</small></div>`],
-    ['h6 element', `<div style="font-size:24px"><h6 style="color:${MID}">Note</h6></div>`],
-    ['sub element', `<div style="font-size:24px">x<sub style="color:${MID}">2</sub></div>`],
-    ['code element', `<div style="font-size:24px"><code style="color:${MID}">npm ci</code></div>`],
-    ['p sized by a stylesheet', `<style>p{font-size:16px}</style><div style="font-size:24px"><p style="color:${MID}">Body text</p></div>`],
-    ['relative unit on the element (RAL.1-7)', `<div style="font-size:30px"><span style="font-size:0.5em;color:${MID}">half</span></div>`],
-    ['classed span on the way', `<div style="font-size:24px"><span class="tiny"><span style="color:${MID}">x</span></span></div>`],
-  ];
-  for (const [label, html] of flagged) {
-    it(`flags it: ${label}`, () => {
-      const issues = contrastRule.evaluate(doc(html));
-      expect(issues).toHaveLength(1);
-      expect(issues[0].suggestedFix).toMatch(/at least 4\.5:1/);
-    });
-  }
-  it('says "for text of this size" when a run is known to be small, and "passes if large" when unknown', () => {
-    expect(contrastRule.evaluate(doc(flagged[0][1]))[0].impact).toMatch(/for text of this size/);
-    expect(contrastRule.evaluate(doc(flagged[2][1]))[0].impact).toMatch(/If this text is large/);
-  });
-  it('still passes the cases the fix was for', () => {
-    for (const html of [
-      `<h1 style="color:${MID};font-size:32px">Big</h1>`,
-      `<span style="font-size:24px"><span style="color:${MID}">Big</span></span>`,
-      `<p style="color:${MID};font-size:14pt;font-weight:bold">Big</p>`,
-      `<div style="font-size:24px"><a href="/x"><em style="color:${MID}">Big link</em></a></div>`,
-      `<div style="font-size:24px"><strong><span style="color:${MID}">Big and bold</span></strong></div>`,
-    ]) {
-      expect(contrastRule.evaluate(doc(html)), html).toHaveLength(0);
-    }
   });
 });

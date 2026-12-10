@@ -33,11 +33,10 @@ testable with no API key.
   set via inline `style` attributes and walks inline-style ancestors for the
   background, defaulting to white. It will miss contrast problems defined in
   stylesheets. This is stated in the UI and the rule's doc comment so results are
-  never oversold. The threshold is 3:1 for large-scale text (24px, or 18.66px
-  bold) only when inline styles fix the size (and, below 24px, the weight) of all
-  the element's text, and 4.5:1 otherwise; when the size or weight could come
-  from a stylesheet or a browser default, the finding says it passes if the text
-  is large (or bold) and the ratio is at least 3:1 (2026-12-10).
+  never oversold. The minimum is 4.5:1 for all text: WCAG's 3:1 for large-scale
+  text (24px, or 18.66px bold) is not applied, because inline styles do not show
+  reliably how large text is drawn; when the ratio is 3:1 or more, the finding
+  says the text passes if it is large (2026-12-10).
 - **Rule set is a curated subset of WCAG 2.1**, not a complete audit. Eleven
   high-value, unambiguous rules were chosen (alt text, labels, headings, link
   text, button names, language, title, viewport zoom, duplicate ids, positive

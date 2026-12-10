@@ -97,3 +97,18 @@ describe('lastValue', () => {
     expect(lastValue('background-color:#000', 'color')).toBeNull();
   });
 });
+
+// RAL.3-4: an unclosed comment runs to the end of the style, as in CSS.
+describe('lastValue with an unclosed comment', () => {
+  it('ignores what follows an unclosed comment', () => {
+    expect(lastValue('display:none;/*x;display:block', 'display')).toBe('none');
+    expect(lastValue('font-size:12px;/* a */font-size:24px;/*', 'font-size')).toBe('24px');
+  });
+  it('reads a 4 MB style with an unclosed comment in well under a second', () => {
+    const style = 'color:#949494;' + '/*a'.repeat(Math.ceil((4 * 1024 * 1024) / 3));
+    const start = performance.now();
+    expect(lastValue(style, 'display')).toBeNull();
+    expect(lastValue(style, 'color')).toBe('#949494');
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
