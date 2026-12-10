@@ -156,6 +156,7 @@ addresses for now.
 | [Code Review Gauntlet](https://code-review-gauntlet.hintwise.org/) ([code](./code-review-gauntlet)) | Race the clock to spot planted bugs and security holes. |
 | [Pluck Lab](https://pluck-lab.hintwise.org/) ([code](./pluck-lab)) | A keyboard guitar synthesized live by Karplus-Strong, with the filter on screen. |
 | [Tiny Brains League](https://tiny-brains-league.hintwise.org/) ([code](./tiny-brains-league)) | Train the smallest Connect Four network you can and climb a ladder. |
+| [Bot Ladder](https://bot-ladder.hintwise.org/) ([code](./bot-ladder)) | Write a JavaScript bot for a tiny real-time strategy game, test it against house bots in your browser, then enter it in a ladder that plays every bot against the others, with ratings, replays, class ladders and a track for coding agents. |
 | [Brocot Gear Finder](https://brocot-gear-finder.hintwise.org/) ([code](./brocot-gear-finder)) | Gear trains for any ratio with continued fractions and the Stern-Brocot tree. |
 
 ### Games and toys

@@ -178,7 +178,8 @@ describe('AC-25: the schema, row level security, the seeds and the grants', () =
     expect(await su(`select 1 from ${S}.entries where version_id = $1`, [HOUSE_VERSION.idle])).toEqual([]);
   });
 
-  it("check-schema's own stranger query (strangerSql) sees 0 rows in every table, on the seeded schema with a fixture user's shared source", async () => {
+  // The platform's script is not in the pisan-labs mirror (this folder alone).
+  it.skipIf(!fs.existsSync('../platform/supabase-admin.mjs'))("check-schema's own stranger query (strangerSql) sees 0 rows in every table, on the seeded schema with a fixture user's shared source", async () => {
     const bot = await newBot(A, 'Shared fixture', true);
     await newVersion(A, bot);
     await as(A, `insert into ${S}.players (handle) values ('ann_fixture') on conflict do nothing`);

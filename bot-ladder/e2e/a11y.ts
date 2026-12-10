@@ -67,7 +67,9 @@ export async function brokenWords(page: Page): Promise<string[]> {
       const walk = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
       for (let n = walk.nextNode(); n; n = walk.nextNode()) {
         const text = n.textContent ?? '';
-        for (const m of text.matchAll(/\S+/g)) {
+        // A break right after a hyphen is the browser's ordinary line break ("self-" / "declared"), not a broken word
+        // (R6b.2-3 (1), Manager's minor (d)): the parts between white space and hyphens are measured.
+        for (const m of text.matchAll(/[^\s-]+-?/g)) {
           const r = document.createRange();
           r.setStart(n, m.index ?? 0);
           r.setEnd(n, (m.index ?? 0) + m[0].length);

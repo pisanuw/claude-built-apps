@@ -63,3 +63,4 @@ qualified-overtime-checker qualified-overtime-checker
 delivery-canary delivery-canary
 tagging-doctor tagging-doctor
 heard-as-check heard-as-check
+bot-ladder bot-ladder

@@ -79,6 +79,9 @@ export interface StandingsOptions {
   onRetry?: () => void;
 }
 
+/** "1 win", "0 wins", "2 losses" (Manager's minor (e) of m6b). */
+export const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
 /** The standings table (AC-60): rank, handle, bot name, rating, wins, draws, losses, win rate with its interval, rounds. */
 export function standingsTable(rows: Standing[], o: StandingsOptions): HTMLTableElement {
   const head = ['Rank', 'Display name', 'Bot', 'Rating', 'Wins', 'Draws', 'Losses', 'Win rate (95% interval)', 'Rounds', ...(o.agent ? ['Note'] : []), ...(o.extra ? [o.extraHeading ?? ''] : [])];
@@ -338,7 +341,7 @@ export function mountBotPage(root: HTMLElement, ctx: PageCtx, ladderId: string, 
     const handle = r ? whoOf(r.handle, r.house) : first ? (first.aBotId === botId ? whoOf(first.aHandle, first.aHouse) : whoOf(first.bHandle, first.bHouse)) : '';
     info.replaceChildren(el('p', {}, `By ${handle}.`));
     if (r) {
-      info.append(el('p', {}, `Version ${r.version}, rating ${Math.round(r.rating)}: ${r.wins} wins, ${r.draws} draws, ${r.losses} losses in ${r.rounds} ${r.rounds === 1 ? 'round' : 'rounds'}. ${r.wins + r.draws + r.losses ? `Win rate ${winRate(r)}` : 'Win rate: no games yet'}.`));
+      info.append(el('p', {}, `Version ${r.version}, rating ${Math.round(r.rating)}: ${counted(r.wins, 'win', 'wins')}, ${counted(r.draws, 'draw', 'draws')}, ${counted(r.losses, 'loss', 'losses')} in ${r.rounds} ${r.rounds === 1 ? 'round' : 'rounds'}. ${r.wins + r.draws + r.losses ? `Win rate ${winRate(r)}` : 'Win rate: no games yet'}.`));
       if (row.agent && r.agentNote) info.append(el('p', { class: 'agent-note' }, 'Note: ', r.agentNote, ' ', el('span', { class: 'badge' }, SELF_DECLARED)));
       if (!r.house && ctx.person) info.append(el('p', {}, el('a', { href: `#/version/${r.versionId}` }, 'Read its source'), ' (if its owner shares it, or you teach this class).'));
     } else info.append(el('p', { class: 'muted' }, 'Not in the standings now (withdrawn or replaced by a newer version). Its past matches stay here.'));
@@ -385,7 +388,8 @@ export function mountMatchPage(root: HTMLElement, ctx: PageCtx, ladderId: string
     if (m) {
       const [pa, pb] = playersOf(m);
       heading.textContent = `${pa.bot} against ${pb.bot}`;
-      line.replaceChildren(matchLine(m), ' ', el('a', { href: `#/bot/${ladderId}/${pa.botId}` }, pa.bot), ' · ', el('a', { href: `#/bot/${ladderId}/${pb.botId}` }, pb.bot));
+      // The page's ways to each bot's page are controls, not words of the sentence: 44 px boxes (R6b.2-2, D-201).
+      line.replaceChildren(matchLine(m), ' ', el('a', { href: `#/bot/${ladderId}/${pa.botId}`, class: 'bot-link' }, pa.bot), ' · ', el('a', { href: `#/bot/${ladderId}/${pb.botId}`, class: 'bot-link' }, pb.bot));
     }
     const a = rep.value;
     if (a.kind === 'gone') return void box.replaceChildren(el('p', { class: 'replay-gone' }, NO_LONGER_KEPT));

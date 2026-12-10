@@ -12,7 +12,7 @@ import { LOAD_MS, LOAD_TEXT, STALL_MS, STALL_TEXT, workerRunner, type RunMatch, 
 import { STARTER_BOT } from '../src/ui/starter.ts';
 import { EMPTY_TEXT, RUNNING_TEXT, TICKS_PER_SECOND, tickSummary, Viewer } from '../src/ui/viewer.ts';
 import type { RunAnswer, RunResult } from '../src/worker/protocol.ts';
-import { handleRun, runRequest } from '../src/worker/run-match.ts';
+import { DOWNLOAD_FAILED_TEXT, downloadInterpreter, handleRun, InterpreterDownloadError, runRequest } from '../src/worker/run-match.ts';
 import { bot, factory, house, replayOf } from './helpers.ts';
 
 /** A 2D context that records what it was asked to do. */
@@ -670,6 +670,24 @@ describe('the worker runner and the worker code', () => {
       const broken: typeof factory = () => Promise.reject(new Error('The interpreter could not be loaded (HTTP 404).'));
       await handleRun(() => Promise.reject(new Error('The interpreter could not be loaded (HTTP 404).')), broken, req, (a) => posted.push(a));
       expect(posted).toEqual([{ type: 'failed', message: 'The sandbox could not run the match: The interpreter could not be loaded (HTTP 404).' }]);
+      // Manager's minor (f) of m6b: the .wasm's download failed on the network: the plain words, no 'ready'.
+      const offline: RunAnswer[] = [];
+      await handleRun(() => Promise.reject(new InterpreterDownloadError()), broken, req, (a) => offline.push(a));
+      expect(offline).toEqual([{ type: 'failed', message: DOWNLOAD_FAILED_TEXT }]);
+      expect(DOWNLOAD_FAILED_TEXT).not.toContain('Failed to fetch');
+      // R7.1-2: the download itself. The network failing before the answer, or while the body arrives (a connection
+      // cut part-way, in each browser's words), is the download error; a 404 and a body that is not WebAssembly are not.
+      const WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+      const answer = (o: { ok?: boolean; status?: number; body?: () => Promise<ArrayBuffer> }) => async () => ({ ok: o.ok ?? true, status: o.status ?? 200, arrayBuffer: o.body ?? (async () => WASM.buffer) });
+      for (const words of ['Failed to fetch', 'NetworkError when attempting to fetch resource.', 'Load failed']) {
+        await expect(downloadInterpreter('/x.wasm', () => Promise.reject(new TypeError(words)))).rejects.toBeInstanceOf(InterpreterDownloadError);
+      }
+      for (const words of ['Failed to fetch', 'Content-Length header of network response exceeds response Body.', 'Load failed']) {
+        await expect(downloadInterpreter('/x.wasm', answer({ body: () => Promise.reject(new TypeError(words)) }))).rejects.toBeInstanceOf(InterpreterDownloadError);
+      }
+      await expect(downloadInterpreter('/x.wasm', answer({ ok: false, status: 404 }))).rejects.toThrow('The interpreter could not be loaded (HTTP 404).');
+      await expect(downloadInterpreter('/x.wasm', answer({ body: async () => new Uint8Array([1, 2, 3, 4]).buffer }))).rejects.toBeInstanceOf(WebAssembly.CompileError);
+      expect(await downloadInterpreter('/x.wasm', answer({}))).toBeInstanceOf(WebAssembly.Module);
     });
   });
 

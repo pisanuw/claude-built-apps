@@ -5,14 +5,18 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { contentSecurityPolicy, headersFile, HUB_ORIGIN, inlineScriptHashes, svgStyleHashes, TURNSTILE_HOSTS } from '../scripts/csp.ts';
 import { HUB_URL } from '../src/lib/ladder.ts';
 import { SIGN_IN_CSS } from '../src/lib/signin-styles.ts';
+
+// scripts/csp.ts reads the deploy's own scripts (the footer's and the analytics' policy parts) from the monorepo's
+// scripts/ folder, which the pisan-labs mirror (this folder alone) does not have: there these tests are skipped.
+const MONOREPO = fs.existsSync('../scripts/site-footer.mjs');
+const { contentSecurityPolicy, headersFile, HUB_ORIGIN, inlineScriptHashes, svgStyleHashes, TURNSTILE_HOSTS } = MONOREPO ? await import('../scripts/csp.ts') : ({} as typeof import('../scripts/csp.ts'));
 
 const hash = (s: string) => `'sha256-${createHash('sha256').update(s).digest('base64')}'`;
 const directive = (name: string) => contentSecurityPolicy().split('; ').find((d) => d.startsWith(`${name} `))?.slice(name.length + 1).split(' ') ?? [];
 
-describe('AC-16: the page\'s content security policy', () => {
+describe.skipIf(!MONOREPO)('AC-16: the page\'s content security policy', () => {
   it('runs the interpreter with wasm-unsafe-eval only: no unsafe-eval, no unsafe-inline', () => {
     const p = contentSecurityPolicy();
     expect(directive('script-src')).toContain("'wasm-unsafe-eval'");

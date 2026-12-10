@@ -48,6 +48,16 @@
 # `[skip render]`, so the hub does not redeploy, and its next deploy carries
 # the unused change (PLAN.md, "Rule for page milestones", the one exception).
 #
+# Milestone 7 (finish, 2026-12-09): a page release alone. A bot whose
+# recursion runs out of the browser's own stack is told so in plain words, not
+# called out of memory (AC-92, CR-29), the minors carried from m6b, and the
+# launch files outside this folder (the catalog row, PROJECTS.md, the mirror
+# list). No migration. It changes bot-ladder/src/core/sandbox.ts by the catch
+# of call() only, which is in the hub's build filter: the merge is
+# `[skip render]`, so the hub does not redeploy, and its next deploy carries
+# the change, inert unless a thread's own stack runs out (PLAN.md, "The second
+# exception, M7").
+#
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
 

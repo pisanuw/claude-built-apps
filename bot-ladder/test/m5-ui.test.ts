@@ -7,6 +7,7 @@
  * screens (nothing of A's reaches B's view).
  */
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createClient } from '@supabase/supabase-js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Replay } from '../src/core/replay.ts';
@@ -23,7 +24,7 @@ import { AGENT_FILE_NAME, agentFile } from '../src/ui/agent.ts';
 import { mountApp, resultLines, runOn, type AccountDeps, type App } from '../src/ui/app.ts';
 import { NO_CLASSES, WRONG_CODE } from '../src/ui/classes.ts';
 import { ALREADY_ENTERED, NOTE_NEEDED, REJECTED_HERE } from '../src/ui/entry.ts';
-import { COULD_NOT_LOAD_STANDINGS, LOADING_STANDINGS, mountBotPage, NO_ENTRIES, NO_LONGER_KEPT, NOT_FOUND, SELF_DECLARED, TOO_LARGE, winRate } from '../src/ui/ladder.ts';
+import { COULD_NOT_LOAD_STANDINGS, counted, LOADING_STANDINGS, mountBotPage, NO_ENTRIES, NO_LONGER_KEPT, NOT_FOUND, SELF_DECLARED, TOO_LARGE, winRate } from '../src/ui/ladder.ts';
 import { JOIN_ADMINS, JOIN_TEACHER, PRIVACY_ADMINS, PRIVACY_PARAGRAPHS, PRIVACY_RUNNER, PRIVACY_VISITS } from '../src/ui/privacy.ts';
 import type { RunMatch } from '../src/ui/runner.ts';
 import { runRequest } from '../src/worker/run-match.ts';
@@ -1779,5 +1780,45 @@ describe('milestone 6: findings carried from milestone 5', () => {
     click(item().querySelector<HTMLElement>('.enter-ladder'));
     expect(item().querySelector('.entry-box .save-status')?.textContent).toBe(REJECTED_HERE);
     expect(asked).toEqual([]);
+  });
+});
+
+describe('milestone 7: the minors carried from milestone 6b', () => {
+  it('R6b.2-3 (2) and Manager\'s (e): a bot\'s page says "Win rate: no games yet." with no games, and "1 win" and "1 loss" in the singular', async () => {
+    await handle(ANN, 'Ann');
+    const a = await savedBot(ANN, 'Singular');
+    await enter(ANN, HUMAN, a.versionId);
+    const p = page();
+    p.go(`#/bot/${HUMAN}/${a.botId}`);
+    await vi.waitFor(() => expect(p.$('#bot-info').textContent).toContain('Win rate: no games yet.'));
+    expect(p.$('#bot-info').textContent).toContain('rating 1000: 0 wins, 0 draws, 0 losses in 0 rounds. Win rate: no games yet.');
+    await su(`update ${SCHEMA}.entries set wins = 1, draws = 0, losses = 1, rounds = 1, status = 'active' where version_id = $1`, [a.versionId]);
+    const q = page();
+    q.go(`#/bot/${HUMAN}/${a.botId}`);
+    await vi.waitFor(() => expect(q.$('#bot-info').textContent).toMatch(/: 1 win, 0 draws, 1 loss in 1 round\. Win rate /));
+    expect(q.$('#bot-info').textContent).not.toContain('no games yet');
+    // The nearest cases: none and more than one keep the plural.
+    expect([counted(0, 'win', 'wins'), counted(1, 'win', 'wins'), counted(2, 'loss', 'losses')]).toEqual(['0 wins', '1 win', '2 losses']);
+  });
+
+  it('R6b.2-2: the match page\'s two links to the bots\' pages are 44 px bot links', async () => {
+    await round(HUMAN, [{ a: V.rusher, b: V.turtler, map: 'open-field', replay: houseReplay }]);
+    const id = await matchId(HUMAN, 'open-field');
+    const p = page();
+    p.go(`#/match/${HUMAN}/${id}`);
+    await vi.waitFor(() => expect(p.$$('#match-line a')).toHaveLength(2));
+    expect(p.$$('#match-line a').map((x) => x.className)).toEqual(['bot-link', 'bot-link']);
+    expect(p.$$('#match-line a').map((x) => x.textContent).sort()).toEqual(['Rusher', 'Turtler']);
+  });
+
+  it('Manager\'s (c): each class on the Classes list is a 44 px class link', async () => {
+    await handle(TEA, 'Teacher');
+    const cls = await supabaseLadder(clientFor(TEA.id)).createClass('Period 7');
+    if (!cls.ok) throw new Error(cls.message);
+    const t = page({ first: TEA });
+    t.go('#/classes');
+    await vi.waitFor(() => expect(t.$$('.class-list a')).toHaveLength(1));
+    expect(t.$$('.class-list a').map((x) => [x.className, x.getAttribute('href'), x.textContent])).toEqual([['class-link', `#/class/${cls.value.id}`, 'Period 7']]);
+    expect(readFileSync('src/styles.css', 'utf8')).toContain('a.class-link { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }');
   });
 });

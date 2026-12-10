@@ -11,7 +11,7 @@ import { emailCodeButton, googleButton } from '../lib/auth.ts';
 import type { LadderStore } from '../lib/ladder.ts';
 import { isLocked, LOCKED_TEXT } from '../lib/moderation.ts';
 import { exportFile, HANDLE_RULE, NO_CHANGES, type BotStore, type BotSummary, type SavedReplayInfo } from '../lib/store.ts';
-import { markPendingSave, pendingSave, type KeyStore } from './draft.ts';
+import { markPendingSave, pendingSave, pendingSaveTime, SAVE_PRESS_KEY, type KeyStore } from './draft.ts';
 import { entryControls, type EntryContext, type Notice } from './entry.ts';
 
 export interface Person {
@@ -65,6 +65,8 @@ export interface SaveFlowDeps {
   area: HTMLElement;
   replayArea: HTMLElement;
   storage: KeyStore | null;
+  /** This tab's own storage (sessionStorage in the page), for the Save press (R6b.2-1). */
+  tabStorage: KeyStore | null;
   store: () => BotStore | null;
   person: () => Person | null;
   editor: () => { source: string; bot: { id: string; name: string } | null; name: string };
@@ -85,17 +87,34 @@ export class SaveFlow {
   private era = 0;
   /**
    * Whether Save was pressed signed out in this tab, and its mark not yet taken (R6b.1-1). Only this tab's edits move
-   * the mark to new text: the mark is shared by every tab, and a key typed in another tab is not a Save.
+   * the mark to new text: the mark is shared by every tab, and a key typed in another tab is not a Save. The press is
+   * the time of the mark this tab wrote, kept in the tab's own storage so that a reload keeps it (R6b.2-1); it holds
+   * only while the mark still carries that time, so another tab's later Save takes the mark from this tab.
    */
-  private pressedHere = false;
-
   get savePressedHere(): boolean {
-    return this.pressedHere;
+    try {
+      const pressed = this.d.tabStorage?.getItem(SAVE_PRESS_KEY) ?? null;
+      return pressed !== null && pressed === pendingSaveTime(this.d.storage);
+    } catch {
+      return false;
+    }
   }
 
-  /** The mark was cleared (Reset to starter, New bot): this tab's press is over too. */
+  /** The mark was cleared (Reset to starter, New bot), or a person signed in: this tab's press is over too. */
   forgetSavePress(): void {
-    this.pressedHere = false;
+    try {
+      this.d.tabStorage?.removeItem(SAVE_PRESS_KEY);
+    } catch {
+      // Storage refused: the press is then read as over anyway once the mark is gone.
+    }
+  }
+
+  private notePress(time: number): void {
+    try {
+      this.d.tabStorage?.setItem(SAVE_PRESS_KEY, String(time));
+    } catch {
+      // Storage refused: this tab's later typing does not move the mark; the text Save was pressed for is still saved.
+    }
   }
   /** Settles the open display-name form; a change of person settles it with false (R2.1-4). */
   private settleName: ((kept: boolean) => void) | null = null;
@@ -117,8 +136,9 @@ export class SaveFlow {
   /** Signed out: asks for a sign-in, keeps the text, and saves once signed in (AC-38). */
   private askSignIn(): void {
     // The mark names the text Save was pressed for: another tab with other text does not take it (RM2.R6-1).
-    markPendingSave(this.d.storage, true, Date.now(), sha256(this.d.editor().source));
-    this.pressedHere = true;
+    const now = Date.now();
+    markPendingSave(this.d.storage, true, now, sha256(this.d.editor().source));
+    this.notePress(now);
     // The template's own buttons, with the Google mark of the branding rules; the label always shows here.
     const google = googleButton(() => this.d.signInWithGoogle());
     const email = emailCodeButton(() => this.d.openEmailCode());
@@ -256,8 +276,9 @@ export class SaveFlow {
    */
   personChanged(): Promise<boolean> | null {
     this.era++;
-    // Whoever takes the mark, a sign-in ends this tab's press; a later edit here moves nothing.
-    this.pressedHere = false;
+    // Whoever takes the mark, a sign-in ends this tab's press; a later edit here moves nothing. Only a person signing
+    // in ends it: the page's first report, nobody signed in, comes at every load and must not undo a press (R6b.2-1).
+    if (this.d.person()) this.forgetSavePress();
     this.settleName?.(false);
     this.d.area.replaceChildren();
     // The tab that hears the sign-in with the mark set takes it at once and saves, as at 1708872 (D-65: the Web Lock

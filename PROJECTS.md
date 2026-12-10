@@ -1410,3 +1410,41 @@ pdf.js 6.5.438 in Chromium 158, not a real screen reader, and NVDA, JAWS,
 VoiceOver or Acrobat may read the same file differently.
 Live: [heard-as-check.hintwise.org](https://heard-as-check.hintwise.org).
 See its [README](./heard-as-check/README.md).
+
+### [`bot-ladder/`](./bot-ladder)
+
+Bot Ladder: a tiny real-time strategy game played by bots that people write in
+JavaScript, for hobby programmers, for people comparing coding agents and for
+CS instructors who want a class project with a scoreboard. Two bases, workers
+that mine ore, a barracks, marines and brutes, fog of war and a seeded random
+source, on three maps; the engine in `src/core/` is plain deterministic
+TypeScript with its numbers in one rules file, so a match is a seed and a list
+of accepted commands, and a replay is re-simulated tick by tick rather than
+stored as frames. A bot never runs as JavaScript in the page: it runs in
+QuickJS compiled to WebAssembly, in a Web Worker, with a WebAssembly memory of
+a fixed maximum, no host function at all, and a fuel budget counted in the
+interpreter's own interrupts, so the same bot spends the same fuel on any
+machine; built-ins that walk an array or read a string are rewritten or
+charged by size, `Date` is frozen at 1 January 1970, and `Math.random`,
+`BigInt`, `eval`, `Promise` and async functions are out. Practice needs no
+sign-in: write a bot, run it against one of four house bots in a few seconds,
+and scrub the replay with a bot console that shows its log lines, its errors
+and the commands the engine dropped (the first 100 of each player's), with
+the reason. Signed in, bots are saved with every version in a
+schema of the app's own with row level security; entering one in a ladder
+queues it for the next round, which a mount on backend-hub plays in worker
+threads with the same sandbox and the same interpreter build as the page,
+byte for byte the same replays, Elo ratings with Wilson intervals, a CPU-time
+rule that voids and then rejects a bot that is slow outside its fuel, and a
+lock that keeps rounds out of the way of the hub's other heavy jobs. Teachers
+get class ladders with join codes; a separate track takes bots a coding agent
+wrote, with a self-declared note and a Markdown file of the rules to hand to
+the agent; admins can run a round, hide abusive names and see who has signed
+in, with each person's first and last visit.
+The page has a content security policy that allows the interpreter only from
+its own origin, keyboard control of the viewer, a live region, and a 375 px
+layout checked by Playwright and axe. The honest limitation: rounds run on one
+small shared server, so a new entry waits for the next round rather than
+being rated at once, and the agent track's notes are taken on trust.
+Live: [bot-ladder.hintwise.org](https://bot-ladder.hintwise.org).
+See its [README](./bot-ladder/README.md).

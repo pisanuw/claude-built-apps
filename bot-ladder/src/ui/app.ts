@@ -12,7 +12,7 @@ import { HOUSE_BOTS } from '../core/house/index.ts';
 import { MAP_FILES } from '../core/maps/index.ts';
 import { resimulate, type Replay } from '../core/replay.ts';
 import { RULES } from '../core/rules.ts';
-import { ASYNC_MEMORY, ASYNC_WORD } from '../core/sandbox.ts';
+import { ASYNC_MEMORY, ASYNC_WORD, HOST_STACK_ERROR } from '../core/sandbox.ts';
 import { sha256 } from '../core/sha256.ts';
 import type { Hub, LadderStore } from '../lib/ladder.ts';
 import type { BotStore } from '../lib/store.ts';
@@ -26,8 +26,9 @@ import { mountDocsPage } from './docs.ts';
 import { EDITOR_HINT, wireEditorKeys } from './editor-keys.ts';
 import { mountPrivacyPage } from './privacy.ts';
 import { BotConsole } from './console.ts';
-import { clearAside, clearDraft, defaultStore, markOffered, markPendingSave, pendingSave, readAside, readDraft, retargetPendingSave, setAside, writeDraft, type KeyStore } from './draft.ts';
+import { clearAside, clearDraft, defaultStore, markOffered, memoryStore, markPendingSave, pendingSave, readAside, readDraft, retargetPendingSave, setAside, writeDraft, type KeyStore } from './draft.ts';
 import type { RunHandle, RunMatch } from './runner.ts';
+import { sampleConfirm, samplesList } from './samples.ts';
 import { PAST_STARTER_SHAS, STARTER_BOT } from './starter.ts';
 import { Viewer, type ViewerDeps } from './viewer.ts';
 
@@ -48,6 +49,8 @@ export interface AppDeps extends Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelR
   account?: AccountDeps;
   /** Browser storage for the draft (AC-15); default localStorage, wrapped. */
   storage?: KeyStore | null;
+  /** This tab's own storage (the page passes sessionStorage) for the Save press (R6b.2-1); absent or null: in memory. */
+  tabStorage?: KeyStore | null;
   confirm?: (text: string) => boolean;
   /** Saves a file for the visitor (the export, AC-36; the file for coding agents, AC-71). */
   download?: (name: string, text: string, type?: string) => void;
@@ -113,7 +116,7 @@ export function resultLines(replay: Replay): string[] {
   const opp = replay.b.name;
   if (r.winner === 'draw') {
     if (r.reason === 'cap') lines.push(`A draw at the tick cap (${r.ticks} ticks): equal value on both sides.`);
-    else if (r.reason === 'forfeit') lines.push(`A draw: both bots forfeited on tick ${r.ticks} (${r.forfeitReason === 'memory' ? 'out of memory' : 'their whole time budget'}).`);
+    else if (r.reason === 'forfeit') lines.push(`A draw: both bots forfeited on tick ${r.ticks} (${hostStackForfeit(replay, 0) ? 'your bot recursed deeper than this browser allows' : r.forfeitReason === 'memory' ? 'out of memory' : 'their whole time budget'}).`);
     else lines.push(`A draw: both bases fell on tick ${r.ticks}.`);
   } else {
     const who = r.winner === 'a' ? 'Your bot wins' : `${opp} wins`;
@@ -122,7 +125,9 @@ export function resultLines(replay: Replay): string[] {
     else {
       const loser = r.forfeit === 'a' ? 'Your bot' : opp;
       lines.push(
-        r.forfeitReason === 'memory'
+        hostStackForfeit(replay, r.forfeit === 'a' ? 0 : 1)
+          ? `${who}: ${loser} recursed deeper than this browser allows on tick ${r.ticks} and forfeits.`
+          : r.forfeitReason === 'memory'
           ? `${who}: ${loser} ran out of memory (${RULES.memoryLimitBytes / 1048576} MB) on tick ${r.ticks} and forfeits.`
           : runOn(replay, r.forfeit === 'a' ? 0 : 1)
             ? `${loser} ran far past its time budget on tick ${r.ticks} and forfeits.`
@@ -152,11 +157,22 @@ export function runOn(replay: Replay, side: 0 | 1): boolean {
   return r.reason === 'forfeit' && mine && r.forfeitReason === 'fuel' && r.overBudget[side] < RULES.overBudgetForfeitTicks;
 }
 
+/**
+ * AC-92 (CR-29): the side's memory forfeit was the browser's own stack running out (the worker's line on the forfeit
+ * tick, run-match.ts withHostStack), not a full memory, so the page says the bot recursed too deep.
+ */
+export function hostStackForfeit(replay: Replay, side: 0 | 1): boolean {
+  const r = replay.result;
+  const name = side === 0 ? 'a' : 'b';
+  if (r.reason !== 'forfeit' || r.forfeitReason !== 'memory' || (r.forfeit !== name && r.forfeit !== 'both')) return false;
+  return (replay.errors ?? []).some(([tick, s, message]) => tick === r.ticks && s === name && message === HOST_STACK_ERROR);
+}
+
 /** For a visitor's bot that forfeited for memory and mentions `async`: why, since an async function is never freed (R1.F1-2). */
 export function memoryNote(replay: Replay, source: string): string | null {
   const r = replay.result;
   const mine = r.forfeit === 'a' || r.forfeit === 'both';
-  return mine && r.forfeitReason === 'memory' && ASYNC_WORD.test(source) ? ASYNC_MEMORY : null;
+  return mine && r.forfeitReason === 'memory' && !hostStackForfeit(replay, 0) && ASYNC_WORD.test(source) ? ASYNC_MEMORY : null;
 }
 
 /** What the editor shows for a bot that could not start, with its line (AC-13). */
@@ -166,7 +182,8 @@ export function loadErrorText(r: Extract<RunResult, { type: 'load-error' }>): st
     case 'fuel':
       return 'Your bot used its whole time budget while loading (its code outside onTick, and onStart).';
     case 'memory':
-      return 'Your bot ran out of memory while loading.';
+      // onStart's call ran out of the browser's own stack (AC-92, CR-29): the recursion, not the memory.
+      return r.error.message === HOST_STACK_ERROR ? 'Your bot recursed deeper than this browser allows while loading (in onStart).' : 'Your bot ran out of memory while loading.';
     default:
       return `${at}${r.error.message}`;
   }
@@ -233,10 +250,30 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   for (const m of MAP_FILES) map.append(el('option', { value: m.id }, `${m.name} (${m.width} by ${m.height})`));
   const seed = el('input', { id: 'seed', type: 'number', min: '1', max: '999999', step: '1', value: '1', inputmode: 'numeric' });
   const runBtn = el('button', { id: 'run', type: 'button', class: 'primary' }, 'Run');
+  // AC-102 (d): a sample opens as a version does, asking first when unsaved text would go (openInEditor, below).
+  const samples = samplesList((sample) => {
+    if (!openInEditor(sample.source, null, sampleConfirm(sample.name))) return false;
+    // R7.F2-2: a Save this tab pressed signed out was for the text the sample replaced, so it is over, as at Reset and
+    // New bot, and its line goes. Another tab's press stays its own (R6b.1-1).
+    if (save?.savePressedHere) {
+      markPendingSave(storage, false);
+      save.forgetSavePress();
+      saveArea.replaceChildren();
+    }
+    // R7.F2-4: the editor, often off screen under the open list on a phone, takes the focus, with the caret at the
+    // start, so the sample's header (its plan) is what shows, not its last lines (Manager's minor (i)).
+    editor.setSelectionRange(0, 0);
+    editor.scrollTop = 0;
+    editor.focus();
+    // With the caret at the start, focus() alone may leave the editor just below a phone's screen (R7.F4-1).
+    editor.scrollIntoView?.({ block: 'nearest' });
+    return true;
+  });
   const editorPane = el(
     'section',
     { class: 'pane editor-pane', 'aria-labelledby': 'editor-heading' },
     el('h2', { id: 'editor-heading' }, 'Your bot'),
+    samples,
     el('label', { for: 'bot-source' }, "Your bot's JavaScript: onTick(view, api) runs every tick"),
     editorHint,
     editor,
@@ -337,11 +374,29 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     botName.readOnly = !!openBot;
     newBotBtn.hidden = !openBot;
   }
-  editor.addEventListener('input', () => edited());
+  // The Samples list's status line names the sample in the editor; once the text changes it no longer does (Manager's
+  // minor (ii)): a key typed, or any other text put in (putInEditor).
+  const sampleStatus = samples.querySelector<HTMLElement>('#samples-status');
+  const clearSampleStatus = () => {
+    if (!sampleStatus || sampleStatus.textContent === '') return;
+    // R7.F4-2: the emptied line keeps the height its text had (one line, or two where the fonts wrap it), so the
+    // editor below does not move up under the first key. The next sample's line lets it go (samplesList).
+    sampleStatus.style.minHeight = `${sampleStatus.offsetHeight}px`;
+    sampleStatus.textContent = '';
+  };
+  editor.addEventListener('input', () => {
+    clearSampleStatus();
+    edited();
+  });
   botName.addEventListener('input', () => edited());
   /** Puts text in the editor without asking: the starter, a version, or a draft set aside; `write` false keeps the stored draft as it is. */
   function putInEditor(source: string, bot: { id: string; name: string } | null, name: string, owner: string | null, loaded: string | null, write = true): void {
     editor.value = source;
+    clearSampleStatus();
+    // The last Run's load error was about the text now gone (R7.F2-4).
+    editorError.hidden = true;
+    editorError.textContent = '';
+    editor.removeAttribute('aria-invalid');
     openBot = bot;
     botName.value = bot?.name ?? name;
     draftOwner = owner;
@@ -366,12 +421,16 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   });
   showEditing();
 
-  /** Puts a source in the editor, as a saved bot's version or as a new bot; asks first when unsaved text would go (R2.1-5). */
-  function openInEditor(source: string, bot: { id: string; name: string } | null): void {
-    if (unsaved(source) && !confirmFn(OPEN_CONFIRM)) return;
+  /**
+   * Puts a source in the editor, as a saved bot's version or as a new bot (a version, or a sample: AC-102 (d)); asks
+   * first, in `question`'s words, when unsaved text would go (R2.1-5). Answers whether it went in (Cancel: false).
+   */
+  function openInEditor(source: string, bot: { id: string; name: string } | null, question = OPEN_CONFIRM): boolean {
+    if (unsaved(source) && !confirmFn(question)) return false;
     putInEditor(source, bot, '', person?.id ?? null, sha256(source));
     loc.hash = '#/';
     route();
+    return true;
   }
 
   // ---- Matches and replays --------------------------------------------------
@@ -447,6 +506,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       area: saveArea,
       replayArea,
       storage,
+      // A tab whose sessionStorage cannot be had keeps its press in memory, as before R6b.2-1 (R7.1-4 (1)).
+      tabStorage: deps.tabStorage ?? memoryStore(),
       store: () => store,
       person: () => person,
       editor: () => ({ source: editor.value, bot: openBot, name: botName.value }),

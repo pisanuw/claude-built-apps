@@ -811,3 +811,5 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-08 [code] bot-ladder day 8: m5 built, three reviews, AC-72 escalated to PManager; fix approved and accepted on its branch; release waits on the owner.
 2026-12-08 [code] platform: check-schema counts column-level grants (has_any_column_privilege): the stranger check counts such tables and an anon column grant fails it; DELETE stays table-level.
 2026-12-08 [code] bot-ladder day 8 (continued): m5 released and live-accepted; m6a (viewer keys, README, /docs) approved and accepted, release waits a day.
+2026-12-09 [code] bot-ladder M7 (finish): CR-29's recursion words (src/core/sandbox.ts's catch only, [skip render]), the m6b minors, the mirror files, the catalog row and the PROJECTS.md write-up.
+2026-12-09 [code] bot-ladder day 10: AC-102, five sample bots (page code only) in a Samples list on the home page and on /docs, with tests.

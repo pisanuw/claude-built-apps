@@ -241,7 +241,9 @@ describe('AC-90: one sandbox factory, in src/core/, for the page and the hub', (
     const valueImports = (src: string, lib: RegExp) => moduleUses(src).filter((u) => u.spec === null || lib.test(u.spec));
     expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), LIB).length > 0)).toEqual([path.join('src', 'core', 'create-sandbox.ts')]);
     // The page's two loaders, and the hub's (bot-ladder-worker, m3b), which reads the build from its own files.
-    expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), BUILD).length > 0).sort()).toEqual([path.join('..', 'bot-ladder-worker', 'src', 'interpreter.ts'), path.join('src', 'worker', 'quickjs-browser.ts'), path.join('src', 'worker', 'quickjs-node.ts')]);
+    // In the pisan-labs mirror (this folder alone) the hub's mount is not there, so its loader is not listed.
+    const hubLoader = fs.existsSync(REQUIRE_LOADERS[1]) ? [REQUIRE_LOADERS[1]] : [];
+    expect(shipped.filter((f) => valueImports(fs.readFileSync(f, 'utf8'), BUILD).length > 0).sort()).toEqual([...hubLoader, path.join('src', 'worker', 'quickjs-browser.ts'), path.join('src', 'worker', 'quickjs-node.ts')]);
     // No shipped file loads a module whose name is not written out (import(name), require(name)): its name is unknown.
     expect(shipped.filter((f) => moduleUses(fs.readFileSync(f, 'utf8')).some((u) => u.spec === null))).toEqual([]);
     // The rule sees each form: an alias, a namespace, a dynamic import, a require, a template literal, a comment

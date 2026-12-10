@@ -1,0 +1,37 @@
+# CI for the standalone mirror of this app in the pisan-labs org.
+# GitHub ignores this file inside the monorepo (only the root .github runs
+# there); it becomes active when the mirror workflow puts this folder at the
+# root of pisan-labs/bot-ladder.
+#
+# The mirror holds this folder alone. The ladder's runner
+# (bot-ladder-worker/, mounted in backend-hub/), the platform and the deploy's
+# scripts stay in the monorepo, so here:
+# - the build is `vite build`: in the monorepo `npm run build` also writes
+#   the content security policy (scripts/csp.ts), which reads the deploy's
+#   footer and analytics scripts from the monorepo's scripts/ folder;
+# - the unit tests that compare with the platform's files (the theme switch's
+#   copy, check-schema's stranger query) or with those scripts (the policy),
+#   and the hub's half of the sandbox scan, skip themselves (they check for
+#   the folders);
+# - the Playwright steps are not run: their servers write the same policy.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run coverage
+      - run: npx vite build

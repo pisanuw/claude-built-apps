@@ -2099,6 +2099,26 @@ function lineOf(stack: string | null): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * A call's error when the browser's own stack ran out inside the interpreter, before maxStackBytes stopped the
+ * recursion (AC-92, CR-29). The call's status stays 'memory', so the bot forfeits as before; the page says why.
+ */
+export const HOST_STACK_ERROR = 'InternalError: stack overflow (the bot recursed deeper than this browser allows)';
+
+/** The host's own stack error's words: Chromium's, WebKit's (with a full stop) and Firefox's. */
+const HOST_STACK_MESSAGES: readonly string[] = ['Maximum call stack size exceeded', 'Maximum call stack size exceeded.', 'too much recursion'];
+
+/** The host's own stack error: "Maximum call stack size exceeded" (Chromium, WebKit) or "too much recursion" (Firefox). */
+export function isHostStackError(e: unknown): boolean {
+  try {
+    if (typeof e !== 'object' || e === null) return false;
+    const { name, message } = e as { name?: unknown; message?: unknown };
+    return (name === 'RangeError' || name === 'InternalError') && typeof message === 'string' && HOST_STACK_MESSAGES.includes(message);
+  } catch {
+    return false;
+  }
+}
+
 export class BotSandbox {
   private readonly rt: QuickJSRuntime;
   private readonly vm: QuickJSContext;
@@ -2314,10 +2334,14 @@ export class BotSandbox {
       // A refused growth wins over everything, "fuel" included: the bot is out of memory (D-3, R1.3-6).
       if (this.refused() === refusedBefore) return r;
       return { status: 'memory', commands: [], logs: r.logs, error: { message: 'The bot ran out of memory.', line: r.error?.line ?? null }, fuel: r.fuel };
-    } catch {
-      // The host's side of the interpreter failed: with every input checked, only a full memory does that.
+    } catch (e) {
+      // The host's side of the interpreter failed: with every input checked, only a full memory does that, or, in a
+      // browser, its own stack for the worker running out before maxStackBytes stops the recursion (AC-92, CR-29).
+      // Either way the interpreter is left broken and the bot forfeits ('memory', so the replay and the hub's output
+      // stay as they were); only the words differ, and the page reads them (src/ui/app.ts).
       this.broken = true;
-      return { status: 'memory', commands: [], logs: [], error: { message: 'The bot ran out of memory.', line: null }, fuel: this.used - fuelAtStart };
+      const message = isHostStackError(e) ? HOST_STACK_ERROR : 'The bot ran out of memory.';
+      return { status: 'memory', commands: [], logs: [], error: { message, line: null }, fuel: this.used - fuelAtStart };
     }
   }
 
