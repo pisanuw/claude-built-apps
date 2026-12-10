@@ -3,7 +3,11 @@ export const PANEL_CSS = `
 :host { all: initial; }
 .panel {
   position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;
-  width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
+  /* border-box: the width and max-height include the padding and border, so a long panel
+     stops 16px from the top (content-box put its top 12px off-screen) and a phone-width one
+     stops 16px from the left. dvh: the visible height on phones whose toolbars cover 100vh. */
+  box-sizing: border-box;
+  width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: auto;
   background: #ffffff; color: #18202b; border: 2px solid #1f5f8b; border-radius: 12px;
   box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 12px 14px;
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: left;

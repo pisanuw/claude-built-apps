@@ -102,13 +102,22 @@ export async function tabTrapFinding(env: Env, o: Overlay): Promise<Finding> {
   };
 }
 
+/**
+ * An age gate is answered, not closed, so Escape does not need to close it and
+ * the Escape test does not apply. The scan records this from the start, so an
+ * age gate never shows Escape as "not tested yet" with no button to test it.
+ */
+export const AGE_GATE_ESCAPE: Finding = {
+  check: 'escape',
+  status: 'na',
+  how: 'read',
+  detail: 'An age gate may require an answer, so Escape does not need to close it.',
+};
+
 /** Press Escape inside the overlay and see whether it closes and where focus goes. Closes the popup if it works. */
 export async function escapeFindings(env: Env, o: Overlay): Promise<Finding[]> {
   if (o.kind === 'age') {
-    return [
-      { check: 'escape', status: 'na', how: 'simulated', detail: 'An age gate may require an answer, so Escape does not need to close it.' },
-      { check: 'focus-return', status: 'na', how: 'simulated', detail: 'Not tested for age gates.' },
-    ];
+    return [{ ...AGE_GATE_ESCAPE }, { check: 'focus-return', status: 'na', how: 'read', detail: 'Not tested for age gates.' }];
   }
   const tabs = tabbables(env, o.root);
   const target: HTMLElement = tabs[0] ?? o.dialog ?? o.root;
