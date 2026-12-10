@@ -13,7 +13,9 @@
  *              (OLD_PROJECTS_LINK, studio.hintwise.org, which answers 301 to
  *              hintwise.org): the owner, 7 Dec 2026, "7dec18:46 yes all",
  *              moved the link to hintwise.org with no app redeployed for it,
- *              so each app picks the new link up at its next deploy
+ *              so each app picks the new link up at its next deploy. Such an
+ *              app is marked: `oldLink: true` in --json, "old link" at the end
+ *              of its table row, and a count after the summary line
  *   stale      a footer from before the logo (11 Nov 2026): the app needs a deploy
  *   differs    a footer with the logo, but other bytes differ (an older text,
  *              another app name, or a build that minified its style)
@@ -21,7 +23,8 @@
  *   missing    no footer, and target.yml does not say `footer: false`
  *   off        no footer, as target.yml asks (`footer: false`)
  *   error      the page could not be fetched
- * The exit code is 1 when any app is stale, differs, duplicate, missing or error.
+ * The exit code is 1 when any app is stale, differs, duplicate, missing or error
+ * (an app current with the old link does not change it).
  *
  * Apps in this repository get the footer at deploy time (deploy.mjs), so a
  * stale one is fixed by redeploying the app, which costs Netlify credits and
@@ -50,7 +53,12 @@ export const OWN_REPO_APPS = Object.freeze([
 
 const NEEDS_ATTENTION = new Set(['stale', 'differs', 'duplicate', 'missing', 'error']);
 
-/** The footer's "More apps" link until 7 Dec 2026: a footer with it still counts as current. */
+/**
+ * The footer's "More apps" link until 7 Dec 2026: a footer with it still counts
+ * as current, marked oldLink. Remove it (and the oldLink marking) once the
+ * audit counts no app with the old link; until then removing it turns each of
+ * those apps into `differs` (R-FL.1-1).
+ */
 export const OLD_PROJECTS_LINK = Object.freeze({ projectsUrl: 'https://studio.hintwise.org/', projectsLabel: 'studio.hintwise.org' });
 
 /** Every app in this repository with a deploy/target.yml: { app, dir, host, footerOff, provider }. */
@@ -98,14 +106,25 @@ export function classify(html, app, { footerOff = false } = {}) {
   return found[0].includes('class="mark"') ? 'differs' : 'stale';
 }
 
-/** Fetch and classify every app. `fetchImpl` is injectable for tests. */
+/** True when the page's one footer is today's footer with the old "More apps" link (OLD_PROJECTS_LINK). */
+export function hasOldLink(html, app) {
+  const found = footersIn(html);
+  return found.length === 1 && found[0] === footerHtml(app, OLD_PROJECTS_LINK);
+}
+
+/**
+ * Fetch and classify every app. `fetchImpl` is injectable for tests. A
+ * `current` result also says whether it is current only through the old link
+ * (`oldLink`).
+ */
 export async function audit(targets, { fetchImpl = fetch, concurrency = 8, timeoutMs = 20000 } = {}) {
   const check = async (t) => {
     if (!t.host) return { ...t, status: t.provider === 'netlify' ? 'missing' : 'no-page' };
     try {
       const res = await fetchImpl(`https://${t.host}/`, { redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
       const html = await res.text();
-      return { ...t, http: res.status, status: res.ok ? classify(html, t.app, t) : 'error' };
+      const status = res.ok ? classify(html, t.app, t) : 'error';
+      return { ...t, http: res.status, status, ...(status === 'current' ? { oldLink: hasOldLink(html, t.app) } : {}) };
     } catch (e) {
       return { ...t, status: 'error', error: e?.name || 'Error' };
     }
@@ -124,6 +143,29 @@ export function summarize(results) {
   return counts;
 }
 
+/** The apps that are current only through the old "More apps" link, by name. */
+export function oldLinkApps(results) {
+  return results.filter((r) => r.status === 'current' && r.oldLink).map((r) => r.app).sort();
+}
+
+/** The summary line: the counts by status, then how many current apps still have the old link. */
+export function summaryLine(results) {
+  const current = results.filter((r) => r.status === 'current').length;
+  return `${JSON.stringify(summarize(results))} old link (studio.hintwise.org): ${oldLinkApps(results).length} of ${current} current`;
+}
+
+/** One row of the table. */
+export function tableRow(r) {
+  const cells = [r.status.padEnd(9), r.app.padEnd(28), (r.host || '-').padEnd(40), String(r.http ?? r.error ?? ''), r.source];
+  if (r.oldLink) cells.push('old link');
+  return cells.join(' ');
+}
+
+/** 1 when any app needs attention (an app current with the old link does not), else 0. */
+export function exitCode(results) {
+  return results.some((r) => NEEDS_ATTENTION.has(r.status)) ? 1 : 0;
+}
+
 async function main(argv) {
   const targets = [
     ...repoTargets(),
@@ -135,12 +177,10 @@ async function main(argv) {
   if (argv.includes('--json')) {
     process.stdout.write(JSON.stringify(results, null, 2) + '\n');
   } else {
-    for (const r of results) {
-      console.log([r.status.padEnd(9), r.app.padEnd(28), (r.host || '-').padEnd(40), String(r.http ?? r.error ?? ''), r.source].join(' '));
-    }
-    console.log('\n' + JSON.stringify(summarize(results)));
+    for (const r of results) console.log(tableRow(r));
+    console.log('\n' + summaryLine(results));
   }
-  return results.some((r) => NEEDS_ATTENTION.has(r.status)) ? 1 : 0;
+  return exitCode(results);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
