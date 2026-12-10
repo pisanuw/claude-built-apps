@@ -120,34 +120,46 @@ export function deleteStudent(l: Ledger, studentId: string): { ledger: Ledger; a
 
 export const attachmentKey = (requestId: string, attachmentId: string) => `${requestId}/${attachmentId}`;
 
-/** Every course the professor knows this student from: their own roster entries plus every request, deduplicated, oldest first. */
-/** A course as the outline shows it: one entry per course and term, from the roster and every request. */
+/** A course as the outline shows it: one entry per course, term and role, from the roster and the requests. */
 export interface MergedCourse extends CourseTaken {
   /** Where the grade shown came from: the professor's roster, or a student's request ('' when there is none). */
   gradeFrom: 'roster' | 'request' | '';
-  /** Other grades the student reported for this course and term, different from the one shown. */
+  /** True when the professor's roster lists this course, term and role. */
+  onRoster: boolean;
+  /** Other grades the student reported for this course, term and role, different from the one shown. */
   otherGrades: string[];
 }
 
 /**
- * The student's courses, oldest first. The roster (the professor's own record)
- * comes first and wins a field it fills in; a field it leaves empty, such as a
- * missing grade, is taken from the student's requests, so nothing the student
- * reported is lost. A request grade that differs from the roster's is kept in
- * `otherGrades` for the professor to check.
+ * The student's courses, oldest term first, one entry per course, term and
+ * role (an empty role counts as "student"): a TA row and a student row of the
+ * same course stay apart, so a grade is never put on a role that has none.
+ *
+ * The roster (the professor's own record) comes first and wins a field it
+ * fills in; a field it leaves empty, such as a missing grade, is taken from
+ * the student's requests, so nothing the student reported is lost. Requests
+ * are read with `leadRequestId` first (the one a letter is being written for),
+ * then the others newest first. A request grade that differs from the one
+ * shown is kept in `otherGrades` for the professor to check.
  */
-export function coursesFor(l: Ledger, studentId: string): MergedCourse[] {
+export function coursesFor(l: Ledger, studentId: string, leadRequestId?: string): MergedCourse[] {
   const s = student(l, studentId);
+  const lead = (r: LedgerRequest) => (r.packet.id === leadRequestId ? 0 : 1);
+  const requests = l.requests
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => r.studentId === studentId)
+    .sort((a, b) => lead(a.r) - lead(b.r) || b.r.packet.createdAt.localeCompare(a.r.packet.createdAt) || b.i - a.i)
+    .map(({ r }) => r);
   const tagged = [
     ...(s?.courses ?? []).map((c) => ({ c, from: 'roster' as const })),
-    ...l.requests.filter((r) => r.studentId === studentId).flatMap((r) => r.packet.courses.map((c) => ({ c, from: 'request' as const }))),
+    ...requests.flatMap((r) => r.packet.courses.map((c) => ({ c, from: 'request' as const }))),
   ];
   const seen = new Map<string, MergedCourse>();
   for (const { c, from } of tagged) {
-    const k = `${key(c.code || c.title)}|${key(c.term)}`;
+    const k = `${key(c.code || c.title)}|${key(c.term)}|${key(c.role) || 'student'}`;
     const m = seen.get(k);
     if (!m) {
-      seen.set(k, { ...c, gradeFrom: c.grade.trim() ? from : '', otherGrades: [] });
+      seen.set(k, { ...c, gradeFrom: c.grade.trim() ? from : '', onRoster: from === 'roster', otherGrades: [] });
       continue;
     }
     if (!m.code.trim()) m.code = c.code;

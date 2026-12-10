@@ -49,7 +49,7 @@ export function factOutline(l: Ledger, requestId: string, opts: OutlineOptions):
   const first = name.trim().split(/\s+/)[0] ?? name;
   const grades = pk.release.scope.includes('grades');
   const programs = pk.programs.filter((p) => !opts.programIds?.length || opts.programIds.includes(p.id));
-  const courses = coursesFor(l, r.studentId);
+  const courses = coursesFor(l, r.studentId, pk.id);
   const out: string[] = [];
   const gaps: string[] = [];
 
@@ -73,7 +73,14 @@ export function factOutline(l: Ledger, requestId: string, opts: OutlineOptions):
   for (const c of courses) {
     const bits = [c.code && md(c.code), c.title && md(c.title)].filter(Boolean).join(' ');
     const role = c.role.trim() && c.role.trim().toLowerCase() !== 'student' ? `, as ${md(c.role)}` : '';
-    const others = c.otherGrades.length ? ` (${c.gradeFrom === 'roster' ? `${md(first)} reported` : `${md(first)} also reported`} ${c.otherGrades.map(md).join(', ')})` : '';
+    // Whose grade it is: a grade from the request on a course the roster lists is marked as the student's.
+    const said: string[] = [];
+    if (c.gradeFrom === 'request' && c.onRoster) said.push(`${md(first)}'s report`);
+    if (c.otherGrades.length) {
+      const list = c.otherGrades.map(md).join(', ');
+      said.push(said.length ? `also reported ${list}` : `${md(first)} ${c.gradeFrom === 'roster' ? 'reported' : 'also reported'} ${list}`);
+    }
+    const others = said.length ? ` (${said.join('; ')})` : '';
     out.push(`- ${bits}, ${md(c.term)}${role}${grades && c.grade.trim() ? `, grade ${md(c.grade)}${others}` : ''}`);
   }
   const keys = courses.map((c) => termKey(c.term)).filter((k): k is number => k !== null);
