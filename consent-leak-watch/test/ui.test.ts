@@ -114,7 +114,9 @@ describe('ui', () => {
     expect(root.querySelector('.verdict')?.classList.contains('unchecked')).toBe(true);
     const text = root.textContent ?? '';
     expect(text).toContain('Cookies were not checked: the file has none.');
-    expect(text).toContain('This recording has no cookies in it at all, yet WooCommerce order attribution is on');
+    expect(text).toContain('This file has no cookies in it, so cookie leaks were not checked');
+    expect(text).toContain('“Export HAR (with sensitive data)…”');
+    expect(text).not.toContain('Save all as HAR (with sensitive data)');
     expect(text).toContain('Fixed: none');
     expect(text).toContain('Not checked this time: WooCommerce order attribution.');
 

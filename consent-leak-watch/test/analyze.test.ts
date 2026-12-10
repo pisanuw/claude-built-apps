@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyze, consentModeState, cookieExpectations, leakCount, listNames, modeLabel } from '../src/core/analyze';
+import { analyze, consentModeState, KEEP_COOKIES, leakCount, modeLabel, NO_COOKIES_NOTICE } from '../src/core/analyze';
 import { diffReports } from '../src/core/diff';
 import { verdict } from '../src/core/report';
 import { sampleNoChoice, sampleRejected } from '../src/core/sample';
@@ -30,7 +30,6 @@ function sanitize(text: string): string {
 }
 
 describe('a recording with no cookies', () => {
-  const STRONG = /This recording has no cookies in it at all, yet/;
   const NOTICE = /This file has no cookies in it, so cookie leaks were not checked/;
   const warn = (entries: Parameters<typeof makeHar>[0], mode: 'no-choice' | 'rejected' = 'no-choice') => analyze(parseHar(makeHar(entries)), mode, NOW).warnings.join(' ');
   // A site that sets no cookies and contacts no other site (the hintwise.org case: two pages, nothing third-party).
@@ -42,15 +41,33 @@ describe('a recording with no cookies', () => {
   ];
   const COMPLIANZ = { url: 'https://s.com/wp-content/plugins/complianz-gdpr/cookiebanner/js/complianz.min.js?ver=7.1', type: 'script' };
 
-  it('always says cookies were not checked, and never reads as clean', () => {
+  it('gets one plain notice, never the old sanitized-export warning, and never reads as clean (the report)', () => {
     const r = analyze(parseHar(makeHar(CLEAN_SITE)), 'no-choice', NOW);
     expect(r.noCookies).toBe(true);
-    expect(r.warnings.join(' ')).toMatch(NOTICE);
-    expect(r.warnings.join(' ')).toMatch(/Allow to generate HAR with sensitive data/);
-    expect(r.warnings.join(' ')).not.toMatch(STRONG);
-    expect(verdict(r)).toMatch(/^No tracker requests found before choosing on the 2 page\(s\) recorded\. Cookies were not checked: the file has none\.$/);
-    // Fonts and reCAPTCHA set no cookie the catalog tracks: still the plain notice.
-    expect(warn([...CLEAN_SITE, { url: 'https://fonts.googleapis.com/css2?family=Lora' }, { url: 'https://www.google.com/recaptcha/api.js' }])).toMatch(NOTICE);
+    expect(r.warnings.filter((w) => /no cookies/.test(w))).toEqual([NO_COOKIES_NOTICE]);
+    expect(r.warnings.join(' ')).not.toMatch(/no cookies in it at all/);
+    expect(verdict(r)).toBe('No tracker leaks found before choosing on the 2 page(s) recorded. Cookies were not checked: the file has none.');
+  });
+
+  it('gets the same notice whatever the file holds: trackers, banners, Google tags, snippets, plugins', () => {
+    for (const extra of [
+      [{ url: 'https://connect.facebook.net/en_US/fbevents.js' }],
+      [{ url: 'https://cdn-cookieyes.com/client_data/abc/script.js' }],
+      [{ url: 'https://www.googletagmanager.com/gtm.js?id=GTM-ABC' }],
+      [{ url: 'https://s.com/', type: 'document', body: '<html><script type="text/plain" data-category="marketing">fbq("init","1");</script></html>' }],
+      [{ url: 'https://s.com/wp-content/plugins/facebook-for-woocommerce/assets/js/frontend/pixel.js?ver=3.7.6' }],
+      [COMPLIANZ],
+    ]) {
+      const w = analyze(parseHar(makeHar([...CLEAN_SITE, ...extra])), 'no-choice', NOW).warnings.filter((x) => /no cookies/.test(x));
+      expect(w, extra[0].url).toEqual([NO_COOKIES_NOTICE]);
+    }
+  });
+
+  it('names the Chrome steps that exist (RCL.2-1)', () => {
+    expect(KEEP_COOKIES).toContain('“Allow to generate HAR with sensitive data”');
+    expect(KEEP_COOKIES).toContain('click the Export HAR button (the down arrow) and choose “Export HAR (with sensitive data)…”');
+    expect(KEEP_COOKIES).not.toMatch(/Save all as HAR|right-click/);
+    expect(NO_COOKIES_NOTICE).toContain(KEEP_COOKIES);
   });
 
   it('says nothing of the kind, and reads as clean, when the file has cookies', () => {
@@ -61,92 +78,30 @@ describe('a recording with no cookies', () => {
     expect(warn([{ url: 'https://s.com/', type: 'document', harCookies: [{ name: 'PHPSESSID', value: '1' }] }, { url: 'https://connect.facebook.net/x.js' }])).not.toMatch(/no cookies in it/);
   });
 
-  it('gives the stronger warning for a Reject all recording with a recognised banner (RCL.1-2)', () => {
-    expect(warn([...CLEAN_SITE, COMPLIANZ], 'rejected')).toMatch(/recorded after Reject all, and Complianz stores that choice in a cookie/);
-    // An unrecognised banner may keep the choice elsewhere: the plain notice, beside the "no banner recognised" warning.
-    const w = warn(CLEAN_SITE, 'rejected');
+  it('does not blame the click when a Reject all file has no cookies (RCL.2-5)', () => {
+    const w = warn([...CLEAN_SITE, COMPLIANZ], 'rejected');
     expect(w).toMatch(NOTICE);
-    expect(w).not.toMatch(STRONG);
-    expect(w).toMatch(/No consent banner was recognised/);
+    expect(w).not.toMatch(/No Reject all choice was found/);
+    // With cookies but no choice cookie, the click is still questioned.
+    expect(warn([{ url: 'https://s.com/', type: 'document', cookie: 'PHPSESSID=1' }, COMPLIANZ], 'rejected')).toMatch(/No Reject all choice was found in Complianz/);
   });
 
-  it('gives it for CookieYes and OneTrust before any click, not for Complianz', () => {
-    expect(warn([...CLEAN_SITE, { url: 'https://cdn-cookieyes.com/client_data/abc/script.js' }])).toMatch(/CookieYes banner stores a cookie as soon as it shows/);
-    expect(warn([...CLEAN_SITE, { url: 'https://cdn.cookielaw.org/scripttemplates/otSDKStub.js' }])).toMatch(/OneTrust banner stores a cookie/);
-    expect(warn([...CLEAN_SITE, COMPLIANZ])).not.toMatch(STRONG);
-  });
-
-  it('gives it when a tracker or embed that uses cookies ran, and names it', () => {
-    const w = warn([...CLEAN_SITE, { url: 'https://connect.facebook.net/en_US/fbevents.js' }, { url: 'https://www.facebook.com/tr/?id=1&ev=PageView' }]);
-    expect(w).toMatch(STRONG);
-    expect(w).toMatch(/requests from Meta Pixel \(Facebook \/ Instagram\), which set or read cookies/);
-    expect(warn([...CLEAN_SITE, { url: 'https://www.youtube.com/embed/abc', type: 'document' }])).toMatch(/YouTube embed/);
-  });
-
-  it('does not count cookieless Consent Mode hits or the youtube-nocookie player', () => {
-    for (const url of [
-      'https://region1.google-analytics.com/g/collect?v=2&gcs=G100&tid=G-1',
-      'https://www.googleadservices.com/pagead/conversion/1/?gcs=G101',
-      'https://www.youtube-nocookie.com/embed/abc',
-    ]) {
-      expect(warn([...CLEAN_SITE, { url }]), url).not.toMatch(STRONG);
-    }
-    // A loader whose every GA hit was denied is cookieless too.
-    expect(warn([...CLEAN_SITE, { url: 'https://www.googletagmanager.com/gtag/js?id=G-1' }, { url: 'https://region1.google-analytics.com/g/collect?v=2&gcs=G100&tid=G-1' }])).not.toMatch(STRONG);
-    // The same hits with consent granted, or with no Consent Mode at all, would set cookies.
-    expect(warn([...CLEAN_SITE, { url: 'https://region1.google-analytics.com/g/collect?v=2&gcs=G111&tid=G-1' }])).toMatch(/Google Analytics/);
-    expect(warn([...CLEAN_SITE, { url: 'https://region1.google-analytics.com/g/collect?v=2&tid=G-1' }])).toMatch(/Google Analytics/);
-    expect(warn([...CLEAN_SITE, { url: 'https://www.googleadservices.com/pagead/conversion/1/?gcs=G110' }])).toMatch(/Google Ads/);
-  });
-
-  it('counts a Google tag loader or gtag config on any host', () => {
-    expect(warn([...CLEAN_SITE, { url: 'https://www.googletagmanager.com/gtm.js?id=GTM-ABC' }])).toMatch(/loads the Google tag/);
-    expect(warn([...CLEAN_SITE, { url: 'https://load.ss.s.com/gtag/js?id=G-1' }])).toMatch(/loads the Google tag/);
-    expect(warn([{ url: 'https://s.com/', type: 'document', body: '<html><script>gtag("config", "G-ABC123");</script></html>' }])).toMatch(/loads the Google tag/);
-    expect(warn([...CLEAN_SITE, { url: 'https://load.ss.s.com/gtag/js' }])).not.toMatch(STRONG);
-  });
-
-  it('counts a tracker snippet in the page, and a tracker plugin', () => {
-    expect(warn([{ url: 'https://s.com/', type: 'document', body: '<html><script id="tt">ttq.load("C1");</script></html>' }])).toMatch(/the page HTML has the snippet for TikTok Pixel, which sets cookies/);
-    expect(warn([...CLEAN_SITE, { url: 'https://s.com/wp-content/plugins/pixelyoursite/dist/scripts/public.js?ver=10.0' }])).toMatch(/loads the plugin PixelYourSite, which adds a tracker that sets cookies/);
-    expect(warn([...CLEAN_SITE, { url: 'https://s.com/wp-content/plugins/pixelyoursite/a.js' }, { url: 'https://s.com/wp-content/plugins/klaviyo/b.js' }])).toMatch(/loads the plugins Klaviyo and PixelYourSite, which add trackers that set cookies/);
-    expect(warn([...CLEAN_SITE, { url: 'https://s.com/wp-content/plugins/contact-form-7/includes/js/index.js' }])).not.toMatch(STRONG);
-  });
-
-  it('counts WooCommerce order attribution by its scripts or its inline settings, unless tracking is held back (RCL.1-2)', () => {
-    for (const path of ['sourcebuster/sourcebuster.min.js', 'frontend/order-attribution.min.js', 'frontend/order-attribution.js']) {
-      expect(warn([...CLEAN_SITE, { url: `https://s.com/wp-content/plugins/woocommerce/assets/js/${path}?ver=9.4.1` }])).toMatch(/WooCommerce order attribution/);
-    }
-    expect(warn([...CLEAN_SITE, { url: 'https://s.com/wp-content/plugins/woocommerce/assets/js/frontend/woocommerce.min.js' }])).not.toMatch(STRONG);
-    const page = (allow: string) => ({ url: 'https://s.com/', type: 'document', body: `<html><script id="wc-order-attribution-js-extra">var wc_order_attribution = {"params":{"session":30,"prefix":"wc_order_attribution_"${allow}}};</script></html>` });
-    const script = { url: 'https://s.com/wp-content/plugins/woocommerce/assets/js/frontend/order-attribution.min.js?ver=9.4.1' };
-    expect(warn([page(',"allowTracking":true')])).toMatch(/WooCommerce order attribution is on/);
-    expect(warn([page('')])).toMatch(/WooCommerce order attribution is on/);
-    // A WP Consent API banner holds attribution back until marketing consent: no reason, even with the script.
-    expect(warn([page(',"allowTracking":false'), script])).not.toMatch(STRONG);
-  });
-
-  it('lists every reason, and joins names with "and" (RCL.1-3)', () => {
-    const many = ['https://connect.facebook.net/x.js', 'https://static.hotjar.com/c/h.js', 'https://www.clarity.ms/tag/1', 'https://analytics.tiktok.com/i18n/pixel/events.js', 'https://bat.bing.com/bat.js'];
-    const reasons = cookieExpectations(parseHar(makeHar([...CLEAN_SITE, COMPLIANZ, ...many.map((url) => ({ url })), { url: 'https://connect.facebook.net/y.js' }])), 'rejected');
-    expect(reasons[0]).toMatch(/Reject all/);
-    expect(reasons[1]).toMatch(/Meta Pixel \(Facebook \/ Instagram\), Hotjar, Microsoft Clarity and 2 more/);
-    const three = cookieExpectations(parseHar(makeHar([...CLEAN_SITE, ...many.slice(0, 3).map((url) => ({ url }))])), 'no-choice');
-    expect(three[0]).toMatch(/Instagram\), Hotjar and Microsoft Clarity, which/);
-    expect(cookieExpectations(parseHar(makeHar([...CLEAN_SITE, { url: many[0] }, { url: many[1] }])), 'no-choice')[0]).toMatch(/Instagram\) and Hotjar,/);
-    expect(cookieExpectations(parseHar(makeHar(CLEAN_SITE)), 'no-choice')).toEqual([]);
-    expect([listNames([]), listNames(['A']), listNames(['A', 'B']), listNames(['A', 'B', 'C'])]).toEqual(['', 'A', 'A and B', 'A, B and C']);
+  it('does not say "No tracker requests" over tracker requests it lists (RCL.2-5)', () => {
+    const r = analyze(parseHar(makeHar([...CLEAN_SITE, { url: 'https://region1.google-analytics.com/g/collect?v=2&gcs=G100&tid=G-1' }])), 'no-choice', NOW);
+    expect(r.findings.some((f) => f.vendorId === 'google-analytics')).toBe(true);
+    expect(verdict(r)).toMatch(/^No tracker leaks found/);
+    expect(verdict(r)).not.toMatch(/No tracker requests/);
   });
 });
 
 // RCL.1-1: the Reviewer's four shop setups whose leak only the cookies show.
 // Each is a full export that shows the leak, then the same file sanitized as
-// Chrome does it. No sanitized file may read as clean, and each gets the
-// stronger warning.
+// Chrome does it. No sanitized file may read as clean, and the month
+// comparison may not call the leak fixed.
 describe('sanitized exports whose leak only the cookies show (RCL.1-1)', () => {
   const S = 'https://shop.example';
   const homeHtml = (extra: string) => `<!doctype html><html><head><title>Shop</title>${extra}</head><body><h1>Shop</h1></body></html>`;
-  const cases: Array<[string, Parameters<typeof makeHar>[0], string, RegExp]> = [
+  const cases: Array<[string, Parameters<typeof makeHar>[0], string]> = [
     [
       'WooCommerce attribution behind a JS combiner',
       [
@@ -156,7 +111,6 @@ describe('sanitized exports whose leak only the cookies show (RCL.1-1)', () => {
         { url: `${S}/product/a/`, type: 'document', cookie: 'sbjs_migrations=1418474375998%3D1; sbjs_current=typ%3Dtypein; sbjs_first=typ%3Dtypein; sbjs_session=pgs%3D1' },
       ],
       'wc-attribution',
-      /WooCommerce order attribution is on/,
     ],
     [
       'server-side Google tagging on first-party hosts',
@@ -167,7 +121,6 @@ describe('sanitized exports whose leak only the cookies show (RCL.1-1)', () => {
         { url: `${S}/product/a/`, type: 'document', cookie: '_ga=GA1.1.1.2; _ga_ABC123=GS1.1.1; FPID=abc' },
       ],
       'google-analytics',
-      /requests from Google Analytics/,
     ],
     [
       'Site Kit Google tag gateway',
@@ -178,7 +131,6 @@ describe('sanitized exports whose leak only the cookies show (RCL.1-1)', () => {
         { url: `${S}/about/`, type: 'document', cookie: '_ga=GA1.1.1.2' },
       ],
       'google-analytics',
-      /Google Analytics/,
     ],
     [
       'a tracker plugin sets its cookie from the server while its pixel waits',
@@ -188,19 +140,16 @@ describe('sanitized exports whose leak only the cookies show (RCL.1-1)', () => {
         { url: `${S}/product/a/`, type: 'document', cookie: '_fbp=fb.1.1.1' },
       ],
       'meta',
-      /the plugin Meta for WooCommerce/,
     ],
   ];
-  for (const [label, entries, vendorId, reason] of cases) {
+  for (const [label, entries, vendorId] of cases) {
     it(label, () => {
       const full = analyze(parseHar(makeHar(entries)), 'no-choice', NOW);
       expect(full.findings.find((f) => f.vendorId === vendorId)?.severity).toBe('leak');
       expect(full.noCookies).toBe(false);
       const stripped = analyze(parseHar(sanitize(makeHar(entries))), 'no-choice', NOW);
       expect(stripped.noCookies).toBe(true);
-      const w = stripped.warnings.join(' ');
-      expect(w).toMatch(/This recording has no cookies in it at all, yet/);
-      expect(w).toMatch(reason);
+      expect(stripped.warnings).toContain(NO_COOKIES_NOTICE);
       expect(verdict(stripped)).not.toMatch(/No tracking found/);
       // The month comparison does not call a cookie-only leak fixed.
       const d = diffReports(full, stripped);
@@ -212,11 +161,33 @@ describe('sanitized exports whose leak only the cookies show (RCL.1-1)', () => {
   it('the app\'s own sample, sanitized: never clean, in both modes and both months', () => {
     for (const text of [sampleNoChoice(true), sampleNoChoice(false)]) {
       const r = analyze(parseHar(sanitize(text)), 'no-choice', NOW);
-      expect(r.warnings.join(' ')).toMatch(/no cookies in it/);
+      expect(r.warnings).toContain(NO_COOKIES_NOTICE);
       expect(verdict(r)).not.toMatch(/No tracking found/);
     }
     const rej = analyze(parseHar(sanitize(sampleRejected(true))), 'rejected', NOW);
-    expect(rej.warnings.join(' ')).toMatch(/no cookies in it at all, yet/);
+    expect(rej.warnings).toContain(NO_COOKIES_NOTICE);
+    expect(rej.warnings.join(' ')).not.toMatch(/No Reject all choice/);
+  });
+
+  // RCL.2-3: the pixel now waits, but the plugin still sets _fbp from the shop's server.
+  it('does not call a leak fixed when its requests stopped but its server-set cookie cannot be seen', () => {
+    const S2 = 'https://shop.example';
+    const lastMonth = makeHar([
+      { url: `${S2}/`, type: 'document', setCookie: ['_fbp=fb.1.1.1; Path=/'] },
+      { url: 'https://connect.facebook.net/en_US/fbevents.js', type: 'script' },
+      { url: 'https://www.facebook.com/tr/?id=1&ev=PageView', type: 'image' },
+      { url: `${S2}/product/a/`, type: 'document', cookie: '_fbp=fb.1.1.1' },
+    ]);
+    const thisMonth = makeHar([
+      { url: `${S2}/`, type: 'document', setCookie: ['_fbp=fb.1.1.1; Path=/'] },
+      { url: `${S2}/product/a/`, type: 'document', cookie: '_fbp=fb.1.1.1' },
+    ]);
+    const before = analyze(parseHar(lastMonth), 'no-choice', NOW);
+    const full = diffReports(before, analyze(parseHar(thisMonth), 'no-choice', NOW));
+    expect(full.fixedLeaks).toEqual([]);
+    const stripped = diffReports(before, analyze(parseHar(sanitize(thisMonth)), 'no-choice', NOW));
+    expect(stripped.fixedLeaks).toEqual([]);
+    expect(stripped.notChecked.map((f) => f.vendorId)).toEqual(['meta']);
   });
 });
 

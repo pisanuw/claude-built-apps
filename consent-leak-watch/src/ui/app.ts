@@ -154,7 +154,7 @@ function howTo(): HTMLElement {
         h('li', {}, 'Open a new private (Incognito) window, so no old cookies get in the way.'),
         h('li', {}, 'Press F12 (Mac: Cmd+Option+I) and open the Network tab. Tick “Preserve log”.'),
         h('li', {}, 'One time only: click the gear in DevTools, and under Network tick “Allow to generate HAR with sensitive data”. Without it Chrome leaves the cookies out.'),
-        h('li', {}, h('strong', {}, 'Recording 1: '), 'type your shop address and load it. Do not touch the cookie banner. Open a product page and one other page. Then right-click the request list and choose “Save all as HAR (with sensitive data)” (older Chrome: “Save all as HAR with content”).'),
+        h('li', {}, h('strong', {}, 'Recording 1: '), 'type your shop address and load it. Do not touch the cookie banner. Open a product page and one other page. Then, in the Network panel’s top bar, click the Export HAR button (the down arrow) and choose “Export HAR (with sensitive data)…” (older Chrome: right-click the request list, “Save all as HAR with content”).'),
         h('li', {}, h('strong', {}, 'Recording 2: '), 'close the window, open a fresh private window and DevTools again, load your shop, click ', h('em', {}, 'Reject all'), ' (or Deny), then open a product page and one other page. Save as HAR again.'),
         h('li', {}, 'Drop both files below. Firefox works too (Network tab, gear, “Save All As HAR”), but it does not record which script made each request, so fewer leaks can be traced to a plugin.'),
       ),

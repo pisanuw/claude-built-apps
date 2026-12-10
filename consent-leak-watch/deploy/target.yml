@@ -28,4 +28,4 @@ netlify:
   # Primary domain; the deploy runner creates its Cloudflare CNAME (DNS only).
   customDomain: consent-leak-watch.pisan.me
   accountSlug: yusuf-pisan
-# 2026-12-10: the no-cookies (sanitized export) warning shows only when the recording should have cookies; encoded favicon
+# 2026-12-10: a file with no cookies never reads as clean (cookie leaks not checked, how to keep them); encoded favicon

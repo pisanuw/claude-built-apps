@@ -54,7 +54,7 @@ export function advice(f: Finding): string {
 
 export function verdict(r: ScanReport): string {
   const n = leakCount(r);
-  if (n === 0 && r.noCookies) return `No tracker requests found ${modeLabel(r.mode)} on the ${r.pages.length || 1} page(s) recorded. Cookies were not checked: the file has none.`;
+  if (n === 0 && r.noCookies) return `No tracker leaks found ${modeLabel(r.mode)} on the ${r.pages.length || 1} page(s) recorded. Cookies were not checked: the file has none.`;
   if (n === 0) return `No tracking found ${modeLabel(r.mode)} on the ${r.pages.length || 1} page(s) recorded.`;
   return `${n} tracker${n === 1 ? '' : 's'} fired ${modeLabel(r.mode)}.`;
 }
