@@ -72,6 +72,28 @@ describe('evaluate', () => {
     expect(a({ dmarc: { method: 'dmarc', result: 'temperror', domain: 'x' } })).toContain('dmarc-other');
     expect(a({ dmarc: null })).not.toContain('dmarc-pass');
   });
+  it('words the DKIM and DMARC findings as the Google sender guidelines do', () => {
+    const find = (auth: Partial<AuthSummary>, id: string) =>
+      evaluate({ analysis: analysis({ auth: { ...goodAuth, ...auth } }), placement: 'inbox', link: file(), baseline }).find((x) => x.id === id)!;
+    const rules = "Google's sender guidelines require SPF or DKIM from every sender, and SPF, DKIM and DMARC from anyone sending more than 5,000 messages a day to Gmail accounts.";
+    // SPF passed: one of the two is there, so no DKIM is a warning, not a problem.
+    const spfOnly = find({ dkim: [], signedBy: [] }, 'dkim-none');
+    expect(spfOnly.severity).toBe('warn');
+    expect(spfOnly.detail).toBe(`The email carries no DKIM signature. It passed SPF for shop.example, so it has one of the two. ${rules}`);
+    expect(find({ dkim: [], signedBy: [], spf: { method: 'spf', result: 'pass', domain: '' } }, 'dkim-none').detail).toContain('It passed SPF, so it has one of the two.');
+    // Neither: a problem.
+    for (const spf of [{ method: 'spf' as const, result: 'fail', domain: 'shop.example' }, { method: 'spf' as const, result: 'softfail', domain: 'x' }, null]) {
+      const none = find({ dkim: [], signedBy: [], spf }, 'dkim-none');
+      expect(none.severity).toBe('fail');
+      expect(none.detail).toBe(`The email carries no DKIM signature, and it did not pass SPF either. ${rules}`);
+    }
+    expect(spfOnly.detail).not.toMatch(/expects/);
+    const dmarc = find({ dmarc: { method: 'dmarc', result: 'none', domain: 'shop.example' } }, 'dmarc-none');
+    expect(dmarc.detail).toBe("shop.example has no DMARC policy. Google's sender guidelines require one from anyone sending more than 5,000 messages a day to Gmail accounts.");
+    expect(dmarc.severity).toBe('warn');
+    // A signed email is unchanged.
+    expect(find({}, 'dkim-pass')).toMatchObject({ severity: 'ok', detail: 'Signed by shop.example.' });
+  });
   it('fails a free-mailbox sender and does not also call it unaligned', () => {
     const out = ids({ analysis: analysis({ from: { name: '', address: 'shop@gmail.com' }, auth: { ...goodAuth, dkim: [{ method: 'dkim', result: 'pass', domain: 'shopifyemail.com' }] } }) });
     expect(out).toContain('from-free-mailbox');

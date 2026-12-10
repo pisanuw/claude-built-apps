@@ -57,6 +57,9 @@ function placementFindings(p: Placement, seed: SeedOrigin | null | undefined): F
   }
 }
 
+/** What Google's email sender guidelines require (support.google.com/a/answer/81126, read 10 December 2026). */
+const SENDER_RULES = 'Google\'s sender guidelines require SPF or DKIM from every sender, and SPF, DKIM and DMARC from anyone sending more than 5,000 messages a day to Gmail accounts.';
+
 function senderFindings(a: EmailAnalysis): Finding[] {
   const out: Finding[] = [];
   const fromDomain = a.from.address.split('@')[1] ?? '';
@@ -71,7 +74,9 @@ function senderFindings(a: EmailAnalysis): Finding[] {
     }
     const dkimPass = dkim.filter((d) => d.result === 'pass');
     if (!dkim.length && !signedBy.length) {
-      out.push(f('dkim-none', 'fail', 'Not signed (no DKIM)', 'The email carries no DKIM signature, which Gmail now expects from senders.', 'Authenticate your sending domain in Shopify (Settings, Notifications, Sender email) or in your delivery app\'s email settings, which adds DKIM records to your DNS.'));
+      // SPF alone meets Google's rule for every sender, so without DKIM it is a warning; with neither, a problem.
+      const spfPassed = spf?.result === 'pass';
+      out.push(f('dkim-none', spfPassed ? 'warn' : 'fail', 'Not signed (no DKIM)', `The email carries no DKIM signature${spfPassed ? `. It passed SPF${spf.domain ? ` for ${spf.domain}` : ''}, so it has one of the two` : ', and it did not pass SPF either'}. ${SENDER_RULES}`, 'Authenticate your sending domain in Shopify (Settings, Notifications, Sender email) or in your delivery app\'s email settings, which adds DKIM records to your DNS.'));
     } else if (dkim.length && !dkimPass.length) {
       out.push(f('dkim-fail', 'fail', 'DKIM signature failed', `The signature${dkim[0].domain ? ` for ${dkim[0].domain}` : ''} did not verify, so the message looks altered or its DNS key is wrong.`, 'Re-check the DKIM records your sending service gave you; a typo or a removed record breaks every email.'));
     } else if (dkimPass.length) {
@@ -84,7 +89,7 @@ function senderFindings(a: EmailAnalysis): Finding[] {
     if (dmarc) {
       if (dmarc.result === 'pass') out.push(f('dmarc-pass', 'ok', 'DMARC passed', `${dmarc.domain || fromDomain}'s policy check passed.`));
       else if (dmarc.result === 'fail') out.push(f('dmarc-fail', 'fail', 'DMARC failed', `Neither SPF nor DKIM lined up with ${dmarc.domain || fromDomain}, so its own policy tells Gmail to distrust this email.`, 'Make the signature or the sending server match your From domain (see the other findings), then check again.'));
-      else if (dmarc.result === 'none') out.push(f('dmarc-none', 'warn', 'No DMARC record', `${dmarc.domain || fromDomain} has no DMARC policy. Gmail asks senders for one.`, `Add a TXT record at _dmarc.${orgDomain(dmarc.domain || fromDomain)} with "v=DMARC1; p=none;" to start.`));
+      else if (dmarc.result === 'none') out.push(f('dmarc-none', 'warn', 'No DMARC record', `${dmarc.domain || fromDomain} has no DMARC policy. Google's sender guidelines require one from anyone sending more than 5,000 messages a day to Gmail accounts.`, `Add a TXT record at _dmarc.${orgDomain(dmarc.domain || fromDomain)} with "v=DMARC1; p=none;" to start.`));
       else out.push(f('dmarc-other', 'warn', `DMARC result: ${dmarc.result}`, 'The DMARC check did not finish cleanly.', 'Check your domain\'s DMARC record with your DNS provider.'));
     }
   }

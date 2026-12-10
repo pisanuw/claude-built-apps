@@ -26,6 +26,7 @@
 # pins the job token's hash, 0007 guards canary rows, phone layout,
 # static page shell, README),
 # 2026-11-17.
+# 2026-12-10: DKIM and DMARC findings worded as Google's sender guidelines; email footer links hintwise.org.
 #
 # envPassthrough: DELIVERY_CANARY_KEY (repository secret, added by the owner
 # on 12 Nov) reaches the function's runtime environment only, never the page
