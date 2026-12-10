@@ -117,14 +117,14 @@ export function naturalLanguageToCron(input: string): NlResult | null {
   // --- times of day -------------------------------------------------------
   const times: TimeOfDay[] = [];
   const timeRe = /(?:^|[\s@])(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=[\s,])|(?:at\s+)(\d{1,2})(?::(\d{2}))?(?=[\s,])/g;
-  let tm: RegExpExecArray | null;
-  while ((tm = timeRe.exec(text)) !== null) {
-    const t =
-      tm[1] !== undefined
-        ? parseTimeToken(tm[1], tm[2], tm[3])
-        : parseTimeToken(tm[4], tm[5], undefined);
-    if (t) times.push(t);
-  }
+  // Each time read is taken out of the text, so no later rule reads its hour
+  // as a day ("every day in december 9 am" is not December 9th).
+  text = text.replace(timeRe, (whole, h1?: string, m1?: string, ap?: string, h2?: string, m2?: string) => {
+    const t = h1 !== undefined ? parseTimeToken(h1, m1, ap) : parseTimeToken(h2 as string, m2, undefined);
+    if (!t) return whole;
+    times.push(t);
+    return ' ';
+  });
   if (/\bnoon\b/.test(text)) times.push({ hour: 12, minute: 0 });
   if (/\bmidnight\b/.test(text)) times.push({ hour: 0, minute: 0 });
 
@@ -143,6 +143,10 @@ export function naturalLanguageToCron(input: string): NlResult | null {
   if (/\blast day\b/.test(text)) {
     return null; // cron has no "last day of month"; be honest about it
   }
+  // A year or a range of days cannot be said by a recurring cron: refuse
+  // rather than drop it ("dec 25 2026", "dec 24-26", "jan 1st to jan 7th").
+  if (/\b\d{4}\b|\d:\d{2}/.test(text)) return null; // a year, or a time no rule read ("jan 23:00")
+  if (/\d(?:st|nd|rd|th)?\s*(?:-|–|\bto\b|\bthrough\b|\bthru\b|\btill\b|\buntil\b)\s*(?:the\s+)?(?:[a-z]+\s+)?\d/.test(text)) return null;
   const monthNames = Object.keys(MONTHS).join('|');
   const monthsSet = new Set<number>();
   const doms: number[] = [];

@@ -190,6 +190,28 @@ describe('naturalLanguageToCron', () => {
       expect(naturalLanguageToCron('every day except july')).toBeNull();
     });
 
+    it('does not read a time, a year or a range as a day of the month (review RCC.2-1)', () => {
+      // A time is taken out of the text once read, so its hour is not a day.
+      expect(naturalLanguageToCron('every day in december 9 am')?.cron).toBe('0 9 * 12 *');
+      expect(cron('every day in december 9:30am')).toBe('30 9 * 12 *');
+      expect(cron('weekdays in june 8 am')).toBe('0 8 * 6 1-5');
+      expect(cron('every monday in june 10 pm')).toBe('0 22 * 6 1');
+      expect(cron('jan 1st 9 am')).toBe('0 9 1 1 *');
+      // A year, a time no rule read, or a range of days: refused, not dropped.
+      expect(naturalLanguageToCron('dec 25 2026')).toBeNull();
+      expect(naturalLanguageToCron('on dec 25, 2026')).toBeNull();
+      expect(naturalLanguageToCron('every day in january 2027')).toBeNull();
+      expect(naturalLanguageToCron('every day in jan 23:00')).toBeNull();
+      expect(naturalLanguageToCron('dec 24-26')).toBeNull();
+      expect(naturalLanguageToCron('dec 24th to 26th')).toBeNull();
+      expect(naturalLanguageToCron('jan 1st through jan 7th')).toBeNull();
+      expect(naturalLanguageToCron('the 1st to the 7th')).toBeNull();
+      // The nearest phrases that were already right.
+      expect(cron('every day in december at 9 am')).toBe('0 9 * 12 *');
+      expect(cron('dec 25 at 23:59')).toBe('59 23 25 12 *');
+      expect(cron('on the 1st and 15th at 9am')).toBe('0 9 1,15 * *');
+    });
+
     it('refuses an ordinal that counts something other than a day of the month', () => {
       expect(naturalLanguageToCron('every 2nd week on monday')).toBeNull();
       expect(naturalLanguageToCron('every 4th week on friday')).toBeNull();

@@ -74,9 +74,10 @@ and the same input always produces the same answer, offline.
   week. "The 1st and 15th" becomes day-of-month `1,15`, and "july 4th" or
   "the 4th of july" sets both the month and the day. "The last weekday",
   "every other weekday", "the last day of the month", month and day pairs
-  cron cannot say ("jan 1st and jul 4th"), and ordinals that count weeks,
-  months or minutes ("every 2nd week", "the 15th minute") are refused rather
-  than guessed.
+  cron cannot say ("jan 1st and jul 4th"), a year or a range of days ("dec
+  25 2026", "dec 24-26"), and ordinals that count weeks, months or minutes
+  ("every 2nd week", "the 15th minute") are refused rather than guessed. A
+  time is read once, so "every day in december 9 am" is not December 9th.
 - A GitHub Actions snippet with several `cron:` entries previews the first
   one (each entry is still checked for the warnings above). GitHub's docs
   do not say what happens in the hour repeated in autumn; the preview runs
