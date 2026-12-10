@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildOffsetTable,
+  gapEndUtcMs,
   isValidZone,
   listTimeZones,
   localZone,
+  observesDst,
   offsetAt,
   probeOffset,
   utcMsToWall,
@@ -97,5 +99,27 @@ describe('zone helpers', () => {
     expect(zones.length).toBeGreaterThan(100);
     expect(typeof localZone()).toBe('string');
     expect(localZone().length).toBeGreaterThan(0);
+  });
+});
+
+describe('gapEndUtcMs / observesDst', () => {
+  it('moves a wall time in the spring-forward gap to the end of the gap', () => {
+    const table = buildOffsetTable('America/Los_Angeles', MAR, APR);
+    // 2:30 does not exist on 2026-03-08; the next valid time is 3:00 PDT, 10:00Z.
+    expect(gapEndUtcMs(table, { year: 2026, month: 3, day: 8, hour: 2, minute: 30 })).toBe(Date.UTC(2026, 2, 8, 10, 0));
+    expect(gapEndUtcMs(table, { year: 2026, month: 3, day: 8, hour: 2, minute: 0 })).toBe(Date.UTC(2026, 2, 8, 10, 0));
+  });
+
+  it('returns null outside a gap, including the fall-back overlap', () => {
+    expect(gapEndUtcMs(buildOffsetTable('America/Los_Angeles', MAR, APR), { year: 2026, month: 3, day: 8, hour: 3, minute: 0 })).toBeNull();
+    expect(gapEndUtcMs(buildOffsetTable('America/Los_Angeles', OCT_MID, NOV_MID), { year: 2026, month: 11, day: 1, hour: 1, minute: 30 })).toBeNull();
+    expect(gapEndUtcMs(buildOffsetTable('UTC', MAR, APR), { year: 2026, month: 3, day: 8, hour: 2, minute: 30 })).toBeNull();
+  });
+
+  it('tells zones with daylight saving time from zones without', () => {
+    expect(observesDst('America/New_York', 2026)).toBe(true);
+    expect(observesDst('Australia/Sydney', 2026)).toBe(true);
+    expect(observesDst('Asia/Tokyo', 2026)).toBe(false);
+    expect(observesDst('UTC', 2026)).toBe(false);
   });
 });

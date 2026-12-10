@@ -80,6 +80,14 @@ export function mountApp(root: HTMLElement): void {
         horizonDays: DEFAULT_HORIZON,
       };
   let selectedDate: string | null = null;
+  // The zone a GitHub Actions snippet last set (its timezone key, or UTC).
+  // When the snippet's zone changes, "Schedule runs in" follows it; a zone the
+  // reader then picks by hand stays, with a warning. A shared link keeps its zone.
+  let snippetZone: string | null = null;
+  if (initial) {
+    const first = interpretInput(state.input);
+    snippetZone = first.ok ? first.scheduleZone : null;
+  }
 
   // ----- static skeleton ----------------------------------------------------
   const wrap = el('div', 'wrap');
@@ -426,13 +434,23 @@ export function mountApp(root: HTMLElement): void {
         ),
       );
     }
+    if (result.movedInDstGap > 0) {
+      stats.append(' · ');
+      stats.append(
+        el(
+          'span',
+          'warn',
+          `${result.movedInDstGap} firing${result.movedInDstGap === 1 ? '' : 's'} in the DST spring-forward gap in ${state.scheduleZone} moved to the next valid time, as GitHub does`,
+        ),
+      );
+    }
     if (result.truncated) {
       stats.append(' · ');
       stats.append(el('span', 'warn', 'enumeration capped; counts are a lower bound'));
     }
-    if (parsed.kind === 'github-actions' && state.scheduleZone !== 'UTC') {
+    if (parsed.scheduleZone !== null && state.scheduleZone !== parsed.scheduleZone) {
       stats.append(' · ');
-      stats.append(el('span', 'warn', 'GitHub Actions always evaluates cron in UTC'));
+      stats.append(el('span', 'warn', `GitHub Actions runs this schedule in ${parsed.scheduleZone}, not ${state.scheduleZone}`));
     }
   }
 
@@ -447,9 +465,12 @@ export function mountApp(root: HTMLElement): void {
   }
 
   function recompute(): void {
+    const parsed = interpretInput(state.input);
+    const zoneFromInput = parsed.ok ? parsed.scheduleZone : null;
+    if (zoneFromInput !== null && zoneFromInput !== snippetZone) state.scheduleZone = zoneFromInput;
+    snippetZone = zoneFromInput;
     updateControls();
     window.history.replaceState(null, '', `?${encodeShare(state)}`);
-    const parsed = interpretInput(state.input);
     renderVerdict(parsed);
     if (!parsed.ok) {
       stats.replaceChildren('');
@@ -463,6 +484,8 @@ export function mountApp(root: HTMLElement): void {
       scheduleZone: state.scheduleZone,
       displayZone: state.displayZone,
       horizonDays: state.horizonDays,
+      // GitHub moves a run the zone skips to the next valid time; system cron skips it.
+      dstGap: parsed.kind === 'github-actions' ? 'advance' : 'skip',
     });
     selectedDate = null;
     renderStats(result, parsed);

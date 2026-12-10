@@ -153,6 +153,30 @@ export function wallToUtcMs(table: OffsetTable, w: WallTime): number | null {
   return Math.min(...candidates);
 }
 
+/**
+ * For a wall time inside a spring-forward gap, the instant the gap ends:
+ * the next wall time that exists (2:30 AM in a 2:00-3:00 gap gives the
+ * 3:00 AM instant). This is what GitHub Actions does with a scheduled time
+ * that the zone skips. Returns null if the wall time is not in a gap.
+ */
+export function gapEndUtcMs(table: OffsetTable, w: WallTime): number | null {
+  const naive = wallToNaiveUtcMs(w);
+  for (let i = 1; i < table.startMs.length; i++) {
+    const before = table.offsetMin[i - 1];
+    const after = table.offsetMin[i];
+    if (after <= before) continue; // a fall-back or no change: no gap
+    const gapStart = table.startMs[i] + before * 60000;
+    const gapEnd = table.startMs[i] + after * 60000;
+    if (naive >= gapStart && naive < gapEnd) return table.startMs[i];
+  }
+  return null;
+}
+
+/** True if the zone's UTC offset differs between January and July of the year. */
+export function observesDst(zone: string, year: number): boolean {
+  return probeOffset(zone, Date.UTC(year, 0, 1)) !== probeOffset(zone, Date.UTC(year, 6, 1));
+}
+
 /** All IANA zone names the runtime knows, with a small fallback list. */
 export function listTimeZones(): string[] {
   const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
