@@ -5,6 +5,7 @@
 # deploy workflow auto-discovers this file via the `*/deploy/target.yml` glob.
 # package-lock.json is force-added (the root .gitignore excludes lockfiles)
 # because `npm ci` below needs it.
+# 2026-12-10: menu text says loops reject about 25 of 26 plug guesses (was 24 of 26 positions), as the README does.
 
 provider: netlify
 projectName: bombe-bench
