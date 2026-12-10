@@ -40,7 +40,14 @@ import { hintwiseLabel } from './validate.ts';
 export const SIGN_IN_FROM = 'HintWise <sign-in@hintwise.org>';
 /** Reply-To of every email, and the address the footer names. Cloudflare routes hintwise.org mail to the owner. */
 export const SUPPORT_EMAIL = 'support@hintwise.org';
-export const STUDIO_URL = 'https://studio.hintwise.org/';
+/**
+ * The footer's "More apps" link: hintwise.org, as on the sites' footer since
+ * 7 Dec 2026 (scripts/site-footer.mjs PROJECTS_URL). It was
+ * studio.hintwise.org, which now answers 301 to hintwise.org.
+ */
+export const STUDIO_URL = 'https://hintwise.org/';
+/** The link's text: STUDIO_URL's host. */
+export const STUDIO_LABEL = 'hintwise.org';
 /** Deep indigo (platform/brand/README.md): the button, the links and the text wordmark. Coral is for the logo's sparks only. */
 export const BRAND_INDIGO = '#312E81';
 /** The links in a dark mail client (indigo is unreadable on dark). */
@@ -190,7 +197,7 @@ export function footerHtml(why: string, optOutUrl: string | null | undefined, op
     '<div style="font-size:13px;line-height:1.5">',
     `<p style="${FOOT_P}">${escapeHtml(why)}</p>`,
     `<p style="${FOOT_P}">${escapeHtml(opts.supportPrefix ?? SUPPORT_PREFIX)} ${mail} (or just reply).</p>`,
-    `<p style="${FOOT_P}">${ABOUT_LINE} More apps: ${anchor(STUDIO_URL, 'studio.hintwise.org')}</p>`,
+    `<p style="${FOOT_P}">${ABOUT_LINE} More apps: ${anchor(STUDIO_URL, STUDIO_LABEL)}</p>`,
     ...app,
     `<p style="margin:0">${stop}</p>`,
     '</div>',

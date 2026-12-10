@@ -482,7 +482,8 @@ Every email the functions send (`email.ts renderEmail`) has:
   this order: why this address got it (one line per type, `WHY` in
   `email.ts`); "Questions or trouble signing in? support@hintwise.org (or
   just reply)."; "HintWise builds tools for small businesses, startups and
-  educators. More apps: studio.hintwise.org"; "Stop all email from
+  educators. More apps: hintwise.org" (`STUDIO_URL`, studio.hintwise.org
+  until 10 Dec 2026); "Stop all email from
   HintWise" (the recipient's opt-out link) "(sign-in links too)". Without
   `EMAIL_OPTOUT_SECRET` the last line names support instead.
 

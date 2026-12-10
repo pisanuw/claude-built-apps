@@ -815,3 +815,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-09 [code] bot-ladder day 10: AC-102, five sample bots (page code only) in a Samples list on the home page and on /docs, with tests.
 2026-12-10 [code] platform: the four one-off SQL files of UpvoteMe's schema move (precheck, migrate, cleanup, rollback) leave platform/supabase/ops/upvoteme-schema-move/, so the admin sql command can no longer run them from main (TR-UV-3; rollback.sql would now take the site down); postcheck.sql stays, read-only; the originals stay in pisanuw/upvote.
 2026-12-10 [code] platform: footer audit marks apps still on the old studio.hintwise.org link (oldLink, a count); Redirect rule drops its apex-to-studio option; guide: favicon encoding.
+2026-12-10 [code] platform: the email footer's More apps link goes to hintwise.org (was studio.hintwise.org, which 301s there); reaches people at each email function's next deploy.

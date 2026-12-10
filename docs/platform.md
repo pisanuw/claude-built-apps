@@ -367,8 +367,11 @@ The contract is `platform/src/signin/README.md`.
 - **Footer** of every visitor email, text and HTML: why this address got it
   (per type), "Questions or trouble signing in? support@hintwise.org (or
   just reply).", "HintWise builds tools for small businesses, startups and
-  educators. More apps: studio.hintwise.org", and "Stop all email from
-  HintWise (sign-in links too)". No postal address (owner): every
+  educators. More apps: hintwise.org", and "Stop all email from
+  HintWise (sign-in links too)". The More apps link was
+  studio.hintwise.org (it answers 301 to hintwise.org) until 10 Dec 2026;
+  a function sends the new one from its next deploy (sign-in-link,
+  auth-email-hook, app-notify). No postal address (owner): every
   HintWise email is transactional, app-notify included (only what the
   person opted into about the app they use, never promotion as its
   purpose). Promotional email would first need a PO box in the footer
