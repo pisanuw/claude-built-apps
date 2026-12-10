@@ -129,6 +129,43 @@ export function paletteFromPixels(data, width, height, maxColors = 8, { ignoreBl
     dist2(p, rgb) < dist2(p, not);
   // A parent must be told apart from the shade: more than NEIGHBOR_TOLERANCE away in some channel.
   const apart = (u, v) => Math.max(Math.abs(u.r - v.r), Math.abs(u.g - v.g), Math.abs(u.b - v.b)) > NEIGHBOR_TOLERANCE;
+  // Is (x, y) inside a band of c at least two pixels across that separates a from b?
+  // An edge blend is at most one pixel of any one mix across the edge, so two pixels
+  // of c side by side, with a on one side and b on the other, are a real color (a
+  // border, a rule, an outline), not a blend. A band that samples to one pixel of
+  // its own color cannot be told from an edge blend, and is left out.
+  const ownPx = (q, rgb) =>
+    Math.abs(data[q * 4] - rgb.r) <= NEIGHBOR_TOLERANCE &&
+    Math.abs(data[q * 4 + 1] - rgb.g) <= NEIGHBOR_TOLERANCE &&
+    Math.abs(data[q * 4 + 2] - rgb.b) <= NEIGHBOR_TOLERANCE;
+  const walk = (x, y, dx, dy, target, c) => {
+    // Steps over c's own pixels (at most EDGE_RADIUS + 1), then at most one other pixel,
+    // to a pixel like target; returns [own pixels passed, reached target].
+    let run = 0;
+    let other = 0;
+    for (let k = 1; other < EDGE_RADIUS; k++) {
+      const xx = x + dx * k;
+      const yy = y + dy * k;
+      if (xx < 0 || xx >= width || yy < 0 || yy >= height) return [run, false];
+      const q = yy * width + xx;
+      if (other === 0 && run <= EDGE_RADIUS && ownPx(q, c.rgb)) {
+        run++;
+        continue;
+      }
+      if (like(q, target, c.rgb)) return [run, true];
+      other++;
+    }
+    return [run, false];
+  };
+  const band = (x, y, c, a, b) =>
+    [[1, 0], [0, 1], [1, 1], [1, -1]].some(([dx, dy]) => {
+      for (const [p, q] of [[a, b], [b, a]]) {
+        const [r1, ok1] = walk(x, y, dx, dy, p.rgb, c);
+        const [r2, ok2] = walk(x, y, -dx, -dy, q.rgb, c);
+        if (ok1 && ok2 && 1 + r1 + r2 >= 2) return true;
+      }
+      return false;
+    });
   // Do most of c's pixels have a pixel like a and one like b within EDGE_RADIUS?
   const onEdge = (c, a, b) => {
     if (!apart(c.rgb, a.rgb) || !apart(c.rgb, b.rgb)) return false;
@@ -149,7 +186,7 @@ export function paletteFromPixels(data, width, height, maxColors = 8, { ignoreBl
           else if (!seenB && like(q, b.rgb, c.rgb)) seenB = true;
         }
       }
-      if (seenA && seenB) hits++;
+      if (seenA && seenB && !band(x, y, c, a, b)) hits++;
     }
     return hits >= EDGE_SHARE * c.pixels.length;
   };

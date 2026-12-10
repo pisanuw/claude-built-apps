@@ -243,3 +243,84 @@ test('a thin real color next to its own edge blend keeps its color, and the blen
   assert.ok(kept(palette, DMG), palette.join(' '));
   for (const hex of palette) assert.ok([BG, GOLD, TEXT, RED, BLUE, DMG].some((f) => deltaEok(parseHex(f), parseHex(hex)) < 0.03), `${hex} was not drawn (${palette.join(' ')})`);
 });
+
+// Review RGP.2-1: a mid-tone band that separates the two colors it lies between is a real color
+// when it is at least two sample pixels across; an edge blend is one pixel of any one mix.
+test('a grey dialog border two sample pixels across, between a dark panel and a light scene, is kept', () => {
+  // A 20-px border in a 1280-px screenshot: 9 pixels here, two full sample pixels and a quarter.
+  const BORDER = '#7a7a7a';
+  const palette = scene((rect) => {
+    rect(0, 0, 576, 324, '#d6d6d6');
+    rect(27, 171, 549, 180, BORDER);
+    rect(27, 180, 549, 311, '#202020');
+    rect(27, 171, 36, 311, BORDER);
+    rect(540, 171, 549, 311, BORDER);
+    rect(36, 27, 189, 135, RED);
+    rect(211, 27, 364, 135, BLUE);
+    rect(387, 27, 540, 135, GOLD);
+  });
+  assert.ok(kept(palette, BORDER), palette.join(' '));
+});
+
+test('a mid-tone rule two sample pixels across, between a light header and the dark body, is kept', () => {
+  // An 18-px rule in a 1280-px screenshot, on the sample grid.
+  const RULE = mix(TEXT, BG, 0.5);
+  const palette = scene((rect) => {
+    rect(0, 0, 576, 68, TEXT);
+    rect(0, 68, 576, 76, RULE);
+    rect(0, 76, 576, 324, BG);
+    rect(36, 117, 189, 252, RED);
+    rect(211, 117, 364, 252, BLUE);
+    rect(387, 117, 540, 252, GOLD);
+  });
+  assert.ok(kept(palette, RULE), palette.join(' '));
+});
+
+test('a sprite outline two sample pixels across, the mid shade between the sprite and the sky, is kept', () => {
+  // An 18-px outline in a 1280-px screenshot, on the sample grid on every side. Off the grid it
+  // samples to one pixel of its own color on some sides, and like an edge blend it is left out.
+  const SKY = '#101830';
+  const FILL = '#a0e0f0';
+  const OUT = mix(SKY, FILL, 0.5);
+  const palette = scene((rect) => {
+    rect(0, 0, 576, 324, SKY);
+    for (const x of [36, 172, 308]) {
+      rect(x, 88, x + 108, 232, OUT);
+      rect(x + 8, 96, x + 100, 224, FILL);
+    }
+    rect(452, 44, 540, 132, GOLD);
+    rect(452, 180, 540, 268, RED);
+  });
+  assert.ok(kept(palette, OUT), palette.join(' '));
+});
+
+test('a shallow edge still leaves its blends out', () => {
+  // A red slab whose top edge climbs 2 degrees: every sample column has its own mix of red and
+  // the background, in long runs along the edge.
+  const W = 576;
+  const H = 324;
+  const big = new Uint8Array(W * H * 3);
+  const put = (x, y, hex) => {
+    const { r, g, b } = parseHex(hex);
+    big.set([r, g, b], (y * W + x) * 3);
+  };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) put(x, y, BG);
+  for (let x = 0; x < W; x++) for (let y = Math.round(150 + x * Math.tan((2 * Math.PI) / 180)); y < H; y++) put(x, y, RED);
+  for (let y = 20; y < 100; y++) for (let x = 20; x < 200; x++) put(x, y, BLUE);
+  for (let y = 20; y < 100; y++) for (let x = 380; x < 556; x++) put(x, y, GOLD);
+  const w = W / 4;
+  const h = H / 4;
+  const out = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const s = [0, 0, 0];
+      for (let dy = 0; dy < 4; dy++)
+        for (let dx = 0; dx < 4; dx++) for (let c = 0; c < 3; c++) s[c] += big[((y * 4 + dy) * W + x * 4 + dx) * 3 + c];
+      out.set([Math.round(s[0] / 16), Math.round(s[1] / 16), Math.round(s[2] / 16), 255], (y * w + x) * 4);
+    }
+  const drawn = [BG, RED, BLUE, GOLD];
+  const old = paletteFromPixels(out, w, h, 8, { ignoreBlends: false });
+  assert.ok(old.some((hex) => !kept(drawn, hex)), `the edge should leave blends: ${old.join(' ')}`);
+  const palette = paletteFromPixels(out, w, h, 8);
+  for (const hex of palette) assert.ok(kept(drawn, hex), `${hex} was not drawn (${palette.join(' ')})`);
+});

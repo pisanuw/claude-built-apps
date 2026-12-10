@@ -63,14 +63,18 @@ describe('Apply all', () => {
     expect(view.button()).toBeUndefined();
   });
 
-  it('says up front which fix cannot go in, and why: the default preset fits 2 of 3', () => {
+  it('says up front which fix Apply all leaves out, and why: the default preset gets 2 of 3', () => {
     view = mount(['#1b2a20', '#3e8948', '#d95763', '#f4d35e', '#4e91d9', '#8a6f4d', '#e8e3d3']);
     expect(view.button().textContent).toBe('Apply 2 of 3 fixes');
     const notes = [...view.host.querySelectorAll('p.fix-plan')].map((p) => p.textContent).join(' ');
-    expect(notes).toContain('The fix for #8a6f4d cannot go in with the others. Once #63ae6b replaces #3e8948 and #fa757e replaces #d95763, no lightness of it reaches 4.5:1 without a new clash;');
+    expect(notes).toContain('Apply all leaves out the fix for #8a6f4d. Once #63ae6b replaces #3e8948 and #fa757e replaces #d95763, no lightness of it reaches 4.5:1 without a new clash;');
+    // Review RGP.2-2: other lightnesses can fit all three, so the note says what Apply all does, not that it cannot be done.
+    expect(notes).toContain('Apply all gives each color in turn the nearest lightness that passes; other lightnesses may let every fix fit.');
+    expect(notes).not.toContain('cannot go in');
+    expect(notes).not.toContain('one at a time');
     view.click();
     expect(view.edits.map((e) => e.id)).toEqual(['c1', 'c2']);
-    expect(view.host.querySelector('[role="status"]').textContent).toMatch(/^Applied 2 of 3 fixes\. The fix for #8a6f4d cannot go in with the others\. /);
+    expect(view.host.querySelector('[role="status"]').textContent).toMatch(/^Applied 2 of 3 fixes\. Apply all left out the fix for #8a6f4d\. /);
   });
 
   it('applies every fix when they all fit together, and says so', () => {

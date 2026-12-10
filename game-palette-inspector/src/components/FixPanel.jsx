@@ -3,7 +3,7 @@ import { parseHex, contrastRatio } from '../color/color.js';
 import { suggestFix, planFixes, NEAR_IDENTICAL } from '../color/analyze.js';
 
 /** One sentence per fix that "Apply all" leaves out, naming the color and the collision that stops it. */
-function skippedText(plan, target) {
+function skippedText(plan, target, done) {
   return plan.skipped
     .map((s) => {
       const before = plan.applied.filter((a) => s.after.includes(a.index));
@@ -16,7 +16,7 @@ function skippedText(plan, target) {
         why += ` without a new clash; the nearest would be ${how} ${c.hex} under ${c.label.toLowerCase()}`;
       }
       const sentence = before.length ? `Once ${before.map((a) => `${a.hex} replaces ${a.from}`).join(' and ')}, ${why}` : why[0].toUpperCase() + why.slice(1);
-      return `The fix for ${s.from} cannot go in with the others. ${sentence}.`;
+      return `Apply all ${done ? 'left' : 'leaves'} out the fix for ${s.from}. ${sentence}.`;
     })
     .join(' ');
 }
@@ -63,7 +63,7 @@ export default function FixPanel({ colors, bgIndex, target, dispatch }) {
     const n = plan.applied.length;
     const text = [
       plan.skipped.length ? `Applied ${n} of ${fixable.length} fixes.` : `Applied all ${n} fixes.`,
-      skippedText(plan, target),
+      skippedText(plan, target, true),
       stillText(plan, true),
     ]
       .filter(Boolean)
@@ -83,7 +83,10 @@ export default function FixPanel({ colors, bgIndex, target, dispatch }) {
         )}
       </div>
       {plan && plan.skipped.length > 0 && (
-        <p className="section__sub fix-plan">{skippedText(plan, target)} Apply them one at a time to choose which, or give one of the pair a second cue (a shape, an icon or an outline).</p>
+        <p className="section__sub fix-plan">
+          {skippedText(plan, target, false)} Apply all gives each color in turn the nearest lightness that passes; other lightnesses may
+          let every fix fit. Edit the colors by hand to try them, or give one of the pair a second cue (a shape, an icon or an outline).
+        </p>
       )}
       {plan && plan.still.length > 0 && <p className="section__sub fix-plan">{stillText(plan, false)}</p>}
       <div role="status">{shownResult && <p className="section__sub fix-plan">{shownResult}</p>}</div>
