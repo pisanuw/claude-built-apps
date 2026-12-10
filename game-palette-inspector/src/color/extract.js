@@ -2,18 +2,40 @@
 // Histogram quantization (5 bits per channel) on a downsampled copy, then a
 // greedy pick of the most frequent buckets with a minimum perceptual distance
 // between picks so the result is a usable palette, not eight shades of one sky.
+//
+// Shrinking the screenshot for sampling blends the pixels along every edge
+// (and games anti-alias their shapes anyway), which makes in-between shades
+// that are not in the art: a dark red between a red shape and a dark bar.
+// Such a shade is left out when it forms no area of its own (almost none of
+// its pixels sit among pixels like them) and it lies on the line between two
+// other colors of the picture, which is what a blend of those two looks like.
 
-import { deltaEok, toHex } from './color.js';
+import { deltaEok, srgbToLinear, toHex } from './color.js';
 
 const SAMPLE_MAX = 144; // longest edge of the sampling canvas
 const MIN_DISTANCE = 0.09; // OKLab distance between picked colors
 
+// A pixel is "inside" its color when its four neighbors are within this much
+// per channel (0-255) of it: tolerant of JPEG noise, not of an edge.
+const NEIGHBOR_TOLERANCE = 12;
+// A color whose pixels are less than this share "inside" forms no area: it is
+// a line, an outline or an edge blend.
+const THIN_SHARE = 0.2;
+// How far (0-255 per channel, Euclidean) a blend may sit off the line between
+// its two parents, and how far along that line it must be (not a parent itself).
+const BLEND_RESIDUAL = 14;
+const BLEND_T_MIN = 0.08;
+// Only the most frequent colors of each kind are tried as parents.
+const MAX_PARENTS = 24;
+const MAX_THIN_SCAN = 200;
+
 /**
  * @param {CanvasImageSource & {width:number, height:number}} img
  * @param {number} maxColors
+ * @param {{ignoreBlends?: boolean}} [options]
  * @returns {string[]} hex colors, most dominant first
  */
-export function extractPalette(img, maxColors = 8) {
+export function extractPalette(img, maxColors = 8, options) {
   const w = img.width;
   const h = img.height;
   const scale = Math.min(1, SAMPLE_MAX / Math.max(w, h));
@@ -25,27 +47,55 @@ export function extractPalette(img, maxColors = 8) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(img, 0, 0, sw, sh);
   const { data } = ctx.getImageData(0, 0, sw, sh);
+  return paletteFromPixels(data, sw, sh, maxColors, options);
+}
 
+/**
+ * The palette of an RGBA pixel buffer (what getImageData returns).
+ *
+ * @param {Uint8ClampedArray|Uint8Array} data
+ * @param {number} width
+ * @param {number} height
+ * @param {number} maxColors
+ * @param {{ignoreBlends?: boolean}} [options] ignoreBlends (default true) leaves out edge blends
+ * @returns {string[]}
+ */
+export function paletteFromPixels(data, width, height, maxColors = 8, { ignoreBlends = true } = {}) {
   // key = 15-bit quantized color; accumulate true averages per bucket.
   const buckets = new Map();
-  for (let i = 0; i < data.length; i += 4) {
-    if (data[i + 3] < 128) continue; // skip transparent pixels
-    const key =
-      ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
-    let b = buckets.get(key);
-    if (!b) {
-      b = { n: 0, r: 0, g: 0, b: 0 };
-      buckets.set(key, b);
+  const near = (p, q) =>
+    Math.abs(data[p] - data[q]) <= NEIGHBOR_TOLERANCE &&
+    Math.abs(data[p + 1] - data[q + 1]) <= NEIGHBOR_TOLERANCE &&
+    Math.abs(data[p + 2] - data[q + 2]) <= NEIGHBOR_TOLERANCE &&
+    data[q + 3] >= 128;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (data[i + 3] < 128) continue; // skip transparent pixels
+      const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
+      let b = buckets.get(key);
+      if (!b) {
+        b = { n: 0, inside: 0, r: 0, g: 0, b: 0 };
+        buckets.set(key, b);
+      }
+      b.n++;
+      b.r += data[i];
+      b.g += data[i + 1];
+      b.b += data[i + 2];
+      const row = width * 4;
+      if (
+        x > 0 && x < width - 1 && y > 0 && y < height - 1 &&
+        near(i, i - 4) && near(i, i + 4) && near(i, i - row) && near(i, i + row)
+      ) {
+        b.inside++;
+      }
     }
-    b.n++;
-    b.r += data[i];
-    b.g += data[i + 1];
-    b.b += data[i + 2];
   }
 
   const candidates = [...buckets.values()]
     .map((b) => ({
       n: b.n,
+      thin: b.inside < THIN_SHARE * b.n,
       rgb: {
         r: Math.round(b.r / b.n),
         g: Math.round(b.g / b.n),
@@ -54,10 +104,23 @@ export function extractPalette(img, maxColors = 8) {
     }))
     .sort((a, b) => b.n - a.n);
 
+  // Parents a blend can come from: colors with an area of their own, and thin
+  // colors that are no mix of two of those (text strokes, outlines), since
+  // text is thin too and its anti-aliased edge is a blend with what is behind it.
+  const solid = candidates.filter((c) => !c.thin).slice(0, MAX_PARENTS);
+  const mixOf = (c, pool) => pool.some((a, i) => pool.some((b, j) => j > i && a !== c && b !== c && between(c.rgb, a.rgb, b.rgb)));
+  const thinOwn = candidates
+    .filter((c) => c.thin)
+    .slice(0, MAX_THIN_SCAN)
+    .filter((c) => !mixOf(c, solid))
+    .slice(0, MAX_PARENTS);
+  const parents = [...solid, ...thinOwn];
+  const isBlend = (c) => ignoreBlends && c.thin && mixOf(c, parents);
+
   const picked = [];
   for (const c of candidates) {
     if (picked.length >= maxColors) break;
-    if (picked.every((p) => deltaEok(p.rgb, c.rgb) >= MIN_DISTANCE)) {
+    if (picked.every((p) => deltaEok(p.rgb, c.rgb) >= MIN_DISTANCE) && !isBlend(c)) {
       picked.push(c);
     }
   }
@@ -66,10 +129,32 @@ export function extractPalette(img, maxColors = 8) {
   if (picked.length < Math.min(4, candidates.length)) {
     for (const c of candidates) {
       if (picked.length >= maxColors) break;
-      if (picked.every((p) => deltaEok(p.rgb, c.rgb) >= MIN_DISTANCE / 2)) {
+      if (picked.every((p) => deltaEok(p.rgb, c.rgb) >= MIN_DISTANCE / 2) && !isBlend(c)) {
         picked.push(c);
       }
     }
   }
   return picked.map((p) => toHex(p.rgb));
+}
+
+/**
+ * Does c look like a mix of a and b? True when c lies near the straight line
+ * from a to b, strictly between them, in sRGB values or in linear light
+ * (resampling may blend in either).
+ */
+export function between(c, a, b) {
+  const lin = (v) => 255 * srgbToLinear(v / 255);
+  const test = (f) => {
+    const A = [f(a.r), f(a.g), f(a.b)];
+    const B = [f(b.r), f(b.g), f(b.b)];
+    const C = [f(c.r), f(c.g), f(c.b)];
+    const d = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
+    const len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if (len2 === 0) return false;
+    const t = ((C[0] - A[0]) * d[0] + (C[1] - A[1]) * d[1] + (C[2] - A[2]) * d[2]) / len2;
+    if (t < BLEND_T_MIN || t > 1 - BLEND_T_MIN) return false;
+    const off = Math.hypot(C[0] - A[0] - t * d[0], C[1] - A[1] - t * d[1], C[2] - A[2] - t * d[2]);
+    return off <= BLEND_RESIDUAL;
+  };
+  return test((v) => v) || test(lin);
 }

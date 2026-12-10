@@ -14,7 +14,7 @@ import {
   deltaEok,
 } from '../src/color/color.js';
 import { CVD_TYPES, simulateColor } from '../src/color/cvd.js';
-import { suggestFix, findConfusions } from '../src/color/analyze.js';
+import { suggestFix, findConfusions, planFixes, NEAR_IDENTICAL } from '../src/color/analyze.js';
 
 test('parseHex accepts common forms and rejects junk', () => {
   assert.deepEqual(parseHex('#ff0000'), { r: 255, g: 0, b: 0 });
@@ -208,4 +208,42 @@ test('suggestFix with palette context will not break a contrast pair that alread
   assert.equal(fix.hex, null);
   assert.equal(fix.conflict.hex, '#eeeeee');
   assert.equal(fix.conflict.label, 'Contrast');
+});
+
+test('planFixes re-checks each fix against the palette as edited, and says which one it skips', () => {
+  // The guide's HUD palette after the green was lightened: the red and blue fixes are safe one at a
+  // time, but both land on 4.5:1 against the same background, so the same luminance: under
+  // achromatopsia the second would be identical to the first.
+  const palette = ['#1e2230', '#c8423b', '#7bc96f', '#3a6ea5', '#d9a441', '#e8e4d8'];
+  for (const i of [1, 3]) assert.ok(suggestFix(palette[i], palette[0], 4.5, { palette, index: i }).hex);
+  const plan = planFixes(palette, 0, 4.5, [1, 3]);
+  assert.deepEqual(plan.applied.map((a) => [a.index, a.from, a.hex]), [[1, '#c8423b', '#e55c53']]);
+  assert.equal(plan.skipped.length, 1);
+  const [s] = plan.skipped;
+  assert.equal(s.index, 3);
+  assert.equal(s.from, '#3a6ea5');
+  assert.deepEqual(s.after, [1]);
+  assert.equal(s.conflict.hex, '#e55c53');
+  assert.equal(s.conflict.label, 'Achromatopsia');
+  assert.ok(s.conflict.d < NEAR_IDENTICAL);
+  assert.deepEqual(plan.palette, ['#1e2230', '#e55c53', '#7bc96f', '#3a6ea5', '#d9a441', '#e8e4d8']);
+  // The input palette is not changed.
+  assert.equal(palette[1], '#c8423b');
+});
+
+test('planFixes applies every fix that still fits, and a single fix as suggestFix gives it', () => {
+  const palette = ['#1e2230', '#c8423b', '#7bc96f', '#3a6ea5', '#d9a441', '#e8e4d8'];
+  const one = planFixes(palette, 0, 4.5, [3]);
+  assert.deepEqual(one.applied.map((a) => a.hex), ['#588cc5']);
+  assert.equal(one.applied[0].hex, suggestFix(palette[3], palette[0], 4.5, { palette, index: 3 }).hex);
+  assert.deepEqual(one.skipped, []);
+  // Every applied fix meets the target, and none makes a pair near identical that was not.
+  for (const pal of [palette, ['#1b2a20', '#3e8948', '#d95763', '#f4d35e', '#4e91d9', '#8a6f4d', '#e8e3d3']]) {
+    const failing = pal.map((_, i) => i).filter((i) => i !== 0 && contrastRatio(parseHex(pal[i]), parseHex(pal[0])) < 4.5);
+    const plan = planFixes(pal, 0, 4.5, failing);
+    assert.equal(plan.applied.length + plan.skipped.length, failing.length);
+    for (const a of plan.applied) assert.ok(contrastRatio(parseHex(a.hex), parseHex(pal[0])) >= 4.5);
+    const critical = (hexes) => findConfusions(hexes).filter((c) => c.severity === 'critical').length;
+    assert.ok(critical(plan.palette) <= critical(pal));
+  }
 });

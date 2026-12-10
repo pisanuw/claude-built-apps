@@ -19,6 +19,7 @@ publish: dist
 # No secrets or runtime configuration are needed: all colour maths, the CVD
 # simulation, and the fix search run client-side with no backend.
 # (Touch this file to retrigger a deploy: the workflow deploys changed target.ymls.)
+# 2026-12-10: Apply all says which fixes it cannot apply together; screenshot extraction drops edge-blend shades.
 envPassthrough: []
 
 netlify:

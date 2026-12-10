@@ -134,6 +134,35 @@ export function suggestFix(fgHex, bgHex, target, context) {
   return { hex: null, conflict: firstConflict };
 }
 
+/**
+ * Plan "Apply all": the fixes for the colors at `indices`, one after another,
+ * each re-checked against the palette as already edited. Fixes that are safe
+ * one at a time can collide: two colors nudged to the same contrast against
+ * the same background have the same luminance, so they merge under
+ * achromatopsia. A fix that no longer has a safe replacement is skipped, with
+ * the collision that stops it, so the caller can say which one and why.
+ *
+ * @returns {{palette:string[],
+ *   applied:Array<{index:number, from:string, hex:string, ratio:number}>,
+ *   skipped:Array<{index:number, from:string, conflict:object|null, after:number[]}>}}
+ *   (`after`: the indices of the fixes applied before this one was tried)
+ */
+export function planFixes(palette, bgIndex, target, indices) {
+  const next = palette.slice();
+  const applied = [];
+  const skipped = [];
+  for (const i of indices) {
+    const fix = suggestFix(next[i], next[bgIndex], target, { palette: next, index: i });
+    if (fix?.hex) {
+      applied.push({ index: i, from: next[i], hex: fix.hex, ratio: fix.ratio });
+      next[i] = fix.hex;
+    } else {
+      skipped.push({ index: i, from: next[i], conflict: fix?.conflict ?? null, after: applied.map((a) => a.index) });
+    }
+  }
+  return { palette: next, applied, skipped };
+}
+
 // Lightness grid for palette-aware candidates (OKLCH L runs 0..1).
 const L_STEP = 0.005;
 

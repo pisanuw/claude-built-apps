@@ -12,11 +12,11 @@ Idea source: [Daily Project Ideas](https://studio.hintwise.org/), 2026-06-19, We
 
 ## What it does
 
-- **Bench**: build a palette by hand (hex or color picker), load a preset, or drop a game screenshot. Screenshots have their 8 dominant colors extracted automatically. Mark one color as the background.
+- **Bench**: build a palette by hand (hex or color picker), load a preset, or drop a game screenshot. Screenshots have up to 8 dominant colors extracted automatically; in-between shades that occur only along shape edges (where shrinking or anti-aliasing blends two colors) are left out, so they cannot raise false confusion pairs. Mark one color as the background.
 - **Vision lab**: a contact sheet of the palette through eight vision types (protanomaly, protanopia, deuteranomaly, deuteranopia, tritanomaly, tritanopia, achromatomaly, achromatopsia). With a screenshot loaded, the whole frame is simulated too.
 - **Contrast**: a WCAG contrast-ratio matrix for every color pair, with a selectable target (3:1 UI/large text, 4.5:1 AA text, 7:1 AAA text) and explicit pass/fail marks.
 - **Confusion report**: pairs that are clearly distinct with typical vision but collapse under a specific deficiency, measured perceptually in OKLab, with the worst-case vision type named.
-- **Fix studio**: one-click replacements that reach the contrast target against the background by shifting only OKLCH lightness, so hue (your art direction) is preserved. Each candidate is checked against the rest of the palette: a replacement is offered only if it pushes no pair into a worse confusion band (under 0.10 or 0.04) under typical vision or any of the eight simulated types, and drops no passing contrast pair below the target. The tool is honest about impossibility: 7:1 is unreachable against worst-case mid-tone backgrounds, and in the Red/green trap every 4.5:1 lightness of the red lands on the green's luminance (achromatopsia) or past it (protanopia), so it says so instead of inventing a color.
+- **Fix studio**: one-click replacements that reach the contrast target against the background by shifting only OKLCH lightness, so hue (your art direction) is preserved. Each candidate is checked against the rest of the palette: a replacement is offered only if it pushes no pair into a worse confusion band (under 0.10 or 0.04) under typical vision or any of the eight simulated types, and drops no passing contrast pair below the target. The tool is honest about impossibility: 7:1 is unreachable against worst-case mid-tone backgrounds, and in the Red/green trap every 4.5:1 lightness of the red lands on the green's luminance (achromatopsia) or past it (protanopia), so it says so instead of inventing a color. **Apply all** re-checks each fix against the palette as already edited. Two fixes that are safe one at a time can collide (both land on the target contrast against the same background, so on the same luminance, and merge under achromatopsia); the button then says how many it will apply ("Apply 1 of 2 fixes") and names each fix it leaves out and the collision that stops it.
 - **Export**: PNG report (canvas rendered), print-to-PDF (light, ink-friendly stylesheet), and shareable URLs (the palette lives in the location hash).
 - **Light and dark mode**: the switch at the end of the title row (the shared HintWise one) chooses a light or dark neutral gray; with no choice the device setting decides. The palette under inspection, the screenshots and the PNG report are content and look the same in both; print always uses the light set.
 
@@ -27,7 +27,7 @@ Run these from this directory (`game-palette-inspector/`), not the repo root.
 ```bash
 npm install
 npm run dev       # local dev server
-npm test          # color-engine unit tests (node --test), then the light and dark mode switch's test (vitest, jsdom)
+npm test          # color-engine unit tests (node --test), then the light and dark mode switch's and the Fix studio's tests (vitest, jsdom)
 npm run build     # production build in dist/
 ```
 

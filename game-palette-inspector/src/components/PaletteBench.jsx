@@ -188,8 +188,8 @@ export default function PaletteBench({ colors, bgIndex, image, dispatch }) {
           </strong>
           <div>
             {image
-              ? 'Palette extracted from the 8 dominant colors. The Vision Lab below shows the full frame through each vision type.'
-              : 'The 8 dominant colors become your palette, and the whole frame gets simulated below.'}
+              ? 'Palette extracted from up to 8 dominant colors, leaving out in-between shades along shape edges. The Vision Lab below shows the full frame through each vision type.'
+              : 'Up to 8 dominant colors become your palette, and the whole frame gets simulated below.'}
           </div>
         </div>
         <input
