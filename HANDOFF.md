@@ -220,7 +220,7 @@ The owner's own submissions (nothing defaults): Tue 15 Dec, Screen Reader Journe
   - trig_01A4XtYuULdFuBBYVAL6g9Ax (was trig_01U3DpufniDxDCUeW1Xea6q8): footer redeploys;
   - one-shot trig_013HwjFEth7LjzXe437ysp4V (was trig_01Pg3D9aY3FDKfHVcD5UwJQf): reporting zone ends, 2027-01-05T08:37Z;
   - one-shot trig_01FemPPtQCkXENtf5QDgJ6yj (was trig_01K5cC8jLAzzzkqfMNfmP565): the server move again, 2027-01-15T13:37Z.
-- **Previous session archive:** pending (session_01JyJzMWtWTxjcvyK8VFFZoT).
+- **Previous session archived:** session_01JyJzMWtWTxjcvyK8VFFZoT, 10 Dec 13:58 UTC (14:58 Barcelona), after the routines were moved.
 - **Relay routines, as they were until the takeover of 10 Dec (old ids, all deleted)** (move them at takeover; recreate each aimed at the new session with the same name, cron and prompt, then delete the old one; registry/scheduled-tasks.md lists the same ids):
   - trig_01PfgkR8TUoDeFMiEFzWEzru: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
   - trig_01LXjvqP93nsXhJGKGxeDsQa: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
