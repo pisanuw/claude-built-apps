@@ -674,6 +674,14 @@ export interface SignInOptions {
   /** Finish a sign-in link found in the page URL (default true). */
   completeFromUrl?: boolean;
   window?: UrlWindow;
+  /**
+   * The panel is laid out in place (in a card, as udebt does), not dropped
+   * down from a top bar: a click elsewhere, or the focus moving to another
+   * part of the page, leaves it open, so the code box waits while the visitor
+   * reads the email in another window. Escape and the button that opened it
+   * still close it. Default false.
+   */
+  inPlace?: boolean;
 }
 
 /** The client mountSignIn should create profiles with, or null. */
@@ -707,7 +715,8 @@ interface CodeStep {
  * The panel also opens on its own when there is something to read or do: a
  * "Finish signing in" or "Switch to ...?" offer, or a message such as the
  * farewell after "Delete my account". Escape, a click elsewhere, or the
- * focus moving to another part of the page closes it.
+ * focus moving to another part of the page closes it (with `inPlace`, only
+ * Escape and the button that opened it).
  * On mount it finishes a sign-in link found in the URL. Returns the
  * unsubscribe function.
  */
@@ -1160,8 +1169,10 @@ export function mountSignIn(el: HTMLElement, opts: SignInOptions = {}): () => vo
     if (open && !e.composedPath().includes(el)) setOpen(false);
   };
   doc.addEventListener('keydown', onKey);
-  el.addEventListener('focusout', onFocusOut);
-  doc.addEventListener('click', onClickAway);
+  if (!opts.inPlace) {
+    el.addEventListener('focusout', onFocusOut);
+    doc.addEventListener('click', onClickAway);
+  }
 
   if (opts.completeFromUrl !== false) {
     void completeSignInFromUrl(client, opts.window ?? window).then((r) => {

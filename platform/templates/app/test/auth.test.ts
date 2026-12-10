@@ -658,6 +658,31 @@ describe('mountSignIn', () => {
     document.getElementById('elsewhere')!.click(); // unmounted: the page's clicks are no longer watched
     expect(panel().hidden).toBe(false);
   });
+  it('inPlace: stays open on a click or a focus elsewhere; Escape and its button still close it', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<p id="elsewhere">Text</p><button id="outside">App button</button>');
+    const { client } = fakeAuth();
+    const sendLink = vi.fn(async () => ({ status: 'sent', withCode: true }) as SignInLinkResult);
+    mountSignIn(root, { client, redirectTo: 'https://x/', completeFromUrl: false, sendLink, storage: null, inPlace: true });
+    await flush();
+    const magic = button('Email code');
+    magic.click();
+    root.querySelector<HTMLInputElement>('input[type=email]')!.value = 'ann@example.com';
+    root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flush();
+    expect(root.querySelector('.hw-signin-code-input')).toBeTruthy();
+    document.getElementById('elsewhere')!.click(); // back from the email window: a click on the page
+    expect(panel().hidden).toBe(false);
+    document.getElementById('outside')!.focus(); // the focus moves to another part of the page
+    expect(panel().hidden).toBe(false);
+    expect(magic.getAttribute('aria-expanded')).toBe('true');
+    expect(root.querySelector('.hw-signin-code-input')).toBeTruthy();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(panel().hidden).toBe(true);
+    magic.click();
+    expect(panel().hidden).toBe(false);
+    magic.click();
+    expect(panel().hidden).toBe(true);
+  });
   it('closes a panel that opened on its own with Escape, wherever the focus is, and leaves the focus alone', async () => {
     const f = fakeAuth();
     const w = { location: { href: 'https://x.hintwise.org/?token_hash=h&type=email' }, history: { state: null, replaceState: vi.fn() } };

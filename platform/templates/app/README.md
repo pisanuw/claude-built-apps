@@ -195,6 +195,10 @@ at the right of the app's top bar (`src/main.ts` and `index.html` show one):
   it at the right when the bar wraps.
 - Escape closes the panel wherever the focus is, and so does the focus
   moving to another part of the page.
+- An app that lays the panel out in place, in a card instead of under a top
+  bar, passes `inPlace: true`: then a click elsewhere or the focus moving on
+  leaves it open (the code box waits while the visitor reads the email in
+  another window), and only Escape and the button close it. udebt does.
 - An app with a dark theme restyles the bar's buttons and `.hw-signin-panel`
   too (qualified-overtime-checker and lewis-alt-text show how, with Google's
   dark values and dark G).
