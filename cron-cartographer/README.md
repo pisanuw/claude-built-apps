@@ -102,7 +102,7 @@ npm run typecheck  # tsc --noEmit
 npm run build      # typecheck + vite build to dist/
 ```
 
-128 tests cover the cron parser, describer, natural-language converter,
+129 tests cover the cron parser, describer, natural-language converter,
 RRULE parser/expander, time-zone engine (including exact 2026 DST
 transition instants for America/Los_Angeles), heatmap aggregation, share
 links, GitHub Actions schedules (time zones, the spring-forward rule, the
