@@ -199,7 +199,7 @@ The owner's own submissions (nothing defaults): Tue 15 Dec, Screen Reader Journe
 ### Relay parameters (session-relay skill)
 | Parameter | Value |
 |---|---|
-| Repository | pisanuw/claude-built-apps; also pisan-labs/hintwise-workflow, pisanuw/daily-project-ideas, pisanuw/upvote, pisanuw/pastemd, pisanuw/dsa-instructor, pisan-labs/visualizing-data-structures (in this session); added when needed: pisanorg/yusuf, pisan-labs/chess-tournament-director, pisan-labs/screen-reader-journeys, pisan-labs/photo2pgn, pisanuw/understanding-debt, pisanuw/myuni, pisanuw/meetme, pisanuw/ranked-voting, pisanuw/digitalme; read-only pisanuw/dashboards, pisanuw/chess-analyzer |
+| Repository | pisanuw/claude-built-apps; also pisan-labs/hintwise-workflow, pisanuw/daily-project-ideas, pisanuw/upvote, pisanuw/pastemd, pisanuw/dsa-instructor, pisan-labs/visualizing-data-structures (in this session); added when needed: pisan-labs/let-me-claude-that-for-you (Let Me Claude That, option B; joined 10 Dec, not renamed), pisanorg/yusuf, pisan-labs/chess-tournament-director, pisan-labs/screen-reader-journeys, pisan-labs/photo2pgn, pisanuw/understanding-debt, pisanuw/myuni, pisanuw/meetme, pisanuw/ranked-voting, pisanuw/digitalme; read-only pisanuw/dashboards, pisanuw/chess-analyzer |
 | Handoff document | HANDOFF.md (this file) |
 | Routine time zone | America/Los_Angeles (the check and the footer redeploys run on Europe/Madrid) |
 | Report time zone | Europe/Madrid (Barcelona) until 6 January 2027, then America/Los_Angeles by default |
