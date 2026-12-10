@@ -41,12 +41,18 @@ bookkeepers who look after several organisations.
 
 ### Receipt wording
 
-- **DGR, gift of $2 or more:** the receipt states it is for a gift of money
-  to your organisation, that you are endorsed as a deductible gift recipient,
-  that gifts of $2 or more are tax deductible, and that no goods or services
-  were given in return. It shows your name and ABN, the donor, date and
-  amount, as the ATO asks a deductible gift receipt to show.
-- **DGR, gift under $2:** a receipt that says the gift is not deductible.
+- **DGR:** the receipt states it is for a gift of money to your
+  organisation, that you are endorsed as a deductible gift recipient, that
+  the gift is tax deductible, and that no goods or services were given in
+  return. It shows your name and ABN, the donor, date and amount, as the ATO
+  asks a deductible gift receipt to show. There is no minimum amount: the
+  Treasury Laws Amendment (Delivering an Efficient and Trusted Tax System)
+  Act 2026 (No. 58 of 2026, Schedule 1) removed the old $2 minimum for gifts
+  made on or after 1 July 2024, so a $1.40 gift gets the same receipt and
+  counts on the 30 June statement.
+- **DGR, gift under $2 made before 1 July 2024:** the old rule applied then,
+  so the receipt says the gift is not deductible, and that year's statement
+  leaves it out of the deductible total.
 - **Not a DGR:** a thank-you receipt that says the gift is not tax
   deductible.
 

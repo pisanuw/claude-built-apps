@@ -70,7 +70,7 @@ function donorCell(ctx: Ctx, g: Gift): HTMLElement {
     );
   }
   if (!g.donorId && !top?.strong) {
-    const guess = nameFromBankText(g);
+    const guess = nameFromBankText(g, org);
     cell.append(
       h(
         'button',
@@ -181,7 +181,7 @@ export function giftsView(ctx: Ctx): HTMLElement {
         )
       : null,
     counts.get('ready')
-      ? h('p', {}, h('button', { type: 'button', class: 'secondary', onclick: () => ctx.go('receipts') }, `Issue receipts for ${counts.get('ready')} ready gifts →`))
+      ? h('p', {}, h('button', { type: 'button', class: 'secondary', onclick: () => ctx.go('receipts') }, counts.get('ready') === 1 ? 'Issue a receipt for 1 ready gift →' : `Issue receipts for ${counts.get('ready')} ready gifts →`))
       : null,
     shown.length
       ? h(

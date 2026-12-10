@@ -144,20 +144,36 @@ export function acceptStrongMatches(org: Org): number {
   return n;
 }
 
-/** Turn bank text into a likely donor name: "J CITIZEN" -> "J Citizen". */
-export function nameFromBankText(g: Gift): string {
-  return identityText(g)
+/**
+ * Words a one-column bank description carries around the payer's name that are
+ * not part of it: the transaction type ("ROUND UP"), an envelope or member
+ * label ("ENV 017"), and the payer's note ("XMAS", "APPEAL").
+ */
+const NOT_A_NAME = new Set('ROUND UP ROUNDUP ENV ENVELOPE MEMBER XMAS CHRISTMAS EASTER APPEAL'.split(' '));
+
+/**
+ * Turn bank text into a likely donor name: "J CITIZEN" -> "J Citizen".
+ * With no payee column the description holds everything the bank passed on, so
+ * the words above are dropped, and so are trailing words of the organisation's
+ * own name (a payer's note such as "GARDEN"), as long as two words are left.
+ */
+export function nameFromBankText(g: Gift, org?: Pick<Org, 'name'>): string {
+  let parts = identityText(g)
     .split(' ')
-    .filter((w) => w && !/\d/.test(w))
-    .map((w) => w[0] + w.slice(1).toLowerCase())
-    .join(' ');
+    .filter((w) => w && !/\d/.test(w));
+  if (!g.payee.trim()) {
+    parts = parts.filter((w) => !NOT_A_NAME.has(w));
+    const own = new Set(words(org?.name ?? ''));
+    while (parts.length > 2 && own.has(parts[parts.length - 1]!)) parts.pop();
+  }
+  return parts.map((w) => w[0] + w.slice(1).toLowerCase()).join(' ');
 }
 
 /** Create a donor from a gift's bank text and link the gift to them. */
 export function donorFromGift(org: Org, giftId: string, name?: string): Donor | null {
   const g = org.gifts.find((x) => x.id === giftId);
   if (!g) return null;
-  const d: Donor = { id: newId('d'), name: (name ?? nameFromBankText(g)) || 'New donor', email: '', address: '', aliases: [] };
+  const d: Donor = { id: newId('d'), name: (name ?? nameFromBankText(g, org)) || 'New donor', email: '', address: '', aliases: [] };
   org.donors.push(d);
   linkGift(org, g.id, d.id);
   return d;

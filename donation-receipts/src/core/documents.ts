@@ -23,18 +23,37 @@ export interface Doc {
   blocks: Block[];
 }
 
-/** Gifts of less than $2 are not deductible (ATO). */
-export const MIN_DEDUCTIBLE_CENTS = 200;
+/**
+ * The old $2 minimum. Until 30 June 2024 a gift of money to a deductible gift
+ * recipient had to be $2 or more to be deductible (ITAA 1997 s 30-15, item 1).
+ * Schedule 1 of the Treasury Laws Amendment (Delivering an Efficient and
+ * Trusted Tax System) Act 2026 (No. 58 of 2026) removed that condition for
+ * gifts made on or after 1 July 2024, so it applies only to older gifts.
+ */
+export const OLD_MIN_DEDUCTIBLE_CENTS = 200;
+/** The first gift date with no minimum amount. */
+export const NO_MINIMUM_FROM = '2024-07-01';
 
-export function receiptWording(org: Org, cents: number): string {
+/** Whether a gift of money to this organisation, on this date, is tax deductible. */
+export function isDeductible(org: Org, giftDate: string, cents: number): boolean {
+  if (!org.dgr) return false;
+  return giftDate >= NO_MINIMUM_FROM || cents >= OLD_MIN_DEDUCTIBLE_CENTS;
+}
+
+/** End a sentence after a name without doubling a full stop ("… Inc."). */
+function endSentence(s: string): string {
+  return s.endsWith('.') ? s : `${s}.`;
+}
+
+export function receiptWording(org: Org, cents: number, giftDate: string): string {
   const name = org.name.trim();
   if (!org.dgr) {
     return `This receipt acknowledges a gift of money. ${name} is not endorsed as a deductible gift recipient, so this gift is not tax deductible.`;
   }
-  if (cents < MIN_DEDUCTIBLE_CENTS) {
-    return `This receipt is for a gift of money to ${name}. Gifts of less than $2 are not tax deductible.`;
+  if (!isDeductible(org, giftDate, cents)) {
+    return `This receipt is for a gift of money to ${endSentence(name)} Gifts of less than $2 made before 1 July 2024 are not tax deductible.`;
   }
-  return `This receipt is for a gift of money to ${name}, which is endorsed as a deductible gift recipient. Gifts of $2 or more are tax deductible. No goods or services were provided in return for this gift.`;
+  return `This receipt is for a gift of money to ${name}, which is endorsed as a deductible gift recipient. This gift is tax deductible. No goods or services were provided in return for this gift.`;
 }
 
 function letterhead(org: Org): Block[] {
@@ -57,7 +76,7 @@ function safeName(s: string): string {
 }
 
 export function receiptDoc(org: Org, r: Receipt, donor: Donor | undefined): Doc {
-  const deductible = org.dgr && r.amountCents >= MIN_DEDUCTIBLE_CENTS;
+  const deductible = isDeductible(org, r.giftDate, r.amountCents);
   const blocks: Block[] = [...letterhead(org)];
   if (r.status === 'void') blocks.push({ kind: 'banner', text: `VOID${r.voidReason ? `: ${r.voidReason}` : ''}` });
   blocks.push({ kind: 'heading', text: deductible ? 'Receipt for a tax deductible gift' : 'Donation receipt' });
@@ -73,7 +92,7 @@ export function receiptDoc(org: Org, r: Receipt, donor: Donor | undefined): Doc 
     { kind: 'row', left: 'Amount', right: formatMoney(r.amountCents) },
     { kind: 'row', left: '', right: `(${amountInWords(r.amountCents)})` },
     { kind: 'space' },
-    { kind: 'text', text: receiptWording(org, r.amountCents) },
+    { kind: 'text', text: receiptWording(org, r.amountCents, r.giftDate) },
   );
   if (org.thankYou.trim()) blocks.push({ kind: 'text', text: org.thankYou.trim() });
   blocks.push(...signature(org));
@@ -160,7 +179,7 @@ export function donorYears(org: Org, fy: number): DonorYear[] {
     .map((donor) => {
       const gifts = org.gifts.filter((g) => g.donorId === donor.id && !g.excluded && g.date >= start && g.date <= end);
       const totalCents = gifts.reduce((n, g) => n + g.amountCents, 0);
-      const deductibleCents = org.dgr ? gifts.filter((g) => g.amountCents >= MIN_DEDUCTIBLE_CENTS).reduce((n, g) => n + g.amountCents, 0) : 0;
+      const deductibleCents = gifts.filter((g) => isDeductible(org, g.date, g.amountCents)).reduce((n, g) => n + g.amountCents, 0);
       return { donor, gifts, totalCents, deductibleCents };
     })
     .filter((y) => y.gifts.length > 0)
@@ -197,8 +216,10 @@ export function statementDoc(org: Org, fy: number, y: DonorYear, today: string):
     blocks.push({
       kind: 'text',
       text:
-        `${org.name.trim()} is endorsed as a deductible gift recipient. Your gifts of $2 or more in this period total ${formatMoney(y.deductibleCents)} and are tax deductible.` +
-        (under > 0 ? ` Gifts under $2 (${formatMoney(under)}) are not deductible.` : '') +
+        `${org.name.trim()} is endorsed as a deductible gift recipient. ` +
+        (under > 0
+          ? `Your gifts of $2 or more in this period total ${formatMoney(y.deductibleCents)} and are tax deductible. Gifts under $2 (${formatMoney(under)}) are not: before 1 July 2024 a gift had to be $2 or more.`
+          : `Your gifts in this period total ${formatMoney(y.deductibleCents)} and are tax deductible.`) +
         ' No goods or services were provided in return for these gifts. You can use this statement with your tax return.',
     });
   } else {

@@ -4,6 +4,7 @@ import { acceptStrongMatches, donorFromGift, identityText, linkGift, nameFromBan
 import {
   docToText,
   donorYears,
+  isDeductible,
   giftProblems,
   issueReceipts,
   mailtoLink,
@@ -134,6 +135,32 @@ describe('matching', () => {
     expect(nameFromBankText(gift({ description: 'TRANSFER FROM A KOWALSKI 1234' }))).toBe('A Kowalski');
   });
 
+  it('guesses a clean donor name from a one-column bank description', () => {
+    // The lines from the guide's sample bank file, which had only date, amount, description and balance.
+    const org = newOrg('Wattle Creek Community Garden Inc.');
+    const name = (description: string, payee = '') => nameFromBankText(gift({ description, payee }), org);
+    expect(name('OSKO PAYMENT PRIYA NGUYEN GARDEN')).toBe('Priya Nguyen');
+    expect(name('TRANSFER FROM WATTLE CREEK BAKERY XMAS')).toBe('Wattle Creek Bakery');
+    expect(name('ROUND UP S ALVAREZ')).toBe('S Alvarez');
+    expect(name('CASH DEPOSIT ENV 017')).toBe('');
+    // Another spelling of the same line.
+    expect(name('Osko payment - Priya Nguyen, garden')).toBe('Priya Nguyen');
+    // What already worked still does.
+    expect(name('TRANSFER FROM A KOWALSKI 1234')).toBe('A Kowalski');
+    // Words of the organisation's name go only from the end, and two words always stay.
+    expect(name('J SMITH COMMUNITY GARDEN')).toBe('J Smith');
+    expect(name('MARY GARDEN')).toBe('Mary Garden');
+    // A payee column is a name already: it keeps its words.
+    expect(name('ignored', 'Xmas Tree Farm')).toBe('Xmas Tree Farm');
+    // Without the organisation, only the words that are never a name go.
+    expect(nameFromBankText(gift({ description: 'ROUND UP PRIYA NGUYEN GARDEN' }))).toBe('Priya Nguyen Garden');
+    // A donor made from the line gets the clean name; matching still learns the whole bank text.
+    org.gifts.push(gift({ id: 'p', description: 'OSKO PAYMENT PRIYA NGUYEN GARDEN' }));
+    const d = donorFromGift(org, 'p')!;
+    expect(d.name).toBe('Priya Nguyen');
+    expect(d.aliases).toEqual(['PRIYA NGUYEN GARDEN']);
+  });
+
   it('suggests donors by name, initial, alias and amount', () => {
     const org = loadSample();
     const byDesc = (s: string) => org.gifts.find((g) => g.description === s)!;
@@ -203,12 +230,45 @@ describe('receipts and statements', () => {
     return org;
   }
 
-  it('words receipts by DGR status and amount', () => {
+  it('words receipts by DGR status, with no $2 minimum for gifts from 1 July 2024', () => {
     const org = newOrg('Hall Trust');
-    expect(receiptWording(org, 5000)).toContain('Gifts of $2 or more are tax deductible');
-    expect(receiptWording(org, 150)).toContain('less than $2 are not tax deductible');
+    const deductible =
+      'This receipt is for a gift of money to Hall Trust, which is endorsed as a deductible gift recipient. This gift is tax deductible. No goods or services were provided in return for this gift.';
+    expect(receiptWording(org, 5000, '2026-03-01')).toBe(deductible);
+    // The report: a $1.40 gift gets a normal receipt.
+    expect(receiptWording(org, 140, '2026-03-01')).toBe(deductible);
+    expect(receiptWording(org, 1, '2024-07-01')).toBe(deductible);
+    // Before 1 July 2024 the old $2 rule applied.
+    expect(receiptWording(org, 199, '2024-06-30')).toBe(
+      'This receipt is for a gift of money to Hall Trust. Gifts of less than $2 made before 1 July 2024 are not tax deductible.',
+    );
+    expect(receiptWording(org, 200, '2024-06-30')).toBe(deductible);
+    expect(receiptWording({ ...org, name: 'St Columba Parish Hall Inc.' }, 150, '2023-05-01')).toContain('Hall Inc. Gifts of less');
+    for (const [date, cents] of [['2026-03-01', 5000], ['2026-03-01', 140], ['2024-06-30', 150]] as const) {
+      expect(receiptWording(org, cents, date)).not.toContain('$2 or more');
+    }
+    expect([isDeductible(org, '2024-07-01', 140), isDeductible(org, '2024-06-30', 140), isDeductible(org, '2024-06-30', 200)]).toEqual([true, false, true]);
     org.dgr = false;
-    expect(receiptWording(org, 5000)).toContain('not endorsed as a deductible gift recipient');
+    expect(receiptWording(org, 5000, '2026-03-01')).toContain('not endorsed as a deductible gift recipient');
+    expect(isDeductible(org, '2026-03-01', 5000)).toBe(false);
+  });
+
+  it('gives a gift under $2 a deductible receipt, and the old wording only before 1 July 2024', () => {
+    const org = ready();
+    const patel = org.gifts.find((g) => g.description === 'ROUND UP R PATEL')!;
+    expect(patel).toMatchObject({ date: '2026-01-17', amountCents: 150 });
+    const raj = donorFromGift(org, patel.id)!;
+    expect(raj.name).toBe('R Patel');
+    const [r] = issueReceipts(org, [patel.id], '2026-11-07');
+    const text = docToText(receiptDoc(org, r!, raj));
+    expect(text).toContain('RECEIPT FOR A TAX DEDUCTIBLE GIFT');
+    expect(text).toContain('This gift is tax deductible.');
+    expect(text).toContain('Please keep this receipt for your tax records.');
+    expect(text).not.toContain('$2');
+    const old = docToText(receiptDoc(org, { ...r!, giftDate: '2024-06-30' }, raj));
+    expect(old).toContain('DONATION RECEIPT');
+    expect(old).toContain('Gifts of less than $2 made before 1 July 2024 are not tax deductible.');
+    expect(old).not.toContain('Please keep this receipt');
   });
 
   it('issues numbered receipts only for ready gifts, never reusing a number', () => {
@@ -285,12 +345,21 @@ describe('receipts and statements', () => {
       ['Thomas Tran', 40000],
     ]);
     const rajYear = years.find((y) => y.donor.id === raj.id)!;
-    expect(rajYear.deductibleCents).toBe(1000);
+    // The $1.50 gift of 17 January 2026 counts: no $2 minimum since 1 July 2024.
+    expect(rajYear.deductibleCents).toBe(1150);
     const text = docToText(statementDoc(org, 2026, rajYear, '2026-11-07'));
     expect(text).toContain('ANNUAL STATEMENT OF GIFTS, 2025-26');
     expect(text).toContain('Period: 1 July 2025 to 30 June 2026');
-    expect(text).toContain('Gifts under $2 ($1.50) are not deductible.');
+    expect(text).toContain('Your gifts in this period total $11.50 and are tax deductible.');
+    expect(text).not.toContain('$2');
     expect(text).toContain('Total: $11.50');
+    expect(parseCsv(statementsCsv(org, 2026)).find((row) => row[0] === 'Raj Patel')).toEqual(['Raj Patel', '', '2', '11.50', '11.50', '']);
+    // A year before 1 July 2024 keeps the old rule.
+    org.gifts.push({ ...patel, id: 'p3', key: 'p3', date: '2024-06-30', amountCents: 140 }, { ...patel, id: 'p4', key: 'p4', date: '2023-07-01', amountCents: 2000 });
+    const oldYear = donorYears(org, 2024).find((y) => y.donor.id === raj.id)!;
+    expect([oldYear.totalCents, oldYear.deductibleCents]).toEqual([2140, 2000]);
+    const oldText = docToText(statementDoc(org, 2024, oldYear, '2026-11-07'));
+    expect(oldText).toContain('Your gifts of $2 or more in this period total $20.00 and are tax deductible. Gifts under $2 ($1.40) are not: before 1 July 2024 a gift had to be $2 or more.');
     const janeText = docToText(statementDoc(org, 2026, years[0]!, '2026-11-07'));
     expect(janeText).toContain('3 Jul 2025 | RCP-00101 | $50.00');
     expect(janeText).toContain('3 Aug 2025 | — | $50.00');
