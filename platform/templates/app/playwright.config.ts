@@ -11,5 +11,7 @@ export default defineConfig({
     url: 'http://localhost:4173',
     reuseExistingServer: true,
     timeout: 120_000,
+    // Built without Supabase env, whatever the shell or a local .env holds.
+    env: { VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '' },
   },
 });
