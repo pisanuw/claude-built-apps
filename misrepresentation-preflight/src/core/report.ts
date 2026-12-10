@@ -9,6 +9,19 @@ export const SEVERITY_LABEL: Record<Severity, string> = { high: 'Fix first', med
 export const DISCLAIMER =
   'This report lists contradictions found on the public pages that were read. Google does not say why it suspends a store, and fixing these does not guarantee reinstatement; some suspensions have causes no website check can see.';
 
+/**
+ * Why pages that robots.txt asks crawlers to skip were read anyway. A real
+ * store is checked only after the person ticks "This is my store, or I have
+ * the owner's permission"; the sample store is checked with no box ticked,
+ * so its report must not say anyone confirmed anything.
+ */
+export function readDespiteRobotsNote(r: ScanResult): string {
+  const list = r.readDespiteRobots.map(shortUrl).join(', ');
+  return r.sample
+    ? `Read although the sample store’s robots.txt asks search engines to skip them, because these are the pages Google’s reviewers read: ${list}. On your own store, the checker reads them only after you confirm the store is yours, or that you have the owner’s permission.`
+    : `Read although the store’s robots.txt asks search engines to skip them, because you confirmed the store is yours (or that you have the owner’s permission) and these are the pages Google’s reviewers read: ${list}.`;
+}
+
 /** One row of the "what each page says" grid. */
 export interface FactRow {
   url: string;
@@ -80,7 +93,7 @@ export function markdownReport(r: ScanResult, diff?: Comparison): string {
     lines.push('', `Skipped because the store’s robots.txt asks crawlers not to read them: ${r.skippedByRobots.map(shortUrl).join(', ')}.`);
   }
   if (r.readDespiteRobots.length) {
-    lines.push('', `Read although robots.txt asks search engines to skip them (you confirmed the store is yours, and these are the pages Google’s reviewers read): ${r.readDespiteRobots.map(shortUrl).join(', ')}.`);
+    lines.push('', readDespiteRobotsNote(r));
   }
   if (r.feed?.warnings.length) lines.push('', `Feed notes: ${r.feed.warnings.join(' ')}`);
   lines.push('', '---', '', DISCLAIMER, '');

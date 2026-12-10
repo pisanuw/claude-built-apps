@@ -78,6 +78,10 @@ describe('sample shop', () => {
     expect($$('.evidence a')).toHaveLength(0);
     expect($('details.facts summary').textContent).toBe('What each page says (13 pages)');
     expect($('details.not-read').textContent).toContain('/products/old-pine-candle');
+    // Nobody ticked the box for the sample, so its report does not say anyone confirmed anything.
+    expect($<HTMLInputElement>('#f-consent').checked).toBe(false);
+    expect($('#read-despite-robots').textContent).toMatch(/^Read although the sample store’s robots\.txt asks search engines to skip them, because these are the pages Google’s reviewers read: /);
+    expect($('#read-despite-robots').textContent).not.toContain('you confirmed');
     expect(document.activeElement?.id).toBe('results-title');
     expect($<HTMLButtonElement>('#demo-fixed').hidden).toBe(false);
 
@@ -94,7 +98,15 @@ describe('sample shop', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
     $('#download-report').click();
     expect(click).toHaveBeenCalled();
-    expect((URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBeInstanceOf(Blob);
+    const blob = (URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls[0][0] as Blob;
+    expect(blob).toBeInstanceOf(Blob);
+    const md = await new Promise<string>((done) => {
+      const reader = new FileReader();
+      reader.onload = () => done(String(reader.result));
+      reader.readAsText(blob);
+    });
+    expect(md).toContain('Read although the sample store’s robots.txt');
+    expect(md).not.toContain('you confirmed');
     $('#print').click();
     expect(print).toHaveBeenCalled();
     $('#download-log').click();
@@ -167,6 +179,9 @@ describe('real store form', () => {
     expect($('#results').textContent).toContain('Product feed: 5 products read.');
     expect($$('.evidence a.where').length).toBeGreaterThan(0);
     expect(fetchImpl.mock.calls[0][0]).toBe('/api/robots');
+    // A real check runs only with the box ticked, and its report says so, even at the sample's address.
+    expect(r?.sample).toBeUndefined();
+    expect($('#read-despite-robots').textContent).toContain('because you confirmed the store is yours (or that you have the owner’s permission)');
   });
   it('shows server and network problems next to the form', async () => {
     for (const [mode, message] of [['bad', 'Only pages of the store you entered can be read.'], ['down', /could not be reached/], ['broken', /HTTP 502/]] as const) {

@@ -163,8 +163,10 @@ export interface ScanResult {
   pages: PageFacts[];
   errors: PageError[];
   skippedByRobots: string[];
-  /** Policy and contact pages read although robots.txt asks crawlers to skip them (the owner confirmed the store is theirs). */
+  /** Policy and contact pages read although robots.txt asks crawlers to skip them (for a real store, the person confirmed it is theirs or that they have permission). */
   readDespiteRobots: string[];
+  /** A check of the made-up sample store, which runs with no confirmation box ticked. */
+  sample?: true;
   feed?: { items: number; format: string; warnings: string[] };
   findings: Finding[];
 }
