@@ -59,6 +59,8 @@ function placementFindings(p: Placement, seed: SeedOrigin | null | undefined): F
 
 /** What Google's email sender guidelines require (support.google.com/a/answer/81126, read 10 December 2026). */
 const SENDER_RULES = 'Google\'s sender guidelines require SPF or DKIM from every sender, and SPF, DKIM and DMARC from anyone sending more than 5,000 messages a day to Gmail accounts.';
+/** What the same page recommends to every sender, and why this check counts a missing DKIM signature as a problem. */
+const SENDER_ADVICE = 'They also recommend SPF, DKIM and DMARC for every sender, and tell a sender who uses an email service to check that the service authenticates their domain\'s email with SPF and DKIM, so this check counts a missing DKIM signature as a problem.';
 
 function senderFindings(a: EmailAnalysis): Finding[] {
   const out: Finding[] = [];
@@ -74,9 +76,9 @@ function senderFindings(a: EmailAnalysis): Finding[] {
     }
     const dkimPass = dkim.filter((d) => d.result === 'pass');
     if (!dkim.length && !signedBy.length) {
-      // SPF alone meets Google's rule for every sender, so without DKIM it is a warning; with neither, a problem.
+      // A problem, whatever SPF says (as before 10 December 2026); the text says why, in the guidelines' own terms.
       const spfPassed = spf?.result === 'pass';
-      out.push(f('dkim-none', spfPassed ? 'warn' : 'fail', 'Not signed (no DKIM)', `The email carries no DKIM signature${spfPassed ? `. It passed SPF${spf.domain ? ` for ${spf.domain}` : ''}, so it has one of the two` : ', and it did not pass SPF either'}. ${SENDER_RULES}`, 'Authenticate your sending domain in Shopify (Settings, Notifications, Sender email) or in your delivery app\'s email settings, which adds DKIM records to your DNS.'));
+      out.push(f('dkim-none', 'fail', 'Not signed (no DKIM)', `The email carries no DKIM signature${spfPassed ? '' : ', and it did not pass SPF either'}. ${SENDER_RULES} ${SENDER_ADVICE}`, 'Authenticate your sending domain in Shopify (Settings, Notifications, Sender email) or in your delivery app\'s email settings, which adds DKIM records to your DNS.'));
     } else if (dkim.length && !dkimPass.length) {
       out.push(f('dkim-fail', 'fail', 'DKIM signature failed', `The signature${dkim[0].domain ? ` for ${dkim[0].domain}` : ''} did not verify, so the message looks altered or its DNS key is wrong.`, 'Re-check the DKIM records your sending service gave you; a typo or a removed record breaks every email.'));
     } else if (dkimPass.length) {
