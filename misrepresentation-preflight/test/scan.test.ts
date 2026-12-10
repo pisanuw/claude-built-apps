@@ -145,7 +145,15 @@ describe('report', () => {
     expect(md).toContain('## Since the check on 2026-11-04 10:00 UTC');
     expect(md).toContain('- /pages/faq: “You have 14 days to return an unused candle.”');
     expect(md).toContain('- Could not open: https://fernhill-candles.example/products/old-pine-candle');
-    expect(md).toContain('Read although robots.txt');
+    // A real store's report says the person confirmed; the sample store's says nobody needed to.
+    expect(md).toContain('Read although the store’s robots.txt asks search engines to skip them, because you confirmed the store is yours (or that you have the owner’s permission) and these are the pages Google’s reviewers read: /policies/shipping-policy,');
+    const sample = await scanStore({ site: DEMO_SITE, fetcher: demoFetcher(), feed: parseFeed(demoFeed(), DEMO_SITE), settings: DEMO_SETTINGS, sample: true });
+    expect(sample.sample).toBe(true);
+    expect('sample' in r).toBe(false);
+    const sampleMd = markdownReport(sample);
+    expect(sampleMd).toContain('Read although the sample store’s robots.txt asks search engines to skip them, because these are the pages Google’s reviewers read: /policies/shipping-policy,');
+    expect(sampleMd).toContain('On your own store, the checker reads them only after you confirm the store is yours, or that you have the owner’s permission.');
+    expect(sampleMd).not.toContain('you confirmed');
     expect(md).toContain('Product feed: 5 products (TSV).');
     expect(md.trim().endsWith(DISCLAIMER)).toBe(true);
     const clean = markdownReport({ ...r, findings: [], errors: [], skippedByRobots: ['https://x.com/a'], readDespiteRobots: [], feed: { items: 0, format: 'csv', warnings: ['Bad file.'] } });

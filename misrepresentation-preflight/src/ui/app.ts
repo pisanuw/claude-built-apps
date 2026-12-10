@@ -4,7 +4,7 @@ import {
   addEntry, compare, loadLog, logCsv, previousFor, removeEntry, saveLog, setNote, toEntry,
   type Comparison, type KeyValue, type LogEntry,
 } from '../core/history';
-import { DISCLAIMER, factRows, markdownReport, SEVERITY_LABEL } from '../core/report';
+import { DISCLAIMER, factRows, markdownReport, readDespiteRobotsNote, SEVERITY_LABEL } from '../core/report';
 import { scanStore, type Fetcher } from '../core/scan';
 import type { DayRange, Feed, Finding, MerchantSettings, ScanResult, Severity } from '../core/types';
 import { InputError, normalizeSiteUrl, shortUrl } from '../core/urls';
@@ -190,7 +190,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     return Object.keys(s).length ? s : undefined;
   }
 
-  async function execute(site: string, fetcher: Fetcher, feed: Feed | undefined, settings: MerchantSettings | undefined, delayMs: number, lanes: number): Promise<ScanResult | null> {
+  async function execute(site: string, fetcher: Fetcher, feed: Feed | undefined, settings: MerchantSettings | undefined, delayMs: number, lanes: number, sample = false): Promise<ScanResult | null> {
     setBusy(true);
     progress.hidden = false;
     results.hidden = true;
@@ -205,6 +205,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
         now,
         delayMs,
         concurrency: lanes,
+        sample,
         onProgress: (p) => {
           progressBar.max = Math.max(1, p.total);
           progressBar.value = p.done;
@@ -255,7 +256,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     if (busy) return null;
     formError.textContent = '';
     linkPages = false;
-    const r = await execute(DEMO_SITE, demoFetcher(fixed), parseFeed(demoFeed(fixed), DEMO_SITE), DEMO_SETTINGS, deps.demoDelayMs ?? 60, 3);
+    const r = await execute(DEMO_SITE, demoFetcher(fixed), parseFeed(demoFeed(fixed), DEMO_SITE), DEMO_SETTINGS, deps.demoDelayMs ?? 60, 3, true);
     if (r) demoAgain.hidden = false;
     return r;
   }
@@ -356,7 +357,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
       factsTable(r),
       notRead.length ? h('details', { class: 'not-read' }, h('summary', {}, `Pages not read (${notRead.length})`), h('ul', {}, ...notRead)) : null,
       r.readDespiteRobots.length
-        ? h('p', { class: 'hint' }, `Read although the store’s robots.txt asks search engines to skip them, because you confirmed the store is yours and these are the pages reviewers read: ${r.readDespiteRobots.map(shortUrl).join(', ')}.`)
+        ? h('p', { class: 'hint', id: 'read-despite-robots' }, readDespiteRobotsNote(r))
         : null,
       h('div', { class: 'actions' }, reportButton, printButton),
       h('p', { class: 'disclaimer' }, DISCLAIMER),
