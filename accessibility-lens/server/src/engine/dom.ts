@@ -31,9 +31,37 @@ export function visibleText(el: Element): string {
 }
 
 /**
+ * The name an element gets from its content (accname "name from content"):
+ * its text, with each descendant image contributing its alt text. So a link
+ * that wraps `<img alt="Home">` is named "Home". An image with empty or
+ * missing alt contributes nothing.
+ */
+export function nameFromContent(el: Element): string {
+  return collectContent(el).replace(/\s+/g, ' ').trim();
+}
+
+function collectContent(el: Element): string {
+  let text = '';
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType === 3 /* TEXT_NODE */) {
+      text += node.textContent ?? '';
+    } else if (node.nodeType === 1 /* ELEMENT_NODE */) {
+      const child = node as Element;
+      if (child.tagName.toLowerCase() === 'img') {
+        const alt = child.getAttribute('alt')?.trim();
+        if (alt) text += ` ${alt} `;
+      } else {
+        text += collectContent(child);
+      }
+    }
+  }
+  return text;
+}
+
+/**
  * The accessible name of an element, computed with a pragmatic subset of the
  * WAI accessible-name algorithm: aria-label, then aria-labelledby target text,
- * then alt/value/title, then text content.
+ * then alt/title, then content (text plus the alt text of images inside).
  */
 export function accessibleName(el: Element, doc: Document): string {
   const ariaLabel = el.getAttribute('aria-label');
@@ -56,7 +84,7 @@ export function accessibleName(el: Element, doc: Document): string {
   const title = el.getAttribute('title');
   if (title && title.trim()) return title.trim();
 
-  return visibleText(el);
+  return nameFromContent(el);
 }
 
 /** True when an element is explicitly hidden from the accessibility tree. */

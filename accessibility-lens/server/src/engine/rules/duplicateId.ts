@@ -1,14 +1,46 @@
-import type { Issue, Rule } from '../types.js';
+import type { Issue, IssueLevel, Rule, Severity } from '../types.js';
 
 /**
- * WCAG 4.1.1 Parsing (and a practical ARIA concern). Duplicate ids break
- * label[for], aria-labelledby and aria-describedby references, because those
- * resolve to the first matching id only.
+ * Duplicate ids. Not mapped to 4.1.1 Parsing: WCAG 2.2 removed that
+ * criterion as obsolete, and the current WCAG 2.1 text says it "should be
+ * considered as always satisfied for any content using HTML or XML", with
+ * "incorrect states or names due to a duplicate ID" to be "reported under
+ * those criteria rather than as issues with 4.1.1"
+ * (https://www.w3.org/TR/WCAG21/#parsing, https://www.w3.org/TR/WCAG22/).
+ *
+ * So the criterion depends on whether anything points at the id. A
+ * reference (label[for], aria-labelledby, aria-describedby, ...) resolves to
+ * the first element with that id only:
+ * - referenced for a name or state (label for, aria-labelledby,
+ *   aria-activedescendant): 4.1.2 Name, Role, Value;
+ * - referenced for another relationship (aria-describedby, aria-controls,
+ *   aria-owns, aria-details, aria-errormessage, aria-flowto, headers,
+ *   list): 1.3.1 Info and Relationships;
+ * - not referenced: a best practice, not a WCAG failure on its own.
  */
+const NAME_REFS = ['for', 'aria-labelledby', 'aria-activedescendant'];
+const RELATION_REFS = [
+  'aria-describedby',
+  'aria-controls',
+  'aria-owns',
+  'aria-details',
+  'aria-errormessage',
+  'aria-flowto',
+  'headers',
+  'list',
+];
+
+const SC_NAME = { criterion: '4.1.2 Name, Role, Value', level: 'A' as IssueLevel };
+const SC_RELATION = { criterion: '1.3.1 Info and Relationships', level: 'A' as IssueLevel };
+const BEST_PRACTICE = {
+  criterion: 'Best practice (not a WCAG failure on its own)',
+  level: 'best-practice' as IssueLevel,
+};
+
 export const duplicateIdRule: Rule = {
   id: 'duplicate-id',
   title: 'Duplicate id attribute',
-  wcagCriterion: '4.1.1 Parsing',
+  wcagCriterion: '4.1.2 or 1.3.1 when the id is referenced; otherwise a best practice',
   wcagLevel: 'A',
   defaultSeverity: 'moderate',
   profiles: ['screen-reader'],
@@ -21,22 +53,54 @@ export const duplicateIdRule: Rule = {
       seen.set(id, (seen.get(id) ?? 0) + 1);
     }
 
+    const refs = collectReferences(doc);
     const issues: Issue[] = [];
     for (const [id, count] of seen) {
       if (count < 2) continue;
+      const by = refs.get(id) ?? new Set<string>();
+      const names = NAME_REFS.filter((a) => by.has(a));
+      const relations = RELATION_REFS.filter((a) => by.has(a));
+      const mapping = names.length ? SC_NAME : relations.length ? SC_RELATION : BEST_PRACTICE;
+      const severity: Severity = mapping === BEST_PRACTICE ? 'minor' : this.defaultSeverity;
+      const attrs = [...names, ...relations].map((a) => (a === 'for' ? 'label for' : a));
+
       issues.push({
         ruleId: this.id,
         title: this.title,
-        severity: this.defaultSeverity,
-        wcagCriterion: this.wcagCriterion,
-        wcagLevel: this.wcagLevel,
+        severity,
+        wcagCriterion: mapping.criterion,
+        wcagLevel: mapping.level,
         profiles: this.profiles,
-        impact: `The id "${id}" appears ${count} times. ARIA and label associations point at only the first one, so some controls lose their names.`,
+        impact: attrs.length
+          ? `The id "${id}" appears ${count} times and is referenced by ${attrs.join(', ')}. A reference reaches only the first element with that id, so the others can lose their ${names.length ? 'name' : 'relationship'} or get the wrong one.`
+          : `The id "${id}" appears ${count} times. Nothing on the page refers to it, so this is not a WCAG failure on its own, but a label, ARIA reference or "#${id}" link added later would reach only the first one.`,
         selector: `[id="${id}"]`,
-        snippet: `id="${id}" (\u00d7${count})`,
+        snippet: `id="${id}" (×${count})`,
         suggestedFix: `Make every id unique. Rename the duplicate "${id}" values, e.g. "${id}-1", "${id}-2".`,
       });
     }
     return issues;
   },
 };
+
+/** Map each referenced id to the attributes that reference it. */
+function collectReferences(doc: Document): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const attrs = [...NAME_REFS, ...RELATION_REFS];
+  const selector = attrs.map((a) => `[${a}]`).join(',');
+  for (const el of Array.from(doc.querySelectorAll(selector))) {
+    for (const attr of attrs) {
+      const value = el.getAttribute(attr);
+      if (!value) continue;
+      // `for` names a control only on <label>; `list` is a reference only on <input>.
+      const tag = el.tagName.toLowerCase();
+      if (attr === 'for' && tag !== 'label') continue;
+      if (attr === 'list' && tag !== 'input') continue;
+      for (const token of value.trim().split(/\s+/)) {
+        if (!out.has(token)) out.set(token, new Set());
+        out.get(token)!.add(attr);
+      }
+    }
+  }
+  return out;
+}

@@ -28,12 +28,17 @@ export const linkTextRule: Rule = {
     const issues: Issue[] = [];
     for (const a of Array.from(doc.querySelectorAll('a[href]'))) {
       if (isHiddenFromA11y(a)) continue;
+      // The name includes the alt text of images inside the link, so a logo
+      // link with <img alt="Home"> has a name; one whose image has empty or
+      // missing alt does not.
       const name = accessibleName(a, doc).toLowerCase();
 
       if (!name) {
         issues.push(
           this.makeIssue(
-            'This link has no text at all, so a screen reader announces only its URL or "link".',
+            a.querySelector('img')
+              ? 'This link has no text, and the image inside it has no alt text, so a screen reader announces only its URL or "link".'
+              : 'This link has no text at all, so a screen reader announces only its URL or "link".',
             a,
             'critical',
           ),
@@ -65,7 +70,7 @@ export const linkTextRule: Rule = {
       selector: describeElement(el),
       snippet: snippetOf(el),
       suggestedFix:
-        'Write link text that describes the destination, e.g. "Download the syllabus (PDF)" instead of "click here". For icon-only links add aria-label.',
+        'Write link text that describes the destination, e.g. "Download the syllabus (PDF)" instead of "click here". For an image link, give the image alt text that names the destination; for icon-only links add aria-label.',
     };
   },
 } as Rule & { makeIssue(impact: string, el: Element, severity: Issue['severity']): Issue };

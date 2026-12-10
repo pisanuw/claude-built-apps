@@ -46,6 +46,25 @@ describe('IssueCard', () => {
     expect(screen.getByText(/1.1.1 Non-text Content/)).toBeInTheDocument();
     expect(screen.getByText('Serious')).toBeInTheDocument();
     expect(screen.getByText(/Add a descriptive alt attribute/)).toBeInTheDocument();
+    expect(screen.getByText(/\(Level A\)/)).toBeInTheDocument();
+  });
+
+  it('shows a best-practice finding without a WCAG level', () => {
+    render(
+      <IssueCard
+        issue={{
+          ...sampleIssue,
+          ruleId: 'duplicate-id',
+          title: 'Duplicate id attribute',
+          severity: 'minor',
+          wcagCriterion: 'Best practice (not a WCAG failure on its own)',
+          wcagLevel: 'best-practice',
+        }}
+      />,
+    );
+    expect(screen.getByText('Best practice (not a WCAG failure on its own)')).toBeInTheDocument();
+    expect(screen.queryByText(/WCAG Best practice/)).toBeNull();
+    expect(screen.queryByText(/Level/)).toBeNull();
   });
 });
 

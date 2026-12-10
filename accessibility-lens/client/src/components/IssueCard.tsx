@@ -18,8 +18,14 @@ export function IssueCard({ issue }: IssueCardProps): JSX.Element {
       </header>
 
       <p className="mb-3 text-sm text-muted">
-        <span className="font-semibold text-ink">WCAG {issue.wcagCriterion}</span> (Level{' '}
-        {issue.wcagLevel})
+        {issue.wcagLevel === 'best-practice' ? (
+          <span className="font-semibold text-ink">{issue.wcagCriterion}</span>
+        ) : (
+          <>
+            <span className="font-semibold text-ink">WCAG {issue.wcagCriterion}</span> (Level{' '}
+            {issue.wcagLevel})
+          </>
+        )}
       </p>
 
       <p className="mb-4 text-ink">{issue.impact}</p>
