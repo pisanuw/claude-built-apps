@@ -159,6 +159,10 @@ describe('alert and digest emails', () => {
     expect(m.text).not.toMatch(/SPF passed/);
     expect(m.text).toMatch(/You get this because you turned on alerts for Juniper Stitch <b> in Delivery Canary/);
     expect(m.html).toContain('Juniper Stitch &lt;b&gt;');
+    // The footer links the HintWise site itself; studio.hintwise.org only redirects there now.
+    expect(m.text).toContain('More apps: https://hintwise.org');
+    expect(m.html).toContain('More apps: <a href="https://hintwise.org">hintwise.org</a>');
+    expect(`${m.text}${m.html}`).not.toContain('studio.hintwise.org');
     expect(m.html).not.toContain('<b>:');
     for (const kind of ['failed-check', 'no-email', 'not-placed', 'cannot-run'] as const) {
       const x = alertMail({ to: 'a@b.example', shopName: '', kind, orderName: '', product: '', detail: 'Shopify said no.', findings: [], unsubscribeUrl: 'https://u' });
@@ -182,6 +186,9 @@ describe('alert and digest emails', () => {
     expect(bad.text).toMatch(/2 canaries: 1 in Spam, 1 with no email; median arrival 1 min; 1 check \(1 failed\)\./);
     expect(bad.text).toMatch(/did not reach the inbox/);
     expect(bad.html).toContain('weekly digest');
+    expect(bad.text).toContain('More apps: https://hintwise.org');
+    expect(bad.html).toContain('<a href="https://hintwise.org">hintwise.org</a>');
+    expect(`${bad.text}${bad.html}`).not.toContain('studio.hintwise.org');
   });
   it('helpers clean names and escape HTML', () => {
     expect(line(' a\u0000b\n\tc  ', 4)).toBe('a b ');

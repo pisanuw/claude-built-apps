@@ -42,14 +42,14 @@ function footer(shopName: string, why: string, unsub: string): { text: string; h
     `${why} for ${shopName} in Delivery Canary (${APP_URL}).`,
     `Stop these emails for ${shopName}: ${unsub}`,
     `Questions? ${REPLY_TO} (or just reply).`,
-    'HintWise builds tools for small businesses, startups and educators. More apps: https://studio.hintwise.org',
+    'HintWise builds tools for small businesses, startups and educators. More apps: https://hintwise.org',
   ].join('\n');
   const html =
     `<hr style="border:0;border-top:1px solid #ddd;margin:24px 0 12px">` +
     `<p style="color:#555;font-size:13px;line-height:1.5">${esc(why)} for ${esc(shopName)} in <a href="${APP_URL}">Delivery Canary</a>.<br>` +
     `<a href="${esc(unsub)}">Stop these emails for ${esc(shopName)}</a><br>` +
     `Questions? <a href="mailto:${REPLY_TO}">${REPLY_TO}</a> (or just reply).<br>` +
-    `HintWise builds tools for small businesses, startups and educators. More apps: <a href="https://studio.hintwise.org">studio.hintwise.org</a></p>`;
+    `HintWise builds tools for small businesses, startups and educators. More apps: <a href="https://hintwise.org">hintwise.org</a></p>`;
   return { text, html };
 }
 

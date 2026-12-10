@@ -72,6 +72,42 @@ describe('evaluate', () => {
     expect(a({ dmarc: { method: 'dmarc', result: 'temperror', domain: 'x' } })).toContain('dmarc-other');
     expect(a({ dmarc: null })).not.toContain('dmarc-pass');
   });
+  it('words the DKIM and DMARC findings as the Google sender guidelines do, with the verdicts as before', () => {
+    const run = (auth: Partial<AuthSummary>) => evaluate({ analysis: analysis({ auth: { ...goodAuth, ...auth } }), placement: 'inbox', link: file(), baseline });
+    const find = (auth: Partial<AuthSummary>, id: string) => run(auth).find((x) => x.id === id)!;
+    const rules = "Google's sender guidelines require SPF or DKIM from every sender, and SPF, DKIM and DMARC from anyone sending more than 5,000 messages a day to Gmail accounts.";
+    const advice =
+      "They also recommend SPF, DKIM and DMARC for every sender, and tell a sender who uses an email service to check that the service authenticates their domain's email with SPF and DKIM, so this check counts a missing DKIM signature as a problem.";
+    const noDkim = { dkim: [], signedBy: [] };
+    const bounce = { method: 'spf' as const, result: 'pass', domain: 'bounces.esp.example' };
+    // SPF passed, for the shop's domain or only for the sending service's bounce domain: still a problem, as on main.
+    for (const spf of [goodAuth.spf, bounce, { ...bounce, domain: '' }]) {
+      const x = find({ ...noDkim, spf }, 'dkim-none');
+      expect(x.severity).toBe('fail');
+      expect(x.detail).toBe(`The email carries no DKIM signature. ${rules} ${advice}`);
+    }
+    // SPF did not pass either.
+    for (const spf of [{ method: 'spf' as const, result: 'fail', domain: 'shop.example' }, { method: 'spf' as const, result: 'softfail', domain: 'x' }, null]) {
+      const x = find({ ...noDkim, spf }, 'dkim-none');
+      expect(x.severity).toBe('fail');
+      expect(x.detail).toBe(`The email carries no DKIM signature, and it did not pass SPF either. ${rules} ${advice}`);
+    }
+    // The verdicts main gives these emails (review round 1's probe): every one fails, so a scheduled canary still alerts.
+    const dmarcNone = { method: 'dmarc' as const, result: 'none', domain: 'shop.example' };
+    const dmarcFail = { method: 'dmarc' as const, result: 'fail', domain: 'shop.example' };
+    expect(verdictOf(run({ ...noDkim }))).toBe('fail');
+    expect(verdictOf(run({ ...noDkim, spf: bounce, dmarc: dmarcNone }))).toBe('fail');
+    expect(verdictOf(run({ ...noDkim, spf: bounce, dmarc: dmarcFail }))).toBe('fail');
+    expect(verdictOf(run({ ...noDkim, spf: { method: 'spf', result: 'softfail', domain: 'x' } }))).toBe('fail');
+    expect(run({ ...noDkim }).map((x) => x.detail).join(' ')).not.toMatch(/expects|one of the two/);
+    const dmarc = find({ dmarc: dmarcNone }, 'dmarc-none');
+    expect(dmarc.detail).toBe("shop.example has no DMARC policy. Google's sender guidelines require one from anyone sending more than 5,000 messages a day to Gmail accounts.");
+    expect(dmarc.severity).toBe('warn');
+    expect(verdictOf(run({ dmarc: dmarcNone }))).toBe('warn');
+    // A signed email is unchanged.
+    expect(find({}, 'dkim-pass')).toMatchObject({ severity: 'ok', detail: 'Signed by shop.example.' });
+    expect(verdictOf(run({}))).toBe('pass');
+  });
   it('fails a free-mailbox sender and does not also call it unaligned', () => {
     const out = ids({ analysis: analysis({ from: { name: '', address: 'shop@gmail.com' }, auth: { ...goodAuth, dkim: [{ method: 'dkim', result: 'pass', domain: 'shopifyemail.com' }] } }) });
     expect(out).toContain('from-free-mailbox');
