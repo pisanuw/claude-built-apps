@@ -12,8 +12,13 @@ const AA_LARGE = 3;
 const LARGE_PX = 24;
 const LARGE_BOLD_PX = 18.66;
 
-// Elements a browser renders bold by default.
-const BOLD_TAGS = new Set(['b', 'strong', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'th']);
+// Elements that take their font size (or weight) from their parent unless an
+// inline style, a class or an id says otherwise. Every other element (p, div,
+// td, small, sub, sup, code, font, h1-h6, th...) may get its size or weight
+// from a browser default or a stylesheet the scan cannot read; b and strong
+// keep the size but set their own weight.
+const SIZE_INHERITING = new Set(['span', 'a', 'b', 'strong', 'em', 'i', 'u', 'mark']);
+const WEIGHT_INHERITING = new Set(['span', 'a', 'em', 'i', 'u', 'mark']);
 
 /**
  * WCAG 1.4.3 Contrast (Minimum). Best-effort: we can only see colors set via
@@ -22,11 +27,11 @@ const BOLD_TAGS = new Set(['b', 'strong', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 't
  * find the nearest ancestor inline background to compare against, defaulting
  * to white. See ASSUMPTIONS.md for why this is intentionally limited.
  *
- * The threshold follows the text size when the scan can see it: an inline
- * font-size in px or pt on the element or an ancestor. Large-scale text gets
- * 3:1, other text 4.5:1. When no inline size is set (it comes from a
- * stylesheet or the browser default, which the scan cannot read), 4.5:1
- * applies, and a ratio of 3:1 or more says it passes if the text is large.
+ * The threshold follows the text size only when the scan knows the size of
+ * all the element's text (textSize): large-scale text gets 3:1, other text
+ * 4.5:1. When the size or the weight could come from a stylesheet or a
+ * browser default, which the scan cannot read, 4.5:1 applies, and a ratio of
+ * 3:1 or more says it passes if the text is large (or bold).
  */
 export const contrastRule: Rule = {
   id: 'contrast',
@@ -66,7 +71,9 @@ export const contrastRule: Rule = {
         impact = `Text contrast is about ${shown}:1, below the 4.5:1 minimum. Low-vision and color-blind readers may not be able to read it.`;
         if (ratio >= AA_LARGE) {
           impact +=
-            ' If this text is large (at least 24px, or 18.66px bold), the minimum is 3:1 and it passes; its size is not set inline, so this scan cannot tell.';
+            size === 'unknown-weight'
+              ? ' If this text is bold (headings and table headers are by default), the minimum is 3:1 and it passes; its weight is not set inline, so this scan cannot tell.'
+              : ' If this text is large (at least 24px, or 18.66px bold), the minimum is 3:1 and it passes; its size is not set inline, so this scan cannot tell.';
         }
       }
 
@@ -87,50 +94,108 @@ export const contrastRule: Rule = {
   },
 };
 
-/**
- * Whether the element's text is large-scale, from inline styles only:
- * 'large' or 'normal' when an inline font-size in px or pt is found on the
- * element or an ancestor, 'unknown' otherwise (relative units such as em,
- * rem and %, keywords, and the `font` shorthand count as unknown).
- */
-export function textSize(el: Element): 'large' | 'normal' | 'unknown' {
-  const px = inlineFontSizePx(el);
-  if (px === null) return 'unknown';
-  if (px >= LARGE_PX) return 'large';
-  if (px >= LARGE_BOLD_PX && isBold(el)) return 'large';
-  return 'normal';
+export type TextSize = 'large' | 'normal' | 'unknown-size' | 'unknown-weight';
+
+/** Font size in px (null: unknown) and weight (null: unknown) of a run of text. */
+interface Font {
+  px: number | null;
+  bold: boolean | null;
 }
 
-function inlineFontSizePx(el: Element): number | null {
+/**
+ * Whether all of the element's text is large-scale, from inline styles only.
+ *
+ * - The element's own font: the nearest inline font-size (px or pt) on the
+ *   element or an ancestor, reached only through elements that inherit their
+ *   size (SIZE_INHERITING, with no class or id). The `font` shorthand, a unit
+ *   other than px or pt, or any other element on the way makes the size
+ *   unknown. The weight is found the same way from inline font-weight; a
+ *   weight that comes only from the tag (h1-h6, th, b, strong) is unknown.
+ * - Its text: every text run inside it, except inside descendants that set
+ *   their own inline color (those are checked on their own). A descendant
+ *   with another inline size, or one that may be sized by a stylesheet or a
+ *   default (small, sub, sup, font, code, a class...), changes the answer.
+ *
+ * 'large' only when every run is large; 'normal' when some run is known not
+ * to be; otherwise 'unknown-size' or 'unknown-weight' (the threshold is then
+ * 4.5:1, with a note).
+ */
+export function textSize(el: Element): TextSize {
+  const own: Font = { px: walkUp(el, sizeOf), bold: walkUp(el, weightOf) };
+  const results = new Set<TextSize>();
+  classifyRuns(el, own, results);
+  if (results.size === 0) results.add(classify(own));
+  for (const r of ['normal', 'unknown-size', 'unknown-weight'] as const) if (results.has(r)) return r;
+  return 'large';
+}
+
+function classify(f: Font): TextSize {
+  if (f.px === null) return 'unknown-size';
+  if (f.px >= LARGE_PX) return 'large';
+  if (f.px < LARGE_BOLD_PX) return 'normal';
+  if (f.bold === null) return 'unknown-weight';
+  return f.bold ? 'large' : 'normal';
+}
+
+function classifyRuns(el: Element, font: Font, out: Set<TextSize>): void {
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType === 3 /* TEXT_NODE */) {
+      if ((node.textContent ?? '').trim()) out.add(classify(font));
+      continue;
+    }
+    if (node.nodeType !== 1 /* ELEMENT_NODE */) continue;
+    const child = node as Element;
+    // A descendant with its own colour is not this colour's text (it is
+    // checked as its own element when the colour can be read).
+    if (styleValue(child.getAttribute('style') ?? '', 'color')) continue;
+    const px = sizeOf(child);
+    const bold = weightOf(child);
+    classifyRuns(child, { px: px === INHERIT ? font.px : px, bold: bold === INHERIT ? font.bold : bold }, out);
+  }
+}
+
+const INHERIT = Symbol('inherit');
+type Step<T> = T | null | typeof INHERIT;
+
+/** Walk from the element up while each step says "inherit"; the first other answer wins. */
+function walkUp<T>(el: Element, step: (node: Element) => Step<T>): T | null {
   for (let node: Element | null = el; node; node = node.parentElement) {
-    const raw = styleValue(node.getAttribute('style') ?? '', 'font-size');
-    if (!raw) continue;
+    const r = step(node);
+    if (r !== INHERIT) return r;
+  }
+  return null;
+}
+
+function inherits(node: Element, tags: Set<string>): boolean {
+  return tags.has(node.tagName.toLowerCase()) && !node.hasAttribute('class') && !node.hasAttribute('id');
+}
+
+/** This element's font size in px, null when unknown, INHERIT when it takes its parent's. */
+function sizeOf(node: Element): Step<number> {
+  const style = node.getAttribute('style') ?? '';
+  if (styleValue(style, 'font')) return null; // the shorthand: not parsed
+  const raw = styleValue(style, 'font-size');
+  if (raw) {
     const m = clean(raw).match(/^(\d+(?:\.\d+)?|\.\d+)(px|pt)$/);
     if (!m) return null; // set, but in a unit we cannot resolve
     const value = Number(m[1]);
     return m[2] === 'pt' ? (value * 4) / 3 : value;
   }
-  return null;
+  return inherits(node, SIZE_INHERITING) ? INHERIT : null;
 }
 
-/**
- * Bold when the nearest inline font-weight says so (700 or more, bold,
- * bolder); with no inline font-weight, when the element or an ancestor is a
- * tag browsers render bold by default (b, strong, h1-h6, th).
- */
-function isBold(el: Element): boolean {
-  for (let node: Element | null = el; node; node = node.parentElement) {
-    const raw = styleValue(node.getAttribute('style') ?? '', 'font-weight');
-    if (!raw) continue;
+/** This element's boldness, null when unknown, INHERIT when it takes its parent's. */
+function weightOf(node: Element): Step<boolean> {
+  const style = node.getAttribute('style') ?? '';
+  if (styleValue(style, 'font')) return null;
+  const raw = styleValue(style, 'font-weight');
+  if (raw) {
     const w = clean(raw);
     if (w === 'bold' || w === 'bolder') return true;
     const n = Number(w);
     return Number.isFinite(n) && n >= 700;
   }
-  for (let node: Element | null = el; node; node = node.parentElement) {
-    if (BOLD_TAGS.has(node.tagName.toLowerCase())) return true;
-  }
-  return false;
+  return inherits(node, WEIGHT_INHERITING) ? INHERIT : null;
 }
 
 /** A declaration value, lowercased, without `!important`. */

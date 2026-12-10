@@ -1,6 +1,7 @@
 /**
  * Small DOM helpers shared across rules. Pure functions over DOM nodes.
  */
+import { styleValue } from './color.js';
 
 const SNIPPET_MAX = 160;
 
@@ -32,26 +33,77 @@ export function visibleText(el: Element): string {
 
 /**
  * The name an element gets from its content (accname "name from content"):
- * its text, with each descendant image contributing its alt text. So a link
- * that wraps `<img alt="Home">` is named "Home". An image with empty or
- * missing alt contributes nothing.
+ * its text, with each descendant image contributing its own name (aria-
+ * labelledby, aria-label, alt, an svg's <title>, then title). So a link that
+ * wraps `<img alt="Home">` is named "Home". Content that is hidden from
+ * assistive technology gives no name: an aria-hidden or `hidden` subtree, an
+ * inline display:none or visibility:hidden, and a decorative image (role
+ * presentation or none). An image with empty or missing alt gives nothing.
  */
-export function nameFromContent(el: Element): string {
-  return collectContent(el).replace(/\s+/g, ' ').trim();
+export function nameFromContent(el: Element, doc: Document = el.ownerDocument): string {
+  return collectContent(el, doc).replace(/\s+/g, ' ').trim();
 }
 
-function collectContent(el: Element): string {
+/** True when an element and its subtree are left out of an accessible name. */
+export function isExcludedFromName(el: Element): boolean {
+  if (el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('hidden')) return true;
+  const style = el.getAttribute('style') ?? '';
+  const display = styleValue(style, 'display')?.toLowerCase();
+  const visibility = styleValue(style, 'visibility')?.toLowerCase();
+  return /^none\b/.test(display ?? '') || /^(hidden|collapse)\b/.test(visibility ?? '');
+}
+
+function isImage(el: Element): boolean {
+  return el.tagName.toLowerCase() === 'img' || el.getAttribute('role') === 'img';
+}
+
+/** The name of an image (img, or any element with role="img"), or '' when it has none. */
+function imageName(el: Element, doc: Document): string {
+  const role = el.getAttribute('role');
+  if (role === 'presentation' || role === 'none') return '';
+  const byRef = referencedText(el, doc);
+  if (byRef) return byRef;
+  const ariaLabel = el.getAttribute('aria-label')?.trim();
+  if (ariaLabel) return ariaLabel;
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'img') {
+    const alt = el.getAttribute('alt')?.trim();
+    if (alt) return alt;
+  }
+  if (tag === 'svg') {
+    const title = Array.from(el.children).find((c) => c.tagName.toLowerCase() === 'title');
+    const text = title?.textContent?.replace(/\s+/g, ' ').trim();
+    if (text) return text;
+  }
+  return el.getAttribute('title')?.trim() ?? '';
+}
+
+/** Text of the elements an aria-labelledby attribute points at. */
+function referencedText(el: Element, doc: Document): string {
+  const labelledBy = el.getAttribute('aria-labelledby');
+  if (!labelledBy) return '';
+  return labelledBy
+    .split(/\s+/)
+    .map((id) => doc.getElementById(id)?.textContent ?? '')
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function collectContent(el: Element, doc: Document): string {
   let text = '';
   for (const node of Array.from(el.childNodes)) {
     if (node.nodeType === 3 /* TEXT_NODE */) {
       text += node.textContent ?? '';
     } else if (node.nodeType === 1 /* ELEMENT_NODE */) {
       const child = node as Element;
-      if (child.tagName.toLowerCase() === 'img') {
-        const alt = child.getAttribute('alt')?.trim();
-        if (alt) text += ` ${alt} `;
+      if (isExcludedFromName(child)) continue;
+      if (isImage(child)) {
+        // An image's children are not read; it contributes its own name.
+        const name = imageName(child, doc);
+        if (name) text += ` ${name} `;
       } else {
-        text += collectContent(child);
+        text += collectContent(child, doc);
       }
     }
   }
@@ -67,16 +119,8 @@ export function accessibleName(el: Element, doc: Document): string {
   const ariaLabel = el.getAttribute('aria-label');
   if (ariaLabel && ariaLabel.trim()) return ariaLabel.trim();
 
-  const labelledBy = el.getAttribute('aria-labelledby');
-  if (labelledBy) {
-    const text = labelledBy
-      .split(/\s+/)
-      .map((id) => doc.getElementById(id)?.textContent ?? '')
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (text) return text;
-  }
+  const byRef = referencedText(el, doc);
+  if (byRef) return byRef;
 
   const alt = el.getAttribute('alt');
   if (alt !== null && alt.trim()) return alt.trim();
@@ -84,7 +128,7 @@ export function accessibleName(el: Element, doc: Document): string {
   const title = el.getAttribute('title');
   if (title && title.trim()) return title.trim();
 
-  return nameFromContent(el);
+  return nameFromContent(el, doc);
 }
 
 /** True when an element is explicitly hidden from the accessibility tree. */

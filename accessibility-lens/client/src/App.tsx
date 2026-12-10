@@ -43,7 +43,7 @@ export function App(): JSX.Element {
             <hw-theme-toggle />
           </div>
           <h1 className="font-display text-4xl font-bold leading-tight text-ink sm:text-5xl">
-            See your page through four kinds of eyes.
+            Check your page for four kinds of users.
           </h1>
           <p className="mt-4 max-w-2xl text-lg text-muted">
             Paste a public URL. We check the markup, sort the issues by who they affect (low vision,

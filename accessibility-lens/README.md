@@ -1,10 +1,10 @@
 # Accessibility Lens
 
-**Live:** [accessibility-lens.hintwise.org](https://accessibility-lens.hintwise.org) | TypeScript monorepo | 156 tests | MIT
+**Live:** [accessibility-lens.hintwise.org](https://accessibility-lens.hintwise.org) | TypeScript monorepo | 181 tests | MIT
 
 ![Scanning the W3C's deliberately inaccessible demo page gives a score of 0, then the profile tabs show that page as a screen reader's linear stream, and the low-vision and color-blindness demonstrations: blurred sample text and a deuteranopia filter on sample status colors](demo.gif)
 
-**See your page through four kinds of eyes.** Paste a public URL and Accessibility
+**Check your page for four kinds of users.** Paste a public URL and Accessibility
 Lens fetches the markup, runs a deterministic subset of WCAG 2.1 checks, and sorts
 the issues by who they affect: users with **low vision**, **color blindness**,
 **keyboard-only navigation**, and **screen readers**, with a concrete suggested fix
@@ -44,13 +44,21 @@ Eleven high-signal rules, each mapped to the disability profiles it affects:
 
 How three of the rules decide:
 
-- **Link text** counts the alt text of an image inside the link, so a logo link
-  with `<img alt="Home">` has a name. An image link whose image has empty or
-  missing alt is still flagged.
+- **Link text** counts the name of an image inside the link (its alt text, or
+  its `aria-label`, `aria-labelledby` or `title`), so a logo link with
+  `<img alt="Home">` has a name. Content hidden from screen readers gives no
+  name: an image or text that is `aria-hidden`, `hidden`, `display:none` or
+  `visibility:hidden`, and an image with `role="presentation"`. An image link
+  whose image has empty or missing alt is still flagged.
 - **Contrast** uses 3:1 for large-scale text (at least 24px, or 18.66px bold) and
-  4.5:1 for other text, as WCAG 1.4.3 does. It knows the size only when an inline
-  `font-size` in px or pt is set on the element or an ancestor; otherwise it uses
-  4.5:1 and says that the text passes if it is large and the ratio is 3:1 or more.
+  4.5:1 for other text, as WCAG 1.4.3 does. It gives 3:1 only when it knows the
+  size of all the element's text from inline styles: a `font-size` in px or pt on
+  the element, or on an ancestor reached through plain `span`, `a`, `b`,
+  `strong`, `em`, `i`, `u` or `mark` elements with no class or id. A size or weight that a stylesheet or a
+  browser default could set (a class, `small`, `sub`, `code`, a heading's or a
+  `strong`'s own weight, the `font` shorthand, em or rem units) counts as unknown:
+  then it uses 4.5:1 and says the text passes if it is large (or bold) and the
+  ratio is 3:1 or more.
 - **Duplicate ids** are not reported under 4.1.1 Parsing. WCAG 2.2 removed that
   criterion, and the current WCAG 2.1 text says it "should be considered as always
   satisfied for any content using HTML or XML", with wrong names or states caused
@@ -157,7 +165,7 @@ npm test            # Vitest, both workspaces
 npm run coverage    # with coverage thresholds enforced
 ```
 
-Current state: **156 tests passing** (server 130, client 26). Server coverage ~97%
+Current state: **181 tests passing** (server 155, client 26). Server coverage ~97%
 (threshold 85%), client ~96% (threshold 70%). CI runs lint, typecheck, coverage, and build on every push
 via the repo-root [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 

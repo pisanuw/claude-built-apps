@@ -138,6 +138,23 @@ describe('buildReadingOrder', () => {
     expect(buildReadingOrder(d)).toEqual([{ role: 'text', text: 'Call us today' }]);
   });
 
+  // RAL.1-6: something not announced does not split the sentence.
+  it('does not split a paragraph at a decorative image or a hidden input', () => {
+    const d = new JSDOM(
+      '<body><p>One <img src="x" alt=""> two</p><p>Name <input type="hidden" name="t"> please</p></body>',
+    ).window.document;
+    expect(buildReadingOrder(d)).toEqual([
+      { role: 'text', text: 'One two' },
+      { role: 'text', text: 'Name please' },
+    ]);
+  });
+
+  it('shows a link with only a hidden image as an empty link', () => {
+    const d = new JSDOM('<body><a href="/"><img src="l.png" alt="Home" aria-hidden="true"></a></body>')
+      .window.document;
+    expect(buildReadingOrder(d)).toEqual([{ role: 'link', text: '(empty link)' }]);
+  });
+
   it('names a link from the alt text of its image', () => {
     const d = new JSDOM('<body><a href="/"><img src="l.png" alt="Home"></a></body>').window.document;
     expect(buildReadingOrder(d)).toEqual([{ role: 'link', text: 'Home' }]);
@@ -168,6 +185,11 @@ describe('dom helpers', () => {
 
   it('accessibleName includes the alt text of images inside, with the text around them', () => {
     const d = new JSDOM('<a href="/">Go <img alt="home"> now<img alt=""><img></a>').window.document;
+    expect(accessibleName(d.querySelector('a')!, d)).toBe('Go home now');
+  });
+
+  it('accessibleName puts spaces around an image name between words (RAL.1-7)', () => {
+    const d = new JSDOM('<a href="/">Go<img alt="home">now</a>').window.document;
     expect(accessibleName(d.querySelector('a')!, d)).toBe('Go home now');
   });
 

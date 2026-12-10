@@ -54,6 +54,7 @@ export const duplicateIdRule: Rule = {
     }
 
     const refs = collectReferences(doc);
+    const fragments = fragmentTargets(doc);
     const issues: Issue[] = [];
     for (const [id, count] of seen) {
       if (count < 2) continue;
@@ -73,7 +74,9 @@ export const duplicateIdRule: Rule = {
         profiles: this.profiles,
         impact: attrs.length
           ? `The id "${id}" appears ${count} times and is referenced by ${attrs.join(', ')}. A reference reaches only the first element with that id, so the others can lose their ${names.length ? 'name' : 'relationship'} or get the wrong one.`
-          : `The id "${id}" appears ${count} times. Nothing on the page refers to it, so this is not a WCAG failure on its own, but a label, ARIA reference or "#${id}" link added later would reach only the first one.`,
+          : fragments.has(id)
+            ? `The id "${id}" appears ${count} times. No label or ARIA reference points at it, so this is not a WCAG failure on its own, but the link to "#${id}" on this page reaches only the first one.`
+            : `The id "${id}" appears ${count} times. Nothing on the page refers to it, so this is not a WCAG failure on its own, but a label, ARIA reference or "#${id}" link added later would reach only the first one.`,
         selector: `[id="${id}"]`,
         snippet: `id="${id}" (×${count})`,
         suggestedFix: `Make every id unique. Rename the duplicate "${id}" values, e.g. "${id}-1", "${id}-2".`,
@@ -100,6 +103,24 @@ function collectReferences(doc: Document): Map<string, Set<string>> {
         if (!out.has(token)) out.set(token, new Set());
         out.get(token)!.add(attr);
       }
+    }
+  }
+  return out;
+}
+
+/**
+ * Ids that a link on the page points at with "#id". Only for the message: a
+ * fragment link does not make a duplicate id a WCAG failure (D-6).
+ */
+function fragmentTargets(doc: Document): Set<string> {
+  const out = new Set<string>();
+  for (const el of Array.from(doc.querySelectorAll('a[href^="#"], area[href^="#"]'))) {
+    const raw = (el.getAttribute('href') ?? '').slice(1);
+    if (!raw) continue;
+    try {
+      out.add(decodeURIComponent(raw));
+    } catch {
+      out.add(raw);
     }
   }
   return out;

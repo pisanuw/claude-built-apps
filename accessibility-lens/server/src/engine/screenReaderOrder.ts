@@ -123,8 +123,14 @@ function readInline(
     // removes a wrapper's role, so its text is still read.
     if (child.getAttribute('aria-hidden') === 'true' || child.hasAttribute('hidden')) continue;
     if (isAnnouncedInline(child)) {
-      flushText(out, pending);
-      visit(child, doc, out);
+      // Split the text only when the element is announced: a decorative
+      // image or a hidden input is not, and the sentence reads on.
+      const items: ReadingOrderNode[] = [];
+      visit(child, doc, items);
+      if (items.length) {
+        flushText(out, pending);
+        out.push(...items);
+      }
       continue;
     }
     readInline(child, doc, out, pending);
