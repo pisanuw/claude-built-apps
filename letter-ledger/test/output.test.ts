@@ -128,7 +128,7 @@ describe('fact outline', () => {
     l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: '', role: '' }] });
     const out = factOutline(l, 'req1', { today: TODAY });
     // The grade comes from the student's request, so it is marked as theirs (review RLL.1-2).
-    expect(out).toContain('- CS 143 Data Structures, Fall 2025, grade A- (Ada\'s report)\n');
+    expect(out).toContain('- CS 143, Fall 2025, grade A- (Ada\'s report)\n');
   });
 
   it('a grade reported as a student is not put on a course the roster lists as TA', async () => {
@@ -141,6 +141,22 @@ describe('fact outline', () => {
     expect(known).toMatch(/\bA\b/); // and the student's report is still there
     expect(known).toContain('- CS 143, Fall 2025, as TA\n');
     expect(known).toContain("- CS 143 Data Structures, Fall 2025, grade A (from Ada's request; your roster says TA)\n");
+  });
+
+  it("keeps the roster's name on a roster line and in the opening: a title from the request is the student's word", async () => {
+    // Review RLL.3-1, its failing test.
+    const p = await packet({ courses: [{ code: 'CS 143', title: 'Honors Data Structures', term: 'Fall 2025', grade: 'B+', role: 'student' }] });
+    let l = addPacket(emptyLedger(), p, TODAY).ledger;
+    const sid = l.requests[0]!.studentId;
+    l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: 'B+', role: 'student' }] });
+    let out = factOutline(l, 'req1', { today: TODAY });
+    expect(out).toContain('- CS 143, Fall 2025, grade B+\n'); // the roster's line, as main printed it
+    expect(out).not.toContain('Honors'); // the student's title is nowhere unmarked
+    // The roster lists the course in another role: the student's line is marked, and the opening names the roster's course.
+    l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: '', role: 'TA' }] });
+    out = factOutline(l, 'req1', { today: TODAY });
+    expect(out).toContain("- CS 143 Honors Data Structures, Fall 2025, grade B+ (from Ada's request; your roster says TA)\n");
+    expect(out).toContain('you have known Ada (CS 143).');
   });
 
   it("marks a course line the roster does not list as the student's, with what the roster says", async () => {
@@ -173,7 +189,7 @@ describe('fact outline', () => {
     expect(out).not.toContain('grade A');
   });
 
-  it('names each course once in the opening paragraph, with its fullest name', async () => {
+  it("names each course once in the opening paragraph: the roster's name, else the fullest", async () => {
     // Review RLL.2-4: the roster's TA row and the request's student row are one course.
     const p = await packet({
       courses: [
@@ -183,7 +199,8 @@ describe('fact outline', () => {
     });
     let l = addPacket(emptyLedger(), p, TODAY).ledger;
     l = updateStudent(l, l.requests[0]!.studentId, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: '', role: 'TA' }, { code: 'CS 142', title: '', term: 'Spring 2025', grade: 'B', role: '' }] });
-    expect(factOutline(l, 'req1', { today: TODAY })).toContain('you have known Ada (CS 142, CS 143 Data Structures).');
+    // The roster lists CS 143, so the opening names it as the roster does (review RLL.3-1).
+    expect(factOutline(l, 'req1', { today: TODAY })).toContain('you have known Ada (CS 142, CS 143).');
   });
 
   it('keeps each role on its own line: a grader row, and a TA claim on a student row', async () => {
@@ -206,7 +223,7 @@ describe('fact outline', () => {
     let l = addPacket(emptyLedger(), await packet({ courses: [{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A-', role: 'student' }] }), TODAY).ledger;
     l = addPacket(l, await packet({ id: 'req2', createdAt: '2026-10-23T09:00:00.000Z', courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: 'B+', role: 'student' }] }), TODAY).ledger;
     l = updateStudent(l, l.requests[0]!.studentId, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: '', role: 'student' }] });
-    expect(factOutline(l, 'req1', { today: TODAY })).toContain("- CS 143 Data Structures, Fall 2025, grade A- (Ada's report; also reported B+)\n");
+    expect(factOutline(l, 'req1', { today: TODAY })).toContain("- CS 143, Fall 2025, grade A- (Ada's report; also reported B+)\n");
   });
 
   it('leads with the grade of the request the outline is for', async () => {
@@ -222,10 +239,10 @@ describe('fact outline', () => {
     let l = addPacket(emptyLedger(), p, TODAY).ledger;
     const sid = l.requests[0]!.studentId;
     l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: 'B+', role: 'student' }] });
-    expect(factOutline(l, 'req1', { today: TODAY })).toContain('- CS 143 Data Structures, Fall 2025, grade B+ (Ada reported A-)\n');
+    expect(factOutline(l, 'req1', { today: TODAY })).toContain('- CS 143, Fall 2025, grade B+ (Ada reported A-)\n');
     // The same grade written another way is not a second grade.
     l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: 'a-', role: '' }] });
-    expect(factOutline(l, 'req1', { today: TODAY })).toContain('- CS 143 Data Structures, Fall 2025, grade a-\n');
+    expect(factOutline(l, 'req1', { today: TODAY })).toContain('- CS 143, Fall 2025, grade a-\n');
   });
 
   it('keeps the grades it showed before: roster only, request only (marked), both the same', async () => {
@@ -247,7 +264,7 @@ describe('fact outline', () => {
     let l = addPacket(emptyLedger(), { ...base, release }, TODAY).ledger;
     l = updateStudent(l, l.requests[0]!.studentId, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: 'B+', role: '' }] });
     const out = factOutline(l, 'req1', { today: TODAY });
-    expect(out).toContain('- CS 143 Data Structures, Fall 2025\n');
+    expect(out).toContain('- CS 143, Fall 2025\n');
     expect(out).not.toMatch(/A-|B\+/);
   });
 

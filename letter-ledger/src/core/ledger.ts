@@ -142,8 +142,10 @@ export const courseTermKey = (c: CourseTaken) => `${courseKey(c)}|${key(c.term)}
  * a row of another role.
  *
  * The roster (the professor's own record) comes first and wins a field it
- * fills in; a field it leaves empty, such as a missing grade, is taken from
- * the student's requests, so nothing the student reported is lost. Requests
+ * fills in. A roster entry keeps the roster's code and title: a name from a
+ * request is the student's word, never put on the professor's line. A grade
+ * the roster leaves empty is taken from the student's requests, so nothing the
+ * student reported is lost (the outline marks it as theirs). Requests
  * are read with `leadRequestId` first (the one a letter is being written for),
  * then the others newest first. A request grade that differs from the one
  * shown is kept in `otherGrades` for the professor to check.
@@ -168,8 +170,11 @@ export function coursesFor(l: Ledger, studentId: string, leadRequestId?: string)
       seen.set(k, { ...c, gradeFrom: c.grade.trim() ? from : '', onRoster: from === 'roster', otherGrades: [] });
       continue;
     }
-    if (!m.code.trim()) m.code = c.code;
-    if (!m.title.trim()) m.title = c.title;
+    // A roster line keeps the roster's name: a code or title from a request is the student's word.
+    if (!(m.onRoster && from === 'request')) {
+      if (!m.code.trim()) m.code = c.code;
+      if (!m.title.trim()) m.title = c.title;
+    }
     if (!m.role.trim()) m.role = c.role;
     const g = c.grade.trim();
     if (!g) continue;

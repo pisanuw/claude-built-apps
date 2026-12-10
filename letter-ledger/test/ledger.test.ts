@@ -106,12 +106,13 @@ describe('courses', () => {
     expect(coursesFor(l, 'nobody')).toEqual([]);
   });
 
-  it('fills what the roster leaves empty from the requests, and keeps different reported grades', async () => {
+  it("fills the grade the roster leaves empty from the requests, keeps the roster's name, and keeps different reported grades", async () => {
     let l = addPacket(emptyLedger(), await packet({ courses: [{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A-', role: 'student' }] }), TODAY).ledger;
     const sid = l.requests[0]!.studentId;
     l = updateStudent(l, sid, { courses: [{ code: 'cs 143', title: '', term: 'fall 2025', grade: '', role: '' }] });
     const before = JSON.stringify(l);
-    expect(coursesFor(l, sid)).toEqual([{ code: 'cs 143', title: 'Data Structures', term: 'fall 2025', grade: 'A-', role: 'student', gradeFrom: 'request', onRoster: true, otherGrades: [] }]);
+    // The roster's name is kept: a title from the request is the student's word (review RLL.3-1).
+    expect(coursesFor(l, sid)).toEqual([{ code: 'cs 143', title: '', term: 'fall 2025', grade: 'A-', role: 'student', gradeFrom: 'request', onRoster: true, otherGrades: [] }]);
     expect(JSON.stringify(l)).toBe(before); // the ledger itself is not changed
     l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: 'DS', term: 'Fall 2025', grade: 'B+', role: 'student' }] });
     expect(coursesFor(l, sid)[0]).toMatchObject({ title: 'DS', grade: 'B+', role: 'student', gradeFrom: 'roster', onRoster: true, otherGrades: ['A-'] });

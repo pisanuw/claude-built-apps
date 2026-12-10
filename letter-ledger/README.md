@@ -53,8 +53,10 @@ Built from idea 2026-10-22 n3 in
    serves several), and a "before you write" checklist of gaps. Grades are
    left out when the release does not cover them. A course on your roster
    and in the student's request, in the same role, appears once: your
-   roster's details win, and what it leaves empty (often the grade) comes
-   from the request, marked as the student's ("grade A- (Sam's report)").
+   roster's details win and the line keeps your roster's course name; a
+   grade your roster leaves empty comes from the request, marked as the
+   student's ("grade A- (Sam's report)"). The opening paragraph names each
+   course once, by your roster's name when your roster lists it.
    When the student reported a different grade, the outline shows it beside
    yours ("grade B+ (Sam reported A-)"); with several requests, the one the
    letter is for leads, then the newest. A row in another role (your roster

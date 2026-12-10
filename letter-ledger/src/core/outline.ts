@@ -134,12 +134,13 @@ export function factOutline(l: Ledger, requestId: string, opts: OutlineOptions):
 
   const academic = notes.filter((n) => ACADEMIC.includes(n.tag)).slice(-3);
   const beyond = notes.filter((n) => BEYOND.includes(n.tag)).slice(-3);
-  const named = new Map<string, string>(); // one name per course, the fullest one given
+  const named = new Map<string, { label: string; onRoster: boolean }>(); // one name per course: the roster's when it lists the course, else the fullest
   for (const c of courses) {
     const label = [c.code, c.title].filter(Boolean).join(' ');
-    if (label.length > (named.get(courseKey(c))?.length ?? -1)) named.set(courseKey(c), label);
+    const had = named.get(courseKey(c));
+    if (!had || (c.onRoster && !had.onRoster) || (c.onRoster === had.onRoster && label.length > had.label.length)) named.set(courseKey(c), { label, onRoster: c.onRoster });
   }
-  const courseList = [...named.values()].filter(Boolean);
+  const courseList = [...named.values()].map((n) => n.label).filter(Boolean);
   out.push('## Suggested structure', '');
   if (programs.length > 1) out.push(`One letter for ${programs.length} programs: keep paragraphs 1-3 and 5 the same and rewrite paragraph 4 for each program.`, '');
   out.push(`1. **Opening.** Who you are, which program${programs.length === 1 ? '' : 's'} this supports, and how long and in what role you have known ${md(first)}${courseList.length ? ` (${courseList.map(md).join(', ')})` : ''}.`);
