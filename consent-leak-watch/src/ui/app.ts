@@ -154,7 +154,7 @@ function howTo(): HTMLElement {
         h('li', {}, 'Open a new private (Incognito) window, so no old cookies get in the way.'),
         h('li', {}, 'Press F12 (Mac: Cmd+Option+I) and open the Network tab. Tick “Preserve log”.'),
         h('li', {}, 'One time only: click the gear in DevTools, and under Network tick “Allow to generate HAR with sensitive data”. Without it Chrome leaves the cookies out.'),
-        h('li', {}, h('strong', {}, 'Recording 1: '), 'type your shop address and load it. Do not touch the cookie banner. Open a product page and one other page. Then right-click the request list and choose “Save all as HAR (with sensitive data)” (older Chrome: “Save all as HAR with content”).'),
+        h('li', {}, h('strong', {}, 'Recording 1: '), 'type your shop address and load it. Do not touch the cookie banner. Open a product page and one other page. Then, in the Network panel’s top bar, click the Export HAR button (the down arrow) and choose “Export HAR (with sensitive data)…” (older Chrome: right-click the request list, “Save all as HAR with content”).'),
         h('li', {}, h('strong', {}, 'Recording 2: '), 'close the window, open a fresh private window and DevTools again, load your shop, click ', h('em', {}, 'Reject all'), ' (or Deny), then open a product page and one other page. Save as HAR again.'),
         h('li', {}, 'Drop both files below. Firefox works too (Network tab, gear, “Save All As HAR”), but it does not record which script made each request, so fewer leaks can be traced to a plugin.'),
       ),
@@ -169,7 +169,13 @@ function summaryBar(reports: ScanReport[]): HTMLElement {
     { class: 'summary' },
     ...reports.map((r) => {
       const n = leakCount(r);
-      return h('div', { class: `tile ${n ? 'bad' : 'good'}` }, h('span', { class: 'big' }, String(n)), h('span', {}, `tracker${n === 1 ? '' : 's'} ${modeLabel(r.mode)}`));
+      const unchecked = !n && r.noCookies;
+      return h(
+        'div',
+        { class: `tile ${n ? 'bad' : unchecked ? 'unchecked' : 'good'}` },
+        h('span', { class: 'big' }, String(n)),
+        h('span', {}, `tracker${n === 1 ? '' : 's'} ${modeLabel(r.mode)}${r.noCookies ? ' (cookies not checked)' : ''}`),
+      );
     }),
   );
 }
@@ -208,7 +214,7 @@ function reportView(r: ScanReport): HTMLElement {
     'section',
     { class: 'report', 'data-mode': r.mode },
     h('h3', {}, `Recording ${r.mode === 'no-choice' ? '1' : '2'}: ${modeLabel(r.mode)}`),
-    h('p', { class: `verdict ${leaks.length ? 'bad' : 'good'}` }, verdict(r)),
+    h('p', { class: `verdict ${leaks.length ? 'bad' : r.noCookies ? 'unchecked' : 'good'}` }, verdict(r)),
     h('p', { class: 'meta' }, `${r.requestCount} requests across ${r.pages.length} page(s). Banner: ${r.cmp.name ? `${r.cmp.name} (stored choice: ${CHOICE[r.cmp.choice]})` : 'not recognised'}.`),
     ...r.warnings.map((w) => h('p', { class: 'warn' }, w)),
     ...leaks.map(findingCard),
@@ -240,6 +246,10 @@ function diffView(diffs: ScanDiff[]): HTMLElement {
       h('p', {}, h('strong', {}, 'New leaks: '), d.newLeaks.map((f) => f.vendor).join(', ') || 'none'),
       h('p', {}, h('strong', {}, 'Fixed: '), d.fixedLeaks.map((f) => f.vendor).join(', ') || 'none'),
     );
+    if (d.notChecked.length) {
+      items.push(h('p', { class: 'warn' }, h('strong', {}, 'Not checked this time: '), `${d.notChecked.map((f) => f.vendor).join(', ')}. The last check found these through cookies, and the new file has no cookies, so it cannot show whether they stopped.`));
+    }
+    if (d.beforeNoCookies) items.push(h('p', { class: 'warn' }, 'The last check’s file had no cookies, so a cookie leak listed as new may have been there before.'));
     for (const n of d.newEvidence) items.push(h('p', {}, h('strong', {}, `${n.vendor}, new: `), n.names.join(', ')));
     if (d.pluginChanges.length) {
       items.push(h('ul', { class: 'changes' }, ...d.pluginChanges.map((c) => h('li', {}, `${c.label}: ${c.change === 'updated' ? `${c.before.join('/') || '?'} → ${c.after.join('/') || '?'}` : c.change}`))));
