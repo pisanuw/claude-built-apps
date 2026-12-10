@@ -2,7 +2,18 @@ import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { AUTH_CODE_REASON, CODE_ONLY_REFUSAL_MESSAGE, HOOK_ACCOUNT_TYPES, HOOK_CODE_ONLY_TYPES, HOOK_SIGN_IN_TYPES, hookError, isAccountType, quietWhenSuppressed, hookSecretBytes, hostAllowed, hostOf, parseHookPayload, parseHostList, planHook, sameText, TOLERANCE_SECONDS, verifyUrl, verifyWebhook, webhookSignature, type HookPayload, type HookPlan } from '../src/signin/hook.ts';
 import mainPlans from './fixtures/hook-plans-main.json';
-import { AUTH_CODE, AUTH_CODE_NEW, HOOK_ACTION_TYPES, MATRIX_AUTH_BASE, MATRIX_EXTERNAL_HOSTS, MATRIX_LOOK, matrixCases, pinnedPlan } from './hook-matrix.ts';
+import {
+  AUTH_CODE,
+  AUTH_CODE_NEW,
+  HOOK_ACTION_TYPES,
+  MATRIX_AUTH_BASE,
+  MATRIX_EXTERNAL_HOSTS,
+  MATRIX_LOOK,
+  MORE_APPS_NEW,
+  matrixCases,
+  pinnedPlan,
+  withOldMoreAppsLinks,
+} from './hook-matrix.ts';
 
 const KEY = crypto.randomBytes(32);
 const SECRET = `v1,whsec_${KEY.toString('base64')}`;
@@ -244,15 +255,28 @@ describe('Auth\'s own code never shows (owner, 22 Nov 2026)', () => {
     expect(planOf(cases.find((c) => c.name === 'email external')!.payload).action).toBe('send');
   });
 
-  it('leaves every other email as main rendered it at 1382bd3, byte for byte', () => {
+  it('leaves every other email as main rendered it at 1382bd3, byte for byte but for the More apps link', () => {
     // test/fixtures/hook-plans-main.json: main's planHook for these same cases (HTML as sha256).
+    // The footer's More apps link moved from studio.hintwise.org to hintwise.org on 10 Dec 2026:
+    // each message must carry the new link once, and with it put back it matches main byte for byte.
     const pinned = mainPlans as Record<string, unknown>;
     const changed = ['email external', 'reauthentication external', 'reauthentication hintwise', 'reauthentication none'];
     expect(Object.keys(pinned).sort()).toEqual(cases.map((c) => c.name).sort());
+    let footers = 0;
     for (const c of cases) {
+      const plan = planOf(c.payload);
+      if (plan.action === 'send') {
+        for (const m of plan.messages) {
+          expect(m.text, c.name).toContain(MORE_APPS_NEW.text);
+          expect(m.html, c.name).toContain(MORE_APPS_NEW.html);
+          expect(m.text + m.html, c.name).not.toContain('studio.hintwise.org');
+          footers++;
+        }
+      }
       if (changed.includes(c.name)) continue;
-      expect(pinnedPlan(planOf(c.payload)), c.name).toEqual(pinned[c.name]);
+      expect(pinnedPlan(withOldMoreAppsLinks(plan)), c.name).toEqual(pinned[c.name]);
     }
+    expect(footers).toBeGreaterThanOrEqual(30); // every sent message was checked: not vacuous
     // What changed: main sent Auth's code in exactly these four.
     for (const name of changed) {
       const was = pinned[name] as { messages: Array<{ text: string }> };
@@ -265,6 +289,6 @@ describe('Auth\'s own code never shows (owner, 22 Nov 2026)', () => {
     if (email.action !== 'send' || magic.action !== 'send') return;
     const swap = (t: string) => t.split('type=magiclink').join('type=email');
     expect(email.messages[0]).toEqual({ ...magic.messages[0], text: swap(magic.messages[0].text), html: swap(magic.messages[0].html) });
-    expect(pinnedPlan(magic)).toEqual(pinned['magiclink external']);
+    expect(pinnedPlan(withOldMoreAppsLinks(magic))).toEqual(pinned['magiclink external']);
   });
 });

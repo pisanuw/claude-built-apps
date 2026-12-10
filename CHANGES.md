@@ -813,3 +813,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-08 [code] bot-ladder day 8 (continued): m5 released and live-accepted; m6a (viewer keys, README, /docs) approved and accepted, release waits a day.
 2026-12-09 [code] bot-ladder M7 (finish): CR-29's recursion words (src/core/sandbox.ts's catch only, [skip render]), the m6b minors, the mirror files, the catalog row and the PROJECTS.md write-up.
 2026-12-09 [code] bot-ladder day 10: AC-102, five sample bots (page code only) in a Samples list on the home page and on /docs, with tests.
+2026-12-10 [code] platform: the email footer's More apps link goes to hintwise.org (was studio.hintwise.org, which 301s there); reaches people at each email function's next deploy.
