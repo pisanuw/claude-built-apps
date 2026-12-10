@@ -207,6 +207,11 @@ export function vendorForCookie(name: string): Vendor | null {
   return null;
 }
 
+/** True when the catalog knows cookie names for this vendor, so its cookie leaks can be found. */
+export function hasKnownCookies(vendorId: string): boolean {
+  return COOKIE_RULES.some((r) => r.vendor === vendorId);
+}
+
 /** True for cookies the shop needs or that store the consent choice itself. */
 export function isNecessaryCookie(name: string): boolean {
   return NECESSARY_COOKIES.some((p) => nameMatches(p, name));

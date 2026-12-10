@@ -5,7 +5,7 @@
 import type { Capture, Request } from './har';
 import { isFirstParty } from './har';
 import type { Purpose, Vendor } from './catalog';
-import { isNecessaryCookie, vendorForCookie, vendorForUrl } from './catalog';
+import { hasKnownCookies, isNecessaryCookie, vendorForCookie, vendorForUrl } from './catalog';
 import type { Attribution, PluginSighting } from './attribution';
 import { attributeInline, attributeRequest, attributeUrl, pluginInventory } from './attribution';
 import type { CmpInfo } from './cmp';
@@ -99,6 +99,45 @@ function requestEvidence(r: Request, vendor: Vendor): Pick<Evidence, 'leak' | 'n
   return { leak: true };
 }
 
+/** WooCommerce's order attribution scripts, which store the visit's source in sbjs_ cookies. */
+const WC_ATTRIBUTION_SCRIPT = /\/wp-content\/plugins\/woocommerce\/assets\/js\/(sourcebuster\/sourcebuster|frontend\/order-attribution)(\.min)?\.js/;
+
+/**
+ * Why this recording should contain cookies. A Chrome export without
+ * “sensitive data” removes every Cookie and Set-Cookie header, so a file with
+ * no cookies at all is either such an export or a visit to a site that set
+ * none. Only the first is worth a warning, so it is given only when the
+ * recording shows something that would have left cookies in a full export:
+ * - a Reject all recording, because banners store that choice in a cookie;
+ * - a request from a service whose cookies the catalog knows (an ad pixel,
+ *   analytics, a video embed), except a Google Consent Mode hit sent with
+ *   that consent denied, which is cookieless by design, and the
+ *   youtube-nocookie player, which sets none until it plays;
+ * - WooCommerce order attribution, which sets sbjs_ cookies.
+ * Returns the reasons as phrases (empty when nothing points to cookies).
+ */
+export function cookieExpectations(capture: Capture, mode: Mode): string[] {
+  const reasons: string[] = [];
+  if (mode === 'rejected') reasons.push('you recorded after Reject all, and banners store that choice in a cookie');
+  const services: string[] = [];
+  let wc = false;
+  for (const r of capture.requests) {
+    if (WC_ATTRIBUTION_SCRIPT.test(r.url)) wc = true;
+    const v = vendorForUrl(r.url);
+    if (!v || !hasKnownCookies(v.id) || services.includes(v.name)) continue;
+    if (r.host === 'youtube-nocookie.com' || r.host.endsWith('.youtube-nocookie.com')) continue;
+    const cm = consentModeState(r.url);
+    if (cm && ((v.id === 'google-analytics' && !cm.analytics) || (v.id === 'google-ads' && !cm.ad))) continue;
+    services.push(v.name);
+  }
+  if (services.length) {
+    const named = services.length > 3 ? `${services.slice(0, 3).join(', ')} and ${services.length - 3} more` : services.join(services.length === 2 ? ' and ' : ', ');
+    reasons.push(`it has requests from ${named}, which set or read cookies when they run`);
+  }
+  if (wc) reasons.push('WooCommerce order attribution loaded, which keeps its sbjs_ cookies');
+  return reasons;
+}
+
 const MODE_LABEL: Record<Mode, string> = { 'no-choice': 'before choosing', rejected: 'after Reject all' };
 
 export function modeLabel(mode: Mode): string {
@@ -111,9 +150,12 @@ export function analyze(capture: Capture, mode: Mode, now: Date = new Date()): S
   const warnings: string[] = [];
   const site = capture.siteHost;
 
-  if (capture.looksSanitized) {
+  // No cookies at all is normal for a site that sets none; warn only when the
+  // recording shows something that should have left cookies in it.
+  const expected = capture.looksSanitized ? cookieExpectations(capture, mode) : [];
+  if (expected.length) {
     warnings.push(
-      'This recording has no cookies in it at all. Newer Chrome versions remove cookies when saving a HAR unless you turn on “Allow to generate HAR with sensitive data” in DevTools settings and use “Export HAR (with sensitive data)”. Tracker requests below are still checked, but cookie leaks cannot be.',
+      `This recording has no cookies in it at all, yet ${expected.join('; and ')}. Newer Chrome versions remove cookies when saving a HAR unless you turn on “Allow to generate HAR with sensitive data” in DevTools settings and use “Export HAR (with sensitive data)”. Tracker requests below are still checked, but cookie leaks cannot be.`,
     );
   }
   if (!cmp.name) {

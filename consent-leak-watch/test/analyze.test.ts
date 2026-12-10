@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyze, consentModeState, leakCount, modeLabel } from '../src/core/analyze';
+import { analyze, consentModeState, cookieExpectations, leakCount, modeLabel } from '../src/core/analyze';
 import { parseHar } from '../src/core/har';
 import { makeHar } from './helpers';
 
@@ -11,6 +11,69 @@ describe('consentModeState', () => {
     expect(consentModeState('https://x/collect?gcs=bad')).toBeNull();
     expect(consentModeState('https://x/collect')).toBeNull();
     expect(consentModeState('nope')).toBeNull();
+  });
+});
+
+describe('the no-cookies warning', () => {
+  const NO_COOKIES = /no cookies in it at all/;
+  const warn = (entries: Parameters<typeof makeHar>[0], mode: 'no-choice' | 'rejected' = 'no-choice') => analyze(parseHar(makeHar(entries)), mode, NOW).warnings.join(' ');
+  // A site that sets no cookies and contacts no other site (the hintwise.org case: two pages, nothing third-party).
+  const CLEAN_SITE = [
+    { url: 'https://s.com/', type: 'document' },
+    { url: 'https://s.com/style.css', type: 'stylesheet', mime: 'text/css' },
+    { url: 'https://s.com/app.js', type: 'script' },
+    { url: 'https://s.com/about/', type: 'document' },
+  ];
+
+  it('is not given for a site that sets no cookies and loads nothing that would', () => {
+    expect(warn(CLEAN_SITE)).not.toMatch(NO_COOKIES);
+    // Files and loaders whose cookies the catalog does not track are not a reason either.
+    expect(warn([...CLEAN_SITE, { url: 'https://fonts.googleapis.com/css2?family=Lora' }, { url: 'https://www.googletagmanager.com/gtag/js?id=G-1' }])).not.toMatch(NO_COOKIES);
+  });
+
+  it('is given for a Reject all recording with no cookies (banners store the choice in one)', () => {
+    const w = warn(CLEAN_SITE, 'rejected');
+    expect(w).toMatch(NO_COOKIES);
+    expect(w).toMatch(/recorded after Reject all/);
+  });
+
+  it('is given when a tracker or embed that uses cookies ran, and names it', () => {
+    const w = warn([...CLEAN_SITE, { url: 'https://connect.facebook.net/en_US/fbevents.js' }, { url: 'https://www.facebook.com/tr/?id=1&ev=PageView' }]);
+    expect(w).toMatch(NO_COOKIES);
+    expect(w).toMatch(/requests from Meta Pixel \(Facebook \/ Instagram\), which set or read cookies/);
+    expect(warn([...CLEAN_SITE, { url: 'https://www.youtube.com/embed/abc', type: 'document' }])).toMatch(/YouTube embed/);
+  });
+
+  it('is not given for cookieless Consent Mode hits or the youtube-nocookie player', () => {
+    expect(warn([...CLEAN_SITE, { url: 'https://region1.google-analytics.com/g/collect?v=2&gcs=G100&tid=G-1' }])).not.toMatch(NO_COOKIES);
+    expect(warn([...CLEAN_SITE, { url: 'https://www.googleadservices.com/pagead/conversion/1/?gcs=G101' }])).not.toMatch(NO_COOKIES);
+    expect(warn([...CLEAN_SITE, { url: 'https://www.youtube-nocookie.com/embed/abc', type: 'document' }])).not.toMatch(NO_COOKIES);
+    // The same hits with consent granted, or with no Consent Mode at all, would set cookies.
+    expect(warn([...CLEAN_SITE, { url: 'https://region1.google-analytics.com/g/collect?v=2&gcs=G111&tid=G-1' }])).toMatch(/Google Analytics/);
+    expect(warn([...CLEAN_SITE, { url: 'https://region1.google-analytics.com/g/collect?v=2&tid=G-1' }])).toMatch(/Google Analytics/);
+    expect(warn([...CLEAN_SITE, { url: 'https://www.googleadservices.com/pagead/conversion/1/?gcs=G110' }])).toMatch(/Google Ads/);
+  });
+
+  it('is given when WooCommerce order attribution loaded', () => {
+    for (const path of ['sourcebuster/sourcebuster.min.js', 'frontend/order-attribution.min.js', 'frontend/order-attribution.js']) {
+      expect(warn([...CLEAN_SITE, { url: `https://s.com/wp-content/plugins/woocommerce/assets/js/${path}?ver=9.4.1` }])).toMatch(/WooCommerce order attribution/);
+    }
+    expect(warn([...CLEAN_SITE, { url: 'https://s.com/wp-content/plugins/woocommerce/assets/js/frontend/woocommerce.min.js' }])).not.toMatch(NO_COOKIES);
+  });
+
+  it('is not given when the recording has cookies, in headers or in the HAR cookie lists', () => {
+    expect(warn([...CLEAN_SITE, { url: 'https://connect.facebook.net/en_US/fbevents.js' }, { url: 'https://s.com/p', cookie: '_fbp=fb.1.1.1' }])).not.toMatch(NO_COOKIES);
+    expect(warn([{ url: 'https://s.com/', type: 'document', setCookie: ['PHPSESSID=1; path=/'] }], 'rejected')).not.toMatch(NO_COOKIES);
+    expect(warn([{ url: 'https://s.com/', type: 'document', harCookies: [{ name: 'PHPSESSID', value: '1' }] }, { url: 'https://connect.facebook.net/x.js' }])).not.toMatch(NO_COOKIES);
+  });
+
+  it('lists every reason, and shortens a long list of services', () => {
+    const many = ['https://connect.facebook.net/x.js', 'https://static.hotjar.com/c/h.js', 'https://www.clarity.ms/tag/1', 'https://analytics.tiktok.com/i18n/pixel/events.js', 'https://bat.bing.com/bat.js'];
+    const reasons = cookieExpectations(parseHar(makeHar([...CLEAN_SITE, ...many.map((url) => ({ url })), { url: 'https://connect.facebook.net/y.js' }])), 'rejected');
+    expect(reasons).toHaveLength(2);
+    expect(reasons[1]).toMatch(/Meta Pixel \(Facebook \/ Instagram\), Hotjar, Microsoft Clarity and 2 more/);
+    expect(cookieExpectations(parseHar(makeHar([...CLEAN_SITE, { url: many[0] }, { url: many[1] }])), 'no-choice')[0]).toMatch(/Instagram\) and Hotjar,/);
+    expect(cookieExpectations(parseHar(makeHar(CLEAN_SITE)), 'no-choice')).toEqual([]);
   });
 });
 

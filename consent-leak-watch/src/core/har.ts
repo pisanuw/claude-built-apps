@@ -46,7 +46,11 @@ export interface Capture {
   pages: string[];
   requests: Request[];
   creator: string;
-  /** True when no request or response in the file carries any cookie header. */
+  /**
+   * True when no request or response in the file carries any cookie. That is
+   * what a sanitized export looks like, but also a visit to a site that set
+   * no cookies; the analysis decides which is likely (cookieExpectations).
+   */
   looksSanitized: boolean;
 }
 
