@@ -67,6 +67,37 @@ describe('menu wiring', () => {
   });
 });
 
+describe('the loop test (the text in the menu panel and README)', () => {
+  it('rejects about 25 of the 26 plug guesses at a wrong position', () => {
+    // Rotor order I II III is not the true one (II IV I), so every position is wrong.
+    const table = scramblerTable(['I', 'II', 'III'], 'B');
+    const loops = loopsThrough(MENU, MENU.testLetter);
+    expect(loops.length).toBe(2);
+    for (const path of loops) {
+      let survivors = 0;
+      let noSurvivor = 0;
+      for (let p = 0; p < 26 * 26 * 26; p++) {
+        const scr = scramblersAt(table, positionString(p), CRIB.length);
+        let fixed = 0;
+        for (let a = 0; a < 26; a++) {
+          let c = a;
+          for (const i of path) c = scr[i][c];
+          if (c === a) fixed++;
+        }
+        survivors += fixed;
+        if (fixed === 0) noSurvivor++;
+      }
+      const mean = survivors / 17576;
+      // About one fixed point on average, as for a random permutation: 25 of 26 guesses fail.
+      expect(mean).toBeGreaterThan(0.9);
+      expect(mean).toBeLessThan(1.1);
+      // A loop alone does not rule out most wrong positions (1/e is about 37%).
+      expect(noSurvivor / 17576).toBeGreaterThan(0.3);
+      expect(noSurvivor / 17576).toBeLessThan(0.45);
+    }
+  });
+});
+
 describe('the Bombe', () => {
   it('finds the true rotor order and position with consistent plugs', () => {
     const orders: [RotorName, RotorName, RotorName][] = [['I', 'II', 'III'], ['II', 'IV', 'I'], ['V', 'III', 'II']];
