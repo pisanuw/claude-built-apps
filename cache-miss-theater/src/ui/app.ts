@@ -14,7 +14,8 @@ import {
   type SimResult,
 } from '../core/cache';
 import { PRESETS, type Preset } from '../core/presets';
-import { TEMPLATE_NAMES, describeCache, generate, toMarkdown, toQti, type Question } from '../core/quiz';
+import { kernelNote, type NoteSource } from '../core/note';
+import { TEMPLATE_NAMES, describeCache, generate, toMarkdown, toQtiPackage, type Question } from '../core/quiz';
 import { decodeState, encodeState } from '../core/share';
 import { parseValues, sweep, type SweepPoint, type SweepTarget } from '../core/sweep';
 import { buildTrace, elementLabel, type Trace } from '../core/trace';
@@ -35,8 +36,8 @@ function cssVar(name: string): string {
 const arrayColor = (id: number) => cssVar(`--arr-${id % 6}`);
 const kindColor = (k: number) => cssVar(`--k-${KIND_NAMES[k]}`);
 
-function download(name: string, text: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+function download(name: string, data: string | Uint8Array<ArrayBuffer>, type: string): void {
+  const url = URL.createObjectURL(new Blob([data], { type }));
   const a = el('a', { href: url, download: name });
   document.body.append(a);
   a.click();
@@ -74,6 +75,9 @@ export function mountApp(root: HTMLElement): void {
   let runs: (Run | null)[] = [null, null];
   let errors: string[] = ['', ''];
   let preset: Preset | null = shared ? null : first;
+  // What the note under the kernels explains; recompute() hides it once that code is replaced.
+  const presetSource = (p: Preset): NoteSource => ({ name: `the “${p.name}” example`, a: p.a, b: p.b ?? null, text: p.note });
+  let noteSource: NoteSource | null = shared ? null : presetSource(first);
   let questions: Question[] = [];
 
   // ---------- kernels ----------
@@ -757,7 +761,7 @@ export function mountApp(root: HTMLElement): void {
   });
   const genBtn = el('button', { type: 'button' }, 'Generate');
   const mdBtn = el('button', { type: 'button', class: 'secondary', disabled: '' }, 'Download Markdown');
-  const qtiBtn = el('button', { type: 'button', class: 'secondary', disabled: '' }, 'Download QTI 1.2');
+  const qtiBtn = el('button', { type: 'button', class: 'secondary', disabled: '', title: 'A QTI 1.2 package: in Canvas, Settings, Import Course Content, "QTI .zip file"' }, 'Download QTI .zip');
   const quizList = el('div', { class: 'quiz' });
   const quizCard = el(
     'section',
@@ -797,15 +801,17 @@ export function mountApp(root: HTMLElement): void {
     compare.checked = false;
     cfg = { ...q.cache };
     showConfig(cfg);
-    presetNote.textContent = `Question ${Number(b.getAttribute('data-i')) + 1}: ${describeCache(q.cache)}.`;
+    const n = Number(b.getAttribute('data-i')) + 1;
+    noteSource = { name: `question ${n}`, a: q.code, b: null, text: `Question ${n}: ${describeCache(q.cache)}.` };
     recompute();
     kernelsCard.scrollIntoView({ behavior: 'smooth' });
   });
   mdBtn.addEventListener('click', () => download('cache-questions.md', toMarkdown(questions), 'text/markdown'));
-  qtiBtn.addEventListener('click', () => download('cache-questions.qti.xml', toQti(questions), 'application/xml'));
+  qtiBtn.addEventListener('click', () => download('cache-questions-qti.zip', toQtiPackage(questions), 'application/zip'));
 
   // ---------- wiring ----------
   function recompute(): void {
+    presetNote.textContent = kernelNote(noteSource, codeA.value, compare.checked ? codeB.value : null);
     const errs = validateConfig(cfg);
     cfgErr.textContent = errs.join(' ');
     geometry.textContent = errs.length
@@ -862,7 +868,7 @@ export function mountApp(root: HTMLElement): void {
     compare.checked = !!p.b;
     cfg = { ...DEFAULT_CONFIG, ...p.cache };
     showConfig(cfg);
-    presetNote.textContent = p.note;
+    noteSource = presetSource(p);
     sweepTarget.value = '';
     recompute();
     if (p.sweep) runSweep();

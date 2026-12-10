@@ -1,10 +1,11 @@
 // Exam question generator. Templates are perturbed by a seeded RNG (array
 // sizes, element types, loop orders, cache geometry) and every answer is
 // computed by running the simulator on the exact code shown. Exports Markdown
-// and QTI 1.2 (the dialect Canvas imports).
+// and QTI 1.2 (the dialect Canvas imports), packaged as the .zip Canvas asks for.
 
 import { Replay, mulberry32, sets, simulate, type CacheConfig } from './cache';
 import { buildTrace } from './trace';
+import { zip } from './zip';
 
 export interface Option {
   text: string;
@@ -294,4 +295,41 @@ ${items.join('\n')}
   </assessment>
 </questestinterop>
 `;
+}
+
+/** The assessment's file name inside the package; the manifest points at it. */
+export const QTI_ASSESSMENT_FILE = 'cache-questions.xml';
+
+/**
+ * The IMS content package manifest for one QTI 1.2 assessment. Canvas's QTI
+ * importer reads imsmanifest.xml first, then every .xml file in the package
+ * (instructure/QTIMigrationTool, lib/imsqtiv1.py, ProcessFiles).
+ */
+export function qtiManifest(title = 'Cache Miss Theater questions'): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<manifest identifier="cache-miss-theater-manifest" xmlns="http://www.imsglobal.org/xsd/imscp_v1p1" xmlns:imsmd="http://www.imsglobal.org/xsd/imsmd_v1p2">
+  <metadata>
+    <schema>IMS Content</schema>
+    <schemaversion>1.1.3</schemaversion>
+    <imsmd:lom><imsmd:general><imsmd:title><imsmd:string>${xmlEscape(title)}</imsmd:string></imsmd:title></imsmd:general></imsmd:lom>
+  </metadata>
+  <organizations/>
+  <resources>
+    <resource identifier="cache-miss-theater" type="imsqti_xmlv1p2">
+      <file href="${QTI_ASSESSMENT_FILE}"/>
+    </resource>
+  </resources>
+</manifest>
+`;
+}
+
+/** The QTI .zip Canvas imports ("QTI .zip file"): imsmanifest.xml and the assessment. */
+export function toQtiPackage(qs: Question[], title = 'Cache Miss Theater questions', when: Date = new Date()): Uint8Array<ArrayBuffer> {
+  return zip(
+    [
+      { name: 'imsmanifest.xml', data: qtiManifest(title) },
+      { name: QTI_ASSESSMENT_FILE, data: toQti(qs, title) },
+    ],
+    when,
+  );
 }

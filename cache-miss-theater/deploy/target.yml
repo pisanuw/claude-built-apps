@@ -8,6 +8,7 @@
 #
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
+# 2026-12-10: QTI export is a Canvas .zip package (imsmanifest.xml + assessment); the preset note clears once the kernels are replaced.
 
 provider: netlify
 projectName: cache-miss-theater
