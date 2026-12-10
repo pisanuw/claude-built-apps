@@ -38,7 +38,7 @@ test('import a timesheet file', async ({ page }) => {
     input.files = dt.files;
     input.dispatchEvent(new Event('change'));
   }, csv);
-  await expect(page.getByRole('status')).toHaveText('Imported 5 lines for 1 employees from week.csv.');
+  await expect(page.getByRole('status')).toHaveText('Imported 5 lines for 1 employee from week.csv.');
   await expect(page.getByRole('table', { name: 'TT check for 2026' }).getByRole('row', { name: /Pat Doe/ })).toContainText('$50.00');
 });
 

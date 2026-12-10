@@ -12,6 +12,7 @@ import { formatDay, WEEKDAYS } from './dates';
 import { STATUS_TEXT } from './export';
 import { MARGIN, PAGE_W, PdfWriter, type Column, type TableRow } from './pdf';
 import type { EmployerSettings } from './types';
+import { count } from './words';
 
 const money = (x: number) => `${x < 0 ? '-' : ''}$${Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const hrs = (x: number) => Number(x.toFixed(2)).toString();
@@ -58,7 +59,7 @@ function worksheetPage(pdf: PdfWriter, c: EmployeeCheck, settings: EmployerSetti
     pdf.paragraph('Enter the employee\u2019s hourly pay rate in step 3 of the checker, then download this worksheet again.', 9.5, false, 8);
     return;
   }
-  pdf.paragraph(`${hrs(c.hours)} hours worked in ${year} weeks, ${hrs(c.overtimeHours)} of them over 40 in ${c.weeksWithOvertime} workweeks${c.weeklyOnly ? '; some weeks came as weekly totals and are checked by week only' : ''}. Weeks paid in another year show only what counts on the ${year} W-2 (a bonus share paid in ${year}).`, 9.5, false, 8);
+  pdf.paragraph(`${hrs(c.hours)} hours worked in ${year} weeks, ${hrs(c.overtimeHours)} of them over 40 in ${count(c.weeksWithOvertime, 'workweek')}${c.weeklyOnly ? '; some weeks came as weekly totals and are checked by week only' : ''}. Weeks paid in another year show only what counts on the ${year} W-2 (a bonus share paid in ${year}).`, 9.5, false, 8);
   const weeks = worksheetWeeks(c, year);
   if (!weeks.length) {
     pdf.paragraph('No workweek over 40 hours.', 10, false, 4);
@@ -124,7 +125,7 @@ export function summaryPdf(checks: EmployeeCheck[], settings: EmployerSettings, 
   // Both totals over the same employees: those waiting for a pay rate have no figure yet.
   const counted = checks.filter((c) => c.status !== 'rate-needed');
   const waiting = checks.length - counted.length;
-  pdf.paragraph(`${checks.length} employees; ${flagged.length} with a Box 12 code TT figure that needs correcting. Total by the workweek rules: ${money(round2(counted.reduce((a, c) => a + c.correct, 0)))}; on the payroll\u2019s W-2s: ${money(round2(counted.reduce((a, c) => a + (c.reported ?? 0), 0)))}${waiting ? ` (both without the ${waiting} employee${waiting > 1 ? 's' : ''} still waiting for a pay rate)` : ''}.`, 10.5, true, 8);
+  pdf.paragraph(`${count(checks.length, 'employee')}; ${flagged.length} with a Box 12 code TT figure that needs correcting. Total by the workweek rules: ${money(round2(counted.reduce((a, c) => a + c.correct, 0)))}; on the payroll\u2019s W-2s: ${money(round2(counted.reduce((a, c) => a + (c.reported ?? 0), 0)))}${waiting ? ` (both without the ${waiting} employee${waiting > 1 ? 's' : ''} still waiting for a pay rate)` : ''}.`, 10.5, true, 8);
   const cols: Column[] = [
     { title: 'Employee', width: 160 },
     { title: 'ID', width: 60 },

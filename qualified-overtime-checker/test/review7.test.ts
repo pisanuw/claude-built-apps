@@ -81,7 +81,7 @@ describe('typed rates and figures follow an employee who gains an ID', () => {
     expect(new Set(saved?.lines.map((l) => l.employeeKey))).toEqual(new Set(['id:77']));
     // The report says what the file holds, and which export the counts are for.
     const report = root.querySelector('.report')?.textContent ?? '';
-    expect(report).toContain('In this file: 10 lines for 1 employees, from 2 exports (names.csv + ids.csv).');
+    expect(report).toContain('In this file: 10 lines for 1 employee, from 2 exports (names.csv + ids.csv).');
     expect(report).toContain('Last added, ids.csv:');
   });
 });
@@ -181,7 +181,7 @@ describe('second review of the fixes', () => {
     expect(status()).toMatch(/b\.csv could not be read/);
     releaseA('Employee,Date,Hours,Rate\nAnn A,2026-11-02,45,20\n');
     await settle();
-    expect(status()).toMatch(/^Imported 1 lines/);
+    expect(status()).toMatch(/^Imported 1 line for/);
     expect((await browser.get('id1'))?.lines.map((l) => l.employeeName)).toEqual(['Ann A']);
   });
 

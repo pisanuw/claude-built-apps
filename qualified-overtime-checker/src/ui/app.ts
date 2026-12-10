@@ -17,6 +17,7 @@ import { headerSignature, mergeLines, periodTotals } from '../core/layout';
 import { buildSample, sampleCsv } from '../core/sample';
 import { encodeFile, worthSaving, type FileLocation, type FileSummary } from '../core/codec';
 import type { BonusAllocation, BonusPeriod, WeekResult } from '../core/types';
+import { agree, count } from '../core/words';
 import type { Files, FileStore } from '../store/stores';
 import { downloadText, fileSlug, fill, h, readFileText, hours, money, signedMoney, uuid } from './dom';
 
@@ -305,7 +306,7 @@ export async function mountApp(root: HTMLElement, deps: AppDeps): Promise<void> 
       const del = h('button', { type: 'button', class: 'link danger', 'aria-label': `Delete ${s.name || 'unnamed file'} ${s.taxYear}`, text: 'Delete' });
       del.addEventListener('click', () => void deleteFile(s));
       actions.push(del);
-      const state = s.employees === 0 ? 'No hours yet' : s.needCorrection ? `${s.needCorrection} of ${s.employees} need correcting` : s.notEntered ? `${s.notEntered} of ${s.employees} not entered` : `${s.employees} checked, none off`;
+      const state = s.employees === 0 ? 'No hours yet' : s.needCorrection ? `${s.needCorrection} of ${s.employees} ${agree(s.needCorrection, 'needs', 'need')} correcting` : s.notEntered ? `${s.notEntered} of ${s.employees} not entered` : `${s.employees} checked, none off`;
       return h('tr', { class: current ? 'current' : '', 'aria-current': current ? 'true' : null },
         h('th', { scope: 'row' }, s.name || '(no name yet)', current ? h('span', { class: 'id', text: ' (open)' }) : null),
         h('td', { 'data-label': 'Tax year', text: String(s.taxYear) }),
@@ -523,8 +524,8 @@ export async function mountApp(root: HTMLElement, deps: AppDeps): Promise<void> 
     renderResults();
     const from = pending.saved ? ' with the columns you chose last time for this layout' : '';
     say(adding
-      ? `Added ${merged.added} lines from ${pending.name}${from}${merged.duplicates ? `; ${merged.duplicates} lines were already in the file and were left out` : ''}.`
-      : `Imported ${report.linesUsed} lines for ${report.employees} employees from ${pending.name}${from}.`);
+      ? `Added ${count(merged.added, 'line')} from ${pending.name}${from}${merged.duplicates ? `; ${count(merged.duplicates, 'line')} ${agree(merged.duplicates, 'was', 'were')} already in the file and ${agree(merged.duplicates, 'was', 'were')} left out` : ''}.`
+      : `Imported ${count(report.linesUsed, 'line')} for ${count(report.employees, 'employee')} from ${pending.name}${from}.`);
   }
 
   /** The sample opens as a file of its own, so it never replaces a client's data. */
@@ -584,25 +585,25 @@ export async function mountApp(root: HTMLElement, deps: AppDeps): Promise<void> 
     const several = (r.exports ?? 1) > 1;
     return h('div', { class: 'report' },
       several
-        ? h('p', { text: `In this file: ${file.lines.length} lines for ${employeesOf(file.lines).length} employees, from ${r.exports} exports (${file.source}).` })
+        ? h('p', { text: `In this file: ${count(file.lines.length, 'line')} for ${count(employeesOf(file.lines).length, 'employee')}, from ${count(r.exports ?? 1, 'export')} (${file.source}).` })
         : null,
       h('p', {},
         h('strong', { text: `${several ? `Last added, ${r.lastExport}` : file.source ?? 'Import'}: ` }),
-        `${r.rowsUsed ?? r.linesUsed} of ${r.rowsRead} rows used${r.linesUsed !== (r.rowsUsed ?? r.linesUsed) ? ` (${r.linesUsed} lines)` : ''}, ${r.employees} employees`,
+        `${r.rowsUsed ?? r.linesUsed} of ${count(r.rowsRead, 'row')} used${r.linesUsed !== (r.rowsUsed ?? r.linesUsed) ? ` (${count(r.linesUsed, 'line')})` : ''}, ${count(r.employees, 'employee')}`,
         r.firstDate && r.lastDate ? `, ${formatDay(r.firstDate)} to ${formatDay(r.lastDate)}.` : '.'),
       r.droppedColumns.length ? h('p', { class: 'ok', text: `Dropped as Social Security numbers, never read or kept: ${r.droppedColumns.join(', ')}.` }) : null,
-      r.overtimeLines ? h('p', { text: `${r.overtimeLines} lines were paid as overtime; their hours count at the straight rate (the row\u2019s own rate when the export gives it, otherwise the overtime rate divided by 1.5, or 2 for double time).` }) : null,
-      r.excludedLines ? h('p', { text: `${r.excludedLines} lines are paid time off (holiday, vacation, sick): not hours worked, left out.` }) : null,
-      r.bonusLines ? h('p', { text: `${r.bonusLines} bonus or commission lines are spread over the weeks they were earned in (settings under 1. Employer).` }) : null,
-      r.extraLines ? h('p', { text: `${r.extraLines} shift differential or premium lines are added to their week\u2019s pay.` }) : null,
+      r.overtimeLines ? h('p', { text: `${count(r.overtimeLines, 'line')} ${agree(r.overtimeLines, 'was', 'were')} paid as overtime; ${agree(r.overtimeLines, 'its', 'their')} hours count at the straight rate (the row\u2019s own rate when the export gives it, otherwise the overtime rate divided by 1.5, or 2 for double time).` }) : null,
+      r.excludedLines ? h('p', { text: `${count(r.excludedLines, 'line')} ${agree(r.excludedLines, 'is', 'are')} paid time off (holiday, vacation, sick): not hours worked, left out.` }) : null,
+      r.bonusLines ? h('p', { text: `${count(r.bonusLines, 'bonus or commission line')} ${agree(r.bonusLines, 'is', 'are')} spread over the weeks ${agree(r.bonusLines, 'it was', 'they were')} earned in (settings under 1. Employer).` }) : null,
+      r.extraLines ? h('p', { text: `${count(r.extraLines, 'shift differential or premium line')} ${agree(r.extraLines, 'is', 'are')} added to ${agree(r.extraLines, 'its', 'their')} week\u2019s pay.` }) : null,
       r.hoursWereTotal ? h('p', { text: 'The hours column is a total that includes overtime, so the overtime columns were taken out of it.' }) : null,
       r.layout ? h('p', { class: r.layout.confirmed ? 'ok' : 'warn', text: `Recognised: ${r.layout.name} export. ${r.layout.note}` }) : null,
-      r.notWagesLines ? h('p', { text: `${r.notWagesLines} lines are tips, gifts, discretionary bonuses or expenses: not part of the regular rate, left out.` }) : null,
-      r.badPayDates ? h('p', { class: 'warn', text: `${r.badPayDates} pay dates could not be read; those lines take their year from the workweek.` }) : null,
+      r.notWagesLines ? h('p', { text: `${count(r.notWagesLines, 'line')} ${agree(r.notWagesLines, 'is a tip, gift, discretionary bonus or expense', 'are tips, gifts, discretionary bonuses or expenses')}: not part of the regular rate, left out.` }) : null,
+      r.badPayDates ? h('p', { class: 'warn', text: `${count(r.badPayDates, 'pay date')} could not be read; ${agree(r.badPayDates, 'that line takes its', 'those lines take their')} year from the workweek.` }) : null,
       r.unclosedQuote ? h('p', { class: 'warn', text: `Line ${r.unclosedQuote} opens a quote (") that is never closed, so the rows after it could not be read. Fix that line in the file, or export it again, and import it again.` }) : null,
       skipped
         ? h('details', {},
-            h('summary', { text: `${skipped} rows not used` }),
+            h('summary', { text: `${count(skipped, 'row')} not used` }),
             h('ul', {}, ...r.skipped.slice(0, 200).map((s) => h('li', { text: `Line ${s.line}: ${s.reason}` }))),
             skipped > 200 ? h('p', { text: `and ${skipped - 200} more.` }) : null)
         : null,
@@ -664,10 +665,10 @@ export async function mountApp(root: HTMLElement, deps: AppDeps): Promise<void> 
     await save();
     renderReported();
     renderResults();
-    const parts = [`Read ${Object.keys(r.values).length} figures from ${name}.`];
-    if (r.otherCodes) parts.push(`${r.otherCodes} rows for other Box 12 codes were skipped.`);
-    if (r.unmatched.length) parts.push(`${r.unmatched.length} rows named nobody in the timesheet (${r.unmatched.slice(0, 3).map((u) => u.name).join(', ')}${r.unmatched.length > 3 ? ', ...' : ''}).`);
-    if (r.unreadable.length) parts.push(`${r.unreadable.length} amounts could not be read (lines ${r.unreadable.slice(0, 5).join(', ')}).`);
+    const parts = [`Read ${count(Object.keys(r.values).length, 'figure')} from ${name}.`];
+    if (r.otherCodes) parts.push(`${count(r.otherCodes, 'row')} for other Box 12 codes ${agree(r.otherCodes, 'was', 'were')} skipped.`);
+    if (r.unmatched.length) parts.push(`${count(r.unmatched.length, 'row')} named nobody in the timesheet (${r.unmatched.slice(0, 3).map((u) => u.name).join(', ')}${r.unmatched.length > 3 ? ', ...' : ''}).`);
+    if (r.unreadable.length) parts.push(`${count(r.unreadable.length, 'amount')} could not be read (${agree(r.unreadable.length, 'line', 'lines')} ${r.unreadable.slice(0, 5).join(', ')}).`);
     if (r.unclosedQuote) parts.push(`Line ${r.unclosedQuote} opens a quote (") that is never closed, so the rows after it could not be read.`);
     say(parts.join(' '));
   }
@@ -786,9 +787,9 @@ export async function mountApp(root: HTMLElement, deps: AppDeps): Promise<void> 
     const { checks, summary } = runChecks(file);
     const year = file.settings.taxYear;
     const lead = summary.rateNeeded
-      ? `Enter the hourly pay rate for ${summary.rateNeeded} employee${summary.rateNeeded > 1 ? 's' : ''} in step 3 to check ${summary.rateNeeded > 1 ? 'them' : 'them'}.${summary.needCorrection ? ` ${summary.needCorrection} of the others need correcting for ${year}.` : ''}`
+      ? `Enter the hourly pay rate for ${summary.rateNeeded} employee${summary.rateNeeded > 1 ? 's' : ''} in step 3 to check them.${summary.needCorrection ? ` ${summary.needCorrection} of the others ${agree(summary.needCorrection, 'needs', 'need')} correcting for ${year}.` : ''}`
       : summary.needCorrection
-      ? `${summary.needCorrection} of ${summary.employees} employees have a TT figure that needs correcting for ${year}.`
+      ? `${summary.needCorrection} of ${count(summary.employees, 'employee')} ${agree(summary.needCorrection, 'has', 'have')} a TT figure that needs correcting for ${year}.`
       : summary.notEntered === summary.employees
         ? `Enter your payroll’s figures in step 3 to compare. The correct figures for ${year} are below.`
         : `No figure needs correcting for ${year}${summary.notEntered ? ` (${summary.notEntered} not entered yet)` : ''}.`;
@@ -841,7 +842,7 @@ export async function mountApp(root: HTMLElement, deps: AppDeps): Promise<void> 
       heading,
       h('p', { class: summary.needCorrection ? 'lead bad-text' : 'lead', text: lead }),
       h('p', { class: 'help', text: `Total TT by the workweek rules: ${money(summary.totalCorrect)}; reported by payroll: ${money(summary.totalReported)}${summary.rateNeeded ? ` (both without the ${summary.rateNeeded} employee${summary.rateNeeded > 1 ? 's' : ''} still waiting for a pay rate)` : ''}.` }),
-      spill ? h('p', { class: 'help', text: `${spill} employees have overtime in weeks paid in another year; those weeks count on that year’s W-2 and are shaded in the weeks table.` }) : null,
+      spill ? h('p', { class: 'help', text: `${count(spill, 'employee')} ${agree(spill, 'has', 'have')} overtime in weeks paid in another year; those weeks count on that year’s W-2 and are shaded in the weeks table.` }) : null,
       weekly ? h('p', { class: 'help', text: `${weekly} employee${weekly > 1 ? 's have' : ' has'} hours as weekly totals: each total is placed in the workweek that contains its date, so check that \u201cWorkweek starts on\u201d matches your export. Daily detail (and so a check of the week boundaries) is not available for them.` }) : null,
       unplaced.length ? h('p', { class: 'warn', text: `${unplaced.length} bonus${unplaced.length > 1 ? 'es' : ''} fell on no worked week of ${unplaced.length > 1 ? 'their' : 'its'} period and raise no rate: ${unplaced.slice(0, 3).join('; ')}${unplaced.length > 3 ? '; ...' : ''}. Check the bonus period setting or the dates.` }) : null,
       noPayDates ? h('p', { class: 'warn', text: 'Some lines have no pay date, so their weeks count in the year the workweek ends. Add a pay date (check date) column for weeks that are paid in January.' }) : null,
