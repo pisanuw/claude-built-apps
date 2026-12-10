@@ -100,8 +100,8 @@ describe('ui', () => {
     expect(root.textContent).toContain('1 gift, $1.40. Skipped: 1 heading, total or row without a date.');
     click(root, '#do-import');
     expect(root.querySelector('.status')?.textContent).toBe('Imported 1 gift.');
-    byText(byText(root, 'tr', 'ALVAREZ'), 'button', 'New donor “S Alvarez”').click();
-    expect(activeOrg(app.data).donors.map((d) => d.name)).toEqual(['S Alvarez']);
+    byText(byText(root, 'tr', 'ALVAREZ'), 'button', 'New donor “Round Up S Alvarez”').click();
+    expect(activeOrg(app.data).donors.map((d) => d.name)).toEqual(['Round Up S Alvarez']);
     byText(root, 'button', 'Issue a receipt for 1 ready gift').click();
     expect(root.querySelector('#issue')?.textContent).toBe('Issue 1 receipt');
     click(root, '#issue');
@@ -117,7 +117,7 @@ describe('ui', () => {
     expect(root.textContent).toContain('1 donor gave $1.40 in 2026-27.');
     byText(root, 'button', 'Download the statement (PDF)').click();
     expect(downloads).toContain('statements-2026-27.pdf');
-    byText(byText(root, 'tr', 'S Alvarez'), 'button', 'View').click();
+    byText(byText(root, 'tr', 'Round Up S Alvarez'), 'button', 'View').click();
     expect(root.querySelector('#preview')?.textContent).toContain('Your gifts in this period total $1.40 and are tax deductible.');
   });
 

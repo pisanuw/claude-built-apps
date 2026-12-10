@@ -144,21 +144,13 @@ export function acceptStrongMatches(org: Org): number {
   return n;
 }
 
-/**
- * Turn bank text into a likely donor name: "J CITIZEN" -> "J Citizen".
- * A one-column description that opens with the bank's round-up transaction
- * type ("ROUND UP R PATEL") loses those two words. No other word is dropped:
- * any single word can be part of a name ("Mary Easter", "Peter John Hall",
- * "Easter Seals"), and a guess that lost a surname would match other people's
- * gifts. A stray word costs the treasurer one edit on the Donors tab.
- */
+/** Turn bank text into a likely donor name: "J CITIZEN" -> "J Citizen". */
 export function nameFromBankText(g: Gift): string {
-  let parts = identityText(g)
+  return identityText(g)
     .split(' ')
-    .filter((w) => w && !/\d/.test(w));
-  const opening = words(g.description).slice(0, 2).join(' ');
-  if (!g.payee.trim() && opening === 'ROUND UP' && parts[0] === 'ROUND' && parts[1] === 'UP') parts = parts.slice(2);
-  return parts.map((w) => w[0] + w.slice(1).toLowerCase()).join(' ');
+    .filter((w) => w && !/\d/.test(w))
+    .map((w) => w[0] + w.slice(1).toLowerCase())
+    .join(' ');
 }
 
 /** Create a donor from a gift's bank text and link the gift to them. */

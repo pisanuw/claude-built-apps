@@ -135,18 +135,17 @@ describe('matching', () => {
     expect(nameFromBankText(gift({ description: 'TRANSFER FROM A KOWALSKI 1234' }))).toBe('A Kowalski');
   });
 
-  it('drops a leading ROUND UP from a one-column bank description, and no other word', () => {
+  it('guesses a donor name from bank text exactly as before this branch', () => {
+    // Reviews round 1 and 2 (RDR.1-1, RDR.2-1): any trimming of the guess could link another payer's gift, so there is none.
     const name = (description: string, payee = '') => nameFromBankText(gift({ description, payee }));
-    // The bank's round-up transaction type opens the line: it goes (the guide's sample, and this app's own).
-    expect(name('ROUND UP S ALVAREZ')).toBe('S Alvarez');
-    expect(name('Round-up: R. Patel')).toBe('R Patel');
-    // Anywhere else, the words stay: they may be a business's name.
-    expect(name('TRANSFER FROM ROUND UP CAFE')).toBe('Round Up Cafe');
-    expect(name('TRANSFER FROM BEECHWORTH ROUND TABLE')).toBe('Beechworth Round Table');
-    expect(name('TRANSFER FROM PICK ME UP CAFE')).toBe('Pick Me Up Cafe');
-    expect(name('TRANSFER FROM EASTER SEALS')).toBe('Easter Seals');
-    // Single words that can be names or parts of names all stay (review round 1, RDR.1-1 and RDR.1-2).
     for (const [line, guess] of [
+      ['ROUND UP S ALVAREZ', 'Round Up S Alvarez'],
+      ['Round-up: R. Patel', 'Round Up R Patel'],
+      ['ROUND UP RODEO CLUB', 'Round Up Rodeo Club'],
+      ['TRANSFER FROM ROUND UP CAFE', 'Round Up Cafe'],
+      ['TRANSFER FROM BEECHWORTH ROUND TABLE', 'Beechworth Round Table'],
+      ['TRANSFER FROM PICK ME UP CAFE', 'Pick Me Up Cafe'],
+      ['TRANSFER FROM EASTER SEALS', 'Easter Seals'],
       ['PETER JOHN HALL', 'Peter John Hall'],
       ['JAMES T CHURCH', 'James T Church'],
       ['MARY JANE SMITH', 'Mary Jane Smith'],
@@ -155,16 +154,13 @@ describe('matching', () => {
       ['MARY EASTER', 'Mary Easter'],
       ['NOEL CHRISTMAS', 'Noel Christmas'],
       ['J ROUND', 'J Round'],
-      ['ROUNDTREE UPTON', 'Roundtree Upton'],
+      ['OSKO PAYMENT PRIYA NGUYEN GARDEN', 'Priya Nguyen Garden'],
+      ['TRANSFER FROM WATTLE CREEK BAKERY XMAS', 'Wattle Creek Bakery Xmas'],
+      ['CASH DEPOSIT ENV 017', 'Env'],
+      ['TRANSFER FROM A KOWALSKI 1234', 'A Kowalski'],
     ]) {
-      expect(name(line)).toBe(guess);
+      expect(name(line), line).toBe(guess);
     }
-    // Carried, as on main: a payer's note or an envelope label stays in the guess, for the treasurer to edit.
-    expect(name('OSKO PAYMENT PRIYA NGUYEN GARDEN')).toBe('Priya Nguyen Garden');
-    expect(name('TRANSFER FROM WATTLE CREEK BAKERY XMAS')).toBe('Wattle Creek Bakery Xmas');
-    expect(name('CASH DEPOSIT ENV 017')).toBe('Env');
-    expect(name('TRANSFER FROM A KOWALSKI 1234')).toBe('A Kowalski');
-    // A payee column is a name already: it keeps its words, round-up or not.
     expect(name('ROUND UP S ALVAREZ', 'Round Up Records')).toBe('Round Up Records');
   });
 
@@ -177,18 +173,17 @@ describe('matching', () => {
     expect(org.gifts.find((g) => g.id === 'b')!.donorId).toBeUndefined();
   });
 
-  it('a round-up donor matches only lines that name the same initial and surname', () => {
-    const org = newOrg('Hall Trust');
-    org.gifts.push(
-      gift({ id: 'r', description: 'ROUND UP S ALVAREZ', amountCents: 140 }),
-      gift({ id: 'same', description: 'TRANSFER FROM S ALVAREZ' }),
-      gift({ id: 'other', description: 'TRANSFER FROM M ALVAREZ' }),
-      gift({ id: 'first', description: 'TRANSFER FROM S JONES' }),
-    );
-    const d = donorFromGift(org, 'r')!;
-    expect(d).toMatchObject({ name: 'S Alvarez', aliases: ['ROUND UP S ALVAREZ'] });
-    acceptStrongMatches(org);
-    expect(org.gifts.filter((g) => g.donorId === d.id).map((g) => g.id)).toEqual(['r', 'same']);
+  it('a round-up guess makes no clear match for another payer that main did not make', () => {
+    // Review round 2, RDR.2-1.
+    for (const [first, other] of [
+      ['ROUND UP S ALVAREZ', 'OSKO PAYMENT MARIA S ALVAREZ'],
+      ['ROUND UP RODEO CLUB', 'TRANSFER FROM WARWICK RODEO CLUB'],
+    ]) {
+      const org = newOrg('Wattle Creek Community Garden Inc.');
+      org.gifts.push(gift({ id: 'a', description: first, amountCents: 140 }), gift({ id: 'b', description: other, amountCents: 2000 }));
+      donorFromGift(org, 'a');
+      expect(acceptStrongMatches(org), `${first} / ${other}`).toBe(0);
+    }
   });
 
   it('suggests donors by name, initial, alias and amount', () => {
@@ -288,7 +283,7 @@ describe('receipts and statements', () => {
     const patel = org.gifts.find((g) => g.description === 'ROUND UP R PATEL')!;
     expect(patel).toMatchObject({ date: '2026-01-17', amountCents: 150 });
     const raj = donorFromGift(org, patel.id)!;
-    expect(raj.name).toBe('R Patel');
+    expect(raj.name).toBe('Round Up R Patel');
     const [r] = issueReceipts(org, [patel.id], '2026-11-07');
     const text = docToText(receiptDoc(org, r!, raj));
     expect(text).toContain('RECEIPT FOR A TAX DEDUCTIBLE GIFT');
