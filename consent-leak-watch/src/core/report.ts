@@ -54,6 +54,7 @@ export function advice(f: Finding): string {
 
 export function verdict(r: ScanReport): string {
   const n = leakCount(r);
+  if (n === 0 && r.noCookies) return `No tracker leaks found ${modeLabel(r.mode)} on the ${r.pages.length || 1} page(s) recorded. Cookies were not checked: the file has none.`;
   if (n === 0) return `No tracking found ${modeLabel(r.mode)} on the ${r.pages.length || 1} page(s) recorded.`;
   return `${n} tracker${n === 1 ? '' : 's'} fired ${modeLabel(r.mode)}.`;
 }
@@ -88,6 +89,8 @@ export function toMarkdown(reports: ScanReport[], diffs: ScanDiff[] = []): strin
     lines.push(`## Since the last check (${modeLabel(diff.mode)})`, '');
     lines.push(`New leaks: ${diff.newLeaks.map((f) => f.vendor).join(', ') || 'none'}.`);
     lines.push(`Fixed: ${diff.fixedLeaks.map((f) => f.vendor).join(', ') || 'none'}.`);
+    if (diff.notChecked.length) lines.push(`Not checked this time (the new file has no cookies): ${diff.notChecked.map((f) => f.vendor).join(', ')}.`);
+    if (diff.beforeNoCookies) lines.push('The last check’s file had no cookies, so a cookie leak listed as new may have been there before.');
     for (const s of diff.suspects) lines.push(`- Suspect: ${s.label} changed ${s.before.join('/') || '(new)'} -> ${s.after.join('/') || '?'} and is named on ${s.vendor}.`);
     for (const c of diff.pluginChanges) lines.push(`- ${c.label}: ${c.change} ${c.before.join('/') || '-'} -> ${c.after.join('/') || '-'}`);
     lines.push('');

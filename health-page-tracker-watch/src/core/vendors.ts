@@ -194,7 +194,16 @@ interface HostRule {
   host: string;
   /** Optional path prefix the URL must start with. */
   path?: string;
+  /** Optional pattern the URL's `id` query parameter must match. */
+  id?: RegExp;
 }
+
+/**
+ * A Google Analytics 4 measurement ID: "G-" and letters or digits. A Google
+ * Tag Manager container is "GTM-…", a Google Ads tag "AW-…" and a combined
+ * Google tag "GT-…", so the prefix tells them apart.
+ */
+export const GA4_ID = /^G-[A-Z0-9]{4,}$/i;
 
 const NO_AD = 'Ad platforms do not sign BAAs for their pixels, and their terms tell sites not to send health information.';
 const NO_GOOGLE = 'Google’s BAA covers some Workspace and Cloud services only; this product is not one of them.';
@@ -337,6 +346,10 @@ const HOST_RULES: HostRule[] = [
   { vendor: 'lucky-orange', host: 'luckyorange.net' },
   { vendor: 'crazy-egg', host: 'crazyegg.com' },
   { vendor: 'mouseflow', host: 'mouseflow.com' },
+  // The Google tag loader for a GA4 measurement ID (gtag/js?id=G-…) is Google
+  // Analytics 4, not a Tag Manager container (gtm.js?id=GTM-…): both can be on
+  // one page, and each is reported.
+  { vendor: 'google-analytics', host: 'googletagmanager.com', path: '/gtag/', id: GA4_ID },
   { vendor: 'gtm', host: 'googletagmanager.com' },
   { vendor: 'tawk', host: 'tawk.to' },
   { vendor: 'tidio', host: 'tidio.co' },
@@ -450,6 +463,7 @@ export function vendorForUrl(url: string): Vendor | null {
   for (const rule of HOST_RULES) {
     if (!hostMatches(host, rule.host)) continue;
     if (rule.path && !u.pathname.startsWith(rule.path)) continue;
+    if (rule.id && !rule.id.test(u.searchParams.get('id') ?? '')) continue;
     return VENDORS[rule.vendor];
   }
   return null;

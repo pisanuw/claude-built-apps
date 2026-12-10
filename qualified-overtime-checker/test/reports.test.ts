@@ -91,6 +91,15 @@ describe('worksheets and summary', () => {
     expect(checkPdf(worksheetPdf([waiting], f.settings, when)).text).toContain('not worked out yet');
   });
 
+  it('counts one employee and one workweek in the singular', () => {
+    const { f, checks } = sample();
+    const one = checks.find((c) => c.weeksWithOvertime > 1)!;
+    const flat = (bytes: Uint8Array) => checkPdf(bytes).text.replace(/\s+/g, ' ');
+    expect(flat(worksheetPdf([{ ...one, weeksWithOvertime: 1 }], f.settings, when))).toMatch(/over 40 in 1 workweek[;.]/);
+    expect(flat(worksheetPdf([one], f.settings, when))).toContain(`over 40 in ${one.weeksWithOvertime} workweeks`);
+    expect(flat(summaryPdf([one], f.settings, when))).toMatch(/^.*\b1 employee; /);
+  });
+
   it('summarises the employer with totals equal to the results', () => {
     const { f, checks, summary } = sample();
     const { pages, text } = checkPdf(summaryPdf(checks, f.settings, when));

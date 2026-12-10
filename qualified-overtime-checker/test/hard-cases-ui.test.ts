@@ -51,9 +51,9 @@ describe('milestone 3 in the page', () => {
     await mount();
     await importCsv(CSV);
     const report = root.querySelector('.report')?.textContent ?? '';
-    expect(report).toContain('2 bonus or commission lines');
-    expect(report).toContain('1 shift differential');
-    expect(report).toContain('1 lines are tips, gifts');
+    expect(report).toContain('2 bonus or commission lines are spread over the weeks they were earned in');
+    expect(report).toContain('1 shift differential or premium line is added to its week\u2019s pay.');
+    expect(report).toContain('1 line is a tip, gift, discretionary bonus or expense');
     expect(root.querySelector('details.more')?.hasAttribute('open')).toBe(true);
     // Week bonus period: both bonuses fall on weeks with no hours.
     expect(root.querySelector('.warn')?.textContent).toMatch(/2 bonuses fell on no worked week/);

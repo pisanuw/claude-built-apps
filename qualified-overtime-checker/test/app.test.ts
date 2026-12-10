@@ -88,7 +88,7 @@ describe('the checker page', () => {
     await mount();
     const csv = 'Employee,Date,Hours,Rate\nPat Doe,2026-11-02,9,20\nPat Doe,2026-11-03,9,20\nPat Doe,2026-11-04,9,20\nPat Doe,2026-11-05,9,20\nPat Doe,2026-11-06,9,20\n';
     await pickFile(root.querySelector('#hours-file') as HTMLInputElement, 'week.csv', csv);
-    expect(root.querySelector('.status')?.textContent).toBe('Imported 5 lines for 1 employees from week.csv.');
+    expect(root.querySelector('.status')?.textContent).toBe('Imported 5 lines for 1 employee from week.csv.');
     expect(root.querySelector('.lead')?.textContent).toContain('Enter your payroll');
     const field = root.querySelector('#reported-file') as HTMLInputElement;
     expect(field).not.toBeNull();
@@ -100,7 +100,7 @@ describe('the checker page', () => {
     input.value = '$150';
     input.dispatchEvent(new Event('change'));
     await settle();
-    expect(root.querySelector('.lead')?.textContent).toBe('1 of 1 employees have a TT figure that needs correcting for 2026.');
+    expect(root.querySelector('.lead')?.textContent).toBe('1 of 1 employee has a TT figure that needs correcting for 2026.');
     expect(root.textContent).toContain('full overtime pay');
     expect(root.querySelector('.status')?.textContent).toBe('');
     input.value = '50';
@@ -135,7 +135,7 @@ describe('the checker page', () => {
     button('Try the sample employer').click();
     await settle();
     await pickFile(root.querySelector('#reported-file') as HTMLInputElement, 'tt.csv', 'Employee,TT\nMaria Lopez,1071\nNobody,5\nNobody2,5\nNobody3,5\nNobody4,1\nJo Kim,abc\n');
-    expect(root.querySelector('.status')?.textContent).toBe('Read 1 figures from tt.csv. 4 rows named nobody in the timesheet (Nobody, Nobody2, Nobody3, ...). 1 amounts could not be read (lines 7).');
+    expect(root.querySelector('.status')?.textContent).toBe('Read 1 figure from tt.csv. 4 rows named nobody in the timesheet (Nobody, Nobody2, Nobody3, ...). 1 amount could not be read (line 7).');
   });
 
   it('asks for columns it cannot guess, then imports', async () => {
@@ -160,7 +160,7 @@ describe('the checker page', () => {
     (root.querySelector('#map-hours') as HTMLSelectElement).dispatchEvent(new Event('change'));
     button('Import with these columns').click();
     await settle();
-    expect(root.querySelector('.status')?.textContent).toBe('Imported 1 lines for 1 employees from odd.csv.');
+    expect(root.querySelector('.status')?.textContent).toBe('Imported 1 line for 1 employee from odd.csv.');
   });
 
   it('says so when a file has no usable rows', async () => {
@@ -172,6 +172,22 @@ describe('the checker page', () => {
     expect(root.querySelector('details.mapping')?.hasAttribute('open')).toBe(true);
   });
 
+  it('counts one row, one employee and one file figure in the singular', async () => {
+    await mount();
+    const days = [28, 29, 30, 31].map((d) => `Ann Lee,2026-12-${d},10,20,2027-01-08`);
+    const csv = ['Employee,Date,Hours,Rate,Pay Date', ...days, 'Ann Lee,2027-01-01,5,20,2027-01-08', 'Ann Lee,never,8,20,2027-01-08'].join('\n');
+    await pickFile(root.querySelector('#hours-file') as HTMLInputElement, 'yearend.csv', csv);
+    const report = root.querySelector('.report')?.textContent ?? '';
+    expect(report).toContain('yearend.csv: 5 of 6 rows used, 1 employee,');
+    expect(root.querySelector('.report details summary')?.textContent).toBe('1 row not used');
+    expect(root.textContent).toContain('1 employee has overtime in weeks paid in another year;');
+    const input = root.querySelector('input[aria-label="TT reported for Ann Lee"]') as HTMLInputElement;
+    input.value = '$500';
+    input.dispatchEvent(new Event('change'));
+    await settle();
+    expect(root.textContent).toContain('1 of 1 needs correcting');
+  });
+
   it('lists rows not used and paid time off in the import report', async () => {
     await mount();
     const rows = ['Employee,Date,Pay Type,Hours,Rate,Pay Date', 'Ann,2026-11-02,Regular,40,20,2026-11-13', 'Ann,2026-11-03,Holiday,8,20,2026-11-13', 'Ann,2026-11-04,Overtime,2,30,nope'];
@@ -180,9 +196,10 @@ describe('the checker page', () => {
     const report = root.querySelector('.report')?.textContent ?? '';
     expect(report).toContain('205 rows not used');
     expect(report).toContain('and 5 more.');
-    expect(report).toContain('paid time off');
-    expect(report).toContain('paid as overtime');
-    expect(report).toContain('1 pay dates could not be read');
+    expect(report).toContain('1 line is paid time off (holiday, vacation, sick)');
+    expect(report).toContain('1 line was paid as overtime; its hours count at the straight rate');
+    expect(report).toContain('1 pay date could not be read; that line takes its year from the workweek.');
+    expect(report).toContain('mixed.csv: 3 of 208 rows used, 1 employee,');
   });
 
   it('accepts a dropped file', async () => {
@@ -197,7 +214,7 @@ describe('the checker page', () => {
     ev.dataTransfer = { files: [new File(['Employee,Date,Hours,Rate\nAnn,2026-11-02,8,20\n'], 'd.csv')] };
     drop.dispatchEvent(ev);
     await settle();
-    expect(root.querySelector('.status')?.textContent).toBe('Imported 1 lines for 1 employees from d.csv.');
+    expect(root.querySelector('.status')?.textContent).toBe('Imported 1 line for 1 employee from d.csv.');
   });
 
   it('opens the sample as a file of its own', async () => {
@@ -241,7 +258,7 @@ describe('the checker page', () => {
     button('Try the sample employer').click();
     await settle();
     await pickFile(root.querySelector('#reported-file') as HTMLInputElement, 'w2.csv', 'Employee ID,Box 12 Code,Box 12 Amount\nE101,TT,1071\nE101,DD,4000\n');
-    expect(root.querySelector('.status')?.textContent).toBe('Read 1 figures from w2.csv. 1 rows for other Box 12 codes were skipped.');
+    expect(root.querySelector('.status')?.textContent).toBe('Read 1 figure from w2.csv. 1 row for other Box 12 codes was skipped.');
   });
 
   it('reopens a saved file', async () => {

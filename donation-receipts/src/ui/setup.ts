@@ -113,7 +113,7 @@ export function setupView(ctx: Ctx): HTMLElement {
           'fieldset',
           {},
           h('legend', {}, 'Deductible gift recipient (DGR)?'),
-          dgrChoice(true, 'Yes, we are endorsed as a DGR', 'Receipts say gifts of $2 or more are tax deductible.'),
+          dgrChoice(true, 'Yes, we are endorsed as a DGR', 'Receipts say the gift is tax deductible. Gifts made since 1 July 2024 have no $2 minimum.'),
           dgrChoice(false, 'No', 'Receipts thank the donor and say the gift is not tax deductible.'),
         ),
         text('address', 'Postal address', { multiline: true }),

@@ -10,6 +10,7 @@
 # package-lock.json is force-added (the root .gitignore excludes lockfiles)
 # because `npm ci` below needs it. Code-only pushes do not deploy; touch this
 # file (or run the Deploy workflow naming this app) to ship UI changes.
+# 2026-12-10: the sample report no longer says you confirmed the store is yours.
 
 provider: netlify
 projectName: misrepresentation-preflight

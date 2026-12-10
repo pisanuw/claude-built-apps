@@ -15,5 +15,6 @@
     "allow": [
       "mcp__claude-code-remote__create_trigger"
     ]
-  }
+  },
+  "effortLevel": "high"
 }

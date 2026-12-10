@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '../src/ui/app';
 import { download, h } from '../src/ui/dom';
 import { sampleNoChoice } from '../src/core/sample';
+import { analyze } from '../src/core/analyze';
+import { parseHar } from '../src/core/har';
+import { saveCheck } from '../src/core/report';
 import { makeHar } from './helpers';
 
 const NOW = () => new Date('2026-11-02T00:00:00Z');
@@ -90,6 +93,38 @@ describe('ui', () => {
     zone.dispatchEvent(empty);
     Object.defineProperty(root.querySelector('#file-rejected') as HTMLInputElement, 'files', { value: [] });
     (root.querySelector('#file-rejected') as HTMLInputElement).dispatchEvent(new Event('change'));
+  });
+
+  it('never shows a file with no cookies as clean, and does not call its cookie leaks fixed', () => {
+    const S = 'https://shop.example';
+    const entries = [
+      { url: `${S}/`, type: 'document', body: '<html><script id="wc-order-attribution-js-extra">var wc_order_attribution = {"params":{"allowTracking":true}};</script></html>' },
+      { url: `${S}/wp-content/cache/autoptimize/js/autoptimize_1a2b.js` },
+      { url: `${S}/product/a/`, type: 'document', cookie: 'sbjs_current=typ%3Dtypein; sbjs_session=pgs%3D1' },
+    ];
+    const full = makeHar(entries);
+    const stripped = makeHar(entries.map((e) => ({ ...e, cookie: undefined })));
+    const app = mount(root, NOW);
+    app.load('previous', saveCheck([analyze(parseHar(full), 'no-choice', NOW())], NOW()), 'last-month.json');
+    app.load('no-choice', stripped, 'today.har');
+    const tile = root.querySelector('.tile') as HTMLElement;
+    expect(tile.classList.contains('unchecked')).toBe(true);
+    expect(tile.classList.contains('good')).toBe(false);
+    expect(tile.textContent).toContain('(cookies not checked)');
+    expect(root.querySelector('.verdict')?.classList.contains('unchecked')).toBe(true);
+    const text = root.textContent ?? '';
+    expect(text).toContain('Cookies were not checked: the file has none.');
+    expect(text).toContain('This file has no cookies in it, so cookie leaks were not checked');
+    expect(text).toContain('“Export HAR (with sensitive data)…”');
+    expect(text).not.toContain('Save all as HAR (with sensitive data)');
+    expect(text).toContain('Fixed: none');
+    expect(text).toContain('Not checked this time: WooCommerce order attribution.');
+
+    // The other way round: last month's file had no cookies.
+    app.load('previous', saveCheck([analyze(parseHar(stripped), 'no-choice', NOW())], NOW()), 'last-month.json');
+    app.load('no-choice', full, 'today.har');
+    expect(root.textContent).toContain('The last check’s file had no cookies');
+    expect((root.querySelector('.tile') as HTMLElement).classList.contains('bad')).toBe(true);
   });
 
   it('h and download helpers', () => {

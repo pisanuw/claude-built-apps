@@ -71,8 +71,9 @@ review.
   re-check log is stored in your browser too.
 - robots.txt is respected for ordinary pages. Your contact and policy pages
   are read even if robots.txt asks search engines to skip them, because you
-  confirmed the store is yours and those are the pages reviewers read. The
-  report lists them.
+  confirmed the store is yours (or that you have the owner's permission) and
+  those are the pages reviewers read. The report lists them. The sample store
+  needs no confirmation, and its report says so.
 
 ## What it cannot tell you
 

@@ -18,6 +18,11 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<s
   return el;
 }
 
+/** A count and its noun, singular for one: count(1, 'gift') is "1 gift", count(3, 'match', 'matches') is "3 matches". */
+export function count(n: number, noun: string, plural = `${noun}s`): string {
+  return `${n} ${n === 1 ? noun : plural}`;
+}
+
 /** Offer bytes or text as a file download. */
 export function download(name: string, content: string | Uint8Array, type: string): void {
   const part = typeof content === 'string' ? content : (content as Uint8Array<ArrayBuffer>);
