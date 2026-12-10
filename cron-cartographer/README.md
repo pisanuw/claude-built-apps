@@ -71,8 +71,11 @@ and the same input always produces the same answer, offline.
   also become an RRULE (`FREQ=WEEKLY;INTERVAL=2;BYDAY=TU;...`), with a note:
   cron cannot count weeks, and with no `DTSTART` the weeks count from the
   start of the preview window, so the real schedule may fall in a different
-  week. "The 1st and 15th" becomes day-of-month `1,15`. "The last weekday",
-  "every other weekday" and "the last day of the month" are refused rather
+  week. "The 1st and 15th" becomes day-of-month `1,15`, and "july 4th" or
+  "the 4th of july" sets both the month and the day. "The last weekday",
+  "every other weekday", "the last day of the month", month and day pairs
+  cron cannot say ("jan 1st and jul 4th"), and ordinals that count weeks,
+  months or minutes ("every 2nd week", "the 15th minute") are refused rather
   than guessed.
 - A GitHub Actions snippet with several `cron:` entries previews the first
   one (each entry is still checked for the warnings above). GitHub's docs
@@ -98,7 +101,7 @@ npm run typecheck  # tsc --noEmit
 npm run build      # typecheck + vite build to dist/
 ```
 
-125 tests cover the cron parser, describer, natural-language converter,
+128 tests cover the cron parser, describer, natural-language converter,
 RRULE parser/expander, time-zone engine (including exact 2026 DST
 transition instants for America/Los_Angeles), heatmap aggregation, share
 links, GitHub Actions schedules (time zones, the spring-forward rule, the

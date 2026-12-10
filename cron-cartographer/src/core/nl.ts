@@ -53,6 +53,9 @@ const MONTHS: Record<string, number> = {
   november: 11, nov: 11, december: 12, dec: 12,
 };
 
+/** The most days each month can have (February 29 in leap years). */
+const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
 interface TimeOfDay {
   hour: number;
   minute: number;
@@ -136,31 +139,56 @@ export function naturalLanguageToCron(input: string): NlResult | null {
     if (new RegExp(`\\b${name}s?\\b`).test(text)) dows.add(num);
   }
 
-  // --- day-of-month -------------------------------------------------------
+  // --- months and days of the month ----------------------------------------
   if (/\blast day\b/.test(text)) {
     return null; // cron has no "last day of month"; be honest about it
   }
+  const monthNames = Object.keys(MONTHS).join('|');
+  const monthsSet = new Set<number>();
   const doms: number[] = [];
+  // A month and a day together: "july 4th", "dec 25", "jan the 1st", "the 4th
+  // of july", "4th july". Cron ANDs day-of-month with month, so several pairs
+  // work only when they make a full grid ("march 15th and september 15th").
+  const pairs: Array<[number, number]> = [];
+  text = text.replace(
+    new RegExp(`\\b(${monthNames})\\.?\\s+(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\b|\\b(\\d{1,2})(?:st|nd|rd|th)\\s+(?:of\\s+)?(${monthNames})\\b`, 'g'),
+    (_m, monthA: string | undefined, dayA: string | undefined, dayB: string | undefined, monthB: string | undefined) => {
+      pairs.push([MONTHS[(monthA ?? monthB) as string], Number(dayA ?? dayB)]);
+      return ' ';
+    },
+  );
+  for (const [month, day] of pairs) {
+    if (day < 1 || day > DAYS_IN_MONTH[month - 1]) return null; // "feb 30th" never happens
+    monthsSet.add(month);
+    doms.push(day);
+  }
+  if (new Set(pairs.map(([m, d]) => `${m}/${d}`)).size !== monthsSet.size * new Set(doms).size) {
+    return null; // "jan 1st and jul 4th" would also fire on jul 1st and jan 4th
+  }
+  // "in january", "during july", "of december".
+  text = text.replace(new RegExp(`\\b(?:in|during|of)\\s+(${monthNames})\\b`, 'g'), (_m, name: string) => {
+    monthsSet.add(MONTHS[name]);
+    return ' ';
+  });
+  // A month name no rule above read would be dropped: refuse instead.
+  if (new RegExp(`\\b(?:${monthNames})\\b`).test(text)) return null;
+
   if (/\bfirst (?:day )?of (?:the|each|every) month\b/.test(text)) doms.push(1);
-  // "the 15th", "on the 1st and 15th", "the 1st, 10th and 20th", "the 4th of
-  // july": every "Nth" left is a day of the month ("the 1st monday" was taken
-  // above), unless it counts something else ("every 2nd day", "the 3rd week").
+  // "the 15th", "on the 1st and 15th", "the 1st, 10th and 20th": every "Nth"
+  // left is a day of the month ("the 1st monday" was taken above). One that
+  // counts something else ("every 2nd week", "every 3rd month", "the 15th
+  // minute") is not understood: refuse rather than drop it.
   const nthRe = /\b(\d{1,2})(?:st|nd|rd|th)\b/g;
   let dm: RegExpExecArray | null;
   while ((dm = nthRe.exec(text)) !== null) {
-    if (/\bevery\s+$/.test(text.slice(0, dm.index))) continue;
-    if (/^\s+(?:minutes?|mins?|hours?|weeks?|months?|years?|quarters?)\b/.test(text.slice(dm.index + dm[0].length))) {
-      continue;
-    }
+    if (/\bevery\s+$/.test(text.slice(0, dm.index))) return null;
+    if (/^\s+(?:minutes?|mins?|hours?|weeks?|months?|years?|quarters?)\b/.test(text.slice(dm.index + dm[0].length))) return null;
     const d = Number(dm[1]);
-    if (d >= 1 && d <= 31) doms.push(d);
+    if (d < 1 || d > 31) return null;
+    doms.push(d);
   }
 
-  // --- months -------------------------------------------------------------
-  const monthsSet = new Set<number>();
-  for (const [name, num] of Object.entries(MONTHS)) {
-    if (new RegExp(`\\b(?:in|during|of)\\s+${name}\\b`).test(text)) monthsSet.add(num);
-  }
+  // --- quarters -----------------------------------------------------------
   if (/\bevery quarter\b|\bquarterly\b/.test(text)) {
     [1, 4, 7, 10].forEach((m) => monthsSet.add(m));
     if (doms.length === 0 && ordinalDays.length === 0) {

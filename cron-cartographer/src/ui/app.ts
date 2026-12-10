@@ -466,9 +466,12 @@ export function mountApp(root: HTMLElement): void {
 
   function recompute(): void {
     const parsed = interpretInput(state.input);
-    const zoneFromInput = parsed.ok ? parsed.scheduleZone : null;
-    if (zoneFromInput !== null && zoneFromInput !== snippetZone) state.scheduleZone = zoneFromInput;
-    snippetZone = zoneFromInput;
+    // Only a successful parse moves the zone: a snippet that is briefly invalid
+    // while it is typed must not undo a zone the reader picked by hand.
+    if (parsed.ok) {
+      if (parsed.scheduleZone !== null && parsed.scheduleZone !== snippetZone) state.scheduleZone = parsed.scheduleZone;
+      snippetZone = parsed.scheduleZone;
+    }
     updateControls();
     window.history.replaceState(null, '', `?${encodeShare(state)}`);
     renderVerdict(parsed);
