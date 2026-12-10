@@ -73,7 +73,8 @@ export function factOutline(l: Ledger, requestId: string, opts: OutlineOptions):
   for (const c of courses) {
     const bits = [c.code && md(c.code), c.title && md(c.title)].filter(Boolean).join(' ');
     const role = c.role.trim() && c.role.trim().toLowerCase() !== 'student' ? `, as ${md(c.role)}` : '';
-    out.push(`- ${bits}, ${md(c.term)}${role}${grades && c.grade.trim() ? `, grade ${md(c.grade)}` : ''}`);
+    const others = c.otherGrades.length ? ` (${c.gradeFrom === 'roster' ? `${md(first)} reported` : `${md(first)} also reported`} ${c.otherGrades.map(md).join(', ')})` : '';
+    out.push(`- ${bits}, ${md(c.term)}${role}${grades && c.grade.trim() ? `, grade ${md(c.grade)}${others}` : ''}`);
   }
   const keys = courses.map((c) => termKey(c.term)).filter((k): k is number => k !== null);
   if (keys.length) {

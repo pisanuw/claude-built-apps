@@ -119,6 +119,50 @@ describe('fact outline', () => {
     expect(factOutline(l, 'missing', { today: TODAY })).toBe('');
   });
 
+  it("keeps the grade the student reported when the roster lists the course without one", async () => {
+    // The guide's case: the roster has CS 143 with no grade; the request reports an A- for it.
+    const p = await packet({ courses: [{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A-', role: 'student' }] });
+    let l = addPacket(emptyLedger(), p, TODAY).ledger;
+    const sid = l.requests[0]!.studentId;
+    l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: '', role: '' }] });
+    const out = factOutline(l, 'req1', { today: TODAY });
+    expect(out).toContain('- CS 143 Data Structures, Fall 2025, grade A-\n');
+  });
+
+  it("shows the roster's grade when both give one, and the student's different grade beside it", async () => {
+    const p = await packet({ courses: [{ code: 'cs 143', title: 'Data Structures', term: 'fall 2025', grade: 'A-', role: 'student' }] });
+    let l = addPacket(emptyLedger(), p, TODAY).ledger;
+    const sid = l.requests[0]!.studentId;
+    l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: 'B+', role: 'TA' }] });
+    expect(factOutline(l, 'req1', { today: TODAY })).toContain('- CS 143 Data Structures, Fall 2025, as TA, grade B+ (Ada reported A-)\n');
+    // The same grade written another way is not a second grade.
+    l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: 'a-', role: '' }] });
+    expect(factOutline(l, 'req1', { today: TODAY })).toContain('- CS 143 Data Structures, Fall 2025, grade a-\n');
+  });
+
+  it('keeps the grades it showed before: roster only, request only, both the same', async () => {
+    const p = await packet(); // the request reports CS 143, Fall 2025, grade A
+    let l = addPacket(emptyLedger(), p, TODAY).ledger;
+    expect(factOutline(l, 'req1', { today: TODAY })).toContain('- CS 143 Data Structures, Fall 2025, grade A\n');
+    const sid = l.requests[0]!.studentId;
+    l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A', role: 'student' }, { code: 'CS 142', title: '', term: 'Spring 2025', grade: 'B', role: '' }] });
+    const out = factOutline(l, 'req1', { today: TODAY });
+    expect(out).toContain('- CS 143 Data Structures, Fall 2025, grade A\n');
+    expect(out).toContain('- CS 142, Spring 2025, grade B\n');
+    expect(out).not.toContain('reported');
+  });
+
+  it('cites no reported grade without a release for grades', async () => {
+    const pol = policy();
+    const base = await packet({ courses: [{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A-', role: 'student' }] });
+    const release = await buildRelease(pol, { student: 'Ada Lovelace', programs: base.programs, scope: ['conduct'], waive: false, date: TODAY }, 'Ada Lovelace', true, TODAY);
+    let l = addPacket(emptyLedger(), { ...base, release }, TODAY).ledger;
+    l = updateStudent(l, l.requests[0]!.studentId, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: 'B+', role: '' }] });
+    const out = factOutline(l, 'req1', { today: TODAY });
+    expect(out).toContain('- CS 143 Data Structures, Fall 2025\n');
+    expect(out).not.toMatch(/A-|B\+/);
+  });
+
   it('escapes markdown in user text', () => {
     expect(md('# heading\n- [link](x) `code` <b>')).toBe('\\# heading - \\[link\\](x) \\`code\\` \\<b\\>');
   });

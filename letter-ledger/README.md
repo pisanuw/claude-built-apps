@@ -51,7 +51,11 @@ Built from idea 2026-10-22 n3 in
    the student asked you to highlight, each program's tailoring, a
    five-paragraph structure (paragraph 4 changes per program when one letter
    serves several), and a "before you write" checklist of gaps. Grades are
-   left out when the release does not cover them.
+   left out when the release does not cover them. A course on your roster
+   and in the student's request appears once: your roster's details win,
+   and what it leaves empty (often the grade) comes from the request. When
+   the student reported a different grade, the outline shows it beside
+   yours, for example "grade B+ (Sam reported A-)".
 7. **Data and backup.** One backup file with the ledger, policy, private key
    and documents, optionally encrypted with a passphrase; restore moves
    everything (including the key, so old links keep working) to another

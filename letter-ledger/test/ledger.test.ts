@@ -21,6 +21,7 @@ import {
   stats,
   updateStudent,
 } from '../src/core/ledger';
+import { factOutline } from '../src/core/outline';
 import type { Program } from '../src/core/types';
 import { packet, TODAY } from './fixtures';
 
@@ -103,6 +104,27 @@ describe('courses', () => {
     l = updateStudent(l, sid, { courses: [{ code: 'cs 143', title: '', term: 'fall 2025', grade: '', role: '' }, { code: 'CS 142', title: '', term: 'Spring 2025', grade: '', role: '' }, { code: '', title: 'Seminar', term: 'someday', grade: '', role: '' }] });
     expect(coursesFor(l, sid).map((c) => c.code || c.title)).toEqual(['Seminar', 'CS 142', 'cs 143']);
     expect(coursesFor(l, 'nobody')).toEqual([]);
+  });
+
+  it('fills what the roster leaves empty from the requests, and keeps different reported grades', async () => {
+    let l = addPacket(emptyLedger(), await packet({ courses: [{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A-', role: 'student' }] }), TODAY).ledger;
+    const sid = l.requests[0]!.studentId;
+    l = updateStudent(l, sid, { courses: [{ code: 'cs 143', title: '', term: 'fall 2025', grade: '', role: '' }] });
+    const before = JSON.stringify(l);
+    expect(coursesFor(l, sid)).toEqual([{ code: 'cs 143', title: 'Data Structures', term: 'fall 2025', grade: 'A-', role: 'student', gradeFrom: 'request', otherGrades: [] }]);
+    expect(JSON.stringify(l)).toBe(before); // the ledger itself is not changed
+    l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: 'DS', term: 'Fall 2025', grade: 'B+', role: 'TA' }] });
+    expect(coursesFor(l, sid)[0]).toMatchObject({ title: 'DS', grade: 'B+', role: 'TA', gradeFrom: 'roster', otherGrades: ['A-'] });
+  });
+
+  it('merges two requests for the same course: the first grade given wins, the other is kept', async () => {
+    let l = addPacket(emptyLedger(), await packet({ courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: '', role: 'student' }] }), TODAY).ledger;
+    l = addPacket(l, await packet({ id: 'req2', courses: [{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A', role: 'student' }] }), TODAY).ledger;
+    l = addPacket(l, await packet({ id: 'req3', courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: 'A-', role: 'student' }] }), TODAY).ledger;
+    const sid = l.requests[0]!.studentId;
+    expect(l.requests.every((r) => r.studentId === sid)).toBe(true);
+    expect(coursesFor(l, sid)).toEqual([{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A', role: 'student', gradeFrom: 'request', otherGrades: ['A-'] }]);
+    expect(factOutline(l, 'req1', { today: TODAY })).toContain('- CS 143 Data Structures, Fall 2025, grade A (Ada also reported A-)\n');
   });
 });
 

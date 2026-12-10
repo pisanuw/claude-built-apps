@@ -121,13 +121,46 @@ export function deleteStudent(l: Ledger, studentId: string): { ledger: Ledger; a
 export const attachmentKey = (requestId: string, attachmentId: string) => `${requestId}/${attachmentId}`;
 
 /** Every course the professor knows this student from: their own roster entries plus every request, deduplicated, oldest first. */
-export function coursesFor(l: Ledger, studentId: string): CourseTaken[] {
+/** A course as the outline shows it: one entry per course and term, from the roster and every request. */
+export interface MergedCourse extends CourseTaken {
+  /** Where the grade shown came from: the professor's roster, or a student's request ('' when there is none). */
+  gradeFrom: 'roster' | 'request' | '';
+  /** Other grades the student reported for this course and term, different from the one shown. */
+  otherGrades: string[];
+}
+
+/**
+ * The student's courses, oldest first. The roster (the professor's own record)
+ * comes first and wins a field it fills in; a field it leaves empty, such as a
+ * missing grade, is taken from the student's requests, so nothing the student
+ * reported is lost. A request grade that differs from the roster's is kept in
+ * `otherGrades` for the professor to check.
+ */
+export function coursesFor(l: Ledger, studentId: string): MergedCourse[] {
   const s = student(l, studentId);
-  const all = [...(s?.courses ?? []), ...l.requests.filter((r) => r.studentId === studentId).flatMap((r) => r.packet.courses)];
-  const seen = new Map<string, CourseTaken>();
-  for (const c of all) {
+  const tagged = [
+    ...(s?.courses ?? []).map((c) => ({ c, from: 'roster' as const })),
+    ...l.requests.filter((r) => r.studentId === studentId).flatMap((r) => r.packet.courses.map((c) => ({ c, from: 'request' as const }))),
+  ];
+  const seen = new Map<string, MergedCourse>();
+  for (const { c, from } of tagged) {
     const k = `${key(c.code || c.title)}|${key(c.term)}`;
-    if (!seen.has(k)) seen.set(k, c);
+    const m = seen.get(k);
+    if (!m) {
+      seen.set(k, { ...c, gradeFrom: c.grade.trim() ? from : '', otherGrades: [] });
+      continue;
+    }
+    if (!m.code.trim()) m.code = c.code;
+    if (!m.title.trim()) m.title = c.title;
+    if (!m.role.trim()) m.role = c.role;
+    const g = c.grade.trim();
+    if (!g) continue;
+    if (!m.grade.trim()) {
+      m.grade = c.grade;
+      m.gradeFrom = from;
+    } else if (from === 'request' && key(g) !== key(m.grade) && !m.otherGrades.some((o) => key(o) === key(g))) {
+      m.otherGrades.push(g);
+    }
   }
   return [...seen.values()].sort((a, b) => (termKey(a.term) ?? 0) - (termKey(b.term) ?? 0));
 }
