@@ -169,7 +169,13 @@ function summaryBar(reports: ScanReport[]): HTMLElement {
     { class: 'summary' },
     ...reports.map((r) => {
       const n = leakCount(r);
-      return h('div', { class: `tile ${n ? 'bad' : 'good'}` }, h('span', { class: 'big' }, String(n)), h('span', {}, `tracker${n === 1 ? '' : 's'} ${modeLabel(r.mode)}`));
+      const unchecked = !n && r.noCookies;
+      return h(
+        'div',
+        { class: `tile ${n ? 'bad' : unchecked ? 'unchecked' : 'good'}` },
+        h('span', { class: 'big' }, String(n)),
+        h('span', {}, `tracker${n === 1 ? '' : 's'} ${modeLabel(r.mode)}${r.noCookies ? ' (cookies not checked)' : ''}`),
+      );
     }),
   );
 }
@@ -208,7 +214,7 @@ function reportView(r: ScanReport): HTMLElement {
     'section',
     { class: 'report', 'data-mode': r.mode },
     h('h3', {}, `Recording ${r.mode === 'no-choice' ? '1' : '2'}: ${modeLabel(r.mode)}`),
-    h('p', { class: `verdict ${leaks.length ? 'bad' : 'good'}` }, verdict(r)),
+    h('p', { class: `verdict ${leaks.length ? 'bad' : r.noCookies ? 'unchecked' : 'good'}` }, verdict(r)),
     h('p', { class: 'meta' }, `${r.requestCount} requests across ${r.pages.length} page(s). Banner: ${r.cmp.name ? `${r.cmp.name} (stored choice: ${CHOICE[r.cmp.choice]})` : 'not recognised'}.`),
     ...r.warnings.map((w) => h('p', { class: 'warn' }, w)),
     ...leaks.map(findingCard),
@@ -240,6 +246,10 @@ function diffView(diffs: ScanDiff[]): HTMLElement {
       h('p', {}, h('strong', {}, 'New leaks: '), d.newLeaks.map((f) => f.vendor).join(', ') || 'none'),
       h('p', {}, h('strong', {}, 'Fixed: '), d.fixedLeaks.map((f) => f.vendor).join(', ') || 'none'),
     );
+    if (d.notChecked.length) {
+      items.push(h('p', { class: 'warn' }, h('strong', {}, 'Not checked this time: '), `${d.notChecked.map((f) => f.vendor).join(', ')}. The last check found these through cookies, and the new file has no cookies, so it cannot show whether they stopped.`));
+    }
+    if (d.beforeNoCookies) items.push(h('p', { class: 'warn' }, 'The last check’s file had no cookies, so a cookie leak listed as new may have been there before.'));
     for (const n of d.newEvidence) items.push(h('p', {}, h('strong', {}, `${n.vendor}, new: `), n.names.join(', ')));
     if (d.pluginChanges.length) {
       items.push(h('ul', { class: 'changes' }, ...d.pluginChanges.map((c) => h('li', {}, `${c.label}: ${c.change === 'updated' ? `${c.before.join('/') || '?'} → ${c.after.join('/') || '?'}` : c.change}`))));

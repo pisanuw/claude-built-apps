@@ -69,11 +69,14 @@ When this is impossible it says so instead of guessing:
 2. Press F12 (Mac: Cmd+Option+I), open the **Network** tab, tick **Preserve log**.
 3. Once only: DevTools settings (gear) > Preferences > Network > tick
    **Allow to generate HAR with sensitive data**. Without it, Chrome removes the
-   cookies from the file and only tracker requests can be checked. The tool
-   warns you when a file has no cookies but should: a Reject all recording
-   (the banner stores that choice in a cookie), or one with requests from an
-   ad pixel, analytics, a video embed or WooCommerce order attribution. A site
-   that sets no cookies and loads none of those gets no warning.
+   cookies from the file and only tracker requests can be checked. A file with
+   no cookies is never shown as clean: the report says cookie leaks were not
+   checked, and the month comparison does not count a cookie leak as fixed.
+   The note becomes a warning, naming the reason, when the recording shows
+   something that should have set cookies: a Reject all recording with a
+   recognised banner, a CookieYes or OneTrust banner, an ad pixel, analytics
+   (server-side or through a tag gateway too), a video embed, a tracker's
+   snippet or plugin, or WooCommerce order attribution.
 4. Load your shop, leave the banner alone, open a product page and one other
    page. Right-click the request list > **Save all as HAR (with sensitive data)**.
 5. Close the window, open a fresh private window, and repeat, but click

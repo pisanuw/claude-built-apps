@@ -81,6 +81,23 @@ describe('diffReports', () => {
     expect(d.pluginChanges.map((c) => `${c.label}:${c.change}`)).toEqual(['Meta for WooCommerce:updated', 'New:added', 'Old:removed']);
     expect(d.suspects.map((s) => s.slug)).toEqual(['facebook-for-woocommerce']);
 
+    // A cookie-only leak is "not checked", not fixed, when the new file has no cookies; a request leak can still be fixed.
+    const cookieLeak = f({ vendorId: 'wc-attribution', vendor: 'WooCommerce order attribution', evidence: [{ type: 'cookie', name: 'sbjs_current', firstUrl: '', page: '', phase: 'before-choice', count: 1, leak: true }] });
+    const requestLeak = f({ vendorId: 'tiktok', vendor: 'TikTok Pixel', evidence: [{ type: 'request', name: 'x', firstUrl: '', page: '', phase: 'before-choice', count: 1, leak: true }, { type: 'cookie', name: '_ttp', firstUrl: '', page: '', phase: 'before-choice', count: 1, leak: true }] });
+    const last: ScanReport = { ...after, findings: [cookieLeak, requestLeak] };
+    const empty: ScanReport = { ...after, findings: [], noCookies: true };
+    const unchecked = diffReports(last, empty);
+    expect(unchecked.fixedLeaks.map((x) => x.vendorId)).toEqual(['tiktok']);
+    expect(unchecked.notChecked.map((x) => x.vendorId)).toEqual(['wc-attribution']);
+    expect(unchecked.beforeNoCookies).toBe(false);
+    expect(diffReports(empty, last)).toMatchObject({ beforeNoCookies: true, notChecked: [] });
+    // A check saved before this field existed counts as having had cookies.
+    expect(diffReports(last, { ...after, findings: [] }).fixedLeaks).toHaveLength(2);
+    const md = toMarkdown([empty], [unchecked, diffReports(empty, last)]);
+    expect(md).toContain('Not checked this time (the new file has no cookies): WooCommerce order attribution.');
+    expect(md).toContain('The last check’s file had no cookies');
+    expect(md).toContain('Cookies were not checked: the file has none.');
+
     const fixed = diffReports(after, before);
     expect(fixed.fixedLeaks.map((x) => x.vendorId)).toEqual(['meta', 'tiktok', 'youtube']);
     expect(diffReports(before, rejected)).toMatchObject({ sameMode: false, sameSite: true });
