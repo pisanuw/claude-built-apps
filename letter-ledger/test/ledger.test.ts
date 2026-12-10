@@ -133,8 +133,9 @@ describe('courses', () => {
     expect(coursesFor(l, sid)).toEqual([{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A-', role: 'student', gradeFrom: 'request', onRoster: false, otherGrades: ['A'] }]);
     expect(coursesFor(l, sid, 'req2')[0]).toMatchObject({ grade: 'A', otherGrades: ['A-'] });
     // req1 gave no grade, so the newest request's grade leads its outline.
-    expect(factOutline(l, 'req1', { today: TODAY })).toContain('- CS 143 Data Structures, Fall 2025, grade A- (Ada also reported A)\n');
-    expect(factOutline(l, 'req2', { today: TODAY })).toContain('- CS 143 Data Structures, Fall 2025, grade A (Ada also reported A-)\n');
+    // No roster row, so the line is marked as the student's (review RLL.2-2).
+    expect(factOutline(l, 'req1', { today: TODAY })).toContain("- CS 143 Data Structures, Fall 2025, grade A- (from Ada's request; not on your roster; also reported A)\n");
+    expect(factOutline(l, 'req2', { today: TODAY })).toContain("- CS 143 Data Structures, Fall 2025, grade A (from Ada's request; not on your roster; also reported A-)\n");
   });
 });
 

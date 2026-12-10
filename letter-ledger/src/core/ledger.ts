@@ -130,10 +130,16 @@ export interface MergedCourse extends CourseTaken {
   otherGrades: string[];
 }
 
+/** A course, as the outline matches it: its code, or its title when it has no code (trimmed, any case). */
+export const courseKey = (c: CourseTaken) => key(c.code || c.title);
+/** A course and term, without the role: the roster's line and the request's line for one class share it. */
+export const courseTermKey = (c: CourseTaken) => `${courseKey(c)}|${key(c.term)}`;
+
 /**
  * The student's courses, oldest term first, one entry per course, term and
  * role (an empty role counts as "student"): a TA row and a student row of the
- * same course stay apart, so a grade is never put on a role that has none.
+ * same course stay apart, so a grade reported in one role is never put on
+ * a row of another role.
  *
  * The roster (the professor's own record) comes first and wins a field it
  * fills in; a field it leaves empty, such as a missing grade, is taken from
@@ -156,7 +162,7 @@ export function coursesFor(l: Ledger, studentId: string, leadRequestId?: string)
   ];
   const seen = new Map<string, MergedCourse>();
   for (const { c, from } of tagged) {
-    const k = `${key(c.code || c.title)}|${key(c.term)}|${key(c.role) || 'student'}`;
+    const k = `${courseTermKey(c)}|${key(c.role) || 'student'}`;
     const m = seen.get(k);
     if (!m) {
       seen.set(k, { ...c, gradeFrom: c.grade.trim() ? from : '', onRoster: from === 'roster', otherGrades: [] });

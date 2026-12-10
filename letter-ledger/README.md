@@ -58,8 +58,14 @@ Built from idea 2026-10-22 n3 in
    When the student reported a different grade, the outline shows it beside
    yours ("grade B+ (Sam reported A-)"); with several requests, the one the
    letter is for leads, then the newest. A row in another role (your roster
-   says TA, the request says student) stays a line of its own, so a grade is
-   never put on a TA, grader or research-assistant row.
+   says TA, the request says student) stays a line of its own, so a grade
+   the student reported in one role is never put on a row of another role.
+   A line your roster does not list as that course, term and role says it
+   is the student's alone: "(from Sam's request; your roster says TA)", or
+   "(from Sam's request; not on your roster)", with or without a release for
+   grades. Courses and terms match as written, ignoring letter case:
+   "CS143" and "CS 143", or "Autumn 2025" and "Fall 2025", are not yet read
+   as one.
 7. **Data and backup.** One backup file with the ledger, policy, private key
    and documents, optionally encrypted with a passphrase; restore moves
    everything (including the key, so old links keep working) to another
