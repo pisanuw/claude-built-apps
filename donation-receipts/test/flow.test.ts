@@ -4,6 +4,7 @@ import { acceptStrongMatches, donorFromGift, identityText, linkGift, nameFromBan
 import {
   docToText,
   donorYears,
+  isDeductible,
   giftProblems,
   issueReceipts,
   mailtoLink,
@@ -134,6 +135,57 @@ describe('matching', () => {
     expect(nameFromBankText(gift({ description: 'TRANSFER FROM A KOWALSKI 1234' }))).toBe('A Kowalski');
   });
 
+  it('guesses a donor name from bank text exactly as before this branch', () => {
+    // Reviews round 1 and 2 (RDR.1-1, RDR.2-1): any trimming of the guess could link another payer's gift, so there is none.
+    const name = (description: string, payee = '') => nameFromBankText(gift({ description, payee }));
+    for (const [line, guess] of [
+      ['ROUND UP S ALVAREZ', 'Round Up S Alvarez'],
+      ['Round-up: R. Patel', 'Round Up R Patel'],
+      ['ROUND UP RODEO CLUB', 'Round Up Rodeo Club'],
+      ['TRANSFER FROM ROUND UP CAFE', 'Round Up Cafe'],
+      ['TRANSFER FROM BEECHWORTH ROUND TABLE', 'Beechworth Round Table'],
+      ['TRANSFER FROM PICK ME UP CAFE', 'Pick Me Up Cafe'],
+      ['TRANSFER FROM EASTER SEALS', 'Easter Seals'],
+      ['PETER JOHN HALL', 'Peter John Hall'],
+      ['JAMES T CHURCH', 'James T Church'],
+      ['MARY JANE SMITH', 'Mary Jane Smith'],
+      ['SARAH J HILL', 'Sarah J Hill'],
+      ['JOHN PAUL ROUND', 'John Paul Round'],
+      ['MARY EASTER', 'Mary Easter'],
+      ['NOEL CHRISTMAS', 'Noel Christmas'],
+      ['J ROUND', 'J Round'],
+      ['OSKO PAYMENT PRIYA NGUYEN GARDEN', 'Priya Nguyen Garden'],
+      ['TRANSFER FROM WATTLE CREEK BAKERY XMAS', 'Wattle Creek Bakery Xmas'],
+      ['CASH DEPOSIT ENV 017', 'Env'],
+      ['TRANSFER FROM A KOWALSKI 1234', 'A Kowalski'],
+    ]) {
+      expect(name(line), line).toBe(guess);
+    }
+    expect(name('ROUND UP S ALVAREZ', 'Round Up Records')).toBe('Round Up Records');
+  });
+
+  it('keeps a surname that is also a word of the organisation name', () => {
+    // Review round 1, RDR.1-1: the cut "Mary A" linked Mary A Jones's gift to Mary A Hall. As on main, it must not.
+    const org = newOrg('St Columba Parish Hall Inc.');
+    org.gifts.push(gift({ id: 'a', description: 'OSKO PAYMENT MARY A HALL' }), gift({ id: 'b', description: 'OSKO PAYMENT MARY A JONES', amountCents: 2000 }));
+    expect(donorFromGift(org, 'a')!.name).toBe('Mary A Hall');
+    expect(acceptStrongMatches(org)).toBe(0);
+    expect(org.gifts.find((g) => g.id === 'b')!.donorId).toBeUndefined();
+  });
+
+  it('a round-up guess makes no clear match for another payer that main did not make', () => {
+    // Review round 2, RDR.2-1.
+    for (const [first, other] of [
+      ['ROUND UP S ALVAREZ', 'OSKO PAYMENT MARIA S ALVAREZ'],
+      ['ROUND UP RODEO CLUB', 'TRANSFER FROM WARWICK RODEO CLUB'],
+    ]) {
+      const org = newOrg('Wattle Creek Community Garden Inc.');
+      org.gifts.push(gift({ id: 'a', description: first, amountCents: 140 }), gift({ id: 'b', description: other, amountCents: 2000 }));
+      donorFromGift(org, 'a');
+      expect(acceptStrongMatches(org), `${first} / ${other}`).toBe(0);
+    }
+  });
+
   it('suggests donors by name, initial, alias and amount', () => {
     const org = loadSample();
     const byDesc = (s: string) => org.gifts.find((g) => g.description === s)!;
@@ -203,12 +255,45 @@ describe('receipts and statements', () => {
     return org;
   }
 
-  it('words receipts by DGR status and amount', () => {
+  it('words receipts by DGR status, with no $2 minimum for gifts from 1 July 2024', () => {
     const org = newOrg('Hall Trust');
-    expect(receiptWording(org, 5000)).toContain('Gifts of $2 or more are tax deductible');
-    expect(receiptWording(org, 150)).toContain('less than $2 are not tax deductible');
+    const deductible =
+      'This receipt is for a gift of money to Hall Trust, which is endorsed as a deductible gift recipient. This gift is tax deductible. No goods or services were provided in return for this gift.';
+    expect(receiptWording(org, 5000, '2026-03-01')).toBe(deductible);
+    // The report: a $1.40 gift gets a normal receipt.
+    expect(receiptWording(org, 140, '2026-03-01')).toBe(deductible);
+    expect(receiptWording(org, 1, '2024-07-01')).toBe(deductible);
+    // Before 1 July 2024 the old $2 rule applied.
+    expect(receiptWording(org, 199, '2024-06-30')).toBe(
+      'This receipt is for a gift of money to Hall Trust. Gifts of less than $2 made before 1 July 2024 are not tax deductible.',
+    );
+    expect(receiptWording(org, 200, '2024-06-30')).toBe(deductible);
+    expect(receiptWording({ ...org, name: 'St Columba Parish Hall Inc.' }, 150, '2023-05-01')).toContain('Hall Inc. Gifts of less');
+    for (const [date, cents] of [['2026-03-01', 5000], ['2026-03-01', 140], ['2024-06-30', 150]] as const) {
+      expect(receiptWording(org, cents, date)).not.toContain('$2 or more');
+    }
+    expect([isDeductible(org, '2024-07-01', 140), isDeductible(org, '2024-06-30', 140), isDeductible(org, '2024-06-30', 200)]).toEqual([true, false, true]);
     org.dgr = false;
-    expect(receiptWording(org, 5000)).toContain('not endorsed as a deductible gift recipient');
+    expect(receiptWording(org, 5000, '2026-03-01')).toContain('not endorsed as a deductible gift recipient');
+    expect(isDeductible(org, '2026-03-01', 5000)).toBe(false);
+  });
+
+  it('gives a gift under $2 a deductible receipt, and the old wording only before 1 July 2024', () => {
+    const org = ready();
+    const patel = org.gifts.find((g) => g.description === 'ROUND UP R PATEL')!;
+    expect(patel).toMatchObject({ date: '2026-01-17', amountCents: 150 });
+    const raj = donorFromGift(org, patel.id)!;
+    expect(raj.name).toBe('Round Up R Patel');
+    const [r] = issueReceipts(org, [patel.id], '2026-11-07');
+    const text = docToText(receiptDoc(org, r!, raj));
+    expect(text).toContain('RECEIPT FOR A TAX DEDUCTIBLE GIFT');
+    expect(text).toContain('This gift is tax deductible.');
+    expect(text).toContain('Please keep this receipt for your tax records.');
+    expect(text).not.toContain('$2');
+    const old = docToText(receiptDoc(org, { ...r!, giftDate: '2024-06-30' }, raj));
+    expect(old).toContain('DONATION RECEIPT');
+    expect(old).toContain('Gifts of less than $2 made before 1 July 2024 are not tax deductible.');
+    expect(old).not.toContain('Please keep this receipt');
   });
 
   it('issues numbered receipts only for ready gifts, never reusing a number', () => {
@@ -285,12 +370,21 @@ describe('receipts and statements', () => {
       ['Thomas Tran', 40000],
     ]);
     const rajYear = years.find((y) => y.donor.id === raj.id)!;
-    expect(rajYear.deductibleCents).toBe(1000);
+    // The $1.50 gift of 17 January 2026 counts: no $2 minimum since 1 July 2024.
+    expect(rajYear.deductibleCents).toBe(1150);
     const text = docToText(statementDoc(org, 2026, rajYear, '2026-11-07'));
     expect(text).toContain('ANNUAL STATEMENT OF GIFTS, 2025-26');
     expect(text).toContain('Period: 1 July 2025 to 30 June 2026');
-    expect(text).toContain('Gifts under $2 ($1.50) are not deductible.');
+    expect(text).toContain('Your gifts in this period total $11.50 and are tax deductible.');
+    expect(text).not.toContain('$2');
     expect(text).toContain('Total: $11.50');
+    expect(parseCsv(statementsCsv(org, 2026)).find((row) => row[0] === 'Raj Patel')).toEqual(['Raj Patel', '', '2', '11.50', '11.50', '']);
+    // A year before 1 July 2024 keeps the old rule.
+    org.gifts.push({ ...patel, id: 'p3', key: 'p3', date: '2024-06-30', amountCents: 140 }, { ...patel, id: 'p4', key: 'p4', date: '2023-07-01', amountCents: 2000 });
+    const oldYear = donorYears(org, 2024).find((y) => y.donor.id === raj.id)!;
+    expect([oldYear.totalCents, oldYear.deductibleCents]).toEqual([2140, 2000]);
+    const oldText = docToText(statementDoc(org, 2024, oldYear, '2026-11-07'));
+    expect(oldText).toContain('Your gifts of $2 or more in this period total $20.00 and are tax deductible. Gifts under $2 ($1.40) are not: before 1 July 2024 a gift had to be $2 or more.');
     const janeText = docToText(statementDoc(org, 2026, years[0]!, '2026-11-07'));
     expect(janeText).toContain('3 Jul 2025 | RCP-00101 | $50.00');
     expect(janeText).toContain('3 Aug 2025 | — | $50.00');
