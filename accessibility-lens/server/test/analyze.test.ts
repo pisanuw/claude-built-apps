@@ -132,6 +132,12 @@ describe('buildReadingOrder', () => {
     ]);
   });
 
+  it('reads the text of a presentational wrapper inside a paragraph', () => {
+    const d = new JSDOM('<body><p>Call <span role="presentation">us</span> <span hidden>never</span>today</p></body>')
+      .window.document;
+    expect(buildReadingOrder(d)).toEqual([{ role: 'text', text: 'Call us today' }]);
+  });
+
   it('names a link from the alt text of its image', () => {
     const d = new JSDOM('<body><a href="/"><img src="l.png" alt="Home"></a></body>').window.document;
     expect(buildReadingOrder(d)).toEqual([{ role: 'link', text: 'Home' }]);

@@ -119,7 +119,9 @@ function readInline(
     }
     if (node.nodeType !== 1 /* ELEMENT_NODE */) continue;
     const child = node as Element;
-    if (isHiddenFromA11y(child)) continue;
+    // aria-hidden and hidden remove content; role="presentation"/"none" only
+    // removes a wrapper's role, so its text is still read.
+    if (child.getAttribute('aria-hidden') === 'true' || child.hasAttribute('hidden')) continue;
     if (isAnnouncedInline(child)) {
       flushText(out, pending);
       visit(child, doc, out);
