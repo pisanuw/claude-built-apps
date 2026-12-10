@@ -38,7 +38,10 @@ practice where a plugin update put the Meta Pixel on the booking page.
    - **Paste a page's source** (quicker). Open the page, press Ctrl+U
      (Mac: Cmd+Option+U), copy everything and paste it in with the page's
      address. This misses tools that load later, such as anything added
-     through Google Tag Manager.
+     through Google Tag Manager. A Google Analytics 4 tag in the source (the
+     `gtag/js?id=G-…` loader, or `gtag('config', 'G-…')`) is reported as
+     Google Analytics; a Tag Manager container (`GTM-…`) as Google Tag
+     Manager, and both when both are there.
 3. Read the report. Change a page's kind if the guess is wrong (for example a
    blog post about a condition is a service page).
 4. Click **Save this check for next month** and **Add a monthly reminder**.

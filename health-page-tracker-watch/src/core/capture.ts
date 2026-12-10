@@ -214,13 +214,21 @@ export function parsePageSource(pageUrl: string, html: string): Capture {
       /* skip unparsable attribute */
     }
   }
-  for (const m of cleaned.matchAll(SCRIPT_BLOCK)) for (const u of m[1].matchAll(BARE_URL)) urls.add(u[0]);
+  for (const m of cleaned.matchAll(SCRIPT_BLOCK)) {
+    for (const u of m[1].matchAll(BARE_URL)) urls.add(u[0]);
+    // gtag('config', 'G-…') sets up Google Analytics 4 even when the loader on
+    // the page is a combined Google tag (GT-…) or a Google Ads tag (AW-…).
+    // Record it as the loader address for that measurement ID.
+    for (const c of m[1].matchAll(GTAG_CONFIG)) urls.add(`https://www.googletagmanager.com/gtag/js?id=${c[1].toUpperCase()}`);
+  }
   const requests: OutsideRequest[] = [];
   const seen = new Set<string>();
   for (const u of urls) {
     const host = hostOf(u);
     if (!host || isFirstParty(host, site)) continue;
-    const key = host + pathOf(u).split('/').slice(0, 2).join('/');
+    // One request per host and first path part; Google tag loaders also by ID,
+    // so a GA4 tag is not hidden behind a Google Ads or combined tag.
+    const key = host + pathOf(u).split('/').slice(0, 2).join('/') + (host.endsWith('googletagmanager.com') ? `?id=${idOf(u)}` : '');
     if (seen.has(key)) continue;
     seen.add(key);
     requests.push({ url: u, host, sentPageAddress: false });
@@ -230,6 +238,15 @@ export function parsePageSource(pageUrl: string, html: string): Capture {
 }
 
 const SCRIPT_BLOCK = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+const GTAG_CONFIG = /\bgtag\(\s*["']config["']\s*,\s*["'](G-[A-Z0-9]{4,})["']/gi;
+
+function idOf(url: string): string {
+  try {
+    return new URL(url).searchParams.get('id') ?? '';
+  } catch {
+    return '';
+  }
+}
 const RESOURCE_REL = /\brel\s*=\s*["'][^"']*\b(stylesheet|preload|modulepreload|preconnect|dns-prefetch|prefetch|icon)\b/i;
 
 /**
