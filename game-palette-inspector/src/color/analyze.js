@@ -31,6 +31,12 @@ import { CVD_TYPES, simulateColor } from './cvd.js';
  * one of those, the result is { hex: null, conflict } naming the worst
  * collision of the nearest candidate.
  *
+ * `context.base` (optional, a palette of the same length) sets what "worse"
+ * is measured against: each pair as it is in `base`, instead of in
+ * `context.palette`. "Apply all" passes the user's own palette here, so a
+ * fix is judged against the palette the user has, not against a palette
+ * another fix has just changed.
+ *
  * @returns {{hex:string, ratio:number, direction:'lighter'|'darker'|'none', deltaL:number}
  *   | {hex:null, conflict:{hex:string, index:number, label:string, d?:number, ratio?:number}}
  *   | null}
@@ -99,10 +105,11 @@ export function suggestFix(fgHex, bgHex, target, context) {
   const others = context.palette
     .map((hex, j) => ({ j, rgb: parseHex(hex) }))
     .filter(({ j, rgb }) => j !== context.index && rgb);
-  const before = others.map(({ rgb }) => ({
-    d: viewDistances(fg, rgb),
-    ratio: contrastRatio(fg, rgb),
-  }));
+  const base = context.base ? parseHex(context.base[context.index]) : fg;
+  const before = others.map(({ j, rgb }) => {
+    const was = context.base ? parseHex(context.base[j]) : rgb;
+    return { d: viewDistances(base, was), ratio: contrastRatio(base, was) };
+  });
   // The worst collision a candidate would cause, or null if it causes none.
   const conflictOf = (cand) => {
     let worst = null;
@@ -135,24 +142,30 @@ export function suggestFix(fgHex, bgHex, target, context) {
 }
 
 /**
- * Plan "Apply all": the fixes for the colors at `indices`, one after another,
- * each re-checked against the palette as already edited. Fixes that are safe
- * one at a time can collide: two colors nudged to the same contrast against
- * the same background have the same luminance, so they merge under
- * achromatopsia. A fix that no longer has a safe replacement is skipped, with
- * the collision that stops it, so the caller can say which one and why.
+ * Plan "Apply all": the fixes for the colors at `indices`, one after another.
+ * Each is checked as `suggestFix` checks a row (no pair pushed into a worse
+ * confusion band, no passing contrast pair dropped below the target), with
+ * the other fixes already in, and against the user's own palette: a pair is
+ * "worse" only if it is worse than in the palette the user has. So two fixes
+ * that land on the same luminance are allowed when the pair already looked
+ * the same under achromatopsia, and `still` names such pairs, so the caller
+ * can say that the fixes leave them as they were. A fix with no safe
+ * replacement once the others are in is skipped, with the collision that
+ * stops it.
  *
  * @returns {{palette:string[],
  *   applied:Array<{index:number, from:string, hex:string, ratio:number}>,
- *   skipped:Array<{index:number, from:string, conflict:object|null, after:number[]}>}}
- *   (`after`: the indices of the fixes applied before this one was tried)
+ *   skipped:Array<{index:number, from:string, conflict:object|null, after:number[]}>,
+ *   still:Array<{i:number, j:number, label:string, d:number, severity:'critical'|'warning'}>}}
+ *   (`after`: the indices of the fixes applied before this one was tried;
+ *   `still`: pairs of fixed colors that are still hard to tell apart, worst view)
  */
 export function planFixes(palette, bgIndex, target, indices) {
   const next = palette.slice();
   const applied = [];
   const skipped = [];
   for (const i of indices) {
-    const fix = suggestFix(next[i], next[bgIndex], target, { palette: next, index: i });
+    const fix = suggestFix(next[i], next[bgIndex], target, { palette: next, index: i, base: palette });
     if (fix?.hex) {
       applied.push({ index: i, from: next[i], hex: fix.hex, ratio: fix.ratio });
       next[i] = fix.hex;
@@ -160,7 +173,11 @@ export function planFixes(palette, bgIndex, target, indices) {
       skipped.push({ index: i, from: next[i], conflict: fix?.conflict ?? null, after: applied.map((a) => a.index) });
     }
   }
-  return { palette: next, applied, skipped };
+  const fixed = new Set(applied.map((a) => a.index));
+  const still = findConfusions(next)
+    .filter((p) => fixed.has(p.i) && fixed.has(p.j))
+    .map((p) => ({ i: p.i, j: p.j, label: p.worst.label, d: p.worst.d, severity: p.severity }));
+  return { palette: next, applied, skipped, still };
 }
 
 // Lightness grid for palette-aware candidates (OKLCH L runs 0..1).

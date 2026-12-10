@@ -14,6 +14,6 @@ Initial implementation of Game Palette Inspector (Daily Project Ideas 2026-06-19
 
 ## 2026-12-10
 
-- Fix studio: "Apply all" re-checks each fix against the palette as already edited, as before, but now says up front how many it will apply ("Apply 1 of 2 fixes") and names each fix it leaves out and the collision that stops it. It used to promise every fix, apply fewer and say nothing.
-- Screenshot extraction leaves out in-between shades that occur only along shape edges (thin, and on the line between two other colors of the picture), which raised false confusion pairs.
+- Fix studio: "Apply all" checks each fix with the others already in, against the user's own palette, so it applies every fix that leaves no pair worse than in that palette (both fixes of the guide's palette). It says when a pair of fixed colors stays alike, as it already was, and, when a fix cannot go in, says so on the button ("Apply 2 of 3 fixes") and names the fix and the collision. It used to promise every fix, apply fewer and say nothing.
+- Screenshot extraction leaves out in-between shades made along shape edges (no area of their own, a color between two others, and pixels on an edge between those two), which raised false confusion pairs. Thin bars, dividers and outlines in a mid tone are kept.
 - The inline favicon is percent-encoded (HTML validation).

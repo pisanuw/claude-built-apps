@@ -6,9 +6,14 @@
 // Shrinking the screenshot for sampling blends the pixels along every edge
 // (and games anti-alias their shapes anyway), which makes in-between shades
 // that are not in the art: a dark red between a red shape and a dark bar.
-// Such a shade is left out when it forms no area of its own (almost none of
-// its pixels sit among pixels like them) and it lies on the line between two
-// other colors of the picture, which is what a blend of those two looks like.
+// Such a shade is left out only when all three hold:
+// - it forms no area of its own (almost none of its pixels sit among pixels
+//   like them);
+// - its color lies on the line between two other colors of the picture;
+// - its pixels sit on an edge between those two colors: most of them have a
+//   pixel of each within two pixels.
+// A thin shape drawn in a mid tone (an XP bar, a divider, an outline) touches
+// only one of the two colors it lies between, so it is kept.
 
 import { deltaEok, srgbToLinear, toHex } from './color.js';
 
@@ -25,9 +30,12 @@ const THIN_SHARE = 0.2;
 // its two parents, and how far along that line it must be (not a parent itself).
 const BLEND_RESIDUAL = 14;
 const BLEND_T_MIN = 0.08;
-// Only the most frequent colors of each kind are tried as parents.
-const MAX_PARENTS = 24;
-const MAX_THIN_SCAN = 200;
+// A blend's pixels must have a pixel of each parent this close (in sample
+// pixels), and this share of them must.
+const EDGE_RADIUS = 2;
+const EDGE_SHARE = 0.5;
+// Only the most frequent colors are tried as parents.
+const MAX_PARENTS = 48;
 
 /**
  * @param {CanvasImageSource & {width:number, height:number}} img
@@ -75,10 +83,11 @@ export function paletteFromPixels(data, width, height, maxColors = 8, { ignoreBl
       const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
       let b = buckets.get(key);
       if (!b) {
-        b = { n: 0, inside: 0, r: 0, g: 0, b: 0 };
+        b = { n: 0, inside: 0, r: 0, g: 0, b: 0, pixels: [] };
         buckets.set(key, b);
       }
       b.n++;
+      b.pixels.push(y * width + x);
       b.r += data[i];
       b.g += data[i + 1];
       b.b += data[i + 2];
@@ -95,6 +104,7 @@ export function paletteFromPixels(data, width, height, maxColors = 8, { ignoreBl
   const candidates = [...buckets.values()]
     .map((b) => ({
       n: b.n,
+      pixels: b.pixels,
       thin: b.inside < THIN_SHARE * b.n,
       rgb: {
         r: Math.round(b.r / b.n),
@@ -104,18 +114,49 @@ export function paletteFromPixels(data, width, height, maxColors = 8, { ignoreBl
     }))
     .sort((a, b) => b.n - a.n);
 
-  // Parents a blend can come from: colors with an area of their own, and thin
-  // colors that are no mix of two of those (text strokes, outlines), since
-  // text is thin too and its anti-aliased edge is a blend with what is behind it.
-  const solid = candidates.filter((c) => !c.thin).slice(0, MAX_PARENTS);
-  const mixOf = (c, pool) => pool.some((a, i) => pool.some((b, j) => j > i && a !== c && b !== c && between(c.rgb, a.rgb, b.rgb)));
-  const thinOwn = candidates
-    .filter((c) => c.thin)
-    .slice(0, MAX_THIN_SCAN)
-    .filter((c) => !mixOf(c, solid))
-    .slice(0, MAX_PARENTS);
-  const parents = [...solid, ...thinOwn];
-  const isBlend = (c) => ignoreBlends && c.thin && mixOf(c, parents);
+  // A blend's parents can be any of the most frequent colors, thin or not:
+  // text is thin, and so is a thin bar whose own edges blend with what is
+  // around it. What makes a shade a blend is where its pixels are.
+  // Is pixel number p within NEIGHBOR_TOLERANCE of the color rgb, and nearer
+  // to it than to the shade being tested (so the shade's own pixels never
+  // count as a parent's)?
+  const dist2 = (p, rgb) => (data[p * 4] - rgb.r) ** 2 + (data[p * 4 + 1] - rgb.g) ** 2 + (data[p * 4 + 2] - rgb.b) ** 2;
+  const like = (p, rgb, not) =>
+    data[p * 4 + 3] >= 128 &&
+    Math.abs(data[p * 4] - rgb.r) <= NEIGHBOR_TOLERANCE &&
+    Math.abs(data[p * 4 + 1] - rgb.g) <= NEIGHBOR_TOLERANCE &&
+    Math.abs(data[p * 4 + 2] - rgb.b) <= NEIGHBOR_TOLERANCE &&
+    dist2(p, rgb) < dist2(p, not);
+  // A parent must be told apart from the shade: more than NEIGHBOR_TOLERANCE away in some channel.
+  const apart = (u, v) => Math.max(Math.abs(u.r - v.r), Math.abs(u.g - v.g), Math.abs(u.b - v.b)) > NEIGHBOR_TOLERANCE;
+  // Do most of c's pixels have a pixel like a and one like b within EDGE_RADIUS?
+  const onEdge = (c, a, b) => {
+    if (!apart(c.rgb, a.rgb) || !apart(c.rgb, b.rgb)) return false;
+    let hits = 0;
+    for (const p of c.pixels) {
+      const x = p % width;
+      const y = (p - x) / width;
+      let seenA = false;
+      let seenB = false;
+      for (let dy = -EDGE_RADIUS; dy <= EDGE_RADIUS && !(seenA && seenB); dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= height) continue;
+        for (let dx = -EDGE_RADIUS; dx <= EDGE_RADIUS; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= width) continue;
+          const q = yy * width + xx;
+          if (!seenA && like(q, a.rgb, c.rgb)) seenA = true;
+          else if (!seenB && like(q, b.rgb, c.rgb)) seenB = true;
+        }
+      }
+      if (seenA && seenB) hits++;
+    }
+    return hits >= EDGE_SHARE * c.pixels.length;
+  };
+  const parents = candidates.slice(0, MAX_PARENTS);
+  const mixOf = (c) =>
+    parents.some((a, i) => a !== c && parents.some((b, j) => j > i && b !== c && between(c.rgb, a.rgb, b.rgb) && onEdge(c, a, b)));
+  const isBlend = (c) => ignoreBlends && c.thin && mixOf(c);
 
   const picked = [];
   for (const c of candidates) {

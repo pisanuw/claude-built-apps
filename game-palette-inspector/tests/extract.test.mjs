@@ -115,3 +115,131 @@ test('between() recognises a mix in sRGB values or in linear light, and nothing 
   assert.ok(!between(parseHex('#3a6ea5'), red, dark)); // blue is no mix of red and dark
   assert.ok(!between(red, dark, dark));
 });
+
+// Review RGP.1-1: crisp thin shapes in a mid tone that lies between two other colors of the picture,
+// drawn on the 4-pixel grid (so with no blending at all), must be kept: their pixels do not sit on an
+// edge between those two colors.
+const mix = (a, b, t) => {
+  const A = parseHex(a);
+  const B = parseHex(b);
+  const c = (k) => Math.round(A[k] + (B[k] - A[k]) * t).toString(16).padStart(2, '0');
+  return `#${c('r')}${c('g')}${c('b')}`;
+};
+function scene(draw) {
+  const W = 576;
+  const H = 324;
+  const big = new Uint8Array(W * H * 3);
+  const rect = (x0, y0, x1, y1, hex) => {
+    const { r, g, b } = parseHex(hex);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) big.set([r, g, b], (y * W + x) * 3);
+  };
+  draw(rect);
+  const w = W / 4;
+  const h = H / 4;
+  const out = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const s = [0, 0, 0];
+      for (let dy = 0; dy < 4; dy++)
+        for (let dx = 0; dx < 4; dx++) for (let c = 0; c < 3; c++) s[c] += big[((y * 4 + dy) * W + x * 4 + dx) * 3 + c];
+      out.set([Math.round(s[0] / 16), Math.round(s[1] / 16), Math.round(s[2] / 16), 255], (y * w + x) * 4);
+    }
+  return paletteFromPixels(out, w, h, 8);
+}
+const kept = (palette, hex) => palette.some((p) => deltaEok(parseHex(p), parseHex(hex)) < 0.03);
+const { bg: BG, gold: GOLD, text: TEXT, red: RED, green: GREEN, blue: BLUE } = FLAT;
+const panels = (rect) => {
+  rect(20, 20, 300, 120, GOLD);
+  rect(320, 20, 560, 120, TEXT);
+  rect(20, 140, 300, 240, RED);
+  rect(320, 140, 560, 240, BLUE);
+};
+
+test('a thin XP bar between the background and the gold, touching only the background, is kept', () => {
+  const XP = mix(BG, GOLD, 0.5);
+  for (const height of [8, 12]) {
+    const palette = scene((rect) => {
+      rect(0, 0, 576, 324, BG);
+      panels(rect);
+      rect(20, 280, 556, 280 + height, XP);
+    });
+    assert.ok(kept(palette, XP), `${height / 4} px bar: ${palette.join(' ')}`);
+  }
+});
+
+test('one-pixel grey dividers on black, with a white panel elsewhere, are kept', () => {
+  const palette = scene((rect) => {
+    rect(0, 0, 576, 324, '#000000');
+    rect(20, 20, 280, 140, '#ffffff');
+    rect(300, 20, 560, 140, RED);
+    rect(20, 180, 280, 300, GREEN);
+    rect(300, 180, 560, 300, BLUE);
+    rect(0, 160, 576, 164, '#808080');
+    rect(288, 0, 292, 324, '#808080');
+  });
+  assert.ok(kept(palette, '#808080'), palette.join(' '));
+});
+
+test('a dark red damage segment that meets the red fill only at one end is kept', () => {
+  const DMG = mix(BG, RED, 0.45);
+  const palette = scene((rect) => {
+    rect(0, 0, 576, 324, BG);
+    rect(20, 20, 300, 120, GOLD);
+    rect(320, 20, 560, 120, TEXT);
+    rect(20, 140, 300, 240, GREEN);
+    rect(320, 140, 560, 240, BLUE);
+    rect(20, 280, 360, 288, RED);
+    rect(360, 280, 556, 288, DMG);
+    rect(20, 300, 120, 312, RED);
+  });
+  assert.ok(kept(palette, DMG), palette.join(' '));
+});
+
+test('a mid-green outline between a light green sprite and the sky is kept, though the ramp has a dark green', () => {
+  const DARK = '#1f3d1a';
+  const LIGHT = '#8fd37f';
+  const MID = mix(DARK, LIGHT, 0.5);
+  const palette = scene((rect) => {
+    rect(0, 0, 576, 324, '#87ceeb');
+    rect(0, 240, 576, 324, DARK);
+    for (const x of [40, 200, 360]) {
+      rect(x - 4, 96, x + 84, 204, MID);
+      rect(x, 100, x + 80, 200, LIGHT);
+    }
+    rect(480, 40, 560, 80, GOLD);
+  });
+  assert.ok(kept(palette, MID), palette.join(' '));
+});
+
+test('grey label strokes on near-black, with a white heading elsewhere, are kept', () => {
+  const palette = scene((rect) => {
+    rect(0, 0, 576, 324, '#101010');
+    rect(20, 20, 560, 100, '#f0f0f0');
+    for (let x = 24; x < 560; x += 16) rect(x, 140, x + 8, 200, '#8a8a8a');
+    rect(20, 240, 200, 300, RED);
+    rect(220, 240, 400, 300, BLUE);
+  });
+  assert.ok(kept(palette, '#8a8a8a'), palette.join(' '));
+});
+
+test('small pips between the background and the gold are kept', () => {
+  const PIP = mix(BG, GOLD, 0.6);
+  const palette = scene((rect) => {
+    rect(0, 0, 576, 324, BG);
+    panels(rect);
+    for (let x = 20; x < 540; x += 24) rect(x, 268, x + 12, 280, PIP);
+  });
+  assert.ok(kept(palette, PIP), palette.join(' '));
+});
+
+test('a thin real color next to its own edge blend keeps its color, and the blend goes', () => {
+  // The damage segment drawn off the grid: half rows above and below blend it with the background.
+  const DMG = mix(BG, RED, 0.45);
+  const palette = scene((rect) => {
+    rect(0, 0, 576, 324, BG);
+    panels(rect);
+    rect(20, 278, 556, 290, DMG); // 3 sample rows: half, full, half
+  });
+  assert.ok(kept(palette, DMG), palette.join(' '));
+  for (const hex of palette) assert.ok([BG, GOLD, TEXT, RED, BLUE, DMG].some((f) => deltaEok(parseHex(f), parseHex(hex)) < 0.03), `${hex} was not drawn (${palette.join(' ')})`);
+});

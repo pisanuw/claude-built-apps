@@ -21,6 +21,22 @@ function skippedText(plan, target) {
     .join(' ');
 }
 
+/** One sentence per pair of fixed colors that stays hard to tell apart (as it already was in the user's palette). */
+function stillText(plan, done) {
+  const hexOf = (i, fixed) => (fixed ? plan.palette[i] : plan.applied.find((a) => a.index === i).from);
+  return plan.still
+    .map((p) => {
+      const how = p.severity === 'critical' ? 'nearly identical' : 'hard to tell apart';
+      const view = p.label.toLowerCase();
+      const was = `${hexOf(p.i, false)} and ${hexOf(p.j, false)}`;
+      return done
+        ? `${hexOf(p.i, true)} and ${hexOf(p.j, true)} still look ${how} under ${view}, as ${was} did.`
+        : `${was} already look ${how} under ${view} (the Confusion report lists the pair), and their fixes keep them so.`;
+    })
+    .concat(plan.still.length ? ['Give one of each such pair a second cue, such as a shape, an icon or an outline.'] : [])
+    .join(' ');
+}
+
 export default function FixPanel({ colors, bgIndex, target, dispatch }) {
   const bg = colors[bgIndex];
   const palette = colors.map((c) => c.hex);
@@ -37,17 +53,21 @@ export default function FixPanel({ colors, bgIndex, target, dispatch }) {
   const failing = rows.filter((r) => !r.passes);
   const fixable = failing.filter((r) => r.fix?.hex);
 
-  // "Apply all" re-checks each fix against the palette as already edited, so
-  // two fixes cannot collide; the plan says up front which ones go in.
+  // "Apply all" checks each fix with the others already in, against the
+  // user's own palette (planFixes); the plan says up front what goes in.
   const plan = fixable.length > 1 ? planFixes(palette, bgIndex, target, fixable.map((r) => r.i)) : null;
   const [result, setResult] = useState(null); // { key, text } after "Apply all", while the palette is what it made
 
   function applyAll() {
     for (const a of plan.applied) dispatch({ type: 'edit', id: colors[a.index].id, hex: a.hex });
     const n = plan.applied.length;
-    const text = plan.skipped.length
-      ? `Applied ${n} of ${fixable.length} fixes. ${skippedText(plan, target)}`
-      : `Applied all ${n} fixes.`;
+    const text = [
+      plan.skipped.length ? `Applied ${n} of ${fixable.length} fixes.` : `Applied all ${n} fixes.`,
+      skippedText(plan, target),
+      stillText(plan, true),
+    ]
+      .filter(Boolean)
+      .join(' ');
     setResult({ key: plan.palette.join(), text });
   }
   const shownResult = result && result.key === palette.join() ? result.text : '';
@@ -65,6 +85,7 @@ export default function FixPanel({ colors, bgIndex, target, dispatch }) {
       {plan && plan.skipped.length > 0 && (
         <p className="section__sub fix-plan">{skippedText(plan, target)} Apply them one at a time to choose which, or give one of the pair a second cue (a shape, an icon or an outline).</p>
       )}
+      {plan && plan.still.length > 0 && <p className="section__sub fix-plan">{stillText(plan, false)}</p>}
       <div role="status">{shownResult && <p className="section__sub fix-plan">{shownResult}</p>}</div>
       <p className="section__sub">
         Replacements that reach {target}:1 against the background <code style={{ fontFamily: 'var(--mono)' }}>{bg.hex}</code> by

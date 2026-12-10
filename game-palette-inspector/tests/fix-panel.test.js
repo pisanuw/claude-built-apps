@@ -43,23 +43,34 @@ afterEach(() => {
 });
 
 describe('Apply all', () => {
-  it('says up front that only 1 of the 2 fixes fits, and which one does not', () => {
-    view = mount(['#1e2230', '#c8423b', '#7bc96f', '#3a6ea5', '#d9a441', '#e8e4d8']);
-    expect(view.button().textContent).toBe('Apply 1 of 2 fixes');
-    const plan = view.host.querySelector('p.fix-plan').textContent;
-    expect(plan).toContain('The fix for #3a6ea5 cannot go in with the others. Once #e55c53 replaces #c8423b, no lightness of it reaches 4.5:1 without a new clash;');
-    expect(plan).toContain('nearly identical to #e55c53 under achromatopsia');
+  const HUD = ['#1e2230', '#c8423b', '#7bc96f', '#3a6ea5', '#d9a441', '#e8e4d8'];
+
+  it('applies both fixes of the guide\'s palette, and says the pair already looks alike', () => {
+    view = mount(HUD);
+    expect(view.button().textContent).toBe('Apply all 2 fixes');
+    const note = view.host.querySelector('p.fix-plan').textContent;
+    expect(note).toBe(
+      '#c8423b and #3a6ea5 already look nearly identical under achromatopsia (the Confusion report lists the pair), and their fixes keep them so. Give one of each such pair a second cue, such as a shape, an icon or an outline.',
+    );
+    view.click();
+    expect(view.edits).toEqual([
+      { type: 'edit', id: 'c1', hex: '#e55c53' },
+      { type: 'edit', id: 'c3', hex: '#588cc5' },
+    ]);
+    expect(view.host.querySelector('[role="status"]').textContent).toBe(
+      'Applied all 2 fixes. #e55c53 and #588cc5 still look nearly identical under achromatopsia, as #c8423b and #3a6ea5 did. Give one of each such pair a second cue, such as a shape, an icon or an outline.',
+    );
+    expect(view.button()).toBeUndefined();
   });
 
-  it('applies the fix that fits and leaves a message naming the one it could not apply', () => {
-    view = mount(['#1e2230', '#c8423b', '#7bc96f', '#3a6ea5', '#d9a441', '#e8e4d8']);
+  it('says up front which fix cannot go in, and why: the default preset fits 2 of 3', () => {
+    view = mount(['#1b2a20', '#3e8948', '#d95763', '#f4d35e', '#4e91d9', '#8a6f4d', '#e8e3d3']);
+    expect(view.button().textContent).toBe('Apply 2 of 3 fixes');
+    const notes = [...view.host.querySelectorAll('p.fix-plan')].map((p) => p.textContent).join(' ');
+    expect(notes).toContain('The fix for #8a6f4d cannot go in with the others. Once #63ae6b replaces #3e8948 and #fa757e replaces #d95763, no lightness of it reaches 4.5:1 without a new clash;');
     view.click();
-    expect(view.edits).toEqual([{ type: 'edit', id: 'c1', hex: '#e55c53' }]);
-    const status = view.host.querySelector('[role="status"]').textContent;
-    expect(status).toMatch(/^Applied 1 of 2 fixes\. The fix for #3a6ea5 cannot go in with the others\. Once /);
-    // The blue's row now says there is no safe fix, and there is no second "Apply all".
-    expect(view.host.textContent).toContain('no safe fix');
-    expect(view.button()).toBeUndefined();
+    expect(view.edits.map((e) => e.id)).toEqual(['c1', 'c2']);
+    expect(view.host.querySelector('[role="status"]').textContent).toMatch(/^Applied 2 of 3 fixes\. The fix for #8a6f4d cannot go in with the others\. /);
   });
 
   it('applies every fix when they all fit together, and says so', () => {
@@ -69,13 +80,5 @@ describe('Apply all', () => {
     view.click();
     expect(view.edits.map((e) => e.id)).toEqual(['c1', 'c2']);
     expect(view.host.querySelector('[role="status"]').textContent).toBe('Applied all 2 fixes.');
-  });
-
-  it('applies all of the default palette it can: the forest preset at 4.5:1 fits 1 of 3', () => {
-    view = mount(['#1b2a20', '#3e8948', '#d95763', '#f4d35e', '#4e91d9', '#8a6f4d', '#e8e3d3']);
-    expect(view.button().textContent).toBe('Apply 1 of 3 fixes');
-    view.click();
-    expect(view.edits).toHaveLength(1);
-    expect(view.host.querySelector('[role="status"]').textContent).toMatch(/^Applied 1 of 3 fixes\. The fix for #d95763 .* The fix for #8a6f4d /);
   });
 });

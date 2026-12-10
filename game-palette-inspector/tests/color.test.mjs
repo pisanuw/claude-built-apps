@@ -14,7 +14,7 @@ import {
   deltaEok,
 } from '../src/color/color.js';
 import { CVD_TYPES, simulateColor } from '../src/color/cvd.js';
-import { suggestFix, findConfusions, planFixes, NEAR_IDENTICAL } from '../src/color/analyze.js';
+import { suggestFix, findConfusions, planFixes } from '../src/color/analyze.js';
 
 test('parseHex accepts common forms and rejects junk', () => {
   assert.deepEqual(parseHex('#ff0000'), { r: 255, g: 0, b: 0 });
@@ -210,25 +210,52 @@ test('suggestFix with palette context will not break a contrast pair that alread
   assert.equal(fix.conflict.label, 'Contrast');
 });
 
-test('planFixes re-checks each fix against the palette as edited, and says which one it skips', () => {
-  // The guide's HUD palette after the green was lightened: the red and blue fixes are safe one at a
-  // time, but both land on 4.5:1 against the same background, so the same luminance: under
-  // achromatopsia the second would be identical to the first.
+test('planFixes judges each fix against the user\'s own palette, and names the pairs that stay alike', () => {
+  // The guide's HUD palette after the green was lightened. Red and blue already look nearly identical
+  // under achromatopsia (0.021); both fixes land on 4.5:1, so on the same luminance, and keep them so.
+  // That is no worse than the palette the user has (review RGP.1-2, option a), so both go in.
   const palette = ['#1e2230', '#c8423b', '#7bc96f', '#3a6ea5', '#d9a441', '#e8e4d8'];
-  for (const i of [1, 3]) assert.ok(suggestFix(palette[i], palette[0], 4.5, { palette, index: i }).hex);
   const plan = planFixes(palette, 0, 4.5, [1, 3]);
-  assert.deepEqual(plan.applied.map((a) => [a.index, a.from, a.hex]), [[1, '#c8423b', '#e55c53']]);
+  assert.deepEqual(plan.applied.map((a) => [a.index, a.from, a.hex]), [[1, '#c8423b', '#e55c53'], [3, '#3a6ea5', '#588cc5']]);
+  assert.deepEqual(plan.skipped, []);
+  assert.equal(plan.still.length, 1);
+  assert.deepEqual([plan.still[0].i, plan.still[0].j, plan.still[0].label, plan.still[0].severity], [1, 3, 'Achromatopsia', 'critical']);
+  assert.deepEqual(plan.palette, ['#1e2230', '#e55c53', '#7bc96f', '#588cc5', '#d9a441', '#e8e4d8']);
+  assert.equal(palette[1], '#c8423b'); // the input is not changed
+});
+
+test('planFixes still skips a fix that would make a pair worse than in the user\'s palette, and says why', () => {
+  // The default "Forest platformer" preset at 4.5:1: the brown's fix cannot go in once the green and pink are in.
+  const palette = ['#1b2a20', '#3e8948', '#d95763', '#f4d35e', '#4e91d9', '#8a6f4d', '#e8e3d3'];
+  const plan = planFixes(palette, 0, 4.5, [1, 2, 5]);
+  assert.deepEqual(plan.applied.map((a) => a.index), [1, 2]);
   assert.equal(plan.skipped.length, 1);
-  const [s] = plan.skipped;
-  assert.equal(s.index, 3);
-  assert.equal(s.from, '#3a6ea5');
-  assert.deepEqual(s.after, [1]);
-  assert.equal(s.conflict.hex, '#e55c53');
-  assert.equal(s.conflict.label, 'Achromatopsia');
-  assert.ok(s.conflict.d < NEAR_IDENTICAL);
-  assert.deepEqual(plan.palette, ['#1e2230', '#e55c53', '#7bc96f', '#3a6ea5', '#d9a441', '#e8e4d8']);
-  // The input palette is not changed.
-  assert.equal(palette[1], '#c8423b');
+  assert.equal(plan.skipped[0].index, 5);
+  assert.deepEqual(plan.skipped[0].after, [1, 2]);
+  assert.ok(plan.skipped[0].conflict);
+});
+
+test('planFixes never leaves a pair worse than in the user\'s palette, under any view or in contrast', () => {
+  const VIEWS = [null, ...CVD_TYPES.map((t) => t.id)];
+  const band = (d) => (d < 0.04 ? 2 : d < 0.1 ? 1 : 0);
+  const dist = (a, b, v) => (v ? deltaEok(simulateColor(a, v), simulateColor(b, v)) : deltaEok(a, b));
+  const cases = [
+    [['#1e2230', '#c8423b', '#7bc96f', '#3a6ea5', '#d9a441', '#e8e4d8'], 4.5],
+    [['#1b2a20', '#3e8948', '#d95763', '#f4d35e', '#4e91d9', '#8a6f4d', '#e8e3d3'], 4.5],
+    [['#1b2a20', '#3e8948', '#d95763', '#f4d35e', '#4e91d9', '#8a6f4d', '#e8e3d3'], 7],
+    [['#262626', '#e74c3c', '#27ae60', '#f1c40f', '#ecf0f1'], 4.5],
+  ];
+  for (const [pal, target] of cases) {
+    const failing = pal.map((_, i) => i).filter((i) => i !== 0 && contrastRatio(parseHex(pal[i]), parseHex(pal[0])) < target);
+    const { palette: out } = planFixes(pal, 0, target, failing);
+    const A = pal.map(parseHex);
+    const B = out.map(parseHex);
+    for (let i = 0; i < A.length; i++)
+      for (let j = i + 1; j < A.length; j++) {
+        for (const v of VIEWS) assert.ok(band(dist(B[i], B[j], v)) <= band(dist(A[i], A[j], v)), `${pal.join(' ')}: ${out[i]}/${out[j]} under ${v}`);
+        if (contrastRatio(A[i], A[j]) >= target) assert.ok(contrastRatio(B[i], B[j]) >= target);
+      }
+  }
 });
 
 test('planFixes applies every fix that still fits, and a single fix as suggestFix gives it', () => {
