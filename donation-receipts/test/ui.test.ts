@@ -95,9 +95,9 @@ describe('ui', () => {
     type(root.querySelector('input[name="abn"]')!, '51824753556');
     expect(root.textContent).toContain('Gifts made since 1 July 2024 have no $2 minimum.');
     click(root, '[data-tab="import"]');
-    chooseFile(root.querySelector('#file') as HTMLInputElement, textFile('Date,Amount,Description\n05/07/2026,1.40,ROUND UP S ALVAREZ', 'bank.csv'));
+    chooseFile(root.querySelector('#file') as HTMLInputElement, textFile('Date,Amount,Description\n05/07/2026,1.40,ROUND UP S ALVAREZ\nTotal,1.40,', 'bank.csv'));
     await flush();
-    expect(root.textContent).toContain('1 gift, $1.40.');
+    expect(root.textContent).toContain('1 gift, $1.40. Skipped: 1 heading, total or row without a date.');
     click(root, '#do-import');
     expect(root.querySelector('.status')?.textContent).toBe('Imported 1 gift.');
     byText(byText(root, 'tr', 'ALVAREZ'), 'button', 'New donor “S Alvarez”').click();

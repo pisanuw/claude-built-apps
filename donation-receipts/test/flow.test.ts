@@ -135,30 +135,60 @@ describe('matching', () => {
     expect(nameFromBankText(gift({ description: 'TRANSFER FROM A KOWALSKI 1234' }))).toBe('A Kowalski');
   });
 
-  it('guesses a clean donor name from a one-column bank description', () => {
-    // The lines from the guide's sample bank file, which had only date, amount, description and balance.
-    const org = newOrg('Wattle Creek Community Garden Inc.');
-    const name = (description: string, payee = '') => nameFromBankText(gift({ description, payee }), org);
-    expect(name('OSKO PAYMENT PRIYA NGUYEN GARDEN')).toBe('Priya Nguyen');
-    expect(name('TRANSFER FROM WATTLE CREEK BAKERY XMAS')).toBe('Wattle Creek Bakery');
+  it('drops a leading ROUND UP from a one-column bank description, and no other word', () => {
+    const name = (description: string, payee = '') => nameFromBankText(gift({ description, payee }));
+    // The bank's round-up transaction type opens the line: it goes (the guide's sample, and this app's own).
     expect(name('ROUND UP S ALVAREZ')).toBe('S Alvarez');
-    expect(name('CASH DEPOSIT ENV 017')).toBe('');
-    // Another spelling of the same line.
-    expect(name('Osko payment - Priya Nguyen, garden')).toBe('Priya Nguyen');
-    // What already worked still does.
+    expect(name('Round-up: R. Patel')).toBe('R Patel');
+    // Anywhere else, the words stay: they may be a business's name.
+    expect(name('TRANSFER FROM ROUND UP CAFE')).toBe('Round Up Cafe');
+    expect(name('TRANSFER FROM BEECHWORTH ROUND TABLE')).toBe('Beechworth Round Table');
+    expect(name('TRANSFER FROM PICK ME UP CAFE')).toBe('Pick Me Up Cafe');
+    expect(name('TRANSFER FROM EASTER SEALS')).toBe('Easter Seals');
+    // Single words that can be names or parts of names all stay (review round 1, RDR.1-1 and RDR.1-2).
+    for (const [line, guess] of [
+      ['PETER JOHN HALL', 'Peter John Hall'],
+      ['JAMES T CHURCH', 'James T Church'],
+      ['MARY JANE SMITH', 'Mary Jane Smith'],
+      ['SARAH J HILL', 'Sarah J Hill'],
+      ['JOHN PAUL ROUND', 'John Paul Round'],
+      ['MARY EASTER', 'Mary Easter'],
+      ['NOEL CHRISTMAS', 'Noel Christmas'],
+      ['J ROUND', 'J Round'],
+      ['ROUNDTREE UPTON', 'Roundtree Upton'],
+    ]) {
+      expect(name(line)).toBe(guess);
+    }
+    // Carried, as on main: a payer's note or an envelope label stays in the guess, for the treasurer to edit.
+    expect(name('OSKO PAYMENT PRIYA NGUYEN GARDEN')).toBe('Priya Nguyen Garden');
+    expect(name('TRANSFER FROM WATTLE CREEK BAKERY XMAS')).toBe('Wattle Creek Bakery Xmas');
+    expect(name('CASH DEPOSIT ENV 017')).toBe('Env');
     expect(name('TRANSFER FROM A KOWALSKI 1234')).toBe('A Kowalski');
-    // Words of the organisation's name go only from the end, and two words always stay.
-    expect(name('J SMITH COMMUNITY GARDEN')).toBe('J Smith');
-    expect(name('MARY GARDEN')).toBe('Mary Garden');
-    // A payee column is a name already: it keeps its words.
-    expect(name('ignored', 'Xmas Tree Farm')).toBe('Xmas Tree Farm');
-    // Without the organisation, only the words that are never a name go.
-    expect(nameFromBankText(gift({ description: 'ROUND UP PRIYA NGUYEN GARDEN' }))).toBe('Priya Nguyen Garden');
-    // A donor made from the line gets the clean name; matching still learns the whole bank text.
-    org.gifts.push(gift({ id: 'p', description: 'OSKO PAYMENT PRIYA NGUYEN GARDEN' }));
-    const d = donorFromGift(org, 'p')!;
-    expect(d.name).toBe('Priya Nguyen');
-    expect(d.aliases).toEqual(['PRIYA NGUYEN GARDEN']);
+    // A payee column is a name already: it keeps its words, round-up or not.
+    expect(name('ROUND UP S ALVAREZ', 'Round Up Records')).toBe('Round Up Records');
+  });
+
+  it('keeps a surname that is also a word of the organisation name', () => {
+    // Review round 1, RDR.1-1: the cut "Mary A" linked Mary A Jones's gift to Mary A Hall. As on main, it must not.
+    const org = newOrg('St Columba Parish Hall Inc.');
+    org.gifts.push(gift({ id: 'a', description: 'OSKO PAYMENT MARY A HALL' }), gift({ id: 'b', description: 'OSKO PAYMENT MARY A JONES', amountCents: 2000 }));
+    expect(donorFromGift(org, 'a')!.name).toBe('Mary A Hall');
+    expect(acceptStrongMatches(org)).toBe(0);
+    expect(org.gifts.find((g) => g.id === 'b')!.donorId).toBeUndefined();
+  });
+
+  it('a round-up donor matches only lines that name the same initial and surname', () => {
+    const org = newOrg('Hall Trust');
+    org.gifts.push(
+      gift({ id: 'r', description: 'ROUND UP S ALVAREZ', amountCents: 140 }),
+      gift({ id: 'same', description: 'TRANSFER FROM S ALVAREZ' }),
+      gift({ id: 'other', description: 'TRANSFER FROM M ALVAREZ' }),
+      gift({ id: 'first', description: 'TRANSFER FROM S JONES' }),
+    );
+    const d = donorFromGift(org, 'r')!;
+    expect(d).toMatchObject({ name: 'S Alvarez', aliases: ['ROUND UP S ALVAREZ'] });
+    acceptStrongMatches(org);
+    expect(org.gifts.filter((g) => g.donorId === d.id).map((g) => g.id)).toEqual(['r', 'same']);
   });
 
   it('suggests donors by name, initial, alias and amount', () => {

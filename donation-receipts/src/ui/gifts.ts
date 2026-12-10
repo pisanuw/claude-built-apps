@@ -70,7 +70,7 @@ function donorCell(ctx: Ctx, g: Gift): HTMLElement {
     );
   }
   if (!g.donorId && !top?.strong) {
-    const guess = nameFromBankText(g, org);
+    const guess = nameFromBankText(g);
     cell.append(
       h(
         'button',

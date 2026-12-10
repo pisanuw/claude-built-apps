@@ -96,7 +96,7 @@ function mappingForm(ctx: Ctx): HTMLElement {
   const skipped = [
     ex.moneyOut ? `${ex.moneyOut} money out or blank` : '',
     ex.otherAccount ? `${ex.otherAccount} from other accounts` : '',
-    ex.noDate ? `${ex.noDate} headings, totals or rows without a date` : '',
+    ex.noDate ? `${ex.noDate} ${ex.noDate === 1 ? 'heading, total or row' : 'headings, totals or rows'} without a date` : '',
   ].filter(Boolean);
 
   return h(

@@ -1155,7 +1155,8 @@ a bonus for a repeat amount; "link clear matches" links only where one
 donor clearly wins. Receipts are numbered with a prefix and a next number
 that skips any number already used; voiding needs a reason, keeps the
 number in the register and frees the gift for a new receipt. Wording
-depends on DGR status and the $2 deductibility floor; the ABN is checked
+depends on DGR status and, for gifts before 1 July 2024, the old $2
+floor; the ABN is checked
 with the ATO check-digit rule. Statements list each donor's gifts in a
 financial year with receipt numbers and the deductible total, and flag
 gifts with no donor. Output: PDFs from a small writer using the built-in
