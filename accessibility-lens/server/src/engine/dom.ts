@@ -1,7 +1,7 @@
 /**
  * Small DOM helpers shared across rules. Pure functions over DOM nodes.
  */
-import { styleValue } from './color.js';
+import { lastValue } from './color.js';
 
 const SNIPPET_MAX = 160;
 
@@ -34,11 +34,13 @@ export function visibleText(el: Element): string {
 /**
  * The name an element gets from its content (accname "name from content"):
  * its text, with each descendant image contributing its own name (aria-
- * labelledby, aria-label, alt, an svg's <title>, then title). So a link that
- * wraps `<img alt="Home">` is named "Home". Content that is hidden from
- * assistive technology gives no name: an aria-hidden or `hidden` subtree, an
- * inline display:none or visibility:hidden, and a decorative image (role
- * presentation or none). An image with empty or missing alt gives nothing.
+ * labelledby, aria-label, alt, an svg's <title>, then title when an img has
+ * no alt at all). So a link that wraps `<img alt="Home">` is named "Home".
+ * Content that is hidden from assistive technology gives no name: an
+ * aria-hidden or `hidden` subtree, an inline display:none or
+ * visibility:hidden (the declaration the browser uses), and a decorative
+ * image (role presentation or none). An image with empty alt, or with
+ * neither alt nor title, gives nothing.
  */
 export function nameFromContent(el: Element, doc: Document = el.ownerDocument): string {
   return collectContent(el, doc).replace(/\s+/g, ' ').trim();
@@ -48,8 +50,8 @@ export function nameFromContent(el: Element, doc: Document = el.ownerDocument): 
 export function isExcludedFromName(el: Element): boolean {
   if (el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('hidden')) return true;
   const style = el.getAttribute('style') ?? '';
-  const display = styleValue(style, 'display')?.toLowerCase();
-  const visibility = styleValue(style, 'visibility')?.toLowerCase();
+  const display = lastValue(style, 'display')?.toLowerCase();
+  const visibility = lastValue(style, 'visibility')?.toLowerCase();
   return /^none\b/.test(display ?? '') || /^(hidden|collapse)\b/.test(visibility ?? '');
 }
 
@@ -67,8 +69,10 @@ function imageName(el: Element, doc: Document): string {
   if (ariaLabel) return ariaLabel;
   const tag = el.tagName.toLowerCase();
   if (tag === 'img') {
-    const alt = el.getAttribute('alt')?.trim();
-    if (alt) return alt;
+    // Once alt is present it is the name, even when empty (a decorative
+    // image); title is used only when an img has no alt at all.
+    const alt = el.getAttribute('alt');
+    if (alt !== null) return alt.trim();
   }
   if (tag === 'svg') {
     const title = Array.from(el.children).find((c) => c.tagName.toLowerCase() === 'title');

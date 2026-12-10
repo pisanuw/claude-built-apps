@@ -162,6 +162,38 @@ describe('linkTextRule', () => {
       linkTextRule.evaluate(doc('<a href="/n"><span aria-hidden="true">→</span><span>Next page</span></a>')),
     ).toHaveLength(0);
   });
+  // RAL.2-1: once alt is present it is the image's name, even empty; title only when there is no alt.
+  it('does not let title name an image whose alt is empty', () => {
+    for (const html of [
+      '<a href="/"><img src="l.png" alt="" title="Home"></a>',
+      '<a href="/"><img src="l.png" alt=" " title="Home"></a>',
+      '<a href="/"><span><img src="l.png" alt="" title="Home"></span></a>',
+    ]) {
+      expect(linkTextRule.evaluate(doc(html)), html).toHaveLength(1);
+    }
+    expect(buttonNameRule.evaluate(doc('<button><img src="s.png" alt="" title="Search"></button>'))).toHaveLength(1);
+    expect(linkTextRule.evaluate(doc('<a href="/"><img src="l.png" title="Home"></a>'))).toHaveLength(0);
+    expect(linkTextRule.evaluate(doc('<a href="/"><img src="l.png" alt="" aria-label="Home"></a>'))).toHaveLength(0);
+  });
+  // RAL.2-7: the image has alt text, but it is hidden.
+  it('says the image is hidden, not that it lacks alt text, when its alt is hidden', () => {
+    for (const html of [
+      '<a href="/"><img src="l.png" alt="Home" aria-hidden="true"></a>',
+      '<a href="/"><img src="l.png" alt="Home" role="presentation"></a>',
+    ]) {
+      const [issue] = linkTextRule.evaluate(doc(html));
+      expect(issue.impact, html).toMatch(/has alt text, but the image is hidden from screen readers/);
+      expect(issue.suggestedFix, html).toMatch(/^Remove what hides the image/);
+    }
+    const [noAlt] = linkTextRule.evaluate(doc('<a href="/"><img src="l.png"></a>'));
+    expect(noAlt.impact).toMatch(/has no alt text/);
+    expect(noAlt.suggestedFix).toMatch(/^Write link text/);
+  });
+  // RAL.2-3: the declaration the browser uses decides whether the image is hidden.
+  it('reads the last display declaration', () => {
+    expect(linkTextRule.evaluate(doc('<a href="/"><img alt="Home" style="display:block;display:none"></a>'))).toHaveLength(1);
+    expect(linkTextRule.evaluate(doc('<a href="/"><img alt="Home" style="display:none;display:block"></a>'))).toHaveLength(0);
+  });
   it('names a link from an image\'s aria-label, aria-labelledby or title, and an svg role="img"', () => {
     for (const html of [
       '<a href="/"><img src="l.png" alt="" aria-label="Home"></a>',
@@ -454,6 +486,85 @@ describe('textSize', () => {
 
 // RAL.1-2: probes from the round 1 review. Each failed WCAG 1.4.3 in Chromium
 // (computed size and weight) and was flagged on main, but passed at c5dca00.
+// RAL.2-2: a descendant's text is left out of its parent's check only when the rule checks the descendant itself.
+describe('contrastRule: text in a descendant the rule does not check counts for the parent', () => {
+  const MID = '#949494';
+  const parent = (child: string) => `<div style="color:${MID};font-size:24px">Price ${child}</div>`;
+  for (const child of [
+    '<span style="color:inherit;font-size:12px">per month</span>',
+    '<span style="color:currentColor;font-size:12px">per month</span>',
+    '<span style="color:unset;font-size:12px">per month</span>',
+    '<small style="color:inherit">per month</small>',
+    '<span style="color:#94949;font-size:12px">per month</span>',
+    '<span style="color:var(--muted);font-size:12px">per month</span>',
+    '<span style="color:hsl(0,0%,58%);font-size:12px">per month</span>',
+    '<span style="color:darkgray;font-size:12px">per month</span>',
+    `<span aria-hidden="true" style="color:${MID};font-size:12px">per month</span>`,
+    `<span role="presentation" style="color:${MID};font-size:12px">per month</span>`,
+  ]) {
+    it(`flags the parent: ${child}`, () => {
+      const issues = contrastRule.evaluate(doc(parent(child)));
+      expect(issues).toHaveLength(1);
+      expect(issues[0].selector).toBe('div');
+      expect(issues[0].suggestedFix).toMatch(/at least 4\.5:1/);
+    });
+  }
+  it('still leaves out a descendant it checks on its own (a readable colour)', () => {
+    const issues = contrastRule.evaluate(doc(parent(`<span style="color:#111;font-size:12px">per month</span>`)));
+    expect(issues).toHaveLength(0);
+  });
+  it('reads an !important colour', () => {
+    expect(contrastRule.evaluate(doc(`<p style="color:${MID} !important;font-size:12px">x</p>`))).toHaveLength(1);
+  });
+});
+
+// RAL.2-3: size and weight come from the declaration the browser uses.
+describe('contrastRule: the last declaration of a property wins', () => {
+  const MID = '#949494';
+  for (const html of [
+    `<p style="color:${MID};font-size:24px;font-size:1rem">Body</p>`,
+    `<p style="color:${MID};font-size:24px;font-size:clamp(14px,2vw,16px)">Body</p>`,
+    `<p style="color:${MID};font-size:24px;font-size:12px">Body</p>`,
+    `<div style="font-size:24px;font-size:1rem"><span style="color:${MID}">Body</span></div>`,
+    `<p style="color:${MID};font-size:20px;font-weight:bold;font-weight:normal">Body</p>`,
+    `<span style="color:${MID};font-size:20px;font-weight:700;font-weight:400">Body</span>`,
+    `<div style="color:${MID};font-size:24px">Price <span style="/* small */font-size:12px">per month</span></div>`,
+    `<p style="color:${MID};font-size:12px !important;font-size:24px">Body</p>`,
+  ]) {
+    it(`flags: ${html}`, () => {
+      expect(contrastRule.evaluate(doc(html))).toHaveLength(1);
+    });
+  }
+  it('still passes when the last declaration is the large one', () => {
+    expect(contrastRule.evaluate(doc(`<p style="color:${MID};font-size:1rem;font-size:24px">Big</p>`))).toHaveLength(0);
+    expect(
+      contrastRule.evaluate(doc(`<span style="color:${MID};font-size:20px;font-weight:400;font-weight:700">Bold</span>`)),
+    ).toHaveLength(0);
+  });
+});
+
+// RAL.2-8: the guards no test covered.
+describe('contrastRule: guards', () => {
+  const MID = '#949494';
+  it('a font shorthand on the way resets the weight (M5)', () => {
+    const html = `<div style="font-weight:bold"><span style="font:20px serif"><span style="color:${MID};font-size:20px">Body</span></span></div>`;
+    const issues = contrastRule.evaluate(doc(html));
+    expect(issues).toHaveLength(1);
+    expect(issues[0].impact).toMatch(/If this text is bold/);
+  });
+  it('a known small run outweighs an unknown one, and an unknown size outweighs an unknown weight (M8)', () => {
+    const [small] = contrastRule.evaluate(
+      doc(`<div style="color:${MID};font-size:24px">A <span style="font-size:12px">b</span> <small>c</small></div>`),
+    );
+    expect(small.impact).toMatch(/for text of this size/);
+    expect(textSize(doc(`<div style="color:#000;font-size:20px">A <small>b</small></div>`).body.firstElementChild!)).toBe(
+      'unknown-size',
+    );
+    const [unknown] = contrastRule.evaluate(doc(`<div style="color:${MID};font-size:20px">A <small>b</small></div>`));
+    expect(unknown.impact).toMatch(/If this text is large/);
+  });
+});
+
 describe('contrastRule: text whose size the scan cannot know is never large', () => {
   const MID = '#949494'; // 3.03:1 on white
   const flagged: Array<[string, string]> = [

@@ -1,6 +1,6 @@
 import type { Issue, Rule } from '../types.js';
 import { describeElement, snippetOf, visibleText, isHiddenFromA11y } from '../dom.js';
-import { parseColor, contrastRatio, styleValue } from '../color.js';
+import { parseColor, contrastRatio, lastValue, styleValue, type Rgb } from '../color.js';
 
 // WCAG 1.4.3 minimums: 4.5:1 for text, 3:1 for large-scale text.
 const AA_NORMAL = 4.5;
@@ -46,11 +46,7 @@ export const contrastRule: Rule = {
     const elements = Array.from(doc.querySelectorAll('[style]'));
 
     for (const el of elements) {
-      if (isHiddenFromA11y(el)) continue;
-      const style = el.getAttribute('style') ?? '';
-      const fgRaw = styleValue(style, 'color');
-      if (!fgRaw) continue;
-      const fg = parseColor(fgRaw);
+      const fg = checkedColor(el);
       if (!fg) continue;
       // Only meaningful if the element actually renders text.
       if (!visibleText(el)) continue;
@@ -145,9 +141,11 @@ function classifyRuns(el: Element, font: Font, out: Set<TextSize>): void {
     }
     if (node.nodeType !== 1 /* ELEMENT_NODE */) continue;
     const child = node as Element;
-    // A descendant with its own colour is not this colour's text (it is
-    // checked as its own element when the colour can be read).
-    if (styleValue(child.getAttribute('style') ?? '', 'color')) continue;
+    // A descendant that this rule checks on its own (its colour reads to a
+    // value) is left out. Any other descendant's text counts here, even with
+    // a colour declaration: inherit, currentColor or an unreadable colour, or
+    // an aria-hidden child, would otherwise be checked by nobody.
+    if (checkedColor(child)) continue;
     const px = sizeOf(child);
     const bold = weightOf(child);
     classifyRuns(child, { px: px === INHERIT ? font.px : px, bold: bold === INHERIT ? font.bold : bold }, out);
@@ -173,8 +171,8 @@ function inherits(node: Element, tags: Set<string>): boolean {
 /** This element's font size in px, null when unknown, INHERIT when it takes its parent's. */
 function sizeOf(node: Element): Step<number> {
   const style = node.getAttribute('style') ?? '';
-  if (styleValue(style, 'font')) return null; // the shorthand: not parsed
-  const raw = styleValue(style, 'font-size');
+  if (lastValue(style, 'font')) return null; // the shorthand: not parsed
+  const raw = lastValue(style, 'font-size');
   if (raw) {
     const m = clean(raw).match(/^(\d+(?:\.\d+)?|\.\d+)(px|pt)$/);
     if (!m) return null; // set, but in a unit we cannot resolve
@@ -187,8 +185,8 @@ function sizeOf(node: Element): Step<number> {
 /** This element's boldness, null when unknown, INHERIT when it takes its parent's. */
 function weightOf(node: Element): Step<boolean> {
   const style = node.getAttribute('style') ?? '';
-  if (styleValue(style, 'font')) return null;
-  const raw = styleValue(style, 'font-weight');
+  if (lastValue(style, 'font')) return null;
+  const raw = lastValue(style, 'font-weight');
   if (raw) {
     const w = clean(raw);
     if (w === 'bold' || w === 'bolder') return true;
@@ -196,6 +194,17 @@ function weightOf(node: Element): Step<boolean> {
     return Number.isFinite(n) && n >= 700;
   }
   return inherits(node, WEIGHT_INHERITING) ? INHERIT : null;
+}
+
+/**
+ * The text colour this rule checks an element for: its inline colour, read
+ * as the browser does (the last declaration), when it reads to a value and
+ * the element is not hidden from assistive technology. Null when the rule
+ * does not check the element on its own.
+ */
+function checkedColor(el: Element): Rgb | null {
+  if (isHiddenFromA11y(el)) return null;
+  return parseColor(lastValue(el.getAttribute('style') ?? '', 'color')?.replace(/!\s*important\s*$/i, ''));
 }
 
 /** A declaration value, lowercased, without `!important`. */

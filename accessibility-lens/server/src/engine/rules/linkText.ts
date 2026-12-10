@@ -34,13 +34,21 @@ export const linkTextRule: Rule = {
       const name = accessibleName(a, doc).toLowerCase();
 
       if (!name) {
+        const images = Array.from(a.querySelectorAll('img'));
+        // An image with alt text that still gives no name is hidden from screen readers.
+        const hiddenAlt = images.some((img) => img.getAttribute('alt')?.trim());
         issues.push(
           this.makeIssue(
-            a.querySelector('img')
-              ? 'This link has no text, and the image inside it has no alt text, so a screen reader announces only its URL or "link".'
-              : 'This link has no text at all, so a screen reader announces only its URL or "link".',
+            hiddenAlt
+              ? 'This link has no text a screen reader can use: the image inside it has alt text, but the image is hidden from screen readers (aria-hidden, hidden, display:none or role="presentation"), so only its URL or "link" is announced.'
+              : images.length
+                ? 'This link has no text, and the image inside it has no alt text, so a screen reader announces only its URL or "link".'
+                : 'This link has no text at all, so a screen reader announces only its URL or "link".',
             a,
             'critical',
+            hiddenAlt
+              ? 'Remove what hides the image from screen readers (aria-hidden="true", hidden, display:none or role="presentation"), or give the link text or an aria-label that names the destination.'
+              : undefined,
           ),
         );
         continue;
@@ -58,7 +66,7 @@ export const linkTextRule: Rule = {
     return issues;
   },
 
-  makeIssue(impact: string, el: Element, severity: Issue['severity']): Issue {
+  makeIssue(impact: string, el: Element, severity: Issue['severity'], fix?: string): Issue {
     return {
       ruleId: this.id,
       title: this.title,
@@ -70,7 +78,8 @@ export const linkTextRule: Rule = {
       selector: describeElement(el),
       snippet: snippetOf(el),
       suggestedFix:
+        fix ??
         'Write link text that describes the destination, e.g. "Download the syllabus (PDF)" instead of "click here". For an image link, give the image alt text that names the destination; for icon-only links add aria-label.',
     };
   },
-} as Rule & { makeIssue(impact: string, el: Element, severity: Issue['severity']): Issue };
+} as Rule & { makeIssue(impact: string, el: Element, severity: Issue['severity'], fix?: string): Issue };
