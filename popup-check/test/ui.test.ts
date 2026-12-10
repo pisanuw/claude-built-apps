@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodeReport } from '../src/engine/report';
 import type { Report } from '../src/engine/types';
 import { Panel, togglePanel } from '../src/panel/panel';
+import { PANEL_CSS } from '../src/panel/panel-css';
 import { bookmarkletHref, mount } from '../src/site/app';
 import { HISTORY_KEY } from '../src/site/history';
 import { mountPractice, SAMPLES } from '../src/site/practice';
@@ -28,6 +29,16 @@ function popup(): void {
 beforeEach(() => {
   document.body.innerHTML = '';
   history.replaceState(null, '', '/');
+});
+
+describe('panel styles', () => {
+  it('sizes the panel with border-box, so padding and border stay inside max-height and width', () => {
+    const rule = PANEL_CSS.slice(PANEL_CSS.indexOf('.panel {'), PANEL_CSS.indexOf('}', PANEL_CSS.indexOf('.panel {')));
+    expect(rule).toMatch(/box-sizing:\s*border-box/);
+    expect(rule).toMatch(/max-height:\s*calc\(100vh - 32px\)/);
+    expect(rule).toMatch(/max-height:\s*calc\(100dvh - 32px\)/);
+    expect(rule).toMatch(/width:\s*min\(380px, calc\(100vw - 32px\)\)/);
+  });
 });
 
 describe('panel', () => {
@@ -255,6 +266,9 @@ describe('practice shop', () => {
     let r = await openAndCheck('Age gate');
     expect(r.panel.textContent).toMatch(/Age gate/);
     expect(r.panel.textContent).toMatch(/0 problems/);
+    // No Escape test button for an age gate, so Escape is not listed as pending either.
+    expect(r.panel.textContent).not.toMatch(/not tested yet/i);
+    expect([...r.panel.querySelectorAll('button')].some((b) => /Test Escape/.test(b.textContent ?? ''))).toBe(false);
     button(document, 'No').click();
     expect(document.body.textContent).toMatch(/Sorry/);
     button(document, 'Yes, I am 21 or older').click();
