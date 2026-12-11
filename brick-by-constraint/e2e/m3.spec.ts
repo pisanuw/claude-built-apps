@@ -314,8 +314,9 @@ const differing = (a: Drawn['turns'][number], b: Drawn['turns'][number], by: num
 const isoCell = (drawn: Drawn, w: number, d: number): number => Math.round((drawn.turns[0].w - 8) / ((w + d) * (Math.sqrt(3) / 2)));
 
 // The least counts in every turn: pixels differing by more than 40 and by more than 100 of 255. Before the fix
-// (d9c0b39) a top dot at cell 5 gave at most 5 and 1, at cell 4 at most 3 and 0; with it at least 13 and 6, and
-// 10 and 3. A side dot had its floor already (9 and 6 before, 10 and 6 now); the desktop case gave 13 and 8.
+// (d9c0b39) a top dot at cell 5 gave at most 5 and 1 in a turn, at cell 4 at most 3 and 0; with it at least 13
+// and 6, and 10 and 3 (D-53). A side dot had its floor already (at least 9 and 6 before, 10 and 6 now); the top
+// dot at 1280 px gave at least 13 and 8 before and 18 and 15 now.
 for (const c of [
   { w: 48, d: 10, width: 375, cell: 5, wall: false, least: [8, 3], what: "a top dot on the review's 48 x 10 model" },
   { w: 48, d: 22, width: 375, cell: 4, wall: false, least: [8, 2], what: 'a top dot at the smallest cell' },
