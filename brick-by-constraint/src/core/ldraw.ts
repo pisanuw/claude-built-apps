@@ -57,12 +57,35 @@ export function brickLine(b: Brick): string {
 }
 
 /**
+ * The words that make a type-0 line a command rather than a title: the LDraw
+ * format's own meta commands (STEP, WRITE, PRINT, CLEAR, PAUSE, SAVE), the
+ * multi-part file's (FILE, NOFILE), back-face culling's (BFC), the header's
+ * (Name:, Author:) and the common unofficial ones (ROTSTEP, MLCAD, LPUB,
+ * LDCAD, GHOST). Every `!` command is caught by its first character.
+ */
+export const META_WORDS = ['STEP', 'WRITE', 'PRINT', 'CLEAR', 'PAUSE', 'SAVE', 'FILE', 'NOFILE', 'BFC', 'NAME:', 'AUTHOR:', 'ROTSTEP', 'MLCAD', 'LPUB', 'LDCAD', 'GHOST'];
+
+/**
+ * The title line's text (R1.1-2, D-4): the name with control characters
+ * taken out, without leading `!`, and with "Model" put before a first word
+ * that LDraw reads as a command, so a name can never be a command on the
+ * first line: "!COLOUR Red ..." gives "COLOUR Red ...", "STEP 1" gives
+ * "Model STEP 1". "Model" when nothing is left.
+ */
+export function ldrawTitle(name: string): string {
+  const t = cleanName(name).replace(/^[!\s]+/, '');
+  if (t === '') return 'Model';
+  const first = t.split(/\s/)[0].toUpperCase();
+  return META_WORDS.includes(first) ? `Model ${t}` : t;
+}
+
+/**
  * The file: `0 <name>`, `0 Name: <file name>.ldr`, `0 Author: Brick by
  * Constraint`, then one type-1 line per brick in the tiling order (layer,
  * then y, then x; build order with `0 STEP` comes in M3).
  */
 export function toLDraw(bricks: readonly Brick[], name: string): string {
-  const title = cleanName(name) || 'Model';
+  const title = ldrawTitle(name);
   const lines = [`0 ${title}`, `0 Name: ${safeFileName(name)}.ldr`, `0 Author: ${AUTHOR}`, ...sortBricks(bricks).map(brickLine)];
   return `${lines.join('\r\n')}\r\n`;
 }

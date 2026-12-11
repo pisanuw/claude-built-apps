@@ -40,6 +40,8 @@ test('AC-11: a visitor picks a sample, makes bricks within 5 seconds, reads the 
   await page.getByRole('button', { name: 'Pyramid', exact: true }).click();
   await expect(page.locator('#layer-text')).toHaveValue(fs.readFileSync('src/samples/pyramid.txt', 'utf8'));
   await expect(page.locator('#model-status')).toHaveText('8 wide, 8 deep, 4 layers, 120 cells');
+  // From M2 the pick makes the bricks (AC-81); "Make bricks" makes them again.
+  await expect(page.locator('#results-status')).toHaveText('Pyramid: made 10 bricks.');
   const started = Date.now();
   await make(page).click();
   await expect(page.locator('#results-status')).toHaveText('Made 10 bricks.', { timeout: 5000 });
@@ -72,7 +74,7 @@ test('AC-12: the layer view moves by its controls and keys, and its drawn colour
   const canvas = page.locator('.layer-view canvas');
   await expect(canvas).toBeVisible();
   await expect(page.locator('.layer-line')).toHaveText('Layer 1 of 4: 3 bricks');
-  await page.getByRole('button', { name: 'Layer up' }).click();
+  await page.locator('.layer-view').getByRole('button', { name: 'Layer up', exact: true }).click();
   await expect(page.locator('.layer-line')).toHaveText('Layer 2 of 4: 1 brick');
   await canvas.focus();
   await page.keyboard.press('PageUp');
@@ -98,7 +100,7 @@ test('AC-12: the layer view moves by its controls and keys, and its drawn colour
   await expect.poll(() => pixel(1, 1)).toBe(bgLight);
 });
 
-test('AC-13: an error keeps the model and the typed text; typing or another sample clears the bricks, the parts and the downloads', async ({ page }) => {
+test('AC-13: an error keeps the model and the typed text; typing clears the bricks, the parts and the downloads; another sample replaces them (AC-81)', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Arch', exact: true }).click();
   await make(page).click();
@@ -110,12 +112,13 @@ test('AC-13: an error keeps the model and the typed text; typing or another samp
   await expect(page.getByRole('button', { name: 'LDraw file' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Parts list (CSV)' })).toHaveCount(0);
   await expect(page.locator('#results-status')).toHaveText('No bricks yet. Press Make bricks.');
-  // Bricks again, then another sample clears them.
+  // Bricks again, then another sample replaces them with its own (AC-81 amends AC-13's sample clause from M2).
   await make(page).click();
   await expect(page.locator('table.parts')).toBeVisible();
   await page.getByRole('button', { name: 'Mushroom', exact: true }).click();
-  await expect(page.locator('table.parts')).toHaveCount(0);
-  await expect(page.locator('#results-status')).toHaveText('No bricks yet. Press Make bricks.');
+  await expect(page.locator('#results-status')).toHaveText('Mushroom: made 14 bricks.');
+  await expect(page.locator('table.parts tfoot td')).toHaveText('14');
+  await expect(page.locator('.layer-line')).toHaveText(/^Layer 1 of 5: /);
   // An error: the line number, the sentence, "Your current model is unchanged.", and the box keeps what was typed.
   const typed = 'layer 0\n11\n1z\n';
   await page.locator('#layer-text').fill(typed);

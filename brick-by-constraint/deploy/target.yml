@@ -14,6 +14,7 @@
 # backend: everything else runs in the visitor's browser. package-lock.json is
 # force-added (the root .gitignore excludes lockfiles) because `npm ci` needs it.
 #
+# Milestone 2 (2026-12-11): a sample makes its bricks; .vox, pictures, drawing, undo, the draft and the 3D view; no migration.
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
 

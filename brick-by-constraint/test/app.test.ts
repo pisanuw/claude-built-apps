@@ -19,6 +19,7 @@ import { STATES } from '../src/ui/states';
 import { parseLayerText } from '../src/core/layer-text';
 import { partsCsv, partsList } from '../src/core/parts';
 import { tileGreedy } from '../src/core/tiling';
+import type { Model } from '../src/core/model';
 import { toLDraw } from '../src/core/ldraw';
 import { SAMPLES, sampleNamed } from '../src/samples';
 import { brick } from './helpers';
@@ -51,11 +52,17 @@ function fakeContext(canvas: HTMLCanvasElement): FakeCtx {
     beginPath: () => undefined,
     arc: () => calls.push('arc'),
     stroke: () => undefined,
+    moveTo: () => undefined,
+    lineTo: () => undefined,
+    closePath: () => undefined,
+    fill: () => calls.push(`path ${ctx.fillStyle}`),
+    ellipse: () => calls.push('ellipse'),
   };
   return ctx;
 }
 
 const sample = (name: string) => sampleNamed(name)!;
+const model = (name: string) => (parseLayerText(sample(name).text) as { ok: true; model: Model }).model;
 const button = (name: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === name) as HTMLButtonElement;
 const text = (sel: string) => document.querySelector(sel)?.textContent ?? '';
 const textBox = () => document.getElementById('layer-text') as HTMLTextAreaElement;
@@ -68,7 +75,7 @@ let root: HTMLElement;
 let downloads: { file: string; type: string; text: string }[];
 
 function mount(opts: AppOptions = {}) {
-  return mountApp(root, { download: (file, t, s) => downloads.push({ file, type: t, text: s }), yieldToPage: () => Promise.resolve(), ...opts });
+  return mountApp(root, { download: (file, t, s) => downloads.push({ file, type: t, text: s }), yieldToPage: () => Promise.resolve(), drafts: null, ...opts });
 }
 
 beforeEach(() => {
@@ -102,16 +109,17 @@ describe('AC-11: the first slice', () => {
     expect(document.getElementById('signin')?.childElementCount).toBe(0);
   });
 
-  it("picking a sample fills the box and shows the model's size; Make bricks shows the count, the layer view, the parts and the two downloads", async () => {
+  it("picking a sample fills the box, shows the model's size and makes its bricks (AC-81); Make bricks makes them again: the count, the layer view, the parts and the two downloads", async () => {
     const app = mount();
     button('Pyramid').click();
     expect(textBox().value).toBe(sample('Pyramid').text);
     expect(text('#model-status')).toBe('8 wide, 8 deep, 4 layers, 120 cells');
+    expect(text('#results-status')).toBe('Pyramid: made 10 bricks.');
     expect(button(MAKE_BRICKS).disabled).toBe(false);
     button(MAKE_BRICKS).click();
     await app.settled();
     expect(text('#results-status')).toBe('Made 10 bricks.');
-        expect(document.querySelector('.layer-view canvas')).not.toBeNull();
+    expect(document.querySelector('.layer-view canvas')).not.toBeNull();
     const rows = [...document.querySelectorAll('table.parts tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
     const expected = partsList(tileGreedy((parseLayerText(sample('Pyramid').text) as { ok: true; model: never }).model));
     expect(rows).toEqual(expected.map((r) => [r.part, r.description, r.colour, String(r.colourCode), String(r.count)]));
@@ -227,19 +235,21 @@ describe('AC-12: the layer view', () => {
     await app.settled();
     const canvas = document.querySelector('.layer-view canvas') as HTMLCanvasElement;
     const slider = document.querySelector('.layer-view input[type="range"]') as HTMLInputElement;
+    // The draw editor has its own "Layer up" and "Layer down": these are the layer view's.
+    const viewButton = (name: string) => [...document.querySelectorAll('.layer-view button')].find((b) => b.textContent === name) as HTMLButtonElement;
     expect(text('.layer-line')).toBe('Layer 1 of 4: 4 bricks');
     expect(canvas.getAttribute('aria-label')).toBe('Layer 1 of 4, seen from above with north at the top');
     expect(canvas.getAttribute('role')).toBe('img');
     expect(canvas.tabIndex).toBe(0);
-    expect(button(LAYER_DOWN).disabled).toBe(true);
-    button(LAYER_UP).click();
+    expect(viewButton(LAYER_DOWN).disabled).toBe(true);
+    viewButton(LAYER_UP).click();
     expect(text('.layer-line')).toBe('Layer 2 of 4: 3 bricks');
     expect(slider.value).toBe('2');
     canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
     expect(text('.layer-line')).toBe('Layer 3 of 4: 2 bricks');
     canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
     expect(text('.layer-line')).toBe('Layer 4 of 4: 1 brick');
-    expect(button(LAYER_UP).disabled).toBe(true);
+    expect(viewButton(LAYER_UP).disabled).toBe(true);
     canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
     expect(text('.layer-line')).toBe('Layer 4 of 4: 1 brick');
     canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }));
@@ -251,7 +261,7 @@ describe('AC-12: the layer view', () => {
     slider.value = '1';
     slider.dispatchEvent(new Event('input'));
     expect(text('.layer-line')).toBe('Layer 1 of 4: 4 bricks');
-    button(LAYER_DOWN).click();
+    viewButton(LAYER_DOWN).click();
     expect(text('.layer-line')).toBe('Layer 1 of 4: 4 bricks');
     expect(layerLine(0, 1, 1000)).toBe('Layer 1 of 1: 1,000 bricks');
   });
@@ -272,12 +282,13 @@ describe('AC-12: the layer view', () => {
     document.documentElement.style.setProperty('--canvas-bg', '#fefefe');
     changes[0]({ matches: true });
     expect(last()).toMatch(/^fill #fefefe /);
-    // Typing clears the bricks and the view's listeners: its canvas is not drawn again.
+    // Typing clears the bricks and the views' listeners (the layer view's and the 3D view's): its canvas is not drawn again.
     const canvas = document.querySelector('.layer-view canvas');
     const drawn = () => contexts.filter((c) => c.canvas === canvas).length;
     const n = drawn();
+    const added = changes.length;
     type(`${textBox().value}# edit\n`);
-    expect(removed).toHaveLength(1);
+    expect(removed).toHaveLength(added);
     document.dispatchEvent(new CustomEvent('hw-themechange'));
     expect(drawn()).toBe(n);
     delete (window as { matchMedia?: unknown }).matchMedia;
@@ -349,9 +360,9 @@ describe('AC-13: the words of each state, and the pair of model and tiling', () 
     expect(button(MAKE_BRICKS).disabled).toBe(true);
   });
 
-  it('after "Make bricks", typing or choosing another sample clears the bricks, the parts list and the downloads', async () => {
+  it('after "Make bricks", typing clears the bricks, the parts list and the downloads', async () => {
     const app = mount();
-    for (const change of [() => type(`${textBox().value}\n`), () => button('Arch').click(), () => button('Pyramid').click()]) {
+    for (const change of [() => type(`${textBox().value}\n`), () => type('layer 0\n1x\n'), () => type('')]) {
       button('Pyramid').click();
       button(MAKE_BRICKS).click();
       await app.settled();
@@ -374,6 +385,15 @@ describe('AC-13: the words of each state, and the pair of model and tiling', () 
     button('Pyramid').click();
     button(MAKE_BRICKS).click();
     button('Arch').click();
+    release();
+    await app.settled();
+    // Arch's own bricks, made by the pick; the Pyramid's late "Make bricks" is dropped.
+    expect(app.state().bricks).toEqual(tileGreedy(model('Arch')));
+    expect(text('#results-status')).toBe('Arch: made 10 bricks.');
+    // The same with a typed model: the late result is dropped and nothing is shown.
+    type('layer 0\n11\n');
+    button(MAKE_BRICKS).click();
+    type('layer 0\n111\n');
     release();
     await app.settled();
     expect(app.state().bricks).toBeNull();

@@ -1,4 +1,12 @@
 {
   "maxSide": 48,
-  "maxCells": 8000
+  "maxCells": 8000,
+  "maxFileBytes": 2097152,
+  "maxPictureSide": 4096,
+  "maxVoxSide": 256,
+  "maxVoxVoxels": 500000,
+  "maxLevels": 32,
+  "defaultLevels": 8,
+  "maxDraftChars": 500000,
+  "maxHistory": 100
 }

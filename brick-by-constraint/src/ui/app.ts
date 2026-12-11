@@ -1,33 +1,103 @@
 /**
- * The page, milestone 1 (AC-11 to AC-16): "Start from" the samples, the layer
- * text box, "Make bricks", and the result: the brick count, the layer view,
- * the parts list and the two downloads. No sign-in is needed; the sign-in
- * controls sit at the right of the top bar after the theme switch.
+ * The page (milestones 1 and 2): "Start from" the samples, a `.vox` file, a
+ * picture or the draw editor; the layer text box; "Make bricks"; Undo, Redo
+ * and "Start over"; and the result: the brick count, the layer view, the
+ * isometric view, the parts list and the two downloads. No sign-in is
+ * needed; the sign-in controls sit at the right of the top bar after the
+ * theme switch.
  *
- * The page holds a pair (SPEC section 4, "The page's pair"): the model and
- * its tiling, or no tiling. Any change to the model (typing, another sample)
- * clears the tiling and everything made from it, and a "Make bricks" still
- * on its way when the model changes is dropped.
+ * The page holds one state (SPEC section 4, "The page's pair"): the model and
+ * its tiling (or none), the saved row it was opened from (milestone 5; none
+ * until then), and what the page needs to show it again (its layer text, its
+ * name, how it was made, the sample it is while it is that sample unchanged,
+ * a file's notes and a picture's settings). Every change makes a new state:
+ * the one before goes into the History (AC-28), the draft is kept (AC-29),
+ * and everything on the page is drawn from the new one. Any change to the
+ * model clears the tiling; picking a sample replaces the whole pair with the
+ * sample and its own tiling, made at once (AC-81). A "Make bricks" or a file
+ * still on its way when the state changes is dropped.
  */
-import { parseLayerText, type ParseError } from '../core/layer-text';
+import { limitMessage, parseLayerText, serializeLayerText, type ParseError } from '../core/layer-text';
+import { LIMITS } from '../core/limits';
 import { toLDraw, safeFileName } from '../core/ldraw';
-import { formatCount, sizeText, type Model } from '../core/model';
+import { emptyModel, filledCount, formatCount, sizeText, type Model } from '../core/model';
 import { partsCsv, partsList, partsTotal } from '../core/parts';
 import { PALETTE } from '../core/palette';
-import { tileGreedy, validateTiling, type Brick } from '../core/tiling';
+import { checkPicture, fitPicture, gridFromRgba, looksLikePicture, type GreyGrid, type PictureColour } from '../core/picture';
+import { brickText, readBrickText, tileGreedy, validateTiling, type Brick } from '../core/tiling';
+import { parseVox } from '../core/vox';
 import { SAMPLES, type Sample } from '../samples';
 import { el } from './dom';
+import { DraftStore, type Draft } from './draft';
+import { DRAW_SIZE, mountEditor, resizeModel } from './editor';
+import { History } from './history';
+import { mountIsoView, type IsoViewHandle } from './iso';
 import { mountLayerView, type LayerView } from './layer-view';
-import { madeText, STATES } from './states';
+import { madeText, pickedText, STATES } from './states';
 
 export const APP_NAME = 'Brick by Constraint';
 export const PROMISE =
-  'Turn a shape made of cubes into standard bricks you can buy and snap together. See it layer by layer, and get a parts list and a file for LDraw programs. No sign-in needed.';
+  'Turn a shape made of cubes into standard bricks you can buy and snap together. See it layer by layer and in 3D, and get a parts list and a file for LDraw programs. No sign-in needed.';
 export const MAKE_BRICKS = 'Make bricks';
+export const APPLY_TEXT = 'Apply text';
 export const LDRAW_BUTTON = 'LDraw file';
 export const CSV_BUTTON = 'Parts list (CSV)';
-/** The name of a model typed from scratch. */
+export const UNDO = 'Undo';
+export const REDO = 'Redo';
+export const START_OVER = 'Start over';
+export const START_OVER_YES = 'Yes, start over';
+export const START_OVER_NO = 'Keep my model';
+export const START_OVER_ASK = 'Start over? This empties your model, its bricks and the work kept in this browser.';
+export const OPEN_VOX = 'Open a .vox file';
+export const OPEN_PICTURE = 'Open a picture';
+export const DRAW = 'Draw';
+export const NOT_A_FILE = 'This file is not a .vox file, a PNG or a JPEG.';
+export const COPIED = 'Copied the layer text.';
+export const COPY_FAILED = 'Could not copy. The layer text box holds the same text: select it and copy it.';
+/** The name of a model typed or drawn from scratch. */
 export const DEFAULT_NAME = 'Model';
+/** A model name is at most 60 characters (AC-20). */
+export const MAX_NAME = 60;
+
+export type Source = 'sample' | 'vox' | 'picture' | 'drawn';
+
+/** A picture and its settings, so a change of a setting makes the model again from the same pixels (AC-26). */
+export interface PictureSource {
+  readonly grid: GreyGrid;
+  readonly levels: number;
+  readonly invert: boolean;
+  readonly colour: PictureColour;
+}
+
+export interface PageState {
+  /** The layer text of the model ('' with no model). */
+  readonly text: string;
+  readonly model: Model | null;
+  readonly bricks: Brick[] | null;
+  readonly name: string;
+  readonly source: Source;
+  /** The sample this is, exactly while it is that sample's text unchanged (AC-81). */
+  readonly sampleId: string | null;
+  /** The saved row it was opened from (milestone 5); none until then. */
+  readonly row: string | null;
+  /** Which model this is: a new sample, file, drawing from nothing or "Start over" makes a new one. */
+  readonly lineage: number;
+  readonly notes: readonly string[];
+  readonly picture: PictureSource | null;
+}
+
+/** A file as the page reads it: a `File`, or `{ name, size, arrayBuffer }` in tests. */
+export interface FileLike {
+  readonly name: string;
+  readonly size: number;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export interface DecodedPicture {
+  readonly w: number;
+  readonly h: number;
+  readonly rgba: Uint8Array | Uint8ClampedArray;
+}
 
 export interface AppOptions {
   /** Draws the sign-in controls into the element; null or absent when the build has no Supabase values. */
@@ -38,12 +108,26 @@ export interface AppOptions {
   readonly yieldToPage?: () => Promise<void>;
   /** The tiler; default `tileGreedy` (tests pass one that fails). */
   readonly tile?: (m: Model) => Brick[];
+  /** Decodes a PNG or JPEG with the browser's own decoder; default `createImageBitmap` and a canvas. */
+  readonly decodePicture?: (bytes: Uint8Array, type: 'png' | 'jpeg') => Promise<DecodedPicture>;
+  /** Where the draft is kept; default the browser's local storage. Null keeps none. */
+  readonly drafts?: DraftStore | null;
+  /** Puts text on the clipboard; default `navigator.clipboard.writeText`. */
+  readonly copyText?: (text: string) => Promise<void>;
+  /** True when the visitor asks for reduced motion; default the media query. */
+  readonly reducedMotion?: () => boolean;
+  /** Counts an event (AC-62); default `window.hintwise?.track`, which the deploy adds. */
+  readonly track?: (name: string, props: Record<string, string>) => void;
 }
 
 export interface AppHandle {
   /** The model and its bricks as the page holds them (tests). */
   state(): { model: Model | null; bricks: Brick[] | null; name: string };
-  /** Resolves when the last "Make bricks" has finished (tests). */
+  /** The whole page state (tests). */
+  page(): PageState;
+  /** How many changes Undo and Redo can go through (tests). */
+  history(): { undo: number; redo: number };
+  /** Resolves when the last "Make bricks" or file has finished (tests). */
   settled(): Promise<void>;
 }
 
@@ -63,109 +147,189 @@ export function errorText(e: ParseError): string {
   return `Line ${e.line}: ${e.message} ${STATES.workspace.unchanged}`;
 }
 
+/** "castle.vox" gives "castle"; at most 60 characters, "Model" if nothing is left. */
+export function nameFromFile(fileName: string): string {
+  const base = fileName.replace(/\.[^.]*$/, '').trim().slice(0, MAX_NAME).trim();
+  return base || DEFAULT_NAME;
+}
+
+/** The browser's own decoder: an image bitmap drawn on a canvas, read back as RGBA bytes. */
+export async function decodeWithBrowser(bytes: Uint8Array, type: 'png' | 'jpeg'): Promise<DecodedPicture> {
+  const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: `image/${type}` }));
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('no canvas');
+    ctx.drawImage(bitmap, 0, 0);
+    const data = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+    return { w: bitmap.width, h: bitmap.height, rgba: data.data };
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** The input types whose own Ctrl+Z is the browser's text undo. */
+const TEXT_INPUTS = ['text', 'number', 'search', 'email', 'url', 'tel', 'password'];
+
+/** True for a field where Ctrl+Z is the field's own undo (AC-28: the page's keys work outside text fields). */
+export const isTextField = (t: EventTarget | null): boolean => {
+  const e = t as HTMLElement | null;
+  if (!e || !e.tagName) return false;
+  if (e.tagName === 'TEXTAREA' || e.isContentEditable === true) return true;
+  return e.tagName === 'INPUT' && TEXT_INPUTS.includes((e as HTMLInputElement).type);
+};
+
+type ChangeKind = 'type' | 'apply' | 'paint' | 'stroke' | 'resize' | 'pick' | 'file' | 'picture' | 'make';
+
 export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   const download = opts.download ?? ((f: string, t: string, s: string) => downloadText(f, t, s));
   const yieldToPage = opts.yieldToPage ?? (() => new Promise<void>((r) => setTimeout(r, 0)));
   const tile = opts.tile ?? tileGreedy;
+  const decodePicture = opts.decodePicture ?? decodeWithBrowser;
+  const drafts = opts.drafts === undefined ? new DraftStore() : opts.drafts;
+  const copyText = opts.copyText ?? ((t: string) => navigator.clipboard.writeText(t));
+  const reducedMotion = opts.reducedMotion ?? (() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
+  const track =
+    opts.track ??
+    ((name: string, props: Record<string, string>) => {
+      try {
+        (window as { hintwise?: { track?: (n: string, p: Record<string, string>) => void } }).hintwise?.track?.(name, props);
+      } catch {
+        // Counting must never break the page.
+      }
+    });
 
   // ---- The top bar: the name, the theme switch, then sign-in at the right.
   const signin = el('div', { id: 'signin', role: 'region', 'aria-label': 'Account' });
   const header = el('header', { class: 'top-bar' }, el('h1', { text: APP_NAME }), el('div', { class: 'top-actions' }, el('hw-theme-toggle' as 'div'), signin));
 
-  // ---- Start from: the samples.
+  // ---- Start from: the samples, the two files and drawing.
   const sampleList = el('ul', { class: 'samples', 'aria-labelledby': 'start-heading' });
+  const sampleButtons = new Map<string, HTMLButtonElement>();
   for (const s of SAMPLES) {
-    const b = el('button', { type: 'button', class: 'sample', 'data-sample': s.id, 'aria-describedby': `sample-${s.id}` }, s.name);
+    const b = el('button', { type: 'button', class: 'sample', 'data-sample': s.id, 'aria-pressed': 'false', 'aria-describedby': `sample-${s.id}` }, s.name);
+    sampleButtons.set(s.id, b);
     sampleList.append(el('li', {}, b, el('span', { id: `sample-${s.id}`, class: 'sample-note', text: s.description })));
     b.addEventListener('click', () => pickSample(s));
   }
-  const start = el('section', { class: 'start', 'aria-labelledby': 'start-heading' }, el('h2', { id: 'start-heading', text: 'Start from' }), sampleList);
+  const voxInput = el('input', { type: 'file', id: 'open-vox', class: 'visually-hidden', accept: '.vox', tabindex: -1, 'aria-hidden': 'true' });
+  const pictureInput = el('input', { type: 'file', id: 'open-picture', class: 'visually-hidden', accept: 'image/png,image/jpeg,.png,.jpg,.jpeg', tabindex: -1, 'aria-hidden': 'true' });
+  const openVox = el('button', { type: 'button', text: OPEN_VOX });
+  const openPicture = el('button', { type: 'button', text: OPEN_PICTURE });
+  const drawButton = el('button', { type: 'button', text: DRAW });
+  openVox.addEventListener('click', () => voxInput.click());
+  openPicture.addEventListener('click', () => pictureInput.click());
+  const start = el(
+    'section',
+    { class: 'start', 'aria-labelledby': 'start-heading' },
+    el('h2', { id: 'start-heading', text: 'Start from' }),
+    sampleList,
+    el('p', { class: 'file-actions' }, openVox, openPicture, drawButton),
+    el('p', { class: 'hint', text: 'You can also drop a .vox file or a PNG or JPEG picture on the page. Files stay in your browser.' }),
+    voxInput,
+    pictureInput,
+  );
 
-  // ---- The model: its words, the layer text and "Make bricks".
+  // ---- The model: its words, the picture's settings, Undo and Redo, the layer text, "Make bricks" and the editor.
   const modelStatus = el('p', { id: 'model-status', class: 'model-status', role: 'status', text: STATES.workspace.empty });
+  const notesList = el('ul', { class: 'notes', 'aria-label': 'Notes about the file' });
+  const levels = el('input', { type: 'number', id: 'picture-levels', min: 1, max: LIMITS.maxLevels, step: 1, value: LIMITS.defaultLevels, inputmode: 'numeric' });
+  const pictureColour = el('select', { id: 'picture-colour' });
+  pictureColour.append(el('option', { value: 'picture', text: 'From the picture' }));
+  for (const p of PALETTE) pictureColour.append(el('option', { value: p.index, text: p.name }));
+  const invert = el('input', { type: 'checkbox', id: 'picture-invert' });
+  const pictureControls = el(
+    'fieldset',
+    { class: 'picture-controls', hidden: true },
+    el('legend', { text: 'Picture' }),
+    el('p', {}, el('label', { for: 'picture-levels', text: 'Height levels' }), levels),
+    el('p', {}, el('label', { for: 'picture-colour', text: 'Colour' }), pictureColour),
+    el('p', { class: 'check' }, invert, el('label', { for: 'picture-invert', text: 'Invert (Dark is tall)' })),
+  );
+  const undoButton = el('button', { type: 'button', text: UNDO, 'aria-keyshortcuts': 'Control+Z' });
+  const redoButton = el('button', { type: 'button', text: REDO, 'aria-keyshortcuts': 'Control+Shift+Z' });
+  const startOver = el('button', { type: 'button', text: START_OVER });
+  const startOverYes = el('button', { type: 'button', text: START_OVER_YES });
+  const startOverNo = el('button', { type: 'button', text: START_OVER_NO });
+  const confirmBox = el('div', { class: 'confirm', role: 'group', 'aria-label': START_OVER, hidden: true }, el('p', { text: START_OVER_ASK }), el('p', { class: 'actions' }, startOverYes, startOverNo));
   const hint = el('p', {
     id: 'layer-text-hint',
     class: 'hint',
-    text: 'A "layer 0" line starts the bottom layer, then its rows, the north row first. Use . for an empty cell, and 1 to 9 or a to g for the 16 colours.',
+    text: 'A "layer 0" line starts the bottom layer (Layer 1 on the page), then its rows, the north row first. Use . for an empty cell, and 1 to 9 or a to g for the 16 colours.',
   });
   const textBox = el('textarea', { id: 'layer-text', class: 'layer-text', rows: 12, spellcheck: 'false', autocomplete: 'off', 'aria-describedby': 'layer-text-hint model-status' });
+  const apply = el('button', { type: 'button', id: 'apply-text', text: APPLY_TEXT });
   const make = el('button', { type: 'button', id: 'make', class: 'primary', disabled: true, text: MAKE_BRICKS });
+  const draftStatus = el('p', { id: 'draft-status', class: 'hint', hidden: true });
+  const gridNote = el('p', { class: 'hint grid-note', hidden: true, text: 'The grid shows your current model. The text above has an error.' });
+
+  const editorView = mountEditor({ onEdit: (next, continues) => edit(next, continues ? 'stroke' : 'paint'), onResize: (w, d, h) => resize(w, d, h), onCopy: () => void copyLayerText() });
   const editor = el(
     'section',
     { class: 'editor', 'aria-labelledby': 'model-heading' },
     el('h2', { id: 'model-heading', text: 'Your model' }),
     modelStatus,
+    notesList,
+    pictureControls,
+    el('p', { class: 'actions history-actions' }, undoButton, redoButton, startOver),
+    confirmBox,
     el('label', { for: 'layer-text', text: 'Layer text' }),
     hint,
     textBox,
-    el('p', { class: 'actions' }, make),
+    el('p', { class: 'actions' }, apply, make),
+    el('h3', { id: 'draw-heading', text: 'Draw' }),
+    gridNote,
+    editorView.element,
+    draftStatus,
   );
 
   // ---- The result.
+  const resultsHeading = el('h2', { id: 'results-heading', text: 'Bricks' });
   const resultsStatus = el('p', { id: 'results-status', class: 'results-status', role: 'status', text: STATES.results.empty });
   const result = el('div', { id: 'result', class: 'result', hidden: true });
-  const results = el('section', { class: 'results', 'aria-labelledby': 'results-heading' }, el('h2', { id: 'results-heading', text: 'Bricks' }), resultsStatus, result);
+  const results = el('section', { class: 'results', 'aria-labelledby': 'results-heading' }, resultsHeading, resultsStatus, result);
 
   const main = el('main', {}, el('p', { class: 'promise', text: PROMISE }), el('div', { class: 'workspace' }, el('div', { class: 'side' }, start, editor), results));
   root.replaceChildren(header, main);
   opts.mountSignIn?.(signin);
 
-  // ---- The pair.
-  let model: Model | null = null;
-  let bricks: Brick[] | null = null;
-  let name = DEFAULT_NAME;
-  /** Moves on every change of the model, so a late "Make bricks" can tell it is stale. */
+  // ---- The state.
+  let lineages = 0;
+  const blank = (): PageState => ({ text: '', model: null, bricks: null, name: DEFAULT_NAME, source: 'drawn', sampleId: null, row: null, lineage: (lineages += 1), notes: [], picture: null });
+  let current: PageState = blank();
+  const history = new History<PageState>(LIMITS.maxHistory);
+  let lastKind: ChangeKind | 'restore' | null = null;
+  /** Moves on every change, so a late "Make bricks" or file can tell it is stale. */
   let generation = 0;
+  /** The text box's error, while it holds a text that is not a model (the model is unchanged). */
+  let boxError: string | null = null;
+  let drawSize: { w: number; d: number; h: number } = { w: DRAW_SIZE.w, d: DRAW_SIZE.d, h: DRAW_SIZE.h };
   let view: LayerView | null = null;
+  let iso: IsoViewHandle | null = null;
+  let shownBricks: Brick[] | null = null;
   let pending: Promise<void> = Promise.resolve();
 
-  const clearBricks = (): void => {
-    generation += 1;
-    bricks = null;
+  const sampleOf = (id: string | null): Sample | undefined => SAMPLES.find((s) => s.id === id);
+
+  // ---- Drawing the page from the state.
+  const clearResult = (): void => {
     view?.destroy();
+    iso?.destroy();
     view = null;
+    iso = null;
+    shownBricks = null;
     result.replaceChildren();
     result.hidden = true;
-    resultsStatus.textContent = STATES.results.empty;
   };
 
-  /** Reads the text box; a valid text becomes the model, an invalid one leaves the model as it was. */
-  const readText = (): void => {
-    clearBricks();
-    const text = textBox.value;
-    if (text.trim() === '') {
-      model = null;
-      name = DEFAULT_NAME;
-      modelStatus.textContent = STATES.workspace.empty;
-      modelStatus.classList.remove('error');
-      make.disabled = true;
-      return;
-    }
-    const r = parseLayerText(text);
-    if (r.ok) {
-      model = r.model;
-      modelStatus.textContent = sizeText(r.model);
-      modelStatus.classList.remove('error');
-      make.disabled = false;
-    } else {
-      modelStatus.textContent = errorText(r.error);
-      modelStatus.classList.add('error');
-      // What the box holds is not a model, so there is nothing to make bricks of.
-      make.disabled = true;
-    }
-  };
-
-  function pickSample(s: Sample): void {
-    textBox.value = s.text;
-    name = s.name;
-    readText();
-  }
-
-  textBox.addEventListener('input', readText);
-
-  const showResult = (m: Model, list: Brick[]): void => {
+  const showResult = (m: Model, list: Brick[], name: string): void => {
+    // A result replaces the one before it, and the one before stops listening (R1.1-1).
+    clearResult();
     const rows = partsList(list);
     view = mountLayerView(list, m);
+    iso = mountIsoView(list, m);
     const table = el(
       'table',
       { class: 'parts' },
@@ -198,6 +362,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     result.replaceChildren(
       el('h3', { text: 'Layers' }),
       view.element,
+      el('h3', { text: '3D' }),
+      iso.element,
       el('h3', { text: 'Parts list' }),
       el('div', { class: 'table-wrap' }, table),
       el('h3', { text: 'Downloads' }),
@@ -205,17 +371,160 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     );
     result.hidden = false;
     view.redraw();
-    resultsStatus.textContent = madeText(list.length, formatCount);
+    iso.redraw();
+    shownBricks = list;
   };
 
+  const doneText = (s: PageState): string => {
+    if (!s.bricks) return STATES.results.empty;
+    return s.sampleId ? pickedText(s.name, s.bricks.length, formatCount) : madeText(s.bricks.length, formatCount);
+  };
+
+  /** Draws everything from the state; `fromBox` leaves the text box as the visitor typed it. */
+  const render = (fromBox = false, resultsText?: string): void => {
+    const s = current;
+    if (!fromBox) textBox.value = s.text;
+    if (boxError) {
+      modelStatus.textContent = boxError;
+      modelStatus.classList.add('error');
+    } else {
+      modelStatus.textContent = s.model ? sizeText(s.model) : STATES.workspace.empty;
+      modelStatus.classList.remove('error');
+    }
+    gridNote.hidden = !(boxError && s.model);
+    notesList.replaceChildren(...s.notes.map((n) => el('li', { text: n })));
+    notesList.hidden = s.notes.length === 0;
+    pictureControls.hidden = !s.picture;
+    if (s.picture) {
+      levels.value = String(s.picture.levels);
+      pictureColour.value = String(s.picture.colour);
+      invert.checked = s.picture.invert;
+    }
+    for (const [id, b] of sampleButtons) b.setAttribute('aria-pressed', id === s.sampleId ? 'true' : 'false');
+    editorView.show(s.model ?? emptyModel(drawSize.w, drawSize.d, drawSize.h));
+    make.disabled = !s.model || boxError !== null;
+    undoButton.disabled = !history.canUndo();
+    redoButton.disabled = !history.canRedo();
+    if (s.bricks && s.model) {
+      if (s.bricks !== shownBricks) showResult(s.model, s.bricks, s.name);
+    } else clearResult();
+    resultsStatus.textContent = resultsText ?? doneText(s);
+  };
+
+  const draftOf = (s: PageState): Draft => ({ text: s.text, bricks: s.bricks ? brickText(s.bricks) : null, settings: {}, name: s.name, source: s.source, sampleId: s.sampleId });
+  const keepDraft = (): void => {
+    if (!drafts) return;
+    // A model from an account would be kept under its person's id (milestone 5); every model is the visitor's own until then.
+    const r = drafts.save(current.model ? draftOf(current) : null, null);
+    draftStatus.textContent = r === 'blocked' ? STATES.draft.error : r === 'too-large' ? STATES.draft.tooLarge : '';
+    draftStatus.hidden = draftStatus.textContent === '';
+  };
+
+  /** A change: the state before goes into the History (one step for a run of typing or a stroke), then the page is drawn again. */
+  const commit = (next: PageState, kind: ChangeKind, o: { fromBox?: boolean; resultsText?: string } = {}): void => {
+    const joins = (kind === 'type' && lastKind === 'type') || kind === 'stroke';
+    if (!joins) history.record(current);
+    lastKind = kind;
+    current = next;
+    generation += 1;
+    render(o.fromBox ?? false, o.resultsText);
+    keepDraft();
+  };
+
+  /** The page scrolls the result into view when its heading is out of view (AC-81), at once under reduced motion. */
+  const bringResultIntoView = (): void => {
+    const r = resultsHeading.getBoundingClientRect();
+    const h = window.innerHeight || document.documentElement.clientHeight;
+    if (r.top >= 0 && r.bottom <= h) return;
+    resultsHeading.scrollIntoView?.({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+  };
+
+  /** The model after an edit of it (not a new model): no tiling, no sample, no file notes. */
+  const edited = (model: Model | null, text: string): PageState => ({
+    ...current,
+    text,
+    model,
+    bricks: null,
+    sampleId: null,
+    notes: [],
+    picture: null,
+    name: current.model || current.text ? current.name : DEFAULT_NAME,
+    source: current.model ? current.source : 'drawn',
+  });
+
+  // ---- The ways a model changes.
+  /** Reads the text box: a valid text becomes the model; an invalid one leaves the model as it was, and either way the bricks go. */
+  const readText = (kind: 'type' | 'apply'): void => {
+    const text = textBox.value;
+    if (text.trim() === '') {
+      boxError = null;
+      commit({ ...edited(null, ''), name: DEFAULT_NAME }, kind, { fromBox: true });
+      return;
+    }
+    const r = parseLayerText(text);
+    if (r.ok) {
+      boxError = null;
+      commit(edited(r.model, text), kind, { fromBox: true });
+    } else {
+      // What the box holds is not a model: the model stays, its bricks go (D-9).
+      boxError = errorText(r.error);
+      commit({ ...current, bricks: null, sampleId: null }, kind, { fromBox: true });
+    }
+  };
+  textBox.addEventListener('input', () => readText('type'));
+  apply.addEventListener('click', () => readText('apply'));
+
+  function edit(next: Model, kind: 'paint' | 'stroke' | 'resize'): boolean {
+    const n = filledCount(next);
+    if (n > LIMITS.maxCells) {
+      modelStatus.textContent = `${limitMessage('cells', n)} ${STATES.workspace.unchanged}`;
+      modelStatus.classList.add('error');
+      editorView.say(limitMessage('cells', n));
+      return false;
+    }
+    boxError = null;
+    if (n === 0) {
+      drawSize = { w: next.w, d: next.d, h: next.h };
+      commit(edited(null, ''), kind);
+    } else commit(edited(next, serializeLayerText(next)), kind);
+    return true;
+  }
+
+  function resize(w: number, d: number, h: number): void {
+    if (!current.model) {
+      drawSize = { w, d, h };
+      editorView.show(emptyModel(w, d, h));
+      return;
+    }
+    edit(resizeModel(current.model, w, d, h), 'resize');
+  }
+
+  /** Picks a sample: one change that replaces the pair with the sample and its bricks (AC-81). */
+  function pickSample(s: Sample): void {
+    const r = parseLayerText(s.text);
+    if (!r.ok) return; // Every sample parses (AC-2's test); nothing to do otherwise.
+    boxError = null;
+    let list: Brick[] | null = null;
+    try {
+      list = tile(r.model);
+      if (!validateTiling(r.model, list).ok) list = null;
+    } catch {
+      list = null;
+    }
+    const next: PageState = { text: s.text, model: r.model, bricks: list, name: s.name, source: 'sample', sampleId: s.id, row: null, lineage: (lineages += 1), notes: [], picture: null };
+    commit(next, 'pick', { resultsText: list ? undefined : STATES.results.error });
+    track('model_made', { source: 'sample' });
+    bringResultIntoView();
+  }
+
   const makeBricks = async (): Promise<void> => {
-    const m = model;
-    if (!m) return;
+    const m = current.model;
+    if (!m || boxError) return;
     const gen = generation;
     resultsStatus.textContent = STATES.results.loading;
     make.disabled = true;
     await yieldToPage();
-    if (gen !== generation || m !== model) return;
+    if (gen !== generation || m !== current.model) return;
     make.disabled = false;
     let list: Brick[];
     try {
@@ -225,15 +534,197 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       resultsStatus.textContent = STATES.results.error;
       return;
     }
-    bricks = list;
-    showResult(m, list);
+    commit({ ...current, bricks: list }, 'make', { resultsText: madeText(list.length, formatCount) });
+    track('model_made', { source: current.source });
+    bringResultIntoView();
   };
   make.addEventListener('click', () => {
     pending = makeBricks();
   });
 
+  // ---- Files: a .vox file or a picture, chosen or dropped (AC-26).
+  const refuse = (sentence: string): void => {
+    modelStatus.textContent = `${sentence} ${STATES.workspace.unchanged}`;
+    modelStatus.classList.add('error');
+  };
+
+  const newModel = (model: Model, name: string, source: Source, notes: readonly string[], picture: PictureSource | null): void => {
+    boxError = null;
+    commit({ text: serializeLayerText(model), model, bricks: null, name, source, sampleId: null, row: null, lineage: (lineages += 1), notes, picture }, 'file');
+  };
+
+  const openFile = async (file: FileLike): Promise<void> => {
+    const gen = generation;
+    modelStatus.textContent = STATES.workspace.loading;
+    modelStatus.classList.remove('error');
+    if (file.size > LIMITS.maxFileBytes) return refuse(limitMessage('file', file.size));
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } catch {
+      return gen === generation ? refuse(NOT_A_FILE) : undefined;
+    }
+    if (gen !== generation) return;
+    const name = nameFromFile(file.name);
+    if (bytes.length >= 4 && String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) === 'VOX ') {
+      const r = parseVox(bytes);
+      if (!r.ok) return refuse(r.error);
+      return newModel(r.model, name, 'vox', r.notes, null);
+    }
+    if (!looksLikePicture(bytes)) return refuse(NOT_A_FILE);
+    const size = checkPicture(bytes);
+    if (!size.ok) return refuse(size.error);
+    let decoded: DecodedPicture;
+    try {
+      decoded = await decodePicture(bytes, size.type);
+    } catch {
+      return gen === generation ? refuse('This picture could not be read.') : undefined;
+    }
+    if (gen !== generation) return;
+    const grid = gridFromRgba(decoded.w, decoded.h, decoded.rgba);
+    const pic: PictureSource = { grid, levels: LIMITS.defaultLevels, invert: false, colour: 'picture' };
+    const r = fitPicture(grid, pic);
+    if (!r.ok) return refuse(r.error);
+    newModel(r.model, name, 'picture', r.notes, pic);
+  };
+  const takeFile = (input: HTMLInputElement): void => {
+    const f = input.files?.[0];
+    input.value = '';
+    if (f) pending = openFile(f);
+  };
+  voxInput.addEventListener('change', () => takeFile(voxInput));
+  pictureInput.addEventListener('change', () => takeFile(pictureInput));
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  const onDragOver = (e: DragEvent): void => {
+    if (hasFiles(e)) e.preventDefault();
+  };
+  const onDrop = (e: DragEvent): void => {
+    const f = e.dataTransfer?.files?.[0];
+    if (!f) return;
+    e.preventDefault();
+    pending = openFile(f);
+  };
+  document.addEventListener('dragover', onDragOver);
+  document.addEventListener('drop', onDrop);
+
+  /** A change of the picture's settings makes the model again from the same pixels (and clears the bricks). */
+  const pictureChanged = (): void => {
+    const p = current.picture;
+    if (!p) return;
+    const lv = Math.max(1, Math.min(LIMITS.maxLevels, Math.floor(Number(levels.value)) || LIMITS.defaultLevels));
+    const colourValue = pictureColour.value === 'picture' ? 'picture' : Number(pictureColour.value);
+    const next: PictureSource = { grid: p.grid, levels: lv, invert: invert.checked, colour: colourValue };
+    const r = fitPicture(p.grid, next);
+    if (!r.ok) {
+      refuse(r.error);
+      return;
+    }
+    boxError = null;
+    commit({ ...current, text: serializeLayerText(r.model), model: r.model, bricks: null, sampleId: null, notes: r.notes, picture: next }, 'picture');
+  };
+  levels.addEventListener('change', pictureChanged);
+  pictureColour.addEventListener('change', pictureChanged);
+  invert.addEventListener('change', pictureChanged);
+
+  drawButton.addEventListener('click', () => {
+    const grid = editorView.element.querySelector('canvas');
+    grid?.scrollIntoView?.({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
+    grid?.focus();
+  });
+
+  async function copyLayerText(): Promise<void> {
+    const text = current.model ? serializeLayerText(current.model) : '';
+    try {
+      await copyText(text);
+      editorView.say(COPIED);
+    } catch {
+      editorView.say(COPY_FAILED);
+    }
+  }
+
+  // ---- Undo, Redo and "Start over".
+  const restore = (s: PageState | null): void => {
+    if (!s) return;
+    current = s;
+    lastKind = 'restore';
+    boxError = null;
+    generation += 1;
+    render();
+    keepDraft();
+  };
+  const undo = (): void => restore(history.undo(current));
+  const redo = (): void => restore(history.redo(current));
+  undoButton.addEventListener('click', undo);
+  redoButton.addEventListener('click', redo);
+  const onKey = (e: KeyboardEvent): void => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'z' || isTextField(e.target)) return;
+    e.preventDefault();
+    if (e.shiftKey) redo();
+    else undo();
+  };
+  document.addEventListener('keydown', onKey);
+
+  startOver.addEventListener('click', () => {
+    confirmBox.hidden = false;
+    startOverNo.focus();
+  });
+  startOverNo.addEventListener('click', () => {
+    confirmBox.hidden = true;
+    startOver.focus();
+  });
+  startOverYes.addEventListener('click', () => {
+    confirmBox.hidden = true;
+    boxError = null;
+    // A fresh start on a shared computer: the History goes too, so Undo cannot bring the work back (D-30).
+    history.clear();
+    current = blank();
+    lastKind = null;
+    generation += 1;
+    drawSize = { w: DRAW_SIZE.w, d: DRAW_SIZE.d, h: DRAW_SIZE.h };
+    render();
+    keepDraft();
+    startOver.focus();
+  });
+
+  // ---- The draft from the last visit (AC-29).
+  let keptText: string | undefined;
+  if (drafts) {
+    const kept = drafts.load(null);
+    const r = kept ? parseLayerText(kept.draft.text) : null;
+    if (kept && r?.ok) {
+      const d = kept.draft;
+      let bricks: Brick[] | null = null;
+      if (d.bricks !== null) {
+        const b = readBrickText(d.bricks, r.model);
+        if (b.ok) bricks = b.bricks;
+        else keptText = STATES.kept.error;
+      }
+      const sample = sampleOf(d.sampleId);
+      const source: Source = (['sample', 'vox', 'picture', 'drawn'] as const).find((k) => k === d.source) ?? 'drawn';
+      current = {
+        text: d.text,
+        model: r.model,
+        bricks,
+        name: d.name.slice(0, MAX_NAME) || DEFAULT_NAME,
+        source,
+        sampleId: sample && sample.text === d.text && bricks ? sample.id : null,
+        row: null,
+        lineage: (lineages += 1),
+        notes: [],
+        picture: null,
+      };
+    }
+    if (drafts.blocked()) {
+      draftStatus.textContent = STATES.draft.error;
+      draftStatus.hidden = false;
+    }
+  }
+  render(false, keptText);
+
   return {
-    state: () => ({ model, bricks, name }),
+    state: () => ({ model: current.model, bricks: current.bricks, name: current.name }),
+    page: () => current,
+    history: () => history.sizes(),
     settled: () => pending,
   };
 }

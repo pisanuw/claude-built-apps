@@ -1,0 +1,366 @@
+/**
+ * The isometric view (AC-30): the model drawn by its unit cells, seen from
+ * above at one of four turns, each cell a cube whose visible faces are drawn
+ * back to front. A pure display list (`isoDisplayList`) is what the unit
+ * tests check; `paintIso` turns it into canvas calls with the theme's colours.
+ *
+ * The frame. A turn maps the model's (x, y) to view coordinates (u, v); the
+ * viewer always looks from the side of low u and low v and from above, and
+ * the projection is the true isometric one:
+ *   screen x = (u - v) cos 30°, screen y (down) = -((u + v) / 2 + z),
+ * in cell units. Its null direction is (1, 1, -1), so a cube's distance from
+ * the viewer is u + v - z, and drawing in order of z - u - v (ascending) is
+ * exact for unit cubes: two cubes with the same sum project to hexagons that
+ * do not overlap. At turn 0 (u = x, v = y), +x goes right and up on the
+ * screen and +y left and up, so turning from +x to +y is counter-clockwise,
+ * as on a map seen from above: the view is never a mirror image.
+ */
+import { kindOfBrick, type Brick } from '../core/tiling';
+import { colour } from '../core/palette';
+import { formatCount } from '../core/model';
+import { el } from './dom';
+import { STATES } from './states';
+import { readThemeColours, type Dims } from './layer-view';
+
+export type Turn = 0 | 1 | 2 | 3;
+
+export interface IsoView {
+  readonly turn: Turn;
+  /** The highest layer drawn, 0-based ("Show up to layer N" is N - 1). */
+  readonly maxLayer: number;
+}
+
+/** The faces a viewer at low u and low v can see: the top, the -u side ("left") and the -v side ("right"). */
+export type FaceKind = 'top' | 'left' | 'right';
+
+export interface IsoFace {
+  readonly kind: FaceKind;
+  /**
+   * Which edges get the brick outline, because they are brick edges: for the
+   * top [-u, +u, -v, +v]; for a side [top, bottom, one end, the other end]
+   * (left: -v then +v; right: -u then +u).
+   */
+  readonly edges: readonly [boolean, boolean, boolean, boolean];
+}
+
+export interface IsoCell {
+  /** The cell in the model. */
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  /** The cell in the view. */
+  readonly u: number;
+  readonly v: number;
+  /** The brick it belongs to (its index in the list given) and that brick's kind and colour. */
+  readonly brick: number;
+  readonly kind: string;
+  readonly colour: number;
+  readonly fill: string;
+  /** Its visible faces; a cell hidden on every side has none, and still appears once. */
+  readonly faces: readonly IsoFace[];
+  /** A stud on its top face, drawn when the top is visible. */
+  readonly stud: boolean;
+}
+
+/** The model's +u and +v directions for each turn, in (dx, dy). */
+const AXES: readonly (readonly [readonly [number, number], readonly [number, number]])[] = [
+  [
+    [1, 0],
+    [0, 1],
+  ],
+  [
+    [0, 1],
+    [-1, 0],
+  ],
+  [
+    [-1, 0],
+    [0, -1],
+  ],
+  [
+    [0, -1],
+    [1, 0],
+  ],
+];
+
+/** View coordinates of a cell at a turn. */
+export function toView(x: number, y: number, dims: Pick<Dims, 'w' | 'd'>, turn: Turn): { u: number; v: number } {
+  switch (turn) {
+    case 0:
+      return { u: x, v: y };
+    case 1:
+      return { u: y, v: dims.w - 1 - x };
+    case 2:
+      return { u: dims.w - 1 - x, v: dims.d - 1 - y };
+    case 3:
+      return { u: dims.d - 1 - y, v: x };
+  }
+}
+
+/** Where the viewer stands, for the view's name. */
+export const VIEW_FROM = ['the south-west', 'the south-east', 'the north-east', 'the north-west'] as const;
+
+export function isoDisplayList(bricks: readonly Brick[], dims: Dims, view: IsoView): IsoCell[] {
+  const { w, d } = dims;
+  const top = Math.min(view.maxLayer, dims.h - 1);
+  // Which brick owns each cell (index + 1; 0 is empty), up to the layer shown.
+  const owner = new Int32Array(w * d * Math.max(1, top + 1));
+  const at = (x: number, y: number, z: number): number => (x < 0 || y < 0 || z < 0 || x >= w || y >= d || z > top ? 0 : owner[x + w * (y + d * z)]);
+  bricks.forEach((b, i) => {
+    if (b.z > top) return;
+    for (let y = b.y; y < b.y + b.d; y += 1) for (let x = b.x; x < b.x + b.w; x += 1) owner[x + w * (y + d * b.z)] = i + 1;
+  });
+  const [[ux, uy], [vx, vy]] = AXES[view.turn];
+  const cells: IsoCell[] = [];
+  bricks.forEach((b, i) => {
+    if (b.z > top) return;
+    const kind = kindOfBrick(b)?.name ?? '?';
+    const fill = colour(b.c).hex;
+    for (let y = b.y; y < b.y + b.d; y += 1) {
+      for (let x = b.x; x < b.x + b.w; x += 1) {
+        const z = b.z;
+        const me = i + 1;
+        const other = (dx: number, dy: number, dz = 0) => at(x + dx, y + dy, z + dz) !== me;
+        const empty = (dx: number, dy: number, dz = 0) => at(x + dx, y + dy, z + dz) === 0;
+        const faces: IsoFace[] = [];
+        if (empty(0, 0, 1)) faces.push({ kind: 'top', edges: [other(-ux, -uy), other(ux, uy), other(-vx, -vy), other(vx, vy)] });
+        if (empty(-ux, -uy)) faces.push({ kind: 'left', edges: [true, true, other(-vx, -vy), other(vx, vy)] });
+        if (empty(-vx, -vy)) faces.push({ kind: 'right', edges: [true, true, other(-ux, -uy), other(ux, uy)] });
+        const { u, v } = toView(x, y, dims, view.turn);
+        cells.push({ x, y, z, u, v, brick: i, kind, colour: b.c, fill, faces, stud: faces.some((f) => f.kind === 'top') });
+      }
+    }
+  });
+  // Back to front: z - u - v ascending; ties (cubes that cannot overlap) by u, then z, for one order.
+  cells.sort((a, b) => a.z - a.u - a.v - (b.z - b.u - b.v) || a.u - b.u || a.z - b.z);
+  return cells;
+}
+
+/** A cell's corners on the screen, in cell units (x right, y down), before scaling. */
+const COS30 = Math.sqrt(3) / 2;
+export function project(u: number, v: number, z: number): [number, number] {
+  return [(u - v) * COS30, -((u + v) / 2 + z)];
+}
+
+/** "12 wide, 10 deep, 8 layers, 148 bricks" (AC-30's text description). */
+export function describeModel(dims: Dims, bricks: number): string {
+  return `${dims.w} wide, ${dims.d} deep, ${dims.h} ${dims.h === 1 ? 'layer' : 'layers'}, ${formatCount(bricks)} ${bricks === 1 ? 'brick' : 'bricks'}`;
+}
+
+/** A hex colour mixed toward black by `f` (0 to 1), for the shaded sides. */
+export function shade(hex: string, f: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = (s: number) => Math.round(((n >> s) & 255) * (1 - f));
+  return `rgb(${ch(16)}, ${ch(8)}, ${ch(0)})`;
+}
+
+interface Colours {
+  readonly canvas: string;
+  readonly outline: string;
+}
+
+/** The face's four corners in (u, v, z) for a cell. */
+function corners(c: IsoCell, f: FaceKind): [number, number, number][] {
+  const { u, v, z } = c;
+  if (f === 'top')
+    return [
+      [u, v, z + 1],
+      [u + 1, v, z + 1],
+      [u + 1, v + 1, z + 1],
+      [u, v + 1, z + 1],
+    ];
+  if (f === 'left')
+    return [
+      [u, v, z + 1],
+      [u, v + 1, z + 1],
+      [u, v + 1, z],
+      [u, v, z],
+    ];
+  return [
+    [u, v, z + 1],
+    [u + 1, v, z + 1],
+    [u + 1, v, z],
+    [u, v, z],
+  ];
+}
+
+/** The corner pairs of each outlined edge, in the order of `IsoFace.edges`. */
+function edgeCorners(f: FaceKind): [number, number][] {
+  // top: corners 0 (u,v) 1 (u+1,v) 2 (u+1,v+1) 3 (u,v+1): -u is 0-3, +u is 1-2, -v is 0-1, +v is 3-2.
+  if (f === 'top')
+    return [
+      [0, 3],
+      [1, 2],
+      [0, 1],
+      [3, 2],
+    ];
+  // sides: top edge 0-1, bottom edge 3-2, ends 0-3 and 1-2.
+  return [
+    [0, 1],
+    [3, 2],
+    [0, 3],
+    [1, 2],
+  ];
+}
+
+/** The bounds of a display list on the screen, in cell units. */
+export function isoBounds(cells: readonly IsoCell[]): { x0: number; y0: number; x1: number; y1: number } {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const c of cells) {
+    for (const [du, dv, dz] of [
+      [0, 0, 0],
+      [1, 0, 0],
+      [0, 1, 0],
+      [1, 1, 1],
+      [0, 0, 1],
+      [1, 0, 1],
+      [0, 1, 1],
+    ]) {
+      const [px, py] = project(c.u + du, c.v + dv, c.z + dz);
+      x0 = Math.min(x0, px);
+      x1 = Math.max(x1, px);
+      y0 = Math.min(y0, py);
+      y1 = Math.max(y1, py);
+    }
+  }
+  return cells.length ? { x0, y0, x1, y1 } : { x0: 0, y0: 0, x1: 1, y1: 1 };
+}
+
+export function paintIso(ctx: CanvasRenderingContext2D, cells: readonly IsoCell[], colours: Colours, cell: number, pad: number): void {
+  const b = isoBounds(cells);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = colours.canvas;
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  const sx = (p: [number, number]): [number, number] => [pad + (p[0] - b.x0) * cell, pad + (p[1] - b.y0) * cell];
+  ctx.strokeStyle = colours.outline;
+  for (const c of cells) {
+    for (const f of c.faces) {
+      const pts = corners(c, f.kind).map(([u, v, z]) => sx(project(u, v, z)));
+      ctx.fillStyle = f.kind === 'top' ? c.fill : shade(c.fill, f.kind === 'left' ? 0.25 : 0.45);
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      edgeCorners(f.kind).forEach(([a, z], k) => {
+        if (!f.edges[k]) return;
+        ctx.beginPath();
+        ctx.moveTo(pts[a][0], pts[a][1]);
+        ctx.lineTo(pts[z][0], pts[z][1]);
+        ctx.stroke();
+      });
+      if (f.kind === 'top' && c.stud) {
+        const [cx, cy] = sx(project(c.u + 0.5, c.v + 0.5, c.z + 1));
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, cell * 0.3 * COS30 * 1.15, cell * 0.3 * 0.6, 0, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+    }
+  }
+}
+
+export const TURN_LEFT = 'Turn left';
+export const TURN_RIGHT = 'Turn right';
+
+export interface IsoViewHandle {
+  readonly element: HTMLElement;
+  turn(): Turn;
+  maxLayer(): number;
+  setTurn(t: number): void;
+  setMaxLayer(z: number): void;
+  redraw(): void;
+  destroy(): void;
+  /** The last display list drawn (tests). */
+  list(): readonly IsoCell[];
+}
+
+let isoViews = 0;
+
+export function mountIsoView(bricks: readonly Brick[], dims: Dims, opts: { maxWidth?: number } = {}): IsoViewHandle {
+  isoViews += 1;
+  const id = `iso-view-${isoViews}`;
+  const doc = document;
+  const canvas = el('canvas', { class: 'iso-canvas', tabindex: 0, role: 'img', 'aria-describedby': `${id}-desc` });
+  const desc = el('p', { id: `${id}-desc`, class: 'iso-desc', text: describeModel(dims, bricks.length) });
+  const failed = el('p', { class: 'canvas-error', hidden: true, text: STATES.canvas.error });
+  const left = el('button', { type: 'button', text: TURN_LEFT });
+  const right = el('button', { type: 'button', text: TURN_RIGHT });
+  const select = el('select', { id: `${id}-layers` });
+  for (let z = 1; z <= dims.h; z += 1) select.append(el('option', { value: z, text: `Layer ${z}` }));
+  select.value = String(dims.h);
+  const controls = el('div', { class: 'iso-controls' }, left, right, el('label', { for: `${id}-layers`, text: 'Show up to layer' }), select);
+  const element = el('div', { class: 'iso-view' }, canvas, failed, desc, controls);
+  let turn: Turn = 0;
+  let maxLayer = dims.h - 1;
+  let last: IsoCell[] = [];
+
+  const draw = (): void => {
+    last = isoDisplayList(bricks, dims, { turn, maxLayer });
+    const b = isoBounds(last);
+    const spanX = b.x1 - b.x0;
+    const avail = opts.maxWidth ?? (element.parentElement?.clientWidth || 480);
+    const cell = Math.max(4, Math.min(28, Math.floor((avail - 8) / Math.max(1, spanX))));
+    const pad = 4;
+    canvas.width = Math.ceil(spanX * cell + 2 * pad);
+    canvas.height = Math.ceil((b.y1 - b.y0) * cell + 2 * pad);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      failed.hidden = false;
+      return;
+    }
+    failed.hidden = true;
+    const t = readThemeColours(doc);
+    paintIso(ctx, last, { canvas: t.canvas, outline: t.outline }, cell, pad);
+  };
+
+  const label = (): void => {
+    const shown = maxLayer === dims.h - 1 ? '' : `, layers 1 to ${maxLayer + 1}`;
+    canvas.setAttribute('aria-label', `The model in 3D, seen from ${VIEW_FROM[turn]}${shown}`);
+  };
+  const setTurn = (t: number): void => {
+    turn = (((t % 4) + 4) % 4) as Turn;
+    label();
+    draw();
+  };
+  const setMaxLayer = (z: number): void => {
+    maxLayer = Math.max(0, Math.min(dims.h - 1, z));
+    select.value = String(maxLayer + 1);
+    label();
+    draw();
+  };
+  left.addEventListener('click', () => setTurn(turn - 1));
+  right.addEventListener('click', () => setTurn(turn + 1));
+  select.addEventListener('change', () => setMaxLayer(Number(select.value) - 1));
+  canvas.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setTurn(turn - 1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setTurn(turn + 1);
+    }
+  });
+  const onTheme = (): void => draw();
+  doc.addEventListener('hw-themechange', onTheme);
+  const print = doc.defaultView?.matchMedia?.('print');
+  print?.addEventListener?.('change', onTheme);
+  label();
+  draw();
+  return {
+    element,
+    turn: () => turn,
+    maxLayer: () => maxLayer,
+    setTurn,
+    setMaxLayer,
+    redraw: draw,
+    destroy: () => {
+      doc.removeEventListener('hw-themechange', onTheme);
+      print?.removeEventListener?.('change', onTheme);
+    },
+    list: () => last,
+  };
+}

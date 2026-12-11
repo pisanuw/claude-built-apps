@@ -158,3 +158,31 @@ export function tileGreedy(model: Model): Brick[] {
   }
   return sortBricks(out);
 }
+
+/** The longest canonical brick text a reader takes (the `bricks` column's limit, AC-20). */
+export const MAX_BRICK_TEXT = 300_000;
+
+const BRICK_FIELD = /^(0|[1-9]\d{0,2})$/;
+
+/**
+ * Reads a canonical brick text back (a draft, AC-29; a saved or shared row,
+ * M5) and keeps it only when it is a tiling of `model` (AC-61's checks): the
+ * text within its limit, six whole numbers a brick, no more bricks than the
+ * model has filled cells, and `validateTiling`. Linear in the text; never
+ * throws.
+ */
+export function readBrickText(text: unknown, model: Model): { readonly ok: true; readonly bricks: Brick[] } | { readonly ok: false } {
+  if (typeof text !== 'string' || text.length === 0 || text.length > MAX_BRICK_TEXT) return { ok: false };
+  let filled = 0;
+  for (const c of model.cells) if (c !== 0) filled += 1;
+  const parts = text.split(';');
+  if (parts.length > filled) return { ok: false };
+  const bricks: Brick[] = [];
+  for (const p of parts) {
+    const f = p.split(',');
+    if (f.length !== 6 || !f.every((v) => BRICK_FIELD.test(v))) return { ok: false };
+    const [x, y, z, w, d, c] = f.map(Number);
+    bricks.push({ x, y, z, w, d, c });
+  }
+  return validateTiling(model, bricks).ok ? { ok: true, bricks: sortBricks(bricks) } : { ok: false };
+}
