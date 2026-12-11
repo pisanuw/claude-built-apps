@@ -170,9 +170,15 @@ export async function decodeWithBrowser(bytes: Uint8Array, type: 'png' | 'jpeg')
   }
 }
 
-const isTextField = (t: EventTarget | null): boolean => {
+/** The input types whose own Ctrl+Z is the browser's text undo. */
+const TEXT_INPUTS = ['text', 'number', 'search', 'email', 'url', 'tel', 'password'];
+
+/** True for a field where Ctrl+Z is the field's own undo (AC-28: the page's keys work outside text fields). */
+export const isTextField = (t: EventTarget | null): boolean => {
   const e = t as HTMLElement | null;
-  return !!e && (e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' || e.tagName === 'SELECT' || e.isContentEditable === true);
+  if (!e || !e.tagName) return false;
+  if (e.tagName === 'TEXTAREA' || e.isContentEditable === true) return true;
+  return e.tagName === 'INPUT' && TEXT_INPUTS.includes((e as HTMLInputElement).type);
 };
 
 type ChangeKind = 'type' | 'apply' | 'paint' | 'stroke' | 'resize' | 'pick' | 'file' | 'picture' | 'make';
