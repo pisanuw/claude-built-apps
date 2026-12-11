@@ -4,11 +4,12 @@
  * read back from a draft (AC-29's check) and the LDraw title made safe
  * (R1.1-2).
  */
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { LIMITS } from '../src/core/limits';
 import { limitMessage, parseLayerText, scaledNote, serializeLayerText } from '../src/core/layer-text';
 import { ldrawTitle, toLDraw } from '../src/core/ldraw';
-import { cellAt, emptyModel, filledCount, cellIndex, type Model } from '../src/core/model';
+import { cellAt, emptyModel, filledCount, cellIndex, sizeText, type Model } from '../src/core/model';
 import { nearestColour } from '../src/core/palette';
 import {
   checkPicture,
@@ -26,7 +27,7 @@ import {
   scaledToSideNote,
   type GreyGrid,
 } from '../src/core/picture';
-import { brickText, MAX_BRICK_TEXT, readBrickText, tileGreedy } from '../src/core/tiling';
+import { brickText, MAX_BRICK_TEXT, readBrickText, tileGreedy, validateTiling } from '../src/core/tiling';
 import { fitModel, modelsNote, parseVox, scaleDown, versionSentence, VOX_SENTENCES } from '../src/core/vox';
 import { abgrToRgb, VOX_DEFAULT_PALETTE } from '../src/core/vox-default-palette';
 import { brick, int, randomModel, rng } from './helpers';
@@ -182,6 +183,17 @@ describe('AC-23: .vox files', () => {
       expect(groups(s)).toBeLessThanOrEqual(groups(m));
       expect(filledCount(s)).toBeGreaterThan(0);
     }
+  });
+
+  it('a real MagicaVoxel export (chr_knight.vox, MIT, from ephtracy/voxel-model): its box, cells and colours, checked by an independent reading', () => {
+    // test/fixtures/chr_knight.LICENSE is the repository's notice. Version 150, SIZE 20 x 21 x 20, 398 voxels, an RGBA chunk.
+    const bytes = new Uint8Array(fs.readFileSync('test/fixtures/chr_knight.vox'));
+    const r = ok(parseVox(bytes));
+    expect(sizeText(r.model)).toBe('18 wide, 8 deep, 15 layers, 398 cells');
+    expect(r.notes).toEqual([]);
+    // Its first voxel (0, 10, 10) has colour index 247, whose RGBA entry 246 is (220, 220, 220): White, at (0, 3, 10) after trimming.
+    expect(cellAt(r.model, 0, 3, 10)).toBe(2);
+    expect(validateTiling(r.model, tileGreedy(r.model)).ok).toBe(true);
   });
 
   it('a model read from a .vox file is a model the rest of the page takes: its layer text reads back the same', () => {
