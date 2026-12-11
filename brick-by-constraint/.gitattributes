@@ -1,0 +1,2 @@
+# The golden files keep their bytes: LDraw lines end with CR LF (AC-10), and so do the CSV rows.
+test/golden/* -text

@@ -1,0 +1,68 @@
+/**
+ * The LDraw file (AC-10; SPEC section 4, "LDraw positions"). Checked on day 1
+ * against the LDraw file format 1.0.2 (ldraw.org article 218) and the parts'
+ * own files (build/DECISIONS.md, D-3, D-4):
+ * - LDraw is right-handed with -Y up; a part's origin is the middle of its top
+ *   face, Y pointing down through its 24-unit height; one stud is 20 units;
+ * - the eleven parts have their long side along X and the short side along Z;
+ * - lines end with CR LF.
+ *
+ * A brick with first cell (x, y), footprint w along x and d along y, in layer
+ * z, goes at X = 20x + 10w, Y = -24(z + 1), Z = 20y + 10d. The map from a
+ * cell's (x, y, z) to (X, Y, Z) has the linear part [20 0 0; 0 0 -24; 0 20 0],
+ * whose determinant is 9,600 > 0, so the right-handed model stays itself, not
+ * its mirror image. A brick whose long side runs along y turns a quarter about
+ * the vertical axis. Integers only.
+ */
+import { kindOfBrick, sortBricks, type Brick } from './tiling';
+import { colour } from './palette';
+
+export const AUTHOR = 'Brick by Constraint';
+
+/** The identity, for a brick whose long side runs along x (and a square one). */
+export const ALONG_X = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
+/** A quarter turn about Y (determinant 1): the part's X goes to Z, its Z to -X. */
+export const ALONG_Y = [0, 0, -1, 0, 1, 0, 1, 0, 0] as const;
+
+/** The model's name with every control character (and line or paragraph separator) taken out. */
+export function cleanName(name: string): string {
+  let out = '';
+  for (const ch of name) {
+    const c = ch.charCodeAt(0);
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029) continue;
+    out += ch;
+  }
+  return out.trim();
+}
+
+/** Letters, digits and dashes, at most 40 characters, "model" if nothing is left. */
+export function safeFileName(name: string): string {
+  const s = name
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/, '');
+  return s || 'model';
+}
+
+/** One type-1 line, without its line end. */
+export function brickLine(b: Brick): string {
+  const kind = kindOfBrick(b);
+  if (!kind) throw new RangeError(`Not a brick kind: ${b.w} by ${b.d}`);
+  const m = b.d > b.w ? ALONG_Y : ALONG_X;
+  const X = 20 * b.x + 10 * b.w;
+  const Y = -24 * (b.z + 1);
+  const Z = 20 * b.y + 10 * b.d;
+  return `1 ${colour(b.c).code} ${X} ${Y} ${Z} ${m.join(' ')} ${kind.part}.dat`;
+}
+
+/**
+ * The file: `0 <name>`, `0 Name: <file name>.ldr`, `0 Author: Brick by
+ * Constraint`, then one type-1 line per brick in the tiling order (layer,
+ * then y, then x; build order with `0 STEP` comes in M3).
+ */
+export function toLDraw(bricks: readonly Brick[], name: string): string {
+  const title = cleanName(name) || 'Model';
+  const lines = [`0 ${title}`, `0 Name: ${safeFileName(name)}.ldr`, `0 Author: ${AUTHOR}`, ...sortBricks(bricks).map(brickLine)];
+  return `${lines.join('\r\n')}\r\n`;
+}

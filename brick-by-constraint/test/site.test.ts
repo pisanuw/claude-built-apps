@@ -1,0 +1,171 @@
+/**
+ * AC-16 and AC-17: the built page and the deploy files. The built JavaScript
+ * names only the hosts of SPEC section 6 (an address inside a bundled
+ * library's own message is on the allow-list with its reason); no "built by"
+ * footer of the app's own and no row flexbox on `body`; deploy/target.yml,
+ * .env.example and the favicon; the model-call files gone; no `.dat` file
+ * shipped; and, in this repository, the commit scope, the app-hosts label and
+ * the app's CI job. The footer injected below the app at two widths is a
+ * Playwright step (e2e/walkthrough.spec.ts).
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { build } from 'vite';
+import { parse } from 'yaml';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+const target = parse(fs.readFileSync('deploy/target.yml', 'utf8')) as Record<string, unknown> & { env: Record<string, string>; netlify: Record<string, string> };
+const MONOREPO = fs.existsSync('../platform/supabase.json') && fs.existsSync('../CLAUDE.md');
+const supabaseJson = (MONOREPO ? JSON.parse(fs.readFileSync('../platform/supabase.json', 'utf8')) : { url: 'https://auth.hintwise.org', anonKey: target.env.VITE_SUPABASE_ANON_KEY }) as { url: string; anonKey: string };
+
+/** Every host written in the built page's files, and why it may be there. */
+const ALLOWED_HOSTS: Record<string, string> = {
+  'auth.hintwise.org': 'SPEC section 6: Supabase Auth and the data API (the build value VITE_SUPABASE_URL), and the analytics the deploy adds',
+  'challenges.cloudflare.com': 'SPEC section 6: the Turnstile script the sign-in panel loads when the platform asks for a check',
+  'github.com': 'supabase-js: documentation links inside its warning messages; never requested',
+  localhost: "supabase-js: auth-js's default address for a local server, unused because the client is given auth.hintwise.org",
+  'www.w3.org': 'XML namespace names (SVG) in the sign-in icons and the theme switch; never requested',
+};
+
+let out: string;
+let files: Record<string, string>;
+let builtHtml: string;
+let builtCss: string;
+let allFiles: string[];
+
+beforeAll(async () => {
+  out = fs.mkdtempSync(path.join(os.tmpdir(), 'brick-by-constraint-site-'));
+  // The production values of deploy/target.yml, so the scan sees what the deploy builds.
+  process.env.VITE_SUPABASE_URL = target.env.VITE_SUPABASE_URL;
+  process.env.VITE_SUPABASE_ANON_KEY = target.env.VITE_SUPABASE_ANON_KEY;
+  try {
+    await build({ logLevel: 'silent', build: { outDir: out, emptyOutDir: true, sourcemap: false } });
+  } finally {
+    delete process.env.VITE_SUPABASE_URL;
+    delete process.env.VITE_SUPABASE_ANON_KEY;
+  }
+  files = {};
+  allFiles = [];
+  const walk = (dir: string) => {
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, d.name);
+      if (d.isDirectory()) walk(p);
+      else {
+        allFiles.push(path.relative(out, p));
+        if (/\.(html|js|css|json|svg|txt)$/.test(d.name)) files[path.relative(out, p)] = fs.readFileSync(p, 'utf8');
+      }
+    }
+  };
+  walk(out);
+  builtHtml = files['index.html'];
+  builtCss = Object.entries(files)
+    .filter(([f]) => f.endsWith('.css'))
+    .map(([, t]) => t)
+    .join('\n');
+}, 120_000);
+
+describe('AC-17: the built page', () => {
+  it('makes dist/index.html and no file with the extension .dat', () => {
+    expect(builtHtml).toContain('<div id="app">');
+    expect(allFiles.filter((f) => f.toLowerCase().endsWith('.dat'))).toEqual([]);
+  });
+
+  it('writes only the hosts of SPEC section 6, and library messages on the allow-list, each with its reason', () => {
+    const found = new Map<string, string[]>();
+    for (const [f, text] of Object.entries(files)) {
+      for (const m of text.matchAll(/\b(?:https?|wss?):\/\/([a-z0-9*][a-z0-9.*-]*)/gi)) {
+        const host = m[1].toLowerCase().replace(/\.$/, '');
+        found.set(host, [...(found.get(host) ?? []), f]);
+      }
+    }
+    const unexpected = [...found].filter(([h]) => !(h in ALLOWED_HOSTS)).map(([h, fs]) => `${h} in ${[...new Set(fs)].join(', ')}`);
+    expect(unexpected).toEqual([]);
+    for (const reason of Object.values(ALLOWED_HOSTS)) expect(reason.length).toBeGreaterThan(20);
+    expect(found.has('auth.hintwise.org')).toBe(true);
+    // The scan catches a host it is for.
+    expect('fetch("https://cdn.example.net/x")'.match(/\b(?:https?|wss?):\/\/([a-z0-9*][a-z0-9.*-]*)/i)?.[1]).toBe('cdn.example.net');
+  });
+
+  it('loads no font, stylesheet or script from outside the page', () => {
+    const refs = [...builtHtml.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)].map((m) => m[1]);
+    for (const r of refs) expect(r, r).toMatch(/^(\.?\/|data:)/);
+    expect(builtCss).not.toMatch(/@import|url\(\s*['"]?https?:/);
+  });
+
+  it('carries the head snippet, the title and the first words in the HTML, and the favicon tag of platform/brand, byte for byte', () => {
+    expect(builtHtml).toContain("localStorage.getItem('hw-theme')");
+    expect(builtHtml).toContain('<title>Brick by Constraint</title>');
+    expect(builtHtml).toContain('Turn a shape made of cubes into standard bricks');
+    const favicon = MONOREPO ? fs.readFileSync('../platform/brand/favicon-link.html', 'utf8').trim() : null;
+    const source = fs.readFileSync('index.html', 'utf8');
+    const tag = source.match(/<link rel="icon"[^>]*>/)![0];
+    if (favicon) expect(tag).toBe(favicon);
+    expect(tag).toContain('fill=\'%23312E81\'');
+  });
+});
+
+describe('AC-16: no footer of its own, and body is not a row flexbox', () => {
+  it('adds no "built by" footer (the deploy injects it)', () => {
+    expect(builtHtml).not.toMatch(/data-site-footer|site-footer|Want something like this/i);
+    for (const f of ['index.html', ...(fs.readdirSync('src', { recursive: true }) as string[]).map((p) => path.join('src', p))]) {
+      if (!/\.(ts|js|css|html)$/.test(f)) continue;
+      expect(fs.readFileSync(f, 'utf8'), f).not.toMatch(/data-site-footer|Want something like this|<footer|createElement\(['"]footer/);
+    }
+  });
+
+  it('body is not a row flexbox, in the source stylesheet and in the built page', () => {
+    const rules = [...`${builtCss}\n${builtHtml}\n${fs.readFileSync('src/styles.css', 'utf8')}`.matchAll(/(?:^|[}\s,])body\s*\{([^}]*)\}/g)].map((m) => m[1]);
+    expect(rules.length).toBeGreaterThan(0);
+    for (const r of rules) {
+      if (/display\s*:\s*(inline-)?flex/.test(r)) expect(r).toMatch(/flex-direction\s*:\s*column/);
+    }
+  });
+});
+
+describe('AC-17: deploy/target.yml, .env.example, the model-call files and the shared lists', () => {
+  it('has provider netlify, supabase: true, the custom domain, the site name and the public client values, and no other secret', () => {
+    expect(target).toMatchObject({ provider: 'netlify', projectName: 'brick-by-constraint', directory: 'brick-by-constraint', build: 'npm ci && npm run build', publish: 'dist', supabase: true });
+    expect(target.netlify).toMatchObject({ customDomain: 'brick-by-constraint.pisan.me', siteName: 'brick-by-constraint', accountSlug: 'yusuf-pisan', functionsDir: '' });
+    expect(target.env).toEqual({ VITE_SUPABASE_URL: supabaseJson.url, VITE_SUPABASE_ANON_KEY: supabaseJson.anonKey });
+    expect(target.envPassthrough).toEqual([]);
+    expect(target.footer).toBeUndefined();
+    expect(fs.readFileSync('deploy/target.yml', 'utf8')).not.toMatch(/service_role|SERVICE_ROLE|sk-ant|RESEND/);
+  });
+
+  it('.env.example exists and lists every build value', () => {
+    const names = fs.readFileSync('.env.example', 'utf8').split('\n').filter((l) => /^[A-Z_]+=/.test(l)).map((l) => l.split('=')[0]);
+    expect(names.sort()).toEqual(Object.keys(target.env).sort());
+  });
+
+  it("the template's model-call files and the @anthropic-ai/sdk dependency are gone: the app calls no model", () => {
+    expect(fs.existsSync('src/lib/llm.ts')).toBe(false);
+    expect(fs.existsSync('test/llm.test.ts')).toBe(false);
+    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
+    expect(Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter((d) => d.startsWith('@anthropic-ai'))).toEqual([]);
+    expect(fs.readFileSync('package-lock.json', 'utf8')).not.toContain('@anthropic-ai/sdk');
+    for (const f of Object.values(files)) expect(f).not.toMatch(/api\.anthropic\.com|anthropic-version/);
+  });
+
+  it('keeps the lockfile beside package.json for `npm ci`', () => {
+    expect(fs.existsSync('package-lock.json')).toBe(true);
+  });
+
+  it.skipIf(!MONOREPO)('the commit scope brick-by-constraint is in claude-built-apps CLAUDE.md', () => {
+    expect(fs.readFileSync('../CLAUDE.md', 'utf8')).toContain('`brick-by-constraint`');
+  });
+
+  it.skipIf(!MONOREPO)('`npm run app-hosts` has been run: the app is on the sign-in allow-list', () => {
+    expect(fs.readFileSync('../platform/src/signin/app-hosts.ts', 'utf8')).toContain("'brick-by-constraint',");
+  });
+
+  it.skipIf(!MONOREPO)("the app's own CI job runs lint, typecheck, coverage (with the Postgres tests), build and the walkthrough", () => {
+    const ci = parse(fs.readFileSync('../.github/workflows/ci.yml', 'utf8')) as { jobs: Record<string, { defaults: { run: { 'working-directory': string } }; steps: { run?: string }[] }> };
+    const job = ci.jobs['brick-by-constraint'];
+    expect(job.defaults.run['working-directory']).toBe('brick-by-constraint');
+    const runs = job.steps.map((s) => s.run).filter(Boolean);
+    expect(runs).toEqual(['npm ci', 'npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'npx playwright install --with-deps chromium', 'npm run e2e']);
+    // The Postgres tests run inside `npm run coverage`: vitest takes every test/*.test.ts.
+    expect(fs.existsSync('test/schema.test.ts')).toBe(true);
+  });
+});
