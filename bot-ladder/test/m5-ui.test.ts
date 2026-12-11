@@ -16,7 +16,7 @@ import { HOUSE_BOTS } from '../src/core/house/index.ts';
 import { BUILDING_TYPES, RULES, UNIT_TYPES } from '../src/core/rules.ts';
 import { HUB_UNREACHABLE, hubClient, isTooLargeMark, readReplayAnswer, supabaseLadder, type Hub, type LadderStore, type RoundProgress } from '../src/lib/ladder.ts';
 import { LOCKED_TEXT } from '../src/lib/moderation.ts';
-import { supabaseStore, type BotStore, type StoreClient } from '../src/lib/store.ts';
+import { NAME_RULE, supabaseStore, type BotStore, type StoreClient } from '../src/lib/store.ts';
 import type { Person } from '../src/ui/account.ts';
 import { SAVE_WITHOUT_NAME } from '../src/ui/account.ts';
 import { ALLOW_NEW, NOT_IN_STANDINGS, NOT_SEEN, POLL_TRIES } from '../src/ui/admin.ts';
@@ -24,7 +24,7 @@ import { AGENT_FILE_NAME, agentFile } from '../src/ui/agent.ts';
 import { mountApp, resultLines, runOn, type AccountDeps, type App } from '../src/ui/app.ts';
 import { NO_CLASSES, WRONG_CODE } from '../src/ui/classes.ts';
 import { ALREADY_ENTERED, NOTE_NEEDED, REJECTED_HERE } from '../src/ui/entry.ts';
-import { COULD_NOT_LOAD_STANDINGS, counted, LOADING_STANDINGS, mountBotPage, NO_ENTRIES, NO_LONGER_KEPT, NOT_FOUND, SELF_DECLARED, TOO_LARGE, winRate } from '../src/ui/ladder.ts';
+import { COULD_NOT_LOAD_STANDINGS, counted, LOADING_STANDINGS, mountBotPage, NO_ENTRIES, REMOVE_NAME_ADMIN, NO_LONGER_KEPT, NOT_FOUND, SELF_DECLARED, TOO_LARGE, winRate } from '../src/ui/ladder.ts';
 import { JOIN_ADMINS, JOIN_TEACHER, PRIVACY_ADMINS, PRIVACY_PARAGRAPHS, PRIVACY_RUNNER, PRIVACY_VISITS } from '../src/ui/privacy.ts';
 import type { RunMatch } from '../src/ui/runner.ts';
 import { runRequest } from '../src/worker/run-match.ts';
@@ -132,6 +132,11 @@ const click = (e: HTMLElement | null | undefined) => {
 const type = (e: HTMLInputElement | HTMLTextAreaElement, v: string) => {
   e.value = v;
   e.dispatchEvent(new Event('input'));
+};
+/** An admin's "Remove name (admin)" (AC-72): the button, then the yes of the question it asks in the page. */
+const removeName = (b: HTMLElement | null | undefined) => {
+  click(b);
+  click(b?.closest('.mod, #bot-admin')?.querySelector<HTMLElement>('.ask-yes'));
 };
 const submit = (f: HTMLElement | null) => f?.dispatchEvent(new Event('submit', { cancelable: true }));
 const byText = (root: ParentNode, sel: string, text: string) => [...root.querySelectorAll<HTMLElement>(sel)].find((e) => e.textContent === text);
@@ -649,7 +654,7 @@ describe('AC-72: the admin panel', () => {
     expect(await noJson.progress('x')).toEqual({ ok: false, message: 'The hub answered 502.' });
   });
 
-  it('moderation: Remove name, Rename bot, Remove note and Withdraw entry; beside what was removed, "Allow a new one", after which the owner\'s field takes a new value (AC-93, AC-94)', async () => {
+  it('moderation: Remove name, Remove name (admin), Remove note and Withdraw entry; beside what was removed, "Allow a new one", after which the owner\'s field takes a new value (AC-93, AC-94)', async () => {
     await handle(ANN, 'RudeWord');
     await clientFor(ANN.id).rpc('touch_visit');
     const a = await savedBot(ANN, 'Rude bot');
@@ -666,7 +671,7 @@ describe('AC-72: the admin panel', () => {
     const agentItem = () => p.$$('.admin-ladder').find((l) => l.querySelector('h4')?.textContent === 'Agent bots')!;
     click(agentItem().querySelector<HTMLElement>('.show-entries'));
     await vi.waitFor(() => expect(agentItem().querySelector('button[data-kind="bot_name"]')).not.toBeNull());
-    click(agentItem().querySelector<HTMLElement>('button[data-kind="bot_name"]'));
+    removeName(agentItem().querySelector<HTMLElement>('button[data-kind="bot_name"]'));
     await vi.waitFor(() => expect(p.$('#admin-locks').textContent).toContain('The bot name now "Renamed bot"'));
     // The opened entries stay open and are read again in place (R5.1-7 (1)): no second "Show the entries".
     await vi.waitFor(() => expect(agentItem().querySelector('button[data-kind="bot_name"]')?.textContent).toBe(ALLOW_NEW));
@@ -963,7 +968,7 @@ describe('code review round 1 of milestone 5', () => {
     expect([...t.$('#class-matches tbody tr').querySelectorAll('td')].map((c) => c.textContent).slice(0, 4)).toEqual(['Turtler', 'Rusher', 'Corridor', 'Turtler won']);
   });
 
-  it('R5.1-3 (AC-72): a withdrawn or rejected bot that played has "Rename bot" in the admin panel, and its new name is what visitors read', async () => {
+  it('R5.1-3 (AC-72): a withdrawn or rejected bot that played has "Remove name (admin)" in the admin panel, and its new name is what visitors read', async () => {
     await handle(ANN, 'Ann');
     await handle(BOB, 'Bob');
     const a = await savedBot(ANN, 'Rude bot name');
@@ -986,7 +991,7 @@ describe('code review round 1 of milestone 5', () => {
     const goneRow = (id: string) => human().querySelector<HTMLElement>(`.gone-list li[data-bot="${id}"]`)!;
     expect(goneRow(a.botId).textContent).toContain('Rude bot name (Ann)');
     expect(goneRow(b.botId).textContent).toContain('Rude rejected name (Bob)');
-    click(goneRow(a.botId).querySelector<HTMLElement>('button[data-kind="bot_name"]'));
+    removeName(goneRow(a.botId).querySelector<HTMLElement>('button[data-kind="bot_name"]'));
     await vi.waitFor(() => expect(goneRow(a.botId).querySelector('button[data-kind="bot_name"]')?.textContent).toBe(ALLOW_NEW));
     expect(await su(`select name from ${SCHEMA}.bots where id = $1`, [a.botId])).toEqual([{ name: 'Renamed bot' }]);
     const v = page();
@@ -1034,7 +1039,7 @@ describe('code review round 1 of milestone 5', () => {
     click(human().querySelector<HTMLElement>('.show-entries'));
     await vi.waitFor(() => expect(human().querySelector('button[data-kind="bot_name"]')).not.toBeNull());
     const item = human();
-    click(item.querySelector<HTMLElement>('button[data-kind="bot_name"]'));
+    removeName(item.querySelector<HTMLElement>('button[data-kind="bot_name"]'));
     await vi.waitFor(() => expect(p.$('#admin-locks').textContent).toContain('The bot name now "Renamed bot"'));
     await vi.waitFor(() => expect(item.querySelector('button[data-kind="bot_name"]')?.textContent).toBe(ALLOW_NEW));
     // The same list item, its table, its progress line and its disabled button are all still there.
@@ -1270,10 +1275,13 @@ describe('code review round 2 of milestone 5', () => {
     expect(p.text()).not.toContain('Rude bot name');
     // Its own page does.
     p.go(`#/bot/${HUMAN}/${a.botId}`);
-    await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe('Rename bot'));
+    await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe(REMOVE_NAME_ADMIN));
     expect(p.$('#bot-heading').textContent).toBe('Rude bot name');
     click(p.$('#bot-admin-name'));
-    expect(asked).toEqual(['Rename "Rude bot name" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.']);
+    // The question is asked in the page, not with the browser's confirm (in-app browsers answer that "no" at once).
+    expect(p.$('#bot-admin .ask-question').textContent).toBe('Remove the name "Rude bot name"? It becomes "Renamed bot" and its owner cannot choose another until you allow a new one.');
+    click(p.$('#bot-admin .ask-yes'));
+    expect(asked).toEqual([]);
     await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe(ALLOW_NEW));
     expect(p.$('#bot-heading').textContent).toBe('Renamed bot');
     expect(document.activeElement).toBe(p.$('#bot-admin-name'));
@@ -1285,7 +1293,7 @@ describe('code review round 2 of milestone 5', () => {
     expect(v.text()).toContain('Renamed bot (Ann_1)');
     // "Allow a new one" there too; the owner's rename then goes through.
     click(p.$('#bot-admin-name'));
-    await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe('Rename bot'));
+    await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe(REMOVE_NAME_ADMIN));
     expect((await clientFor(ANN.id).from('bots').update({ name: 'Kind bot' }).eq('id', a.botId)).error).toBeNull();
     // Not for a house bot, not for a person who is not an admin, not signed out.
     p.go(`#/bot/${HUMAN}/${BOT_ID.rusher}`);
@@ -1368,8 +1376,8 @@ describe('code review round 2 of milestone 5', () => {
     click(human().querySelector<HTMLElement>('.show-entries'));
     await vi.waitFor(() => expect(human().querySelector(`.gone-list li[data-bot="${b.botId}"]`)).not.toBeNull());
     const li = () => human().querySelector<HTMLElement>(`.gone-list li[data-bot="${b.botId}"]`)!;
-    expect(li().textContent).toBe('Bobbot (no display name) Rename bot');
-    click(li().querySelector<HTMLElement>('button[data-kind="bot_name"]'));
+    expect(li().textContent).toBe('Bobbot (no display name) Remove name (admin)');
+    removeName(li().querySelector<HTMLElement>('button[data-kind="bot_name"]'));
     await vi.waitFor(() => expect(li().querySelector('button[data-kind="bot_name"]')?.textContent).toBe(ALLOW_NEW));
     await vi.waitFor(() => expect(document.activeElement).toBe(li().querySelector('button[data-kind="bot_name"]')));
     // An entry withdrawn from the standings has no button left there: the focus goes to its ladder's heading.
@@ -1395,7 +1403,7 @@ describe('code review round 2 of milestone 5', () => {
     await vi.waitFor(() => expect(human().querySelector(`.gone-list li[data-bot="${b.botId}"]`)).not.toBeNull());
     // A moderation click reads them again, and this time the standings fail.
     fail = true;
-    click(human().querySelector<HTMLElement>(`.gone-list li[data-bot="${b.botId}"] button`));
+    removeName(human().querySelector<HTMLElement>(`.gone-list li[data-bot="${b.botId}"] button`));
     await vi.waitFor(() => expect(human().querySelector('.admin-entries')?.textContent).toContain('boom'));
     expect(human().querySelector('.gone-list')).toBeNull();
     fail = false;
@@ -1523,8 +1531,8 @@ describe('Manager\'s re-check at 9608ea4', () => {
       expect(r.querySelector('td')?.textContent).toBe('Rude later name (Bob)');
     }
     p.go(rows[0].querySelector('td a.bot-link')!.getAttribute('href')!);
-    await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe('Rename bot'));
-    click(p.$('#bot-admin-name'));
+    await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe(REMOVE_NAME_ADMIN));
+    removeName(p.$('#bot-admin-name'));
     await vi.waitFor(() => expect(p.$('#bot-heading').textContent).toBe('Renamed bot'));
     expect(await su(`select name from ${SCHEMA}.bots where id = $1`, [q.botId])).toEqual([{ name: 'Renamed bot' }]);
     // Each opponent in the bot's own list links back too.
@@ -1599,27 +1607,63 @@ describe('code review round 3 of milestone 5', () => {
     await vi.waitFor(() => expect(p.$('#bot-admin').textContent).toContain('Could not read what an admin removed. Bot Ladder could not do that: boom'));
     locksFail = false;
     click(byText(p.$('#bot-admin'), 'button', 'Retry'));
-    await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe('Rename bot'));
-    click(p.$('#bot-admin-name'));
+    await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe(REMOVE_NAME_ADMIN));
+    removeName(p.$('#bot-admin-name'));
     await vi.waitFor(() => expect(p.$('#bot-admin-status').textContent).toBe('Bot Ladder could not do that: refused'));
     expect(p.$<HTMLButtonElement>('#bot-admin-name').disabled).toBe(false);
     hideFail = false;
-    click(p.$('#bot-admin-name'));
+    removeName(p.$('#bot-admin-name'));
     await vi.waitFor(() => expect(p.$('#bot-heading').textContent).toBe('Renamed bot'));
   });
 
-  it('R5.3-3 (3): the bot page\'s rename with no confirm given asks nothing and does nothing', async () => {
+  it('R5.3-3 (3): the bot page\'s "Remove name (admin)" asks in the page; Cancel and Escape do nothing, only its yes removes the name', async () => {
     await handle(ANN, 'Ann');
     const a = await goneBot(ANN, 'Askbot');
     const spy = spyLadder({}, () => ADM.id);
     const root = document.createElement('div');
     document.body.append(root);
+    const confirm = vi.spyOn(window, 'confirm');
     mountBotPage(root, { ladder: spy.store, person: ADM, live: () => true }, HUMAN, a.botId);
-    await vi.waitFor(() => expect(root.querySelector('#bot-admin-name')?.textContent).toBe('Rename bot'));
-    // A "no" returns before any request, so this is checked at once.
-    (root.querySelector('#bot-admin-name') as HTMLElement).click();
+    await vi.waitFor(() => expect(root.querySelector('#bot-admin-name')?.textContent).toBe(REMOVE_NAME_ADMIN));
+    const b = root.querySelector<HTMLButtonElement>('#bot-admin-name')!;
+    // Its accessible name says which bot.
+    expect(b.getAttribute('aria-label')).toBe('Remove name (admin): Askbot');
+    expect(b.getAttribute('aria-expanded')).toBe('false');
+    b.click();
+    const q = root.querySelector<HTMLElement>('#bot-admin .ask-question')!;
+    expect(q.textContent).toBe('Remove the name "Askbot"? It becomes "Renamed bot" and its owner cannot choose another until you allow a new one.');
+    expect(document.activeElement).toBe(q);
+    expect(b.getAttribute('aria-expanded')).toBe('true');
+    const group = root.querySelector<HTMLElement>('#bot-admin .ask')!;
+    expect(group.getAttribute('role')).toBe('group');
+    expect(group.getAttribute('aria-labelledby')).toBe(q.id);
+    expect(root.querySelector('#bot-admin .ask-yes')?.textContent).toBe('Remove name');
+    expect(root.querySelector('#bot-admin .ask-yes')?.getAttribute('aria-label')).toBe('Remove name: Askbot');
+    // Cancel closes it, gives the focus back and removes nothing.
+    click(root.querySelector<HTMLElement>('#bot-admin .ask-cancel'));
+    expect(root.querySelector('#bot-admin .ask')).toBeNull();
+    expect(document.activeElement).toBe(b);
+    expect(b.getAttribute('aria-expanded')).toBe('false');
+    // Escape the same; the button again closes it too.
+    b.click();
+    root.querySelector('#bot-admin .ask-question')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(root.querySelector('#bot-admin .ask')).toBeNull();
+    expect(document.activeElement).toBe(b);
+    b.click();
+    root.querySelector('#bot-admin .ask-question')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(root.querySelector('#bot-admin .ask')).not.toBeNull();
+    b.click();
+    expect(root.querySelector('#bot-admin .ask')).toBeNull();
     expect(spy.count('adminHide')).toBe(0);
+    expect(confirm).not.toHaveBeenCalled();
     expect(await su(`select name from ${SCHEMA}.bots where id = $1`, [a.botId])).toEqual([{ name: 'Askbot' }]);
+    // Its yes removes the name.
+    b.click();
+    click(root.querySelector<HTMLElement>('#bot-admin .ask-yes'));
+    await vi.waitFor(() => expect(root.querySelector('#bot-heading')?.textContent).toBe('Renamed bot'));
+    expect(spy.count('adminHide')).toBe(1);
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
   });
 
   it('R5.3-2 (4): Enter on a withdrawn version enters it again, and a version entered in one ladder can be entered in another', async () => {
@@ -1820,5 +1864,158 @@ describe('milestone 7: the minors carried from milestone 6b', () => {
     await vi.waitFor(() => expect(t.$$('.class-list a')).toHaveLength(1));
     expect(t.$$('.class-list a').map((x) => [x.className, x.getAttribute('href'), x.textContent])).toEqual([['class-link', `#/class/${cls.value.id}`, 'Period 7']]);
     expect(readFileSync('src/styles.css', 'utf8')).toContain('a.class-link { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }');
+  });
+});
+
+// ---- The bot page's rename (2026-12-11): the owner renames their own bot; an admin's removal is asked in the page --
+
+describe('a bot\'s page: its owner\'s rename, and the admin\'s "Remove name (admin)" for other people\'s bots', () => {
+  it('an admin on their own bot\'s page gets a real rename, never the admin\'s removal; the heading follows and the status line says so', async () => {
+    await handle(ADM, 'Admin');
+    const a = await goneBot(ADM, 'My own bot');
+    const asked: string[] = [];
+    const p = page({ first: ADM, hub: stubHub(), confirm: (t) => (asked.push(t), true) });
+    p.go(`#/bot/${HUMAN}/${a.botId}`);
+    await vi.waitFor(() => expect(p.$('#bot-rename-name')).not.toBeNull());
+    const field = p.$<HTMLInputElement>('#bot-rename-name');
+    expect(field.value).toBe('My own bot');
+    expect(field.maxLength).toBe(40);
+    expect(p.$(`label[for="bot-rename-name"]`).textContent).toBe('New name for My own bot');
+    expect(field.getAttribute('aria-describedby')).toBe('bot-rename-error');
+    expect(p.$('#bot-rename').textContent).toBe('Rename');
+    expect(p.$('#bot-rename').getAttribute('aria-label')).toBe('Rename: My own bot');
+    // The admin's action waits for is_admin() and the locks; once they are read, it is still not there.
+    await new Promise<void>((r) => setTimeout(r, 50));
+    expect(p.$('#bot-admin-name')).toBeNull();
+    expect(p.text()).not.toContain(REMOVE_NAME_ADMIN);
+    // A name the rules refuse says so, and changes nothing.
+    type(field, '');
+    click(p.$('#bot-rename'));
+    await vi.waitFor(() => expect(p.$('#bot-rename-status').textContent).toBe(NAME_RULE));
+    expect(p.$('#bot-heading').textContent).toBe('My own bot');
+    type(field, '  Better bot ');
+    click(p.$('#bot-rename'));
+    await vi.waitFor(() => expect(p.$('#bot-rename-status').textContent).toBe('Renamed to Better bot.'));
+    expect(p.$('#bot-rename-status').getAttribute('role')).toBe('status');
+    expect(p.$('#bot-heading').textContent).toBe('Better bot');
+    expect(field.value).toBe('Better bot');
+    expect(p.$(`label[for="bot-rename-name"]`).textContent).toBe('New name for Better bot');
+    expect(p.$('#bot-rename').getAttribute('aria-label')).toBe('Rename: Better bot');
+    expect(p.$<HTMLElement>('#bot-rename-error').hidden).toBe(true);
+    expect(asked).toEqual([]);
+    expect(await su(`select name from ${SCHEMA}.bots where id = $1`, [a.botId])).toEqual([{ name: 'Better bot' }]);
+    expect(await su(`select count(*)::int as n from ${SCHEMA}.moderation_locks`)).toEqual([{ n: 0 }]);
+    // A person who is not an admin gets the same on their own bot; other people's bots have no rename.
+    const b = await goneBot(ANN, 'Anns bot');
+    const o = page({ first: ANN });
+    o.go(`#/bot/${HUMAN}/${b.botId}`);
+    await vi.waitFor(() => expect(o.$<HTMLInputElement>('#bot-rename-name')?.value).toBe('Anns bot'));
+    o.go(`#/bot/${HUMAN}/${a.botId}`);
+    await vi.waitFor(() => expect(o.$('table.matches')).not.toBeNull());
+    await new Promise<void>((r) => setTimeout(r, 20));
+    expect(o.$('#bot-rename-name')).toBeNull();
+    expect(o.$('#bot-own').childElementCount).toBe(0);
+  });
+
+  it('the owner\'s rename of a bot whose name an admin removed is refused beside the field in the database\'s words; an admin owner gets "Allow a new one" there, then the rename goes through', async () => {
+    await handle(ADM, 'Admin');
+    const a = await goneBot(ADM, 'Locked one');
+    expect((await supabaseLadder(clientFor(ADM.id)).adminHide('bot_name', a.botId)).ok).toBe(true);
+    const p = page({ first: ADM, hub: stubHub() });
+    p.go(`#/bot/${HUMAN}/${a.botId}`);
+    await vi.waitFor(() => expect(p.$('#bot-admin-name')?.textContent).toBe(ALLOW_NEW));
+    expect(p.$<HTMLInputElement>('#bot-rename-name').value).toBe('Renamed bot');
+    type(p.$<HTMLInputElement>('#bot-rename-name'), 'Locked one');
+    click(p.$('#bot-rename'));
+    await vi.waitFor(() => expect(p.$<HTMLElement>('#bot-rename-error').hidden).toBe(false));
+    expect(p.$('#bot-rename-error').textContent).toBe(`The name of this bot: ${LOCKED_TEXT}`);
+    expect(p.$('#bot-rename-error').getAttribute('role')).toBe('alert');
+    expect(p.$('#bot-heading').textContent).toBe('Renamed bot');
+    click(p.$('#bot-admin-name'));
+    // "Allow a new one" asks nothing; the page is drawn again with its focus on the admin's line.
+    // Drawn again: the lock is gone, so the admin's line is empty, and the rename is back.
+    await vi.waitFor(() => expect(p.$('#bot-admin-name') === null && p.$('#bot-rename-name') !== null).toBe(true));
+    expect(await su(`select count(*)::int as n from ${SCHEMA}.moderation_locks`)).toEqual([{ n: 0 }]);
+    await new Promise<void>((r) => setTimeout(r, 50));
+    expect(p.$('#bot-admin-name')).toBeNull();
+    type(p.$<HTMLInputElement>('#bot-rename-name'), 'Kind one');
+    click(p.$('#bot-rename'));
+    await vi.waitFor(() => expect(p.$('#bot-heading').textContent).toBe('Kind one'));
+    expect(p.$<HTMLElement>('#bot-rename-error').hidden).toBe(true);
+    // A non-admin owner reads the same refusal and has no admin line.
+    const b = await goneBot(ANN, 'Anns locked');
+    expect((await supabaseLadder(clientFor(ADM.id)).adminHide('bot_name', b.botId)).ok).toBe(true);
+    const o = page({ first: ANN });
+    o.go(`#/bot/${HUMAN}/${b.botId}`);
+    await vi.waitFor(() => expect(o.$('#bot-rename-name')).not.toBeNull());
+    type(o.$<HTMLInputElement>('#bot-rename-name'), 'Anns locked');
+    click(o.$('#bot-rename'));
+    await vi.waitFor(() => expect(o.$('#bot-rename-error').textContent).toBe(`The name of this bot: ${LOCKED_TEXT}`));
+    expect(o.$('#bot-admin-name')).toBeNull();
+  });
+
+  it('the editor holding the bot takes its new name; a failed read of whose bot it is offers Retry and no admin action', async () => {
+    await handle(ADM, 'Admin');
+    const a = await goneBot(ADM, 'Edited bot');
+    let failOwn = true;
+    const p = page({
+      first: ADM,
+      hub: stubHub(),
+      wrapStore: (s) => ({ ...s, ownBotName: async (id: string) => (failOwn ? { ok: false as const, message: 'Bot Ladder could not do that: boom' } : s.ownBotName(id)) }),
+    });
+    p.go('#/my-bots');
+    await vi.waitFor(() => expect(p.$(`.bot-item[data-bot="${a.botId}"] .open-version`)).not.toBeNull());
+    click(p.$(`.bot-item[data-bot="${a.botId}"] .open-version`));
+    await vi.waitFor(() => expect(p.$<HTMLInputElement>('#bot-name').value).toBe('Edited bot'));
+    p.go(`#/bot/${HUMAN}/${a.botId}`);
+    await vi.waitFor(() => expect(p.$('#bot-own').textContent).toContain('Could not read whether this bot is yours. Bot Ladder could not do that: boom'));
+    await new Promise<void>((r) => setTimeout(r, 50));
+    expect(p.$('#bot-admin-name')).toBeNull();
+    failOwn = false;
+    click(byText(p.$('#bot-own'), 'button', 'Retry'));
+    await vi.waitFor(() => expect(p.$('#bot-rename-name')).not.toBeNull());
+    type(p.$<HTMLInputElement>('#bot-rename-name'), 'Edited again');
+    click(p.$('#bot-rename'));
+    await vi.waitFor(() => expect(p.$('#bot-rename-status').textContent).toBe('Renamed to Edited again.'));
+    p.go('#/');
+    expect(p.$<HTMLInputElement>('#bot-name').value).toBe('Edited again');
+    // Another bot's rename leaves the editor's name alone.
+    const b = await goneBot(ADM, 'Second own');
+    p.go(`#/bot/${HUMAN}/${b.botId}`);
+    await vi.waitFor(() => expect(p.$('#bot-rename-name')).not.toBeNull());
+    type(p.$<HTMLInputElement>('#bot-rename-name'), 'Second renamed');
+    click(p.$('#bot-rename'));
+    await vi.waitFor(() => expect(p.$('#bot-heading').textContent).toBe('Second renamed'));
+    p.go('#/');
+    expect(p.$<HTMLInputElement>('#bot-name').value).toBe('Edited again');
+  });
+
+  it('the admin panel labels the same action "Remove name (admin)", names the bot, asks in the page and never with confirm; Cancel removes nothing', async () => {
+    await handle(ANN, 'Ann');
+    const a = await savedBot(ANN, 'Panel bot');
+    await enter(ANN, HUMAN, a.versionId);
+    const asked: string[] = [];
+    const p = page({ first: ADM, hub: stubHub(), confirm: (t) => (asked.push(t), true) });
+    p.go('#/admin');
+    const human = () => p.$$('.admin-ladder').find((l) => l.querySelector('h4')?.textContent === 'Human bots')!;
+    await vi.waitFor(() => expect(human()).toBeTruthy());
+    click(human().querySelector<HTMLElement>('.show-entries'));
+    await vi.waitFor(() => expect(human().querySelector('button[data-kind="bot_name"]')).not.toBeNull());
+    const b = human().querySelector<HTMLElement>('button[data-kind="bot_name"]')!;
+    expect(b.textContent).toBe(REMOVE_NAME_ADMIN);
+    expect(b.getAttribute('aria-label')).toBe('Remove name (admin): Panel bot');
+    click(b);
+    const q = b.closest('.mod')!.querySelector<HTMLElement>('.ask-question')!;
+    expect(q.textContent).toBe('Remove the name "Panel bot"? It becomes "Renamed bot" and its owner cannot choose another until you allow a new one.');
+    expect(document.activeElement).toBe(q);
+    click(b.closest('.mod')!.querySelector<HTMLElement>('.ask-cancel'));
+    expect(b.closest('.mod')!.querySelector('.ask')).toBeNull();
+    expect(document.activeElement).toBe(b);
+    expect(asked).toEqual([]);
+    expect(await su(`select count(*)::int as n from ${SCHEMA}.moderation_locks`)).toEqual([{ n: 0 }]);
+    // The other removals keep their own question (the entry's Withdraw here).
+    click(human().querySelector<HTMLElement>('button[data-kind="entry"]'));
+    expect(asked).toEqual(['Withdraw the entry of "Panel bot"? It stops playing; its owner can enter a new version.']);
+    expect(readFileSync('src/styles.css', 'utf8')).toContain('button { min-height: 44px; min-width: 44px;');
   });
 });

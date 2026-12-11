@@ -10,8 +10,8 @@
  * A person who is not an admin sees "Not found", and `admin_users()` refuses them in the database.
  */
 import type { AdminLadder, AdminLock, AdminUser, Hub, LadderMatch, LadderStore, LockKind, RoundProgress, Standing } from '../lib/ladder.ts';
-import { el, errorLine, retryBox, when } from './dom.ts';
-import { ALLOW_NEW, botLink, loadStandings, noteTail, whoOf, NOT_FOUND, NO_LADDER_HERE, type PageCtx } from './ladder.ts';
+import { askInPage, el, errorLine, retryBox, when } from './dom.ts';
+import { ALLOW_NEW, botLink, loadStandings, noteTail, whoOf, NOT_FOUND, NO_LADDER_HERE, REMOVE_NAME, REMOVE_NAME_ADMIN, removeNameQuestion, type PageCtx } from './ladder.ts';
 
 export { ALLOW_NEW };
 /** First and last seen of a person who set a display name without the page's sign-in (0004, CR-26). */
@@ -117,14 +117,17 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
     head.focus();
   }
 
-  /** The moderation buttons: "Remove ..." with admin_hide, or "Allow a new one" with admin_unlock for a locked field. */
-  function modButton(kind: LockKind | 'entry', id: string, label: string, confirmText: string): HTMLElement {
+  /**
+   * The moderation buttons: "Remove ..." with admin_hide, or "Allow a new one" with admin_unlock for a locked field.
+   * A bot's name (`botName` given) is asked about in the page, as on its own page, and its buttons name the bot.
+   */
+  function modButton(kind: LockKind | 'entry', id: string, label: string, confirmText: string, botName?: string): HTMLElement {
     const box = el('span', { class: 'mod' });
     const locked = kind !== 'entry' && locks.has(lockKey(kind, id));
     const key = lockKey(kind as LockKind, id);
-    const b = el('button', { type: 'button', class: locked ? 'allow-new' : 'hide', 'data-kind': kind, 'data-mod': key }, locked ? ALLOW_NEW : label);
-    b.addEventListener('click', () => {
-      if (!locked && !ctx.confirm(confirmText)) return;
+    const shown = locked ? ALLOW_NEW : label;
+    const b = el('button', { type: 'button', class: locked ? 'allow-new' : 'hide', 'data-kind': kind, 'data-mod': key, ...(botName === undefined ? {} : { 'aria-label': `${shown}: ${botName}` }) }, shown);
+    const act = () => {
       b.disabled = true;
       // Where the click was: the focus goes back there once the part is drawn again (R5.2-3 (5)).
       const where = b.closest<HTMLElement>('.admin-ladder, #admin-people, #admin-locks');
@@ -137,7 +140,14 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
           box.append(errorLine(r.message));
         }
       });
-    });
+    };
+    // Only the question's yes removes: a removal that locks is never made without it (R5.3-3 (3)).
+    if (!locked && kind === 'bot_name') askInPage({ trigger: b, box, question: confirmText, yes: REMOVE_NAME, yesName: `${REMOVE_NAME}: ${botName ?? ''}`, onYes: act });
+    else
+      b.addEventListener('click', () => {
+        if (!locked && !ctx.confirm(confirmText)) return;
+        act();
+      });
     box.append(b);
     return box;
   }
@@ -234,7 +244,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
 
   /**
    * The bots of a ladder's matches that are not in its standings (withdrawn or rejected): their names stay on the
-   * public match lists, so each has "Rename bot" too (AC-72; R5.1-3).
+   * public match lists, so each has "Remove name (admin)" too (AC-72; R5.1-3).
    */
   async function loadGone(ladderId: string, rows: Standing[], box: HTMLElement): Promise<void> {
     const r = await store.matches(ladderId);
@@ -263,7 +273,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
             { 'data-bot': id },
             botLink(ladderId, { bot: b.name, botId: id, who: whoOf(b.handle, false) }),
             ' ',
-            modButton('bot_name', id, 'Rename bot', `Rename "${b.name}" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.`),
+            modButton('bot_name', id, REMOVE_NAME_ADMIN, removeNameQuestion(b.name), b.name),
           ),
         ),
       ),
@@ -274,7 +284,7 @@ function build(section: HTMLElement, ctx: AdminCtx, store: LadderStore): void {
     if (s.house) return null;
     const box = el('div', { class: 'bot-row' });
     box.append(modButton('entry', s.entryId, 'Withdraw entry', `Withdraw the entry of "${s.botName}"? It stops playing; its owner can enter a new version.`));
-    box.append(modButton('bot_name', s.botId, 'Rename bot', `Rename "${s.botName}" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.`));
+    box.append(modButton('bot_name', s.botId, REMOVE_NAME_ADMIN, removeNameQuestion(s.botName), s.botName));
     if (s.agentNote || locks.has(lockKey('note', s.botId))) box.append(modButton('note', s.botId, 'Remove note', 'Remove this agent note? Its owner cannot write another until you allow a new one.'));
     return box;
   }
