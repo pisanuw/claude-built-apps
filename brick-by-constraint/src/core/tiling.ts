@@ -109,54 +109,63 @@ const FOOTPRINTS: readonly (readonly [number, number])[] = KINDS.flatMap((k) => 
  * same bricks on every run.
  */
 export function tileGreedy(model: Model): Brick[] {
-  const { w: W, d: D, h: H, cells } = model;
-  const covered = new Uint8Array(cells.length);
   const out: Brick[] = [];
-  for (let z = 0; z < H; z += 1) {
-    const even = z % 2 === 0;
-    for (let i = 0; i < W * D; i += 1) {
-      // Even: y ascending, then x ascending. Odd: the same order backwards.
-      const j = even ? i : W * D - 1 - i;
-      const x = j % W;
-      const y = (j - x) / W;
-      const k = cellIndex(model, x, y, z);
-      const c = cells[k];
-      if (c === 0 || covered[k] !== 0) continue;
-      let best: readonly [number, number] | null = null;
-      let bestKey = -1;
-      for (const fp of FOOTPRINTS) {
-        const [fw, fd] = fp;
-        const x0 = even ? x : x - fw + 1;
-        const y0 = even ? y : y - fd + 1;
-        if (x0 < 0 || y0 < 0 || x0 + fw > W || y0 + fd > D) continue;
-        let fits = true;
-        for (let yy = y0; yy < y0 + fd && fits; yy += 1) {
-          for (let xx = x0; xx < x0 + fw; xx += 1) {
-            const kk = cellIndex(model, xx, yy, z);
-            if (cells[kk] !== c || covered[kk] !== 0) {
-              fits = false;
-              break;
-            }
+  for (let z = 0; z < model.h; z += 1) out.push(...tileLayer(model, z));
+  return out;
+}
+
+/**
+ * The greedy tiler on one layer (each layer is tiled on its own, so "Add
+ * supports" tiles again only the layers it changed, AC-37). The bricks are in
+ * the tiling order: by y, then x.
+ */
+export function tileLayer(model: Model, z: number): Brick[] {
+  const { w: W, d: D, cells } = model;
+  const covered = new Uint8Array(W * D);
+  const base = W * D * z;
+  const out: Brick[] = [];
+  const even = z % 2 === 0;
+  for (let i = 0; i < W * D; i += 1) {
+    // Even: y ascending, then x ascending. Odd: the same order backwards.
+    const j = even ? i : W * D - 1 - i;
+    const x = j % W;
+    const y = (j - x) / W;
+    const c = cells[base + j];
+    if (c === 0 || covered[j] !== 0) continue;
+    let best: readonly [number, number] | null = null;
+    let bestKey = -1;
+    for (const fp of FOOTPRINTS) {
+      const [fw, fd] = fp;
+      const x0 = even ? x : x - fw + 1;
+      const y0 = even ? y : y - fd + 1;
+      if (x0 < 0 || y0 < 0 || x0 + fw > W || y0 + fd > D) continue;
+      let fits = true;
+      for (let yy = y0; yy < y0 + fd && fits; yy += 1) {
+        for (let xx = x0; xx < x0 + fw; xx += 1) {
+          const kk = xx + W * yy;
+          if (cells[base + kk] !== c || covered[kk] !== 0) {
+            fits = false;
+            break;
           }
         }
-        if (!fits) continue;
-        // Area first, then the layer's preferred orientation, then the longer side.
-        const preferred = even ? fw > fd : fd > fw;
-        const key = (fw * fd) * 1000 + (preferred ? 100 : 0) + (fw > fd ? fw : fd);
-        if (key > bestKey) {
-          bestKey = key;
-          best = fp;
-        }
       }
-      // A 1x1 always fits, so `best` is set.
-      const [bw, bd] = best as readonly [number, number];
-      const x0 = even ? x : x - bw + 1;
-      const y0 = even ? y : y - bd + 1;
-      for (let yy = y0; yy < y0 + bd; yy += 1) for (let xx = x0; xx < x0 + bw; xx += 1) covered[cellIndex(model, xx, yy, z)] = 1;
-      out.push({ x: x0, y: y0, z, w: bw, d: bd, c });
+      if (!fits) continue;
+      // Area first, then the layer's preferred orientation, then the longer side.
+      const preferred = even ? fw > fd : fd > fw;
+      const key = (fw * fd) * 1000 + (preferred ? 100 : 0) + (fw > fd ? fw : fd);
+      if (key > bestKey) {
+        bestKey = key;
+        best = fp;
+      }
     }
+    // A 1x1 always fits, so `best` is set.
+    const [bw, bd] = best as readonly [number, number];
+    const x0 = even ? x : x - bw + 1;
+    const y0 = even ? y : y - bd + 1;
+    for (let yy = y0; yy < y0 + bd; yy += 1) for (let xx = x0; xx < x0 + bw; xx += 1) covered[xx + W * yy] = 1;
+    out.push({ x: x0, y: y0, z, w: bw, d: bd, c });
   }
-  return sortBricks(out);
+  return out.sort(compareBricks);
 }
 
 /** The longest canonical brick text a reader takes (the `bricks` column's limit, AC-20). */

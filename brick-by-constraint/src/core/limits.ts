@@ -3,7 +3,8 @@
  * `src/core/limits.json` and the check reads them from there"). Milestone 1
  * has the two that bound a model; milestone 2 adds the files' (AC-24, AC-25,
  * AC-31), the picture's levels, the draft's size (AC-29) and the undo depth
- * (AC-28).
+ * (AC-28); milestone 3 the build steps' size (AC-38) and the weak join's
+ * smallest brick (SPEC section 4, "Status of a brick").
  */
 import raw from './limits.json';
 
@@ -28,6 +29,10 @@ export interface Limits {
   readonly maxDraftChars: number;
   /** How many changes Undo can go back (AC-28). */
   readonly maxHistory: number;
+  /** The most bricks in one build step (AC-38: 12). */
+  readonly stepSize: number;
+  /** The smallest brick area that can be a weak join (section 4: 4). */
+  readonly weakMinArea: number;
 }
 
 export const LIMITS: Limits = raw;

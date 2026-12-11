@@ -14,9 +14,16 @@ import { KINDS } from '../src/core/kinds';
 import { metrics } from '../src/core/metrics';
 import { colour, PALETTE } from '../src/core/palette';
 import { CSV_HEADER, parsePartsCsv, partsCsv, partsList, partsTotal } from '../src/core/parts';
-import { tileGreedy, type Brick } from '../src/core/tiling';
+import { buildSteps } from '../src/core/steps';
+import { sortBricks, tileGreedy, type Brick } from '../src/core/tiling';
 import { sampleNamed } from '../src/samples';
 import { brick, randomModel, rng } from './helpers';
+
+/** The order the file writes the bricks in: build order (AC-43), or the tiling order when something floats. */
+const fileOrder = (bricks: readonly Brick[]): Brick[] => {
+  const s = buildSteps(bricks);
+  return s.ok ? s.steps.flatMap((st) => [...st.bricks]) : sortBricks(bricks);
+};
 
 const tiled = (name: string) => {
   const r = parseLayerText(sampleNamed(name)!.text);
@@ -134,8 +141,9 @@ describe('AC-10: the LDraw file', () => {
     expect(file.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
     const ones = typeOne(file);
     expect(ones).toHaveLength(bricks.length);
-    // In the tiling order (layer, then y, then x) until M3, each with its brick's colour.
-    ones.forEach((l, i) => expect(l.code).toBe(colour(bricks[i].c).code));
+    // In build order from M3 (AC-43), each with its brick's colour.
+    const order = fileOrder(bricks);
+    ones.forEach((l, i) => expect(l.code).toBe(colour(order[i].c).code));
   });
 
   it('applying each line to the part\'s nominal footprint gives exactly the brick\'s cells (300 random tilings and every kind in both orientations)', () => {
@@ -143,8 +151,8 @@ describe('AC-10: the LDraw file', () => {
     const all: Brick[][] = [KINDS.flatMap((k, i) => [brick(0, 3 * i, 0, k.long, k.short), brick(20, 3 * i, 1, k.short, k.long)])];
     for (let i = 0; i < 300; i += 1) all.push(tileGreedy(randomModel(r)));
     for (const bricks of all) {
-      const sorted = [...bricks].sort((a, b) => a.z - b.z || a.y - b.y || a.x - b.x);
-      typeOne(toLDraw(bricks, 'x')).forEach((l, i) => expect(cellsOf(l)).toEqual(cellsOfBrick(sorted[i])));
+      const order = fileOrder(bricks);
+      typeOne(toLDraw(bricks, 'x')).forEach((l, i) => expect(cellsOf(l)).toEqual(cellsOfBrick(order[i])));
     }
   });
 

@@ -8,5 +8,7 @@
   "maxLevels": 32,
   "defaultLevels": 8,
   "maxDraftChars": 500000,
-  "maxHistory": 100
+  "maxHistory": 100,
+  "stepSize": 12,
+  "weakMinArea": 4
 }

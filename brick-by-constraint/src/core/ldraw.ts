@@ -16,6 +16,7 @@
  */
 import { kindOfBrick, sortBricks, type Brick } from './tiling';
 import { colour } from './palette';
+import { buildSteps } from './steps';
 
 export const AUTHOR = 'Brick by Constraint';
 
@@ -79,13 +80,22 @@ export function ldrawTitle(name: string): string {
   return META_WORDS.includes(first) ? `Model ${t}` : t;
 }
 
+/** The comment line of a file whose model has a floating brick (AC-43). */
+export const FALLS_COMMENT = '0 // This model has floating pieces and will fall.';
+
 /**
  * The file: `0 <name>`, `0 Name: <file name>.ldr`, `0 Author: Brick by
- * Constraint`, then one type-1 line per brick in the tiling order (layer,
- * then y, then x; build order with `0 STEP` comes in M3).
+ * Constraint`, then one type-1 line per brick in build order with `0 STEP`
+ * after each step (AC-43). A model with a floating brick has no steps: its
+ * lines are in the tiling order (layer, then y, then x), with no `0 STEP`
+ * and the comment line `FALLS_COMMENT` before them.
  */
 export function toLDraw(bricks: readonly Brick[], name: string): string {
   const title = ldrawTitle(name);
-  const lines = [`0 ${title}`, `0 Name: ${safeFileName(name)}.ldr`, `0 Author: ${AUTHOR}`, ...sortBricks(bricks).map(brickLine)];
+  const lines = [`0 ${title}`, `0 Name: ${safeFileName(name)}.ldr`, `0 Author: ${AUTHOR}`];
+  const steps = buildSteps(bricks);
+  if (steps.ok) {
+    for (const step of steps.steps) lines.push(...step.bricks.map(brickLine), '0 STEP');
+  } else lines.push(FALLS_COMMENT, ...sortBricks(bricks).map(brickLine));
   return `${lines.join('\r\n')}\r\n`;
 }

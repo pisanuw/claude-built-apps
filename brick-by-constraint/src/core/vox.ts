@@ -31,7 +31,8 @@ export const VOX_SENTENCES = {
   damaged: 'This .vox file is damaged.',
   noModel: 'This .vox file has no model in it.',
   empty: 'This .vox file has no filled voxels.',
-  scene: 'This file has a scene with moves and turns. They are ignored: the first model is used as it is.',
+  /** True for every file with scene chunks, moved or not (R2.1-7): MagicaVoxel 0.99 writes them for every file. */
+  scene: "Any moves and turns in this file's scene are ignored: the first model is used as it is.",
 } as const;
 
 export function versionSentence(v: number): string {
