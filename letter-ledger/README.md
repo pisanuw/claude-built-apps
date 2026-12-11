@@ -51,7 +51,23 @@ Built from idea 2026-10-22 n3 in
    the student asked you to highlight, each program's tailoring, a
    five-paragraph structure (paragraph 4 changes per program when one letter
    serves several), and a "before you write" checklist of gaps. Grades are
-   left out when the release does not cover them.
+   left out when the release does not cover them. A course on your roster
+   and in the student's request, in the same role, appears once: your
+   roster's details win and the line keeps your roster's course name; a
+   grade your roster leaves empty comes from the request, marked as the
+   student's ("grade A- (Sam's report)"). The opening paragraph names each
+   course once, by your roster's name when your roster lists it.
+   When the student reported a different grade, the outline shows it beside
+   yours ("grade B+ (Sam reported A-)"); with several requests, the one the
+   letter is for leads, then the newest. A row in another role (your roster
+   says TA, the request says student) stays a line of its own, so a grade
+   the student reported in one role is never put on a row of another role.
+   A line your roster does not list as that course, term and role says it
+   is the student's alone: "(from Sam's request; your roster says TA)", or
+   "(from Sam's request; not on your roster)", with or without a release for
+   grades. Courses and terms match as written, ignoring letter case:
+   "CS143" and "CS 143", or "Autumn 2025" and "Fall 2025", are not yet read
+   as one.
 7. **Data and backup.** One backup file with the ledger, policy, private key
    and documents, optionally encrypted with a passphrase; restore moves
    everything (including the key, so old links keep working) to another
