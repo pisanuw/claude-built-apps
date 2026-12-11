@@ -8,6 +8,7 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'assignment-stress-test',
   'bombe-bench',
   'bot-ladder',
+  'brick-by-constraint',
   'brocot-gear-finder',
   'cache-miss-theater',
   'cipher-ladder',
