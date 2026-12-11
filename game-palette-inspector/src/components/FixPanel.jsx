@@ -1,5 +1,41 @@
+import { useState } from 'react';
 import { parseHex, contrastRatio } from '../color/color.js';
-import { suggestFix, NEAR_IDENTICAL } from '../color/analyze.js';
+import { suggestFix, planFixes, NEAR_IDENTICAL } from '../color/analyze.js';
+
+/** One sentence per fix that "Apply all" leaves out, naming the color and the collision that stops it. */
+function skippedText(plan, target, done) {
+  return plan.skipped
+    .map((s) => {
+      const before = plan.applied.filter((a) => s.after.includes(a.index));
+      const c = s.conflict;
+      let why = `no lightness of it reaches ${target}:1`;
+      if (c && c.ratio !== undefined) {
+        why += ` without a new clash; the nearest would drop its contrast with ${c.hex} below ${target}:1`;
+      } else if (c) {
+        const how = c.d < NEAR_IDENTICAL ? 'nearly identical to' : 'hard to tell apart from';
+        why += ` without a new clash; the nearest would be ${how} ${c.hex} under ${c.label.toLowerCase()}`;
+      }
+      const sentence = before.length ? `Once ${before.map((a) => `${a.hex} replaces ${a.from}`).join(' and ')}, ${why}` : why[0].toUpperCase() + why.slice(1);
+      return `Apply all ${done ? 'left' : 'leaves'} out the fix for ${s.from}. ${sentence}.`;
+    })
+    .join(' ');
+}
+
+/** One sentence per pair of fixed colors that stays hard to tell apart (as it already was in the user's palette). */
+function stillText(plan, done) {
+  const hexOf = (i, fixed) => (fixed ? plan.palette[i] : plan.applied.find((a) => a.index === i).from);
+  return plan.still
+    .map((p) => {
+      const how = p.severity === 'critical' ? 'nearly identical' : 'hard to tell apart';
+      const view = p.label.toLowerCase();
+      const was = `${hexOf(p.i, false)} and ${hexOf(p.j, false)}`;
+      return done
+        ? `${hexOf(p.i, true)} and ${hexOf(p.j, true)} still look ${how} under ${view}, as ${was} did.`
+        : `${was} already look ${how} under ${view} (the Confusion report lists the pair), and their fixes keep them so.`;
+    })
+    .concat(plan.still.length ? ['Give one of each such pair a second cue, such as a shape, an icon or an outline.'] : [])
+    .join(' ');
+}
 
 export default function FixPanel({ colors, bgIndex, target, dispatch }) {
   const bg = colors[bgIndex];
@@ -17,28 +53,43 @@ export default function FixPanel({ colors, bgIndex, target, dispatch }) {
   const failing = rows.filter((r) => !r.passes);
   const fixable = failing.filter((r) => r.fix?.hex);
 
+  // "Apply all" checks each fix with the others already in, against the
+  // user's own palette (planFixes); the plan says up front what goes in.
+  const plan = fixable.length > 1 ? planFixes(palette, bgIndex, target, fixable.map((r) => r.i)) : null;
+  const [result, setResult] = useState(null); // { key, text } after "Apply all", while the palette is what it made
+
   function applyAll() {
-    // Re-check each fix against the palette as already edited, so two fixes
-    // cannot collide with each other.
-    const next = palette.slice();
-    for (const r of fixable) {
-      const fix = suggestFix(next[r.i], bg.hex, target, { palette: next, index: r.i });
-      if (!fix?.hex) continue;
-      next[r.i] = fix.hex;
-      dispatch({ type: 'edit', id: r.c.id, hex: fix.hex });
-    }
+    for (const a of plan.applied) dispatch({ type: 'edit', id: colors[a.index].id, hex: a.hex });
+    const n = plan.applied.length;
+    const text = [
+      plan.skipped.length ? `Applied ${n} of ${fixable.length} fixes.` : `Applied all ${n} fixes.`,
+      skippedText(plan, target, true),
+      stillText(plan, true),
+    ]
+      .filter(Boolean)
+      .join(' ');
+    setResult({ key: plan.palette.join(), text });
   }
+  const shownResult = result && result.key === palette.join() ? result.text : '';
 
   return (
     <section className="section" aria-labelledby="fix-h">
       <div className="section__head">
         <h2 id="fix-h"><span className="tick">/</span>Fix studio</h2>
-        {fixable.length > 1 && (
+        {plan && plan.applied.length > 0 && (
           <button className="btn btn--primary" onClick={applyAll}>
-            Apply all {fixable.length} fixes
+            {plan.skipped.length ? `Apply ${plan.applied.length} of ${fixable.length} fixes` : `Apply all ${fixable.length} fixes`}
           </button>
         )}
       </div>
+      {plan && plan.skipped.length > 0 && (
+        <p className="section__sub fix-plan">
+          {skippedText(plan, target, false)} Apply all gives each color in turn the nearest lightness that passes; other lightnesses may
+          let every fix fit. Edit the colors by hand to try them, or give one of the pair a second cue (a shape, an icon or an outline).
+        </p>
+      )}
+      {plan && plan.still.length > 0 && <p className="section__sub fix-plan">{stillText(plan, false)}</p>}
+      <div role="status">{shownResult && <p className="section__sub fix-plan">{shownResult}</p>}</div>
       <p className="section__sub">
         Replacements that reach {target}:1 against the background <code style={{ fontFamily: 'var(--mono)' }}>{bg.hex}</code> by
         shifting only lightness: same hue, so your art direction survives the fix. A replacement is
