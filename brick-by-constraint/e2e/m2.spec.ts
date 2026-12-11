@@ -54,7 +54,7 @@ for (const size of [
       await page.goto('/');
       const start = Date.now();
       await sample(page, 'Arch').click();
-      await expect(status(page)).toHaveText('Arch: made 10 bricks.', { timeout: 5000 });
+      await expect(status(page)).toHaveText('Arch: made 10 bricks. Holds together.', { timeout: 5000 });
       await expect.poll(() => inView(page), { timeout: 5000 }).toBe(true);
       expect(Date.now() - start).toBeLessThan(5000);
       await expect(sample(page, 'Arch')).toHaveAttribute('aria-pressed', 'true');
@@ -66,7 +66,7 @@ for (const size of [
       await expect(page.locator('table.parts tfoot td')).toHaveText('10');
       // Another sample replaces the bricks with its own.
       await sample(page, 'Pyramid').click();
-      await expect(status(page)).toHaveText('Pyramid: made 10 bricks.');
+      await expect(status(page)).toHaveText('Pyramid: made 10 bricks. Holds together.');
       await expect(sample(page, 'Arch')).toHaveAttribute('aria-pressed', 'false');
       await expect.poll(() => inView(page), { timeout: 5000 }).toBe(true);
     });
@@ -77,7 +77,7 @@ for (const size of [
       await page.locator('#layer-text').fill(`layer 0\n${Array.from({ length: 6 }, () => '5555').join('\n')}\n`);
       const start = Date.now();
       await make(page).click();
-      await expect(status(page)).toHaveText(/^Made \d+ bricks?\.$/, { timeout: 5000 });
+      await expect(status(page)).toHaveText(/^Made \d+ bricks?\. (Holds together|Holds, with notes|Will fall)\.$/, { timeout: 5000 });
       // Reduced motion: no smooth scroll to wait for, so the line is in view as soon as it is written.
       expect(await inView(page)).toBe(true);
       expect(Date.now() - start).toBeLessThan(5000);
@@ -90,7 +90,8 @@ test('AC-28: painting a cell after "Make bricks" takes the bricks, the parts and
   await page.goto('/');
   await page.locator('#layer-text').fill('layer 0\n55\n55\n');
   await make(page).click();
-  await expect(status(page)).toHaveText('Made 1 brick.');
+  await expect(status(page)).toHaveText('Made 1 brick. Holds together.');
+  await page.getByRole('tab', { name: 'Parts', exact: true }).click();
   await expect(page.locator('table.parts')).toBeVisible();
   const grid = page.locator('#draw-grid');
   await grid.focus();
@@ -102,17 +103,17 @@ test('AC-28: painting a cell after "Make bricks" takes the bricks, the parts and
   await expect(status(page)).toHaveText('No bricks yet. Press Make bricks.');
   // Undo brings the bricks back, then the pick over them is one step.
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(status(page)).toHaveText('Made 1 brick.');
+  await expect(status(page)).toHaveText('Made 1 brick. Holds together.');
   await sample(page, 'Letter F').click();
-  await expect(status(page)).toHaveText(/^Letter F: made \d+ bricks\.$/);
+  await expect(status(page)).toHaveText(/^Letter F: made \d+ bricks\. (Holds together|Holds, with notes|Will fall)\.$/);
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(page.locator('#layer-text')).toHaveValue('layer 0\n55\n55\n');
-  await expect(status(page)).toHaveText('Made 1 brick.');
+  await expect(status(page)).toHaveText('Made 1 brick. Holds together.');
   await expect(page.locator('table.parts tfoot td')).toHaveText('1');
   // Ctrl+Shift+Z outside the text box is Redo.
   await page.locator('h1').click();
   await page.keyboard.press('Control+Shift+Z');
-  await expect(status(page)).toHaveText(/^Letter F: made \d+ bricks\.$/);
+  await expect(status(page)).toHaveText(/^Letter F: made \d+ bricks\. (Holds together|Holds, with notes|Will fall)\.$/);
   await expect(sample(page, 'Letter F')).toHaveAttribute('aria-pressed', 'true');
   // Inside the text box Ctrl+Z is the box's own undo.
   await page.locator('#layer-text').press('End');
@@ -131,7 +132,7 @@ test('AC-26: a .vox file, a PNG decoded by the browser with its settings, a refu
   await expect(page.locator('#layer-text')).toHaveValue(/^layer 0\n2{30}\n$/);
   await expect(status(page)).toHaveText('No bricks yet. Press Make bricks.');
   await make(page).click();
-  await expect(status(page)).toHaveText(/^Made \d+ bricks\.$/);
+  await expect(status(page)).toHaveText(/^Made \d+ bricks\. (Holds together|Holds, with notes|Will fall)\.$/);
 
   // A picture: a white square on black, 40 x 20 pixels, decoded by the browser.
   const pic = png(40, 20, (x, y) => (x >= 10 && x < 20 && y < 10 ? [255, 255, 255, 255] : [0, 0, 0, 255]));
@@ -146,6 +147,7 @@ test('AC-26: a .vox file, a PNG decoded by the browser with its settings, a refu
   expect(text.split('\n')[1]).toBe('.'.repeat(10) + '2'.repeat(10) + '.'.repeat(20));
   expect(text.split('\n')[20]).toBe('.'.repeat(40));
   await make(page).click();
+  await page.getByRole('tab', { name: 'Parts', exact: true }).click();
   await expect(page.locator('table.parts')).toBeVisible();
   await page.getByLabel('Height levels', { exact: true }).fill('2');
   await page.getByLabel('Height levels', { exact: true }).press('Tab');
@@ -203,10 +205,10 @@ test.describe('AC-27 by touch at 375 px', () => {
 test('AC-29: the draft comes back after a reload; "Start over" asks, then empties it; with storage blocked the page works and says so', async ({ page, context }) => {
   await page.goto('/');
   await sample(page, 'Mushroom').click();
-  await expect(status(page)).toHaveText('Mushroom: made 14 bricks.');
+  await expect(status(page)).toHaveText('Mushroom: made 14 bricks. Holds, with notes.');
   await page.reload();
   await expect(page.locator('#layer-text')).toHaveValue(fs.readFileSync('src/samples/mushroom.txt', 'utf8'));
-  await expect(status(page)).toHaveText('Mushroom: made 14 bricks.');
+  await expect(status(page)).toHaveText('Mushroom: made 14 bricks. Holds, with notes.');
   await expect(page.locator('table.parts tfoot td')).toHaveText('14');
   await page.getByRole('button', { name: 'Start over', exact: true }).click();
   await expect(page.getByText('Start over? This empties your model')).toBeVisible();
@@ -227,13 +229,15 @@ test('AC-29: the draft comes back after a reload; "Start over" asks, then emptie
   await blocked.goto('/');
   await expect(blocked.locator('#draft-status')).toHaveText('Your work is not kept in this browser.');
   await sample(blocked, 'Arch').click();
-  await expect(status(blocked)).toHaveText('Arch: made 10 bricks.');
+  await expect(status(blocked)).toHaveText('Arch: made 10 bricks. Holds together.');
 });
 
 test('AC-30: the isometric view turns by its buttons and keys, limits the layers, has a name and a description, and redraws with the theme', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/');
   await sample(page, 'Letter F').click();
+  // From M3 the 3D view is in its tab (D-38).
+  await page.getByRole('tab', { name: '3D', exact: true }).click();
   const iso = page.locator('.iso-canvas');
   await expect(iso).toBeVisible();
   await expect(iso).toHaveAttribute('aria-label', 'The model in 3D, seen from the south-west');

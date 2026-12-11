@@ -12,6 +12,8 @@ import { sampleNamed } from '../src/samples';
 import { DraftStore, DRAFT_KEY, MAX_PEOPLE, PEOPLE_KEY, type Draft } from '../src/ui/draft';
 import { applyTool, cellText, mountEditor, resizeModel, setCell } from '../src/ui/editor';
 import { History } from '../src/ui/history';
+import { edgeColour } from '../src/ui/contrast';
+import { LIGHT_THEME } from '../src/ui/layer-view';
 import { describeModel, isoBounds, isoDisplayList, mountIsoView, paintIso, project, shade, toView, TURN_LEFT, TURN_RIGHT, type IsoCell, type Turn } from '../src/ui/iso';
 import { STATES } from '../src/ui/states';
 import { brick, randomModel, rng } from './helpers';
@@ -364,6 +366,11 @@ function fakeCtx(canvas: HTMLCanvasElement) {
     stroke: () => calls.push(`stroke ${ctx.strokeStyle}`),
     ellipse: () => calls.push('ellipse'),
     arc: () => calls.push('arc'),
+    save: () => undefined,
+    restore: () => undefined,
+    rect: () => undefined,
+    clip: () => undefined,
+    setLineDash: (d: number[]) => calls.push(`dash ${d.length}`),
   };
   return ctx;
 }
@@ -391,10 +398,13 @@ describe('AC-30: the isometric view on the page', () => {
     canvas.width = 50;
     canvas.height = 50;
     const ctx = fakeCtx(canvas);
-    paintIso(ctx as unknown as CanvasRenderingContext2D, isoDisplayList([brick(0, 0, 0, 1, 1, 5)], { w: 1, d: 1, h: 1 }, { turn: 0, maxLayer: 0 }), { canvas: '#010101', outline: '#020202' }, 10, 2);
+    paintIso(ctx as unknown as CanvasRenderingContext2D, isoDisplayList([brick(0, 0, 0, 1, 1, 5)], { w: 1, d: 1, h: 1 }, { turn: 0, maxLayer: 0 }), { canvas: '#010101' }, 10, 2);
     expect(ctx.calls[0]).toBe('fillRect #010101 0,0,50,50');
     expect(ctx.calls.filter((c) => c.startsWith('fill '))).toEqual(['fill #b40000', `fill ${shade('#b40000', 0.25)}`, `fill ${shade('#b40000', 0.45)}`]);
-    expect(ctx.calls.filter((c) => c === 'stroke #020202')).toHaveLength(4 + 4 + 4 + 1);
+    // From M3 each face's edges and the stud take edgeColour of that face's own fill (AC-82): on Red and its shades, the light ink.
+    const edges = [edgeColour('#b40000', LIGHT_THEME), edgeColour(shade('#b40000', 0.25), LIGHT_THEME), edgeColour(shade('#b40000', 0.45), LIGHT_THEME)];
+    expect(edges).toEqual(['#ffffff', '#ffffff', '#ffffff']);
+    expect(ctx.calls.filter((c) => c === 'stroke #ffffff')).toHaveLength(4 + 4 + 4 + 1);
     expect(ctx.calls.filter((c) => c === 'ellipse')).toHaveLength(1);
   });
 

@@ -1,10 +1,11 @@
 /**
- * The page (milestones 1 and 2): "Start from" the samples, a `.vox` file, a
+ * The page (milestones 1 to 3): "Start from" the samples, a `.vox` file, a
  * picture or the draw editor; the layer text box; "Make bricks"; Undo, Redo
- * and "Start over"; and the result: the brick count, the layer view, the
- * isometric view, the parts list and the two downloads. No sign-in is
- * needed; the sign-in controls sit at the right of the top bar after the
- * theme switch.
+ * and "Start over"; and the result: the brick count and the verdict, the
+ * summary card, the tabs "Layers", "3D", "Steps" and "Parts", the flagged
+ * bricks, "Add supports" when something floats, and the two downloads. No
+ * sign-in is needed; the sign-in controls sit at the right of the top bar
+ * after the theme switch.
  *
  * The page holds one state (SPEC section 4, "The page's pair"): the model and
  * its tiling (or none), the saved row it was opened from (milestone 5; none
@@ -24,6 +25,9 @@ import { emptyModel, filledCount, formatCount, sizeText, type Model } from '../c
 import { partsCsv, partsList, partsTotal } from '../core/parts';
 import { PALETTE } from '../core/palette';
 import { checkPicture, fitPicture, gridFromRgba, looksLikePicture, type GreyGrid, type PictureColour } from '../core/picture';
+import { checkModel, type Check, type FlaggedBrick } from '../core/stability';
+import { buildSteps, type StepsResult } from '../core/steps';
+import { addSupports, supportsText } from '../core/supports';
 import { brickText, readBrickText, tileGreedy, validateTiling, type Brick } from '../core/tiling';
 import { parseVox } from '../core/vox';
 import { SAMPLES, type Sample } from '../samples';
@@ -32,8 +36,10 @@ import { DraftStore, type Draft } from './draft';
 import { DRAW_SIZE, mountEditor, resizeModel } from './editor';
 import { History } from './history';
 import { mountIsoView, type IsoViewHandle } from './iso';
-import { mountLayerView, type LayerView } from './layer-view';
-import { madeText, pickedText, STATES } from './states';
+import { mountLayerView, type Flag, type LayerView } from './layer-view';
+import { CHECK, flagText, madeText, NOTHING_TO_COPY, pickedText, STATES } from './states';
+import { mountStepsView, type StepsView } from './steps-view';
+import { mountTabs } from './tabs';
 
 export const APP_NAME = 'Brick by Constraint';
 export const PROMISE =
@@ -60,6 +66,9 @@ export const DEFAULT_NAME = 'Model';
 export const MAX_NAME = 60;
 
 export type Source = 'sample' | 'vox' | 'picture' | 'drawn';
+
+/** Words the results' status from the verdict of the bricks shown (none without bricks). */
+type Say = (verdict: string | undefined) => string;
 
 /** A picture and its settings, so a change of a setting makes the model again from the same pixels (AC-26). */
 export interface PictureSource {
@@ -181,7 +190,32 @@ export const isTextField = (t: EventTarget | null): boolean => {
   return e.tagName === 'INPUT' && TEXT_INPUTS.includes((e as HTMLInputElement).type);
 };
 
-type ChangeKind = 'type' | 'apply' | 'paint' | 'stroke' | 'resize' | 'pick' | 'file' | 'picture' | 'make';
+type ChangeKind = 'type' | 'apply' | 'paint' | 'stroke' | 'resize' | 'pick' | 'file' | 'picture' | 'make' | 'supports';
+
+/** The result's tabs (SPEC section 4, screen 1). */
+export type TabId = 'layers' | '3d' | 'steps' | 'parts';
+export const TABS: readonly { id: TabId; label: string }[] = [
+  { id: 'layers', label: 'Layers' },
+  { id: '3d', label: '3D' },
+  { id: 'steps', label: 'Steps' },
+  { id: 'parts', label: 'Parts' },
+];
+
+/** What the result shows for one tiling: its check (AC-35) and its steps (AC-38), made once. */
+interface Shown {
+  readonly model: Model;
+  readonly bricks: Brick[];
+  readonly check: Check;
+  readonly steps: StepsResult;
+  /** The step the Steps tab is on, kept while these bricks are shown (R3.1-2). */
+  step: number;
+}
+
+/** Each brick's flag for the views (AC-36), by its index. */
+export function flagsOf(check: Check): (Flag | null)[] {
+  const { status, weak } = check.statuses;
+  return status.map((st, i) => (st === 'floating' ? 'floating' : st === 'hung' ? 'hung' : weak[i] ? 'weak' : null));
+}
 
 export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   const download = opts.download ?? ((f: string, t: string, s: string) => downloadText(f, t, s));
@@ -285,10 +319,16 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     draftStatus,
   );
 
-  // ---- The result.
-  const resultsHeading = el('h2', { id: 'results-heading', text: 'Bricks' });
+  // ---- The result: the summary card, the tabs, the flagged bricks, the warning and the downloads.
+  const resultsHeading = el('h2', { id: 'results-heading', text: 'Bricks', tabindex: -1 });
   const resultsStatus = el('p', { id: 'results-status', class: 'results-status', role: 'status', text: STATES.results.empty });
-  const result = el('div', { id: 'result', class: 'result', hidden: true });
+  const summary = el('div', { class: 'summary-card', role: 'group', 'aria-label': 'Check', hidden: true });
+  const tabs = mountTabs(TABS, 'The bricks', 'layers', (id) => tabShown(id));
+  const checks = el('div', { class: 'checks', hidden: true });
+  const fallWarning = el('p', { class: 'fall-warning', hidden: true, text: CHECK.falls });
+  const downloads = el('p', { class: 'downloads' });
+  const downloadsBox = el('div', { class: 'downloads-box', hidden: true }, el('h3', { text: 'Downloads' }), fallWarning, downloads);
+  const result = el('div', { id: 'result', class: 'result', hidden: true }, summary, tabs.list, ...TABS.map((t) => tabs.panels[t.id]), checks, downloadsBox);
   const results = el('section', { class: 'results', 'aria-labelledby': 'results-heading' }, resultsHeading, resultsStatus, result);
 
   const main = el('main', {}, el('p', { class: 'promise', text: PROMISE }), el('div', { class: 'workspace' }, el('div', { class: 'side' }, start, editor), results));
@@ -308,28 +348,135 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   let drawSize: { w: number; d: number; h: number } = { w: DRAW_SIZE.w, d: DRAW_SIZE.d, h: DRAW_SIZE.h };
   let view: LayerView | null = null;
   let iso: IsoViewHandle | null = null;
-  let shownBricks: Brick[] | null = null;
+  let stepsView: StepsView | null = null;
+  let shown: Shown | null = null;
   let pending: Promise<void> = Promise.resolve();
+  /** The file being read: a file is used only while it is still the newest one chosen (R2.1-2). */
+  let fileSeq = 0;
 
   const sampleOf = (id: string | null): Sample | undefined => SAMPLES.find((s) => s.id === id);
 
   // ---- Drawing the page from the state.
+  const emptyPanels = (): void => {
+    for (const id of ['layers', '3d', 'parts'] as const) tabs.panels[id].replaceChildren(el('p', { class: 'panel-empty', text: STATES.results.empty }));
+    tabs.panels.steps.replaceChildren(el('p', { class: 'panel-empty', text: STATES.steps.empty }));
+  };
+
   const clearResult = (): void => {
     view?.destroy();
     iso?.destroy();
+    stepsView?.destroy();
     view = null;
     iso = null;
-    shownBricks = null;
-    result.replaceChildren();
-    result.hidden = true;
+    stepsView = null;
+    shown = null;
+    emptyPanels();
+    summary.hidden = true;
+    checks.hidden = true;
+    downloadsBox.hidden = true;
+    fallWarning.hidden = true;
+    downloads.replaceChildren();
+  };
+
+  const supportsButton = (): HTMLButtonElement => {
+    const b = el('button', { type: 'button', class: 'add-supports', text: CHECK.addSupports });
+    b.addEventListener('click', () => supports());
+    return b;
+  };
+
+  /** The Steps tab's content for the result shown (AC-40, AC-42); mounted while the tab is open. */
+  const showSteps = (): void => {
+    stepsView?.destroy();
+    stepsView = null;
+    if (!shown) {
+      tabs.panels.steps.replaceChildren(el('p', { class: 'panel-empty', text: STATES.steps.empty }));
+      return;
+    }
+    if (!shown.steps.ok) {
+      tabs.panels.steps.replaceChildren(el('p', { class: 'steps-error', text: STATES.steps.error }), el('p', { class: 'actions' }, supportsButton()));
+      return;
+    }
+    const at = shown;
+    stepsView = mountStepsView(at.steps.ok ? at.steps.steps : [], at.model, { start: at.step, onStep: (i) => (at.step = i) });
+    tabs.panels.steps.replaceChildren(stepsView.element);
+    stepsView.redraw();
+  };
+
+  /** A tab was chosen: the views in it are drawn again at the width they now have; the Steps tab is mounted only while open. */
+  function tabShown(id: TabId): void {
+    result.dataset.tab = id;
+    if (id === 'steps') showSteps();
+    else if (stepsView) {
+      stepsView.destroy();
+      stepsView = null;
+      tabs.panels.steps.replaceChildren();
+    }
+    if (id === 'layers') view?.redraw();
+    if (id === '3d') iso?.redraw();
+  }
+
+  /** "Show" on a flagged brick: the layer view moves to its layer and takes the focus (AC-36). */
+  const showFlag = (f: FlaggedBrick): void => {
+    tabs.select('layers');
+    view?.setLayer(f.layer);
+    view?.focus();
+  };
+
+  const showChecks = (check: Check): void => {
+    const legend = el(
+      'ul',
+      { class: 'flag-legend', 'aria-label': 'What the marks mean' },
+      el('li', {}, el('span', { class: 'legend-icon legend-floating', 'aria-hidden': 'true' }), 'Floating: a red hatch'),
+      el('li', {}, el('span', { class: 'legend-icon legend-hung', 'aria-hidden': 'true' }), 'Hung: a dashed outline'),
+      el('li', {}, el('span', { class: 'legend-icon legend-weak', 'aria-hidden': 'true' }), 'Weak join: a dot'),
+    );
+    const all: { label: 'Floating' | 'Hung' | 'Weak join'; f: FlaggedBrick }[] = [
+      ...check.floating.map((f) => ({ label: 'Floating' as const, f })),
+      ...check.hung.map((f) => ({ label: 'Hung' as const, f })),
+      ...check.weak.map((f) => ({ label: 'Weak join' as const, f })),
+    ];
+    let list: HTMLElement;
+    if (all.length === 0) list = el('p', { class: 'flag-none', text: CHECK.nothingFlagged });
+    else {
+      list = el('ul', { class: 'flag-list' });
+      all.forEach(({ label, f }, k) => {
+        const id = `flag-${k}`;
+        const show = el('button', { type: 'button', class: 'flag-show', text: CHECK.show, 'aria-describedby': id });
+        show.addEventListener('click', () => showFlag(f));
+        list.append(el('li', {}, el('span', { id, text: flagText(label, f) }), show));
+      });
+    }
+    checks.replaceChildren(el('h3', { text: 'Flagged bricks' }), legend, list);
+    checks.hidden = false;
+  };
+
+  const showSummary = (check: Check, bricks: number): void => {
+    const row = (term: string, value: number) => [el('dt', { text: term }), el('dd', { text: formatCount(value) })];
+    const numbers = el(
+      'dl',
+      { class: 'numbers' },
+      ...row('Bricks', bricks),
+      ...row('Pieces', check.pieces),
+      ...row('Floating', check.floating.length),
+      ...row('Hung', check.hung.length),
+      ...row('Weak joins', check.weak.length),
+      ...row('Stacked seams', check.alignedSeams),
+    );
+    const details = el('details', { class: 'what-this-checks' }, el('summary', { text: CHECK.disclosureTitle }), el('p', { text: CHECK.disclosure }));
+    summary.replaceChildren(el('p', { class: 'verdict' }, el('strong', { text: check.verdict })), numbers, details);
+    if (check.floating.length > 0) summary.append(el('p', { class: 'actions' }, supportsButton()));
+    summary.hidden = false;
   };
 
   const showResult = (m: Model, list: Brick[], name: string): void => {
     // A result replaces the one before it, and the one before stops listening (R1.1-1).
     clearResult();
+    const check = checkModel(m, list);
+    const flags = flagsOf(check);
+    shown = { model: m, bricks: list, check, steps: buildSteps(list), step: 0 };
     const rows = partsList(list);
-    view = mountLayerView(list, m);
-    iso = mountIsoView(list, m);
+    view = mountLayerView(list, m, { flags });
+    iso = mountIsoView(list, m, { flags });
     const table = el(
       'table',
       { class: 'parts' },
@@ -359,29 +506,27 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     const csv = el('button', { type: 'button', class: 'download', text: CSV_BUTTON });
     ldraw.addEventListener('click', () => download(`${fileBase}.ldr`, 'application/octet-stream', toLDraw(list, name)));
     csv.addEventListener('click', () => download(`${fileBase}-parts.csv`, 'text/csv', partsCsv(rows)));
-    result.replaceChildren(
-      el('h3', { text: 'Layers' }),
-      view.element,
-      el('h3', { text: '3D' }),
-      iso.element,
-      el('h3', { text: 'Parts list' }),
-      el('div', { class: 'table-wrap' }, table),
-      el('h3', { text: 'Downloads' }),
-      el('p', { class: 'downloads' }, ldraw, csv),
-    );
-    result.hidden = false;
+    tabs.panels.layers.replaceChildren(view.element);
+    tabs.panels['3d'].replaceChildren(iso.element);
+    tabs.panels.parts.replaceChildren(el('div', { class: 'table-wrap' }, table));
+    showSummary(check, list.length);
+    showChecks(check);
+    fallWarning.hidden = check.floating.length === 0;
+    downloads.replaceChildren(ldraw, csv);
+    downloadsBox.hidden = false;
     view.redraw();
     iso.redraw();
-    shownBricks = list;
+    if (tabs.selected() === 'steps') showSteps();
   };
 
   const doneText = (s: PageState): string => {
     if (!s.bricks) return STATES.results.empty;
-    return s.sampleId ? pickedText(s.name, s.bricks.length, formatCount) : madeText(s.bricks.length, formatCount);
+    const verdict = shown?.check.verdict;
+    return s.sampleId ? pickedText(s.name, s.bricks.length, formatCount, verdict) : madeText(s.bricks.length, formatCount, verdict);
   };
 
-  /** Draws everything from the state; `fromBox` leaves the text box as the visitor typed it. */
-  const render = (fromBox = false, resultsText?: string): void => {
+  /** Draws everything from the state; `fromBox` leaves the text box as the visitor typed it; `say` words the results' status from the verdict. */
+  const render = (fromBox = false, say?: Say): void => {
     const s = current;
     if (!fromBox) textBox.value = s.text;
     if (boxError) {
@@ -405,10 +550,11 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     make.disabled = !s.model || boxError !== null;
     undoButton.disabled = !history.canUndo();
     redoButton.disabled = !history.canRedo();
+    result.hidden = !s.model;
     if (s.bricks && s.model) {
-      if (s.bricks !== shownBricks) showResult(s.model, s.bricks, s.name);
+      if (s.bricks !== shown?.bricks) showResult(s.model, s.bricks, s.name);
     } else clearResult();
-    resultsStatus.textContent = resultsText ?? doneText(s);
+    resultsStatus.textContent = say ? say(shown?.check.verdict) : doneText(s);
   };
 
   const draftOf = (s: PageState): Draft => ({ text: s.text, bricks: s.bricks ? brickText(s.bricks) : null, settings: {}, name: s.name, source: s.source, sampleId: s.sampleId });
@@ -421,13 +567,14 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   };
 
   /** A change: the state before goes into the History (one step for a run of typing or a stroke), then the page is drawn again. */
-  const commit = (next: PageState, kind: ChangeKind, o: { fromBox?: boolean; resultsText?: string } = {}): void => {
-    const joins = (kind === 'type' && lastKind === 'type') || kind === 'stroke';
+  const commit = (next: PageState, kind: ChangeKind, o: { fromBox?: boolean; say?: Say } = {}): void => {
+    // A stroke joins only the press that started it (R2.1-1): after a refused press or an Undo mid-drag it is its own step.
+    const joins = (kind === 'type' && lastKind === 'type') || (kind === 'stroke' && (lastKind === 'paint' || lastKind === 'stroke'));
     if (!joins) history.record(current);
     lastKind = kind;
     current = next;
     generation += 1;
-    render(o.fromBox ?? false, o.resultsText);
+    render(o.fromBox ?? false, o.say);
     keepDraft();
   };
 
@@ -512,7 +659,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       list = null;
     }
     const next: PageState = { text: s.text, model: r.model, bricks: list, name: s.name, source: 'sample', sampleId: s.id, row: null, lineage: (lineages += 1), notes: [], picture: null };
-    commit(next, 'pick', { resultsText: list ? undefined : STATES.results.error });
+    commit(next, 'pick', list ? {} : { say: () => STATES.results.error });
     track('model_made', { source: 'sample' });
     bringResultIntoView();
   }
@@ -534,13 +681,33 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       resultsStatus.textContent = STATES.results.error;
       return;
     }
-    commit({ ...current, bricks: list }, 'make', { resultsText: madeText(list.length, formatCount) });
+    const made = list;
+    commit({ ...current, bricks: made }, 'make', { say: (verdict) => madeText(made.length, formatCount, verdict) });
     track('model_made', { source: current.source });
     bringResultIntoView();
   };
   make.addEventListener('click', () => {
     pending = makeBricks();
   });
+
+  /** "Add supports" (AC-37): one change, the model with its columns and its greedy bricks; Undo brings back both. */
+  function supports(): void {
+    const s = current;
+    if (!s.model || !s.bricks) return;
+    const r = addSupports(s.model);
+    if (!r.ok) {
+      resultsStatus.textContent = r.error;
+      return;
+    }
+    if (r.pieces === 0) return;
+    // A layout that is not the greedy one was made by "Improve the layout" (M4): it is replaced, and the page says so.
+    const fromScratch = brickText(s.bricks) !== brickText(tileGreedy(s.model));
+    const words = `${supportsText(r.cells, r.pieces)}${fromScratch ? ` ${CHECK.fromScratch}` : ''}`;
+    boxError = null;
+    commit({ ...edited(r.model, serializeLayerText(r.model)), bricks: r.bricks }, 'supports', { say: (verdict) => (verdict ? `${words} ${verdict}.` : words) });
+    resultsHeading.focus();
+    bringResultIntoView();
+  }
 
   // ---- Files: a .vox file or a picture, chosen or dropped (AC-26).
   const refuse = (sentence: string): void => {
@@ -555,6 +722,10 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
 
   const openFile = async (file: FileLike): Promise<void> => {
     const gen = generation;
+    fileSeq += 1;
+    const seq = fileSeq;
+    // A result is used only while nothing has changed and no later file was chosen, refused or not (D-33, R2.1-2).
+    const stale = (): boolean => gen !== generation || seq !== fileSeq;
     modelStatus.textContent = STATES.workspace.loading;
     modelStatus.classList.remove('error');
     if (file.size > LIMITS.maxFileBytes) return refuse(limitMessage('file', file.size));
@@ -562,9 +733,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     try {
       bytes = new Uint8Array(await file.arrayBuffer());
     } catch {
-      return gen === generation ? refuse(NOT_A_FILE) : undefined;
+      return stale() ? undefined : refuse(NOT_A_FILE);
     }
-    if (gen !== generation) return;
+    if (stale()) return;
     const name = nameFromFile(file.name);
     if (bytes.length >= 4 && String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) === 'VOX ') {
       const r = parseVox(bytes);
@@ -578,9 +749,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     try {
       decoded = await decodePicture(bytes, size.type);
     } catch {
-      return gen === generation ? refuse('This picture could not be read.') : undefined;
+      return stale() ? undefined : refuse('This picture could not be read.');
     }
-    if (gen !== generation) return;
+    if (stale()) return;
     const grid = gridFromRgba(decoded.w, decoded.h, decoded.rgba);
     const pic: PictureSource = { grid, levels: LIMITS.defaultLevels, invert: false, colour: 'picture' };
     const r = fitPicture(grid, pic);
@@ -616,7 +787,11 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     const next: PictureSource = { grid: p.grid, levels: lv, invert: invert.checked, colour: colourValue };
     const r = fitPicture(p.grid, next);
     if (!r.ok) {
+      // The controls go back to the model's own settings, so they never show a setting that was refused (R2.1-6).
       refuse(r.error);
+      levels.value = String(p.levels);
+      pictureColour.value = String(p.colour);
+      invert.checked = p.invert;
       return;
     }
     boxError = null;
@@ -633,7 +808,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   });
 
   async function copyLayerText(): Promise<void> {
-    const text = current.model ? serializeLayerText(current.model) : '';
+    if (!current.model) {
+      // Nothing to copy: the clipboard is left as it is (R2.1-9).
+      editorView.say(NOTHING_TO_COPY);
+      return;
+    }
+    const text = serializeLayerText(current.model);
     try {
       await copyText(text);
       editorView.say(COPIED);
@@ -719,7 +899,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       draftStatus.hidden = false;
     }
   }
-  render(false, keptText);
+  render(false, keptText === undefined ? undefined : () => keptText as string);
 
   return {
     state: () => ({ model: current.model, bricks: current.bricks, name: current.name }),

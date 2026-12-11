@@ -2,7 +2,8 @@
  * The words of each state (SPEC section 4, "The words of each state"; AC-72
  * reads them from this one file, which the page also uses). Milestones 1 and
  * 2 use the workspace's, the results', the canvas's, the draft's and the
- * saved or kept bricks'; the rest arrive with their screens.
+ * saved or kept bricks'; milestone 3 the steps' and the check's; the rest
+ * arrive with their screens.
  */
 export const STATES = {
   workspace: {
@@ -26,14 +27,46 @@ export const STATES = {
   kept: {
     error: 'The saved bricks could not be read. Press Make bricks.',
   },
+  steps: {
+    empty: 'Make bricks first to see the steps.',
+    error: 'This model has floating pieces. Add supports first.',
+  },
 } as const;
 
-/** "Made 148 bricks." */
-export function madeText(count: number, fmt: (n: number) => string): string {
-  return `Made ${fmt(count)} ${count === 1 ? 'brick' : 'bricks'}.`;
+/** The check's words (AC-36, AC-42, AC-44). */
+export const CHECK = {
+  /** AC-44's disclosure, exactly; also in the README (AC-73) and on the shared page (AC-60). */
+  disclosure: 'It checks how the bricks connect, stud to stud. It does not know weight, how hard studs grip, or glue. Treat it as a guide, not a guarantee.',
+  disclosureTitle: 'What this checks',
+  nothingFlagged: 'Nothing is floating, hanging or weak.',
+  /** Above the download buttons when something floats (AC-42). */
+  falls: 'This model has floating pieces and will fall.',
+  addSupports: 'Add supports',
+  /** After "Add supports" replaced a layout that "Improve the layout" made (AC-37, M4). */
+  fromScratch: 'The bricks were made again from scratch.',
+  show: 'Show',
+} as const;
+
+/** The copy button with no model (R2.1-9). */
+export const NOTHING_TO_COPY = 'There is no model to copy.';
+
+/** The verdict after a sentence, from M3 (AC-70, AC-81): " Holds together.". */
+const withVerdict = (verdict?: string) => (verdict ? ` ${verdict}.` : '');
+
+/** "Made 148 bricks. Holds together." */
+export function madeText(count: number, fmt: (n: number) => string, verdict?: string): string {
+  return `Made ${fmt(count)} ${count === 1 ? 'brick' : 'bricks'}.${withVerdict(verdict)}`;
 }
 
-/** After a sample is picked (AC-81): "Arch: made 10 bricks." (one brick: "made 1 brick."). */
-export function pickedText(name: string, count: number, fmt: (n: number) => string): string {
-  return `${name}: made ${fmt(count)} ${count === 1 ? 'brick' : 'bricks'}.`;
+/** After a sample is picked (AC-81): "Arch: made 10 bricks. Holds together." (one brick: "made 1 brick."). */
+export function pickedText(name: string, count: number, fmt: (n: number) => string, verdict?: string): string {
+  return `${name}: made ${fmt(count)} ${count === 1 ? 'brick' : 'bricks'}.${withVerdict(verdict)}`;
+}
+
+/** A side's cells counted from 1, as the page counts them (D-27): "3" or "3 to 5". */
+const span = (from: number, size: number) => (size === 1 ? `${from + 1}` : `${from + 1} to ${from + size}`);
+
+/** "Floating: layer 4, x 3 to 5, y 2, 1x3" (AC-36; layers and cells counted from 1). */
+export function flagText(label: string, f: { layer: number; x: number; y: number; w: number; d: number; kind: string }): string {
+  return `${label}: layer ${f.layer + 1}, x ${span(f.x, f.w)}, y ${span(f.y, f.d)}, ${f.kind}`;
 }

@@ -64,7 +64,14 @@ export function gridFromRgba(w: number, h: number, rgba: Uint8Array | Uint8Clamp
   return { w, h, grey, rgb, alpha };
 }
 
-/** Box averaging in integers: each target cell is the rounded mean of the source pixels it covers. */
+/**
+ * Box averaging in integers: each target cell is the rounded mean of the
+ * source pixels it covers. With coverage, grey and colour are weighted by it
+ * (`sum(g * a) / sum(a)`) and the coverage is its plain mean, so a cell's
+ * height, `(g or 255 - g) * a / 255`, is the mean of its pixels' and a
+ * transparent pixel's hidden grey (a browser gives 0, 0, 0, 0) adds nothing,
+ * inverted or not (R2.1-3).
+ */
 export function resampleGrid(src: GreyGrid, w: number, h: number): GreyGrid {
   if (w === src.w && h === src.h) return src;
   const grey = new Uint8Array(w * h);
@@ -77,6 +84,8 @@ export function resampleGrid(src: GreyGrid, w: number, h: number): GreyGrid {
       const sx0 = div(tx * src.w, w);
       const sx1 = Math.max(sx0 + 1, div((tx + 1) * src.w, w));
       let n = 0;
+      // The weights: each pixel's coverage, or 1 each without coverage.
+      let sw = 0;
       let sg = 0;
       let sr = 0;
       let sgg = 0;
@@ -85,25 +94,29 @@ export function resampleGrid(src: GreyGrid, w: number, h: number): GreyGrid {
       for (let y = sy0; y < sy1; y += 1) {
         for (let x = sx0; x < sx1; x += 1) {
           const i = y * src.w + x;
+          const a = src.alpha ? src.alpha[i] : 1;
           n += 1;
-          sg += src.grey[i];
+          sw += a;
+          sg += src.grey[i] * a;
           if (src.rgb) {
-            sr += src.rgb[3 * i];
-            sgg += src.rgb[3 * i + 1];
-            sb += src.rgb[3 * i + 2];
+            sr += src.rgb[3 * i] * a;
+            sgg += src.rgb[3 * i + 1] * a;
+            sb += src.rgb[3 * i + 2] * a;
           }
-          if (src.alpha) sa += src.alpha[i];
+          if (src.alpha) sa += a;
         }
       }
       const t = ty * w + tx;
-      const half = div(n, 2);
-      grey[t] = div(sg + half, n);
-      if (rgb) {
-        rgb[3 * t] = div(sr + half, n);
-        rgb[3 * t + 1] = div(sgg + half, n);
-        rgb[3 * t + 2] = div(sb + half, n);
+      if (sw > 0) {
+        const half = div(sw, 2);
+        grey[t] = div(sg + half, sw);
+        if (rgb) {
+          rgb[3 * t] = div(sr + half, sw);
+          rgb[3 * t + 1] = div(sgg + half, sw);
+          rgb[3 * t + 2] = div(sb + half, sw);
+        }
       }
-      if (alpha) alpha[t] = div(sa + half, n);
+      if (alpha) alpha[t] = div(sa + div(n, 2), n);
     }
   }
   return { w, h, grey, rgb, alpha };
@@ -174,6 +187,8 @@ export const PICTURE_SENTENCES = {
   notPicture: 'This picture is not a PNG or a JPEG.',
   unreadable: 'This picture could not be read.',
   empty: 'This picture makes no cells: every column is empty. Try "Dark is tall".',
+  /** The same, when "Dark is tall" is ticked and made the columns empty (R2.1-6). */
+  emptyInverted: 'This picture makes no cells: every column is empty. Try without "Dark is tall".',
 } as const;
 
 /** "Scaled to 30 wide to stay within 8,000 cells." */
@@ -214,7 +229,7 @@ export function fitPicture(grid: GreyGrid, opts: HeightOptions, limits: Limits =
     notes.push(scaledToCellsNote(chosen.w, limits));
   }
   const model = heightmapToModel(chosen, opts);
-  if (!model) return { ok: false, error: PICTURE_SENTENCES.empty };
+  if (!model) return { ok: false, error: opts.invert ? PICTURE_SENTENCES.emptyInverted : PICTURE_SENTENCES.empty };
   return { ok: true, model, notes };
 }
 

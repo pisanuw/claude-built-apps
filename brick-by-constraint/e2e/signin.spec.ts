@@ -30,7 +30,7 @@ test('signed out: two separate buttons at the right of the top bar, after the th
   expect(e!.x).toBeGreaterThan(g!.x);
   await page.getByRole('button', { name: 'Pyramid', exact: true }).click();
   await page.getByRole('button', { name: 'Make bricks', exact: true }).click();
-  await expect(page.locator('#results-status')).toHaveText('Made 10 bricks.');
+  await expect(page.locator('#results-status')).toHaveText('Made 10 bricks. Holds together.');
   const own = new URL(baseURL!).host;
   expect([...hosts].filter((x) => x !== own && !HOSTS.includes(x))).toEqual([]);
 });

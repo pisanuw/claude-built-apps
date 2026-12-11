@@ -57,6 +57,16 @@ function fakeContext(canvas: HTMLCanvasElement): FakeCtx {
     closePath: () => undefined,
     fill: () => calls.push(`path ${ctx.fillStyle}`),
     ellipse: () => calls.push('ellipse'),
+    // Milestone 3: the flags' hatch, dashes and the steps' numbers.
+    save: () => undefined,
+    restore: () => undefined,
+    rect: () => undefined,
+    clip: () => undefined,
+    setLineDash: () => undefined,
+    fillText: (t: string) => calls.push(`text ${ctx.fillStyle} ${t}`),
+    font: '',
+    textAlign: '',
+    textBaseline: '',
   };
   return ctx;
 }
@@ -114,11 +124,12 @@ describe('AC-11: the first slice', () => {
     button('Pyramid').click();
     expect(textBox().value).toBe(sample('Pyramid').text);
     expect(text('#model-status')).toBe('8 wide, 8 deep, 4 layers, 120 cells');
-    expect(text('#results-status')).toBe('Pyramid: made 10 bricks.');
+    // From M3 the verdict joins the sentence (AC-81, AC-35).
+    expect(text('#results-status')).toBe('Pyramid: made 10 bricks. Holds together.');
     expect(button(MAKE_BRICKS).disabled).toBe(false);
     button(MAKE_BRICKS).click();
     await app.settled();
-    expect(text('#results-status')).toBe('Made 10 bricks.');
+    expect(text('#results-status')).toBe('Made 10 bricks. Holds together.');
     expect(document.querySelector('.layer-view canvas')).not.toBeNull();
     const rows = [...document.querySelectorAll('table.parts tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
     const expected = partsList(tileGreedy((parseLayerText(sample('Pyramid').text) as { ok: true; model: never }).model));
@@ -191,8 +202,9 @@ describe('AC-12: the layer view', () => {
     const bricks = [brick(0, 0, 0, 2, 2, 5), brick(2, 0, 0, 1, 1, 2), brick(0, 0, 1, 1, 2, 3), brick(1, 1, 2, 1, 1, 1)];
     const dims = { w: 3, d: 2, h: 3 };
     const l1 = layerDrawList(bricks, dims, 1);
+    // From M3 an item also carries its edge colour (AC-82), its flag (AC-36) and its style in a step drawing (AC-40).
     expect(l1.bricks).toEqual([
-      { x: 0, y: 0, w: 1, h: 2, kind: '1x2', colour: 3, fill: '#969696', studs: [{ x: 0.5, y: 0.5 }, { x: 0.5, y: 1.5 }] },
+      { x: 0, y: 0, w: 1, h: 2, kind: '1x2', colour: 3, fill: '#969696', edge: '#1b1d21', studs: [{ x: 0.5, y: 0.5 }, { x: 0.5, y: 1.5 }], flag: null, dot: null, style: 'normal', number: null },
     ]);
     // The layer below is layer 0: its five cells, north row first on the screen.
     expect(l1.below).toHaveLength(5);
@@ -217,7 +229,8 @@ describe('AC-12: the layer view', () => {
     canvas.height = 100;
     const ctx = fakeContext(canvas);
     paint(ctx as unknown as CanvasRenderingContext2D, layerDrawList([brick(0, 0, 0, 1, 1, 2), brick(0, 0, 1, 2, 1, 5)], { w: 2, d: 1, h: 2 }, 1), { canvas: '#010101', outline: '#020202', below: '#030303' }, 10, 4);
-    expect(ctx.calls).toEqual(['fill #010101 0,0,100,100', 'fill #030303 5,5,8,8', 'fill #b40000 4,4,20,10', 'stroke #020202 5,5,18,8', 'arc', 'arc']);
+    // The outline is the item's edge colour (AC-82): on Red, the light token reaches only 2.36:1, so it is the light ink.
+    expect(ctx.calls).toEqual(['fill #010101 0,0,100,100', 'fill #030303 5,5,8,8', 'fill #b40000 4,4,20,10', 'stroke #ffffff 5,5,18,8', 'arc', 'arc']);
   });
 
   it('reads its colours from the CSS tokens, and has fallbacks', () => {
@@ -332,7 +345,7 @@ describe('AC-13: the words of each state, and the pair of model and tiling', () 
     expect(button(MAKE_BRICKS).disabled).toBe(true);
     release();
     await app.settled();
-    expect(text('#results-status')).toMatch(/^Made \d+ bricks\.$/);
+    expect(text('#results-status')).toMatch(/^Made \d+ bricks\. Holds together\.$/);
     expect(button(MAKE_BRICKS).disabled).toBe(false);
   });
 
@@ -373,7 +386,10 @@ describe('AC-13: the words of each state, and the pair of model and tiling', () 
       expect(button(LDRAW_BUTTON)).toBeUndefined();
       expect(button(CSV_BUTTON)).toBeUndefined();
       expect(document.querySelector('.layer-view')).toBeNull();
-      expect((document.getElementById('result') as HTMLElement).hidden).toBe(true);
+      // From M3 the tabs stay while there is a model, each saying there are no bricks (AC-42 for the Steps tab).
+      expect((document.getElementById('result') as HTMLElement).hidden).toBe(!app.state().model);
+      expect(text('#panel-layers')).toBe('No bricks yet. Press Make bricks.');
+      expect(text('#panel-steps')).toBe('Make bricks first to see the steps.');
       expect(text('#results-status')).toBe('No bricks yet. Press Make bricks.');
       expect(app.state().bricks).toBeNull();
     }
@@ -389,7 +405,7 @@ describe('AC-13: the words of each state, and the pair of model and tiling', () 
     await app.settled();
     // Arch's own bricks, made by the pick; the Pyramid's late "Make bricks" is dropped.
     expect(app.state().bricks).toEqual(tileGreedy(model('Arch')));
-    expect(text('#results-status')).toBe('Arch: made 10 bricks.');
+    expect(text('#results-status')).toBe('Arch: made 10 bricks. Holds together.');
     // The same with a typed model: the late result is dropped and nothing is shown.
     type('layer 0\n11\n');
     button(MAKE_BRICKS).click();
