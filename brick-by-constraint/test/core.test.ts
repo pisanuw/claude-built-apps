@@ -123,7 +123,7 @@ describe('AC-1: the layer text', () => {
   });
 
   it('takes its limits from the limits object, so a tuned limits.json changes the check', () => {
-    const small = { maxSide: 3, maxCells: 4 };
+    const small = { ...LIMITS, maxSide: 3, maxCells: 4 };
     expect(err(parseLayerText('layer 0\n1111\n', small))).toEqual({ line: 2, message: 'This model is 4 wide. The most is 3.' });
     expect(err(parseLayerText('layer 0\n111\n111\n', small))).toEqual({ line: 3, message: 'This model has 6 filled cells. The most is 4.' });
     expect(limitMessage('cells', 9200)).toBe('This model has 9,200 filled cells. The most is 8,000.');

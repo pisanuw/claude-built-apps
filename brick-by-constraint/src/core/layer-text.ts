@@ -23,22 +23,57 @@ export interface ParseError {
 export type ParseResult = { readonly ok: true; readonly model: Model } | { readonly ok: false; readonly error: ParseError };
 
 export type LimitKind = 'wide' | 'deep' | 'layers' | 'cells';
+/** The limits a file meets before its model is made (AC-24, AC-25, AC-31). */
+export type FileLimitKind = 'file' | 'picture' | 'voxSide' | 'voxVoxels';
 
-/**
- * The one sentence for a model over a limit (AC-1; AC-31 has every way in use
- * it): "This model has 9,200 filled cells. The most is 8,000."
- */
-export function limitMessage(kind: LimitKind, value: number, limits: Limits = LIMITS): string {
+/** The first sentence about a model over a limit: "This model has 9,200 filled cells." */
+export function limitFact(kind: LimitKind, value: number): string {
   switch (kind) {
     case 'wide':
-      return `This model is ${formatCount(value)} wide. The most is ${formatCount(limits.maxSide)}.`;
+      return `This model is ${formatCount(value)} wide.`;
     case 'deep':
-      return `This model is ${formatCount(value)} deep. The most is ${formatCount(limits.maxSide)}.`;
+      return `This model is ${formatCount(value)} deep.`;
     case 'layers':
-      return `This model has ${formatCount(value)} layers. The most is ${formatCount(limits.maxSide)}.`;
+      return `This model has ${formatCount(value)} layers.`;
     case 'cells':
-      return `This model has ${formatCount(value)} filled cells. The most is ${formatCount(limits.maxCells)}.`;
+      return `This model has ${formatCount(value)} filled cells.`;
   }
+}
+
+/** Megabytes, as people say them: 2,097,152 bytes is "2 MB". */
+function megabytes(bytes: number): string {
+  const mb = bytes / 1048576;
+  return Number.isInteger(mb) ? formatCount(mb) : String(Math.round(mb * 10) / 10);
+}
+
+/**
+ * The one sentence for a model or a file over a limit (AC-1, AC-31): every
+ * way in (layer text, a `.vox` file, a picture, the draw editor) uses it, so
+ * they all say the same words, naming the limit and its number: "This model
+ * has 9,200 filled cells. The most is 8,000."
+ */
+export function limitMessage(kind: LimitKind | FileLimitKind, value: number, limits: Limits = LIMITS): string {
+  switch (kind) {
+    case 'wide':
+    case 'deep':
+    case 'layers':
+      return `${limitFact(kind, value)} The most is ${formatCount(limits.maxSide)}.`;
+    case 'cells':
+      return `${limitFact(kind, value)} The most is ${formatCount(limits.maxCells)}.`;
+    case 'file':
+      return `The file is larger than ${megabytes(limits.maxFileBytes)} MB.`;
+    case 'picture':
+      return `This picture is ${formatCount(value)} pixels on its longer side. The most is ${formatCount(limits.maxPictureSide)}.`;
+    case 'voxSide':
+      return `This model is too large to scale down. It is ${formatCount(value)} on its longest side, and the most is ${formatCount(limits.maxVoxSide)}.`;
+    case 'voxVoxels':
+      return `This model is too large to scale down. It has ${formatCount(value)} voxels, and the most is ${formatCount(limits.maxVoxVoxels)}.`;
+  }
+}
+
+/** The note for a model that was scaled down to fit (AC-23): "This model is 96 wide. It was scaled down by 2 to fit." */
+export function scaledNote(kind: LimitKind, value: number, k: number): string {
+  return `${limitFact(kind, value)} It was scaled down by ${formatCount(k)} to fit.`;
 }
 
 export const NO_CELLS = 'No cells are filled.';
