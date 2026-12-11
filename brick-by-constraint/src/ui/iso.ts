@@ -69,8 +69,13 @@ export interface IsoCell {
   readonly stud: boolean;
   /** Its brick's flag (AC-36), or null. */
   readonly flag: Flag | null;
-  /** True on the one cell of a weak join that carries its dot (the cell at the brick's centre). */
-  readonly dot: boolean;
+  /**
+   * The face that carries a weak join's one dot, or null (R3.1-1, D-48): of
+   * the brick's cells with a visible top, the one nearest the brick's middle;
+   * when no top is visible, the side of the cell nearest the middle that has
+   * one. Ties go to the lower y, then the lower x.
+   */
+  readonly dot: FaceKind | null;
   /** True for a cell of a brick a step adds (AC-40): its outlined edges are drawn bold. */
   readonly highlight: boolean;
 }
@@ -147,8 +152,7 @@ export function isoDisplayList(bricks: readonly Brick[], dims: Dims, view: IsoVi
     faceColours.right.edge = edgeColour(faceColours.right.fill, theme);
     const flag = opts.flags?.[i] ?? null;
     const highlight = opts.highlight?.[i] ?? false;
-    const dotX = b.x + ((b.w - 1) >> 1);
-    const dotY = b.y + ((b.d - 1) >> 1);
+    const mine: number[] = [];
     for (let y = b.y; y < b.y + b.d; y += 1) {
       for (let x = b.x; x < b.x + b.w; x += 1) {
         const z = b.z;
@@ -160,6 +164,7 @@ export function isoDisplayList(bricks: readonly Brick[], dims: Dims, view: IsoVi
         if (empty(-ux, -uy)) faces.push({ kind: 'left', edges: [true, true, other(-vx, -vy), other(vx, vy)], ...faceColours.left });
         if (empty(-vx, -vy)) faces.push({ kind: 'right', edges: [true, true, other(-ux, -uy), other(ux, uy)], ...faceColours.right });
         const { u, v } = toView(x, y, dims, view.turn);
+        if (flag === 'weak') mine.push(cells.length);
         cells.push({
           x,
           y,
@@ -173,15 +178,45 @@ export function isoDisplayList(bricks: readonly Brick[], dims: Dims, view: IsoVi
           faces,
           stud: faces.some((f) => f.kind === 'top'),
           flag,
-          dot: flag === 'weak' && x === dotX && y === dotY,
+          dot: null,
           highlight,
         });
       }
     }
+    if (mine.length > 0) placeDot(cells, mine, b);
   });
   // Back to front: z - u - v ascending; ties (cubes that cannot overlap) by u, then z, for one order.
   cells.sort((a, b) => a.z - a.u - a.v - (b.z - b.u - b.v) || a.u - b.u || a.z - b.z);
   return cells;
+}
+
+/**
+ * Puts a weak join's dot on a face that shows (R3.1-1): the visible top
+ * nearest the brick's middle, else the visible side of the cell nearest the
+ * middle; nothing when the brick is hidden on every side. Distances are in
+ * half cells, so integers.
+ */
+function placeDot(cells: IsoCell[], mine: readonly number[], b: Brick): void {
+  const mx = 2 * b.x + b.w;
+  const my = 2 * b.y + b.d;
+  const dist = (c: IsoCell) => (2 * c.x + 1 - mx) * (2 * c.x + 1 - mx) + (2 * c.y + 1 - my) * (2 * c.y + 1 - my);
+  const nearest = (keep: (c: IsoCell) => boolean): number => {
+    let best = -1;
+    for (const k of mine) {
+      const c = cells[k];
+      if (!keep(c)) continue;
+      const o = best < 0 ? null : cells[best];
+      if (!o || dist(c) < dist(o) || (dist(c) === dist(o) && (c.y < o.y || (c.y === o.y && c.x < o.x)))) best = k;
+    }
+    return best;
+  };
+  const top = nearest((c) => c.faces.some((f) => f.kind === 'top'));
+  if (top >= 0) {
+    cells[top] = { ...cells[top], dot: 'top' };
+    return;
+  }
+  const side = nearest((c) => c.faces.length > 0);
+  if (side >= 0) cells[side] = { ...cells[side], dot: cells[side].faces[0].kind };
 }
 
 /** A cell's corners on the screen, in cell units (x right, y down), before scaling. */
@@ -331,12 +366,20 @@ export function paintIso(ctx: CanvasRenderingContext2D, cells: readonly IsoCell[
         ctx.beginPath();
         ctx.ellipse(cx, cy, cell * 0.3 * COS30 * 1.15, cell * 0.3 * 0.6, 0, 0, 2 * Math.PI);
         ctx.stroke();
-        if (c.dot) {
+        if (c.dot === 'top') {
           ctx.fillStyle = f.edge;
           ctx.beginPath();
           ctx.ellipse(cx, cy, cell * 0.18 * COS30 * 1.15, cell * 0.18 * 0.6, 0, 0, 2 * Math.PI);
           ctx.fill();
         }
+      } else if (c.dot === f.kind) {
+        // A weak join whose tops are all covered: the dot on the middle of a side that shows, in that side's edge colour.
+        const cx = (pts[0][0] + pts[1][0] + pts[2][0] + pts[3][0]) / 4;
+        const cy = (pts[0][1] + pts[1][1] + pts[2][1] + pts[3][1]) / 4;
+        ctx.fillStyle = f.edge;
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(2, cell * 0.16), 0, 2 * Math.PI);
+        ctx.fill();
       }
     }
   }

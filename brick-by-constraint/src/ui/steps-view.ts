@@ -66,7 +66,15 @@ export interface StepsView {
 
 let stepViews = 0;
 
-export function mountStepsView(steps: readonly Step[], dims: Dims, opts: { maxWidth?: number } = {}): StepsView {
+export interface StepsViewOptions {
+  readonly maxWidth?: number;
+  /** The step it opens at (0-based): the one the builder was on before another tab (R3.1-2). */
+  readonly start?: number;
+  /** Told each step shown, so the page can open the tab there again. */
+  readonly onStep?: (index: number) => void;
+}
+
+export function mountStepsView(steps: readonly Step[], dims: Dims, opts: StepsViewOptions = {}): StepsView {
   stepViews += 1;
   const id = `steps-${stepViews}`;
   const doc = document;
@@ -147,8 +155,14 @@ export function mountStepsView(steps: readonly Step[], dims: Dims, opts: { maxWi
     title.textContent = stepTitle(s);
     add.textContent = stepAddText(s);
     live.textContent = stepSentence(steps, current);
+    // A button that disables itself while it has the focus hands the focus on, so the keys keep working (R3.1-4).
+    const focused = doc.activeElement;
     prev.disabled = current === 0;
     next.disabled = current === total - 1;
+    if ((focused === prev && prev.disabled) || (focused === next && next.disabled)) {
+      const other = focused === prev ? next : prev;
+      (other.disabled ? canvas : other).focus();
+    }
     canvas.setAttribute('aria-label', `${stepCount(current, total)}: ${stepTitle(s).toLowerCase()} seen from above with north at the top, the new bricks numbered`);
     items.forEach((b, i) => {
       if (i === current) b.setAttribute('aria-current', 'step');
@@ -157,6 +171,7 @@ export function mountStepsView(steps: readonly Step[], dims: Dims, opts: { maxWi
     const placed = placedUpTo(current);
     iso.update(placed.bricks, placed.highlight);
     draw();
+    opts.onStep?.(current);
   }
 
   prev.addEventListener('click', () => setStep(current - 1));
@@ -180,7 +195,7 @@ export function mountStepsView(steps: readonly Step[], dims: Dims, opts: { maxWi
   print?.addEventListener?.('change', onPrint);
   win?.addEventListener('beforeprint', preparePrint);
 
-  setStep(0);
+  setStep(opts.start ?? 0);
   return {
     element,
     step: () => current,

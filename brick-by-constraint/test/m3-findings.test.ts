@@ -4,9 +4,15 @@
  * words) and R2.1-8's `.vox` guard (a short `RGBA` chunk). Each has the case
  * the finding names, the nearest case the old code got right, and another
  * form of the same input. The page's findings are in test/m3-app.test.ts.
+ * Also milestone 3's review: R3.1-1 (a weak join's dot in the 3D view).
  */
 import { describe, expect, it } from 'vitest';
-import { cellAt } from '../src/core/model';
+import { parseLayerText } from '../src/core/layer-text';
+import { cellAt, type Model } from '../src/core/model';
+import { checkModel } from '../src/core/stability';
+import { tileGreedy } from '../src/core/tiling';
+import { flagsOf } from '../src/ui/app';
+import { isoDisplayList, paintIso, type IsoCell, type Turn } from '../src/ui/iso';
 import { fitPicture, gridFromRgba, resampleGrid, type GreyGrid } from '../src/core/picture';
 import { parseVox, VOX_SENTENCES } from '../src/core/vox';
 import { chunk, voxBytes } from './vox-writer';
@@ -103,5 +109,95 @@ describe('R2.1-8: a short RGBA chunk is refused, never read past its end', () =>
     expect(parseVox(guarded(file(new Array(1020).fill(9))))).toEqual({ ok: false, error: VOX_SENTENCES.damaged });
     const whole = parseVox(guarded(file(new Array(1024).fill(255))));
     expect(whole.ok).toBe(true);
+  });
+});
+
+describe('R3.1-1: a weak join has one dot in the 3D view on a face that shows, in every turn', () => {
+  const model = (text: string): Model => {
+    const r = parseLayerText(text);
+    if (!r.ok) throw new Error(r.error.message);
+    return r.model;
+  };
+  /** The display list of a model at a turn, with the check's flags. */
+  const listOf = (m: Model, turn: Turn): { cells: IsoCell[]; weak: number[] } => {
+    const bricks = tileGreedy(m);
+    const flags = flagsOf(checkModel(m, bricks));
+    const weak = flags.flatMap((f, i) => (f === 'weak' ? [i] : []));
+    return { cells: isoDisplayList(bricks, m, { turn, maxLayer: m.h - 1 }, { flags }), weak };
+  };
+  const dots = (cells: IsoCell[], brick: number) => cells.filter((c) => c.brick === brick && c.dot !== null);
+
+  const cases: [string, string, 'top' | 'side'][] = [
+    // A red 1x4 on one stud, a 1x1 on its x = 1 cell (its middle, rounded down): three tops still show.
+    ['a 1x1 on the middle of a weak 1x4', 'layer 0\n3...\nlayer 1\n5555\nlayer 2\n.e..\n', 'top'],
+    // A weak 1x4 inside a wall: every top is covered, only sides show.
+    ['a weak 1x4 under a 1x4', 'layer 0\n3...\nlayer 1\n5555\nlayer 2\n3333\n', 'side'],
+    // A weak 2x2 with a 1x1 on its first cell.
+    ['a 1x1 on a weak 2x2', 'layer 0\n...\n3..\nlayer 1\n55.\n55.\nlayer 2\n...\ne..\n', 'top'],
+  ];
+  for (const [name, text, where] of cases) {
+    it(`${name}: exactly one dot in each of the four turns, on a face of the brick that is drawn`, () => {
+      const m = model(text);
+      for (const turn of [0, 1, 2, 3] as Turn[]) {
+        const { cells, weak } = listOf(m, turn);
+        expect(weak).toHaveLength(1);
+        const mine = dots(cells, weak[0]);
+        expect(mine, `turn ${turn}`).toHaveLength(1);
+        const [c] = mine;
+        expect(c.faces.map((f) => f.kind)).toContain(c.dot);
+        expect(c.dot === 'top' ? 'top' : 'side').toBe(where);
+        // The visible top nearest the middle: for the 1x4 the 1x1 covers x = 1, so x = 2 (as near, and the next in x).
+        if (name.startsWith('a 1x1 on the middle')) expect([c.x, c.y]).toEqual([2, 0]);
+        // Painted: a filled dot in the edge colour of its face.
+        const fills: string[] = [];
+        const ctx = {
+          canvas: { width: 300, height: 300 },
+          fillStyle: '',
+          strokeStyle: '',
+          lineWidth: 1,
+          setTransform: () => undefined,
+          fillRect: () => undefined,
+          beginPath: () => undefined,
+          moveTo: () => undefined,
+          lineTo: () => undefined,
+          closePath: () => undefined,
+          stroke: () => undefined,
+          ellipse: () => undefined,
+          arc: () => undefined,
+          save: () => undefined,
+          restore: () => undefined,
+          clip: () => undefined,
+          setLineDash: () => undefined,
+          fill: () => fills.push(ctx.fillStyle),
+        };
+        paintIso(ctx as unknown as CanvasRenderingContext2D, cells, { canvas: '#ffffff' }, 10, 4);
+        const face = c.faces.find((f) => f.kind === c.dot)!;
+        expect(fills).toContain(face.edge);
+      }
+    });
+  }
+
+  it('the nearest case the old code got right: a weak brick on the top layer keeps its dot on its middle cell, rounded down', () => {
+    for (const [text, at] of [
+      ['layer 0\n3...\nlayer 1\n5555\n', [1, 0]],
+      ['layer 0\n...\n3..\nlayer 1\n55.\n55.\n', [0, 0]],
+    ] as const) {
+      const m = model(text);
+      for (const turn of [0, 1, 2, 3] as Turn[]) {
+        const { cells, weak } = listOf(m, turn);
+        const mine = dots(cells, weak[0]);
+        expect(mine.map((c) => [c.x, c.y, c.dot])).toEqual([[...at, 'top']]);
+      }
+    }
+  });
+
+  it('another form: "Show up to layer" that uncovers the brick moves the dot back to its middle top; a brick that is not weak has none', () => {
+    const m = model('layer 0\n3...\nlayer 1\n5555\nlayer 2\n3333\n');
+    const bricks = tileGreedy(m);
+    const flags = flagsOf(checkModel(m, bricks));
+    const cells = isoDisplayList(bricks, m, { turn: 0, maxLayer: 1 }, { flags });
+    expect(cells.filter((c) => c.dot !== null).map((c) => [c.x, c.y, c.z, c.dot])).toEqual([[1, 0, 1, 'top']]);
+    const plain = isoDisplayList(bricks, m, { turn: 0, maxLayer: 2 });
+    expect(plain.filter((c) => c.dot !== null)).toEqual([]);
   });
 });

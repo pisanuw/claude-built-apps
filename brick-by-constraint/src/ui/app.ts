@@ -207,6 +207,8 @@ interface Shown {
   readonly bricks: Brick[];
   readonly check: Check;
   readonly steps: StepsResult;
+  /** The step the Steps tab is on, kept while these bricks are shown (R3.1-2). */
+  step: number;
 }
 
 /** Each brick's flag for the views (AC-36), by its index. */
@@ -394,7 +396,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       tabs.panels.steps.replaceChildren(el('p', { class: 'steps-error', text: STATES.steps.error }), el('p', { class: 'actions' }, supportsButton()));
       return;
     }
-    stepsView = mountStepsView(shown.steps.steps, shown.model);
+    const at = shown;
+    stepsView = mountStepsView(at.steps.ok ? at.steps.steps : [], at.model, { start: at.step, onStep: (i) => (at.step = i) });
     tabs.panels.steps.replaceChildren(stepsView.element);
     stepsView.redraw();
   };
@@ -470,7 +473,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     clearResult();
     const check = checkModel(m, list);
     const flags = flagsOf(check);
-    shown = { model: m, bricks: list, check, steps: buildSteps(list) };
+    shown = { model: m, bricks: list, check, steps: buildSteps(list), step: 0 };
     const rows = partsList(list);
     view = mountLayerView(list, m, { flags });
     iso = mountIsoView(list, m, { flags });

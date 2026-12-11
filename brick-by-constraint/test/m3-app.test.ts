@@ -338,11 +338,88 @@ describe('AC-40, AC-42: the tabs and the Steps tab', () => {
     // Keys in a list box are the list's own.
     key(view.querySelector('select')!, 'ArrowRight');
     expect(text('.step-count')).toBe('Step 5 of 7');
-    // Another tab: the Steps view goes; back: it starts again at step 1.
+    // Another tab: the Steps view goes; back: it opens at the step the builder was on (R3.1-2).
     tab('Parts').click();
     expect(document.querySelector('.steps-view')).toBeNull();
     tab('Steps').click();
+    expect(text('.step-count')).toBe('Step 5 of 7');
+  });
+
+  it('R3.1-2: the step is kept across another tab and a flag\'s "Show"; new bricks start at step 1, and so does the first opening', async () => {
+    const app = mount();
+    sampleButton('Mushroom').click();
+    tab('Steps').click();
+    // The nearest case the old code got right: the first opening is step 1.
     expect(text('.step-count')).toBe('Step 1 of 7');
+    for (let i = 0; i < 4; i += 1) button('Next').click();
+    expect(text('.step-count')).toBe('Step 5 of 7');
+    tab('Parts').click();
+    tab('Steps').click();
+    expect(text('.step-count')).toBe('Step 5 of 7');
+    expect(text('.step-live')).toBe('Step 5 of 7: Layer 5. Add 1 x Brick 1 x 4 red, 1 x Brick 1 x 2 red, 2 x Brick 1 x 1 red, 2 x Brick 1 x 1 white.');
+    // Another form: a flag's "Show" takes the builder to the Layers tab; back to Steps, the same step.
+    (document.querySelector('.flag-list button') as HTMLButtonElement).click();
+    expect(tab('Layers').getAttribute('aria-selected')).toBe('true');
+    tab('Steps').click();
+    expect(text('.step-count')).toBe('Step 5 of 7');
+    // New bricks (another sample, or Make bricks again): step 1.
+    sampleButton('Pyramid').click();
+    expect(text('.step-count')).toBe('Step 1 of 4');
+    button('Next').click();
+    expect(text('.step-count')).toBe('Step 2 of 4');
+    button(MAKE_BRICKS).click();
+    await app.settled();
+    expect(text('.step-count')).toBe('Step 1 of 4');
+  });
+
+  it('R3.1-4: Previous or Next that disables itself while focused hands the focus to the other button, and the keys still work', () => {
+    mount();
+    sampleButton('Mushroom').click();
+    tab('Steps').click();
+    const view = document.querySelector('.steps-view') as HTMLElement;
+    // The nearest case: Next from step 1 stays enabled and keeps the focus.
+    button('Next').focus();
+    button('Next').click();
+    expect(text('.step-count')).toBe('Step 2 of 7');
+    expect(document.activeElement).toBe(button('Next'));
+    // Previous on step 2: it disables itself; the focus goes to Next, and Right still moves on.
+    button('Previous').focus();
+    button('Previous').click();
+    expect(text('.step-count')).toBe('Step 1 of 7');
+    expect(button('Previous').disabled).toBe(true);
+    expect(document.activeElement).toBe(button('Next'));
+    key(document.activeElement!, 'ArrowRight');
+    expect(text('.step-count')).toBe('Step 2 of 7');
+    // The other end: Next on step 6 hands the focus to Previous.
+    key(view, 'End');
+    key(view, 'ArrowLeft');
+    button('Next').focus();
+    button('Next').click();
+    expect(text('.step-count')).toBe('Step 7 of 7');
+    expect(document.activeElement).toBe(button('Previous'));
+    // Another form: a key that reaches the last step while Next has the focus does the same.
+    key(view, 'Home');
+    key(view, 'End');
+    button('Next').focus();
+    key(view, 'ArrowLeft');
+    key(document.activeElement!, 'End');
+    expect(document.activeElement).toBe(button('Previous'));
+  });
+
+  it('R3.1-4: with one step both buttons are disabled from the start, and a step list button keeps its focus', () => {
+    const app = mount();
+    type('layer 0\n11\n');
+    button(MAKE_BRICKS).click();
+    return app.settled().then(() => {
+      tab('Steps').click();
+      expect(text('.step-count')).toBe('Step 1 of 1');
+      expect([button('Previous').disabled, button('Next').disabled]).toEqual([true, true]);
+      // A step list click re-shows the step while the list's button has the focus: the focus stays there.
+      const item = document.querySelector('.step-list button') as HTMLButtonElement;
+      item.focus();
+      item.click();
+      expect(document.activeElement).toBe(item);
+    });
   });
 
   it('with a floating brick: no steps, the sentence and "Add supports"; the warning above the downloads; the parts list and downloads still work', () => {

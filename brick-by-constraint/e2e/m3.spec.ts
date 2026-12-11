@@ -218,9 +218,22 @@ test('AC-41: printed with the Steps tab open, every step follows the last with i
   await expect(page.locator('[role="tablist"]')).toBeHidden();
   await expect(page.locator('.steps-screen')).toBeHidden();
   await expect(page.locator('.side')).toBeHidden();
+  // No lone "Downloads" heading on paper (R3.1-3).
+  await expect(page.locator('.downloads-box h3')).toBeHidden();
   const shownButtons = await page.locator('main button').evaluateAll((bs) => bs.filter((b) => (b as HTMLElement).offsetParent !== null).length);
   expect(shownButtons).toBe(0);
   await page.emulateMedia({ media: 'screen' });
   await expect(page.locator('.print-steps')).toBeHidden();
   await expect(page.locator('.steps-screen')).toBeVisible();
+  await expect(page.locator('.downloads-box h3')).toBeVisible();
+});
+
+test('R3.1-3: printed with a floating model, the warning stays on paper and the "Downloads" heading does not', async ({ page }) => {
+  await page.goto('/');
+  await sample(page, 'Floating bit').click();
+  await tab(page, 'Steps').click();
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.locator('.fall-warning')).toBeVisible();
+  await expect(page.locator('.downloads-box h3')).toBeHidden();
+  await expect(page.locator('.downloads')).toBeHidden();
 });

@@ -62,7 +62,7 @@
   hw-theme-toggle { display: none !important; }
   #signin { display: none !important; }
   /* The controls are hidden in print (AC-41). */
-  main button, main input, main select, main textarea, [role="tablist"], .layer-controls, .iso-controls, .step-iso-controls, .step-nav, .downloads { display: none !important; }
+  main button, main input, main select, main textarea, [role="tablist"], .layer-controls, .iso-controls, .step-iso-controls, .step-nav, .downloads, .downloads-box h3 { display: none !important; }
   /* With the Steps tab open, print is the list of every step (AC-41). */
   .result[data-tab="steps"] .steps-screen, .result[data-tab="steps"] .checks { display: none !important; }
   main:has(.result[data-tab="steps"]) .side, main:has(.result[data-tab="steps"]) .promise { display: none !important; }
