@@ -194,6 +194,9 @@ describe('AC-33: My bots', () => {
     await su(`insert into ${SCHEMA}.matches (round_id, ladder_id, a_version_id, b_version_id, map_id, seed, a_side_first, winner, ticks) values ($1, $2, $3, $4, 'open-field', 1, true, 'a', 10)`, [round, HUMAN_LADDER, s.value.version.id, house]);
     // B cannot rename or delete it (no row is reached).
     expect(await storeFor(B).renameBot(s.value.bot.id, 'Mine')).toEqual({ ok: false, message: 'Not found' });
+    // Its page knows whose it is: its owner reads its name, anyone else nothing (bots_own).
+    expect(await a.ownBotName(s.value.bot.id)).toEqual({ ok: true, value: 'Kept' });
+    expect(await storeFor(B).ownBotName(s.value.bot.id)).toEqual({ ok: true, value: null });
     expect(await storeFor(B).deleteBot(s.value.bot.id)).toEqual({ ok: false, message: 'Not found' });
     expect(await a.deleteBot(s.value.bot.id)).toEqual({ ok: true, value: undefined });
     for (const t of ['bots', 'bot_versions', 'entries', 'matches']) {

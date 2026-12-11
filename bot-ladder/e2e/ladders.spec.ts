@@ -183,7 +183,10 @@ test('AC-94 with AC-72: an admin renames a bot; its owner cannot put a name back
     await a.goto('/admin');
     const human = a.locator('.admin-ladder', { hasText: 'Human bots' });
     await human.locator('.show-entries').click();
-    await human.locator('tr', { hasText: 'Rude bot' }).locator('button[data-kind="bot_name"]').click();
+    const row = human.locator('tr', { hasText: 'Rude bot' });
+    await row.getByRole('button', { name: 'Remove name (admin): Rude bot' }).click();
+    // The question is asked in the page, not in a dialog (in-app browsers answer confirm() "no" at once).
+    await row.getByRole('button', { name: 'Remove name: Rude bot' }).click();
     await expect(a.locator('#admin-locks')).toContainText('The bot name now "Renamed bot"');
 
     const b = bob.page;
@@ -231,7 +234,7 @@ test('AC-72: a person who is not an admin sees "Not found" at /admin; an admin\'
   }
 });
 
-test('AC-72 by clicks (Manager\'s re-check at 9608ea4, probe 1): from the ladder to a withdrawn bot whose replays are gone, and "Rename bot" on its page', async ({ browser, baseURL }) => {
+test('AC-72 by clicks (Manager\'s re-check at 9608ea4, probe 1): from the ladder to a withdrawn bot whose replays are gone, and "Remove name (admin)" on its page', async ({ browser, baseURL }) => {
   await asUser(BOB.id, `insert into ${S}.players (handle) values ('Bob') on conflict do nothing`);
   const [{ id: bot }] = await asUser<{ id: string }>(BOB.id, `insert into ${S}.bots (name) values ('Quiet bot') returning id`);
   const [{ id: version }] = await asUser<{ id: string }>(BOB.id, `insert into ${S}.bot_versions (bot_id, source) values ($1, 'function onTick(view, api) { /* quiet */ }') returning id`, [bot]);
@@ -254,10 +257,41 @@ test('AC-72 by clicks (Manager\'s re-check at 9608ea4, probe 1): from the ladder
     await expect(rows.filter({ hasText: 'This replay is no longer kept.' })).toHaveCount(1);
     await rows.filter({ hasText: 'This replay was too large to keep' }).locator('a.bot-link', { hasText: 'Rude later name' }).click();
     await expect(a.locator('#bot-heading')).toHaveText('Rude later name');
-    await a.locator('#bot-admin-name', { hasText: 'Rename bot' }).click();
+    await a.locator('#bot-admin-name', { hasText: 'Remove name (admin)' }).click();
+    await expect(a.locator('#bot-admin .ask-question')).toHaveText('Remove the name "Rude later name"? It becomes "Renamed bot" and its owner cannot choose another until you allow a new one.');
+    await expect(a.locator('#bot-admin .ask-question')).toBeFocused();
+    await a.keyboard.press('Escape');
+    await expect(a.locator('#bot-admin .ask')).toHaveCount(0);
+    await expect(a.locator('#bot-admin-name')).toBeFocused();
+    await expect(a.locator('#bot-heading')).toHaveText('Rude later name');
+    await a.locator('#bot-admin-name').click();
+    await a.locator('#bot-admin .ask-yes').click();
     await expect(a.locator('#bot-heading')).toHaveText('Renamed bot');
     await expect(a.locator('#bot-admin-name')).toHaveText('Allow a new one');
-    expect(admin.dialogs).toEqual(['confirm: Rename "Rude later name" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.']);
+    expect(admin.dialogs).toEqual([]);
+  } finally {
+    await admin.context.close();
+  }
+});
+
+test('A bot\'s own page (2026-12-11): its owner, an admin too, renames it there with a field and Rename; the admin\'s removal is not offered on their own bot', async ({ browser, baseURL }) => {
+  await asUser(ADMIN.id, `insert into ${S}.players (handle) values ('Admin') on conflict do nothing`);
+  const [{ id: bot }] = await asUser<{ id: string }>(ADMIN.id, `insert into ${S}.bots (name) values ('Admins own') returning id`);
+  const [{ id: version }] = await asUser<{ id: string }>(ADMIN.id, `insert into ${S}.bot_versions (bot_id, source) values ($1, 'function onTick(view, api) { /* own */ }') returning id`, [bot]);
+  await asUser(ADMIN.id, `select ${S}.enter_ladder($1, $2, null)`, [HUMAN, version]);
+  await round(HUMAN, [{ a: V.rusher, b: version, map: 'open-field', replay: null }]);
+  const admin = await personPage(browser, baseURL, ADMIN);
+  try {
+    const a = admin.page;
+    await a.goto(`/#/bot/${HUMAN}/${bot}`);
+    await expect(a.getByLabel('New name for Admins own', { exact: true })).toHaveValue('Admins own');
+    await a.getByLabel('New name for Admins own', { exact: true }).fill('Admins better');
+    await a.getByRole('button', { name: 'Rename: Admins own' }).click();
+    await expect(a.locator('#bot-heading')).toHaveText('Admins better');
+    await expect(a.locator('#bot-rename-status')).toHaveText('Renamed to Admins better.');
+    await expect(a.locator('#bot-admin-name')).toHaveCount(0);
+    expect(admin.dialogs).toEqual([]);
+    expect(await su(`select count(*)::int as n from ${S}.moderation_locks where bot_id = $1`, [bot])).toEqual([{ n: 0 }]);
   } finally {
     await admin.context.close();
   }

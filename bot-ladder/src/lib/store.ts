@@ -141,6 +141,11 @@ export interface BotStore {
   saveNewBot(name: string, source: string): Promise<Outcome<{ bot: { id: string; name: string }; version: VersionInfo }>>;
   /** Adds a version, or answers NO_CHANGES when the source is the newest version's (AC-31). */
   saveVersion(botId: string, source: string): Promise<Outcome<VersionInfo | 'unchanged'>>;
+  /**
+   * The bot's name when it is this person's own, else null: the bots table's row level security (bots_own) gives a
+   * person their own rows only, so the row comes back for its owner and for nobody else, an admin included.
+   */
+  ownBotName(botId: string): Promise<Outcome<string | null>>;
   renameBot(botId: string, name: string): Promise<Outcome<string>>;
   setShareSource(botId: string, on: boolean): Promise<Outcome<boolean>>;
   deleteBot(botId: string): Promise<Outcome<void>>;
@@ -258,6 +263,11 @@ export function supabaseStore(client: StoreClient, userId: string): BotStore {
       if (!last.ok) return fail(last.message);
       if (last.value && last.value.source_sha256 === sha256(source)) return ok('unchanged' as const);
       return insertVersion(botId, source);
+    },
+
+    async ownBotName(botId) {
+      const r = await run<{ name: string }[]>(client.from('bots').select('name').eq('id', botId), 'bots');
+      return r.ok ? ok(r.value?.[0]?.name ?? null) : fail(r.message);
     },
 
     async renameBot(botId, name) {

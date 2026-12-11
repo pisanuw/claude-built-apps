@@ -704,6 +704,10 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       const ctx: PageCtx = {
         ladder: deps.ladder ?? null,
         person,
+        bots: person ? store : null,
+        renamedBot: (id, name) => {
+          if (openBot?.id === id) renamedOpenBot(name);
+        },
         live: () => gen === pageGen && asked === epoch,
         viewer: { readToken: deps.readToken, raf: deps.raf, cancelRaf: deps.cancelRaf },
         ownViewer: (v) => {
@@ -760,19 +764,22 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
             keepDraft();
             showEditing();
           },
-          renamedOpenBot: (name) => {
-            if (!openBot) return;
-            openBot = { id: openBot.id, name };
-            botName.value = name;
-            keepDraft();
-            showEditing();
-          },
+          renamedOpenBot,
         });
       return;
     }
     other.hidden = true;
     other.replaceChildren();
     home.hidden = false;
+  }
+
+  /** The editor's bot was renamed (on My bots or on its page): its name field and draft follow. */
+  function renamedOpenBot(name: string): void {
+    if (!openBot) return;
+    openBot = { id: openBot.id, name };
+    botName.value = name;
+    keepDraft();
+    showEditing();
   }
 
   type PageDeps = PageCtx & { confirm: (t: string) => boolean; go: (hash: string) => void; hub: Hub | null; later?: (f: () => void, ms: number) => void; download: (name: string, text: string, type?: string) => void };
