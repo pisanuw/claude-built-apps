@@ -2,15 +2,23 @@
  * The layer view (AC-12): a canvas that draws one layer seen from above, north
  * at the top, each brick a filled rectangle in its colour with a clear outline
  * and its studs, and the layer below dimmed. A pure draw list is what the unit
- * tests check; `paint` turns it into canvas calls with the theme's colours,
- * which it reads from the CSS tokens and reads again on `hw-themechange` and
- * on the way into and out of print.
+ * tests check; `paint` turns it into canvas calls. The theme's colours come
+ * from the CSS tokens, read again on `hw-themechange` and on the way into and
+ * out of print; the colour of each brick's outline, studs and flag marks is
+ * `edgeColour` of its fill (AC-82), carried in the draw list. From M3 a
+ * checked tiling's flags are drawn too (AC-36): a floating brick has a red
+ * hatch, a hung brick a dashed outline and a weak join a dot. The steps' layer
+ * drawing (AC-40) is a draw list of the same shape (`stepDrawList`).
  */
 import { kindOfBrick, type Brick } from '../core/tiling';
 import { colour } from '../core/palette';
 import { formatCount } from '../core/model';
+import type { Step } from '../core/steps';
+import { edgeColour, FLAG_RED, mix, type ThemeColours } from './contrast';
 import { el } from './dom';
 import { STATES } from './states';
+
+export type { ThemeColours } from './contrast';
 
 export interface Dims {
   readonly w: number;
@@ -26,13 +34,28 @@ export interface Rect {
   readonly h: number;
 }
 
+/** A flag on a checked brick (AC-36). */
+export type Flag = 'floating' | 'hung' | 'weak';
+
+/** How a step drawing shows a brick (AC-40): as usual, placed in an earlier step (light), or new in this step (bold, numbered). */
+export type BrickStyle = 'normal' | 'placed' | 'new';
+
 export interface BrickItem extends Rect {
   readonly kind: string;
-  /** The brick's colour index (1 to 16) and its fill. */
+  /** The brick's colour index (1 to 16) and the fill it is drawn with (its palette colour, or a light mix of it). */
   readonly colour: number;
   readonly fill: string;
+  /** The colour of its outline, studs and flag marks: `edgeColour(fill)` (AC-82). */
+  readonly edge: string;
   /** One stud per cell, at the cell's centre, in cell units. */
   readonly studs: readonly { readonly x: number; readonly y: number }[];
+  /** Its flag, or null. */
+  readonly flag: Flag | null;
+  /** A weak join's dot, at the brick's centre, in cell units. */
+  readonly dot: { readonly x: number; readonly y: number } | null;
+  readonly style: BrickStyle;
+  /** Its place in the step, 1 to n, for a new brick of a step drawing. */
+  readonly number: number | null;
 }
 
 export interface DrawList {
@@ -47,27 +70,77 @@ export interface DrawList {
   readonly bricks: readonly BrickItem[];
 }
 
+/** The light tokens, for a draw list made without a theme (tests; the page always passes its own). */
+export const LIGHT_THEME: ThemeColours = { canvas: '#ffffff', outline: '#1b1d21', below: '#7a828f' };
+
+/** How far a placed brick's fill is mixed toward the canvas in a step drawing. */
+export const PLACED_MIX = 0.6;
+
+function belowCells(b: Brick, dims: Dims, out: Rect[]): void {
+  for (let y = b.y; y < b.y + b.d; y += 1) for (let x = b.x; x < b.x + b.w; x += 1) out.push({ x, y: dims.d - 1 - y, w: 1, h: 1 });
+}
+
+function item(b: Brick, dims: Dims, theme: ThemeColours, flag: Flag | null, style: BrickStyle, number: number | null): BrickItem {
+  const top = dims.d - (b.y + b.d);
+  const studs: { x: number; y: number }[] = [];
+  for (let r = 0; r < b.d; r += 1) for (let c = 0; c < b.w; c += 1) studs.push({ x: b.x + c + 0.5, y: top + r + 0.5 });
+  const own = colour(b.c).hex;
+  const fill = style === 'placed' ? mix(own, theme.canvas, PLACED_MIX) : own;
+  return {
+    x: b.x,
+    y: top,
+    w: b.w,
+    h: b.d,
+    kind: kindOfBrick(b)?.name ?? '?',
+    colour: b.c,
+    fill,
+    edge: edgeColour(fill, theme),
+    studs,
+    flag,
+    dot: flag === 'weak' ? { x: b.x + b.w / 2, y: top + b.d / 2 } : null,
+    style,
+    number,
+  };
+}
+
+export interface LayerListOptions {
+  /** The theme's colours; default the light tokens. */
+  readonly theme?: ThemeColours;
+  /** Each brick's flag, by its index in the list given (AC-36). */
+  readonly flags?: readonly (Flag | null)[];
+}
+
 /** Cell (x, y) of the model is drawn at row D - 1 - y: the north row at the top. */
-export function layerDrawList(bricks: readonly Brick[], dims: Dims, layer: number): DrawList {
+export function layerDrawList(bricks: readonly Brick[], dims: Dims, layer: number, opts: LayerListOptions = {}): DrawList {
+  const theme = opts.theme ?? LIGHT_THEME;
   const below: Rect[] = [];
   const items: BrickItem[] = [];
-  for (const b of bricks) {
-    if (b.z === layer - 1) {
-      for (let y = b.y; y < b.y + b.d; y += 1) for (let x = b.x; x < b.x + b.w; x += 1) below.push({ x, y: dims.d - 1 - y, w: 1, h: 1 });
-    } else if (b.z === layer) {
-      const top = dims.d - (b.y + b.d);
-      const studs: { x: number; y: number }[] = [];
-      for (let r = 0; r < b.d; r += 1) for (let c = 0; c < b.w; c += 1) studs.push({ x: b.x + c + 0.5, y: top + r + 0.5 });
-      items.push({ x: b.x, y: top, w: b.w, h: b.d, kind: kindOfBrick(b)?.name ?? '?', colour: b.c, fill: colour(b.c).hex, studs });
-    }
-  }
+  bricks.forEach((b, i) => {
+    if (b.z === layer - 1) belowCells(b, dims, below);
+    else if (b.z === layer) items.push(item(b, dims, theme, opts.flags?.[i] ?? null, 'normal', null));
+  });
   return { width: dims.w, height: dims.d, layer, below, bricks: items };
 }
 
-export interface ThemeColours {
-  readonly canvas: string;
-  readonly outline: string;
-  readonly below: string;
+/**
+ * The layer drawing of step `index` (AC-40): the step's layer, its new bricks
+ * bold and numbered 1 to n in placement order, the bricks of that layer
+ * placed in earlier steps light, and the bricks placed so far in the layer
+ * below dimmed.
+ */
+export function stepDrawList(steps: readonly Step[], index: number, dims: Dims, theme: ThemeColours = LIGHT_THEME): DrawList {
+  const step = steps[index];
+  const layer = step.layer;
+  const below: Rect[] = [];
+  const items: BrickItem[] = [];
+  for (let k = 0; k < index; k += 1) {
+    for (const b of steps[k].bricks) {
+      if (b.z === layer - 1) belowCells(b, dims, below);
+      else if (b.z === layer) items.push(item(b, dims, theme, null, 'placed', null));
+    }
+  }
+  step.bricks.forEach((b, n) => items.push(item(b, dims, theme, null, 'new', n + 1)));
+  return { width: dims.w, height: dims.d, layer, below, bricks: items };
 }
 
 export const TOKENS = { canvas: '--canvas-bg', outline: '--brick-outline', below: '--layer-below' } as const;
@@ -79,6 +152,31 @@ export function readThemeColours(doc: Document = document): ThemeColours {
   return { canvas: get(TOKENS.canvas, '#ffffff'), outline: get(TOKENS.outline, '#1f2937'), below: get(TOKENS.below, '#7c8592') };
 }
 
+/** The lines of a floating brick's hatch (AC-36): two-tone, `edge` outside (on the fill) and `FLAG_RED` inside. */
+export const HATCH = { outer: 3, inner: 1.25, spacing: 0.5 } as const;
+
+/** Draws a two-tone diagonal hatch over the rectangle (x, y, w, h) in pixels. */
+export function hatch(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, step: number, edge: string, red: string): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  for (const [width, ink] of [
+    [HATCH.outer, edge],
+    [HATCH.inner, red],
+  ] as const) {
+    ctx.lineWidth = width;
+    ctx.strokeStyle = ink;
+    for (let s = -h; s < w; s += step) {
+      ctx.beginPath();
+      ctx.moveTo(x + s, y + h);
+      ctx.lineTo(x + s + h, y);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 /** The canvas calls for a draw list; `cell` is the size of a cell in pixels and `pad` the margin. */
 export function paint(ctx: CanvasRenderingContext2D, list: DrawList, colours: ThemeColours, cell: number, pad: number): void {
   const { canvas } = ctx;
@@ -88,25 +186,48 @@ export function paint(ctx: CanvasRenderingContext2D, list: DrawList, colours: Th
   const px = (v: number) => pad + v * cell;
   ctx.fillStyle = colours.below;
   for (const r of list.below) ctx.fillRect(px(r.x) + 1, px(r.y) + 1, cell - 2, cell - 2);
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = colours.outline;
   for (const b of list.bricks) {
+    const x = px(b.x);
+    const y = px(b.y);
+    const w = b.w * cell;
+    const h = b.h * cell;
     ctx.fillStyle = b.fill;
-    ctx.fillRect(px(b.x), px(b.y), b.w * cell, b.h * cell);
-    ctx.strokeRect(px(b.x) + 1, px(b.y) + 1, b.w * cell - 2, b.h * cell - 2);
+    ctx.fillRect(x, y, w, h);
+    if (b.flag === 'floating') hatch(ctx, x, y, w, h, Math.max(4, cell * HATCH.spacing), b.edge, FLAG_RED);
+    // The outline, inside the brick so it touches only its fill: 2 px, 4 px for a step's new brick, dashed for a hung one.
+    const lw = b.style === 'new' ? 4 : 2;
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = b.edge;
+    if (b.flag === 'hung') ctx.setLineDash?.([Math.max(3, cell * 0.3), Math.max(2, cell * 0.2)]);
+    ctx.strokeRect(x + lw / 2, y + lw / 2, w - lw, h - lw);
+    if (b.flag === 'hung') ctx.setLineDash?.([]);
     ctx.lineWidth = 1;
     for (const s of b.studs) {
       ctx.beginPath();
       ctx.arc(px(s.x), px(s.y), cell * 0.3, 0, 2 * Math.PI);
       ctx.stroke();
     }
-    ctx.lineWidth = 2;
+    if (b.dot) {
+      ctx.fillStyle = b.edge;
+      ctx.beginPath();
+      ctx.arc(px(b.dot.x), px(b.dot.y), Math.max(2, cell * 0.2), 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    if (b.number !== null) {
+      ctx.fillStyle = b.edge;
+      ctx.font = `bold ${Math.max(9, Math.round(cell * 0.55))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(b.number), x + w / 2, y + h / 2);
+    }
   }
 }
 
 export interface LayerViewOptions {
   /** The width the canvas may take, in CSS pixels; default the container's, else 480. */
   readonly maxWidth?: number;
+  /** Each brick's flag, by its index (AC-36). */
+  readonly flags?: readonly (Flag | null)[];
 }
 
 export interface LayerView {
@@ -115,6 +236,8 @@ export interface LayerView {
   layer(): number;
   setLayer(layer: number): void;
   redraw(): void;
+  /** Focuses the canvas (a flag's "Show", AC-36). */
+  focus(): void;
   destroy(): void;
 }
 
@@ -162,7 +285,8 @@ export function mountLayerView(bricks: readonly Brick[], dims: Dims, opts: Layer
       return;
     }
     failed.hidden = true;
-    paint(ctx, layerDrawList(bricks, dims, current), readThemeColours(doc), cell, pad);
+    const theme = readThemeColours(doc);
+    paint(ctx, layerDrawList(bricks, dims, current, { theme, flags: opts.flags }), theme, cell, pad);
   };
 
   const show = (layer: number): void => {
@@ -199,6 +323,7 @@ export function mountLayerView(bricks: readonly Brick[], dims: Dims, opts: Layer
     layer: () => current,
     setLayer: show,
     redraw: draw,
+    focus: () => canvas.focus(),
     destroy: () => {
       doc.removeEventListener('hw-themechange', onTheme);
       print?.removeEventListener?.('change', onTheme);

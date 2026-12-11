@@ -21,6 +21,8 @@
   --canvas-bg: #ffffff;
   --brick-outline: #1b1d21;
   --layer-below: #7a828f;
+  /* A floating brick's hatch (AC-36): the same in both themes, and src/ui/contrast.ts FLAG_RED. */
+  --flag-red: #e00000;
 }
 @media screen {
   :root[data-theme="dark"] {
@@ -59,6 +61,18 @@
 @media print {
   hw-theme-toggle { display: none !important; }
   #signin { display: none !important; }
+  /* The controls are hidden in print (AC-41). */
+  main button, main input, main select, main textarea, [role="tablist"], .layer-controls, .iso-controls, .step-iso-controls, .step-nav, .downloads { display: none !important; }
+  /* With the Steps tab open, print is the list of every step (AC-41). */
+  .result[data-tab="steps"] .steps-screen, .result[data-tab="steps"] .checks { display: none !important; }
+  main:has(.result[data-tab="steps"]) .side, main:has(.result[data-tab="steps"]) .promise { display: none !important; }
+  main:has(.result[data-tab="steps"]) .workspace { display: block; }
+  .print-steps { display: block !important; }
+  .print-step { break-inside: avoid; }
+  .print-step.new-layer { break-before: page; }
+}
+@media screen {
+  .print-steps { display: none; }
 }
 
 /* Keep body a block: the deploy adds the footer after #app. */
@@ -154,8 +168,43 @@ main input[type="number"] { width: 5.5rem; }
 .size-field { display: flex; align-items: center; gap: 0.4rem; }
 .editor-live { min-height: 1.5em; }
 
-/* The isometric view (AC-30). */
-.iso-view { display: grid; gap: 0.5rem; }
-.iso-canvas { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 4px; justify-self: start; }
-.iso-desc { margin: 0; }
-.iso-controls label { margin: 0; }
+/* The isometric view (AC-30), and its copy in the Steps tab (AC-40). */
+.iso-view, .step-iso-view { display: grid; gap: 0.5rem; }
+.iso-canvas, .step-iso-canvas, .step-canvas { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 4px; justify-self: start; }
+.iso-desc, .step-iso-desc { margin: 0; }
+.iso-controls label, .step-iso-controls label { margin: 0; }
+.step-iso-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+
+/* The result's tabs (section 4, screen 1). */
+.tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; border-bottom: 1px solid var(--border); margin: 1rem 0 0.75rem; }
+main button.tab { border-radius: 6px 6px 0 0; border-bottom-width: 0; }
+main button.tab[aria-selected="true"] { border: 3px solid var(--text); border-bottom-width: 0; font-weight: 700; padding: calc(0.4rem - 2px) calc(0.9rem - 2px) 0.4rem; }
+.tab-panel { display: grid; gap: 0.5rem; }
+.tab-panel[hidden] { display: none; }
+.panel-empty { color: var(--muted); }
+
+/* The summary card (AC-44) and the flagged bricks (AC-36). */
+.summary-card { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+.summary-card .verdict { font-size: 1.15rem; margin: 0.25rem 0; }
+.numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.25rem 1rem; margin: 0.5rem 0; }
+.numbers dt { color: var(--muted); font-size: 0.9rem; }
+.numbers dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.what-this-checks summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.flag-legend, .flag-list { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.4rem; }
+.flag-legend li, .flag-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.legend-icon { display: inline-block; width: 1.5rem; height: 1rem; border: 2px solid var(--text); border-radius: 2px; background: var(--surface); }
+.legend-floating { background: repeating-linear-gradient(135deg, var(--text) 0 3px, var(--flag-red) 3px 5px, var(--surface) 5px 9px); }
+.legend-hung { border-style: dashed; }
+.legend-weak { background: radial-gradient(circle, var(--text) 0 3px, var(--surface) 4px); }
+.fall-warning { color: var(--error); font-weight: 600; }
+
+/* The Steps tab (AC-40). */
+.steps-view, .steps-screen { display: grid; gap: 0.5rem; }
+.steps-screen p, .steps-screen h3, .steps-screen h4 { margin: 0; }
+.step-count { font-size: 1.1rem; }
+.step-list { max-height: 16rem; overflow: auto; margin: 0; padding: 0 0 0 0.25rem; list-style: none; display: grid; gap: 0.25rem; }
+main button.step-item[aria-current="step"] { border: 3px solid var(--text); font-weight: 700; padding: calc(0.4rem - 2px) calc(0.9rem - 2px); }
+.steps-error { color: var(--error); }
+.print-step h3 { margin: 0.5rem 0 0.25rem; }
+.print-step p { margin: 0.25rem 0; }
+.print-drawing { max-width: 100%; height: auto; }

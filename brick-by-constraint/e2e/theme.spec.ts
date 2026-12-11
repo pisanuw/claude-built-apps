@@ -45,6 +45,7 @@ test('with storage blocked the page works and the switch still switches it', asy
   expect(await theme(page)).toBe('dark');
   await page.getByRole('button', { name: 'Arch', exact: true }).click();
   await page.getByRole('button', { name: 'Make bricks', exact: true }).click();
+  await page.getByRole('tab', { name: 'Parts', exact: true }).click();
   await expect(page.locator('table.parts')).toBeVisible();
   expect(errors).toEqual([]);
 });

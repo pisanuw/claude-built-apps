@@ -39,7 +39,7 @@ import { pngHeader, voxBytes } from './vox-writer';
 
 function fakeCtx(canvas: HTMLCanvasElement) {
   const noop = () => undefined;
-  return { canvas, fillStyle: '', strokeStyle: '', lineWidth: 1, setTransform: noop, fillRect: noop, strokeRect: noop, beginPath: noop, moveTo: noop, lineTo: noop, closePath: noop, fill: noop, stroke: noop, ellipse: noop, arc: noop };
+  return { canvas, fillStyle: '', strokeStyle: '', lineWidth: 1, setTransform: noop, fillRect: noop, strokeRect: noop, beginPath: noop, moveTo: noop, lineTo: noop, closePath: noop, fill: noop, stroke: noop, ellipse: noop, arc: noop, save: noop, restore: noop, rect: noop, clip: noop, setLineDash: noop, fillText: noop };
 }
 
 /** A Storage over a Map. */
@@ -142,7 +142,7 @@ describe('AC-81: a sample is one click', () => {
     expect(textBox().value).toBe(sampleNamed('Arch')!.text);
     expect(text('#model-status')).toBe('8 wide, 2 deep, 6 layers, 64 cells');
     expect(app.state().bricks).toEqual(tileGreedy(model('Arch')));
-    expect(text('#results-status')).toBe('Arch: made 10 bricks.');
+    expect(text('#results-status')).toBe('Arch: made 10 bricks. Holds together.');
     expect(document.getElementById('results-status')!.getAttribute('role')).toBe('status');
     expect(document.querySelector('.layer-view canvas')).not.toBeNull();
     expect(document.querySelectorAll('table.parts tbody tr').length).toBeGreaterThan(0);
@@ -155,7 +155,7 @@ describe('AC-81: a sample is one click', () => {
     sampleButton('Pyramid').click();
     expect(document.activeElement).toBe(sampleButton('Pyramid'));
     expect(pressed()).toEqual(['Pyramid']);
-    expect(text('#results-status')).toBe('Pyramid: made 10 bricks.');
+    expect(text('#results-status')).toBe('Pyramid: made 10 bricks. Holds together.');
   });
 
   it('every sample, picked after another, replaces the bricks with its own and never leaves the old ones', () => {
@@ -192,7 +192,7 @@ describe('AC-81: a sample is one click', () => {
     type('layer 0\n1111\n');
     button(MAKE_BRICKS).click();
     await app.settled();
-    expect(text('#results-status')).toBe('Made 1 brick.');
+    expect(text('#results-status')).toBe('Made 1 brick. Holds together.');
     expect(scrolls).toEqual([{ behavior: 'auto', block: 'start' }]);
     expect(tracked).toEqual([['model_made', { source: 'drawn' }]]);
   });
@@ -256,13 +256,13 @@ describe('AC-81: a sample is one click', () => {
     button(UNDO).click();
     expect(app.page()).toBe(before);
     expect(textBox().value).toBe('layer 0\n11\n');
-    expect(text('#results-status')).toBe('Made 1 brick.');
+    expect(text('#results-status')).toBe('Made 1 brick. Holds together.');
     expect(pressed()).toEqual([]);
     button(REDO).click();
     expect(app.state().name).toBe('Mushroom');
     expect(brickText(app.state().bricks!)).toBe(brickText(tileGreedy(model('Mushroom'))));
     expect(pressed()).toEqual(['Mushroom']);
-    expect(text('#results-status')).toBe('Mushroom: made 14 bricks.');
+    expect(text('#results-status')).toBe('Mushroom: made 14 bricks. Holds, with notes.');
   });
 
   it('a tiler that fails on a pick shows the error, with the sample loaded and no bricks', () => {
@@ -654,7 +654,7 @@ describe('AC-29: the draft on the page', () => {
     expect(brickText(app.state().bricks!)).toBe(brickText(bricks!));
     expect(app.state().name).toBe('Mushroom');
     expect(pressed()).toEqual(['Mushroom']);
-    expect(text('#results-status')).toBe('Mushroom: made 14 bricks.');
+    expect(text('#results-status')).toBe('Mushroom: made 14 bricks. Holds, with notes.');
     expect(button(UNDO).disabled).toBe(true);
     // A model without bricks comes back without bricks.
     type('layer 0\n1\n');
@@ -745,7 +745,10 @@ describe('AC-30 and R1.1-1: the result', () => {
   it('shows the 3D view with its description under the layer view', () => {
     mount();
     sampleButton('Pyramid').click();
-    expect([...document.querySelectorAll('#result h3')].map((h) => h.textContent)).toEqual(['Layers', '3D', 'Parts list', 'Downloads']);
+    // From M3 the result is four tabs (D-31, D-38), the flagged bricks and the downloads.
+    expect([...document.querySelectorAll('#result [role="tab"]')].map((h) => h.textContent)).toEqual(['Layers', '3D', 'Steps', 'Parts']);
+    expect([...document.querySelectorAll('#result h3')].map((h) => h.textContent)).toEqual(['Flagged bricks', 'Downloads']);
+    expect(document.querySelector('#panel-3d .iso-view')).not.toBeNull();
     expect(text('.iso-desc')).toBe('8 wide, 8 deep, 4 layers, 10 bricks');
     expect(document.querySelector('.iso-canvas')?.getAttribute('aria-label')).toBe('The model in 3D, seen from the south-west');
   });

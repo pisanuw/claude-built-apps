@@ -41,12 +41,12 @@ test('AC-11: a visitor picks a sample, makes bricks within 5 seconds, reads the 
   await expect(page.locator('#layer-text')).toHaveValue(fs.readFileSync('src/samples/pyramid.txt', 'utf8'));
   await expect(page.locator('#model-status')).toHaveText('8 wide, 8 deep, 4 layers, 120 cells');
   // From M2 the pick makes the bricks (AC-81); "Make bricks" makes them again.
-  await expect(page.locator('#results-status')).toHaveText('Pyramid: made 10 bricks.');
+  await expect(page.locator('#results-status')).toHaveText('Pyramid: made 10 bricks. Holds together.');
   const started = Date.now();
   await make(page).click();
-  await expect(page.locator('#results-status')).toHaveText('Made 10 bricks.', { timeout: 5000 });
+  await expect(page.locator('#results-status')).toHaveText('Made 10 bricks. Holds together.', { timeout: 5000 });
   expect(Date.now() - started).toBeLessThan(5000);
-  await expect(page.locator('#results-status')).toHaveText('Made 10 bricks.');
+  await expect(page.locator('#results-status')).toHaveText('Made 10 bricks. Holds together.');
   await expect(page.getByRole('img', { name: /^Layer 1 of 4/ })).toBeVisible();
   await expect(page.locator('table.parts tbody tr')).toHaveCount(4);
 
@@ -104,6 +104,7 @@ test('AC-13: an error keeps the model and the typed text; typing clears the bric
   await page.goto('/');
   await page.getByRole('button', { name: 'Arch', exact: true }).click();
   await make(page).click();
+  await page.getByRole('tab', { name: 'Parts', exact: true }).click();
   await expect(page.locator('table.parts')).toBeVisible();
   // Typing clears the result.
   await page.locator('#layer-text').press('End');
@@ -114,9 +115,10 @@ test('AC-13: an error keeps the model and the typed text; typing clears the bric
   await expect(page.locator('#results-status')).toHaveText('No bricks yet. Press Make bricks.');
   // Bricks again, then another sample replaces them with its own (AC-81 amends AC-13's sample clause from M2).
   await make(page).click();
+  await page.getByRole('tab', { name: 'Parts', exact: true }).click();
   await expect(page.locator('table.parts')).toBeVisible();
   await page.getByRole('button', { name: 'Mushroom', exact: true }).click();
-  await expect(page.locator('#results-status')).toHaveText('Mushroom: made 14 bricks.');
+  await expect(page.locator('#results-status')).toHaveText('Mushroom: made 14 bricks. Holds, with notes.');
   await expect(page.locator('table.parts tfoot td')).toHaveText('14');
   await expect(page.locator('.layer-line')).toHaveText(/^Layer 1 of 5: /);
   // An error: the line number, the sentence, "Your current model is unchanged.", and the box keeps what was typed.
@@ -139,6 +141,7 @@ for (const width of [375, 1280]) {
     await page.goto('/');
     await page.getByRole('button', { name: 'Pyramid', exact: true }).click();
     await make(page).click();
+    await page.getByRole('tab', { name: 'Parts', exact: true }).click();
     await expect(page.locator('table.parts')).toBeVisible();
     const footer = page.locator('site-footer');
     await expect(footer).toHaveCount(1);

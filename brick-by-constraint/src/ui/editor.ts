@@ -219,6 +219,8 @@ export function mountEditor(opts: EditorOptions): EditorHandle {
   const use = (x: number, y: number, continues: boolean): void => {
     const next = applyTool(grid, tool, x, y, layer, Number(colourSelect.value), continues);
     if (opts.onEdit(next, continues)) say(cellText(grid, x, y, layer));
+    // A refused press or move ends the drag, so a later move cannot join a step that was never made (R2.1-1).
+    else painting = null;
   };
 
   const cellFromEvent = (e: PointerEvent): { x: number; y: number } | null => {
