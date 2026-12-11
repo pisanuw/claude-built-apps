@@ -8,13 +8,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import { parseLayerText } from '../src/core/layer-text';
-import { cellAt, type Model } from '../src/core/model';
+import { cellAt, emptyModel, filledCount, type Model } from '../src/core/model';
 import { checkModel } from '../src/core/stability';
 import { tileGreedy } from '../src/core/tiling';
 import { flagsOf } from '../src/ui/app';
-import { isoDisplayList, paintIso, type IsoCell, type Turn } from '../src/ui/iso';
+import { isoBounds, isoDisplayList, paintIso, type IsoCell, type Turn } from '../src/ui/iso';
 import { fitPicture, gridFromRgba, resampleGrid, type GreyGrid } from '../src/core/picture';
 import { parseVox, VOX_SENTENCES } from '../src/core/vox';
+import { int, rng } from './helpers';
 import { chunk, voxBytes } from './vox-writer';
 
 /** Bytes that throw when read past their end. */
@@ -112,72 +113,145 @@ describe('R2.1-8: a short RGBA chunk is refused, never read past its end', () =>
   });
 });
 
-describe('R3.1-1: a weak join has one dot in the 3D view on a face that shows, in every turn', () => {
+describe('R3.1-1: a weak join has one dot in the 3D view, where it shows after painting, in every turn', () => {
   const model = (text: string): Model => {
     const r = parseLayerText(text);
     if (!r.ok) throw new Error(r.error.message);
     return r.model;
   };
-  /** The display list of a model at a turn, with the check's flags. */
-  const listOf = (m: Model, turn: Turn): { cells: IsoCell[]; weak: number[] } => {
+  /** The display list of a model at a turn, with the check's flags, and the weak bricks' indices. */
+  const listOf = (m: Model, turn: Turn, maxLayer = m.h - 1): { cells: IsoCell[]; weak: number[] } => {
     const bricks = tileGreedy(m);
     const flags = flagsOf(checkModel(m, bricks));
     const weak = flags.flatMap((f, i) => (f === 'weak' ? [i] : []));
-    return { cells: isoDisplayList(bricks, m, { turn, maxLayer: m.h - 1 }, { flags }), weak };
+    return { cells: isoDisplayList(bricks, m, { turn, maxLayer }, { flags }), weak };
   };
   const dots = (cells: IsoCell[], brick: number) => cells.filter((c) => c.brick === brick && c.dot !== null);
 
-  const cases: [string, string, 'top' | 'side'][] = [
-    // A red 1x4 on one stud, a 1x1 on its x = 1 cell (its middle, rounded down): three tops still show.
-    ['a 1x1 on the middle of a weak 1x4', 'layer 0\n3...\nlayer 1\n5555\nlayer 2\n.e..\n', 'top'],
-    // A weak 1x4 inside a wall: every top is covered, only sides show.
-    ['a weak 1x4 under a 1x4', 'layer 0\n3...\nlayer 1\n5555\nlayer 2\n3333\n', 'side'],
-    // A weak 2x2 with a 1x1 on its first cell.
-    ['a 1x1 on a weak 2x2', 'layer 0\n...\n3..\nlayer 1\n55.\n55.\nlayer 2\n...\ne..\n', 'top'],
-  ];
-  for (const [name, text, where] of cases) {
-    it(`${name}: exactly one dot in each of the four turns, on a face of the brick that is drawn`, () => {
-      const m = model(text);
-      for (const turn of [0, 1, 2, 3] as Turn[]) {
-        const { cells, weak } = listOf(m, turn);
-        expect(weak).toHaveLength(1);
-        const mine = dots(cells, weak[0]);
-        expect(mine, `turn ${turn}`).toHaveLength(1);
-        const [c] = mine;
-        expect(c.faces.map((f) => f.kind)).toContain(c.dot);
-        expect(c.dot === 'top' ? 'top' : 'side').toBe(where);
-        // The visible top nearest the middle: for the 1x4 the 1x1 covers x = 1, so x = 2 (as near, and the next in x).
-        if (name.startsWith('a 1x1 on the middle')) expect([c.x, c.y]).toEqual([2, 0]);
-        // Painted: a filled dot in the edge colour of its face.
-        const fills: string[] = [];
-        const ctx = {
-          canvas: { width: 300, height: 300 },
-          fillStyle: '',
-          strokeStyle: '',
-          lineWidth: 1,
-          setTransform: () => undefined,
-          fillRect: () => undefined,
-          beginPath: () => undefined,
-          moveTo: () => undefined,
-          lineTo: () => undefined,
-          closePath: () => undefined,
-          stroke: () => undefined,
-          ellipse: () => undefined,
-          arc: () => undefined,
-          save: () => undefined,
-          restore: () => undefined,
-          clip: () => undefined,
-          setLineDash: () => undefined,
-          fill: () => fills.push(ctx.fillStyle),
-        };
-        paintIso(ctx as unknown as CanvasRenderingContext2D, cells, { canvas: '#ffffff' }, 10, 4);
-        const face = c.faces.find((f) => f.kind === c.dot)!;
-        expect(fills).toContain(face.edge);
+  /**
+   * What the viewer sees through a screen point, found by casting a ray and
+   * not by the painter (as AC-30's exact-order test does): the first cube the
+   * ray meets, and the face it enters by. The point is in lattice units (a =
+   * u - v, b = u + v + 2z); the ray is (a, 0, -b/2 ... ) moving along (1, 1, -1).
+   */
+  const seen = (cells: readonly IsoCell[], a: number, b: number): { cell: number; face: string } | null => {
+    const base = [a, 0, b / 2 - a / 2];
+    const dir = [1, 1, -1];
+    let best: { cell: number; face: string } | null = null;
+    let bestT = Infinity;
+    cells.forEach((c, i) => {
+      const lo = [c.u, c.v, c.z];
+      let t0 = -Infinity;
+      let t1 = Infinity;
+      let axis = -1;
+      for (let k = 0; k < 3; k += 1) {
+        const p = (lo[k] - base[k]) / dir[k];
+        const q = (lo[k] + 1 - base[k]) / dir[k];
+        if (Math.min(p, q) > t0) {
+          t0 = Math.min(p, q);
+          axis = k;
+        }
+        t1 = Math.min(t1, Math.max(p, q));
+      }
+      if (t0 < t1 && t0 < bestT) {
+        bestT = t0;
+        best = { cell: i, face: ['left', 'right', 'top'][axis] };
       }
     });
-  }
+    return best;
+  };
+  // Points on the dot's disc (radius 0.1 of a cell on the screen), at angles that miss the grid's lines.
+  const disc = (a: number, b: number): [number, number][] =>
+    Array.from({ length: 8 }, (_, k) => {
+      const t = 0.3 + (k * Math.PI) / 4;
+      const X = a * (Math.sqrt(3) / 2) + 0.1 * Math.cos(t);
+      const Y = -b / 2 + 0.1 * Math.sin(t);
+      return [X / (Math.sqrt(3) / 2), -2 * Y];
+    });
+  /** True when every point of the dot's disc shows its own cell's face. */
+  const dotShows = (cells: IsoCell[], i: number): boolean => {
+    const d = cells[i].dot!;
+    return disc(d.a, d.b).every(([a, b]) => {
+      const hit = seen(cells, a, b);
+      return hit !== null && hit.cell === i && hit.face === d.face;
+    });
+  };
+  /** True when some part of the brick shows: a ray through a centre of one of its faces' triangles meets it first. */
+  const brickShows = (cells: IsoCell[], brick: number): boolean =>
+    cells.some((c, i) => {
+      if (c.brick !== brick) return false;
+      return c.faces.some((f) => {
+        const [A, B] = [c.u - c.v, c.u + c.v + 2 * c.z];
+        const pts: [number, number][] =
+          f.kind === 'top'
+            ? [[A - 1 / 3, B + 3], [A + 1 / 3, B + 3]]
+            : f.kind === 'left'
+              ? [[A - 1 / 3, B + 1], [A - 2 / 3, B + 2]]
+              : [[A + 1 / 3, B + 1], [A + 2 / 3, B + 2]];
+        return pts.some(([a, b]) => cells[seen(cells, a, b)?.cell ?? -1]?.brick === brick && seen(cells, a, b)?.cell === i);
+      });
+    });
 
-  it('the nearest case the old code got right: a weak brick on the top layer keeps its dot on its middle cell, rounded down', () => {
+  /** Checks every turn of a model: each weak brick that shows has exactly one dot, and all of the dot shows. */
+  const check = (m: Model, maxLayer = m.h - 1) => {
+    let placed = 0;
+    for (const turn of [0, 1, 2, 3] as Turn[]) {
+      const { cells, weak } = listOf(m, turn, maxLayer);
+      for (const w of weak) {
+        const mine = dots(cells, w);
+        if (!brickShows(cells, w)) {
+          expect(mine, `turn ${turn}: a hidden brick has no dot`).toHaveLength(0);
+          continue;
+        }
+        expect(mine, `turn ${turn}`).toHaveLength(1);
+        const i = cells.indexOf(mine[0]);
+        expect(dotShows(cells, i), `turn ${turn}: the dot at (${mine[0].x}, ${mine[0].y}, ${mine[0].z}) ${mine[0].dot!.face} shows`).toBe(true);
+        placed += 1;
+      }
+    }
+    return placed;
+  };
+
+  // Round 2's model: a 2x2 on layer 3 overhangs the weak 1x4's middle towards the viewer at turn 0.
+  const overhang = 'layer 0\n...3\n....\nlayer 1\n5555\n....\nlayer 2\nee..\nee..\n';
+  const mirror = (text: string) => text.split('\n').map((l) => (l.startsWith('layer') ? l : [...l].reverse().join(''))).join('\n');
+
+  it("round 2's case: the cube that overhangs the middle top does not hide the dot, in each turn, and its mirror image the same", () => {
+    expect(check(model(overhang))).toBe(4);
+    expect(check(model(mirror(overhang)))).toBe(4);
+    // At turn 0 the dot leaves the covered middle (x 2) for the top that shows whole at the east end.
+    const { cells, weak } = listOf(model(overhang), 0);
+    expect(dots(cells, weak[0]).map((c) => [c.x, c.y, c.z, c.dot!.face])).toEqual([[3, 1, 1, 'top']]);
+  });
+
+  it("round 1's cases: a cube on the middle of a weak 1x4 (no half dot), a weak 1x4 under a wall (a side), a cube on a weak 2x2", () => {
+    expect(check(model('layer 0\n3...\nlayer 1\n5555\nlayer 2\n.e..\n'))).toBe(4);
+    expect(check(model('layer 0\n3...\nlayer 1\n5555\nlayer 2\n3333\n'))).toBe(4);
+    expect(check(model('layer 0\n...\n3..\nlayer 1\n55.\n55.\nlayer 2\n...\ne..\n'))).toBe(4);
+    // Under the wall every top is covered: at turn 0 the dot is on the 1x4's south side (-v), its middle cell rounded down.
+    const wall = listOf(model('layer 0\n3...\nlayer 1\n5555\nlayer 2\n3333\n'), 0);
+    expect(dots(wall.cells, wall.weak[0]).map((c) => [c.x, c.dot!.face])).toEqual([[1, 'right']]);
+  });
+
+  it('3,000 random models up to 6 x 5 x 4, in all four turns: every weak brick that shows has one dot, all of it showing; one that shows nowhere has none', () => {
+    // Mostly one colour and fairly full, so weak joins are common (about one model in ten has one).
+    const r = rng(311);
+    let placed = 0;
+    let weak = 0;
+    for (let i = 0; i < 3000; i += 1) {
+      const m = emptyModel(int(r, 2, 6), int(r, 2, 5), int(r, 2, 4));
+      const density = 0.4 + r() * 0.4;
+      const colours = [int(r, 1, 16), int(r, 1, 16)];
+      for (let k = 0; k < m.cells.length; k += 1) if (r() < density) m.cells[k] = colours[r() < 0.8 ? 0 : 1];
+      if (filledCount(m) === 0) continue;
+      weak += checkModel(m, tileGreedy(m)).weak.length;
+      placed += check(m);
+    }
+    expect(weak).toBeGreaterThan(200);
+    expect(placed).toBeGreaterThan(600);
+  });
+
+  it('the nearest case the old code got right: a weak brick on the top layer keeps its dot on its middle top, rounded down', () => {
     for (const [text, at] of [
       ['layer 0\n3...\nlayer 1\n5555\n', [1, 0]],
       ['layer 0\n...\n3..\nlayer 1\n55.\n55.\n', [0, 0]],
@@ -186,18 +260,50 @@ describe('R3.1-1: a weak join has one dot in the 3D view on a face that shows, i
       for (const turn of [0, 1, 2, 3] as Turn[]) {
         const { cells, weak } = listOf(m, turn);
         const mine = dots(cells, weak[0]);
-        expect(mine.map((c) => [c.x, c.y, c.dot])).toEqual([[...at, 'top']]);
+        expect(mine.map((c) => [c.x, c.y, c.dot!.face])).toEqual([[...at, 'top']]);
+        // At the top's centre: a = u - v, b = u + v + 2z + 3.
+        expect(mine[0].dot!.a).toBeCloseTo(mine[0].u - mine[0].v, 9);
+        expect(mine[0].dot!.b).toBeCloseTo(mine[0].u + mine[0].v + 2 * mine[0].z + 3, 9);
       }
+      expect(check(m)).toBe(4);
     }
   });
 
-  it('another form: "Show up to layer" that uncovers the brick moves the dot back to its middle top; a brick that is not weak has none', () => {
-    const m = model('layer 0\n3...\nlayer 1\n5555\nlayer 2\n3333\n');
-    const bricks = tileGreedy(m);
-    const flags = flagsOf(checkModel(m, bricks));
-    const cells = isoDisplayList(bricks, m, { turn: 0, maxLayer: 1 }, { flags });
-    expect(cells.filter((c) => c.dot !== null).map((c) => [c.x, c.y, c.z, c.dot])).toEqual([[1, 0, 1, 'top']]);
-    const plain = isoDisplayList(bricks, m, { turn: 0, maxLayer: 2 });
-    expect(plain.filter((c) => c.dot !== null)).toEqual([]);
+  it('painted: the dot is filled in its face\'s edge colour at its own place; "Show up to layer" that uncovers the brick brings it back to the middle top; a brick that is not weak has none', () => {
+    const m = model(overhang);
+    const { cells, weak } = listOf(m, 0);
+    const calls: string[] = [];
+    const ctx = {
+      canvas: { width: 300, height: 300 },
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      setTransform: () => undefined,
+      fillRect: () => undefined,
+      beginPath: () => undefined,
+      moveTo: () => undefined,
+      lineTo: () => undefined,
+      closePath: () => undefined,
+      stroke: () => undefined,
+      ellipse: (x: number, y: number) => calls.push(`ellipse ${x.toFixed(3)},${y.toFixed(3)}`),
+      arc: () => undefined,
+      save: () => undefined,
+      restore: () => undefined,
+      clip: () => undefined,
+      setLineDash: () => undefined,
+      fill: () => calls.push(`fill ${ctx.fillStyle}`),
+    };
+    paintIso(ctx as unknown as CanvasRenderingContext2D, cells, { canvas: '#ffffff' }, 10, 4);
+    const c = dots(cells, weak[0])[0];
+    // Where paintIso puts the dot: 4 + (x - x0) * 10, from the list's bounds; filled at once in its top's edge colour.
+    const bounds = isoBounds(cells);
+    const at = `ellipse ${(4 + (c.dot!.a * (Math.sqrt(3) / 2) - bounds.x0) * 10).toFixed(3)},${(4 + (-c.dot!.b / 2 - bounds.y0) * 10).toFixed(3)}`;
+    const k = calls.lastIndexOf(at);
+    expect(k).toBeGreaterThan(0);
+    expect(calls[k + 1]).toBe(`fill ${c.faces.find((f) => f.kind === 'top')!.edge}`);
+    const low = listOf(m, 0, 1);
+    expect(dots(low.cells, low.weak[0]).map((k) => [k.x, k.y, k.z, k.dot!.face])).toEqual([[1, 1, 1, 'top']]);
+    const plain = isoDisplayList(tileGreedy(m), m, { turn: 0, maxLayer: m.h - 1 });
+    expect(plain.filter((k) => k.dot !== null)).toEqual([]);
   });
 });

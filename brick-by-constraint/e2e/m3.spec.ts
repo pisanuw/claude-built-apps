@@ -237,3 +237,28 @@ test('R3.1-3: printed with a floating model, the warning stays on paper and the 
   await expect(page.locator('.downloads-box h3')).toBeHidden();
   await expect(page.locator('.downloads')).toBeHidden();
 });
+
+test('R3.1-4, R3.2-1: in Chromium, Enter pressed past the first or the last step leaves the focus on the step drawing, never steps back, and the arrows still work', async ({ page }) => {
+  await page.goto('/');
+  await sample(page, 'Mushroom').click();
+  await tab(page, 'Steps').click();
+  for (let i = 0; i < 3; i += 1) await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.locator('.step-count')).toHaveText('Step 4 of 7');
+  await page.getByRole('button', { name: 'Previous', exact: true }).focus();
+  for (let i = 0; i < 6; i += 1) await page.keyboard.press('Enter');
+  await expect(page.locator('.step-count')).toHaveText('Step 1 of 7');
+  await expect(page.locator('.step-canvas')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.step-count')).toHaveText('Step 2 of 7');
+  await page.getByRole('button', { name: 'Next', exact: true }).focus();
+  for (let i = 0; i < 9; i += 1) await page.keyboard.press('Enter');
+  await expect(page.locator('.step-count')).toHaveText('Step 7 of 7');
+  await expect(page.locator('.step-canvas')).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('.step-count')).toHaveText('Step 6 of 7');
+  // The nearest case: a press that leaves the button enabled keeps the focus on it.
+  await page.getByRole('button', { name: 'Previous', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.step-count')).toHaveText('Step 5 of 7');
+  await expect(page.getByRole('button', { name: 'Previous', exact: true })).toBeFocused();
+});

@@ -70,14 +70,21 @@ export interface IsoCell {
   /** Its brick's flag (AC-36), or null. */
   readonly flag: Flag | null;
   /**
-   * The face that carries a weak join's one dot, or null (R3.1-1, D-48): of
-   * the brick's cells with a visible top, the one nearest the brick's middle;
-   * when no top is visible, the side of the cell nearest the middle that has
-   * one. Ties go to the lower y, then the lower x.
+   * A weak join's one dot, on this cell, or null (R3.1-1, D-48, D-51): the
+   * face it is on and its centre in lattice units (`a` = u - v, `b` = u + v +
+   * 2z; on the screen x = a cos 30°, y = -b / 2), chosen by what shows after
+   * painting (`placeDots`).
    */
-  readonly dot: FaceKind | null;
+  readonly dot: IsoDot | null;
   /** True for a cell of a brick a step adds (AC-40): its outlined edges are drawn bold. */
   readonly highlight: boolean;
+}
+
+/** Where a weak join's dot is drawn: on which face of its cell, and its centre in lattice units. */
+export interface IsoDot {
+  readonly face: FaceKind;
+  readonly a: number;
+  readonly b: number;
 }
 
 export interface IsoListOptions {
@@ -152,7 +159,6 @@ export function isoDisplayList(bricks: readonly Brick[], dims: Dims, view: IsoVi
     faceColours.right.edge = edgeColour(faceColours.right.fill, theme);
     const flag = opts.flags?.[i] ?? null;
     const highlight = opts.highlight?.[i] ?? false;
-    const mine: number[] = [];
     for (let y = b.y; y < b.y + b.d; y += 1) {
       for (let x = b.x; x < b.x + b.w; x += 1) {
         const z = b.z;
@@ -164,7 +170,6 @@ export function isoDisplayList(bricks: readonly Brick[], dims: Dims, view: IsoVi
         if (empty(-ux, -uy)) faces.push({ kind: 'left', edges: [true, true, other(-vx, -vy), other(vx, vy)], ...faceColours.left });
         if (empty(-vx, -vy)) faces.push({ kind: 'right', edges: [true, true, other(-ux, -uy), other(ux, uy)], ...faceColours.right });
         const { u, v } = toView(x, y, dims, view.turn);
-        if (flag === 'weak') mine.push(cells.length);
         cells.push({
           x,
           y,
@@ -183,40 +188,91 @@ export function isoDisplayList(bricks: readonly Brick[], dims: Dims, view: IsoVi
         });
       }
     }
-    if (mine.length > 0) placeDot(cells, mine, b);
   });
   // Back to front: z - u - v ascending; ties (cubes that cannot overlap) by u, then z, for one order.
   cells.sort((a, b) => a.z - a.u - a.v - (b.z - b.u - b.v) || a.u - b.u || a.z - b.z);
+  if (cells.some((c) => c.flag === 'weak')) placeDots(cells, bricks);
   return cells;
 }
 
 /**
- * Puts a weak join's dot on a face that shows (R3.1-1): the visible top
- * nearest the brick's middle, else the visible side of the cell nearest the
- * middle; nothing when the brick is hidden on every side. Distances are in
- * half cells, so integers.
+ * The two triangles of the isometric grid a face covers, as keys. A cell at
+ * view (u, v, z), with A = u - v and B = u + v + 2z, projects onto six
+ * triangles: (strip, row) for strips A - 1 and A and rows B + 1 to B + 3.
+ * Its top is row B + 3 in both strips, its left (-u) side strip A - 1, rows
+ * B + 1 and B + 2, its right (-v) side strip A, rows B + 1 and B + 2.
  */
-function placeDot(cells: IsoCell[], mine: readonly number[], b: Brick): void {
-  const mx = 2 * b.x + b.w;
-  const my = 2 * b.y + b.d;
-  const dist = (c: IsoCell) => (2 * c.x + 1 - mx) * (2 * c.x + 1 - mx) + (2 * c.y + 1 - my) * (2 * c.y + 1 - my);
-  const nearest = (keep: (c: IsoCell) => boolean): number => {
-    let best = -1;
-    for (const k of mine) {
-      const c = cells[k];
-      if (!keep(c)) continue;
-      const o = best < 0 ? null : cells[best];
-      if (!o || dist(c) < dist(o) || (dist(c) === dist(o) && (c.y < o.y || (c.y === o.y && c.x < o.x)))) best = k;
-    }
-    return best;
-  };
-  const top = nearest((c) => c.faces.some((f) => f.kind === 'top'));
-  if (top >= 0) {
-    cells[top] = { ...cells[top], dot: 'top' };
-    return;
+export function faceTriangles(c: Pick<IsoCell, 'u' | 'v' | 'z'>, f: FaceKind): [[number, number], [number, number]] {
+  const A = c.u - c.v;
+  const B = c.u + c.v + 2 * c.z;
+  if (f === 'top')
+    return [
+      [A - 1, B + 3],
+      [A, B + 3],
+    ];
+  const s = f === 'left' ? A - 1 : A;
+  return [
+    [s, B + 1],
+    [s, B + 2],
+  ];
+}
+
+/** A triangle's centre in lattice units: one third of the strip in from its vertical edge. */
+function triangleCentre([s, m]: [number, number]): { a: number; b: number } {
+  // In strip s, a triangle whose row has the parity of s + 1 has its vertical edge on the left (column s).
+  const leftEdge = ((s + m) & 1) !== 0;
+  return { a: s + (leftEdge ? 1 / 3 : 2 / 3), b: m };
+}
+
+/**
+ * Puts each weak join's dot where it shows after painting (R3.1-1, D-51).
+ * The faces are painted in the list's order, and the last face over a
+ * triangle of the grid is the one that shows there, so a face shows whole
+ * when it still owns both its triangles. The dot goes on the brick's cell
+ * nearest its middle (distances in half cells; ties by y, then x) with a top
+ * that shows whole; else with a side that shows whole (left before right),
+ * at the face's centre; else on any triangle of the brick that still shows,
+ * at that triangle's centre; a brick that shows nowhere has no dot.
+ */
+function placeDots(cells: IsoCell[], bricks: readonly Brick[]): void {
+  const key = ([s, m]: [number, number]) => (s + 256) * 1024 + m;
+  const shown = new Map<number, number>();
+  cells.forEach((c, i) => c.faces.forEach((f, k) => faceTriangles(c, f.kind).forEach((t) => shown.set(key(t), i * 4 + k))));
+  const byBrick = new Map<number, number[]>();
+  cells.forEach((c, i) => {
+    if (c.flag === 'weak') byBrick.set(c.brick, [...(byBrick.get(c.brick) ?? []), i]);
+  });
+  for (const [brick, mine] of byBrick) {
+    const b = bricks[brick];
+    const mx = 2 * b.x + b.w;
+    const my = 2 * b.y + b.d;
+    const dist = (c: IsoCell) => (2 * c.x + 1 - mx) * (2 * c.x + 1 - mx) + (2 * c.y + 1 - my) * (2 * c.y + 1 - my);
+    const order = [...mine].sort((p, q) => dist(cells[p]) - dist(cells[q]) || cells[p].y - cells[q].y || cells[p].x - cells[q].x);
+    const owned = (i: number, k: number) => faceTriangles(cells[i], cells[i].faces[k].kind).map((t) => shown.get(key(t)) === i * 4 + k);
+    const pick = (): { i: number; dot: IsoDot } | null => {
+      for (const kinds of [['top'], ['left', 'right']] as const) {
+        for (const i of order) {
+          for (const kind of kinds) {
+            const k = cells[i].faces.findIndex((f) => f.kind === kind);
+            if (k < 0 || !owned(i, k).every(Boolean)) continue;
+            const [t0, t1] = faceTriangles(cells[i], kind);
+            // The face's centre is the middle of the edge its two triangles share.
+            return { i, dot: { face: kind, a: (triangleCentre(t0).a + triangleCentre(t1).a) / 2, b: (t0[1] + t1[1]) / 2 } };
+          }
+        }
+      }
+      for (const i of order) {
+        for (let k = 0; k < cells[i].faces.length; k += 1) {
+          const tris = faceTriangles(cells[i], cells[i].faces[k].kind);
+          const t = owned(i, k).findIndex(Boolean);
+          if (t >= 0) return { i, dot: { face: cells[i].faces[k].kind, ...triangleCentre(tris[t]) } };
+        }
+      }
+      return null;
+    };
+    const p = pick();
+    if (p) cells[p.i] = { ...cells[p.i], dot: p.dot };
   }
-  const side = nearest((c) => c.faces.length > 0);
-  if (side >= 0) cells[side] = { ...cells[side], dot: cells[side].faces[0].kind };
 }
 
 /** A cell's corners on the screen, in cell units (x right, y down), before scaling. */
@@ -366,19 +422,14 @@ export function paintIso(ctx: CanvasRenderingContext2D, cells: readonly IsoCell[
         ctx.beginPath();
         ctx.ellipse(cx, cy, cell * 0.3 * COS30 * 1.15, cell * 0.3 * 0.6, 0, 0, 2 * Math.PI);
         ctx.stroke();
-        if (c.dot === 'top') {
-          ctx.fillStyle = f.edge;
-          ctx.beginPath();
-          ctx.ellipse(cx, cy, cell * 0.18 * COS30 * 1.15, cell * 0.18 * 0.6, 0, 0, 2 * Math.PI);
-          ctx.fill();
-        }
-      } else if (c.dot === f.kind) {
-        // A weak join whose tops are all covered: the dot on the middle of a side that shows, in that side's edge colour.
-        const cx = (pts[0][0] + pts[1][0] + pts[2][0] + pts[3][0]) / 4;
-        const cy = (pts[0][1] + pts[1][1] + pts[2][1] + pts[3][1]) / 4;
+      }
+      if (c.dot && c.dot.face === f.kind) {
+        // A weak join's dot where it shows (D-51), in its face's edge colour: flat on a top, round on a side.
+        const [dx, dy] = sx([c.dot.a * COS30, -c.dot.b / 2]);
         ctx.fillStyle = f.edge;
         ctx.beginPath();
-        ctx.arc(cx, cy, Math.max(2, cell * 0.16), 0, 2 * Math.PI);
+        if (f.kind === 'top') ctx.ellipse(dx, dy, cell * 0.18 * COS30 * 1.15, cell * 0.18 * 0.6, 0, 0, 2 * Math.PI);
+        else ctx.arc(dx, dy, Math.max(2, cell * 0.16), 0, 2 * Math.PI);
         ctx.fill();
       }
     }

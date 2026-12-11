@@ -372,38 +372,64 @@ describe('AC-40, AC-42: the tabs and the Steps tab', () => {
     expect(text('.step-count')).toBe('Step 1 of 4');
   });
 
-  it('R3.1-4: Previous or Next that disables itself while focused hands the focus to the other button, and the keys still work', () => {
+  it('R3.1-4, R3.2-1: Previous or Next that disables itself while focused hands the focus to the step drawing; the keys still work', () => {
     mount();
     sampleButton('Mushroom').click();
     tab('Steps').click();
     const view = document.querySelector('.steps-view') as HTMLElement;
+    const canvas = document.querySelector('.step-canvas') as HTMLCanvasElement;
     // The nearest case: Next from step 1 stays enabled and keeps the focus.
     button('Next').focus();
     button('Next').click();
     expect(text('.step-count')).toBe('Step 2 of 7');
     expect(document.activeElement).toBe(button('Next'));
-    // Previous on step 2: it disables itself; the focus goes to Next, and Right still moves on.
+    // Previous on step 2: it disables itself; the focus goes to the step drawing, never to the page, and Right still moves on.
     button('Previous').focus();
     button('Previous').click();
     expect(text('.step-count')).toBe('Step 1 of 7');
     expect(button('Previous').disabled).toBe(true);
-    expect(document.activeElement).toBe(button('Next'));
+    expect(document.activeElement).toBe(canvas);
     key(document.activeElement!, 'ArrowRight');
     expect(text('.step-count')).toBe('Step 2 of 7');
-    // The other end: Next on step 6 hands the focus to Previous.
+    // The other end: Next on step 6 hands the focus to the drawing; Left goes back.
     key(view, 'End');
     key(view, 'ArrowLeft');
     button('Next').focus();
     button('Next').click();
     expect(text('.step-count')).toBe('Step 7 of 7');
-    expect(document.activeElement).toBe(button('Previous'));
-    // Another form: a key that reaches the last step while Next has the focus does the same.
-    key(view, 'Home');
-    key(view, 'End');
+    expect(document.activeElement).toBe(canvas);
+    key(document.activeElement!, 'ArrowLeft');
+    expect(text('.step-count')).toBe('Step 6 of 7');
+    // Another form: End typed while Next has the focus does the same.
     button('Next').focus();
-    key(view, 'ArrowLeft');
     key(document.activeElement!, 'End');
-    expect(document.activeElement).toBe(button('Previous'));
+    expect(text('.step-count')).toBe('Step 7 of 7');
+    expect(document.activeElement).toBe(canvas);
+  });
+
+  it('R3.2-1: Enter held on Previous from step 4 stops at step 1, and on Next stops at the last step; it never steps back the other way', () => {
+    mount();
+    sampleButton('Mushroom').click();
+    tab('Steps').click();
+    /** Enter on the focused element: a button that is enabled is pressed; on anything else Enter does nothing here. */
+    const enter = () => {
+      const t = document.activeElement as HTMLElement;
+      const e = key(t, 'Enter');
+      if (!e.defaultPrevented && t instanceof HTMLButtonElement && !t.disabled) t.click();
+    };
+    for (let i = 0; i < 3; i += 1) button('Next').click();
+    expect(text('.step-count')).toBe('Step 4 of 7');
+    button('Previous').focus();
+    for (let i = 0; i < 13; i += 1) enter();
+    expect(text('.step-count')).toBe('Step 1 of 7');
+    button('Next').focus();
+    for (let i = 0; i < 13; i += 1) enter();
+    expect(text('.step-count')).toBe('Step 7 of 7');
+    // The keys still move the step afterwards.
+    key(document.activeElement!, 'ArrowLeft');
+    expect(text('.step-count')).toBe('Step 6 of 7');
+    key(document.activeElement!, 'Home');
+    expect(text('.step-count')).toBe('Step 1 of 7');
   });
 
   it('R3.1-4: with one step both buttons are disabled from the start, and a step list button keeps its focus', () => {
