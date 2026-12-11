@@ -235,6 +235,8 @@ function triangleCentre([s, m]: [number, number]): { a: number; b: number } {
  * at that triangle's centre; a brick that shows nowhere has no dot.
  */
 function placeDots(cells: IsoCell[], bricks: readonly Brick[]): void {
+  // One number per triangle. Within maxSide 48 (limits.json, layers too) a strip is -48 to 47 and a row 1 to 191,
+  // so no two triangles share a key (that holds up to a side of 256; beyond it the fields need widening).
   const key = ([s, m]: [number, number]) => (s + 256) * 1024 + m;
   const shown = new Map<number, number>();
   cells.forEach((c, i) => c.faces.forEach((f, k) => faceTriangles(c, f.kind).forEach((t) => shown.set(key(t), i * 4 + k))));
@@ -360,6 +362,15 @@ export function isoBounds(cells: readonly IsoCell[]): { x0: number; y0: number; 
   return cells.length ? { x0, y0, x1, y1 } : { x0: 0, y0: 0, x1: 1, y1: 1 };
 }
 
+/**
+ * A weak join's dot's least size in pixels (R3.3-1, D-53): the top's
+ * semi-axes (the same 5:3 as its size in cells) and the side's radius. The
+ * top's is larger than the side's because every top already has a stud ring
+ * in the same colour, which at 4 or 5 px a cell is a blot of about 2 by 1.4
+ * px: a dot must be larger than that blot to be told from it.
+ */
+const DOT_FLOOR = { topX: 3, topY: 1.8, side: 2 } as const;
+
 export function paintIso(ctx: CanvasRenderingContext2D, cells: readonly IsoCell[], colours: Colours, cell: number, pad: number, bounds?: { x0: number; y0: number }): void {
   const b = bounds ?? isoBounds(cells);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -423,15 +434,24 @@ export function paintIso(ctx: CanvasRenderingContext2D, cells: readonly IsoCell[
         ctx.ellipse(cx, cy, cell * 0.3 * COS30 * 1.15, cell * 0.3 * 0.6, 0, 0, 2 * Math.PI);
         ctx.stroke();
       }
-      if (c.dot && c.dot.face === f.kind) {
-        // A weak join's dot where it shows (D-51), in its face's edge colour: flat on a top, round on a side.
-        const [dx, dy] = sx([c.dot.a * COS30, -c.dot.b / 2]);
-        ctx.fillStyle = f.edge;
-        ctx.beginPath();
-        if (f.kind === 'top') ctx.ellipse(dx, dy, cell * 0.18 * COS30 * 1.15, cell * 0.18 * 0.6, 0, 0, 2 * Math.PI);
-        else ctx.arc(dx, dy, Math.max(2, cell * 0.16), 0, 2 * Math.PI);
-        ctx.fill();
-      }
+    }
+  }
+  // The weak joins' dots, in a last pass over every face (R3.3-1, D-53), each
+  // where it shows (D-51), in its face's edge colour: flat on a top, round on
+  // a side. Each has a floor in pixels, as the layer view's dot has, so it
+  // shows at the 3D view's smallest cell (4 px); the top's floor binds below
+  // cell 17 and the side's below 13. At small cells a dot can spill a pixel
+  // or two over the next face, and painting it last keeps that face from
+  // covering it.
+  for (const c of cells) {
+    for (const f of c.faces) {
+      if (c.dot?.face !== f.kind) continue;
+      const [dx, dy] = sx([c.dot.a * COS30, -c.dot.b / 2]);
+      ctx.fillStyle = f.edge;
+      ctx.beginPath();
+      if (f.kind === 'top') ctx.ellipse(dx, dy, Math.max(DOT_FLOOR.topX, cell * 0.18 * COS30 * 1.15), Math.max(DOT_FLOOR.topY, cell * 0.18 * 0.6), 0, 0, 2 * Math.PI);
+      else ctx.arc(dx, dy, Math.max(DOT_FLOOR.side, cell * 0.16), 0, 2 * Math.PI);
+      ctx.fill();
     }
   }
 }

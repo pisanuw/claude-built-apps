@@ -155,13 +155,14 @@ export function mountStepsView(steps: readonly Step[], dims: Dims, opts: StepsVi
     title.textContent = stepTitle(s);
     add.textContent = stepAddText(s);
     live.textContent = stepSentence(steps, current);
+    // The drawing is named by the new step before it can take the focus, so it is read with that name.
+    canvas.setAttribute('aria-label', `${stepCount(current, total)}: ${stepTitle(s).toLowerCase()} seen from above with north at the top, the new bricks numbered`);
     // A button that disables itself while it has the focus hands the focus to the step drawing, which is named by
     // the step and takes the arrow keys, Home and End, and on which a further Enter does nothing (R3.1-4, R3.2-1).
     const focused = doc.activeElement;
     prev.disabled = current === 0;
     next.disabled = current === total - 1;
     if ((focused === prev && prev.disabled) || (focused === next && next.disabled)) canvas.focus();
-    canvas.setAttribute('aria-label', `${stepCount(current, total)}: ${stepTitle(s).toLowerCase()} seen from above with north at the top, the new bricks numbered`);
     items.forEach((b, i) => {
       if (i === current) b.setAttribute('aria-current', 'step');
       else b.removeAttribute('aria-current');

@@ -384,9 +384,13 @@ describe('AC-40, AC-42: the tabs and the Steps tab', () => {
     expect(text('.step-count')).toBe('Step 2 of 7');
     expect(document.activeElement).toBe(button('Next'));
     // Previous on step 2: it disables itself; the focus goes to the step drawing, never to the page, and Right still moves on.
+    // The drawing already has the new step's name when it takes the focus (declined candidate of round 3, done anyway).
+    const named: (string | null)[] = [];
+    canvas.addEventListener('focus', () => named.push(canvas.getAttribute('aria-label')));
     button('Previous').focus();
     button('Previous').click();
     expect(text('.step-count')).toBe('Step 1 of 7');
+    expect(named).toEqual(['Step 1 of 7: layer 1 seen from above with north at the top, the new bricks numbered']);
     expect(button('Previous').disabled).toBe(true);
     expect(document.activeElement).toBe(canvas);
     key(document.activeElement!, 'ArrowRight');

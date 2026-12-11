@@ -4,7 +4,9 @@
  * words) and R2.1-8's `.vox` guard (a short `RGBA` chunk). Each has the case
  * the finding names, the nearest case the old code got right, and another
  * form of the same input. The page's findings are in test/m3-app.test.ts.
- * Also milestone 3's review: R3.1-1 (a weak join's dot in the 3D view).
+ * Also milestone 3's review: R3.1-1 (a weak join's dot in the 3D view), and
+ * R3.3-1 and R3.3-2 (the dot's least size in pixels, painted last, and the
+ * side dot's painting).
  */
 import { describe, expect, it } from 'vitest';
 import { parseLayerText } from '../src/core/layer-text';
@@ -160,18 +162,24 @@ describe('R3.1-1: a weak join has one dot in the 3D view, where it shows after p
     });
     return best;
   };
-  // Points on the dot's disc (radius 0.1 of a cell on the screen), at angles that miss the grid's lines.
-  const disc = (a: number, b: number): [number, number][] =>
+  /**
+   * Points on the rim of the dot as `paintIso` draws it at a desktop cell
+   * (17 px and up, where the pixel floors of D-53 do not bind), in cells on
+   * the screen: on a top an ellipse of 0.18 cos 30° 1.15 by 0.18 x 0.6, on a
+   * side a circle of 0.16 (R3.3-2), at angles that miss the grid's lines.
+   */
+  const disc = (a: number, b: number, face: string): [number, number][] =>
     Array.from({ length: 8 }, (_, k) => {
       const t = 0.3 + (k * Math.PI) / 4;
-      const X = a * (Math.sqrt(3) / 2) + 0.1 * Math.cos(t);
-      const Y = -b / 2 + 0.1 * Math.sin(t);
+      const [rx, ry] = face === 'top' ? [0.18 * (Math.sqrt(3) / 2) * 1.15, 0.18 * 0.6] : [0.16, 0.16];
+      const X = a * (Math.sqrt(3) / 2) + rx * Math.cos(t);
+      const Y = -b / 2 + ry * Math.sin(t);
       return [X / (Math.sqrt(3) / 2), -2 * Y];
     });
-  /** True when every point of the dot's disc shows its own cell's face. */
+  /** True when every point of the painted dot's rim shows its own cell's face. */
   const dotShows = (cells: IsoCell[], i: number): boolean => {
     const d = cells[i].dot!;
-    return disc(d.a, d.b).every(([a, b]) => {
+    return disc(d.a, d.b, d.face).every(([a, b]) => {
       const hit = seen(cells, a, b);
       return hit !== null && hit.cell === i && hit.face === d.face;
     });
@@ -305,5 +313,135 @@ describe('R3.1-1: a weak join has one dot in the 3D view, where it shows after p
     expect(dots(low.cells, low.weak[0]).map((k) => [k.x, k.y, k.z, k.dot!.face])).toEqual([[1, 1, 1, 'top']]);
     const plain = isoDisplayList(tileGreedy(m), m, { turn: 0, maxLayer: m.h - 1 });
     expect(plain.filter((k) => k.dot !== null)).toEqual([]);
+  });
+
+  /** One fill of a painted list: the shape filled (a face's outline, or an ellipse's or an arc's numbers) and its colour. */
+  interface Filled {
+    readonly shape: 'face' | 'ellipse' | 'arc';
+    readonly at: number[];
+    readonly colour: string;
+  }
+  /** Paints a list on a context that records every fill in order (R3.3-1, R3.3-2). */
+  const paintFills = (cells: IsoCell[], cell: number): Filled[] => {
+    const fills: Filled[] = [];
+    let shape: Filled['shape'] = 'face';
+    let at: number[] = [];
+    const ctx = {
+      canvas: { width: 2000, height: 2000 },
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      setTransform: () => undefined,
+      fillRect: () => undefined,
+      beginPath: () => {
+        shape = 'face';
+        at = [];
+      },
+      moveTo: () => undefined,
+      lineTo: () => undefined,
+      closePath: () => undefined,
+      stroke: () => undefined,
+      ellipse: (x: number, y: number, rx: number, ry: number) => {
+        shape = 'ellipse';
+        at = [x, y, rx, ry];
+      },
+      arc: (x: number, y: number, r: number) => {
+        shape = 'arc';
+        at = [x, y, r];
+      },
+      save: () => undefined,
+      restore: () => undefined,
+      clip: () => undefined,
+      setLineDash: () => undefined,
+      fill: () => fills.push({ shape, at, colour: ctx.fillStyle }),
+    };
+    paintIso(ctx as unknown as CanvasRenderingContext2D, cells, { canvas: '#ffffff' }, cell, 4);
+    return fills;
+  };
+  /** The dot's centre on the canvas as paintIso places it: pad + (screen - bounds) x cell. */
+  const centreOf = (cells: IsoCell[], c: IsoCell, cell: number): [number, number] => {
+    const b = isoBounds(cells);
+    return [4 + (c.dot!.a * (Math.sqrt(3) / 2) - b.x0) * cell, 4 + (-c.dot!.b / 2 - b.y0) * cell];
+  };
+  const COS30 = Math.sqrt(3) / 2;
+  // A weak 1x4 on one stud (its top shows: a top dot), and the same under a wall (every top covered: a side dot).
+  const onOneStud = 'layer 0\n3...\nlayer 1\n5555\n';
+  const underWall = 'layer 0\n3...\nlayer 1\n5555\nlayer 2\n3333\n';
+
+  it('R3.3-1: at cell 4 (the 3D view\'s smallest) the top dot is at least 3 by 1.8 px and the side dot 2 px in radius, in every turn, filled after the last face', () => {
+    for (const [text, face] of [
+      [onOneStud, 'top'],
+      [underWall, 'side'],
+    ] as const) {
+      for (const turn of [0, 1, 2, 3] as Turn[]) {
+        const { cells, weak } = listOf(model(text), turn);
+        const [c] = dots(cells, weak[0]);
+        expect(c.dot!.face === 'top' ? 'top' : 'side', `turn ${turn}`).toBe(face);
+        const fills = paintFills(cells, 4);
+        const [x, y] = centreOf(cells, c, 4);
+        const dot = fills.findIndex((f) => f.shape !== 'face' && Math.abs(f.at[0] - x) < 1e-9 && Math.abs(f.at[1] - y) < 1e-9);
+        expect(dot, `turn ${turn}: the dot is filled at its centre`).toBeGreaterThan(0);
+        const f = fills[dot];
+        if (face === 'top') {
+          expect(f.shape).toBe('ellipse');
+          // Without the floor: 4 x 0.18 x cos 30° x 1.15 = 0.72 and 4 x 0.18 x 0.6 = 0.43 px.
+          expect(f.at[2]).toBeCloseTo(3, 9);
+          expect(f.at[3]).toBeCloseTo(1.8, 9);
+        } else {
+          expect(f.shape).toBe('arc');
+          expect(f.at[2]).toBeCloseTo(2, 9);
+        }
+        expect(f.colour).toBe(c.faces.find((g) => g.kind === c.dot!.face)!.edge);
+        // Painted last: no face is filled after it, so no nearer face covers the part that spills (D-53).
+        expect(fills.slice(dot + 1).filter((g) => g.shape === 'face'), `turn ${turn}`).toEqual([]);
+        expect(dot).toBeGreaterThan(fills.map((g) => g.shape).lastIndexOf('face'));
+      }
+    }
+  });
+
+  it('R3.3-1, the nearest case: at cell 28 and at cell 17 the dots are their size in cells, as before the floor', () => {
+    for (const cell of [28, 17]) {
+      const top = listOf(model(onOneStud), 0);
+      const t = dots(top.cells, top.weak[0])[0];
+      const tf = paintFills(top.cells, cell).find((f) => f.shape === 'ellipse')!;
+      expect(tf.at.slice(0, 2)).toEqual(centreOf(top.cells, t, cell));
+      expect(tf.at[2]).toBeCloseTo(cell * 0.18 * COS30 * 1.15, 9);
+      expect(tf.at[3]).toBeCloseTo(cell * 0.18 * 0.6, 9);
+      const side = listOf(model(underWall), 0);
+      const s = dots(side.cells, side.weak[0])[0];
+      const sf = paintFills(side.cells, cell).find((f) => f.shape === 'arc')!;
+      expect(sf.at.slice(0, 2)).toEqual(centreOf(side.cells, s, cell));
+      expect(sf.at[2]).toBeCloseTo(cell * 0.16, 9);
+    }
+    // Between: at cell 13 the top's floor binds on both axes (2.33 and 1.40 px without it) and the side's does not (2.08 px).
+    const top = listOf(model(onOneStud), 0);
+    const tf = paintFills(top.cells, 13).find((f) => f.shape === 'ellipse')!;
+    expect([tf.at[2], tf.at[3]]).toEqual([3, 1.8]);
+    const side = listOf(model(underWall), 0);
+    expect(paintFills(side.cells, 13).find((f) => f.shape === 'arc')!.at[2]).toBeCloseTo(2.08, 9);
+  });
+
+  it("R3.3-2: the side dot is painted: under a wall at turn 0 a circle on the 1x4's right side (-v), at its centre, 0.16 of a cell (4.48 px at 28), in that side's edge colour", () => {
+    const { cells, weak } = listOf(model(underWall), 0);
+    const [c] = dots(cells, weak[0]);
+    expect([c.x, c.y, c.z, c.dot!.face]).toEqual([1, 0, 1, 'right']);
+    // The right side's centre: a = u - v + 1/2, b = u + v + 2z + 3/2.
+    expect(c.dot!.a).toBeCloseTo(c.u - c.v + 0.5, 9);
+    expect(c.dot!.b).toBeCloseTo(c.u + c.v + 2 * c.z + 1.5, 9);
+    const fills = paintFills(cells, 28);
+    const arcs = fills.filter((f) => f.shape === 'arc');
+    expect(arcs).toHaveLength(1);
+    const [x, y] = centreOf(cells, c, 28);
+    expect(arcs[0].at[0]).toBeCloseTo(x, 9);
+    expect(arcs[0].at[1]).toBeCloseTo(y, 9);
+    expect(arcs[0].at[2]).toBeCloseTo(4.48, 9);
+    const right = c.faces.find((f) => f.kind === 'right')!;
+    expect(arcs[0].colour).toBe(right.edge);
+    // Another form: the edge colour is not the side's own fill, so the dot shows on it (AC-82's 3:1, D-40).
+    expect(right.edge).not.toBe(right.fill);
+    // The top dot's colour is its top's edge colour, the same rule.
+    const top = listOf(model(onOneStud), 0);
+    const t = dots(top.cells, top.weak[0])[0];
+    expect(paintFills(top.cells, 28).find((f) => f.shape === 'ellipse')!.colour).toBe(t.faces.find((f) => f.kind === 'top')!.edge);
   });
 });

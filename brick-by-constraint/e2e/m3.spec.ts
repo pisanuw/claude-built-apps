@@ -262,3 +262,83 @@ test('R3.1-4, R3.2-1: in Chromium, Enter pressed past the first or the last step
   await expect(page.locator('.step-count')).toHaveText('Step 5 of 7');
   await expect(page.getByRole('button', { name: 'Previous', exact: true })).toBeFocused();
 });
+
+/**
+ * R3.3-1 (AC-36): the weak join's dot in the 3D view at a phone's width. Two
+ * models draw the same in every turn except the dot: in A a Red 1x4 sits on
+ * one White stud (weak); in B a Light Bluish Gray stud is added under it, in a
+ * pit closed on every side, so the 1x4 is on two studs and not weak, and the
+ * Black slab is tiled the same (Manager's comparison, acceptance/m3.md). The
+ * pixels that differ between A and B are the dot (and a little of the pit's
+ * anti-aliasing, at most 4 pixels darker by under 64 in Manager's run).
+ * `wall` puts a 1x4 on the weak one, so its top is covered and its dot is on
+ * a side.
+ */
+const abModel = (w: number, d: number, weak: boolean, wall: boolean): string => {
+  const row = (r: number, end: string, fill: string) => (r === 1 ? fill.repeat(w - 4) + end : fill.repeat(w));
+  const layers = [
+    Array.from({ length: d }, (_, r) => row(r, weak ? '...2' : '..32', '1')),
+    Array.from({ length: d }, (_, r) => row(r, '5555', '.')),
+    ...(wall ? [Array.from({ length: d }, (_, r) => row(r, '3333', '.'))] : []),
+  ];
+  return layers.map((rows, z) => `layer ${z}\n${rows.join('\n')}\n`).join('');
+};
+
+interface Drawn {
+  readonly flags: string;
+  readonly turns: { w: number; h: number; data: number[] }[];
+}
+async function drawIso(page: Page, text: string): Promise<Drawn> {
+  await page.goto('/');
+  await page.locator('#layer-text').fill(text);
+  await page.getByRole('button', { name: 'Make bricks', exact: true }).click();
+  await expect(status(page)).toContainText('Made');
+  const flags = (await page.locator('.flag-list li span').allInnerTexts()).join('\n');
+  await tab(page, '3D').click();
+  const turns: Drawn['turns'] = [];
+  for (let t = 0; t < 4; t += 1) {
+    if (t > 0) await page.locator('.iso-view').getByRole('button', { name: 'Turn right', exact: true }).click();
+    await expect(page.locator('.iso-canvas')).toHaveAttribute('aria-label', new RegExp(['south-west', 'south-east', 'north-east', 'north-west'][t]));
+    turns.push(await page.locator('.iso-canvas').evaluate((c: HTMLCanvasElement) => ({ w: c.width, h: c.height, data: Array.from(c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data) })));
+  }
+  return { flags, turns };
+}
+/** The pixels that differ by more than `by` of 255 in some channel. */
+const differing = (a: Drawn['turns'][number], b: Drawn['turns'][number], by: number): number => {
+  expect([a.w, a.h]).toEqual([b.w, b.h]);
+  let n = 0;
+  for (let i = 0; i < a.data.length; i += 4) if (Math.max(...[0, 1, 2].map((k) => Math.abs(a.data[i + k] - b.data[i + k]))) > by) n += 1;
+  return n;
+};
+/** The 3D view's cell from its canvas's width: ceil((w + d) cos 30° x cell + 8). */
+const isoCell = (drawn: Drawn, w: number, d: number): number => Math.round((drawn.turns[0].w - 8) / ((w + d) * (Math.sqrt(3) / 2)));
+
+// The least counts in every turn: pixels differing by more than 40 and by more than 100 of 255. Before the fix
+// (d9c0b39) a top dot at cell 5 gave at most 5 and 1, at cell 4 at most 3 and 0; with it at least 13 and 6, and
+// 10 and 3. A side dot had its floor already (9 and 6 before, 10 and 6 now); the desktop case gave 13 and 8.
+for (const c of [
+  { w: 48, d: 10, width: 375, cell: 5, wall: false, least: [8, 3], what: "a top dot on the review's 48 x 10 model" },
+  { w: 48, d: 22, width: 375, cell: 4, wall: false, least: [8, 2], what: 'a top dot at the smallest cell' },
+  { w: 48, d: 22, width: 375, cell: 4, wall: true, least: [8, 5], what: 'a side dot at the smallest cell' },
+  { w: 48, d: 10, width: 1280, cell: 13, wall: false, least: [12, 8], what: 'the nearest case, a top dot on a desktop' },
+]) {
+  test(`R3.3-1 (AC-36): at ${c.width} px, ${c.what} (cell ${c.cell}) shows in all four turns of the 3D view`, async ({ browser }) => {
+    const draw = async (weak: boolean): Promise<Drawn> => {
+      const ctx = await browser.newContext({ viewport: { width: c.width, height: 812 }, ...(c.width < 600 ? { isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : {}) });
+      try {
+        return await drawIso(await ctx.newPage(), abModel(c.w, c.d, weak, c.wall));
+      } finally {
+        await ctx.close();
+      }
+    };
+    const a = await draw(true);
+    const b = await draw(false);
+    expect(a.flags).toMatch(/Weak join: layer 2, x 45 to 48, y \d+, 1x4/);
+    expect(b.flags).not.toMatch(/Weak join/);
+    expect(isoCell(a, c.w, c.d)).toBe(c.cell);
+    a.turns.forEach((t, k) => {
+      expect(differing(t, b.turns[k], 40), `turn ${k}: pixels that differ by more than 40`).toBeGreaterThanOrEqual(c.least[0]);
+      expect(differing(t, b.turns[k], 100), `turn ${k}: pixels that differ by more than 100`).toBeGreaterThanOrEqual(c.least[1]);
+    });
+  });
+}
