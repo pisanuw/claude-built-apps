@@ -128,7 +128,12 @@ The emailed link still works, in any browser. It comes back to the page with
 `?token_hash=...&type=email&email_hint=a***@example.com`. `mountSignIn` (or
 `completeSignInFromUrl` in an app with its own UI) takes those out of the
 address bar, then acts on who is signed in:
-- nobody: it calls `verifyOtp`, so the link works in any browser;
+- nobody: it offers "Finish signing in" and calls `verifyOtp` on the click
+  (never on load: mail scanners would spend the link), so the link works in
+  any browser. The button names no address: `email_hint` is not tied to the
+  token, and whoever passes a link on can rewrite it. After the click the
+  panel stays open on "Signed in as <the account's real address>", so a
+  link to someone else's account is seen at once;
 - an account with the same masked address: it keeps the session, says
   "Already signed in as a***@example.com" and offers "Use the link instead"
   (masks collide, so the link is never dropped silently);
@@ -138,6 +143,20 @@ address bar, then acts on who is signed in:
 
 An `email_hint` that does not look like `a***@example.com` (`EMAIL_HINT`,
 at most 260 characters) is ignored.
+
+A lost connection is not a spent link: when `verifyOtp` cannot reach Auth
+(supabase-js's `AuthRetryableFetchError`, `isUnreachable`), the panel says
+"Could not reach the sign-in service. Check your connection and try again."
+and keeps the offer. For a typed code the check has used the code up, so it
+says to use the email's link (the same token, still good) or send a new
+code. Only a refusal reads "expired or was already used".
+
+The tests run with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` blanked
+(`test.env` in `vitest.config.ts`, `webServer.env` in
+`playwright.config.ts`), whatever the shell or a local `.env` holds, so the
+modules' defaults never reach the real service. `test/auth.test.ts` checks
+the blank values; an app that copies it needs the same line in its own
+vitest configuration.
 
 `redirectTo` must be a page of a deployed app: sign-in-link only accepts the
 labels in `platform/src/signin/app-hosts.ts`. After the new app's first
@@ -176,6 +195,10 @@ at the right of the app's top bar (`src/main.ts` and `index.html` show one):
   it at the right when the bar wraps.
 - Escape closes the panel wherever the focus is, and so does the focus
   moving to another part of the page.
+- An app that lays the panel out in place, in a card instead of under a top
+  bar, passes `inPlace: true`: then a click elsewhere or the focus moving on
+  leaves it open (the code box waits while the visitor reads the email in
+  another window), and only Escape and the button close it. udebt does.
 - An app with a dark theme restyles the bar's buttons and `.hw-signin-panel`
   too (qualified-overtime-checker and lewis-alt-text show how, with Google's
   dark values and dark G).
