@@ -1467,12 +1467,11 @@ then hung ones by breadth-first search) in steps of twelve; and a seeded local
 search in a Web Worker that trades bricks for fewer stacked seams without ever
 making the verdict worse, giving the same layout in Chromium, Firefox and
 WebKit as in Node. The results are a layer view, an isometric view in four
-turns, a turning 3D view drawn on a canvas of its own, above the results on
-every tab and loaded with the bricks, every brick outline readable on all
-sixteen colours in both themes, a Steps tab that prints as instructions, a
-parts list as CSV, and an LDraw file in build order that LeoCAD or LDView
-opens. Signed in, models are
-saved in a schema of the app's own with row level security; a share link
+turns, a turning 3D view drawn on a canvas of its own, above the summary card
+and the tabs on every tab and loaded with the bricks, every brick outline
+readable on all sixteen colours in both themes, a Steps tab that prints as
+instructions, a parts list as CSV, and an LDraw file in build order that
+LeoCAD or LDView opens. Signed in, models are saved in a schema of the app's own with row level security; a share link
 opens a page with the check, the 3D view and the steps for anyone who has it,
 with no public list, and an admin can stop a person's links. About is made
 from the same tables the page uses (bricks, colours, limits, keys), and the
