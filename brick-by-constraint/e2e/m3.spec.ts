@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { pickSample } from './start-from';
 
 /**
  * Milestone 3 on `vite preview`: the outlines, studs and flags readable on
@@ -7,7 +8,6 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
  * the print of the steps (AC-41).
  */
 
-const sample = (page: Page, name: string) => page.locator('.samples').getByRole('button', { name, exact: true });
 const status = (page: Page) => page.locator('#results-status');
 const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
 
@@ -125,7 +125,7 @@ test('AC-82 (e): a hung White 1 x 2 brick in dark mode: its dashed outline diffe
 
 test('AC-36: a floating brick has a red hatch; "Show" moves the layer view to it and focuses the canvas', async ({ page }) => {
   await page.goto('/');
-  await sample(page, 'Floating bit').click();
+  await pickSample(page, 'Floating bit');
   await expect(page.locator('.flag-list li span')).toHaveText(['Floating: layer 5, x 5 to 6, y 1 to 2, 2x2']);
   await expect(page.locator('.flag-legend li')).toHaveText(['Floating: a red hatch', 'Hung: a dashed outline', 'Weak join: a dot']);
   await tab(page, '3D').click();
@@ -145,7 +145,7 @@ test('AC-36: a floating brick has a red hatch; "Show" moves the layer view to it
 
 test('AC-37 and AC-42: a floating model has no steps until "Add supports"; then the steps; Undo brings the floating model back', async ({ page }) => {
   await page.goto('/');
-  await sample(page, 'Floating bit').click();
+  await pickSample(page, 'Floating bit');
   await tab(page, 'Steps').click();
   await expect(page.locator('#panel-steps .steps-error')).toHaveText('This model has floating pieces. Add supports first.');
   await expect(page.locator('.fall-warning')).toHaveText('This model has floating pieces and will fall.');
@@ -161,7 +161,7 @@ test('AC-37 and AC-42: a floating model has no steps until "Add supports"; then 
 
 test('AC-40: the Steps tab: Previous, Next, the keys, the live region, and the drawings change with the step', async ({ page }) => {
   await page.goto('/');
-  await sample(page, 'Mushroom').click();
+  await pickSample(page, 'Mushroom');
   await tab(page, 'Steps').click();
   await expect(page.locator('.step-count')).toHaveText('Step 1 of 7');
   await expect(page.locator('.step-live')).toHaveText('Step 1 of 7: Layer 1. Add 1 x Brick 2 x 2 white.');
@@ -230,7 +230,7 @@ test('AC-41: printed with the Steps tab open, every step follows the last with i
 
 test('R3.1-3: printed with a floating model, the warning stays on paper and the "Downloads" heading does not', async ({ page }) => {
   await page.goto('/');
-  await sample(page, 'Floating bit').click();
+  await pickSample(page, 'Floating bit');
   await tab(page, 'Steps').click();
   await page.emulateMedia({ media: 'print' });
   await expect(page.locator('.fall-warning')).toBeVisible();
@@ -240,7 +240,7 @@ test('R3.1-3: printed with a floating model, the warning stays on paper and the 
 
 test('R3.1-4, R3.2-1: in Chromium, Enter pressed past the first or the last step leaves the focus on the step drawing, never steps back, and the arrows still work', async ({ page }) => {
   await page.goto('/');
-  await sample(page, 'Mushroom').click();
+  await pickSample(page, 'Mushroom');
   await tab(page, 'Steps').click();
   for (let i = 0; i < 3; i += 1) await page.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(page.locator('.step-count')).toHaveText('Step 4 of 7');

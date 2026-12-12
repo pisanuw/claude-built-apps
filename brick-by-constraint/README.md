@@ -2,7 +2,7 @@
 
 Open it here: [brick-by-constraint.hintwise.org](https://brick-by-constraint.hintwise.org)
 
-![A picked sample made into bricks: the check, the layer view and the parts list](./demo.gif)
+![Start from opened and a sample picked: its bricks turning in 3D above the results, turned by hand, then its build steps](./demo.gif)
 
 Turn a shape made of cubes into standard bricks you can buy and snap
 together. You get the model layer by layer and in 3D, a check of how the
@@ -12,12 +12,15 @@ needs an account until you want to save or share.
 
 ## What it does
 
-- **Makes bricks from a shape.** Pick one of six samples and its bricks
-  appear at once. Or bring your own shape: a MagicaVoxel `.vox` file, a
-  picture used as a height map, a shape you draw on a grid, or layer text you
-  type. Then press **Make bricks**. Every cell is covered by one of eleven
+- **Makes bricks from a shape.** Open **Start from** and pick one of six
+  samples, and its bricks appear at once. Or bring your own shape: a
+  MagicaVoxel `.vox` file, a picture used as a height map, a shape you draw on
+  a grid, or layer text you type. Then press **Make bricks**. Every cell is covered by one of eleven
   standard bricks, from 1x1 to 2x8, one colour to a brick, with the joints
   staggered from layer to layer as builders do.
+- **Shows it turning in 3D.** Above the results, whatever tab is open, the
+  whole model turns slowly so you can see it from every side. Drag it, or use
+  the arrow keys on it, to turn it yourself; **Pause** stops it.
 - **Checks it, stud by stud.** It says whether the model holds together, and
   marks each brick that floats (nothing under it reaches the ground), hangs
   (it holds only by a brick above it) or stands on a single stud. **Add
@@ -45,18 +48,19 @@ check do real work.
 ## How to use it
 
 **With a file from MagicaVoxel.** In MagicaVoxel, save your model (it is a
-`.vox` file already). In Brick by Constraint, press **Open a .vox file** and
-choose it, or drop the file on the page. The first model in the file is read.
+`.vox` file already). In Brick by Constraint, open **Start from**, press
+**Open a .vox file** and choose it, or drop the file on the page. The first model in the file is read.
 A model larger than 48 cells on a side, or with more than 8,000 cells, is
 scaled down to fit, and the page says by how much. MagicaVoxel's colours are
 matched to the nearest of the 16 brick colours. Then press **Make bricks**.
 
-**With a picture.** Press **Open a picture** and choose a PNG or a JPEG. White
+**With a picture.** Open **Start from**, press **Open a picture** and choose
+a PNG or a JPEG. White
 is tall and black is empty; tick **Invert (Dark is tall)** for the other way
 round. Choose how many **Height levels** (1 to 32) and one colour or the
 picture's own.
 
-**By drawing.** Press **Draw**, pick a colour and paint the cells of each
+**By drawing.** Open **Start from** and press **Draw**, pick a colour and paint the cells of each
 layer, by mouse, touch or keyboard.
 
 **Opening the LDraw file.** Press **LDraw file** to download the model as an

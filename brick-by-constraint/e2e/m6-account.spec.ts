@@ -7,6 +7,7 @@ import { STATES } from '../src/ui/states';
 import { axe, brokenWords, serious, sideways, smallControls, wideCanvases } from './a11y';
 import { authRoundTrip, BOB, CORS, signIn, USER } from './stubs';
 import { MONOREPO, NOT_IN_MIRROR } from './monorepo';
+import { inViewport, pickSample } from './start-from';
 
 /**
  * Milestone 6 on the build with the production values, sign-in stubbed and the Data API answered by
@@ -566,27 +567,62 @@ test('AC-68 (the shared page): no layout shift while its script and its model ar
   }
 });
 
+test('AC-83 (b), (c) with Save shown (the live build, signed out): after a pick, the status line, Save, the whole turning view\'s canvas and "Pause" are in the first screen, at 1280 x 800 and at 375 x 812', async ({ browser, baseURL }) => {
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 375, height: 812 }]) {
+    const ctx = await browser.newContext({ baseURL, viewport, isMobile: viewport.width < 600, hasTouch: viewport.width < 600, reducedMotion: 'reduce' });
+    await serve(ctx);
+    const page = await ctx.newPage();
+    await page.goto('/');
+    await pickSample(page, 'Arch');
+    await expect(page.locator('#results-status')).toHaveText('Arch: made 10 bricks. Holds together.');
+    await expect(page.locator('#save')).toBeVisible();
+    await expect(page.locator('.turn-pause')).toBeEnabled();
+    if (viewport.width > 900) expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    for (const sel of ['#results-status', '#save', '.turn-canvas', '.turn-pause']) await expect.poll(() => inViewport(page, page.locator(sel)), { message: `${viewport.width}: ${sel}`, timeout: 5000 }).toBe(true);
+    await ctx.close();
+  }
+});
+
 test('AC-74: over the whole walkthrough, signed out and in, sharing and opening the link, the page asks only the hosts of SPEC section 6; AC-79: the four screenshots', async ({ browser, baseURL }) => {
   hosts.clear();
   fs.mkdirSync(DOCS, { recursive: true });
-  const ctx = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
+  // Reduced motion: the turning view starts paused at its start, so each picture is the same (D-113).
+  const ctx = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 }, colorScheme: 'light', reducedMotion: 'reduce' });
   await serve(ctx);
   const page = await ctx.newPage();
   await page.goto('/');
-  await page.locator('.samples').getByRole('button', { name: 'Mushroom', exact: true }).click();
+  await pickSample(page, 'Mushroom');
   await expect(page.locator('#results-status')).toHaveText(/^Mushroom: made \d+ bricks\./);
-  // A taller window, so the picture holds the check, the tabs and the 3D view.
-  await page.setViewportSize({ width: 1280, height: 1100 });
-  await page.getByRole('tab', { name: '3D', exact: true }).click();
-  await expect(page.locator('.turn-canvas')).toBeVisible();
+  // AC-79 from M7 (CR-4, CR-5): each picture with a result has the turning view's canvas in the viewport, and the home
+  // page ones the "Start from" pull-down closed. Paused, so the picture is the same each time.
+  const turnShown = async (p: Page) => {
+    const pause = p.locator('.turn-pause');
+    await expect(pause).toBeEnabled();
+    if ((await pause.textContent()) === 'Pause') await pause.click();
+    // Seen from the south-east, a little above (three key presses of 15 degrees from the start), then the focus leaves
+    // it; new bricks keep the angle (D-111), so the second picture is seen from the same place.
+    if ((await p.locator('.turn-canvas').getAttribute('data-angle')) === '0') {
+      await p.locator('.turn-canvas').evaluate((c: HTMLCanvasElement) => c.focus({ preventScroll: true }));
+      for (let k = 0; k < 3; k += 1) await p.keyboard.press('ArrowLeft');
+      await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    }
+    await expect(p.locator('.turn-canvas')).toHaveAttribute('data-angle', '315');
+    expect(await inViewport(p, p.locator('.turn-canvas')), 'the turning view in the viewport').toBe(true);
+  };
+  await expect(page.locator('#start-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await turnShown(page);
   await page.screenshot({ path: path.join(DOCS, 'home-result-1280.png') });
-  await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole('button', { name: 'Improve the layout', exact: true }).click();
   await expect(page.locator('#results-status')).toHaveText(/Bricks \d+ to \d+\.|No better layout was found/);
   await page.getByRole('tab', { name: 'Steps', exact: true }).click();
   await page.locator('.step-nav').getByRole('button', { name: 'Next', exact: true }).click();
   await page.locator('.step-nav').getByRole('button', { name: 'Next', exact: true }).click();
+  // The results from their top, with the Steps tab open: a taller window holds them, the turning view first.
+  await page.setViewportSize({ width: 1280, height: 1800 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await turnShown(page);
   await page.locator('.results').screenshot({ path: path.join(DOCS, 'steps-1280.png') });
+  await page.setViewportSize({ width: 1280, height: 800 });
   const dl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'LDraw file', exact: true }).click();
   await dl;
@@ -607,11 +643,18 @@ test('AC-74: over the whole walkthrough, signed out and in, sharing and opening 
   const p = await phone.newPage();
   await p.goto(new URL(link).hash ? `/${new URL(link).hash}` : link);
   await expect(p.locator('#shared h2')).toHaveText('Mushroom');
+  // AC-83 (g): the shared page keeps the isometric view alone.
+  await expect(p.locator('.turn-canvas')).toHaveCount(0);
   await p.getByRole('button', { name: 'I built this', exact: true }).click();
   await p.screenshot({ path: path.join(DOCS, 'shared-375.png') });
   const home = await phone.newPage();
-  await home.goto('/#/sample/tower-with-a-window');
+  await home.goto('/');
+  // A pick, as a visitor on a phone makes it: the page scrolls to the result, the turning view in the first screen.
+  await home.emulateMedia({ reducedMotion: 'reduce' });
+  await pickSample(home, 'Tower with a window');
   await expect(home.locator('#results-status')).toHaveText(/^Tower with a window: made/);
+  await expect(home.locator('#start-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await turnShown(home);
   await home.screenshot({ path: path.join(DOCS, 'home-375.png') });
   await phone.close();
   await ctx.close();

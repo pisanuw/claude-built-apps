@@ -84,8 +84,11 @@ const type = (value: string) => {
 let root: HTMLElement;
 let downloads: { file: string; type: string; text: string }[];
 
+/** The turning view's chunk never arrives: since CR-4 every result loads it, and these steps are not about it (AC-83, e2e/m4.spec.ts). */
+const NO_TURN_VIEW = () => new Promise<never>(() => undefined);
+
 function mount(opts: AppOptions = {}) {
-  return mountApp(root, { download: (file, t, s) => downloads.push({ file, type: t, text: s }), yieldToPage: () => Promise.resolve(), drafts: null, ...opts });
+  return mountApp(root, { download: (file, t, s) => downloads.push({ file, type: t, text: s }), yieldToPage: () => Promise.resolve(), drafts: null, loadTurnView: NO_TURN_VIEW, ...opts });
 }
 
 beforeEach(() => {
@@ -111,8 +114,14 @@ describe('AC-11: the first slice', () => {
     mount();
     expect(text('h1')).toBe('Brick by Constraint');
     expect(text('.promise')).toBe(PROMISE);
-    expect(text('#start-heading')).toBe('Start from');
-    expect([...document.querySelectorAll('.samples button')].map((b) => b.textContent)).toEqual(SAMPLES.map((s) => s.name));
+    // CR-5, from M7: one pull-down, closed, labelled "Start from", whose list holds the samples, then the two files and "Draw" (AC-84).
+    const toggle = document.getElementById('start-toggle') as HTMLButtonElement;
+    expect(toggle.closest('#start-heading')).not.toBeNull();
+    expect(text('#start-heading')).toBe(STATES.startFrom.none);
+    expect(text('#start-heading').startsWith('Start from')).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    const list = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    expect([...list.querySelectorAll('button')].map((b) => b.textContent)).toEqual([...SAMPLES.map((s) => s.name), 'Open a .vox file', 'Open a picture', 'Draw']);
     expect(textBox().value).toBe('');
     expect(button(MAKE_BRICKS).disabled).toBe(true);
     // No sign-in without the Supabase values: the region is there, empty.
@@ -313,7 +322,8 @@ describe('AC-12: the layer view', () => {
     button('Arch').click();
     button(MAKE_BRICKS).click();
     await app.settled();
-    const failed = document.querySelector('.canvas-error') as HTMLElement;
+    // The layer view's own sentence (since CR-4 the turning view's frame, with its own, comes first on the page).
+    const failed = document.querySelector('#panel-layers .canvas-error') as HTMLElement;
     expect(failed.hidden).toBe(false);
     expect(failed.textContent).toBe(STATES.canvas.error);
     expect(document.querySelectorAll('table.parts tbody tr').length).toBeGreaterThan(0);

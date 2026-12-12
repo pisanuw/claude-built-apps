@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { improve } from '../src/core/improve';
 import { parseLayerText } from '../src/core/layer-text';
 import { brickText, tileGreedy } from '../src/core/tiling';
+import { pickSample } from './start-from';
 
 /**
  * AC-47: the same model, tiling, seed and effort give the same layout, by
@@ -33,7 +34,7 @@ test('AC-47: Mushroom, seed 1, Quick: the Web Worker gives the layout Node gives
   const node = improve(r.model, tileGreedy(r.model), 1, 'quick');
   expect(sha(brickText(node.bricks))).toBe('310944c163919834283600cb42f5b7e7ae3688e0e62159d6313ffc1ad37b974f');
   await page.goto('/');
-  await page.locator('.samples').getByRole('button', { name: 'Mushroom', exact: true }).click();
+  await pickSample(page, 'Mushroom');
   const onPage = await improveOnPage(page, 1, 'quick');
   expect(sha(onPage)).toBe(sha(brickText(node.bricks)));
 });

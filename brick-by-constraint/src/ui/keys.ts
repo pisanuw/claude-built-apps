@@ -14,6 +14,8 @@ export interface KeyRow {
 }
 
 export const KEYS = {
+  /** CR-5: the "Start from" list closes, and the focus goes back to its button (AC-84 (f), AC-75). */
+  startClose: { where: 'The "Start from" list', keys: ['Escape'], does: 'Close the list' },
   undo: { where: 'Anywhere but a text box', keys: ['z'], ctrl: true, does: 'Undo' },
   redo: { where: 'Anywhere but a text box', keys: ['z'], ctrl: true, shift: true, does: 'Redo' },
   /** In the order left, right, up (north), down (south). */

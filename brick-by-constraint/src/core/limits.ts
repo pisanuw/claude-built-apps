@@ -6,7 +6,8 @@
  * (AC-28); milestone 3 the build steps' size (AC-38) and the weak join's
  * smallest brick (SPEC section 4, "Status of a brick"); milestone 4 the
  * score's weights (AC-45), the moves by effort (AC-51), the search's
- * threshold (AC-47) and how often it reports progress (AC-49).
+ * threshold (AC-47) and how often it reports progress (AC-49); milestone 7 the
+ * turning view's highest canvas (AC-83).
  */
 import raw from './limits.json' with { type: 'json' };
 
@@ -49,6 +50,8 @@ export interface Limits {
   readonly threshold: number;
   /** The search reports its progress at least this often, in moves (AC-49: 1,000). */
   readonly progressEvery: number;
+  /** The turning view's canvas is at most this tall, in CSS pixels (AC-83 (b), CR-4: "about 420 px" at most; D-111). */
+  readonly turnMaxHeight: number;
 }
 
 export const LIMITS: Limits = raw;
