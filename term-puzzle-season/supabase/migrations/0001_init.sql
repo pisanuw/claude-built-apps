@@ -22,7 +22,7 @@ comment on schema app_term_puzzle_season is 'Term Puzzle Season: groups, seasons
 create table if not exists app_term_puzzle_season.groups (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  name text not null constraint groups_name_check check (char_length(btrim(name)) between 1 and 60),
+  name text not null constraint groups_name_check check (char_length(name) between 1 and 60 and name = btrim(name, E' \t\r\n')),
   join_code text not null constraint groups_join_code_key unique
     constraint groups_join_code_check check (join_code ~ '^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$'),
   tz text not null constraint groups_tz_check check (char_length(tz) between 1 and 64 and tz ~ '^[A-Za-z0-9_+/-]+$'),
@@ -38,7 +38,7 @@ create table if not exists app_term_puzzle_season.members (
   id uuid primary key default gen_random_uuid(),
   group_id uuid not null references app_term_puzzle_season.groups(id) on delete cascade,
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  nickname text not null constraint members_nickname_check check (char_length(nickname) between 2 and 20 and nickname = btrim(nickname)),
+  nickname text not null constraint members_nickname_check check (char_length(nickname) between 2 and 20 and nickname = btrim(nickname, E' \t\r\n')),
   age_confirmed_at timestamptz not null,
   joined_at timestamptz not null default now(),
   constraint members_group_user_key unique (group_id, user_id)
@@ -51,7 +51,7 @@ create table if not exists app_term_puzzle_season.seasons (
   id uuid primary key default gen_random_uuid(),
   group_id uuid not null references app_term_puzzle_season.groups(id) on delete cascade,
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  name text not null constraint seasons_name_check check (char_length(btrim(name)) between 1 and 60),
+  name text not null constraint seasons_name_check check (char_length(name) between 1 and 60 and name = btrim(name, E' \t\r\n')),
   cadence text not null default 'daily' constraint seasons_cadence_check check (cadence in ('daily', 'weekly')),
   ai_policy text constraint seasons_ai_policy_check check (ai_policy in ('allowed', 'with_credit', 'not_allowed')),
   ai_note text constraint seasons_ai_note_check check (char_length(ai_note) <= 300),
@@ -69,7 +69,7 @@ create table if not exists app_term_puzzle_season.season_puzzles (
   position integer not null constraint season_puzzles_position_check check (position between 1 and 30),
   kind text not null constraint season_puzzles_kind_check check (kind in ('library', 'upload')),
   puzzle_key text constraint season_puzzles_puzzle_key_check check (puzzle_key ~ '^[a-z0-9-]{1,40}$'),
-  title text not null constraint season_puzzles_title_check check (char_length(btrim(title)) between 1 and 80),
+  title text not null constraint season_puzzles_title_check check (char_length(title) between 1 and 80 and title = btrim(title, E' \t\r\n')),
   statement text constraint season_puzzles_statement_check check (char_length(statement) <= 4000),
   stages integer not null default 2 constraint season_puzzles_stages_check check (stages in (1, 2)),
   open_at timestamptz not null,
@@ -384,6 +384,8 @@ begin
     return jsonb_build_object('ok', false, 'code', 'not_allowed');
   end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('tps-joins-of:' || uid::text, 0));
+  -- An unknown code is kept only as long as the limit needs it (10 minutes; review R1.1-7).
+  delete from app_term_puzzle_season.join_failures j where j.user_id = uid and j.at <= now() - interval '10 minutes';
   select pg_catalog.array_agg(f.at order by f.at) into failures from (
     select j.at from app_term_puzzle_season.join_failures j
     where j.user_id = uid and j.at > now() - interval '10 minutes'
@@ -411,10 +413,12 @@ begin
   if coalesce(join_group.age_ok, false) is not true then
     return jsonb_build_object('ok', false, 'code', 'age_not_confirmed');
   end if;
-  -- Letters of any script, digits, space, _ - . (D-9; src/core/nickname.ts reads it the same way).
+  -- Letters of any script, digits, space, _ - . and never a first combining mark (D-9, D-23; src/core/nickname.ts
+  -- reads it the same way).
   if pg_catalog.char_length(nick) < 2 or pg_catalog.char_length(nick) > 20
      or nick ~ '[^A-Za-z0-9 _.\u0080-\U0010FFFF-]'
-     or nick ~ '[\u0080-\u00BF\u00D7\u00F7\u2000-\u206F\u20A0-\u2BFF\u2E00-\u2E7F\u3000-\u303F\uE000-\uF8FF\uFE00-\uFE1F\uFE30-\uFE6F\uFEFF\uFF00-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65\uFFF0-\uFFFF\U0001F000-\U0001FBFF\U000E0000-\U0010FFFF]' then
+     or nick ~ '[\u0080-\u00BF\u00D7\u00F7\u034F\u061C\u115F-\u1160\u2000-\u206F\u20A0-\u2BFF\u2E00-\u2E7F\u3000-\u303F\u3164\uE000-\uF8FF\uFE00-\uFE1F\uFE30-\uFE6F\uFEFF\uFF00-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65\uFFA0\uFFF0-\uFFFF\U0001F000-\U0001FBFF\U000E0000-\U0010FFFF]'
+     or nick ~ '^[\u0300-\u036F]' then
     return jsonb_build_object('ok', false, 'code', 'bad_nickname');
   end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('tps-members-of:' || g.id::text, 0));

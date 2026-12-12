@@ -276,6 +276,12 @@ describe('AC-3 and S2-1: the constraints and triggers of 0001, each with one acc
     const upd = (sql: string, v: unknown) => d.as(D, sql, [v, g]);
     expect(await failure(upd(`update ${S}.groups set name = $1 where id = $2`, 'n'.repeat(61)))).toMatch(/groups_name_check/);
     expect(await failure(upd(`update ${S}.groups set name = $1 where id = $2`, '   '))).toMatch(/groups_name_check/);
+    // R1.1-1: the stored length counts, so padding does not pass, and tabs or line breaks alone are blank.
+    expect(await failure(upd(`update ${S}.groups set name = $1 where id = $2`, `${' '.repeat(100_000)}x`))).toMatch(/groups_name_check/);
+    expect(await failure(upd(`update ${S}.groups set name = $1 where id = $2`, `x${' '.repeat(60)}`))).toMatch(/groups_name_check/);
+    expect(await failure(upd(`update ${S}.groups set name = $1 where id = $2`, '\t\t'))).toMatch(/groups_name_check/);
+    expect(await failure(upd(`update ${S}.groups set name = $1 where id = $2`, '\nName'))).toMatch(/groups_name_check/);
+    expect(await upd(`update ${S}.groups set name = $1 where id = $2 returning id`, 'Two  words')).toHaveLength(1);
     expect(await upd(`update ${S}.groups set name = $1 where id = $2 returning id`, 'n'.repeat(60))).toHaveLength(1);
     expect(await failure(upd(`update ${S}.groups set tz = $1 where id = $2`, 'Bad Zone!'))).toMatch(/groups_tz_check/);
     expect(await failure(upd(`update ${S}.groups set tz = $1 where id = $2`, 'A'.repeat(65)))).toMatch(/groups_tz_check/);
@@ -285,6 +291,9 @@ describe('AC-3 and S2-1: the constraints and triggers of 0001, each with one acc
     const updS = (sql: string, v: unknown) => d.as(D, sql, [v, s]);
     expect(await failure(updS(`update ${S}.seasons set name = $1 where id = $2`, 'n'.repeat(61)))).toMatch(/seasons_name_check/);
     expect(await failure(updS(`update ${S}.seasons set name = $1 where id = $2`, ''))).toMatch(/seasons_name_check/);
+    expect(await failure(updS(`update ${S}.seasons set name = $1 where id = $2`, `${' '.repeat(100_000)}Big`))).toMatch(/seasons_name_check/);
+    expect(await failure(updS(`update ${S}.seasons set name = $1 where id = $2`, '\t'))).toMatch(/seasons_name_check/);
+    expect(await failure(d.as(D, `insert into ${S}.seasons (group_id, name) values ($1, $2)`, [groupD.group_id, `${' '.repeat(100_000)}Big`]))).toMatch(/seasons_name_check/);
     expect(await failure(updS(`update ${S}.seasons set cadence = $1 where id = $2`, 'monthly'))).toMatch(/seasons_cadence_check/);
     expect(await updS(`update ${S}.seasons set cadence = $1 where id = $2 returning id`, 'weekly')).toHaveLength(1);
     const ns = await freshSeason();
@@ -295,6 +304,9 @@ describe('AC-3 and S2-1: the constraints and triggers of 0001, each with one acc
     expect(await failure(sp({ stages: 3 }))).toMatch(/season_puzzles_stages_check/);
     expect(await failure(sp({ title: 't'.repeat(81) }))).toMatch(/season_puzzles_title_check/);
     expect(await failure(sp({ title: ' ' }))).toMatch(/season_puzzles_title_check/);
+    expect(await failure(sp({ title: `T${' '.repeat(100_000)}` }))).toMatch(/season_puzzles_title_check/);
+    expect(await failure(sp({ title: '\r\n' }))).toMatch(/season_puzzles_title_check/);
+    expect(await failure(d.as(D, `update ${S}.season_puzzles set title = $1 where id = $2`, [`T${' '.repeat(100_000)}`, groupD.season_puzzle_id]))).toMatch(/season_puzzles_title_check/);
     expect(await failure(sp({ kind: 'upload', puzzle_key: null, statement: 's'.repeat(4001) }))).toMatch(/season_puzzles_statement_check/);
     expect(await failure(sp({ statement: 'a library puzzle has no stored statement' }))).toMatch(/season_puzzles_kind_fields_check/);
     expect(await sp({ kind: 'upload', puzzle_key: null, statement: 's'.repeat(4000), title: 't'.repeat(80), stages: 1, position: 30 })).toBeTruthy();

@@ -168,6 +168,19 @@ describe('AC-8: join_group', () => {
     expect(await d.rpc(p, 'join_group', [code(), 'Guess', true])).toMatchObject({ ok: true });
   });
 
+  it('R1.1-7: a call deletes the caller\'s failures older than 10 minutes, and keeps newer ones and other people\'s', async () => {
+    const p = await person();
+    const other = await person();
+    for (const who of [p, other]) for (let i = 0; i < 3; i++) await d.rpc(who, 'join_group', [`OLDCODE${i}`, 'Old', true]);
+    await d.su(`update ${S}.join_failures set at = at - interval '10 minutes' where user_id in ($1, $2)`, [p, other]);
+    await d.rpc(p, 'join_group', ['NEWCODE1', 'New', true]);
+    const left = async (who: string) => (await d.su<{ n: number }>(`select count(*)::int as n from ${S}.join_failures where user_id = $1`, [who]))[0].n;
+    expect(await left(p)).toBe(1);
+    expect(await left(other)).toBe(3);
+    await d.rpc(p, 'join_group', [code(), 'Joiner R7', true]);
+    expect(await left(p)).toBe(1);
+  });
+
   it('a user is in at most 20 groups, and a group holds at most max_players players', async () => {
     const owners = [await person(), await person(), await person()];
     const codes: string[] = [];

@@ -92,8 +92,11 @@ describe('AC-10: normalise in TypeScript and SQL', () => {
 });
 
 describe('the nickname and code rules of the page and of join_group agree (AC-8, D-9)', () => {
-  const ACCEPTED = ['Jo', 'n'.repeat(20), 'Ana_B-2.0', 'Ζωή', 'Пётр', 'محمد', 'שרה', 'राहुल', 'さくら', '김민준', 'Zoë Ö', 'İlkay', '  Spaced  ', 'a.b'];
-  const REFUSED = ['J', ' J ', 'n'.repeat(21), 'Bad!', 'a@b', 'x😀y', 'tab\there', 'nbsp x', 'a€b', 'a™b', '<b>', 'a/b', '', 'Ann​ie', 'a×b', 'a　b', 'x\u{E0041}y', 'a,b'];
+  const cp = (...points: number[]) => String.fromCodePoint(...points);
+  // R1.1-4: nicknames that draw nothing: Hangul fillers, combining marks alone or first, the grapheme joiner, the Arabic letter mark.
+  const BLANK_LOOKING = [cp(0x3164, 0x3164), cp(0xffa0, 0xffa0), cp(0x115f, 0x1160), cp(0x301, 0x301, 0x301), cp(0x301) + 'ab', 'a' + cp(0x34f) + 'b', 'a' + cp(0x61c) + 'b', 'a' + cp(0x3164)];
+  const ACCEPTED = ['e' + cp(0x301) + 'va', 'Jo', 'n'.repeat(20), 'Ana_B-2.0', 'Ζωή', 'Пётр', 'محمد', 'שרה', 'राहुल', 'さくら', '김민준', 'Zoë Ö', 'İlkay', '  Spaced  ', 'a.b'];
+  const REFUSED = ['J', ' J ', 'n'.repeat(21), 'Bad!', 'a@b', 'x😀y', 'tab\there', 'nbsp x', 'a€b', 'a™b', '<b>', 'a/b', '', 'Ann​ie', 'a×b', 'a　b', 'x\u{E0041}y', 'a,b', ...BLANK_LOOKING];
 
   it('the page accepts and refuses the same nicknames as the database', async () => {
     const owner = uid(0xabc);
