@@ -2304,6 +2304,59 @@ jobs:
       - name: Playwright walkthrough
         run: npm run e2e
 
+  term-puzzle-season:
+    name: term-puzzle-season
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: term-puzzle-season
+    # A throwaway Postgres for test/schema-race.test.ts (AC-11's race: two connections; PGlite has one). S2-4.
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: race
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: term-puzzle-season/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # The unit tests, migration 0001's Postgres tests in PGlite, and the race on the service above.
+      - name: Test with coverage
+        run: npm run coverage
+        env:
+          TPS_PG_URL: postgres://postgres:race@127.0.0.1:55432/postgres
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Playwright's Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright walkthrough
+        run: npm run e2e
+
   platform:
     name: platform
     runs-on: ubuntu-latest
