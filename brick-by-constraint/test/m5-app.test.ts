@@ -16,7 +16,7 @@ import { mountApp, MY_MODELS, nameAllowed, NOT_NOW, SAVE, SAVE_AS_NEW, START_OVE
 import { DraftStore, DRAFT_KEY } from '../src/ui/draft';
 import { DELETE_ALL, EXPORT, EXPORT_FILE, SETTINGS_NOTE, SHARE_SENTENCE } from '../src/ui/models-view';
 import { RETURN_MS, WAITING_KEY } from '../src/ui/return-route';
-import { openedText, STATES } from '../src/ui/states';
+import { openedText, savedNamedText, STATES } from '../src/ui/states';
 import { ANN, BOB, fakeAccount, fakeCtx, FakeWorker, memoryStorage, settle } from './m5-fakes';
 
 const modelOf = (name: string) => (parseLayerText(sampleNamed(name)!.text) as { ok: true; model: Model }).model;
@@ -1084,10 +1084,12 @@ describe('code review m5a round 1', () => {
     submitName('Mine');
     button(START_OVER).click();
     button(START_OVER_YES).click();
+    // While it runs, the words stay (M5a-O2); when it lands on another model, they name the model saved.
+    expect(text('#save-status')).toBe(STATES.save.loading);
     release();
     await app.saved();
     await settle();
-    expect(text('#save-status')).toBe('');
+    expect(text('#save-status')).toBe(savedNamedText('Mine'));
     // An update while the model is edited: the row holds the earlier model, and the page says so.
     await go('#/models');
     rowButton('Mine', 'Open').click();

@@ -18,7 +18,9 @@ import {
   MemoryModels,
   newShareCode,
   RepoError,
+  SupabaseAdmin,
   SupabaseModels,
+  SupabaseShared,
   type ModelFields,
   type ModelRepository,
 } from '../src/lib/models';
@@ -282,5 +284,73 @@ describe('SupabaseModels when the service fails', () => {
   it('a share that answers no code, and a delete that answers no row, are read safely', async () => {
     expect(await broken(null, 200).share('x').catch((e: unknown) => e)).toMatchObject({ code: 'failed' });
     expect(await broken([], 200).deleteMyData()).toEqual({ models: 0, shares: 0 });
+  });
+});
+
+describe('m5b over Supabase: the shared reader as anyone, and the admin functions (AC-60, AC-65)', () => {
+  const client = (token: string | null) =>
+    createClient('https://auth.hintwise.org', 'anon-key', {
+      ...CLIENT_OPTIONS,
+      auth: { ...CLIENT_OPTIONS.auth, persistSession: false, autoRefreshToken: false },
+      global: { fetch: rest.fetch(), headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    });
+
+  it('a signed-out visitor reads a shared model by its code: its public fields only; an unknown or stopped code reads null', async () => {
+    const owner = uid(0x901);
+    const repo = backends[1].repo(owner);
+    const m = await repo.create(fieldsOf(0, 'Shared arch'));
+    const code = await repo.share(m.id);
+    const anon = new SupabaseShared(client(null));
+    const row = await anon.shared(code);
+    expect(row).toMatchObject({ name: 'Shared arch', voxels: fieldsOf(0).voxels, bricks: fieldsOf(0).bricks, metrics: fieldsOf(0).metrics, settings: fieldsOf(0).settings });
+    expect(Object.keys(row!).sort()).toEqual(['bricks', 'createdAt', 'metrics', 'name', 'settings', 'voxels']);
+    expect(await anon.shared('ffffffffffffffff')).toBeNull();
+    await repo.unshare(m.id);
+    expect(await anon.shared(code)).toBeNull();
+  });
+
+  it('an admin lists people and shares, blocks a person by a code and lets them share again; a non-admin is refused by the database', async () => {
+    const owner = uid(0x902);
+    const admin = uid(0x903);
+    await rest.addUser(admin, 'admin@example.com');
+    await rest.db.query('insert into platform.admins (user_id) values ($1) on conflict do nothing', [admin]);
+    const repo = backends[1].repo(owner);
+    const m = await repo.create(fieldsOf(0, 'Owner model'));
+    const code = await repo.share(m.id);
+    await repo.touchVisit();
+    const a = new SupabaseAdmin(client(tokenFor(admin)));
+    expect(await a.isAdmin()).toBe(true);
+    const person = (await a.users()).find((p) => p.userId === owner)!;
+    expect(person).toMatchObject({ models: 1, shares: 1, sharingBlocked: false });
+    expect(typeof person.lastSeen).toBe('string');
+    expect((await a.shares()).find((s) => s.code === code)).toMatchObject({ modelName: 'Owner model' });
+    expect(await a.blockShare(code)).toBe(true);
+    expect(await a.blockShare(code)).toBe(false);
+    expect((await a.users()).find((p) => p.userId === owner)!.sharingBlocked).toBe(true);
+    expect(await a.unblock(owner)).toBe(true);
+    expect(await a.unblock(owner)).toBe(false);
+    const not = new SupabaseAdmin(client(tokenFor(owner)));
+    expect(await not.isAdmin()).toBe(false);
+    for (const call of [() => not.users(), () => not.shares(), () => not.blockShare(code), () => not.unblock(owner)]) await expect(call()).rejects.toMatchObject({ code: 'refused' });
+  });
+
+  it('the in-memory admin refuses a non-admin the same way', async () => {
+    const mem = new MemoryModels();
+    const a = mem.adminFor('nobody');
+    expect(await a.isAdmin()).toBe(false);
+    for (const call of [() => a.users(), () => a.shares(), () => a.blockShare('x'), () => a.unblock('y')]) await expect(call()).rejects.toMatchObject({ code: 'refused' });
+    mem.admins.add('boss');
+    expect(await mem.adminFor('boss').blockShare('0000000000000000')).toBe(false);
+  });
+
+  it('failures of the shared reader and the admin calls are "failed"', async () => {
+    const broken = createClient('https://auth.hintwise.org', 'anon-key', {
+      ...CLIENT_OPTIONS,
+      auth: { ...CLIENT_OPTIONS.auth, persistSession: false, autoRefreshToken: false },
+      global: { fetch: (async () => new Response(JSON.stringify({ code: 'XX000', message: 'resting' }), { status: 500, headers: { 'content-type': 'application/json' } })) as typeof fetch },
+    });
+    await expect(new SupabaseShared(broken).shared('0000000000000000')).rejects.toMatchObject({ code: 'failed' });
+    const a = new SupabaseAdmin(broken);
+    for (const call of [() => a.isAdmin(), () => a.users(), () => a.shares(), () => a.blockShare('x'), () => a.unblock('y')]) await expect(call()).rejects.toMatchObject({ code: 'failed' });
   });
 });

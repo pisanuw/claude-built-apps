@@ -71,6 +71,8 @@ export interface ModelsViewDeps {
   allDeleted(): void;
   download(fileName: string, type: string, text: string): void;
   copyText(text: string): Promise<void>;
+  /** Counts an event (AC-62): `shared` when a link is made. */
+  track(name: string, props: Record<string, string>): void;
   origin(): string;
   now(): Date;
 }
@@ -244,7 +246,10 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
       }
       call(
         (repo) => repo.share(m.id),
-        () => load(),
+        () => {
+          deps.track('shared', {});
+          load();
+        },
         (e) => say(e instanceof RepoError && e.message === STATES.sharing.blocked ? STATES.sharing.blocked : STATES.modelAction.share),
       );
     });

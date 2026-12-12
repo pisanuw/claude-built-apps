@@ -18,6 +18,7 @@
 # Milestone 3 (2026-12-11): the stability check and verdict, flags, Add supports, build steps and print, LDraw steps, outline contrast; no migration.
 # Milestone 4 (2026-12-12): Improve the layout (a seeded search in a Web Worker), stacked seams, and the turning 3D view (a chunk of its own); no migration.
 # Milestone 5a (2026-12-12): Save and Save as new, My models, export and delete my data, the visit, drafts per person; no migration (0001's functions).
+# Milestone 5b (2026-12-12): share links and the shared page, I built this and the events, admin, About with the disclaimer; no migration (0001's functions).
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
 

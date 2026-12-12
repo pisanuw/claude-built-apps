@@ -11,7 +11,7 @@
 import './lib/hw-theme.js';
 import './styles.css';
 import { defaultRedirect, mountSignIn, onAuth, signInWithGoogle } from './lib/auth';
-import { SupabaseModels } from './lib/models';
+import { SupabaseAdmin, SupabaseModels, SupabaseShared, waitForSession } from './lib/models';
 import { getSupabase, hasSupabase } from './lib/supabase';
 import { mountApp, openEmailPanel, type AccountDeps } from './ui/app';
 import { rememberRoute, restoreRoute } from './ui/return-route';
@@ -28,11 +28,17 @@ restoreRoute(tabStore, location, (url) => history.replaceState(history.state, ''
 const root = document.getElementById('app');
 if (!root) throw new Error('index.html needs <div id="app">');
 
+/** The person whose session this tab's client holds now (M5a-O1: another tab's sign-in can be heard first). */
+const sessionUser = async (): Promise<string | null> => (await getSupabase().auth.getSession()).data.session?.user.id ?? null;
+
 const account: AccountDeps | null = hasSupabase()
   ? {
       onPerson: (cb) => void onAuth((u) => cb(u ? { id: u.id, email: u.email ?? null } : null)),
       // Row level security keeps every call to the signed-in person's rows (the client carries their token).
-      repoFor: () => new SupabaseModels(getSupabase()),
+      repoFor: (id) => waitForSession(new SupabaseModels(getSupabase()), id, sessionUser),
+      // A shared model is read with whatever this tab holds: the anon key signed out, the person's token signed in.
+      shared: () => new SupabaseShared(getSupabase()),
+      adminFor: (id) => waitForSession(new SupabaseAdmin(getSupabase()), id, sessionUser),
       signInWithGoogle: () => {
         rememberRoute(tabStore, location.hash);
         void signInWithGoogle(defaultRedirect());

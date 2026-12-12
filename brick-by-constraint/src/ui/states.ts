@@ -5,7 +5,7 @@
  * saved or kept bricks'; milestone 3 the steps' and the check's; milestone 4
  * the search's; milestone 5a "My models", Save, the actions on a saved
  * model, export, "Delete all my data", sharing switched off and a change of
- * person; the rest arrive with their screens.
+ * person; milestone 5b the shared page, admin and "I built this".
  */
 export const STATES = {
   workspace: {
@@ -56,7 +56,7 @@ export const STATES = {
     loading: 'Saving...',
     done: 'Saved',
     /** Not in the spec's table: the model changed while it was saving, so the row holds it as it was when Save was pressed (R5a.1-5). */
-    earlier: 'Saved as it was when you pressed Save. Press Save again to keep your later changes.',
+    earlier: 'Saved as it was when you pressed Save. Press Save again to keep what is shown now.',
     error: 'Could not save. Your model is still here. Try again.',
     signIn: 'Sign in to save this model.',
     /** Not in the spec's table: the row it was opened from was deleted elsewhere, so Save makes a new one next (D-70). */
@@ -89,7 +89,34 @@ export const STATES = {
   person: {
     closed: 'You signed out, so your saved model was closed.',
   },
+  /** A shared model, `#/s/<code>` (AC-60, AC-61). */
+  shared: {
+    empty: 'This link does not match a shared model. It may have been removed.',
+    loading: 'Loading the model...',
+    error: 'Could not load this model. Try again.',
+    unreadable: 'This model could not be read.',
+  },
+  /** Admin, `#/admin` (AC-65). */
+  admin: {
+    empty: 'Nobody has signed in yet.',
+    loading: 'Loading people...',
+    error: 'Could not load the list. Try again.',
+    notAdmin: 'This page is for HintWise admins.',
+    actionLoading: 'Working...',
+    actionError: 'Could not change sharing. Try again.',
+    confirm: 'This stops every link this person has shared, and stops them sharing until you allow it again.',
+    /** Not in the spec's table: shares while there are none (D-84). */
+    noShares: 'No shared models.',
+  },
 } as const;
+
+/** A save that answers after the page moved to another model (M5a-O2): "Saved "Castle"." */
+export function savedNamedText(name: string): string {
+  return `Saved "${name}".`;
+}
+
+/** After "I built this" (AC-62). */
+export const BUILT_THANKS = 'Thank you. Counted.';
 
 /** After "Delete all my data" (AC-64): "Removed 3 models and 1 share." */
 export function removedText(models: number, shares: number): string {
