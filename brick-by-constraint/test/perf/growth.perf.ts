@@ -74,6 +74,52 @@ describe('AC-51: "normal" grows about linearly with the bricks', () => {
   });
 });
 
+/** The generator of e2e/measure.spec.ts (mulberry32 as a fraction), so the slabs are of the measure's family. */
+function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** A slab of W x D x H cells in two colours at random, tiled greedily: in several pieces, so its moves are counted and many walk the pieces (R4.1-1). */
+function slab(w: number, d: number, h: number, seed: number): { m: Model; bricks: Brick[] } {
+  const r = seeded(seed);
+  const m = emptyModel(w, d, h);
+  for (let i = 0; i < m.cells.length; i += 1) m.cells[i] = 1 + Math.floor(r() * 2);
+  return { m, bricks: tileGreedy(m) };
+}
+
+describe('AC-51: "normal" on a model in several pieces grows about linearly (R4.1-1)', () => {
+  const small = slab(18, 18, 4, 6);
+  const large = slab(36, 36, 4, 6);
+  const search = (b: { m: Model; bricks: Brick[] }) => {
+    const s = new Search(b.m, b.bricks, 1, 'normal');
+    s.step(s.total);
+    return s;
+  };
+
+  it('the slabs have about 600 and 2,400 bricks, in several pieces at the start (so the moves are counted, not taken on the quick path)', () => {
+    expect([small.bricks.length, large.bricks.length]).toEqual([598, 2393]);
+    for (const b of [small, large]) expect(search(b).result().start[2]).toBeGreaterThan(0);
+  });
+
+  it('a move at about 2,400 bricks takes at most 3 times as long as a move at about 600 (a walk of the whole piece on each counted move gave about 4)', () => {
+    const f = () => void search(small);
+    const g = () => void search(large);
+    const moves = (b: { m: Model; bricks: Brick[] }) => search(b).total;
+    g(); // warm up
+    const a = median(f, 1) / moves(small);
+    const b = median(g, 1) / moves(large);
+    console.log(`normal, two-colour slab: ${(a * 1000).toFixed(2)} us a move at ${small.bricks.length} bricks, ${(b * 1000).toFixed(2)} us at ${large.bricks.length}, ratio ${(b / a).toFixed(2)}`);
+    expect(b / a).toBeLessThanOrEqual(3);
+  });
+});
+
 describe('AC-33: checkModel grows about linearly', () => {
   /** A checkerboard of two colours: all 1x1 bricks, 10 x 10 a layer (S3-3 asks for 1,000 and 4,000: 20 x 20 a layer). */
   const board = (side: number, h: number): { m: Model; bricks: Brick[] } => {

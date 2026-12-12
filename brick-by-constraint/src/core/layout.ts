@@ -22,8 +22,10 @@
  *   were in one piece, keeps the number of pieces; whether bricks are grounded
  *   changes only from S upward, and is followed up layer by layer; weak joins
  *   change only for the bricks whose ground or whose bricks below changed;
- * - anything else (a move that may split or join pieces) counts the whole
- *   model again, as `checkModel` does.
+ * - anything else (a move that may split a piece) walks the pieces from the
+ *   new bricks and B in turn, until all but one walk has ended or met another
+ *   (`componentsOf`): the work is about the size of the pieces split off, not
+ *   of the model (R4.1-1).
  * Both ways give the same numbers (tested against `score` after every move),
  * so which way a move takes never changes the result.
  *
@@ -100,6 +102,19 @@ interface Counts {
 
 type ScoreLimits = Pick<Limits, 'wCount' | 'wSeam' | 'weakMinArea'>;
 
+/** The walks of `componentsOf`: each walk's bricks (merged walks share a root), and each root's counts. */
+interface Split {
+  readonly queue: number[][];
+  readonly size: number[];
+  readonly ground: number[];
+  readonly loose: number[];
+  readonly find: (s: number) => number;
+  /** The walks that ended: the pieces split off. */
+  readonly done: number[];
+  /** The piece left: its bricks, its bricks on layer 0, and its bricks not grounded. */
+  rest: [number, number, number];
+}
+
 export class Layout {
   readonly W: number;
   readonly D: number;
@@ -127,9 +142,9 @@ export class Layout {
   private readonly piece: Int32Array;
   /**
    * The pieces: a union-find over labels. At a root, the piece's number of
-   * bricks, whether it has a brick on layer 0, and how many of its bricks are
+   * bricks, its number of bricks on layer 0, and how many of its bricks are
    * not grounded. A move that joins pieces joins their labels; one that may
-   * split them labels the bricks of the pieces it touched again.
+   * split them gives the pieces split off new labels (`componentsOf`).
    */
   private lParent: number[] = [];
   private lSize: number[] = [];
@@ -142,7 +157,7 @@ export class Layout {
   private epoch = 0;
   private counts: Counts = { floating: 0, hung: 0, pieces: 0, weak: 0 };
   private aligned = 0;
-  /** How many moves were scored by labelling the pieces they touched again (tests and the measure). */
+  /** How many accepted moves were scored by walking the pieces (`componentsOf`; tests). */
   relabels = 0;
 
   constructor(model: Model, bricks: readonly Brick[], limits: ScoreLimits = LIMITS) {
@@ -396,7 +411,7 @@ export class Layout {
       const l = this.piece[this.find(id)];
       this.piece[id] = l;
       this.lSize[l] += 1;
-      if (this.bz[id] === 0) this.lGround[l] = 1;
+      if (this.bz[id] === 0) this.lGround[l] += 1;
       if (g[id] === 0) this.lLoose[l] += 1;
       weak += this.weak[id];
     }
@@ -405,23 +420,6 @@ export class Layout {
       else hung += this.lLoose[l];
     }
     return { floating, hung, pieces: this.lParent.length, weak };
-  }
-
-  /** The bricks right above or right below a brick (its neighbours in the stud graph), each once. */
-  private neighbours(id: number, out: number[], ep: number): void {
-    const z = this.bz[id];
-    for (const zz of [z - 1, z + 1]) {
-      if (zz < 0 || zz >= this.H) continue;
-      for (let y = this.by[id]; y < this.by[id] + this.bd[id]; y += 1) {
-        for (let x = this.bx[id]; x < this.bx[id] + this.bw[id]; x += 1) {
-          const k = this.at(x, y, zz);
-          if (k !== 0 && this.seen[k - 1] !== ep) {
-            this.seen[k - 1] = ep;
-            out.push(k - 1);
-          }
-        }
-      }
-    }
   }
 
   // ---- A move.
@@ -555,32 +553,43 @@ export class Layout {
     }
     let floating = cur.floating;
     let hung = cur.hung;
+    // Q's bricks after the move: their number, how many are on layer 0, and how many are not grounded.
     let size = ids.length - remove.length;
-    let ground = 0;
+    let ground = z === 0 ? ids.length - remove.length : 0;
     let oldLoose = 0;
     for (const q of roots) {
-      if (this.lGround[q] === 1) hung -= this.lLoose[q];
+      if (this.lGround[q] > 0) hung -= this.lLoose[q];
       else floating -= this.lSize[q];
       size += this.lSize[q];
-      ground |= this.lGround[q];
+      ground += this.lGround[q];
       oldLoose += this.lLoose[q];
     }
-    // The new pieces in place of Q: one, when the new bricks with B are joined among themselves; else counted afresh.
-    let split: { members: number[]; comp: number[]; sizes: number[]; grounds: number[]; looses: number[] } | null = null;
+    const nl = oldLoose + loose;
+    // The new pieces in place of Q: one, when the new bricks with B are joined among themselves; else walked (`componentsOf`).
+    let split: Split | null = null;
     let pieces: number;
     if (belowIds.length + aboveIds.length > 0 && this.joined(ids, belowIds, aboveIds, xs, ys, z)) {
-      // The pieces of Q stay joined through B, so they become one; it has ground when one of them had (z = 0 keeps it).
-      const nl = oldLoose + loose;
-      if (ground === 1) hung += nl;
+      // The pieces of Q stay joined through B, so they become one.
+      if (ground > 0) hung += nl;
       else floating += size;
       pieces = cur.pieces - roots.length + 1;
     } else {
-      split = this.componentsOf(ids, belowIds, aboveIds);
-      for (let k = 0; k < split.sizes.length; k += 1) {
-        if (split.grounds[k] === 1) hung += split.looses[k];
-        else floating += split.sizes[k];
+      split = this.componentsOf([...ids, ...belowIds, ...aboveIds]);
+      // The pieces split off, walked to their end; the rest of Q is the one piece left, by subtraction.
+      let restSize = size;
+      let restGround = ground;
+      let restLoose = nl;
+      for (const f of split.done) {
+        if (split.ground[f] > 0) hung += split.loose[f];
+        else floating += split.size[f];
+        restSize -= split.size[f];
+        restGround -= split.ground[f];
+        restLoose -= split.loose[f];
       }
-      pieces = cur.pieces - roots.length + split.sizes.length;
+      if (restGround > 0) hung += restLoose;
+      else floating += restSize;
+      split.rest = [restSize, restGround, restLoose];
+      pieces = cur.pieces - roots.length + split.done.length + 1;
     }
     const next: Counts = { floating, hung, pieces, weak };
 
@@ -596,17 +605,25 @@ export class Layout {
       this.release(r);
     }
     for (const id of ids) this.enlist(id);
+    // Q's labels become one, for the piece left; the pieces split off get new labels.
+    const top = roots[0];
+    for (const q of roots) this.lParent[q] = top;
     if (split === null) {
-      const top = roots[0];
-      for (const q of roots) this.lParent[q] = top;
       this.lSize[top] = size;
       this.lGround[top] = ground;
-      this.lLoose[top] = oldLoose + loose;
+      this.lLoose[top] = nl;
       for (const id of ids) this.piece[id] = top;
     } else {
       this.relabels += 1;
-      const labels = split.sizes.map((n, k) => this.newLabel(n, split.grounds[k], split.looses[k]));
-      split.members.forEach((id, i) => (this.piece[id] = labels[split.comp[i]]));
+      [this.lSize[top], this.lGround[top], this.lLoose[top]] = split.rest;
+      const label = new Map<number, number>();
+      for (const f of split.done) label.set(f, this.newLabel(split.size[f], split.ground[f], split.loose[f]));
+      for (let s = 0; s < split.queue.length; s += 1) {
+        const l = label.get(split.find(s));
+        if (l !== undefined) for (const id of split.queue[s]) this.piece[id] = l;
+      }
+      // The new bricks of the piece left (each new brick is its search's first brick, in order).
+      for (let i = 0; i < ids.length; i += 1) if (!label.has(split.find(i))) this.piece[ids[i]] = top;
     }
     this.counts = next;
     this.aligned += dAligned;
@@ -614,41 +631,99 @@ export class Layout {
   }
 
   /**
-   * The pieces of the bricks reached from the new bricks and B, as the
-   * layout now stands (the new bricks in, the old ones out): each piece's
-   * bricks, its number of bricks, whether it has a brick on layer 0, and how
-   * many of its bricks are not grounded. These are the pieces that replace
-   * the ones the move touched.
+   * The pieces after a move whose new bricks, with B, are not joined among
+   * themselves, as the layout now stands (the new bricks in, the old ones
+   * out). Every brick left of Q is reached from the new bricks or B, so a
+   * walk from each of them (`seeds`) finds them all. The walks take one
+   * brick each in turn, and two walks that meet become one; a walk with no
+   * brick left to take has found a whole piece, split off from the rest.
+   * When one walk is left, it is the rest of Q, whose counts the caller gets
+   * by subtraction. So the work is about the size of the pieces split off
+   * (or of the smaller sides, until the walks meet), not of Q: a move in a
+   * large piece that leaves it whole does not walk it (R4.1-1).
    */
-  private componentsOf(ids: readonly number[], belowIds: readonly number[], aboveIds: readonly number[]): { members: number[]; comp: number[]; sizes: number[]; grounds: number[]; looses: number[] } {
+  private componentsOf(seeds: readonly number[]): Split {
     this.epoch += 1;
     const ep = this.epoch;
-    const members: number[] = [];
-    const comp: number[] = [];
-    const sizes: number[] = [];
-    const grounds: number[] = [];
-    const looses: number[] = [];
-    for (const s of [...ids, ...belowIds, ...aboveIds]) {
-      if (this.seen[s] === ep) continue;
-      const k = sizes.length;
-      sizes.push(0);
-      grounds.push(0);
-      looses.push(0);
+    const { W, D, H } = this;
+    const n = seeds.length;
+    const sp = new Int32Array(n);
+    const queue: number[][] = [];
+    const head: number[] = [];
+    const size: number[] = [];
+    const ground: number[] = [];
+    const loose: number[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const s = seeds[i];
+      sp[i] = i;
       this.seen[s] = ep;
-      const from = members.length;
-      members.push(s);
-      comp.push(k);
-      for (let h = from; h < members.length; h += 1) {
-        const v = members[h];
-        sizes[k] += 1;
-        if (this.bz[v] === 0) grounds[k] = 1;
-        if (this.grounded[v] === 0) looses[k] += 1;
-        const before = members.length;
-        this.neighbours(v, members, ep);
-        for (let i = before; i < members.length; i += 1) comp.push(k);
-      }
+      this.slot[s] = i;
+      queue.push([s]);
+      head.push(0);
+      size.push(1);
+      ground.push(this.bz[s] === 0 ? 1 : 0);
+      loose.push(1 - this.grounded[s]);
     }
-    return { members, comp, sizes, grounds, looses };
+    const find = (a: number): number => {
+      let x = a;
+      while (sp[x] !== x) {
+        sp[x] = sp[sp[x]];
+        x = sp[x];
+      }
+      return x;
+    };
+    const done: number[] = [];
+    const ended = new Uint8Array(n);
+    let active: number[] = [];
+    for (let i = 0; i < n; i += 1) active.push(i);
+    // The walks not merged away and not ended; the last one is never ended (it is the rest).
+    let live = n;
+    while (live > 1) {
+      for (let a = 0; a < active.length && live > 1; a += 1) {
+        const i = active[a];
+        if (sp[i] !== i || ended[i] === 1) continue;
+        const q = queue[i];
+        if (head[i] === q.length) {
+          ended[i] = 1;
+          done.push(i);
+          live -= 1;
+          continue;
+        }
+        const v = q[head[i]];
+        head[i] += 1;
+        for (let zz = this.bz[v] - 1; zz <= this.bz[v] + 1; zz += 2) {
+          if (zz < 0 || zz >= H) continue;
+          for (let y = this.by[v]; y < this.by[v] + this.bd[v]; y += 1) {
+            for (let x = this.bx[v]; x < this.bx[v] + this.bw[v]; x += 1) {
+              const k = this.owner[x + W * (y + D * zz)];
+              if (k === 0) continue;
+              const u = k - 1;
+              if (this.seen[u] !== ep) {
+                this.seen[u] = ep;
+                this.slot[u] = i;
+                q.push(u);
+                size[i] += 1;
+                if (this.bz[u] === 0) ground[i] += 1;
+                loose[i] += 1 - this.grounded[u];
+                continue;
+              }
+              // Met another walk: it has not ended (it would have taken v), so the two go on as one.
+              const j = find(this.slot[u]);
+              if (j === i) continue;
+              sp[j] = i;
+              size[i] += size[j];
+              ground[i] += ground[j];
+              loose[i] += loose[j];
+              for (let h = head[j]; h < queue[j].length; h += 1) q.push(queue[j][h]);
+              head[j] = queue[j].length;
+              live -= 1;
+            }
+          }
+        }
+      }
+      active = active.filter((i) => sp[i] === i && ended[i] === 0);
+    }
+    return { queue, size, ground, loose, find, done, rest: [0, 0, 0] };
   }
 
   /**

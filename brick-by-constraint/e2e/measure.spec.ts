@@ -63,6 +63,11 @@ function fixtures(): { name: string; text: string }[] {
     { name: 'a solid cube 20 x 20 x 20, diagonal stripes of 4 colours', text: text(20, 20, 20, (x, y, z) => 1 + (((x + 2 * y + 3 * z) >> 2) % 4)) },
     { name: 'a solid cube 20 x 20 x 20, 3 colours at random', text: noise },
     { name: '8,000 cells scattered at random in 48 x 48 x 12, 2 colours', text: text(48, 48, 12, (x, y, z) => sparse[x + 48 * (y + 48 * z)]) },
+    // R4.1-1: a slab of two colours at random starts in several pieces, so its moves are counted, and many walk the pieces.
+    ...[7, 8].map((seed) => {
+      const s = seeded(seed);
+      return { name: `a slab 48 x 42 x 4 less 64 cells, 2 colours at random (seed ${seed})`, text: text(48, 42, 4, (x, y, z) => (z === 3 && (y === 0 || (y === 1 && x < 16)) ? 0 : 1 + Math.floor(s() * 2))) };
+    }),
   ];
 }
 
