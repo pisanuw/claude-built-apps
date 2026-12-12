@@ -25,6 +25,6 @@
   "statementMax": 4000,
   "uploadInputBytesMax": 20480,
   "puzzles": {
-    "p01": { "count": 12, "min": 100, "max": 999 }
+    "p01": { "count": 12, "min": 100, "max": 999, "maxLines": 15, "maxBytes": 1024 }
   }
 }

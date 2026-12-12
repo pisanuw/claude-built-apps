@@ -65,7 +65,7 @@ export const p01: LibraryPuzzle = {
     nearest: 'Classic beginner exercises that count increases in a list of readings, and maximum-sum sliding windows.',
     differs: 'It sums the rising values instead of counting them, uses a fixed window of three on a short row, and every player gets their own row of twelve lanterns.',
   },
-  maxInput: { lines: 15, bytes: 1024 },
+  maxInput: { lines: L.maxLines, bytes: L.maxBytes },
   generate,
   solve: (input) => answersOf(parse(input)),
 };
