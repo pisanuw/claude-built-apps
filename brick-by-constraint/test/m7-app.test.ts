@@ -213,6 +213,24 @@ describe('AC-84 (d), (e): what the closed button says, and a pick from the list'
     expect(isOpen()).toBe(false);
     expect(document.activeElement?.id).toBe('draw-grid');
   });
+
+  it('a file dropped on the page closes the list too, and leaves the focus where it is (R7.1-4); a drop with no file leaves it open', async () => {
+    const app = mount();
+    const drop = (files: unknown[]) => {
+      const e = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(e, 'dataTransfer', { value: { types: ['Files'], files } });
+      document.body.dispatchEvent(e);
+    };
+    toggle().click();
+    sampleButton('Arch').focus();
+    drop([]);
+    expect(isOpen()).toBe(true);
+    drop([{ name: 'x.vox', size: 14, arrayBuffer: async () => new TextEncoder().encode('not a vox file').buffer }]);
+    expect(isOpen()).toBe(false);
+    expect(document.activeElement).toBe(sampleButton('Arch'));
+    await app.settled();
+    expect(text('#model-status')).toBe(`This file is not a .vox file, a PNG or a JPEG. ${STATES.workspace.unchanged}`);
+  });
 });
 
 describe('AC-83 (b), (c): the turning view\'s size (D-111)', () => {

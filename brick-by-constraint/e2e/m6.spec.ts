@@ -376,11 +376,13 @@ test.describe('AC-76: the page keeps working when a piece of the browser fails',
     let block = true;
     await page.route('**/turn-view-*.js', (r: Route) => (block ? r.abort() : r.continue()));
     await page.goto('/#/sample/arch');
-    await expect(page.locator('.turn-slot')).toHaveText(STATES.canvas.error);
+    const failed = page.locator('.turn-box .canvas-error');
+    await expect(failed).toBeVisible();
+    await expect(failed).toHaveText(STATES.canvas.error);
     block = false;
     // CR-4, from M7: a tab no longer loads it (AC-83 (d)); the next bricks shown do.
     await tab(page, '3D').click();
-    await expect(page.locator('.turn-slot')).toHaveText(STATES.canvas.error);
+    await expect(failed).toBeVisible();
     await pickSample(page, 'Pyramid');
     await expect(page.locator('.turn-canvas')).toBeVisible();
     expect(errors().filter((e) => !/turn-view|dynamically imported module/i.test(e))).toEqual([]);

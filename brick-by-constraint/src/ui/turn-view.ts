@@ -11,8 +11,8 @@
  * It is a canvas renderer of its own (D-57): no library, so no host and no
  * new bytes on the home page. This module and `turn-scene.ts` are loaded on
  * demand, as a chunk of their own, when bricks are first shown (D-111, CR-4;
- * until milestone 7, when the "3D" tab opened); the home page never requests
- * them. The page puts the view's frame (`turn-frame.ts`) in place at once, at
+ * until milestone 7, when the "3D" tab opened); the empty home page never
+ * requests them. The page puts the view's frame (`turn-frame.ts`) in place at once, at
  * its size, and this module takes it over when it arrives.
  */
 import type { Brick } from '../core/tiling';
@@ -132,6 +132,12 @@ export interface TurnViewOptions {
   readonly observe?: (target: Element, onChange: (inView: boolean) => void) => () => void;
   /** The frame the page already shows (CR-4): the view takes it over; default a new one. */
   readonly frame?: TurnFrame;
+  /**
+   * The window's height its size is capped by (D-111), taken once: default the window's at mount. It is taken again
+   * only on a resize that changes the window's width or on a turn of the phone, never on every frame, so a phone's
+   * address bar showing or hiding while the page scrolls does not change the canvas under the thumb (R7.1-1, D-114).
+   */
+  readonly viewportHeight?: number | null;
   /** Where it starts, and whether paused: the view before it on the page, for new bricks (D-111); default START, paused under reduced motion. */
   readonly start?: { readonly angle: number; readonly tilt: number; readonly paused: boolean };
 }
@@ -166,8 +172,6 @@ export interface TurnViewHandle {
   setPaused(paused: boolean): void;
   /** Turns to an angle and a tilt. */
   setView(angle: number, tilt: number): void;
-  /** The view is shown or hidden: hidden, it does not draw or turn (the page shows it on every tab since CR-4). */
-  setVisible(visible: boolean): void;
   redraw(): void;
   /** The scene and the colours it was last drawn with (tests). */
   scene(): Scene;
@@ -191,7 +195,9 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
   let angle: number = wrap(opts.start?.angle ?? START.angle);
   let tilt: number = Math.max(0, Math.min(90, opts.start?.tilt ?? START.tilt));
   let isPaused = opts.start?.paused ?? reduced();
-  let visible = true;
+  /** The window's height and width the size was taken at (R7.1-1). */
+  let vh: number | null = opts.viewportHeight !== undefined ? opts.viewportHeight : win?.innerHeight || null;
+  let vw = win?.innerWidth ?? 0;
   /** On the screen (scrolled into view): off it, the view does not turn or draw (R4.1-6). */
   let inView = true;
   /** When the last drawing of the turning began, on the frame clock, and what it cost (R4.1-6). */
@@ -211,10 +217,9 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
   };
 
   const draw = (): void => {
-    if (!visible) return;
     const avail = opts.maxWidth ?? (element.parentElement?.clientWidth || 480);
     // The same size as the frame was given before this module arrived, so the box keeps its height (AC-83 (d)).
-    sizeCanvas(canvas, avail, win?.innerHeight ?? null);
+    sizeCanvas(canvas, avail, vh);
     const width = canvas.width;
     const height = canvas.height;
     const ctx = canvas.getContext('2d');
@@ -230,7 +235,7 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
 
   const tick = (t: number): void => {
     frame = 0;
-    if (isPaused || !visible) {
+    if (isPaused) {
       last = null;
       return;
     }
@@ -252,7 +257,7 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
     frame = requestFrame(tick);
   };
   const run = (): void => {
-    if (frame === 0 && !isPaused && visible && inView) frame = requestFrame(tick);
+    if (frame === 0 && !isPaused && inView) frame = requestFrame(tick);
   };
   const stop = (): void => {
     if (frame !== 0) cancelFrame(frame);
@@ -314,6 +319,17 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
     draw();
   };
   doc.addEventListener('hw-themechange', onTheme);
+  // A new width or a turned phone: the size is taken again and drawn once, paused or not (R7.1-1). A change of height
+  // alone (a mobile address bar) keeps it.
+  const onResize = (e: Event): void => {
+    const w = win?.innerWidth ?? 0;
+    if (e.type !== 'orientationchange' && w === vw) return;
+    vw = w;
+    vh = win?.innerHeight || null;
+    draw();
+  };
+  win?.addEventListener('resize', onResize);
+  win?.addEventListener('orientationchange', onResize);
   const print = win?.matchMedia?.('print');
   print?.addEventListener?.('change', onTheme);
 
@@ -333,13 +349,6 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
     paused: () => isPaused,
     setPaused,
     setView,
-    setVisible: (v: boolean) => {
-      visible = v;
-      if (v) {
-        draw();
-        run();
-      } else stop();
-    },
     redraw: draw,
     scene: () => scene,
     background: () => theme.canvas,
@@ -347,6 +356,8 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
       stop();
       unobserve();
       doc.removeEventListener('hw-themechange', onTheme);
+      win?.removeEventListener('resize', onResize);
+      win?.removeEventListener('orientationchange', onResize);
       print?.removeEventListener?.('change', onTheme);
     },
   };

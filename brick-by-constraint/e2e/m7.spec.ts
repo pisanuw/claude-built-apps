@@ -173,6 +173,26 @@ for (const size of [DESKTOP, PHONE]) {
   });
 }
 
+test('R7.1-3: a chunk that fails to load keeps the box at its height, with the description, and says the canvas sentence', async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  const held: Route[] = [];
+  await page.route('**/turn-view-*.js', (r) => void held.push(r));
+  await page.goto('/');
+  await pickSample(page, 'Arch');
+  await expect.poll(() => held.length).toBe(1);
+  const box = page.locator('.turn-box');
+  const before = (await box.boundingBox())!.height;
+  const summaryBefore = (await page.locator('.summary-card').boundingBox())!.y;
+  for (const r of held.splice(0)) await r.abort();
+  await expect(page.locator('.turn-box .canvas-error')).toBeVisible();
+  await expect(page.locator('.turn-box .canvas-error')).toHaveText(STATES.canvas.error);
+  await expect(page.locator('.turn-canvas')).toBeHidden();
+  await expect(page.locator('.turn-pause')).toBeHidden();
+  await expect(page.locator('#turn-desc')).toHaveText(await page.locator('.iso-desc').innerText());
+  expect(Math.abs((await box.boundingBox())!.height - before)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await page.locator('.summary-card').boundingBox())!.y - summaryBefore)).toBeLessThanOrEqual(1);
+});
+
 test('AC-83 (e): a model with no bricks shows "No bricks yet. Press Make bricks." in the view\'s box', async ({ page }) => {
   await page.goto('/');
   await page.locator('#layer-text').fill('layer 0\n11\n');

@@ -379,7 +379,7 @@ test.describe('AC-80: the turning 3D view (since CR-4 above the tabs, so no step
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.goto('/');
       await pickSample(page, 'Arch');
-        const canvas = page.locator('.turn-canvas');
+      const canvas = page.locator('.turn-canvas');
       await canvas.scrollIntoViewIfNeeded();
       const box = (await canvas.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(375);
@@ -429,7 +429,7 @@ test.describe('AC-80: the turning 3D view (since CR-4 above the tabs, so no step
       await withDraft(page, `layer 0\n${row.char.repeat(4)}\n`, `0,0,0,2,1,${row.colour};2,0,0,2,1,${row.colour}`);
       await page.goto('/');
       await expect(status(page)).toHaveText('Made 2 bricks. Holds, with notes.');
-        const canvas = page.locator('.turn-canvas');
+      const canvas = page.locator('.turn-canvas');
       await expect(canvas).toBeVisible();
       await expect(canvas).toHaveAttribute('data-angle', '0');
       await expect(canvas).toHaveAttribute('data-tilt', '30');

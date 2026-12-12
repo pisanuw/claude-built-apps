@@ -892,9 +892,7 @@ describe('AC-80 and AC-83 on the page: the turning view above the tabs (CR-4)', 
     expect(clock.pending()).toBe(0);
     clock.run(2000);
     expect(v.angle()).toBe(6);
-    // Its tab shown again, or "Turn" pressed, while it is out of view: still no frame.
-    v.setVisible(false);
-    v.setVisible(true);
+    // "Turn" pressed while it is out of view: still no frame.
     v.setPaused(true);
     v.setPaused(false);
     expect(clock.pending()).toBe(0);
@@ -933,17 +931,101 @@ describe('AC-80 and AC-83 on the page: the turning view above the tabs (CR-4)', 
     sampleButton('Arch').click();
     await app.turnSettled();
     await flush();
-    expect(text('.turn-slot')).toBe('Your browser could not draw the model. The lists below still work.');
+    // R7.1-3: the frame stays, with the description; the canvas, "Pause" and the hint give way to the sentence.
+    const failed = document.querySelector('.turn-box .canvas-error') as HTMLElement;
+    expect(failed.hidden).toBe(false);
+    expect(failed.textContent).toBe('Your browser could not draw the model. The lists below still work.');
+    expect((document.querySelector('.turn-canvas') as HTMLElement).hidden).toBe(true);
+    expect((document.querySelector('.turn-pause') as HTMLElement).hidden).toBe(true);
+    expect((document.querySelector('#turn-hint') as HTMLElement).hidden).toBe(true);
+    expect(text('#turn-desc')).toBe(text('.iso-desc'));
+    expect(app.turnView()).toBeNull();
     // A tab no longer loads it.
     fail = false;
     tab('3D').click();
     tab('Layers').click();
     await app.turnSettled();
-    expect(document.querySelector('.turn-canvas')).toBeNull();
+    expect(app.turnView()).toBeNull();
+    expect((document.querySelector('.turn-canvas') as HTMLElement).hidden).toBe(true);
     sampleButton('Pyramid').click();
     await app.turnSettled();
-    expect(document.querySelector('.turn-canvas')).not.toBeNull();
+    expect((document.querySelector('.turn-canvas') as HTMLElement).hidden).toBe(false);
+    expect((document.querySelector('.turn-box .canvas-error') as HTMLElement).hidden).toBe(true);
     expect(app.turnView()).not.toBeNull();
+  });
+
+  it('R7.1-2: when new bricks replace the view, the focus on its canvas or on "Pause" goes to the new one\'s; focus elsewhere stays', async () => {
+    const app = mount({ reducedMotion: () => false });
+    const ctrlZ = (target: Element, shiftKey = false) => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey, bubbles: true, cancelable: true }));
+    sampleButton('Arch').click();
+    sampleButton('Pyramid').click();
+    await app.turnSettled();
+    // On the canvas, Ctrl+Z (the page's Undo) brings Arch's bricks back, and the new canvas has the focus.
+    const old = document.querySelector('.turn-canvas') as HTMLCanvasElement;
+    old.focus();
+    ctrlZ(old);
+    const fresh = document.querySelector('.turn-canvas') as HTMLCanvasElement;
+    expect(fresh).not.toBe(old);
+    expect(document.activeElement).toBe(fresh);
+    await app.turnSettled();
+    expect(app.turnView()!.scene().boxes).toHaveLength(tileGreedy(modelOf('Arch')).length);
+    // On "Pause": Ctrl+Shift+Z (Redo) brings Pyramid's back, and the new "Pause" has it once the view has taken the frame over.
+    const pause = document.querySelector('.turn-pause') as HTMLButtonElement;
+    pause.focus();
+    ctrlZ(pause, true);
+    expect(app.state().name).toBe('Pyramid');
+    await app.turnSettled();
+    expect(document.activeElement).toBe(document.querySelector('.turn-pause'));
+    expect(document.activeElement).not.toBe(pause);
+    // The nearest case: the focus elsewhere (Undo) stays there when the view is replaced.
+    button(UNDO).focus();
+    button(UNDO).click();
+    await app.turnSettled();
+    expect(document.activeElement).toBe(button(UNDO));
+    // Bricks gone with the focus on the view, then bricks again: the later view does not take the focus.
+    (document.querySelector('.turn-canvas') as HTMLElement).focus();
+    type('layer 0\n11\n');
+    textBox().blur();
+    button(UNDO).focus();
+    button(UNDO).click();
+    await app.turnSettled();
+    expect(document.activeElement).toBe(button(UNDO));
+  });
+
+  it('R7.1-1: the canvas keeps its size when only the window\'s height changes (a phone\'s address bar), and takes it again on a new width, paused too', () => {
+    const was = { h: window.innerHeight, w: window.innerWidth };
+    const set = (w: number, h: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: w });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: h });
+    };
+    try {
+      set(812, 375);
+      const clock = frames();
+      const v = turnModule.mountTurnView(tileGreedy(modelOf('Arch')), modelOf('Arch'), { maxWidth: 750, reducedMotion: () => false, requestFrame: clock.request, cancelFrame: clock.cancel });
+      const canvas = v.element.querySelector('.turn-canvas') as HTMLCanvasElement;
+      expect([canvas.width, canvas.height]).toEqual([720, 187]);
+      // The address bar shows: the height drops while it turns, and the canvas does not follow.
+      set(812, 319);
+      window.dispatchEvent(new Event('resize'));
+      for (const t of [1000, 1250, 1500]) clock.run(t);
+      expect(canvas.height).toBe(187);
+      // Paused, the phone turned: a new width, and it is sized again at once.
+      v.setPaused(true);
+      set(375, 812);
+      window.dispatchEvent(new Event('resize'));
+      expect(canvas.height).toBe(Math.min(Math.round(720 * 0.72), 380, 406));
+      // A turn of the phone with the same width (orientationchange) takes the height again too.
+      set(375, 500);
+      window.dispatchEvent(new Event('orientationchange'));
+      expect(canvas.height).toBe(250);
+      v.destroy();
+      // Destroyed, it listens no more.
+      set(500, 300);
+      window.dispatchEvent(new Event('resize'));
+      expect(canvas.height).toBe(250);
+    } finally {
+      set(was.w, was.h);
+    }
   });
 
   it('(b) turns by itself, stops on "Pause" and starts on "Turn"; keys turn and tilt it; a drag turns it', () => {
@@ -993,11 +1075,6 @@ describe('AC-80 and AC-83 on the page: the turning view above the tabs (CR-4)', 
     clock.run(5250);
     clock.run(5500);
     expect(canvas.dataset.angle).toBe('343');
-    // Hidden (its tab closed), it neither turns nor draws.
-    v.setVisible(false);
-    expect(clock.pending()).toBe(0);
-    v.setVisible(true);
-    expect(clock.pending()).toBe(1);
     v.destroy();
     expect(clock.pending()).toBe(0);
   });

@@ -620,6 +620,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   let turnModule: Promise<TurnViewModule> | null = null;
   /** The turning view's angle, tilt and Pause, kept for the next bricks shown, so it does not jump or start again (D-111). */
   let turnWas: { angle: number; tilt: number; paused: boolean } | null = null;
+  /** Where the focus was in the view new bricks replace, given to the new view's same control (R7.1-2, D-114). */
+  let turnFocus: 'canvas' | 'pause' | null = null;
   /** "Show stacked seams", kept from one result to the next (AC-52). */
   let seamsOn = false;
   let shown: Shown | null = null;
@@ -658,6 +660,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     iso?.destroy();
     stepsView?.destroy();
     if (turn) turnWas = { angle: turn.angle(), tilt: turn.tilt(), paused: turn.paused() };
+    const focused = document.activeElement;
+    if (focused && turnSlot.contains(focused)) turnFocus = focused.classList.contains('turn-canvas') ? 'canvas' : focused.classList.contains('turn-pause') ? 'pause' : null;
     turn?.destroy();
     view = null;
     iso = null;
@@ -732,16 +736,32 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     if (!at || turn) return;
     const frame = turnFrame(at.model, at.bricks.length, turnWas?.paused ?? reducedMotion());
     turnSlot.replaceChildren(frame.element);
-    sizeCanvas(frame.canvas, turnSlot.clientWidth || 480, window.innerHeight || null);
+    // The window's height is taken once, here, and the view keeps it (R7.1-1).
+    const viewportHeight = window.innerHeight || null;
+    sizeCanvas(frame.canvas, turnSlot.clientWidth || 480, viewportHeight);
+    // The focus that was on the view before these bricks goes to the new one's same control (R7.1-2): the canvas at
+    // once, "Pause" when the view has taken the frame over (it is disabled until then).
+    const refocus = turnFocus;
+    turnFocus = null;
+    if (refocus === 'canvas') frame.canvas.focus({ preventScroll: true });
     turnModule ??= loadTurnView();
     turnPending = turnModule.then(
       (mod) => {
         if (shown !== at || turn) return;
-        turn = mod.mountTurnView(at.bricks, at.model, { reducedMotion, frame, start: turnWas ?? undefined });
+        turn = mod.mountTurnView(at.bricks, at.model, { reducedMotion, frame, start: turnWas ?? undefined, viewportHeight });
+        if (refocus === 'pause' && document.activeElement === document.body) frame.pause.focus({ preventScroll: true });
       },
       () => {
         turnModule = null;
-        if (shown === at) turnSlot.replaceChildren(el('p', { class: 'canvas-error', text: STATES.canvas.error }));
+        if (shown !== at) return;
+        // The frame stays, at its height, with the description; the canvas, "Pause" and the hint give way to the
+        // canvas sentence (AC-83 (e); R7.1-3, D-114). The next bricks shown try again.
+        const h = frame.element.getBoundingClientRect().height;
+        if (h > 0) frame.element.style.minHeight = `${h}px`;
+        frame.canvas.hidden = true;
+        frame.pause.hidden = true;
+        frame.hint.hidden = true;
+        frame.failed.hidden = false;
       },
     );
   }
@@ -841,6 +861,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       if (s.bricks !== shown?.bricks) showResult(s.model, s.bricks, s.name);
     } else {
       clearResult();
+      // No view to give the focus back to: a later view does not take it (R7.1-2).
+      turnFocus = null;
       if (s.model) turnSlot.replaceChildren(el('p', { class: 'panel-empty', text: STATES.results.empty }));
     }
     improveBox.hidden = !(s.bricks && s.model);
@@ -1229,6 +1251,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     const f = e.dataTransfer?.files?.[0];
     if (!f) return;
     e.preventDefault();
+    // A dropped file is a choice like the list's own: the list closes, and the focus stays where it is (R7.1-4).
+    closeStart();
     pending = openFile(f);
   };
   document.addEventListener('dragover', onDragOver);
