@@ -117,6 +117,49 @@ for (const t of ['light', 'dark'] as const) {
   }
 }
 
+/**
+ * R6.1-1: the sign-in panel's email-code step, opened with a wrong code so its
+ * hint, its error line and its two text buttons all show, in both themes.
+ * The light panel keeps the template's colours (the nearest case); the dark
+ * one takes the page's (styles.css, the --signin-* tokens).
+ */
+for (const t of ['light', 'dark'] as const) {
+  test(`R6.1-1 (AC-69): axe finds no serious or critical issue on the sign-in panel's code step after a wrong code, ${t} theme`, async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 }, colorScheme: t });
+    await serve(ctx);
+    await ctx.route('https://auth.hintwise.org/functions/v1/sign-in-link', async (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      const body = JSON.parse(route.request().postData() ?? '{}') as { action?: string };
+      return route.fulfill({ status: 200, headers: CORS, json: body.action === 'verify' ? { status: 'wrong', left: 4 } : { status: 'sent', withCode: true } });
+    });
+    const page = await ctx.newPage();
+    await page.addInitScript((v) => localStorage.setItem('hw-theme', v), t);
+    await page.goto('/');
+    await page.locator('#signin').getByRole('button', { name: 'Email code', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Email for a sign-in code' }).fill('ann@example.com');
+    await page.getByRole('textbox', { name: 'Email for a sign-in code' }).press('Enter');
+    const code = page.getByRole('textbox', { name: 'Sign-in code' });
+    await expect(page.locator('#signin [role="status"]').first()).toContainText('We sent a 6-digit code');
+    // The panel may draw itself again as the page's first session answer lands; type and send until the answer shows.
+    await expect(async () => {
+      await code.fill('123456');
+      await page.locator('#signin').getByRole('button', { name: 'Sign in', exact: true }).click();
+      await expect(page.locator('.hw-signin-error')).toHaveText(/That code is wrong/, { timeout: 1000 });
+    }).toPass({ timeout: 15000 });
+    await expect(page.locator('.hw-signin-hint')).toBeVisible();
+    await expect(page.locator('.hw-signin-text')).toHaveCount(2);
+    const found = serious(await axe(page)).map((v) => `${v.id} ${v.nodes.join(' | ')}`);
+    expect(found).toEqual([]);
+    const colours = await page.evaluate(() => {
+      const c = (sel: string) => getComputedStyle(document.querySelector(sel)!).color;
+      return { hint: c('.hw-signin-hint'), error: c('.hw-signin-error'), text: c('.hw-signin-text') };
+    });
+    if (t === 'light') expect(colours).toEqual({ hint: 'rgb(68, 71, 70)', error: 'rgb(179, 38, 30)', text: 'rgb(11, 87, 208)' });
+    else expect(colours).toEqual({ hint: 'rgb(168, 174, 185)', error: 'rgb(255, 155, 145)', text: 'rgb(141, 180, 255)' });
+    await ctx.close();
+  });
+}
+
 test.describe('AC-71 at 375 x 812, signed in and on the shared page', () => {
   test('no sideways scroll, controls of 44 x 44 px, canvases within the width, no word broken a letter a line', async ({ browser, baseURL }) => {
     const found: string[] = [];

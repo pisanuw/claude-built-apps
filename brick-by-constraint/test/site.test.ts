@@ -184,6 +184,9 @@ describe('the finish files on the branch (AC-78\'s catalog, write-up and mirror,
     // The honest limitation of AC-44, in the write-up's words.
     expect(projects.slice(at).replace(/\s+/g, ' ')).toContain('it checks how the bricks connect, stud to stud, not physics');
     for (const never of [/\d+ (vitest )?tests/i, /coverage/i, /build (day|time)/i, /lego/i]) expect(projects.slice(at)).not.toMatch(never);
+    // R6.1-4: About is made from the page's tables; the README is not (only its word list is checked against About's).
+    expect(projects.slice(at).replace(/\s+/g, ' ')).toContain('About is made from the same tables the page uses');
+    expect(projects.slice(at).replace(/\s+/g, ' ')).not.toMatch(/README (are|is) made from/);
     expect(fs.readFileSync('../.github/mirrors.txt', 'utf8').split('\n')).toContain('brick-by-constraint brick-by-constraint');
     const row = fs.readFileSync('../scripts/pisan-labs-repos.csv', 'utf8').split('\n').find((l) => l.startsWith('brick-by-constraint,'));
     expect(row).toBeDefined();
@@ -192,6 +195,19 @@ describe('the finish files on the branch (AC-78\'s catalog, write-up and mirror,
     const topics = row!.slice(row!.lastIndexOf('",') + 2).split(' ');
     expect(topics).toContain('claude-code');
     expect(topics).not.toContain('small-business');
+  });
+
+  it('AC-78: the draft publicNotes is on the branch, docs/public-notes.txt: two to four plain sentences on what it does and for whom, then the honest limitation of AC-44, and none of the build\'s own facts', () => {
+    const notes = fs.readFileSync('docs/public-notes.txt', 'utf8').trim();
+    const limit = 'It checks how the bricks connect, stud to stud. It does not know weight, how hard studs grip, or glue. Treat it as a guide, not a guarantee.';
+    const at = notes.indexOf('One honest limitation: ');
+    expect(at).toBeGreaterThan(0);
+    expect(notes.slice(at)).toBe(`One honest limitation: ${limit.charAt(0).toLowerCase()}${limit.slice(1)}`);
+    const before = notes.slice(0, at).trim().split(/(?<=\.)\s+/);
+    expect(before.length).toBeGreaterThanOrEqual(2);
+    expect(before.length).toBeLessThanOrEqual(4);
+    expect(notes).toMatch(/hobby builders/);
+    for (const never of [/\d+ (vitest )?tests/i, /coverage/i, /build (day|time)|took \d/i, /typescript|vite|supabase|playwright/i, /lego/i, /\n/]) expect(notes).not.toMatch(never);
   });
 
   it('the mirror has its LICENSE and its own CI workflow, which runs the gates, the perf guards and the walkthrough', () => {

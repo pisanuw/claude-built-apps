@@ -1473,11 +1473,11 @@ themes, a Steps tab that prints as instructions, a parts list as CSV, and an
 LDraw file in build order that LeoCAD or LDView opens. Signed in, models are
 saved in a schema of the app's own with row level security; a share link
 opens a page with the check, the 3D view and the steps for anyone who has it,
-with no public list, and an admin can stop a person's links. About and the
-README are made from the same tables the page uses (bricks, colours, limits,
-keys), and the page is checked with axe in both themes, by keyboard alone and
-at 375 px. The honest limitation: it checks how the bricks connect, stud to
-stud, not physics; it does not know weight, how hard studs grip, or glue, so
+with no public list, and an admin can stop a person's links. About is made
+from the same tables the page uses (bricks, colours, limits, keys), and the
+README's word list is checked against it; the page is checked with axe in both
+themes, by keyboard alone and at 375 px. The honest limitation: it checks how
+the bricks connect, stud to stud, not physics; it does not know weight, how hard studs grip, or glue, so
 a model that "holds together" here can still tip or sag.
 Live: [brick-by-constraint.hintwise.org](https://brick-by-constraint.hintwise.org).
 See its [README](./brick-by-constraint/README.md).

@@ -15,7 +15,7 @@ import { PALETTE } from '../src/core/palette';
 import { fitPicture, gridFromRgba } from '../src/core/picture';
 import { tileGreedy } from '../src/core/tiling';
 import { sampleNamed } from '../src/samples';
-import { definitions, limitRows, mountAboutView, WORDS } from '../src/ui/about-view';
+import { captions, definitions, limitRows, mountAboutView, WORDS } from '../src/ui/about-view';
 import { flagsOf, mountApp, UNDO, type AppOptions, type FileLike } from '../src/ui/app';
 import { checkModel } from '../src/core/stability';
 import { DraftStore, DRAFT_KEY } from '../src/ui/draft';
@@ -72,6 +72,11 @@ describe('AC-75: the About page is made from the sources the page uses', () => {
     expect(rowsOf(about, 'about-kinds')).toHaveLength(11);
     expect(rowsOf(about, 'about-colours')).toEqual(PALETTE.map((c) => [c.name, String(c.code), c.char]));
     expect(rowsOf(about, 'about-colours')).toHaveLength(16);
+    // R6.1-3: the captions are counted, not typed.
+    const cap = (cls: string) => about.querySelector(`table.${cls} caption`)?.textContent;
+    expect(cap('about-kinds')).toBe(`The ${KINDS.length} bricks`);
+    expect(cap('about-colours')).toBe(`The ${PALETTE.length} colours`);
+    expect(captions(12, 17)).toEqual({ kinds: 'The 12 bricks', colours: 'The 17 colours' });
     expect(rowsOf(about, 'about-limits')).toEqual(limitRows().map((r) => [r.what, r.value]));
     expect(rowsOf(about, 'about-keys')).toEqual(KEY_TABLE.map((k) => [k.where, keyWords(k), k.does]));
     const dl = (cls: string) => [...about.querySelectorAll(`dl.${cls} dt`)].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
@@ -83,6 +88,14 @@ describe('AC-75: the About page is made from the sources the page uses', () => {
     const rows = limitRows({ ...LIMITS, maxSide: 64, maxCells: 12000, maxFileBytes: 3 * 1024 * 1024 });
     expect(rows.map((r) => r.value).slice(0, 3)).toEqual(['64', '12,000', '3 MB']);
     expect(limitRows().map((r) => r.value).slice(0, 3)).toEqual([formatCount(LIMITS.maxSide), formatCount(LIMITS.maxCells), '2 MB']);
+    // R6.1-3: the .vox file's voxel limit, which refuses a file by name, is listed, and follows limits.json.
+    const vox = (l = LIMITS) => limitRows(l).find((r) => r.what === 'Filled cells in a .vox file')?.value;
+    expect(vox()).toBe(formatCount(LIMITS.maxVoxVoxels));
+    expect(vox()).toBe('500,000');
+    expect(vox({ ...LIMITS, maxVoxVoxels: 750000 })).toBe('750,000');
+    // Every number limits.json gives a person a sentence for is on the page (the search's weights and moves are not limits).
+    const shown = limitRows().map((r) => r.value);
+    for (const k of ['maxSide', 'maxCells', 'maxPictureSide', 'maxVoxSide', 'maxVoxVoxels', 'maxLevels', 'maxHistory', 'stepSize'] as const) expect(shown, k).toContain(formatCount(LIMITS[k]));
     expect(definitions({ weakMinArea: 6 })[3].meaning).toContain('6 studs or more');
     expect(definitions()[3].meaning).toContain(`${LIMITS.weakMinArea} studs or more`);
     for (const w of ['Grounded', 'Hung', 'Floating', 'Weak join', 'Stacked seam']) expect(definitions().map((d) => d.word)).toContain(w);

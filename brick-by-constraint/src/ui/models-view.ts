@@ -8,6 +8,7 @@
 import { formatCount } from '../core/model';
 import { RepoError, type ModelRepository, type ModelSummary, type PersonData, type SavedModel, type SourceKind } from '../lib/models';
 import { el } from './dom';
+import { nameBox } from './names';
 import { removedText, STATES } from './states';
 
 export const OPEN = 'Open';
@@ -183,7 +184,7 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
     });
 
     rename.addEventListener('click', () => {
-      const field = el('input', { type: 'text', class: 'rename-field', maxlength: 120, value: m.name, 'aria-label': `New name for ${m.name}` });
+      const field = nameBox(el('input', { type: 'text', class: 'rename-field', value: m.name, 'aria-label': `New name for ${m.name}` }));
       const ok = el('button', { type: 'submit', text: 'Save the name' });
       const no = el('button', { type: 'button', text: 'Keep the name' });
       const form = el('form', { class: 'rename-form' }, field, ok, no);

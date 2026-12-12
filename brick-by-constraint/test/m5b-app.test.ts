@@ -894,6 +894,40 @@ describe('findings carried to m6 (R5b.1-1, R5b.1-3, R5b.1-4, M5a-O3; m5b observa
     expect(wellFormed(app.page().name)).toBe(true);
   });
 
+  it('R6.1-2: a plain 80-letter paste into the Save box or the rename box is cut to 60 at once; 60 astral characters stay whole; typing past 60 adds nothing', async () => {
+    const brickChar = '\u{1F9F1}';
+    const paste = (box: HTMLInputElement, v: string) => {
+      box.value = v;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const acc = fakeAccount();
+    await saveRow(acc, ANN.id, { name: 'Mine' });
+    mount(acc);
+    acc.set(ANN);
+    await settle();
+    sampleButton('Arch').click();
+    button(SAVE).click();
+    const save = nameBox();
+    expect(save.maxLength).toBe(120);
+    paste(save, 'c'.repeat(80));
+    expect(save.value).toBe('c'.repeat(60));
+    // The nearest case: 60 astral characters (120 UTF-16 units) are not cut.
+    paste(save, brickChar.repeat(60));
+    expect(save.value).toBe(brickChar.repeat(60));
+    // Another form: one more character typed at the end of 60 plain ones.
+    paste(save, `${'d'.repeat(60)}e`);
+    expect(save.value).toBe('d'.repeat(60));
+    // The rename box in "My models" does the same.
+    await go('#/models');
+    rowButton('Mine', 'Rename').click();
+    const field = row('Mine').querySelector('.rename-field') as HTMLInputElement;
+    expect(field.maxLength).toBe(120);
+    paste(field, 'f'.repeat(80));
+    expect(field.value).toBe('f'.repeat(60));
+    paste(field, `${brickChar.repeat(59)}g`);
+    expect(field.value).toBe(`${brickChar.repeat(59)}g`);
+  });
+
   it('R5b.1-4: "I built this" on the Steps tab stays counted after an edit and Undo bring the same bricks back; new bricks count again', () => {
     mount(fakeAccount());
     sampleButton('Arch').click();

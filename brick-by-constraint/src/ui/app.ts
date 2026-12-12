@@ -57,6 +57,7 @@ import { mountStepsView, type StepsView } from './steps-view';
 import { mountTabs } from './tabs';
 import type { TurnViewHandle } from './turn-view';
 import { isKey } from './keys';
+import { cutName, MAX_NAME, nameAllowed, nameBox } from './names';
 
 /** The turning 3D view's module, a chunk of its own loaded on demand (AC-80 (f)). */
 export type TurnViewModule = typeof import('./turn-view');
@@ -90,8 +91,7 @@ export const EFFORT_LABELS: Record<Effort, string> = { quick: 'Quick', normal: '
 export const MAX_SEED = 4294967295;
 /** The name of a model typed or drawn from scratch. */
 export const DEFAULT_NAME = 'Model';
-/** A model name is at most 60 characters (AC-20). */
-export const MAX_NAME = 60;
+export { cutName, MAX_NAME, nameAllowed };
 
 export type Source = SourceKind;
 export const SAVE = 'Save';
@@ -122,13 +122,6 @@ export interface AccountDeps {
   adminFor(personId: string): AdminRepository;
 }
 
-/** A name for a saved model (AC-20): 1 to 60 characters, no control characters. */
-/**
- * A name cut to 60 characters as the database counts them, code points (R5b.1-3): `slice` counts UTF-16 units and
- * could leave half of an emoji at the end.
- */
-export const cutName = (name: string): string => [...name].slice(0, MAX_NAME).join('');
-export const nameAllowed = (name: string): boolean => [...name].length >= 1 && [...name].length <= MAX_NAME && !/[\u0000-\u001f\u007f-\u009f]/.test(name); // eslint-disable-line no-control-regex
 
 /**
  * Opens the top bar's email form (AC-55: Save signed out "opens the sign-in panel"). It waits a task, because the
@@ -469,7 +462,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   // Save and Save as new (AC-55, AC-57): signed in, a name is asked for a new row; signed out, the page asks for a sign-in.
   const saveButton = el('button', { type: 'button', id: 'save', class: 'primary', text: SAVE });
   const saveAsNew = el('button', { type: 'button', id: 'save-as-new', text: SAVE_AS_NEW, hidden: true });
-  const saveName = el('input', { type: 'text', id: 'save-name', maxlength: 2 * MAX_NAME, autocomplete: 'off', spellcheck: 'false' });
+  const saveName = nameBox(el('input', { type: 'text', id: 'save-name', autocomplete: 'off', spellcheck: 'false' }));
   const saveConfirm = el('button', { type: 'submit', id: 'save-confirm', class: 'primary', text: SAVE_MODEL });
   const saveCancel = el('button', { type: 'button', text: NOT_NOW });
   const savePrompt = el('form', { class: 'save-prompt', hidden: true }, el('label', { for: 'save-name', text: 'Name' }), saveName, el('p', { class: 'actions' }, saveConfirm, saveCancel));

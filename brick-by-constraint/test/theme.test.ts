@@ -106,6 +106,11 @@ describe('AC-15: the light and dark mode switch', () => {
           ['--accent', '--surface', 3],
           ['--brick-outline', '--canvas-bg', 3],
           ['--layer-below', '--canvas-bg', 3],
+          // R6.1-1: the sign-in panel (on --surface) and the focus rings of its buttons (also on the top bar's --bg).
+          ['--signin-hint', '--surface', 4.5],
+          ['--signin-error', '--surface', 4.5],
+          ['--signin-link', '--surface', 4.5],
+          ['--signin-link', '--bg', 3],
         ];
         for (const [fg, bg, min] of pairs) {
           expect(t[fg], `${theme} ${fg}`).toBeDefined();
@@ -115,6 +120,18 @@ describe('AC-15: the light and dark mode switch', () => {
         const outline = text.map((v, i) => share * v + (1 - share) * bg[i]);
         expect(ratio(outline, bg), `${theme}: the switch's outline`).toBeGreaterThanOrEqual(3);
       }
+    });
+
+    it("R6.1-1: the sign-in panel's hint, error line, code box when wrong, text buttons and focus rings take the --signin-* tokens; light keeps the template's values", () => {
+      expect(light['--signin-hint']).toBe('#444746');
+      expect(light['--signin-error']).toBe('#b3261e');
+      expect(light['--signin-link']).toBe('#0b57d0');
+      const rule = (sel: string) => css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^{]*\\{([^}]*)\\}`))?.[1] ?? '';
+      expect(rule('.hw-signin-hint')).toMatch(/color: var\(--signin-hint\)/);
+      expect(rule('.hw-signin-error')).toMatch(/color: var\(--signin-error\)/);
+      expect(rule(".hw-signin-panel input.hw-signin-code-input[aria-invalid='true']")).toMatch(/border-color: var\(--signin-error\)/);
+      expect(rule('.hw-signin-text')).toMatch(/color: var\(--signin-link\)/);
+      expect(rule('.hw-signin-text:focus-visible, .hw-signin-button:focus-visible')).toMatch(/outline-color: var\(--signin-link\)/);
     });
 
     it('the text fields take their border from --field-border', () => {

@@ -29,6 +29,10 @@
   --signin-text: #1f1f1f;
   --signin-hover: #f8f9fa;
   --signin-glyph: #64748b;
+  /* The sign-in panel's hint, error line, text buttons and focus rings: the template's light values (R6.1-1). */
+  --signin-hint: #444746;
+  --signin-error: #b3261e;
+  --signin-link: #0b57d0;
   --g-light: block;
   --g-dark: none;
 }
@@ -52,6 +56,9 @@
     --signin-text: #e3e3e3;
     --signin-hover: #1f1f21;
     --signin-glyph: #e3e3e3;
+    --signin-hint: #a8aeb9;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
     --g-light: none;
     --g-dark: block;
   }
@@ -76,6 +83,9 @@
     --signin-text: #e3e3e3;
     --signin-hover: #1f1f21;
     --signin-glyph: #e3e3e3;
+    --signin-hint: #a8aeb9;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
     --g-light: none;
     --g-dark: block;
   }
@@ -328,4 +338,9 @@ table.about-table tbody th { font-weight: 600; }
 .hw-signin-google-logo .hw-g-dark { display: var(--g-dark); }
 .hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--border); }
 .hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
+.hw-signin-hint { color: var(--signin-hint); }
+.hw-signin-error { color: var(--signin-error); }
+.hw-signin-panel input.hw-signin-code-input[aria-invalid='true'] { border-color: var(--signin-error); }
+.hw-signin-text { color: var(--signin-link); }
+.hw-signin-text:focus-visible, .hw-signin-button:focus-visible { outline-color: var(--signin-link); }
 main button[aria-disabled="true"] { cursor: progress; opacity: 0.6; }

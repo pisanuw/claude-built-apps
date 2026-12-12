@@ -85,11 +85,17 @@ export function limitRows(limits: Limits = LIMITS): readonly { what: string; val
     { what: 'A file', value: `${formatCount(limits.maxFileBytes / (1024 * 1024))} MB` },
     { what: 'A picture, pixels on its longer side', value: formatCount(limits.maxPictureSide) },
     { what: 'A .vox model before it is scaled down, cells on a side', value: formatCount(limits.maxVoxSide) },
+    { what: 'Filled cells in a .vox file', value: formatCount(limits.maxVoxVoxels) },
     { what: 'Height levels of a picture', value: formatCount(limits.maxLevels) },
     { what: 'Changes Undo keeps', value: formatCount(limits.maxHistory) },
     { what: 'Bricks in one build step', value: formatCount(limits.stepSize) },
     { what: 'Saved models a person may keep', value: formatCount(MAX_MODELS) },
   ];
+}
+
+/** The captions of the bricks' and colours' tables, counted from kinds.ts and palette.ts (R6.1-3). */
+export function captions(kinds: number = KINDS.length, colours: number = PALETTE.length): { kinds: string; colours: string } {
+  return { kinds: `The ${formatCount(kinds)} bricks`, colours: `The ${formatCount(colours)} colours` };
 }
 
 const table = (caption: string, heads: readonly string[], rows: readonly (readonly string[])[], cls: string): HTMLElement =>
@@ -119,9 +125,9 @@ export function mountAboutView(): HTMLElement {
     el('h3', { text: 'What the check calls a brick' }),
     list('about-definitions', definitions()),
     el('h3', { text: 'Bricks' }),
-    table('The eleven bricks', ['Kind', 'Part number', 'Description'], KINDS.map((k) => [k.name, k.part, k.description]), 'about-kinds'),
+    table(captions().kinds, ['Kind', 'Part number', 'Description'], KINDS.map((k) => [k.name, k.part, k.description]), 'about-kinds'),
     el('h3', { text: 'Colours' }),
-    table('The 16 colours', ['Colour', 'LDraw code', 'In layer text'], PALETTE.map((c) => [c.name, String(c.code), c.char]), 'about-colours'),
+    table(captions().colours, ['Colour', 'LDraw code', 'In layer text'], PALETTE.map((c) => [c.name, String(c.code), c.char]), 'about-colours'),
     el('h3', { text: 'Limits' }),
     table('What the page accepts', ['What', 'At most'], limitRows().map((r) => [r.what, r.value]), 'about-limits'),
     el('h3', { text: 'Keyboard keys' }),
