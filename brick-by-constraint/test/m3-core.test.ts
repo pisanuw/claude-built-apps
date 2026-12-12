@@ -129,31 +129,7 @@ describe('AC-33: union-find and the pieces', () => {
     }
   });
 
-  it('checkModel grows about linearly: 1,000 bricks take at most 3 times as long as 500 (median of 9; a guard against quadratic growth, not a time limit)', () => {
-    // A checkerboard of two colours is all 1x1 bricks: 10 x 10 cells a layer, 5 and 10 layers.
-    const board = (h: number): { m: Model; bricks: Brick[] } => {
-      const m = emptyModel(10, 10, h);
-      for (let z = 0; z < h; z += 1) for (let y = 0; y < 10; y += 1) for (let x = 0; x < 10; x += 1) m.cells[cellIndex(m, x, y, z)] = (x + y + z) % 2 === 0 ? 5 : 2;
-      return { m, bricks: tileGreedy(m) };
-    };
-    const small = board(5);
-    const large = board(10);
-    expect(small.bricks).toHaveLength(500);
-    expect(large.bricks).toHaveLength(1000);
-    const median = (f: () => void): number => {
-      const times: number[] = [];
-      for (let i = 0; i < 9; i += 1) {
-        const t0 = performance.now();
-        for (let k = 0; k < 5; k += 1) f();
-        times.push(performance.now() - t0);
-      }
-      return times.sort((a, b) => a - b)[4];
-    };
-    median(() => checkModel(large.m, large.bricks)); // warm up
-    const a = median(() => checkModel(small.m, small.bricks));
-    const b = median(() => checkModel(large.m, large.bricks));
-    expect(b / Math.max(a, 0.01)).toBeLessThanOrEqual(3);
-  });
+  // The growth guard (1,000 bricks against 500) runs outside coverage: test/perf/growth.perf.ts (S3-3).
 });
 
 describe('AC-34: each brick has exactly one status', () => {

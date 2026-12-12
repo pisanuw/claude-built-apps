@@ -1,0 +1,303 @@
+/**
+ * The turning 3D view (AC-80, CR-1): the whole model, every brick a box in
+ * its colour with outlines on brick edges and studs on top faces, turning
+ * slowly about the vertical axis by itself. Dragging it (mouse or touch)
+ * turns and tilts it; on the focused view Left and Right turn it and Up and
+ * Down tilt it between level and straight down. "Pause" stops the turning
+ * and becomes "Turn"; under `prefers-reduced-motion: reduce` it starts
+ * paused. Its angle is in the canvas's `data-angle` (and its tilt in
+ * `data-tilt`).
+ *
+ * It is a canvas renderer of its own (D-57): no library, so no host and no
+ * new bytes on the home page. This module and `turn-scene.ts` are loaded on
+ * demand, as a chunk of their own, when the "3D" tab opens (D-57); the home
+ * page never requests them.
+ */
+import type { Brick } from '../core/tiling';
+import { el } from './dom';
+import { describeModel } from './iso';
+import { readThemeColours, type ThemeColours } from './layer-view';
+import { STATES } from './states';
+import { camera, drawOrder, edgeSegments, faceCorners, faces, fitScale, paintOf, projectPoint, turnScene, type Camera, type Dims, type Scene, type Vec } from './turn-scene';
+
+export const PAUSE = 'Pause';
+export const TURN = 'Turn';
+/** Degrees a second when it turns by itself: a whole turn in 30 seconds. */
+export const SPEED = 12;
+/** Degrees a key press turns or tilts it. */
+export const KEY_TURN = 15;
+export const KEY_TILT = 10;
+/** Where it starts: from the south, a little above. */
+export const START = { angle: 0, tilt: 30 } as const;
+export const HINT = 'Drag it to turn it, or use the arrow keys on it: Left and Right turn, Up and Down tilt.';
+
+const COMPASS = ['south', 'south-west', 'west', 'north-west', 'north', 'north-east', 'east', 'south-east'] as const;
+
+/** Where the viewer stands at an angle: at 0, the south; at 90, the west (the camera turns with the angle). */
+export function seenFrom(angle: number): (typeof COMPASS)[number] {
+  const a = (((angle % 360) + 360) % 360) + 22.5;
+  return COMPASS[Math.floor(a / 45) % 8];
+}
+
+/** The angle kept from 0 to 360 (not rounded: the turning adds a small step each frame). */
+export const wrap = (a: number): number => ((a % 360) + 360) % 360;
+
+/** The angle as it is shown, from 0 to 360, to one decimal. */
+export const normal = (a: number): number => (Math.round(wrap(a) * 10) / 10) % 360;
+
+/** Paints the scene with the camera on a canvas of `width` by `height` pixels. */
+export function paintTurn(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera, bg: string, width: number, height: number): void {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+  const dims = scene.dims;
+  const s = fitScale(dims, width, height);
+  const cx = width / 2;
+  const cy = height / 2;
+  const P = (v: Vec): [number, number] => {
+    const [px, py] = projectPoint(cam, dims, v);
+    return [cx + px * s, cy + py * s];
+  };
+  const lw = Math.max(1, Math.min(2.5, s * 0.08));
+  // A stud's ring on a top face: the circle of radius 0.3 about the face's centre, as the camera sees it.
+  const a = s * cam.right[0];
+  const b = -s * cam.up[0];
+  const c = s * cam.right[1];
+  const d = -s * cam.up[1];
+  for (const cell of drawOrder(scene, cam)) {
+    const box = scene.boxes[cell.box];
+    for (const face of cell.faces) {
+      if (!faces(cam, face.dir)) continue;
+      const paint = paintOf(box, face.dir);
+      const corners = faceCorners(cell, face.dir);
+      const pts = corners.map(P);
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let k = 1; k < 4; k += 1) ctx.lineTo(pts[k][0], pts[k][1]);
+      ctx.closePath();
+      ctx.fillStyle = paint.fill;
+      ctx.fill();
+      // The fill's own colour round the edge closes the hairline gaps between faces.
+      ctx.strokeStyle = paint.fill;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      // Brick edges, drawn just inside the face so they touch only its fill (D-40).
+      const mx = (pts[0][0] + pts[1][0] + pts[2][0] + pts[3][0]) / 4;
+      const my = (pts[0][1] + pts[1][1] + pts[2][1] + pts[3][1]) / 4;
+      ctx.strokeStyle = paint.edge;
+      ctx.lineWidth = lw;
+      const segs = edgeSegments(corners, face.dir);
+      for (let k = 0; k < 4; k += 1) {
+        if (!face.edges[k]) continue;
+        const [p, q] = segs[k].map(P);
+        let nx = q[1] - p[1];
+        let ny = p[0] - q[0];
+        const len = Math.hypot(nx, ny) || 1;
+        nx /= len;
+        ny /= len;
+        if ((mx - p[0]) * nx + (my - p[1]) * ny < 0) {
+          nx = -nx;
+          ny = -ny;
+        }
+        const o = lw / 2;
+        ctx.beginPath();
+        ctx.moveTo(p[0] + nx * o, p[1] + ny * o);
+        ctx.lineTo(q[0] + nx * o, q[1] + ny * o);
+        ctx.stroke();
+      }
+      if (face.dir === 'top') {
+        const [ex, ey] = P([cell.x + 0.5, cell.y + 0.5, cell.z + 1]);
+        ctx.save();
+        ctx.beginPath();
+        ctx.transform(a, b, c, d, ex, ey);
+        ctx.arc(0, 0, 0.3, 0, 2 * Math.PI);
+        ctx.restore();
+        ctx.lineWidth = Math.max(1, lw * 0.6);
+        ctx.stroke();
+      }
+    }
+  }
+}
+
+export interface TurnViewOptions {
+  /** The width the canvas may take, in CSS pixels; default the container's, else 480. */
+  readonly maxWidth?: number;
+  /** True when the visitor asks for reduced motion; default the media query. */
+  readonly reducedMotion?: () => boolean;
+  /** The animation frame clock; default the browser's. */
+  readonly requestFrame?: (cb: (t: number) => void) => number;
+  readonly cancelFrame?: (id: number) => void;
+}
+
+export interface TurnViewHandle {
+  readonly element: HTMLElement;
+  angle(): number;
+  tilt(): number;
+  paused(): boolean;
+  setPaused(paused: boolean): void;
+  /** Turns to an angle and a tilt. */
+  setView(angle: number, tilt: number): void;
+  /** The view is shown or hidden (its tab): hidden, it does not draw or turn. */
+  setVisible(visible: boolean): void;
+  redraw(): void;
+  /** The scene and the colours it was last drawn with (tests). */
+  scene(): Scene;
+  background(): string;
+  destroy(): void;
+}
+
+export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnViewOptions = {}): TurnViewHandle {
+  const doc = document;
+  const win = doc.defaultView;
+  const requestFrame = opts.requestFrame ?? ((cb: (t: number) => void) => win?.requestAnimationFrame(cb) ?? 0);
+  const cancelFrame = opts.cancelFrame ?? ((id: number) => win?.cancelAnimationFrame(id));
+  const reduced = opts.reducedMotion ?? (() => win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
+
+  const canvas = el('canvas', { class: 'turn-canvas', tabindex: 0, role: 'img', 'aria-describedby': 'turn-desc turn-hint' });
+  const desc = el('p', { id: 'turn-desc', class: 'turn-desc', text: describeModel(dims, bricks.length) });
+  const hint = el('p', { id: 'turn-hint', class: 'hint', text: HINT });
+  const failed = el('p', { class: 'canvas-error', hidden: true, text: STATES.canvas.error });
+  const pause = el('button', { type: 'button', class: 'turn-pause' });
+  const element = el('div', { class: 'turn-view' }, canvas, failed, desc, el('div', { class: 'turn-controls' }, pause), hint);
+
+  let theme: ThemeColours = readThemeColours(doc);
+  let scene = turnScene(bricks, dims, theme);
+  let angle: number = START.angle;
+  let tilt: number = START.tilt;
+  let isPaused = reduced();
+  let visible = true;
+  let frame = 0;
+  let last: number | null = null;
+  let dragging: { id: number; x: number; y: number } | null = null;
+
+  const label = (): void => {
+    canvas.dataset.angle = String(normal(angle));
+    canvas.dataset.tilt = String(Math.round(tilt));
+    const where = isPaused ? `seen from the ${seenFrom(angle)}, ${Math.round(tilt)} degrees above level` : 'turning by itself';
+    canvas.setAttribute('aria-label', `The whole model in 3D, ${where}`);
+  };
+
+  const draw = (): void => {
+    if (!visible) return;
+    const avail = opts.maxWidth ?? (element.parentElement?.clientWidth || 480);
+    const width = Math.max(160, Math.min(720, Math.floor(avail)));
+    const height = Math.max(200, Math.round(width * 0.72));
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      failed.hidden = false;
+      canvas.hidden = true;
+      return;
+    }
+    failed.hidden = true;
+    canvas.dataset.bg = theme.canvas;
+    paintTurn(ctx, scene, camera(angle, tilt), theme.canvas, width, height);
+  };
+
+  const tick = (t: number): void => {
+    frame = 0;
+    if (isPaused || !visible) {
+      last = null;
+      return;
+    }
+    // The step is kept whole, not rounded: at 240 or 360 frames a second it is under 0.05 degree (R4.1-2).
+    if (last !== null && dragging === null) angle = wrap(angle + (SPEED * Math.min(250, t - last)) / 1000);
+    last = t;
+    label();
+    draw();
+    frame = requestFrame(tick);
+  };
+  const run = (): void => {
+    if (frame === 0 && !isPaused && visible) frame = requestFrame(tick);
+  };
+  const stop = (): void => {
+    if (frame !== 0) cancelFrame(frame);
+    frame = 0;
+    last = null;
+  };
+
+  const setPaused = (p: boolean): void => {
+    isPaused = p;
+    pause.textContent = p ? TURN : PAUSE;
+    pause.setAttribute('aria-label', p ? 'Turn the model by itself' : 'Pause the turning');
+    label();
+    if (p) stop();
+    else run();
+  };
+  pause.addEventListener('click', () => setPaused(!isPaused));
+
+  const setView = (a: number, tl: number): void => {
+    angle = wrap(a);
+    tilt = Math.max(0, Math.min(90, tl));
+    label();
+    draw();
+  };
+
+  canvas.addEventListener('keydown', (e) => {
+    const k = e.key;
+    if (k === 'ArrowLeft') setView(angle - KEY_TURN, tilt);
+    else if (k === 'ArrowRight') setView(angle + KEY_TURN, tilt);
+    else if (k === 'ArrowUp') setView(angle, tilt + KEY_TILT);
+    else if (k === 'ArrowDown') setView(angle, tilt - KEY_TILT);
+    else return;
+    e.preventDefault();
+  });
+
+  canvas.addEventListener('pointerdown', (e) => {
+    dragging = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging || e.pointerId !== dragging.id) return;
+    const dx = e.clientX - dragging.x;
+    const dy = e.clientY - dragging.y;
+    dragging = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    // A drag to the right turns the model to the right (the viewer moves left round it); a drag down shows more of the top.
+    setView(angle - dx * 0.5, tilt + dy * 0.4);
+  });
+  const endDrag = (e: PointerEvent): void => {
+    if (!dragging || e.pointerId !== dragging.id) return;
+    dragging = null;
+    canvas.releasePointerCapture?.(e.pointerId);
+  };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+
+  const onTheme = (): void => {
+    theme = readThemeColours(doc);
+    scene = turnScene(bricks, dims, theme);
+    draw();
+  };
+  doc.addEventListener('hw-themechange', onTheme);
+  const print = win?.matchMedia?.('print');
+  print?.addEventListener?.('change', onTheme);
+
+  setPaused(isPaused);
+  draw();
+
+  return {
+    element,
+    angle: () => normal(angle),
+    tilt: () => tilt,
+    paused: () => isPaused,
+    setPaused,
+    setView,
+    setVisible: (v: boolean) => {
+      visible = v;
+      if (v) {
+        draw();
+        run();
+      } else stop();
+    },
+    redraw: draw,
+    scene: () => scene,
+    background: () => theme.canvas,
+    destroy: () => {
+      stop();
+      doc.removeEventListener('hw-themechange', onTheme);
+      print?.removeEventListener?.('change', onTheme);
+    },
+  };
+}

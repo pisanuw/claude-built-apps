@@ -10,5 +10,16 @@
   "maxDraftChars": 500000,
   "maxHistory": 100,
   "stepSize": 12,
-  "weakMinArea": 4
+  "weakMinArea": 4,
+  "wCount": 10,
+  "wSeam": 3,
+  "movesPerBrick": {
+    "quick": 20,
+    "normal": 100,
+    "thorough": 400
+  },
+  "minMoves": 1000,
+  "maxMoves": 400000,
+  "threshold": 13,
+  "progressEvery": 1000
 }

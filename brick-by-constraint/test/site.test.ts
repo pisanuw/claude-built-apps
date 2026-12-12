@@ -105,6 +105,34 @@ describe('AC-17: the built page', () => {
   });
 });
 
+describe('AC-80 (f) and AC-49: the turning view and the search are files of their own', () => {
+  const js = () => allFiles.filter((f) => f.endsWith('.js'));
+  it('the turning view is a chunk the page imports only on demand: no tag in index.html and no static import', () => {
+    const turn = js().filter((f) => /(^|\/)turn-view-[\w-]+\.js$/.test(f));
+    expect(turn).toHaveLength(1);
+    const name = path.basename(turn[0]);
+    // Its code (the camera, the scene, the Pause button's words) is in that file and not in the entry.
+    expect(files[turn[0]]).toContain('Drag it to turn it');
+    const entry = [...builtHtml.matchAll(/<script[^>]*src="\.?\/?([^"]+)"/g)].map((m) => m[1]);
+    expect(entry).toHaveLength(1);
+    expect(files[entry[0]]).not.toContain('Drag it to turn it');
+    expect(builtHtml).not.toContain('turn-view');
+    for (const f of js()) {
+      if (f === turn[0]) continue;
+      // Only a dynamic import() names it; no `import ... from` and no bare `import "..."` does.
+      const text = files[f];
+      expect(text, f).not.toMatch(new RegExp(`(from|import)\\s*["'][^"']*${name.replace('.', '\\.')}`));
+    }
+    expect(files[entry[0]]).toMatch(new RegExp(`import\\([^)]*${name.split('-')[0]}`));
+  });
+
+  it("the search's Web Worker is a file of its own on the same origin", () => {
+    const worker = js().filter((f) => /improve\.worker-[\w-]+\.js$/.test(f));
+    expect(worker).toHaveLength(1);
+    expect(files[worker[0]]).not.toMatch(/https?:\/\//);
+  });
+});
+
 describe('AC-16: no footer of its own, and body is not a row flexbox', () => {
   it('adds no "built by" footer (the deploy injects it)', () => {
     expect(builtHtml).not.toMatch(/data-site-footer|site-footer|Want something like this/i);
@@ -164,7 +192,8 @@ describe('AC-17: deploy/target.yml, .env.example, the model-call files and the s
     const job = ci.jobs['brick-by-constraint'];
     expect(job.defaults.run['working-directory']).toBe('brick-by-constraint');
     const runs = job.steps.map((s) => s.run).filter(Boolean);
-    expect(runs).toEqual(['npm ci', 'npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'npx playwright install --with-deps chromium', 'npm run e2e']);
+    // From M4: the growth guards outside coverage (AC-51, S3-3), and Firefox and WebKit for AC-47's projects.
+    expect(runs).toEqual(['npm ci', 'npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run perf', 'npm run build', 'npx playwright install --with-deps chromium firefox webkit', 'npm run e2e']);
     // The Postgres tests run inside `npm run coverage`: vitest takes every test/*.test.ts.
     expect(fs.existsSync('test/schema.test.ts')).toBe(true);
   });

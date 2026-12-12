@@ -14,14 +14,27 @@ const LIVE_ENV = `VITE_SUPABASE_URL=https://auth.hintwise.org VITE_SUPABASE_ANON
 const PREVIEW = Number(process.env.BBC_PREVIEW_PORT ?? 4191);
 const LIVE = Number(process.env.BBC_LIVE_PORT ?? 4192);
 const LIVE_SPECS = /(^|[\\/])signin\.spec\.ts$/;
+// AC-47: the same result in the page's Web Worker in Chromium, Firefox and WebKit. Firefox and WebKit run only
+// that step, and only where they are installed: in CI (CI=true), or with BBC_ENGINES=all (D-60).
+const ENGINE_SPECS = /(^|[\\/])engines\.spec\.ts$/;
+const ALL_ENGINES = Boolean(process.env.CI) || process.env.BBC_ENGINES === 'all';
+// AC-51's one-time go or no-go measure, on a CPU throttled 4 times: only with BBC_MEASURE=1 (D-61).
+const MEASURE_SPECS = /(^|[\\/])measure\.spec\.ts$/;
 
 export default defineConfig({
   testDir: 'e2e',
   timeout: 60_000,
   use: { actionTimeout: 20_000, ...devices['Desktop Chrome'] },
   projects: [
-    { name: 'preview', testIgnore: LIVE_SPECS, use: { baseURL: `http://localhost:${PREVIEW}` } },
+    { name: 'preview', testIgnore: [LIVE_SPECS, MEASURE_SPECS], use: { baseURL: `http://localhost:${PREVIEW}` } },
     { name: 'live-build', testMatch: LIVE_SPECS, use: { baseURL: `http://localhost:${LIVE}` } },
+    ...(ALL_ENGINES
+      ? [
+          { name: 'firefox', testMatch: ENGINE_SPECS, use: { ...devices['Desktop Firefox'], baseURL: `http://localhost:${PREVIEW}` } },
+          { name: 'webkit', testMatch: ENGINE_SPECS, use: { ...devices['Desktop Safari'], baseURL: `http://localhost:${PREVIEW}` } },
+        ]
+      : []),
+    ...(process.env.BBC_MEASURE === '1' ? [{ name: 'measure', testMatch: MEASURE_SPECS, timeout: 900_000, use: { baseURL: `http://localhost:${PREVIEW}` } }] : []),
   ],
   webServer: [
     {

@@ -745,9 +745,9 @@ describe('AC-30 and R1.1-1: the result', () => {
   it('shows the 3D view with its description under the layer view', () => {
     mount();
     sampleButton('Pyramid').click();
-    // From M3 the result is four tabs (D-31, D-38), the flagged bricks and the downloads.
+    // From M3 the result is four tabs (D-31, D-38), the flagged bricks and the downloads; from M4 "A better layout" above the tabs and the turning view in the 3D tab.
     expect([...document.querySelectorAll('#result [role="tab"]')].map((h) => h.textContent)).toEqual(['Layers', '3D', 'Steps', 'Parts']);
-    expect([...document.querySelectorAll('#result h3')].map((h) => h.textContent)).toEqual(['Flagged bricks', 'Downloads']);
+    expect([...document.querySelectorAll('#result h3')].map((h) => h.textContent)).toEqual(['A better layout', 'Turning view', 'Flagged bricks', 'Downloads']);
     expect(document.querySelector('#panel-3d .iso-view')).not.toBeNull();
     expect(text('.iso-desc')).toBe('8 wide, 8 deep, 4 layers, 10 bricks');
     expect(document.querySelector('.iso-canvas')?.getAttribute('aria-label')).toBe('The model in 3D, seen from the south-west');

@@ -100,3 +100,42 @@ export function sortParts<T extends { kind: string; colour: number }>(rows: T[])
     return kb.area - ka.area || Number(ka.part) - Number(kb.part) || colour(a.colour).code - colour(b.colour).code;
   });
 }
+
+/** An edge of a layer: the one east of cell (x, y), or the one north of it. */
+export interface SeamEdge {
+  readonly x: number;
+  readonly y: number;
+  readonly side: 'east' | 'north';
+}
+
+/**
+ * The stacked seams of layer z (AC-52): the edges that are a seam in layer z
+ * and also in the layer above, by y then x, east before north. Summed over
+ * the layers they are `alignedSeams`.
+ */
+export function stackedSeamEdges(bricks: readonly Brick[], z: number): SeamEdge[] {
+  let W = 0;
+  let D = 0;
+  for (const b of bricks) {
+    if (b.x + b.w > W) W = b.x + b.w;
+    if (b.y + b.d > D) D = b.y + b.d;
+  }
+  // Owners of the two layers only.
+  const owner = new Int32Array(W * D * 2);
+  bricks.forEach((b, i) => {
+    if (b.z !== z && b.z !== z + 1) return;
+    const base = b.z === z ? 0 : W * D;
+    for (let y = b.y; y < b.y + b.d; y += 1) for (let x = b.x; x < b.x + b.w; x += 1) owner[base + x + W * y] = i + 1;
+  });
+  const lower = seamGrid(owner, W, D, 0);
+  const upper = seamGrid(owner, W, D, 1);
+  const out: SeamEdge[] = [];
+  for (let y = 0; y < D; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      const both = lower[x + W * y] & upper[x + W * y];
+      if (both & 1) out.push({ x, y, side: 'east' });
+      if (both & 2) out.push({ x, y, side: 'north' });
+    }
+  }
+  return out;
+}
