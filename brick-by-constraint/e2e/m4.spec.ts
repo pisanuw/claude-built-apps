@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { LIMITS } from '../src/core/limits';
 import { camera, fitScale, projectPoint, type Dims, type Vec } from '../src/ui/turn-scene';
+import { pickSample } from './start-from';
 
 /**
  * Milestone 4 on `vite preview`, in Chromium: "Improve the layout" in its Web
@@ -16,7 +17,6 @@ import { camera, fitScale, projectPoint, type Dims, type Vec } from '../src/ui/t
  * and must "not change in 3 seconds" under reduced motion (D-62).
  */
 
-const sample = (page: Page, name: string) => page.locator('.samples').getByRole('button', { name, exact: true });
 const status = (page: Page) => page.locator('#results-status');
 const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
 const improveButton = (page: Page) => page.getByRole('button', { name: 'Improve the layout', exact: true });
@@ -163,7 +163,7 @@ test.describe('AC-49: "Improve the layout" in a Web Worker', () => {
 
   test('the worker is ended when it finishes', async ({ page }) => {
     await page.goto('/');
-    await sample(page, 'Arch').click();
+    await pickSample(page, 'Arch');
     const started = page.waitForEvent('worker');
     await improveButton(page).click();
     const worker = await started;
@@ -174,7 +174,7 @@ test.describe('AC-49: "Improve the layout" in a Web Worker', () => {
   test('a worker that fails: "The search could not run. Your layout is unchanged."', async ({ page }) => {
     await page.route('**/improve.worker-*.js', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'throw new Error("broken on purpose");' }));
     await page.goto('/');
-    await sample(page, 'Arch').click();
+    await pickSample(page, 'Arch');
     await improveButton(page).click();
     await expect(status(page)).toHaveText('The search could not run. Your layout is unchanged.');
     await expect(summaryBricks(page)).toHaveText('10');
@@ -225,7 +225,7 @@ test.describe('AC-50 and AC-53: what changed, Undo, the new layout everywhere', 
       else await expect(summaryBricks(page)).toHaveText('18');
     }
     for (const name of ['Pyramid', 'Arch', 'Mushroom', 'Tower with a window', 'Floating bit', 'Letter F']) {
-      await sample(page, name).click();
+      await pickSample(page, name);
       const verdict = (await page.locator('.summary-card .verdict').textContent())!;
       await improveButton(page).click();
       await improveDone(page);
@@ -240,7 +240,7 @@ test.describe('AC-50 and AC-53: what changed, Undo, the new layout everywhere', 
     };
     const seams = (p: Page) => p.locator('.summary-card dt', { hasText: 'Stacked seams' }).locator('xpath=following-sibling::dd[1]');
     await page.goto('/');
-    await sample(page, 'Tower with a window').click();
+    await pickSample(page, 'Tower with a window');
     await expect(status(page)).toHaveText('Tower with a window: made 30 bricks. Holds, with notes.');
     await expect(seams(page)).toHaveText('7');
     const greedy = await ldraw();
@@ -303,29 +303,29 @@ test('AC-52: "Show stacked seams" draws a thick two-tone line on each stacked se
   await expect(page.locator('.seam-line')).toHaveText('0 stacked seams in this layer, 12 in all');
 });
 
-test.describe('AC-80: the turning 3D view', () => {
+test.describe('AC-80: the turning 3D view (since CR-4 above the tabs, so no step opens the "3D" tab first, AC-83 (h))', () => {
   const angle = (page: Page) => page.locator('.turn-canvas').getAttribute('data-angle');
 
-  test('(f) the home page does not request its chunk; opening the "3D" tab loads it, and it shows its name and description', async ({ page }) => {
+  test('(f) the home page does not request its chunk; a pick loads it (CR-4: no tab is opened), and it shows its name and description', async ({ page }) => {
     const requests: string[] = [];
     page.on('request', (r) => requests.push(r.url()));
     await page.goto('/');
     await page.waitForLoadState('networkidle');
     expect(requests.filter((u) => /turn-view/.test(u))).toEqual([]);
-    await sample(page, 'Arch').click();
-    expect(requests.filter((u) => /turn-view/.test(u))).toEqual([]);
-    await tab(page, '3D').click();
+    await pickSample(page, 'Arch');
     const canvas = page.locator('.turn-canvas');
     await expect(canvas).toBeVisible();
-    expect(requests.filter((u) => /turn-view-[\w-]+\.js$/.test(u))).toHaveLength(1);
-    await expect(canvas).toHaveAttribute('aria-label', /^The whole model in 3D/);
+    await expect.poll(() => requests.filter((u) => /turn-view-[\w-]+\.js$/.test(u)).length).toBe(1);
+    await expect(canvas).toHaveAttribute('aria-label', /^The whole model in 3D, /);
     await expect(page.locator('.turn-desc')).toHaveText(await page.locator('.iso-desc').innerText());
+    // Opening the tabs requests nothing more.
+    for (const name of ['3D', 'Steps', 'Parts', 'Layers']) await tab(page, name).click();
+    expect(requests.filter((u) => /turn-view/.test(u))).toHaveLength(1);
   });
 
   test('(b) it turns by itself within 3 seconds; Pause stops it; a drag and the keys turn it; Turn starts it again', async ({ page }) => {
     await page.goto('/');
-    await sample(page, 'Arch').click();
-    await tab(page, '3D').click();
+    await pickSample(page, 'Arch');
     const canvas = page.locator('.turn-canvas');
     await expect(canvas).toBeVisible();
     // It turns while it is on the screen (R4.1-6: scrolled out of view it stops).
@@ -364,8 +364,7 @@ test.describe('AC-80: the turning 3D view', () => {
   test('(b) under reduced motion it starts paused, and the angle does not change in 3 seconds', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/');
-    await sample(page, 'Arch').click();
-    await tab(page, '3D').click();
+    await pickSample(page, 'Arch');
     await expect(page.locator('.turn-pause')).toHaveText('Turn');
     const first = await angle(page);
     expect(first).toBe('0');
@@ -379,8 +378,7 @@ test.describe('AC-80: the turning 3D view', () => {
     test('a touch drag turns it, and the view fits the width', async ({ page }) => {
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.goto('/');
-      await sample(page, 'Arch').click();
-      await tab(page, '3D').click();
+      await pickSample(page, 'Arch');
       const canvas = page.locator('.turn-canvas');
       await canvas.scrollIntoViewIfNeeded();
       const box = (await canvas.boundingBox())!;
@@ -400,8 +398,7 @@ test.describe('AC-80: the turning 3D view', () => {
   test('(d) the colours come from the tokens: switching the theme changes the background it is drawn on', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
     await page.goto('/');
-    await sample(page, 'Arch').click();
-    await tab(page, '3D').click();
+    await pickSample(page, 'Arch');
     const canvas = page.locator('.turn-canvas');
     await expect(canvas).toHaveAttribute('data-bg', '#ffffff');
     const [light] = await pixels(canvas, 1, 1);
@@ -417,8 +414,7 @@ test.describe('AC-80: the turning 3D view', () => {
       HTMLCanvasElement.prototype.getContext = () => null;
     });
     await page.goto('/');
-    await sample(page, 'Arch').click();
-    await tab(page, '3D').click();
+    await pickSample(page, 'Arch');
     await expect(page.locator('.turn-view .canvas-error')).toHaveText('Your browser could not draw the model. The lists below still work.');
     await expect(page.locator('.turn-view .canvas-error')).toBeVisible();
   });
@@ -433,7 +429,6 @@ test.describe('AC-80: the turning 3D view', () => {
       await withDraft(page, `layer 0\n${row.char.repeat(4)}\n`, `0,0,0,2,1,${row.colour};2,0,0,2,1,${row.colour}`);
       await page.goto('/');
       await expect(status(page)).toHaveText('Made 2 bricks. Holds, with notes.');
-      await tab(page, '3D').click();
       const canvas = page.locator('.turn-canvas');
       await expect(canvas).toBeVisible();
       await expect(canvas).toHaveAttribute('data-angle', '0');

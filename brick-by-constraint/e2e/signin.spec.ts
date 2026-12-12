@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { auth, signIn, USER } from './stubs';
+import { pickSample } from './start-from';
 
 /**
  * AC-14 on the build with the production values, auth.hintwise.org answered
@@ -28,7 +29,7 @@ test('signed out: two separate buttons at the right of the top bar, after the th
   expect(t!.x).toBeGreaterThan(h!.x + h!.width - 1);
   expect(g!.x).toBeGreaterThan(t!.x);
   expect(e!.x).toBeGreaterThan(g!.x);
-  await page.getByRole('button', { name: 'Pyramid', exact: true }).click();
+  await pickSample(page, 'Pyramid');
   await page.getByRole('button', { name: 'Make bricks', exact: true }).click();
   await expect(page.locator('#results-status')).toHaveText('Made 10 bricks. Holds together.');
   const own = new URL(baseURL!).host;

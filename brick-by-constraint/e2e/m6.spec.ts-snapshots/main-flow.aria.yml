@@ -1,6 +1,11 @@
 - region "Bricks":
   - heading "Bricks" [level=2]
   - status: No better layout was found. Your layout is unchanged.
+  - heading "Turning view" [level=3]
+  - img "The whole model in 3D, turning by itself"
+  - button "Pause the turning"
+  - paragraph: /8 wide, 2 deep, 6 layers, \d+ bricks/
+  - paragraph: "Drag it to turn it, or use the arrow keys on it: Left and Right turn, Up and Down tilt."
   - group "Check":
     - paragraph:
       - strong: Holds together

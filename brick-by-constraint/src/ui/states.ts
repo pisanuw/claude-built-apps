@@ -8,6 +8,10 @@
  * person; milestone 5b the shared page, admin and "I built this".
  */
 export const STATES = {
+  /** The closed "Start from" button (AC-84 (d), CR-5): its words with nothing chosen; `startFromText` with a sample. */
+  startFrom: {
+    none: 'Start from: choose a shape',
+  },
   workspace: {
     empty: 'Pick a sample, open a file or draw a shape to start.',
     loading: 'Reading the file...',
@@ -174,6 +178,11 @@ const withVerdict = (verdict?: string) => (verdict ? ` ${verdict}.` : '');
 /** "Made 148 bricks. Holds together." */
 export function madeText(count: number, fmt: (n: number) => string, verdict?: string): string {
   return `Made ${fmt(count)} ${count === 1 ? 'brick' : 'bricks'}.${withVerdict(verdict)}`;
+}
+
+/** The closed "Start from" button with a sample chosen (AC-84 (d)): "Start from: Arch". */
+export function startFromText(name: string): string {
+  return `Start from: ${name}`;
 }
 
 /** After a sample is picked (AC-81): "Arch: made 10 bricks. Holds together." (one brick: "made 1 brick."). */

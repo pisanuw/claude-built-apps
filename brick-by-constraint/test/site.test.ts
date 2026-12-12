@@ -111,11 +111,13 @@ describe('AC-80 (f) and AC-49: the turning view and the search are files of thei
     const turn = js().filter((f) => /(^|\/)turn-view-[\w-]+\.js$/.test(f));
     expect(turn).toHaveLength(1);
     const name = path.basename(turn[0]);
-    // Its code (the camera, the scene, the Pause button's words) is in that file and not in the entry.
-    expect(files[turn[0]]).toContain('Drag it to turn it');
+    // Its code (the camera, the scene, the turning) is in that file and not in the entry. Since CR-4 the frame (the
+    // canvas's size, the Pause button's words, the hint) is the entry's, so the box keeps its height while it loads (D-111).
+    expect(files[turn[0]]).toContain('turning by itself');
     const entry = [...builtHtml.matchAll(/<script[^>]*src="\.?\/?([^"]+)"/g)].map((m) => m[1]);
     expect(entry).toHaveLength(1);
-    expect(files[entry[0]]).not.toContain('Drag it to turn it');
+    expect(files[entry[0]]).not.toContain('turning by itself');
+    expect(files[entry[0]]).toContain('Drag it to turn it');
     expect(builtHtml).not.toContain('turn-view');
     for (const f of js()) {
       if (f === turn[0]) continue;

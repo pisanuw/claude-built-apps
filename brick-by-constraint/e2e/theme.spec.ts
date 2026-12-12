@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { pickSample } from './start-from';
 
 /**
  * AC-15 in a browser: a first visit follows prefers-color-scheme, a click
@@ -43,7 +44,7 @@ test('with storage blocked the page works and the switch still switches it', asy
   expect(await theme(page)).toBe('light');
   await page.locator('header hw-theme-toggle').locator('button').click();
   expect(await theme(page)).toBe('dark');
-  await page.getByRole('button', { name: 'Arch', exact: true }).click();
+  await pickSample(page, 'Arch');
   await page.getByRole('button', { name: 'Make bricks', exact: true }).click();
   await page.getByRole('tab', { name: 'Parts', exact: true }).click();
   await expect(page.locator('table.parts')).toBeVisible();
