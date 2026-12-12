@@ -282,6 +282,14 @@ describe('AC-3 and S2-1: the constraints and triggers of 0001, each with one acc
     expect(await failure(upd(`update ${S}.groups set name = $1 where id = $2`, '\t\t'))).toMatch(/groups_name_check/);
     expect(await failure(upd(`update ${S}.groups set name = $1 where id = $2`, '\nName'))).toMatch(/groups_name_check/);
     expect(await upd(`update ${S}.groups set name = $1 where id = $2 returning id`, 'Two  words')).toHaveLength(1);
+    // Manager's AC-6: White_Space of any kind at an edge, and names that draw nothing, are refused by the checks too.
+    const cp = (...p: number[]) => String.fromCodePoint(...p);
+    for (const bad of [cp(0x3000), cp(0x3000) + 'x', 'x' + cp(0xa0), cp(0x200b), cp(0x200b, 0x3164), 'x' + cp(0x2028)]) {
+      expect(await failure(upd(`update ${S}.groups set name = $1 where id = $2`, bad)), JSON.stringify(bad)).toMatch(/groups_name_check/);
+      expect(await failure(d.as(D, `update ${S}.seasons set name = $1 where id = $2`, [bad, groupD.season_id])), JSON.stringify(bad)).toMatch(/seasons_name_check/);
+      expect(await failure(d.as(D, `update ${S}.season_puzzles set title = $1 where id = $2`, [bad, groupD.season_puzzle_id])), JSON.stringify(bad)).toMatch(/season_puzzles_title_check/);
+    }
+    expect(await upd(`update ${S}.groups set name = $1 where id = $2 returning id`, cp(0x200b) + 'x' + cp(0x3000) + 'y')).toHaveLength(1);
     expect(await upd(`update ${S}.groups set name = $1 where id = $2 returning id`, 'n'.repeat(60))).toHaveLength(1);
     expect(await failure(upd(`update ${S}.groups set tz = $1 where id = $2`, 'Bad Zone!'))).toMatch(/groups_tz_check/);
     expect(await failure(upd(`update ${S}.groups set tz = $1 where id = $2`, 'A'.repeat(65)))).toMatch(/groups_tz_check/);

@@ -277,6 +277,13 @@ describe('AC-16: the five states and their words', () => {
     byId<HTMLInputElement>('make-name').value = 'CS101 puzzles';
     byId<HTMLFormElement>('make-name').form!.requestSubmit();
     await until(() => byId('make-status').textContent === CODE_MESSAGES.age_not_confirmed, 'the refusal for the box');
+    // Manager's AC-6: a name of ideographic spaces is blank, and the page says so without asking the database.
+    // (The sentence is there at once, before any request could have been answered.)
+    byId<HTMLInputElement>('make-name').value = String.fromCodePoint(0x3000, 0x3000);
+    byId<HTMLFormElement>('make-name').form!.requestSubmit();
+    expect(byId('make-status').textContent).toBe(CODE_MESSAGES.bad_name);
+    expect(byId<HTMLButtonElement>('make-name').form!.querySelector('button')!.disabled).toBe(false);
+    byId<HTMLInputElement>('make-name').value = String.fromCodePoint(0x3000) + 'CS101 puzzles' + String.fromCodePoint(0xa0);
     byId<HTMLInputElement>('make-age').checked = true;
     byId<HTMLFormElement>('make-name').form!.requestSubmit();
     await until(() => byId('make-status').textContent === TEXT.preparing, 'getting inputs ready');

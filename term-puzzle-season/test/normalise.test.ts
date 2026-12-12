@@ -5,8 +5,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { answerHash, newSalt, sha256Hex, toHex } from '../src/core/answers';
-import { cleanCode, cleanNickname, REFUSED_RANGES } from '../src/core/nickname';
-import fs from 'node:fs';
+import { cleanCode, cleanNickname } from '../src/core/nickname';
 import { normalise } from '../src/core/normalise';
 import { S, startDb, uid, type Db } from './db';
 
@@ -91,12 +90,15 @@ describe('AC-10: normalise in TypeScript and SQL', () => {
   });
 });
 
-describe('the nickname and code rules of the page and of join_group agree (AC-8, D-9)', () => {
+describe('the nickname and code rules of the page and of join_group agree (AC-8, D-9, D-27)', () => {
   const cp = (...points: number[]) => String.fromCodePoint(...points);
   // R1.1-4: nicknames that draw nothing: Hangul fillers, combining marks alone or first, the grapheme joiner, the Arabic letter mark.
   const BLANK_LOOKING = [cp(0x3164, 0x3164), cp(0xffa0, 0xffa0), cp(0x115f, 0x1160), cp(0x301, 0x301, 0x301), cp(0x301) + 'ab', 'a' + cp(0x34f) + 'b', 'a' + cp(0x61c) + 'b', 'a' + cp(0x3164)];
-  const ACCEPTED = ['e' + cp(0x301) + 'va', 'Jo', 'n'.repeat(20), 'Ana_B-2.0', 'Ζωή', 'Пётр', 'محمد', 'שרה', 'राहुल', 'さくら', '김민준', 'Zoë Ö', 'İlkay', '  Spaced  ', 'a.b'];
-  const REFUSED = ['J', ' J ', 'n'.repeat(21), 'Bad!', 'a@b', 'x😀y', 'tab\there', 'nbsp x', 'a€b', 'a™b', '<b>', 'a/b', '', 'Ann​ie', 'a×b', 'a　b', 'x\u{E0041}y', 'a,b', ...BLANK_LOOKING];
+  // Manager's acceptance of m1 (AC-8): symbols, ornaments, a space mark, an invisible separator, a mark of another
+  // block first, a soft hyphen; and accepted, an ideographic space trimmed like a space.
+  const NOT_LETTERS = [cp(0xa9c1, 0xf3a) + 'Pia' + cp(0xf3b, 0xa9c2), cp(0x6de, 0x6de), cp(0x1680, 0x1680), cp(0x180e, 0x180e), cp(0x93f) + 'ab', 'a' + cp(0xad) + 'b', 'Pia' + cp(0x2160), 'a' + cp(0xb2) + 'b'];
+  const ACCEPTED = [cp(0x3000) + 'Pia', 'Rex' + cp(0x3000, 0xa0), cp(0x674e, 0x5c0f, 0x9f8d), 'देव', 'e' + cp(0x301) + 'va', 'Jo', 'n'.repeat(20), 'Ana_B-2.0', 'Ζωή', 'Пётр', 'محمد', 'שרה', 'राहुल', 'さくら', '김민준', 'Zoë Ö', 'İlkay', '  Spaced  ', 'a.b'];
+  const REFUSED = ['J', ' J ', 'n'.repeat(21), 'Bad!', 'a@b', 'x😀y', 'tab\there', 'nbsp x', 'a€b', 'a™b', '<b>', 'a/b', '', 'Ann​ie', 'a×b', 'a　b', 'x\u{E0041}y', 'a,b', ...BLANK_LOOKING, ...NOT_LETTERS];
 
   it('the page accepts and refuses the same nicknames as the database', async () => {
     const owner = uid(0xabc);
@@ -113,14 +115,6 @@ describe('the nickname and code rules of the page and of join_group agree (AC-8,
       if (r.ok) expect(r.nickname).toBe(page);
       else expect(r.code).toBe('bad_nickname');
     }
-  });
-
-  it("join_group's SQL lists the same refused ranges as the page", () => {
-    const sql = fs.readFileSync('supabase/migrations/0001_init.sql', 'utf8');
-    const cls = /or nick ~ '\[(\\u0080[^\]]*)\]'/.exec(sql)![1];
-    const cp = (e: string) => parseInt(e.slice(2), 16);
-    const ranges = [...cls.matchAll(/(\\[uU][0-9A-F]+)(?:-(\\[uU][0-9A-F]+))?/g)].map((m) => [cp(m[1]), cp(m[2] ?? m[1])]);
-    expect(ranges).toEqual(REFUSED_RANGES.map((r) => [...r]));
   });
 
   it('a code is cleaned the same way: case, spaces and hyphens do not count', () => {

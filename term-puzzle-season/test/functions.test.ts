@@ -98,6 +98,20 @@ describe('AC-6: create_group', () => {
     expect(await d.rpc(STRANGER, 'join_code_of', [g.group_id])).toEqual({ ok: false, code: 'not_allowed' });
   });
 
+  it("Manager's AC-6: a name of White_Space or Default_Ignorable characters only is blank; names are trimmed of White_Space", async () => {
+    const O = await person();
+    const cp = (...p: number[]) => String.fromCodePoint(...p);
+    for (const blank of [cp(0x3000), cp(0x3000, 0x3000), cp(0xa0), cp(0x200b), cp(0x3164), cp(0x2028, 0x200d)])
+      expect(await d.rpc(O, 'create_group', [blank, 'UTC', true]), JSON.stringify(blank)).toEqual({ ok: false, code: 'bad_name' });
+    const g = await d.rpc<Made>(O, 'create_group', [cp(0x3000) + 'CS101' + cp(0x3000, 0xa0), 'UTC', true]);
+    expect(g.ok).toBe(true);
+    expect((await d.su<{ name: string }>(`select name from ${S}.groups where id = $1`, [g.group_id]))[0].name).toBe('CS101');
+    const inner = await d.rpc<Made>(O, 'create_group', [cp(0x200b) + 'Zero' + cp(0x3000) + 'width', 'UTC', true]);
+    expect((await d.su<{ name: string }>(`select name from ${S}.groups where id = $1`, [inner.group_id]))[0].name).toBe(cp(0x200b) + 'Zero' + cp(0x3000) + 'width');
+    expect(await d.rpc(O, 'create_group', [cp(0x3000) + 'n'.repeat(60) + cp(0x3000), 'UTC', true])).toMatchObject({ ok: true });
+    expect(await d.rpc(O, 'create_group', ['n'.repeat(61), 'UTC', true])).toEqual({ ok: false, code: 'bad_name' });
+  });
+
   it('refuses a blank or long name, a long zone, a missing confirmation and an 11th group', async () => {
     const O = await person();
     expect(await d.rpc(O, 'create_group', ['   ', 'UTC', true])).toEqual({ ok: false, code: 'bad_name' });

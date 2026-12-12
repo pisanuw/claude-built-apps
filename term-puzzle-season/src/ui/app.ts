@@ -14,6 +14,7 @@
 import limits from '../core/limits.json' with { type: 'json' };
 import { CODE_MESSAGES, messageFor, TEXT } from '../core/messages';
 import { cleanNickname } from '../core/nickname';
+import { cleanName } from '../core/text';
 import { preparePool } from '../core/pool';
 import { browserZone, formatInZone, zoneList } from '../core/zones';
 import { puzzleByKey } from '../engine';
@@ -239,11 +240,17 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     );
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      // The database's rule, checked first (D-27): trimmed of White_Space, not blank, at most 60 characters.
+      const clean = cleanName(name.value, limits.groupNameMax);
+      if (clean === null) {
+        status.textContent = messageFor('bad_name');
+        return;
+      }
       void (async () => {
         button.disabled = true;
         status.textContent = TEXT.loading;
         try {
-          const r = await a.createGroup(name.value, zone.value, ok.checked);
+          const r = await a.createGroup(clean, zone.value, ok.checked);
           if (!live(v)) return;
           if (isRefusal(r)) {
             status.textContent = messageFor(r.code, r.retry_at);
@@ -294,7 +301,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
         status.textContent = messageFor('age_not_confirmed');
         return;
       }
-      if (cleanNickname(nick.value) === null) {
+      const nickname = cleanNickname(nick.value);
+      if (nickname === null) {
         status.textContent = messageFor('bad_nickname');
         return;
       }
@@ -302,7 +310,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
         button.disabled = true;
         status.textContent = TEXT.loading;
         try {
-          const r = await a.joinGroup(codeBox.value, nick.value, ok.checked);
+          const r = await a.joinGroup(codeBox.value, nickname, ok.checked);
           if (!live(v)) return;
           if (isRefusal(r)) {
             status.textContent = messageFor(r.code, r.retry_at);
