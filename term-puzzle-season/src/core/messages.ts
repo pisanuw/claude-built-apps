@@ -1,0 +1,76 @@
+/**
+ * Every sentence the page shows for a state or a refusal (SPEC AC-16, section 5 "Codes"): one plain sentence per code,
+ * never the code itself. The screens' words are here too, so a later milestone's check of every screen (AC-53) reads
+ * one file.
+ */
+
+/** One sentence for each refusal code of SPEC section 5, and the few this build adds (D-8). */
+export const CODE_MESSAGES = {
+  bad_name: 'The group name must be 1 to 60 characters.',
+  bad_zone: 'Choose a time zone from the list.',
+  age_not_confirmed: 'Tick the box to confirm that you are 13 or older.',
+  too_many_groups: 'You are already in as many groups as allowed: 10 that you run and 20 that you joined.',
+  no_such_group: 'No group has that code. Check it and try again.',
+  bad_nickname: 'A nickname is 2 to 20 characters: letters, digits, spaces, and _ - or .',
+  nickname_taken: 'Someone in this group already has that nickname. Pick another one.',
+  group_full: 'This group is full. Ask your organiser to allow more players.',
+  wait: 'Too many tries in a short time. Try again after {time}.',
+  not_member: 'You are not in this group. Join it with its code first.',
+  not_allowed: "Only the group's organiser can do that.",
+  not_open: 'This puzzle has not opened yet.',
+  closed: 'This puzzle has closed.',
+  no_input: 'You have no input for this puzzle yet. Open the puzzle again to get one.',
+  no_input_left: 'There are no inputs left for this puzzle. Ask your organiser to add more.',
+  bad_stage: 'That stage does not exist for this puzzle.',
+  stage1_first: 'Solve stage 1 first.',
+  already_solved: 'You have already solved this stage.',
+  already_claimed: 'Players already have inputs for this puzzle, so it cannot be replaced.',
+  owner_cannot_leave: 'You run this group, so you cannot leave it.',
+  no_such_share: 'This link does not work.',
+  not_admin: 'Not found',
+  too_many_seasons: 'A group can have 5 seasons.',
+  too_many_puzzles: 'A season can have 30 puzzles.',
+  puzzle_taken: 'That puzzle is already in this season.',
+  bad_times: 'A puzzle must close after it opens.',
+  puzzle_in_use: 'Players already have inputs for this puzzle, so its kind and stages cannot change.',
+  too_many_inputs: 'A puzzle can have 500 inputs.',
+  network: 'Something went wrong on the way to the server. Try again.',
+} as const;
+
+export type Code = keyof typeof CODE_MESSAGES;
+
+/** The sentence for a refusal; an unknown code gets the general sentence, never the code. */
+export function messageFor(code: string | null | undefined, retryAt?: string, formatTime: (iso: string) => string = defaultTime): string {
+  const known = code && Object.prototype.hasOwnProperty.call(CODE_MESSAGES, code) ? CODE_MESSAGES[code as Code] : CODE_MESSAGES.network;
+  return known.replace('{time}', retryAt ? formatTime(retryAt) : 'a few minutes');
+}
+
+function defaultTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? 'a few minutes' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+/** The screens' words (AC-16; section 4, Screens). */
+export const TEXT = {
+  promise: 'Run a short coding-puzzle season for your group on your own calendar. Every player gets their own puzzle input, and the board counts the days you solve, not your speed.',
+  signedOut: 'Sign in to make a group or join one.',
+  codeKept: 'Have a join code? Type it here; it is kept while you sign in.',
+  noGroups: 'You have no groups yet. Make one, or join with a code.',
+  loadingGroups: 'Loading your groups...',
+  groupsFailed: 'Your groups could not be loaded. Try again.',
+  loadingGroup: 'Loading the group...',
+  groupFailed: 'The group could not be loaded. Try again.',
+  loading: 'Loading...',
+  checking: 'Checking...',
+  noPlayers: 'No players yet. Share the code.',
+  preparing: 'Getting inputs ready...',
+  notReady: 'Inputs are not ready. Try again.',
+  correct1: 'Correct. Stage 1 is done.',
+  correct2: 'Correct. Stage 2 is done.',
+  wrong: 'Not this one. Try again.',
+  bothDone: 'You solved both stages of this puzzle.',
+  puzzleFailed: 'The puzzle could not be loaded. Try again.',
+  copied: 'Copied.',
+  copyFailed: 'Could not copy. Select the text and copy it yourself.',
+  noSignIn: 'Sign-in is not set up in this copy of the page.',
+} as const;
