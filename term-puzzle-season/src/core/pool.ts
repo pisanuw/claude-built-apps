@@ -1,9 +1,10 @@
 /**
  * preparePool (SPEC AC-7): in the organiser's page, draw `count` seeds from crypto.getRandomValues (1 to
  * 2,147,483,647, distinct, at most 200 a call), a random 16-byte salt for each and the stage hashes of section 4 from
- * the engine's generate(seed), and insert them into `pool` through the Data API in batches of at most 100. The page
- * never shows a seed, a salt or a hash. Rows are numbered from `firstIdx`, which is the pool's current total: every
- * batch is one insert, so the rows already there are 0 to total - 1 (D-10).
+ * the engine's generate(seed), and insert them into `pool` through the Data API in batches of `limits.poolBatch` (50;
+ * AC-7 allows up to 100; D-10). The page never shows a seed, a salt or a hash. Rows are numbered from `firstIdx`,
+ * which is the pool's current total, read again before every call: every batch is one insert, so the rows already
+ * there are 0 to total - 1 (D-10, review R1.1-2).
  *
  * `stillCurrent` is asked before each batch: a sign-out or a change of person stops the work, and no later batch is
  * sent under the next person's token (S2-5).

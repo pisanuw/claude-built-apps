@@ -70,7 +70,10 @@ test('AC-17 and AC-16: make a group, join it, a second person joins by the invit
   await a.page.goto('/');
   await expect(main(a.page)).toContainText('Sign in to make a group or join one.');
   await signInByStorage(a.page, ann);
-  const code = await makeGroup(a.page, 'CS101 puzzles');
+  // R1.1-5: a valid 60-character name with no break opportunity, which must not widen the page at 375 px.
+  const longName = 'intro_to_programming_fall_2026_section_b_puzzle_club_cs101_x';
+  expect(longName).toHaveLength(60);
+  const code = await makeGroup(a.page, longName);
   await expect(main(a.page)).toContainText('No players yet. Share the code.');
   await a.page.getByRole('button', { name: 'Copy invite link', exact: true }).click();
   const link = await a.page.evaluate(() => navigator.clipboard.readText());

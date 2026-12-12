@@ -73,4 +73,5 @@ export const TEXT = {
   copied: 'Copied.',
   copyFailed: 'Could not copy. Select the text and copy it yourself.',
   noSignIn: 'Sign-in is not set up in this copy of the page.',
+  organiserNotPlayer: 'You run this group. To get your own input, join it as a player with its code.',
 } as const;

@@ -58,8 +58,17 @@ const ID = '[0-9a-f-]{36}';
 
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, '');
-  let m = /^\/join\/([A-Za-z0-9 -]{1,40})$/.exec(decodeURIComponent(path));
-  if (m) return { name: 'home', code: m[1] };
+  // Only the join route is decoded, and a malformed escape there is no route (review R1.1-3): the page goes home.
+  let m = /^\/join\/(.{1,120})$/.exec(path);
+  if (m) {
+    let code: string;
+    try {
+      code = decodeURIComponent(m[1]);
+    } catch {
+      return { name: 'home', code: null };
+    }
+    return /^[A-Za-z0-9 -]{1,40}$/.test(code) ? { name: 'home', code } : { name: 'home', code: null };
+  }
   m = new RegExp(`^/g/(${ID})$`).exec(path);
   if (m) return { name: 'group', groupId: m[1] };
   m = new RegExp(`^/g/(${ID})/season/(${ID})/p/([1-9][0-9]?)$`).exec(path);
@@ -349,7 +358,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       const nodes: Node[] = [h('h2', {}, group.name), h('p', { class: 'role' }, organiser ? 'You run this group.' : 'You play in this group.')];
       if (organiser && code && !isRefusal(code)) nodes.push(codeBlock(code.join_code));
       const notReady = statuses.filter(({ s }) => !isRefusal(s) && s.total < group.max_players);
-      if (notReady.length > 0) nodes.push(notReadyBlock(v, a, group, notReady.map(({ p, s }) => ({ p, total: isRefusal(s) ? 0 : s.total }))));
+      if (notReady.length > 0) nodes.push(notReadyBlock(v, a, group, notReady.map(({ p }) => p)));
 
       for (const s of seasons) {
         const list = h('ul', { class: 'puzzles' });
@@ -395,7 +404,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     );
   }
 
-  function notReadyBlock(v: number, a: Api, group: GroupRow, items: { p: SeasonPuzzleRow; total: number }[]): HTMLElement {
+  function notReadyBlock(v: number, a: Api, group: GroupRow, puzzles: SeasonPuzzleRow[]): HTMLElement {
     const status = h('p', { role: 'status', 'aria-live': 'polite' });
     const button = h('button', { type: 'button' }, 'Try again');
     button.addEventListener('click', () => {
@@ -403,17 +412,20 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
         button.disabled = true;
         status.textContent = TEXT.preparing;
         const pg = personGen;
-        let ok = true;
-        for (const { p, total } of items) {
-          const r = await preparePool(p, group.max_players - total, total, { insert: (rows) => a.insertPool(rows), random: deps.random, stillCurrent: () => pg === personGen });
-          ok = ok && r.ok;
+        try {
+          // The count is read again on every click: a batch of the last try may have gone in (review R1.1-2, D-10).
+          for (const p of puzzles) {
+            const s = await a.poolStatus(p.id);
+            if (isRefusal(s) || pg !== personGen) break;
+            if (s.total < group.max_players) {
+              await preparePool(p, group.max_players - s.total, s.total, { insert: (rows) => a.insertPool(rows), random: deps.random, stillCurrent: () => pg === personGen });
+            }
+          }
+        } catch {
+          /* drawn again below from pool_status, with the button back on */
         }
-        if (!live(v)) return;
-        if (ok) render();
-        else {
-          status.textContent = TEXT.notReady;
-          button.disabled = false;
-        }
+        // The group page is drawn again from pool_status: either the state is gone, or it shows with a working button.
+        if (live(v)) render();
       })();
     });
     return h('div', { class: 'not-ready' }, h('p', { role: 'alert' }, TEXT.notReady), button, status);
@@ -437,6 +449,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       const back = h('p', {}, h('a', { href: `#/g/${loaded.group.id}` }, `Back to ${loaded.group.name}`));
       const heading = h('h2', {}, sp.title);
       if (isRefusal(assigned)) {
+        // The organiser who has not joined as a player is told what is true, with the way to join (review R1.1-6).
+        if (assigned.code === 'not_member' && loaded.group.user_id === person?.id) {
+          const code = await a.joinCodeOf(loaded.group.id);
+          if (!live(v)) return;
+          const join = isRefusal(code) ? null : h('p', {}, h('a', { href: `#/join/${code.join_code}` }, 'Join as a player'));
+          show(heading, h('p', { class: 'refusal' }, TEXT.organiserNotPlayer), ...(join ? [join] : []), back);
+          return;
+        }
         show(heading, h('p', { role: 'alert', class: 'refusal' }, messageFor(assigned.code, assigned.retry_at)), back);
         return;
       }

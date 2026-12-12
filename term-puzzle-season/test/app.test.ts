@@ -160,6 +160,12 @@ describe('routes and helpers', () => {
     expect(parseRoute(`#/g/${g}`)).toEqual({ name: 'group', groupId: g });
     expect(parseRoute(`#/g/${g}/season/${s}/p/1`)).toEqual({ name: 'puzzle', groupId: g, seasonId: s, position: 1 });
     expect(parseRoute('#/g/not-an-id')).toEqual({ name: 'home', code: null });
+    // R1.1-3: a malformed escape is no route, never a thrown URIError; a well-formed one is decoded.
+    expect(parseRoute('#/join/AB%2')).toEqual({ name: 'home', code: null });
+    expect(parseRoute('#/join/%E0%A4%A')).toEqual({ name: 'home', code: null });
+    expect(parseRoute('#/g/%zz')).toEqual({ name: 'home', code: null });
+    expect(parseRoute('#/join/ABCD%202345')).toEqual({ name: 'home', code: 'ABCD 2345' });
+    expect(parseRoute('#/join/%3Cb%3E')).toEqual({ name: 'home', code: null });
     expect(inviteLink('ABCD2345', { origin: 'https://term-puzzle-season.hintwise.org', pathname: '/' })).toBe('https://term-puzzle-season.hintwise.org/#/join/ABCD2345');
     expect(fileNameFor('Lantern Row')).toBe('lantern-row-input.txt');
     expect(fileNameFor('!!!')).toBe('puzzle-input.txt');
@@ -333,6 +339,70 @@ describe('AC-16: the five states and their words', () => {
     await until(() => !text().includes(TEXT.notReady) && !!byId('join-code-value'), 'the group page without the state');
     expect((await su<{ n: number }>(`select count(*)::int as n from ${S}.pool where season_puzzle_id = $1`, [sp.id]))[0].n).toBe(100);
     expect((await su<{ n: number }>(`select count(distinct idx)::int as n from ${S}.pool where season_puzzle_id = $1`, [sp.id]))[0].n).toBe(100);
+  });
+
+  it('R1.1-3: a malformed escape in the address shows the home page, not a blank one', async () => {
+    const p = newPerson();
+    await addUser(p);
+    history.replaceState(null, '', '/#/join/%E0%A4%A');
+    mount(p);
+    await until(() => text().includes(TEXT.noGroups), 'the home page');
+    expect(byId<HTMLInputElement>('join-code').value).toBe('');
+  });
+
+  it('R1.1-2: "Try again" reads the count again on every click, so a retry after a partial failure succeeds without a reload', async () => {
+    const a = newPerson();
+    await addUser(a);
+    const made = await apiOf(a).createGroup('Retry club', 'UTC', true);
+    if (!made.ok) throw new Error('group');
+    let inserts = 0;
+    let statusFails = false;
+    const flaky: Api = new Proxy(apiOf(a), {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r) as unknown;
+        if (k === 'insertPool') return async (rows: unknown[]) => (++inserts === 2 ? Promise.reject(new TypeError('Failed to fetch')) : (v as (x: unknown) => Promise<void>).call(t, rows));
+        if (k === 'poolStatus' && statusFails) return async () => Promise.reject(new TypeError('Failed to fetch'));
+        return typeof v === 'function' ? (v as () => unknown).bind(t) : v;
+      },
+    });
+    history.replaceState(null, '', `/#/g/${made.group_id}`);
+    mount(a, { apiFor: () => flaky });
+    const count = async () => (await su<{ n: number }>(`select count(*)::int as n from ${S}.pool where season_puzzle_id = $1`, [made.season_puzzle_id]))[0].n;
+    await until(() => text().includes(TEXT.notReady), 'the not-ready state');
+    // First click: the first batch goes in, the second fails; the page is drawn again with the button on.
+    buttonNamed('Try again')!.click();
+    await until(() => inserts === 2 && text().includes(TEXT.notReady) && buttonNamed('Try again')?.disabled === false, 'the state again after a partial failure');
+    expect(await count()).toBe(limits.poolBatch);
+    // A failing read of the count: nothing is inserted, and the page says the group could not be loaded, with its own
+    // "Try again", never a button left disabled on "Getting inputs ready...".
+    statusFails = true;
+    buttonNamed('Try again')!.click();
+    await until(() => text().includes(TEXT.groupFailed) && buttonNamed('Try again')?.disabled === false, 'the error with its button');
+    expect(await count()).toBe(limits.poolBatch);
+    statusFails = false;
+    buttonNamed('Try again')!.click();
+    await until(() => text().includes(TEXT.notReady), 'the not-ready state again');
+    // The next click, no reload: it starts at the real total and finishes.
+    buttonNamed('Try again')!.click();
+    await until(() => !text().includes(TEXT.notReady) && !!byId('join-code-value'), 'the group page without the state');
+    expect(await count()).toBe(100);
+    expect((await su<{ n: number }>(`select count(distinct idx)::int as n from ${S}.pool where season_puzzle_id = $1`, [made.season_puzzle_id]))[0].n).toBe(100);
+  });
+
+  it('R1.1-6: an organiser who has not joined is told so on a puzzle, with a link to join as a player', async () => {
+    const a = newPerson();
+    await addUser(a);
+    const h = mount(a);
+    const { groupId, code } = await makeGroupInPage(h);
+    const link = [...document.querySelectorAll('a')].find((x) => x.textContent === 'Lantern Row')!;
+    location.hash = link.getAttribute('href')!;
+    await until(() => text().includes(TEXT.organiserNotPlayer), "the organiser's sentence");
+    expect(text()).not.toContain(CODE_MESSAGES.not_member);
+    const join = [...document.querySelectorAll('a')].find((x) => x.textContent === 'Join as a player')!;
+    expect(join.getAttribute('href')).toBe(`#/join/${code}`);
+    location.hash = join.getAttribute('href')!;
+    await until(() => byId<HTMLInputElement>('join-code')?.value === code, 'the join form with the code');
+    expect(groupId).toBeTruthy();
   });
 
   it('join and play: the group page lists the player; the puzzle page shows the title, the stage-1 statement, the input built from the seed (AC-12), Copy and Download; "Checking...", a wrong and a right answer', async () => {

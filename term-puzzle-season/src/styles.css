@@ -77,6 +77,8 @@ hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--h
 a { color: var(--accent); }
 h2 { font-size: 1.25rem; margin: 1.25rem 0 0.5rem; }
 h3 { font-size: 1.05rem; margin: 1rem 0 0.5rem; }
+/* A 60-character name with no break opportunity (in a heading, a link or a sentence) must not widen the page (review R1.1-5). */
+main, h2, h3 { overflow-wrap: anywhere; }
 .promise, .hint, .role, .when { color: var(--muted); }
 .hint { font-size: 0.95rem; margin: 0.25rem 0; }
 .lead { font-weight: 600; }
