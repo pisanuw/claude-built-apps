@@ -2,7 +2,7 @@
  * Fakes for milestone 5's page tests: a canvas context, a Storage over a Map, a worker that runs the real runner,
  * and an account whose person the test reports, over the in-memory repository with calls that can fail or wait.
  */
-import { MemoryModels, RepoError, type ModelRepository } from '../src/lib/models';
+import { MemoryModels, RepoError, type AdminRepository, type ModelRepository, type SharedReader } from '../src/lib/models';
 import type { AccountDeps, Person, WorkerLike } from '../src/ui/app';
 import type { FromWorker, ToWorker } from '../src/worker/protocol';
 import { createRunner } from '../src/worker/runner';
@@ -65,7 +65,7 @@ export class FakeWorker implements WorkerLike {
   }
 }
 
-export type Call = keyof ModelRepository;
+export type Call = keyof ModelRepository | keyof AdminRepository | keyof SharedReader;
 
 /** An account the test drives: `set` reports a person; repository calls can be made to fail or to wait. */
 export function fakeAccount(mem: MemoryModels = new MemoryModels()) {
@@ -80,7 +80,7 @@ export function fakeAccount(mem: MemoryModels = new MemoryModels()) {
   const wrap = (person: string, repo: ModelRepository): ModelRepository =>
     new Proxy(repo, {
       get(target, k: string) {
-        const f = target[k as Call] as (...a: unknown[]) => Promise<unknown>;
+        const f = (target as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[k];
         return async (...a: unknown[]) => {
           calls.push({ person, call: k as Call });
           const wait = held.get(k as Call);
@@ -89,6 +89,8 @@ export function fakeAccount(mem: MemoryModels = new MemoryModels()) {
           if (each.has(k as Call)) {
             // Answered when asked, delivered when released, as over a network.
             const answer = f.apply(target, a);
+            // Held, a refused answer must not be an unhandled rejection before its release (review m5a r2's note).
+            answer.catch(() => undefined);
             await new Promise<void>((r) => queued.push({ call: k as Call, release: r }));
             return answer;
           }
@@ -96,6 +98,7 @@ export function fakeAccount(mem: MemoryModels = new MemoryModels()) {
         };
       },
     });
+  const wrapAny = <T extends object>(person: string, r: T): T => wrap(person, r as unknown as ModelRepository) as unknown as T;
   const deps: AccountDeps = {
     onPerson: (cb) => {
       report = cb;
@@ -103,6 +106,8 @@ export function fakeAccount(mem: MemoryModels = new MemoryModels()) {
     repoFor: (id) => wrap(id, mem.forPerson(id)),
     signInWithGoogle: () => void (signIns.google += 1),
     openEmailCode: () => void (signIns.email += 1),
+    shared: () => wrapAny('anyone', mem.sharedReader()),
+    adminFor: (id) => wrapAny(id, mem.adminFor(id)),
   };
   /** Holds a call until the returned function is called. */
   const hold = (call: Call): (() => void) => {

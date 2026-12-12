@@ -80,6 +80,55 @@ export interface ModelRepository {
 }
 
 /**
+ * What a share link reads (`shared_model`, AC-60), as the database sends it. Nothing in it is trusted: the page
+ * checks every field before it shows any (AC-61, `readSharedPayload` in src/ui/shared-view.ts).
+ */
+export interface SharedRow {
+  readonly name: unknown;
+  readonly voxels: unknown;
+  readonly bricks: unknown;
+  readonly metrics: unknown;
+  readonly settings: unknown;
+  readonly createdAt: unknown;
+}
+
+/** Reads a shared model by its code, signed in or not; null for an unknown, stopped or blocked code (one answer for all three). */
+export interface SharedReader {
+  shared(code: string): Promise<SharedRow | null>;
+}
+
+/** A person as the admin page lists them (`admin_users`, AC-65). */
+export interface AdminPerson {
+  readonly userId: string;
+  readonly email: string;
+  readonly name: string | null;
+  readonly firstSeen: string | null;
+  readonly lastSeen: string | null;
+  readonly models: number;
+  readonly shares: number;
+  readonly sharingBlocked: boolean;
+}
+
+/** A live share as the admin page lists it (`admin_shares`). */
+export interface AdminShare {
+  readonly code: string;
+  readonly modelName: string;
+  readonly ownerEmail: string;
+  readonly createdAt: string;
+}
+
+/** The admin functions (AC-65); each refuses a non-admin in the database itself. */
+export interface AdminRepository {
+  isAdmin(): Promise<boolean>;
+  users(): Promise<AdminPerson[]>;
+  shares(): Promise<AdminShare[]>;
+  /** Stops every link of the code's owner and switches their sharing off; false for a code that is gone. */
+  blockShare(code: string): Promise<boolean>;
+  /** "Allow sharing again"; false when the person was not blocked. */
+  unblock(userId: string): Promise<boolean>;
+}
+
+/**
  * A refused or failed call. `message` is the database's own sentence when it
  * is one for people (the 30-model limit, sharing switched off; errcode P0001),
  * else a short description; `code` says which.
@@ -154,6 +203,10 @@ export class MemoryModels {
   readonly shares = new Map<string, string>();
   readonly visits = new Map<string, { firstSeen: string; lastSeen: string }>();
   readonly blocks = new Map<string, string>();
+  /** People in `platform.admins`. */
+  readonly admins = new Set<string>();
+  /** Each person's email and name (auth.users and platform.profiles), for the admin page. */
+  readonly people = new Map<string, { email: string; name: string | null }>();
   private seq = 0;
 
   constructor(
@@ -175,6 +228,70 @@ export class MemoryModels {
       return row && !this.blocks.has(row.user) ? { ...row } : null;
     }
     return null;
+  }
+
+  /** `shared_model` for anyone: the row's public fields only. */
+  sharedReader(): SharedReader {
+    return {
+      shared: async (code) => {
+        const r = this.sharedRow(code);
+        return r ? { name: r.name, voxels: r.voxels, bricks: r.bricks, metrics: { ...r.metrics }, settings: { ...r.settings }, createdAt: r.createdAt } : null;
+      },
+    };
+  }
+
+  /** The admin functions as `user` calls them: refused (42501) unless the user is an admin. */
+  adminFor(user: string): AdminRepository {
+    const need = (): void => {
+      if (!this.admins.has(user)) throw new RepoError('permission denied', 'refused');
+    };
+    return {
+      isAdmin: async () => this.admins.has(user),
+      users: async () => {
+        need();
+        const ids = new Set<string>([...this.visits.keys(), ...[...this.rows.values()].map((r) => r.user), ...this.blocks.keys()]);
+        const list = [...ids].map((id): AdminPerson => {
+          const v = this.visits.get(id);
+          const rows = [...this.rows.values()].filter((r) => r.user === id);
+          return {
+            userId: id,
+            email: this.people.get(id)?.email ?? '',
+            name: this.people.get(id)?.name ?? null,
+            firstSeen: v?.firstSeen ?? null,
+            lastSeen: v?.lastSeen ?? null,
+            models: rows.length,
+            shares: rows.filter((r) => this.shares.has(r.id)).length,
+            sharingBlocked: this.blocks.has(id),
+          };
+        });
+        return list.sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? '') || a.email.localeCompare(b.email));
+      },
+      shares: async () => {
+        need();
+        const out: AdminShare[] = [];
+        for (const [id, code] of this.shares) {
+          const r = this.rows.get(id);
+          if (!r || this.blocks.has(r.user)) continue;
+          out.push({ code, modelName: r.name, ownerEmail: this.people.get(r.user)?.email ?? '', createdAt: r.createdAt });
+        }
+        return out;
+      },
+      blockShare: async (code) => {
+        need();
+        for (const [id, c] of this.shares) {
+          if (c !== code) continue;
+          this.block(this.rows.get(id)!.user);
+          return true;
+        }
+        return false;
+      },
+      unblock: async (userId) => {
+        need();
+        if (!this.blocks.delete(userId)) return false;
+        for (const [id, r] of this.rows) if (r.user === userId) this.shares.delete(id);
+        return true;
+      },
+    };
   }
 
   forPerson(user: string): ModelRepository {
@@ -399,4 +516,94 @@ export class SupabaseModels implements ModelRepository {
     const row = (Array.isArray(data) ? data[0] : data) as { models?: unknown; shares?: unknown } | undefined;
     return { models: Number(row?.models ?? 0), shares: Number(row?.shares ?? 0) };
   }
+}
+
+/** `shared_model` through the Data API, with the anon key or the person's token (AC-60). */
+export class SupabaseShared implements SharedReader {
+  constructor(private readonly client: Pick<AppClient, 'rpc'>) {}
+
+  async shared(code: string): Promise<SharedRow | null> {
+    const { data, error } = await this.client.rpc('shared_model', { p_code: code });
+    if (error) throw fail(error);
+    const row = (Array.isArray(data) ? data[0] : null) as Record<string, unknown> | null | undefined;
+    if (!row || typeof row !== 'object') return null;
+    return { name: row.name, voxels: row.voxels, bricks: row.bricks, metrics: row.metrics, settings: row.settings, createdAt: row.created_at };
+  }
+}
+
+const text = (x: unknown): string => (typeof x === 'string' ? x : '');
+const textOrNull = (x: unknown): string | null => (typeof x === 'string' ? x : null);
+const count = (x: unknown): number => (typeof x === 'number' && Number.isSafeInteger(x) && x >= 0 ? x : 0);
+
+/** The admin functions through the Data API; the database refuses a non-admin (42501). */
+export class SupabaseAdmin implements AdminRepository {
+  constructor(private readonly client: Pick<AppClient, 'rpc'>) {}
+
+  private async rows(fn: string, args?: Record<string, unknown>): Promise<Record<string, unknown>[]> {
+    const { data, error } = await this.client.rpc(fn, args);
+    if (error) throw fail(error);
+    return Array.isArray(data) ? (data as Record<string, unknown>[]) : [];
+  }
+
+  async isAdmin(): Promise<boolean> {
+    const { data, error } = await this.client.rpc('is_admin');
+    if (error) throw fail(error);
+    return data === true;
+  }
+
+  async users(): Promise<AdminPerson[]> {
+    return (await this.rows('admin_users')).map((r) => ({
+      userId: text(r.user_id),
+      email: text(r.email),
+      name: textOrNull(r.name),
+      firstSeen: textOrNull(r.first_seen),
+      lastSeen: textOrNull(r.last_seen),
+      models: count(r.models),
+      shares: count(r.shares),
+      sharingBlocked: r.sharing_blocked === true,
+    }));
+  }
+
+  async shares(): Promise<AdminShare[]> {
+    return (await this.rows('admin_shares')).map((r) => ({ code: text(r.code), modelName: text(r.model_name), ownerEmail: text(r.owner_email), createdAt: text(r.created_at) }));
+  }
+
+  async blockShare(code: string): Promise<boolean> {
+    const { data, error } = await this.client.rpc('admin_block_share', { p_code: code });
+    if (error) throw fail(error);
+    return data === true;
+  }
+
+  async unblock(userId: string): Promise<boolean> {
+    const { data, error } = await this.client.rpc('admin_unblock', { p_user: userId });
+    if (error) throw fail(error);
+    return data === true;
+  }
+}
+
+/**
+ * Waits, before a person's first call, until this tab's client holds that person's session (M5a-O1): a tab that
+ * hears another tab's sign-in can learn of the person before its client has the token, and its first calls then go
+ * out with the anon key and are refused. It asks `sessionUser` up to `tries` times, `pauseMs` apart, then lets the
+ * call go anyway (its failure is then shown as any failure is). Once the person's session is seen, no call waits.
+ */
+export function waitForSession<T extends object>(repo: T, personId: string, sessionUser: () => Promise<string | null>, pause: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 20, pauseMs = 50): T {
+  let ready: Promise<void> | null = null;
+  const until = async (): Promise<void> => {
+    for (let i = 0; i < tries; i += 1) {
+      if ((await sessionUser().catch(() => null)) === personId) return;
+      await pause(pauseMs);
+    }
+  };
+  return new Proxy(repo, {
+    get(target, k) {
+      const f = (target as Record<string | symbol, unknown>)[k];
+      if (typeof f !== 'function') return f;
+      return async (...a: unknown[]) => {
+        ready ??= until();
+        await ready;
+        return (f as (...x: unknown[]) => unknown).apply(target, a);
+      };
+    },
+  });
 }

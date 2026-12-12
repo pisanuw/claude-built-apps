@@ -255,3 +255,19 @@ section.improve h3 { margin: 0.25rem 0; }
 .rename-field { flex: 1 1 12rem; min-width: 0; min-height: 44px; }
 @media print { .save-area, .top-nav { display: none; } }
 .your-data[hidden] { display: none; }
+
+/* Milestone 5b: the shared page, admin and About. */
+.shared-screen[hidden], .admin-screen[hidden], .about-screen[hidden], .shared-body[hidden], .admin-lists[hidden] { display: none; }
+.shared-screen, .admin-screen, .about-screen { max-width: 60rem; }
+.shared-screen h2, .admin-share-name { overflow-wrap: anywhere; }
+.shared-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.button-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.75rem; border: 1px solid var(--field-border); border-radius: 6px; }
+.admin-table td, .admin-table th { padding: 0.25rem 0.5rem; text-align: left; overflow-wrap: anywhere; }
+.admin-share-list { list-style: none; padding: 0; }
+.admin-share { margin: 0.5rem 0; }
+.disclaimer { margin-top: 1.5rem; font-size: 0.9rem; }
+@media print {
+  /* A shared model prints as its list of steps (AC-60 with AC-41). */
+  .shared-screen .steps-screen, .shared-screen .shared-actions, .shared-screen .iso-controls { display: none !important; }
+  .top-nav { display: none !important; }
+}

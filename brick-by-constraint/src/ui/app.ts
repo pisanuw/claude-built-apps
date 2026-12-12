@@ -28,11 +28,14 @@ import { LIMITS } from '../core/limits';
 import { toLDraw, safeFileName } from '../core/ldraw';
 import { metrics } from '../core/metrics';
 import { emptyModel, filledCount, formatCount, sizeText, type Model } from '../core/model';
-import { partsCsv, partsList, partsTotal } from '../core/parts';
+import { partsCsv, partsList } from '../core/parts';
 import { PALETTE } from '../core/palette';
 import { checkPicture, fitPicture, gridFromRgba, looksLikePicture, type GreyGrid, type PictureColour } from '../core/picture';
 import { emailCodeButton, googleButton } from '../lib/auth';
-import { LIMIT_SENTENCE, RepoError, type Flat, type ModelRepository, type SavedModel, type SourceKind } from '../lib/models';
+import { LIMIT_SENTENCE, RepoError, type AdminRepository, type Flat, type ModelRepository, type SavedModel, type SharedReader, type SourceKind } from '../lib/models';
+import { mountAboutView } from './about-view';
+import { mountAdminView } from './admin-view';
+import { I_BUILT_THIS, mountSharedView, type SharedPayload } from './shared-view';
 import { checkModel, type Check, type FlaggedBrick } from '../core/stability';
 import { buildSteps, type StepsResult } from '../core/steps';
 import { addSupports, supportsText } from '../core/supports';
@@ -47,8 +50,9 @@ import { History } from './history';
 import { mountIsoView, type IsoViewHandle } from './iso';
 import { mountLayerView, type Flag, type LayerView } from './layer-view';
 import { mountModelsView, type ModelsView } from './models-view';
+import { flagsContent, partsTable, summaryContent } from './result-parts';
 import { clearWaitingSave, markWaitingSave, takeWaitingSave, waitingStillFresh, type TabStore } from './return-route';
-import { changeText, CHECK, flagText, improvingText, madeText, NOTHING_TO_COPY, openedText, pickedText, STATES } from './states';
+import { BUILT_THANKS, changeText, CHECK, improvingText, madeText, NOTHING_TO_COPY, openedText, pickedText, savedNamedText, STATES } from './states';
 import { mountStepsView, type StepsView } from './steps-view';
 import { mountTabs } from './tabs';
 import type { TurnViewHandle } from './turn-view';
@@ -111,6 +115,10 @@ export interface AccountDeps {
   signInWithGoogle(): void;
   /** Opens the top bar's "Email code" form. */
   openEmailCode(): void;
+  /** Reads shared models, signed in or not (AC-60). */
+  shared(): SharedReader;
+  /** That person's admin functions (AC-65); the database refuses a non-admin. */
+  adminFor(personId: string): AdminRepository;
 }
 
 /** A name for a saved model (AC-20): 1 to 60 characters, no control characters. */
@@ -324,6 +332,8 @@ interface Shown {
   readonly steps: StepsResult;
   /** The step the Steps tab is on, kept while these bricks are shown (R3.1-2). */
   step: number;
+  /** "I built this" was pressed for these bricks: it counts once (AC-62). */
+  built: boolean;
 }
 
 /** A search the page started: its worker and what it runs on. */
@@ -379,7 +389,16 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   const signin = el('div', { id: 'signin', role: 'region', 'aria-label': 'Account' });
   // "My models" shows for a signed-in person (milestone 5).
   const myModelsLink = el('a', { href: '#/models', id: 'my-models-link', class: 'nav-link', text: MY_MODELS, hidden: true });
-  const nav = el('nav', { class: 'top-nav', 'aria-label': 'Pages' }, el('a', { href: '#/', class: 'nav-link', text: 'Workspace' }), myModelsLink);
+  // "Admin" shows for an admin only (AC-65); About for everyone (AC-67).
+  const adminLink = el('a', { href: '#/admin', id: 'admin-link', class: 'nav-link', text: 'Admin', hidden: true });
+  const nav = el(
+    'nav',
+    { class: 'top-nav', 'aria-label': 'Pages' },
+    el('a', { href: '#/', class: 'nav-link', text: 'Workspace' }),
+    myModelsLink,
+    adminLink,
+    el('a', { href: '#/about', id: 'about-link', class: 'nav-link', text: 'About' }),
+  );
   const header = el('header', { class: 'top-bar' }, el('h1', { text: APP_NAME }), nav, el('div', { class: 'top-actions' }, el('hw-theme-toggle' as 'div'), signin));
 
   // ---- Start from: the samples, the two files and drawing.
@@ -524,10 +543,23 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     allDeleted: () => onRows((st) => (st.owner !== null && st.owner === person?.id ? { ...st, row: null } : st)),
     download,
     copyText,
+    track,
     origin: () => window.location.origin,
     now: () => new Date(now()),
   });
-  const main = el('main', {}, promise, workspace, modelsView.element);
+  const sharedView = mountSharedView({
+    reader: () => account?.shared() ?? null,
+    openCopy: (p) => openCopy(p),
+    download,
+    track,
+    setTitle: (name) => {
+      document.title = name ? `${name} · ${APP_NAME}` : baseTitle;
+    },
+  });
+  const adminView = mountAdminView({ admin: () => (account && person ? account.adminFor(person.id) : null), era: () => personEra });
+  const aboutView = mountAboutView();
+  const baseTitle = document.title || APP_NAME;
+  const main = el('main', {}, promise, workspace, modelsView.element, sharedView.element, adminView.element, aboutView);
   root.replaceChildren(header, main);
   opts.mountSignIn?.(signin);
 
@@ -615,7 +647,16 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     }
     const at = shown;
     stepsView = mountStepsView(at.steps.ok ? at.steps.steps : [], at.model, { start: at.step, onStep: (i) => (at.step = i) });
-    tabs.panels.steps.replaceChildren(stepsView.element);
+    // "I built this" on the steps page (AC-62): once for these bricks, nothing stored.
+    const built = el('button', { type: 'button', class: 'built', text: at.built ? BUILT_THANKS : I_BUILT_THIS, disabled: at.built });
+    built.addEventListener('click', () => {
+      if (at.built) return;
+      at.built = true;
+      track('built', { from: 'steps' });
+      built.textContent = BUILT_THANKS;
+      built.disabled = true;
+    });
+    tabs.panels.steps.replaceChildren(stepsView.element, el('p', { class: 'actions' }, built));
     stepsView.redraw();
   };
 
@@ -663,47 +704,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   };
 
   const showChecks = (check: Check): void => {
-    const legend = el(
-      'ul',
-      { class: 'flag-legend', 'aria-label': 'What the marks mean' },
-      el('li', {}, el('span', { class: 'legend-icon legend-floating', 'aria-hidden': 'true' }), 'Floating: a red hatch'),
-      el('li', {}, el('span', { class: 'legend-icon legend-hung', 'aria-hidden': 'true' }), 'Hung: a dashed outline'),
-      el('li', {}, el('span', { class: 'legend-icon legend-weak', 'aria-hidden': 'true' }), 'Weak join: a dot'),
-    );
-    const all: { label: 'Floating' | 'Hung' | 'Weak join'; f: FlaggedBrick }[] = [
-      ...check.floating.map((f) => ({ label: 'Floating' as const, f })),
-      ...check.hung.map((f) => ({ label: 'Hung' as const, f })),
-      ...check.weak.map((f) => ({ label: 'Weak join' as const, f })),
-    ];
-    let list: HTMLElement;
-    if (all.length === 0) list = el('p', { class: 'flag-none', text: CHECK.nothingFlagged });
-    else {
-      list = el('ul', { class: 'flag-list' });
-      all.forEach(({ label, f }, k) => {
-        const id = `flag-${k}`;
-        const show = el('button', { type: 'button', class: 'flag-show', text: CHECK.show, 'aria-describedby': id });
-        show.addEventListener('click', () => showFlag(f));
-        list.append(el('li', {}, el('span', { id, text: flagText(label, f) }), show));
-      });
-    }
-    checks.replaceChildren(el('h3', { text: 'Flagged bricks' }), legend, list);
+    checks.replaceChildren(...flagsContent(check, showFlag));
     checks.hidden = false;
   };
 
   const showSummary = (check: Check, bricks: number): void => {
-    const row = (term: string, value: number) => [el('dt', { text: term }), el('dd', { text: formatCount(value) })];
-    const numbers = el(
-      'dl',
-      { class: 'numbers' },
-      ...row('Bricks', bricks),
-      ...row('Pieces', check.pieces),
-      ...row('Floating', check.floating.length),
-      ...row('Hung', check.hung.length),
-      ...row('Weak joins', check.weak.length),
-      ...row('Stacked seams', check.alignedSeams),
-    );
-    const details = el('details', { class: 'what-this-checks' }, el('summary', { text: CHECK.disclosureTitle }), el('p', { text: CHECK.disclosure }));
-    summary.replaceChildren(el('p', { class: 'verdict' }, el('strong', { text: check.verdict })), numbers, details);
+    summary.replaceChildren(...summaryContent(check, bricks));
     if (check.floating.length > 0) summary.append(el('p', { class: 'actions' }, supportsButton()));
     summary.hidden = false;
   };
@@ -713,40 +719,23 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     clearResult();
     const check = checkModel(m, list);
     const flags = flagsOf(check);
-    shown = { model: m, bricks: list, check, steps: buildSteps(list), step: 0 };
+    shown = { model: m, bricks: list, check, steps: buildSteps(list), step: 0, built: false };
     const rows = partsList(list);
     view = mountLayerView(list, m, { flags, seams: seamsOn, onSeams: (on) => (seamsOn = on) });
     iso = mountIsoView(list, m, { flags });
-    const table = el(
-      'table',
-      { class: 'parts' },
-      el('caption', { class: 'visually-hidden', text: 'Parts list' }),
-      el('thead', {}, el('tr', {}, ...['Part', 'Description', 'Colour', 'Colour code', 'Count'].map((h) => el('th', { scope: 'col', text: h })))),
-      el(
-        'tbody',
-        {},
-        ...rows.map((r) => {
-          const swatch = el('span', { class: 'swatch', 'aria-hidden': 'true' });
-          swatch.style.background = PALETTE.find((p) => p.code === r.colourCode)?.hex ?? 'transparent';
-          return el(
-            'tr',
-            {},
-            el('td', { text: r.part }),
-            el('td', { text: r.description }),
-            el('td', {}, swatch, r.colour),
-            el('td', { class: 'num', text: r.colourCode }),
-            el('td', { class: 'num', text: r.count }),
-          );
-        }),
-      ),
-      el('tfoot', {}, el('tr', {}, el('th', { scope: 'row', colspan: 4, text: 'Total' }), el('td', { class: 'num', text: partsTotal(rows) }))),
-    );
+    const table = partsTable(rows);
     // The name is read at the click: a first Save may name the model shown (AC-55).
     const nameNow = (): string => (current.bricks === list ? current.name : name);
     const ldraw = el('button', { type: 'button', class: 'download', text: LDRAW_BUTTON });
     const csv = el('button', { type: 'button', class: 'download', text: CSV_BUTTON });
-    ldraw.addEventListener('click', () => download(`${safeFileName(nameNow())}.ldr`, 'application/octet-stream', toLDraw(list, nameNow())));
-    csv.addEventListener('click', () => download(`${safeFileName(nameNow())}-parts.csv`, 'text/csv', partsCsv(rows)));
+    ldraw.addEventListener('click', () => {
+      download(`${safeFileName(nameNow())}.ldr`, 'application/octet-stream', toLDraw(list, nameNow()));
+      track('ldraw_downloaded', { from: 'workspace' });
+    });
+    csv.addEventListener('click', () => {
+      download(`${safeFileName(nameNow())}-parts.csv`, 'text/csv', partsCsv(rows));
+      track('csv_downloaded', { from: 'workspace' });
+    });
     tabs.panels.layers.replaceChildren(view.element);
     tabs.panels['3d'].replaceChildren(iso.element, el('h3', { class: 'turn-heading', text: 'Turning view' }), turnSlot);
     tabs.panels.parts.replaceChildren(el('div', { class: 'table-wrap' }, table));
@@ -836,7 +825,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     }
     current = next;
     generation += 1;
-    saveStatus.textContent = '';
+    saveWordsAfterChange();
     render(o.fromBox ?? false, o.say);
     keepDraft();
   };
@@ -1221,7 +1210,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       cancelWaiting();
       closePrompt();
     }
-    saveStatus.textContent = '';
+    saveWordsAfterChange();
     current = s;
     lastKind = 'restore';
     boxError = null;
@@ -1259,7 +1248,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     if (drafts && current.owner) drafts.save(null, current.owner);
     cancelWaiting();
     closePrompt();
-    saveStatus.textContent = '';
+    saveWordsAfterChange();
     current = blank();
     lastKind = null;
     generation += 1;
@@ -1328,6 +1317,14 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     renderAccount();
   }
 
+  /**
+   * The Save words after a change of the model, an Undo or Start over (M5a-O2): "Saving..." stays while a save runs,
+   * and "Sign in to save this model." while its waiting save does; any other words (a result of the model before) go.
+   */
+  function saveWordsAfterChange(): void {
+    saveStatus.textContent = saving ? STATES.save.loading : waitingAt !== null && !person ? STATES.save.signIn : '';
+  }
+
   function closePrompt(): void {
     savePrompt.hidden = true;
     saveName.value = '';
@@ -1373,29 +1370,41 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     const done = (): void => {
       if (saving === p) saving = null;
     };
+    const kind = name === null && row ? 'update' : 'new';
+    /** True when the page shows what this save wrote: the same voxels, bricks and settings (R5a.2-2), not the same object. */
+    const showsSaved = (): boolean => {
+      if (!current.model) return false;
+      const now = fieldsOf(current, current.model);
+      return now.voxels === f.voxels && now.bricks === f.bricks && JSON.stringify(now.settings) === JSON.stringify(f.settings);
+    };
     const p: Promise<void> = work.then(
       (saved) => {
         done();
         if (era !== personEra) return;
-        // What was saved is the state of the moment Save was pressed (R5a.1-5).
-        const unchanged = current === st;
+        track('saved', { kind });
+        // What was saved is the state of the moment Save was pressed (R5a.1-5): the words say which.
         const sameModel = current.lineage === st.lineage;
+        const unchanged = sameModel && showsSaved();
         if (sameModel) closePrompt();
         const wasOpen = st.owner === null;
         // The row is Save's target from now on, on every state of this model, Undo's included (AC-57, S3-2).
         onRows((s) => (s.lineage === st.lineage ? { ...s, row: saved.id, owner: who.id, name: saved.name } : s));
         // The model is the person's now: the signed-out draft no longer holds it (AC-58).
         if (wasOpen && drafts && current.owner === who.id) drafts.save(null, null);
-        saveStatus.textContent = unchanged ? STATES.save.done : sameModel ? STATES.save.earlier : '';
+        // On another model the words name the model saved, so a save that went through is never silent (M5a-O2).
+        saveStatus.textContent = unchanged ? STATES.save.done : sameModel ? STATES.save.earlier : savedNamedText(saved.name);
         renderAccount();
       },
       (e: unknown) => {
         done();
         if (era !== personEra) return;
+        // The failure's words are about the model saved: over another model they would be untrue (R5a.2-1).
+        const sameModel = current.lineage === st.lineage;
         if (e instanceof RepoError && e.code === 'gone') {
           onRows((s) => (s.row === row ? { ...s, row: null } : s));
-          saveStatus.textContent = STATES.save.gone;
-        } else saveStatus.textContent = e instanceof RepoError && e.message === LIMIT_SENTENCE ? LIMIT_SENTENCE : STATES.save.error;
+          saveStatus.textContent = sameModel ? STATES.save.gone : '';
+        } else if (!sameModel) saveStatus.textContent = '';
+        else saveStatus.textContent = e instanceof RepoError && e.message === LIMIT_SENTENCE ? LIMIT_SENTENCE : STATES.save.error;
         renderAccount();
       },
     );
@@ -1481,10 +1490,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     if ((prev?.id ?? null) === (next?.id ?? null)) return;
     person = next;
     personEra += 1;
+    adminLink.hidden = true;
     if (prev) {
       // Everything of the last person leaves the page: the list, the opened model, the prompt, the words, Undo's states.
       stopSearch();
       modelsView.clear();
+      adminView.clear();
       closePrompt();
       cancelWaiting();
       saveStatus.textContent = '';
@@ -1500,6 +1511,17 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     if (next && account) {
       // A sign-in after nobody: "Sign in to save this model." has been answered (R5a.1-8).
       if (!prev) saveStatus.textContent = '';
+      // The "Admin" link, for an admin only (AC-65); an answer for a person who has left is dropped.
+      const era = personEra;
+      account
+        .adminFor(next.id)
+        .isAdmin()
+        .then(
+          (yes) => {
+            if (era === personEra) adminLink.hidden = !yes;
+          },
+          () => undefined,
+        );
       if (!touched.has(next.id)) {
         touched.add(next.id);
         void account
@@ -1527,11 +1549,30 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
 
   // ---- Routes (SPEC section 4): in the hash, so the page path is always `/`.
   function showRoute(): void {
-    const onModels = window.location.hash === '#/models';
-    promise.hidden = onModels;
-    workspace.hidden = onModels;
-    modelsView.element.hidden = !onModels;
-    if (onModels) modelsView.load();
+    const hash = window.location.hash;
+    const code = /^#\/s\/(.*)$/.exec(hash)?.[1] ?? null;
+    const screen = hash === '#/models' ? 'models' : hash === '#/admin' ? 'admin' : hash === '#/about' ? 'about' : code !== null ? 'shared' : 'workspace';
+    promise.hidden = screen !== 'workspace';
+    workspace.hidden = screen !== 'workspace';
+    modelsView.element.hidden = screen !== 'models';
+    adminView.element.hidden = screen !== 'admin';
+    aboutView.hidden = screen !== 'about';
+    sharedView.element.hidden = screen !== 'shared';
+    if (screen === 'models') modelsView.load();
+    if (screen === 'admin') adminView.load();
+    if (code !== null) sharedView.show(code);
+    else sharedView.clear();
+  }
+
+  /** "Open a copy" on a shared page (AC-60): the voxels and the shared tiling in the editor as a new model, not saved. */
+  function openCopy(p: SharedPayload): void {
+    boxError = null;
+    commit(
+      { text: p.text, model: p.model, bricks: p.bricks, name: p.name.slice(0, MAX_NAME) || DEFAULT_NAME, source: 'drawn', sampleId: null, row: null, owner: null, lineage: (lineages += 1), notes: [], picture: null, settings: readSettings(p.settings) },
+      'open',
+      { say: (verdict) => openedText(p.name, p.bricks.length, formatCount, verdict) },
+    );
+    window.location.hash = '#/';
   }
   window.addEventListener('hashchange', showRoute);
 
