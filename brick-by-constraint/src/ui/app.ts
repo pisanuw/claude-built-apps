@@ -1,12 +1,15 @@
 /**
- * The page (milestones 1 to 4): "Start from" the samples, a `.vox` file, a
+ * The page (milestones 1 to 5a): "Start from" the samples, a `.vox` file, a
  * picture or the draw editor; the layer text box; "Make bricks"; Undo, Redo
  * and "Start over"; and the result: the brick count and the verdict, the
  * summary card, "Improve the layout" (its search in a Web Worker), the tabs
  * "Layers", "3D" (the isometric view and the turning view), "Steps" and
  * "Parts", the flagged bricks, "Add supports" when something floats, and the
  * two downloads. No sign-in is needed; the sign-in controls sit at the right
- * of the top bar after the theme switch.
+ * of the top bar after the theme switch. Signed in (milestone 5a), "Save" and
+ * "Save as new" keep the model in the person's account, and "My models"
+ * (`#/models`) lists what they saved; a change of person closes a model that
+ * came from an account (AC-58).
  *
  * The page holds one state (SPEC section 4, "The page's pair"): the model and
  * its tiling (or none), the saved row it was opened from (milestone 5; none
@@ -28,6 +31,8 @@ import { emptyModel, filledCount, formatCount, sizeText, type Model } from '../c
 import { partsCsv, partsList, partsTotal } from '../core/parts';
 import { PALETTE } from '../core/palette';
 import { checkPicture, fitPicture, gridFromRgba, looksLikePicture, type GreyGrid, type PictureColour } from '../core/picture';
+import { emailCodeButton, googleButton } from '../lib/auth';
+import { LIMIT_SENTENCE, RepoError, type Flat, type ModelRepository, type SavedModel, type SourceKind } from '../lib/models';
 import { checkModel, type Check, type FlaggedBrick } from '../core/stability';
 import { buildSteps, type StepsResult } from '../core/steps';
 import { addSupports, supportsText } from '../core/supports';
@@ -41,7 +46,9 @@ import { DRAW_SIZE, mountEditor, resizeModel } from './editor';
 import { History } from './history';
 import { mountIsoView, type IsoViewHandle } from './iso';
 import { mountLayerView, type Flag, type LayerView } from './layer-view';
-import { changeText, CHECK, flagText, improvingText, madeText, NOTHING_TO_COPY, pickedText, STATES } from './states';
+import { mountModelsView, type ModelsView } from './models-view';
+import { clearWaitingSave, markWaitingSave, takeWaitingSave, waitingStillFresh, type TabStore } from './return-route';
+import { changeText, CHECK, flagText, improvingText, madeText, NOTHING_TO_COPY, openedText, pickedText, STATES } from './states';
 import { mountStepsView, type StepsView } from './steps-view';
 import { mountTabs } from './tabs';
 import type { TurnViewHandle } from './turn-view';
@@ -81,7 +88,46 @@ export const DEFAULT_NAME = 'Model';
 /** A model name is at most 60 characters (AC-20). */
 export const MAX_NAME = 60;
 
-export type Source = 'sample' | 'vox' | 'picture' | 'drawn';
+export type Source = SourceKind;
+export const SAVE = 'Save';
+export const SAVE_AS_NEW = 'Save as new';
+export const SAVE_MODEL = 'Save model';
+export const NOT_NOW = 'Not now';
+export const MY_MODELS = 'My models';
+
+/** The signed-in person, as the page needs them. */
+export interface Person {
+  readonly id: string;
+  readonly email: string | null;
+}
+
+/** What the page needs from sign-in and the database (milestone 5); absent in a build without the Supabase values. */
+export interface AccountDeps {
+  /** Calls back with the person (null: nobody) at once or soon, and again on every change. */
+  onPerson(cb: (p: Person | null) => void): void;
+  /** That person's saved models. */
+  repoFor(personId: string): ModelRepository;
+  /** Leaves for Google's sign-in, after keeping the route (the waiting save is kept when Save is pressed). */
+  signInWithGoogle(): void;
+  /** Opens the top bar's "Email code" form. */
+  openEmailCode(): void;
+}
+
+/** A name for a saved model (AC-20): 1 to 60 characters, no control characters. */
+export const nameAllowed = (name: string): boolean => [...name].length >= 1 && [...name].length <= MAX_NAME && !/[\u0000-\u001f\u007f-\u009f]/.test(name); // eslint-disable-line no-control-regex
+
+/**
+ * Opens the top bar's email form (AC-55: Save signed out "opens the sign-in panel"). It waits a task, because the
+ * panel closes on any click outside it and the click on Save is outside it; a form already open gets the focus.
+ */
+export function openEmailPanel(root: ParentNode = document, later: (f: () => void) => void = (f) => void setTimeout(f, 0)): void {
+  later(() => {
+    const button = root.querySelector<HTMLButtonElement>('#signin button.hw-signin-magic');
+    if (!button) return;
+    if (button.getAttribute('aria-expanded') === 'true') root.querySelector<HTMLInputElement>('#signin input[type="email"], #signin input.hw-signin-code-input')?.focus();
+    else button.click();
+  });
+}
 
 /** A layout's settings (AC-54): empty for the greedy tiling; seed, effort and engine version for an improved one. */
 export type Settings = Readonly<Record<string, string | number>>;
@@ -132,8 +178,10 @@ export interface PageState {
   readonly source: Source;
   /** The sample this is, exactly while it is that sample's text unchanged (AC-81). */
   readonly sampleId: string | null;
-  /** The saved row it was opened from (milestone 5); none until then. */
+  /** The saved row it was opened from or saved as (milestone 5): Save's target through edits of this model (AC-57). */
   readonly row: string | null;
+  /** The person whose account the model came from (opened or saved by them), else null: closed on a change of person (AC-58). */
+  readonly owner: string | null;
   /** Which model this is: a new sample, file, drawing from nothing or "Start over" makes a new one. */
   readonly lineage: number;
   readonly notes: readonly string[];
@@ -178,6 +226,12 @@ export interface AppOptions {
   readonly createWorker?: () => WorkerLike;
   /** Loads the turning 3D view (AC-80 (f)); default a dynamic import, which Vite makes a chunk of its own. */
   readonly loadTurnView?: () => Promise<TurnViewModule>;
+  /** Sign-in and saved models (milestone 5); null or absent: no Save, no "My models" (a build without Supabase values). */
+  readonly account?: AccountDeps | null;
+  /** This tab's storage for the waiting save (AC-55); default sessionStorage. */
+  readonly tabStorage?: TabStore | null;
+  /** The clock (ms), for the waiting save's age; default Date.now. */
+  readonly now?: () => number;
 }
 
 export interface AppHandle {
@@ -193,6 +247,12 @@ export interface AppHandle {
   turnView(): TurnViewHandle | null;
   /** True while "Improve the layout" runs (tests). */
   improving(): boolean;
+  /** The signed-in person as the page knows them (tests). */
+  person(): Person | null;
+  /** "My models" (tests). */
+  models(): ModelsView;
+  /** Resolves when the last Save has finished (tests). */
+  saved(): Promise<void>;
 }
 
 /** Saves text as a file through a temporary link. */
@@ -245,7 +305,7 @@ export const isTextField = (t: EventTarget | null): boolean => {
   return e.tagName === 'INPUT' && TEXT_INPUTS.includes((e as HTMLInputElement).type);
 };
 
-type ChangeKind = 'type' | 'apply' | 'paint' | 'stroke' | 'resize' | 'pick' | 'file' | 'picture' | 'make' | 'supports' | 'improve';
+type ChangeKind = 'type' | 'apply' | 'paint' | 'stroke' | 'resize' | 'pick' | 'file' | 'picture' | 'make' | 'supports' | 'improve' | 'open';
 
 /** The result's tabs (SPEC section 4, screen 1). */
 export type TabId = 'layers' | '3d' | 'steps' | 'parts';
@@ -293,6 +353,18 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   const reducedMotion = opts.reducedMotion ?? (() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
   const createWorker = opts.createWorker ?? startWorker;
   const loadTurnView = opts.loadTurnView ?? (() => import('./turn-view'));
+  const account = opts.account ?? null;
+  const now = opts.now ?? (() => Date.now());
+  const tabStore: TabStore | null =
+    opts.tabStorage !== undefined
+      ? opts.tabStorage
+      : (() => {
+          try {
+            return window.sessionStorage;
+          } catch {
+            return null;
+          }
+        })();
   const track =
     opts.track ??
     ((name: string, props: Record<string, string>) => {
@@ -305,7 +377,10 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
 
   // ---- The top bar: the name, the theme switch, then sign-in at the right.
   const signin = el('div', { id: 'signin', role: 'region', 'aria-label': 'Account' });
-  const header = el('header', { class: 'top-bar' }, el('h1', { text: APP_NAME }), el('div', { class: 'top-actions' }, el('hw-theme-toggle' as 'div'), signin));
+  // "My models" shows for a signed-in person (milestone 5).
+  const myModelsLink = el('a', { href: '#/models', id: 'my-models-link', class: 'nav-link', text: MY_MODELS, hidden: true });
+  const nav = el('nav', { class: 'top-nav', 'aria-label': 'Pages' }, el('a', { href: '#/', class: 'nav-link', text: 'Workspace' }), myModelsLink);
+  const header = el('header', { class: 'top-bar' }, el('h1', { text: APP_NAME }), nav, el('div', { class: 'top-actions' }, el('hw-theme-toggle' as 'div'), signin));
 
   // ---- Start from: the samples, the two files and drawing.
   const sampleList = el('ul', { class: 'samples', 'aria-labelledby': 'start-heading' });
@@ -367,6 +442,18 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   const draftStatus = el('p', { id: 'draft-status', class: 'hint', hidden: true });
   const gridNote = el('p', { class: 'hint grid-note', hidden: true, text: 'The grid shows your current model. The text above has an error.' });
 
+  // Save and Save as new (AC-55, AC-57): signed in, a name is asked for a new row; signed out, the page asks for a sign-in.
+  const saveButton = el('button', { type: 'button', id: 'save', class: 'primary', text: SAVE });
+  const saveAsNew = el('button', { type: 'button', id: 'save-as-new', text: SAVE_AS_NEW, hidden: true });
+  const saveName = el('input', { type: 'text', id: 'save-name', maxlength: MAX_NAME, autocomplete: 'off', spellcheck: 'false' });
+  const saveConfirm = el('button', { type: 'submit', id: 'save-confirm', class: 'primary', text: SAVE_MODEL });
+  const saveCancel = el('button', { type: 'button', text: NOT_NOW });
+  const savePrompt = el('form', { class: 'save-prompt', hidden: true }, el('label', { for: 'save-name', text: 'Name' }), saveName, el('p', { class: 'actions' }, saveConfirm, saveCancel));
+  const saveSignIn = el('p', { class: 'save-signin actions', hidden: true });
+  if (account) saveSignIn.append(googleButton(() => account.signInWithGoogle()), emailCodeButton(() => account.openEmailCode()));
+  const saveStatus = el('p', { id: 'save-status', class: 'save-status', role: 'status' });
+  const saveArea = el('div', { class: 'save-area', hidden: !account }, el('p', { class: 'actions' }, saveButton, saveAsNew), savePrompt, saveSignIn, saveStatus);
+
   const editorView = mountEditor({ onEdit: (next, continues) => edit(next, continues ? 'stroke' : 'paint'), onResize: (w, d, h) => resize(w, d, h), onCopy: () => void copyLayerText() });
   const editor = el(
     'section',
@@ -377,6 +464,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     pictureControls,
     el('p', { class: 'actions history-actions' }, undoButton, redoButton, startOver),
     confirmBox,
+    saveArea,
     el('label', { for: 'layer-text', text: 'Layer text' }),
     hint,
     textBox,
@@ -424,13 +512,28 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   const result = el('div', { id: 'result', class: 'result', hidden: true }, summary, improveBox, tabs.list, ...TABS.map((t) => tabs.panels[t.id]), checks, downloadsBox);
   const results = el('section', { class: 'results', 'aria-labelledby': 'results-heading' }, resultsHeading, resultsStatus, result);
 
-  const main = el('main', {}, el('p', { class: 'promise', text: PROMISE }), el('div', { class: 'workspace' }, el('div', { class: 'side' }, start, editor), results));
+  const promise = el('p', { class: 'promise', text: PROMISE });
+  const workspace = el('div', { class: 'workspace' }, el('div', { class: 'side' }, start, editor), results);
+  // "My models" (AC-56, AC-64): its answers are used only while the person who asked is still signed in (AC-58).
+  const modelsView = mountModelsView({
+    repo: () => (account && person ? account.repoFor(person.id) : null),
+    era: () => personEra,
+    open: (m) => openSaved(m),
+    renamed: (id, name) => onRows((st) => (st.row === id ? { ...st, name } : st)),
+    deleted: (id) => onRows((st) => (st.row === id ? { ...st, row: null } : st)),
+    allDeleted: () => onRows((st) => (st.owner !== null && st.owner === person?.id ? { ...st, row: null } : st)),
+    download,
+    copyText,
+    origin: () => window.location.origin,
+    now: () => new Date(now()),
+  });
+  const main = el('main', {}, promise, workspace, modelsView.element);
   root.replaceChildren(header, main);
   opts.mountSignIn?.(signin);
 
   // ---- The state.
   let lineages = 0;
-  const blank = (): PageState => ({ text: '', model: null, bricks: null, name: DEFAULT_NAME, source: 'drawn', sampleId: null, row: null, lineage: (lineages += 1), notes: [], picture: null, settings: {} });
+  const blank = (): PageState => ({ text: '', model: null, bricks: null, name: DEFAULT_NAME, source: 'drawn', sampleId: null, row: null, owner: null, lineage: (lineages += 1), notes: [], picture: null, settings: {} });
   let current: PageState = blank();
   const history = new History<PageState>(LIMITS.maxHistory);
   let lastKind: ChangeKind | 'restore' | null = null;
@@ -454,6 +557,16 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   let running: Running | null = null;
   /** The last improved layout and its card's words; the card shows while that layout is shown (AC-50). */
   let improved: { bricks: Brick[]; text: string } | null = null;
+  /** The signed-in person, and a count of changes of person: an answer from the database for an older one is dropped (AC-58). */
+  let person: Person | null = null;
+  let personEra = 0;
+  /** People whose visit this page load has counted (AC-66). */
+  const touched = new Set<string>();
+  /** When Save was pressed signed out (AC-55): the first sign-in within 10 minutes asks for the name. */
+  let waitingAt: number | null = takeWaitingSave(tabStore, now());
+  /** A Save in flight (its promise, for the tests). */
+  let saving: Promise<void> | null = null;
+  let lastSave: Promise<void> = Promise.resolve();
 
   const sampleOf = (id: string | null): Sample | undefined => SAMPLES.find((s) => s.id === id);
 
@@ -628,11 +741,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       ),
       el('tfoot', {}, el('tr', {}, el('th', { scope: 'row', colspan: 4, text: 'Total' }), el('td', { class: 'num', text: partsTotal(rows) }))),
     );
-    const fileBase = safeFileName(name);
+    // The name is read at the click: a first Save may name the model shown (AC-55).
+    const nameNow = (): string => (current.bricks === list ? current.name : name);
     const ldraw = el('button', { type: 'button', class: 'download', text: LDRAW_BUTTON });
     const csv = el('button', { type: 'button', class: 'download', text: CSV_BUTTON });
-    ldraw.addEventListener('click', () => download(`${fileBase}.ldr`, 'application/octet-stream', toLDraw(list, name)));
-    csv.addEventListener('click', () => download(`${fileBase}-parts.csv`, 'text/csv', partsCsv(rows)));
+    ldraw.addEventListener('click', () => download(`${safeFileName(nameNow())}.ldr`, 'application/octet-stream', toLDraw(list, nameNow())));
+    csv.addEventListener('click', () => download(`${safeFileName(nameNow())}-parts.csv`, 'text/csv', partsCsv(rows)));
     tabs.panels.layers.replaceChildren(view.element);
     tabs.panels['3d'].replaceChildren(iso.element, el('h3', { class: 'turn-heading', text: 'Turning view' }), turnSlot);
     tabs.panels.parts.replaceChildren(el('div', { class: 'table-wrap' }, table));
@@ -686,13 +800,23 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     improveCard.hidden = !(improved && s.bricks === improved.bricks);
     improveCard.textContent = improveCard.hidden ? '' : (improved?.text ?? '');
     resultsStatus.textContent = say ? say(shown?.check.verdict) : doneText(s);
+    renderAccount();
   };
 
-  const draftOf = (s: PageState): Draft => ({ text: s.text, bricks: s.bricks ? brickText(s.bricks) : null, settings: s.bricks ? s.settings : {}, name: s.name, source: s.source, sampleId: s.sampleId });
+  /** Save's buttons and the top bar's link, from the person and the state. */
+  function renderAccount(): void {
+    myModelsLink.hidden = !person;
+    saveButton.disabled = !current.model || saving !== null;
+    saveAsNew.hidden = !(person && current.row && current.owner === person.id);
+    saveAsNew.disabled = saveButton.disabled;
+    if (person) saveSignIn.hidden = true;
+  }
+
+  const draftOf = (s: PageState): Draft => ({ text: s.text, bricks: s.bricks ? brickText(s.bricks) : null, settings: s.bricks ? s.settings : {}, name: s.name, source: s.source, sampleId: s.sampleId, row: s.row });
   const keepDraft = (): void => {
     if (!drafts) return;
-    // A model from an account would be kept under its person's id (milestone 5); every model is the visitor's own until then.
-    const r = drafts.save(current.model ? draftOf(current) : null, null);
+    // A model from an account is kept under its person's id; other work is the signed-out draft (AC-29, D-29).
+    const r = drafts.save(current.model ? draftOf(current) : null, current.owner);
     draftStatus.textContent = r === 'blocked' ? STATES.draft.error : r === 'too-large' ? STATES.draft.tooLarge : '';
     draftStatus.hidden = draftStatus.textContent === '';
   };
@@ -705,8 +829,14 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     const joins = (kind === 'type' && lastKind === 'type') || (kind === 'stroke' && (lastKind === 'paint' || lastKind === 'stroke'));
     if (!joins) history.record(current);
     lastKind = kind;
+    // A new model is not the one Save was pressed for, nor the one a name was being asked for (AC-55).
+    if (next.lineage !== current.lineage) {
+      cancelWaiting();
+      closePrompt();
+    }
     current = next;
     generation += 1;
+    saveStatus.textContent = '';
     render(o.fromBox ?? false, o.say);
     keepDraft();
   };
@@ -792,7 +922,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     } catch {
       list = null;
     }
-    const next: PageState = { text: s.text, model: r.model, bricks: list, name: s.name, source: 'sample', sampleId: s.id, row: null, lineage: (lineages += 1), notes: [], picture: null, settings: {} };
+    const next: PageState = { text: s.text, model: r.model, bricks: list, name: s.name, source: 'sample', sampleId: s.id, row: null, owner: null, lineage: (lineages += 1), notes: [], picture: null, settings: {} };
     commit(next, 'pick', list ? {} : { say: () => STATES.results.error });
     track('model_made', { source: 'sample' });
     bringResultIntoView();
@@ -977,7 +1107,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
 
   const newModel = (model: Model, name: string, source: Source, notes: readonly string[], picture: PictureSource | null): void => {
     boxError = null;
-    commit({ text: serializeLayerText(model), model, bricks: null, name, source, sampleId: null, row: null, lineage: (lineages += 1), notes, picture, settings: {} }, 'file');
+    commit({ text: serializeLayerText(model), model, bricks: null, name, source, sampleId: null, row: null, owner: null, lineage: (lineages += 1), notes, picture, settings: {} }, 'file');
   };
 
   const openFile = async (file: FileLike): Promise<void> => {
@@ -1086,6 +1216,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   const restore = (s: PageState | null): void => {
     if (!s) return;
     stopSearch();
+    // Undo or Redo to another model leaves the prompt and the waiting save of the model left behind (R5a.1-2), as `commit` does.
+    if (s.lineage !== current.lineage) {
+      cancelWaiting();
+      closePrompt();
+    }
+    saveStatus.textContent = '';
     current = s;
     lastKind = 'restore';
     boxError = null;
@@ -1117,8 +1253,13 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     confirmBox.hidden = true;
     stopSearch();
     boxError = null;
-    // A fresh start on a shared computer: the History goes too, so Undo cannot bring the work back (D-30).
+    // A fresh start on a shared computer: the History goes too, so Undo cannot bring the work back (D-30), and so
+    // does the draft in use, a person's own included (AC-29), and a waiting save (AC-55).
     history.clear();
+    if (drafts && current.owner) drafts.save(null, current.owner);
+    cancelWaiting();
+    closePrompt();
+    saveStatus.textContent = '';
     current = blank();
     lastKind = null;
     generation += 1;
@@ -1129,40 +1270,274 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   });
 
   // ---- The draft from the last visit (AC-29).
+  /** A kept draft as a state, its bricks checked against its layer text (AC-61); null when its text is not a model. */
+  const stateFromDraft = (kept: { draft: Draft; owner: string | null }): { state: PageState; dropped: boolean } | null => {
+    const d = kept.draft;
+    const r = parseLayerText(d.text);
+    if (!r.ok) return null;
+    let bricks: Brick[] | null = null;
+    let dropped = false;
+    if (d.bricks !== null) {
+      const b = readBrickText(d.bricks, r.model);
+      if (b.ok) bricks = b.bricks;
+      else dropped = true;
+    }
+    const sample = sampleOf(d.sampleId);
+    const source: Source = (['sample', 'vox', 'picture', 'drawn'] as const).find((k) => k === d.source) ?? 'drawn';
+    const state: PageState = {
+      text: d.text,
+      model: r.model,
+      bricks,
+      name: d.name.slice(0, MAX_NAME) || DEFAULT_NAME,
+      source,
+      sampleId: sample && sample.text === d.text && bricks ? sample.id : null,
+      row: kept.owner ? (d.row ?? null) : null,
+      owner: kept.owner,
+      lineage: (lineages += 1),
+      notes: [],
+      picture: null,
+      settings: bricks ? readSettings(d.settings) : {},
+    };
+    return { state, dropped };
+  };
+
   let keptText: string | undefined;
   if (drafts) {
     const kept = drafts.load(null);
-    const r = kept ? parseLayerText(kept.draft.text) : null;
-    if (kept && r?.ok) {
-      const d = kept.draft;
-      let bricks: Brick[] | null = null;
-      if (d.bricks !== null) {
-        const b = readBrickText(d.bricks, r.model);
-        if (b.ok) bricks = b.bricks;
-        else keptText = STATES.kept.error;
-      }
-      const sample = sampleOf(d.sampleId);
-      const source: Source = (['sample', 'vox', 'picture', 'drawn'] as const).find((k) => k === d.source) ?? 'drawn';
-      current = {
-        text: d.text,
-        model: r.model,
-        bricks,
-        name: d.name.slice(0, MAX_NAME) || DEFAULT_NAME,
-        source,
-        sampleId: sample && sample.text === d.text && bricks ? sample.id : null,
-        row: null,
-        lineage: (lineages += 1),
-        notes: [],
-        picture: null,
-        settings: bricks ? readSettings(d.settings) : {},
-      };
+    const back = kept ? stateFromDraft(kept) : null;
+    if (back) {
+      current = back.state;
+      if (back.dropped) keptText = STATES.kept.error;
     }
     if (drafts.blocked()) {
       draftStatus.textContent = STATES.draft.error;
       draftStatus.hidden = false;
     }
   }
+  /** The page as it was loaded: a person's own draft may replace it only while nothing has changed (D-69). */
+  const loadedGeneration = generation;
+
+  // ---- Save, "My models" and a change of person (milestone 5a).
+  /** Rewrites the state and every state in the History (S3-2: a first Save sets its row on the states of its model). */
+  function onRows(f: (st: PageState) => PageState): void {
+    history.update(f);
+    const next = f(current);
+    if (next === current) return;
+    current = next;
+    keepDraft();
+    renderAccount();
+  }
+
+  function closePrompt(): void {
+    savePrompt.hidden = true;
+    saveName.value = '';
+  }
+
+  function cancelWaiting(): void {
+    waitingAt = null;
+    clearWaitingSave(tabStore);
+    saveSignIn.hidden = true;
+  }
+
+  function openPrompt(): void {
+    savePrompt.hidden = false;
+    saveName.value = current.name.slice(0, MAX_NAME);
+    saveName.focus();
+    saveName.select();
+  }
+
+  /** What a Save writes for a state: the model and its tiling as the person sees them, with the check's numbers. */
+  const fieldsOf = (st: PageState, model: Model): { voxels: string; bricks: string; settings: Flat; metrics: Flat } => {
+    if (!st.bricks) return { voxels: serializeLayerText(model), bricks: '', settings: {}, metrics: {} };
+    const check = shown && shown.bricks === st.bricks ? shown.check : checkModel(model, st.bricks);
+    return {
+      voxels: serializeLayerText(model),
+      bricks: brickText(st.bricks),
+      settings: st.settings,
+      metrics: { bricks: st.bricks.length, pieces: check.pieces, floating: check.floating.length, hung: check.hung.length, weak: check.weak.length, stackedSeams: check.alignedSeams, verdict: check.verdict },
+    };
+  };
+
+  /** Saves the state shown: over its row (`name` null), or as a new row with that name. */
+  function doSave(name: string | null): void {
+    const st = current;
+    const who = person;
+    if (!account || !who || !st.model || saving) return;
+    const repo = account.repoFor(who.id);
+    const era = personEra;
+    const f = fieldsOf(st, st.model);
+    const row = st.row;
+    saveStatus.textContent = STATES.save.loading;
+    const work: Promise<SavedModel> = name === null && row ? repo.update(row, f) : repo.create({ ...f, name: name ?? st.name, source: st.source });
+    // Only this save's own answer frees Save: a late answer for a person who has left never frees the next one's (R5a.1-4).
+    const done = (): void => {
+      if (saving === p) saving = null;
+    };
+    const p: Promise<void> = work.then(
+      (saved) => {
+        done();
+        if (era !== personEra) return;
+        // What was saved is the state of the moment Save was pressed (R5a.1-5).
+        const unchanged = current === st;
+        const sameModel = current.lineage === st.lineage;
+        if (sameModel) closePrompt();
+        const wasOpen = st.owner === null;
+        // The row is Save's target from now on, on every state of this model, Undo's included (AC-57, S3-2).
+        onRows((s) => (s.lineage === st.lineage ? { ...s, row: saved.id, owner: who.id, name: saved.name } : s));
+        // The model is the person's now: the signed-out draft no longer holds it (AC-58).
+        if (wasOpen && drafts && current.owner === who.id) drafts.save(null, null);
+        saveStatus.textContent = unchanged ? STATES.save.done : sameModel ? STATES.save.earlier : '';
+        renderAccount();
+      },
+      (e: unknown) => {
+        done();
+        if (era !== personEra) return;
+        if (e instanceof RepoError && e.code === 'gone') {
+          onRows((s) => (s.row === row ? { ...s, row: null } : s));
+          saveStatus.textContent = STATES.save.gone;
+        } else saveStatus.textContent = e instanceof RepoError && e.message === LIMIT_SENTENCE ? LIMIT_SENTENCE : STATES.save.error;
+        renderAccount();
+      },
+    );
+    saving = p;
+    lastSave = p;
+    renderAccount();
+  }
+
+  function pressSave(asNew: boolean): void {
+    if (!account || !current.model) return;
+    if (!person) {
+      // AC-55: the page asks for a sign-in and keeps the save waiting for it (across Google's reload too).
+      waitingAt = now();
+      markWaitingSave(tabStore, waitingAt);
+      saveStatus.textContent = STATES.save.signIn;
+      saveSignIn.hidden = false;
+      account.openEmailCode();
+      return;
+    }
+    if (!asNew && current.row && current.owner === person.id) doSave(null);
+    else openPrompt();
+  }
+  saveButton.addEventListener('click', () => pressSave(false));
+  saveAsNew.addEventListener('click', () => pressSave(true));
+  saveCancel.addEventListener('click', () => {
+    closePrompt();
+    saveButton.focus();
+  });
+  savePrompt.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = saveName.value.trim();
+    if (!nameAllowed(name)) {
+      saveStatus.textContent = STATES.save.badName;
+      saveName.focus();
+      return;
+    }
+    doSave(name);
+  });
+
+  /** "Open" in "My models": the saved tiling, after the checks of AC-61 against its voxels; false when the voxels cannot be read. */
+  function openSaved(m: SavedModel): boolean {
+    const who = person;
+    if (!who) return false;
+    const r = parseLayerText(m.voxels);
+    if (!r.ok) return false;
+    let bricks: Brick[] | null = null;
+    let dropped = false;
+    if (m.bricks !== '') {
+      const b = readBrickText(m.bricks, r.model);
+      if (b.ok) bricks = b.bricks;
+      else dropped = true;
+    }
+    const name = m.name.slice(0, MAX_NAME) || DEFAULT_NAME;
+    boxError = null;
+    commit(
+      { text: m.voxels, model: r.model, bricks, name, source: m.source, sampleId: null, row: m.id, owner: who.id, lineage: (lineages += 1), notes: [], picture: null, settings: bricks ? readSettings(m.settings) : {} },
+      'open',
+      { say: (verdict) => (dropped ? STATES.kept.error : openedText(name, bricks ? bricks.length : null, formatCount, verdict)) },
+    );
+    window.location.hash = '#/';
+    return true;
+  }
+
+  /**
+   * Puts another state on the page outside the History (a change of person): as every other replacement of the page
+   * does, it ends a running search (its result is dropped), clears the box's error and the prompt of the model left
+   * (R5a.1-1).
+   */
+  function replacePage(next: PageState, say?: Say): void {
+    stopSearch();
+    boxError = null;
+    lastKind = null;
+    if (next.lineage !== current.lineage) closePrompt();
+    current = next;
+    generation += 1;
+    render(false, say);
+  }
+
+  /** A change of person (AC-58): sign-out, another person, or nobody after a failed refresh. */
+  function personChanged(next: Person | null): void {
+    const prev = person;
+    // The sign-in library repeats SIGNED_IN when a tab becomes visible: the same person changes nothing.
+    if ((prev?.id ?? null) === (next?.id ?? null)) return;
+    person = next;
+    personEra += 1;
+    if (prev) {
+      // Everything of the last person leaves the page: the list, the opened model, the prompt, the words, Undo's states.
+      stopSearch();
+      modelsView.clear();
+      closePrompt();
+      cancelWaiting();
+      saveStatus.textContent = '';
+      saving = null;
+      history.clear();
+      lastKind = null;
+      if (current.owner !== null && current.owner !== next?.id) {
+        const kept = drafts?.load(next?.id ?? null);
+        const back = kept ? stateFromDraft(kept) : null;
+        replacePage(back ? back.state : blank(), () => STATES.person.closed);
+      } else render();
+    }
+    if (next && account) {
+      // A sign-in after nobody: "Sign in to save this model." has been answered (R5a.1-8).
+      if (!prev) saveStatus.textContent = '';
+      if (!touched.has(next.id)) {
+        touched.add(next.id);
+        void account
+          .repoFor(next.id)
+          .touchVisit()
+          .catch(() => undefined);
+      }
+      if (!prev) {
+        if (waitingStillFresh(waitingAt, now()) && current.model) {
+          // The first sign-in within 10 minutes of a Save pressed signed out: the save goes on (AC-55).
+          cancelWaiting();
+          openPrompt();
+        } else if (drafts && (generation === loadedGeneration || !current.model)) {
+          // Nothing changed since the page loaded, or the editor is empty: this person's own draft comes back when it is
+          // the newer (AC-29), so a failed refresh hides it and the same person's next sign-in brings it back.
+          const kept = drafts.load(next.id);
+          const back = kept && kept.owner === next.id ? stateFromDraft(kept) : null;
+          if (back) replacePage(back.state, back.dropped ? () => STATES.kept.error : undefined);
+        }
+      }
+    }
+    renderAccount();
+    showRoute();
+  }
+
+  // ---- Routes (SPEC section 4): in the hash, so the page path is always `/`.
+  function showRoute(): void {
+    const onModels = window.location.hash === '#/models';
+    promise.hidden = onModels;
+    workspace.hidden = onModels;
+    modelsView.element.hidden = !onModels;
+    if (onModels) modelsView.load();
+  }
+  window.addEventListener('hashchange', showRoute);
+
   render(false, keptText === undefined ? undefined : () => keptText as string);
+  showRoute();
+  account?.onPerson((p) => personChanged(p));
 
   return {
     state: () => ({ model: current.model, bricks: current.bricks, name: current.name }),
@@ -1171,5 +1546,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     settled: () => pending,
     turnView: () => turn,
     improving: () => running !== null,
+    person: () => person,
+    models: () => modelsView,
+    saved: () => lastSave,
   };
 }

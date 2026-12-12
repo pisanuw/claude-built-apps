@@ -96,7 +96,7 @@ function memoryStorage(): Storage & { map: Map<string, string>; fail: boolean } 
   return s;
 }
 
-const draft = (text: string, extra: Partial<Draft> = {}): Draft => ({ text, bricks: null, settings: {}, name: 'Model', source: 'drawn', sampleId: null, ...extra });
+const draft = (text: string, extra: Partial<Draft> = {}): Draft => ({ text, bricks: null, settings: {}, name: 'Model', source: 'drawn', sampleId: null, row: null, ...extra });
 
 describe('AC-29: the draft store', () => {
   it('keeps the signed-out draft and gives it back to anyone, the newer of two drafts first', () => {

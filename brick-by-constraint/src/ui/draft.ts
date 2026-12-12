@@ -33,6 +33,8 @@ export interface Draft {
   readonly source: string;
   /** The sample it is, while it is that sample unchanged. */
   readonly sampleId: string | null;
+  /** The saved row it was opened from or saved as, kept only in a person's draft (milestone 5), so Save after a reload updates that row. */
+  readonly row?: string | null;
 }
 
 export type SaveResult = 'saved' | 'cleared' | 'too-large' | 'blocked';
@@ -62,6 +64,7 @@ function isDraft(x: unknown): x is Stored {
     typeof d.name === 'string' &&
     typeof d.source === 'string' &&
     (d.sampleId === null || typeof d.sampleId === 'string') &&
+    (d.row === undefined || d.row === null || typeof d.row === 'string') &&
     typeof d.at === 'number'
   );
 }
@@ -129,7 +132,8 @@ export class DraftStore {
         if (owner) s.setItem(PEOPLE_KEY, JSON.stringify(this.people(s).filter((p) => p !== owner)));
         return 'cleared';
       }
-      const text = JSON.stringify({ v: 1, ...draft, at: this.now() } satisfies Stored);
+      // The signed-out draft never names a saved row: a row belongs to a person (AC-58).
+      const text = JSON.stringify({ v: 1, ...draft, row: owner ? (draft.row ?? null) : null, at: this.now() } satisfies Stored);
       if (text.length > this.limits.maxDraftChars) {
         s.removeItem(key);
         return 'too-large';
@@ -159,6 +163,7 @@ export class DraftStore {
     const pick = own && (!open || own.at >= open.at) ? { d: own, owner: person } : open ? { d: open, owner: null } : null;
     if (!pick) return null;
     const { text, bricks, settings, name, source, sampleId } = pick.d;
-    return { draft: { text, bricks, settings, name, source, sampleId }, owner: pick.owner };
+    const row = pick.owner && typeof pick.d.row === 'string' ? pick.d.row : null;
+    return { draft: { text, bricks, settings, name, source, sampleId, row }, owner: pick.owner };
   }
 }

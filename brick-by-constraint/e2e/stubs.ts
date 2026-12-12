@@ -36,3 +36,48 @@ export async function auth(route: Route): Promise<void> {
   if (u.pathname.startsWith('/auth/v1/user')) return route.fulfill({ json: USER, headers: CORS });
   return route.fulfill({ status: 200, json: null, headers: CORS });
 }
+
+/** A second person, for the change-of-person steps (AC-58). */
+export const BOB = { ...USER, id: '00000000-0000-4000-8000-0000000000bb', email: 'bob@example.com', user_metadata: { full_name: 'Bob Example' } };
+
+/** The person a bearer token names (the stubs' tokens are unsigned), else USER. */
+export function personOf(authorization: string | undefined): typeof USER {
+  const m = /^Bearer [^.]+\.([^.]+)\./i.exec(authorization ?? '');
+  try {
+    const sub = m ? (JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')) as { sub?: string }).sub : undefined;
+    return sub === BOB.id ? BOB : USER;
+  } catch {
+    return USER;
+  }
+}
+
+/**
+ * auth.hintwise.org's sign-in pieces for Google's round trip (AC-55): `/auth/v1/authorize` sends the browser back to
+ * its `redirect_to` with `?code=fake`, as Google's sign-in ends; the PKCE exchange answers a session for `who`; the
+ * user is the token's person; sign-out answers nothing. False when the request is none of these.
+ */
+export async function authRoundTrip(route: Route, who: typeof USER = USER): Promise<boolean> {
+  const req = route.request();
+  const u = new URL(req.url());
+  if (req.method() === 'OPTIONS') {
+    await route.fulfill({ status: 204, headers: CORS });
+    return true;
+  }
+  if (u.pathname === '/auth/v1/authorize') {
+    await route.fulfill({ status: 302, headers: { location: `${u.searchParams.get('redirect_to')}?code=fake` } });
+    return true;
+  }
+  if (u.pathname === '/auth/v1/token') {
+    await route.fulfill({ json: JSON.parse(sessionText(who)), headers: CORS });
+    return true;
+  }
+  if (u.pathname.startsWith('/auth/v1/user')) {
+    await route.fulfill({ json: personOf(await req.headerValue('authorization') ?? undefined), headers: CORS });
+    return true;
+  }
+  if (u.pathname.startsWith('/auth/v1/logout')) {
+    await route.fulfill({ status: 204, headers: CORS });
+    return true;
+  }
+  return false;
+}

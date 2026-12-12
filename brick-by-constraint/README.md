@@ -8,7 +8,7 @@ file or a picture, draw the shape, or type it as layer text, and press **Make
 bricks**. See the model layer by layer and in 3D, with a parts list and a file
 that LDraw programs open. No sign-in is needed.
 
-## What it does today (milestone 2 of 7)
+## What it does today (milestone 5a of 7)
 
 - Six samples, from a pyramid to a letter F with a tower at one end. A click
   on one makes its bricks and brings them into view.
@@ -35,21 +35,28 @@ that LDraw programs open. No sign-in is needed.
   list (part number, description, colour, count) and two downloads: the parts
   list as CSV and the model as an LDraw file.
 
-Still to come: the check for bricks that float or hang, build steps, a search
-for a better layout, a 3D view that turns by itself, and saving and sharing.
+- A check, stud by stud, for bricks that float, hang or join by one stud,
+  with a verdict, "Add supports", numbered build steps and a print view.
+- **Improve the layout**: a search for fewer bricks and fewer seams stacked
+  over each other, and a 3D view that turns by itself.
+- Signed in: **Save** keeps the model and its bricks in your account, **My
+  models** lists them (open, rename, delete), and you can export everything
+  as one file or delete it all.
+
+Still to come: share links and the shared page, and the About page.
 
 ## What is stored and where
 
-Nothing on a server yet: everything happens in your browser. Your current
-model is kept in this browser's storage until you press **Start over**, so on
-a shared computer, press it before you leave. Signing in (Google, or a
-code by email) is there for saving and sharing, which come later. HintWise
-keeps your sign-in in Supabase (US East). "Delete my account" in the
+The bricks are made in your browser. Your current model is kept in this
+browser's storage until you press **Start over**, so on a shared computer,
+press it before you leave. A model you saved, or opened from your account, is
+shown only while you are signed in. Signed in, what you save (the model, its
+bricks, its name) and when you first and last used the app are kept in
+Supabase (US East); **Export my data** and **Delete all my data** are on the
+My models page. HintWise keeps your sign-in there too. "Delete my account" in the
 sign-in panel removes it; until the platform's account service lists this new
 app, shortly after its first release, it answers with an error instead.
 
 ## One honest limitation
 
-The bricks are chosen by a simple rule, one layer at a time. Nothing checks
-yet whether the model holds together; that check, which is about how bricks
-connect stud to stud and not about weight or grip, comes in milestone 3.
+It checks how the bricks connect, stud to stud. It does not know weight, how hard studs grip, or glue. Treat it as a guide, not a guarantee.

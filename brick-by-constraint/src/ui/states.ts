@@ -3,7 +3,9 @@
  * reads them from this one file, which the page also uses). Milestones 1 and
  * 2 use the workspace's, the results', the canvas's, the draft's and the
  * saved or kept bricks'; milestone 3 the steps' and the check's; milestone 4
- * the search's; the rest arrive with their screens.
+ * the search's; milestone 5a "My models", Save, the actions on a saved
+ * model, export, "Delete all my data", sharing switched off and a change of
+ * person; the rest arrive with their screens.
  */
 export const STATES = {
   workspace: {
@@ -41,7 +43,65 @@ export const STATES = {
     /** Not in the spec's table: the search found nothing better than the layout it was given (D-59). */
     none: 'No better layout was found. Your layout is unchanged.',
   },
+  /** "My models" (AC-56). */
+  models: {
+    empty: 'No saved models yet. Make one and press Save.',
+    loading: 'Loading your models...',
+    error: 'Could not load your models. Try again.',
+    /** Not in the spec's table: "My models" while nobody is signed in (D-71). */
+    signedOut: 'Sign in to see your saved models.',
+  },
+  /** Save and Save as new (AC-55, AC-57). */
+  save: {
+    loading: 'Saving...',
+    done: 'Saved',
+    /** Not in the spec's table: the model changed while it was saving, so the row holds it as it was when Save was pressed (R5a.1-5). */
+    earlier: 'Saved as it was when you pressed Save. Press Save again to keep your later changes.',
+    error: 'Could not save. Your model is still here. Try again.',
+    signIn: 'Sign in to save this model.',
+    /** Not in the spec's table: the row it was opened from was deleted elsewhere, so Save makes a new one next (D-70). */
+    gone: 'This model is no longer in your account. Press Save to save it as a new model.',
+    /** Not in the spec's table: the name box's rule (AC-20). */
+    badName: 'A name has 1 to 60 characters, and no line breaks or tabs.',
+  },
+  /** Rename, Delete, Share, Stop sharing in "My models" (the list is unchanged on an error). */
+  modelAction: {
+    loading: 'Working...',
+    rename: 'Could not rename. Try again.',
+    delete: 'Could not delete. Try again.',
+    share: 'Could not share. Try again.',
+    unshare: 'Could not stop sharing. Try again.',
+    /** Not in the spec's table: "Open" on a row, and the row's voxels unreadable or the row gone (D-71). */
+    open: 'Could not open this model. Try again.',
+    unreadable: 'This model could not be read.',
+  },
+  exportData: {
+    loading: 'Preparing your file...',
+    error: 'Could not export your data. Try again.',
+  },
+  deleteAll: {
+    loading: 'Deleting...',
+    error: 'Could not delete your data. Nothing was removed. Try again.',
+  },
+  sharing: {
+    blocked: 'Sharing is switched off for your account.',
+  },
+  person: {
+    closed: 'You signed out, so your saved model was closed.',
+  },
 } as const;
+
+/** After "Delete all my data" (AC-64): "Removed 3 models and 1 share." */
+export function removedText(models: number, shares: number): string {
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  return `Removed ${n(models, 'model', 'models')} and ${n(shares, 'share', 'shares')}.`;
+}
+
+/** After "Open" in "My models": "Castle: opened 148 bricks. Holds together." (or "Castle: opened, no bricks."). */
+export function openedText(name: string, count: number | null, fmt: (n: number) => string, verdict?: string): string {
+  if (count === null) return `${name}: opened, no bricks.`;
+  return `${name}: opened ${fmt(count)} ${count === 1 ? 'brick' : 'bricks'}.${verdict ? ` ${verdict}.` : ''}`;
+}
 
 /** "Improving the layout... 40%" (AC-49). */
 export function improvingText(percent: number): string {

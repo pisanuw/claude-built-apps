@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { LIMITS } from '../src/core/limits';
 import { camera, fitScale, projectPoint, type Dims, type Vec } from '../src/ui/turn-scene';
 
 /**
@@ -74,11 +75,52 @@ async function improveDone(page: Page): Promise<string> {
   return (await status(page).textContent()) ?? '';
 }
 
+/**
+ * Holds the search open until the page sends "cancel" (releases/m4.md: Chromium does not throttle a worker, so an
+ * unthrottled search could end before the test reached Cancel). Put in front of the real worker script, it watches
+ * the worker's own progress messages and holds the runner's pause before its last run of moves, the one after which
+ * the search would end; the "cancel" message releases it, and the runner then reads its cancel flag as it always
+ * does. Everything else is the real worker: the same moves, the same messages, the same end.
+ */
+export function holdBeforeLastRun(every: number): string {
+  return `(() => {
+  let last = null;
+  let held = null;
+  let cancelled = false;
+  const post = self.postMessage.bind(self);
+  self.postMessage = (m, ...rest) => {
+    if (m && m.type === 'progress') last = m;
+    return post(m, ...rest);
+  };
+  const portPost = MessagePort.prototype.postMessage;
+  MessagePort.prototype.postMessage = function (m, ...rest) {
+    if (!cancelled && last && last.done + ${every} >= last.total) {
+      held = () => portPost.call(this, m, ...rest);
+      return;
+    }
+    return portPost.call(this, m, ...rest);
+  };
+  self.addEventListener('message', (e) => {
+    if (!e.data || e.data.type !== 'cancel') return;
+    cancelled = true;
+    const h = held;
+    held = null;
+    if (h) h();
+  });
+})();
+`;
+}
+
 const rank = (v: string) => ['Holds together', 'Holds, with notes', 'Will fall'].indexOf(v);
 
 test.describe('AC-49: "Improve the layout" in a Web Worker', () => {
   test('progress with a value and words; the page stays responsive (tabs, then Cancel) on a CPU throttled 4 times; Cancel keeps the best layout so far; the worker ends', async ({ page }) => {
     test.setTimeout(120_000);
+    // The search cannot end before Cancel: its last run of moves waits for the "cancel" message (holdBeforeLastRun).
+    await page.route('**/improve.worker-*.js', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: holdBeforeLastRun(LIMITS.progressEvery) + (await response.text()) });
+    });
     await page.goto('/');
     await page.locator('#layer-text').fill(noiseCube(20, 49));
     await page.getByRole('button', { name: 'Make bricks', exact: true }).click();
@@ -102,6 +144,7 @@ test.describe('AC-49: "Improve the layout" in a Web Worker', () => {
     await tab(page, 'Layers').click();
     await expect(tab(page, 'Layers')).toHaveAttribute('aria-selected', 'true');
     expect(Number(await bar.getAttribute('aria-valuenow'))).toBeLessThan(100);
+    await expect(bar).toBeVisible();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(status(page)).toHaveText(/^Stopped early\. Kept the best layout found so far\./, { timeout: 30_000 });
     await closed;

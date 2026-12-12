@@ -1,0 +1,402 @@
+/**
+ * Saved models behind one interface (AC-54; docs/platform.md, section 5): an
+ * in-memory implementation for the tests and the page's own tests, and a
+ * Supabase one over the schema `app_brick_by_constraint` of migration 0001
+ * for the live site. Both apply the same limits (AC-20, AC-21), so a test of
+ * one is a test of the other's rules: the in-memory one checks them itself,
+ * the Supabase one lets the database refuse and passes its sentence on.
+ *
+ * A repository is one person's: the in-memory one is made for a person id;
+ * the Supabase one acts with the signed-in person's token, and row level
+ * security keeps every call to that person's rows, so it never sends a user id.
+ */
+import type { AppClient } from './supabase';
+
+export type SourceKind = 'sample' | 'vox' | 'picture' | 'drawn';
+export const SOURCE_KINDS: readonly SourceKind[] = ['sample', 'vox', 'picture', 'drawn'];
+
+/** What a model's `settings` and `metrics` hold: a flat object of strings and numbers. */
+export type Flat = Readonly<Record<string, string | number>>;
+
+/** The fields a Save writes. */
+export interface ModelFields {
+  readonly name: string;
+  readonly source: SourceKind;
+  /** The layer text. */
+  readonly voxels: string;
+  /** The canonical brick text, or '' for a model saved without bricks. */
+  readonly bricks: string;
+  readonly settings: Flat;
+  readonly metrics: Flat;
+}
+
+/** A row of "My models": no voxels and no bricks, which can be large. */
+export interface ModelSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly source: SourceKind;
+  readonly metrics: Flat;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  /** The link code while the model is shared. */
+  readonly shareCode: string | null;
+}
+
+export interface SavedModel extends ModelSummary {
+  readonly voxels: string;
+  readonly bricks: string;
+  readonly settings: Flat;
+}
+
+/** What an owner's Save may change (AC-20): not how it was made. */
+export type ModelUpdate = Partial<Omit<ModelFields, 'source'>>;
+
+/** "Export my data" (AC-64), as the repository reads it. */
+export interface PersonData {
+  readonly visit: { readonly firstSeen: string; readonly lastSeen: string } | null;
+  readonly sharingBlockedAt: string | null;
+  readonly models: readonly SavedModel[];
+}
+
+export interface ModelRepository {
+  /** The person's models, the newest saved first. */
+  list(): Promise<ModelSummary[]>;
+  /** One model with its voxels and bricks; null when it is not (or no longer) the person's. */
+  get(id: string): Promise<SavedModel | null>;
+  create(fields: ModelFields): Promise<SavedModel>;
+  /** Changes only the fields AC-20 allows; a model that is gone is a RepoError with code `gone`. */
+  update(id: string, fields: ModelUpdate): Promise<SavedModel>;
+  remove(id: string): Promise<void>;
+  /** The model's link code, new or the one it has (`share_model`). */
+  share(id: string): Promise<string>;
+  /** Stops the model's link (`unshare_model`). */
+  unshare(id: string): Promise<void>;
+  /** The first and last use (`touch_visit`, AC-66). */
+  touchVisit(): Promise<void>;
+  /** Everything kept for the person, for "Export my data" (AC-64). */
+  personData(): Promise<PersonData>;
+  /** "Delete all my data" (`delete_my_data`): how many models and shares went. */
+  deleteMyData(): Promise<{ models: number; shares: number }>;
+}
+
+/**
+ * A refused or failed call. `message` is the database's own sentence when it
+ * is one for people (the 30-model limit, sharing switched off; errcode P0001),
+ * else a short description; `code` says which.
+ */
+export class RepoError extends Error {
+  constructor(
+    message: string,
+    readonly code: 'refused' | 'gone' | 'failed',
+  ) {
+    super(message);
+    this.name = 'RepoError';
+  }
+}
+
+// ---- The limits of AC-20 and AC-21, as the database has them ------------------------------------
+
+export const MAX_MODELS = 30;
+export const LIMIT_SENTENCE = 'You have 30 saved models. Delete one to save another.';
+export const BLOCKED_SENTENCE = 'Sharing is switched off for your account.';
+export const MAX_VOXELS = 150_000;
+export const MAX_BRICKS = 300_000;
+/** `pg_column_size` of a jsonb object; the in-memory check uses its JSON text, which is never shorter for these flat objects. */
+export const MAX_JSON_BYTES = 1000;
+
+/** Control characters (as Postgres's `[[:cntrl:]]`). */
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** The first rule of AC-20 a model's fields break, or null. */
+export function fieldsProblem(f: Partial<ModelFields>): string | null {
+  if (f.name !== undefined && (typeof f.name !== 'string' || [...f.name].length < 1 || [...f.name].length > 60 || CONTROL.test(f.name))) return 'name';
+  if (f.source !== undefined && !SOURCE_KINDS.includes(f.source)) return 'source';
+  if (f.voxels !== undefined && (typeof f.voxels !== 'string' || f.voxels.length > MAX_VOXELS)) return 'voxels';
+  if (f.bricks !== undefined && (typeof f.bricks !== 'string' || f.bricks.length > MAX_BRICKS)) return 'bricks';
+  for (const k of ['settings', 'metrics'] as const) {
+    const v = f[k];
+    if (v === undefined) continue;
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) return k;
+    if (new TextEncoder().encode(JSON.stringify(v)).length > MAX_JSON_BYTES) return k;
+  }
+  return null;
+}
+
+/** 16 hexadecimal characters of 64 random bits, as `encode(gen_random_bytes(8), 'hex')`. */
+export function newShareCode(random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))): string {
+  return [...random(8)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// ---- In memory -------------------------------------------------------------------------------------
+
+interface MemRow {
+  id: string;
+  user: string;
+  name: string;
+  source: SourceKind;
+  voxels: string;
+  bricks: string;
+  settings: Flat;
+  metrics: Flat;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Every person's rows in one place, as the database holds them: `forPerson`
+ * gives one person's repository, which sees and changes only that person's
+ * rows. `block` stands in for an admin's `admin_block_share`.
+ */
+export class MemoryModels {
+  readonly rows = new Map<string, MemRow>();
+  /** Link code by model id. */
+  readonly shares = new Map<string, string>();
+  readonly visits = new Map<string, { firstSeen: string; lastSeen: string }>();
+  readonly blocks = new Map<string, string>();
+  private seq = 0;
+
+  constructor(
+    private readonly now: () => Date = () => new Date(),
+    private readonly random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n)),
+  ) {}
+
+  /** An admin switches the person's sharing off (their links stop). */
+  block(user: string): void {
+    for (const [id, row] of this.rows) if (row.user === user) this.shares.delete(id);
+    if (!this.blocks.has(user)) this.blocks.set(user, this.now().toISOString());
+  }
+
+  /** The person's model behind a code, while it is shared and its owner not blocked (`shared_model`). */
+  sharedRow(code: string): MemRow | null {
+    for (const [id, c] of this.shares) {
+      if (c !== code) continue;
+      const row = this.rows.get(id);
+      return row && !this.blocks.has(row.user) ? { ...row } : null;
+    }
+    return null;
+  }
+
+  forPerson(user: string): ModelRepository {
+    const own = (id: string): MemRow | null => {
+      const r = this.rows.get(id);
+      return r && r.user === user ? r : null;
+    };
+    const summary = (r: MemRow): ModelSummary => ({
+      id: r.id,
+      name: r.name,
+      source: r.source,
+      metrics: { ...r.metrics },
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      shareCode: this.shares.get(r.id) ?? null,
+    });
+    const full = (r: MemRow): SavedModel => ({ ...summary(r), voxels: r.voxels, bricks: r.bricks, settings: { ...r.settings } });
+    const check = (f: Partial<ModelFields>): void => {
+      const p = fieldsProblem(f);
+      if (p) throw new RepoError(`The model's ${p} is not allowed.`, 'refused');
+    };
+    return {
+      list: async () => {
+        return [...this.rows.values()]
+          .filter((r) => r.user === user)
+          .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
+          .map(summary);
+      },
+      get: async (id) => {
+        const r = own(id);
+        return r ? full(r) : null;
+      },
+      create: async (f) => {
+        check(f);
+        if ([...this.rows.values()].filter((r) => r.user === user).length >= MAX_MODELS) throw new RepoError(LIMIT_SENTENCE, 'refused');
+        this.seq += 1;
+        const at = this.now().toISOString();
+        const id = `00000000-0000-4000-8000-${this.seq.toString(16).padStart(12, '0')}`;
+        const row: MemRow = { id, user, name: f.name, source: f.source, voxels: f.voxels, bricks: f.bricks, settings: { ...f.settings }, metrics: { ...f.metrics }, createdAt: at, updatedAt: at };
+        this.rows.set(id, row);
+        return full(row);
+      },
+      update: async (id, f) => {
+        const allowed: ModelUpdate = {};
+        for (const k of ['name', 'voxels', 'bricks', 'settings', 'metrics'] as const) if (f[k] !== undefined) Object.assign(allowed, { [k]: f[k] });
+        check(allowed);
+        const r = own(id);
+        if (!r) throw new RepoError('This model is no longer in your account.', 'gone');
+        Object.assign(r, allowed, { updatedAt: this.now().toISOString() });
+        return full(r);
+      },
+      remove: async (id) => {
+        if (!own(id)) return;
+        this.rows.delete(id);
+        this.shares.delete(id);
+      },
+      share: async (id) => {
+        if (!own(id)) throw new RepoError('permission denied', 'refused');
+        if (this.blocks.has(user)) throw new RepoError(BLOCKED_SENTENCE, 'refused');
+        let code = this.shares.get(id);
+        if (!code) {
+          code = newShareCode(this.random);
+          this.shares.set(id, code);
+        }
+        return code;
+      },
+      unshare: async (id) => {
+        if (!own(id)) throw new RepoError('permission denied', 'refused');
+        this.shares.delete(id);
+      },
+      touchVisit: async () => {
+        const at = this.now();
+        const v = this.visits.get(user);
+        if (!v) this.visits.set(user, { firstSeen: at.toISOString(), lastSeen: at.toISOString() });
+        else if (at.getTime() - Date.parse(v.lastSeen) > 3_600_000) v.lastSeen = at.toISOString();
+      },
+      personData: async () => {
+        const v = this.visits.get(user);
+        const models = [...this.rows.values()].filter((r) => r.user === user).map(full);
+        return { visit: v ? { ...v } : null, sharingBlockedAt: this.blocks.get(user) ?? null, models };
+      },
+      deleteMyData: async () => {
+        let models = 0;
+        let shares = 0;
+        for (const [id, r] of [...this.rows]) {
+          if (r.user !== user) continue;
+          if (this.shares.delete(id)) shares += 1;
+          this.rows.delete(id);
+          models += 1;
+        }
+        this.visits.delete(user);
+        return { models, shares };
+      },
+    };
+  }
+}
+
+// ---- Supabase ----------------------------------------------------------------------------------------
+
+/** The part of the client this uses: tables of the app's schema and its functions. */
+export type ModelsClient = Pick<AppClient, 'from' | 'rpc'>;
+
+interface DbRow {
+  id: string;
+  name: string;
+  source_kind: SourceKind;
+  voxels?: string;
+  bricks?: string;
+  settings?: Flat;
+  metrics: Flat;
+  created_at: string;
+  updated_at: string;
+}
+
+const SUMMARY_COLUMNS = 'id,name,source_kind,metrics,created_at,updated_at';
+const FULL_COLUMNS = `${SUMMARY_COLUMNS},voxels,bricks,settings`;
+
+/** A database error as a RepoError: P0001 carries a sentence for people (AC-20, AC-21). */
+function fail(e: { code?: string; message?: string } | null | undefined): RepoError {
+  if (e?.code === 'P0001' && e.message) return new RepoError(e.message, 'refused');
+  if (e?.code === '42501') return new RepoError('permission denied', 'refused');
+  return new RepoError(e?.message || 'The database did not answer.', 'failed');
+}
+
+const flat = (x: unknown): Flat => (typeof x === 'object' && x !== null && !Array.isArray(x) ? (x as Flat) : {});
+
+function toSummary(r: DbRow, code: string | null): ModelSummary {
+  return { id: r.id, name: r.name, source: r.source_kind, metrics: flat(r.metrics), createdAt: r.created_at, updatedAt: r.updated_at, shareCode: code };
+}
+
+function toSaved(r: DbRow, code: string | null): SavedModel {
+  return { ...toSummary(r, code), voxels: r.voxels ?? '', bricks: r.bricks ?? '', settings: flat(r.settings) };
+}
+
+export class SupabaseModels implements ModelRepository {
+  constructor(private readonly client: ModelsClient) {}
+
+  private async codes(): Promise<Map<string, string>> {
+    const { data, error } = await this.client.from('shares').select('code,model_id');
+    if (error) throw fail(error);
+    return new Map(((data ?? []) as { code: string; model_id: string }[]).map((s) => [s.model_id, s.code]));
+  }
+
+  async list(): Promise<ModelSummary[]> {
+    const { data, error } = await this.client.from('models').select(SUMMARY_COLUMNS).order('updated_at', { ascending: false });
+    if (error) throw fail(error);
+    const codes = await this.codes();
+    return ((data ?? []) as unknown as DbRow[]).map((r) => toSummary(r, codes.get(r.id) ?? null));
+  }
+
+  async get(id: string): Promise<SavedModel | null> {
+    const { data, error } = await this.client.from('models').select(FULL_COLUMNS).eq('id', id).maybeSingle();
+    if (error) throw fail(error);
+    if (!data) return null;
+    const codes = await this.codes();
+    return toSaved(data as unknown as DbRow, codes.get(id) ?? null);
+  }
+
+  async create(f: ModelFields): Promise<SavedModel> {
+    const { data, error } = await this.client
+      .from('models')
+      .insert({ name: f.name, source_kind: f.source, voxels: f.voxels, bricks: f.bricks, settings: f.settings, metrics: f.metrics })
+      .select(FULL_COLUMNS)
+      .single();
+    if (error) throw fail(error);
+    return toSaved(data as unknown as DbRow, null);
+  }
+
+  async update(id: string, f: ModelUpdate): Promise<SavedModel> {
+    const patch: Record<string, unknown> = {};
+    for (const k of ['name', 'voxels', 'bricks', 'settings', 'metrics'] as const) if (f[k] !== undefined) patch[k] = f[k];
+    const { data, error } = await this.client.from('models').update(patch).eq('id', id).select(FULL_COLUMNS);
+    if (error) throw fail(error);
+    const row = ((data ?? []) as unknown as DbRow[])[0];
+    if (!row) throw new RepoError('This model is no longer in your account.', 'gone');
+    const codes = await this.codes();
+    return toSaved(row, codes.get(id) ?? null);
+  }
+
+  async remove(id: string): Promise<void> {
+    const { error } = await this.client.from('models').delete().eq('id', id);
+    if (error) throw fail(error);
+  }
+
+  async share(id: string): Promise<string> {
+    const { data, error } = await this.client.rpc('share_model', { p_model: id });
+    if (error) throw fail(error);
+    if (typeof data !== 'string') throw new RepoError('No link code came back.', 'failed');
+    return data;
+  }
+
+  async unshare(id: string): Promise<void> {
+    const { error } = await this.client.rpc('unshare_model', { p_model: id });
+    if (error) throw fail(error);
+  }
+
+  async touchVisit(): Promise<void> {
+    const { error } = await this.client.rpc('touch_visit');
+    if (error) throw fail(error);
+  }
+
+  async personData(): Promise<PersonData> {
+    const [models, visit, block, codes] = await Promise.all([
+      this.client.from('models').select(FULL_COLUMNS).order('created_at', { ascending: true }),
+      this.client.from('visits').select('first_seen,last_seen').maybeSingle(),
+      this.client.from('share_blocks').select('blocked_at').maybeSingle(),
+      this.codes(),
+    ]);
+    for (const r of [models, visit, block]) if (r.error) throw fail(r.error);
+    const v = visit.data as { first_seen: string; last_seen: string } | null;
+    const b = block.data as { blocked_at: string } | null;
+    return {
+      visit: v ? { firstSeen: v.first_seen, lastSeen: v.last_seen } : null,
+      sharingBlockedAt: b ? b.blocked_at : null,
+      models: ((models.data ?? []) as unknown as DbRow[]).map((r) => toSaved(r, codes.get(r.id) ?? null)),
+    };
+  }
+
+  async deleteMyData(): Promise<{ models: number; shares: number }> {
+    const { data, error } = await this.client.rpc('delete_my_data');
+    if (error) throw fail(error);
+    const row = (Array.isArray(data) ? data[0] : data) as { models?: unknown; shares?: unknown } | undefined;
+    return { models: Number(row?.models ?? 0), shares: Number(row?.shares ?? 0) };
+  }
+}

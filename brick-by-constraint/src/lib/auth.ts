@@ -630,6 +630,8 @@ export function formatRetryAt(iso: string, now: Date = new Date()): string {
 export interface SignInOptions {
   /** Fakes for the "Delete my account" control (tests); its client is the panel's. */
   deleteOptions?: Omit<DeleteOptions, 'client'>;
+  /** Called right before the page leaves for Google's sign-in: the page keeps its route and a waiting save (AC-55; Bot Ladder's R6b.1-2). */
+  beforeGoogle?: () => void;
   client?: AuthClient;
   redirectTo?: string;
   /** Client for platform.ensure_profile; default: `client` when it has `schema`, false to skip. */
@@ -1021,7 +1023,10 @@ export function mountSignIn(el: HTMLElement, opts: SignInOptions = {}): () => vo
       el.append(toggle, out, panel);
     } else {
       pendingSwitch = null;
-      const google = googleButton(() => void signInWithGoogle(redirectTo, client));
+      const google = googleButton(() => {
+        opts.beforeGoogle?.();
+        void signInWithGoogle(redirectTo, client);
+      });
       toggle = emailCodeButton(() => setOpen(!open, true));
       if (pendingFinish) {
         const offer = pendingFinish;
