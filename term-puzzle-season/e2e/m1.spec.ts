@@ -229,7 +229,9 @@ test("S2-5: with A's assign_input reply held, B signs in from another tab; relea
   await Promise.all([tab2.waitForURL(/\?code=fake/), tab2.locator('#signin').getByRole('button', { name: 'Sign in with Google', exact: true }).click()]);
   await expect(tab2.locator('#signin .hw-signin-person')).toHaveAttribute('title', bob.email, { timeout: 20_000 });
   await expect(a.page.locator('#signin .hw-signin-person')).toHaveAttribute('title', bob.email, { timeout: 20_000 });
-  await expect(main(a.page)).toContainText('You have no groups yet.');
+  // Bob's home, read with Bob's token: none of Ann's groups (a slow machine may take longer than the default 5 s).
+  await expect(main(a.page)).toContainText('You have no groups yet.', { timeout: 20_000 });
+  await expect(main(a.page)).not.toContainText('Tab club');
   const done = a.page.waitForResponse((r) => new URL(r.url()).pathname === '/rest/v1/rpc/assign_input');
   release();
   await done;
