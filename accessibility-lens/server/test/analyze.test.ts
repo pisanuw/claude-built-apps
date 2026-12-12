@@ -91,6 +91,75 @@ describe('buildReadingOrder', () => {
     expect(roles).toContain('landmark: main');
   });
 
+  it('lists a paragraph with links once: its text runs with each link in place', () => {
+    const d = new JSDOM(
+      '<body><p>Read the <a href="/g">guide</a> before <em>you <a href="/s">start</a></em>.</p></body>',
+    ).window.document;
+    expect(buildReadingOrder(d)).toEqual([
+      { role: 'text', text: 'Read the' },
+      { role: 'link', text: 'guide' },
+      { role: 'text', text: 'before you' },
+      { role: 'link', text: 'start' },
+      { role: 'text', text: '.' },
+    ]);
+  });
+
+  it('lists a paragraph of only links as the links (the studio case)', () => {
+    const d = new JSDOM(
+      '<body><p><a href="/s">Open StepWise</a> <a href="/a">About this app</a></p></body>',
+    ).window.document;
+    expect(buildReadingOrder(d)).toEqual([
+      { role: 'link', text: 'Open StepWise' },
+      { role: 'link', text: 'About this app' },
+    ]);
+  });
+
+  it('still lists a paragraph without links as one text line', () => {
+    const d = new JSDOM('<body><p>Hello <strong>bold</strong> world</p></body>').window.document;
+    expect(buildReadingOrder(d)).toEqual([{ role: 'text', text: 'Hello bold world' }]);
+  });
+
+  it('announces images, buttons and fields inside a paragraph in place, and skips hidden ones', () => {
+    const d = new JSDOM(
+      '<body><p>Logo <img src="l.png" alt="Lens"> <img src="d.png" alt=""><span aria-hidden="true">x</span> then <button>Go</button><input type="hidden"><input aria-label="Name"></p></body>',
+    ).window.document;
+    expect(buildReadingOrder(d)).toEqual([
+      { role: 'text', text: 'Logo' },
+      { role: 'image', text: 'Lens' },
+      { role: 'text', text: 'then' },
+      { role: 'button', text: 'Go' },
+      { role: 'form field (text)', text: 'Name' },
+    ]);
+  });
+
+  it('reads the text of a presentational wrapper inside a paragraph', () => {
+    const d = new JSDOM('<body><p>Call <span role="presentation">us</span> <span hidden>never</span>today</p></body>')
+      .window.document;
+    expect(buildReadingOrder(d)).toEqual([{ role: 'text', text: 'Call us today' }]);
+  });
+
+  // RAL.1-6: something not announced does not split the sentence.
+  it('does not split a paragraph at a decorative image or a hidden input', () => {
+    const d = new JSDOM(
+      '<body><p>One <img src="x" alt=""> two</p><p>Name <input type="hidden" name="t"> please</p></body>',
+    ).window.document;
+    expect(buildReadingOrder(d)).toEqual([
+      { role: 'text', text: 'One two' },
+      { role: 'text', text: 'Name please' },
+    ]);
+  });
+
+  it('shows a link with only a hidden image as an empty link', () => {
+    const d = new JSDOM('<body><a href="/"><img src="l.png" alt="Home" aria-hidden="true"></a></body>')
+      .window.document;
+    expect(buildReadingOrder(d)).toEqual([{ role: 'link', text: '(empty link)' }]);
+  });
+
+  it('names a link from the alt text of its image', () => {
+    const d = new JSDOM('<body><a href="/"><img src="l.png" alt="Home"></a></body>').window.document;
+    expect(buildReadingOrder(d)).toEqual([{ role: 'link', text: 'Home' }]);
+  });
+
   it('returns empty array when there is no body', () => {
     const d = new JSDOM('<html></html>').window.document;
     // jsdom always synthesizes a body, so force the edge case explicitly.
@@ -112,6 +181,16 @@ describe('dom helpers', () => {
     const d = new JSDOM(long).window.document;
     const snip = snippetOf(d.querySelector('div')!);
     expect(snip.length).toBeLessThanOrEqual(160);
+  });
+
+  it('accessibleName includes the alt text of images inside, with the text around them', () => {
+    const d = new JSDOM('<a href="/">Go <img alt="home"> now<img alt=""><img></a>').window.document;
+    expect(accessibleName(d.querySelector('a')!, d)).toBe('Go home now');
+  });
+
+  it('accessibleName puts spaces around an image name between words (RAL.1-7)', () => {
+    const d = new JSDOM('<a href="/">Go<img alt="home">now</a>').window.document;
+    expect(accessibleName(d.querySelector('a')!, d)).toBe('Go home now');
   });
 
   it('accessibleName resolves aria-labelledby', () => {

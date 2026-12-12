@@ -108,3 +108,22 @@ export function styleValue(style: string, property: string): string | null {
   const match = style.match(re);
   return match ? match[1].trim() : null;
 }
+
+/**
+ * The declaration of a property that a browser uses from an inline style
+ * string: comments removed (an unclosed one runs to the end, as in CSS), the
+ * last `!important` declaration if there is one, else the last declaration.
+ * (styleValue returns the first.)
+ */
+export function lastValue(style: string, property: string): string | null {
+  const text = style.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
+  const re = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, 'gi');
+  let last: string | null = null;
+  let important: string | null = null;
+  for (const m of text.matchAll(re)) {
+    const value = m[1].trim();
+    last = value;
+    if (/!\s*important\s*$/i.test(value)) important = value;
+  }
+  return important ?? last;
+}
