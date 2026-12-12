@@ -55,6 +55,8 @@ export const STATES = {
   save: {
     loading: 'Saving...',
     done: 'Saved',
+    /** Not in the spec's table: the model changed while it was saving, so the row holds it as it was when Save was pressed (R5a.1-5). */
+    earlier: 'Saved as it was when you pressed Save. Press Save again to keep your later changes.',
     error: 'Could not save. Your model is still here. Try again.',
     signIn: 'Sign in to save this model.',
     /** Not in the spec's table: the row it was opened from was deleted elsewhere, so Save makes a new one next (D-70). */

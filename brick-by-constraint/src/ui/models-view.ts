@@ -97,6 +97,8 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
   const deleteAllNo = el('button', { type: 'button', text: 'Keep my data' });
   const deleteAllBox = el('div', { class: 'confirm', role: 'group', 'aria-label': DELETE_ALL, hidden: true }, el('p', { text: DELETE_ALL_ASK }), el('p', { class: 'actions' }, deleteAllYes, deleteAllNo));
   const dataStatus = el('p', { id: 'data-status', class: 'data-status', role: 'status' });
+  // "Your data" shows only while someone is signed in: signed out its buttons would have no one to act for (R5a.1-7).
+  const dataBox = el('div', { class: 'your-data', hidden: true }, el('h3', { text: 'Your data' }), el('p', { class: 'actions' }, exportButton, deleteAll), deleteAllBox, dataStatus);
   const element = el(
     'section',
     { id: 'models', class: 'models-screen', 'aria-labelledby': 'models-heading', hidden: true },
@@ -105,15 +107,15 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
     status,
     retry,
     list,
-    el('h3', { text: 'Your data' }),
-    el('p', { class: 'actions' }, exportButton, deleteAll),
-    deleteAllBox,
-    dataStatus,
+    dataBox,
   );
   let pending: Promise<void> = Promise.resolve();
   let shown: ModelSummary[] = [];
   /** The link shown under a shared row, by model id, until the list is drawn again. */
   const links = new Map<string, string>();
+
+  /** The latest list asked for: an older list that answers later is not drawn (R5a.1-6). */
+  let listSeq = 0;
 
   /** Runs a call for the person of this era; its answer is used only while the era is the same. */
   const call = <T>(work: (repo: ModelRepository) => Promise<T>, done: (v: T) => void, failed: (e: unknown) => void): void => {
@@ -133,9 +135,11 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
   const rowStatus = (li: HTMLElement): HTMLElement => li.querySelector<HTMLElement>('.row-status')!;
 
   const drawRow = (m: ModelSummary): HTMLElement => {
-    const bricks = typeof m.metrics.bricks === 'number' && Number.isSafeInteger(m.metrics.bricks) ? formatCount(m.metrics.bricks) : '';
+    const count = typeof m.metrics.bricks === 'number' && Number.isSafeInteger(m.metrics.bricks) ? m.metrics.bricks : null;
+    // "1 brick", "10 bricks" (R5a.1-8).
+    const bricks = count === null ? '' : `${formatCount(count)} ${count === 1 ? 'brick' : 'bricks'}`;
     const verdict = typeof m.metrics.verdict === 'string' ? m.metrics.verdict : '';
-    const facts = [HOW_MADE[m.source] ?? '', `saved ${savedTime(m.updatedAt)}`, bricks ? `${bricks} bricks` : 'no bricks', verdict].filter(Boolean).join(' · ');
+    const facts = [HOW_MADE[m.source] ?? '', `saved ${savedTime(m.updatedAt)}`, bricks || 'no bricks', verdict].filter(Boolean).join(' · ');
     const li = el('li', { class: 'model-row', 'data-id': m.id });
     const name = el('h3', { class: 'model-name', text: m.name });
     const open = el('button', { type: 'button', text: OPEN, 'aria-label': `${OPEN} ${m.name}` });
@@ -260,13 +264,19 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
       status.textContent = STATES.models.signedOut;
       return;
     }
+    dataBox.hidden = false;
+    listSeq += 1;
+    const seq = listSeq;
     // The list stays as it was while it loads again; only a first load shows the loading words.
     if (shown.length === 0) status.textContent = STATES.models.loading;
     retry.hidden = true;
     call(
       (repo) => repo.list(),
-      (models) => draw(models),
+      (models) => {
+        if (seq === listSeq) draw(models);
+      },
       () => {
+        if (seq !== listSeq) return;
         status.textContent = STATES.models.error;
         retry.hidden = false;
       },
@@ -274,6 +284,8 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
   }
 
   function clear(): void {
+    listSeq += 1;
+    dataBox.hidden = true;
     shown = [];
     links.clear();
     list.replaceChildren();
@@ -286,6 +298,7 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
   retry.addEventListener('click', () => load());
 
   exportButton.addEventListener('click', () => {
+    if (!deps.repo()) return;
     dataStatus.textContent = STATES.exportData.loading;
     call(
       (repo) => repo.personData(),
@@ -306,11 +319,14 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
   });
   deleteAllYes.addEventListener('click', () => {
     deleteAllBox.hidden = true;
+    if (!deps.repo()) return;
     dataStatus.textContent = STATES.deleteAll.loading;
     call(
       (repo) => repo.deleteMyData(),
       (r) => {
         deps.allDeleted();
+        // A list still on its way is older than this: it is not drawn (R5a.1-6).
+        listSeq += 1;
         draw([]);
         dataStatus.textContent = removedText(r.models, r.shares);
       },

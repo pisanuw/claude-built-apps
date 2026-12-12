@@ -984,3 +984,178 @@ describe('the smaller paths of "My models" and Save', () => {
     expect(() => openEmailPanel(document, (f) => f())).not.toThrow();
   });
 });
+
+describe('code review m5a round 1', () => {
+  const ARCH_DRAFT = (row: string | null, at: number) => JSON.stringify({ v: 1, text: sampleNamed('Arch')!.text, bricks: null, settings: {}, name: 'Ann arch', source: 'sample', sampleId: null, row, at });
+
+  it("R5a.1-1: the person's draft replacing the page ends a running search; its result never lands on the person's model", async () => {
+    hold = true;
+    const tower = modelOf('Tower with a window');
+    storage.setItem(DRAFT_KEY, JSON.stringify({ v: 1, text: serializeLayerText(tower), bricks: brickText(tileGreedy(tower)), settings: {}, name: 'Tower', source: 'sample', sampleId: null, at: 1 }));
+    storage.setItem(`${DRAFT_KEY}.${ANN.id}`, ARCH_DRAFT('row-1', 2));
+    const acc = fakeAccount();
+    const app = mount(acc);
+    button('Improve the layout').click();
+    await workers[0].next();
+    expect(app.improving()).toBe(true);
+    acc.set(ANN);
+    expect(app.improving()).toBe(false);
+    expect(workers[0].terminated).toBe(true);
+    await workers[0].finish();
+    await settle();
+    expect(app.page()).toMatchObject({ name: 'Ann arch', row: 'row-1', bricks: null });
+    expect(text('.improve-result')).toBe('');
+  });
+
+  it("R5a.1-1: the person's draft replacing the page clears the box's error, so Make bricks works", () => {
+    storage.setItem(`${DRAFT_KEY}.${ANN.id}`, ARCH_DRAFT(null, 2));
+    const acc = fakeAccount();
+    const app = mount(acc);
+    type('layer 0\n11\n1\n');
+    expect(document.getElementById('model-status')!.classList.contains('error')).toBe(true);
+    acc.set(ANN);
+    expect(app.page().name).toBe('Ann arch');
+    expect(document.getElementById('model-status')!.classList.contains('error')).toBe(false);
+    expect((document.getElementById('make') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('R5a.1-2: Undo to another model closes the name prompt of the model left, and drops its waiting save', () => {
+    const acc = fakeAccount();
+    const app = mount(acc);
+    acc.set(ANN);
+    sampleButton('Arch').click();
+    sampleButton('Pyramid').click();
+    button(SAVE).click();
+    expect(nameBox().value).toBe('Pyramid');
+    button(UNDO).click();
+    expect(app.page().sampleId).toBe('arch');
+    expect(prompt().hidden).toBe(true);
+    // Undo inside one model keeps the prompt open.
+    button(SAVE).click();
+    type(`${sampleNamed('Arch')!.text}# x\n`);
+    button(SAVE).click();
+    button(UNDO).click();
+    expect(prompt().hidden).toBe(false);
+    // Signed out: Save on Pyramid, Undo to Arch, then a sign-in does not ask.
+    acc.set(null);
+    sampleButton('Arch').click();
+    sampleButton('Pyramid').click();
+    button(SAVE).click();
+    expect(tab.getItem(WAITING_KEY)).not.toBeNull();
+    button(UNDO).click();
+    expect(tab.getItem(WAITING_KEY)).toBeNull();
+    acc.set(ANN);
+    expect(prompt().hidden).toBe(true);
+  });
+
+  it("R5a.1-4: a late answer for the person who left does not free the next person's Save: one create for Bob", async () => {
+    const acc = fakeAccount();
+    const app = mount(acc);
+    acc.set(ANN);
+    sampleButton('Arch').click();
+    acc.holdEach('create');
+    button(SAVE).click();
+    submitName('Ann 1');
+    acc.set(null);
+    acc.set(BOB);
+    sampleButton('Pyramid').click();
+    button(SAVE).click();
+    submitName('Bob 1');
+    expect(acc.queued).toHaveLength(2);
+    acc.queued[0].release();
+    await settle();
+    submitName('Bob 1');
+    expect(acc.calls.filter((c) => c.person === BOB.id && c.call === 'create')).toHaveLength(1);
+    expect((document.getElementById('save') as HTMLButtonElement).disabled).toBe(true);
+    acc.queued[1].release();
+    await app.saved();
+    await settle();
+    expect(text('#save-status')).toBe(STATES.save.done);
+    expect((document.getElementById('save') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('R5a.1-5: "Saved" only for what is on the page; after Start over nothing, after a later edit the earlier state is named', async () => {
+    const acc = fakeAccount();
+    const app = mount(acc);
+    acc.set(ANN);
+    sampleButton('Arch').click();
+    const release = acc.hold('create');
+    button(SAVE).click();
+    submitName('Mine');
+    button(START_OVER).click();
+    button(START_OVER_YES).click();
+    release();
+    await app.saved();
+    await settle();
+    expect(text('#save-status')).toBe('');
+    // An update while the model is edited: the row holds the earlier model, and the page says so.
+    await go('#/models');
+    rowButton('Mine', 'Open').click();
+    await settle();
+    const releaseUpdate = acc.hold('update');
+    button(SAVE).click();
+    type(`${sampleNamed('Arch')!.text}# later\n`);
+    releaseUpdate();
+    await app.saved();
+    await settle();
+    expect(text('#save-status')).toBe(STATES.save.earlier);
+    button(SAVE).click();
+    await app.saved();
+    expect(text('#save-status')).toBe(STATES.save.done);
+  });
+
+  it('R5a.1-6: an older list that answers after a newer one is not drawn', async () => {
+    const acc = fakeAccount();
+    await saveRow(acc, ANN.id, { name: 'One' });
+    const two = await saveRow(acc, ANN.id, { name: 'Two' });
+    const app = mount(acc);
+    acc.set(ANN);
+    acc.holdEach('list');
+    // The older list is asked while "Two" is there; the newer one after it was deleted.
+    await go('#/models');
+    await acc.mem.forPerson(ANN.id).remove(two.id);
+    app.models().load();
+    await settle();
+    expect(acc.queued.map((q) => q.call)).toEqual(['list', 'list']);
+    acc.queued[1].release();
+    await settle();
+    const names = () => [...document.querySelectorAll('.model-name')].map((n) => n.textContent);
+    expect(names()).toEqual(['One']);
+    acc.queued[0].release();
+    await settle();
+    expect(names()).toEqual(['One']);
+  });
+
+  it('R5a.1-7: signed out, "Your data" is not offered; after a sign-out it goes', async () => {
+    const acc = fakeAccount();
+    mount(acc);
+    acc.set(null);
+    await go('#/models');
+    expect(document.getElementById('export-data')!.closest('[hidden]')).not.toBeNull();
+    expect(document.getElementById('delete-all')!.closest('[hidden]')).not.toBeNull();
+    acc.set(ANN);
+    await settle();
+    expect(document.getElementById('export-data')!.closest('[hidden]')).toBeNull();
+    acc.set(null);
+    await settle();
+    expect(document.getElementById('export-data')!.closest('[hidden]')).not.toBeNull();
+    (document.getElementById('export-data') as HTMLButtonElement).click();
+    expect(text('#data-status')).toBe('');
+  });
+
+  it('R5a.1-8: one brick is "1 brick"; "Sign in to save this model." goes once a person signs in, the waiting save fresh or not', async () => {
+    const acc = fakeAccount();
+    await saveRow(acc, ANN.id, { name: 'Tiny', metrics: { bricks: 1, verdict: 'Holds together' } });
+    mount(acc);
+    acc.set(null);
+    sampleButton('Arch').click();
+    button(SAVE).click();
+    expect(text('#save-status')).toBe(STATES.save.signIn);
+    clock += 11 * 60_000;
+    acc.set(ANN);
+    expect(text('#save-status')).toBe('');
+    expect(prompt().hidden).toBe(true);
+    await go('#/models');
+    expect(row('Tiny').querySelector('.model-facts')!.textContent).toMatch(/ · 1 brick · Holds together$/);
+  });
+});

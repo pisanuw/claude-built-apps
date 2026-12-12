@@ -254,3 +254,4 @@ section.improve h3 { margin: 0.25rem 0; }
 .rename-form { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .rename-field { flex: 1 1 12rem; min-width: 0; min-height: 44px; }
 @media print { .save-area, .top-nav { display: none; } }
+.your-data[hidden] { display: none; }

@@ -1216,6 +1216,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   const restore = (s: PageState | null): void => {
     if (!s) return;
     stopSearch();
+    // Undo or Redo to another model leaves the prompt and the waiting save of the model left behind (R5a.1-2), as `commit` does.
+    if (s.lineage !== current.lineage) {
+      cancelWaiting();
+      closePrompt();
+    }
+    saveStatus.textContent = '';
     current = s;
     lastKind = 'restore';
     boxError = null;
@@ -1363,21 +1369,28 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     const row = st.row;
     saveStatus.textContent = STATES.save.loading;
     const work: Promise<SavedModel> = name === null && row ? repo.update(row, f) : repo.create({ ...f, name: name ?? st.name, source: st.source });
-    saving = work.then(
+    // Only this save's own answer frees Save: a late answer for a person who has left never frees the next one's (R5a.1-4).
+    const done = (): void => {
+      if (saving === p) saving = null;
+    };
+    const p: Promise<void> = work.then(
       (saved) => {
-        saving = null;
+        done();
         if (era !== personEra) return;
-        closePrompt();
+        // What was saved is the state of the moment Save was pressed (R5a.1-5).
+        const unchanged = current === st;
+        const sameModel = current.lineage === st.lineage;
+        if (sameModel) closePrompt();
         const wasOpen = st.owner === null;
         // The row is Save's target from now on, on every state of this model, Undo's included (AC-57, S3-2).
         onRows((s) => (s.lineage === st.lineage ? { ...s, row: saved.id, owner: who.id, name: saved.name } : s));
         // The model is the person's now: the signed-out draft no longer holds it (AC-58).
         if (wasOpen && drafts && current.owner === who.id) drafts.save(null, null);
-        saveStatus.textContent = STATES.save.done;
+        saveStatus.textContent = unchanged ? STATES.save.done : sameModel ? STATES.save.earlier : '';
         renderAccount();
       },
       (e: unknown) => {
-        saving = null;
+        done();
         if (era !== personEra) return;
         if (e instanceof RepoError && e.code === 'gone') {
           onRows((s) => (s.row === row ? { ...s, row: null } : s));
@@ -1386,7 +1399,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
         renderAccount();
       },
     );
-    lastSave = saving;
+    saving = p;
+    lastSave = p;
     renderAccount();
   }
 
@@ -1445,6 +1459,21 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     return true;
   }
 
+  /**
+   * Puts another state on the page outside the History (a change of person): as every other replacement of the page
+   * does, it ends a running search (its result is dropped), clears the box's error and the prompt of the model left
+   * (R5a.1-1).
+   */
+  function replacePage(next: PageState, say?: Say): void {
+    stopSearch();
+    boxError = null;
+    lastKind = null;
+    if (next.lineage !== current.lineage) closePrompt();
+    current = next;
+    generation += 1;
+    render(false, say);
+  }
+
   /** A change of person (AC-58): sign-out, another person, or nobody after a failed refresh. */
   function personChanged(next: Person | null): void {
     const prev = person;
@@ -1463,15 +1492,14 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       history.clear();
       lastKind = null;
       if (current.owner !== null && current.owner !== next?.id) {
-        boxError = null;
         const kept = drafts?.load(next?.id ?? null);
         const back = kept ? stateFromDraft(kept) : null;
-        current = back ? back.state : blank();
-        generation += 1;
-        render(false, () => STATES.person.closed);
+        replacePage(back ? back.state : blank(), () => STATES.person.closed);
       } else render();
     }
     if (next && account) {
+      // A sign-in after nobody: "Sign in to save this model." has been answered (R5a.1-8).
+      if (!prev) saveStatus.textContent = '';
       if (!touched.has(next.id)) {
         touched.add(next.id);
         void account
@@ -1489,11 +1517,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
           // the newer (AC-29), so a failed refresh hides it and the same person's next sign-in brings it back.
           const kept = drafts.load(next.id);
           const back = kept && kept.owner === next.id ? stateFromDraft(kept) : null;
-          if (back) {
-            current = back.state;
-            generation += 1;
-            render(false, back.dropped ? () => STATES.kept.error : undefined);
-          }
+          if (back) replacePage(back.state, back.dropped ? () => STATES.kept.error : undefined);
         }
       }
     }

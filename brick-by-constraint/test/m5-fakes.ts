@@ -72,6 +72,9 @@ export function fakeAccount(mem: MemoryModels = new MemoryModels()) {
   let report: ((p: Person | null) => void) | null = null;
   const fail = new Set<Call>();
   const held = new Map<Call, Promise<void>>();
+  /** Calls held one by one: each call of a kind in `each` is answered when made and delivered at its own release, in `queued` in the order made. */
+  const each = new Set<Call>();
+  const queued: { call: Call; release: () => void }[] = [];
   const calls: { person: string; call: Call }[] = [];
   const signIns = { google: 0, email: 0 };
   const wrap = (person: string, repo: ModelRepository): ModelRepository =>
@@ -83,6 +86,12 @@ export function fakeAccount(mem: MemoryModels = new MemoryModels()) {
           const wait = held.get(k as Call);
           if (wait) await wait;
           if (fail.has(k as Call)) throw new RepoError('The database is resting.', 'failed');
+          if (each.has(k as Call)) {
+            // Answered when asked, delivered when released, as over a network.
+            const answer = f.apply(target, a);
+            await new Promise<void>((r) => queued.push({ call: k as Call, release: r }));
+            return answer;
+          }
           return f.apply(target, a);
         };
       },
@@ -115,6 +124,9 @@ export function fakeAccount(mem: MemoryModels = new MemoryModels()) {
     calls,
     fail,
     hold,
+    /** From now on, every call of this kind waits for its own release in `queued`. */
+    holdEach: (call: Call) => void each.add(call),
+    queued,
     signIns,
     set: (p: Person | null) => report?.(p),
     rowsOf: (id: string) => [...mem.rows.values()].filter((r) => r.user === id),
