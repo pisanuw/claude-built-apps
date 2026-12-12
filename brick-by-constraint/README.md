@@ -2,7 +2,7 @@
 
 Open it here: [brick-by-constraint.hintwise.org](https://brick-by-constraint.hintwise.org)
 
-![A picked sample made into bricks: the check, the layer view and the parts list](./demo.gif)
+![Start from opened and a sample picked: its bricks turning in 3D above the results, turned by hand, then its build steps](./demo.gif)
 
 Turn a shape made of cubes into standard bricks you can buy and snap
 together. You get the model layer by layer and in 3D, a check of how the
