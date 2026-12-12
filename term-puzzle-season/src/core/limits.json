@@ -1,0 +1,30 @@
+{
+  "groupNameMax": 60,
+  "zoneMax": 64,
+  "groupsPerUserMax": 10,
+  "groupsJoinedMax": 20,
+  "maxPlayersDefault": 100,
+  "maxPlayersMax": 200,
+  "retentionDaysDefault": 30,
+  "nicknameMin": 2,
+  "nicknameMax": 20,
+  "joinFailuresMax": 10,
+  "joinFailureWindowMinutes": 10,
+  "wrongAnswersMax": 5,
+  "wrongAnswerWindowMinutes": 10,
+  "answerMaxChars": 1000,
+  "warmUpDays": 14,
+  "poolPerCallMax": 200,
+  "poolPerPuzzleMax": 500,
+  "poolBatch": 50,
+  "poolFirstCount": 100,
+  "seasonsPerGroupMax": 5,
+  "puzzlesPerSeasonMax": 30,
+  "aiNoteMax": 300,
+  "titleMax": 80,
+  "statementMax": 4000,
+  "uploadInputBytesMax": 20480,
+  "puzzles": {
+    "p01": { "count": 12, "min": 100, "max": 999, "maxLines": 15, "maxBytes": 1024 }
+  }
+}
