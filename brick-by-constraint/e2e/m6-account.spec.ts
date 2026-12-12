@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { PgRest, SCHEMA } from '../test/pglite-rest';
 import { STATES } from '../src/ui/states';
 import { axe, brokenWords, serious, sideways, smallControls, wideCanvases } from './a11y';
 import { authRoundTrip, BOB, CORS, signIn, USER } from './stubs';
+import { MONOREPO, NOT_IN_MIRROR } from './monorepo';
 
 /**
  * Milestone 6 on the build with the production values, sign-in stubbed and the Data API answered by
@@ -123,40 +124,73 @@ for (const t of ['light', 'dark'] as const) {
  * The light panel keeps the template's colours (the nearest case); the dark
  * one takes the page's (styles.css, the --signin-* tokens).
  */
+/**
+ * Opens the code step and sends a wrong code. D-105 and D-110: in two full runs a first try showed no answer within
+ * 5 s, and the cause was not found (the Reviewer saw 96 first tries of 96 answered). So the step tries again, but
+ * counts the passes of its try (a lost click sends nothing, so the requests alone would not show it) and the
+ * requests, reports any second pass in the test report, and fails after two passes. `swallow` drops the first click
+ * on "Sign in", as a lost first try would, to show that the report says so.
+ */
+async function wrongCode(browser: Browser, baseURL: string | undefined, t: 'light' | 'dark', swallow = false) {
+  const ctx = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 }, colorScheme: t });
+  let tries = 0;
+  let passes = 0;
+  await serve(ctx);
+  await ctx.route('https://auth.hintwise.org/functions/v1/sign-in-link', async (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const body = JSON.parse(route.request().postData() ?? '{}') as { action?: string };
+    if (body.action === 'verify') tries += 1;
+    return route.fulfill({ status: 200, headers: CORS, json: body.action === 'verify' ? { status: 'wrong', left: 4 } : { status: 'sent', withCode: true } });
+  });
+  const page = await ctx.newPage();
+  await page.addInitScript((v) => localStorage.setItem('hw-theme', v), t);
+  await page.goto('/');
+  await page.locator('#signin').getByRole('button', { name: 'Email code', exact: true }).click();
+  // R6.2-1: the email box's placeholder, its only visible hint, takes the hint's colour (light: the template's).
+  const placeholder = await page.getByRole('textbox', { name: 'Email for a sign-in code' }).evaluate((i) => getComputedStyle(i, '::placeholder').color);
+  expect(placeholder).toBe(t === 'light' ? 'rgb(68, 71, 70)' : 'rgb(168, 174, 185)');
+  await page.getByRole('textbox', { name: 'Email for a sign-in code' }).fill('ann@example.com');
+  await page.getByRole('textbox', { name: 'Email for a sign-in code' }).press('Enter');
+  const code = page.getByRole('textbox', { name: 'Sign-in code' });
+  await expect(page.locator('#signin [role="status"]').first()).toContainText('We sent a 6-digit code');
+  if (swallow) {
+    await page.evaluate(() => {
+      let first = true;
+      const drop = (e: Event) => {
+        const b = (e.target as Element).closest('button');
+        if (first && b?.textContent === 'Sign in') {
+          first = false;
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        }
+      };
+      document.addEventListener('click', drop, true);
+    });
+  }
+  await expect(async () => {
+    passes += 1;
+    await code.fill('123456');
+    await page.locator('#signin').getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.locator('.hw-signin-error')).toHaveText(/That code is wrong/, { timeout: 5000 });
+  }).toPass({ timeout: 20000 });
+  if (passes > 1) {
+    const words = `the code step needed ${passes} passes and sent ${tries} ${tries === 1 ? 'code' : 'codes'} before the panel answered (D-105)`;
+    test.info().annotations.push({ type: 'retry', description: words });
+    console.warn(`R6.1-1 step, ${t}${swallow ? ', the R6.2-2 check that swallows a click on purpose' : ''}: ${words}`);
+  }
+  expect(passes, 'more than two passes: a first try is being lost').toBeLessThanOrEqual(2);
+  return { ctx, page, passes, tries };
+}
+
+/**
+ * R6.1-1: the sign-in panel's email-code step, opened with a wrong code so its
+ * hint, its error line and its two text buttons all show, in both themes.
+ * The light panel keeps the template's colours (the nearest case); the dark
+ * one takes the page's (styles.css, the --signin-* tokens).
+ */
 for (const t of ['light', 'dark'] as const) {
   test(`R6.1-1 (AC-69): axe finds no serious or critical issue on the sign-in panel's code step after a wrong code, ${t} theme`, async ({ browser, baseURL }) => {
-    const ctx = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 }, colorScheme: t });
-    let tries = 0;
-    await serve(ctx);
-    await ctx.route('https://auth.hintwise.org/functions/v1/sign-in-link', async (route) => {
-      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
-      const body = JSON.parse(route.request().postData() ?? '{}') as { action?: string };
-      if (body.action === 'verify') tries += 1;
-      return route.fulfill({ status: 200, headers: CORS, json: body.action === 'verify' ? { status: 'wrong', left: 4 } : { status: 'sent', withCode: true } });
-    });
-    const page = await ctx.newPage();
-    await page.addInitScript((v) => localStorage.setItem('hw-theme', v), t);
-    await page.goto('/');
-    await page.locator('#signin').getByRole('button', { name: 'Email code', exact: true }).click();
-    // R6.2-1: the email box's placeholder, its only visible hint, takes the hint's colour (light: the template's).
-    const placeholder = await page.getByRole('textbox', { name: 'Email for a sign-in code' }).evaluate((i) => getComputedStyle(i, '::placeholder').color);
-    expect(placeholder).toBe(t === 'light' ? 'rgb(68, 71, 70)' : 'rgb(168, 174, 185)');
-    await page.getByRole('textbox', { name: 'Email for a sign-in code' }).fill('ann@example.com');
-    await page.getByRole('textbox', { name: 'Email for a sign-in code' }).press('Enter');
-    const code = page.getByRole('textbox', { name: 'Sign-in code' });
-    await expect(page.locator('#signin [role="status"]').first()).toContainText('We sent a 6-digit code');
-    // D-105: in two full runs a first try showed no answer within 5 s; the cause was not found (the Reviewer saw
-    // 96 first tries of 96 answered). So the step tries again, but says so in the report, and fails after two tries.
-    await expect(async () => {
-      await code.fill('123456');
-      await page.locator('#signin').getByRole('button', { name: 'Sign in', exact: true }).click();
-      await expect(page.locator('.hw-signin-error')).toHaveText(/That code is wrong/, { timeout: 1000 });
-    }).toPass({ timeout: 15000 });
-    if (tries > 1) {
-      test.info().annotations.push({ type: 'retry', description: `the code was sent ${tries} times before the panel answered (D-105)` });
-      console.warn(`R6.1-1 step, ${t}: the code was sent ${tries} times before the panel answered`);
-    }
-    expect(tries, 'more than two tries: a first try is being lost').toBeLessThanOrEqual(2);
+    const { ctx, page } = await wrongCode(browser, baseURL, t);
     await expect(page.locator('.hw-signin-hint')).toBeVisible();
     await expect(page.locator('.hw-signin-text')).toHaveCount(2);
     const found = serious(await axe(page)).map((v) => `${v.id} ${v.nodes.join(' | ')}`);
@@ -170,6 +204,13 @@ for (const t of ['light', 'dark'] as const) {
     await ctx.close();
   });
 }
+
+test('R6.2-2: a first try lost before anything is sent (its click swallowed) is reported as a retry, with one code sent', async ({ browser, baseURL }) => {
+  const { ctx, passes, tries } = await wrongCode(browser, baseURL, 'light', true);
+  expect([passes, tries]).toEqual([2, 1]);
+  expect(test.info().annotations).toContainEqual({ type: 'retry', description: 'the code step needed 2 passes and sent 1 code before the panel answered (D-105)' });
+  await ctx.close();
+});
 
 test('R6.1-2 in Chromium: typing in the middle of a full name adds nothing and keeps the caret; a paste keeps its start; an IME commit is cut once at its end', async ({ page }) => {
   await serve(page);
@@ -202,6 +243,45 @@ test('R6.1-2 in Chromium: typing in the middle of a full name adds nothing and k
   }
   await cdp.send('Input.insertText', { text: '漢字' });
   await expect(box).toHaveValue(`${'e'.repeat(59)}漢`);
+});
+
+test('R6.F-1 and R6.F-2 in Chromium: Ctrl+Z after a paste the box cuts gives back the name before it; a paste with line breaks keeps its spaces and reaches 60', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await serve(page);
+  await signIn(page, USER);
+  await page.goto('/#/sample/arch');
+  await page.locator('#save').click();
+  const box = page.locator('#save-name');
+  const paste = async (text: string) => {
+    await page.evaluate((v) => navigator.clipboard.writeText(v), text);
+    await page.keyboard.press('ControlOrMeta+V');
+  };
+  // The finding's first row: "Old name", select all, Backspace, "Tower ", a paste of 80 "z", Ctrl+Z.
+  await box.fill('');
+  await box.focus();
+  await page.keyboard.type('Old name');
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('Tower ');
+  await paste('z'.repeat(80));
+  await expect(box).toHaveValue(`Tower ${'z'.repeat(54)}`);
+  await page.keyboard.press('ControlOrMeta+Z');
+  await expect(box).toHaveValue('Tower ');
+  // The nearest case: a paste that fits is undone the same way.
+  await paste('of Light');
+  await expect(box).toHaveValue('Tower of Light');
+  await page.keyboard.press('ControlOrMeta+Z');
+  await expect(box).toHaveValue('Tower ');
+  // R6.F-2: 50 letters, then two lines pasted: the breaks are spaces, and the name reaches 60.
+  await box.fill('a'.repeat(50));
+  await box.press('End');
+  await paste('Tower\nof\r\nLight end');
+  await expect(box).toHaveValue(`${'a'.repeat(50)}Tower of L`);
+  // Where it fits, the browser's own spaces.
+  await box.fill('a'.repeat(40));
+  await box.press('End');
+  await paste('Tower\nof\r\nLight end');
+  await expect(box).toHaveValue(`${'a'.repeat(40)}Tower of Light end`);
 });
 
 test.describe('AC-71 at 375 x 812, signed in and on the shared page', () => {
@@ -452,6 +532,7 @@ test('M5a-O4: at 1280 x 800, after Save signed out, the email form has the focus
 });
 
 test('AC-68 (the shared page): no layout shift while its script and its model arrive after the first paint, with the footer', async ({ browser, baseURL }) => {
+  test.skip(!MONOREPO, NOT_IN_MIRROR);
   const { footerHtml } = (await import(new URL('../../scripts/site-footer.mjs', import.meta.url).href)) as { footerHtml: (app: string) => string };
   const id = await model(USER.id, 'Castle', TOWER);
   const code = await share(USER.id, id);

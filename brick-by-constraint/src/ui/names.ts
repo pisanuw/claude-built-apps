@@ -35,10 +35,33 @@ export function fitInsert(before: string, data: string, after: string): string {
 }
 
 /**
- * A name box (R6.1-2, D-106 and D-108). `maxlength` counts UTF-16 units, so it is twice 60, which lets 60 astral
- * characters in. Text that would take the name past 60 characters is cut where it goes in, not from the end:
- * typing in the middle of a full name adds nothing and leaves the caret where it was, and a paste keeps only
- * its start. An IME's composition is left alone while it runs; what it commits is cut once, at its end, from
+ * Puts `text` in place of `start` to `end` through the browser's own editing, so the edit is on its undo stack
+ * and Ctrl+Z takes it back (R6.F-1). Where `execCommand` does nothing (jsdom, or a browser that refuses it), the
+ * text goes in with `setRangeText` and an `input` event instead.
+ */
+function replaceRange(input: HTMLInputElement, text: string, start: number, end: number): void {
+  const want = input.value.slice(0, start) + text + input.value.slice(end);
+  input.setSelectionRange(start, end);
+  let done = false;
+  try {
+    done = document.execCommand('insertText', false, text) && input.value === want;
+  } catch {
+    done = false;
+  }
+  if (done) return;
+  input.setRangeText(text, start, end, 'end');
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/** A line break pasted into a one-line box becomes a space, as the browser makes it (R6.F-2). */
+const oneLine = (s: string): string => s.replace(/\r\n|\r|\n/g, ' ');
+
+/**
+ * A name box (R6.1-2, D-106, D-108 and D-110). `maxlength` counts UTF-16 units, so it is twice 60, which lets 60
+ * astral characters in. Text that would take the name past 60 characters is cut where it goes in, not from the
+ * end: typing in the middle of a full name adds nothing and leaves the caret where it was, and a paste keeps only
+ * its start, its line breaks made spaces first. The cut text goes in through the browser's editing, so Undo
+ * takes it back. An IME's composition is left alone while it runs; what it commits is cut once, at its end, from
  * the committed text. The box counts after the leading spaces, which Save trims.
  */
 export function nameBox(input: HTMLInputElement): HTMLInputElement {
@@ -46,7 +69,7 @@ export function nameBox(input: HTMLInputElement): HTMLInputElement {
   let composedFrom = 0;
   input.addEventListener('beforeinput', (e: InputEvent) => {
     if (e.isComposing || !e.inputType.startsWith('insert') || e.inputType === 'insertCompositionText') return;
-    const data = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
+    const data = oneLine(e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
     const start = input.selectionStart ?? input.value.length;
     const end = input.selectionEnd ?? start;
     const before = input.value.slice(0, start);
@@ -55,8 +78,7 @@ export function nameBox(input: HTMLInputElement): HTMLInputElement {
     e.preventDefault();
     const fit = fitInsert(before, data, after);
     if (fit === '' && start === end) return;
-    input.setRangeText(fit, start, end, 'end');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    replaceRange(input, fit, start, end);
   });
   input.addEventListener('compositionstart', () => {
     composedFrom = input.selectionStart ?? input.value.length;
@@ -66,8 +88,7 @@ export function nameBox(input: HTMLInputElement): HTMLInputElement {
     const end = input.selectionEnd ?? input.value.length;
     const from = Math.min(composedFrom, end);
     const fit = fitInsert(input.value.slice(0, from), input.value.slice(from, end), input.value.slice(end));
-    input.setRangeText(fit, from, end, 'end');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    replaceRange(input, fit, from, end);
   });
   return input;
 }

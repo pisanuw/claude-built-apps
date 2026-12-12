@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { STATES } from '../src/ui/states';
 import { axe, brokenWords, serious, sideways, smallControls, wideCanvases } from './a11y';
+import { MONOREPO, NOT_IN_MIRROR } from './monorepo';
 
 /**
  * Milestone 6 on `vite preview` (the build without the Supabase values, so no sign-in): the screens a visitor
@@ -459,6 +460,7 @@ test('R4.1-6: the turning view stops while it is scrolled out of view, and goes 
 });
 
 test('AC-68: the layout does not shift while the script arrives after the first paint, with the deploy\'s footer (375 and 1280 px; home and #/sample/arch)', async ({ browser, baseURL }) => {
+  test.skip(!MONOREPO, NOT_IN_MIRROR);
   const { footerHtml } = (await import(new URL('../../scripts/site-footer.mjs', import.meta.url).href)) as { footerHtml: (app: string) => string };
   const results: string[] = [];
   for (const width of [375, 1280]) {

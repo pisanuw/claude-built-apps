@@ -210,6 +210,22 @@ describe('the finish files on the branch (AC-78\'s catalog, write-up and mirror,
     for (const never of [/\d+ (vitest )?tests/i, /coverage/i, /build (day|time)|took \d/i, /typescript|vite|supabase|playwright/i, /lego/i, /\n/]) expect(notes).not.toMatch(never);
   });
 
+  it('L-1: every Playwright step that reads a file of the monorepo skips where the monorepo is absent (the mirror runs this folder alone)', () => {
+    const outside = /'\.\.\/\.\.\/|'\.\.', '\.\.'/;
+    const found: string[] = [];
+    for (const f of fs.readdirSync('e2e').filter((n) => n.endsWith('.ts'))) {
+      const lines = fs.readFileSync(`e2e/${f}`, 'utf8').split('\n');
+      lines.forEach((l, i) => {
+        if (!outside.test(l) || f === 'monorepo.ts') return;
+        const guarded = lines.slice(Math.max(0, i - 3), i).some((b) => b.includes('test.skip(!MONOREPO, NOT_IN_MIRROR)'));
+        if (!guarded) found.push(`${f}:${i + 1}`);
+      });
+    }
+    expect(found).toEqual([]);
+    // The four files with such steps (AC-16, AC-63, AC-68 twice) each use the guard.
+    for (const f of ['walkthrough.spec.ts', 'm5b.spec.ts', 'm6.spec.ts', 'm6-account.spec.ts']) expect(fs.readFileSync(`e2e/${f}`, 'utf8'), f).toContain('test.skip(!MONOREPO, NOT_IN_MIRROR)');
+  });
+
   it('the mirror has its LICENSE and its own CI workflow, which runs the gates, the perf guards and the walkthrough', () => {
     expect(fs.readFileSync('LICENSE', 'utf8')).toMatch(/MIT License/);
     const ci = parse(fs.readFileSync('.github/workflows/ci.yml', 'utf8')) as { jobs: { check: { steps: { run?: string }[] } } };

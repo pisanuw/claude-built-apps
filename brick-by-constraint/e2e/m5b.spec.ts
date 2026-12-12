@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { PgRest, SCHEMA } from '../test/pglite-rest';
 import { authRoundTrip, BOB, CORS, signIn, USER } from './stubs';
+import { MONOREPO, NOT_IN_MIRROR } from './monorepo';
 
 /**
  * Milestone 5b on the build with the production values, the Data API answered by test/pglite-rest.ts (migration
@@ -112,6 +113,7 @@ test('AC-61: a model named with markup shows as text on the shared page and in t
 });
 
 test('AC-63: with the deploy\'s analytics tag, the share code is sent only in the body of the shared_model call: no URL, no beacon, no other request', async ({ browser, baseURL }) => {
+  test.skip(!MONOREPO, NOT_IN_MIRROR);
   const { injectAnalytics } = (await import(new URL('../../scripts/site-analytics.mjs', import.meta.url).href)) as { injectAnalytics: (html: string, app: string) => string };
   const script = fs.readFileSync(path.join(HERE, '..', '..', 'platform', 'src', 'analytics', 'hw-events.js'), 'utf8');
   const code = await sharedModel(USER.id, 'Ann tower');

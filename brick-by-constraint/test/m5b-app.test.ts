@@ -979,6 +979,70 @@ describe('findings carried to m6 (R5b.1-1, R5b.1-3, R5b.1-4, M5a-O3; m5b observa
     expect(field.value).toBe('g'.repeat(60));
   });
 
+  it('R6.F-1 and R6.F-2: a cut paste goes in through the browser\'s editing (on its undo stack), with a stand-in for execCommand; line breaks become spaces before the count; a 61-character rename is refused', async () => {
+    const insert = (box: HTMLInputElement, data: string, at: [number, number], inputType = 'insertFromPaste') => {
+      box.focus();
+      box.setSelectionRange(at[0], at[1]);
+      const e = new InputEvent('beforeinput', { inputType, data, cancelable: true, bubbles: true });
+      if (box.dispatchEvent(e)) {
+        box.setRangeText(data.replace(/\r\n|\r|\n/g, ' '), at[0], at[1], 'end');
+        box.dispatchEvent(new InputEvent('input', { inputType, data, bubbles: true }));
+      }
+    };
+    // jsdom has no editing commands: a stand-in that does what Chromium does for insertText in a focused box, and keeps an undo list.
+    const undo: string[] = [];
+    const exec = vi.fn((cmd: string, _ui?: boolean, text?: string) => {
+      const box = document.activeElement as HTMLInputElement;
+      if (cmd !== 'insertText' || !(box instanceof HTMLInputElement)) return false;
+      undo.push(box.value);
+      box.setRangeText(text ?? '', box.selectionStart ?? 0, box.selectionEnd ?? 0, 'end');
+      box.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: text ?? '', bubbles: true }));
+      return true;
+    });
+    Object.defineProperty(document, 'execCommand', { value: exec, configurable: true, writable: true });
+    try {
+      const acc = fakeAccount();
+      await saveRow(acc, ANN.id, { name: 'Mine' });
+      mount(acc);
+      acc.set(ANN);
+      await settle();
+      sampleButton('Arch').click();
+      button(SAVE).click();
+      const save = nameBox();
+      // R6.F-1: the cut paste of the finding goes in through insertText, once, and the undo list holds the name before it.
+      save.value = 'Tower ';
+      insert(save, 'z'.repeat(80), [6, 6]);
+      expect(save.value).toBe(`Tower ${'z'.repeat(54)}`);
+      expect(exec).toHaveBeenCalledTimes(1);
+      expect(exec).toHaveBeenCalledWith('insertText', false, 'z'.repeat(54));
+      expect(undo).toEqual(['Tower ']);
+      // The nearest case: a paste that fits is the browser's own, with no command.
+      save.value = 'Tower ';
+      insert(save, 'of Light', [6, 6]);
+      expect(save.value).toBe('Tower of Light');
+      expect(exec).toHaveBeenCalledTimes(1);
+      // R6.F-2: line breaks are spaces before the count, so the words keep their spaces and the name reaches 60.
+      save.value = 'a'.repeat(50);
+      insert(save, 'Tower\nof\r\nLight end', [50, 50]);
+      expect(save.value).toBe(`${'a'.repeat(50)}Tower of L`);
+      // Where it fits, the browser makes the spaces (the stand-in above does what Chromium does).
+      save.value = 'a'.repeat(40);
+      insert(save, 'Tower\nof\r\nLight end', [40, 40]);
+      expect(save.value).toBe(`${'a'.repeat(40)}Tower of Light end`);
+      // A rename of 61 characters (reachable by Undo or a script) is refused with the badName sentence; 60 is sent.
+      await go('#/models');
+      rowButton('Mine', 'Rename').click();
+      const field = row('Mine').querySelector('.rename-field') as HTMLInputElement;
+      field.value = 'r'.repeat(61);
+      row('Mine').querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle();
+      expect(row('Mine').querySelector('.row-status')!.textContent).toBe(STATES.save.badName);
+      expect([...(acc.mem as unknown as { rows: Map<string, { name: string }> }).rows.values()].map((r) => r.name)).toEqual(['Mine']);
+    } finally {
+      delete (document as unknown as { execCommand?: unknown }).execCommand;
+    }
+  });
+
   it('R5b.1-4: "I built this" on the Steps tab stays counted after an edit and Undo bring the same bricks back; new bricks count again', () => {
     mount(fakeAccount());
     sampleButton('Arch').click();
