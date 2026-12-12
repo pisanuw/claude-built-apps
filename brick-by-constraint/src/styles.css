@@ -339,6 +339,7 @@ table.about-table tbody th { font-weight: 600; }
 .hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--border); }
 .hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
 .hw-signin-hint { color: var(--signin-hint); }
+.hw-signin-panel input::placeholder { color: var(--signin-hint); opacity: 1; }
 .hw-signin-error { color: var(--signin-error); }
 .hw-signin-panel input.hw-signin-code-input[aria-invalid='true'] { border-color: var(--signin-error); }
 .hw-signin-text { color: var(--signin-link); }

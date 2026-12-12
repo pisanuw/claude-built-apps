@@ -894,12 +894,31 @@ describe('findings carried to m6 (R5b.1-1, R5b.1-3, R5b.1-4, M5a-O3; m5b observa
     expect(wellFormed(app.page().name)).toBe(true);
   });
 
-  it('R6.1-2: a plain 80-letter paste into the Save box or the rename box is cut to 60 at once; 60 astral characters stay whole; typing past 60 adds nothing', async () => {
+  it('R6.1-2 (reopened): the name boxes cut what goes in where it goes in, never from the end; IME composition is cut once at its end; leading spaces do not count', async () => {
     const brickChar = '\u{1F9F1}';
-    const paste = (box: HTMLInputElement, v: string) => {
-      box.value = v;
-      box.dispatchEvent(new Event('input', { bubbles: true }));
+    /** What a browser does: beforeinput, and the edit at the selection unless the page prevents it. */
+    const insert = (box: HTMLInputElement, data: string, at: [number, number], inputType = 'insertText') => {
+      box.setSelectionRange(at[0], at[1]);
+      const e = new InputEvent('beforeinput', { inputType, data, cancelable: true, bubbles: true });
+      if (box.dispatchEvent(e)) {
+        box.setRangeText(data, at[0], at[1], 'end');
+        box.dispatchEvent(new InputEvent('input', { inputType, data, bubbles: true }));
+      }
     };
+    const compose = (box: HTMLInputElement, steps: string[], at: number) => {
+      box.setSelectionRange(at, at);
+      box.dispatchEvent(new CompositionEvent('compositionstart', { data: '' }));
+      let shown = '';
+      for (const t of steps) {
+        // The composition's own beforeinput is left alone: nothing is cut while it runs.
+        const e = new InputEvent('beforeinput', { inputType: 'insertCompositionText', data: t, isComposing: true, cancelable: true, bubbles: true });
+        expect(box.dispatchEvent(e)).toBe(true);
+        box.setRangeText(t, at, at + shown.length, 'end');
+        shown = t;
+      }
+      box.dispatchEvent(new CompositionEvent('compositionend', { data: shown }));
+    };
+    const full = `Castle${'x'.repeat(54)}`;
     const acc = fakeAccount();
     await saveRow(acc, ANN.id, { name: 'Mine' });
     mount(acc);
@@ -909,23 +928,55 @@ describe('findings carried to m6 (R5b.1-1, R5b.1-3, R5b.1-4, M5a-O3; m5b observa
     button(SAVE).click();
     const save = nameBox();
     expect(save.maxLength).toBe(120);
-    paste(save, 'c'.repeat(80));
+    // The finding's case: a letter typed after "Castle" in a full 60-letter name is refused; the name and the caret stay.
+    save.value = full;
+    insert(save, 'X', [6, 6]);
+    expect(save.value).toBe(full);
+    expect(save.selectionStart).toBe(6);
+    // Typing over a selected letter still works at 60 (the count does not grow).
+    insert(save, 'K', [0, 1]);
+    expect(save.value).toBe(`Kastle${'x'.repeat(54)}`);
+    // A paste past 60 keeps its start, at the caret, and the rest of the name.
+    save.value = 'a'.repeat(50);
+    insert(save, 'b'.repeat(30), [10, 10], 'insertFromPaste');
+    expect(save.value).toBe(`${'a'.repeat(10)}${'b'.repeat(10)}${'a'.repeat(40)}`);
+    expect(save.selectionStart).toBe(20);
+    // The nearest cases: an 80-letter paste into an empty box gives 60; 60 astral characters (120 UTF-16 units) go in whole.
+    save.value = '';
+    insert(save, 'c'.repeat(80), [0, 0], 'insertFromPaste');
     expect(save.value).toBe('c'.repeat(60));
-    // The nearest case: 60 astral characters (120 UTF-16 units) are not cut.
-    paste(save, brickChar.repeat(60));
+    save.value = '';
+    insert(save, brickChar.repeat(60), [0, 0], 'insertFromPaste');
     expect(save.value).toBe(brickChar.repeat(60));
-    // Another form: one more character typed at the end of 60 plain ones.
-    paste(save, `${'d'.repeat(60)}e`);
-    expect(save.value).toBe('d'.repeat(60));
-    // The rename box in "My models" does the same.
+    insert(save, brickChar, [120, 120]);
+    expect(save.value).toBe(brickChar.repeat(60));
+    // A leading space does not cost a letter (Save trims it).
+    save.value = '';
+    insert(save, ` ${'d'.repeat(59)}Z`, [0, 0], 'insertFromPaste');
+    expect(save.value).toBe(` ${'d'.repeat(59)}Z`);
+    // IME at 59 characters: the kana being composed stay whole while it runs; of the committed "漢字" the first is kept.
+    save.value = 'e'.repeat(59);
+    compose(save, ['か', 'かん', '漢字'], 59);
+    expect(save.value).toBe(`${'e'.repeat(59)}漢`);
+    // In the middle of a full name a commit adds nothing, and the rest of the name is kept.
+    save.value = full;
+    compose(save, ['か', '漢'], 6);
+    expect(save.value).toBe(full);
+    // A commit that fits is untouched.
+    save.value = 'f'.repeat(50);
+    compose(save, ['か', '漢字'], 50);
+    expect(save.value).toBe(`${'f'.repeat(50)}漢字`);
+    // The rename box in "My models" does the same, and checks with nameAllowed (R6.2-3).
     await go('#/models');
     rowButton('Mine', 'Rename').click();
     const field = row('Mine').querySelector('.rename-field') as HTMLInputElement;
     expect(field.maxLength).toBe(120);
-    paste(field, 'f'.repeat(80));
-    expect(field.value).toBe('f'.repeat(60));
-    paste(field, `${brickChar.repeat(59)}g`);
-    expect(field.value).toBe(`${brickChar.repeat(59)}g`);
+    field.value = full;
+    insert(field, 'X', [6, 6]);
+    expect(field.value).toBe(full);
+    field.value = '';
+    insert(field, 'g'.repeat(80), [0, 0], 'insertFromPaste');
+    expect(field.value).toBe('g'.repeat(60));
   });
 
   it('R5b.1-4: "I built this" on the Steps tab stays counted after an edit and Undo bring the same bricks back; new bricks count again', () => {

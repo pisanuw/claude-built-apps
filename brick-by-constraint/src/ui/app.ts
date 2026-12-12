@@ -122,7 +122,6 @@ export interface AccountDeps {
   adminFor(personId: string): AdminRepository;
 }
 
-
 /**
  * Opens the top bar's email form (AC-55: Save signed out "opens the sign-in panel"). It waits a task, because the
  * panel closes on any click outside it and the click on Save is outside it; a form already open gets the focus.

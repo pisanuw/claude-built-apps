@@ -129,6 +129,8 @@ describe('AC-15: the light and dark mode switch', () => {
       const rule = (sel: string) => css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^{]*\\{([^}]*)\\}`))?.[1] ?? '';
       expect(rule('.hw-signin-hint')).toMatch(/color: var\(--signin-hint\)/);
       expect(rule('.hw-signin-error')).toMatch(/color: var\(--signin-error\)/);
+      // R6.2-1: the email box's placeholder, its only visible hint, takes the hint's colour (4.5:1 on --surface in both themes).
+      expect(rule('.hw-signin-panel input::placeholder')).toMatch(/color: var\(--signin-hint\); opacity: 1/);
       expect(rule(".hw-signin-panel input.hw-signin-code-input[aria-invalid='true']")).toMatch(/border-color: var\(--signin-error\)/);
       expect(rule('.hw-signin-text')).toMatch(/color: var\(--signin-link\)/);
       expect(rule('.hw-signin-text:focus-visible, .hw-signin-button:focus-visible')).toMatch(/outline-color: var\(--signin-link\)/);

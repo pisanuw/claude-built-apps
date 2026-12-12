@@ -8,7 +8,7 @@
 import { formatCount } from '../core/model';
 import { RepoError, type ModelRepository, type ModelSummary, type PersonData, type SavedModel, type SourceKind } from '../lib/models';
 import { el } from './dom';
-import { nameBox } from './names';
+import { nameAllowed, nameBox } from './names';
 import { removedText, STATES } from './states';
 
 export const OPEN = 'Open';
@@ -87,8 +87,6 @@ export interface ModelsView {
   /** Resolves when the last call has finished (tests). */
   settled(): Promise<void>;
 }
-
-const nameOk = (name: string): boolean => [...name].length >= 1 && [...name].length <= 60 && !/[\u0000-\u001f\u007f-\u009f]/.test(name); // eslint-disable-line no-control-regex
 
 export function mountModelsView(deps: ModelsViewDeps): ModelsView {
   const status = el('p', { id: 'models-status', class: 'models-status', role: 'status' });
@@ -196,7 +194,7 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         const next = field.value.trim();
-        if (!nameOk(next)) return say(STATES.save.badName);
+        if (!nameAllowed(next)) return say(STATES.save.badName);
         say(STATES.modelAction.loading);
         call(
           (repo) => repo.update(m.id, { name: next }),

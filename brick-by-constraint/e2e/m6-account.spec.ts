@@ -126,26 +126,37 @@ for (const t of ['light', 'dark'] as const) {
 for (const t of ['light', 'dark'] as const) {
   test(`R6.1-1 (AC-69): axe finds no serious or critical issue on the sign-in panel's code step after a wrong code, ${t} theme`, async ({ browser, baseURL }) => {
     const ctx = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 }, colorScheme: t });
+    let tries = 0;
     await serve(ctx);
     await ctx.route('https://auth.hintwise.org/functions/v1/sign-in-link', async (route) => {
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
       const body = JSON.parse(route.request().postData() ?? '{}') as { action?: string };
+      if (body.action === 'verify') tries += 1;
       return route.fulfill({ status: 200, headers: CORS, json: body.action === 'verify' ? { status: 'wrong', left: 4 } : { status: 'sent', withCode: true } });
     });
     const page = await ctx.newPage();
     await page.addInitScript((v) => localStorage.setItem('hw-theme', v), t);
     await page.goto('/');
     await page.locator('#signin').getByRole('button', { name: 'Email code', exact: true }).click();
+    // R6.2-1: the email box's placeholder, its only visible hint, takes the hint's colour (light: the template's).
+    const placeholder = await page.getByRole('textbox', { name: 'Email for a sign-in code' }).evaluate((i) => getComputedStyle(i, '::placeholder').color);
+    expect(placeholder).toBe(t === 'light' ? 'rgb(68, 71, 70)' : 'rgb(168, 174, 185)');
     await page.getByRole('textbox', { name: 'Email for a sign-in code' }).fill('ann@example.com');
     await page.getByRole('textbox', { name: 'Email for a sign-in code' }).press('Enter');
     const code = page.getByRole('textbox', { name: 'Sign-in code' });
     await expect(page.locator('#signin [role="status"]').first()).toContainText('We sent a 6-digit code');
-    // The panel may draw itself again as the page's first session answer lands; type and send until the answer shows.
+    // D-105: in two full runs a first try showed no answer within 5 s; the cause was not found (the Reviewer saw
+    // 96 first tries of 96 answered). So the step tries again, but says so in the report, and fails after two tries.
     await expect(async () => {
       await code.fill('123456');
       await page.locator('#signin').getByRole('button', { name: 'Sign in', exact: true }).click();
       await expect(page.locator('.hw-signin-error')).toHaveText(/That code is wrong/, { timeout: 1000 });
     }).toPass({ timeout: 15000 });
+    if (tries > 1) {
+      test.info().annotations.push({ type: 'retry', description: `the code was sent ${tries} times before the panel answered (D-105)` });
+      console.warn(`R6.1-1 step, ${t}: the code was sent ${tries} times before the panel answered`);
+    }
+    expect(tries, 'more than two tries: a first try is being lost').toBeLessThanOrEqual(2);
     await expect(page.locator('.hw-signin-hint')).toBeVisible();
     await expect(page.locator('.hw-signin-text')).toHaveCount(2);
     const found = serious(await axe(page)).map((v) => `${v.id} ${v.nodes.join(' | ')}`);
@@ -159,6 +170,39 @@ for (const t of ['light', 'dark'] as const) {
     await ctx.close();
   });
 }
+
+test('R6.1-2 in Chromium: typing in the middle of a full name adds nothing and keeps the caret; a paste keeps its start; an IME commit is cut once at its end', async ({ page }) => {
+  await serve(page);
+  await signIn(page, USER);
+  await page.goto('/#/sample/arch');
+  await page.locator('#save').click();
+  const box = page.locator('#save-name');
+  const full = `Castle${'x'.repeat(54)}`;
+  await box.fill(full);
+  await box.evaluate((i: HTMLInputElement) => i.setSelectionRange(6, 6));
+  await page.keyboard.type('X');
+  await expect(box).toHaveValue(full);
+  expect(await box.evaluate((i: HTMLInputElement) => i.selectionStart)).toBe(6);
+  // A paste in the middle (the keyboard's insertText, as a paste arrives) keeps its start and the rest of the name.
+  await box.fill('a'.repeat(50));
+  await box.evaluate((i: HTMLInputElement) => i.setSelectionRange(10, 10));
+  await page.keyboard.insertText('b'.repeat(30));
+  await expect(box).toHaveValue(`${'a'.repeat(10)}${'b'.repeat(10)}${'a'.repeat(40)}`);
+  // 60 astral characters go in whole.
+  await box.fill('');
+  await page.keyboard.insertText('\u{1F9F1}'.repeat(60));
+  await expect(box).toHaveValue('\u{1F9F1}'.repeat(60));
+  // An IME at 59 characters (Chromium's own composition): nothing is cut while it runs; of "漢字" the first is kept.
+  await box.fill('e'.repeat(59));
+  await box.evaluate((i: HTMLInputElement) => i.setSelectionRange(59, 59));
+  const cdp = await page.context().newCDPSession(page);
+  for (const text of ['か', 'かん']) {
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    await expect(box).toHaveValue(`${'e'.repeat(59)}${text}`);
+  }
+  await cdp.send('Input.insertText', { text: '漢字' });
+  await expect(box).toHaveValue(`${'e'.repeat(59)}漢`);
+});
 
 test.describe('AC-71 at 375 x 812, signed in and on the shared page', () => {
   test('no sideways scroll, controls of 44 x 44 px, canvases within the width, no word broken a letter a line', async ({ browser, baseURL }) => {

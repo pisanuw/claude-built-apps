@@ -1477,7 +1477,8 @@ with no public list, and an admin can stop a person's links. About is made
 from the same tables the page uses (bricks, colours, limits, keys), and the
 README's word list is checked against it; the page is checked with axe in both
 themes, by keyboard alone and at 375 px. The honest limitation: it checks how
-the bricks connect, stud to stud, not physics; it does not know weight, how hard studs grip, or glue, so
-a model that "holds together" here can still tip or sag.
+the bricks connect, stud to stud, not physics; it does not know weight, how
+hard studs grip, or glue, so a model that "holds together" here can still tip
+or sag.
 Live: [brick-by-constraint.hintwise.org](https://brick-by-constraint.hintwise.org).
 See its [README](./brick-by-constraint/README.md).
