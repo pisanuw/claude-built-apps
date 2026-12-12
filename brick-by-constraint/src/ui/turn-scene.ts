@@ -99,7 +99,7 @@ export interface Scene {
   readonly cells: readonly SceneCell[];
 }
 
-/** The scene of a tiling (AC-80 (a), (h)): one box a brick, and the cells with their open faces. */
+/** The scene of a tiling (AC-80 (a), (h)): one box a brick, and the cells that have an open face, with those faces. */
 export function turnScene(bricks: readonly Brick[], dims: Dims, theme: Pick<ThemeColours, 'outline'>): Scene {
   const { w: W, d: D, h: H } = dims;
   const owner = new Int32Array(W * D * H).fill(-1);
@@ -124,7 +124,8 @@ export function turnScene(bricks: readonly Brick[], dims: Dims, theme: Pick<Them
           else if (dir === 'east' || dir === 'west') faces.push({ dir, edges: [true, true, other(x, y - 1, z), other(x, y + 1, z)] });
           else faces.push({ dir, edges: [true, true, other(x - 1, y, z), other(x + 1, y, z)] });
         }
-        cells.push({ x, y, z, box: i, faces });
+        // A cell with no open face paints nothing, so it is left out of the drawing order (R4.1-6).
+        if (faces.length > 0) cells.push({ x, y, z, box: i, faces });
       }
     }
   });

@@ -32,7 +32,10 @@ export const STATES = {
     error: 'This model has floating pieces. Add supports first.',
   },
   improve: {
-    /** "Improving the layout... 40%" is `improvingText`. */
+    /** The results status while it runs, with no number: "Improving the layout... 40%" (`improvingText`) is the words under the bar, which move (R4.1-5). */
+    running: 'Improving the layout...',
+    /** Added to the words under the bar from "Cancel" until the search ends (R4.1-5). */
+    stopping: 'Stopping...',
     error: 'The search could not run. Your layout is unchanged.',
     stopped: 'Stopped early. Kept the best layout found so far.',
     /** Not in the spec's table: the search found nothing better than the layout it was given (D-59). */

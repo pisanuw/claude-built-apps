@@ -39,8 +39,11 @@ export function seenFrom(angle: number): (typeof COMPASS)[number] {
   return COMPASS[Math.floor(a / 45) % 8];
 }
 
-/** The angle kept from 0 to 360, to one decimal. */
-export const normal = (a: number): number => Math.round((((a % 360) + 360) % 360) * 10) / 10;
+/** The angle kept from 0 to 360 (not rounded: the turning adds a small step each frame). */
+export const wrap = (a: number): number => ((a % 360) + 360) % 360;
+
+/** The angle as it is shown, from 0 to 360, to one decimal. */
+export const normal = (a: number): number => (Math.round(wrap(a) * 10) / 10) % 360;
 
 /** Paints the scene with the camera on a canvas of `width` by `height` pixels. */
 export function paintTurn(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera, bg: string, width: number, height: number): void {
@@ -198,7 +201,8 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
       last = null;
       return;
     }
-    if (last !== null && dragging === null) angle = normal(angle + (SPEED * Math.min(250, t - last)) / 1000);
+    // The step is kept whole, not rounded: at 240 or 360 frames a second it is under 0.05 degree (R4.1-2).
+    if (last !== null && dragging === null) angle = wrap(angle + (SPEED * Math.min(250, t - last)) / 1000);
     last = t;
     label();
     draw();
@@ -224,7 +228,7 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
   pause.addEventListener('click', () => setPaused(!isPaused));
 
   const setView = (a: number, tl: number): void => {
-    angle = normal(a);
+    angle = wrap(a);
     tilt = Math.max(0, Math.min(90, tl));
     label();
     draw();
@@ -275,7 +279,7 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
 
   return {
     element,
-    angle: () => angle,
+    angle: () => normal(angle),
     tilt: () => tilt,
     paused: () => isPaused,
     setPaused,

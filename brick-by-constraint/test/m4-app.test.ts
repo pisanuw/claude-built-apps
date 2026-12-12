@@ -23,7 +23,7 @@ import { changeText, improvingText, STATES } from '../src/ui/states';
 import * as turnModule from '../src/ui/turn-view';
 import type { FromWorker, ToWorker } from '../src/worker/protocol';
 import { createRunner } from '../src/worker/runner';
-import { brick, modelOf as modelFromRows } from './helpers';
+import { brick, modelOf as modelFromRows, rng } from './helpers';
 
 /** A context that records what is drawn (the layer view's seam lines, the turning view's paint). */
 const calls = new Map<HTMLCanvasElement, { op: string; style?: string; width?: number }[]>();
@@ -233,6 +233,8 @@ describe('AC-49: "Improve the layout" runs in a Web Worker', () => {
     expect(bar.getAttribute('aria-valuenow')).toBe('25');
     expect(text('.improve-text')).toBe(improvingText(25));
     expect(text('.improve-text')).toBe('Improving the layout... 25%');
+    // The results status (the live region) has no number, which would stand still there (R4.1-5).
+    expect(text('#results-status')).toBe('Improving the layout...');
     expect(button('Improve the layout').disabled).toBe(true);
     expect(button('Cancel').hidden).toBe(false);
     await w.next();
@@ -256,6 +258,10 @@ describe('AC-49: "Improve the layout" runs in a Web Worker', () => {
     button('Cancel').focus();
     button('Cancel').click();
     expect(w.sent.map((m) => m.type)).toEqual(['start', 'cancel']);
+    expect(text('.improve-text')).toBe('Improving the layout... 12% Stopping...');
+    // The worker reads the cancel only after its next run of moves: the progress it sends first keeps "Stopping..." (R4.1-5).
+    w.onmessage?.({ data: { type: 'progress', done: 2000, total: 8000 } } as MessageEvent<FromWorker>);
+    expect(text('.improve-text')).toBe('Improving the layout... 25% Stopping...');
     await w.next();
     await w.done;
     await flush();
@@ -275,12 +281,23 @@ describe('AC-49: "Improve the layout" runs in a Web Worker', () => {
     const s = workers[0].sent[0];
     expect(s.type === 'start' && s.seed).toBe(2);
     expect((document.getElementById('improve-seed') as HTMLInputElement).value).toBe('2');
-    // A seed box holding something else runs with 1.
-    (document.getElementById('improve-seed') as HTMLInputElement).value = '-4';
+    // A seed box holding something else runs with 1, and says so: an empty box or spaces too, not 0 (R4.1-4).
+    const seedBox = document.getElementById('improve-seed') as HTMLInputElement;
+    for (const [value, k] of [['-4', 1], ['', 2], ['  ', 3]] as const) {
+      seedBox.value = value;
+      button('Improve the layout').click();
+      await workers[k].done;
+      await flush();
+      const s2 = workers[k].sent[0];
+      expect(s2.type === 'start' && s2.seed).toBe(1);
+      expect(seedBox.value).toBe('1');
+    }
+    // 0 is a seed of its own.
+    seedBox.value = '0';
     button('Improve the layout').click();
-    await workers[1].done;
-    const s2 = workers[1].sent[0];
-    expect(s2.type === 'start' && s2.seed).toBe(1);
+    await workers[4].done;
+    const s3 = workers[4].sent[0];
+    expect(s3.type === 'start' && s3.seed).toBe(0);
   });
 
   it('a change to the model while it runs ends the worker and drops its result: typing, a pick, Undo, "Start over"', async () => {
@@ -313,10 +330,16 @@ describe('AC-49: "Improve the layout" runs in a Web Worker', () => {
   it('leaving the page ends the worker', () => {
     hold = true;
     mount();
-    sampleButton('Arch').click();
+    // The wall of AC-48: 2,000 moves, so the held worker is still running after its first 1,000 (R4.1-3).
+    keepDraft(WALL_TEXT, WALL_BRICKS);
+    root.replaceChildren();
+    const app = mount();
     button('Improve the layout').click();
+    expect(workers[0].terminated).toBe(false);
+    expect(app.improving()).toBe(true);
     window.dispatchEvent(new Event('pagehide'));
     expect(workers[0].terminated).toBe(true);
+    expect(app.improving()).toBe(false);
   });
 
   it('an error in the worker, a worker that cannot start, or a result that is not a tiling: "The search could not run. Your layout is unchanged."', async () => {
@@ -661,6 +684,56 @@ describe('AC-80 on the page: the turning view in the "3D" tab', () => {
     tab('Layers').click();
     tab('3D').click();
     expect(app.turnView()).not.toBeNull();
+  });
+
+  it('(b) while another tab is open it asks for no frame and does not turn; back on "3D" it turns again (R4.1-3)', async () => {
+    const clock = frames();
+    // The page's own view, on a frame clock the test owns, turning (not reduced motion).
+    const mod: TurnViewModule = { ...turnModule, mountTurnView: (b, d, o) => turnModule.mountTurnView(b, d, { ...o, reducedMotion: () => false, requestFrame: clock.request, cancelFrame: clock.cancel }) };
+    const app = mount({ loadTurnView: async () => mod });
+    sampleButton('Arch').click();
+    tab('3D').click();
+    await app.settled();
+    const canvas = document.querySelector('.turn-canvas') as HTMLCanvasElement;
+    expect(clock.pending()).toBe(1);
+    for (const t of [1000, 1250, 1500]) clock.run(t);
+    expect(canvas.dataset.angle).toBe('6');
+    tab('Layers').click();
+    expect(clock.pending()).toBe(0);
+    for (const t of [1750, 2000, 2250]) clock.run(t);
+    expect(canvas.dataset.angle).toBe('6');
+    tab('3D').click();
+    expect(clock.pending()).toBe(1);
+    for (const t of [3000, 3250, 3500]) clock.run(t);
+    expect(canvas.dataset.angle).toBe('12');
+  });
+
+  it('(b) about 12 degrees a second whatever the screen draws: 60, 144, 165, 240 and 360 frames a second, steady or uneven (R4.1-2)', () => {
+    for (const hz of [60, 144, 165, 240, 360]) {
+      for (const uneven of [false, true]) {
+        const clock = frames();
+        const v = turnModule.mountTurnView(tileGreedy(modelOf('Arch')), modelOf('Arch'), { maxWidth: 400, reducedMotion: () => false, requestFrame: clock.request, cancelFrame: clock.cancel });
+        const r = rng(hz);
+        let t = 1000;
+        // 5 seconds of frames, each within 15% of 1 / hz when uneven.
+        while (t < 6000) {
+          clock.run(t);
+          t += (1000 / hz) * (uneven ? 0.85 + 0.3 * r() : 1);
+        }
+        clock.run(6000);
+        expect(Math.abs(v.angle() - 60), `${hz} Hz${uneven ? ', uneven' : ''}: ${v.angle()} degrees in 5 seconds`).toBeLessThanOrEqual(0.2);
+        v.destroy();
+      }
+    }
+  });
+
+  it('(b) a frame counts at most 250 ms, so the view does not jump after the page was busy', () => {
+    const clock = frames();
+    const v = turnModule.mountTurnView(tileGreedy(modelOf('Arch')), modelOf('Arch'), { maxWidth: 400, reducedMotion: () => false, requestFrame: clock.request, cancelFrame: clock.cancel });
+    clock.run(1000);
+    clock.run(11_000);
+    expect(v.angle()).toBe(3);
+    v.destroy();
   });
 
   it('with no bricks the tab says "No bricks yet. Press Make bricks."', () => {

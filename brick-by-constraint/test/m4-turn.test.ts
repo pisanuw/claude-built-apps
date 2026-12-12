@@ -51,6 +51,16 @@ describe('AC-80 (a): the scene has one box a brick, with its position, size and 
     expect(cell(0, 2, 1).faces.find((f) => f.dir === 'east')!.edges).toEqual([true, true, false, false]);
   });
 
+  it('a cell with no open face is left out: a solid cube 3 x 3 x 3 has 26 cells in the scene, not its hidden centre (R4.1-6)', () => {
+    const bricks: Brick[] = [];
+    for (let z = 0; z < 3; z += 1) for (let y = 0; y < 3; y += 1) for (let x = 0; x < 3; x += 1) bricks.push(brick(x, y, z, 1, 1, 5));
+    const scene = turnScene(bricks, { w: 3, d: 3, h: 3 }, themes().light);
+    expect(scene.boxes).toHaveLength(27);
+    expect(scene.cells).toHaveLength(26);
+    expect(scene.cells.some((c) => c.x === 1 && c.y === 1 && c.z === 1)).toBe(false);
+    expect(scene.cells.every((c) => c.faces.length > 0)).toBe(true);
+  });
+
   it('an empty tiling has no boxes and no cells', () => {
     const scene = turnScene([], { w: 1, d: 1, h: 1 }, themes().light);
     expect(scene.boxes).toEqual([]);

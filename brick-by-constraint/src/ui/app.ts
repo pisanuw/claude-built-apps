@@ -273,6 +273,8 @@ interface Running {
   readonly bricks: Brick[];
   readonly seed: number;
   readonly effort: Effort;
+  /** "Cancel" was pressed: the words under the bar say "Stopping..." until it ends. */
+  stopping: boolean;
 }
 
 /** Each brick's flag for the views (AC-36), by its index. */
@@ -858,7 +860,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     const pct = total > 0 ? Math.floor((100 * done) / total) : 0;
     progress.setAttribute('aria-valuenow', String(pct));
     bar.style.width = `${pct}%`;
-    progressText.textContent = improvingText(pct);
+    progressText.textContent = running?.stopping ? `${improvingText(pct)} ${STATES.improve.stopping}` : improvingText(pct);
   };
 
   /** Ends a running search, if any: its worker is ended and its result will be dropped. */
@@ -882,9 +884,10 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     resultsStatus.textContent = STATES.improve.error;
   };
 
-  /** The seed box as a whole number from 0 to MAX_SEED (1 when it holds anything else). */
+  /** The seed box as a whole number from 0 to MAX_SEED (1 when it holds anything else, an empty box too). */
   const readSeed = (): number => {
-    const n = Math.floor(Number(seedInput.value));
+    const raw = seedInput.value.trim();
+    const n = raw === '' ? Number.NaN : Math.floor(Number(raw));
     const seed = Number.isSafeInteger(n) && n >= 0 && n <= MAX_SEED ? n : 1;
     seedInput.value = String(seed);
     return seed;
@@ -901,11 +904,11 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       resultsStatus.textContent = STATES.improve.error;
       return;
     }
-    const r: Running = { worker, model: s.model, bricks: s.bricks, seed, effort };
+    const r: Running = { worker, model: s.model, bricks: s.bricks, seed, effort, stopping: false };
     running = r;
     showRunning(true);
     setProgress(0, 1);
-    resultsStatus.textContent = improvingText(0);
+    resultsStatus.textContent = STATES.improve.running;
     worker.onmessage = (e) => onWorker(r, e.data);
     worker.onerror = () => searchFailed(r);
     try {
@@ -955,7 +958,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   });
   cancelButton.addEventListener('click', () => {
     if (!running) return;
-    progressText.textContent = `${progressText.textContent ?? ''} Stopping...`;
+    running.stopping = true;
+    progressText.textContent = `${improvingText(Number(progress.getAttribute('aria-valuenow') ?? 0))} ${STATES.improve.stopping}`;
     try {
       running.worker.postMessage({ type: 'cancel' });
     } catch {
