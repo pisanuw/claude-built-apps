@@ -12,9 +12,10 @@
  */
 import { kindOfBrick, type Brick } from '../core/tiling';
 import { colour } from '../core/palette';
+import { metrics, stackedSeamEdges } from '../core/metrics';
 import { formatCount } from '../core/model';
 import type { Step } from '../core/steps';
-import { edgeColour, FLAG_RED, mix, type ThemeColours } from './contrast';
+import { edgeColour, FLAG_RED, INK_DARK, INK_LIGHT, mix, type ThemeColours } from './contrast';
 import { el } from './dom';
 import { STATES } from './states';
 
@@ -68,6 +69,16 @@ export interface DrawList {
   readonly below: readonly Rect[];
   /** The layer's own bricks, drawn over the layer below. */
   readonly bricks: readonly BrickItem[];
+  /** With "Show stacked seams" on (AC-52): the layer's edges that are seams here and in the layer above, in cell units on the screen. */
+  readonly stacked: readonly Segment[];
+}
+
+/** A line in cell units on the screen. */
+export interface Segment {
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
 }
 
 /** The light tokens, for a draw list made without a theme (tests; the page always passes its own). */
@@ -108,6 +119,16 @@ export interface LayerListOptions {
   readonly theme?: ThemeColours;
   /** Each brick's flag, by its index in the list given (AC-36). */
   readonly flags?: readonly (Flag | null)[];
+  /** "Show stacked seams" (AC-52). */
+  readonly seams?: boolean;
+}
+
+/** The stacked seams of a layer as lines on the screen: an east edge is upright at x + 1, a north edge level at the top of its row. */
+export function seamSegments(bricks: readonly Brick[], dims: Dims, layer: number): Segment[] {
+  return stackedSeamEdges(bricks, layer).map((e) => {
+    const row = dims.d - 1 - e.y;
+    return e.side === 'east' ? { x1: e.x + 1, y1: row, x2: e.x + 1, y2: row + 1 } : { x1: e.x, y1: row, x2: e.x + 1, y2: row };
+  });
 }
 
 /** Cell (x, y) of the model is drawn at row D - 1 - y: the north row at the top. */
@@ -119,7 +140,7 @@ export function layerDrawList(bricks: readonly Brick[], dims: Dims, layer: numbe
     if (b.z === layer - 1) belowCells(b, dims, below);
     else if (b.z === layer) items.push(item(b, dims, theme, opts.flags?.[i] ?? null, 'normal', null));
   });
-  return { width: dims.w, height: dims.d, layer, below, bricks: items };
+  return { width: dims.w, height: dims.d, layer, below, bricks: items, stacked: opts.seams ? seamSegments(bricks, dims, layer) : [] };
 }
 
 /**
@@ -140,7 +161,7 @@ export function stepDrawList(steps: readonly Step[], index: number, dims: Dims, 
     }
   }
   step.bricks.forEach((b, n) => items.push(item(b, dims, theme, null, 'new', n + 1)));
-  return { width: dims.w, height: dims.d, layer, below, bricks: items };
+  return { width: dims.w, height: dims.d, layer, below, bricks: items, stacked: [] };
 }
 
 export const TOKENS = { canvas: '--canvas-bg', outline: '--brick-outline', below: '--layer-below' } as const;
@@ -176,6 +197,14 @@ export function hatch(ctx: CanvasRenderingContext2D, x: number, y: number, w: nu
   }
   ctx.restore();
 }
+
+/**
+ * A stacked seam's line (AC-52): two-tone, a wide dark line with a light
+ * core, so it shows on bricks of any colour (one of the two inks reaches
+ * 4.3:1 against any fill, D-40) and differs from an ordinary seam (two thin
+ * outlines in one colour).
+ */
+export const SEAM_LINE = { outer: 6, inner: 2, outerInk: INK_DARK, innerInk: INK_LIGHT } as const;
 
 /** The canvas calls for a draw list; `cell` is the size of a cell in pixels and `pad` the margin. */
 export function paint(ctx: CanvasRenderingContext2D, list: DrawList, colours: ThemeColours, cell: number, pad: number): void {
@@ -221,6 +250,21 @@ export function paint(ctx: CanvasRenderingContext2D, list: DrawList, colours: Th
       ctx.fillText(String(b.number), x + w / 2, y + h / 2);
     }
   }
+  for (const [width, ink] of [
+    [SEAM_LINE.outer, SEAM_LINE.outerInk],
+    [SEAM_LINE.inner, SEAM_LINE.innerInk],
+  ] as const) {
+    ctx.lineWidth = width;
+    ctx.strokeStyle = ink;
+    ctx.lineCap = 'butt';
+    for (const seg of list.stacked) {
+      ctx.beginPath();
+      ctx.moveTo(px(seg.x1), px(seg.y1));
+      ctx.lineTo(px(seg.x2), px(seg.y2));
+      ctx.stroke();
+    }
+  }
+  ctx.lineWidth = 1;
 }
 
 export interface LayerViewOptions {
@@ -228,6 +272,16 @@ export interface LayerViewOptions {
   readonly maxWidth?: number;
   /** Each brick's flag, by its index (AC-36). */
   readonly flags?: readonly (Flag | null)[];
+  /** "Show stacked seams" at first, and where its changes go, so the page keeps it from one result to the next (AC-52). */
+  readonly seams?: boolean;
+  readonly onSeams?: (on: boolean) => void;
+}
+
+export const SHOW_SEAMS = 'Show stacked seams';
+
+/** "37 stacked seams in this layer, 112 in all" (AC-52). */
+export function seamLine(inLayer: number, all: number): string {
+  return `${formatCount(inLayer)} stacked ${inLayer === 1 ? 'seam' : 'seams'} in this layer, ${formatCount(all)} in all`;
 }
 
 export interface LayerView {
@@ -262,8 +316,13 @@ export function mountLayerView(bricks: readonly Brick[], dims: Dims, opts: Layer
   const slider = el('input', { type: 'range', id: `${id}-slider`, min: 1, max: dims.h, step: 1, value: 1 });
   const sliderLabel = el('label', { for: `${id}-slider`, text: 'Layer' });
   const failed = el('p', { class: 'canvas-error', hidden: true, text: STATES.canvas.error });
+  const seamsBox = el('input', { type: 'checkbox', id: `${id}-seams`, class: 'seams-toggle' });
+  seamsBox.checked = opts.seams ?? false;
+  const seamsText = el('p', { id: `${id}-seams-line`, class: 'seam-line', hidden: true });
   const controls = el('div', { class: 'layer-controls' }, down, sliderLabel, slider, up);
-  const element = el('div', { class: 'layer-view' }, canvas, failed, line, controls);
+  const seamsControl = el('p', { class: 'check seams-control' }, seamsBox, el('label', { for: `${id}-seams`, text: SHOW_SEAMS }));
+  const element = el('div', { class: 'layer-view' }, canvas, failed, line, seamsText, controls, seamsControl);
+  const allStacked = metrics(bricks).alignedSeams;
   let current = 0;
   const counts = new Array<number>(dims.h).fill(0);
   for (const b of bricks) counts[b.z] += 1;
@@ -286,8 +345,20 @@ export function mountLayerView(bricks: readonly Brick[], dims: Dims, opts: Layer
     }
     failed.hidden = true;
     const theme = readThemeColours(doc);
-    paint(ctx, layerDrawList(bricks, dims, current, { theme, flags: opts.flags }), theme, cell, pad);
+    const list = layerDrawList(bricks, dims, current, { theme, flags: opts.flags, seams: seamsBox.checked });
+    paint(ctx, list, theme, cell, pad);
   };
+
+  const showSeams = (): void => {
+    seamsText.hidden = !seamsBox.checked;
+    seamsText.textContent = seamsBox.checked ? seamLine(stackedSeamEdges(bricks, current).length, allStacked) : '';
+    canvas.setAttribute('aria-describedby', seamsBox.checked ? `${id}-line ${id}-seams-line` : `${id}-line`);
+  };
+  seamsBox.addEventListener('change', () => {
+    showSeams();
+    draw();
+    opts.onSeams?.(seamsBox.checked);
+  });
 
   const show = (layer: number): void => {
     current = Math.max(0, Math.min(dims.h - 1, layer));
@@ -296,6 +367,7 @@ export function mountLayerView(bricks: readonly Brick[], dims: Dims, opts: Layer
     up.disabled = current === dims.h - 1;
     line.textContent = layerLine(current, dims.h, counts[current]);
     canvas.setAttribute('aria-label', `Layer ${current + 1} of ${dims.h}, seen from above with north at the top`);
+    showSeams();
     draw();
   };
 

@@ -2264,7 +2264,7 @@ jobs:
   brick-by-constraint:
     name: brick-by-constraint
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: brick-by-constraint
@@ -2290,11 +2290,16 @@ jobs:
       - name: Test with coverage
         run: npm run coverage
 
+      # The growth guards (AC-33, AC-51; S3-3), outside coverage.
+      - name: Growth guards
+        run: npm run perf
+
       - name: Build
         run: npm run build
 
-      - name: Install Playwright's Chromium
-        run: npx playwright install --with-deps chromium
+      # Firefox and WebKit run AC-47's same-result step (e2e/engines.spec.ts); CI=true turns their projects on.
+      - name: Install Playwright's Chromium, Firefox and WebKit
+        run: npx playwright install --with-deps chromium firefox webkit
 
       - name: Playwright walkthrough
         run: npm run e2e

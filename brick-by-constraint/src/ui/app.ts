@@ -1,11 +1,12 @@
 /**
- * The page (milestones 1 to 3): "Start from" the samples, a `.vox` file, a
+ * The page (milestones 1 to 4): "Start from" the samples, a `.vox` file, a
  * picture or the draw editor; the layer text box; "Make bricks"; Undo, Redo
  * and "Start over"; and the result: the brick count and the verdict, the
- * summary card, the tabs "Layers", "3D", "Steps" and "Parts", the flagged
- * bricks, "Add supports" when something floats, and the two downloads. No
- * sign-in is needed; the sign-in controls sit at the right of the top bar
- * after the theme switch.
+ * summary card, "Improve the layout" (its search in a Web Worker), the tabs
+ * "Layers", "3D" (the isometric view and the turning view), "Steps" and
+ * "Parts", the flagged bricks, "Add supports" when something floats, and the
+ * two downloads. No sign-in is needed; the sign-in controls sit at the right
+ * of the top bar after the theme switch.
  *
  * The page holds one state (SPEC section 4, "The page's pair"): the model and
  * its tiling (or none), the saved row it was opened from (milestone 5; none
@@ -18,9 +19,11 @@
  * sample and its own tiling, made at once (AC-81). A "Make bricks" or a file
  * still on its way when the state changes is dropped.
  */
+import { EFFORTS, ENGINE_VERSION, type Effort } from '../core/improve';
 import { limitMessage, parseLayerText, serializeLayerText, type ParseError } from '../core/layer-text';
 import { LIMITS } from '../core/limits';
 import { toLDraw, safeFileName } from '../core/ldraw';
+import { metrics } from '../core/metrics';
 import { emptyModel, filledCount, formatCount, sizeText, type Model } from '../core/model';
 import { partsCsv, partsList, partsTotal } from '../core/parts';
 import { PALETTE } from '../core/palette';
@@ -31,15 +34,20 @@ import { addSupports, supportsText } from '../core/supports';
 import { brickText, readBrickText, tileGreedy, validateTiling, type Brick } from '../core/tiling';
 import { parseVox } from '../core/vox';
 import { SAMPLES, type Sample } from '../samples';
+import type { FromWorker, ToWorker } from '../worker/protocol';
 import { el } from './dom';
 import { DraftStore, type Draft } from './draft';
 import { DRAW_SIZE, mountEditor, resizeModel } from './editor';
 import { History } from './history';
 import { mountIsoView, type IsoViewHandle } from './iso';
 import { mountLayerView, type Flag, type LayerView } from './layer-view';
-import { CHECK, flagText, madeText, NOTHING_TO_COPY, pickedText, STATES } from './states';
+import { changeText, CHECK, flagText, improvingText, madeText, NOTHING_TO_COPY, pickedText, STATES } from './states';
 import { mountStepsView, type StepsView } from './steps-view';
 import { mountTabs } from './tabs';
+import type { TurnViewHandle } from './turn-view';
+
+/** The turning 3D view's module, a chunk of its own loaded on demand (AC-80 (f)). */
+export type TurnViewModule = typeof import('./turn-view');
 
 export const APP_NAME = 'Brick by Constraint';
 export const PROMISE =
@@ -60,12 +68,49 @@ export const DRAW = 'Draw';
 export const NOT_A_FILE = 'This file is not a .vox file, a PNG or a JPEG.';
 export const COPIED = 'Copied the layer text.';
 export const COPY_FAILED = 'Could not copy. The layer text box holds the same text: select it and copy it.';
+export const IMPROVE = 'Improve the layout';
+export const TRY_ANOTHER = 'Try another layout';
+export const CANCEL = 'Cancel';
+/** What the search does, with the score's weights from limits.json (AC-45). */
+export const IMPROVE_HINT = `The search tries other bricks for the same shape. It never adds a floating, hung or weak brick or a piece. Then it lowers a score of ${LIMITS.wCount} for each brick and ${LIMITS.wSeam} for each stacked seam, so it may add a brick to take away ${Math.floor(LIMITS.wCount / LIMITS.wSeam) + 1} stacked seams.`;
+export const EFFORT_LABELS: Record<Effort, string> = { quick: 'Quick', normal: 'Normal', thorough: 'Thorough' };
+/** The largest seed: the generator takes 32 bits. */
+export const MAX_SEED = 4294967295;
 /** The name of a model typed or drawn from scratch. */
 export const DEFAULT_NAME = 'Model';
 /** A model name is at most 60 characters (AC-20). */
 export const MAX_NAME = 60;
 
 export type Source = 'sample' | 'vox' | 'picture' | 'drawn';
+
+/** A layout's settings (AC-54): empty for the greedy tiling; seed, effort and engine version for an improved one. */
+export type Settings = Readonly<Record<string, string | number>>;
+
+/** The settings of a draft or a saved row, kept only when they are an improved layout's (seed, effort, engine). */
+export function readSettings(x: unknown): Settings {
+  if (typeof x !== 'object' || x === null) return {};
+  const o = x as Record<string, unknown>;
+  const seed = o.seed;
+  const effort = o.effort;
+  const engine = o.engine;
+  if (typeof seed !== 'number' || !Number.isSafeInteger(seed) || seed < 0 || seed > MAX_SEED) return {};
+  if (typeof effort !== 'string' || !(EFFORTS as readonly string[]).includes(effort)) return {};
+  if (typeof engine !== 'number' || !Number.isSafeInteger(engine)) return {};
+  return { seed, effort, engine };
+}
+
+/** The search's worker as the page uses it: a `Worker`, or a fake in tests. */
+export interface WorkerLike {
+  postMessage(m: ToWorker): void;
+  terminate(): void;
+  onmessage: ((e: MessageEvent<FromWorker>) => void) | null;
+  onerror: ((e: unknown) => void) | null;
+}
+
+/** The search's module worker (src/worker/), a file of its own on the same origin. */
+export function startWorker(): WorkerLike {
+  return new Worker(new URL('../worker/improve.worker.ts', import.meta.url), { type: 'module' }) as unknown as WorkerLike;
+}
 
 /** Words the results' status from the verdict of the bricks shown (none without bricks). */
 type Say = (verdict: string | undefined) => string;
@@ -93,6 +138,8 @@ export interface PageState {
   readonly lineage: number;
   readonly notes: readonly string[];
   readonly picture: PictureSource | null;
+  /** The tiling's settings: an improved layout's seed, effort and engine version, else empty. */
+  readonly settings: Settings;
 }
 
 /** A file as the page reads it: a `File`, or `{ name, size, arrayBuffer }` in tests. */
@@ -127,6 +174,10 @@ export interface AppOptions {
   readonly reducedMotion?: () => boolean;
   /** Counts an event (AC-62); default `window.hintwise?.track`, which the deploy adds. */
   readonly track?: (name: string, props: Record<string, string>) => void;
+  /** Starts the search's Web Worker (AC-49); default the module worker in src/worker/. Tests pass a fake. */
+  readonly createWorker?: () => WorkerLike;
+  /** Loads the turning 3D view (AC-80 (f)); default a dynamic import, which Vite makes a chunk of its own. */
+  readonly loadTurnView?: () => Promise<TurnViewModule>;
 }
 
 export interface AppHandle {
@@ -136,8 +187,12 @@ export interface AppHandle {
   page(): PageState;
   /** How many changes Undo and Redo can go through (tests). */
   history(): { undo: number; redo: number };
-  /** Resolves when the last "Make bricks" or file has finished (tests). */
+  /** Resolves when the last "Make bricks", file or turning view load has finished (tests). */
   settled(): Promise<void>;
+  /** The turning 3D view, once its tab has been opened for the bricks shown (tests). */
+  turnView(): TurnViewHandle | null;
+  /** True while "Improve the layout" runs (tests). */
+  improving(): boolean;
 }
 
 /** Saves text as a file through a temporary link. */
@@ -190,7 +245,7 @@ export const isTextField = (t: EventTarget | null): boolean => {
   return e.tagName === 'INPUT' && TEXT_INPUTS.includes((e as HTMLInputElement).type);
 };
 
-type ChangeKind = 'type' | 'apply' | 'paint' | 'stroke' | 'resize' | 'pick' | 'file' | 'picture' | 'make' | 'supports';
+type ChangeKind = 'type' | 'apply' | 'paint' | 'stroke' | 'resize' | 'pick' | 'file' | 'picture' | 'make' | 'supports' | 'improve';
 
 /** The result's tabs (SPEC section 4, screen 1). */
 export type TabId = 'layers' | '3d' | 'steps' | 'parts';
@@ -211,6 +266,15 @@ interface Shown {
   step: number;
 }
 
+/** A search the page started: its worker and what it runs on. */
+interface Running {
+  readonly worker: WorkerLike;
+  readonly model: Model;
+  readonly bricks: Brick[];
+  readonly seed: number;
+  readonly effort: Effort;
+}
+
 /** Each brick's flag for the views (AC-36), by its index. */
 export function flagsOf(check: Check): (Flag | null)[] {
   const { status, weak } = check.statuses;
@@ -225,6 +289,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   const drafts = opts.drafts === undefined ? new DraftStore() : opts.drafts;
   const copyText = opts.copyText ?? ((t: string) => navigator.clipboard.writeText(t));
   const reducedMotion = opts.reducedMotion ?? (() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
+  const createWorker = opts.createWorker ?? startWorker;
+  const loadTurnView = opts.loadTurnView ?? (() => import('./turn-view'));
   const track =
     opts.track ??
     ((name: string, props: Record<string, string>) => {
@@ -328,7 +394,32 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   const fallWarning = el('p', { class: 'fall-warning', hidden: true, text: CHECK.falls });
   const downloads = el('p', { class: 'downloads' });
   const downloadsBox = el('div', { class: 'downloads-box', hidden: true }, el('h3', { text: 'Downloads' }), fallWarning, downloads);
-  const result = el('div', { id: 'result', class: 'result', hidden: true }, summary, tabs.list, ...TABS.map((t) => tabs.panels[t.id]), checks, downloadsBox);
+  // "Improve the layout" (AC-49, AC-50): the effort, the seed, the buttons, the progress and the card of what changed.
+  const effortSelect = el('select', { id: 'improve-effort' });
+  for (const e of EFFORTS) effortSelect.append(el('option', { value: e, text: EFFORT_LABELS[e] }));
+  effortSelect.value = 'normal';
+  const seedInput = el('input', { type: 'number', id: 'improve-seed', min: 0, max: MAX_SEED, step: 1, value: 1, inputmode: 'numeric' });
+  const improveButton = el('button', { type: 'button', id: 'improve', text: IMPROVE });
+  const tryAnother = el('button', { type: 'button', id: 'try-another', text: TRY_ANOTHER });
+  const cancelButton = el('button', { type: 'button', id: 'improve-cancel', text: CANCEL, hidden: true });
+  const bar = el('div', { class: 'improve-bar' });
+  const progress = el('div', { class: 'improve-progress', role: 'progressbar', 'aria-label': 'Search progress', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0 }, bar);
+  const progressText = el('p', { class: 'improve-text' });
+  const progressBox = el('div', { class: 'improve-running', hidden: true }, progress, progressText);
+  const improveCard = el('p', { class: 'improve-result', hidden: true });
+  const improveBox = el(
+    'section',
+    { class: 'improve', 'aria-labelledby': 'improve-heading', hidden: true },
+    el('h3', { id: 'improve-heading', text: 'A better layout' }),
+    el('p', { class: 'hint', text: IMPROVE_HINT }),
+    el('p', { class: 'improve-controls' }, el('label', { for: 'improve-effort', text: 'Effort' }), effortSelect, el('label', { for: 'improve-seed', text: 'Seed' }), seedInput),
+    el('p', { class: 'actions' }, improveButton, tryAnother, cancelButton),
+    progressBox,
+    improveCard,
+  );
+  // The turning 3D view goes under the isometric view in the "3D" tab, loaded when the tab opens (AC-80, D-57).
+  const turnSlot = el('div', { class: 'turn-slot' });
+  const result = el('div', { id: 'result', class: 'result', hidden: true }, summary, improveBox, tabs.list, ...TABS.map((t) => tabs.panels[t.id]), checks, downloadsBox);
   const results = el('section', { class: 'results', 'aria-labelledby': 'results-heading' }, resultsHeading, resultsStatus, result);
 
   const main = el('main', {}, el('p', { class: 'promise', text: PROMISE }), el('div', { class: 'workspace' }, el('div', { class: 'side' }, start, editor), results));
@@ -337,7 +428,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
 
   // ---- The state.
   let lineages = 0;
-  const blank = (): PageState => ({ text: '', model: null, bricks: null, name: DEFAULT_NAME, source: 'drawn', sampleId: null, row: null, lineage: (lineages += 1), notes: [], picture: null });
+  const blank = (): PageState => ({ text: '', model: null, bricks: null, name: DEFAULT_NAME, source: 'drawn', sampleId: null, row: null, lineage: (lineages += 1), notes: [], picture: null, settings: {} });
   let current: PageState = blank();
   const history = new History<PageState>(LIMITS.maxHistory);
   let lastKind: ChangeKind | 'restore' | null = null;
@@ -349,10 +440,18 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   let view: LayerView | null = null;
   let iso: IsoViewHandle | null = null;
   let stepsView: StepsView | null = null;
+  let turn: TurnViewHandle | null = null;
+  let turnModule: Promise<TurnViewModule> | null = null;
+  /** "Show stacked seams", kept from one result to the next (AC-52). */
+  let seamsOn = false;
   let shown: Shown | null = null;
   let pending: Promise<void> = Promise.resolve();
   /** The file being read: a file is used only while it is still the newest one chosen (R2.1-2). */
   let fileSeq = 0;
+  /** The search running, if any (AC-49). */
+  let running: Running | null = null;
+  /** The last improved layout and its card's words; the card shows while that layout is shown (AC-50). */
+  let improved: { bricks: Brick[]; text: string } | null = null;
 
   const sampleOf = (id: string | null): Sample | undefined => SAMPLES.find((s) => s.id === id);
 
@@ -366,9 +465,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     view?.destroy();
     iso?.destroy();
     stepsView?.destroy();
+    turn?.destroy();
     view = null;
     iso = null;
     stepsView = null;
+    turn = null;
+    turnSlot.replaceChildren();
     shown = null;
     emptyPanels();
     summary.hidden = true;
@@ -412,7 +514,30 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       tabs.panels.steps.replaceChildren();
     }
     if (id === 'layers') view?.redraw();
-    if (id === '3d') iso?.redraw();
+    if (id === '3d') {
+      iso?.redraw();
+      if (turn) turn.setVisible(true);
+      else showTurn();
+    } else turn?.setVisible(false);
+  }
+
+  /** The turning view for the bricks shown, loaded on demand (AC-80 (f)); a failed load says the canvas sentence. */
+  function showTurn(): void {
+    const at = shown;
+    if (!at || turn) return;
+    turnModule ??= loadTurnView();
+    pending = turnModule.then(
+      (mod) => {
+        if (shown !== at || turn) return;
+        turn = mod.mountTurnView(at.bricks, at.model, { reducedMotion });
+        turnSlot.replaceChildren(turn.element);
+        turn.setVisible(tabs.selected() === '3d');
+      },
+      () => {
+        turnModule = null;
+        if (shown === at) turnSlot.replaceChildren(el('p', { class: 'canvas-error', text: STATES.canvas.error }));
+      },
+    );
   }
 
   /** "Show" on a flagged brick: the layer view moves to its layer and takes the focus (AC-36). */
@@ -475,7 +600,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     const flags = flagsOf(check);
     shown = { model: m, bricks: list, check, steps: buildSteps(list), step: 0 };
     const rows = partsList(list);
-    view = mountLayerView(list, m, { flags });
+    view = mountLayerView(list, m, { flags, seams: seamsOn, onSeams: (on) => (seamsOn = on) });
     iso = mountIsoView(list, m, { flags });
     const table = el(
       'table',
@@ -507,7 +632,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     ldraw.addEventListener('click', () => download(`${fileBase}.ldr`, 'application/octet-stream', toLDraw(list, name)));
     csv.addEventListener('click', () => download(`${fileBase}-parts.csv`, 'text/csv', partsCsv(rows)));
     tabs.panels.layers.replaceChildren(view.element);
-    tabs.panels['3d'].replaceChildren(iso.element);
+    tabs.panels['3d'].replaceChildren(iso.element, el('h3', { class: 'turn-heading', text: 'Turning view' }), turnSlot);
     tabs.panels.parts.replaceChildren(el('div', { class: 'table-wrap' }, table));
     showSummary(check, list.length);
     showChecks(check);
@@ -517,6 +642,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     view.redraw();
     iso.redraw();
     if (tabs.selected() === 'steps') showSteps();
+    if (tabs.selected() === '3d') showTurn();
   };
 
   const doneText = (s: PageState): string => {
@@ -554,10 +680,13 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     if (s.bricks && s.model) {
       if (s.bricks !== shown?.bricks) showResult(s.model, s.bricks, s.name);
     } else clearResult();
+    improveBox.hidden = !(s.bricks && s.model);
+    improveCard.hidden = !(improved && s.bricks === improved.bricks);
+    improveCard.textContent = improveCard.hidden ? '' : (improved?.text ?? '');
     resultsStatus.textContent = say ? say(shown?.check.verdict) : doneText(s);
   };
 
-  const draftOf = (s: PageState): Draft => ({ text: s.text, bricks: s.bricks ? brickText(s.bricks) : null, settings: {}, name: s.name, source: s.source, sampleId: s.sampleId });
+  const draftOf = (s: PageState): Draft => ({ text: s.text, bricks: s.bricks ? brickText(s.bricks) : null, settings: s.bricks ? s.settings : {}, name: s.name, source: s.source, sampleId: s.sampleId });
   const keepDraft = (): void => {
     if (!drafts) return;
     // A model from an account would be kept under its person's id (milestone 5); every model is the visitor's own until then.
@@ -568,6 +697,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
 
   /** A change: the state before goes into the History (one step for a run of typing or a stroke), then the page is drawn again. */
   const commit = (next: PageState, kind: ChangeKind, o: { fromBox?: boolean; say?: Say } = {}): void => {
+    // Any change ends a running search and drops its result (section 4).
+    stopSearch();
     // A stroke joins only the press that started it (R2.1-1): after a refused press or an Undo mid-drag it is its own step.
     const joins = (kind === 'type' && lastKind === 'type') || (kind === 'stroke' && (lastKind === 'paint' || lastKind === 'stroke'));
     if (!joins) history.record(current);
@@ -592,6 +723,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     text,
     model,
     bricks: null,
+    settings: {},
     sampleId: null,
     notes: [],
     picture: null,
@@ -615,7 +747,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     } else {
       // What the box holds is not a model: the model stays, its bricks go (D-9).
       boxError = errorText(r.error);
-      commit({ ...current, bricks: null, sampleId: null }, kind, { fromBox: true });
+      commit({ ...current, bricks: null, settings: {}, sampleId: null }, kind, { fromBox: true });
     }
   };
   textBox.addEventListener('input', () => readText('type'));
@@ -658,7 +790,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     } catch {
       list = null;
     }
-    const next: PageState = { text: s.text, model: r.model, bricks: list, name: s.name, source: 'sample', sampleId: s.id, row: null, lineage: (lineages += 1), notes: [], picture: null };
+    const next: PageState = { text: s.text, model: r.model, bricks: list, name: s.name, source: 'sample', sampleId: s.id, row: null, lineage: (lineages += 1), notes: [], picture: null, settings: {} };
     commit(next, 'pick', list ? {} : { say: () => STATES.results.error });
     track('model_made', { source: 'sample' });
     bringResultIntoView();
@@ -682,7 +814,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       return;
     }
     const made = list;
-    commit({ ...current, bricks: made }, 'make', { say: (verdict) => madeText(made.length, formatCount, verdict) });
+    // "Make bricks" always starts again from the greedy tiling (AC-53).
+    commit({ ...current, bricks: made, settings: {} }, 'make', { say: (verdict) => madeText(made.length, formatCount, verdict) });
     track('model_made', { source: current.source });
     bringResultIntoView();
   };
@@ -709,6 +842,129 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     bringResultIntoView();
   }
 
+  // ---- "Improve the layout" (AC-49, AC-50, AC-53): the search in a Web Worker.
+  function showRunning(on: boolean): void {
+    const hadFocus = document.activeElement === cancelButton;
+    progressBox.hidden = !on;
+    cancelButton.hidden = !on;
+    improveButton.disabled = on;
+    tryAnother.disabled = on;
+    effortSelect.disabled = on;
+    seedInput.disabled = on;
+    if (!on && hadFocus) improveButton.focus();
+  }
+
+  const setProgress = (done: number, total: number): void => {
+    const pct = total > 0 ? Math.floor((100 * done) / total) : 0;
+    progress.setAttribute('aria-valuenow', String(pct));
+    bar.style.width = `${pct}%`;
+    progressText.textContent = improvingText(pct);
+  };
+
+  /** Ends a running search, if any: its worker is ended and its result will be dropped. */
+  function stopSearch(): void {
+    const r = running;
+    if (!r) return;
+    running = null;
+    r.worker.onmessage = null;
+    r.worker.onerror = null;
+    try {
+      r.worker.terminate();
+    } catch {
+      // Already gone.
+    }
+    showRunning(false);
+  }
+
+  const searchFailed = (r: Running): void => {
+    if (running !== r) return;
+    stopSearch();
+    resultsStatus.textContent = STATES.improve.error;
+  };
+
+  /** The seed box as a whole number from 0 to MAX_SEED (1 when it holds anything else). */
+  const readSeed = (): number => {
+    const n = Math.floor(Number(seedInput.value));
+    const seed = Number.isSafeInteger(n) && n >= 0 && n <= MAX_SEED ? n : 1;
+    seedInput.value = String(seed);
+    return seed;
+  };
+
+  function startImprove(seed: number): void {
+    const s = current;
+    if (!s.model || !s.bricks || running) return;
+    const effort: Effort = (EFFORTS as readonly string[]).includes(effortSelect.value) ? (effortSelect.value as Effort) : 'normal';
+    let worker: WorkerLike;
+    try {
+      worker = createWorker();
+    } catch {
+      resultsStatus.textContent = STATES.improve.error;
+      return;
+    }
+    const r: Running = { worker, model: s.model, bricks: s.bricks, seed, effort };
+    running = r;
+    showRunning(true);
+    setProgress(0, 1);
+    resultsStatus.textContent = improvingText(0);
+    worker.onmessage = (e) => onWorker(r, e.data);
+    worker.onerror = () => searchFailed(r);
+    try {
+      worker.postMessage({ type: 'start', w: s.model.w, d: s.model.d, h: s.model.h, cells: s.model.cells, bricks: brickText(s.bricks), seed, effort });
+    } catch {
+      searchFailed(r);
+    }
+  }
+
+  function onWorker(r: Running, msg: FromWorker): void {
+    if (running !== r) return;
+    if (msg.type === 'progress') {
+      setProgress(msg.done, msg.total);
+      return;
+    }
+    if (msg.type !== 'done') {
+      searchFailed(r);
+      return;
+    }
+    stopSearch();
+    // A change while it ran has ended it already (`commit`, `restore`, "Start over" detach and end the worker), so this is the layout it ran on.
+    const read = readBrickText(msg.bricks, r.model);
+    if (!read.ok) {
+      resultsStatus.textContent = STATES.improve.error;
+      return;
+    }
+    const next = read.bricks;
+    if (brickText(next) === brickText(r.bricks)) {
+      resultsStatus.textContent = msg.stopped ? STATES.improve.stopped : STATES.improve.none;
+      return;
+    }
+    const before = metrics(r.bricks);
+    const after = metrics(next);
+    const card = changeText({ bricks: before.brickCount, seams: before.alignedSeams }, { bricks: after.brickCount, seams: after.alignedSeams, verdict: checkModel(r.model, next).verdict }, formatCount);
+    improved = { bricks: next, text: card };
+    const words = msg.stopped ? `${STATES.improve.stopped} ${card}` : card;
+    commit({ ...current, bricks: next, settings: { seed: r.seed, effort: r.effort, engine: ENGINE_VERSION } }, 'improve', { say: () => words });
+    track('improved', { effort: r.effort });
+  }
+
+  improveButton.addEventListener('click', () => startImprove(readSeed()));
+  tryAnother.addEventListener('click', () => {
+    const was = readSeed();
+    const seed = was >= MAX_SEED ? 0 : was + 1;
+    seedInput.value = String(seed);
+    startImprove(seed);
+  });
+  cancelButton.addEventListener('click', () => {
+    if (!running) return;
+    progressText.textContent = `${progressText.textContent ?? ''} Stopping...`;
+    try {
+      running.worker.postMessage({ type: 'cancel' });
+    } catch {
+      searchFailed(running);
+    }
+  });
+  // Leaving the page ends the worker.
+  window.addEventListener('pagehide', () => stopSearch());
+
   // ---- Files: a .vox file or a picture, chosen or dropped (AC-26).
   const refuse = (sentence: string): void => {
     modelStatus.textContent = `${sentence} ${STATES.workspace.unchanged}`;
@@ -717,7 +973,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
 
   const newModel = (model: Model, name: string, source: Source, notes: readonly string[], picture: PictureSource | null): void => {
     boxError = null;
-    commit({ text: serializeLayerText(model), model, bricks: null, name, source, sampleId: null, row: null, lineage: (lineages += 1), notes, picture }, 'file');
+    commit({ text: serializeLayerText(model), model, bricks: null, name, source, sampleId: null, row: null, lineage: (lineages += 1), notes, picture, settings: {} }, 'file');
   };
 
   const openFile = async (file: FileLike): Promise<void> => {
@@ -795,7 +1051,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       return;
     }
     boxError = null;
-    commit({ ...current, text: serializeLayerText(r.model), model: r.model, bricks: null, sampleId: null, notes: r.notes, picture: next }, 'picture');
+    commit({ ...current, text: serializeLayerText(r.model), model: r.model, bricks: null, settings: {}, sampleId: null, notes: r.notes, picture: next }, 'picture');
   };
   levels.addEventListener('change', pictureChanged);
   pictureColour.addEventListener('change', pictureChanged);
@@ -825,6 +1081,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   // ---- Undo, Redo and "Start over".
   const restore = (s: PageState | null): void => {
     if (!s) return;
+    stopSearch();
     current = s;
     lastKind = 'restore';
     boxError = null;
@@ -854,6 +1111,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   });
   startOverYes.addEventListener('click', () => {
     confirmBox.hidden = true;
+    stopSearch();
     boxError = null;
     // A fresh start on a shared computer: the History goes too, so Undo cannot bring the work back (D-30).
     history.clear();
@@ -892,6 +1150,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
         lineage: (lineages += 1),
         notes: [],
         picture: null,
+        settings: bricks ? readSettings(d.settings) : {},
       };
     }
     if (drafts.blocked()) {
@@ -906,5 +1165,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     page: () => current,
     history: () => history.sizes(),
     settled: () => pending,
+    turnView: () => turn,
+    improving: () => running !== null,
   };
 }

@@ -2,8 +2,8 @@
  * The words of each state (SPEC section 4, "The words of each state"; AC-72
  * reads them from this one file, which the page also uses). Milestones 1 and
  * 2 use the workspace's, the results', the canvas's, the draft's and the
- * saved or kept bricks'; milestone 3 the steps' and the check's; the rest
- * arrive with their screens.
+ * saved or kept bricks'; milestone 3 the steps' and the check's; milestone 4
+ * the search's; the rest arrive with their screens.
  */
 export const STATES = {
   workspace: {
@@ -31,7 +31,24 @@ export const STATES = {
     empty: 'Make bricks first to see the steps.',
     error: 'This model has floating pieces. Add supports first.',
   },
+  improve: {
+    /** "Improving the layout... 40%" is `improvingText`. */
+    error: 'The search could not run. Your layout is unchanged.',
+    stopped: 'Stopped early. Kept the best layout found so far.',
+    /** Not in the spec's table: the search found nothing better than the layout it was given (D-59). */
+    none: 'No better layout was found. Your layout is unchanged.',
+  },
 } as const;
+
+/** "Improving the layout... 40%" (AC-49). */
+export function improvingText(percent: number): string {
+  return `Improving the layout... ${percent}%`;
+}
+
+/** "Bricks 148 to 131. Stacked seams 37 to 12. Verdict: Holds together." (AC-50). */
+export function changeText(before: { bricks: number; seams: number }, after: { bricks: number; seams: number; verdict: string }, fmt: (n: number) => string): string {
+  return `Bricks ${fmt(before.bricks)} to ${fmt(after.bricks)}. Stacked seams ${fmt(before.seams)} to ${fmt(after.seams)}. Verdict: ${after.verdict}.`;
+}
 
 /** The check's words (AC-36, AC-42, AC-44). */
 export const CHECK = {
