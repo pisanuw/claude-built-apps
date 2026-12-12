@@ -22,6 +22,7 @@ import { edgeColour, FLAG_RED, shade, SIDE_SHADE, type ThemeColours } from './co
 import { el } from './dom';
 import { STATES } from './states';
 import { HATCH, LIGHT_THEME, readThemeColours, type Dims, type Flag } from './layer-view';
+import { isKey } from './keys';
 
 export { shade } from './contrast';
 
@@ -371,7 +372,12 @@ export function isoBounds(cells: readonly IsoCell[]): { x0: number; y0: number; 
  */
 const DOT_FLOOR = { topX: 3, topY: 1.8, side: 2 } as const;
 
-export function paintIso(ctx: CanvasRenderingContext2D, cells: readonly IsoCell[], colours: Colours, cell: number, pad: number, bounds?: { x0: number; y0: number }): void {
+/**
+ * `shrink` is how many canvas pixels make one pixel on the screen (1 when the canvas is shown at its own size). On a
+ * phone a wide model's canvas is wider than the screen and CSS scales it down, so the dots' floors are counted in
+ * screen pixels, multiplied by it (R3.F-1).
+ */
+export function paintIso(ctx: CanvasRenderingContext2D, cells: readonly IsoCell[], colours: Colours, cell: number, pad: number, bounds?: { x0: number; y0: number }, shrink = 1): void {
   const b = bounds ?? isoBounds(cells);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = colours.canvas;
@@ -449,8 +455,8 @@ export function paintIso(ctx: CanvasRenderingContext2D, cells: readonly IsoCell[
       const [dx, dy] = sx([c.dot.a * COS30, -c.dot.b / 2]);
       ctx.fillStyle = f.edge;
       ctx.beginPath();
-      if (f.kind === 'top') ctx.ellipse(dx, dy, Math.max(DOT_FLOOR.topX, cell * 0.18 * COS30 * 1.15), Math.max(DOT_FLOOR.topY, cell * 0.18 * 0.6), 0, 0, 2 * Math.PI);
-      else ctx.arc(dx, dy, Math.max(DOT_FLOOR.side, cell * 0.16), 0, 2 * Math.PI);
+      if (f.kind === 'top') ctx.ellipse(dx, dy, Math.max(DOT_FLOOR.topX * shrink, cell * 0.18 * COS30 * 1.15), Math.max(DOT_FLOOR.topY * shrink, cell * 0.18 * 0.6), 0, 0, 2 * Math.PI);
+      else ctx.arc(dx, dy, Math.max(DOT_FLOOR.side * shrink, cell * 0.16), 0, 2 * Math.PI);
       ctx.fill();
     }
   }
@@ -551,7 +557,9 @@ export function mountIsoView(initial: readonly Brick[], dims: Dims, opts: IsoVie
       return;
     }
     failed.hidden = true;
-    paintIso(ctx, last, { canvas: theme.canvas }, cell, pad, opts.fullBox ? b : undefined);
+    // The canvas is shown at most as wide as its box (`max-width: 100%`, a 1 px border each side): wider, it shrinks.
+    const shrink = Math.max(1, canvas.width / Math.max(1, avail - 2));
+    paintIso(ctx, last, { canvas: theme.canvas }, cell, pad, opts.fullBox ? b : undefined, shrink);
   };
 
   const label = (): void => {
@@ -573,10 +581,10 @@ export function mountIsoView(initial: readonly Brick[], dims: Dims, opts: IsoVie
   right.addEventListener('click', () => setTurn(turn + 1));
   select.addEventListener('change', () => setMaxLayer(Number(select.value) - 1));
   canvas.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowLeft') {
+    if (isKey('isoLeft', e)) {
       e.preventDefault();
       setTurn(turn - 1);
-    } else if (e.key === 'ArrowRight') {
+    } else if (isKey('isoRight', e)) {
       e.preventDefault();
       setTurn(turn + 1);
     }

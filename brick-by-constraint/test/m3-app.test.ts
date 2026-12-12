@@ -204,11 +204,15 @@ describe('AC-36: the flags in both views, with a legend and a list', () => {
 });
 
 describe('AC-37: "Add supports" on the page', () => {
-  it('shows when something floats; adds the columns, says "Added 4 cells under 1 piece.", and Undo restores the model and its bricks', () => {
+  it('shows when something floats; adds the columns, says "Added 4 cells under 1 piece.", and Undo restores the model and its bricks', async () => {
     const app = mount();
     sampleButton('Floating bit').click();
     const before = app.page();
     button(CHECK.addSupports, document.querySelector('.summary-card')!).click();
+    // The words come first, and the work after the page has painted them (m3's Suggestion 4).
+    expect(text('#results-status')).toBe(STATES.results.supporting);
+    expect(app.page()).toBe(before);
+    await app.settled();
     expect(text('#results-status')).toBe('Added 4 cells under 1 piece. Holds, with notes.');
     const m = app.state().model!;
     expect(filledCount(m)).toBe(20);
@@ -227,7 +231,7 @@ describe('AC-37: "Add supports" on the page', () => {
     expect(filledCount(app.state().model!)).toBe(20);
   });
 
-  it('after a layout that is not the greedy one ("Improve the layout", M4; here a kept draft) it adds "The bricks were made again from scratch."', () => {
+  it('after a layout that is not the greedy one ("Improve the layout", M4; here a kept draft) it adds "The bricks were made again from scratch."', async () => {
     // A floating 1x2 on layer 1, beside a 1x1 tower: kept as two 1x1 bricks instead of the greedy 1x2.
     const text0 = 'layer 0\n1...\nlayer 1\n1.22\n';
     const r = parseLayerText(text0);
@@ -237,10 +241,12 @@ describe('AC-37: "Add supports" on the page', () => {
     const app = mount();
     expect(brickText(app.state().bricks!)).toBe(brickText(bricks));
     button(CHECK.addSupports, document.querySelector('.summary-card')!).click();
+    await app.settled();
     expect(text('#results-status')).toBe('Added 1 cell under 1 piece. The bricks were made again from scratch. Holds, with notes.');
     // The greedy layout of the same model gives no such sentence.
     sampleButton('Floating bit').click();
     button(CHECK.addSupports, document.querySelector('.summary-card')!).click();
+    await app.settled();
     expect(text('#results-status')).not.toContain(CHECK.fromScratch);
   });
 
@@ -255,6 +261,7 @@ describe('AC-37: "Add supports" on the page', () => {
     await app.settled();
     const before = app.page();
     button(CHECK.addSupports, document.querySelector('.summary-card')!).click();
+    await app.settled();
     expect(text('#results-status')).toBe('The supports would make the model bigger than the limit.');
     expect(app.page()).toBe(before);
   });
@@ -452,7 +459,7 @@ describe('AC-40, AC-42: the tabs and the Steps tab', () => {
     });
   });
 
-  it('with a floating brick: no steps, the sentence and "Add supports"; the warning above the downloads; the parts list and downloads still work', () => {
+  it('with a floating brick: no steps, the sentence and "Add supports"; the warning above the downloads; the parts list and downloads still work', async () => {
     const app = mount();
     sampleButton('Floating bit').click();
     tab('Steps').click();
@@ -467,6 +474,7 @@ describe('AC-40, AC-42: the tabs and the Steps tab', () => {
     expect(downloads[0].text.split('\r\n')[3]).toBe(FALLS_COMMENT);
     // "Add supports" from the Steps tab: the steps appear.
     button(CHECK.addSupports, document.getElementById('panel-steps')!).click();
+    await app.settled();
     expect(app.state().model).not.toBeNull();
     expect(text('.step-count')).toMatch(/^Step 1 of \d+$/);
     expect(warning.hidden).toBe(true);

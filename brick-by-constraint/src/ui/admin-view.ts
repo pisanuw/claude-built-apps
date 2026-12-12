@@ -52,7 +52,7 @@ export function mountAdminView(deps: AdminViewDeps): AdminView {
       const cell = el('td', {});
       if (p.sharingBlocked) {
         const allow = el('button', { type: 'button', text: ALLOW_AGAIN, 'aria-label': `${ALLOW_AGAIN} for ${p.email}` });
-        allow.addEventListener('click', () => act((a) => a.unblock(p.userId)));
+        allow.addEventListener('click', () => act((a) => a.unblock(p.userId), allow));
         cell.append(allow);
       }
       return el(
@@ -68,7 +68,7 @@ export function mountAdminView(deps: AdminViewDeps): AdminView {
         cell,
       );
     });
-    people.replaceChildren(el('div', { class: 'table-wrap' }, el('table', { class: 'admin-table' }, el('thead', {}, head), el('tbody', {}, ...rows))));
+    people.replaceChildren(el('div', { class: 'table-wrap', tabindex: 0, role: 'region', 'aria-label': 'People' }, el('table', { class: 'admin-table' }, el('thead', {}, head), el('tbody', {}, ...rows))));
   };
 
   const drawShares = (list: AdminShare[]): void => {
@@ -92,26 +92,34 @@ export function mountAdminView(deps: AdminViewDeps): AdminView {
         stop.focus();
       });
       // A share already gone changes nothing; the list is loaded again either way.
-      yes.addEventListener('click', () => act((a) => a.blockShare(s.code)));
+      yes.addEventListener('click', () => act((a) => a.blockShare(s.code), yes));
       li.append(el('span', { class: 'admin-share-name', text: s.modelName }), el('span', { text: ` · ${s.ownerEmail} · ${when(s.createdAt)}` }), stop, confirmBox);
       return li;
     });
     shares.replaceChildren(el('ul', { class: 'admin-share-list' }, ...items));
   };
 
-  /** An admin action: "Working...", then the lists again, or the failure sentence with the lists unchanged. */
-  function act(work: (a: AdminRepository) => Promise<unknown>): void {
+  /**
+   * An admin action: "Working...", then the lists again, or the failure sentence with the lists unchanged. The pressed
+   * button waits for the answer (m5b review's note: a double press sent the call twice); it keeps the focus, so it is
+   * marked `aria-disabled` rather than disabled, and a press while it waits does nothing.
+   */
+  function act(work: (a: AdminRepository) => Promise<unknown>, pressed: HTMLButtonElement): void {
     const a = deps.admin();
-    if (!a) return;
+    if (!a || pressed.getAttribute('aria-disabled') === 'true') return;
     const era = deps.era();
+    pressed.setAttribute('aria-disabled', 'true');
+    const done = (): void => pressed.removeAttribute('aria-disabled');
     actionStatus.textContent = STATES.admin.actionLoading;
     pending = work(a).then(
       () => {
+        done();
         if (era !== deps.era()) return;
         actionStatus.textContent = '';
         load();
       },
       () => {
+        done();
         if (era === deps.era()) actionStatus.textContent = STATES.admin.actionError;
       },
     );

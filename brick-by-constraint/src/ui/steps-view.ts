@@ -20,6 +20,7 @@ import { el } from './dom';
 import { mountIsoView, type IsoViewHandle } from './iso';
 import { LIGHT_THEME, paint, readThemeColours, stepDrawList, type Dims, type ThemeColours } from './layer-view';
 import { STATES } from './states';
+import { keyIndex } from './keys';
 
 export const PREVIOUS = 'Previous';
 export const NEXT = 'Next';
@@ -179,7 +180,9 @@ export function mountStepsView(steps: readonly Step[], dims: Dims, opts: StepsVi
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'SELECT' || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
-    const to = e.key === 'ArrowLeft' ? current - 1 : e.key === 'ArrowRight' ? current + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? total - 1 : null;
+    const move = keyIndex('stepsMove', e.key);
+    const end = keyIndex('stepsEnds', e.key);
+    const to = move === 0 ? current - 1 : move === 1 ? current + 1 : end === 0 ? 0 : end === 1 ? total - 1 : null;
     if (to === null) return;
     e.preventDefault();
     setStep(to);

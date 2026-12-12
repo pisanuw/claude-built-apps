@@ -18,6 +18,7 @@ import type { Step } from '../core/steps';
 import { edgeColour, FLAG_RED, INK_DARK, INK_LIGHT, mix, type ThemeColours } from './contrast';
 import { el } from './dom';
 import { STATES } from './states';
+import { isKey } from './keys';
 
 export type { ThemeColours } from './contrast';
 
@@ -375,10 +376,10 @@ export function mountLayerView(bricks: readonly Brick[], dims: Dims, opts: Layer
   up.addEventListener('click', () => show(current + 1));
   slider.addEventListener('input', () => show(Number(slider.value) - 1));
   canvas.addEventListener('keydown', (e) => {
-    if (e.key === 'PageUp') {
+    if (isKey('layerUp', e)) {
       e.preventDefault();
       show(current + 1);
-    } else if (e.key === 'PageDown') {
+    } else if (isKey('layerDown', e)) {
       e.preventDefault();
       show(current - 1);
     }

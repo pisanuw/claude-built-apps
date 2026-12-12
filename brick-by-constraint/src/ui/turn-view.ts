@@ -19,6 +19,7 @@ import { describeModel } from './iso';
 import { readThemeColours, type ThemeColours } from './layer-view';
 import { STATES } from './states';
 import { camera, drawOrder, edgeSegments, faceCorners, faces, fitScale, paintOf, projectPoint, turnScene, type Camera, type Dims, type Scene, type Vec } from './turn-scene';
+import { keyIndex } from './keys';
 
 export const PAUSE = 'Pause';
 export const TURN = 'Turn';
@@ -127,7 +128,33 @@ export interface TurnViewOptions {
   /** The animation frame clock; default the browser's. */
   readonly requestFrame?: (cb: (t: number) => void) => number;
   readonly cancelFrame?: (id: number) => void;
+  /** A clock in milliseconds for the cost of a drawing; default `performance.now`. */
+  readonly now?: () => number;
+  /** Tells when the canvas comes into view or leaves it; default an IntersectionObserver, and with none, always in view. */
+  readonly observe?: (target: Element, onChange: (inView: boolean) => void) => () => void;
 }
+
+/**
+ * While it turns by itself, a drawing may take at most this share of the time (R4.1-6): after a drawing that took c
+ * ms the next waits until c / share ms have passed since it began, so on a large model on a slow phone it turns as
+ * fast but with fewer frames, and the page's thread is free for the rest. A drag and the keys always draw at once.
+ *
+ * A drawing's cost is the larger of its script's time and how late the next frame came after it, less one frame
+ * (FRAME_MS): most of a large canvas's cost is the browser's own painting of it, after the script, which only the
+ * next frame's time shows. A drawing that fits in a frame is not slowed.
+ */
+export const DRAW_SHARE = 0.5;
+export const FRAME_MS = 17;
+
+const defaultObserve = (target: Element, onChange: (inView: boolean) => void): (() => void) => {
+  const IO = (target.ownerDocument.defaultView as (Window & typeof globalThis) | null)?.IntersectionObserver;
+  if (!IO) return () => undefined;
+  const io = new IO((entries) => {
+    for (const e of entries) onChange(e.isIntersecting);
+  });
+  io.observe(target);
+  return () => io.disconnect();
+};
 
 export interface TurnViewHandle {
   readonly element: HTMLElement;
@@ -152,6 +179,7 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
   const requestFrame = opts.requestFrame ?? ((cb: (t: number) => void) => win?.requestAnimationFrame(cb) ?? 0);
   const cancelFrame = opts.cancelFrame ?? ((id: number) => win?.cancelAnimationFrame(id));
   const reduced = opts.reducedMotion ?? (() => win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
+  const now = opts.now ?? (() => win?.performance?.now() ?? Date.now());
 
   const canvas = el('canvas', { class: 'turn-canvas', tabindex: 0, role: 'img', 'aria-describedby': 'turn-desc turn-hint' });
   const desc = el('p', { id: 'turn-desc', class: 'turn-desc', text: describeModel(dims, bricks.length) });
@@ -166,6 +194,13 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
   let tilt: number = START.tilt;
   let isPaused = reduced();
   let visible = true;
+  /** On the screen (scrolled into view): off it, the view does not turn or draw (R4.1-6). */
+  let inView = true;
+  /** When the last drawing of the turning began, on the frame clock, and what it cost (R4.1-6). */
+  let drawnAt: number | null = null;
+  let cost = 0;
+  /** The last frame drew: the next frame's time tells what its painting cost. */
+  let justDrew = false;
   let frame = 0;
   let last: number | null = null;
   let dragging: { id: number; x: number; y: number } | null = null;
@@ -204,17 +239,29 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
     // The step is kept whole, not rounded: at 240 or 360 frames a second it is under 0.05 degree (R4.1-2).
     if (last !== null && dragging === null) angle = wrap(angle + (SPEED * Math.min(250, t - last)) / 1000);
     last = t;
+    // A frame is drawn only when the drawings so far take at most DRAW_SHARE of the time (R4.1-6); the angle still
+    // moves with the clock, so a skipped frame changes how smooth it is, not how fast it turns.
     label();
-    draw();
+    if (justDrew && drawnAt !== null) cost = Math.max(cost, t - drawnAt - FRAME_MS);
+    justDrew = false;
+    if (drawnAt === null || t - drawnAt >= cost / DRAW_SHARE) {
+      drawnAt = t;
+      const begin = now();
+      draw();
+      cost = now() - begin;
+      justDrew = true;
+    }
     frame = requestFrame(tick);
   };
   const run = (): void => {
-    if (frame === 0 && !isPaused && visible) frame = requestFrame(tick);
+    if (frame === 0 && !isPaused && visible && inView) frame = requestFrame(tick);
   };
   const stop = (): void => {
     if (frame !== 0) cancelFrame(frame);
     frame = 0;
     last = null;
+    drawnAt = null;
+    justDrew = false;
   };
 
   const setPaused = (p: boolean): void => {
@@ -235,11 +282,10 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
   };
 
   canvas.addEventListener('keydown', (e) => {
-    const k = e.key;
-    if (k === 'ArrowLeft') setView(angle - KEY_TURN, tilt);
-    else if (k === 'ArrowRight') setView(angle + KEY_TURN, tilt);
-    else if (k === 'ArrowUp') setView(angle, tilt + KEY_TILT);
-    else if (k === 'ArrowDown') setView(angle, tilt - KEY_TILT);
+    const turnBy = keyIndex('turnTurn', e.key);
+    const tiltBy = keyIndex('turnTilt', e.key);
+    if (turnBy >= 0) setView(angle + (turnBy === 0 ? -KEY_TURN : KEY_TURN), tilt);
+    else if (tiltBy >= 0) setView(angle, tilt + (tiltBy === 0 ? KEY_TILT : -KEY_TILT));
     else return;
     e.preventDefault();
   });
@@ -276,6 +322,12 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
 
   setPaused(isPaused);
   draw();
+  // Scrolled out of view, it stops turning; back in view, it goes on (R4.1-6).
+  const unobserve = (opts.observe ?? defaultObserve)(canvas, (v) => {
+    inView = v;
+    if (v) run();
+    else stop();
+  });
 
   return {
     element,
@@ -296,6 +348,7 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
     background: () => theme.canvas,
     destroy: () => {
       stop();
+      unobserve();
       doc.removeEventListener('hw-themechange', onTheme);
       print?.removeEventListener?.('change', onTheme);
     },

@@ -19,6 +19,7 @@
 # Milestone 4 (2026-12-12): Improve the layout (a seeded search in a Web Worker), stacked seams, and the turning 3D view (a chunk of its own); no migration.
 # Milestone 5a (2026-12-12): Save and Save as new, My models, export and delete my data, the visit, drafts per person; no migration (0001's functions).
 # Milestone 5b (2026-12-12): share links and the shared page, I built this and the events, admin, About with the disclaimer; no migration (0001's functions).
+# Milestone 6 (2026-12-12): polish: About made from the sources, the key table, the phone layout, keyboard and screen-reader fixes, the dark Google button, the findings carried to m6; no source maps; no migration.
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
 

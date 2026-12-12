@@ -187,16 +187,61 @@ function overLimit(m: Model, filled: number, limits: Limits): { kind: LimitKind;
  * that fits both limits, with the note that says so (AC-23).
  */
 export function fitModel(m: Model, limits: Limits = LIMITS): { model: Model; k: number; note: string | null } {
-  const over = overLimit(m, filledCount(m), limits);
+  const n = filledCount(m);
+  const over = overLimit(m, n, limits);
   if (!over) return { model: m, k: 1, note: null };
   const side = Math.max(m.w, m.d, m.h);
   let k = 1;
   while (side > k * limits.maxSide) k += 1;
-  for (;;) {
-    const scaled = scaleDown(m, k);
-    if (filledCount(scaled) <= limits.maxCells) return { model: scaled, k, note: scaledNote(over.kind, over.value, k) };
-    k += 1;
+  // k is chosen from the filled cells alone, counting the blocks they fall in, and the box is scaled once (R2.1-4):
+  // scaling the whole box again for each k took eight passes over 256 cubed on a 2 MB file.
+  const filled = filledCoords(m, n);
+  while (blocksAt(m, filled, k) > limits.maxCells) k += 1;
+  return { model: scaleDown(m, k), k, note: scaledNote(over.kind, over.value, k) };
+}
+
+/** The filled cells' x, y and z, three numbers each, from one pass over the box (`n` filled cells, already counted). */
+function filledCoords(m: Model, n: number): Int32Array {
+  const out = new Int32Array(3 * n);
+  let at = 0;
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  // The cells in the order cellIndex lays them out: x fastest, then y, then z.
+  for (let i = 0; i < m.cells.length; i += 1) {
+    if (m.cells[i] !== 0) {
+      out[at] = x;
+      out[at + 1] = y;
+      out[at + 2] = z;
+      at += 3;
+    }
+    x += 1;
+    if (x === m.w) {
+      x = 0;
+      y += 1;
+      if (y === m.d) {
+        y = 0;
+        z += 1;
+      }
+    }
   }
+  return out;
+}
+
+/** How many k by k by k blocks hold a filled cell: the filled cells of `scaleDown(m, k)`, linear in the filled cells. */
+export function blocksAt(m: Model, filled: Int32Array, k: number): number {
+  const bw = Math.ceil(m.w / k);
+  const bd = Math.ceil(m.d / k);
+  const seen = new Uint8Array(bw * bd * Math.ceil(m.h / k));
+  let n = 0;
+  for (let i = 0; i < filled.length; i += 3) {
+    const at = (Math.floor(filled[i + 2] / k) * bd + Math.floor(filled[i + 1] / k)) * bw + Math.floor(filled[i] / k);
+    if (seen[at] === 0) {
+      seen[at] = 1;
+      n += 1;
+    }
+  }
+  return n;
 }
 
 /**

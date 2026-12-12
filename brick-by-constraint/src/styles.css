@@ -23,6 +23,14 @@
   --layer-below: #7a828f;
   /* A floating brick's hatch (AC-36): the same in both themes, and src/ui/contrast.ts FLAG_RED. */
   --flag-red: #e00000;
+  /* The sign-in buttons: Google's light theme (fill #FFFFFF, stroke #747775, text #1F1F1F) and its light G. */
+  --signin-bg: #ffffff;
+  --signin-border: #747775;
+  --signin-text: #1f1f1f;
+  --signin-hover: #f8f9fa;
+  --signin-glyph: #64748b;
+  --g-light: block;
+  --g-dark: none;
 }
 @media screen {
   :root[data-theme="dark"] {
@@ -39,6 +47,13 @@
     --canvas-bg: #0f1114;
     --brick-outline: #f2f3f5;
     --layer-below: #6f7785;
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --g-light: none;
+    --g-dark: block;
   }
 }
 @media screen and (prefers-color-scheme: dark) {
@@ -56,6 +71,13 @@
     --canvas-bg: #0f1114;
     --brick-outline: #f2f3f5;
     --layer-below: #6f7785;
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --g-light: none;
+    --g-dark: block;
   }
 }
 @media print {
@@ -65,8 +87,12 @@
   main button, main input, main select, main textarea, [role="tablist"], .layer-controls, .iso-controls, .step-iso-controls, .step-nav, .downloads, .downloads-box h3 { display: none !important; }
   /* With the Steps tab open, print is the list of every step (AC-41). */
   .result[data-tab="steps"] .steps-screen, .result[data-tab="steps"] .checks { display: none !important; }
-  main:has(.result[data-tab="steps"]) .side, main:has(.result[data-tab="steps"]) .promise { display: none !important; }
-  main:has(.result[data-tab="steps"]) .workspace { display: block; }
+  /* Only a shown workspace's Steps tab: a hidden one (the shared page, My models, Admin, About) prints nothing (R5b.1-2). */
+  main:has(.workspace:not([hidden]) .result[data-tab="steps"]) .side, main:has(.workspace:not([hidden]) .result[data-tab="steps"]) .promise { display: none !important; }
+  main:has(.workspace:not([hidden]) .result[data-tab="steps"]) .workspace { display: block; }
+  .workspace[hidden] { display: none !important; }
+  /* "What this checks" prints open, so the disclaimer is on paper too (m3's observation 1). */
+  details.what-this-checks::details-content { content-visibility: visible; display: block; }
   .print-steps { display: block !important; }
   .print-step { break-inside: avoid; }
   .print-step.new-layer { break-before: page; }
@@ -147,7 +173,7 @@ table.parts .num { text-align: right; font-variant-numeric: tabular-nums; }
 .notes { margin: 0.25rem 0; padding-left: 1.25rem; }
 .picture-controls { border: 1px solid var(--border); border-radius: 6px; margin: 0.5rem 0; padding: 0.5rem 0.75rem; }
 .picture-controls p { margin: 0.25rem 0; }
-.picture-controls .check { display: flex; align-items: center; gap: 0.5rem; }
+.picture-controls .check { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
 .picture-controls .check label { margin: 0; }
 .picture-controls input[type="checkbox"] { width: 24px; height: 24px; }
 main input[type="number"], main select {
@@ -186,7 +212,8 @@ main button.tab[aria-selected="true"] { border: 3px solid var(--text); border-bo
 /* The summary card (AC-44) and the flagged bricks (AC-36). */
 .summary-card { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
 .summary-card .verdict { font-size: 1.15rem; margin: 0.25rem 0; }
-.numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.25rem 1rem; margin: 0.5rem 0; }
+.numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.25rem 1.25rem; margin: 0.5rem 0; }
+.numbers .number { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
 .numbers dt { color: var(--muted); font-size: 0.9rem; }
 .numbers dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .what-this-checks summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
@@ -214,13 +241,15 @@ section.improve { border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0;
 section.improve h3 { margin: 0.25rem 0; }
 .improve-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0.25rem 0; }
 .improve-controls label { margin: 0; }
+/* A label stays on the line of its box (m4's observation 2). */
+.improve-controls .field { display: inline-flex; align-items: center; gap: 0.5rem; }
 .improve-progress { height: 0.75rem; border: 1px solid var(--field-border); border-radius: 6px; overflow: hidden; background: var(--surface); }
 .improve-bar { height: 100%; width: 0; background: var(--accent); }
 .improve-text { margin: 0.25rem 0; font-variant-numeric: tabular-nums; }
 .improve-result { font-weight: 600; }
 
 /* "Show stacked seams" (AC-52). */
-.seams-control { display: flex; align-items: center; gap: 0.5rem; margin: 0; }
+.seams-control { display: flex; align-items: center; gap: 0.5rem; margin: 0; min-height: 44px; }
 .seams-control label { margin: 0; }
 .seams-control input[type="checkbox"] { width: 24px; height: 24px; }
 .seam-line { margin: 0; }
@@ -237,6 +266,7 @@ section.improve h3 { margin: 0.25rem 0; }
 
 /* Milestone 5a: the top bar's pages, Save, and "My models". */
 .top-nav { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.nav-link { display: inline-flex; align-items: center; min-height: 44px; }
 .nav-link[hidden] { display: none; }
 .save-area { margin: 0.75rem 0; }
 .save-area[hidden], .save-prompt[hidden], .save-signin[hidden] { display: none; }
@@ -262,7 +292,8 @@ section.improve h3 { margin: 0.25rem 0; }
 .shared-screen h2, .admin-share-name { overflow-wrap: anywhere; }
 .shared-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .button-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.75rem; border: 1px solid var(--field-border); border-radius: 6px; }
-.admin-table td, .admin-table th { padding: 0.25rem 0.5rem; text-align: left; overflow-wrap: anywhere; }
+/* On a phone the table keeps its words whole and scrolls in its own box (m5b's observation 5). */
+.admin-table td, .admin-table th { padding: 0.25rem 0.5rem; text-align: left; white-space: nowrap; }
 .admin-share-list { list-style: none; padding: 0; }
 .admin-share { margin: 0.5rem 0; }
 .disclaimer { margin-top: 1.5rem; font-size: 0.9rem; }
@@ -271,3 +302,30 @@ section.improve h3 { margin: 0.25rem 0; }
   .shared-screen .steps-screen, .shared-screen .shared-actions, .shared-screen .iso-controls { display: none !important; }
   .top-nav { display: none !important; }
 }
+
+/* Milestone 6: About's generated tables and word lists (AC-75). */
+table.about-table { border-collapse: collapse; width: 100%; margin: 0.25rem 0 0.75rem; }
+table.about-table caption { text-align: left; color: var(--muted); font-size: 0.9rem; padding-bottom: 0.25rem; }
+table.about-table th, table.about-table td { text-align: left; vertical-align: top; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--border); }
+table.about-table tbody th { font-weight: 600; }
+.about-words { margin: 0.25rem 0 0.75rem; }
+.about-words dt { font-weight: 600; margin-top: 0.5rem; }
+.about-words dd { margin: 0.1rem 0 0 1rem; }
+
+/* Milestone 6: a table that scrolls sideways is a named region the keyboard can reach and scroll (AC-69, AC-71). */
+.table-wrap:focus-visible { outline-offset: 0; }
+
+/*
+ * The sign-in buttons on the dark page (m6's branding check, D-102): Google's dark theme, fill #131314, stroke
+ * #8E918F, text #E3E3E3, with the dark G from the same zip; the email button the same, so neither is more prominent;
+ * the panel in the page's colours. The values are tokens, light on :root and dark in the two dark blocks above, so
+ * print keeps the light set.
+ */
+.hw-signin-button { background: var(--signin-bg); border-color: var(--signin-border); color: var(--signin-text); }
+.hw-signin-button:hover { background: var(--signin-hover); }
+.hw-signin-glyph { color: var(--signin-glyph); }
+.hw-signin-google-logo .hw-g-light { display: var(--g-light); }
+.hw-signin-google-logo .hw-g-dark { display: var(--g-dark); }
+.hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--border); }
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
+main button[aria-disabled="true"] { cursor: progress; opacity: 0.6; }

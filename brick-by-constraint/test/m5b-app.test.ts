@@ -41,6 +41,8 @@ const submitName = (name?: string) => {
 const row = (name: string) => [...document.querySelectorAll('.model-row')].find((li) => li.querySelector('.model-name')?.textContent === name) as HTMLElement;
 const rowButton = (name: string, label: string) => buttons(row(name)).find((b) => b.textContent === label) as HTMLButtonElement;
 const shared = () => document.getElementById('shared') as HTMLElement;
+/** No lone surrogate (String.prototype.isWellFormed, which the tests' library target does not type). */
+const wellFormed = (s: string) => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
 
 let root: HTMLElement;
 let storage: ReturnType<typeof memoryStorage>;
@@ -306,7 +308,7 @@ describe('AC-61: text from others, and the payload\'s checks', () => {
     };
     walk(path.join(__dirname, '..', 'src'));
     // The two sinks of the template's sign-in panel take constants of that file: its icons, and the bundled Google "G".
-    const allowed = ["glyph.innerHTML = icon; // static markup from this file", 'logo.innerHTML = googleLogoSvg(); // a static asset bundled with the app'];
+    const allowed = ["glyph.innerHTML = icon; // static markup from this file", 'logo.innerHTML = `<span class="hw-g-light">${googleLogoSvg()}</span><span class="hw-g-dark">${googleLogoSvg(\'dark\')}</span>`; // static assets bundled with the app'];
     const found: string[] = [];
     for (const f of files) {
       for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
@@ -488,6 +490,32 @@ describe('AC-65: admin', () => {
     expect(acc.mem.blocks.has(ANN.id)).toBe(false);
   });
 
+  it("the m5b review's note: a second press while an admin action runs sends nothing; the button keeps the focus, and after the answer it works again", async () => {
+    const { acc } = await adminWorld();
+    mount(acc);
+    acc.set(BOB);
+    await go('#/admin');
+    const li = [...document.querySelectorAll('.admin-share')].find((l) => l.textContent!.includes('<img'))!;
+    buttons(li).find((b) => b.textContent === 'Stop sharing')!.click();
+    const yes = buttons(li).find((b) => b.textContent === 'Yes, stop sharing')!;
+    acc.fail.add('blockShare');
+    const release = acc.hold('blockShare');
+    yes.focus();
+    yes.click();
+    yes.click();
+    expect(yes.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(yes);
+    release();
+    await settle();
+    expect(acc.calls.filter((c) => c.call === 'blockShare')).toHaveLength(1);
+    expect(yes.hasAttribute('aria-disabled')).toBe(false);
+    expect(text('#admin-action-status')).toBe(STATES.admin.actionError);
+    // The nearest case: pressed again after the answer, it is sent again.
+    yes.click();
+    await settle();
+    expect(acc.calls.filter((c) => c.call === 'blockShare')).toHaveLength(2);
+  });
+
   it('a click on a share already gone changes nothing and reloads the list; a failure says so and the list is unchanged', async () => {
     const { acc, code } = await adminWorld();
     mount(acc);
@@ -547,7 +575,7 @@ describe('AC-67: About', () => {
       'stays after "Delete all my data", and goes with the account',
       'is shown only while you are signed in',
       'stays in this browser for whoever uses it next, so press Start over on a shared computer',
-      'Visits are counted without cookies',
+      'Page views are counted without cookies',
       '"Delete all my data" deletes what your account keeps, not what this browser keeps',
       'Export my data',
       'Delete my account',
@@ -578,7 +606,8 @@ describe('findings carried from m5a', () => {
     await app.saved();
     await settle();
     expect(app.page().model).toBeNull();
-    expect(text('#save-status')).toBe('');
+    // R5b.1-1: never silent; after Start over the History no longer holds it, so no way back is offered.
+    expect(text('#save-status')).toBe('Could not save "Mine".');
     // The nearest case: the same model still shown keeps its failure words.
     sampleButton('Arch').click();
     release = acc.hold('create');
@@ -601,7 +630,8 @@ describe('findings carried from m5a', () => {
     release();
     await app.saved();
     await settle();
-    expect(text('#save-status')).toBe('');
+    // R5b.1-1: "gone" over another model is named too, with Undo as the way back.
+    expect(text('#save-status')).toBe('Could not save "Castle". Undo to get it back and try again.');
     button(UNDO).click();
     expect(app.page().row).toBeNull();
   });
@@ -758,5 +788,164 @@ describe('findings carried from m5a', () => {
     expect(mem.visits.has(BOB.id)).toBe(true);
     const throws = waitForSession(mem.forPerson('c'), 'c', () => Promise.reject(new Error('no storage')), async () => undefined, 2);
     await expect(throws.list()).resolves.toEqual([]);
+  });
+});
+
+describe('findings carried to m6 (R5b.1-1, R5b.1-3, R5b.1-4, M5a-O3; m5b observation 3)', () => {
+  const steps = () => [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === 'Steps') as HTMLElement;
+  const shownBuilt = () => buttons().find((b) => b.classList.contains('built') && !b.closest('[hidden]'))!;
+
+  it('R5b.1-1: a save that fails after a pick names the model and the way back (Q1c); after Start over the name alone (Q1); on the same model its own words', async () => {
+    const acc = fakeAccount();
+    const app = mount(acc);
+    acc.set(ANN);
+    sampleButton('Arch').click();
+    acc.fail.add('create');
+    let release = acc.hold('create');
+    button(SAVE).click();
+    submitName('Castle');
+    sampleButton('Pyramid').click();
+    expect(text('#save-status')).toBe(STATES.save.loading);
+    release();
+    await app.saved();
+    await settle();
+    expect(text('#save-status')).toBe('Could not save "Castle". Undo to get it back and try again.');
+    // The way back is true: Undo brings Arch back.
+    button(UNDO).click();
+    expect(app.page().name).toBe('Arch');
+    // Redo is the way back when Undo has gone past it.
+    sampleButton('Mushroom').click();
+    release = acc.hold('create');
+    button(SAVE).click();
+    submitName('Cap');
+    button(UNDO).click();
+    release();
+    await app.saved();
+    await settle();
+    expect(text('#save-status')).toBe('Could not save "Cap". Redo to get it back and try again.');
+    // At the 30-model limit too (Q5's form): over another model it is named.
+    acc.fail.clear();
+    for (let k = 0; k < 30; k += 1) await saveRow(acc, ANN.id, { name: `M${k}` });
+    sampleButton('Letter F').click();
+    release = acc.hold('create');
+    button(SAVE).click();
+    submitName('Thirty-one');
+    sampleButton('Arch').click();
+    release();
+    await app.saved();
+    await settle();
+    expect(text('#save-status')).toBe('Could not save "Thirty-one". Undo to get it back and try again.');
+    // The nearest case, the same model still shown: the limit's own sentence (unchanged).
+    release = acc.hold('create');
+    button(SAVE).click();
+    submitName('Again');
+    release();
+    await app.saved();
+    await settle();
+    expect(text('#save-status')).toBe('You have 30 saved models. Delete one to save another.');
+  });
+
+  it('R5b.1-3: "Open a copy" keeps a 41-character and a 60-character astral name whole, never half of a character; a plain 60-character name stays whole', async () => {
+    const brickChar = '\u{1F9F1}';
+    const cases = [
+      { name: `a${brickChar.repeat(40)}`, want: `a${brickChar.repeat(40)}` },
+      // 60 characters, 120 UTF-16 units: the shared page takes it (AC-61 counts characters), and so does the copy.
+      { name: brickChar.repeat(60), want: brickChar.repeat(60) },
+      { name: 'b'.repeat(60), want: 'b'.repeat(60) },
+    ];
+    for (const c of cases) {
+      const acc = fakeAccount();
+      answer(acc, [{ name: c.name, voxels: sampleNamed('Arch')!.text, bricks: '', metrics: {}, settings: {}, createdAt: '' }][0]);
+      const app = mount(acc);
+      await go('#/s/0123456789abcdef');
+      button(OPEN_COPY, shared()).click();
+      await settle();
+      expect(app.page().name).toBe(c.want);
+      expect(wellFormed(app.page().name)).toBe(true);
+      // The Save prompt's default is the same name, whole (the box takes 120 UTF-16 units: 60 astral characters).
+      acc.set(ANN);
+      await settle();
+      button(SAVE).click();
+      expect(nameBox().value).toBe(c.want);
+      expect(Number(nameBox().getAttribute('maxlength'))).toBeGreaterThanOrEqual(c.want.length);
+      document.body.innerHTML = '<div id="app"></div>';
+      root = document.getElementById('app')!;
+      window.location.hash = '';
+      await settle();
+    }
+  });
+
+  it('R5b.1-3: Open from "My models" and a kept draft cut by characters too', async () => {
+    const acc = fakeAccount();
+    const long = '\u{1F9F1}'.repeat(61);
+    storage.setItem(DRAFT_KEY, JSON.stringify({ v: 1, text: sampleNamed('Arch')!.text, bricks: null, settings: {}, name: long, source: 'drawn', sampleId: null, row: null, at: 1 }));
+    const app = mount(acc);
+    expect(app.page().name).toBe('\u{1F9F1}'.repeat(60));
+    acc.set(ANN);
+    await settle();
+    // A row whose stored name is over the limit (the database refuses one; a stand-in can hold it) opens cut whole.
+    acc.mem.forPerson(ANN.id);
+    const m = await saveRow(acc, ANN.id, { name: 'Short' });
+    (acc.mem as unknown as { rows: Map<string, { name: string }> }).rows.get(m.id)!.name = long;
+    await go('#/models');
+    rowButton(long, 'Open').click();
+    await settle();
+    expect(app.page().name).toBe('\u{1F9F1}'.repeat(60));
+    expect(wellFormed(app.page().name)).toBe(true);
+  });
+
+  it('R5b.1-4: "I built this" on the Steps tab stays counted after an edit and Undo bring the same bricks back; new bricks count again', () => {
+    mount(fakeAccount());
+    sampleButton('Arch').click();
+    steps().click();
+    shownBuilt().click();
+    expect(tracked.filter(([n]) => n === 'built')).toHaveLength(1);
+    type(`${sampleNamed('Arch')!.text}layer 9\n`);
+    button(UNDO).click();
+    steps().click();
+    expect(shownBuilt().textContent).toBe(BUILT_THANKS);
+    expect(shownBuilt().disabled).toBe(true);
+    shownBuilt().click();
+    expect(tracked.filter(([n]) => n === 'built')).toHaveLength(1);
+    // The nearest case: other bricks (another sample) count once more.
+    sampleButton('Pyramid').click();
+    steps().click();
+    expect(shownBuilt().textContent).toBe(I_BUILT_THIS);
+    shownBuilt().click();
+    expect(tracked.filter(([n]) => n === 'built')).toHaveLength(2);
+  });
+
+  it('M5a-O3: after Open in "My models", and after "Open a copy", the focus is on the results heading of the workspace now shown', async () => {
+    const acc = fakeAccount();
+    const app = mount(acc);
+    acc.set(ANN);
+    await saveRow(acc, ANN.id, { name: 'Castle' });
+    await go('#/models');
+    rowButton('Castle', 'Open').click();
+    await settle();
+    expect(app.page().name).toBe('Castle');
+    expect((document.querySelector('.workspace') as HTMLElement).hidden).toBe(false);
+    expect(document.activeElement).toBe(document.getElementById('results-heading'));
+    expect(text('#results-status')).toMatch(/^Castle: opened \d+ bricks\./);
+    const { code } = await sharedModel(acc, { name: 'Shared arch' });
+    (document.activeElement as HTMLElement).blur();
+    await go(`#/s/${code}`);
+    button(OPEN_COPY, shared()).click();
+    expect(document.activeElement).toBe(document.getElementById('results-heading'));
+    expect((document.querySelector('.workspace') as HTMLElement).hidden).toBe(false);
+  });
+
+  it('m5b observation 3: a shared_model answer that is not a list of rows is unreadable, not "not found"; an empty list is "not found"', async () => {
+    const { SupabaseShared } = await import('../src/lib/models');
+    const reader = (data: unknown) => new SupabaseShared({ rpc: (async () => ({ data, error: null })) as never });
+    expect(await reader([]).shared('0123456789abcdef')).toBeNull();
+    for (const odd of ['a string', [1, 2], null, [null], [[1]], { name: 'x' }]) {
+      const row = await reader(odd).shared('0123456789abcdef');
+      expect(row, JSON.stringify(odd)).not.toBeNull();
+      expect(readSharedPayload(row!)).toBeNull();
+    }
+    // The nearest case: a real row reads as before.
+    const real = await reader([{ name: 'Arch', voxels: sampleNamed('Arch')!.text, bricks: '', metrics: {}, settings: {}, created_at: '' }]).shared('0123456789abcdef');
+    expect(readSharedPayload(real!)?.name).toBe('Arch');
   });
 });

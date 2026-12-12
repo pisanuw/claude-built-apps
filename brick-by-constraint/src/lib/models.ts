@@ -525,8 +525,11 @@ export class SupabaseShared implements SharedReader {
   async shared(code: string): Promise<SharedRow | null> {
     const { data, error } = await this.client.rpc('shared_model', { p_code: code });
     if (error) throw fail(error);
-    const row = (Array.isArray(data) ? data[0] : null) as Record<string, unknown> | null | undefined;
-    if (!row || typeof row !== 'object') return null;
+    // An empty list is the one "no such link" answer; anything else that is not a list of rows is unreadable, not
+    // "not found" (m5b's observation 3): its fields come out undefined, which the shared page refuses.
+    if (Array.isArray(data) && data.length === 0) return null;
+    const first: unknown = Array.isArray(data) ? data[0] : undefined;
+    const row = (first !== null && typeof first === 'object' && !Array.isArray(first) ? first : {}) as Record<string, unknown>;
     return { name: row.name, voxels: row.voxels, bricks: row.bricks, metrics: row.metrics, settings: row.settings, createdAt: row.created_at };
   }
 }
