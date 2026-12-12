@@ -1,28 +1,27 @@
 /**
- * The turning 3D view (AC-80, CR-1): the whole model, every brick a box in
- * its colour with outlines on brick edges and studs on top faces, turning
- * slowly about the vertical axis by itself. Dragging it (mouse or touch)
- * turns and tilts it; on the focused view Left and Right turn it and Up and
- * Down tilt it between level and straight down. "Pause" stops the turning
- * and becomes "Turn"; under `prefers-reduced-motion: reduce` it starts
- * paused. Its angle is in the canvas's `data-angle` (and its tilt in
+ * The turning 3D view (AC-80, CR-1; AC-83, CR-4): the whole model, every
+ * brick a box in its colour with outlines on brick edges and studs on top
+ * faces, turning slowly about the vertical axis by itself. Dragging it (mouse
+ * or touch) turns and tilts it; on the focused view Left and Right turn it
+ * and Up and Down tilt it between level and straight down. "Pause" stops the
+ * turning and becomes "Turn"; under `prefers-reduced-motion: reduce` it
+ * starts paused. Its angle is in the canvas's `data-angle` (and its tilt in
  * `data-tilt`).
  *
  * It is a canvas renderer of its own (D-57): no library, so no host and no
  * new bytes on the home page. This module and `turn-scene.ts` are loaded on
- * demand, as a chunk of their own, when the "3D" tab opens (D-57); the home
- * page never requests them.
+ * demand, as a chunk of their own, when bricks are first shown (D-111, CR-4;
+ * until milestone 7, when the "3D" tab opened); the home page never requests
+ * them. The page puts the view's frame (`turn-frame.ts`) in place at once, at
+ * its size, and this module takes it over when it arrives.
  */
 import type { Brick } from '../core/tiling';
-import { el } from './dom';
-import { describeModel } from './iso';
 import { readThemeColours, type ThemeColours } from './layer-view';
-import { STATES } from './states';
 import { camera, drawOrder, edgeSegments, faceCorners, faces, fitScale, paintOf, projectPoint, turnScene, type Camera, type Dims, type Scene, type Vec } from './turn-scene';
+import { pauseWords, sizeCanvas, turnFrame, type TurnFrame } from './turn-frame';
 import { keyIndex } from './keys';
 
-export const PAUSE = 'Pause';
-export const TURN = 'Turn';
+export { HINT, PAUSE, TURN } from './turn-frame';
 /** Degrees a second when it turns by itself: a whole turn in 30 seconds. */
 export const SPEED = 12;
 /** Degrees a key press turns or tilts it. */
@@ -30,7 +29,6 @@ export const KEY_TURN = 15;
 export const KEY_TILT = 10;
 /** Where it starts: from the south, a little above. */
 export const START = { angle: 0, tilt: 30 } as const;
-export const HINT = 'Drag it to turn it, or use the arrow keys on it: Left and Right turn, Up and Down tilt.';
 
 const COMPASS = ['south', 'south-west', 'west', 'north-west', 'north', 'north-east', 'east', 'south-east'] as const;
 
@@ -132,6 +130,10 @@ export interface TurnViewOptions {
   readonly now?: () => number;
   /** Tells when the canvas comes into view or leaves it; default an IntersectionObserver, and with none, always in view. */
   readonly observe?: (target: Element, onChange: (inView: boolean) => void) => () => void;
+  /** The frame the page already shows (CR-4): the view takes it over; default a new one. */
+  readonly frame?: TurnFrame;
+  /** Where it starts, and whether paused: the view before it on the page, for new bricks (D-111); default START, paused under reduced motion. */
+  readonly start?: { readonly angle: number; readonly tilt: number; readonly paused: boolean };
 }
 
 /**
@@ -164,7 +166,7 @@ export interface TurnViewHandle {
   setPaused(paused: boolean): void;
   /** Turns to an angle and a tilt. */
   setView(angle: number, tilt: number): void;
-  /** The view is shown or hidden (its tab): hidden, it does not draw or turn. */
+  /** The view is shown or hidden: hidden, it does not draw or turn (the page shows it on every tab since CR-4). */
   setVisible(visible: boolean): void;
   redraw(): void;
   /** The scene and the colours it was last drawn with (tests). */
@@ -181,18 +183,14 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
   const reduced = opts.reducedMotion ?? (() => win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
   const now = opts.now ?? (() => win?.performance?.now() ?? Date.now());
 
-  const canvas = el('canvas', { class: 'turn-canvas', tabindex: 0, role: 'img', 'aria-describedby': 'turn-desc turn-hint' });
-  const desc = el('p', { id: 'turn-desc', class: 'turn-desc', text: describeModel(dims, bricks.length) });
-  const hint = el('p', { id: 'turn-hint', class: 'hint', text: HINT });
-  const failed = el('p', { class: 'canvas-error', hidden: true, text: STATES.canvas.error });
-  const pause = el('button', { type: 'button', class: 'turn-pause' });
-  const element = el('div', { class: 'turn-view' }, canvas, failed, desc, el('div', { class: 'turn-controls' }, pause), hint);
+  const { element, canvas, failed, pause } = opts.frame ?? turnFrame(dims, bricks.length, opts.start?.paused ?? reduced());
+  pause.disabled = false;
 
   let theme: ThemeColours = readThemeColours(doc);
   let scene = turnScene(bricks, dims, theme);
-  let angle: number = START.angle;
-  let tilt: number = START.tilt;
-  let isPaused = reduced();
+  let angle: number = wrap(opts.start?.angle ?? START.angle);
+  let tilt: number = Math.max(0, Math.min(90, opts.start?.tilt ?? START.tilt));
+  let isPaused = opts.start?.paused ?? reduced();
   let visible = true;
   /** On the screen (scrolled into view): off it, the view does not turn or draw (R4.1-6). */
   let inView = true;
@@ -215,10 +213,10 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
   const draw = (): void => {
     if (!visible) return;
     const avail = opts.maxWidth ?? (element.parentElement?.clientWidth || 480);
-    const width = Math.max(160, Math.min(720, Math.floor(avail)));
-    const height = Math.max(200, Math.round(width * 0.72));
-    canvas.width = width;
-    canvas.height = height;
+    // The same size as the frame was given before this module arrived, so the box keeps its height (AC-83 (d)).
+    sizeCanvas(canvas, avail, win?.innerHeight ?? null);
+    const width = canvas.width;
+    const height = canvas.height;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       failed.hidden = false;
@@ -266,8 +264,7 @@ export function mountTurnView(bricks: readonly Brick[], dims: Dims, opts: TurnVi
 
   const setPaused = (p: boolean): void => {
     isPaused = p;
-    pause.textContent = p ? TURN : PAUSE;
-    pause.setAttribute('aria-label', p ? 'Turn the model by itself' : 'Pause the turning');
+    pauseWords(pause, p);
     label();
     if (p) stop();
     else run();

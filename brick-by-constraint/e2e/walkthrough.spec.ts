@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { MONOREPO, NOT_IN_MIRROR } from './monorepo';
+import { openStartFrom, pickSample } from './start-from';
 
 /**
  * The main flow of milestone 1 on `vite preview` (no Supabase values, so no
@@ -30,15 +31,18 @@ test('AC-11: a visitor picks a sample, makes bricks within 5 seconds, reads the 
   });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/');
+  // CR-5, from M7: "Start from" is one pull-down, closed by default (AC-84).
   await expect(page.getByRole('heading', { name: 'Start from' })).toBeVisible();
+  await expect(page.locator('#start-toggle')).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('.promise')).toContainText('No sign-in needed.');
   await expect(page.locator('#layer-text')).toHaveValue('');
   await expect(make(page)).toBeDisabled();
   await expect(page.locator('#model-status')).toHaveText('Pick a sample, open a file or draw a shape to start.');
   await expect(page.locator('#results-status')).toHaveText('No bricks yet. Press Make bricks.');
-  for (const name of ['Pyramid', 'Arch', 'Mushroom', 'Tower with a window', 'Floating bit', 'Letter F']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+  await openStartFrom(page);
+  for (const name of ['Pyramid', 'Arch', 'Mushroom', 'Tower with a window', 'Floating bit', 'Letter F', 'Open a .vox file', 'Open a picture', 'Draw']) await expect(page.locator('#start-list').getByRole('button', { name, exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Pyramid', exact: true }).click();
+  await pickSample(page, 'Pyramid');
   await expect(page.locator('#layer-text')).toHaveValue(fs.readFileSync('src/samples/pyramid.txt', 'utf8'));
   await expect(page.locator('#model-status')).toHaveText('8 wide, 8 deep, 4 layers, 120 cells');
   // From M2 the pick makes the bricks (AC-81); "Make bricks" makes them again.
@@ -70,7 +74,7 @@ test('AC-11: a visitor picks a sample, makes bricks within 5 seconds, reads the 
 test('AC-12: the layer view moves by its controls and keys, and its drawn colours change with the theme', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Letter F', exact: true }).click();
+  await pickSample(page, 'Letter F');
   await make(page).click();
   const canvas = page.locator('.layer-view canvas');
   await expect(canvas).toBeVisible();
@@ -103,7 +107,7 @@ test('AC-12: the layer view moves by its controls and keys, and its drawn colour
 
 test('AC-13: an error keeps the model and the typed text; typing clears the bricks, the parts and the downloads; another sample replaces them (AC-81)', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Arch', exact: true }).click();
+  await pickSample(page, 'Arch');
   await make(page).click();
   await page.getByRole('tab', { name: 'Parts', exact: true }).click();
   await expect(page.locator('table.parts')).toBeVisible();
@@ -118,7 +122,7 @@ test('AC-13: an error keeps the model and the typed text; typing clears the bric
   await make(page).click();
   await page.getByRole('tab', { name: 'Parts', exact: true }).click();
   await expect(page.locator('table.parts')).toBeVisible();
-  await page.getByRole('button', { name: 'Mushroom', exact: true }).click();
+  await pickSample(page, 'Mushroom');
   await expect(page.locator('#results-status')).toHaveText('Mushroom: made 14 bricks. Holds, with notes.');
   await expect(page.locator('table.parts tfoot td')).toHaveText('14');
   await expect(page.locator('.layer-line')).toHaveText(/^Layer 1 of 5: /);
@@ -141,7 +145,7 @@ for (const width of [375, 1280]) {
     });
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/');
-    await page.getByRole('button', { name: 'Pyramid', exact: true }).click();
+    await pickSample(page, 'Pyramid');
     await make(page).click();
     await page.getByRole('tab', { name: 'Parts', exact: true }).click();
     await expect(page.locator('table.parts')).toBeVisible();

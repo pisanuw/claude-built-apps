@@ -100,6 +100,9 @@ let root: HTMLElement;
 let storage: Storage;
 let downloads: { file: string; text: string }[];
 
+/** The turning view's chunk never arrives: since CR-4 every result loads it, and these steps are not about it (AC-83, e2e/m4.spec.ts). */
+const NO_TURN_VIEW = () => new Promise<never>(() => undefined);
+
 function mount(opts: AppOptions = {}) {
   return mountApp(root, {
     download: (f, _t, s) => downloads.push({ file: f, text: s }),
@@ -107,6 +110,7 @@ function mount(opts: AppOptions = {}) {
     drafts: new DraftStore(() => storage),
     reducedMotion: () => true,
     track: () => undefined,
+    loadTurnView: NO_TURN_VIEW,
     ...opts,
   });
 }

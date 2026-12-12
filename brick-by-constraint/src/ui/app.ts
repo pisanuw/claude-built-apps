@@ -1,12 +1,13 @@
 /**
- * The page (milestones 1 to 5a): "Start from" the samples, a `.vox` file, a
- * picture or the draw editor; the layer text box; "Make bricks"; Undo, Redo
- * and "Start over"; and the result: the brick count and the verdict, the
- * summary card, "Improve the layout" (its search in a Web Worker), the tabs
- * "Layers", "3D" (the isometric view and the turning view), "Steps" and
- * "Parts", the flagged bricks, "Add supports" when something floats, and the
- * two downloads. No sign-in is needed; the sign-in controls sit at the right
- * of the top bar after the theme switch. Signed in (milestone 5a), "Save" and
+ * The page (milestones 1 to 7): "Start from", one pull-down (CR-5) of the
+ * samples, a `.vox` file, a picture and the draw editor; the layer text box;
+ * "Make bricks"; Undo, Redo and "Start over"; and the result: the brick count
+ * and the verdict, the turning 3D view on every tab (CR-4), the summary card,
+ * "Improve the layout" (its search in a Web Worker), the tabs "Layers", "3D"
+ * (the isometric view), "Steps" and "Parts", the flagged bricks, "Add
+ * supports" when something floats, and the two downloads. No sign-in is
+ * needed; the sign-in controls sit at the right of the top bar after the
+ * theme switch. Signed in (milestone 5a), "Save" and
  * "Save as new" keep the model in the person's account, and "My models"
  * (`#/models`) lists what they saved; a change of person closes a model that
  * came from an account (AC-58).
@@ -52,10 +53,11 @@ import { mountLayerView, type Flag, type LayerView } from './layer-view';
 import { mountModelsView, type ModelsView } from './models-view';
 import { flagsContent, partsTable, summaryContent } from './result-parts';
 import { clearWaitingSave, markWaitingSave, takeWaitingSave, waitingStillFresh, type TabStore } from './return-route';
-import { BUILT_THANKS, changeText, CHECK, improvingText, madeText, NOTHING_TO_COPY, openedText, pickedText, saveFailedText, savedNamedText, STATES } from './states';
+import { BUILT_THANKS, changeText, CHECK, improvingText, madeText, NOTHING_TO_COPY, openedText, pickedText, saveFailedText, savedNamedText, startFromText, STATES } from './states';
 import { mountStepsView, type StepsView } from './steps-view';
 import { mountTabs } from './tabs';
 import type { TurnViewHandle } from './turn-view';
+import { sizeCanvas, TURN_HEADING, turnFrame } from './turn-frame';
 import { isKey } from './keys';
 import { cutName, MAX_NAME, nameAllowed, nameBox } from './names';
 
@@ -248,9 +250,11 @@ export interface AppHandle {
   page(): PageState;
   /** How many changes Undo and Redo can go through (tests). */
   history(): { undo: number; redo: number };
-  /** Resolves when the last "Make bricks", file or turning view load has finished (tests). */
+  /** Resolves when the last "Make bricks", file or "Add supports" has finished (tests). */
   settled(): Promise<void>;
-  /** The turning 3D view, once its tab has been opened for the bricks shown (tests). */
+  /** Resolves when the turning view for the bricks shown has been mounted, or its chunk has failed (tests). */
+  turnSettled(): Promise<void>;
+  /** The turning 3D view, once its chunk has arrived for the bricks shown (tests). */
   turnView(): TurnViewHandle | null;
   /** True while "Improve the layout" runs (tests). */
   improving(): boolean;
@@ -398,32 +402,66 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   );
   const header = el('header', { class: 'top-bar' }, el('h1', { text: APP_NAME }), nav, el('div', { class: 'top-actions' }, el('hw-theme-toggle' as 'div'), signin));
 
-  // ---- Start from: the samples, the two files and drawing.
-  const sampleList = el('ul', { class: 'samples', 'aria-labelledby': 'start-heading' });
+  // ---- Start from (CR-5, AC-84): one disclosure button that shows and hides the list of the samples, the two files
+  // and drawing. Closed it takes one row; the list pushes the editor down when it opens, so nothing lies over it (D-112).
+  const startToggle = el('button', { type: 'button', id: 'start-toggle', class: 'start-toggle', 'aria-expanded': 'false', 'aria-controls': 'start-list', text: STATES.startFrom.none });
+  const sampleList = el('ul', { class: 'samples', 'aria-label': 'Samples' });
   const sampleButtons = new Map<string, HTMLButtonElement>();
   for (const s of SAMPLES) {
     const b = el('button', { type: 'button', class: 'sample', 'data-sample': s.id, 'aria-pressed': 'false', 'aria-describedby': `sample-${s.id}` }, s.name);
     sampleButtons.set(s.id, b);
     sampleList.append(el('li', {}, b, el('span', { id: `sample-${s.id}`, class: 'sample-note', text: s.description })));
-    b.addEventListener('click', () => pickSample(s));
+    b.addEventListener('click', () => {
+      // The list closes first, so the scroll to the result measures the page as it will be (AC-84 (e)).
+      closeStart();
+      pickSample(s);
+      // D-26, amended by CR-5 (D-112): the pressed button is hidden now, so the focus goes to "Start from", which names
+      // the sample; the page has already scrolled to the result, and the focus does not scroll it back.
+      startToggle.focus({ preventScroll: true });
+    });
   }
   const voxInput = el('input', { type: 'file', id: 'open-vox', class: 'visually-hidden', accept: '.vox', tabindex: -1, 'aria-hidden': 'true' });
   const pictureInput = el('input', { type: 'file', id: 'open-picture', class: 'visually-hidden', accept: 'image/png,image/jpeg,.png,.jpg,.jpeg', tabindex: -1, 'aria-hidden': 'true' });
   const openVox = el('button', { type: 'button', text: OPEN_VOX });
   const openPicture = el('button', { type: 'button', text: OPEN_PICTURE });
   const drawButton = el('button', { type: 'button', text: DRAW });
-  openVox.addEventListener('click', () => voxInput.click());
-  openPicture.addEventListener('click', () => pictureInput.click());
-  const start = el(
-    'section',
-    { class: 'start', 'aria-labelledby': 'start-heading' },
-    el('h2', { id: 'start-heading', text: 'Start from' }),
+  /** A choice that leaves the list: it closes, and the focus waits on "Start from" (the file dialog gives it back there). */
+  const leaveStart = (): void => {
+    closeStart();
+    startToggle.focus({ preventScroll: true });
+  };
+  openVox.addEventListener('click', () => {
+    leaveStart();
+    voxInput.click();
+  });
+  openPicture.addEventListener('click', () => {
+    leaveStart();
+    pictureInput.click();
+  });
+  const startList = el(
+    'div',
+    { id: 'start-list', class: 'start-list' },
     sampleList,
     el('p', { class: 'file-actions' }, openVox, openPicture, drawButton),
     el('p', { class: 'hint', text: 'You can also drop a .vox file or a PNG or JPEG picture on the page. Files stay in your browser.' }),
-    voxInput,
-    pictureInput,
   );
+  const start = el('section', { class: 'start', 'aria-labelledby': 'start-heading' }, el('h2', { id: 'start-heading' }, startToggle), startList, voxInput, pictureInput);
+  /** Opens or closes the list; closed is a class, so the page's own tests can still press the samples (AC-84 (h)). */
+  function setStartOpen(open: boolean): void {
+    start.classList.toggle('open', open);
+    startToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function closeStart(): void {
+    setStartOpen(false);
+  }
+  startToggle.addEventListener('click', () => setStartOpen(startToggle.getAttribute('aria-expanded') !== 'true'));
+  // Escape closes the list from the button or from inside it, and gives the focus to the button (AC-84 (f)).
+  start.addEventListener('keydown', (e) => {
+    if (!isKey('startClose', e) || startToggle.getAttribute('aria-expanded') !== 'true') return;
+    e.preventDefault();
+    closeStart();
+    startToggle.focus();
+  });
 
   // ---- The model: its words, the picture's settings, Undo and Redo, the layer text, "Make bricks" and the editor.
   const modelStatus = el('p', { id: 'model-status', class: 'model-status', role: 'status', text: STATES.workspace.empty });
@@ -522,12 +560,15 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     progressBox,
     improveCard,
   );
-  // The turning 3D view goes under the isometric view in the "3D" tab, loaded when the tab opens (AC-80, D-57).
+  // The turning 3D view (AC-80, AC-83; CR-4): one box above the summary card and the tabs, shown on every tab, empty
+  // with no model; its chunk is loaded when bricks are first shown (D-111). Its heading is for screen readers only.
   const turnSlot = el('div', { class: 'turn-slot' });
+  const turnBox = el('div', { class: 'turn-box', hidden: true }, el('h3', { class: 'visually-hidden', text: TURN_HEADING }), turnSlot);
   const result = el('div', { id: 'result', class: 'result', hidden: true }, summary, improveBox, tabs.list, ...TABS.map((t) => tabs.panels[t.id]), checks, downloadsBox);
   // Save sits under the results' status, at the top of the results (M5a-O4): after Save signed out the top bar's email
   // form takes the focus and the page goes to the top, where on a desktop these words and buttons are in view too.
-  const results = el('section', { class: 'results', 'aria-labelledby': 'results-heading' }, resultsHeading, resultsStatus, saveArea, result);
+  // The turning view comes after it, so the Save words stay in the first screen (D-111).
+  const results = el('section', { class: 'results', 'aria-labelledby': 'results-heading' }, resultsHeading, resultsStatus, saveArea, turnBox, result);
 
   const promise = el('p', { class: 'promise', text: PROMISE });
   const workspace = el('div', { class: 'workspace' }, el('div', { class: 'side' }, start, editor), results);
@@ -577,12 +618,16 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   let stepsView: StepsView | null = null;
   let turn: TurnViewHandle | null = null;
   let turnModule: Promise<TurnViewModule> | null = null;
+  /** The turning view's angle, tilt and Pause, kept for the next bricks shown, so it does not jump or start again (D-111). */
+  let turnWas: { angle: number; tilt: number; paused: boolean } | null = null;
   /** "Show stacked seams", kept from one result to the next (AC-52). */
   let seamsOn = false;
   let shown: Shown | null = null;
   /** The bricks "I built this" was pressed for on the Steps tab in this page view: each counts once (AC-62, R5b.1-4). */
   const builtFor = new WeakSet<Brick[]>();
   let pending: Promise<void> = Promise.resolve();
+  /** The turning view's chunk on its way for the bricks shown (CR-4: loaded with them, not by a tab). */
+  let turnPending: Promise<void> = Promise.resolve();
   /** The file being read: a file is used only while it is still the newest one chosen (R2.1-2). */
   let fileSeq = 0;
   /** The search running, if any (AC-49). */
@@ -612,6 +657,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     view?.destroy();
     iso?.destroy();
     stepsView?.destroy();
+    if (turn) turnWas = { angle: turn.angle(), tilt: turn.tilt(), paused: turn.paused() };
     turn?.destroy();
     view = null;
     iso = null;
@@ -672,24 +718,26 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       tabs.panels.steps.replaceChildren();
     }
     if (id === 'layers') view?.redraw();
-    if (id === '3d') {
-      iso?.redraw();
-      if (turn) turn.setVisible(true);
-      else showTurn();
-    } else turn?.setVisible(false);
+    // The turning view is outside the tabs since CR-4: a tab changes nothing of it, its Pause included (AC-83 (a)).
+    if (id === '3d') iso?.redraw();
   }
 
-  /** The turning view for the bricks shown, loaded on demand (AC-80 (f)); a failed load says the canvas sentence. */
+  /**
+   * The turning view for the bricks shown (AC-80, AC-83): its frame at once, at its size, and the view when its chunk
+   * has arrived (loaded the first time bricks are shown); a failed load says the canvas sentence, and the next bricks
+   * shown try again.
+   */
   function showTurn(): void {
     const at = shown;
     if (!at || turn) return;
+    const frame = turnFrame(at.model, at.bricks.length, turnWas?.paused ?? reducedMotion());
+    turnSlot.replaceChildren(frame.element);
+    sizeCanvas(frame.canvas, turnSlot.clientWidth || 480, window.innerHeight || null);
     turnModule ??= loadTurnView();
-    pending = turnModule.then(
+    turnPending = turnModule.then(
       (mod) => {
         if (shown !== at || turn) return;
-        turn = mod.mountTurnView(at.bricks, at.model, { reducedMotion });
-        turnSlot.replaceChildren(turn.element);
-        turn.setVisible(tabs.selected() === '3d');
+        turn = mod.mountTurnView(at.bricks, at.model, { reducedMotion, frame, start: turnWas ?? undefined });
       },
       () => {
         turnModule = null;
@@ -739,7 +787,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       track('csv_downloaded', { from: 'workspace' });
     });
     tabs.panels.layers.replaceChildren(view.element);
-    tabs.panels['3d'].replaceChildren(iso.element, el('h3', { class: 'turn-heading', text: 'Turning view' }), turnSlot);
+    tabs.panels['3d'].replaceChildren(iso.element);
     tabs.panels.parts.replaceChildren(el('div', { class: 'table-wrap', tabindex: 0, role: 'region', 'aria-label': 'Parts list' }, table));
     showSummary(check, list.length);
     showChecks(check);
@@ -749,7 +797,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     view.redraw();
     iso.redraw();
     if (tabs.selected() === 'steps') showSteps();
-    if (tabs.selected() === '3d') showTurn();
+    showTurn();
   };
 
   const doneText = (s: PageState): string => {
@@ -779,14 +827,22 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
       invert.checked = s.picture.invert;
     }
     for (const [id, b] of sampleButtons) b.setAttribute('aria-pressed', id === s.sampleId ? 'true' : 'false');
+    // The closed "Start from" names the sample exactly while it is shown selected (AC-84 (d), AC-81).
+    const chosen = sampleOf(s.sampleId);
+    startToggle.textContent = chosen ? startFromText(chosen.name) : STATES.startFrom.none;
     editorView.show(s.model ?? emptyModel(drawSize.w, drawSize.d, drawSize.h));
     make.disabled = !s.model || boxError !== null;
     undoButton.disabled = !history.canUndo();
     redoButton.disabled = !history.canRedo();
     result.hidden = !s.model;
+    // The turning view's place: empty with no model, "No bricks yet." with a model and no bricks (AC-83 (e)).
+    turnBox.hidden = !s.model;
     if (s.bricks && s.model) {
       if (s.bricks !== shown?.bricks) showResult(s.model, s.bricks, s.name);
-    } else clearResult();
+    } else {
+      clearResult();
+      if (s.model) turnSlot.replaceChildren(el('p', { class: 'panel-empty', text: STATES.results.empty }));
+    }
     improveBox.hidden = !(s.bricks && s.model);
     improveCard.hidden = !(improved && s.bricks === improved.bricks);
     improveCard.textContent = improveCard.hidden ? '' : (improved?.text ?? '');
@@ -1202,6 +1258,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
   invert.addEventListener('change', pictureChanged);
 
   drawButton.addEventListener('click', () => {
+    closeStart();
     const grid = editorView.element.querySelector('canvas');
     grid?.scrollIntoView?.({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
     grid?.focus();
@@ -1628,6 +1685,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): AppHandle {
     page: () => current,
     history: () => history.sizes(),
     settled: () => pending,
+    turnSettled: () => turnPending,
     turnView: () => turn,
     improving: () => running !== null,
     person: () => person,

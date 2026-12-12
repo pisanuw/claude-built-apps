@@ -144,6 +144,14 @@ main button {
 main button.primary { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
 main button:disabled { cursor: not-allowed; opacity: 0.6; }
 main button.sample { justify-self: start; text-align: left; }
+/* "Start from" (CR-5, AC-84): one disclosure button, the list under it while it is open (D-112). Closed is a class, not
+   the hidden attribute, so the page's jsdom tests press the samples as before (AC-84 (h)). */
+.start h2 { margin: 0; }
+main button.start-toggle { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 0.5rem; text-align: left; font-size: 1rem; font-weight: 700; }
+.start-toggle::after { content: "\25BE" / ""; flex: none; }
+.start-toggle[aria-expanded="true"]::after { content: "\25B4" / ""; }
+.start:not(.open) .start-list { display: none; }
+.start-list { margin-top: 0.75rem; }
 /* The picked sample (AC-81): a heavy outline and a tick, not colour alone. */
 main button.sample[aria-pressed="true"] { border: 3px solid var(--text); font-weight: 700; padding: calc(0.4rem - 2px) calc(0.9rem - 2px); }
 main button.sample[aria-pressed="true"]::after { content: " \2713" / ""; }
@@ -264,14 +272,17 @@ section.improve h3 { margin: 0.25rem 0; }
 .seams-control input[type="checkbox"] { width: 24px; height: 24px; }
 .seam-line { margin: 0; }
 
-/* The turning view (AC-80). */
-.turn-heading { margin: 1rem 0 0; }
+/* The turning view (AC-80), above the summary card on every tab since CR-4 (AC-83). Its canvas has its size from the
+   page before its chunk arrives, with the canvas colour behind it, so the box keeps its height (D-111). */
+.turn-box { margin: 0.75rem 0; }
+.turn-box[hidden] { display: none; }
 .turn-view { display: grid; gap: 0.5rem; }
-.turn-canvas { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 4px; justify-self: start; touch-action: none; cursor: grab; }
+.turn-canvas { max-width: 100%; height: auto; background: var(--canvas-bg); border: 1px solid var(--border); border-radius: 4px; justify-self: start; touch-action: none; cursor: grab; }
+.turn-canvas[hidden] { display: none; }
 .turn-desc { margin: 0; }
 .turn-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 @media print {
-  .turn-heading, .turn-slot, section.improve { display: none !important; }
+  .turn-box, .turn-slot, section.improve { display: none !important; }
 }
 
 /* Milestone 5a: the top bar's pages, Save, and "My models". */

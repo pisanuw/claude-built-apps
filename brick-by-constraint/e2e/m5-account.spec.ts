@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { PgRest, SCHEMA } from '../test/pglite-rest';
 import { authRoundTrip, BOB, CORS, sessionText, signIn, USER } from './stubs';
+import { pickSample } from './start-from';
 
 /**
  * Milestone 5a on the build with the production values: auth.hintwise.org's sign-in is stubbed (it cannot finish off
@@ -40,7 +41,6 @@ async function serve(page: Page, who: typeof USER = USER): Promise<void> {
 
 const rows = async (who: string) => (await rest.db.query<Record<string, unknown>>(`select * from ${SCHEMA}.models where user_id = $1 order by created_at`, [who])).rows;
 const status = (page: Page) => page.locator('#results-status');
-const sample = (page: Page, name: string) => page.locator('.samples').getByRole('button', { name, exact: true });
 const myModels = (page: Page) => page.locator('#my-models-link');
 
 async function insertModel(who: string, name: string, voxels: string, bricks: string): Promise<string> {
@@ -54,7 +54,7 @@ const ARCH = 'layer 0\n1....1\n1....1\nlayer 1\n1....1\n1....1\nlayer 2\n111111\
 test('AC-55: Save signed out says "Sign in to save this model." and opens the sign-in panel', async ({ page }) => {
   await serve(page);
   await page.goto('/');
-  await sample(page, 'Arch').click();
+  await pickSample(page, 'Arch');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.locator('#save-status')).toHaveText('Sign in to save this model.');
   await expect(page.locator('#signin input[type="email"]')).toBeVisible();
@@ -76,7 +76,7 @@ test("AC-55: Google's round trip from a shared link's route (the top bar's butto
 test('AC-55: from the workspace after "Improve the layout", the Save prompt\'s Google button: back signed in, the name is asked, and the saved tiling is the improved one', async ({ page }) => {
   await serve(page);
   await page.goto('/');
-  await sample(page, 'Tower with a window').click();
+  await pickSample(page, 'Tower with a window');
   await page.getByRole('button', { name: 'Improve the layout', exact: true }).click();
   await expect(page.locator('.improve-result')).toBeVisible({ timeout: 30_000 });
   const before = await page.evaluate(() => JSON.parse(localStorage.getItem('brick-by-constraint.draft') ?? '{}') as { bricks: string; settings: Record<string, unknown> });
@@ -111,7 +111,7 @@ test('AC-56 and AC-57: open a saved model from "My models", choose a sample and 
   await item.getByRole('button', { name: 'Open My arch', exact: true }).click();
   await expect(status(page)).toHaveText('My arch: opened 5 bricks. Holds together.');
   await expect(page.locator('.summary-card dd').first()).toHaveText('5');
-  await sample(page, 'Pyramid').click();
+  await pickSample(page, 'Pyramid');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.locator('#save-name')).toBeVisible();
   await expect(page.locator('#save-name')).toHaveValue('Pyramid');

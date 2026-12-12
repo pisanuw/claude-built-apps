@@ -98,6 +98,9 @@ let headingTop: number;
 let tracked: [string, Record<string, string>][];
 let storage: ReturnType<typeof memoryStorage>;
 
+/** The turning view's chunk never arrives: since CR-4 every result loads it, and these steps are not about it (AC-83, e2e/m4.spec.ts). */
+const NO_TURN_VIEW = () => new Promise<never>(() => undefined);
+
 function mount(opts: AppOptions = {}) {
   return mountApp(root, {
     download: () => undefined,
@@ -105,6 +108,7 @@ function mount(opts: AppOptions = {}) {
     drafts: new DraftStore(() => storage),
     reducedMotion: () => false,
     track: (n, p) => tracked.push([n, p]),
+    loadTurnView: NO_TURN_VIEW,
     ...opts,
   });
 }
@@ -150,10 +154,11 @@ describe('AC-81: a sample is one click', () => {
     expect(button(CSV_BUTTON)).toBeDefined();
     expect(pressed()).toEqual(['Arch']);
     expect(tracked).toEqual([['model_made', { source: 'sample' }]]);
-    // Focus stays on the pressed button (D-26).
+    // Focus goes to the closed "Start from" button, which names the sample (D-26 as CR-5 amends it, D-112).
     sampleButton('Pyramid').focus();
     sampleButton('Pyramid').click();
-    expect(document.activeElement).toBe(sampleButton('Pyramid'));
+    expect(document.activeElement).toBe(document.getElementById('start-toggle'));
+    expect(text('#start-toggle')).toBe('Start from: Pyramid');
     expect(pressed()).toEqual(['Pyramid']);
     expect(text('#results-status')).toBe('Pyramid: made 10 bricks. Holds together.');
   });
@@ -745,9 +750,11 @@ describe('AC-30 and R1.1-1: the result', () => {
   it('shows the 3D view with its description under the layer view', () => {
     mount();
     sampleButton('Pyramid').click();
-    // From M3 the result is four tabs (D-31, D-38), the flagged bricks and the downloads; from M4 "A better layout" above the tabs and the turning view in the 3D tab.
+    // From M3 the result is four tabs (D-31, D-38), the flagged bricks and the downloads; from M4 "A better layout" above the tabs; from M7
+    // (CR-4) the turning view is above the summary card, outside the tabs, under a heading for screen readers.
     expect([...document.querySelectorAll('#result [role="tab"]')].map((h) => h.textContent)).toEqual(['Layers', '3D', 'Steps', 'Parts']);
-    expect([...document.querySelectorAll('#result h3')].map((h) => h.textContent)).toEqual(['A better layout', 'Turning view', 'Flagged bricks', 'Downloads']);
+    expect([...document.querySelectorAll('#result h3')].map((h) => h.textContent)).toEqual(['A better layout', 'Flagged bricks', 'Downloads']);
+    expect([...document.querySelectorAll('.results h3')].map((h) => h.textContent)).toEqual(['Turning view', 'A better layout', 'Flagged bricks', 'Downloads']);
     expect(document.querySelector('#panel-3d .iso-view')).not.toBeNull();
     expect(text('.iso-desc')).toBe('8 wide, 8 deep, 4 layers, 10 bricks');
     expect(document.querySelector('.iso-canvas')?.getAttribute('aria-label')).toBe('The model in 3D, seen from the south-west');

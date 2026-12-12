@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { voxBytes } from '../test/vox-writer';
+import { inViewport, pickSample, sampleButton } from './start-from';
 
 /**
  * Milestone 2 on `vite preview`: a sample is one click and the result comes
@@ -13,7 +14,7 @@ import { voxBytes } from '../test/vox-writer';
  */
 
 const make = (page: Page) => page.getByRole('button', { name: 'Make bricks', exact: true });
-const sample = (page: Page, name: string) => page.locator('.samples').getByRole('button', { name, exact: true });
+const sample = sampleButton;
 const status = (page: Page) => page.locator('#results-status');
 
 /** A real PNG (8-bit RGBA, no filter), for the browser's own decoder. */
@@ -53,10 +54,16 @@ for (const size of [
     test('a click on a sample makes its bricks, selects it, and the status line with the count is in view within 5 seconds', async ({ page }) => {
       await page.goto('/');
       const start = Date.now();
-      await sample(page, 'Arch').click();
+      await pickSample(page, 'Arch');
       await expect(status(page)).toHaveText('Arch: made 10 bricks. Holds together.', { timeout: 5000 });
       await expect.poll(() => inView(page), { timeout: 5000 }).toBe(true);
       expect(Date.now() - start).toBeLessThan(5000);
+      // CR-4, from M7: the turning view's canvas and its "Pause" button are in view too (AC-83); CR-5: the closed
+      // "Start from" names the sample (AC-84).
+      await expect.poll(() => inViewport(page, page.locator('.turn-canvas')), { timeout: 5000 }).toBe(true);
+      expect(await inViewport(page, page.locator('.turn-pause'))).toBe(true);
+      await expect(page.locator('#start-toggle')).toHaveText('Start from: Arch');
+      await expect(page.locator('#start-toggle')).toHaveAttribute('aria-expanded', 'false');
       await expect(sample(page, 'Arch')).toHaveAttribute('aria-pressed', 'true');
       for (const other of ['Pyramid', 'Mushroom', 'Tower with a window', 'Floating bit', 'Letter F']) await expect(sample(page, other)).toHaveAttribute('aria-pressed', 'false');
       // The selected mark is not colour alone: a heavier outline than the others.
@@ -65,7 +72,7 @@ for (const size of [
       await expect(page.locator('.layer-view canvas')).toBeVisible();
       await expect(page.locator('table.parts tfoot td')).toHaveText('10');
       // Another sample replaces the bricks with its own.
-      await sample(page, 'Pyramid').click();
+      await pickSample(page, 'Pyramid');
       await expect(status(page)).toHaveText('Pyramid: made 10 bricks. Holds together.');
       await expect(sample(page, 'Arch')).toHaveAttribute('aria-pressed', 'false');
       await expect.poll(() => inView(page), { timeout: 5000 }).toBe(true);
@@ -104,7 +111,7 @@ test('AC-28: painting a cell after "Make bricks" takes the bricks, the parts and
   // Undo brings the bricks back, then the pick over them is one step.
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(status(page)).toHaveText('Made 1 brick. Holds together.');
-  await sample(page, 'Letter F').click();
+  await pickSample(page, 'Letter F');
   await expect(status(page)).toHaveText(/^Letter F: made \d+ bricks\. (Holds together|Holds, with notes|Will fall)\.$/);
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(page.locator('#layer-text')).toHaveValue('layer 0\n55\n55\n');
@@ -204,7 +211,7 @@ test.describe('AC-27 by touch at 375 px', () => {
 
 test('AC-29: the draft comes back after a reload; "Start over" asks, then empties it; with storage blocked the page works and says so', async ({ page, context }) => {
   await page.goto('/');
-  await sample(page, 'Mushroom').click();
+  await pickSample(page, 'Mushroom');
   await expect(status(page)).toHaveText('Mushroom: made 14 bricks. Holds, with notes.');
   await page.reload();
   await expect(page.locator('#layer-text')).toHaveValue(fs.readFileSync('src/samples/mushroom.txt', 'utf8'));
@@ -228,14 +235,14 @@ test('AC-29: the draft comes back after a reload; "Start over" asks, then emptie
   });
   await blocked.goto('/');
   await expect(blocked.locator('#draft-status')).toHaveText('Your work is not kept in this browser.');
-  await sample(blocked, 'Arch').click();
+  await pickSample(blocked, 'Arch');
   await expect(status(blocked)).toHaveText('Arch: made 10 bricks. Holds together.');
 });
 
 test('AC-30: the isometric view turns by its buttons and keys, limits the layers, has a name and a description, and redraws with the theme', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/');
-  await sample(page, 'Letter F').click();
+  await pickSample(page, 'Letter F');
   // From M3 the 3D view is in its tab (D-38).
   await page.getByRole('tab', { name: '3D', exact: true }).click();
   const iso = page.locator('.iso-canvas');
@@ -266,7 +273,7 @@ test('AC-30: when the canvas cannot be drawn, the page says so and the lists sti
     HTMLCanvasElement.prototype.getContext = () => null;
   });
   await page.goto('/');
-  await sample(page, 'Arch').click();
+  await pickSample(page, 'Arch');
   await expect(page.locator('.iso-view .canvas-error')).toHaveText('Your browser could not draw the model. The lists below still work.');
   await expect(page.locator('.layer-view .canvas-error')).toBeVisible();
   await expect(page.locator('table.parts tfoot td')).toHaveText('10');

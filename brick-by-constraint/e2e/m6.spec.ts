@@ -1,7 +1,8 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { STATES } from '../src/ui/states';
+import { startFromText, STATES } from '../src/ui/states';
 import { axe, brokenWords, serious, sideways, smallControls, wideCanvases } from './a11y';
 import { MONOREPO, NOT_IN_MIRROR } from './monorepo';
+import { chooseStart, openStartFrom, pickSample } from './start-from';
 
 /**
  * Milestone 6 on `vite preview` (the build without the Supabase values, so no sign-in): the screens a visitor
@@ -12,7 +13,6 @@ import { MONOREPO, NOT_IN_MIRROR } from './monorepo';
  */
 const status = (page: Page) => page.locator('#results-status');
 const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
-const sample = (page: Page, name: string) => page.locator('.samples').getByRole('button', { name, exact: true });
 
 async function theme(page: Page, t: 'light' | 'dark'): Promise<void> {
   await page.addInitScript((v) => {
@@ -38,6 +38,14 @@ function watchErrors(page: Page): () => string[] {
 const SCREENS: { name: string; go: (page: Page) => Promise<void> }[] = [
   { name: 'home, empty', go: async (page) => void (await page.goto('/')) },
   {
+    // CR-5, from M7: the "Start from" list open, as well as closed (AC-69, AC-71).
+    name: 'home, the "Start from" list open',
+    go: async (page) => {
+      await page.goto('/');
+      await openStartFrom(page);
+    },
+  },
+  {
     name: 'home, a result (Layers)',
     go: async (page) => {
       await page.goto('/#/sample/mushroom');
@@ -45,11 +53,12 @@ const SCREENS: { name: string; go: (page: Page) => Promise<void> }[] = [
     },
   },
   {
-    name: 'the 3D tab with the turning view',
+    // CR-4, from M7: the turning view is on every screen with a result; here it is paused, with the 3D tab open.
+    name: 'the 3D tab, and the turning view paused',
     go: async (page) => {
       await page.goto('/#/sample/arch');
       await tab(page, '3D').click();
-      await expect(page.locator('.turn-canvas')).toBeVisible();
+      await expect(page.locator('.iso-canvas')).toBeVisible();
       await page.getByRole('button', { name: 'Pause the turning' }).click();
     },
   },
@@ -80,7 +89,7 @@ const SCREENS: { name: string; go: (page: Page) => Promise<void> }[] = [
     name: 'the draw editor and a picture\'s settings',
     go: async (page) => {
       await page.goto('/');
-      await page.getByRole('button', { name: 'Draw', exact: true }).click();
+      await chooseStart(page, 'Draw');
       await expect(page.locator('.draw-grid')).toBeFocused();
     },
   },
@@ -189,12 +198,26 @@ test.describe('AC-70: the main flow by keyboard alone', () => {
     await page.goto('/');
     await page.evaluate(() => ((window as unknown as { __last?: Element }).__last = undefined));
     const stops: string[] = [];
+    // CR-5, from M7: "Start from" is opened by keyboard first, one more stop; the pick closes it and leaves the focus on
+    // it (D-112), and the page goes on from there.
+    await tabTo(page, '#start-toggle', stops);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#start-toggle')).toHaveAttribute('aria-expanded', 'true');
     await tabTo(page, '.samples button[data-sample="arch"]', stops);
     await page.keyboard.press('Enter');
+    await expect(page.locator('#start-toggle')).toBeFocused();
+    await expect(page.locator('#start-toggle')).toHaveAttribute('aria-expanded', 'false');
     const live = page.locator('#results-status');
     await expect(live).toHaveAttribute('role', 'status');
     await expect(live).toHaveText('Arch: made 10 bricks. Holds together.');
     // After "Make bricks" on a typed model the same region says "Made n bricks. <verdict>." (checked below).
+    // CR-4, from M7: the turning view's canvas and its button come before the summary card and the tabs, and the
+    // focused canvas takes the keys of AC-80 (b).
+    await tabTo(page, '.turn-canvas', stops);
+    const turnAngle = await page.locator('.turn-canvas').getAttribute('data-tilt');
+    await page.keyboard.press('ArrowUp');
+    await expect(page.locator('.turn-canvas')).not.toHaveAttribute('data-tilt', turnAngle ?? '');
+    await tabTo(page, '.turn-pause', stops);
     await tabTo(page, '.layer-canvas', stops);
     const line = page.locator('.layer-line');
     const before = await line.textContent();
@@ -246,6 +269,8 @@ test.describe('AC-72: the workspace\'s words are the table\'s', () => {
     await page.goto('/');
     await expect(page.locator('#model-status')).toHaveText(STATES.workspace.empty);
     await expect(status(page)).toHaveText(STATES.results.empty);
+    // CR-5, from M7: the closed "Start from" button's words, nothing chosen (AC-84 (d)); with a sample, below.
+    await expect(page.locator('#start-toggle')).toHaveText(STATES.startFrom.none);
     // Reading a file: held until the words are seen.
     let release: () => void = () => undefined;
     await page.evaluate(() => {
@@ -265,7 +290,8 @@ test.describe('AC-72: the workspace\'s words are the table\'s', () => {
     await page.locator('#layer-text').fill('layer 0\n11\n');
     await tab(page, 'Steps').click();
     await expect(page.locator('#panel-steps')).toHaveText(STATES.steps.empty);
-    await sample(page, 'Floating bit').click();
+    await pickSample(page, 'Floating bit');
+    await expect(page.locator('#start-toggle')).toHaveText(startFromText('Floating bit'));
     await tab(page, 'Steps').click();
     await expect(page.locator('#panel-steps .steps-error')).toHaveText(STATES.steps.error);
     // "Making bricks..." while it works: held by a slow tiling (the page yields once before it starts).
@@ -278,7 +304,7 @@ test.describe('AC-72: the workspace\'s words are the table\'s', () => {
     await expect(status(page)).toHaveText(STATES.results.loading);
     await expect(status(page)).toHaveText('Made 1 brick. Holds together.');
     // "Adding supports..." the same way (m3's Suggestion 4).
-    await sample(page, 'Floating bit').click();
+    await pickSample(page, 'Floating bit');
     await page.locator('.summary-card').getByRole('button', { name: 'Add supports', exact: true }).click();
     await expect(status(page)).toHaveText(STATES.results.supporting);
     await expect(status(page)).toHaveText(/^Added \d+ cells? under 1 piece\./);
@@ -299,7 +325,7 @@ test.describe('AC-76: the page keeps working when a piece of the browser fails',
     });
     await page.goto('/');
     await expect(page.locator('#draft-status')).toHaveText(STATES.draft.error);
-    await sample(page, 'Arch').click();
+    await pickSample(page, 'Arch');
     await expect(status(page)).toHaveText('Arch: made 10 bricks. Holds together.');
     await page.getByRole('button', { name: 'Switch to dark theme' }).or(page.locator('hw-theme-toggle')).first().click();
     expect(errors()).toEqual([]);
@@ -335,24 +361,27 @@ test.describe('AC-76: the page keeps working when a piece of the browser fails',
     });
     await page.goto('/#/sample/arch');
     await expect(page.locator('#panel-layers .canvas-error')).toHaveText(STATES.canvas.error);
+    // CR-4, from M7: the turning view says it where it now is, above the tabs, with no tab opened (AC-83 (e)).
+    await expect(page.locator('.turn-box .canvas-error')).toHaveText(STATES.canvas.error);
+    await expect(page.locator('.turn-box .canvas-error')).toBeVisible();
     await tab(page, '3D').click();
     await expect(page.locator('#panel-3d .canvas-error').first()).toHaveText(STATES.canvas.error);
-    await expect(page.locator('.turn-slot .canvas-error, .turn-view .canvas-error').first()).toHaveText(STATES.canvas.error);
     await tab(page, 'Parts').click();
     await expect(page.locator('table.parts tfoot td')).toHaveText('10');
     expect(errors()).toEqual([]);
   });
 
-  test("the turning view's file that fails to load (the network): the canvas sentence, and the next opening tries again", async ({ page }) => {
+  test("the turning view's file that fails to load (the network): the canvas sentence, and the next bricks shown try again", async ({ page }) => {
     const errors = watchErrors(page);
     let block = true;
     await page.route('**/turn-view-*.js', (r: Route) => (block ? r.abort() : r.continue()));
     await page.goto('/#/sample/arch');
-    await tab(page, '3D').click();
     await expect(page.locator('.turn-slot')).toHaveText(STATES.canvas.error);
     block = false;
-    await tab(page, 'Layers').click();
+    // CR-4, from M7: a tab no longer loads it (AC-83 (d)); the next bricks shown do.
     await tab(page, '3D').click();
+    await expect(page.locator('.turn-slot')).toHaveText(STATES.canvas.error);
+    await pickSample(page, 'Pyramid');
     await expect(page.locator('.turn-canvas')).toBeVisible();
     expect(errors().filter((e) => !/turn-view|dynamically imported module/i.test(e))).toEqual([]);
   });
@@ -439,15 +468,14 @@ test.describe('R3.F-1: on a phone the 3D view\'s dot shows as large on the scree
 test('R4.1-6: the turning view stops while it is scrolled out of view, and goes on when it is back', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/#/sample/arch');
-  await tab(page, '3D').click();
   const canvas = page.locator('.turn-canvas');
   await canvas.scrollIntoViewIfNeeded();
   const angle = () => canvas.getAttribute('data-angle');
   const a0 = await angle();
   await expect.poll(angle, { timeout: 3000 }).not.toBe(a0);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.locator('h1').scrollIntoViewIfNeeded();
-  await expect.poll(() => canvas.evaluate((c) => c.getBoundingClientRect().top > innerHeight)).toBe(true);
+  // CR-4, from M7: it is at the top of the results, so the page is scrolled down past it.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => canvas.evaluate((c) => c.getBoundingClientRect().bottom < 0)).toBe(true);
   // Once the observer has reported it, 60 of the page's own frames go by and the angle stands still: turning, it moves
   // 0.2 degree a frame and shows a change within 3 (a count of frames, not of time).
   const frames = (n: number) => page.evaluate((k) => new Promise<void>((r) => { const f = (i: number) => (i <= 0 ? r() : requestAnimationFrame(() => f(i - 1))); f(k); }), n);
@@ -487,7 +515,7 @@ test('AC-68: the layout does not shift while the script arrives after the first 
       expect(footerTop, 'the footer starts below the first screen').toBeGreaterThanOrEqual(width < 600 ? 812 : 800);
       open = true;
       for (const r of held.splice(0)) await r.continue();
-      await expect(page.locator('.samples')).toBeVisible();
+      await expect(page.locator('#start-toggle')).toBeVisible();
       if (route.includes('sample')) await expect(status(page)).toHaveText('Arch: made 10 bricks. Holds together.');
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const cls = await page.evaluate(() => (window as unknown as { __cls: number }).__cls);

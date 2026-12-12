@@ -664,7 +664,7 @@ describe('AC-52: "Show stacked seams"', () => {
   });
 });
 
-describe('AC-80 on the page: the turning view in the "3D" tab', () => {
+describe('AC-80 and AC-83 on the page: the turning view above the tabs (CR-4)', () => {
   /** A frame clock the test moves by hand. */
   function frames() {
     let next = 1;
@@ -685,55 +685,121 @@ describe('AC-80 on the page: the turning view in the "3D" tab', () => {
     };
   }
 
-  it('is not loaded until the "3D" tab opens; then it is loaded once and shows under the isometric view', async () => {
+  it('is loaded when bricks are first shown, once (CR-4, AC-83 (d)); its frame is there at once, above the summary card and outside the tabs; each tab keeps it', async () => {
     const load = vi.fn(async () => turnModule as TurnViewModule);
     const app = mount({ loadTurnView: load });
-    sampleButton('Arch').click();
+    const box = document.querySelector('.turn-box') as HTMLElement;
+    // (e) No model: the view's place is empty. A model with no bricks: "No bricks yet. Press Make bricks.", and nothing loaded.
+    expect(box.hidden).toBe(true);
+    type('layer 0\n11\n');
+    expect(box.hidden).toBe(false);
+    expect(text('.turn-slot')).toBe('No bricks yet. Press Make bricks.');
     expect(load).not.toHaveBeenCalled();
-    expect(document.querySelector('.turn-canvas')).toBeNull();
-    tab('3D').click();
-    await app.settled();
+    sampleButton('Arch').click();
     expect(load).toHaveBeenCalledTimes(1);
+    // The frame is on the page before the chunk arrives, at its size, its button waiting.
+    const canvas = document.querySelector('.turn-canvas') as HTMLCanvasElement;
+    const size = [canvas.width, canvas.height];
+    expect(size[1]).toBeGreaterThan(0);
+    expect((document.querySelector('.turn-pause') as HTMLButtonElement).disabled).toBe(true);
+    await app.turnSettled();
+    expect(app.turnView()).not.toBeNull();
+    expect(document.querySelector('.turn-canvas')).toBe(canvas);
+    expect([canvas.width, canvas.height]).toEqual(size);
+    expect((document.querySelector('.turn-pause') as HTMLButtonElement).disabled).toBe(false);
+    // (a) Above the summary card and the tabs, outside #result; the "3D" tab holds the isometric view alone.
+    expect(box.closest('#result')).toBeNull();
+    expect(box.compareDocumentPosition(document.querySelector('.summary-card')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(document.getElementById('results-status')!.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const panel = document.getElementById('panel-3d')!;
-    expect(panel.querySelector('.iso-view')).not.toBeNull();
-    expect(panel.querySelector('.turn-view')).not.toBeNull();
-    expect(text('.turn-heading')).toBe('Turning view');
+    expect([...panel.children].map((c) => c.className)).toEqual(['iso-view']);
+    expect(panel.querySelector('.turn-view')).toBeNull();
+    expect(text('.turn-box h3')).toBe('Turning view');
     // (e): its name and AC-30's description.
-    const canvas = panel.querySelector('.turn-canvas') as HTMLCanvasElement;
     expect(canvas.getAttribute('role')).toBe('img');
     expect(canvas.getAttribute('aria-label')).toMatch(/^The whole model in 3D/);
     expect(text('.turn-desc')).toBe(text('.iso-desc'));
-    // Another sample with the tab open: the view is made again for its bricks, without loading again.
+    // Each tab: the same one view, the same handle, nothing loaded again.
+    const handle = app.turnView();
+    for (const name of ['3D', 'Steps', 'Parts', 'Layers']) {
+      tab(name).click();
+      expect(document.querySelectorAll('.turn-canvas'), name).toHaveLength(1);
+      expect(document.querySelector('.turn-canvas'), name).toBe(canvas);
+      expect(app.turnView(), name).toBe(handle);
+    }
+    // Another sample: the view is made again for its bricks, without loading again.
     sampleButton('Pyramid').click();
-    await app.settled();
+    await app.turnSettled();
     expect(load).toHaveBeenCalledTimes(1);
     expect(app.turnView()!.scene().boxes).toHaveLength(app.page().bricks!.length);
-    // Another tab stops it drawing; back again, it draws.
-    tab('Layers').click();
-    tab('3D').click();
-    expect(app.turnView()).not.toBeNull();
   });
 
-  it('(b) while another tab is open it asks for no frame and does not turn; back on "3D" it turns again (R4.1-3)', async () => {
+  it('(d) a draft restored with its bricks loads it at once; an Undo that brings bricks back shows it again', async () => {
+    keepDraft(WALL_TEXT, WALL_BRICKS);
+    const load = vi.fn(async () => turnModule as TurnViewModule);
+    const app = mount({ loadTurnView: load });
+    expect(load).toHaveBeenCalledTimes(1);
+    await app.turnSettled();
+    expect(app.turnView()!.scene().boxes).toHaveLength(WALL_BRICKS.length);
+    type('layer 0\n11\n');
+    expect(app.turnView()).toBeNull();
+    expect(text('.turn-slot')).toBe('No bricks yet. Press Make bricks.');
+    button(UNDO).click();
+    await app.turnSettled();
+    expect(app.turnView()!.scene().boxes).toHaveLength(WALL_BRICKS.length);
+  });
+
+  it('(a), (f) it turns on every tab while on screen; Pause holds while the tabs change (AC-83; R4.1-3 no longer stops it on another tab)', async () => {
     const clock = frames();
     // The page's own view, on a frame clock the test owns, turning (not reduced motion).
     const mod: TurnViewModule = { ...turnModule, mountTurnView: (b, d, o) => turnModule.mountTurnView(b, d, { ...o, reducedMotion: () => false, requestFrame: clock.request, cancelFrame: clock.cancel }) };
-    const app = mount({ loadTurnView: async () => mod });
+    const app = mount({ loadTurnView: async () => mod, reducedMotion: () => false });
     sampleButton('Arch').click();
-    tab('3D').click();
-    await app.settled();
+    await app.turnSettled();
     const canvas = document.querySelector('.turn-canvas') as HTMLCanvasElement;
     expect(clock.pending()).toBe(1);
-    for (const t of [1000, 1250, 1500]) clock.run(t);
-    expect(canvas.dataset.angle).toBe('6');
-    tab('Layers').click();
+    let t = 1000;
+    let was = Number(canvas.dataset.angle);
+    for (const name of ['Layers', '3D', 'Steps', 'Parts']) {
+      tab(name).click();
+      expect(clock.pending(), name).toBe(1);
+      for (let k = 0; k < 3; k += 1, t += 250) clock.run(t);
+      expect(Number(canvas.dataset.angle), name).toBeGreaterThan(was);
+      was = Number(canvas.dataset.angle);
+    }
+    button('Pause').click();
     expect(clock.pending()).toBe(0);
-    for (const t of [1750, 2000, 2250]) clock.run(t);
-    expect(canvas.dataset.angle).toBe('6');
-    tab('3D').click();
-    expect(clock.pending()).toBe(1);
-    for (const t of [3000, 3250, 3500]) clock.run(t);
-    expect(canvas.dataset.angle).toBe('12');
+    const paused = canvas.dataset.angle;
+    for (const name of ['Layers', '3D', 'Steps', 'Parts']) {
+      tab(name).click();
+      for (let k = 0; k < 3; k += 1, t += 250) clock.run(t);
+      expect(canvas.dataset.angle, name).toBe(paused);
+      expect(text('.turn-pause'), name).toBe('Turn');
+      expect(clock.pending(), name).toBe(0);
+    }
+  });
+
+  it('(f) under reduced motion its frame says "Turn" before the chunk arrives, and it starts paused', async () => {
+    const app = mount({ reducedMotion: () => true });
+    sampleButton('Arch').click();
+    expect(text('.turn-pause')).toBe('Turn');
+    await app.turnSettled();
+    expect(app.turnView()!.paused()).toBe(true);
+    expect(text('.turn-pause')).toBe('Turn');
+  });
+
+  it('new bricks keep the view\'s Pause, angle and tilt, so it does not jump or start again (D-111)', async () => {
+    const app = mount({ reducedMotion: () => false });
+    sampleButton('Arch').click();
+    await app.turnSettled();
+    app.turnView()!.setPaused(true);
+    app.turnView()!.setView(90, 50);
+    sampleButton('Pyramid').click();
+    expect(text('.turn-pause')).toBe('Turn');
+    await app.turnSettled();
+    const v = app.turnView()!;
+    expect([v.paused(), v.angle(), v.tilt()]).toEqual([true, 90, 50]);
+    expect(v.scene().boxes).toHaveLength(app.page().bricks!.length);
   });
 
   it('(b) about 12 degrees a second whatever the screen draws: 60, 144, 165, 240 and 360 frames a second, steady or uneven (R4.1-2)', () => {
@@ -853,26 +919,31 @@ describe('AC-80 on the page: the turning view in the "3D" tab', () => {
     v.destroy();
   });
 
-  it('with no bricks the tab says "No bricks yet. Press Make bricks."', () => {
+  it('with no bricks the "3D" tab and the view\'s box say "No bricks yet. Press Make bricks."', () => {
     mount();
     type('layer 0\n11\n');
     tab('3D').click();
     expect(text('#panel-3d')).toBe('No bricks yet. Press Make bricks.');
+    expect(text('.turn-slot')).toBe('No bricks yet. Press Make bricks.');
   });
 
-  it('a chunk that cannot load says the canvas sentence, and the next opening tries again', async () => {
+  it('a chunk that cannot load says the canvas sentence, and the next bricks shown try again', async () => {
     let fail = true;
     const app = mount({ loadTurnView: async () => (fail ? Promise.reject(new Error('offline')) : turnModule) });
     sampleButton('Arch').click();
-    tab('3D').click();
-    await app.settled().catch(() => undefined);
+    await app.turnSettled();
     await flush();
     expect(text('.turn-slot')).toBe('Your browser could not draw the model. The lists below still work.');
+    // A tab no longer loads it.
     fail = false;
-    tab('Layers').click();
     tab('3D').click();
-    await app.settled();
+    tab('Layers').click();
+    await app.turnSettled();
+    expect(document.querySelector('.turn-canvas')).toBeNull();
+    sampleButton('Pyramid').click();
+    await app.turnSettled();
     expect(document.querySelector('.turn-canvas')).not.toBeNull();
+    expect(app.turnView()).not.toBeNull();
   });
 
   it('(b) turns by itself, stops on "Pause" and starts on "Turn"; keys turn and tilt it; a drag turns it', () => {

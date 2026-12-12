@@ -21,5 +21,6 @@
   "minMoves": 1000,
   "maxMoves": 400000,
   "threshold": 13,
-  "progressEvery": 1000
+  "progressEvery": 1000,
+  "turnMaxHeight": 380
 }

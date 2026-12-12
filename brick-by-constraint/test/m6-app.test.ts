@@ -158,10 +158,15 @@ describe('AC-73: the README is written for the hobby builder', () => {
     expect(s).toMatch(/connections/);
     expect(s).toMatch(/not physics/);
   });
-  it('shows how to use a MagicaVoxel file and how to open the LDraw file, with no code block', () => {
+  it('shows how to use a MagicaVoxel file (opening "Start from" first) and how to open the LDraw file, with no code block', () => {
     expect(readme).toMatch(/MagicaVoxel/);
     expect(readme).toMatch(/\.vox/);
     expect(readme).toMatch(/LeoCAD|LDView/);
+    // CR-5, from M7: the steps open "Start from" first, then press "Open a .vox file".
+    const how = sections.get('How to use it')!.replace(/\s+/g, ' ');
+    const magica = how.slice(how.indexOf('MagicaVoxel'));
+    expect(magica.indexOf('**Start from**')).toBeGreaterThan(-1);
+    expect(magica.indexOf('**Start from**')).toBeLessThan(magica.indexOf('**Open a .vox file**'));
     expect(readme).not.toMatch(/```|~~~/);
     // No indented code block either: no line of four spaces after a blank line outside a list.
     expect(readme).not.toMatch(/\n\n {4}\S/);
