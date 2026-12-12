@@ -13,7 +13,7 @@ const LIVE_ENV = `VITE_SUPABASE_URL=https://auth.hintwise.org VITE_SUPABASE_ANON
 // Ports of their own, for a run beside another session's: BBC_PREVIEW_PORT and BBC_LIVE_PORT.
 const PREVIEW = Number(process.env.BBC_PREVIEW_PORT ?? 4191);
 const LIVE = Number(process.env.BBC_LIVE_PORT ?? 4192);
-const LIVE_SPECS = /(^|[\\/])(signin|m5-account|m5b)\.spec\.ts$/;
+const LIVE_SPECS = /(^|[\\/])(signin|m5-account|m5b|m6-account)\.spec\.ts$/;
 // AC-47: the same result in the page's Web Worker in Chromium, Firefox and WebKit. Firefox and WebKit run only
 // that step, and only where they are installed: in CI (CI=true), or with BBC_ENGINES=all (D-60).
 const ENGINE_SPECS = /(^|[\\/])engines\.spec\.ts$/;

@@ -64,6 +64,13 @@ export class History<S> {
     this.future = this.future.map(f);
   }
 
+  /** Where a state that `p` matches is kept: 'undo' (Undo reaches it), 'redo', or null when neither list holds one. */
+  find(p: (s: S) => boolean): 'undo' | 'redo' | null {
+    if (this.past.some(p)) return 'undo';
+    if (this.future.some(p)) return 'redo';
+    return null;
+  }
+
   /** How many changes Undo and Redo can go through (tests). */
   sizes(): { undo: number; redo: number } {
     return { undo: this.past.length, redo: this.future.length };

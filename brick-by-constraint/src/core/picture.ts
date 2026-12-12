@@ -212,15 +212,35 @@ export type FitResult = { readonly ok: true; readonly model: Model; readonly not
  * so the search is quick on a 4,096-pixel picture (D-24).
  */
 export function fitPicture(grid: GreyGrid, opts: HeightOptions, limits: Limits = LIMITS): FitResult {
+  return fitPictureBase(pictureBase(grid, limits), opts, limits);
+}
+
+/**
+ * What a picture's settings need of it (R2.1-5): the grid box-averaged once to at most four times 48 on its longer
+ * side, and the picture's own size. The page keeps this, not the full-size grid (5 bytes a pixel, 84 MB for a
+ * 4,096-pixel square), in its state and in every Undo step.
+ */
+export interface PictureBase {
+  readonly base: GreyGrid;
+  readonly srcW: number;
+  readonly srcH: number;
+}
+
+export function pictureBase(grid: GreyGrid, limits: Limits = LIMITS): PictureBase {
   const base0 = fitWithin(grid.w, grid.h, 4 * limits.maxSide);
-  const base = resampleGrid(grid, base0.w, base0.h);
-  const first = fitWithin(grid.w, grid.h, limits.maxSide);
+  return { base: resampleGrid(grid, base0.w, base0.h), srcW: grid.w, srcH: grid.h };
+}
+
+/** `fitPicture` from a picture's base: the same model and notes as from the full-size grid. */
+export function fitPictureBase(pb: PictureBase, opts: HeightOptions, limits: Limits = LIMITS): FitResult {
+  const { base, srcW, srcH } = pb;
+  const first = fitWithin(srcW, srcH, limits.maxSide);
   let chosen = resampleGrid(base, first.w, first.h);
   const notes: string[] = [];
-  if (first.w !== grid.w || first.h !== grid.h) notes.push(scaledToSideNote(first.w, first.h, limits));
+  if (first.w !== srcW || first.h !== srcH) notes.push(scaledToSideNote(first.w, first.h, limits));
   if (heightmapCells(chosen, opts) > limits.maxCells) {
     for (let w = first.w - 1; w >= 1; w -= 1) {
-      const s = sizeAtWidth(grid.w, grid.h, w);
+      const s = sizeAtWidth(srcW, srcH, w);
       chosen = resampleGrid(base, w, Math.min(s.h, limits.maxSide));
       if (heightmapCells(chosen, opts) <= limits.maxCells) break;
     }

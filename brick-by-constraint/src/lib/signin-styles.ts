@@ -87,6 +87,12 @@ export const SIGN_IN_CSS = `
   width: 20px;
   height: 20px;
 }
+.hw-signin-google-logo > span {
+  display: block;
+}
+.hw-signin-google-logo .hw-g-dark {
+  display: none;
+}
 .hw-signin-glyph {
   display: inline-flex;
   flex: none;

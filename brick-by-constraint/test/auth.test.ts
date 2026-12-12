@@ -1390,3 +1390,16 @@ describe('mountSignIn profiles', () => {
     await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("m6's branding check: Google's dark G for the dark page", () => {
+  it('ships the dark asset of signin-assets.zip byte for byte (the file Tagging Doctor and Delivery Canary ship), and the button carries both, light first', async () => {
+    const { createHash } = await import('node:crypto');
+    const fs = await import('node:fs');
+    expect(createHash('sha256').update(fs.readFileSync('src/lib/google-g-dark.svg')).digest('hex')).toBe('2f7ecc307b1db0f1738456269ee2c4433b3a73c35060ced67a9afcfc6821e786');
+    const { googleButton, googleLogoSvg } = await import('../src/lib/auth');
+    expect(googleLogoSvg('dark').startsWith('<svg width="20" height="20" viewBox="10 10 20 20" focusable="false" aria-hidden="true"')).toBe(true);
+    expect(googleLogoSvg('dark')).not.toBe(googleLogoSvg());
+    const b = googleButton(() => undefined);
+    expect([...b.querySelectorAll('.hw-signin-google-logo > span')].map((s) => s.className)).toEqual(['hw-g-light', 'hw-g-dark']);
+  });
+});

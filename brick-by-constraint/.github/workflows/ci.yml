@@ -1,0 +1,30 @@
+# CI for the standalone mirror of this app in the pisan-labs org.
+# GitHub ignores this file inside the monorepo (only the root .github runs
+# there); it becomes active when the mirror workflow puts this folder at the
+# root of pisan-labs/<app>. Adapted from bombe-bench's: this app also runs
+# its growth guards (npm run perf) and the Playwright walkthrough, with the
+# browsers its steps use (Chromium; Firefox and WebKit for AC-47's step).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run coverage
+      - run: npm run perf
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npm run e2e

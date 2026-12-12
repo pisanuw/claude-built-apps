@@ -161,7 +161,7 @@ export function mountSharedView(deps: SharedViewDeps): SharedView {
       el('h3', { class: 'shared-steps-heading', text: 'Steps' }),
       stepsBox,
       el('h3', { text: 'Parts' }),
-      el('div', { class: 'table-wrap' }, partsTable(rows)),
+      el('div', { class: 'table-wrap', tabindex: 0, role: 'region', 'aria-label': 'Parts list' }, partsTable(rows)),
       el('div', { class: 'downloads-box' }, el('h3', { text: 'Downloads' }), el('p', { class: 'downloads' }, ldraw, csv)),
     );
     body.hidden = false;

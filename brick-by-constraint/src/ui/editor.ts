@@ -16,6 +16,7 @@ import { cellAt, cellIndex, emptyModel, type Model } from '../core/model';
 import { colour, PALETTE } from '../core/palette';
 import { el } from './dom';
 import { readThemeColours } from './layer-view';
+import { isKey, keyIndex } from './keys';
 
 export type Tool = 'paint' | 'erase' | 'fill';
 
@@ -260,15 +261,15 @@ export function mountEditor(opts: EditorOptions): EditorHandle {
   canvas.addEventListener('pointercancel', endStroke);
 
   canvas.addEventListener('keydown', (e) => {
-    const moves: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
-    const mv = moves[e.key];
+    // The keys come from the page's one key table (AC-75), in the order left, right, up (north), down (south).
+    const mv = ([[-1, 0], [1, 0], [0, 1], [0, -1]] as const)[keyIndex('drawMove', e.key)];
     if (mv) {
       e.preventDefault();
       cx = Math.max(0, Math.min(grid.w - 1, cx + mv[0]));
       cy = Math.max(0, Math.min(grid.d - 1, cy + mv[1]));
       draw();
       say(cellText(grid, cx, cy, layer));
-    } else if (e.key === ' ' || e.key === 'Enter') {
+    } else if (isKey('drawUse', e)) {
       e.preventDefault();
       use(cx, cy, false);
     }
@@ -276,10 +277,10 @@ export function mountEditor(opts: EditorOptions): EditorHandle {
   element.addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement;
     if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return;
-    if (e.key === ']') {
+    if (isKey('drawLayerUp', e)) {
       e.preventDefault();
       setLayer(layer + 1);
-    } else if (e.key === '[') {
+    } else if (isKey('drawLayerDown', e)) {
       e.preventDefault();
       setLayer(layer - 1);
     }

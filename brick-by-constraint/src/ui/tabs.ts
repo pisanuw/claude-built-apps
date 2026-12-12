@@ -7,6 +7,7 @@
  * tab and hidden unless selected.
  */
 import { el } from './dom';
+import { keyIndex } from './keys';
 
 export interface TabSpec<Id extends string> {
   readonly id: Id;
@@ -47,7 +48,9 @@ export function mountTabs<Id extends string>(specs: readonly TabSpec<Id>[], labe
   list.addEventListener('keydown', (e) => {
     const ids = specs.map((s) => s.id);
     const at = ids.indexOf(current);
-    const to = e.key === 'ArrowRight' ? (at + 1) % ids.length : e.key === 'ArrowLeft' ? (at + ids.length - 1) % ids.length : e.key === 'Home' ? 0 : e.key === 'End' ? ids.length - 1 : -1;
+    const move = keyIndex('tabsMove', e.key);
+    const end = keyIndex('tabsEnds', e.key);
+    const to = move === 1 ? (at + 1) % ids.length : move === 0 ? (at + ids.length - 1) % ids.length : end === 0 ? 0 : end === 1 ? ids.length - 1 : -1;
     if (to < 0) return;
     e.preventDefault();
     select(ids[to], true);

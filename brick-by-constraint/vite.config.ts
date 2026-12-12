@@ -4,7 +4,8 @@ export default defineConfig({
   base: './',
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    // No source maps on the live site (D-96): the source is public in the repository, and the maps were 1.9 MB.
+    sourcemap: false,
     target: 'es2022',
   },
 });

@@ -1,0 +1,86 @@
+- region "Bricks":
+  - heading "Bricks" [level=2]
+  - status: No better layout was found. Your layout is unchanged.
+  - group "Check":
+    - paragraph:
+      - strong: Holds together
+    - term: Bricks
+    - definition: /\d+/
+    - term: Pieces
+    - definition: "1"
+    - term: Floating
+    - definition: "0"
+    - term: Hung
+    - definition: "0"
+    - term: Weak joins
+    - definition: "0"
+    - term: Stacked seams
+    - definition: "0"
+    - group: What this checks
+  - region "A better layout":
+    - heading "A better layout" [level=3]
+    - paragraph: /The search tries other bricks for the same shape\. It never adds a floating, hung or weak brick or a piece\. Then it lowers a score of \d+ for each brick and 3 for each stacked seam, so it may add a brick to take away 4 stacked seams\./
+    - paragraph:
+      - text: Effort
+      - combobox "Effort":
+        - option "Quick"
+        - option "Normal" [selected]
+        - option "Thorough"
+      - text: Seed
+      - spinbutton "Seed": "1"
+    - paragraph:
+      - button "Improve the layout"
+      - button "Try another layout"
+  - tablist "The bricks":
+    - tab "Layers"
+    - tab "3D"
+    - tab "Steps" [selected]
+    - tab "Parts"
+  - tabpanel "Steps":
+    - group "Step 4 of 6":
+      - heading "Step 4 of 6" [level=3]
+      - paragraph: Layer 4
+      - paragraph: "Add: 2 x Brick 2 x 2 dark bluish gray"
+      - status: "Step 4 of 6: Layer 4. Add 2 x Brick 2 x 2 dark bluish gray."
+      - paragraph:
+        - button "Previous"
+        - button "Next"
+      - 'img "Step 4 of 6: layer 4 seen from above with north at the top, the new bricks numbered"'
+      - img "The model as built up to step 4, in 3D, seen from the south-west"
+      - paragraph: 8 wide, 2 deep, 6 layers, 8 bricks
+      - button "Turn left"
+      - button "Turn right"
+      - text: Show up to layer
+      - combobox "Show up to layer":
+        - option "Layer 1"
+        - option "Layer 2"
+        - option "Layer 3"
+        - option "Layer 4"
+        - option "Layer 5"
+        - option "Layer 6" [selected]
+      - heading "All steps" [level=4]
+      - list "All steps":
+        - listitem:
+          - 'button "Step 1 of 6: Layer 1"'
+        - listitem:
+          - 'button "Step 2 of 6: Layer 2"'
+        - listitem:
+          - 'button "Step 3 of 6: Layer 3"'
+        - listitem:
+          - 'button "Step 4 of 6: Layer 4"'
+        - listitem:
+          - 'button "Step 5 of 6: Layer 5"'
+        - listitem:
+          - 'button "Step 6 of 6: Layer 6"'
+    - paragraph:
+      - button "I built this"
+  - heading "Flagged bricks" [level=3]
+  - list "What the marks mean":
+    - listitem: "Floating: a red hatch"
+    - listitem: "Hung: a dashed outline"
+    - listitem: "Weak join: a dot"
+  - paragraph: Nothing is floating, hanging or weak.
+  - heading "Downloads" [level=3]
+  - paragraph:
+    - button "LDraw file"
+    - button "Parts list (CSV)"

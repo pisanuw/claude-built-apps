@@ -8,6 +8,7 @@
 import { formatCount } from '../core/model';
 import { RepoError, type ModelRepository, type ModelSummary, type PersonData, type SavedModel, type SourceKind } from '../lib/models';
 import { el } from './dom';
+import { nameAllowed, nameBox } from './names';
 import { removedText, STATES } from './states';
 
 export const OPEN = 'Open';
@@ -87,8 +88,6 @@ export interface ModelsView {
   settled(): Promise<void>;
 }
 
-const nameOk = (name: string): boolean => [...name].length >= 1 && [...name].length <= 60 && !/[\u0000-\u001f\u007f-\u009f]/.test(name); // eslint-disable-line no-control-regex
-
 export function mountModelsView(deps: ModelsViewDeps): ModelsView {
   const status = el('p', { id: 'models-status', class: 'models-status', role: 'status' });
   const list = el('ul', { class: 'model-list', 'aria-labelledby': 'models-heading' });
@@ -105,7 +104,7 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
     'section',
     { id: 'models', class: 'models-screen', 'aria-labelledby': 'models-heading', hidden: true },
     el('h2', { id: 'models-heading', text: 'My models', tabindex: -1 }),
-    el('p', {}, el('a', { href: '#/', text: 'Back to the workspace' })),
+    el('p', {}, el('a', { href: '#/', class: 'button-link', text: 'Back to the workspace' })),
     status,
     retry,
     list,
@@ -183,7 +182,7 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
     });
 
     rename.addEventListener('click', () => {
-      const field = el('input', { type: 'text', class: 'rename-field', maxlength: 60, value: m.name, 'aria-label': `New name for ${m.name}` });
+      const field = nameBox(el('input', { type: 'text', class: 'rename-field', value: m.name, 'aria-label': `New name for ${m.name}` }));
       const ok = el('button', { type: 'submit', text: 'Save the name' });
       const no = el('button', { type: 'button', text: 'Keep the name' });
       const form = el('form', { class: 'rename-form' }, field, ok, no);
@@ -195,7 +194,7 @@ export function mountModelsView(deps: ModelsViewDeps): ModelsView {
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         const next = field.value.trim();
-        if (!nameOk(next)) return say(STATES.save.badName);
+        if (!nameAllowed(next)) return say(STATES.save.badName);
         say(STATES.modelAction.loading);
         call(
           (repo) => repo.update(m.id, { name: next }),

@@ -41,6 +41,8 @@ const submitName = (name?: string) => {
 const row = (name: string) => [...document.querySelectorAll('.model-row')].find((li) => li.querySelector('.model-name')?.textContent === name) as HTMLElement;
 const rowButton = (name: string, label: string) => buttons(row(name)).find((b) => b.textContent === label) as HTMLButtonElement;
 const shared = () => document.getElementById('shared') as HTMLElement;
+/** No lone surrogate (String.prototype.isWellFormed, which the tests' library target does not type). */
+const wellFormed = (s: string) => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
 
 let root: HTMLElement;
 let storage: ReturnType<typeof memoryStorage>;
@@ -306,7 +308,7 @@ describe('AC-61: text from others, and the payload\'s checks', () => {
     };
     walk(path.join(__dirname, '..', 'src'));
     // The two sinks of the template's sign-in panel take constants of that file: its icons, and the bundled Google "G".
-    const allowed = ["glyph.innerHTML = icon; // static markup from this file", 'logo.innerHTML = googleLogoSvg(); // a static asset bundled with the app'];
+    const allowed = ["glyph.innerHTML = icon; // static markup from this file", 'logo.innerHTML = `<span class="hw-g-light">${googleLogoSvg()}</span><span class="hw-g-dark">${googleLogoSvg(\'dark\')}</span>`; // static assets bundled with the app'];
     const found: string[] = [];
     for (const f of files) {
       for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
@@ -488,6 +490,32 @@ describe('AC-65: admin', () => {
     expect(acc.mem.blocks.has(ANN.id)).toBe(false);
   });
 
+  it("the m5b review's note: a second press while an admin action runs sends nothing; the button keeps the focus, and after the answer it works again", async () => {
+    const { acc } = await adminWorld();
+    mount(acc);
+    acc.set(BOB);
+    await go('#/admin');
+    const li = [...document.querySelectorAll('.admin-share')].find((l) => l.textContent!.includes('<img'))!;
+    buttons(li).find((b) => b.textContent === 'Stop sharing')!.click();
+    const yes = buttons(li).find((b) => b.textContent === 'Yes, stop sharing')!;
+    acc.fail.add('blockShare');
+    const release = acc.hold('blockShare');
+    yes.focus();
+    yes.click();
+    yes.click();
+    expect(yes.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(yes);
+    release();
+    await settle();
+    expect(acc.calls.filter((c) => c.call === 'blockShare')).toHaveLength(1);
+    expect(yes.hasAttribute('aria-disabled')).toBe(false);
+    expect(text('#admin-action-status')).toBe(STATES.admin.actionError);
+    // The nearest case: pressed again after the answer, it is sent again.
+    yes.click();
+    await settle();
+    expect(acc.calls.filter((c) => c.call === 'blockShare')).toHaveLength(2);
+  });
+
   it('a click on a share already gone changes nothing and reloads the list; a failure says so and the list is unchanged', async () => {
     const { acc, code } = await adminWorld();
     mount(acc);
@@ -547,7 +575,7 @@ describe('AC-67: About', () => {
       'stays after "Delete all my data", and goes with the account',
       'is shown only while you are signed in',
       'stays in this browser for whoever uses it next, so press Start over on a shared computer',
-      'Visits are counted without cookies',
+      'Page views are counted without cookies',
       '"Delete all my data" deletes what your account keeps, not what this browser keeps',
       'Export my data',
       'Delete my account',
@@ -578,7 +606,8 @@ describe('findings carried from m5a', () => {
     await app.saved();
     await settle();
     expect(app.page().model).toBeNull();
-    expect(text('#save-status')).toBe('');
+    // R5b.1-1: never silent; after Start over the History no longer holds it, so no way back is offered.
+    expect(text('#save-status')).toBe('Could not save "Mine".');
     // The nearest case: the same model still shown keeps its failure words.
     sampleButton('Arch').click();
     release = acc.hold('create');
@@ -601,7 +630,8 @@ describe('findings carried from m5a', () => {
     release();
     await app.saved();
     await settle();
-    expect(text('#save-status')).toBe('');
+    // R5b.1-1: "gone" over another model is named too, with Undo as the way back.
+    expect(text('#save-status')).toBe('Could not save "Castle". Undo to get it back and try again.');
     button(UNDO).click();
     expect(app.page().row).toBeNull();
   });
@@ -758,5 +788,313 @@ describe('findings carried from m5a', () => {
     expect(mem.visits.has(BOB.id)).toBe(true);
     const throws = waitForSession(mem.forPerson('c'), 'c', () => Promise.reject(new Error('no storage')), async () => undefined, 2);
     await expect(throws.list()).resolves.toEqual([]);
+  });
+});
+
+describe('findings carried to m6 (R5b.1-1, R5b.1-3, R5b.1-4, M5a-O3; m5b observation 3)', () => {
+  const steps = () => [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === 'Steps') as HTMLElement;
+  const shownBuilt = () => buttons().find((b) => b.classList.contains('built') && !b.closest('[hidden]'))!;
+
+  it('R5b.1-1: a save that fails after a pick names the model and the way back (Q1c); after Start over the name alone (Q1); on the same model its own words', async () => {
+    const acc = fakeAccount();
+    const app = mount(acc);
+    acc.set(ANN);
+    sampleButton('Arch').click();
+    acc.fail.add('create');
+    let release = acc.hold('create');
+    button(SAVE).click();
+    submitName('Castle');
+    sampleButton('Pyramid').click();
+    expect(text('#save-status')).toBe(STATES.save.loading);
+    release();
+    await app.saved();
+    await settle();
+    expect(text('#save-status')).toBe('Could not save "Castle". Undo to get it back and try again.');
+    // The way back is true: Undo brings Arch back.
+    button(UNDO).click();
+    expect(app.page().name).toBe('Arch');
+    // Redo is the way back when Undo has gone past it.
+    sampleButton('Mushroom').click();
+    release = acc.hold('create');
+    button(SAVE).click();
+    submitName('Cap');
+    button(UNDO).click();
+    release();
+    await app.saved();
+    await settle();
+    expect(text('#save-status')).toBe('Could not save "Cap". Redo to get it back and try again.');
+    // At the 30-model limit too (Q5's form): over another model it is named.
+    acc.fail.clear();
+    for (let k = 0; k < 30; k += 1) await saveRow(acc, ANN.id, { name: `M${k}` });
+    sampleButton('Letter F').click();
+    release = acc.hold('create');
+    button(SAVE).click();
+    submitName('Thirty-one');
+    sampleButton('Arch').click();
+    release();
+    await app.saved();
+    await settle();
+    expect(text('#save-status')).toBe('Could not save "Thirty-one". Undo to get it back and try again.');
+    // The nearest case, the same model still shown: the limit's own sentence (unchanged).
+    release = acc.hold('create');
+    button(SAVE).click();
+    submitName('Again');
+    release();
+    await app.saved();
+    await settle();
+    expect(text('#save-status')).toBe('You have 30 saved models. Delete one to save another.');
+  });
+
+  it('R5b.1-3: "Open a copy" keeps a 41-character and a 60-character astral name whole, never half of a character; a plain 60-character name stays whole', async () => {
+    const brickChar = '\u{1F9F1}';
+    const cases = [
+      { name: `a${brickChar.repeat(40)}`, want: `a${brickChar.repeat(40)}` },
+      // 60 characters, 120 UTF-16 units: the shared page takes it (AC-61 counts characters), and so does the copy.
+      { name: brickChar.repeat(60), want: brickChar.repeat(60) },
+      { name: 'b'.repeat(60), want: 'b'.repeat(60) },
+    ];
+    for (const c of cases) {
+      const acc = fakeAccount();
+      answer(acc, [{ name: c.name, voxels: sampleNamed('Arch')!.text, bricks: '', metrics: {}, settings: {}, createdAt: '' }][0]);
+      const app = mount(acc);
+      await go('#/s/0123456789abcdef');
+      button(OPEN_COPY, shared()).click();
+      await settle();
+      expect(app.page().name).toBe(c.want);
+      expect(wellFormed(app.page().name)).toBe(true);
+      // The Save prompt's default is the same name, whole (the box takes 120 UTF-16 units: 60 astral characters).
+      acc.set(ANN);
+      await settle();
+      button(SAVE).click();
+      expect(nameBox().value).toBe(c.want);
+      expect(Number(nameBox().getAttribute('maxlength'))).toBeGreaterThanOrEqual(c.want.length);
+      document.body.innerHTML = '<div id="app"></div>';
+      root = document.getElementById('app')!;
+      window.location.hash = '';
+      await settle();
+    }
+  });
+
+  it('R5b.1-3: Open from "My models" and a kept draft cut by characters too', async () => {
+    const acc = fakeAccount();
+    const long = '\u{1F9F1}'.repeat(61);
+    storage.setItem(DRAFT_KEY, JSON.stringify({ v: 1, text: sampleNamed('Arch')!.text, bricks: null, settings: {}, name: long, source: 'drawn', sampleId: null, row: null, at: 1 }));
+    const app = mount(acc);
+    expect(app.page().name).toBe('\u{1F9F1}'.repeat(60));
+    acc.set(ANN);
+    await settle();
+    // A row whose stored name is over the limit (the database refuses one; a stand-in can hold it) opens cut whole.
+    acc.mem.forPerson(ANN.id);
+    const m = await saveRow(acc, ANN.id, { name: 'Short' });
+    (acc.mem as unknown as { rows: Map<string, { name: string }> }).rows.get(m.id)!.name = long;
+    await go('#/models');
+    rowButton(long, 'Open').click();
+    await settle();
+    expect(app.page().name).toBe('\u{1F9F1}'.repeat(60));
+    expect(wellFormed(app.page().name)).toBe(true);
+  });
+
+  it('R6.1-2 (reopened): the name boxes cut what goes in where it goes in, never from the end; IME composition is cut once at its end; leading spaces do not count', async () => {
+    const brickChar = '\u{1F9F1}';
+    /** What a browser does: beforeinput, and the edit at the selection unless the page prevents it. */
+    const insert = (box: HTMLInputElement, data: string, at: [number, number], inputType = 'insertText') => {
+      box.setSelectionRange(at[0], at[1]);
+      const e = new InputEvent('beforeinput', { inputType, data, cancelable: true, bubbles: true });
+      if (box.dispatchEvent(e)) {
+        box.setRangeText(data, at[0], at[1], 'end');
+        box.dispatchEvent(new InputEvent('input', { inputType, data, bubbles: true }));
+      }
+    };
+    const compose = (box: HTMLInputElement, steps: string[], at: number) => {
+      box.setSelectionRange(at, at);
+      box.dispatchEvent(new CompositionEvent('compositionstart', { data: '' }));
+      let shown = '';
+      for (const t of steps) {
+        // The composition's own beforeinput is left alone: nothing is cut while it runs.
+        const e = new InputEvent('beforeinput', { inputType: 'insertCompositionText', data: t, isComposing: true, cancelable: true, bubbles: true });
+        expect(box.dispatchEvent(e)).toBe(true);
+        box.setRangeText(t, at, at + shown.length, 'end');
+        shown = t;
+      }
+      box.dispatchEvent(new CompositionEvent('compositionend', { data: shown }));
+    };
+    const full = `Castle${'x'.repeat(54)}`;
+    const acc = fakeAccount();
+    await saveRow(acc, ANN.id, { name: 'Mine' });
+    mount(acc);
+    acc.set(ANN);
+    await settle();
+    sampleButton('Arch').click();
+    button(SAVE).click();
+    const save = nameBox();
+    expect(save.maxLength).toBe(120);
+    // The finding's case: a letter typed after "Castle" in a full 60-letter name is refused; the name and the caret stay.
+    save.value = full;
+    insert(save, 'X', [6, 6]);
+    expect(save.value).toBe(full);
+    expect(save.selectionStart).toBe(6);
+    // Typing over a selected letter still works at 60 (the count does not grow).
+    insert(save, 'K', [0, 1]);
+    expect(save.value).toBe(`Kastle${'x'.repeat(54)}`);
+    // A paste past 60 keeps its start, at the caret, and the rest of the name.
+    save.value = 'a'.repeat(50);
+    insert(save, 'b'.repeat(30), [10, 10], 'insertFromPaste');
+    expect(save.value).toBe(`${'a'.repeat(10)}${'b'.repeat(10)}${'a'.repeat(40)}`);
+    expect(save.selectionStart).toBe(20);
+    // The nearest cases: an 80-letter paste into an empty box gives 60; 60 astral characters (120 UTF-16 units) go in whole.
+    save.value = '';
+    insert(save, 'c'.repeat(80), [0, 0], 'insertFromPaste');
+    expect(save.value).toBe('c'.repeat(60));
+    save.value = '';
+    insert(save, brickChar.repeat(60), [0, 0], 'insertFromPaste');
+    expect(save.value).toBe(brickChar.repeat(60));
+    insert(save, brickChar, [120, 120]);
+    expect(save.value).toBe(brickChar.repeat(60));
+    // A leading space does not cost a letter (Save trims it).
+    save.value = '';
+    insert(save, ` ${'d'.repeat(59)}Z`, [0, 0], 'insertFromPaste');
+    expect(save.value).toBe(` ${'d'.repeat(59)}Z`);
+    // IME at 59 characters: the kana being composed stay whole while it runs; of the committed "漢字" the first is kept.
+    save.value = 'e'.repeat(59);
+    compose(save, ['か', 'かん', '漢字'], 59);
+    expect(save.value).toBe(`${'e'.repeat(59)}漢`);
+    // In the middle of a full name a commit adds nothing, and the rest of the name is kept.
+    save.value = full;
+    compose(save, ['か', '漢'], 6);
+    expect(save.value).toBe(full);
+    // A commit that fits is untouched.
+    save.value = 'f'.repeat(50);
+    compose(save, ['か', '漢字'], 50);
+    expect(save.value).toBe(`${'f'.repeat(50)}漢字`);
+    // The rename box in "My models" does the same, and checks with nameAllowed (R6.2-3).
+    await go('#/models');
+    rowButton('Mine', 'Rename').click();
+    const field = row('Mine').querySelector('.rename-field') as HTMLInputElement;
+    expect(field.maxLength).toBe(120);
+    field.value = full;
+    insert(field, 'X', [6, 6]);
+    expect(field.value).toBe(full);
+    field.value = '';
+    insert(field, 'g'.repeat(80), [0, 0], 'insertFromPaste');
+    expect(field.value).toBe('g'.repeat(60));
+  });
+
+  it('R6.F-1 and R6.F-2: a cut paste goes in through the browser\'s editing (on its undo stack), with a stand-in for execCommand; line breaks become spaces before the count; a 61-character rename is refused', async () => {
+    const insert = (box: HTMLInputElement, data: string, at: [number, number], inputType = 'insertFromPaste') => {
+      box.focus();
+      box.setSelectionRange(at[0], at[1]);
+      const e = new InputEvent('beforeinput', { inputType, data, cancelable: true, bubbles: true });
+      if (box.dispatchEvent(e)) {
+        box.setRangeText(data.replace(/\r\n|\r|\n/g, ' '), at[0], at[1], 'end');
+        box.dispatchEvent(new InputEvent('input', { inputType, data, bubbles: true }));
+      }
+    };
+    // jsdom has no editing commands: a stand-in that does what Chromium does for insertText in a focused box, and keeps an undo list.
+    const undo: string[] = [];
+    const exec = vi.fn((cmd: string, _ui?: boolean, text?: string) => {
+      const box = document.activeElement as HTMLInputElement;
+      if (cmd !== 'insertText' || !(box instanceof HTMLInputElement)) return false;
+      undo.push(box.value);
+      box.setRangeText(text ?? '', box.selectionStart ?? 0, box.selectionEnd ?? 0, 'end');
+      box.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: text ?? '', bubbles: true }));
+      return true;
+    });
+    Object.defineProperty(document, 'execCommand', { value: exec, configurable: true, writable: true });
+    try {
+      const acc = fakeAccount();
+      await saveRow(acc, ANN.id, { name: 'Mine' });
+      mount(acc);
+      acc.set(ANN);
+      await settle();
+      sampleButton('Arch').click();
+      button(SAVE).click();
+      const save = nameBox();
+      // R6.F-1: the cut paste of the finding goes in through insertText, once, and the undo list holds the name before it.
+      save.value = 'Tower ';
+      insert(save, 'z'.repeat(80), [6, 6]);
+      expect(save.value).toBe(`Tower ${'z'.repeat(54)}`);
+      expect(exec).toHaveBeenCalledTimes(1);
+      expect(exec).toHaveBeenCalledWith('insertText', false, 'z'.repeat(54));
+      expect(undo).toEqual(['Tower ']);
+      // The nearest case: a paste that fits is the browser's own, with no command.
+      save.value = 'Tower ';
+      insert(save, 'of Light', [6, 6]);
+      expect(save.value).toBe('Tower of Light');
+      expect(exec).toHaveBeenCalledTimes(1);
+      // R6.F-2: line breaks are spaces before the count, so the words keep their spaces and the name reaches 60.
+      save.value = 'a'.repeat(50);
+      insert(save, 'Tower\nof\r\nLight end', [50, 50]);
+      expect(save.value).toBe(`${'a'.repeat(50)}Tower of L`);
+      // Where it fits, the browser makes the spaces (the stand-in above does what Chromium does).
+      save.value = 'a'.repeat(40);
+      insert(save, 'Tower\nof\r\nLight end', [40, 40]);
+      expect(save.value).toBe(`${'a'.repeat(40)}Tower of Light end`);
+      // A rename of 61 characters (reachable by Undo or a script) is refused with the badName sentence; 60 is sent.
+      await go('#/models');
+      rowButton('Mine', 'Rename').click();
+      const field = row('Mine').querySelector('.rename-field') as HTMLInputElement;
+      field.value = 'r'.repeat(61);
+      row('Mine').querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      await settle();
+      expect(row('Mine').querySelector('.row-status')!.textContent).toBe(STATES.save.badName);
+      expect([...(acc.mem as unknown as { rows: Map<string, { name: string }> }).rows.values()].map((r) => r.name)).toEqual(['Mine']);
+    } finally {
+      delete (document as unknown as { execCommand?: unknown }).execCommand;
+    }
+  });
+
+  it('R5b.1-4: "I built this" on the Steps tab stays counted after an edit and Undo bring the same bricks back; new bricks count again', () => {
+    mount(fakeAccount());
+    sampleButton('Arch').click();
+    steps().click();
+    shownBuilt().click();
+    expect(tracked.filter(([n]) => n === 'built')).toHaveLength(1);
+    type(`${sampleNamed('Arch')!.text}layer 9\n`);
+    button(UNDO).click();
+    steps().click();
+    expect(shownBuilt().textContent).toBe(BUILT_THANKS);
+    expect(shownBuilt().disabled).toBe(true);
+    shownBuilt().click();
+    expect(tracked.filter(([n]) => n === 'built')).toHaveLength(1);
+    // The nearest case: other bricks (another sample) count once more.
+    sampleButton('Pyramid').click();
+    steps().click();
+    expect(shownBuilt().textContent).toBe(I_BUILT_THIS);
+    shownBuilt().click();
+    expect(tracked.filter(([n]) => n === 'built')).toHaveLength(2);
+  });
+
+  it('M5a-O3: after Open in "My models", and after "Open a copy", the focus is on the results heading of the workspace now shown', async () => {
+    const acc = fakeAccount();
+    const app = mount(acc);
+    acc.set(ANN);
+    await saveRow(acc, ANN.id, { name: 'Castle' });
+    await go('#/models');
+    rowButton('Castle', 'Open').click();
+    await settle();
+    expect(app.page().name).toBe('Castle');
+    expect((document.querySelector('.workspace') as HTMLElement).hidden).toBe(false);
+    expect(document.activeElement).toBe(document.getElementById('results-heading'));
+    expect(text('#results-status')).toMatch(/^Castle: opened \d+ bricks\./);
+    const { code } = await sharedModel(acc, { name: 'Shared arch' });
+    (document.activeElement as HTMLElement).blur();
+    await go(`#/s/${code}`);
+    button(OPEN_COPY, shared()).click();
+    expect(document.activeElement).toBe(document.getElementById('results-heading'));
+    expect((document.querySelector('.workspace') as HTMLElement).hidden).toBe(false);
+  });
+
+  it('m5b observation 3: a shared_model answer that is not a list of rows is unreadable, not "not found"; an empty list is "not found"', async () => {
+    const { SupabaseShared } = await import('../src/lib/models');
+    const reader = (data: unknown) => new SupabaseShared({ rpc: (async () => ({ data, error: null })) as never });
+    expect(await reader([]).shared('0123456789abcdef')).toBeNull();
+    for (const odd of ['a string', [1, 2], null, [null], [[1]], { name: 'x' }]) {
+      const row = await reader(odd).shared('0123456789abcdef');
+      expect(row, JSON.stringify(odd)).not.toBeNull();
+      expect(readSharedPayload(row!)).toBeNull();
+    }
+    // The nearest case: a real row reads as before.
+    const real = await reader([{ name: 'Arch', voxels: sampleNamed('Arch')!.text, bricks: '', metrics: {}, settings: {}, created_at: '' }]).shared('0123456789abcdef');
+    expect(readSharedPayload(real!)?.name).toBe('Arch');
   });
 });

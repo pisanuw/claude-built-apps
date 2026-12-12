@@ -10,6 +10,7 @@ import { Search } from '../../src/core/improve';
 import { cellIndex, emptyModel, type Model } from '../../src/core/model';
 import { checkModel } from '../../src/core/stability';
 import { tileGreedy, type Brick } from '../../src/core/tiling';
+import { fitModel } from '../../src/core/vox';
 
 /** The median of 9 timings of `f`, each repeated until it takes at least `atLeast` ms (the count is the same for both sizes compared). */
 function median(f: () => void, reps: number): number {
@@ -150,5 +151,48 @@ describe('AC-33: checkModel grows about linearly', () => {
     const b = median(g, reps);
     console.log(`checkModel: 1,000 bricks ${a.toFixed(0)} ms, 4,000 bricks ${b.toFixed(0)} ms for ${reps} calls, ratio ${(b / a).toFixed(2)}`);
     expect(b / a).toBeLessThanOrEqual(8);
+  });
+});
+
+describe('R2.1-4: a large .vox model is scaled with one pass over its box, however its cells are spread', () => {
+  /** 500,000 cells in a 256-cube box: spread over the whole box (k goes from 6 to 13) or packed in one corner (k = 6 fits at once). */
+  const box = (spread: boolean): Model => {
+    const m = emptyModel(256, 256, 256);
+    let a = 7;
+    const r = () => ((a = (Math.imul(a, 1103515245) + 12345) >>> 0) / 4294967296);
+    let placed = 0;
+    while (placed < 500_000) {
+      const i = spread ? Math.floor(r() * m.cells.length) : (() => {
+        const x = Math.floor(r() * 80);
+        const y = Math.floor(r() * 80);
+        const z = Math.floor(r() * 80);
+        return cellIndex(m, x, y, z);
+      })();
+      if (m.cells[i] !== 0) continue;
+      m.cells[i] = 1 + (placed % 16);
+      placed += 1;
+    }
+    return m;
+  };
+
+  it('the spread box (eight sizes tried) takes at most 2 times as long as the packed one (one size), median of 5; scaling the box for each size gave 3.6', () => {
+    const spread = box(true);
+    const packed = box(false);
+    expect(fitModel(spread).k).toBe(13);
+    expect(fitModel(packed).k).toBe(6);
+    const time = (m: Model) => {
+      const t: number[] = [];
+      for (let i = 0; i < 5; i += 1) {
+        const t0 = performance.now();
+        fitModel(m);
+        t.push(performance.now() - t0);
+      }
+      return t.sort((x, y) => x - y)[2];
+    };
+    time(spread); // warm up
+    const a = time(packed);
+    const b = time(spread);
+    console.log(`fitModel: packed ${a.toFixed(0)} ms, spread ${b.toFixed(0)} ms, ratio ${(b / a).toFixed(2)}`);
+    expect(b / a).toBeLessThanOrEqual(2);
   });
 });

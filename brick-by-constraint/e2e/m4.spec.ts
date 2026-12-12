@@ -157,8 +157,8 @@ test.describe('AC-49: "Improve the layout" in a Web Worker', () => {
     else expect(words).toContain(`Bricks ${before.toLocaleString('en-US')} to ${after.toLocaleString('en-US')}.`);
     await expect(page.locator('.summary-card .verdict')).toHaveText('Holds together');
     await tab(page, 'Parts').click();
-    // The parts table writes its total without a thousands comma (as in M1).
-    await expect(page.locator('table.parts tfoot td')).toHaveText(String(after));
+    // The parts table writes its total as the summary does, "4,771" (m4's Suggestion 8, in M6).
+    await expect(page.locator('table.parts tfoot td')).toHaveText(after.toLocaleString('en-US'));
   });
 
   test('the worker is ended when it finishes', async ({ page }) => {
@@ -328,6 +328,8 @@ test.describe('AC-80: the turning 3D view', () => {
     await tab(page, '3D').click();
     const canvas = page.locator('.turn-canvas');
     await expect(canvas).toBeVisible();
+    // It turns while it is on the screen (R4.1-6: scrolled out of view it stops).
+    await canvas.scrollIntoViewIfNeeded();
     const first = await angle(page);
     await expect.poll(() => angle(page), { timeout: 3000 }).not.toBe(first);
     await page.getByRole('button', { name: 'Pause the turning' }).click();

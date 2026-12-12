@@ -1449,3 +1449,36 @@ small shared server, so a new entry waits for the next round rather than
 being rated at once, and the agent track's notes are taken on trust.
 Live: [bot-ladder.hintwise.org](https://bot-ladder.hintwise.org).
 See its [README](./bot-ladder/README.md).
+
+### [`brick-by-constraint/`](./brick-by-constraint)
+
+Brick by Constraint: a shape made of cubes turned into standard bricks you can
+buy and snap together, for hobby builders who design their own models, voxel
+artists, and teachers and students of graph algorithms and search. A shape
+comes from one of six samples, a MagicaVoxel `.vox` file (read in the
+browser, scaled down to 48 cells a side and 8,000 cells with a note saying by
+how much), a PNG or JPEG read as a height map, a draw editor, or layer text.
+The engine in `src/core/` is integer-only TypeScript: a greedy tiler over
+eleven brick kinds that staggers the seams from layer to layer, with a
+validator; a stud-connection graph and union-find that call each brick
+grounded, hung or floating and flag the weak joins that stand on one stud,
+with a verdict and "Add supports"; a build order (grounded bricks by layer,
+then hung ones by breadth-first search) in steps of twelve; and a seeded local
+search in a Web Worker that trades bricks for fewer stacked seams without ever
+making the verdict worse, giving the same layout in Chromium, Firefox and
+WebKit as in Node. The results are a layer view, an isometric view in four
+turns and a turning 3D view drawn on a canvas of its own (loaded only when its
+tab opens), every brick outline readable on all sixteen colours in both
+themes, a Steps tab that prints as instructions, a parts list as CSV, and an
+LDraw file in build order that LeoCAD or LDView opens. Signed in, models are
+saved in a schema of the app's own with row level security; a share link
+opens a page with the check, the 3D view and the steps for anyone who has it,
+with no public list, and an admin can stop a person's links. About is made
+from the same tables the page uses (bricks, colours, limits, keys), and the
+README's word list is checked against it; the page is checked with axe in both
+themes, by keyboard alone and at 375 px. The honest limitation: it checks how
+the bricks connect, stud to stud, not physics; it does not know weight, how
+hard studs grip, or glue, so a model that "holds together" here can still tip
+or sag.
+Live: [brick-by-constraint.hintwise.org](https://brick-by-constraint.hintwise.org).
+See its [README](./brick-by-constraint/README.md).

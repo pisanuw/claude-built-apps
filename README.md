@@ -170,6 +170,7 @@ addresses for now.
 | [Sound Sketchpad](https://sound-sketchpad.hintwise.org/) ([code](./sound-sketchpad)) | Describe a sound effect in words and get playable audio with WAV export. |
 | [Emoji Lingua](https://emoji-lingua.hintwise.org/) ([code](./emoji-lingua)) | English to emoji and back. |
 | [Mult Streak](https://mult-streak.hintwise.org/) ([code](./mult-streak)) | Ten multiplications in a row wins a 24-hour crown. |
+| [Brick by Constraint](https://brick-by-constraint.hintwise.org/) ([code](./brick-by-constraint)) | Turn a shape made of cubes (a MagicaVoxel file, a picture or a drawing) into standard bricks you can buy, checked stud by stud for bricks that float or hang, with numbered build steps, a parts list, an LDraw file and a link to share. |
 
 For the technical side of each app (how it works, design decisions and what
 it deliberately leaves out), see [PROJECTS.md](./PROJECTS.md). Each app also has its own

@@ -272,6 +272,33 @@ describe('AC-49: "Improve the layout" runs in a Web Worker', () => {
     expect(document.activeElement).toBe(button('Improve the layout'));
   });
 
+  it("m4's observation 1: pressed with the focus on it, \"Improve the layout\" (or \"Try another layout\") hands the focus to Cancel, not to the page; at the end it comes back", async () => {
+    for (const name of ['Improve the layout', 'Try another layout']) {
+      hold = true;
+      workers.length = 0;
+      root.replaceChildren();
+      mount();
+      sampleButton('Arch').click();
+      // Thorough: 4,000 moves, so the held worker is still running after its first 1,000.
+      (document.getElementById('improve-effort') as HTMLSelectElement).value = 'thorough';
+      button(name).focus();
+      button(name).click();
+      expect(document.activeElement).toBe(button('Cancel'));
+      await workers[0].finish();
+      await flush();
+      expect(document.activeElement).toBe(button('Improve the layout'));
+    }
+    // The nearest case: pressed by a click with the focus elsewhere, the focus is not taken.
+    hold = true;
+    workers.length = 0;
+    root.replaceChildren();
+    mount();
+    sampleButton('Arch').click();
+    (document.getElementById('layer-text') as HTMLElement).focus();
+    button('Improve the layout').click();
+    expect(document.activeElement).toBe(document.getElementById('layer-text'));
+  });
+
   it('"Try another layout" runs with the seed plus 1, and the seed box says so', async () => {
     mount();
     sampleButton('Mushroom').click();
@@ -539,6 +566,7 @@ describe('AC-53: the new layout everywhere, and "Make bricks" starts again from 
     expect(app.page().bricks).toHaveLength(9);
     expect(app.page().settings).toEqual({ seed: 1, effort: 'normal', engine: 1 });
     button('Add supports').click();
+    await app.settled();
     expect(text('#results-status')).toBe('Added 1 cell under 1 piece. The bricks were made again from scratch. Holds together.');
     expect(brickText(app.page().bricks!)).toBe(brickText(tileGreedy(app.page().model!)));
     expect(app.page().settings).toEqual({});
@@ -725,6 +753,95 @@ describe('AC-80 on the page: the turning view in the "3D" tab', () => {
         v.destroy();
       }
     }
+  });
+
+  it('R4.1-6: a drawing that costs 40 ms is made at most every 80 ms (half the time), while the angle still moves 12 degrees a second; a cheap one draws every frame', () => {
+    for (const cost of [40, 2]) {
+      const clock = frames();
+      let ms = 0;
+      let drawn = 0;
+      const ctxSpy = vi.mocked(HTMLCanvasElement.prototype.getContext);
+      const before = ctxSpy.mock.calls.length;
+      const v = turnModule.mountTurnView(tileGreedy(modelOf('Arch')), modelOf('Arch'), {
+        maxWidth: 400,
+        reducedMotion: () => false,
+        requestFrame: clock.request,
+        cancelFrame: clock.cancel,
+        // Each reading of the clock moves it by the cost, so a drawing (two readings) costs that much.
+        now: () => (ms += cost),
+      });
+      const start = ctxSpy.mock.calls.length;
+      for (let t = 1000; t <= 3000; t += 16) clock.run(t);
+      drawn = ctxSpy.mock.calls.length - start;
+      // 2 seconds at 60 frames a second: 126 frames.
+      if (cost === 40) {
+        expect(drawn).toBeGreaterThanOrEqual(2000 / 96 - 1);
+        expect(drawn).toBeLessThanOrEqual(2000 / 80 + 1);
+      } else expect(drawn).toBe(126);
+      expect(Math.abs(v.angle() - 24)).toBeLessThanOrEqual(0.3);
+      expect(before).toBeLessThan(start);
+      v.destroy();
+    }
+  });
+
+  it("R4.1-6: a drawing whose painting makes the next frame come 160 ms late counts that time: the next waits about 286 ms, and the frames between are free", () => {
+    const clock = frames();
+    const ctxSpy = vi.mocked(HTMLCanvasElement.prototype.getContext);
+    const v = turnModule.mountTurnView(tileGreedy(modelOf('Arch')), modelOf('Arch'), { maxWidth: 400, reducedMotion: () => false, requestFrame: clock.request, cancelFrame: clock.cancel, now: () => 0 });
+    const start = ctxSpy.mock.calls.length;
+    const drawnAt: number[] = [];
+    let t = 1000;
+    let drawsBefore = start;
+    while (t < 3000) {
+      clock.run(t);
+      const drew = ctxSpy.mock.calls.length > drawsBefore;
+      drawsBefore = ctxSpy.mock.calls.length;
+      if (drew) drawnAt.push(t);
+      // The browser paints a drawn frame for 160 ms before the next frame; a frame with no drawing comes 16 ms later.
+      t += drew ? 160 : 16;
+    }
+    const gaps = drawnAt.slice(2).map((x, i) => x - drawnAt[i + 1]);
+    for (const g of gaps) expect(g).toBeGreaterThanOrEqual(2 * (160 - 17));
+    expect(Math.abs(v.angle() - 24)).toBeLessThanOrEqual(0.5);
+    v.destroy();
+  });
+
+  it('R4.1-6: scrolled out of view it stops turning and asks for no frame; back in view it goes on', () => {
+    const clock = frames();
+    let tell: (inView: boolean) => void = () => undefined;
+    let stopped = false;
+    const v = turnModule.mountTurnView(tileGreedy(modelOf('Arch')), modelOf('Arch'), {
+      maxWidth: 400,
+      reducedMotion: () => false,
+      requestFrame: clock.request,
+      cancelFrame: clock.cancel,
+      observe: (_el, cb) => {
+        tell = cb;
+        return () => (stopped = true);
+      },
+    });
+    for (const t of [1000, 1250, 1500]) clock.run(t);
+    expect(v.angle()).toBe(6);
+    tell(false);
+    expect(clock.pending()).toBe(0);
+    clock.run(2000);
+    expect(v.angle()).toBe(6);
+    // Its tab shown again, or "Turn" pressed, while it is out of view: still no frame.
+    v.setVisible(false);
+    v.setVisible(true);
+    v.setPaused(true);
+    v.setPaused(false);
+    expect(clock.pending()).toBe(0);
+    tell(true);
+    expect(clock.pending()).toBe(1);
+    for (const t of [3000, 3250, 3500]) clock.run(t);
+    expect(v.angle()).toBe(12);
+    // In view but paused: still nothing asked (the nearest case, unchanged).
+    v.setPaused(true);
+    tell(true);
+    expect(clock.pending()).toBe(0);
+    v.destroy();
+    expect(stopped).toBe(true);
   });
 
   it('(b) a frame counts at most 250 ms, so the view does not jump after the page was busy', () => {

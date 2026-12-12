@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { MONOREPO, NOT_IN_MIRROR } from './monorepo';
 
 /**
  * The main flow of milestone 1 on `vite preview` (no Supabase values, so no
@@ -131,6 +132,7 @@ test('AC-13: an error keeps the model and the typed text; typing clears the bric
 
 for (const width of [375, 1280]) {
   test(`AC-16: the deploy's footer sits below the app at ${width} px`, async ({ page, context, baseURL }) => {
+    test.skip(!MONOREPO, NOT_IN_MIRROR);
     const { footerHtml } = (await import(new URL('../../scripts/site-footer.mjs', import.meta.url).href)) as { footerHtml: (app: string) => string };
     await context.route(`${baseURL}/`, async (route) => {
       const r = await route.fetch();

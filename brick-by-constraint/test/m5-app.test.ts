@@ -501,6 +501,7 @@ describe('AC-57: Save\'s target, and Save as new', () => {
     rowButton('Floater', 'Open').click();
     await settle();
     button('Add supports').click();
+    await app.settled();
     expect(app.page().row).toBe(floating.id);
     button(SAVE).click();
     await app.saved();

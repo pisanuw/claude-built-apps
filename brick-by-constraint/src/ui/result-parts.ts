@@ -13,7 +13,8 @@ import { CHECK, flagText } from './states';
 
 /** The summary card's content: the verdict in words, the six numbers and the disclosure. */
 export function summaryContent(check: Check, bricks: number): HTMLElement[] {
-  const row = (term: string, value: number) => [el('dt', { text: term }), el('dd', { text: formatCount(value) })];
+  // Each term and its number in one box, so a number never wraps away from its word (m5b's observation 7).
+  const row = (term: string, value: number) => [el('div', { class: 'number' }, el('dt', { text: term }), el('dd', { text: formatCount(value) }))];
   const numbers = el(
     'dl',
     { class: 'numbers' },
@@ -73,9 +74,9 @@ export function partsTable(rows: readonly PartRow[]): HTMLTableElement {
       ...rows.map((r) => {
         const swatch = el('span', { class: 'swatch', 'aria-hidden': 'true' });
         swatch.style.background = PALETTE.find((p) => p.code === r.colourCode)?.hex ?? 'transparent';
-        return el('tr', {}, el('td', { text: r.part }), el('td', { text: r.description }), el('td', {}, swatch, r.colour), el('td', { class: 'num', text: r.colourCode }), el('td', { class: 'num', text: r.count }));
+        return el('tr', {}, el('td', { text: r.part }), el('td', { text: r.description }), el('td', {}, swatch, r.colour), el('td', { class: 'num', text: r.colourCode }), el('td', { class: 'num', text: formatCount(r.count) }));
       }),
     ),
-    el('tfoot', {}, el('tr', {}, el('th', { scope: 'row', colspan: 4, text: 'Total' }), el('td', { class: 'num', text: partsTotal(rows) }))),
+    el('tfoot', {}, el('tr', {}, el('th', { scope: 'row', colspan: 4, text: 'Total' }), el('td', { class: 'num', text: formatCount(partsTotal(rows)) }))),
   );
 }

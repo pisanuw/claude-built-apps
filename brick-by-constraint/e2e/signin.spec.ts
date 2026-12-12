@@ -60,3 +60,32 @@ test('signed in (mocked): the person beside "Sign out", and "Delete my account" 
   await expect(page.locator('#signin p.hw-signin-user')).toHaveText(`Signed in as ${USER.email}`);
   await expect(page.locator('#signin summary', { hasText: 'Delete my account' })).toBeVisible();
 });
+
+test("m6's branding check: Google's light theme on the light page and its dark theme on the dark page, with the matching G; the type, padding and shape; the email button as prominent", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const [theme, fill, stroke, text, shown] of [
+    ['light', 'rgb(255, 255, 255)', 'rgb(116, 119, 117)', 'rgb(31, 31, 31)', '.hw-g-light'],
+    ['dark', 'rgb(19, 19, 20)', 'rgb(142, 145, 143)', 'rgb(227, 227, 227)', '.hw-g-dark'],
+  ] as const) {
+    await page.addInitScript((t) => localStorage.setItem('hw-theme', t), theme);
+    await page.goto('/');
+    const google = page.locator('#signin').getByRole('button', { name: 'Sign in with Google', exact: true });
+    const email = page.locator('#signin').getByRole('button', { name: 'Email code', exact: true });
+    const style = await google.evaluate((b) => {
+      const s = getComputedStyle(b);
+      const logo = b.querySelector('.hw-signin-google-logo') as HTMLElement;
+      return { bg: s.backgroundColor, border: s.borderTopColor, width: s.borderTopWidth, color: s.color, size: s.fontSize, line: s.lineHeight, weight: s.fontWeight, left: s.paddingLeft, right: s.paddingRight, gap: getComputedStyle(logo).marginRight, radius: s.borderTopLeftRadius };
+    });
+    expect(style).toMatchObject({ bg: fill, border: stroke, width: '1px', color: text, size: '14px', line: '20px', weight: '500', left: '12px', right: '12px', gap: '10px' });
+    expect(parseFloat(style.radius)).toBeGreaterThanOrEqual(20);
+    // The G shown is the one for the page's theme, 20 by 20 px, unmodified (its file's hash is a unit test).
+    await expect(google.locator(shown)).toBeVisible();
+    await expect(google.locator(shown === '.hw-g-light' ? '.hw-g-dark' : '.hw-g-light')).toBeHidden();
+    expect(await google.locator(`${shown} svg`).evaluate((s) => [s.getBoundingClientRect().width, s.getBoundingClientRect().height])).toEqual([20, 20]);
+    // "Email code" has the same height, fill, stroke and weight: neither option is more prominent.
+    const e = await email.evaluate((b) => { const s = getComputedStyle(b); return { bg: s.backgroundColor, border: s.borderTopColor, weight: s.fontWeight, h: b.getBoundingClientRect().height }; });
+    expect(e).toMatchObject({ bg: fill, border: stroke, weight: '500' });
+    expect(e.h).toBe((await google.boundingBox())!.height);
+    await expect(google).toHaveText('Sign in with Google');
+  }
+});

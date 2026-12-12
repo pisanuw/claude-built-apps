@@ -17,6 +17,8 @@ export const STATES = {
     empty: 'No bricks yet. Press Make bricks.',
     loading: 'Making bricks...',
     error: 'The bricks could not be made. Your model is unchanged.',
+    /** Not in the spec's table: while "Add supports" works, before its result (m3's Suggestion 4). */
+    supporting: 'Adding supports...',
   },
   canvas: {
     error: 'Your browser could not draw the model. The lists below still work.',
@@ -113,6 +115,15 @@ export const STATES = {
 /** A save that answers after the page moved to another model (M5a-O2): "Saved "Castle"." */
 export function savedNamedText(name: string): string {
   return `Saved "${name}".`;
+}
+
+/**
+ * A save that fails after the page moved to another model (R5b.1-1), named as the success is: with the way back when
+ * Undo or Redo still holds the model, else the name alone (after "Start over").
+ */
+export function saveFailedText(name: string, back: 'undo' | 'redo' | null): string {
+  const words = `Could not save "${name}".`;
+  return back === null ? words : `${words} ${back === 'undo' ? 'Undo' : 'Redo'} to get it back and try again.`;
 }
 
 /** After "I built this" (AC-62). */

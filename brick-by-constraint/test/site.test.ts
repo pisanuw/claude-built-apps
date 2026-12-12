@@ -133,6 +133,106 @@ describe('AC-80 (f) and AC-49: the turning view and the search are files of thei
   });
 });
 
+describe('AC-74: the brick maker\'s name only in About\'s one disclaimer line', () => {
+  it('a case-blind search of the built files finds "lego" only inside the disclaimer, once, and in no file name', async () => {
+    const { DISCLAIMER } = await import('../src/ui/about-view');
+    let inDisclaimer = 0;
+    for (const [f, t] of Object.entries(files)) {
+      const all = [...t.matchAll(/lego/gi)].length;
+      const ok = t.split(DISCLAIMER).length - 1;
+      expect(all, f).toBe(ok);
+      inDisclaimer += ok;
+    }
+    expect(inDisclaimer).toBe(1);
+    for (const f of allFiles) expect(f.toLowerCase(), f).not.toContain('lego');
+    expect(builtHtml.match(/<title>[^<]*<\/title>/)![0].toLowerCase()).not.toContain('lego');
+    // The search finds the word in any case and inside a longer word, so it can fail.
+    expect('An ALLEGORY'.match(/lego/gi)).toHaveLength(1);
+  });
+
+  it('never in the LDraw file or the CSV of any sample, nor in a heading or a button of the source', async () => {
+    const { SAMPLES } = await import('../src/samples');
+    const { parseLayerText } = await import('../src/core/layer-text');
+    const { tileGreedy } = await import('../src/core/tiling');
+    const { toLDraw } = await import('../src/core/ldraw');
+    const { partsCsv, partsList } = await import('../src/core/parts');
+    for (const s of SAMPLES) {
+      const r = parseLayerText(s.text);
+      if (!r.ok) throw new Error(s.id);
+      const bricks = tileGreedy(r.model);
+      expect(`${toLDraw(bricks, s.name)}\n${partsCsv(partsList(bricks))}`.toLowerCase(), s.id).not.toContain('lego');
+    }
+    const sources = (fs.readdirSync('src', { recursive: true }) as string[]).filter((p) => /\.(ts|css|html|json|txt)$/.test(p));
+    const hits = sources.filter((p) => /lego/i.test(fs.readFileSync(path.join('src', p), 'utf8')));
+    expect(hits).toEqual([path.join('ui', 'about-view.ts')]);
+  });
+
+  it('the live build ships no source maps (D-96)', async () => {
+    expect(allFiles.filter((f) => f.endsWith('.map'))).toEqual([]);
+    const config = (await import('../vite.config')).default as { build: { sourcemap: unknown } };
+    expect(config.build.sourcemap).toBe(false);
+  });
+});
+
+describe('the finish files on the branch (AC-78\'s catalog, write-up and mirror, prepared in M6)', () => {
+  it.skipIf(!MONOREPO)('the root README has the row, PROJECTS.md the write-up at its end, mirrors.txt the line and the pisan-labs list the row', () => {
+    const readme = fs.readFileSync('../README.md', 'utf8');
+    expect(readme).toContain('| [Brick by Constraint](https://brick-by-constraint.hintwise.org/) ([code](./brick-by-constraint)) |');
+    const projects = fs.readFileSync('../PROJECTS.md', 'utf8');
+    const at = projects.lastIndexOf('### [');
+    expect(projects.slice(at)).toMatch(/^### \[`brick-by-constraint\/`\]/);
+    // The honest limitation of AC-44, in the write-up's words.
+    expect(projects.slice(at).replace(/\s+/g, ' ')).toContain('it checks how the bricks connect, stud to stud, not physics');
+    for (const never of [/\d+ (vitest )?tests/i, /coverage/i, /build (day|time)/i, /lego/i]) expect(projects.slice(at)).not.toMatch(never);
+    // R6.1-4: About is made from the page's tables; the README is not (only its word list is checked against About's).
+    expect(projects.slice(at).replace(/\s+/g, ' ')).toContain('About is made from the same tables the page uses');
+    expect(projects.slice(at).replace(/\s+/g, ' ')).not.toMatch(/README (are|is) made from/);
+    expect(fs.readFileSync('../.github/mirrors.txt', 'utf8').split('\n')).toContain('brick-by-constraint brick-by-constraint');
+    const row = fs.readFileSync('../scripts/pisan-labs-repos.csv', 'utf8').split('\n').find((l) => l.startsWith('brick-by-constraint,'));
+    expect(row).toBeDefined();
+    expect(row).toContain('https://brick-by-constraint.hintwise.org');
+    expect(row).toContain('Built with Claude Code.');
+    const topics = row!.slice(row!.lastIndexOf('",') + 2).split(' ');
+    expect(topics).toContain('claude-code');
+    expect(topics).not.toContain('small-business');
+  });
+
+  it('AC-78: the draft publicNotes is on the branch, docs/public-notes.txt: two to four plain sentences on what it does and for whom, then the honest limitation of AC-44, and none of the build\'s own facts', () => {
+    const notes = fs.readFileSync('docs/public-notes.txt', 'utf8').trim();
+    const limit = 'It checks how the bricks connect, stud to stud. It does not know weight, how hard studs grip, or glue. Treat it as a guide, not a guarantee.';
+    const at = notes.indexOf('One honest limitation: ');
+    expect(at).toBeGreaterThan(0);
+    expect(notes.slice(at)).toBe(`One honest limitation: ${limit.charAt(0).toLowerCase()}${limit.slice(1)}`);
+    const before = notes.slice(0, at).trim().split(/(?<=\.)\s+/);
+    expect(before.length).toBeGreaterThanOrEqual(2);
+    expect(before.length).toBeLessThanOrEqual(4);
+    expect(notes).toMatch(/hobby builders/);
+    for (const never of [/\d+ (vitest )?tests/i, /coverage/i, /build (day|time)|took \d/i, /typescript|vite|supabase|playwright/i, /lego/i, /\n/]) expect(notes).not.toMatch(never);
+  });
+
+  it('L-1: every Playwright step that reads a file of the monorepo skips where the monorepo is absent (the mirror runs this folder alone)', () => {
+    const outside = /'\.\.\/\.\.\/|'\.\.', '\.\.'/;
+    const found: string[] = [];
+    for (const f of fs.readdirSync('e2e').filter((n) => n.endsWith('.ts'))) {
+      const lines = fs.readFileSync(`e2e/${f}`, 'utf8').split('\n');
+      lines.forEach((l, i) => {
+        if (!outside.test(l) || f === 'monorepo.ts') return;
+        const guarded = lines.slice(Math.max(0, i - 3), i).some((b) => b.includes('test.skip(!MONOREPO, NOT_IN_MIRROR)'));
+        if (!guarded) found.push(`${f}:${i + 1}`);
+      });
+    }
+    expect(found).toEqual([]);
+    // The four files with such steps (AC-16, AC-63, AC-68 twice) each use the guard.
+    for (const f of ['walkthrough.spec.ts', 'm5b.spec.ts', 'm6.spec.ts', 'm6-account.spec.ts']) expect(fs.readFileSync(`e2e/${f}`, 'utf8'), f).toContain('test.skip(!MONOREPO, NOT_IN_MIRROR)');
+  });
+
+  it('the mirror has its LICENSE and its own CI workflow, which runs the gates, the perf guards and the walkthrough', () => {
+    expect(fs.readFileSync('LICENSE', 'utf8')).toMatch(/MIT License/);
+    const ci = parse(fs.readFileSync('.github/workflows/ci.yml', 'utf8')) as { jobs: { check: { steps: { run?: string }[] } } };
+    expect(ci.jobs.check.steps.filter((s) => s.run).map((s) => s.run)).toEqual(['npm ci', 'npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run perf', 'npm run build', 'npx playwright install --with-deps chromium firefox webkit', 'npm run e2e']);
+  });
+});
+
 describe('AC-16: no footer of its own, and body is not a row flexbox', () => {
   it('adds no "built by" footer (the deploy injects it)', () => {
     expect(builtHtml).not.toMatch(/data-site-footer|site-footer|Want something like this/i);
