@@ -1,8 +1,9 @@
 import type { Schedule } from './types.js';
-import { CronParseError, extractGithubActionsCrons, parseCron } from './cron.js';
+import { CronParseError, extractGithubActionsSchedules, parseCron, shortestGapMinutes } from './cron.js';
 import { describeCron, describeRRule } from './describe.js';
 import { RRuleParseError, parseRRule } from './rrule.js';
 import { naturalLanguageToCron } from './nl.js';
+import { isValidZone, observesDst } from './tz.js';
 
 /**
  * Turn whatever the user pasted into a schedule: a cron expression, an
@@ -19,6 +20,12 @@ export interface Interpreted {
   cron: string | null;
   description: string;
   notes: string[];
+  /**
+   * The zone the input itself says the schedule runs in: for a GitHub
+   * Actions snippet, its `timezone:` key or else UTC. Null for other input,
+   * where the "Schedule runs in" control decides.
+   */
+  scheduleZone: string | null;
 }
 
 export interface InterpretFailure {
@@ -45,6 +52,7 @@ export function interpretInput(raw: string): Interpreted | InterpretFailure {
         notes: [
           'RRULE has no DTSTART here, so expansion anchors at the start of the preview window.',
         ],
+        scheduleZone: null,
       };
     } catch (e) {
       if (e instanceof RRuleParseError) {
@@ -54,29 +62,8 @@ export function interpretInput(raw: string): Interpreted | InterpretFailure {
     }
   }
 
-  const ghCrons = extractGithubActionsCrons(text);
-  if (ghCrons.length > 0) {
-    try {
-      const schedule = parseCron(ghCrons[0]);
-      const notes = ['GitHub Actions schedules always run in UTC; set the schedule zone accordingly.'];
-      if (ghCrons.length > 1) {
-        notes.push(`the snippet lists ${ghCrons.length} cron entries; previewing the first (${ghCrons[0]})`);
-      }
-      return {
-        ok: true,
-        kind: 'github-actions',
-        schedule,
-        cron: schedule.source,
-        description: describeCron(schedule),
-        notes,
-      };
-    } catch (e) {
-      if (e instanceof CronParseError) {
-        return { ok: false, error: `cron "${ghCrons[0]}": ${e.message}`, hint: 'GitHub Actions uses standard five-field cron syntax.' };
-      }
-      throw e;
-    }
-  }
+  const ghSchedules = extractGithubActionsSchedules(text);
+  if (ghSchedules.length > 0) return interpretGithubActions(ghSchedules);
 
   const looksLikeCron =
     /^[\d*@]/.test(text) ||
@@ -92,6 +79,7 @@ export function interpretInput(raw: string): Interpreted | InterpretFailure {
       cron: schedule.source,
       description: describeCron(schedule),
       notes: [],
+      scheduleZone: null,
     };
   } catch (e) {
     if (!(e instanceof CronParseError)) throw e;
@@ -108,6 +96,7 @@ export function interpretInput(raw: string): Interpreted | InterpretFailure {
         cron: null,
         description: describeRRule(schedule),
         notes: nl.notes,
+        scheduleZone: null,
       };
     }
     if (nl !== null && nl.cron !== null) {
@@ -120,6 +109,7 @@ export function interpretInput(raw: string): Interpreted | InterpretFailure {
           cron: schedule.source,
           description: describeCron(schedule),
           notes: nl.notes,
+          scheduleZone: null,
         };
       } catch {
         // A bug in the NL builder produced an invalid cron; report honestly.
@@ -135,4 +125,75 @@ export function interpretInput(raw: string): Interpreted | InterpretFailure {
       hint: 'Try "every weekday at 4:15am", "*/10 * * * *", or "FREQ=WEEKLY;BYDAY=MO,FR".',
     };
   }
+}
+
+/** GitHub's documented limits for `on.schedule` (docs.github.com, events that trigger workflows, "schedule"). */
+const GITHUB_MIN_INTERVAL_MINUTES = 5;
+
+function githubWarnings(entry: { cron: string }, label: string): string[] {
+  const out: string[] = [];
+  if (entry.cron.trim().startsWith('@')) {
+    let fields = '';
+    try {
+      fields = `; write it as five fields, "${parseCron(entry.cron).source}"`;
+    } catch {
+      // An unknown shortcut: the parse error says so.
+    }
+    out.push(`GitHub Actions does not accept "${entry.cron.trim()}"${label}: it does not support the @yearly, @monthly, @weekly, @daily, @hourly or @reboot shortcuts${fields}.`);
+    return out;
+  }
+  try {
+    const gap = shortestGapMinutes(parseCron(entry.cron));
+    if (gap !== null && gap < GITHUB_MIN_INTERVAL_MINUTES) {
+      out.push(`GitHub Actions runs a schedule at most once every ${GITHUB_MIN_INTERVAL_MINUTES} minutes, and "${entry.cron.trim()}"${label} asks for a run every ${gap === 1 ? 'minute' : `${gap} minutes`}, so GitHub runs it less often than the heatmap shows.`);
+    }
+  } catch {
+    // A later entry that does not parse is not previewed.
+  }
+  return out;
+}
+
+function interpretGithubActions(entries: Array<{ cron: string; timezone: string | null }>): Interpreted | InterpretFailure {
+  const first = entries[0];
+  const zone = first.timezone ?? 'UTC';
+  if (first.timezone !== null && !isValidZone(first.timezone)) {
+    return {
+      ok: false,
+      error: `timezone "${first.timezone}" is not a time zone this browser knows`,
+      hint: 'GitHub Actions takes an IANA time zone name, such as "America/New_York" or "Europe/Berlin".',
+    };
+  }
+  let schedule;
+  try {
+    schedule = parseCron(first.cron);
+  } catch (e) {
+    if (e instanceof CronParseError) {
+      return { ok: false, error: `cron "${first.cron}": ${e.message}`, hint: 'GitHub Actions uses standard five-field cron syntax.' };
+    }
+    throw e;
+  }
+  const notes: string[] = [];
+  entries.forEach((entry, i) => {
+    notes.push(...githubWarnings(entry, entries.length > 1 ? ` (entry ${i + 1})` : ''));
+  });
+  if (first.timezone === null) {
+    notes.push('No timezone key, so GitHub Actions runs this schedule in UTC.');
+  } else {
+    const dst = observesDst(zone, new Date().getUTCFullYear())
+      ? ', with daylight saving time: a run in the hour skipped in spring moves to the next valid time (2:30 AM becomes 3:00 AM)'
+      : '';
+    notes.push(`GitHub Actions runs this schedule in ${zone}, from its timezone key${dst}.`);
+  }
+  if (entries.length > 1) {
+    notes.push(`the snippet lists ${entries.length} cron entries; previewing the first (${first.cron})`);
+  }
+  return {
+    ok: true,
+    kind: 'github-actions',
+    schedule,
+    cron: schedule.source,
+    description: describeCron(schedule),
+    notes,
+    scheduleZone: zone,
+  };
 }

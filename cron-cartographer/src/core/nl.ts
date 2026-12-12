@@ -53,6 +53,9 @@ const MONTHS: Record<string, number> = {
   november: 11, nov: 11, december: 12, dec: 12,
 };
 
+/** The most days each month can have (February 29 in leap years). */
+const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
 interface TimeOfDay {
   hour: number;
   minute: number;
@@ -98,17 +101,30 @@ export function naturalLanguageToCron(input: string): NlResult | null {
     return ' ';
   });
 
+  // --- "every other tuesday" ----------------------------------------------
+  // Cron has no week counter, so this becomes a WEEKLY RRULE with INTERVAL=2.
+  // "Every other weekday" could mean alternate days or alternate weeks: refuse
+  // it rather than guess (or silently drop "other").
+  if (/\bevery other (?:week ?days?|business days?|working days?|weekend days?|weekends?)\b/.test(text)) {
+    return null;
+  }
+  let everyOtherDay = false;
+  text = text.replace(new RegExp(`\\bevery other (?=(?:${Object.keys(DOW).join('|')})s?\\b)`), () => {
+    everyOtherDay = true;
+    return 'every ';
+  });
+
   // --- times of day -------------------------------------------------------
   const times: TimeOfDay[] = [];
   const timeRe = /(?:^|[\s@])(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=[\s,])|(?:at\s+)(\d{1,2})(?::(\d{2}))?(?=[\s,])/g;
-  let tm: RegExpExecArray | null;
-  while ((tm = timeRe.exec(text)) !== null) {
-    const t =
-      tm[1] !== undefined
-        ? parseTimeToken(tm[1], tm[2], tm[3])
-        : parseTimeToken(tm[4], tm[5], undefined);
-    if (t) times.push(t);
-  }
+  // Each time read is taken out of the text, so no later rule reads its hour
+  // as a day ("every day in december 9 am" is not December 9th).
+  text = text.replace(timeRe, (whole, h1?: string, m1?: string, ap?: string, h2?: string, m2?: string) => {
+    const t = h1 !== undefined ? parseTimeToken(h1, m1, ap) : parseTimeToken(h2 as string, m2, undefined);
+    if (!t) return whole;
+    times.push(t);
+    return ' ';
+  });
   if (/\bnoon\b/.test(text)) times.push({ hour: 12, minute: 0 });
   if (/\bmidnight\b/.test(text)) times.push({ hour: 0, minute: 0 });
 
@@ -123,27 +139,60 @@ export function naturalLanguageToCron(input: string): NlResult | null {
     if (new RegExp(`\\b${name}s?\\b`).test(text)) dows.add(num);
   }
 
-  // --- day-of-month -------------------------------------------------------
+  // --- months and days of the month ----------------------------------------
+  if (/\blast day\b/.test(text)) {
+    return null; // cron has no "last day of month"; be honest about it
+  }
+  // A year or a range of days cannot be said by a recurring cron: refuse
+  // rather than drop it ("dec 25 2026", "dec 24-26", "jan 1st to jan 7th").
+  if (/\b\d{4}\b|\d:\d{2}/.test(text)) return null; // a year, or a time no rule read ("jan 23:00")
+  if (/\d(?:st|nd|rd|th)?\s*(?:-|–|\bto\b|\bthrough\b|\bthru\b|\btill\b|\buntil\b)\s*(?:the\s+)?(?:[a-z]+\s+)?\d/.test(text)) return null;
+  const monthNames = Object.keys(MONTHS).join('|');
+  const monthsSet = new Set<number>();
   const doms: number[] = [];
-  const domRe = /\b(?:on\s+)?the\s+(\d{1,2})(?:st|nd|rd|th)\b|\bfirst (?:day )?of (?:the|each|every) month\b|\blast day\b/g;
+  // A month and a day together: "july 4th", "dec 25", "jan the 1st", "the 4th
+  // of july", "4th july". Cron ANDs day-of-month with month, so several pairs
+  // work only when they make a full grid ("march 15th and september 15th").
+  const pairs: Array<[number, number]> = [];
+  text = text.replace(
+    new RegExp(`\\b(${monthNames})\\.?\\s+(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\b|\\b(\\d{1,2})(?:st|nd|rd|th)\\s+(?:of\\s+)?(${monthNames})\\b`, 'g'),
+    (_m, monthA: string | undefined, dayA: string | undefined, dayB: string | undefined, monthB: string | undefined) => {
+      pairs.push([MONTHS[(monthA ?? monthB) as string], Number(dayA ?? dayB)]);
+      return ' ';
+    },
+  );
+  for (const [month, day] of pairs) {
+    if (day < 1 || day > DAYS_IN_MONTH[month - 1]) return null; // "feb 30th" never happens
+    monthsSet.add(month);
+    doms.push(day);
+  }
+  if (new Set(pairs.map(([m, d]) => `${m}/${d}`)).size !== monthsSet.size * new Set(doms).size) {
+    return null; // "jan 1st and jul 4th" would also fire on jul 1st and jan 4th
+  }
+  // "in january", "during july", "of december".
+  text = text.replace(new RegExp(`\\b(?:in|during|of)\\s+(${monthNames})\\b`, 'g'), (_m, name: string) => {
+    monthsSet.add(MONTHS[name]);
+    return ' ';
+  });
+  // A month name no rule above read would be dropped: refuse instead.
+  if (new RegExp(`\\b(?:${monthNames})\\b`).test(text)) return null;
+
+  if (/\bfirst (?:day )?of (?:the|each|every) month\b/.test(text)) doms.push(1);
+  // "the 15th", "on the 1st and 15th", "the 1st, 10th and 20th": every "Nth"
+  // left is a day of the month ("the 1st monday" was taken above). One that
+  // counts something else ("every 2nd week", "every 3rd month", "the 15th
+  // minute") is not understood: refuse rather than drop it.
+  const nthRe = /\b(\d{1,2})(?:st|nd|rd|th)\b/g;
   let dm: RegExpExecArray | null;
-  while ((dm = domRe.exec(text)) !== null) {
-    if (dm[0].includes('last day')) {
-      return null; // cron has no "last day of month"; be honest about it
-    }
-    if (dm[1] !== undefined) {
-      const d = Number(dm[1]);
-      if (d >= 1 && d <= 31) doms.push(d);
-    } else {
-      doms.push(1);
-    }
+  while ((dm = nthRe.exec(text)) !== null) {
+    if (/\bevery\s+$/.test(text.slice(0, dm.index))) return null;
+    if (/^\s+(?:minutes?|mins?|hours?|weeks?|months?|years?|quarters?)\b/.test(text.slice(dm.index + dm[0].length))) return null;
+    const d = Number(dm[1]);
+    if (d < 1 || d > 31) return null;
+    doms.push(d);
   }
 
-  // --- months -------------------------------------------------------------
-  const monthsSet = new Set<number>();
-  for (const [name, num] of Object.entries(MONTHS)) {
-    if (new RegExp(`\\b(?:in|during|of)\\s+${name}\\b`).test(text)) monthsSet.add(num);
-  }
+  // --- quarters -----------------------------------------------------------
   if (/\bevery quarter\b|\bquarterly\b/.test(text)) {
     [1, 4, 7, 10].forEach((m) => monthsSet.add(m));
     if (doms.length === 0 && ordinalDays.length === 0) {
@@ -160,6 +209,9 @@ export function naturalLanguageToCron(input: string): NlResult | null {
       ? 'minute'
       : every[2]
     : null;
+  // Any other "every other" ("every other last friday") is not understood:
+  // refuse rather than drop the word.
+  if (/\bevery other\b/.test(text) && (every === null || !every[0].includes('other'))) return null;
 
   const hourly = /\bhourly\b|\bevery hour\b/.test(text);
   const daily = /\bdaily\b|\bevery day\b|\bonce a day\b/.test(text);
@@ -205,6 +257,7 @@ export function naturalLanguageToCron(input: string): NlResult | null {
       monthInterval: intervalUnit === 'month' ? (intervalN as number) : 1,
       // Anything else would need a day filter RRULE cannot combine exactly.
       conflict:
+        everyOtherDay ||
         doms.length > 0 ||
         dows.size > 0 ||
         sawWeekday ||
@@ -215,6 +268,21 @@ export function naturalLanguageToCron(input: string): NlResult | null {
         (yearly && monthsSet.size === 0),
       notes,
     });
+  }
+
+  const weekInterval = everyOtherDay ? 2 : intervalN !== null && intervalUnit === 'week' ? intervalN : 1;
+  if (weekInterval > 1) {
+    const days = dows.size > 0 ? [...dows] : sawWeekday ? [1, 2, 3, 4, 5] : sawWeekend ? [0, 6] : [];
+    // With no day named ("every 2 weeks"), or with a filter a weekly RRULE
+    // cannot combine with, refuse rather than guess.
+    const conflict =
+      days.length === 0 ||
+      doms.length > 0 ||
+      hourly ||
+      everyMinute ||
+      (intervalN !== null && intervalUnit !== 'week');
+    if (conflict) return null;
+    return weeklyIntervalRRule(weekInterval, days, { minuteField, hourField, months: [...monthsSet], notes });
   }
 
   if (intervalN !== null && intervalUnit === 'minute') {
@@ -235,7 +303,6 @@ export function naturalLanguageToCron(input: string): NlResult | null {
       notes.push(`"every ${intervalN} days" becomes day-of-month */${intervalN}, which resets at each month boundary`);
     }
   } else if (intervalN !== null && intervalUnit === 'week') {
-    if (intervalN > 1) return null; // cron cannot express "every N weeks"
     if (dowField === '*') {
       dowField = '1';
       notes.push('assumed Monday for the weekly run');
@@ -316,6 +383,29 @@ function ordinalWeekdayRRule(days: OrdinalWeekday[], ctx: OrdinalContext): NlRes
       : '';
   notes.push(
     `standard cron cannot express "${phrase} of the month": with both day-of-month and day-of-week set it fires on either, so this is an RRULE instead${quartz}`,
+  );
+  return { cron: null, rrule: parts.join(';'), notes };
+}
+
+/** Build the WEEKLY RRULE for "every other Tuesday"-style phrases. */
+function weeklyIntervalRRule(
+  interval: number,
+  days: number[],
+  ctx: Pick<OrdinalContext, 'minuteField' | 'hourField' | 'months' | 'notes'>,
+): NlResult {
+  const notes = ctx.notes;
+  const sorted = [...new Set(days)].sort((a, b) => a - b);
+  const parts = ['FREQ=WEEKLY', `INTERVAL=${interval}`, `BYDAY=${sorted.map((d) => BYDAY_CODE[d]).join(',')}`];
+  if (ctx.months.length > 0) parts.push(`BYMONTH=${compressList(ctx.months)}`);
+  if (ctx.minuteField === null || ctx.hourField === null) {
+    notes.push('no time of day given; assumed 00:00');
+  }
+  parts.push(`BYHOUR=${ctx.hourField ?? '0'}`, `BYMINUTE=${ctx.minuteField ?? '0'}`);
+  const full = sorted.map((d) => DOW_FULL[d]);
+  const names = full.length > 1 ? `${full.slice(0, -1).join(', ')} and ${full[full.length - 1]}` : full[0];
+  const phrase = interval === 2 ? `every other ${names}` : `every ${interval} weeks on ${names}`;
+  notes.push(
+    `standard cron cannot express "${phrase}": it has no way to count weeks, so this is an RRULE instead. With no DTSTART it counts weeks from the start of the preview window, so your real schedule may fall in a different week`,
   );
   return { cron: null, rrule: parts.join(';'), notes };
 }

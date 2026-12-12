@@ -116,4 +116,113 @@ describe('naturalLanguageToCron', () => {
     expect(naturalLanguageToCron('')).toBeNull();
     expect(naturalLanguageToCron('the quick brown fox')).toBeNull();
   });
+
+  describe('words that used to be dropped', () => {
+    const rrule = (text: string): string | null => naturalLanguageToCron(text)?.rrule ?? null;
+
+    it('keeps "other" in "every other tuesday": an RRULE, with a note, never every Tuesday', () => {
+      const r = naturalLanguageToCron('every other tuesday at 3pm');
+      expect(r?.cron).toBeNull();
+      expect(r?.rrule).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=TU;BYHOUR=15;BYMINUTE=0');
+      expect(r?.notes.join(' ')).toMatch(/cron cannot express "every other Tuesday": it has no way to count weeks/);
+      expect(r?.notes.join(' ')).toMatch(/different week/);
+      expect(rrule('every other monday and friday')).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;BYHOUR=0;BYMINUTE=0');
+      expect(rrule('every other week on friday at 9am')).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=FR;BYHOUR=9;BYMINUTE=0');
+      expect(rrule('every 3 weeks on monday and thursday at 9:30am')).toBe('FREQ=WEEKLY;INTERVAL=3;BYDAY=MO,TH;BYHOUR=9;BYMINUTE=30');
+      expect(rrule('every other tuesday in march')).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=TU;BYMONTH=3;BYHOUR=0;BYMINUTE=0');
+      expect(naturalLanguageToCron('every 3 weeks on monday')?.notes.join(' ')).toMatch(/"every 3 weeks on Monday"/);
+    });
+
+    it('refuses "every other" phrases it cannot read one way', () => {
+      // Alternate days, or alternate weeks? Refuse rather than guess.
+      expect(naturalLanguageToCron('every other weekday')).toBeNull();
+      expect(naturalLanguageToCron('every other weekend')).toBeNull();
+      // No day named: still refused, as before.
+      expect(naturalLanguageToCron('every 2 weeks')).toBeNull();
+      expect(naturalLanguageToCron('every 2 weeks at 9am')).toBeNull();
+      // A filter a weekly RRULE cannot combine with this way.
+      expect(naturalLanguageToCron('every other tuesday on the 15th')).toBeNull();
+      expect(naturalLanguageToCron('every 10 minutes every other tuesday')).toBeNull();
+      expect(naturalLanguageToCron('every other last friday')).toBeNull();
+    });
+
+    it('keeps every day of the month in "the 1st and 15th"', () => {
+      expect(cron('at noon on the 1st and 15th')).toBe('0 12 1,15 * *');
+      expect(cron('on the 1st and 15th')).toBe('0 0 1,15 * *');
+      expect(cron('1st and 15th of the month at 9am')).toBe('0 9 1,15 * *');
+      expect(cron('on the 1st, 10th and 20th at 8am')).toBe('0 8 1,10,20 * *');
+      expect(cron('on the 1st & the 15th at 6pm')).toBe('0 18 1,15 * *');
+      expect(cron('the 4th of july')).toBe('0 0 4 7 *');
+    });
+
+    it('leaves ordinals that count something else alone', () => {
+      expect(cron('on the 15th at 6am')).toBe('0 6 15 * *');
+      expect(cron('on the 1st day of the month')).toBe('0 0 1 * *');
+      expect(naturalLanguageToCron('every 2nd day')).toBeNull();
+      expect(naturalLanguageToCron('the 3rd week')).toBeNull();
+      expect(rrule('1st monday of the month at 10am')).toBe('FREQ=MONTHLY;BYDAY=1MO;BYHOUR=10;BYMINUTE=0');
+      expect(naturalLanguageToCron('on the 32nd')).toBeNull();
+    });
+  });
+
+  describe('months and ordinals no rule reads (review RCC.1-1, RCC.1-2)', () => {
+    it('reads a month name before or after the day as both month and day', () => {
+      expect(naturalLanguageToCron('dec 25th')?.cron).toBe('0 0 25 12 *');
+      expect(naturalLanguageToCron('every year on july 4th')?.cron).toBe('0 0 4 7 *');
+      expect(cron('july 4th')).toBe('0 0 4 7 *');
+      expect(cron('on jan 1st')).toBe('0 0 1 1 *');
+      expect(cron('feb 29th')).toBe('0 0 29 2 *');
+      expect(cron('december 25th at 9am')).toBe('0 9 25 12 *');
+      expect(cron('dec 25 at 9am')).toBe('0 9 25 12 *');
+      expect(cron('4th july at noon')).toBe('0 12 4 7 *');
+      expect(cron('march 15th and september 15th')).toBe('0 0 15 3,9 *');
+      // The forms that were already right stay right.
+      expect(cron('the 4th of july')).toBe('0 0 4 7 *');
+      expect(cron('on the 25th of december')).toBe('0 0 25 12 *');
+      expect(cron('on the 1st and 15th of march')).toBe('0 0 1,15 3 *');
+      expect(cron('every day in january at 8am')).toBe('0 8 * 1 *');
+    });
+
+    it('refuses month and day pairs cron cannot say, and month names nothing read', () => {
+      expect(naturalLanguageToCron('feb 30th')).toBeNull();
+      // Cron would also fire on jan 4th and jul 1st.
+      expect(naturalLanguageToCron('jan 1st and jul 4th')).toBeNull();
+      expect(naturalLanguageToCron('every day except july')).toBeNull();
+    });
+
+    it('does not read a time, a year or a range as a day of the month (review RCC.2-1)', () => {
+      // A time is taken out of the text once read, so its hour is not a day.
+      expect(naturalLanguageToCron('every day in december 9 am')?.cron).toBe('0 9 * 12 *');
+      expect(cron('every day in december 9:30am')).toBe('30 9 * 12 *');
+      expect(cron('weekdays in june 8 am')).toBe('0 8 * 6 1-5');
+      expect(cron('every monday in june 10 pm')).toBe('0 22 * 6 1');
+      expect(cron('jan 1st 9 am')).toBe('0 9 1 1 *');
+      // A year, a time no rule read, or a range of days: refused, not dropped.
+      expect(naturalLanguageToCron('dec 25 2026')).toBeNull();
+      expect(naturalLanguageToCron('on dec 25, 2026')).toBeNull();
+      expect(naturalLanguageToCron('every day in january 2027')).toBeNull();
+      expect(naturalLanguageToCron('every day in jan 23:00')).toBeNull();
+      expect(naturalLanguageToCron('dec 24-26')).toBeNull();
+      expect(naturalLanguageToCron('dec 24th to 26th')).toBeNull();
+      expect(naturalLanguageToCron('jan 1st through jan 7th')).toBeNull();
+      expect(naturalLanguageToCron('the 1st to the 7th')).toBeNull();
+      // The nearest phrases that were already right.
+      expect(cron('every day in december at 9 am')).toBe('0 9 * 12 *');
+      expect(cron('dec 25 at 23:59')).toBe('59 23 25 12 *');
+      expect(cron('on the 1st and 15th at 9am')).toBe('0 9 1,15 * *');
+    });
+
+    it('refuses an ordinal that counts something other than a day of the month', () => {
+      expect(naturalLanguageToCron('every 2nd week on monday')).toBeNull();
+      expect(naturalLanguageToCron('every 4th week on friday')).toBeNull();
+      expect(naturalLanguageToCron('every 3rd month on the 1st')).toBeNull();
+      expect(naturalLanguageToCron('every 2nd and 4th tuesday')).toBeNull();
+      expect(naturalLanguageToCron('every hour at the 15th minute')).toBeNull();
+      expect(naturalLanguageToCron('every 15th')).toBeNull();
+      // The nearest phrases that are understood.
+      expect(naturalLanguageToCron('every other week on monday')?.rrule).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;BYHOUR=0;BYMINUTE=0');
+      expect(naturalLanguageToCron('second tuesday of each month')?.rrule).toBe('FREQ=MONTHLY;BYDAY=2TU;BYHOUR=0;BYMINUTE=0');
+      expect(cron('on the 15th at 6am')).toBe('0 6 15 * *');
+    });
+  });
 });

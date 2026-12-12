@@ -4,6 +4,7 @@
 # natural-language conversion, time-zone math, and share-link encoding are all
 # deterministic client-side logic. The deploy workflow auto-discovers this
 # file via the `*/deploy/target.yml` glob.
+# 2026-12-10: GitHub schedules honour timezone:, warn on @daily and sub-5-minute crons; English keeps "every other" and "1st and 15th".
 
 provider: netlify
 projectName: cron-cartographer

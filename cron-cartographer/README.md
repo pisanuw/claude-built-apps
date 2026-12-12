@@ -22,6 +22,15 @@ of `pisanuw/daily-project-ideas`.
   (`FREQ`, `INTERVAL`, `BYDAY` with ordinals like `1MO`/`-1FR`,
   `BYMONTHDAY`, `BYMONTH`, `BYHOUR`, `BYMINUTE`, `COUNT`, `UNTIL`), pasted
   GitHub Actions `on.schedule` YAML, and deterministic natural language.
+- **GitHub Actions schedules as GitHub runs them.** Each entry's optional
+  `timezone:` key (an IANA name such as `America/New_York`) sets the zone
+  the schedule runs in, and UTC without one, as GitHub's
+  [schedule docs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+  say. A run that falls in the hour skipped in spring moves to the next
+  valid time (2:30 AM becomes 3:00 AM), as those docs say. The app warns
+  when an entry uses an `@daily`-style shortcut, which GitHub does not
+  accept, or asks for runs more often than every 5 minutes, GitHub's
+  shortest interval.
 - **Calendar heatmap.** One cell per day, color-coded by firing count,
   with exact fire times on hover/click, month labels, and a 30/90/365-day
   preview window.
@@ -32,7 +41,8 @@ of `pisanuw/daily-project-ideas`.
   separate zone to view it in. Offset transitions are resolved to the
   minute from the browser's own IANA database, so DST is handled honestly:
   firings inside a spring-forward gap are reported as skipped (as system
-  cron skips them) and ambiguous fall-back times fire once, at the earlier
+  cron skips them; a GitHub Actions schedule moves them to the next valid
+  time instead) and ambiguous fall-back times fire once, at the earlier
   instant.
 - **Plain-English descriptions** of every parsed schedule, plus a
   next-25-firings table in both zones with relative countdowns.
@@ -57,8 +67,23 @@ and the same input always produces the same answer, offline.
   Phrases like "last Friday of every month" or "second Tuesday of each
   month" become an RRULE (`FREQ=MONTHLY;BYDAY=-1FR;...`) with a note
   explaining why: five-field cron ORs day-of-month with day-of-week, so it
-  cannot say them. "The last weekday" and "the last day of the month" are
-  refused rather than guessed.
+  cannot say them. "Every other Tuesday" and "every 3 weeks on Monday"
+  also become an RRULE (`FREQ=WEEKLY;INTERVAL=2;BYDAY=TU;...`), with a note:
+  cron cannot count weeks, and with no `DTSTART` the weeks count from the
+  start of the preview window, so the real schedule may fall in a different
+  week. "The 1st and 15th" becomes day-of-month `1,15`, and "july 4th" or
+  "the 4th of july" sets both the month and the day. "The last weekday",
+  "every other weekday", "the last day of the month", month and day pairs
+  cron cannot say ("jan 1st and jul 4th"), a year or a range of days ("dec
+  25 2026", "dec 24-26"), and ordinals that count weeks, months or minutes
+  ("every 2nd week", "the 15th minute") are refused rather than guessed. A
+  time is read once, so "every day in december 9 am" is not December 9th.
+- A GitHub Actions snippet with several `cron:` entries previews the first
+  one (each entry is still checked for the warnings above). GitHub's docs
+  do not say what happens in the hour repeated in autumn; the preview runs
+  the schedule once, at the earlier instant. GitHub can also start a
+  scheduled run late, or drop it, when it is busy, so the heatmap shows the
+  schedule, not a promise of when the runs start.
 - RRULE support is the subset listed above; `BYSETPOS`, `BYWEEKNO`,
   `BYYEARDAY`, and `WKST`-dependent expansion are not implemented, and a
   pasted RRULE has no `DTSTART`, so expansion anchors at the start of the
@@ -77,10 +102,11 @@ npm run typecheck  # tsc --noEmit
 npm run build      # typecheck + vite build to dist/
 ```
 
-80 tests cover the cron parser, describer, natural-language converter,
+129 tests cover the cron parser, describer, natural-language converter,
 RRULE parser/expander, time-zone engine (including exact 2026 DST
 transition instants for America/Los_Angeles), heatmap aggregation, share
-links, and input auto-detection.
+links, GitHub Actions schedules (time zones, the spring-forward rule, the
+warnings), and input auto-detection.
 
 ## Architecture
 
