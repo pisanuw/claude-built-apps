@@ -24,7 +24,33 @@
   "titleMax": 80,
   "statementMax": 4000,
   "uploadInputBytesMax": 20480,
+  "windowHoursMin": 1,
+  "windowHoursMax": 720,
+  "retentionDaysMin": 7,
+  "retentionDaysMax": 365,
+  "maxPlayersMin": 1,
+  "seasonNameMax": 60,
   "puzzles": {
-    "p01": { "count": 12, "min": 100, "max": 999, "maxLines": 15, "maxBytes": 1024 }
+    "p01": {
+      "count": 12,
+      "min": 100,
+      "max": 999,
+      "maxLines": 15,
+      "maxBytes": 1024
+    },
+    "p02": {
+      "minCount": 6,
+      "maxCount": 10,
+      "min": 1,
+      "max": 99,
+      "maxLines": 15,
+      "maxBytes": 1024
+    },
+    "p03": {
+      "minSide": 6,
+      "maxSide": 12,
+      "maxLines": 100,
+      "maxBytes": 10240
+    }
   }
 }

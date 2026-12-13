@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { answerHash, newSalt, sha256Hex, toHex } from '../src/core/answers';
 import { cleanCode, cleanNickname } from '../src/core/nickname';
 import { normalise } from '../src/core/normalise';
+import { LIBRARY } from '../src/engine';
 import { S, startDb, uid, type Db } from './db';
 
 const ROWS: [string, string][] = [
@@ -79,6 +80,20 @@ describe('AC-10: normalise in TypeScript and SQL', () => {
         );
         expect(await answerHash(salt, stage, raw), JSON.stringify(raw)).toBe(row.h);
       }
+    }
+  });
+
+  it("AC-28: every library puzzle's answers are already normal in both languages, and hash alike (p01 to p03)", async () => {
+    const answers = LIBRARY.flatMap((p) => Array.from({ length: 100 }, (_, i) => p.generate(7 + i * 7919).answers).flat());
+    const sql = await d.su<{ n: string; h: string }>(
+      `select ${S}.normalise_answer(x) as n, encode(sha256(convert_to('00' || '|' || 1 || '|' || ${S}.normalise_answer(x), 'UTF8')), 'hex') as h from unnest($1::text[]) with ordinality as t(x, i) order by i`,
+      [answers],
+    );
+    expect(answers.length).toBe(LIBRARY.length * 200);
+    for (const [i, a] of answers.entries()) {
+      expect(normalise(a)).toBe(a);
+      expect(sql[i].n).toBe(a);
+      expect(await answerHash('00', 1, a)).toBe(sql[i].h);
     }
   });
 

@@ -86,8 +86,17 @@ section, form { background: var(--surface); border: 1px solid var(--border); bor
 main label { display: block; font-weight: 600; margin-top: 0.75rem; }
 main .check { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; margin-top: 0.75rem; }
 main .check label { margin: 0; font-weight: 400; }
-main input[type="checkbox"] { width: 24px; height: 24px; margin: 0; }
-main input[type="text"], main select, main textarea {
+main input[type="checkbox"], main input[type="radio"] { flex: none; width: 24px; height: 24px; margin: 0; }
+main fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem 0.75rem 0.5rem; margin: 0.75rem 0 0; min-width: 0; }
+main legend { font-weight: 600; padding: 0 0.25rem; }
+h4 { font-size: 1rem; margin: 0.75rem 0 0.25rem; }
+.season { border-top: 1px solid var(--border); padding-top: 0.25rem; margin-top: 0.75rem; }
+.season:first-of-type { border-top: 0; }
+.policy-sentence { font-weight: 600; margin: 0.5rem 0 0; }
+.policy-note { margin: 0.25rem 0 0.5rem; white-space: pre-wrap; }
+.mark { font-weight: 600; }
+.own-result { font-weight: 600; }
+main input[type="text"], main input[type="number"], main input[type="datetime-local"], main select, main textarea {
   font: inherit; box-sizing: border-box; width: 100%; max-width: 30rem; min-height: 44px; padding: 0.4rem 0.6rem; border-radius: 6px;
   color: var(--text); background: var(--surface); border: 1px solid var(--field-border);
 }

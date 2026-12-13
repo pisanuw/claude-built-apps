@@ -1,0 +1,665 @@
+// @vitest-environment jsdom
+/**
+ * Milestone 2 under jsdom, with the real Data API calls (src/lib/api.ts on supabase-js) answered by test/pglite-rest.ts
+ * over migration 0001, each request as the person its token names: the season setup (AC-21, AC-22, AC-26, AC-27), the
+ * season page with a clock passed in (AC-23), the stage-2 reveal (AC-24), the closed page (AC-25), the policy on every
+ * page (AC-26), another season (AC-27), and the carried findings R1.2-2 (a stale puzzle row on "Try again") and R1.2-4
+ * (a failed "Try again" says so).
+ */
+import { createClient } from '@supabase/supabase-js';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { answerHash } from '../src/core/answers';
+import { CODE_MESSAGES, TEXT } from '../src/core/messages';
+import { NO_POLICY } from '../src/core/policy';
+import { buildSchedule } from '../src/core/schedule';
+import { puzzleByKey } from '../src/engine';
+import { SupabaseApi, type Api } from '../src/lib/api';
+import { CLIENT_OPTIONS } from '../src/lib/supabase';
+import { topUp } from '../src/ui/inputs';
+import { mountApp, parseRoute, type AppDeps, type Person } from '../src/ui/app';
+import { S, uid } from './db';
+import { PgRest, tokenFor } from './pglite-rest';
+
+// Saving a season prepares up to 300 inputs in the page (900 SHA-256 digests): more than vitest's default 5 s cap on a
+// slow machine. The steps still wait for conditions, never for time (D-31).
+vi.setConfig({ testTimeout: 60_000 });
+
+let rest: PgRest;
+const su = async <R = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await rest.db.query<R>(sql, params)).rows;
+
+beforeAll(async () => {
+  rest = await PgRest.start();
+}, 60_000);
+
+let next = 0xa000;
+const newPerson = (): Person => ({ id: uid(next++), email: `m2-${next}@example.com` });
+const apiOf = (p: Person): Api =>
+  new SupabaseApi(
+    createClient('https://auth.hintwise.org', 'anon-key', {
+      ...CLIENT_OPTIONS,
+      auth: { ...CLIENT_OPTIONS.auth, persistSession: false, autoRefreshToken: false, storageKey: `tps-m2-${p.id}` },
+      global: { fetch: rest.fetch(), headers: { Authorization: `Bearer ${tokenFor(p.id)}` } },
+    }),
+  );
+
+/** Waits for a condition the page reaches after its replies (no clock: one macrotask at a time). */
+async function until(check: () => boolean, what = 'condition'): Promise<void> {
+  for (let i = 0; i < 40_000; i++) {
+    if (check()) return;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+const text = () => document.querySelector('main')?.textContent ?? '';
+const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const buttonNamed = (name: string) => [...document.querySelectorAll('main button')].find((b) => b.textContent === name) as HTMLButtonElement | undefined;
+const check = (id: string, on = true) => {
+  const el = byId<HTMLInputElement>(id);
+  el.checked = on;
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const setValue = (id: string, value: string) => {
+  const el = byId<HTMLInputElement>(id);
+  el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+};
+
+let clock: number | null = null;
+let destroyers: (() => void)[] = [];
+afterEach(() => {
+  for (const d of destroyers) d();
+  destroyers = [];
+  clock = null;
+  document.body.replaceChildren();
+  history.replaceState(null, '', '/');
+});
+
+function mount(first: Person, apiFor: (p: Person) => Api = apiOf) {
+  for (const d of destroyers) d();
+  destroyers = [];
+  const root = document.createElement('div');
+  document.body.replaceChildren(root);
+  let cb: (p: Person | null) => void = () => undefined;
+  const deps: AppDeps = {
+    onPerson: (c) => {
+      cb = c;
+      c(first);
+    },
+    apiFor,
+    mountSignIn: null,
+    zones: () => ['America/Los_Angeles', 'Europe/Madrid', 'UTC'],
+    defaultZone: () => 'America/Los_Angeles',
+    now: () => clock ?? Date.now(),
+  };
+  const app = mountApp(root, deps);
+  destroyers.push(app.destroy);
+  return { setPerson: (p: Person | null) => cb(p) };
+}
+
+async function person(): Promise<Person> {
+  const p = newPerson();
+  await rest.addUser(p.id, p.email ?? undefined);
+  return p;
+}
+
+/** A group made through the API (create_group), its Warm-up season, and the page on the organiser's setup of it. */
+async function groupOf(a: Person, tz = 'America/Los_Angeles') {
+  const r = await apiOf(a).createGroup('Puzzle club', tz, true);
+  if (!r.ok) throw new Error(r.code);
+  return r;
+}
+
+async function openSetup(groupId: string, seasonId: string) {
+  location.hash = `#/g/${groupId}/season/${seasonId}/setup`;
+  await until(() => !!byId('setup-save'), 'the setup page');
+}
+
+/** Fills the setup form: three library puzzles, daily from a local time in Los Angeles, a policy. */
+function fillSetup(opts: { first?: string; keys?: string[]; policy?: string | null; note?: string; cadence?: string; window?: string } = {}) {
+  setValue('setup-name', 'Winter term');
+  check(`setup-cadence-${opts.cadence ?? 'daily'}`);
+  setValue('setup-zone', 'America/Los_Angeles');
+  setValue('setup-first', opts.first ?? '2027-03-13T09:00');
+  setValue('setup-window', opts.window ?? (opts.cadence === 'weekly' ? '168' : '24'));
+  for (const k of ['p01', 'p02', 'p03']) check(`setup-puzzle-${k}`, (opts.keys ?? ['p01', 'p02', 'p03']).includes(k));
+  if (opts.policy) check(`setup-ai-${opts.policy}`);
+  if (opts.note !== undefined) byId<HTMLTextAreaElement>('setup-ai-note').value = opts.note;
+}
+
+const save = () => byId<HTMLFormElement>('setup-form').requestSubmit();
+const puzzlesOf = (seasonId: string) =>
+  su<{ id: string; position: number; puzzle_key: string; title: string; open_at: Date; close_at: Date; stages: number }>(
+    `select id, position, puzzle_key, title, open_at, close_at, stages from ${S}.season_puzzles where season_id = $1 order by position`,
+    [seasonId],
+  );
+const poolCount = async (spId: string) => Number((await su<{ n: string }>(`select count(*) as n from ${S}.pool where season_puzzle_id = $1`, [spId]))[0].n);
+
+describe('AC-21 and AC-22: the season setup page writes the season from buildSchedule, and makes the inputs', () => {
+  it('saves three library puzzles with positions 1 to 3 and the schedule, shows the zone and its offset, and prepares 100 inputs each', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'not_allowed' });
+    expect(byId('setup-zone-hint').textContent).toBe('America/Los_Angeles, UTC-8');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    const rows = await puzzlesOf(g.season_id);
+    const sched = buildSchedule({ tz: 'America/Los_Angeles', firstOpen: '2027-03-13T09:00', cadence: 'daily', count: 3 });
+    expect(sched.ok).toBe(true);
+    expect(rows.map((r) => [r.position, r.puzzle_key, r.title, r.open_at.toISOString(), r.close_at.toISOString()])).toEqual(
+      (sched.ok ? sched.slots : []).map((s, i) => [i + 1, ['p01', 'p02', 'p03'][i], ['Lantern Row', 'Bakery Queue', 'Seed Trays'][i], s.open_at, s.close_at]),
+    );
+    expect(rows[0].id).toBe(g.season_puzzle_id); // the Warm-up's row is kept, not made again
+    for (const r of rows) expect(await poolCount(r.id)).toBe(100);
+    expect(byId('inputs-ready').textContent).toBe('Inputs ready: 100 for each puzzle');
+    const [season] = await su<{ name: string; ai_policy: string; cadence: string }>(`select name, ai_policy, cadence from ${S}.seasons where id = $1`, [g.season_id]);
+    expect(season).toEqual({ name: 'Winter term', ai_policy: 'not_allowed', cadence: 'daily' });
+    // Every pool row of p02 and p03 was hashed by its own puzzle's generator.
+    for (const r of rows.slice(1)) {
+      const pool = await su<{ seed: number; salt: string; hash1: string; hash2: string }>(`select seed, salt, hash1, hash2 from ${S}.pool where season_puzzle_id = $1 limit 5`, [r.id]);
+      for (const row of pool) {
+        const answers = puzzleByKey(r.puzzle_key)!.generate(Number(row.seed)).answers;
+        expect(row.hash1).toBe(await answerHash(row.salt, 1, answers[0]));
+        expect(row.hash2).toBe(await answerHash(row.salt, 2, answers[1]));
+      }
+    }
+  });
+
+  it('a weekly season in another zone; a bad window and a missing first opening are refused in the page', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p02'], cadence: 'weekly' });
+    // The window follows the cadence while it holds the other cadence's default.
+    check('setup-cadence-daily');
+    expect(byId<HTMLInputElement>('setup-window').value).toBe('24');
+    check('setup-cadence-weekly');
+    expect(byId<HTMLInputElement>('setup-window').value).toBe('168');
+    setValue('setup-window', '0');
+    save();
+    expect(byId('setup-status').textContent).toBe(CODE_MESSAGES.bad_window);
+    setValue('setup-window', '168');
+    setValue('setup-first', '');
+    save();
+    expect(byId('setup-status').textContent).toBe(CODE_MESSAGES.bad_first_open);
+    setValue('setup-zone', 'Europe/Madrid');
+    setValue('setup-first', '2027-03-27T02:30');
+    expect(byId('setup-zone-hint').textContent).toBe('Europe/Madrid, UTC+1');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    const rows = await puzzlesOf(g.season_id);
+    expect(rows.map((r) => [r.puzzle_key, r.open_at.toISOString(), r.close_at.toISOString()])).toEqual([['p02', '2027-03-27T01:30:00.000Z', '2027-04-03T01:30:00.000Z']]);
+    const [grp] = await su<{ tz: string }>(`select tz from ${S}.groups where id = $1`, [g.group_id]);
+    expect(grp.tz).toBe('Europe/Madrid');
+  });
+
+  it("each puzzle's times can be edited by hand; the database refuses a close before the open; the inputs handed out do not change; a later save of the policy keeps the hand-edited times", async () => {
+    const a = await person();
+    const b = await person();
+    const g = await groupOf(a);
+    const h = mount(a);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'with_credit', first: '2026-01-05T09:00' });
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    // B joins and takes an input for puzzle 1 (open since 2026).
+    await apiOf(b).joinGroup(g.join_code, 'Bea', true);
+    await su(`update ${S}.season_puzzles set close_at = now() + interval '1 day' where id = $1`, [g.season_puzzle_id]);
+    const got = await apiOf(b).assignInput(g.season_puzzle_id);
+    expect(got.ok).toBe(true);
+    await openSetup(g.group_id, g.season_id);
+    setValue('times-open-1', '2026-01-06T10:00');
+    setValue('times-close-1', '2026-01-06T09:00');
+    buttonNamed('Save times for Lantern Row')!.click();
+    await until(() => byId('times-status-1')?.textContent === CODE_MESSAGES.bad_times, 'bad_times');
+    setValue('times-close-1', '2030-01-06T09:00');
+    buttonNamed('Save times for Lantern Row')!.click();
+    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${TEXT.timesSaved}`, 'times saved');
+    const [row] = await puzzlesOf(g.season_id);
+    expect([row.open_at.toISOString(), row.close_at.toISOString()]).toEqual(['2026-01-06T18:00:00.000Z', '2030-01-06T17:00:00.000Z']);
+    expect(await apiOf(b).assignInput(g.season_puzzle_id)).toEqual(got);
+    // A save that changes only the policy leaves the hand-edited times.
+    check('setup-ai-allowed');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved again');
+    const [again] = await puzzlesOf(g.season_id);
+    expect(again.close_at.toISOString()).toBe('2030-01-06T17:00:00.000Z');
+    // Dropping the claimed puzzle is refused before anything is written.
+    check('setup-puzzle-p01', false);
+    setValue('setup-window', '24');
+    save();
+    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${CODE_MESSAGES.already_claimed}`, 'already_claimed');
+    expect((await puzzlesOf(g.season_id)).map((r) => r.puzzle_key)).toEqual(['p01', 'p02', 'p03']);
+    h.setPerson(null);
+  });
+
+  it('a puzzle with no input handed out is replaced: reset_pool first, then the new key, and new inputs from its own generator', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01'] });
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    expect(await poolCount(g.season_puzzle_id)).toBe(100);
+    check('setup-puzzle-p01', false);
+    check('setup-puzzle-p03');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved with p03');
+    const rows = await puzzlesOf(g.season_id);
+    expect(rows.map((r) => [r.id, r.puzzle_key, r.title])).toEqual([[g.season_puzzle_id, 'p03', 'Seed Trays']]);
+    const pool = await su<{ seed: number; salt: string; hash1: string }>(`select seed, salt, hash1 from ${S}.pool where season_puzzle_id = $1`, [g.season_puzzle_id]);
+    expect(pool).toHaveLength(100);
+    for (const r of pool.slice(0, 10)) expect(r.hash1).toBe(await answerHash(r.salt, 1, puzzleByKey('p03')!.generate(Number(r.seed)).answers[0]));
+  });
+
+  it('"Make more inputs" raises max_players and adds the difference to every library puzzle', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02'] });
+    save();
+    await until(() => byId('inputs-ready')?.textContent === 'Inputs ready: 100 for each puzzle', 'ready');
+    setValue('setup-max-players', '201');
+    buttonNamed('Make more inputs')!.click();
+    expect(byId('inputs-status').textContent).toBe(CODE_MESSAGES.bad_max_players);
+    setValue('setup-max-players', '130');
+    buttonNamed('Make more inputs')!.click();
+    await until(() => byId('inputs-ready')?.textContent === 'Inputs ready: 130 for each puzzle', 'more');
+    const [grp] = await su<{ max_players: number }>(`select max_players from ${S}.groups where id = $1`, [g.group_id]);
+    expect(grp.max_players).toBe(130);
+    const idx = await su<{ idx: number }>(`select idx from ${S}.pool where season_puzzle_id = $1 order by idx`, [g.season_puzzle_id]);
+    expect(idx.map((r) => r.idx)).toEqual(Array.from({ length: 130 }, (_, i) => i));
+  });
+
+  it('the season name and the note follow the database rules; a player and a stranger get no setup page', async () => {
+    const a = await person();
+    const b = await person();
+    const d = await person();
+    const g = await groupOf(a);
+    await apiOf(b).joinGroup(g.join_code, 'Bea', true);
+    const h = mount(a);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed' });
+    setValue('setup-name', '　 ​');
+    save();
+    expect(byId('setup-status').textContent).toBe(CODE_MESSAGES.bad_season_name);
+    setValue('setup-name', 'Fine');
+    setValue('setup-retention', '6');
+    save();
+    expect(byId('setup-status').textContent).toBe(CODE_MESSAGES.bad_retention);
+    for (const who of [b, d]) {
+      h.setPerson(who);
+      location.hash = `#/g/${g.group_id}/season/${g.season_id}/setup`;
+      await until(() => text().includes(CODE_MESSAGES.not_allowed) || text().includes(CODE_MESSAGES.not_member), 'refused');
+      expect(byId('setup-save')).toBeNull();
+    }
+  });
+});
+
+describe('AC-21: through the Data API, only the organiser writes seasons and season puzzles; the constraints refuse the rest', () => {
+  it('B (a player) and D (a stranger) are refused every insert, update and delete; A is allowed; the codes map to sentences', async () => {
+    const a = await person();
+    const b = await person();
+    const d = await person();
+    const g = await groupOf(a);
+    await apiOf(b).joinGroup(g.join_code, 'Bea', true);
+    const slot = { open_at: '2027-01-04T17:00:00Z', close_at: '2027-01-05T17:00:00Z' };
+    const newPuzzle = { season_id: g.season_id, position: 2, kind: 'library' as const, puzzle_key: 'p02', title: 'Bakery Queue', stages: 2, ...slot };
+    for (const who of [b, d]) {
+      const api = apiOf(who);
+      await expect(api.insertSeason({ group_id: g.group_id, name: 'Mine', cadence: 'daily', ai_policy: null, ai_note: null })).rejects.toMatchObject({ code: 'not_allowed' });
+      await expect(api.updateSeason(g.season_id, { name: 'Taken' })).rejects.toMatchObject({ code: 'not_allowed' });
+      await expect(api.insertPuzzles([newPuzzle])).rejects.toMatchObject({ code: 'not_allowed' });
+      await expect(api.updatePuzzle(g.season_puzzle_id, { open_at: slot.open_at })).rejects.toMatchObject({ code: 'not_allowed' });
+      await expect(api.deletePuzzle(g.season_puzzle_id)).rejects.toMatchObject({ code: 'not_allowed' });
+      await expect(api.updateGroup(g.group_id, { retention_days: 9 })).rejects.toMatchObject({ code: 'not_allowed' });
+    }
+    const [unchanged] = await su<{ name: string; n: string }>(`select s.name, (select count(*) from ${S}.season_puzzles p where p.season_id = s.id)::text as n from ${S}.seasons s where s.id = $1`, [g.season_id]);
+    expect(unchanged).toEqual({ name: 'Warm-up', n: '1' });
+    const api = apiOf(a);
+    await api.insertPuzzles([newPuzzle]);
+    await api.updateSeason(g.season_id, { name: 'Mine now' });
+    await expect(api.updatePuzzle(g.season_puzzle_id, { open_at: '2030-01-01T00:00:00Z', close_at: '2029-01-01T00:00:00Z' })).rejects.toMatchObject({ code: 'bad_times' });
+    await expect(api.insertPuzzles([{ ...newPuzzle, position: 3 }])).rejects.toMatchObject({ code: 'puzzle_taken' });
+    await expect(api.insertPuzzles([{ ...newPuzzle, position: 3, puzzle_key: 'P-03' }])).rejects.toMatchObject({ code: 'network' });
+    await expect(api.updateSeason(g.season_id, { ai_note: 'x'.repeat(301) })).rejects.toMatchObject({ code: 'bad_note' });
+    await expect(api.updateSeason(g.season_id, { name: ' padded ' })).rejects.toMatchObject({ code: 'bad_season_name' });
+    await expect(api.updateGroup(g.group_id, { retention_days: 366 })).rejects.toMatchObject({ code: 'bad_retention' });
+    await expect(api.updateGroup(g.group_id, { max_players: 201 })).rejects.toMatchObject({ code: 'bad_max_players' });
+    await api.deletePuzzle((await puzzlesOf(g.season_id))[1].id);
+    expect((await puzzlesOf(g.season_id)).map((r) => r.puzzle_key)).toEqual(['p01']);
+  });
+
+  it('more than 30 puzzles in a season and a sixth season are refused with their sentences', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const api = apiOf(a);
+    const many = Array.from({ length: 29 }, (_, i) => ({ season_id: g.season_id, position: i + 2, kind: 'library' as const, puzzle_key: `x${i}`, title: `Puzzle ${i}`, stages: 2, open_at: '2027-01-04T17:00:00Z', close_at: '2027-01-05T17:00:00Z' }));
+    await api.insertPuzzles(many);
+    await expect(api.insertPuzzles([{ ...many[0], position: 30, puzzle_key: 'x99' }])).rejects.toMatchObject({ code: 'too_many_puzzles' });
+    for (let i = 0; i < 4; i++) await api.insertSeason({ group_id: g.group_id, name: `S${i}`, cadence: 'daily', ai_policy: null, ai_note: null });
+    await expect(api.insertSeason({ group_id: g.group_id, name: 'Sixth', cadence: 'daily', ai_policy: null, ai_note: null })).rejects.toMatchObject({ code: 'too_many_seasons' });
+  });
+});
+
+describe('AC-26: the AI-use policy must be chosen, and shows on the join confirmation, the season page and every puzzle page', () => {
+  it('the save button names the missing choice; then the policy and the note (as text) reach every page', async () => {
+    const a = await person();
+    const b = await person();
+    const g = await groupOf(a);
+    const h = mount(a);
+    await openSetup(g.group_id, g.season_id);
+    expect(byId('setup-save').textContent).toBe('Save season: choose an AI-use policy first');
+    expect([...document.querySelectorAll<HTMLInputElement>('input[name="setup-ai"]')].map((i) => i.checked)).toEqual([false, false, false]);
+    fillSetup({ keys: ['p01'], first: '2026-01-05T09:00' });
+    save();
+    expect(byId('setup-status').textContent).toBe(CODE_MESSAGES.no_policy);
+    expect(document.activeElement).toBe(byId('setup-ai'));
+    expect((await su<{ ai_policy: string | null }>(`select ai_policy from ${S}.seasons where id = $1`, [g.season_id]))[0].ai_policy).toBeNull();
+    check('setup-ai-not_allowed');
+    expect(byId('setup-save').textContent).toBe('Save season');
+    byId<HTMLTextAreaElement>('setup-ai-note').value = '<b>Bring paper</b> & pens';
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '1 hour', close_at = now() + interval '1 day' where season_id = $1`, [g.season_id]);
+    // The join confirmation.
+    h.setPerson(b);
+    location.hash = `#/join/${g.join_code}`;
+    await until(() => byId<HTMLInputElement>('join-code')?.value === g.join_code, 'the join form');
+    byId<HTMLInputElement>('join-nickname').value = 'Bea';
+    byId<HTMLInputElement>('join-age').checked = true;
+    byId<HTMLFormElement>('join-code').form!.requestSubmit();
+    await until(() => text().includes('You joined as Bea.'), 'the confirmation');
+    expect(document.querySelector('.joined')?.textContent).toContain('Winter term');
+    expect(document.querySelector('.joined')?.textContent).toContain('No AI help.');
+    expect(document.querySelector('.joined')?.textContent).toContain('Note from the organiser: <b>Bring paper</b> & pens');
+    expect(document.querySelector('.joined b')).toBeNull();
+    // The season page.
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}`;
+    await until(() => text().includes('Puzzles') && text().includes('No AI help.'), 'the season page');
+    // The puzzle page: the policy comes before the statement.
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => !!byId('stage-heading'), 'the puzzle');
+    const policy = document.querySelector('main .policy')!;
+    expect(policy.textContent).toContain('No AI help.');
+    expect(policy.compareDocumentPosition(byId('stage-heading')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Going back to the group does not show the confirmation again.
+    location.hash = `#/g/${g.group_id}`;
+    await until(() => text().includes('You play in this group.'), 'the group page');
+    expect(text()).not.toContain('You joined as');
+  });
+
+  it('a season with no policy chosen tells players so', async () => {
+    const a = await person();
+    const b = await person();
+    const g = await groupOf(a);
+    await topUp(apiOf(a), [g.season_puzzle_id], 3, () => true);
+    await apiOf(b).joinGroup(g.join_code, 'Bea', true);
+    mount(b);
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => !!byId('stage-heading'), 'the puzzle');
+    expect(text()).toContain(NO_POLICY);
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}`;
+    await until(() => text().includes('Puzzles'), 'the season page');
+    expect(text()).toContain(NO_POLICY);
+  });
+});
+
+describe('AC-23: the season page with a clock passed in', () => {
+  it('before the first opening, between the second opening and its close, and after the last close of 5 puzzles; own marks in words', async () => {
+    const a = await person();
+    const b = await person();
+    const g = await groupOf(a);
+    const api = apiOf(a);
+    await api.updateSeason(g.season_id, { ai_policy: 'allowed', name: 'Five' });
+    const sched = buildSchedule({ tz: 'America/Los_Angeles', firstOpen: '2026-12-14T09:00', cadence: 'daily', count: 5 });
+    if (!sched.ok) throw new Error('schedule');
+    await api.updatePuzzle(g.season_puzzle_id, sched.slots[0]);
+    await api.insertPuzzles(['p02', 'p03', 'x4', 'x5'].map((k, i) => ({ season_id: g.season_id, position: i + 2, kind: 'library' as const, puzzle_key: k, title: `Puzzle ${i + 2}`, stages: 2, ...sched.slots[i + 1] })));
+    const join = await apiOf(b).joinGroup(g.join_code, 'Bea', true);
+    if (!join.ok) throw new Error('join');
+    // Bea's own solves, written as the database owner: stage 1 of puzzle 1 and both stages of puzzle 2.
+    const rows = await puzzlesOf(g.season_id);
+    for (const [pos, stage] of [[1, 1], [2, 1], [2, 2]]) await su(`insert into ${S}.solves (season_puzzle_id, member_id, user_id, stage) values ($1, $2, $3, $4)`, [rows[pos - 1].id, join.member_id, b.id, stage]);
+    mount(b);
+    clock = Date.parse('2026-12-14T16:00:00Z'); // before the first opening
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}`;
+    await until(() => !!document.querySelector('main ol.puzzles'), 'the season page');
+    const items = () => [...document.querySelectorAll('main ol.puzzles li')].map((li) => li.textContent);
+    expect(items()[0]).toBe('Lantern Row Opens Mon 14 Dec, 09:00 (America/Los_Angeles) Stage 1 solved');
+    expect(items()[1]).toBe('Puzzle 2 Opens Tue 15 Dec, 09:00 (America/Los_Angeles) Stage 2 solved');
+    expect(text()).toContain('Starts Mon 14 Dec, 09:00 (America/Los_Angeles).');
+    expect(text()).toContain('AI help is allowed.');
+    clock = Date.parse('2026-12-15T18:00:00Z'); // the second is open
+    location.hash = `#/g/${g.group_id}`;
+    await until(() => text().includes('You play in this group.'));
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}`;
+    await until(() => !!document.querySelector('main ol.puzzles'), 'the season page again');
+    expect(items()[0]).toBe('Lantern Row Closed Tue 15 Dec Stage 1 solved');
+    expect(items()[1]).toBe('Puzzle 2 Open until Wed 16 Dec, 09:00 (America/Los_Angeles) Stage 2 solved');
+    expect(items()[2]).toBe('Puzzle 3 Opens Wed 16 Dec, 09:00 (America/Los_Angeles)');
+    expect(text()).toContain('Running until Sat 19 Dec, 09:00 (America/Los_Angeles).');
+    clock = Date.parse('2026-12-20T00:00:00Z'); // after the last close
+    location.hash = `#/g/${g.group_id}`;
+    await until(() => text().includes('You play in this group.'));
+    expect(text()).toContain('Ended Sat 19 Dec.');
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}`;
+    await until(() => !!document.querySelector('main ol.puzzles'), 'the season page, ended');
+    expect(items()[4]).toBe('Puzzle 5 Closed Sat 19 Dec');
+    // Every time of day on the page carries the zone's name.
+    for (const t of items()) if (/\d\d:\d\d/.test(t ?? '')) expect(t).toContain('(America/Los_Angeles)');
+  });
+
+  it('a puzzle that has not opened shows when it opens and no input, statement or answer box; the database decides, not the page clock', async () => {
+    const a = await person();
+    const b = await person();
+    const g = await groupOf(a);
+    await apiOf(b).joinGroup(g.join_code, 'Bea', true);
+    await su(`update ${S}.season_puzzles set open_at = '2027-01-04T17:00:00Z', close_at = '2027-01-05T17:00:00Z' where id = $1`, [g.season_puzzle_id]);
+    mount(b);
+    clock = Date.parse('2027-01-04T18:00:00Z'); // the page's clock says open; the database's says not yet
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => text().includes('This puzzle opens on Mon 4 Jan, 09:00 (America/Los_Angeles).'), 'not open');
+    expect(byId('puzzle-input')).toBeNull();
+    expect(byId('answer')).toBeNull();
+    expect(byId('stage-heading')).toBeNull();
+  });
+});
+
+describe('AC-24 and AC-25: the stage-2 reveal, a one-stage puzzle, and a closed puzzle', () => {
+  async function playing(stages = 2) {
+    const a = await person();
+    const b = await person();
+    const g = await groupOf(a);
+    if (stages === 1) {
+      await su(`update ${S}.season_puzzles set stages = 1 where id = $1`, [g.season_puzzle_id]);
+    }
+    await topUp(apiOf(a), [g.season_puzzle_id], 5, () => true);
+    const join = await apiOf(b).joinGroup(g.join_code, 'Bea', true);
+    if (!join.ok) throw new Error('join');
+    return { a, b, g, member: join.member_id };
+  }
+
+  it('a one-stage puzzle says "Puzzle done." and shows no stage 2', async () => {
+    const { b, g } = await playing(1);
+    mount(b);
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => !!byId('answer'), 'the answer box');
+    const answer = puzzleByKey('p01')!.solve(byId<HTMLTextAreaElement>('puzzle-input').value)[0];
+    byId<HTMLInputElement>('answer').value = answer;
+    byId<HTMLFormElement>('answer').form!.requestSubmit();
+    await until(() => byId('answer-result').textContent === TEXT.oneStageDone, 'done');
+    expect(text()).toContain(TEXT.puzzleDone);
+    expect(byId('answer')).toBeNull();
+    expect(text()).not.toContain('Stage 2');
+  });
+
+  it('closed with an input: the closed sentence, the input, the own result with its time, and no answer box; without a solve: "You did not solve this one"', async () => {
+    const { b, g, member } = await playing();
+    await apiOf(b).assignInput(g.season_puzzle_id);
+    await su(`insert into ${S}.solves (season_puzzle_id, member_id, user_id, stage, solved_at) values ($1, $2, $3, 1, '2026-12-08T15:42:00Z')`, [g.season_puzzle_id, member, b.id]);
+    await su(`update ${S}.season_puzzles set open_at = '2026-12-07T17:00:00Z', close_at = '2026-12-08T17:00:00Z' where id = $1`, [g.season_puzzle_id]);
+    const h = mount(b);
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => text().includes(TEXT.closedPuzzle) && !!byId('puzzle-input'), 'closed');
+    expect(text()).toContain('Stage 1 solved on Tue 8 Dec, 07:42 (America/Los_Angeles).');
+    expect(byId('answer')).toBeNull();
+    expect(document.querySelector('form.answer-form')).toBeNull();
+    await su(`delete from ${S}.solves where member_id = $1`, [member]);
+    h.setPerson(null);
+    h.setPerson(b);
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => text().includes(TEXT.notSolved), 'not solved');
+    expect(byId('answer')).toBeNull();
+  });
+
+  it('closed with no input: the closed sentence and no input; an answer the database refuses as closed draws the closed page even when the page clock says open', async () => {
+    const { a, g } = await playing();
+    const c = await person();
+    await apiOf(c).joinGroup(g.join_code, 'Cy', true);
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '2 days', close_at = now() - interval '1 day' where id = $1`, [g.season_puzzle_id]);
+    mount(c);
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => text().includes(TEXT.closedPuzzle), 'closed, no input');
+    expect(byId('puzzle-input')).toBeNull();
+    // Another player with an input while open, then the database closes it before the answer arrives.
+    const d = await person();
+    await apiOf(d).joinGroup(g.join_code, 'Dee', true);
+    await su(`update ${S}.season_puzzles set close_at = now() + interval '1 day' where id = $1`, [g.season_puzzle_id]);
+    void a;
+    mount(d);
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => !!byId('answer'), 'the answer box');
+    await su(`update ${S}.season_puzzles set close_at = now() - interval '1 minute' where id = $1`, [g.season_puzzle_id]);
+    clock = Date.now() - 3_600_000; // the page still thinks it is open
+    byId<HTMLInputElement>('answer').value = '1';
+    byId<HTMLFormElement>('answer').form!.requestSubmit();
+    await until(() => byId('answer') === null && text().includes(TEXT.closedPuzzle), 'the closed page');
+    expect(byId('puzzle-input')).not.toBeNull();
+    expect(text()).toContain(TEXT.notSolved);
+    expect(Number((await su<{ n: string }>(`select count(*) as n from ${S}.attempts where season_puzzle_id = $1`, [g.season_puzzle_id]))[0].n)).toBe(0);
+  });
+});
+
+describe('AC-27: settings in words, another season, newest first, and a sixth season refused', () => {
+  it('saves show times and retention, shows them on the group page, starts a second season with the first one\'s cadence and policy and no puzzles, and refuses a sixth', async () => {
+    const a = await person();
+    const b = await person();
+    const g = await groupOf(a);
+    await apiOf(b).joinGroup(g.join_code, 'Bea', true);
+    const h = mount(a);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'with_credit', keys: ['p01'], cadence: 'weekly', note: 'Say which tool.' });
+    check('setup-show-times');
+    setValue('setup-retention', '45');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    location.hash = `#/g/${g.group_id}`;
+    await until(() => text().includes('You run this group.'), 'the group page');
+    expect(text()).toContain('Player data is deleted 45 days after the last puzzle closes.');
+    expect(text()).toContain('When each player solved is shown.');
+    expect(text()).toContain('Up to 100 players.');
+    buttonNamed('Start another season')!.click();
+    await until(() => parseRoute(location.hash).name === 'setup' && !!byId('setup-save'), 'the new season setup');
+    const seasons = await su<{ id: string; name: string; cadence: string; ai_policy: string; ai_note: string; n: string }>(
+      `select s.id, s.name, s.cadence, s.ai_policy, s.ai_note, (select count(*) from ${S}.season_puzzles p where p.season_id = s.id)::text as n from ${S}.seasons s where s.group_id = $1 order by s.created_at`,
+      [g.group_id],
+    );
+    expect(seasons.map((s) => [s.name, s.cadence, s.ai_policy, s.ai_note, s.n])).toEqual([
+      ['Winter term', 'weekly', 'with_credit', 'Say which tool.', '1'],
+      ['Season 2', 'weekly', 'with_credit', 'Say which tool.', '0'],
+    ]);
+    expect(text()).toContain(TEXT.noPuzzlesYet);
+    expect(byId('setup-cadence-weekly') as HTMLInputElement).toHaveProperty('checked', true);
+    // Newest first on the group page, for the organiser and for a player, each with its state.
+    location.hash = `#/g/${g.group_id}`;
+    await until(() => text().includes('You run this group.'), 'the group page');
+    const headings = () => [...document.querySelectorAll('main .season h4')].map((x) => x.textContent);
+    expect(headings()).toEqual(['Season 2', 'Winter term']);
+    h.setPerson(b);
+    location.hash = `#/g/${g.group_id}`;
+    await until(() => text().includes('You play in this group.'), "the player's group page");
+    expect(headings()).toEqual(['Season 2', 'Winter term']);
+    expect([...document.querySelectorAll('main .season .season-state')].map((x) => x.textContent)).toEqual(['No puzzles yet.', expect.stringMatching(/^(Starts|Running until|Ended) /)]);
+    expect(buttonNamed('Start another season')).toBeUndefined();
+    // Three more, then the sixth is refused with its sentence.
+    for (let i = 0; i < 3; i++) await apiOf(a).insertSeason({ group_id: g.group_id, name: `S${i}`, cadence: 'daily', ai_policy: null, ai_note: null });
+    h.setPerson(a);
+    location.hash = `#/g/${g.group_id}`;
+    await until(() => !!buttonNamed('Start another season'), 'the button');
+    buttonNamed('Start another season')!.click();
+    await until(() => byId('another-status')?.textContent === 'A group can have 5 seasons.', 'refused');
+  });
+});
+
+describe('carried findings R1.2-2 and R1.2-4: "Try again" on the group page', () => {
+  async function notReady() {
+    const a = await person();
+    const g = await groupOf(a);
+    return { a, g };
+  }
+
+  it('R1.2-2: the puzzle row is read again before inputs are made, so a key changed since the page was drawn gets inputs from its own generator', async () => {
+    const { a, g } = await notReady();
+    mount(a);
+    location.hash = `#/g/${g.group_id}`;
+    await until(() => text().includes(TEXT.notReady), 'the not-ready state');
+    // Another tab replaces the key while this page still shows Lantern Row's state (the pool is empty, so it may).
+    await su(`update ${S}.season_puzzles set puzzle_key = 'p02', title = 'Bakery Queue' where id = $1`, [g.season_puzzle_id]);
+    buttonNamed('Try again')!.click();
+    await until(() => !text().includes(TEXT.notReady) && !!byId('join-code-value'), 'ready');
+    const pool = await su<{ seed: number; salt: string; hash1: string; hash2: string }>(`select seed, salt, hash1, hash2 from ${S}.pool where season_puzzle_id = $1`, [g.season_puzzle_id]);
+    expect(pool).toHaveLength(100);
+    for (const r of pool.slice(0, 10)) {
+      const ans = puzzleByKey('p02')!.generate(Number(r.seed)).answers;
+      expect([r.hash1, r.hash2]).toEqual([await answerHash(r.salt, 1, ans[0]), await answerHash(r.salt, 2, ans[1])]);
+    }
+  });
+
+  it('R1.2-2, nearest case and another form: an unchanged key gets its own inputs; a puzzle that is no longer a library puzzle gets none', async () => {
+    const { a, g } = await notReady();
+    const r = await topUp(apiOf(a), [g.season_puzzle_id], 3, () => true);
+    expect(r).toEqual({ failed: false, stopped: false });
+    const [row] = await su<{ seed: number; salt: string; hash1: string }>(`select seed, salt, hash1 from ${S}.pool where season_puzzle_id = $1 limit 1`, [g.season_puzzle_id]);
+    expect(row.hash1).toBe(await answerHash(row.salt, 1, puzzleByKey('p01')!.generate(Number(row.seed)).answers[0]));
+    const other = await groupOf(a);
+    await su(`update ${S}.season_puzzles set kind = 'upload', puzzle_key = null where id = $1`, [other.season_puzzle_id]);
+    expect(await topUp(apiOf(a), [other.season_puzzle_id], 3, () => true)).toEqual({ failed: false, stopped: false });
+    expect(await poolCount(other.season_puzzle_id)).toBe(0);
+    // A person who changes stops it before any batch; a stranger's count is refused and reported.
+    expect(await topUp(apiOf(a), [other.season_puzzle_id], 3, () => false)).toEqual({ failed: false, stopped: true });
+    const d = await person();
+    expect(await topUp(apiOf(d), [g.season_puzzle_id], 3, () => true)).toEqual({ failed: true, stopped: false });
+  });
+
+  it('R1.2-4: a failed "Try again" says so in the state\'s status line; a successful one leaves no such sentence', async () => {
+    const { a, g } = await notReady();
+    let fail = true;
+    const failing = (p: Person): Api => {
+      const real = apiOf(p);
+      return new Proxy(real, {
+        get(target, key, recv) {
+          const v = Reflect.get(target, key, recv) as unknown;
+          if (key === 'insertPool') return async (...args: unknown[]) => (fail ? Promise.reject(new Error('down')) : (v as (...x: unknown[]) => Promise<void>).apply(target, args));
+          return typeof v === 'function' ? (v as (...x: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+    };
+    mount(a, failing);
+    location.hash = `#/g/${g.group_id}`;
+    await until(() => text().includes(TEXT.notReady), 'the not-ready state');
+    expect(text()).not.toContain(TEXT.retryFailed);
+    buttonNamed('Try again')!.click();
+    await until(() => text().includes(TEXT.retryFailed) && buttonNamed('Try again')?.disabled === false, 'the failure sentence');
+    fail = false;
+    buttonNamed('Try again')!.click();
+    await until(() => !text().includes(TEXT.notReady) && !!byId('join-code-value'), 'ready');
+    expect(text()).not.toContain(TEXT.retryFailed);
+  });
+});

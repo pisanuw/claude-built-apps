@@ -123,7 +123,7 @@ describe('AC-19: the light and dark mode switch', () => {
     });
 
     it('the text fields take their border from --field-border', () => {
-      expect(css).toMatch(/main input\[type="text"\], main select, main textarea \{[^}]*border: 1px solid var\(--field-border\)/);
+      expect(css).toMatch(/main input\[type="text"\], main input\[type="number"\], main input\[type="datetime-local"\], main select, main textarea \{[^}]*border: 1px solid var\(--field-border\)/);
     });
   });
 });

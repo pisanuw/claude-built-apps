@@ -33,3 +33,41 @@ export function formatInZone(iso: string, tz: string): string {
   const text = `${parts.weekday} ${parts.day} ${parts.month}, ${parts.hour}:${parts.minute}`;
   return known ? `${text} (${tz})` : `${text} (UTC; the group's zone ${tz} is not known to this browser)`;
 }
+
+/** "Tue 15 Dec" in the zone (UTC when the zone is unknown here). */
+export function formatDateInZone(iso: string, tz: string): string {
+  const f = new Intl.DateTimeFormat('en-GB', { timeZone: knownZone(tz) ? tz : 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+  const parts = Object.fromEntries(f.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
+  return `${parts.weekday} ${parts.day} ${parts.month}`;
+}
+
+export interface Window {
+  open_at: string;
+  close_at: string;
+}
+
+export type PuzzlePhase = 'upcoming' | 'open' | 'closed';
+
+/** Where a puzzle is at `now` by its stored times (the page's display only: the database's now() decides answers). */
+export function phaseOf(p: Window, now: number): PuzzlePhase {
+  if (now < Date.parse(p.open_at)) return 'upcoming';
+  return now < Date.parse(p.close_at) ? 'open' : 'closed';
+}
+
+/** AC-23: "Opens Mon 14 Dec, 09:00 (zone)", "Open until Tue 15 Dec, 09:00 (zone)" or "Closed Tue 15 Dec". */
+export function puzzleStateText(p: Window, tz: string, now: number): string {
+  const phase = phaseOf(p, now);
+  if (phase === 'upcoming') return `Opens ${formatInZone(p.open_at, tz)}`;
+  if (phase === 'open') return `Open until ${formatInZone(p.close_at, tz)}`;
+  return `Closed ${formatDateInZone(p.close_at, tz)}`;
+}
+
+/** AC-27: a season's state in words, from its puzzles' times. */
+export function seasonStateText(puzzles: readonly Window[], tz: string, now: number): string {
+  if (puzzles.length === 0) return 'No puzzles yet.';
+  const first = puzzles.reduce((a, b) => (Date.parse(b.open_at) < Date.parse(a.open_at) ? b : a));
+  const last = puzzles.reduce((a, b) => (Date.parse(b.close_at) > Date.parse(a.close_at) ? b : a));
+  if (now < Date.parse(first.open_at)) return `Starts ${formatInZone(first.open_at, tz)}.`;
+  if (now < Date.parse(last.close_at)) return `Running until ${formatInZone(last.close_at, tz)}.`;
+  return `Ended ${formatDateInZone(last.close_at, tz)}.`;
+}

@@ -110,10 +110,10 @@ test('AC-17 and AC-16: make a group, join it, a second person joins by the invit
   await answer(a.page, '1');
   await expect(a.page.locator('#answer-result')).toHaveText('Not this one. Try again.');
   await answer(a.page, rightA);
-  await expect(a.page.locator('#answer-result')).toHaveText('Correct. Stage 1 is done.');
+  await expect(a.page.locator('#answer-result')).toHaveText('Correct. Stage 1 is done. Stage 2 is now open.');
   await expect(a.page.locator('#stage-heading')).toHaveText('Stage 2');
   await answer(b.page, rightB);
-  await expect(b.page.locator('#answer-result')).toHaveText('Correct. Stage 1 is done.');
+  await expect(b.page.locator('#answer-result')).toHaveText('Correct. Stage 1 is done. Stage 2 is now open.');
 
   // The download is a .txt named for the puzzle, holding the input.
   const [download] = await Promise.all([b.page.waitForEvent('download'), b.page.getByRole('button', { name: 'Download', exact: true }).click()]);
@@ -229,8 +229,9 @@ test("S2-5: with A's assign_input reply held, B signs in from another tab; relea
   await Promise.all([tab2.waitForURL(/\?code=fake/), tab2.locator('#signin').getByRole('button', { name: 'Sign in with Google', exact: true }).click()]);
   await expect(tab2.locator('#signin .hw-signin-person')).toHaveAttribute('title', bob.email, { timeout: 20_000 });
   await expect(a.page.locator('#signin .hw-signin-person')).toHaveAttribute('title', bob.email, { timeout: 20_000 });
-  // Bob's home, read with Bob's token: none of Ann's groups (a slow machine may take longer than the default 5 s).
-  await expect(main(a.page)).toContainText('You have no groups yet.', { timeout: 20_000 });
+  // Bob's home, read with Bob's token (the callback's session, review R1.F1-1): none of Ann's groups, within the
+  // default wait.
+  await expect(main(a.page)).toContainText('You have no groups yet.');
   await expect(main(a.page)).not.toContainText('Tab club');
   const done = a.page.waitForResponse((r) => new URL(r.url()).pathname === '/rest/v1/rpc/assign_input');
   release();

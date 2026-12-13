@@ -11,6 +11,12 @@
 # token reaches what row level security allows); the service-role key never appears here. No serverless functions
 # until milestone 3 adds the daily `purge` (AC-37). package-lock.json is force-added (the root .gitignore excludes
 # lockfiles) because `npm ci` needs it.
+#
+# Milestone 2 (2026-12-13): a page release, no migration (0001 already holds the functions of milestones 1 and 2).
+# Seasons on the organiser's calendar: the season setup page (buildSchedule with the daylight saving rules, the
+# group's zone, the AI-use policy, show times, retention, "Make more inputs"), the season page, the stage-2 reveal,
+# the closed and not-yet-open pages, another season in the same group, and the library puzzles Bakery Queue and Seed
+# Trays. This edit is what makes the Deploy workflow ship it.
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
 

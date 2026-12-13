@@ -453,8 +453,10 @@ describe('AC-16: the five states and their words', () => {
     expect(buttonNamed('Check')?.disabled).toBe(false);
     byId<HTMLInputElement>('answer').value = ` ${answers[0]} `;
     byId<HTMLFormElement>('answer').form!.requestSubmit();
-    await until(() => byId('answer-result').textContent === 'Correct. Stage 1 is done.', 'the right answer');
+    // AC-24 (milestone 2) extends AC-16's sentence for a two-stage puzzle, and moves the focus to stage 2.
+    await until(() => byId('answer-result').textContent === 'Correct. Stage 1 is done. Stage 2 is now open.', 'the right answer');
     expect(byId('stage-heading').textContent).toBe('Stage 2');
+    expect(document.activeElement).toBe(byId('stage-heading'));
     expect(document.querySelector('label[for="answer"]')?.textContent).toBe('Your answer for stage 2');
     byId<HTMLInputElement>('answer').value = answers[1];
     byId<HTMLFormElement>('answer').form!.requestSubmit();
@@ -497,7 +499,9 @@ describe('AC-16: the five states and their words', () => {
     // Not open yet.
     await su(`update ${S}.season_puzzles set open_at = now() + interval '1 day', close_at = now() + interval '2 days' where id = $1`, [sp.id]);
     location.hash = puzzleHash;
-    await until(() => text().includes(CODE_MESSAGES.not_open), 'not_open');
+    // AC-23 (milestone 2): the not-yet-open puzzle says when it opens, in the group's zone.
+    await until(() => text().includes('This puzzle opens on '), 'not_open');
+    expect(text()).toContain('(Europe/Madrid).');
     expect(byId('puzzle-input')).toBeNull();
     // Closed with no input.
     await su(`update ${S}.season_puzzles set open_at = now() - interval '2 days', close_at = now() - interval '1 day' where id = $1`, [sp.id]);

@@ -34,6 +34,16 @@ export const CODE_MESSAGES = {
   bad_times: 'A puzzle must close after it opens.',
   puzzle_in_use: 'Players already have inputs for this puzzle, so its kind and stages cannot change.',
   too_many_inputs: 'A puzzle can have 500 inputs.',
+  bad_season_name: 'The season name must be 1 to 60 characters.',
+  bad_title: 'A puzzle title must be 1 to 80 characters.',
+  bad_note: 'The note for players can be at most 300 characters.',
+  bad_retention: 'Player data can be kept for 7 to 365 days after the last puzzle closes.',
+  bad_max_players: 'A group can allow 1 to 200 players.',
+  no_policy: 'Choose an AI-use policy before you save the season.',
+  bad_first_open: 'Choose the date and time of the first opening.',
+  bad_window: 'A puzzle stays open for 1 to 720 hours.',
+  bad_count: 'A season can have 1 to 30 puzzles.',
+  bad_cadence: 'Choose daily or weekly.',
   network: 'Something went wrong on the way to the server. Try again.',
 } as const;
 
@@ -74,4 +84,49 @@ export const TEXT = {
   copyFailed: 'Could not copy. Select the text and copy it yourself.',
   noSignIn: 'Sign-in is not set up in this copy of the page.',
   organiserNotPlayer: 'You run this group. To get your own input, join it as a player with its code.',
+  // Milestone 2 (AC-21 to AC-27).
+  retryFailed: 'Some inputs could not be made. Try again.',
+  stage2Open: 'Correct. Stage 1 is done. Stage 2 is now open.',
+  puzzleDone: 'Puzzle done.',
+  oneStageDone: 'Correct. Stage 1 is done. Puzzle done.',
+  closedPuzzle: 'This puzzle has closed.',
+  notSolved: 'You did not solve this one.',
+  loadingSeason: 'Loading the season...',
+  seasonFailed: 'The season could not be loaded. Try again.',
+  loadingSetup: 'Loading the season setup...',
+  setupFailed: 'The season setup could not be loaded. Try again.',
+  saving: 'Saving the season...',
+  saved: 'Season saved.',
+  timesSaved: 'Times saved.',
+  noPuzzlesYet: 'This season has no puzzles yet.',
+  makingMore: 'Making more inputs...',
+  starting: 'Starting another season...',
 } as const;
+
+/** "Player data is deleted 30 days after the last puzzle closes." (AC-27) */
+export function retentionSentence(days: number): string {
+  return `Player data is deleted ${days} ${days === 1 ? 'day' : 'days'} after the last puzzle closes.`;
+}
+
+/** "Up to 100 players." */
+export function playersSentence(n: number): string {
+  return `Up to ${n} ${n === 1 ? 'player' : 'players'}.`;
+}
+
+/** "This puzzle opens on Mon 14 Dec, 09:00 (America/Los_Angeles)." (AC-23) */
+export function opensOnSentence(when: string): string {
+  return `This puzzle opens on ${when}.`;
+}
+
+/** "Stage 1 solved on Tue 15 Dec, 07:42 (America/Los_Angeles)." (AC-25) */
+export function solvedOnSentence(stage: number, when: string): string {
+  return `Stage ${stage} solved on ${when}.`;
+}
+
+/** "Inputs ready: 100 for each puzzle" or, when the puzzles differ, each one's count (AC-22). */
+export function inputsReadySentence(counts: readonly { title: string; total: number }[]): string {
+  if (counts.length === 0) return 'No library puzzles need inputs.';
+  const first = counts[0].total;
+  if (counts.every((c) => c.total === first)) return `Inputs ready: ${first} for each puzzle`;
+  return `Inputs ready: ${counts.map((c) => `${c.total} for ${c.title}`).join(', ')}`;
+}

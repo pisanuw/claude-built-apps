@@ -38,7 +38,34 @@ export interface SeasonRow {
   cadence: string;
   ai_policy: string | null;
   ai_note: string | null;
+  show_times: boolean;
+  created_at: string;
 }
+export interface SolveRow {
+  season_puzzle_id: string;
+  stage: number;
+  solved_at: string;
+}
+export type GroupPatch = Partial<Pick<GroupRow, 'name' | 'tz' | 'max_players' | 'retention_days'>>;
+export type SeasonPatch = Partial<Pick<SeasonRow, 'name' | 'cadence' | 'ai_policy' | 'ai_note' | 'show_times'>>;
+export interface NewSeason {
+  group_id: string;
+  name: string;
+  cadence: string;
+  ai_policy: string | null;
+  ai_note: string | null;
+}
+export interface NewPuzzle {
+  season_id: string;
+  position: number;
+  kind: 'library';
+  puzzle_key: string;
+  title: string;
+  stages: number;
+  open_at: string;
+  close_at: string;
+}
+export type PuzzlePatch = Partial<Pick<SeasonPuzzleRow, 'position' | 'kind' | 'puzzle_key' | 'title' | 'stages' | 'open_at' | 'close_at'>>;
 export interface SeasonPuzzleRow {
   id: string;
   season_id: string;
@@ -55,6 +82,14 @@ export interface Player {
   nickname: string;
   stages_solved: number;
 }
+/** join_group's answer: the group, the nickname, and each season's AI-use policy for the join confirmation (AC-26). */
+export interface Joined {
+  group_id: string;
+  group_name: string;
+  nickname: string;
+  member_id: string;
+  seasons: { season_id: string; name: string; ai_policy: string | null; ai_note: string | null }[];
+}
 export type Assigned = { kind: 'seed'; puzzle_key: string; seed: number } | { kind: 'text'; input: string };
 
 export interface Api {
@@ -64,7 +99,7 @@ export interface Api {
   seasons(groupId: string): Promise<SeasonRow[]>;
   puzzles(seasonIds: string[]): Promise<SeasonPuzzleRow[]>;
   createGroup(name: string, tz: string, confirmed: boolean): Promise<Answer<{ group_id: string; season_id: string; season_puzzle_id: string; join_code: string }>>;
-  joinGroup(code: string, nickname: string, ageOk: boolean): Promise<Answer<{ group_id: string; group_name: string; nickname: string; member_id: string }>>;
+  joinGroup(code: string, nickname: string, ageOk: boolean): Promise<Answer<Joined>>;
   joinCodeOf(groupId: string): Promise<Answer<{ join_code: string }>>;
   groupProgress(groupId: string): Promise<Answer<{ players: Player[] }>>;
   poolStatus(seasonPuzzleId: string): Promise<Answer<{ total: number; claimed: number }>>;
@@ -72,10 +107,21 @@ export interface Api {
   assignInput(seasonPuzzleId: string): Promise<Answer<Assigned>>;
   recordAnswer(seasonPuzzleId: string, stage: number, answer: string): Promise<Answer<{ correct: boolean; stage?: number }>>;
   mySolves(seasonPuzzleId: string): Promise<number[]>;
+  /** The signed-in person's own solves of these season puzzles, with their times (AC-23, AC-25). */
+  solvesOf(seasonPuzzleIds: string[]): Promise<SolveRow[]>;
+  /** One season puzzle, read again before inputs are made for it (review R1.2-2). */
+  puzzle(id: string): Promise<SeasonPuzzleRow | null>;
+  updateGroup(id: string, patch: GroupPatch): Promise<void>;
+  insertSeason(row: NewSeason): Promise<string>;
+  updateSeason(id: string, patch: SeasonPatch): Promise<void>;
+  insertPuzzles(rows: NewPuzzle[]): Promise<void>;
+  updatePuzzle(id: string, patch: PuzzlePatch): Promise<void>;
+  deletePuzzle(id: string): Promise<void>;
+  resetPool(seasonPuzzleId: string): Promise<Answer<{ deleted: number }>>;
 }
 
 export const GROUP_COLS = 'id,user_id,name,tz,max_players,retention_days,purged_at,created_at';
-export const SEASON_COLS = 'id,group_id,name,cadence,ai_policy,ai_note';
+export const SEASON_COLS = 'id,group_id,name,cadence,ai_policy,ai_note,show_times,created_at';
 export const PUZZLE_COLS = 'id,season_id,position,kind,puzzle_key,title,stages,open_at,close_at';
 
 /** A transport failure or an unexpected Data API error: the page shows the general sentence and a way to try again. */
@@ -93,26 +139,46 @@ interface PgError {
   details?: string | null;
 }
 
-/** The refusal code a Data API error stands for (SPEC section 5, "Codes": constraint refusals the page maps). */
+/** The refusal code a Data API error stands for (SPEC section 5, "Codes": constraint refusals the page maps; D-8, D-24). */
 export function codeOfError(e: PgError | null | undefined): string {
   const message = e?.message ?? '';
   for (const code of ['too_many_seasons', 'too_many_puzzles', 'too_many_inputs', 'puzzle_in_use']) if (message.startsWith(code)) return code;
   if (e?.code === '23505' && /puzzle_key_key/.test(message)) return 'puzzle_taken';
-  if (e?.code === '23514' && /times_check/.test(message)) return 'bad_times';
+  if (e?.code === '23514') {
+    const checks: [RegExp, string][] = [
+      [/times_check/, 'bad_times'],
+      [/seasons_name_check/, 'bad_season_name'],
+      [/groups_name_check/, 'bad_name'],
+      [/season_puzzles_title_check/, 'bad_title'],
+      [/ai_note_check/, 'bad_note'],
+      [/retention_days_check/, 'bad_retention'],
+      [/max_players_check/, 'bad_max_players'],
+      [/groups_tz_check/, 'bad_zone'],
+    ];
+    for (const [re, code] of checks) if (re.test(message)) return code;
+  }
   if (e?.code === '42501') return 'not_allowed';
   return 'network';
 }
 
+type Result = { data: unknown; error: PgError | null };
+
+/** A query of supabase-js: filters and a read-back chain, and it is awaited for its result. */
+export interface Query extends PromiseLike<Result> {
+  eq(col: string, v: string): Query;
+  in(col: string, v: string[]): Query;
+  order(col: string, o?: { ascending: boolean }): Query;
+  select(cols: string): Query;
+}
+
 /** What the page needs of a supabase-js client bound to the app's schema. */
 export interface DataClient {
-  rpc(fn: string, args?: Record<string, unknown>): PromiseLike<{ data: unknown; error: PgError | null }>;
+  rpc(fn: string, args?: Record<string, unknown>): PromiseLike<Result>;
   from(table: string): {
-    select(cols: string): {
-      eq(col: string, v: string): PromiseLike<{ data: unknown; error: PgError | null }> & { order(col: string, o?: { ascending: boolean }): PromiseLike<{ data: unknown; error: PgError | null }> };
-      in(col: string, v: string[]): PromiseLike<{ data: unknown; error: PgError | null }>;
-      order(col: string, o?: { ascending: boolean }): PromiseLike<{ data: unknown; error: PgError | null }>;
-    };
-    insert(rows: unknown[]): PromiseLike<{ error: PgError | null }>;
+    select(cols: string): Query;
+    insert(rows: unknown[]): Query;
+    update(patch: Record<string, unknown>): Query;
+    delete(): Query;
   };
 }
 
@@ -130,7 +196,13 @@ export class SupabaseApi implements Api {
     return answer;
   }
 
-  private async rows<T>(p: PromiseLike<{ data: unknown; error: PgError | null }>): Promise<T[]> {
+  /** A write that must touch one row: row level security answers a write it does not allow with no row, not an error. */
+  private async one(p: PromiseLike<Result>): Promise<void> {
+    const rows = await this.rows<{ id: string }>(p);
+    if (rows.length === 0) throw new ApiError('not_allowed', 'no row written');
+  }
+
+  private async rows<T>(p: PromiseLike<Result>): Promise<T[]> {
     const { data, error } = await p;
     if (error) throw new ApiError(codeOfError(error), error.message ?? 'error');
     return (data ?? []) as T[];
@@ -167,7 +239,7 @@ export class SupabaseApi implements Api {
   }
 
   joinGroup(code: string, nickname: string, ageOk: boolean) {
-    return this.call<{ group_id: string; group_name: string; nickname: string; member_id: string }>('join_group', { code, nickname, age_ok: ageOk });
+    return this.call<Joined>('join_group', { code, nickname, age_ok: ageOk });
   }
 
   joinCodeOf(groupId: string) {
@@ -198,5 +270,46 @@ export class SupabaseApi implements Api {
   async mySolves(seasonPuzzleId: string): Promise<number[]> {
     const rows = await this.rows<{ stage: number }>(this.client.from('solves').select('stage').eq('season_puzzle_id', seasonPuzzleId));
     return rows.map((r) => r.stage).sort();
+  }
+
+  async solvesOf(seasonPuzzleIds: string[]): Promise<SolveRow[]> {
+    if (seasonPuzzleIds.length === 0) return [];
+    return this.rows<SolveRow>(this.client.from('solves').select('season_puzzle_id,stage,solved_at').in('season_puzzle_id', seasonPuzzleIds));
+  }
+
+  async puzzle(id: string): Promise<SeasonPuzzleRow | null> {
+    return (await this.rows<SeasonPuzzleRow>(this.client.from('season_puzzles').select(PUZZLE_COLS).eq('id', id)))[0] ?? null;
+  }
+
+  updateGroup(id: string, patch: GroupPatch): Promise<void> {
+    return this.one(this.client.from('groups').update(patch).eq('id', id).select('id'));
+  }
+
+  async insertSeason(row: NewSeason): Promise<string> {
+    const [made] = await this.rows<{ id: string }>(this.client.from('seasons').insert([row]).select('id'));
+    if (!made) throw new ApiError('not_allowed', 'no season made');
+    return made.id;
+  }
+
+  updateSeason(id: string, patch: SeasonPatch): Promise<void> {
+    return this.one(this.client.from('seasons').update(patch).eq('id', id).select('id'));
+  }
+
+  async insertPuzzles(rows: NewPuzzle[]): Promise<void> {
+    if (rows.length === 0) return;
+    const made = await this.rows<{ id: string }>(this.client.from('season_puzzles').insert(rows).select('id'));
+    if (made.length !== rows.length) throw new ApiError('not_allowed', 'not every puzzle was added');
+  }
+
+  updatePuzzle(id: string, patch: PuzzlePatch): Promise<void> {
+    return this.one(this.client.from('season_puzzles').update(patch).eq('id', id).select('id'));
+  }
+
+  deletePuzzle(id: string): Promise<void> {
+    return this.one(this.client.from('season_puzzles').delete().eq('id', id).select('id'));
+  }
+
+  resetPool(seasonPuzzleId: string) {
+    return this.call<{ deleted: number }>('reset_pool', { season_puzzle_id: seasonPuzzleId });
   }
 }
