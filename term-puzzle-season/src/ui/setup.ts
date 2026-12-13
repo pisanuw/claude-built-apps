@@ -16,7 +16,7 @@ import { planMoves, planSeason } from '../core/plan';
 import { AI_POLICIES, isPolicy } from '../core/policy';
 import { buildSchedule, localText, localToIso, offsetLabel, validZone, wallAt, wallText, type Cadence } from '../core/schedule';
 import { cleanName } from '../core/text';
-import { currentZoneName, puzzleStateText } from '../core/zones';
+import { currentZoneName, puzzleStateText, sortedZones } from '../core/zones';
 import { LIBRARY, puzzleByKey } from '../engine';
 import { ApiError, type Api, type GroupRow, type SeasonPuzzleRow, type SeasonRow } from '../lib/api';
 import type { Ctx } from './context';
@@ -71,13 +71,46 @@ async function load(a: Api, groupId: string, seasonId: string): Promise<Loaded |
  */
 export type Carry = Record<string, string | boolean>;
 
-export async function showSetup(ctx: Ctx, v: number, a: Api, groupId: string, seasonId: string, said = '', carry: Carry = {}): Promise<void> {
-  ctx.show(statusLine(TEXT.loadingSetup));
+export interface SetupOptions {
+  /** What was typed and not saved, put back over the database's values. */
+  carry?: Carry;
+  /**
+   * A redraw from a page already on screen: the page stays until the reload has succeeded, and when it fails this is
+   * called instead of drawing the load's error (review R2.2-5).
+   */
+  onLoadFail?: () => void;
+}
+
+/** The key under which an unfinished save's form is kept for this tab (review R2.2-1: a reload after a failed save). */
+export const pendingKey = (seasonId: string) => `term-puzzle-season.unfinishedSave.${seasonId}`;
+
+function readPending(ctx: Ctx, seasonId: string): Carry | null {
+  try {
+    const raw = ctx.storage?.getItem(pendingKey(seasonId));
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Carry) : null;
+  } catch {
+    return null;
+  }
+}
+function writePending(ctx: Ctx, seasonId: string, carry: Carry | null): void {
+  try {
+    if (carry) ctx.storage?.setItem(pendingKey(seasonId), JSON.stringify(carry));
+    else ctx.storage?.removeItem(pendingKey(seasonId));
+  } catch {
+    /* blocked storage: the page still carries the form while it is open */
+  }
+}
+
+export async function showSetup(ctx: Ctx, v: number, a: Api, groupId: string, seasonId: string, said = '', opts: SetupOptions = {}): Promise<void> {
+  if (!opts.onLoadFail) ctx.show(statusLine(TEXT.loadingSetup));
   let loaded: Awaited<ReturnType<typeof load>>;
   try {
     loaded = await load(a, groupId, seasonId);
   } catch {
-    if (ctx.live(v)) ctx.show(ctx.retry(TEXT.setupFailed, ctx.render));
+    if (!ctx.live(v)) return;
+    if (opts.onLoadFail) opts.onLoadFail();
+    else ctx.show(ctx.retry(TEXT.setupFailed, ctx.render));
     return;
   }
   if (!ctx.live(v)) return;
@@ -85,8 +118,20 @@ export async function showSetup(ctx: Ctx, v: number, a: Api, groupId: string, se
     ctx.show(alertLine(messageFor(typeof loaded === 'string' ? loaded : 'not_allowed')), backTo('#/', 'Back to your groups'));
     return;
   }
-  draw(ctx, v, a, loaded, said, carry);
+  // A save that did not finish in this tab, before a reload: its form comes back, and the page says so (R2.2-1).
+  let carry = opts.carry;
+  if (!carry) {
+    const pending = readPending(ctx, seasonId);
+    if (pending) {
+      carry = pending;
+      said = said || TEXT.unfinishedSave;
+    }
+  }
+  draw(ctx, v, a, loaded, said, carry ?? {});
 }
+
+/** The schedule's controls: carried together, so the wall time shown stays paired with the zone chosen (R2.2-1). */
+const SCHEDULE = /^setup-(zone|first|window|cadence-|puzzle-)/;
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const keyOf = (el: Control) => el.dataset.carry ?? el.id;
@@ -103,6 +148,8 @@ function radio(name: string, value: string, label: string, checked: boolean): HT
 
 function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Carry): void {
   const { group, season, puzzles, counts } = data;
+  /** True after a redraw could not read the database: the page's rows may be out of date (R2.2-5). */
+  let stale = false;
   const now = ctx.now();
   const library = puzzles.filter((p) => p.kind === 'library');
   const first = puzzles[0];
@@ -121,7 +168,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   const cadence = h('fieldset', { id: 'setup-cadence' }, h('legend', {}, 'How often a puzzle opens'), radio('setup-cadence', 'daily', 'Daily', initial.cadence === 'daily'), radio('setup-cadence', 'weekly', 'Weekly', initial.cadence === 'weekly'));
   const firstOpen = h('input', { id: 'setup-first', type: 'datetime-local', value: initial.first, 'aria-describedby': 'setup-zone-hint' });
   const zone = h('select', { id: 'setup-zone', 'aria-describedby': 'setup-zone-hint' });
-  const zones = [...new Set(ctx.zones().map(currentZoneName))];
+  const zones = sortedZones(ctx.zones());
   for (const z of zones.includes(groupZone) ? zones : [groupZone, ...zones]) zone.append(h('option', { value: z, selected: z === groupZone }, z));
   const zoneHint = h('p', { id: 'setup-zone-hint', class: 'hint' });
   const windowHours = h('input', { id: 'setup-window', type: 'number', min: limits.windowHoursMin, max: limits.windowHoursMax, step: 1, value: initial.window, inputmode: 'numeric' });
@@ -136,7 +183,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   const showTimes = h('input', { id: 'setup-show-times', type: 'checkbox', checked: season.show_times });
   const retention = h('input', { id: 'setup-retention', type: 'number', min: limits.retentionDaysMin, max: limits.retentionDaysMax, step: 1, value: group.retention_days, inputmode: 'numeric', 'aria-describedby': 'setup-retention-hint' });
   const save = h('button', { id: 'setup-save', type: 'submit', class: 'primary' }, 'Save season');
-  const status = h('p', { id: 'setup-status', role: 'status', 'aria-live': 'polite' }, said);
+  // Empty when drawn; the sentence goes in once the page is on screen, so a screen reader announces it (R2.2-9).
+  const status = h('p', { id: 'setup-status', role: 'status', 'aria-live': 'polite' });
 
   const chosenPolicy = () => (policy.querySelector('input:checked') as HTMLInputElement | null)?.value ?? null;
   const chosenCadence = (): Cadence => ((cadence.querySelector('input:checked') as HTMLInputElement | null)?.value === 'weekly' ? 'weekly' : 'daily');
@@ -220,9 +268,19 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       if (!sched.ok) return fail(messageFor(sched.error));
       slots = sched.slots;
     }
+    if (stale) {
+      // The last redraw could not read the database (R2.2-5): read it now, keeping what was typed, before planning.
+      save.disabled = true;
+      status.textContent = TEXT.loadingSetup;
+      void showSetup(ctx, v, a, group.id, season.id, TEXT.readAgain, { carry: carryForSave(), onLoadFail: () => fail(CODE_MESSAGES.network) });
+      return;
+    }
     save.disabled = true;
     status.textContent = TEXT.saving;
     const pg = ctx.personGen();
+    const typed = carryForSave();
+    // Kept for this tab until the save is done, so a reload after a failure brings the form back (R2.2-1).
+    writePending(ctx, season.id, typed);
     void (async () => {
       try {
         const plan = planSeason(library, keys);
@@ -230,8 +288,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         for (const id of [...plan.replace.map((r) => r.id), ...plan.remove]) {
           const s = await a.poolStatus(id);
           const title = puzzles.find((p) => p.id === id)?.title ?? '';
-          if (isRefusal(s)) return void (ctx.live(v) && fail(messageFor(s.code)));
-          if (s.claimed > 0) return void (ctx.live(v) && fail(`${title}: ${CODE_MESSAGES.already_claimed}`));
+          if (isRefusal(s)) return void (writePending(ctx, season.id, null), ctx.live(v) && fail(messageFor(s.code)));
+          if (s.claimed > 0) return void (writePending(ctx, season.id, null), ctx.live(v) && fail(`${title}: ${CODE_MESSAGES.already_claimed}`));
         }
         await a.updateSeason(season.id, { name: cleanSeason, cadence: c, ai_policy: ai, ai_note: noteText === '' ? null : noteText, show_times: showTimes.checked });
         for (const id of [...plan.replace.map((r) => r.id), ...plan.remove]) {
@@ -257,6 +315,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         // the form read the old instants in the new zone after a reload.
         // Written only when it changed, and then under its current name (AC-60 (d)); the select offers only those.
         if (tz !== groupZone || keep !== group.retention_days) await a.updateGroup(group.id, tz !== groupZone ? { tz: currentZoneName(tz), retention_days: keep } : { retention_days: keep });
+        writePending(ctx, season.id, null);
         if (!ctx.live(v)) return;
         // AC-22: every library puzzle of the season gets up to max_players inputs.
         status.textContent = TEXT.preparing;
@@ -266,7 +325,15 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       } catch (err) {
         // Drawn again from the database, with what the organiser typed, so the next save plans from what is stored
         // (review R2.1-1).
-        if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, errorSentence(err), dirty());
+        if (!ctx.live(v)) return;
+        const sentence = errorSentence(err);
+        void showSetup(ctx, v, a, group.id, season.id, sentence, {
+          carry: typed,
+          onLoadFail: () => {
+            stale = true;
+            fail(sentence);
+          },
+        });
       }
     })();
   });
@@ -295,7 +362,16 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
           const keepTyped = dirty();
           delete keepTyped[`open-${p.id}`];
           delete keepTyped[`close-${p.id}`];
-          if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, `${p.title}: ${TEXT.timesSaved}`, keepTyped);
+          const done = `${p.title}: ${TEXT.timesSaved}`;
+          if (ctx.live(v))
+            void showSetup(ctx, v, a, group.id, season.id, done, {
+              carry: keepTyped,
+              onLoadFail: () => {
+                stale = true;
+                rowStatus.textContent = done;
+                button.disabled = false;
+              },
+            });
         } catch (err) {
           if (!ctx.live(v)) return;
           rowStatus.textContent = errorSentence(err);
@@ -338,7 +414,16 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         const made = await topUp(a, library.map((p) => p.id), n, () => pg === ctx.personGen(), ctx.random);
         const keepTyped = dirty();
         delete keepTyped['setup-max-players'];
-        if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, made.failed ? TEXT.retryFailed : '', keepTyped);
+        const done = made.failed ? TEXT.retryFailed : '';
+        if (ctx.live(v))
+          void showSetup(ctx, v, a, group.id, season.id, done, {
+            carry: keepTyped,
+            onLoadFail: () => {
+              stale = true;
+              moreStatus.textContent = done || TEXT.readAgainLater;
+              more.disabled = false;
+            },
+          });
       } catch (err) {
         if (!ctx.live(v)) return;
         moreStatus.textContent = errorSentence(err);
@@ -367,6 +452,12 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     for (const el of controls) if (stateOf(el) !== drawn.get(keyOf(el))) out[keyOf(el)] = stateOf(el);
     return out;
   }
+  /** What was typed, with every schedule control as shown when any of them was changed (R2.2-1). */
+  function carryForSave(): Carry {
+    const out = dirty();
+    if (Object.keys(out).some((k) => SCHEDULE.test(k))) for (const el of controls) if (SCHEDULE.test(keyOf(el))) out[keyOf(el)] = stateOf(el);
+    return out;
+  }
   label();
   hint();
 
@@ -379,4 +470,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     backTo(`#/g/${group.id}/season/${season.id}`, 'Open the season page'),
     backTo(`#/g/${group.id}`, `Back to ${group.name}`),
   );
+  if (said) setTimeout(() => {
+    if (ctx.live(v) && status.isConnected && status.textContent === '') status.textContent = said;
+  }, 0);
 }

@@ -11,32 +11,49 @@
 import { createClient } from '@supabase/supabase-js';
 import { APP_SCHEMA, type SupabaseEnv } from './supabase';
 
-/** The latest session the auth callback handed over: whose it is, and its access token. */
+/** The latest session the auth callback handed over: whose it is, its access token, and when this page got it. */
 export class SessionBox {
   private userId: string | null = null;
   private token: string | null = null;
+  private received = 0;
 
-  set(userId: string | null, token: string | null): void {
+  set(userId: string | null, token: string | null, receivedAt: number = Date.now()): void {
     this.userId = userId;
     this.token = userId ? token : null;
+    this.received = receivedAt;
   }
 
   /** The token, only while it belongs to `userId`. */
   tokenFor(userId: string): string | null {
     return this.userId === userId ? this.token : null;
   }
+
+  /** When the page got the token, on the device's own clock. */
+  receivedAt(): number {
+    return this.received;
+  }
+}
+
+/** A JWT's claims, or null when they cannot be read. */
+function claims(token: string): { exp?: unknown; iat?: unknown } | null {
+  try {
+    const part = token.split('.')[1] ?? '';
+    return JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='))) as { exp?: unknown; iat?: unknown };
+  } catch {
+    return null;
+  }
 }
 
 /** The `exp` of a JWT in milliseconds, or null when it cannot be read. */
 export function expiresAt(token: string): number | null {
-  try {
-    const part = token.split('.')[1] ?? '';
-    const json = atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='));
-    const exp = (JSON.parse(json) as { exp?: unknown }).exp;
-    return typeof exp === 'number' ? exp * 1000 : null;
-  } catch {
-    return null;
-  }
+  const exp = claims(token)?.exp;
+  return typeof exp === 'number' ? exp * 1000 : null;
+}
+
+/** How long a JWT lives (`exp - iat`) in milliseconds, or null when it cannot be read. */
+export function lifetime(token: string): number | null {
+  const c = claims(token);
+  return c && typeof c.exp === 'number' && typeof c.iat === 'number' ? (c.exp - c.iat) * 1000 : null;
 }
 
 /** The part of the template's auth client freshToken uses: its session, refreshed by the library when it has expired. */
@@ -45,24 +62,30 @@ export interface SessionSource {
 }
 
 /**
- * The token for `userId` (review R1.F1-1, reopened): the box's while it has more than a minute left; otherwise the
- * template client's session, which the library refreshes first, when it is this person's. So an expired token is not
- * sent after a laptop wakes, and a sign-in heard from another tab still uses the callback's token.
+ * The token for `userId` (review R1.F1-1, reopened; R2.2-3, R2.2-4):
+ * - nothing when the box holds someone else: a client made for the last person never sends a token, and never puts
+ *   that person back in the box;
+ * - the box's token while it is not within a minute of the end of its life, measured as its age on the device's clock
+ *   since the page got it, against its lifetime (`exp - iat`), so a device clock that is wrong by any amount changes
+ *   nothing (the server judges the token by its own clock);
+ * - otherwise the template client's session, which the library refreshes, when it is still this person's and the box
+ *   still holds this person.
  */
 export async function freshToken(box: SessionBox, userId: string, source: SessionSource, now: () => number = () => Date.now()): Promise<string | null> {
   const token = box.tokenFor(userId);
-  const exp = token ? expiresAt(token) : null;
-  if (token && (exp === null || exp - now() > 60_000)) return token;
+  if (!token) return null;
+  const life = lifetime(token);
+  if (life === null || now() - box.receivedAt() < life - 60_000) return token;
   try {
     const { data } = await source.auth.getSession();
-    if (data.session && data.session.user.id === userId) {
-      box.set(userId, data.session.access_token);
+    if (data.session && data.session.user.id === userId && box.tokenFor(userId) !== null) {
+      box.set(userId, data.session.access_token, now());
       return data.session.access_token;
     }
   } catch {
     /* the box's token, as it is */
   }
-  return token;
+  return box.tokenFor(userId);
 }
 
 export function dataClient(env: SupabaseEnv, token: () => string | null | Promise<string | null>, fetchImpl?: typeof fetch) {

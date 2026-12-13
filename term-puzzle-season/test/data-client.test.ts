@@ -5,7 +5,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
-import { dataClient, expiresAt, freshToken, SessionBox } from '../src/lib/data-client';
+import { dataClient, expiresAt, freshToken, lifetime, SessionBox } from '../src/lib/data-client';
 import { APP_SCHEMA } from '../src/lib/supabase';
 
 const ENV = { url: 'https://auth.hintwise.org', anonKey: 'anon-key' };
@@ -59,8 +59,11 @@ describe('the data client of one person (R1.F1-1)', () => {
   });
 });
 
-describe('an expired token is refreshed before it is sent (R1.F1-1, reopened)', () => {
-  const tokenWith = (exp: number, sub = 'ann') => `${btoa('{"alg":"HS256"}')}.${btoa(JSON.stringify({ sub, exp })).replace(/=+$/, '')}.sig`;
+describe('an expiring token is refreshed before it is sent (R1.F1-1, reopened; R2.2-3, R2.2-4)', () => {
+  const HOUR = 3_600_000;
+  const NOW = 1_800_000_000_000;
+  /** A token issued at `iat` (ms) living one hour. */
+  const tokenAt = (iat: number, sub = 'ann') => `${btoa('{"alg":"HS256"}')}.${btoa(JSON.stringify({ sub, iat: iat / 1000, exp: (iat + HOUR) / 1000 })).replace(/=+$/, '')}.sig`;
   const source = (session: { access_token: string; user: { id: string } } | null, calls: string[] = []) => ({
     auth: {
       getSession: async () => {
@@ -69,39 +72,60 @@ describe('an expired token is refreshed before it is sent (R1.F1-1, reopened)', 
       },
     },
   });
-  const NOW = 1_800_000_000_000;
 
-  it("an expired token in the box: the template client's refreshed session is used, and kept in the box", async () => {
+  it('a token the page got almost an hour ago: the refreshed session is used and kept in the box; through the data client too', async () => {
     const box = new SessionBox();
-    const expired = tokenWith(NOW / 1000 - 3600);
-    const fresh = tokenWith(NOW / 1000 + 3600);
-    box.set('ann', expired);
+    const old = tokenAt(NOW - HOUR);
+    const fresh = tokenAt(NOW);
+    box.set('ann', old, NOW - HOUR + 30_000);
     const calls: string[] = [];
     expect(await freshToken(box, 'ann', source({ access_token: fresh, user: { id: 'ann' } }, calls), () => NOW)).toBe(fresh);
     expect(calls).toEqual(['getSession']);
     expect(box.tokenFor('ann')).toBe(fresh);
-    // Through the data client: the request carries the fresh token.
-    box.set('ann', expired);
+    box.set('ann', old, NOW - HOUR);
     const { seen, fetchImpl } = recorder();
     await dataClient(ENV, () => freshToken(box, 'ann', source({ access_token: fresh, user: { id: 'ann' } }), () => NOW), fetchImpl).from('groups').select('id');
     expect(seen).toEqual([`Bearer ${fresh}`]);
   });
 
-  it('nearest cases: a token with time left is sent without asking; a refreshed session of another person is not used; a failure keeps the box', async () => {
+  it('R2.2-4: a device clock a day fast refreshes nothing for a token the page just got: eight requests, no refresh', async () => {
     const box = new SessionBox();
-    const good = tokenWith(NOW / 1000 + 3600);
-    box.set('ann', good);
+    const deviceNow = NOW + 24 * HOUR; // the device's clock; the token was issued by the server at NOW
+    box.set('ann', tokenAt(NOW), deviceNow);
     const calls: string[] = [];
-    expect(await freshToken(box, 'ann', source(null, calls), () => NOW)).toBe(good);
+    for (let i = 0; i < 8; i++) expect(await freshToken(box, 'ann', source({ access_token: 'x', user: { id: 'ann' } }, calls), () => deviceNow + i * 1000)).toBe(tokenAt(NOW));
     expect(calls).toEqual([]);
-    const soon = tokenWith(NOW / 1000 + 30);
-    box.set('ann', soon);
-    expect(await freshToken(box, 'ann', source({ access_token: tokenWith(NOW / 1000 + 3600, 'bob'), user: { id: 'bob' } }), () => NOW)).toBe(soon);
-    expect(await freshToken(box, 'ann', { auth: { getSession: () => Promise.reject(new Error('down')) } }, () => NOW)).toBe(soon);
-    // The case the first fix was for: the storage holds nobody yet, the box holds the callback's token.
-    box.set('bob', 'not-a-jwt');
+    // Fifty-nine and a half minutes later on that clock, it is refreshed once.
+    await freshToken(box, 'ann', source({ access_token: tokenAt(NOW + HOUR), user: { id: 'ann' } }, calls), () => deviceNow + HOUR - 30_000);
+    expect(calls).toEqual(['getSession']);
+  });
+
+  it('R2.2-3: a client made for Ann, asking while the box holds Bob, gets nothing, does not ask, and leaves Bob in the box', async () => {
+    const box = new SessionBox();
+    box.set('bob', tokenAt(NOW, 'bob'), NOW);
+    const calls: string[] = [];
+    expect(await freshToken(box, 'ann', source({ access_token: tokenAt(NOW), user: { id: 'ann' } }, calls), () => NOW)).toBeNull();
+    expect(calls).toEqual([]);
+    expect(box.tokenFor('bob')).toBe(tokenAt(NOW, 'bob'));
+    expect(await freshToken(box, 'bob', source(null), () => NOW)).toBe(tokenAt(NOW, 'bob'));
+    // A refresh that ends after the box changed person does not write the box.
+    const ann = new SessionBox();
+    ann.set('ann', tokenAt(NOW - HOUR), NOW - HOUR);
+    const slow = { auth: { getSession: async () => (ann.set('bob', 'tb', NOW), { data: { session: { access_token: 'fresh-ann', user: { id: 'ann' } } } }) } };
+    expect(await freshToken(ann, 'ann', slow, () => NOW)).toBeNull();
+    expect(ann.tokenFor('bob')).toBe('tb');
+  });
+
+  it("nearest cases: a token with no readable lifetime is sent as it is (the first fix's case); a refreshed session of another person is not used; a failed refresh keeps the box", async () => {
+    const box = new SessionBox();
+    box.set('bob', 'not-a-jwt', NOW - 10 * HOUR);
     expect(await freshToken(box, 'bob', source(null), () => NOW)).toBe('not-a-jwt');
+    const old = tokenAt(NOW - HOUR);
+    box.set('ann', old, NOW - HOUR);
+    expect(await freshToken(box, 'ann', source({ access_token: tokenAt(NOW, 'bob'), user: { id: 'bob' } }), () => NOW)).toBe(old);
+    expect(await freshToken(box, 'ann', { auth: { getSession: () => Promise.reject(new Error('down')) } }, () => NOW)).toBe(old);
     expect(expiresAt('x.!!!.y')).toBeNull();
-    expect(expiresAt(tokenWith(10))).toBe(10_000);
+    expect(lifetime(tokenAt(0))).toBe(HOUR);
+    expect(lifetime('x.y.z')).toBeNull();
   });
 });

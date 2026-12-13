@@ -32,16 +32,36 @@ export const zoneAliases: Readonly<Record<string, string>> = {
   'Pacific/Truk': 'Pacific/Chuuk',
 };
 
-/** The current IANA name of a zone: the mapped name for an old one, any other name unchanged (AC-60). */
-export function currentZoneName(name: string): string {
-  return Object.prototype.hasOwnProperty.call(zoneAliases, name) ? zoneAliases[name] : name;
+/**
+ * The current IANA name of a zone: the mapped name for an old one, any other name unchanged (AC-60). The map stays
+ * fixed; the mapped name is used only where this browser knows it, so an engine whose zone data predates it keeps
+ * the old name, which it does know (review R2.2-7).
+ */
+export function currentZoneName(name: string, known: (tz: string) => boolean = knownZoneCached): string {
+  if (!Object.prototype.hasOwnProperty.call(zoneAliases, name)) return name;
+  return known(zoneAliases[name]) ? zoneAliases[name] : name;
+}
+
+const knownCache = new Map<string, boolean>();
+function knownZoneCached(tz: string): boolean {
+  let k = knownCache.get(tz);
+  if (k === undefined) {
+    k = knownZone(tz);
+    knownCache.set(tz, k);
+  }
+  return k;
+}
+
+/** Zone names in order, every one once (review R2.2-6: a mapped name goes to its own place in the list). */
+export function sortedZones(names: readonly string[]): string[] {
+  return [...new Set(names.map((n) => currentZoneName(n)))].sort();
 }
 
 /** Every zone the browser lists, once each, under its current name, with UTC (AC-6, AC-60). */
 export function zoneList(): string[] {
   const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] };
   const list = typeof intl.supportedValuesOf === 'function' ? intl.supportedValuesOf('timeZone') : [];
-  const out = [...new Set(list.map(currentZoneName))];
+  const out = sortedZones(list);
   return out.includes('UTC') ? out : [...out, 'UTC'];
 }
 

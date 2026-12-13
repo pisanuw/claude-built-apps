@@ -7,7 +7,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TEXT } from '../src/core/messages';
-import { browserZone, currentZoneName, formatInZone, zoneAliases, zoneList } from '../src/core/zones';
+import { browserZone, currentZoneName, formatInZone, sortedZones, zoneAliases, zoneList } from '../src/core/zones';
 import { SupabaseApi, type Api } from '../src/lib/api';
 import { CLIENT_OPTIONS } from '../src/lib/supabase';
 import { mountApp, type Person } from '../src/ui/app';
@@ -18,6 +18,8 @@ vi.setConfig({ testTimeout: 60_000 });
 
 const OLD = ['Africa/Abidjan', 'Asia/Calcutta', 'Asia/Katmandu', 'Asia/Rangoon', 'Asia/Saigon', 'Europe/Kiev', 'Europe/Madrid', 'UTC'];
 const CURRENT = ['Africa/Abidjan', 'Asia/Kolkata', 'Asia/Kathmandu', 'Asia/Yangon', 'Asia/Ho_Chi_Minh', 'Europe/Kyiv', 'Europe/Madrid', 'UTC'];
+/** The same zones in order (review R2.2-6): a mapped name sits at its own place, not at its old name's. */
+const SORTED = ['Africa/Abidjan', 'Asia/Ho_Chi_Minh', 'Asia/Kathmandu', 'Asia/Kolkata', 'Asia/Yangon', 'Europe/Kyiv', 'Europe/Madrid', 'UTC'];
 const intl = Intl as unknown as { supportedValuesOf: (k: string) => string[] };
 const realSupported = intl.supportedValuesOf;
 const realResolved = Intl.DateTimeFormat.prototype.resolvedOptions;
@@ -94,9 +96,27 @@ describe('AC-60 (a) to (c): the alias map, the list and the device zone', () => 
     for (const list of [OLD, CURRENT, [...OLD, ...CURRENT]]) {
       withList(list);
       const zones = zoneList();
-      expect(zones).toEqual(CURRENT);
+      expect(zones).toEqual(SORTED);
+      expect(new Set(zones)).toEqual(new Set(CURRENT));
       expect(zones).not.toContain('Europe/Kiev');
     }
+  });
+
+  it("R2.2-6: Node's own list (CLDR's old names, as Chromium's) comes out in order, each zone once", () => {
+    const zones = zoneList();
+    expect(zones).toEqual([...zones].sort());
+    expect(zones).toContain('Asia/Kolkata');
+    expect(zones).not.toContain('Asia/Calcutta');
+    expect(zones.indexOf('Asia/Kolkata')).toBeGreaterThan(zones.indexOf('Asia/Kathmandu'));
+    expect(sortedZones(['Europe/Madrid', 'Europe/Kiev', 'Europe/Kyiv'])).toEqual(['Europe/Kyiv', 'Europe/Madrid']);
+  });
+
+  it('R2.2-7: an engine that does not know the current name keeps the old one it knows; one that knows it maps', () => {
+    const notKyiv = (tz: string) => tz !== 'Europe/Kyiv';
+    expect(currentZoneName('Europe/Kiev', notKyiv)).toBe('Europe/Kiev');
+    expect(currentZoneName('Asia/Calcutta', notKyiv)).toBe('Asia/Kolkata');
+    expect(currentZoneName('Europe/Kiev', () => true)).toBe('Europe/Kyiv');
+    expect(currentZoneName('Europe/Madrid', () => false)).toBe('Europe/Madrid');
   });
 
   it("(c) the device's own zone is preselected under its current name; a zone with no alias as it is", () => {
@@ -121,7 +141,7 @@ describe('AC-60 (b) to (e) through the page', () => {
       const a = await person();
       mount(a);
       await until(() => !!byId('make-zone'), 'the make form');
-      expect(optionsOf('make-zone')).toEqual(CURRENT);
+      expect(optionsOf('make-zone')).toEqual(SORTED);
       expect(byId<HTMLSelectElement>('make-zone').value).toBe('Europe/Kyiv');
       byId<HTMLInputElement>('make-name').value = 'Kyiv club';
       byId<HTMLInputElement>('make-age').checked = true;

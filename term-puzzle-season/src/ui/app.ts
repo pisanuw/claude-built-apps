@@ -21,7 +21,7 @@ import { cleanName } from '../core/text';
 import { preparePool } from '../core/pool';
 import { opensOnSentence, playersSentence, retentionSentence, solvedOnSentence } from '../core/messages';
 import { policySentence } from '../core/policy';
-import { browserZone, currentZoneName, formatDateInZone, formatInZone, phaseOf, puzzleStateText, seasonStateText, zoneList } from '../core/zones';
+import { browserZone, currentZoneName, formatDateInZone, sortedZones, formatInZone, phaseOf, puzzleStateText, seasonStateText, zoneList } from '../core/zones';
 import { puzzleByKey } from '../engine';
 import { ApiError, type Api, type GroupRow, type Refusal, type SeasonPuzzleRow, type SeasonRow, type SolveRow } from '../lib/api';
 import type { Ctx } from './context';
@@ -185,6 +185,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     now,
     zones,
     random: deps.random,
+    storage,
   };
   /** Shown once on the group page right after a join (AC-26): the nickname and each season's AI-use policy. */
   let joined: { groupId: string; nickname: string; seasons: { name: string; ai_policy: string | null; ai_note: string | null }[] } | null = null;
@@ -261,7 +262,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     const zone = h('select', { id: 'make-zone' });
     // Every zone once, under its current name (AC-60), whatever names the list or the device gave.
     const here = currentZoneName(defaultZone());
-    for (const z of [...new Set(zones().map(currentZoneName))]) zone.append(h('option', { value: z, selected: z === here }, z));
+    for (const z of sortedZones(zones())) zone.append(h('option', { value: z, selected: z === here }, z));
     const ok = h('input', { id: 'make-age', type: 'checkbox' });
     const button = h('button', { type: 'submit', class: 'primary' }, 'Make the group');
     const status = h('p', { id: 'make-status', role: 'status', 'aria-live': 'polite' });
@@ -536,12 +537,15 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       // A fresh view asks the database again; its "closed" holds only until the page is drawn anew.
       dbPhase.delete(sp.id);
       const assigned = await a.assignInput(sp.id);
-      const solves = isRefusal(assigned) ? [] : await a.solvesOf([sp.id]);
-      if (!isRefusal(assigned)) {
-        const said = await askPhase(a, sp, solves);
-        if (said) dbPhase.set(sp.id, said);
-      }
+      let solves = isRefusal(assigned) ? [] : await a.solvesOf([sp.id]);
+      let said: 'open' | 'closed' | 'judged' | null = null;
+      if (!isRefusal(assigned)) said = await askPhase(a, sp, solves);
+      // Stage 1 was solved elsewhere between the read and the question (review R2.2-2): the question was judged, so
+      // the puzzle is open; the solves are read again so the page draws the stage the player is on.
+      if (said === 'judged') solves = await a.solvesOf([sp.id]);
       if (!live(v)) return;
+      // Only the view on screen records what the database said (review R2.2-8).
+      if (said) dbPhase.set(sp.id, said === 'closed' ? 'closed' : 'open');
       const back = h('p', {}, h('a', { href: `#/g/${loaded.group.id}/season/${season.id}` }, `Back to ${season.name}`), ' · ', h('a', { href: `#/g/${loaded.group.id}` }, `Back to ${loaded.group.name}`));
       const heading = h('h2', {}, sp.title);
       // AC-26: the season's policy above the statement on every puzzle page.
@@ -581,12 +585,12 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
    * solve has no such question (its stage 2 is `bad_stage`, checked first): null, and the page's clock draws until the
    * first answer.
    */
-  async function askPhase(a: Api, sp: SeasonPuzzleRow, solves: SolveRow[]): Promise<'open' | 'closed' | null> {
+  async function askPhase(a: Api, sp: SeasonPuzzleRow, solves: SolveRow[]): Promise<'open' | 'closed' | 'judged' | null> {
     const stage1 = solves.some((s) => s.stage === 1);
     if (!stage1 && sp.stages < 2) return null;
     try {
       const r = await a.recordAnswer(sp.id, stage1 ? 1 : 2, '');
-      if (!isRefusal(r)) return null;
+      if (!isRefusal(r)) return 'judged';
       if (r.code === 'closed') return 'closed';
       return r.code === 'stage1_first' || r.code === 'already_solved' ? 'open' : null;
     } catch {

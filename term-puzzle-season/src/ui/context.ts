@@ -14,4 +14,6 @@ export interface Ctx {
   now(): number;
   zones(): string[];
   random?: (a: Uint32Array) => Uint32Array;
+  /** Per-tab storage (sessionStorage), for an unfinished save's form (R2.2-1); null when blocked or absent. */
+  storage?: { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void } | null;
 }

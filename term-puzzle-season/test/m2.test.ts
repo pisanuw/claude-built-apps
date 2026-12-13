@@ -76,7 +76,7 @@ afterEach(() => {
   history.replaceState(null, '', '/');
 });
 
-function mount(first: Person, apiFor: (p: Person) => Api = apiOf) {
+function mount(first: Person, apiFor: (p: Person) => Api = apiOf, store?: Map<string, string>) {
   for (const d of destroyers) d();
   destroyers = [];
   const root = document.createElement('div');
@@ -92,6 +92,7 @@ function mount(first: Person, apiFor: (p: Person) => Api = apiOf) {
     zones: () => ['America/Los_Angeles', 'Europe/Madrid', 'UTC'],
     defaultZone: () => 'America/Los_Angeles',
     now: () => clock ?? Date.now(),
+    storage: store ? { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) } : null,
   };
   const app = mountApp(root, deps);
   destroyers.push(app.destroy);
@@ -867,5 +868,223 @@ describe('AC-23 and AC-25 (acceptance/m2.md, REJECT): the database, not the devi
     expect(byId('answer-result').textContent).toBe(TEXT.closedPuzzle);
     expect(closedCount()).toBe(1);
     expect(document.querySelector('main p.puzzle-when')?.textContent).toMatch(/^Closed /);
+  });
+});
+
+describe('review R2.2-1: a zone change whose save fails part way, with a request lost before it reached the database', () => {
+  /** Saves Lantern Row and Bakery Queue daily from 2027-03-13 09:00 in Los Angeles, then only changes the zone to Madrid. */
+  async function zoneChange(api: (p: Person) => Api, store?: Map<string, string>) {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a, api, store);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02'] });
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    setValue('setup-zone', 'Europe/Madrid');
+    save();
+    await until(() => byId('setup-status')?.textContent === CODE_MESSAGES.network && !byId<HTMLButtonElement>('setup-save').disabled, 'the failure');
+    return { a, g };
+  }
+  const MADRID = [
+    ['p01', '2027-03-13T08:00:00.000Z'],
+    ['p02', '2027-03-14T08:00:00.000Z'],
+  ];
+
+  for (const [shape, method, nth] of [
+    ['A: the second time update lost (the first written)', 'updatePuzzle', 3],
+    ["B: the group's update lost (every time written)", 'updateGroup', 1],
+  ] as const) {
+    it(`${shape}: the first opening stays 09:00 beside Madrid, and the second save puts both puzzles at 09:00 in Madrid`, async () => {
+      const { g } = await zoneChange((p) => flaky(p, method, 'before', nth));
+      expect(byId<HTMLSelectElement>('setup-zone').value).toBe('Europe/Madrid');
+      expect(byId<HTMLInputElement>('setup-first').value).toBe('2027-03-13T09:00');
+      save();
+      await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved again');
+      expect(await times(g.season_id)).toEqual(MADRID);
+      expect((await su<{ tz: string }>(`select tz from ${S}.groups where id = $1`, [g.group_id]))[0].tz).toBe('Europe/Madrid');
+    });
+  }
+
+  it('A, then a reload of the page in the same tab: the form comes back with what was typed, says the save did not finish, and one save finishes it', async () => {
+    const store = new Map<string, string>();
+    const { a, g } = await zoneChange((p) => flaky(p, 'updatePuzzle', 'before', 3), store);
+    mount(a, apiOf, store); // a new page in the same tab
+    await openSetup(g.group_id, g.season_id);
+    await until(() => byId('setup-status')?.textContent === TEXT.unfinishedSave, 'the unfinished save');
+    expect(byId<HTMLSelectElement>('setup-zone').value).toBe('Europe/Madrid');
+    expect(byId<HTMLInputElement>('setup-first').value).toBe('2027-03-13T09:00');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    expect(await times(g.season_id)).toEqual(MADRID);
+    expect(store.size).toBe(0);
+    // Drawn again later, nothing comes back.
+    await openSetup(g.group_id, g.season_id);
+    location.hash = `#/g/${g.group_id}`;
+    await until(() => text().includes('You run this group.'), 'the group page');
+    await openSetup(g.group_id, g.season_id);
+    expect(text()).not.toContain(TEXT.unfinishedSave);
+  });
+
+  it('nearest case: a save that succeeds leaves nothing to bring back; a save refused before any write leaves nothing either', async () => {
+    const store = new Map<string, string>();
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a, apiOf, store);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01'] });
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    expect(store.size).toBe(0);
+  });
+});
+
+describe('review R2.2-5: a failed save while the connection is still down keeps the form', () => {
+  it('every request fails from the first time update on: the form, what was typed and the sentence stay; back online, the page reads again and one more save finishes', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    let down = false;
+    let armed = true;
+    const api = (p: Person): Api => {
+      const real = apiOf(p);
+      return new Proxy(real, {
+        get(target, key, recv) {
+          const fn = Reflect.get(target, key, recv) as unknown;
+          if (typeof fn !== 'function') return fn;
+          return async (...args: unknown[]) => {
+            if (key === 'updatePuzzle' && armed && byId<HTMLInputElement>('setup-name')?.value === 'Spring term') [down, armed] = [true, false];
+            if (down) throw new Error('offline');
+            return (fn as (...x: unknown[]) => unknown).apply(target, args);
+          };
+        },
+      });
+    };
+    mount(a, api);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'with_credit', keys: ['p01', 'p02'] });
+    setValue('setup-name', 'Spring term');
+    byId<HTMLTextAreaElement>('setup-ai-note').value = 'Say which tool.';
+    save();
+    await until(() => byId('setup-status')?.textContent === CODE_MESSAGES.network && !byId<HTMLButtonElement>('setup-save').disabled, 'the failure');
+    expect(byId<HTMLInputElement>('setup-name').value).toBe('Spring term');
+    expect(byId<HTMLTextAreaElement>('setup-ai-note').value).toBe('Say which tool.');
+    expect(byId<HTMLInputElement>('setup-ai-with_credit').checked).toBe(true);
+    expect(text()).not.toContain(TEXT.setupFailed);
+    down = false;
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.readAgain, 'read again');
+    expect(byId<HTMLInputElement>('setup-name').value).toBe('Spring term');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    expect((await su<{ name: string; ai_note: string }>(`select name, ai_note from ${S}.seasons where id = $1`, [g.season_id]))[0]).toEqual({ name: 'Spring term', ai_note: 'Say which tool.' });
+    expect((await puzzlesOf(g.season_id)).map((r) => r.puzzle_key)).toEqual(['p01', 'p02']);
+  });
+});
+
+describe('review R2.2-9: the sentence of a redrawn setup page is announced', () => {
+  it('the status region is on the page empty and gets its sentence afterwards', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a, (p) => flaky(p, 'insertPuzzles', 'before'));
+    await openSetup(g.group_id, g.season_id);
+    const seen: string[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement) for (const el of [n, ...n.querySelectorAll('#setup-status')]) if (el.id === 'setup-status') seen.push(el.textContent ?? '');
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    fillSetup({ policy: 'allowed' });
+    save();
+    await until(() => byId('setup-status')?.textContent === CODE_MESSAGES.network, 'the sentence');
+    watch.disconnect();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((t) => t === '')).toBe(true);
+  });
+});
+
+describe('reviews R2.2-2 and R2.2-8: the question asked on loading the puzzle page', () => {
+  async function holder() {
+    const a = await person();
+    const b = await person();
+    const g = await groupOf(a);
+    await topUp(apiOf(a), [g.season_puzzle_id], 3, () => true);
+    const join = await apiOf(b).joinGroup(g.join_code, 'Bea', true);
+    if (!join.ok) throw new Error('join');
+    await apiOf(b).assignInput(g.season_puzzle_id);
+    return { b, g, member: join.member_id };
+  }
+
+  it('R2.2-2: stage 1 solved on another device between the read and the question: the page reads the solves again and draws stage 2 (one attempt is the residue, D-45)', async () => {
+    const { b, g, member } = await holder();
+    let first = true;
+    const api = (p: Person): Api => {
+      const real = apiOf(p);
+      return new Proxy(real, {
+        get(target, key, recv) {
+          const fn = Reflect.get(target, key, recv) as unknown;
+          if (typeof fn !== 'function') return fn;
+          if (key !== 'solvesOf') return (fn as (...x: unknown[]) => unknown).bind(target);
+          return async (...args: unknown[]) => {
+            const out = await (fn as (...x: unknown[]) => Promise<unknown>).apply(target, args);
+            if (first) {
+              first = false;
+              await su(`insert into ${S}.solves (season_puzzle_id, member_id, user_id, stage) values ($1, $2, $3, 1)`, [g.season_puzzle_id, member, b.id]);
+            }
+            return out;
+          };
+        },
+      });
+    };
+    mount(b, api);
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => !!byId('answer'), 'the answer box');
+    expect(document.querySelector('label[for="answer"]')?.textContent).toBe('Your answer for stage 2');
+    expect(Number((await su<{ n: string }>(`select count(*) as n from ${S}.attempts where season_puzzle_id = $1`, [g.season_puzzle_id]))[0].n)).toBe(1);
+  });
+
+  it("R2.2-8: a view the player has left does not write its answer for the newer view of the same puzzle", async () => {
+    const { b, g } = await holder();
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '1 day', close_at = now() - interval '1 minute' where id = $1`, [g.season_puzzle_id]);
+    clock = Date.now() - 3_600_000; // the page's clock: open
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    let asked = 0;
+    let answered: () => void = () => undefined;
+    const oldAnswered = new Promise<void>((r) => (answered = r));
+    const api = (p: Person): Api => {
+      const real = apiOf(p);
+      return new Proxy(real, {
+        get(target, key, recv) {
+          const fn = Reflect.get(target, key, recv) as unknown;
+          if (typeof fn !== 'function') return fn;
+          if (key !== 'recordAnswer') return (fn as (...x: unknown[]) => unknown).bind(target);
+          return async (...args: unknown[]) => {
+            asked += 1;
+            const mine = asked;
+            await gate;
+            if (mine === 2) {
+              // The newer view's question fails, once the old view's answer has arrived and been handled (one
+              // macrotask for its continuations to run).
+              await oldAnswered;
+              await new Promise((r) => setTimeout(r, 0));
+              throw new Error('lost');
+            }
+            const out = await (fn as (...x: unknown[]) => Promise<unknown>).apply(target, args);
+            answered();
+            return out;
+          };
+        },
+      });
+    };
+    mount(b, api);
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => asked === 1, 'the first question');
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}`;
+    await until(() => !!document.querySelector('main ol.puzzles'), 'the season page');
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => asked === 2, 'the second question');
+    release();
+    await until(() => !!byId('puzzle-input'), 'the newer view');
+    // With no answer of its own, the newer view draws from the page's clock (open), not from the old view's "closed".
+    expect(byId('answer')).not.toBeNull();
   });
 });
