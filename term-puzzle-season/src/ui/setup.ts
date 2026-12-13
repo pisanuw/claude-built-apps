@@ -16,7 +16,7 @@ import { planMoves, planSeason } from '../core/plan';
 import { AI_POLICIES, isPolicy } from '../core/policy';
 import { buildSchedule, localText, localToIso, offsetLabel, validZone, wallAt, wallText, type Cadence } from '../core/schedule';
 import { cleanName } from '../core/text';
-import { puzzleStateText } from '../core/zones';
+import { currentZoneName, puzzleStateText } from '../core/zones';
 import { LIBRARY, puzzleByKey } from '../engine';
 import { ApiError, type Api, type GroupRow, type SeasonPuzzleRow, type SeasonRow } from '../lib/api';
 import type { Ctx } from './context';
@@ -64,7 +64,14 @@ async function load(a: Api, groupId: string, seasonId: string): Promise<Loaded |
   return { group, season, puzzles, counts };
 }
 
-export async function showSetup(ctx: Ctx, v: number, a: Api, groupId: string, seasonId: string, said = ''): Promise<void> {
+/**
+ * What the organiser typed and has not saved, carried across a redraw of the page from the database (review R2.1-1,
+ * R2.1-3): each control's value or checked state, keyed by its `data-carry` or its id, only where it differs from what
+ * the page drew from the database.
+ */
+export type Carry = Record<string, string | boolean>;
+
+export async function showSetup(ctx: Ctx, v: number, a: Api, groupId: string, seasonId: string, said = '', carry: Carry = {}): Promise<void> {
   ctx.show(statusLine(TEXT.loadingSetup));
   let loaded: Awaited<ReturnType<typeof load>>;
   try {
@@ -78,7 +85,15 @@ export async function showSetup(ctx: Ctx, v: number, a: Api, groupId: string, se
     ctx.show(alertLine(messageFor(typeof loaded === 'string' ? loaded : 'not_allowed')), backTo('#/', 'Back to your groups'));
     return;
   }
-  draw(ctx, v, a, loaded, said);
+  draw(ctx, v, a, loaded, said, carry);
+}
+
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+const keyOf = (el: Control) => el.dataset.carry ?? el.id;
+const stateOf = (el: Control): string | boolean => (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') ? el.checked : el.value);
+function setState(el: Control, v: string | boolean): void {
+  if (typeof v === 'boolean' && el instanceof HTMLInputElement) el.checked = v;
+  else if (typeof v === 'string') el.value = v;
 }
 
 function radio(name: string, value: string, label: string, checked: boolean): HTMLElement {
@@ -86,13 +101,15 @@ function radio(name: string, value: string, label: string, checked: boolean): HT
   return h('div', { class: 'check' }, h('input', { type: 'radio', id, name, value, checked }), h('label', { for: id }, label));
 }
 
-function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string): void {
+function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Carry): void {
   const { group, season, puzzles, counts } = data;
   const now = ctx.now();
   const library = puzzles.filter((p) => p.kind === 'library');
   const first = puzzles[0];
+  // The group's zone under its current name (AC-60): shown and compared so, never rewritten only by being shown.
+  const groupZone = currentZoneName(group.tz);
   const initial = {
-    tz: group.tz,
+    tz: groupZone,
     first: first ? localText(validZone(group.tz) ? group.tz : 'UTC', first.open_at) : defaultFirstOpen(group.tz, now),
     cadence: (season.cadence === 'weekly' ? 'weekly' : 'daily') as Cadence,
     window: first ? Math.max(1, Math.round((Date.parse(first.close_at) - Date.parse(first.open_at)) / HOUR)) : defaultWindow(season.cadence === 'weekly' ? 'weekly' : 'daily'),
@@ -104,8 +121,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string): void {
   const cadence = h('fieldset', { id: 'setup-cadence' }, h('legend', {}, 'How often a puzzle opens'), radio('setup-cadence', 'daily', 'Daily', initial.cadence === 'daily'), radio('setup-cadence', 'weekly', 'Weekly', initial.cadence === 'weekly'));
   const firstOpen = h('input', { id: 'setup-first', type: 'datetime-local', value: initial.first, 'aria-describedby': 'setup-zone-hint' });
   const zone = h('select', { id: 'setup-zone', 'aria-describedby': 'setup-zone-hint' });
-  const zones = ctx.zones();
-  for (const z of zones.includes(group.tz) ? zones : [group.tz, ...zones]) zone.append(h('option', { value: z, selected: z === group.tz }, z));
+  const zones = [...new Set(ctx.zones().map(currentZoneName))];
+  for (const z of zones.includes(groupZone) ? zones : [groupZone, ...zones]) zone.append(h('option', { value: z, selected: z === groupZone }, z));
   const zoneHint = h('p', { id: 'setup-zone-hint', class: 'hint' });
   const windowHours = h('input', { id: 'setup-window', type: 'number', min: limits.windowHoursMin, max: limits.windowHoursMax, step: 1, value: initial.window, inputmode: 'numeric' });
   const picks = h('fieldset', { id: 'setup-puzzles' }, h('legend', {}, 'Puzzles from the library, in this order'));
@@ -134,10 +151,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string): void {
       return;
     }
     const at = localToIso(tz, firstOpen.value);
-    zoneHint.textContent = `${tz}, ${offsetLabel(tz, at ? Date.parse(at) : now)}`;
+    zoneHint.textContent = `${currentZoneName(tz)}, ${offsetLabel(tz, at ? Date.parse(at) : now)}`;
   };
-  label();
-  hint();
   policy.addEventListener('change', label);
   zone.addEventListener('change', hint);
   firstOpen.addEventListener('input', hint);
@@ -218,7 +233,6 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string): void {
           if (isRefusal(s)) return void (ctx.live(v) && fail(messageFor(s.code)));
           if (s.claimed > 0) return void (ctx.live(v) && fail(`${title}: ${CODE_MESSAGES.already_claimed}`));
         }
-        if (tz !== group.tz || keep !== group.retention_days) await a.updateGroup(group.id, { tz, retention_days: keep });
         await a.updateSeason(season.id, { name: cleanSeason, cadence: c, ai_policy: ai, ai_note: noteText === '' ? null : noteText, show_times: showTimes.checked });
         for (const id of [...plan.replace.map((r) => r.id), ...plan.remove]) {
           const r = await a.resetPool(id);
@@ -239,6 +253,10 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string): void {
             return { season_id: season.id, position: r.position, kind: 'library' as const, puzzle_key: r.key, title: p?.title ?? r.key, stages: p?.stages.length ?? 2, ...slots[r.position - 1] };
           }),
         );
+        // The zone last (review R2.1-1): the instants are what players get, and a zone saved without them would make
+        // the form read the old instants in the new zone after a reload.
+        // Written only when it changed, and then under its current name (AC-60 (d)); the select offers only those.
+        if (tz !== groupZone || keep !== group.retention_days) await a.updateGroup(group.id, tz !== groupZone ? { tz: currentZoneName(tz), retention_days: keep } : { retention_days: keep });
         if (!ctx.live(v)) return;
         // AC-22: every library puzzle of the season gets up to max_players inputs.
         status.textContent = TEXT.preparing;
@@ -246,7 +264,9 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string): void {
         const made = await topUp(a, now.filter((p) => p.kind === 'library').map((p) => p.id), group.max_players, () => pg === ctx.personGen(), ctx.random);
         if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, made.failed ? `${TEXT.saved} ${TEXT.retryFailed}` : TEXT.saved);
       } catch (err) {
-        if (ctx.live(v)) fail(errorSentence(err));
+        // Drawn again from the database, with what the organiser typed, so the next save plans from what is stored
+        // (review R2.1-1).
+        if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, errorSentence(err), dirty());
       }
     })();
   });
@@ -256,8 +276,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string): void {
   if (puzzles.length === 0) times.append(h('p', {}, TEXT.noPuzzlesYet));
   const tzShown = validZone(group.tz) ? group.tz : 'UTC';
   for (const p of puzzles) {
-    const open = h('input', { id: `times-open-${p.position}`, type: 'datetime-local', value: localText(tzShown, p.open_at) });
-    const close = h('input', { id: `times-close-${p.position}`, type: 'datetime-local', value: localText(tzShown, p.close_at) });
+    const open = h('input', { id: `times-open-${p.position}`, 'data-carry': `open-${p.id}`, type: 'datetime-local', value: localText(tzShown, p.open_at) });
+    const close = h('input', { id: `times-close-${p.position}`, 'data-carry': `close-${p.id}`, type: 'datetime-local', value: localText(tzShown, p.close_at) });
     const rowStatus = h('p', { id: `times-status-${p.position}`, role: 'status', 'aria-live': 'polite' });
     const button = h('button', { type: 'button' }, `Save times for ${p.title}`);
     button.addEventListener('click', () => {
@@ -271,7 +291,11 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string): void {
       void (async () => {
         try {
           await a.updatePuzzle(p.id, { open_at: o, close_at: cl });
-          if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, `${p.title}: ${TEXT.timesSaved}`);
+          // The rest of what the organiser typed stays (review R2.1-3); this puzzle's times are now the stored ones.
+          const keepTyped = dirty();
+          delete keepTyped[`open-${p.id}`];
+          delete keepTyped[`close-${p.id}`];
+          if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, `${p.title}: ${TEXT.timesSaved}`, keepTyped);
         } catch (err) {
           if (!ctx.live(v)) return;
           rowStatus.textContent = errorSentence(err);
@@ -285,9 +309,9 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string): void {
         { class: 'puzzle-times' },
         h('legend', {}, `${p.position}. ${p.title}`),
         h('p', { class: 'when' }, puzzleStateText(p, group.tz, now)),
-        h('label', { for: open.id }, `Opens (${tzShown})`),
+        h('label', { for: open.id }, `Opens (${currentZoneName(tzShown)})`),
         open,
-        h('label', { for: close.id }, `Closes (${tzShown})`),
+        h('label', { for: close.id }, `Closes (${currentZoneName(tzShown)})`),
         close,
         button,
         rowStatus,
@@ -312,7 +336,9 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string): void {
       try {
         if (n !== group.max_players) await a.updateGroup(group.id, { max_players: n });
         const made = await topUp(a, library.map((p) => p.id), n, () => pg === ctx.personGen(), ctx.random);
-        if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, made.failed ? TEXT.retryFailed : '');
+        const keepTyped = dirty();
+        delete keepTyped['setup-max-players'];
+        if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, made.failed ? TEXT.retryFailed : '', keepTyped);
       } catch (err) {
         if (!ctx.live(v)) return;
         moreStatus.textContent = errorSentence(err);
@@ -331,6 +357,18 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string): void {
     more,
     moreStatus,
   );
+
+  // What the page drew from the database, then what the organiser had typed and not saved (R2.1-1, R2.1-3).
+  const controls = [form, times, inputs].flatMap((box) => [...box.querySelectorAll<Control>('input, select, textarea')]);
+  const drawn = new Map(controls.map((el) => [keyOf(el), stateOf(el)]));
+  for (const el of controls) if (Object.prototype.hasOwnProperty.call(carry, keyOf(el))) setState(el, carry[keyOf(el)]);
+  function dirty(): Carry {
+    const out: Carry = {};
+    for (const el of controls) if (stateOf(el) !== drawn.get(keyOf(el))) out[keyOf(el)] = stateOf(el);
+    return out;
+  }
+  label();
+  hint();
 
   ctx.show(
     h('h2', {}, `Set up ${season.name}`),

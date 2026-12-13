@@ -3,7 +3,10 @@
  * runtime's Unicode properties, every code point from U+0080 to U+10FFFF walked; and the classes in 0001 against the
  * same ranges, so join_group, create_group and the three name checks read text exactly as the page does.
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cleanNickname, nicknameChar } from '../src/core/nickname';
 import { cleanName, inRanges, isBlank, trimWhiteSpace } from '../src/core/text';
@@ -162,5 +165,18 @@ describe('the helpers take any length and the generator writes only when run (re
     expect(Object.keys(mod)).toEqual([]);
     expect(fs.statSync(file).mtimeMs).toBe(before);
     expect(fs.readFileSync(file, 'utf8')).toBe(text);
+  });
+
+  it('run by node from a folder whose path has a space and a non-ASCII letter, the script still runs (R1.F1-5, reopened)', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tps scripts é '));
+    try {
+      const copy = path.join(dir, 'unicode-ranges.mjs');
+      fs.copyFileSync(new URL('../scripts/unicode-ranges.mjs', import.meta.url), copy);
+      const out = execFileSync(process.execPath, [copy, '--sql'], { encoding: 'utf8' });
+      expect(out).toMatch(/^WHITE_SPACE: /m);
+      expect(out).toMatch(/^NICKNAME_LETTERS: /m);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

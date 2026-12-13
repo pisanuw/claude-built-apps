@@ -5,7 +5,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
-import { dataClient, SessionBox } from '../src/lib/data-client';
+import { dataClient, expiresAt, freshToken, SessionBox } from '../src/lib/data-client';
 import { APP_SCHEMA } from '../src/lib/supabase';
 
 const ENV = { url: 'https://auth.hintwise.org', anonKey: 'anon-key' };
@@ -56,5 +56,52 @@ describe('the data client of one person (R1.F1-1)', () => {
     expect(box.tokenFor('ann')).toBeNull();
     box.set('ann', null);
     expect(box.tokenFor('ann')).toBeNull();
+  });
+});
+
+describe('an expired token is refreshed before it is sent (R1.F1-1, reopened)', () => {
+  const tokenWith = (exp: number, sub = 'ann') => `${btoa('{"alg":"HS256"}')}.${btoa(JSON.stringify({ sub, exp })).replace(/=+$/, '')}.sig`;
+  const source = (session: { access_token: string; user: { id: string } } | null, calls: string[] = []) => ({
+    auth: {
+      getSession: async () => {
+        calls.push('getSession');
+        return { data: { session } };
+      },
+    },
+  });
+  const NOW = 1_800_000_000_000;
+
+  it("an expired token in the box: the template client's refreshed session is used, and kept in the box", async () => {
+    const box = new SessionBox();
+    const expired = tokenWith(NOW / 1000 - 3600);
+    const fresh = tokenWith(NOW / 1000 + 3600);
+    box.set('ann', expired);
+    const calls: string[] = [];
+    expect(await freshToken(box, 'ann', source({ access_token: fresh, user: { id: 'ann' } }, calls), () => NOW)).toBe(fresh);
+    expect(calls).toEqual(['getSession']);
+    expect(box.tokenFor('ann')).toBe(fresh);
+    // Through the data client: the request carries the fresh token.
+    box.set('ann', expired);
+    const { seen, fetchImpl } = recorder();
+    await dataClient(ENV, () => freshToken(box, 'ann', source({ access_token: fresh, user: { id: 'ann' } }), () => NOW), fetchImpl).from('groups').select('id');
+    expect(seen).toEqual([`Bearer ${fresh}`]);
+  });
+
+  it('nearest cases: a token with time left is sent without asking; a refreshed session of another person is not used; a failure keeps the box', async () => {
+    const box = new SessionBox();
+    const good = tokenWith(NOW / 1000 + 3600);
+    box.set('ann', good);
+    const calls: string[] = [];
+    expect(await freshToken(box, 'ann', source(null, calls), () => NOW)).toBe(good);
+    expect(calls).toEqual([]);
+    const soon = tokenWith(NOW / 1000 + 30);
+    box.set('ann', soon);
+    expect(await freshToken(box, 'ann', source({ access_token: tokenWith(NOW / 1000 + 3600, 'bob'), user: { id: 'bob' } }), () => NOW)).toBe(soon);
+    expect(await freshToken(box, 'ann', { auth: { getSession: () => Promise.reject(new Error('down')) } }, () => NOW)).toBe(soon);
+    // The case the first fix was for: the storage holds nobody yet, the box holds the callback's token.
+    box.set('bob', 'not-a-jwt');
+    expect(await freshToken(box, 'bob', source(null), () => NOW)).toBe('not-a-jwt');
+    expect(expiresAt('x.!!!.y')).toBeNull();
+    expect(expiresAt(tokenWith(10))).toBe(10_000);
   });
 });

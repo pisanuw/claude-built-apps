@@ -23,8 +23,8 @@ test.beforeAll(async () => {
   rest = await PgRest.start();
 });
 
-async function open(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext();
+async function open(browser: Browser, timezoneId?: string): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext(timezoneId ? { timezoneId } : {});
   await serveAuth(context, rest, people, { next: null });
   return { context, page: await context.newPage() };
 }
@@ -142,4 +142,69 @@ test('AC-21 to AC-27: a season of three puzzles on the calendar, the policy ever
   expect(await noSideScroll(a.page)).toBe(true);
   await a.context.close();
   await b.context.close();
+});
+
+test("AC-60 (f): with the device's zone set to Asia/Kolkata, Chromium's old name is offered and stored as Asia/Kolkata, and the setup page's select holds it", async ({ browser }) => {
+  const olive = newPerson('Olive');
+  const o = await open(browser, 'Asia/Kolkata');
+  await o.page.goto('/');
+  await signInByStorage(o.page, olive);
+  await expect(main(o.page)).toContainText('You have no groups yet.');
+  await expect(o.page.getByLabel('Time zone', { exact: true })).toHaveValue('Asia/Kolkata');
+  const offered = await o.page.locator('#make-zone option').evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value));
+  expect(offered).not.toContain('Asia/Calcutta');
+  await o.page.getByLabel('Group name', { exact: true }).fill('Kolkata club');
+  await o.page.getByLabel('I am 13 or older and I run this group', { exact: true }).check();
+  await o.page.getByRole('button', { name: 'Make the group', exact: true }).click();
+  await expect(o.page.locator('#join-code-value')).toHaveText(/^[A-Z2-9]{8}$/, { timeout: 30_000 });
+  await main(o.page).getByRole('link', { name: 'Set up Warm-up', exact: true }).click();
+  await expect(o.page.locator('#setup-zone')).toHaveValue('Asia/Kolkata');
+  await expect(o.page.locator('#setup-zone-hint')).toHaveText('Asia/Kolkata, UTC+5:30');
+  const [g] = (await rest.db.query<{ tz: string }>(`select tz from ${SCHEMA}.groups where name = 'Kolkata club'`)).rows;
+  expect(g.tz).toBe('Asia/Kolkata');
+  await o.context.close();
+});
+
+test('AC-23 and AC-25: a device clock 15 minutes slow gets the closed view of a puzzle the database closed, and one 15 minutes fast keeps the answer box of a puzzle the database keeps open', async ({ browser }) => {
+  const ann = newPerson('Ana');
+  const ben = newPerson('Bo');
+  const a = await open(browser);
+  await a.page.goto('/');
+  await signInByStorage(a.page, ann);
+  await expect(main(a.page)).toContainText('You have no groups yet.');
+  await a.page.getByLabel('Group name', { exact: true }).fill('Clock club');
+  await a.page.getByLabel('I am 13 or older and I run this group', { exact: true }).check();
+  await a.page.getByRole('button', { name: 'Make the group', exact: true }).click();
+  await expect(a.page.locator('#join-code-value')).toHaveText(/^[A-Z2-9]{8}$/, { timeout: 30_000 });
+  const code = (await a.page.locator('#join-code-value').textContent()) ?? '';
+  const b = await open(browser);
+  await b.page.goto('/');
+  await signInByStorage(b.page, ben);
+  await b.page.goto(`/#/join/${code}`);
+  await b.page.getByLabel('Nickname', { exact: true }).fill('Bo');
+  await b.page.getByLabel('I am 13 or older', { exact: true }).check();
+  await b.page.getByRole('button', { name: 'Join the group', exact: true }).click();
+  await main(b.page).getByRole('link', { name: 'Lantern Row', exact: true }).click();
+  await expect(b.page.locator('#puzzle-input')).toBeVisible();
+  const where = `season_id in (select s.id from ${SCHEMA}.seasons s join ${SCHEMA}.groups g on g.id = s.group_id where g.name = 'Clock club')`;
+  // Fast: the database keeps it open 10 more minutes.
+  await rest.db.query(`update ${SCHEMA}.season_puzzles set open_at = now() - interval '1 day', close_at = now() + interval '10 minutes' where ${where}`);
+  await b.page.clock.install({ time: Date.now() + 15 * 60_000 });
+  await b.page.reload();
+  await expect(b.page.locator('#puzzle-input')).toBeVisible();
+  await expect(b.page.locator('#answer')).toBeVisible();
+  await expect(main(b.page)).not.toContainText('This puzzle has closed.');
+  // Slow: the database closed it 5 minutes ago.
+  await rest.db.query(`update ${SCHEMA}.season_puzzles set close_at = now() - interval '5 minutes' where ${where}`);
+  const slow = await open(browser);
+  await slow.page.clock.install({ time: Date.now() - 15 * 60_000 });
+  await slow.page.goto('/');
+  await signInByStorage(slow.page, ben);
+  await slow.page.goto(b.page.url());
+  await expect(main(slow.page)).toContainText('This puzzle has closed.');
+  await expect(slow.page.locator('#puzzle-input')).toBeVisible();
+  await expect(slow.page.locator('#answer')).toHaveCount(0);
+  await a.context.close();
+  await b.context.close();
+  await slow.context.close();
 });

@@ -7,8 +7,8 @@ import './lib/hw-theme.js';
 import './styles.css';
 import { mountSignIn, onAuth } from './lib/auth';
 import { SupabaseApi } from './lib/api';
-import { dataClient, SessionBox } from './lib/data-client';
-import { supabaseEnv } from './lib/supabase';
+import { dataClient, freshToken, SessionBox, type SessionSource } from './lib/data-client';
+import { getSupabase, supabaseEnv } from './lib/supabase';
 import { mountApp } from './ui/app';
 
 const root = document.getElementById('app');
@@ -36,7 +36,7 @@ mountApp(root, {
     : (cb) => cb(null),
   // Row level security keeps every call to what the signed-in person may see: the client carries their token, from
   // the callback's session, and never another person's.
-  apiFor: (p) => new SupabaseApi(dataClient(env as NonNullable<typeof env>, () => sessions.tokenFor(p.id))),
+  apiFor: (p) => new SupabaseApi(dataClient(env as NonNullable<typeof env>, () => freshToken(sessions, p.id, getSupabase() as unknown as SessionSource))),
   mountSignIn: live ? (el) => void mountSignIn(el) : null,
   storage: tabStore,
 });

@@ -2,15 +2,53 @@
  * Times in the group's zone (SPEC section 4; S2-1's last point): a zone the browser's Intl does not know is shown in
  * UTC with the stored name beside it, never a RangeError.
  */
+/**
+ * Old IANA names some browsers list or answer as the device's zone, and their current names (SPEC AC-60, CR-2). A
+ * fixed constant, never computed from the browser: Chromium's ICU lists the CLDR names ("Europe/Kiev", "Asia/Calcutta"),
+ * other browsers the current ones. Every browser's Intl accepts both, and both name the same zone, so a stored old
+ * name keeps working and is shown under its current name (D-47).
+ */
+export const zoneAliases: Readonly<Record<string, string>> = {
+  'Africa/Asmera': 'Africa/Asmara',
+  'America/Buenos_Aires': 'America/Argentina/Buenos_Aires',
+  'America/Catamarca': 'America/Argentina/Catamarca',
+  'America/Coral_Harbour': 'America/Atikokan',
+  'America/Cordoba': 'America/Argentina/Cordoba',
+  'America/Godthab': 'America/Nuuk',
+  'America/Indianapolis': 'America/Indiana/Indianapolis',
+  'America/Jujuy': 'America/Argentina/Jujuy',
+  'America/Louisville': 'America/Kentucky/Louisville',
+  'America/Mendoza': 'America/Argentina/Mendoza',
+  'Asia/Calcutta': 'Asia/Kolkata',
+  'Asia/Katmandu': 'Asia/Kathmandu',
+  'Asia/Rangoon': 'Asia/Yangon',
+  'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+  'Atlantic/Faeroe': 'Atlantic/Faroe',
+  'Europe/Kiev': 'Europe/Kyiv',
+  'Europe/Uzhgorod': 'Europe/Kyiv',
+  'Europe/Zaporozhye': 'Europe/Kyiv',
+  'Pacific/Enderbury': 'Pacific/Kanton',
+  'Pacific/Ponape': 'Pacific/Pohnpei',
+  'Pacific/Truk': 'Pacific/Chuuk',
+};
+
+/** The current IANA name of a zone: the mapped name for an old one, any other name unchanged (AC-60). */
+export function currentZoneName(name: string): string {
+  return Object.prototype.hasOwnProperty.call(zoneAliases, name) ? zoneAliases[name] : name;
+}
+
+/** Every zone the browser lists, once each, under its current name, with UTC (AC-6, AC-60). */
 export function zoneList(): string[] {
   const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] };
   const list = typeof intl.supportedValuesOf === 'function' ? intl.supportedValuesOf('timeZone') : [];
-  return list.includes('UTC') ? list : [...list, 'UTC'];
+  const out = [...new Set(list.map(currentZoneName))];
+  return out.includes('UTC') ? out : [...out, 'UTC'];
 }
 
+/** The device's zone under its current name (AC-60: Chromium answers "Europe/Kiev" on a device set to Kyiv). */
 export function browserZone(): string {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    return currentZoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   } catch {
     return 'UTC';
   }
@@ -31,7 +69,8 @@ export function formatInZone(iso: string, tz: string): string {
   const f = new Intl.DateTimeFormat('en-GB', { timeZone: known ? tz : 'UTC', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const parts = Object.fromEntries(f.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
   const text = `${parts.weekday} ${parts.day} ${parts.month}, ${parts.hour}:${parts.minute}`;
-  return known ? `${text} (${tz})` : `${text} (UTC; the group's zone ${tz} is not known to this browser)`;
+  const shown = currentZoneName(tz);
+  return known ? `${text} (${shown})` : `${text} (UTC; the group's zone ${shown} is not known to this browser)`;
 }
 
 /** "Tue 15 Dec" in the zone (UTC when the zone is unknown here). */

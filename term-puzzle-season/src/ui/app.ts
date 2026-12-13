@@ -21,7 +21,7 @@ import { cleanName } from '../core/text';
 import { preparePool } from '../core/pool';
 import { opensOnSentence, playersSentence, retentionSentence, solvedOnSentence } from '../core/messages';
 import { policySentence } from '../core/policy';
-import { browserZone, formatInZone, phaseOf, puzzleStateText, seasonStateText, zoneList } from '../core/zones';
+import { browserZone, currentZoneName, formatDateInZone, formatInZone, phaseOf, puzzleStateText, seasonStateText, zoneList } from '../core/zones';
 import { puzzleByKey } from '../engine';
 import { ApiError, type Api, type GroupRow, type Refusal, type SeasonPuzzleRow, type SeasonRow, type SolveRow } from '../lib/api';
 import type { Ctx } from './context';
@@ -190,8 +190,12 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   let joined: { groupId: string; nickname: string; seasons: { name: string; ai_policy: string | null; ai_note: string | null }[] } | null = null;
   /** A sentence for the group page's next drawing: the outcome of the last "Try again" (review R1.2-4). */
   let groupSaid: { groupId: string; text: string } | null = null;
-  /** Season puzzles the database has called closed in this view, whatever the page's clock says (AC-25). */
-  const closedByDb = new Set<string>();
+  /**
+   * What the database said of each season puzzle in this view: open or closed (AC-23, AC-25; D-35 as amended). For a
+   * player who holds an input it decides the view, whatever the device's clock says; the clock is used only where the
+   * database has said nothing (a one-stage puzzle not yet answered).
+   */
+  const dbPhase = new Map<string, 'open' | 'closed'>();
 
   function render(): void {
     viewGen += 1;
@@ -255,8 +259,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   function makeForm(v: number, a: Api): HTMLElement {
     const name = h('input', { id: 'make-name', type: 'text', maxlength: limits.groupNameMax, required: true, autocomplete: 'off' });
     const zone = h('select', { id: 'make-zone' });
-    const here = defaultZone();
-    for (const z of zones()) zone.append(h('option', { value: z, selected: z === here }, z));
+    // Every zone once, under its current name (AC-60), whatever names the list or the device gave.
+    const here = currentZoneName(defaultZone());
+    for (const z of [...new Set(zones().map(currentZoneName))]) zone.append(h('option', { value: z, selected: z === here }, z));
     const ok = h('input', { id: 'make-age', type: 'checkbox' });
     const button = h('button', { type: 'submit', class: 'primary' }, 'Make the group');
     const status = h('p', { id: 'make-status', role: 'status', 'aria-live': 'polite' });
@@ -284,7 +289,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
         button.disabled = true;
         status.textContent = TEXT.loading;
         try {
-          const r = await a.createGroup(clean, zone.value, ok.checked);
+          // The zone under its current name (AC-60 (d)), whatever list the select was built from.
+          const r = await a.createGroup(clean, currentZoneName(zone.value), ok.checked);
           if (!live(v)) return;
           if (isRefusal(r)) {
             status.textContent = messageFor(r.code, r.retry_at);
@@ -528,9 +534,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       }
       const tz = loaded.group.tz;
       // A fresh view asks the database again; its "closed" holds only until the page is drawn anew.
-      closedByDb.delete(sp.id);
+      dbPhase.delete(sp.id);
       const assigned = await a.assignInput(sp.id);
       const solves = isRefusal(assigned) ? [] : await a.solvesOf([sp.id]);
+      if (!isRefusal(assigned)) {
+        const said = await askPhase(a, sp, solves);
+        if (said) dbPhase.set(sp.id, said);
+      }
       if (!live(v)) return;
       const back = h('p', {}, h('a', { href: `#/g/${loaded.group.id}/season/${season.id}` }, `Back to ${season.name}`), ' · ', h('a', { href: `#/g/${loaded.group.id}` }, `Back to ${loaded.group.name}`));
       const heading = h('h2', {}, sp.title);
@@ -555,20 +565,55 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       const view = h('div', { class: 'puzzle' });
       // One polite live region for the whole page, kept across redraws, so the stage-2 reveal is spoken (AC-24).
       const result = h('p', { id: 'answer-result', class: 'result', role: 'status', 'aria-live': 'polite' });
-      show(heading, policy, h('p', { class: 'when' }, puzzleState(sp, tz)), view, result, back);
+      const when = h('p', { class: 'when puzzle-when' });
+      show(heading, policy, when, view, result, back);
       drawStage(v, a, sp, tz, view, result, library ? library.stages.map((s) => s.statement) : [], input, solves);
     } catch {
       if (live(v)) show(retry(TEXT.puzzleFailed, render));
     }
   }
 
-  function drawStage(v: number, a: Api, sp: SeasonPuzzleRow, tz: string, view: HTMLElement, result: HTMLElement, statements: string[], input: string, solves: SolveRow[]): void {
+  /**
+   * Asks the database whether a puzzle the player holds an input for is open, writing nothing (D-35 as amended):
+   * `record_answer` checks `closed` before `stage1_first` and `already_solved`, and both of those return before the
+   * wrong-answer limit is counted or an answer is judged (D-12). With stage 1 unsolved, stage 2 is asked (open:
+   * `stage1_first`); with stage 1 solved, stage 1 is asked again (open: `already_solved`). A one-stage puzzle with no
+   * solve has no such question (its stage 2 is `bad_stage`, checked first): null, and the page's clock draws until the
+   * first answer.
+   */
+  async function askPhase(a: Api, sp: SeasonPuzzleRow, solves: SolveRow[]): Promise<'open' | 'closed' | null> {
+    const stage1 = solves.some((s) => s.stage === 1);
+    if (!stage1 && sp.stages < 2) return null;
+    try {
+      const r = await a.recordAnswer(sp.id, stage1 ? 1 : 2, '');
+      if (!isRefusal(r)) return null;
+      if (r.code === 'closed') return 'closed';
+      return r.code === 'stage1_first' || r.code === 'already_solved' ? 'open' : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Open or closed for a player who holds an input: the database's word where it gave one, else the page's clock. */
+  function isClosed(sp: SeasonPuzzleRow): boolean {
+    const said = dbPhase.get(sp.id);
+    return said ? said === 'closed' : phaseOf(sp, now()) === 'closed';
+  }
+
+  function drawStage(v: number, a: Api, sp: SeasonPuzzleRow, tz: string, view: HTMLElement, result: HTMLElement, statements: string[], input: string, solves: SolveRow[], announced = false): void {
     const solved = solves.map((s) => s.stage);
     const stage = solved.includes(1) ? 2 : 1;
     const done = solved.includes(1) && (sp.stages < 2 || solved.includes(2));
-    const closed = closedByDb.has(sp.id) || phaseOf(sp, now()) === 'closed';
+    const closed = isClosed(sp);
+    // The line under the title follows the same decision as the view (acceptance/m2.md, For Builder 1).
+    const when = document.querySelector('main p.puzzle-when');
+    if (when) {
+      const said = dbPhase.get(sp.id);
+      when.textContent = closed ? `Closed ${formatDateInZone(sp.close_at, tz)}` : said === 'open' ? `Open until ${formatInZone(sp.close_at, tz)}` : puzzleState(sp, tz);
+    }
     const nodes: Node[] = [];
-    if (closed) nodes.push(h('p', { class: 'refusal closed' }, TEXT.closedPuzzle));
+    // After a `closed` answer the live region already says it; the view does not say it a second time (review R2.1-4).
+    if (closed && !announced) nodes.push(h('p', { class: 'refusal closed' }, TEXT.closedPuzzle));
     // The statements of the stages this player has reached; a closed puzzle keeps them to read again.
     const shown = closed || done ? statements.slice(0, Math.min(sp.stages, solved.includes(1) ? 2 : 1)) : [statements[stage - 1]];
     shown.forEach((text, i) => {
@@ -619,8 +664,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
             result.textContent = r.code === 'closed' ? TEXT.closedPuzzle : messageFor(r.code, r.retry_at);
             if (r.code === 'closed') {
               // The database's clock decides (AC-25): the page draws the closed puzzle, whatever its own clock says.
-              closedByDb.add(sp.id);
-              drawStage(v, a, sp, tz, view, result, statements, input, solves);
+              dbPhase.set(sp.id, 'closed');
+              drawStage(v, a, sp, tz, view, result, statements, input, solves, true);
               return;
             }
           } else if (r.correct) {
@@ -654,7 +699,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     person = p;
     api = p ? deps.apiFor(p) : null;
     main.replaceChildren();
-    closedByDb.clear();
+    dbPhase.clear();
     if (before) {
       // The last person's code and route are theirs (a group id is in it); a code typed while signed out waits for
       // the sign-in instead.

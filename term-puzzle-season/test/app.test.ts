@@ -39,7 +39,7 @@ const clientFor = (p: Person) =>
 const apiOf = (p: Person): Api => new SupabaseApi(clientFor(p));
 
 /** Holds the named method of an Api until released (a slow network, for the loading and late-reply cases). */
-function held(api: Api, method: keyof Api) {
+function held(api: Api, method: keyof Api, only: (args: unknown[]) => boolean = () => true) {
   let release: () => void = () => undefined;
   const gate = new Promise<void>((r) => (release = r));
   const calls: unknown[][] = [];
@@ -48,6 +48,7 @@ function held(api: Api, method: keyof Api) {
       const v = Reflect.get(target, key, recv) as unknown;
       if (key !== method || typeof v !== 'function') return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
       return async (...args: unknown[]) => {
+        if (!only(args)) return (v as (...a: unknown[]) => unknown).apply(target, args);
         calls.push(args);
         await gate;
         return (v as (...a: unknown[]) => unknown).apply(target, args);
@@ -439,7 +440,8 @@ describe('AC-16: the five states and their words', () => {
     expect(mounted.at(-1)!.downloads).toEqual([['lantern-row-input.txt', shown]]);
     // A held answer: "Checking..." with the button disabled.
     const answers = p01.solve(shown);
-    const slow = held(apiOf(b), 'recordAnswer');
+    // The page's own question to the database on load (an empty answer, D-35) is not held; the player's answer is.
+    const slow = held(apiOf(b), 'recordAnswer', (args) => args[2] !== '');
     mounted.at(-1)!.destroy();
     mount(b, { apiFor: () => slow.api });
     await until(() => !!byId('answer'), 'the answer box');

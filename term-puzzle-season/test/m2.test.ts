@@ -663,3 +663,209 @@ describe('carried findings R1.2-2 and R1.2-4: "Try again" on the group page', ()
     expect(text()).not.toContain(TEXT.retryFailed);
   });
 });
+
+/** An Api whose `method` fails on its nth call: before the request ('before') or after it reached the database ('after'). */
+function flaky(p: Person, method: keyof Api, mode: 'before' | 'after', nth = 1) {
+  let calls = 0;
+  const real = apiOf(p);
+  return new Proxy(real, {
+    get(target, key, recv) {
+      const fn = Reflect.get(target, key, recv) as unknown;
+      if (typeof fn !== 'function') return fn;
+      if (key !== method) return (fn as (...x: unknown[]) => unknown).bind(target);
+      return async (...args: unknown[]) => {
+        calls += 1;
+        if (calls !== nth) return (fn as (...x: unknown[]) => unknown).apply(target, args);
+        if (mode === 'after') await (fn as (...x: unknown[]) => Promise<unknown>).apply(target, args);
+        throw new Error('the answer was lost');
+      };
+    },
+  });
+}
+
+const times = async (seasonId: string) => (await puzzlesOf(seasonId)).map((r) => [r.puzzle_key, r.open_at.toISOString()]);
+
+describe('review R2.1-1: a save that fails part way is finished by saving again', () => {
+  it('P2: a dropped update after the delete; the zone is not saved before the times; the second save puts every puzzle in the new zone', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    // The first save updates Lantern Row's times once; the second save's first update is the one dropped.
+    mount(a, () => flaky(a, 'updatePuzzle', 'before', 2));
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed' });
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    check('setup-puzzle-p03', false);
+    setValue('setup-zone', 'Europe/Madrid');
+    save();
+    await until(() => byId('setup-status')?.textContent === CODE_MESSAGES.network && !!byId('setup-save') && !byId<HTMLButtonElement>('setup-save').disabled, 'the failure');
+    expect((await su<{ tz: string }>(`select tz from ${S}.groups where id = $1`, [g.group_id]))[0].tz).toBe('America/Los_Angeles');
+    // Drawn again from the database, with what was typed.
+    expect(byId<HTMLSelectElement>('setup-zone').value).toBe('Europe/Madrid');
+    expect(byId<HTMLInputElement>('setup-puzzle-p03').checked).toBe(false);
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved again');
+    expect((await su<{ tz: string }>(`select tz from ${S}.groups where id = $1`, [g.group_id]))[0].tz).toBe('Europe/Madrid');
+    expect(await times(g.season_id)).toEqual([
+      ['p01', '2027-03-13T08:00:00.000Z'],
+      ['p02', '2027-03-14T08:00:00.000Z'],
+    ]);
+    for (const r of await puzzlesOf(g.season_id)) expect(await poolCount(r.id)).toBe(100);
+  });
+
+  it('P3: the insert reached the database but its answer was lost; the second save makes the inputs instead of meeting the unique key', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a, () => flaky(a, 'insertPuzzles', 'after'));
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed' });
+    save();
+    await until(() => byId('setup-status')?.textContent === CODE_MESSAGES.network && !byId<HTMLButtonElement>('setup-save').disabled, 'the failure');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    expect((await puzzlesOf(g.season_id)).map((r) => r.puzzle_key)).toEqual(['p01', 'p02', 'p03']);
+    for (const r of await puzzlesOf(g.season_id)) expect(await poolCount(r.id)).toBe(100);
+  });
+
+  it("the group's update reached the database but its answer was lost: the second save completes it and the times are the new zone's", async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a, () => flaky(a, 'updateGroup', 'after'));
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01'] });
+    setValue('setup-zone', 'Europe/Madrid');
+    save();
+    await until(() => byId('setup-status')?.textContent === CODE_MESSAGES.network && !byId<HTMLButtonElement>('setup-save').disabled, 'the failure');
+    expect(byId<HTMLSelectElement>('setup-zone').value).toBe('Europe/Madrid');
+    expect(byId<HTMLInputElement>('setup-first').value).toBe('2027-03-13T09:00');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    expect(await times(g.season_id)).toEqual([['p01', '2027-03-13T08:00:00.000Z']]);
+    expect(await poolCount(g.season_puzzle_id)).toBe(100);
+  });
+});
+
+describe('review R2.1-3: a row-level action keeps what the organiser typed in the season form', () => {
+  it('"Save times" and "Make more inputs" keep a chosen policy, a note, a ticked puzzle and another puzzle\'s typed times', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02'] });
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
+    check('setup-ai-not_allowed');
+    byId<HTMLTextAreaElement>('setup-ai-note').value = 'Paper first.';
+    check('setup-puzzle-p03');
+    setValue('times-open-2', '2027-03-20T10:00');
+    setValue('times-open-1', '2027-03-13T10:00');
+    buttonNamed('Save times for Lantern Row')!.click();
+    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${TEXT.timesSaved}`, 'times saved');
+    expect(byId<HTMLInputElement>('setup-ai-not_allowed').checked).toBe(true);
+    expect(byId<HTMLTextAreaElement>('setup-ai-note').value).toBe('Paper first.');
+    expect(byId<HTMLInputElement>('setup-puzzle-p03').checked).toBe(true);
+    expect(byId<HTMLInputElement>('times-open-2').value).toBe('2027-03-20T10:00');
+    expect(byId<HTMLInputElement>('times-open-1').value).toBe('2027-03-13T10:00');
+    setValue('setup-max-players', '110');
+    buttonNamed('Make more inputs')!.click();
+    await until(() => byId('inputs-ready')?.textContent === 'Inputs ready: 110 for each puzzle', 'more inputs');
+    expect(byId<HTMLInputElement>('setup-ai-not_allowed').checked).toBe(true);
+    expect(byId<HTMLTextAreaElement>('setup-ai-note').value).toBe('Paper first.');
+    expect(byId<HTMLInputElement>('setup-max-players').value).toBe('110');
+    // Nothing typed was saved by those two actions.
+    expect((await su<{ ai_policy: string }>(`select ai_policy from ${S}.seasons where id = $1`, [g.season_id]))[0].ai_policy).toBe('allowed');
+  });
+});
+
+describe('AC-23 and AC-25 (acceptance/m2.md, REJECT): the database, not the device clock, decides open or closed for a player who holds an input', () => {
+  const MIN = 60_000;
+  async function holding(solved: number[] = []) {
+    const a = await person();
+    const b = await person();
+    const g = await groupOf(a);
+    await topUp(apiOf(a), [g.season_puzzle_id], 3, () => true);
+    const join = await apiOf(b).joinGroup(g.join_code, 'Bea', true);
+    if (!join.ok) throw new Error('join');
+    await apiOf(b).assignInput(g.season_puzzle_id);
+    for (const stage of solved) await su(`insert into ${S}.solves (season_puzzle_id, member_id, user_id, stage) values ($1, $2, $3, $4)`, [g.season_puzzle_id, join.member_id, b.id, stage]);
+    return { b, g };
+  }
+  const openPuzzle = async (g: { group_id: string; season_id: string }) => {
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/1`;
+    await until(() => !!byId('puzzle-input'), 'the puzzle with its input');
+  };
+  const closedCount = () => (text().match(/This puzzle has closed\./g) ?? []).length;
+
+  for (const [label, skew] of [
+    ['15 minutes fast', 15 * MIN],
+    ['a day fast', 24 * 60 * MIN],
+  ] as const) {
+    it(`device ${label}, the database open for 10 more minutes: the answer box is there and the answer is judged`, async () => {
+      const { b, g } = await holding();
+      await su(`update ${S}.season_puzzles set open_at = now() - interval '1 day', close_at = now() + interval '10 minutes' where id = $1`, [g.season_puzzle_id]);
+      mount(b);
+      clock = Date.now() + skew;
+      await openPuzzle(g);
+      expect(byId('answer')).not.toBeNull();
+      expect(closedCount()).toBe(0);
+      expect(document.querySelector('main p.puzzle-when')?.textContent).toMatch(/^Open until /);
+      const answer = puzzleByKey('p01')!.solve(byId<HTMLTextAreaElement>('puzzle-input').value)[0];
+      byId<HTMLInputElement>('answer').value = answer;
+      byId<HTMLFormElement>('answer').form!.requestSubmit();
+      await until(() => byId('answer-result').textContent === TEXT.stage2Open, 'judged');
+    });
+  }
+
+  it('device 15 minutes fast with stage 1 solved: the stage-2 box; with both solved: the done view, not the closed one', async () => {
+    const one = await holding([1]);
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '1 day', close_at = now() + interval '10 minutes' where id = $1`, [one.g.season_puzzle_id]);
+    mount(one.b);
+    clock = Date.now() + 15 * MIN;
+    await openPuzzle(one.g);
+    expect(document.querySelector('label[for="answer"]')?.textContent).toBe('Your answer for stage 2');
+    const both = await holding([1, 2]);
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '1 day', close_at = now() + interval '10 minutes' where id = $1`, [both.g.season_puzzle_id]);
+    mount(both.b);
+    clock = Date.now() + 15 * MIN;
+    await openPuzzle(both.g);
+    expect(text()).toContain(TEXT.bothDone);
+    expect(closedCount()).toBe(0);
+  });
+
+  for (const solved of [[], [1], [1, 2]]) {
+    it(`device 15 minutes slow, the database closed 5 minutes ago, stages solved [${solved.join(', ')}]: the closed view on opening, and no answer box`, async () => {
+      const { b, g } = await holding(solved);
+      await su(`update ${S}.season_puzzles set open_at = now() - interval '1 day', close_at = now() - interval '5 minutes' where id = $1`, [g.season_puzzle_id]);
+      mount(b);
+      clock = Date.now() - 15 * MIN;
+      await openPuzzle(g);
+      expect(closedCount()).toBe(1);
+      expect(byId('answer')).toBeNull();
+      expect(document.querySelector('main p.puzzle-when')?.textContent).toMatch(/^Closed /);
+      expect(text()).toContain(solved.length === 0 ? TEXT.notSolved : 'Stage 1 solved on ');
+      // The question asked on loading wrote nothing.
+      expect(Number((await su<{ n: string }>(`select count(*) as n from ${S}.attempts where season_puzzle_id = $1`, [g.season_puzzle_id]))[0].n)).toBe(0);
+    });
+  }
+
+  it('the question asked on loading counts toward no wait: five loads, then a wrong answer is judged', async () => {
+    const { b, g } = await holding();
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '1 day', close_at = now() + interval '1 day' where id = $1`, [g.season_puzzle_id]);
+    for (let i = 0; i < 6; i++) expect(await apiOf(b).recordAnswer(g.season_puzzle_id, 2, '')).toEqual({ ok: false, code: 'stage1_first' });
+    expect(await apiOf(b).recordAnswer(g.season_puzzle_id, 1, 'nope')).toEqual({ ok: true, correct: false });
+  });
+
+  it('R2.1-4: after an answer the database refuses as closed, "This puzzle has closed." is said once', async () => {
+    const { b, g } = await holding();
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '1 day', close_at = now() + interval '1 day' where id = $1`, [g.season_puzzle_id]);
+    mount(b);
+    await openPuzzle(g);
+    await su(`update ${S}.season_puzzles set close_at = now() - interval '1 minute' where id = $1`, [g.season_puzzle_id]);
+    byId<HTMLInputElement>('answer').value = '1';
+    byId<HTMLFormElement>('answer').form!.requestSubmit();
+    await until(() => byId('answer') === null, 'the closed view');
+    expect(byId('answer-result').textContent).toBe(TEXT.closedPuzzle);
+    expect(closedCount()).toBe(1);
+    expect(document.querySelector('main p.puzzle-when')?.textContent).toMatch(/^Closed /);
+  });
+});
