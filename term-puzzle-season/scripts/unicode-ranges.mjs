@@ -34,9 +34,13 @@ const lists = {
 
 const hex = (n) => `0x${n.toString(16)}`;
 const esc = (cp) => (cp <= 0xffff ? `\\u${cp.toString(16).toUpperCase().padStart(4, '0')}` : `\\U${cp.toString(16).toUpperCase().padStart(8, '0')}`);
-export const sqlClass = (list) => list.map(([a, b]) => (a === b ? esc(a) : `${esc(a)}-${esc(b)}`)).join('');
+const sqlClass = (list) => list.map(([a, b]) => (a === b ? esc(a) : `${esc(a)}-${esc(b)}`)).join('');
 
-if (process.argv.includes('--sql')) {
+// Writes only when run as a script, never when imported (review R1.F1-5).
+const isMain = process.argv[1] !== undefined && new URL(import.meta.url).pathname === fs.realpathSync(process.argv[1]);
+if (!isMain) {
+  // imported: nothing is written
+} else if (process.argv.includes('--sql')) {
   for (const [k, v] of Object.entries(lists)) console.log(`${k}: ${sqlClass(v)}`);
 } else {
   const body = Object.entries(lists)

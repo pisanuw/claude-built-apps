@@ -13,10 +13,49 @@ const nick = /^[\p{L}\p{M}\p{Nd}]$/u;
 const di = /^\p{Default_Ignorable_Code_Point}$/u;
 const ws = /^\p{White_Space}$/u;
 const mark = /^\p{M}$/u;
-const SAME_VERSION = process.versions.unicode === UNICODE_VERSION;
+const unassigned = /^\p{Cn}$/u;
+
+/** Compares two Unicode versions such as "15.1" and "17.0": negative when a is older. */
+function compareVersions(a: string, b: string): number {
+  const [x, y] = [a, b].map((v) => v.split('.').map(Number));
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+}
+
+/**
+ * Whether the generated list (`got`) agrees with the runtime's property (`want`) for one code point (review R1.F1-3).
+ * On the same Unicode they must be equal. On a newer runtime, letters assigned since may be missing from the list,
+ * never extra. On an older runtime, the code points it has not assigned yet (`\p{Cn}` there) are skipped, and every
+ * other one must agree.
+ */
+function agrees(runtime: string, generated: string, got: boolean, want: boolean, c: string): boolean {
+  const cmp = compareVersions(runtime, generated);
+  if (cmp === 0) return got === want;
+  if (cmp > 0) return !(got && !want);
+  return unassigned.test(c) || got === want;
+}
+const RUNTIME = process.versions.unicode ?? UNICODE_VERSION;
 const each = (fn: (cp: number, c: string) => void) => {
   for (let cp = 0x80; cp <= 0x10ffff; cp++) if (cp < 0xd800 || cp > 0xdfff) fn(cp, String.fromCodePoint(cp));
 };
+
+describe('the comparison tolerates another Unicode version (review R1.F1-3)', () => {
+  it('orders versions and applies the rule for the same, a newer and an older runtime', () => {
+    expect(compareVersions('15.1', '17.0')).toBeLessThan(0);
+    expect(compareVersions('17.0', '17.0')).toBe(0);
+    expect(compareVersions('17.1', '17.0')).toBeGreaterThan(0);
+    expect(compareVersions('17', '17.0')).toBe(0);
+    const letter = 'a';
+    const unassignedHere = String.fromCodePoint(0xfffe); // a noncharacter is Cn on every version
+    expect(agrees('17.0', '17.0', true, false, letter)).toBe(false);
+    expect(agrees('17.0', '17.0', false, true, letter)).toBe(false);
+    expect(agrees('18.0', '17.0', false, true, letter)).toBe(true); // a letter assigned since: missing, allowed
+    expect(agrees('18.0', '17.0', true, false, letter)).toBe(false); // extra: never
+    expect(agrees('15.1', '17.0', true, false, unassignedHere)).toBe(true); // not assigned on the older runtime: skipped
+    expect(agrees('15.1', '17.0', true, false, letter)).toBe(false);
+    expect(agrees('15.1', '17.0', false, true, letter)).toBe(false);
+  });
+});
 
 describe('the generated ranges agree with Unicode', () => {
   it(`were generated from this runtime's Unicode (${process.versions.unicode}); a newer runtime only adds letters`, () => {
@@ -30,7 +69,7 @@ describe('the generated ranges agree with Unicode', () => {
       const want = nick.test(c) && !di.test(c);
       const got = nicknameChar(cp);
       // On another Unicode version, newly assigned letters may be missing from the list, never extra.
-      if (SAME_VERSION ? got !== want : got && !want) wrong.push(cp.toString(16));
+      if (!agrees(RUNTIME, UNICODE_VERSION, got, want, c)) wrong.push(cp.toString(16));
     });
     expect(wrong.slice(0, 20)).toEqual([]);
   });
@@ -40,7 +79,7 @@ describe('the generated ranges agree with Unicode', () => {
     each((cp, c) => {
       for (const [list, re] of [[WHITE_SPACE, ws], [DEFAULT_IGNORABLE, di], [MARKS, mark]] as const) {
         const got = inRanges(cp, list);
-        if (SAME_VERSION ? got !== re.test(c) : got && !re.test(c)) wrong.push(`${cp.toString(16)} ${re.source}`);
+        if (!agrees(RUNTIME, UNICODE_VERSION, got, re.test(c), c)) wrong.push(`${cp.toString(16)} ${re.source}`);
       }
     });
     expect(wrong.slice(0, 20)).toEqual([]);
@@ -97,5 +136,31 @@ describe('names and nicknames read the way the page shows them', () => {
     expect(cleanNickname(cp(0x93f) + 'ab')).toBeNull();
     expect(cleanNickname('a' + cp(0x93f) + 'b')).toBe('a' + cp(0x93f) + 'b');
     expect(cleanNickname(cp(0x6de, 0x6de))).toBeNull();
+  });
+});
+
+describe('the helpers take any length and the generator writes only when run (review R1.F1-5)', () => {
+  it('trimWhiteSpace slices a 300,000-character string without a RangeError, and keeps astral characters whole', () => {
+    const long = `\u3000 ${'x'.repeat(300_000)}\u00a0\n`;
+    expect(trimWhiteSpace(long)).toBe('x'.repeat(300_000));
+    expect(cleanName(long, 60)).toBeNull();
+    expect(trimWhiteSpace(' 😀a😀 ')).toBe('😀a😀');
+    expect(trimWhiteSpace('😀')).toBe('😀');
+    expect(trimWhiteSpace('  ')).toBe('');
+    expect(trimWhiteSpace('')).toBe('');
+    expect(trimWhiteSpace(' a b ')).toBe('a b');
+    // A lone surrogate at the end is not white space and stays.
+    expect(trimWhiteSpace('a\ud83d')).toBe('a\ud83d');
+  });
+
+  it('importing scripts/unicode-ranges.mjs leaves src/core/unicode-ranges.ts as it is', async () => {
+    const file = new URL('../src/core/unicode-ranges.ts', import.meta.url);
+    const before = fs.statSync(file).mtimeMs;
+    const text = fs.readFileSync(file, 'utf8');
+    const script = new URL('../scripts/unicode-ranges.mjs', import.meta.url).href;
+    const mod = (await import(/* @vite-ignore */ script)) as Record<string, unknown>;
+    expect(Object.keys(mod)).toEqual([]);
+    expect(fs.statSync(file).mtimeMs).toBe(before);
+    expect(fs.readFileSync(file, 'utf8')).toBe(text);
   });
 });
