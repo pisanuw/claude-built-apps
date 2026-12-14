@@ -106,6 +106,12 @@ function isAnnouncedInline(el: Element): boolean {
   );
 }
 
+/** Headings, list items and landmarks: announced as items, even inside a paragraph. */
+function isStructural(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  return /^h[1-6]$/.test(tag) || tag === 'li' || Object.hasOwn(LANDMARK_ROLES, tag);
+}
+
 function readInline(
   el: Element,
   doc: Document,
@@ -122,6 +128,14 @@ function readInline(
     // aria-hidden and hidden remove content; role="presentation"/"none" only
     // removes a wrapper's role, so its text is still read.
     if (child.getAttribute('aria-hidden') === 'true' || child.hasAttribute('hidden')) continue;
+    if (isStructural(child)) {
+      // Without a doctype a <table> does not close an open <p>, so a layout
+      // table can put headings, lists and landmarks inside a paragraph
+      // (TR-AL-1). They are announced as on their own, not run into the text.
+      flushText(out, pending);
+      visit(child, doc, out);
+      continue;
+    }
     if (isAnnouncedInline(child)) {
       // Split the text only when the element is announced: a decorative
       // image or a hidden input is not, and the sentence reads on.

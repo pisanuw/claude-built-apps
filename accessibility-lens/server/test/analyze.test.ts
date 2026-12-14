@@ -149,6 +149,42 @@ describe('buildReadingOrder', () => {
     ]);
   });
 
+  // TR-AL-1: without a doctype a <table> does not close an open <p>, so an old
+  // page's whole layout table sits inside the paragraph. Its headings, list
+  // items and landmarks are still announced, as they were before.
+  const LAYOUT_TABLE_BODY =
+    '<body bgcolor="#ffffff"><p align="center"><table width="600"><tr><td>' +
+    '<nav><a href="/">Home</a></nav><h1>Welcome</h1><p>Our <a href="/c">courses</a> are here.</p>' +
+    '<h2>News</h2><ul><li>One</li><li><a href="/a">Two</a></li></ul>' +
+    '<footer>Contact <a href="/m">us</a></footer></td></tr></table></body></html>';
+  const LAYOUT_TABLE_ORDER = [
+    { role: 'landmark: navigation', text: '' },
+    { role: 'link', text: 'Home' },
+    { role: 'heading', level: 1, text: 'Welcome' },
+    { role: 'text', text: 'Our' },
+    { role: 'link', text: 'courses' },
+    { role: 'text', text: 'are here.' },
+    { role: 'heading', level: 2, text: 'News' },
+    { role: 'list item', text: 'One' },
+    { role: 'list item', text: '' },
+    { role: 'link', text: 'Two' },
+    { role: 'landmark: contentinfo', text: '' },
+    { role: 'link', text: 'us' },
+  ];
+
+  it('announces headings, list items and landmarks inside a paragraph (no doctype, layout table)', () => {
+    const d = new JSDOM(`<html>${LAYOUT_TABLE_BODY}`).window.document;
+    expect(d.compatMode).toBe('BackCompat');
+    expect(d.querySelector('p[align] table')).not.toBeNull();
+    expect(buildReadingOrder(d)).toEqual(LAYOUT_TABLE_ORDER);
+  });
+
+  it('reads the same layout table page with a doctype the same way', () => {
+    const d = new JSDOM(`<!doctype html><html>${LAYOUT_TABLE_BODY}`).window.document;
+    expect(d.querySelector('p[align] table')).toBeNull();
+    expect(buildReadingOrder(d)).toEqual(LAYOUT_TABLE_ORDER);
+  });
+
   it('shows a link with only a hidden image as an empty link', () => {
     const d = new JSDOM('<body><a href="/"><img src="l.png" alt="Home" aria-hidden="true"></a></body>')
       .window.document;
