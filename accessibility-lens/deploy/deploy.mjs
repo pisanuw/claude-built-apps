@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { injectFooterIntoDir } from '../../scripts/site-footer.mjs';
 import { analyticsOrigin, injectAnalyticsIntoDir } from '../../scripts/site-analytics.mjs';
+import { sitemapHost, shadowingRules, writeSitemapFiles } from '../../scripts/site-sitemap.mjs';
 import { ensureDomainDns, keepOldAlias, resolves } from './cloudflare-dns.mjs';
 import { appDomainFor, oldDomainFor } from '../../scripts/domains.mjs';
 import { waitForRenderDeploy } from './render-wait.mjs';
@@ -499,6 +500,7 @@ async function deployNetlify(cfg) {
     envVarsRemoved: cfg.envRemove,
     siteFooter: cfg.footer !== false,
     analytics: cfg.analytics === false ? 'off' : cfg.projectName,
+    sitemap: sitemapHost(cfg) ? `https://${sitemapHost(cfg)}/sitemap.xml` : cfg.sitemap === false ? 'off' : '(no customDomain)',
     customDomain: appDomainFor(n.customDomain) || '(none)',
     ...(n.customDomain && appDomainFor(n.customDomain) !== n.customDomain ? { customDomainInTargetYml: n.customDomain } : {}),
   };
@@ -536,6 +538,17 @@ async function deployNetlify(cfg) {
   if (cfg.analytics !== false) {
     const pages = injectAnalyticsIntoDir(publishDir, cfg.projectName);
     log(`Analytics: /hw-events.js added; tag on ${pages.length ? pages.join(', ') : 'no page (already present)'}.`);
+  }
+  // robots.txt and sitemap.xml (scripts/site-sitemap.mjs) for the served
+  // address (<app>.hintwise.org), each only where the app ships none.
+  // `sitemap: false` in target.yml opts an app out; no customDomain, nothing.
+  const host = sitemapHost(cfg);
+  if (host) {
+    const r = writeSitemapFiles(publishDir, host);
+    log(`robots.txt ${r.robots}; sitemap.xml ${r.sitemap}${r.urls.length ? `: ${r.urls.join(', ')}` : ''}.`);
+    if (r.robots === 'kept-without-sitemap') {
+      ghNotice(`warning: ${cfg.projectName}: its own robots.txt names no Sitemap; add "Sitemap: https://${host}/sitemap.xml" to it.`);
+    }
   }
 
   // Resolve the site id, in order of reliability:
@@ -654,6 +667,12 @@ async function deployNetlify(cfg) {
     const existing = existsSync(file) ? readFileSync(file, 'utf8') : '';
     if (!existing.includes(rule)) writeFileSync(file, `${rule}\n${existing}`);
     log(`Redirect rule: ${rule}`);
+  }
+  // A forced catch-all would answer /robots.txt and /sitemap.xml with the app
+  // instead of the files (Netlify serves an existing file before a normal rule).
+  {
+    const forced = shadowingRules(readFileSync(path.join(publishDir, '_redirects'), 'utf8'));
+    if (forced.length) ghNotice(`warning: ${cfg.projectName}: forced redirect ${forced.join(', ')} shadows robots.txt and sitemap.xml.`);
   }
   // The app-events function stores events only from a registered origin, so
   // record this app's address before it goes live. Best effort: a failure is
