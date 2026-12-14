@@ -168,6 +168,11 @@ Every HintWise app has a light and dark mode switch (owner, 27 Nov 2026; Manager
 - **Privacy text:** don't promise "no tracking" or "nothing is sent anywhere". Say what stays private (what the visitor enters or uploads) and that visits are counted without cookies.
 - **CSP:** a `connect-src` must allow `https://auth.hintwise.org`.
 
+### robots.txt and sitemap
+
+- **Option A:** the deploy writes `robots.txt` and `sitemap.xml` for `https://<app>.hintwise.org` (`scripts/site-sitemap.mjs`) when the built publish dir has none: the root plus every other top-level `.html` page, skipping `404.html` and pages with `<meta name="robots" content="noindex">`. **Don't add them yourself** unless the app needs more (then ship both, with a `Sitemap:` line in robots.txt). Set `sitemap: false` in target.yml only if the app must stay out of search.
+- **Option B:** ship `robots.txt` (with `Sitemap: https://<host>/sitemap.xml`) and `sitemap.xml` in the app's static files, and keep any SPA fallback non-forced so the files are served.
+
 ## 7. Model calls
 
 Details: docs/platform.md section 3.
