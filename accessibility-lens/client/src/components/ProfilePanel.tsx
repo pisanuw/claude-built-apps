@@ -51,7 +51,7 @@ export function ProfilePanel({ report }: ProfilePanelProps): JSX.Element {
   return (
     <section aria-labelledby="profiles-heading" className="mt-8">
       <h2 id="profiles-heading" className="mb-4 font-display text-2xl font-semibold text-ink">
-        Experience it as each user
+        What each group meets
       </h2>
 
       <div role="tablist" aria-label="Disability profiles" onKeyDown={onKeyDown} className="flex flex-wrap gap-2">

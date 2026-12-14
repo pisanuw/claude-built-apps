@@ -72,3 +72,4 @@ netlify:
   customDomain: accessibility-lens.pisan.me
 
 # --- deploy trigger: manual run to create the Netlify site (observable run) ---
+# 2026-12-10: rule accuracy (image-link names, duplicate-id mapping, screen-reader paragraphs, a large-text note on contrast), README and hero text, encoded favicon

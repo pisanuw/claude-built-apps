@@ -4,6 +4,7 @@ import {
   relativeLuminance,
   contrastRatio,
   styleValue,
+  lastValue,
 } from '../src/engine/color.js';
 
 describe('parseColor', () => {
@@ -73,5 +74,41 @@ describe('styleValue', () => {
 
   it('returns null when the property is absent', () => {
     expect(styleValue('color: red', 'background-color')).toBeNull();
+  });
+});
+
+// RAL.2-3: the browser uses the last declaration (an !important one first), and ignores comments.
+describe('lastValue', () => {
+  it('returns the last declaration of a property', () => {
+    expect(lastValue('font-size:24px;font-size:1rem', 'font-size')).toBe('1rem');
+    expect(lastValue('font-size: 24px', 'font-size')).toBe('24px');
+    expect(lastValue('color:red', 'font-size')).toBeNull();
+  });
+  it('prefers the last !important declaration', () => {
+    expect(lastValue('font-size:12px !important;font-size:24px', 'font-size')).toBe('12px !important');
+    expect(lastValue('display:none!important;display:block;display:inline !important', 'display')).toBe('inline !important');
+  });
+  it('skips comments, which can hide or fake a declaration', () => {
+    expect(lastValue('font-size:24px;/* small */font-size:12px', 'font-size')).toBe('12px');
+    expect(lastValue('font-size:12px;/* font-size:24px */', 'font-size')).toBe('12px');
+  });
+  it('does not take one property for another', () => {
+    expect(lastValue('font-size:24px', 'font')).toBeNull();
+    expect(lastValue('background-color:#000', 'color')).toBeNull();
+  });
+});
+
+// RAL.3-4: an unclosed comment runs to the end of the style, as in CSS.
+describe('lastValue with an unclosed comment', () => {
+  it('ignores what follows an unclosed comment', () => {
+    expect(lastValue('display:none;/*x;display:block', 'display')).toBe('none');
+    expect(lastValue('font-size:12px;/* a */font-size:24px;/*', 'font-size')).toBe('24px');
+  });
+  it('reads a 4 MB style with an unclosed comment in well under a second', () => {
+    const style = 'color:#949494;' + '/*a'.repeat(Math.ceil((4 * 1024 * 1024) / 3));
+    const start = performance.now();
+    expect(lastValue(style, 'display')).toBeNull();
+    expect(lastValue(style, 'color')).toBe('#949494');
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });

@@ -2,7 +2,7 @@
   "name": "accessibility-lens",
   "version": "1.0.0",
   "private": true,
-  "description": "Accessibility Lens: scan any public web page and experience it through four disability profiles, with AI-assisted fixes.",
+  "description": "Accessibility Lens: scan any public web page for accessibility issues, sorted by four disability profiles, with a suggested fix for each.",
   "license": "MIT",
   "type": "module",
   "engines": {
