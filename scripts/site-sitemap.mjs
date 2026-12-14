@@ -19,9 +19,11 @@
  * gets nothing. `sitemap: false` in target.yml opts an app out.
  *
  * Netlify serves a file that exists before a non-forced rewrite, so the
- * runner's `/* /index.html 200` fallback does not shadow these files; a
- * forced catch-all (`200!`, `force = true`) would, and shadowingRules()
- * finds one.
+ * runner's own `/* /index.html 200` fallback (it rewrites `_redirects`) does
+ * not shadow these files.
+ *
+ * addSitemapFiles() is what the runner calls: it never throws, so a failure
+ * here is a warning and the deploy goes on.
  *
  * Editing this file deploys nothing by itself.
  *
@@ -76,12 +78,29 @@ export function sitemapXml(urls, lastmod) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}</urlset>\n`;
 }
 
-/** True when the page carries a robots (or googlebot) meta tag with noindex. */
+/** The attributes of one start tag, names lowercased; values quoted or not. */
+export function tagAttributes(tag) {
+  const attrs = {};
+  const body = String(tag).replace(/^<\s*[a-z]+/i, '').replace(/\/?>$/, '');
+  for (const m of body.matchAll(/([^\s"'=<>\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+    const name = m[1].toLowerCase();
+    if (!(name in attrs)) attrs[name] = m[2] ?? m[3] ?? m[4] ?? '';
+  }
+  return attrs;
+}
+
+/**
+ * True when the page carries a robots (or googlebot) meta tag whose content
+ * has the token noindex or none (comma-separated, any case, quoted or not).
+ * Comments are ignored, and tokens such as max-image-preview:none do not count.
+ */
 export function isNoindex(html) {
-  for (const [tag] of String(html).matchAll(/<meta\b[^>]*>/gi)) {
-    if (/\bname\s*=\s*["']?(robots|googlebot)["'\s/>]/i.test(tag) && /\bcontent\s*=\s*["'][^"']*\b(noindex|none)\b/i.test(tag)) {
-      return true;
-    }
+  const text = String(html).replace(/<!--[\s\S]*?-->/g, '');
+  for (const [tag] of text.matchAll(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi)) {
+    const a = tagAttributes(tag);
+    if (!['robots', 'googlebot'].includes(String(a.name ?? '').trim().toLowerCase())) continue;
+    const tokens = String(a.content ?? '').split(',').map((t) => t.trim().toLowerCase());
+    if (tokens.includes('noindex') || tokens.includes('none')) return true;
   }
   return false;
 }
@@ -107,7 +126,7 @@ export function sitemapUrls(publishDir, domain) {
     if (!statSync(file).isFile()) continue;
     const html = readFileSync(file, 'utf8');
     if (!isFullPage(html) || isNoindex(html)) continue;
-    urls.push(`${base}${encodeURI(name)}`);
+    urls.push(`${base}${name.split('/').map(encodeURIComponent).join('/')}`);
   }
   return urls;
 }
@@ -141,28 +160,22 @@ export function writeSitemapFiles(publishDir, domain, { today = new Date().toISO
 }
 
 /**
- * Forced rules (the catch-all /*, or /robots.txt or /sitemap.xml themselves)
- * that would answer those paths with something else even though the file exists. Reads a _redirects file
- * (`from to status!`) or netlify.toml ([[redirects]] with force = true).
- * Host-scoped rules (from = https://other.host/...) are ignored: they do not
- * apply on the served domain. Returns the offending `from` patterns.
+ * The runner's step: write the files for the app's served host, never
+ * throwing. Returns { host, result, warnings }: host is '' when the app opts
+ * out or has no customDomain; a failure leaves result null and is a warning.
  */
-export function shadowingRules(text, kind = '_redirects') {
-  const catchAll = (from) => ['/*', '/robots.txt', '/sitemap.xml'].includes(from);
-  const out = [];
-  if (kind === 'netlify.toml') {
-    for (const block of String(text).split(/^\s*\[\[redirects\]\]\s*$/m).slice(1)) {
-      const body = block.split(/^\s*\[/m)[0];
-      const from = body.match(/^\s*from\s*=\s*["']([^"']*)["']/m)?.[1];
-      if (from && catchAll(from) && /^\s*force\s*=\s*true\b/m.test(body)) out.push(from);
-    }
+export function addSitemapFiles(cfg, publishDir, options) {
+  const host = sitemapHost(cfg);
+  const out = { host, result: null, warnings: [] };
+  if (!host) return out;
+  try {
+    out.result = writeSitemapFiles(publishDir, host, options);
+  } catch (e) {
+    out.warnings.push(`robots.txt and sitemap.xml not written (${String(e?.message || e).slice(0, 200)}); the deploy goes on without them.`);
     return out;
   }
-  for (const raw of String(text).split('\n')) {
-    const line = raw.replace(/#.*/, '').trim();
-    if (!line) continue;
-    const [from, , status = ''] = line.split(/\s+/);
-    if (catchAll(from) && status.endsWith('!')) out.push(from);
+  if (out.result.robots === 'kept-without-sitemap') {
+    out.warnings.push(`its own robots.txt names no Sitemap; add "Sitemap: https://${host}/sitemap.xml" to it.`);
   }
   return out;
 }

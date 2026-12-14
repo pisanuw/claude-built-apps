@@ -7,14 +7,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  addSitemapFiles,
   hasSitemapLine,
   isNoindex,
   robotsTxt,
   servedDomain,
   sitemapHost,
-  shadowingRules,
   sitemapUrls,
   sitemapXml,
+  tagAttributes,
   writeSitemapFiles,
 } from './site-sitemap.mjs';
 import { APP_DOMAIN } from './domains.mjs';
@@ -67,14 +68,33 @@ test('the sitemap is a sitemaps.org urlset with escaped locs and a lastmod', () 
   assert.ok(!sitemapXml(['https://a.hintwise.org/']).includes('lastmod'));
 });
 
-test('noindex is found in robots and googlebot meta tags, in either attribute order', () => {
+test('noindex is found in robots and googlebot meta tags, quoted or not, in either attribute order', () => {
   assert.ok(isNoindex(NOINDEX));
   assert.ok(isNoindex('<meta content="noindex, nofollow" name="robots">'));
   assert.ok(isNoindex("<META NAME='googlebot' CONTENT='NOINDEX'>"));
   assert.ok(isNoindex('<meta name="robots" content="none">'));
+  assert.ok(isNoindex('<meta name=robots content=noindex>'));
+  assert.ok(isNoindex('<meta name=robots content=noindex/>'));
+  assert.ok(isNoindex('<meta name="robots" content="nofollow,NoIndex">'));
+  assert.ok(isNoindex('<meta data-x="a>b" name="robots" content="noindex">'));
   assert.ok(!isNoindex('<meta name="robots" content="index, follow">'));
-  assert.ok(!isNoindex('<meta name="description" content="how noindex works">'));
+  assert.ok(!isNoindex('<meta name="robots" content="max-image-preview:none">'));
+  assert.ok(!isNoindex('<meta name="robots" content="noindexing">'));
+  assert.ok(!isNoindex('<meta name="description" content="noindex">'));
+  assert.ok(!isNoindex('<meta name="robotsx" content="noindex">'));
+  assert.ok(!isNoindex('<!-- <meta name="robots" content="noindex"> -->'));
+  assert.ok(!isNoindex('<meta name="robots">'));
   assert.ok(!isNoindex(PAGE));
+});
+
+test('tag attributes are read quoted, single-quoted, unquoted and bare, first one wins', () => {
+  assert.deepEqual(tagAttributes(`<meta name=robots content='a, b' data-x="1" async name="other">`), {
+    name: 'robots',
+    content: 'a, b',
+    'data-x': '1',
+    async: '',
+  });
+  assert.deepEqual(tagAttributes('<meta/>'), {});
 });
 
 test('both files are written when missing: root plus top-level pages, 404 and noindex pages skipped', () => {
@@ -83,6 +103,7 @@ test('both files are written when missing: root plus top-level pages, 404 and no
     'privacy.html': PAGE,
     'terms.html': PAGE,
     'about us.html': PAGE,
+    'a#b?c.html': PAGE,
     '404.html': PAGE,
     'practice.html': NOINDEX,
     'snippet.html': '<link rel="icon" href="/favicon.svg">',
@@ -94,6 +115,7 @@ test('both files are written when missing: root plus top-level pages, 404 and no
   assert.equal(r.sitemap, 'written');
   assert.deepEqual(r.urls, [
     'https://popup-check.hintwise.org/',
+    'https://popup-check.hintwise.org/a%23b%3Fc.html',
     'https://popup-check.hintwise.org/about%20us.html',
     'https://popup-check.hintwise.org/privacy.html',
     'https://popup-check.hintwise.org/terms.html',
@@ -149,19 +171,39 @@ test('a bad domain or a publish dir without index.html writes nothing', () => {
   assert.equal(r.sitemap, 'written');
 });
 
-test('only forced catch-alls (or forced rules for the two files) shadow them', () => {
-  // The runner's own _redirects: the host-scoped 301! and a normal SPA fallback.
-  const runner =
-    'https://x-site.netlify.app/* https://x.hintwise.org/:splat 301!\n/api/*  /.netlify/functions/api/:splat  200\n/*      /index.html                     200\n';
-  assert.deepEqual(shadowingRules(runner), []);
-  assert.deepEqual(shadowingRules('# comment\n\n/*  /index.html  200!\n'), ['/*']);
-  assert.deepEqual(shadowingRules('/sitemap.xml /api/sitemap 200!\n/robots.txt /r 301!\n'), ['/sitemap.xml', '/robots.txt']);
-  assert.deepEqual(shadowingRules('/old/* /new/:splat 301!\n'), []);
-  const toml = (force) =>
-    `[build]\n  publish = "dist"\n\n[[redirects]]\n  from = "/api/*"\n  to = "/.netlify/functions/api/:splat"\n  status = 200\n  force = true\n\n[[redirects]]\n  from = "/*"\n  to = "/index.html"\n  status = 200\n${force ? '  force = true\n' : ''}\n[functions]\n  node_bundler = "esbuild"\n`;
-  assert.deepEqual(shadowingRules(toml(false), 'netlify.toml'), []);
-  assert.deepEqual(shadowingRules(toml(true), 'netlify.toml'), ['/*']);
-  assert.deepEqual(shadowingRules('[build]\n  publish = "dist"\n', 'netlify.toml'), []);
+test('the runner step writes the files and reports a robots.txt with no Sitemap line', () => {
+  const cfg = { netlify: { customDomain: 'own.pisan.me' } };
+  const dir = publishDir({ 'index.html': PAGE, 'robots.txt': 'User-agent: *\n' });
+  const r = addSitemapFiles(cfg, dir, { today: TODAY });
+  assert.equal(r.host, 'own.hintwise.org');
+  assert.deepEqual(r.result, { robots: 'kept-without-sitemap', sitemap: 'written', urls: ['https://own.hintwise.org/'] });
+  assert.deepEqual(r.warnings, ['its own robots.txt names no Sitemap; add "Sitemap: https://own.hintwise.org/sitemap.xml" to it.']);
+  const clean = addSitemapFiles(cfg, publishDir({ 'index.html': PAGE }), { today: TODAY });
+  assert.equal(clean.result.robots, 'written');
+  assert.deepEqual(clean.warnings, []);
+});
+
+test('the runner step never throws: a failure is a warning and nothing else happens', () => {
+  const empty = publishDir({});
+  let r;
+  assert.doesNotThrow(() => {
+    r = addSitemapFiles({ netlify: { customDomain: 'a.pisan.me' } }, empty);
+  });
+  assert.equal(r.host, 'a.hintwise.org');
+  assert.equal(r.result, null);
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /^robots\.txt and sitemap\.xml not written \(site-sitemap: no index\.html in .*\); the deploy goes on without them\.$/);
+  assert.ok(!existsSync(path.join(empty, 'robots.txt')));
+  const missing = path.join(empty, 'does-not-exist');
+  assert.equal(addSitemapFiles({ netlify: { customDomain: 'a.pisan.me' } }, missing).warnings.length, 1);
+});
+
+test('the runner step does nothing when the app opts out or has no customDomain', () => {
+  const dir = publishDir({ 'index.html': PAGE });
+  assert.deepEqual(addSitemapFiles({ sitemap: false, netlify: { customDomain: 'a.pisan.me' } }, dir), { host: '', result: null, warnings: [] });
+  assert.deepEqual(addSitemapFiles({ netlify: {} }, dir), { host: '', result: null, warnings: [] });
+  assert.ok(!existsSync(path.join(dir, 'robots.txt')));
+  assert.ok(!existsSync(path.join(dir, 'sitemap.xml')));
 });
 
 test('the CLI writes the files for the served domain and refuses missing arguments', () => {
@@ -173,12 +215,13 @@ test('the CLI writes the files for the served domain and refuses missing argumen
   assert.throws(() => execFileSync('node', [cli, dir], { stdio: 'pipe' }), /usage/);
 });
 
-test('the deploy runner writes the files for the served domain unless sitemap: false, and checks for shadowing rules', () => {
+test('the deploy runner calls the never-throwing step and reports its warnings', () => {
   const runner = readFileSync(new URL('../accessibility-lens/deploy/deploy.mjs', import.meta.url), 'utf8');
-  assert.match(runner, /const host = sitemapHost\(cfg\);\n\s+if \(host\) \{\n\s+const r = writeSitemapFiles\(publishDir, host\);/);
-  assert.match(runner, /shadowingRules\(readFileSync\(path\.join\(publishDir, '_redirects'\), 'utf8'\)\)/);
+  assert.match(runner, /const \{ result: r, warnings \} = addSitemapFiles\(cfg, publishDir\);\n\s+if \(r\) log\(/);
+  assert.match(runner, /for \(const w of warnings\) ghNotice\(`warning: \$\{cfg\.projectName\}: \$\{w\}`\);/);
+  assert.ok(!runner.includes('writeSitemapFiles('), 'the runner does not call the throwing function directly');
   // After the build and the footer, before the upload.
-  const order = ['runBuild(cfg, appDir);', 'injectFooterIntoDir(publishDir', 'writeSitemapFiles(publishDir', "'deploy',\n      '--prod'"].map((s) => runner.indexOf(s));
+  const order = ['runBuild(cfg, appDir);', 'injectFooterIntoDir(publishDir', 'addSitemapFiles(cfg, publishDir', "'deploy',\n      '--prod'"].map((s) => runner.indexOf(s));
   assert.ok(order.every((i) => i > 0), 'every step is present');
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   // The runner's SPA fallback stays non-forced, so the files are served.
