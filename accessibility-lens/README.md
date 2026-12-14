@@ -1,14 +1,19 @@
 # Accessibility Lens
 
-**Live:** [accessibility-lens.hintwise.org](https://accessibility-lens.hintwise.org) | TypeScript monorepo | 107 tests | MIT
+**Live:** [accessibility-lens.hintwise.org](https://accessibility-lens.hintwise.org) | TypeScript monorepo | 166 tests | MIT
 
-![Scanning the W3C's deliberately inaccessible demo page gives a score of 0, then the profile tabs replay it as a screen reader's linear stream, a blurred low-vision view and a deuteranopia filter on status colors](demo.gif)
+![Scanning the W3C's deliberately inaccessible demo page gives a score of 0, then the profile tabs show that page as a screen reader's linear stream, and the low-vision and color-blindness demonstrations: blurred sample text and a deuteranopia filter on sample status colors](demo.gif)
 
-**See your page through four kinds of eyes.** Paste a public URL and Accessibility
-Lens fetches the markup, runs a deterministic subset of WCAG 2.1 checks, and
-replays the page the way users with **low vision**, **color blindness**,
-**keyboard-only navigation**, and **screen readers** actually experience it, with a
-concrete suggested fix for every issue.
+**Check your page for four kinds of users.** Paste a public URL and Accessibility
+Lens fetches the markup, runs a deterministic subset of WCAG 2.1 checks, and sorts
+the issues by who they affect: users with **low vision**, **color blindness**,
+**keyboard-only navigation**, and **screen readers**, with a concrete suggested fix
+for every issue. The **screen reader** tab shows your page as the stream of roles
+and text a screen reader announces, and the **keyboard** tab lists your page's
+focus-order problems. The **low-vision** and **color-blindness** tabs do not show
+your page: they are demonstrations on fixed sample text and status colors (blur and
+zoom, and three color-blindness filters), next to the issues the scan found for
+those groups.
 
 Most accessibility checkers hand you a wall of WCAG codes. This one is built as a
 teaching tool: it tries to make the failures *visceral*. The signature feature is a
@@ -33,9 +38,35 @@ Eleven high-signal rules, each mapped to the disability profiles it affects:
 | Unclear or empty link text | 2.4.4 | screen reader |
 | Button without an accessible name | 4.1.2 | screen reader, keyboard |
 | Zoom disabled by viewport meta | 1.4.4 | low vision |
-| Duplicate id attribute | 4.1.1 | screen reader |
+| Duplicate id attribute | 4.1.2 or 1.3.1 when the id is referenced, else best practice (not 4.1.1, see below) | screen reader |
 | Positive tabindex disrupts focus order | 2.4.3 | keyboard |
 | Low color contrast (inline styles) | 1.4.3 | low vision, color blindness |
+
+How three of the rules decide:
+
+- **Link text** counts the name of an image inside the link (its `aria-label`,
+  `aria-labelledby` or alt text, or its `title` only when it has no alt), so a
+  logo link with `<img alt="Home">` has a name. Content hidden from screen
+  readers gives no name: an image or text that is `aria-hidden`, `hidden`,
+  `display:none` or `visibility:hidden`, and an image with
+  `role="presentation"`. An image link whose image has empty or missing alt is
+  still flagged.
+- **Contrast** uses 4.5:1 for all text. WCAG 1.4.3 allows 3:1 for large-scale
+  text (at least 24px, or 18.66px bold), but inline styles do not show reliably
+  the size, colour and background text is drawn with, so when the ratio is 3:1 or
+  more the finding says that the text passes if it is large. Applying 3:1 to
+  large text stays an open item (report 2 of the bug reports of 6 December 2026):
+  it needs the rendered page (roadmap item 1).
+- **Duplicate ids** are not reported under 4.1.1 Parsing. WCAG 2.2 removed that
+  criterion, and the current WCAG 2.1 text says it "should be considered as always
+  satisfied for any content using HTML or XML", with wrong names or states caused
+  by a duplicate id reported under other criteria
+  ([WCAG 2.1, 4.1.1](https://www.w3.org/TR/WCAG21/#parsing),
+  [WCAG 2.2](https://www.w3.org/TR/WCAG22/)). A duplicate id that a `label for`,
+  `aria-labelledby` or `aria-activedescendant` points at is reported under 4.1.2;
+  one that another reference (`aria-describedby`, `aria-controls`, table `headers`
+  and similar) points at, under 1.3.1; one nothing points at, as a minor best
+  practice.
 
 The optional Claude integration rewrites the offending snippet into a corrected
 one; without an API key the app still gives a solid rule-based fix for each issue.
@@ -132,8 +163,8 @@ npm test            # Vitest, both workspaces
 npm run coverage    # with coverage thresholds enforced
 ```
 
-Current state: **107 tests passing**. Server coverage ~96% (threshold 85%), client
-~96% (threshold 70%). CI runs lint, typecheck, coverage, and build on every push
+Current state: **166 tests passing** (server 140, client 26). Server coverage ~97%
+(threshold 85%), client ~96% (threshold 70%). CI runs lint, typecheck, coverage, and build on every push
 via the repo-root [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
 ## Limitations (the honest list)

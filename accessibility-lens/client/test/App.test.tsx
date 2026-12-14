@@ -46,6 +46,25 @@ describe('IssueCard', () => {
     expect(screen.getByText(/1.1.1 Non-text Content/)).toBeInTheDocument();
     expect(screen.getByText('Serious')).toBeInTheDocument();
     expect(screen.getByText(/Add a descriptive alt attribute/)).toBeInTheDocument();
+    expect(screen.getByText(/\(Level A\)/)).toBeInTheDocument();
+  });
+
+  it('shows a best-practice finding without a WCAG level', () => {
+    render(
+      <IssueCard
+        issue={{
+          ...sampleIssue,
+          ruleId: 'duplicate-id',
+          title: 'Duplicate id attribute',
+          severity: 'minor',
+          wcagCriterion: 'Best practice (not a WCAG failure on its own)',
+          wcagLevel: 'best-practice',
+        }}
+      />,
+    );
+    expect(screen.getByText('Best practice (not a WCAG failure on its own)')).toBeInTheDocument();
+    expect(screen.queryByText(/WCAG Best practice/)).toBeNull();
+    expect(screen.queryByText(/Level/)).toBeNull();
   });
 });
 
@@ -69,7 +88,9 @@ describe('App', () => {
 
   it('renders the hero and form on first load', () => {
     render(<App />);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/four kinds of eyes/i);
+    // RAL.1-8: the tagline no longer promises to show the page four ways.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/check your page for four kinds of users/i);
+    expect(screen.getByRole('heading', { level: 1 })).not.toHaveTextContent(/eyes/i);
     expect(screen.getByLabelText(/Page URL to scan/i)).toBeInTheDocument();
   });
 
@@ -91,6 +112,7 @@ describe('App', () => {
     expect(screen.getAllByText('88').length).toBeGreaterThanOrEqual(1);
     // The screen-reader tab is active by default and shows the reading order.
     expect(screen.getByText('Welcome')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'What each group meets' })).toBeInTheDocument();
   });
 
   it('shows a friendly error when the scan fails', async () => {

@@ -18,7 +18,8 @@ export interface Issue {
   title: string;
   severity: Severity;
   wcagCriterion: string;
-  wcagLevel: 'A' | 'AA' | 'AAA';
+  /** 'best-practice' when the finding is not a WCAG failure on its own. */
+  wcagLevel: 'A' | 'AA' | 'AAA' | 'best-practice';
   profiles: DisabilityProfile[];
   impact: string;
   selector: string;
