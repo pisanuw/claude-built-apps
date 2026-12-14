@@ -17,6 +17,7 @@ import { SupabaseApi, type Api } from '../src/lib/api';
 import { CLIENT_OPTIONS } from '../src/lib/supabase';
 import { topUp } from '../src/ui/inputs';
 import { mountApp, parseRoute, type AppDeps, type Person } from '../src/ui/app';
+import { pendingKey, UNFINISHED } from '../src/ui/setup';
 import { S, uid } from './db';
 import { PgRest, tokenFor } from './pglite-rest';
 
@@ -1086,5 +1087,366 @@ describe('reviews R2.2-2 and R2.2-8: the question asked on loading the puzzle pa
     await until(() => !!byId('puzzle-input'), 'the newer view');
     // With no answer of its own, the newer view draws from the page's clock (open), not from the old view's "closed".
     expect(byId('answer')).not.toBeNull();
+  });
+});
+
+/**
+ * An Api whose calls can be lost on purpose: `lose(method, k)` loses the k-th next call of `method` before it reaches the
+ * database ('before') or after ('after'); `onCall(method, fn)` runs `fn` once, just before the next call of `method`
+ * (something typed while a save or a reload runs). The same Api serves every call, as the app asks for it once.
+ */
+function rigged(p: Person) {
+  const real = apiOf(p);
+  const calls = new Map<PropertyKey, number>();
+  const losses: { method: PropertyKey; nth: number; mode: 'before' | 'after' }[] = [];
+  const hooks: { method: PropertyKey; fn: () => void }[] = [];
+  const api = new Proxy(real, {
+    get(target, key, recv) {
+      const fn = Reflect.get(target, key, recv) as unknown;
+      if (typeof fn !== 'function') return fn;
+      return async (...args: unknown[]) => {
+        const n = (calls.get(key) ?? 0) + 1;
+        calls.set(key, n);
+        const hook = hooks.findIndex((x) => x.method === key);
+        if (hook >= 0) hooks.splice(hook, 1)[0].fn();
+        const loss = losses.find((x) => x.method === key && x.nth === n);
+        if (!loss) return (fn as (...x: unknown[]) => unknown).apply(target, args);
+        if (loss.mode === 'after') await (fn as (...x: unknown[]) => Promise<unknown>).apply(target, args);
+        throw new Error('the answer was lost');
+      };
+    },
+  });
+  return {
+    api: () => api,
+    lose: (method: keyof Api, k = 1, mode: 'before' | 'after' = 'before') => void losses.push({ method, nth: (calls.get(method) ?? 0) + k, mode }),
+    onCall: (method: keyof Api, fn: () => void) => void hooks.push({ method, fn }),
+  };
+}
+
+const LA = 'America/Los_Angeles';
+const slotsOf = (firstOpen: string, cadence: 'daily' | 'weekly', windowHours: number) => {
+  const r = buildSchedule({ tz: LA, firstOpen, cadence, count: 2, windowHours });
+  if (!r.ok) throw new Error(r.error);
+  return r.slots;
+};
+const stored = async (seasonId: string) => (await puzzlesOf(seasonId)).map((r) => ({ open_at: r.open_at.toISOString(), close_at: r.close_at.toISOString() }));
+const failed = () => until(() => byId('setup-status')?.textContent === CODE_MESSAGES.network && !!byId('setup-save') && !byId<HTMLButtonElement>('setup-save').disabled, 'the failure');
+const saved = (what = 'saved') => until(() => byId('setup-status')?.textContent === TEXT.saved, what);
+const seasonCadence = async (seasonId: string) => (await su<{ cadence: string }>(`select cadence from ${S}.seasons where id = $1`, [seasonId]))[0].cadence;
+
+describe('review R2.3-1: a save that changed the first opening, the window or the cadence and failed part way is finished by the next save', () => {
+  /**
+   * Lantern Row and Bakery Queue saved daily from 2027-03-13 09:00 in Los Angeles (window `window0`); then one change of
+   * the schedule, saved with the k-th time update lost before it reached the database.
+   */
+  async function scheduleChange(change: () => void, lostUpdate: number, opts: { window0?: string; store?: Map<string, string>; more?: (r: ReturnType<typeof rigged>) => void } = {}) {
+    const a = await person();
+    const g = await groupOf(a);
+    const r = rigged(a);
+    mount(a, r.api, opts.store);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02'], window: opts.window0 });
+    save();
+    await saved();
+    change();
+    r.lose('updatePuzzle', lostUpdate);
+    opts.more?.(r);
+    save();
+    await failed();
+    return { a, g, r };
+  }
+
+  const SHAPES = [
+    // [shape, change, the update lost, the first window, the schedule expected]
+    ['F: the first opening to 10:00; the second time update lost', () => setValue('setup-first', '2027-03-13T10:00'), 2, '24', slotsOf('2027-03-13T10:00', 'daily', 24)],
+    ['W: the window from 24 to 12 hours; the second time update lost', () => setValue('setup-window', '12'), 2, '24', slotsOf('2027-03-13T09:00', 'daily', 12)],
+    ['C: daily to weekly (the window follows to 168); the second time update lost', () => check('setup-cadence-weekly'), 2, '24', slotsOf('2027-03-13T09:00', 'weekly', 168)],
+    ['K: daily with a 12-hour window to weekly (the window kept); the first time update lost', () => check('setup-cadence-weekly'), 1, '12', slotsOf('2027-03-13T09:00', 'weekly', 12)],
+  ] as const;
+
+  for (const [shape, change, lost, window0, expected] of SHAPES) {
+    it(`${shape}: the next save writes every time from buildSchedule`, async () => {
+      const { g } = await scheduleChange(change, lost, { window0 });
+      save();
+      await saved('saved again');
+      expect(await stored(g.season_id)).toEqual(expected);
+    });
+  }
+
+  it('F, by the instants Reviewer measured: 18:00Z and, after the change of the clocks, 17:00Z', async () => {
+    const { g } = await scheduleChange(() => setValue('setup-first', '2027-03-13T10:00'), 2);
+    save();
+    await saved('saved again');
+    expect(await times(g.season_id)).toEqual([
+      ['p01', '2027-03-13T18:00:00.000Z'],
+      ['p02', '2027-03-14T17:00:00.000Z'],
+    ]);
+  });
+
+  it('C: the season row says weekly after the failure, and the retry still moves Bakery Queue a week on', async () => {
+    const { g } = await scheduleChange(() => check('setup-cadence-weekly'), 2);
+    expect(await seasonCadence(g.season_id)).toBe('weekly');
+    expect(byId<HTMLInputElement>('setup-cadence-weekly').checked).toBe(true);
+    save();
+    await saved('saved again');
+    expect(await stored(g.season_id)).toEqual(slotsOf('2027-03-13T09:00', 'weekly', 168));
+  });
+
+  it('FR: F, then a reload of the page in the same tab: the form comes back with the mark, and one save finishes it', async () => {
+    const store = new Map<string, string>();
+    const { a, g } = await scheduleChange(() => setValue('setup-first', '2027-03-13T10:00'), 2, { store });
+    expect(JSON.parse(store.get(pendingKey(g.season_id)) ?? '{}')[UNFINISHED]).toBe(true);
+    mount(a, apiOf, store); // a new page in the same tab
+    await openSetup(g.group_id, g.season_id);
+    await until(() => byId('setup-status')?.textContent === TEXT.unfinishedSave, 'the unfinished save');
+    expect(byId<HTMLInputElement>('setup-first').value).toBe('2027-03-13T10:00');
+    save();
+    await saved();
+    expect(await stored(g.season_id)).toEqual(slotsOf('2027-03-13T10:00', 'daily', 24));
+    expect(store.size).toBe(0);
+    // The mark went with the record: a later save of the policy alone writes no time.
+    await su(`update ${S}.season_puzzles set open_at = '2027-03-14T19:00Z' where season_id = $1 and position = 2`, [g.season_id]);
+    check('setup-ai-not_allowed');
+    save();
+    await saved('the policy saved');
+    expect((await stored(g.season_id))[1].open_at).toBe('2027-03-14T19:00:00.000Z');
+  });
+
+  it('F, and the page cannot be read again after the failure: the save after reads first, keeps the mark, and finishes it', async () => {
+    const { g } = await scheduleChange(() => setValue('setup-first', '2027-03-13T10:00'), 2, { more: (r) => r.lose('group') });
+    expect(byId<HTMLInputElement>('setup-first').value).toBe('2027-03-13T10:00');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.readAgain, 'read again');
+    save();
+    await saved();
+    expect(await stored(g.season_id)).toEqual(slotsOf('2027-03-13T10:00', 'daily', 24));
+  });
+
+  it('F, then "Make more inputs" before the next save: the row action keeps the mark, and the save finishes the schedule', async () => {
+    const { g } = await scheduleChange(() => setValue('setup-first', '2027-03-13T10:00'), 2);
+    setValue('setup-max-players', '105');
+    buttonNamed('Make more inputs')!.click();
+    await until(() => byId('inputs-ready')?.textContent === 'Inputs ready: 105 for each puzzle', 'more inputs');
+    expect(byId<HTMLInputElement>('setup-first').value).toBe('2027-03-13T10:00');
+    save();
+    await saved();
+    expect(await stored(g.season_id)).toEqual(slotsOf('2027-03-13T10:00', 'daily', 24));
+  });
+
+  it('F, then puzzle 1 edited by hand with "Save times": the first opening shown stays 10:00, and the finishing save writes the schedule shown (D-50)', async () => {
+    const { g } = await scheduleChange(() => setValue('setup-first', '2027-03-13T10:00'), 2);
+    setValue('times-open-1', '2027-03-13T11:00');
+    buttonNamed('Save times for Lantern Row')!.click();
+    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${TEXT.timesSaved}`, 'times saved');
+    expect(byId<HTMLInputElement>('setup-first').value).toBe('2027-03-13T10:00');
+    save();
+    await saved();
+    expect(await stored(g.season_id)).toEqual(slotsOf('2027-03-13T10:00', 'daily', 24));
+  });
+
+  it('the case the old code got right: a save of the policy and retention alone that fails part way sets no mark, and its retry keeps a hand-edited time (D-30)', async () => {
+    const store = new Map<string, string>();
+    const a = await person();
+    const g = await groupOf(a);
+    const r = rigged(a);
+    mount(a, r.api, store);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02'] });
+    save();
+    await saved();
+    setValue('times-open-2', '2027-03-14T11:00');
+    buttonNamed('Save times for Bakery Queue')!.click();
+    await until(() => byId('setup-status')?.textContent === `Bakery Queue: ${TEXT.timesSaved}`, 'times saved');
+    check('setup-ai-not_allowed');
+    setValue('setup-retention', '45');
+    r.lose('updateGroup');
+    save();
+    await failed();
+    expect(JSON.parse(store.get(pendingKey(g.season_id)) ?? '{}')[UNFINISHED]).toBeUndefined();
+    // A reload in the same tab too, then the retry.
+    mount(a, apiOf, store);
+    await openSetup(g.group_id, g.season_id);
+    await until(() => byId('setup-status')?.textContent === TEXT.unfinishedSave, 'the unfinished save');
+    save();
+    await saved('saved again');
+    expect((await stored(g.season_id))[1].open_at).toBe('2027-03-14T18:00:00.000Z');
+    expect((await su<{ retention_days: number }>(`select retention_days from ${S}.groups where id = $1`, [g.group_id]))[0].retention_days).toBe(45);
+    expect((await su<{ ai_policy: string }>(`select ai_policy from ${S}.seasons where id = $1`, [g.season_id]))[0].ai_policy).toBe('not_allowed');
+  });
+});
+
+describe('review R2.3-3: what is typed while a save or a reload runs is kept; a row action after a failed reload reads first', () => {
+  it('a note typed while the save runs survives the failure redraw, beside what was typed before the press', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const r = rigged(a);
+    mount(a, r.api);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01'], note: 'first note' });
+    save();
+    await saved();
+    setValue('setup-retention', '45');
+    r.lose('updateGroup');
+    r.onCall('updateSeason', () => void (byId<HTMLTextAreaElement>('setup-ai-note').value = 'typed while saving'));
+    save();
+    await failed();
+    expect(byId<HTMLTextAreaElement>('setup-ai-note').value).toBe('typed while saving');
+    expect(byId<HTMLInputElement>('setup-retention').value).toBe('45');
+    save();
+    await saved('saved again');
+    expect((await su<{ ai_note: string }>(`select ai_note from ${S}.seasons where id = $1`, [g.season_id]))[0].ai_note).toBe('typed while saving');
+    expect((await su<{ retention_days: number }>(`select retention_days from ${S}.groups where id = $1`, [g.group_id]))[0].retention_days).toBe(45);
+  });
+
+  it('a note typed while "Save times" reads the page again is kept, and so is what was typed before the press', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const r = rigged(a);
+    mount(a, r.api);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02'] });
+    save();
+    await saved();
+    check('setup-ai-not_allowed');
+    setValue('times-open-2', '2027-03-14T11:00');
+    r.onCall('group', () => void (byId<HTMLTextAreaElement>('setup-ai-note').value = 'typed during the reload'));
+    buttonNamed('Save times for Bakery Queue')!.click();
+    await until(() => byId('setup-status')?.textContent === `Bakery Queue: ${TEXT.timesSaved}`, 'times saved');
+    expect(byId<HTMLTextAreaElement>('setup-ai-note').value).toBe('typed during the reload');
+    expect(byId<HTMLInputElement>('setup-ai-not_allowed').checked).toBe(true);
+  });
+
+  it('after a reload that failed, "Make more inputs" and "Save times" read the database first and act on the next press; so does "Save season"', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const r = rigged(a);
+    mount(a, r.api);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02'] });
+    save();
+    await saved();
+    const maxPlayers = async () => (await su<{ max_players: number }>(`select max_players from ${S}.groups where id = $1`, [g.group_id]))[0].max_players;
+    // "Save times" is written, and the reload after it fails: the page is out of date.
+    setValue('times-open-2', '2027-03-14T11:00');
+    r.lose('group');
+    buttonNamed('Save times for Bakery Queue')!.click();
+    await until(() => byId('times-status-2')?.textContent === `Bakery Queue: ${TEXT.timesSaved}`, 'times saved, not read again');
+    setValue('setup-max-players', '110');
+    buttonNamed('Make more inputs')!.click();
+    await until(() => byId('setup-status')?.textContent === TEXT.readAgainRows, 'read again first');
+    expect(await maxPlayers()).toBe(100);
+    expect(byId<HTMLInputElement>('setup-max-players').value).toBe('110');
+    // "Make more inputs" is done, and the reload after it fails.
+    r.lose('group');
+    buttonNamed('Make more inputs')!.click();
+    await until(() => byId('inputs-status')?.textContent === TEXT.readAgainLater, 'made, not read again');
+    expect(await maxPlayers()).toBe(110);
+    setValue('times-open-1', '2027-03-13T08:00');
+    buttonNamed('Save times for Lantern Row')!.click();
+    // The page drawn again: its "Make more inputs" line is empty.
+    await until(() => byId('setup-status')?.textContent === TEXT.readAgainRows && byId('inputs-status')?.textContent === '', 'read again first');
+    expect((await stored(g.season_id))[0].open_at).toBe('2027-03-13T17:00:00.000Z');
+    expect(byId<HTMLInputElement>('times-open-1').value).toBe('2027-03-13T08:00');
+    // Read again, the next press acts.
+    buttonNamed('Save times for Lantern Row')!.click();
+    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${TEXT.timesSaved}`, 'times saved');
+    expect((await stored(g.season_id))[0].open_at).toBe('2027-03-13T16:00:00.000Z');
+    // A failed reload after "Save times" makes "Save season" read first as well.
+    setValue('times-open-1', '2027-03-13T07:00');
+    r.lose('group');
+    buttonNamed('Save times for Lantern Row')!.click();
+    await until(() => byId('times-status-1')?.textContent === `Lantern Row: ${TEXT.timesSaved}`, 'times saved, not read again');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.readAgain, 'the save reads first');
+  });
+
+  it('a failed reload of a row action keeps the button usable and says the connection failed', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const r = rigged(a);
+    mount(a, r.api);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01'] });
+    save();
+    await saved();
+    r.lose('group');
+    buttonNamed('Make more inputs')!.click();
+    await until(() => byId('inputs-status')?.textContent === TEXT.readAgainLater, 'out of date');
+    r.lose('group');
+    buttonNamed('Make more inputs')!.click();
+    await until(() => byId('inputs-status')?.textContent === CODE_MESSAGES.network && !buttonNamed('Make more inputs')!.disabled, 'the read failed');
+    r.lose('group');
+    buttonNamed('Save times for Lantern Row')!.click();
+    await until(() => byId('times-status-1')?.textContent === CODE_MESSAGES.network && !buttonNamed('Save times for Lantern Row')!.disabled, 'the read failed');
+  });
+});
+
+describe('review R2.3-5: the record of an unfinished save after a refusal, and after a row action', () => {
+  /** A season whose Lantern Row a player already holds an input for (open since 2026), on a page with a store. */
+  async function claimed(api?: (p: Person) => Api, a0?: Person) {
+    const store = new Map<string, string>();
+    const a = a0 ?? (await person());
+    const b = await person();
+    const g = await groupOf(a);
+    mount(a, api ?? apiOf, store);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02'], first: '2026-01-05T09:00' });
+    save();
+    await saved();
+    await apiOf(b).joinGroup(g.join_code, 'Bea', true);
+    await su(`update ${S}.season_puzzles set close_at = now() + interval '1 day' where id = $1`, [g.season_puzzle_id]);
+    expect((await apiOf(b).assignInput(g.season_puzzle_id)).ok).toBe(true);
+    await openSetup(g.group_id, g.season_id);
+    return { store, g };
+  }
+
+  it('a save refused before any write (a claimed puzzle dropped) leaves no record', async () => {
+    const { store } = await claimed();
+    check('setup-puzzle-p01', false);
+    save();
+    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${CODE_MESSAGES.already_claimed}`, 'already_claimed');
+    expect(store.size).toBe(0);
+  });
+
+  it('after an unfinished schedule save, a refused save keeps the record and its mark, so a reload still finishes the schedule', async () => {
+    const a = await person();
+    const r = rigged(a);
+    const { store, g } = await claimed(r.api, a);
+    setValue('setup-first', '2026-01-05T10:00');
+    r.lose('updatePuzzle', 2);
+    save();
+    await failed();
+    check('setup-puzzle-p01', false);
+    save();
+    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${CODE_MESSAGES.already_claimed}`, 'already_claimed');
+    expect(JSON.parse(store.get(pendingKey(g.season_id)) ?? '{}')[UNFINISHED]).toBe(true);
+    check('setup-puzzle-p01');
+    save();
+    await saved();
+    expect(store.size).toBe(0);
+    expect((await stored(g.season_id))[1].open_at).toBe(slotsOf('2026-01-05T10:00', 'daily', 24)[1].open_at);
+  });
+
+  it('a "Save times" redraw after a failed save keeps the form as it is now, not the record of the failed save', async () => {
+    const store = new Map<string, string>();
+    const a = await person();
+    const g = await groupOf(a);
+    const r = rigged(a);
+    mount(a, r.api, store);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02'], note: 'first note' });
+    save();
+    await saved();
+    setValue('setup-retention', '45');
+    r.lose('updateGroup');
+    save();
+    await failed();
+    expect(store.size).toBe(1);
+    byId<HTMLTextAreaElement>('setup-ai-note').value = 'later';
+    setValue('setup-retention', '50');
+    buttonNamed('Save times for Bakery Queue')!.click();
+    await until(() => byId('setup-status')?.textContent === `Bakery Queue: ${TEXT.timesSaved}`, 'times saved');
+    expect(byId<HTMLTextAreaElement>('setup-ai-note').value).toBe('later');
+    expect(byId<HTMLInputElement>('setup-retention').value).toBe('50');
   });
 });

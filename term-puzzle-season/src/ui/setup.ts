@@ -71,9 +71,20 @@ async function load(a: Api, groupId: string, seasonId: string): Promise<Loaded |
  */
 export type Carry = Record<string, string | boolean>;
 
+/**
+ * The mark of a schedule save that did not finish (review R2.3-1). A failed save may already have written part of the
+ * new schedule (the season's cadence, puzzle 1's times), so the page drawn again reads it back as stored and could not
+ * tell that the other puzzles still have the old times. A drawing with this mark in its carry treats the schedule as
+ * changed on its next save, which writes every time from `buildSchedule` with the fields shown. It is no control's key.
+ */
+export const UNFINISHED = '#schedule-unfinished';
+
 export interface SetupOptions {
-  /** What was typed and not saved, put back over the database's values. */
-  carry?: Carry;
+  /**
+   * What was typed and not saved, put back over the database's values. A function is called when the database has been
+   * read, so what is typed while the page is read again is kept too (review R2.3-3).
+   */
+  carry?: Carry | (() => Carry);
   /**
    * A redraw from a page already on screen: the page stays until the reload has succeeded, and when it fails this is
    * called instead of drawing the load's error (review R2.2-5).
@@ -119,7 +130,7 @@ export async function showSetup(ctx: Ctx, v: number, a: Api, groupId: string, se
     return;
   }
   // A save that did not finish in this tab, before a reload: its form comes back, and the page says so (R2.2-1).
-  let carry = opts.carry;
+  let carry = typeof opts.carry === 'function' ? opts.carry() : opts.carry;
   if (!carry) {
     const pending = readPending(ctx, seasonId);
     if (pending) {
@@ -150,6 +161,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   const { group, season, puzzles, counts } = data;
   /** True after a redraw could not read the database: the page's rows may be out of date (R2.2-5). */
   let stale = false;
+  /** True while a schedule save has not finished: the next save writes every time (R2.3-1). */
+  let unfinished = carry[UNFINISHED] === true;
   const now = ctx.now();
   const library = puzzles.filter((p) => p.kind === 'library');
   const first = puzzles[0];
@@ -261,7 +274,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     const keys = chosenKeys();
     const c = chosenCadence();
     const win = Number(windowHours.value);
-    const changed = JSON.stringify([tz, firstOpen.value, c, win, keys]) !== JSON.stringify([initial.tz, initial.first, initial.cadence, initial.window, initial.keys]);
+    const changed = unfinished || JSON.stringify([tz, firstOpen.value, c, win, keys]) !== JSON.stringify([initial.tz, initial.first, initial.cadence, initial.window, initial.keys]);
     let slots: { open_at: string; close_at: string }[] = [];
     if (changed && keys.length > 0) {
       const sched = buildSchedule({ tz, firstOpen: firstOpen.value, cadence: c, count: keys.length, windowHours: win });
@@ -272,24 +285,28 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       // The last redraw could not read the database (R2.2-5): read it now, keeping what was typed, before planning.
       save.disabled = true;
       status.textContent = TEXT.loadingSetup;
-      void showSetup(ctx, v, a, group.id, season.id, TEXT.readAgain, { carry: carryForSave(), onLoadFail: () => fail(CODE_MESSAGES.network) });
+      void showSetup(ctx, v, a, group.id, season.id, TEXT.readAgain, { carry: carryForSave, onLoadFail: () => fail(CODE_MESSAGES.network) });
       return;
     }
     save.disabled = true;
     status.textContent = TEXT.saving;
     const pg = ctx.personGen();
     const typed = carryForSave();
+    // A schedule save carries the mark until its writes are done, so a failure part way is finished by the next save.
+    if (changed) typed[UNFINISHED] = true;
     // Kept for this tab until the save is done, so a reload after a failure brings the form back (R2.2-1).
     writePending(ctx, season.id, typed);
     void (async () => {
       try {
         const plan = planSeason(library, keys);
         // Nothing is replaced or removed once a player has an input for it (AC-22): checked before any write.
+        // A refusal writes nothing, so the record goes, unless an earlier save of the schedule is still unfinished.
+        const refused = (sentence: string) => void (writePending(ctx, season.id, unfinished ? typed : null), ctx.live(v) && fail(sentence));
         for (const id of [...plan.replace.map((r) => r.id), ...plan.remove]) {
           const s = await a.poolStatus(id);
           const title = puzzles.find((p) => p.id === id)?.title ?? '';
-          if (isRefusal(s)) return void (writePending(ctx, season.id, null), ctx.live(v) && fail(messageFor(s.code)));
-          if (s.claimed > 0) return void (writePending(ctx, season.id, null), ctx.live(v) && fail(`${title}: ${CODE_MESSAGES.already_claimed}`));
+          if (isRefusal(s)) return refused(messageFor(s.code));
+          if (s.claimed > 0) return refused(`${title}: ${CODE_MESSAGES.already_claimed}`);
         }
         await a.updateSeason(season.id, { name: cleanSeason, cadence: c, ai_policy: ai, ai_note: noteText === '' ? null : noteText, show_times: showTimes.checked });
         for (const id of [...plan.replace.map((r) => r.id), ...plan.remove]) {
@@ -324,11 +341,13 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, made.failed ? `${TEXT.saved} ${TEXT.retryFailed}` : TEXT.saved);
       } catch (err) {
         // Drawn again from the database, with what the organiser typed, so the next save plans from what is stored
-        // (review R2.1-1).
+        // (review R2.1-1): the form as pressed, the mark of an unfinished schedule (R2.3-1), and what was typed since
+        // (R2.3-3), taken when the database has been read.
         if (!ctx.live(v)) return;
+        if (changed) unfinished = true;
         const sentence = errorSentence(err);
         void showSetup(ctx, v, a, group.id, season.id, sentence, {
-          carry: typed,
+          carry: () => ({ ...typed, ...carryForSave() }),
           onLoadFail: () => {
             stale = true;
             fail(sentence);
@@ -355,17 +374,24 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         return;
       }
       button.disabled = true;
+      if (stale) return readFirst((sentence) => {
+        rowStatus.textContent = sentence;
+        button.disabled = false;
+      });
       void (async () => {
         try {
           await a.updatePuzzle(p.id, { open_at: o, close_at: cl });
-          // The rest of what the organiser typed stays (review R2.1-3); this puzzle's times are now the stored ones.
-          const keepTyped = dirty();
-          delete keepTyped[`open-${p.id}`];
-          delete keepTyped[`close-${p.id}`];
           const done = `${p.title}: ${TEXT.timesSaved}`;
           if (ctx.live(v))
             void showSetup(ctx, v, a, group.id, season.id, done, {
-              carry: keepTyped,
+              // The rest of what the organiser typed stays (review R2.1-3), taken when the database has been read
+              // (R2.3-3); this puzzle's times are now the stored ones.
+              carry: () => {
+                const keepTyped = rowCarry();
+                delete keepTyped[`open-${p.id}`];
+                delete keepTyped[`close-${p.id}`];
+                return keepTyped;
+              },
               onLoadFail: () => {
                 stale = true;
                 rowStatus.textContent = done;
@@ -406,18 +432,24 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       return;
     }
     more.disabled = true;
+    if (stale) return readFirst((sentence) => {
+      moreStatus.textContent = sentence;
+      more.disabled = false;
+    });
     moreStatus.textContent = TEXT.makingMore;
     const pg = ctx.personGen();
     void (async () => {
       try {
         if (n !== group.max_players) await a.updateGroup(group.id, { max_players: n });
         const made = await topUp(a, library.map((p) => p.id), n, () => pg === ctx.personGen(), ctx.random);
-        const keepTyped = dirty();
-        delete keepTyped['setup-max-players'];
         const done = made.failed ? TEXT.retryFailed : '';
         if (ctx.live(v))
           void showSetup(ctx, v, a, group.id, season.id, done, {
-            carry: keepTyped,
+            carry: () => {
+              const keepTyped = rowCarry();
+              delete keepTyped['setup-max-players'];
+              return keepTyped;
+            },
             onLoadFail: () => {
               stale = true;
               moreStatus.textContent = done || TEXT.readAgainLater;
@@ -452,11 +484,24 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     for (const el of controls) if (stateOf(el) !== drawn.get(keyOf(el))) out[keyOf(el)] = stateOf(el);
     return out;
   }
-  /** What was typed, with every schedule control as shown when any of them was changed (R2.2-1). */
+  /**
+   * What was typed, with every schedule control as shown when any of them was changed (R2.2-1) or while a schedule save
+   * is unfinished, and then with its mark (R2.3-1).
+   */
   function carryForSave(): Carry {
     const out = dirty();
-    if (Object.keys(out).some((k) => SCHEDULE.test(k))) for (const el of controls) if (SCHEDULE.test(keyOf(el))) out[keyOf(el)] = stateOf(el);
+    if (unfinished || Object.keys(out).some((k) => SCHEDULE.test(k))) for (const el of controls) if (SCHEDULE.test(keyOf(el))) out[keyOf(el)] = stateOf(el);
+    if (unfinished) out[UNFINISHED] = true;
     return out;
+  }
+  /** What a row action's redraw carries: what was typed, and an unfinished schedule as shown with its mark (R2.3-1). */
+  const rowCarry = () => (unfinished ? carryForSave() : dirty());
+  /**
+   * A row action after a redraw that could not read the database (R2.3-3): the database is read first, keeping what was
+   * typed, and the organiser presses again, so nothing acts on rows that may be gone.
+   */
+  function readFirst(onFail: (sentence: string) => void): void {
+    void showSetup(ctx, v, a, group.id, season.id, TEXT.readAgainRows, { carry: carryForSave, onLoadFail: () => onFail(CODE_MESSAGES.network) });
   }
   label();
   hint();

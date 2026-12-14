@@ -104,6 +104,7 @@ export const TEXT = {
   unfinishedSave: 'Your last save of this season did not finish. What you typed is back: press "Save season" to finish it.',
   readAgain: 'The season was read again. Press "Save season" to save what you typed.',
   readAgainLater: 'Done. The page could not be read again; it will be when you next save.',
+  readAgainRows: 'The season was read again, so its puzzles are as stored. Press the button again.',
 } as const;
 
 /** "Player data is deleted 30 days after the last puzzle closes." (AC-27) */
