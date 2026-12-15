@@ -41,7 +41,7 @@ beforeAll(async () => {
 describe('AC-18: deploy/target.yml and the production build', () => {
   it('target.yml: supabase true, no functions, no passthrough, the pisan.me domain the runner swaps, and the public values of platform/supabase.json', () => {
     expect(target).toMatchObject({ provider: 'netlify', projectName: 'term-puzzle-season', directory: 'term-puzzle-season', build: 'npm ci && npm run build', publish: 'dist', supabase: true, envPassthrough: [] });
-    expect(target.netlify).toEqual({ functionsDir: '', siteName: 'term-puzzle-season', customDomain: 'term-puzzle-season.pisan.me', accountSlug: 'yusuf-pisan' });
+    expect(target.netlify).toEqual({ functionsDir: 'netlify/functions', siteName: 'term-puzzle-season', customDomain: 'term-puzzle-season.pisan.me', accountSlug: 'yusuf-pisan' });
     expect(target.env).toEqual({ VITE_SUPABASE_URL: supabaseJson.url, VITE_SUPABASE_ANON_KEY: supabaseJson.anonKey });
   });
 
@@ -65,7 +65,7 @@ describe('AC-18: deploy/target.yml and the production build', () => {
 
   it('npm run build runs the type check and vite build', () => {
     const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
-    expect(pkg.scripts.build).toBe('tsc -p tsconfig.json --noEmit && vite build');
+    expect(pkg.scripts.build).toBe('tsc -p tsconfig.json --noEmit && vite build && node scripts/build-function.mjs');
   });
 
   it('the built page keeps the theme snippet first and links one stylesheet', () => {

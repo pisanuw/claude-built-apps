@@ -17,6 +17,13 @@
 # group's zone, the AI-use policy, show times, retention, "Make more inputs"), the season page, the stage-2 reveal,
 # the closed and not-yet-open pages, another season in the same group, and the library puzzles Bakery Queue and Seed
 # Trays. This edit is what makes the Deploy workflow ship it.
+#
+# Milestone 3 (2026-12-15): carries migration 0002_board_and_data.sql (functions only, app_term_puzzle_season), so
+# its release needs the owner's yes (given 2026-12-12T18:41Z, decisions/2026-12.md; T3 on the release item). The
+# streak board with the share link and CSV, remove a player, leave a group, "New code", export and delete my data, the
+# daily retention clean-up and the admin panel. `functionsDir: netlify/functions` ships two plain files that
+# `npm run build` writes (scripts/build-function.mjs): `purge.mjs`, a Scheduled Function (`@daily`) that calls
+# purge_expired() with the public anon key, and `api.mjs` for /api/health. Neither holds a secret.
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
 
@@ -34,8 +41,8 @@ env:
 envPassthrough: []
 
 netlify:
-  # No serverless functions until milestone 3: the page talks to Supabase; the puzzles are made in the browser.
-  functionsDir: ''
+  # Milestone 3: the daily purge (a Scheduled Function) and /api/health, written by `npm run build`.
+  functionsDir: netlify/functions
   siteName: term-puzzle-season
   # Primary domain; the runner swaps in APP_DOMAIN (hintwise.org) and creates the Cloudflare CNAME (DNS only).
   customDomain: term-puzzle-season.pisan.me
