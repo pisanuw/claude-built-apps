@@ -182,4 +182,75 @@ describe.skipIf(!URL_)('AC-11 and the limits on a real Postgres with two connect
     expect(fifth).toEqual({ ok: true, correct: false });
     expect(r6).toMatchObject({ ok: false, code: 'wait' });
   });
+
+  describe('review R3.1-2, round 3: an answer and a leave or a deletion at once (D-75)', () => {
+    const memberId = async (who: string, group: string) => (await setup.query(`select id from ${S}.members where user_id = $1 and group_id = $2`, [who, group])).rows[0]?.id as string | undefined;
+    const attempts = async (who: string) => (await setup.query(`select count(*)::int as n from ${S}.attempts where user_id = $1`, [who])).rows[0].n as number;
+
+    it('answers held behind the member-and-puzzle lock while the leave commits: not_member, unjudged, nothing that tells right from wrong', async () => {
+      const g = await scene(1);
+      const fixture = Number((await setup.query(`select seed from ${S}.pool where season_puzzle_id = $1`, [g.season_puzzle_id])).rows[0].seed);
+      const [right] = (await poolFixtures('p01', [fixture])).map((f) => f.answers[0]);
+      for (const answer of ['wrong', right]) {
+        if (!(await memberId(g.m1, g.group_id))) expect(await call(setup, g.m1, 'join_group', [g.join_code, 'One', true])).toMatchObject({ ok: true });
+        expect(await call(setup, g.m1, 'assign_input', [g.season_puzzle_id])).toMatchObject({ ok: true, seed: fixture });
+        const mid = await memberId(g.m1, g.group_id);
+        // c1, as the database owner, holds record_answer's own lock for this member and puzzle.
+        await c1.query('begin');
+        await c1.query(`select pg_advisory_xact_lock(hashtextextended('tps-answers:' || $1 || ':' || $2, 0))`, [mid, g.season_puzzle_id]);
+        await c2.query('begin');
+        await asUser(c2, g.m1);
+        const pending = c2.query(`select ${S}.record_answer($1, 1, $2) as r`, [g.season_puzzle_id, answer]).then(
+          (r) => r.rows[0].r,
+          (e: Error) => ({ error: e.message }),
+        );
+        await blocked(); // the answer has read its member and waits for the lock
+        expect(await call(setup, g.m1, 'leave_group', [g.group_id])).toEqual({ ok: true });
+        await c1.query('commit');
+        const r = await pending;
+        await c2.query('commit');
+        expect(r, answer).toEqual({ ok: false, code: 'not_member' });
+        expect(await attempts(g.m1)).toBe(0);
+        expect((await setup.query(`select count(*)::int as n from ${S}.solves where user_id = $1`, [g.m1])).rows[0].n).toBe(0);
+      }
+    });
+
+    it('an answer sent while delete_my_data holds the member row waits for it, then finds no member', async () => {
+      const g = await scene(1);
+      expect(await call(setup, g.m1, 'assign_input', [g.season_puzzle_id])).toMatchObject({ ok: true });
+      await c1.query('begin');
+      await asUser(c1, g.m1);
+      expect((await c1.query(`select ${S}.delete_my_data() as r`)).rows[0].r).toMatchObject({ ok: true, memberships: 1 });
+      await c2.query('begin');
+      await asUser(c2, g.m1);
+      const pending = c2.query(`select ${S}.record_answer($1, 1, 'guess') as r`, [g.season_puzzle_id]).then(
+        (r) => r.rows[0].r,
+        (e: Error) => ({ error: e.message }),
+      );
+      await blocked(); // the answer waits for the deletion's hold on the member row
+      await c1.query('commit');
+      const r = await pending;
+      await c2.query('commit');
+      expect(r).toEqual({ ok: false, code: 'not_member' });
+      expect(await attempts(g.m1)).toBe(0);
+    });
+
+    it('the nearest case: an answer that holds the row first is stored, and the leave waiting behind it answers wait', async () => {
+      const g = await scene(1);
+      expect(await call(setup, g.m1, 'assign_input', [g.season_puzzle_id])).toMatchObject({ ok: true });
+      await c1.query('begin');
+      await asUser(c1, g.m1);
+      expect((await c1.query(`select ${S}.record_answer($1, 1, 'guess') as r`, [g.season_puzzle_id])).rows[0].r).toEqual({ ok: true, correct: false });
+      await c2.query('begin');
+      await asUser(c2, g.m1);
+      const leave = c2.query(`select ${S}.leave_group($1) as r`, [g.group_id]);
+      await blocked(); // the leave waits for the answer's hold on the member row
+      await c1.query('commit');
+      const r = (await leave).rows[0].r;
+      await c2.query('commit');
+      expect(r).toMatchObject({ ok: false, code: 'wait' });
+      expect(await attempts(g.m1)).toBe(1);
+      expect(await memberId(g.m1, g.group_id)).toBeTruthy();
+    });
+  });
 });

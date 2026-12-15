@@ -943,3 +943,22 @@ describe('review R3.1-3 (D-71): a group whose limit has passed is due again whil
     expect(await d.su(`select 1 from ${S}.members where user_id = $1`, [p])).toHaveLength(1);
   });
 });
+
+describe('review R3.2-3 (D-76): "active days of the last 7" counts the last seven dates in the group\'s zone', () => {
+  it('solves on each of the last eight dates count 7; the date seven days back is outside', async () => {
+    const admin = await person();
+    await d.su(`insert into platform.admins (user_id) values ($1)`, [admin]);
+    const org = await person();
+    const g = await makeGroup(org, 'Every day');
+    await d.su(`update ${S}.groups set tz = 'UTC' where id = $1`, [g.group_id]);
+    // The reviewer's instants: the oldest 6 days and 23 hours ago (the date seven days back, unless it is after 23:00
+    // UTC now), then one a day up to now.
+    const agos = ['6 days 23 hours', '6 days', '5 days', '4 days', '3 days', '2 days', '1 day', '0 seconds'];
+    for (const [i, ago] of agos.entries()) {
+      const m = await member(g, `Daily ${i}`, Date.now() - 30 * DAY);
+      await d.su(`insert into ${S}.solves (season_puzzle_id, member_id, user_id, stage, solved_at) values ($1, $2, $3, 1, now() - $4::interval)`, [g.season_puzzle_id, m.id, m.user, ago]);
+    }
+    const groups = await d.rpc<{ groups: { name: string; active_days: number }[] }>(admin, 'admin_groups');
+    expect(groups.groups.find((x) => x.name === 'Every day')?.active_days).toBe(7);
+  });
+});

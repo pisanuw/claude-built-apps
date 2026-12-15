@@ -11,6 +11,7 @@
 --   * the admin panel: is_admin, require_admin (helper), admin_users, admin_groups;
 --   * puzzle_phase, a read-only "is this puzzle open" for the puzzle page (D-56, a DEVIATION: not in section 5's list).
 -- What it replaces (the same signatures, so grants and triggers stay as 0001 made them):
+--   * record_answer holds the member row while it judges and stores an answer (review R3.1-2, D-75);
 --   * pool_status also returns next_idx, the index after the highest stored one (review R1.2-2 (b));
 --   * the four trigger functions: a caller who does not own the parent is left to row level security before any lock
 --     or count (TR-tps-5); a puzzle's times must be finite (TR-tps-9); an upload's text has a budget (TR-tps-1, D-57).
@@ -359,12 +360,90 @@ end $$;
 -- People and groups (AC-34)
 -- ---------------------------------------------------------------------------------------------------------------
 
+-- record_answer of 0001, replaced with the same signature and one change: after its lock for the member and puzzle,
+-- it locks the member row and answers not_member if the row is gone (review R3.1-2, round 3; D-75).
+create or replace function app_term_puzzle_season.record_answer(season_puzzle_id uuid, stage integer, answer text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  uid uuid := auth.uid();
+  sp app_term_puzzle_season.season_puzzles;
+  gid uuid;
+  mid uuid;
+  row_ app_term_puzzle_season.pool;
+  wrong timestamptz[];
+  expected text;
+  given text;
+begin
+  select * into sp from app_term_puzzle_season.season_puzzles x where x.id = record_answer.season_puzzle_id;
+  if sp.id is not null then
+    select s.group_id into gid from app_term_puzzle_season.seasons s where s.id = sp.season_id;
+    select m.id into mid from app_term_puzzle_season.members m where m.group_id = gid and m.user_id = uid;
+  end if;
+  if uid is null or mid is null then
+    return jsonb_build_object('ok', false, 'code', 'not_member');
+  end if;
+  if record_answer.stage is null or record_answer.stage < 1 or record_answer.stage > sp.stages then
+    return jsonb_build_object('ok', false, 'code', 'bad_stage');
+  end if;
+  if now() < sp.open_at then
+    return jsonb_build_object('ok', false, 'code', 'not_open', 'open_at', sp.open_at);
+  end if;
+  if now() >= sp.close_at then
+    return jsonb_build_object('ok', false, 'code', 'closed');
+  end if;
+  select p.* into row_ from app_term_puzzle_season.assignments a join app_term_puzzle_season.pool p on p.id = a.pool_id
+  where a.season_puzzle_id = sp.id and a.member_id = mid;
+  if row_.id is null then
+    return jsonb_build_object('ok', false, 'code', 'no_input');
+  end if;
+  -- One answer at a time per member and puzzle, so the count of wrong answers below cannot be raced past.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('tps-answers:' || mid::text || ':' || sp.id::text, 0));
+  -- The member row, held until this answer is stored (review R3.1-2, round 3): a leave, a deletion, a removal or an
+  -- account deletion that took the row first ends this answer here, unjudged; one that comes after waits for the
+  -- answer to be stored and then counts it (leave_wait). Without it, an answer that read the member before a leave was
+  -- still judged after it, and only its insert failed, with an error that told right from wrong.
+  perform 1 from app_term_puzzle_season.members m where m.id = mid for key share;
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'not_member');
+  end if;
+  if exists (select 1 from app_term_puzzle_season.solves v where v.member_id = mid and v.season_puzzle_id = sp.id and v.stage = record_answer.stage) then
+    return jsonb_build_object('ok', false, 'code', 'already_solved');
+  end if;
+  if record_answer.stage = 2 and not exists (select 1 from app_term_puzzle_season.solves v where v.member_id = mid and v.season_puzzle_id = sp.id and v.stage = 1) then
+    return jsonb_build_object('ok', false, 'code', 'stage1_first');
+  end if;
+  select pg_catalog.array_agg(w.at order by w.at) into wrong from (
+    select t.at from app_term_puzzle_season.attempts t
+    where t.member_id = mid and t.season_puzzle_id = sp.id and t.at > now() - interval '10 minutes'
+    order by t.at desc limit 5
+  ) w;
+  if coalesce(pg_catalog.cardinality(wrong), 0) >= 5 then
+    return jsonb_build_object('ok', false, 'code', 'wait', 'retry_at', wrong[1] + interval '10 minutes');
+  end if;
+  expected := case when record_answer.stage = 1 then row_.hash1 else row_.hash2 end;
+  -- An answer is at most 1,000 characters (src/core/limits.json answerMaxChars); a longer one is wrong unread.
+  if record_answer.answer is not null and pg_catalog.char_length(record_answer.answer) <= 1000 then
+    given := pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+      row_.salt || '|' || record_answer.stage::text || '|' || app_term_puzzle_season.normalise_answer(record_answer.answer), 'UTF8')), 'hex');
+  end if;
+  if expected is not null and given = expected then
+    insert into app_term_puzzle_season.solves (season_puzzle_id, member_id, user_id, stage, solved_at)
+    values (sp.id, mid, uid, record_answer.stage, now());
+    return jsonb_build_object('ok', true, 'correct', true, 'stage', record_answer.stage);
+  end if;
+  insert into app_term_puzzle_season.attempts (season_puzzle_id, member_id, user_id, stage, at)
+  values (sp.id, mid, uid, record_answer.stage, now());
+  return jsonb_build_object('ok', true, 'correct', false);
+end $$;
+
 -- When the person may next end a membership (review R3.1-2): AC-14's limit counts a member's wrong answers, and those
 -- go with the member, so leaving (or deleting one's data) and joining again would start the count afresh. While the
 -- person has a wrong answer less than 10 minutes old, in the group given (or in any group when it is null), the
 -- membership stays until that answer is 10 minutes old: no window of 10 minutes then holds more than AC-14's five
--- wrong answers for one input. The caller locks the member rows first, so an answer being judged finishes before the
--- count, and one judged after finds no member. Null when nothing holds the person.
+-- wrong answers for one input. The caller locks the member rows (for update) before the count, and record_answer
+-- (replaced above) holds the member row (for key share) from before it judges until its attempt is stored: an answer
+-- that took the row first is counted, and one that comes after the caller took it finds no member and is not judged.
+-- Null when nothing holds the person.
 create or replace function app_term_puzzle_season.leave_wait(p_user uuid, p_group uuid) returns timestamptz
 language sql stable security definer set search_path = '' as $$
   select max(t.at) + interval '10 minutes' from app_term_puzzle_season.attempts t
@@ -686,7 +765,8 @@ begin
                         from app_term_puzzle_season.solves v
                           join app_term_puzzle_season.season_puzzles sp on sp.id = v.season_puzzle_id
                           join app_term_puzzle_season.seasons s on s.id = sp.season_id
-                        where s.group_id = z.id and v.solved_at > now() - interval '7 days'),
+                        where s.group_id = z.id and v.solved_at > now() - interval '8 days'
+                          and (v.solved_at at time zone z.zone)::date > (now() at time zone z.zone)::date - 7),
       'purged_at', z.purged_at)
     order by z.created_at desc), '[]'::jsonb)
   into rows_ from z left join auth.users u on u.id = z.user_id;
