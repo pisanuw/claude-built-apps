@@ -13,7 +13,7 @@
 -- What it replaces (the same signatures, so grants and triggers stay as 0001 made them):
 --   * pool_status also returns next_idx, the index after the highest stored one (review R1.2-2 (b));
 --   * the four trigger functions: a caller who does not own the parent is left to row level security before any lock
---     or count (TR-tps-5); a puzzle's times must be finite (TR-tps-9); an upload's text has a budget (TR-tps-1).
+--     or count (TR-tps-5); a puzzle's times must be finite (TR-tps-9); an upload's text has a budget (TR-tps-1, D-57).
 --
 -- Every function is security definer with an empty search_path and schema-qualified names, takes the person from
 -- auth.uid() and returns refusals as { ok: false, code }.
@@ -45,24 +45,28 @@ begin
   return new;
 end $$;
 
--- An organiser may hold at most 20 upload puzzles (src/core/limits.json uploadPuzzlesPerOrganiserMax), each with at
--- most 2 MB of input text (uploadBytesPerPuzzleMax), so one account stores at most about 40 MB of uploads (TR-tps-1).
+-- The upload budget (TR-tps-1, D-57 as amended in round 2): input text only under a puzzle of the organiser's own, at
+-- most 2 MB of it a puzzle, and at most 60 such puzzles of one organiser holding text at a time (two full seasons of
+-- 30), so one account stores at most about 120 MB of uploads. The count is of puzzles that still hold text, so the purge
+-- (which deletes the inputs) and "Remove inputs" free it, and a season may be made of 30 puzzles of the organiser's own.
+-- It is checked where text first goes into a puzzle (tg_pool_limit, under the organiser's lock), not when the empty
+-- puzzle is made, so empty puzzles made first and filled later count too. The numbers are this file's alone: no
+-- limits.json key holds them, because the page never checks them before the database does.
 create or replace function app_term_puzzle_season.uploads_full(p_owner uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
   select (select count(*) from app_term_puzzle_season.groups g
             join app_term_puzzle_season.seasons s on s.group_id = g.id
             join app_term_puzzle_season.season_puzzles sp on sp.season_id = s.id
-          where g.user_id = p_owner and sp.kind = 'upload') >= 20
+          where g.user_id = p_owner
+            and exists (select 1 from app_term_puzzle_season.pool p where p.season_puzzle_id = sp.id and p.input_text is not null)) >= 60
 $$;
 
 create or replace function app_term_puzzle_season.tg_season_puzzles_limit() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
   gid uuid;
-  owner_ uuid;
 begin
-  select s.group_id, g.user_id into gid, owner_ from app_term_puzzle_season.seasons s
-    join app_term_puzzle_season.groups g on g.id = s.group_id where s.id = new.season_id;
+  select s.group_id into gid from app_term_puzzle_season.seasons s where s.id = new.season_id;
   if app_term_puzzle_season.not_owner_of_group(gid) then
     return new;
   end if;
@@ -74,12 +78,6 @@ begin
   if (select count(*) from app_term_puzzle_season.season_puzzles p where p.season_id = new.season_id) >= 30 then
     raise exception 'too_many_puzzles' using errcode = '23514', detail = 'A season can have 30 puzzles.';
   end if;
-  if new.kind = 'upload' then
-    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('tps-uploads-of:' || coalesce(owner_, new.user_id)::text, 0));
-    if app_term_puzzle_season.uploads_full(coalesce(owner_, new.user_id)) then
-      raise exception 'too_many_uploads' using errcode = '23514', detail = 'An organiser can have 20 puzzles of their own.';
-    end if;
-  end if;
   return new;
 end $$;
 
@@ -87,10 +85,8 @@ create or replace function app_term_puzzle_season.tg_season_puzzles_identity() r
 language plpgsql security definer set search_path = '' as $$
 declare
   gid uuid;
-  owner_ uuid;
 begin
-  select s.group_id, g.user_id into gid, owner_ from app_term_puzzle_season.seasons s
-    join app_term_puzzle_season.groups g on g.id = s.group_id where s.id = old.season_id;
+  select s.group_id into gid from app_term_puzzle_season.seasons s where s.id = old.season_id;
   if app_term_puzzle_season.not_owner_of_group(gid) then
     return new;
   end if;
@@ -101,12 +97,6 @@ begin
      and exists (select 1 from app_term_puzzle_season.pool p where p.season_puzzle_id = old.id) then
     raise exception 'puzzle_in_use' using errcode = '23514', detail = 'This puzzle already has inputs; remove them before changing it.';
   end if;
-  if new.kind = 'upload' and old.kind is distinct from 'upload' then
-    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('tps-uploads-of:' || coalesce(owner_, new.user_id)::text, 0));
-    if app_term_puzzle_season.uploads_full(coalesce(owner_, new.user_id)) then
-      raise exception 'too_many_uploads' using errcode = '23514', detail = 'An organiser can have 20 puzzles of their own.';
-    end if;
-  end if;
   return new;
 end $$;
 
@@ -114,21 +104,32 @@ create or replace function app_term_puzzle_season.tg_pool_limit() returns trigge
 language plpgsql security definer set search_path = '' as $$
 declare
   gid uuid;
+  owner_ uuid;
   kind_ text;
 begin
-  select s.group_id, sp.kind into gid, kind_ from app_term_puzzle_season.season_puzzles sp
-    join app_term_puzzle_season.seasons s on s.id = sp.season_id where sp.id = new.season_puzzle_id;
+  select s.group_id, g.user_id, sp.kind into gid, owner_, kind_ from app_term_puzzle_season.season_puzzles sp
+    join app_term_puzzle_season.seasons s on s.id = sp.season_id
+    join app_term_puzzle_season.groups g on g.id = s.group_id where sp.id = new.season_puzzle_id;
   if app_term_puzzle_season.not_owner_of_group(gid) then
     return new;
+  end if;
+  if new.input_text is not null then
+    -- Text only under an upload puzzle, so the budget below cannot be gone round by a library puzzle (TR-tps-1).
+    if kind_ is distinct from 'upload' then
+      raise exception 'pool_kind_mismatch' using errcode = '23514', detail = 'Input text belongs to a puzzle of your own.';
+    end if;
+    -- The organiser's lock first, then the puzzle's, in every transaction that adds text.
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('tps-uploads-of:' || coalesce(owner_, new.user_id)::text, 0));
   end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('tps-pool:' || new.season_puzzle_id::text, 0));
   if (select count(*) from app_term_puzzle_season.pool p where p.season_puzzle_id = new.season_puzzle_id) >= 500 then
     raise exception 'too_many_inputs' using errcode = '23514', detail = 'A puzzle can have 500 inputs.';
   end if;
   if new.input_text is not null then
-    -- Text only under an upload puzzle, so the budget below cannot be gone round by a library puzzle (TR-tps-1).
-    if kind_ is distinct from 'upload' then
-      raise exception 'pool_kind_mismatch' using errcode = '23514', detail = 'Input text belongs to a puzzle of your own.';
+    -- The first text of a puzzle makes it count against the organiser's 60 (see uploads_full).
+    if not exists (select 1 from app_term_puzzle_season.pool p where p.season_puzzle_id = new.season_puzzle_id and p.input_text is not null)
+       and app_term_puzzle_season.uploads_full(coalesce(owner_, new.user_id)) then
+      raise exception 'too_many_uploads' using errcode = '23514', detail = 'An organiser can have inputs of their own in 60 puzzles at a time.';
     end if;
     if coalesce((select sum(pg_catalog.octet_length(p.input_text)) from app_term_puzzle_season.pool p where p.season_puzzle_id = new.season_puzzle_id), 0)
        + pg_catalog.octet_length(new.input_text) > 2097152 then
@@ -358,6 +359,19 @@ end $$;
 -- People and groups (AC-34)
 -- ---------------------------------------------------------------------------------------------------------------
 
+-- When the person may next end a membership (review R3.1-2): AC-14's limit counts a member's wrong answers, and those
+-- go with the member, so leaving (or deleting one's data) and joining again would start the count afresh. While the
+-- person has a wrong answer less than 10 minutes old, in the group given (or in any group when it is null), the
+-- membership stays until that answer is 10 minutes old: no window of 10 minutes then holds more than AC-14's five
+-- wrong answers for one input. The caller locks the member rows first, so an answer being judged finishes before the
+-- count, and one judged after finds no member. Null when nothing holds the person.
+create or replace function app_term_puzzle_season.leave_wait(p_user uuid, p_group uuid) returns timestamptz
+language sql stable security definer set search_path = '' as $$
+  select max(t.at) + interval '10 minutes' from app_term_puzzle_season.attempts t
+    join app_term_puzzle_season.members m on m.id = t.member_id
+  where m.user_id = p_user and (p_group is null or m.group_id = p_group) and t.at > now() - interval '10 minutes'
+$$;
+
 create or replace function app_term_puzzle_season.remove_member(member_id uuid) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -378,13 +392,22 @@ language plpgsql volatile security definer set search_path = '' as $$
 declare
   uid uuid := auth.uid();
   g app_term_puzzle_season.groups;
+  retry_ timestamptz;
 begin
   select * into g from app_term_puzzle_season.groups x where x.id = leave_group.group_id;
   if uid is not null and g.user_id = uid then
     return jsonb_build_object('ok', false, 'code', 'owner_cannot_leave');
   end if;
-  if uid is null or g.id is null or not exists (select 1 from app_term_puzzle_season.members m where m.group_id = g.id and m.user_id = uid) then
+  if uid is null or g.id is null then
     return jsonb_build_object('ok', false, 'code', 'not_allowed');
+  end if;
+  perform 1 from app_term_puzzle_season.members m where m.group_id = g.id and m.user_id = uid for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'not_allowed');
+  end if;
+  retry_ := app_term_puzzle_season.leave_wait(uid, g.id);
+  if retry_ is not null then
+    return jsonb_build_object('ok', false, 'code', 'wait', 'retry_at', retry_);
   end if;
   delete from app_term_puzzle_season.members m where m.group_id = g.id and m.user_id = uid;
   return jsonb_build_object('ok', true);
@@ -532,9 +555,16 @@ declare
   uid uuid := auth.uid();
   n_groups integer;
   n_members integer;
+  retry_ timestamptz;
 begin
   if uid is null then
     return jsonb_build_object('ok', false, 'code', 'not_allowed');
+  end if;
+  -- Not while a wrong answer is less than 10 minutes old, in any group (review R3.1-2, D-69).
+  perform 1 from app_term_puzzle_season.members m where m.user_id = uid order by m.id for update;
+  retry_ := app_term_puzzle_season.leave_wait(uid, null);
+  if retry_ is not null then
+    return jsonb_build_object('ok', false, 'code', 'wait', 'retry_at', retry_);
   end if;
   -- The groups the person runs, with every season, puzzle, input and player's progress in them (the cascade), then
   -- their own memberships elsewhere (with their inputs, attempts and solves), then the rest of their rows.
@@ -557,7 +587,10 @@ end $$;
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- Retention (AC-37): a group is due when the latest close of its puzzles plus its retention has passed and it has not
--- been purged since that moment. Its players and inputs go; the group, its seasons and puzzles stay.
+-- been purged since that moment. Its players and inputs go; the group, its seasons and puzzles stay. A group whose
+-- limit has passed is also due again while it holds a member or an input, so a player who joins with the old code
+-- after the purge, or inputs made again for the closed puzzles, go at the next run (review R3.1-3, D-71). A group
+-- with no puzzle has no limit and is never due; its players stay until they leave or the organiser removes them.
 -- ---------------------------------------------------------------------------------------------------------------
 
 create or replace function app_term_puzzle_season.purge_expired() returns jsonb
@@ -576,7 +609,10 @@ begin
       join app_term_puzzle_season.seasons s on s.group_id = g.id
       join app_term_puzzle_season.season_puzzles sp on sp.season_id = s.id
     group by g.id
-  ) x where x.limit_at <= now() and (x.purged_at is null or x.purged_at < x.limit_at);
+  ) x where x.limit_at <= now() and (x.purged_at is null or x.purged_at < x.limit_at
+    or exists (select 1 from app_term_puzzle_season.members m where m.group_id = x.id)
+    or exists (select 1 from app_term_puzzle_season.pool p join app_term_puzzle_season.season_puzzles sp on sp.id = p.season_puzzle_id
+               join app_term_puzzle_season.seasons s on s.id = sp.season_id where s.group_id = x.id));
   if pg_catalog.cardinality(due) > 0 then
     delete from app_term_puzzle_season.members m where m.group_id = any (due);
     get diagnostics n_members = row_count;

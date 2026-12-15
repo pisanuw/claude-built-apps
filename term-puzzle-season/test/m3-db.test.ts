@@ -439,6 +439,8 @@ describe('AC-35: export_my_data', () => {
 describe('AC-36: delete_my_data and account deletion', () => {
   it('delete_my_data removes every row with the person, their groups with their players, keeps the account and other groups', async () => {
     const { X, other, B, theirs } = await busyPerson();
+    // X's wrong answers are older than 10 minutes, so nothing holds the deletion (review R3.1-2 is tested below).
+    await d.su(`update ${S}.attempts set at = now() - interval '11 minutes' where user_id = $1`, [X]);
     const bBefore = await rowsOf(B);
     const r = await d.rpc(X, 'delete_my_data');
     expect(r).toEqual({ ok: true, groups: 1, memberships: 1 });
@@ -679,7 +681,7 @@ describe('the triggers replaced in 0002', () => {
     expect(await insertAs(A, 'season_puzzles', upload(g.season_id, 2))).toHaveLength(1);
   });
 
-  it('TR-tps-1: no input text under a library puzzle; at most 2 MB of text a puzzle; at most 20 puzzles of their own an organiser', async () => {
+  it('TR-tps-1: no input text under a library puzzle; at most 2 MB of text a puzzle', async () => {
     const A = await person();
     const g = await makeGroup(A, 'Budget');
     expect(await failure(insertAs(A, 'pool', await textRow(g.season_puzzle_id, 0, 'x')))).toMatch(/^23514 pool_kind_mismatch/);
@@ -692,16 +694,96 @@ describe('the triggers replaced in 0002', () => {
     );
     expect(await failure(insertAs(A, 'pool', await textRow(sp.id, 200, `${big}!`)))).toMatch(/^23514 too_much_upload/);
     expect(await insertAs(A, 'pool', await textRow(sp.id, 200, 'small enough'))).toHaveLength(0);
-    // Twenty upload puzzles over two seasons, then the 21st refused, on insert and on a change of kind.
-    const [s2] = await d.su<{ id: string }>(`insert into ${S}.seasons (group_id, user_id, name) values ($1, $2, 'More') returning id`, [g.group_id, A]);
-    for (let i = 3; i <= 20; i++) await insertAs(A, 'season_puzzles', upload(g.season_id, i));
-    await insertAs(A, 'season_puzzles', upload(s2.id, 1));
-    expect(await failure(insertAs(A, 'season_puzzles', upload(s2.id, 2)))).toMatch(/^23514 too_many_uploads/);
-    const [lib] = await insertAs(A, 'season_puzzles', { ...upload(s2.id, 3), kind: 'library', puzzle_key: 'p02' });
-    expect(await failure(d.as(A, `update ${S}.season_puzzles set kind = 'upload', puzzle_key = null where id = $1`, [lib.id]))).toMatch(/^23514 too_many_uploads/);
     // A seed row under an upload puzzle is still allowed (AC-3's rows); the budget is about text.
     expect(await insertAs(A, 'pool', { season_puzzle_id: sp.id, idx: 300, seed: 9, salt: 'a'.repeat(32), hash1: 'b'.repeat(64) })).toHaveLength(0);
     expect(await d.su(`select 1 from ${S}.pool where season_puzzle_id = $1`, [sp.id])).toHaveLength(106);
+  });
+
+  describe('D-57 as amended: at most 60 puzzles of their own holding input text at a time, an organiser', () => {
+    /** A group of A's with `seasons` seasons of 30 upload puzzles each (the made group's library puzzle taken out). */
+    async function ownSeasons(A: string, seasons: number, name: string) {
+      const g = await makeGroup(A, name);
+      await d.su(`delete from ${S}.season_puzzles where id = $1`, [g.season_puzzle_id]);
+      const ids: string[][] = [];
+      for (let k = 0; k < seasons; k++) {
+        const sid = k === 0 ? g.season_id : (await d.su<{ id: string }>(`insert into ${S}.seasons (group_id, user_id, name) values ($1, $2, $3) returning id`, [g.group_id, A, `T${k + 1}`]))[0].id;
+        const made: string[] = [];
+        for (let i = 1; i <= 30; i++) made.push((await insertAs(A, 'season_puzzles', upload(sid, i)))[0].id);
+        ids.push(made);
+      }
+      return { g, ids };
+    }
+    const fill = async (A: string, sp: string, idx = 0) => insertAs(A, 'pool', await textRow(sp, idx, `input ${sp} ${idx}`));
+
+    it('a season of 30 puzzles of their own is accepted, and so is a second; the 61st puzzle with text is refused', async () => {
+      const A = await person();
+      const { g, ids } = await ownSeasons(A, 2, 'Own term');
+      // Empty puzzles cost nothing: 60 made, none refused; then each takes text.
+      for (const sp of ids.flat()) await fill(A, sp);
+      // More text in a puzzle that already holds some is not a new puzzle.
+      expect(await fill(A, ids[0][0], 1)).toHaveLength(0);
+      const [s3] = await d.su<{ id: string }>(`insert into ${S}.seasons (group_id, user_id, name) values ($1, $2, 'T3') returning id`, [g.group_id, A]);
+      const [sp61] = await insertAs(A, 'season_puzzles', upload(s3.id, 1));
+      expect(await failure(fill(A, sp61.id))).toMatch(/^23514 too_many_uploads/);
+      expect(await d.su(`select 1 from ${S}.pool where season_puzzle_id = $1`, [sp61.id])).toHaveLength(0);
+      // A seed row in that puzzle is not text, and a library puzzle of the same organiser is untouched by the cap.
+      expect(await insertAs(A, 'pool', { season_puzzle_id: sp61.id, idx: 0, seed: 9, salt: 'a'.repeat(32), hash1: 'b'.repeat(64) })).toHaveLength(0);
+      const lib = await makeGroup(A, 'Library still');
+      await insertPool(d, lib.season_puzzle_id, A, await poolFixtures('p01', [11]));
+      // Another organiser is not counted with A.
+      const B = await person();
+      const other = await makeGroup(B, 'B own');
+      const [bsp] = await insertAs(B, 'season_puzzles', upload(other.season_id, 2));
+      expect(await fill(B, bsp.id)).toHaveLength(0);
+    }, 60_000);
+
+    it("the purge frees them: after term 1's purge, term 2's puzzles of their own take text", async () => {
+      const A = await person();
+      const term1 = await ownSeasons(A, 2, 'Term 1');
+      for (const sp of term1.ids.flat()) await fill(A, sp);
+      const term2 = await makeGroup(A, 'Term 2');
+      const [t2] = await insertAs(A, 'season_puzzles', upload(term2.season_id, 2));
+      expect(await failure(fill(A, t2.id))).toMatch(/^23514 too_many_uploads/);
+      // Term 1 closes and its retention passes.
+      await d.su(`update ${S}.season_puzzles set open_at = now() - interval '40 days', close_at = now() - interval '39 days' where season_id in (select id from ${S}.seasons where group_id = $1)`, [term1.g.group_id]);
+      await d.rpc(null, 'purge_expired');
+      expect(await d.su(`select 1 from ${S}.pool p join ${S}.season_puzzles sp on sp.id = p.season_puzzle_id join ${S}.seasons s on s.id = sp.season_id where s.group_id = $1`, [term1.g.group_id])).toHaveLength(0);
+      expect(await fill(A, t2.id)).toHaveLength(0);
+      // Term 1's 60 puzzles are still there, without text.
+      expect(await d.su(`select 1 from ${S}.season_puzzles sp join ${S}.seasons s on s.id = sp.season_id where s.group_id = $1`, [term1.g.group_id])).toHaveLength(60);
+    }, 60_000);
+
+    it('empty puzzles made first and filled later still meet the cap, also two in one statement; reset_pool frees a place', async () => {
+      const A = await person();
+      const { g, ids } = await ownSeasons(A, 2, 'Empty first');
+      const [s3] = await d.su<{ id: string }>(`insert into ${S}.seasons (group_id, user_id, name) values ($1, $2, 'T3') returning id`, [g.group_id, A]);
+      const extra: string[] = [];
+      for (let i = 1; i <= 5; i++) extra.push((await insertAs(A, 'season_puzzles', upload(s3.id, i)))[0].id);
+      // 65 empty puzzles: fill 59 one by one, then the 60th and 61st in one statement: the 61st refuses the statement.
+      const all = [...ids.flat(), ...extra];
+      for (const sp of all.slice(0, 59)) await fill(A, sp);
+      const two = [await textRow(all[59], 0, 'sixtieth'), await textRow(all[60], 0, 'sixty-first')];
+      const cols = Object.keys(two[0]);
+      const values = two.map((_, r) => `(${cols.map((__, c) => `$${r * cols.length + c + 1}`).join(', ')})`).join(', ');
+      expect(await failure(d.as(A, `insert into ${S}.pool (${cols.join(', ')}) values ${values}`, two.flatMap((row) => Object.values(row))))).toMatch(/^23514 too_many_uploads/);
+      expect(await d.su(`select 1 from ${S}.pool where season_puzzle_id = any($1::uuid[])`, [[all[59], all[60]]])).toHaveLength(0);
+      // The 60th alone is accepted, the 61st alone is refused.
+      expect(await fill(A, all[59])).toHaveLength(0);
+      expect(await failure(fill(A, all[60]))).toMatch(/^23514 too_many_uploads/);
+      // Removing a puzzle's unclaimed inputs (reset_pool) frees its place.
+      expect(await d.rpc(A, 'reset_pool', [all[0]])).toMatchObject({ ok: true });
+      expect(await fill(A, all[60])).toHaveLength(0);
+    }, 60_000);
+
+    it('a stranger is still answered by row level security (TR-tps-5), whatever the organiser holds', async () => {
+      const A = await person();
+      const D = await person();
+      const { ids } = await ownSeasons(A, 2, 'Stranger');
+      for (const sp of ids.flat()) await fill(A, sp);
+      expect(await failure(fill(D, ids[0][1], 5))).toMatch(/^42501/);
+      const [s] = await d.su<{ id: string }>(`select season_id as id from ${S}.season_puzzles where id = $1`, [ids[0][0]]);
+      expect(await failure(insertAs(D, 'season_puzzles', upload(s.id, 31)))).toMatch(/^42501/);
+    }, 60_000);
   });
 
   it('TR-tps-5: a stranger learns nothing from a full pool, season or group: row level security answers first', async () => {
@@ -717,5 +799,147 @@ describe('the triggers replaced in 0002', () => {
     expect(await failure(insertAs(A, 'seasons', { group_id: g.group_id, name: 'S6' }))).toMatch(/^23514 too_many_seasons/);
     const notFull = await makeGroup(await person(), 'Not full');
     expect(await failure(insertAs(D, 'pool', { ...seedRow, season_puzzle_id: notFull.season_puzzle_id }))).toMatch(/^42501/);
+  });
+});
+
+describe("review R3.1-2 (D-69): leaving or deleting one's data never resets the wrong-answer limit", () => {
+  /** A group with one input, and a player holding it. */
+  async function holding(name: string) {
+    const A = await person();
+    const g = await makeGroup(A, name);
+    const fixtures = await poolFixtures('p01', [1201, 1202]);
+    await insertPool(d, g.season_puzzle_id, A, fixtures);
+    const p = await join(g.join_code, 'Mallory');
+    expect(await d.rpc(p, 'assign_input', [g.season_puzzle_id])).toMatchObject({ ok: true, seed: 1201 });
+    return { A, g, p, fixtures };
+  }
+  const wrong = (p: string, g: Made) => d.rpc<{ ok: boolean; code?: string; retry_at?: string }>(p, 'record_answer', [g.season_puzzle_id, 1, 'guess']);
+
+  it('20 cycles of join, five wrong answers and leave meet wait by the 6th answer: the leave itself waits', async () => {
+    const { g, p } = await holding('Cycles');
+    let judged = 0;
+    let waited = 0;
+    for (let cycle = 0; cycle < 20; cycle++) {
+      if (cycle > 0) {
+        // Join again only when the last leave was allowed.
+        if ((await d.su(`select 1 from ${S}.members where user_id = $1`, [p])).length === 0) {
+          await join(g.join_code, 'Mallory', p);
+          await d.rpc(p, 'assign_input', [g.season_puzzle_id]);
+        }
+      }
+      for (let i = 0; i < 5; i++) {
+        const r = await wrong(p, g);
+        if (r.ok) judged += 1;
+        else if (r.code === 'wait') waited += 1;
+      }
+      const left = await d.rpc<{ ok: boolean; code?: string; retry_at?: string }>(p, 'leave_group', [g.group_id]);
+      if (cycle === 0) {
+        expect(left.code).toBe('wait');
+        expect(Date.parse(left.retry_at ?? '')).toBeGreaterThan(Date.now() + 9 * 60_000);
+      }
+    }
+    // Five judged in the first membership, then every answer waits: the membership never ended.
+    expect(judged).toBe(5);
+    expect(waited).toBe(95);
+    expect(await d.su(`select 1 from ${S}.members where user_id = $1`, [p])).toHaveLength(1);
+  });
+
+  it('the nearest case the old code got right: with no wrong answer, or one older than 10 minutes, the player leaves', async () => {
+    const { g, p } = await holding('Leave freely');
+    expect(await d.rpc(p, 'leave_group', [g.group_id])).toEqual({ ok: true });
+    await join(g.join_code, 'Mallory', p);
+    await d.rpc(p, 'assign_input', [g.season_puzzle_id]);
+    expect((await wrong(p, g)).ok).toBe(true);
+    expect(await d.rpc(p, 'leave_group', [g.group_id])).toMatchObject({ ok: false, code: 'wait' });
+    await d.su(`update ${S}.attempts set at = now() - interval '10 minutes 1 second' where user_id = $1`, [p]);
+    expect(await d.rpc(p, 'leave_group', [g.group_id])).toEqual({ ok: true });
+    // AC-34's freed input still goes to the next player.
+    const next = await join(g.join_code, 'Next');
+    expect(await d.rpc(next, 'assign_input', [g.season_puzzle_id])).toMatchObject({ ok: true, seed: 1201 });
+  });
+
+  it('a wrong answer in another group does not hold a leave; a correct answer holds nothing', async () => {
+    const one = await holding('One');
+    const two = await holding('Two');
+    await join(two.g.join_code, 'Mallory2', one.p);
+    await d.rpc(one.p, 'assign_input', [two.g.season_puzzle_id]);
+    expect((await wrong(one.p, two.g)).ok).toBe(true);
+    expect(await d.rpc(one.p, 'record_answer', [one.g.season_puzzle_id, 1, one.fixtures[0].answers[0]])).toMatchObject({ ok: true, correct: true });
+    expect(await d.rpc(one.p, 'leave_group', [one.g.group_id])).toEqual({ ok: true });
+    expect(await d.rpc(one.p, 'leave_group', [two.g.group_id])).toMatchObject({ ok: false, code: 'wait' });
+  });
+
+  it('delete_my_data waits while any wrong answer is less than 10 minutes old, then deletes; a join after it starts afresh only then', async () => {
+    const { g, p } = await holding('Delete and back');
+    for (let i = 0; i < 5; i++) expect((await wrong(p, g)).ok).toBe(true);
+    expect((await wrong(p, g)).code).toBe('wait');
+    const r = await d.rpc<{ ok: boolean; code?: string; retry_at?: string }>(p, 'delete_my_data');
+    expect(r).toMatchObject({ ok: false, code: 'wait' });
+    expect(Date.parse(r.retry_at ?? '')).toBeGreaterThan(Date.now());
+    // Nothing was deleted.
+    expect(await d.su(`select 1 from ${S}.attempts where user_id = $1`, [p])).toHaveLength(5);
+    expect(await d.su(`select 1 from ${S}.members where user_id = $1`, [p])).toHaveLength(1);
+    // Ten minutes on, the deletion goes through (AC-36: no row left).
+    await d.su(`update ${S}.attempts set at = now() - interval '11 minutes' where user_id = $1`, [p]);
+    expect(await d.rpc(p, 'delete_my_data')).toMatchObject({ ok: true, memberships: 1 });
+    for (const t of ['members', 'assignments', 'attempts', 'solves']) expect(await d.su(`select 1 from ${S}.${t} where user_id = $1`, [p]), t).toHaveLength(0);
+  });
+
+  it('an organiser\'s remove_member is not held (the organiser can rig their own group anyway, SPEC section 9)', async () => {
+    const { A, g, p } = await holding('Remove anyway');
+    expect((await wrong(p, g)).ok).toBe(true);
+    const [m] = await d.su<{ id: string }>(`select id from ${S}.members where user_id = $1`, [p]);
+    expect(await d.rpc(A, 'remove_member', [m.id])).toEqual({ ok: true });
+  });
+});
+
+describe('review R3.1-3 (D-71): a group whose limit has passed is due again while it holds a player or an input', () => {
+  async function purgedGroup() {
+    const A = await person();
+    const g = await makeGroup(A, 'Old term');
+    await insertPool(d, g.season_puzzle_id, A, await poolFixtures('p01', [1301, 1302]));
+    await join(g.join_code, 'First');
+    await d.su(`update ${S}.season_puzzles set open_at = now() - interval '40 days', close_at = now() - interval '39 days' where id = $1`, [g.season_puzzle_id]);
+    expect(await d.rpc(null, 'purge_expired')).toMatchObject({ groups: expect.any(Number) });
+    expect(await d.su(`select 1 from ${S}.members where group_id = $1`, [g.group_id])).toHaveLength(0);
+    return { A, g };
+  }
+
+  it('a player who joins with the old code after the purge is deleted at the next run; so is an input made again', async () => {
+    const { A, g } = await purgedGroup();
+    const late = await join(g.join_code, 'Late');
+    await insertPool(d, g.season_puzzle_id, A, await poolFixtures('p01', [1303]));
+    const [{ purged_at: first }] = await d.su<{ purged_at: Date }>(`select purged_at from ${S}.groups where id = $1`, [g.group_id]);
+    const r = await d.rpc<{ groups: number; members: number; inputs: number }>(null, 'purge_expired');
+    expect(r.members).toBeGreaterThanOrEqual(1);
+    expect(r.inputs).toBeGreaterThanOrEqual(1);
+    expect(await d.su(`select 1 from ${S}.members where user_id = $1`, [late])).toHaveLength(0);
+    expect(await d.su(`select 1 from ${S}.pool where season_puzzle_id = $1`, [g.season_puzzle_id])).toHaveLength(0);
+    const [{ purged_at: second }] = await d.su<{ purged_at: Date }>(`select purged_at from ${S}.groups where id = $1`, [g.group_id]);
+    expect(second.getTime()).toBeGreaterThanOrEqual(first.getTime());
+  });
+
+  it('the nearest case kept: an emptied purged group is not purged again, and a reused one waits for its new limit', async () => {
+    const { A, g } = await purgedGroup();
+    const [{ purged_at: first }] = await d.su<{ purged_at: Date }>(`select purged_at from ${S}.groups where id = $1`, [g.group_id]);
+    await d.rpc(null, 'purge_expired');
+    expect((await d.su<{ purged_at: Date }>(`select purged_at from ${S}.groups where id = $1`, [g.group_id]))[0].purged_at).toEqual(first);
+    const [s2] = await d.su<{ id: string }>(`insert into ${S}.seasons (group_id, user_id, name) values ($1, $2, 'Next term') returning id`, [g.group_id, A]);
+    await d.su(
+      `insert into ${S}.season_puzzles (season_id, user_id, position, kind, puzzle_key, title, open_at, close_at) values ($1, $2, 1, 'library', 'p01', 'Lantern Row', now() + interval '1 day', now() + interval '2 days')`,
+      [s2.id, A],
+    );
+    const q = await join(g.join_code, 'Next');
+    await d.rpc(null, 'purge_expired');
+    expect(await d.su(`select 1 from ${S}.members where user_id = $1`, [q])).toHaveLength(1);
+  });
+
+  it('a group with no puzzle is never due: its players stay (D-71, for the privacy text of milestone 6)', async () => {
+    const A = await person();
+    const g = await makeGroup(A, 'No puzzle');
+    await d.su(`delete from ${S}.season_puzzles where id = $1`, [g.season_puzzle_id]);
+    const p = await join(g.join_code, 'Waiting');
+    await d.rpc(null, 'purge_expired');
+    expect(await d.su(`select 1 from ${S}.members where user_id = $1`, [p])).toHaveLength(1);
   });
 });

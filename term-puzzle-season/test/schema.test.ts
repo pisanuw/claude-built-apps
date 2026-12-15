@@ -84,6 +84,7 @@ const EXECUTE: Record<string, string[]> = {
   season_owner: [],
   not_owner_of_group: [],
   uploads_full: [],
+  leave_wait: [],
 };
 
 describe('AC-2: the schema, its row level security, grants and functions', () => {
