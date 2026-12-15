@@ -16,7 +16,9 @@ export default defineConfig({
   workers: 1,
   use: { actionTimeout: 20_000, ...devices['Desktop Chrome'], baseURL: `http://localhost:${PORT}` },
   webServer: {
-    command: `env ${LIVE_ENV} npx vite build --outDir dist-live && npx vite preview --outDir dist-live --port ${PORT} --strictPort`,
+    // The deploy's analytics script is added as the Deploy workflow adds it (scripts/site-analytics.mjs), so the
+    // beacon test of AC-39 (e2e/m3.spec.ts) sees what the live page sends.
+    command: `env ${LIVE_ENV} npx vite build --outDir dist-live && node ../scripts/site-analytics.mjs dist-live term-puzzle-season && npx vite preview --outDir dist-live --port ${PORT} --strictPort`,
     url: `http://localhost:${PORT}`,
     reuseExistingServer: false,
     timeout: 120_000,

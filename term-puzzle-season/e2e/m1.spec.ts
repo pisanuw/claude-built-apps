@@ -121,7 +121,7 @@ test('AC-17 and AC-16: make a group, join it, a second person joins by the invit
 
   // The group page lists both nicknames with their stages solved.
   await a.page.goto(groupUrl);
-  await expect(main(a.page).locator('ul.players li')).toHaveText(['Ann: 1 stage solved', 'Ben: 1 stage solved']);
+  await expect(main(a.page).locator('ul.players li')).toHaveText([/^Ann: 1 stage solvedRemove$/, /^Ben: 1 stage solvedRemove$/]); // the organiser's rows end in "Remove" (AC-34)
   await b.page.goto(groupUrl);
   await expect(main(b.page).locator('ul.players li')).toHaveText(['Ann: 1 stage solved', 'Ben: 1 stage solved']);
   await expect(b.page.locator('#join-code-value')).toHaveCount(0);
