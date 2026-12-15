@@ -146,6 +146,8 @@ function organiserTools(ctx: Ctx, v: number, a: Api, seasonId: string, b: Board,
     const g = ++gen;
     toggle.disabled = true;
     control.disabled = true;
+    // The link's buttons too, so a "New link" cannot cross a change of the switch on its way (round 2, other notes).
+    for (const b of linkBox.querySelectorAll('button')) b.disabled = true;
     try {
       const r = await a.setShare(seasonId, on, rotate);
       if (!ctx.live(v) || g !== gen) return;

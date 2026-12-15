@@ -133,7 +133,7 @@ export const TEXT = {
   deleteDataConfirm: "This deletes the groups you run, with every player's progress in them, and your own progress in other groups. Your account stays.",
   deleteAccountNote: "If you run a group, deleting your account also deletes the group and every player's progress in it.",
   dataDeleted: 'Your data in this app is deleted. Your account stays.',
-  noSlotsLeft: 'The schedule has no opening times left for every puzzle picked. Change the first opening, then save.',
+  noSlotsLeft: 'The new puzzles could not be given opening times. Start another season for them.',
   shareChecking: 'Checking whether this board is shared...',
   shareUnknown: 'Whether this board is shared could not be read. Try again.',
   exporting: 'Getting your data...',

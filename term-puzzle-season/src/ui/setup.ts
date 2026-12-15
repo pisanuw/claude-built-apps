@@ -12,7 +12,7 @@
  */
 import limits from '../core/limits.json' with { type: 'json' };
 import { CODE_MESSAGES, inputsReadySentence, messageFor, playersSentence, retentionSentence, TEXT } from '../core/messages';
-import { placeAfterOpened, planMoves, planSeason } from '../core/plan';
+import { forwardSlots, placeAfterOpened, planMoves, planSeason } from '../core/plan';
 import { AI_POLICIES, isPolicy } from '../core/policy';
 import { buildSchedule, localText, localToIso, offsetLabel, validZone, wallAt, wallText, type Cadence } from '../core/schedule';
 import { cleanName } from '../core/text';
@@ -78,6 +78,12 @@ export type Carry = Record<string, string | boolean>;
  * changed on its next save, which writes every time from `buildSchedule` with the fields shown. It is no control's key.
  */
 export const UNFINISHED = '#schedule-unfinished';
+/**
+ * The mark's value for a save that changed only the puzzles picked (review R3.2-1): such a save is finished the way it
+ * began, by `placeAfterOpened`, so a puzzle that has opened keeps its times on the save that finishes it too. Any other
+ * unfinished save's mark is `true`, and the next save writes every time.
+ */
+export const PICKS_ONLY = 'picks';
 
 export interface SetupOptions {
   /**
@@ -206,7 +212,9 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   /** True after a redraw could not read the database: the page's rows may be out of date (R2.2-5). */
   let stale = false;
   /** True while a schedule save has not finished: the next save writes every time (R2.3-1). */
-  let unfinished = carry[UNFINISHED] === true;
+  let unfinished = carry[UNFINISHED] === true || carry[UNFINISHED] === PICKS_ONLY;
+  /** The unfinished save changed only the puzzles picked (review R3.2-1). */
+  let unfinishedPicks = carry[UNFINISHED] === PICKS_ONLY;
   const now = ctx.now();
   const library = puzzles.filter((p) => p.kind === 'library');
   const first = puzzles[0];
@@ -317,19 +325,22 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     const keys = chosenKeys();
     const c = chosenCadence();
     const win = Number(windowHours.value);
-    const sameFields = JSON.stringify([tz, firstOpen.value, c, win]) === JSON.stringify([initial.tz, initial.first, initial.cadence, initial.window]);
+    const fields = JSON.stringify([tz, firstOpen.value, c, win]);
+    // While a save of only the picks is unfinished, the fields carried from it (the first opening as it was before any
+    // puzzle was removed) count as unchanged until the organiser changes them (review R3.2-1).
+    const sameFields = fields === JSON.stringify([initial.tz, initial.first, initial.cadence, initial.window]) || (unfinishedPicks && fields === shownFields);
     const changed = unfinished || !sameFields || JSON.stringify(keys) !== JSON.stringify(initial.keys);
-    // Only the puzzles picked changed (TR-tps-10): a kept puzzle that has opened keeps its stored times.
-    const onlyPicks = changed && !unfinished && sameFields;
+    // Only the puzzles picked changed (TR-tps-10): a kept puzzle that has opened keeps its stored times. So also when an
+    // earlier save of only the picks is finished (review R3.2-1), unless the organiser has changed a schedule field since.
+    const onlyPicks = changed && sameFields && (!unfinished || unfinishedPicks);
     // A stored zone this browser does not know is kept by a save that changes no time (review R2.3-4 (b)); a zone the
     // organiser chose, or a schedule to compute, still needs one this browser knows.
     if (!validZone(tz) && (changed || tz !== groupZone)) return fail(messageFor('bad_zone'));
     let slots: { open_at: string; close_at: string }[] = [];
     if (changed && keys.length > 0) {
-      // When only the picks changed, the schedule runs to a season's most puzzles, so that every puzzle not yet open can
-      // be placed after the ones that have opened (review R3.1-5).
-      const count = onlyPicks ? limits.puzzlesPerSeasonMax : keys.length;
-      const sched = buildSchedule({ tz, firstOpen: firstOpen.value, cadence: c, count, windowHours: win });
+      // The fields are checked here; when only the picks changed, the slots are taken later, after the opened puzzles
+      // (forwardSlots, review R3.2-2).
+      const sched = buildSchedule({ tz, firstOpen: firstOpen.value, cadence: c, count: keys.length, windowHours: win });
       if (!sched.ok) return fail(messageFor(sched.error));
       slots = sched.slots;
     }
@@ -356,8 +367,9 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       try {
         const plan = planSeason(library, keys);
         // Where each puzzle goes when only the picks changed (review R3.1-5): opened ones stay, the rest follow them.
-        const placed = onlyPicks ? placeAfterOpened(plan, library, slots, ctx.now()) : null;
-        if (onlyPicks && !placed) return void (writePending(ctx, season.id, null), ctx.live(v) && fail(TEXT.noSlotsLeft));
+        const after = (from: number, n: number) => forwardSlots({ tz, firstOpen: firstOpen.value, cadence: c, windowHours: win }, from, n);
+        const placed = onlyPicks ? placeAfterOpened(plan, library, after, ctx.now()) : null;
+        if (onlyPicks && !placed) return void (writePending(ctx, season.id, unfinished ? typed : null), ctx.live(v) && fail(TEXT.noSlotsLeft));
         const slotAt = (position: number) => placed?.get(position) ?? slots[position - 1];
         // Nothing is replaced or removed once a player has an input for it (AC-22): checked before any write.
         // A refusal writes nothing, so the record goes, unless an earlier save of the schedule is still unfinished.
@@ -370,7 +382,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         }
         // The mark goes in just before the first write, so a failure before it leaves no mark (review R2.F1-1).
         if (changed) {
-          typed[UNFINISHED] = true;
+          typed[UNFINISHED] = onlyPicks ? PICKS_ONLY : true;
           writePending(ctx, season.id, typed);
           started = true;
         }
@@ -406,6 +418,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         // Every write of the schedule is done: a failure from here on (the read before the inputs) marks nothing.
         finished = true;
         unfinished = false;
+        unfinishedPicks = false;
         delete typed[UNFINISHED];
         writePending(ctx, season.id, null);
         if (!ctx.live(v)) return;
@@ -421,6 +434,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         // (R2.3-3), taken when the database has been read.
         if (!ctx.live(v)) return;
         unfinished = finished ? false : wasUnfinished || (changed && started);
+        unfinishedPicks = unfinished && typed[UNFINISHED] === PICKS_ONLY;
         if (!unfinished) delete typed[UNFINISHED];
         const sentence = errorSentence(err);
         void showSetup(ctx, v, a, group.id, season.id, sentence, {
@@ -558,6 +572,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   const controls = [form, times, inputs].flatMap((box) => [...box.querySelectorAll<Control>('input, select, textarea')]);
   const drawn = new Map(controls.map((el) => [keyOf(el), stateOf(el)]));
   for (const el of controls) if (Object.prototype.hasOwnProperty.call(carry, keyOf(el))) setState(el, carry[keyOf(el)]);
+  /** The schedule fields as drawn, carry included (review R3.2-1). */
+  const shownFields = JSON.stringify([zone.value, firstOpen.value, chosenCadence(), Number(windowHours.value)]);
   function dirty(): Carry {
     const out: Carry = {};
     for (const el of controls) if (stateOf(el) !== drawn.get(keyOf(el))) out[keyOf(el)] = stateOf(el);
@@ -570,7 +586,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   function carryForSave(): Carry {
     const out = dirty();
     if (unfinished || Object.keys(out).some((k) => SCHEDULE.test(k))) for (const el of controls) if (SCHEDULE.test(keyOf(el))) out[keyOf(el)] = stateOf(el);
-    if (unfinished) out[UNFINISHED] = true;
+    if (unfinished) out[UNFINISHED] = unfinishedPicks ? PICKS_ONLY : true;
     return out;
   }
   /** The controls whose state changed since `pressed` was taken: what was typed while a save ran (R2.F1-2). */

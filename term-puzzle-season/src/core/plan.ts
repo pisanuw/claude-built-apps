@@ -9,6 +9,11 @@
  * of the Data API is its own statement, so a row can move only to a free position, and a cycle (a swap) goes through a
  * free position first.
  */
+import limits from './limits.json' with { type: 'json' };
+import { buildSchedule, parseWall, wallText, type ScheduleInput, type Slot } from './schedule';
+
+const DAY = 86_400_000;
+
 export interface ExistingRow {
   id: string;
   position: number;
@@ -70,18 +75,18 @@ export function planMoves(current: ReadonlyMap<string, number>, target: Readonly
 }
 
 /**
- * Times for a save that changed only the puzzles picked (TR-tps-10; review R3.1-5, D-72): a kept puzzle that has
- * opened keeps its stored times, and every other puzzle of the list (kept and not opened, replaced or added) gets, in
- * position order, the next slot of the schedule that opens after now and after the latest kept puzzle that has opened.
- * So unticking an earlier puzzle never opens a later one at once, and a puzzle added to a season under way never gets
- * a slot that has passed. `slots` is the schedule from the first opening, long enough to place every puzzle (the
- * caller asks for the most a season can have). Returns each placed position's slot, or null when the schedule has too
- * few slots left (nothing is written then).
+ * Times for a save that changed only the puzzles picked (TR-tps-10; reviews R3.1-5 and R3.2-2, D-72 as amended): a kept
+ * puzzle that has opened keeps its stored times, and every other puzzle of the list (kept and not opened, replaced or
+ * added), in position order, gets the next slot of the schedule that opens after now and after the latest kept puzzle
+ * that has opened. So unticking an earlier puzzle never opens a later one at once, and a puzzle added to a season under
+ * way never gets a slot that has passed. `slotsAfter(after, count)` gives the schedule's next `count` slots that open
+ * after `after` (`forwardSlots`), so a season begun long ago still has room. Returns each placed position's slot, or
+ * null when fewer slots came back than puzzles to place (nothing is written then).
  */
 export function placeAfterOpened<S extends { open_at: string }>(
   plan: SeasonPlan,
   stored: readonly { id: string; open_at: string }[],
-  slots: readonly S[],
+  slotsAfter: (after: number, count: number) => readonly S[],
   now: number,
 ): Map<number, S> | null {
   const openedAt = (id: string) => {
@@ -100,7 +105,32 @@ export function placeAfterOpened<S extends { open_at: string }>(
   const rest = [...plan.keep.map((r) => r.position), ...plan.replace.map((r) => r.position), ...plan.add.map((r) => r.position)]
     .filter((p) => !placed.has(p))
     .sort((a, b) => a - b);
-  const free = slots.filter((s) => Date.parse(s.open_at) > after);
+  const free = slotsAfter(after, rest.length).filter((s) => Date.parse(s.open_at) > after);
   if (free.length < rest.length) return null;
   return new Map(rest.map((p, i) => [p, free[i]]));
+}
+
+/**
+ * The next `count` slots of a schedule that open after `after` (review R3.2-2): the schedule of `buildSchedule` from the
+ * first opening, continued for as long as it takes, at the same wall time in the zone. It starts a step or so before
+ * `after` (whole days or weeks counted from the first opening), so a season begun years ago costs no more than one begun
+ * yesterday. An input `buildSchedule` refuses gives no slot.
+ */
+export function forwardSlots(input: Omit<ScheduleInput, 'count'>, after: number, count: number): Slot[] {
+  const first = parseWall(input.firstOpen);
+  const one = buildSchedule({ ...input, count: 1 });
+  if (!first || !one.ok || count <= 0) return [];
+  const stepDays = input.cadence === 'weekly' ? 7 : 1;
+  const max = limits.puzzlesPerSeasonMax;
+  let k = Math.max(0, Math.floor((after - Date.parse(one.slots[0].open_at)) / (stepDays * DAY)) - 1);
+  const out: Slot[] = [];
+  // Each round adds up to 30 slots; the start is at most two steps before `after`, so two rounds always suffice.
+  for (let round = 0; round < 3 && out.length < count; round++, k += max) {
+    const d = new Date(Date.UTC(first.year, first.month - 1, first.day + k * stepDays));
+    const start = wallText({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: first.hour, minute: first.minute });
+    const s = buildSchedule({ ...input, firstOpen: start, count: max });
+    if (!s.ok) break;
+    for (const slot of s.slots) if (out.length < count && Date.parse(slot.open_at) > after) out.push(slot);
+  }
+  return out;
 }

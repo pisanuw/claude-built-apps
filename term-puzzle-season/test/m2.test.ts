@@ -1675,7 +1675,7 @@ describe('milestone 3: the setup findings carried from milestone 2', () => {
     expect(after[1].open_at.getTime()).toBeGreaterThan(after[2].open_at.getTime());
   });
 
-  it('R3.1-5, the edge: when the schedule has no opening left for a puzzle picked, nothing is written and the page says so', async () => {
+  it('R3.2-2: a season begun 40 days ago takes another puzzle, after now; the opened puzzle keeps its times', async () => {
     const a = await person();
     const g = await groupOf(a);
     mount(a);
@@ -1683,15 +1683,74 @@ describe('milestone 3: the setup findings carried from milestone 2', () => {
     fillSetup({ policy: 'allowed', keys: ['p01'] });
     save();
     await saved();
-    // A season whose first opening was 40 days ago: every daily slot of the 30 has passed.
+    // Every daily slot of the first 30 has passed (round 2 refused this save).
     const [p1] = await puzzlesOf(g.season_id);
     await su(`update ${S}.season_puzzles set open_at = now() - interval '40 days', close_at = now() - interval '39 days' where id = $1`, [p1.id]);
+    const before = await puzzlesOf(g.season_id);
     await reopenSetup(g.group_id, g.season_id);
     check('setup-puzzle-p02');
+    check('setup-puzzle-p03');
     save();
-    await until(() => byId('setup-status')?.textContent === TEXT.noSlotsLeft, 'the sentence');
-    expect((await puzzlesOf(g.season_id)).map((x) => x.puzzle_key)).toEqual(['p01']);
-    expect(byId<HTMLButtonElement>('setup-save').disabled).toBe(false);
+    await saved('saved again');
+    const after = await puzzlesOf(g.season_id);
+    expect(after.map((x) => x.puzzle_key)).toEqual(['p01', 'p02', 'p03']);
+    expect(after[0].open_at.toISOString()).toBe(before[0].open_at.toISOString());
+    // The next two days at the first opening's wall time: after now, one day apart, the first within a day.
+    const [o2, o3] = [after[1].open_at.getTime(), after[2].open_at.getTime()];
+    expect(o2).toBeGreaterThan(Date.now());
+    expect(o2 - Date.now()).toBeLessThanOrEqual(25 * 3_600_000);
+    expect(Math.abs(o3 - o2 - 24 * 3_600_000)).toBeLessThanOrEqual(3_600_000);
+  });
+
+  it('R3.2-1: a save of the picks that loses a write is finished the same way: the open puzzle stays open, the next keeps its turn', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const r = rigged(a);
+    mount(a, r.api);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02', 'p03'] });
+    save();
+    await saved();
+    const [p1, p2, p3] = await puzzlesOf(g.season_id);
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '25 hours', close_at = now() - interval '1 hour' where id = $1`, [p1.id]);
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '1 hour', close_at = now() + interval '23 hours' where id = $1`, [p2.id]);
+    await su(`update ${S}.season_puzzles set open_at = now() + interval '23 hours', close_at = now() + interval '47 hours' where id = $1`, [p3.id]);
+    const before = await puzzlesOf(g.season_id);
+    await reopenSetup(g.group_id, g.season_id);
+    check('setup-puzzle-p01', false);
+    // The first position move is lost on its way: the reviewer's probe.
+    r.lose('updatePuzzle');
+    save();
+    await failed();
+    save();
+    await saved('saved again');
+    const after = await puzzlesOf(g.season_id);
+    expect(after.map((x) => x.puzzle_key)).toEqual(['p02', 'p03']);
+    expect([after[0].open_at.toISOString(), after[0].close_at.toISOString()]).toEqual([before[1].open_at.toISOString(), before[1].close_at.toISOString()]);
+    expect(Math.abs(after[1].open_at.getTime() - before[2].open_at.getTime())).toBeLessThan(60_000);
+    expect(after[1].open_at.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('R3.2-1, the nearest case kept: a failed save that changed the first opening is still finished by writing every time', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const r = rigged(a);
+    mount(a, r.api);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02'] });
+    save();
+    await saved();
+    await reopenSetup(g.group_id, g.season_id);
+    setValue('setup-first', '2027-03-20T09:00');
+    check('setup-puzzle-p02', false);
+    r.lose('updatePuzzle');
+    save();
+    await failed();
+    save();
+    await saved('saved again');
+    const after = await puzzlesOf(g.season_id);
+    expect(after.map((x) => x.puzzle_key)).toEqual(['p01']);
+    expect(after[0].open_at.toISOString()).toBe(slotsOf('2027-03-20T09:00', 'daily', 24)[0].open_at);
   });
 
   it('TR-tps-7: an unfinished save\'s record holds its person; another person\'s record is never read, and the change of person removes it', async () => {

@@ -130,6 +130,7 @@ table.board caption, table.admin caption { text-align: left; font-weight: 600; p
 table.board th, table.board td, table.admin th, table.admin td { overflow-wrap: normal; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
 table.board thead th, table.admin thead th { border-bottom: 2px solid var(--field-border); white-space: nowrap; }
 table.board td { text-align: right; }
+table.board th, table.board td { white-space: nowrap; }
 table.board tr.mine { font-weight: 700; }
 
 /* The sign-in panel follows the theme (the buttons keep Google's light theme until milestone 6, AC-57). */

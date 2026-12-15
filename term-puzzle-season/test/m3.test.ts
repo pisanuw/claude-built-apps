@@ -714,9 +714,28 @@ describe('review R3.1-1: the share switch is drawn only from what the database s
     expect(code).toMatch(/^[0-9a-f]{20}$/);
     // The first read answers late, with what was true before (not shared): it is dropped.
     first.resolve({ ok: true, share_code: null });
-    await new Promise((r) => setTimeout(r, 20));
+    // The page's continuation was chained on the held promise before this one, so it has run after one more turn.
+    await first.promise;
+    await Promise.resolve();
     expect(switchOf().checked).toBe(true);
     expect(byId('share-url').textContent).toBe(shareLink(code!));
+  });
+
+  it('while the switch is changing, the link\'s buttons wait too; they come back with the answer', async () => {
+    const { a, g } = await sharedSeason('Busy link');
+    const pending = held<Awaited<ReturnType<Api['setShare']>>>();
+    mount(a, { apiFor: patched(a, () => ({ setShare: () => pending.promise })) });
+    await openSeason(g);
+    await until(() => switchOf()?.checked === true && !switchOf().disabled && !!byId('share-new'), 'the switch on');
+    const newLink = byId<HTMLButtonElement>('share-new');
+    expect(newLink.disabled).toBe(false);
+    switchOf().checked = false;
+    switchOf().dispatchEvent(new Event('change'));
+    expect(newLink.disabled).toBe(true);
+    expect([...document.querySelectorAll<HTMLButtonElement>('.share-link button')].every((b) => b.disabled)).toBe(true);
+    pending.resolve({ ok: false, code: 'not_allowed' });
+    await until(() => byId('share-status')?.textContent === messageFor('not_allowed'), 'the refusal');
+    expect(byId<HTMLButtonElement>('share-new').disabled).toBe(false);
   });
 
   it('"New link" lost: the switch stays on, with the link that works, and the reason is said', async () => {
@@ -781,10 +800,11 @@ describe('review R3.1-4: the sentence after "Delete my data" is shown when the h
     byId('delete-data').click();
     await until(() => text().includes(TEXT.noGroups) && byId('data-status')?.textContent === TEXT.dataDeleted, 'deleted, and said');
     // Said once: the next drawing of home says nothing.
+    const said = byId('data-status');
     location.hash = '#/x';
     location.hash = '#/';
-    await new Promise((r) => setTimeout(r, 80));
-    await until(() => !!byId('data-status'), 'home again');
+    // The next drawing of home: a new status element, on the page once the groups are read.
+    await until(() => !!byId('data-status') && byId('data-status') !== said && text().includes(TEXT.noGroups), 'home drawn again');
     expect(byId('data-status').textContent).toBe('');
   });
 });
