@@ -70,20 +70,33 @@ export interface SessionSource {
 /**
  * A refreshed token for `userId`, asked of the library after the Data API answered that the token sent had expired
  * (review R2.3-2): no clock is read, so a token the page got already aged (a session restored at load) is replaced
- * once, at the first refusal. Kept in the box only while the box still holds this person.
+ * once, at the first refusal. The new token is compared with the one the refused request carried (`refused`), or with
+ * the box's token read before the refresh is asked: the library tells its subscribers `TOKEN_REFRESHED` before
+ * `refreshSession()` resolves, so the box may already hold the new token by then (review R2.3-2, reopened in round 2).
+ * Returned and kept only while the box still holds this person.
  */
-export async function refreshedToken(box: SessionBox, userId: string, source: SessionSource, now: () => number = () => Date.now()): Promise<string | null> {
-  if (!box.tokenFor(userId)) return null;
+export async function refreshedToken(box: SessionBox, userId: string, source: SessionSource, refused?: string | null, now: () => number = () => Date.now()): Promise<string | null> {
+  const before = box.tokenFor(userId);
+  if (!before) return null;
+  const old = refused ?? before;
   try {
     const { data } = await (source.auth.refreshSession ? source.auth.refreshSession() : source.auth.getSession());
-    if (data.session && data.session.user.id === userId && box.tokenFor(userId) !== null && data.session.access_token !== box.tokenFor(userId)) {
-      box.set(userId, data.session.access_token, now());
-      return data.session.access_token;
+    const token = data.session?.access_token;
+    if (data.session && data.session.user.id === userId && box.tokenFor(userId) !== null && token && token !== old) {
+      box.set(userId, token, now());
+      return token;
     }
   } catch {
     /* no new token: the refusal stands */
   }
   return null;
+}
+
+/** The token a request carried in its Authorization header, or null. */
+function bearer(input: RequestInfo | URL, init?: RequestInit): string | null {
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+  const m = /^Bearer (.+)$/.exec(headers.get('Authorization') ?? '');
+  return m ? m[1] : null;
 }
 
 /** True for the Data API's answer to an expired token: 401 with PostgREST's "JWT expired" (PGRST303). */
@@ -98,11 +111,11 @@ async function expired(res: Response): Promise<boolean> {
 }
 
 /** A fetch that, when a request is refused for an expired token, asks once for a new one and sends the request again. */
-export function retryOnExpired(base: typeof fetch, renew: () => Promise<string | null>): typeof fetch {
+export function retryOnExpired(base: typeof fetch, renew: (refused: string | null) => Promise<string | null>): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const res = await base(input, init);
     if (!(await expired(res))) return res;
-    const token = await renew();
+    const token = await renew(bearer(input, init));
     if (!token) return res;
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     headers.set('Authorization', `Bearer ${token}`);
@@ -137,7 +150,7 @@ export async function freshToken(box: SessionBox, userId: string, source: Sessio
   return box.tokenFor(userId);
 }
 
-export function dataClient(env: SupabaseEnv, token: () => string | null | Promise<string | null>, fetchImpl?: typeof fetch, renew?: () => Promise<string | null>) {
+export function dataClient(env: SupabaseEnv, token: () => string | null | Promise<string | null>, fetchImpl?: typeof fetch, renew?: (refused: string | null) => Promise<string | null>) {
   const base = fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const f = renew ? retryOnExpired(base, renew) : fetchImpl;
   return createClient(env.url, env.anonKey, {

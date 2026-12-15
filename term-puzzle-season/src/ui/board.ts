@@ -38,8 +38,9 @@ export function boardTable(caption: string, daysLabel: string, rows: readonly Bo
 }
 
 /** The words above or instead of the table: no players, no solves (AC-31). */
-function emptyState(rows: readonly BoardEntry[]): string | null {
-  if (rows.length === 0) return TEXT.noPlayers;
+function emptyState(rows: readonly BoardEntry[], visitor = false): string | null {
+  // A visitor of the shared link has no code to share (Manager's observation 3 at m3).
+  if (rows.length === 0) return visitor ? TEXT.noPlayersShared : TEXT.noPlayers;
   return rows.every((r) => r.stages_solved === 0) ? TEXT.noSolvesYet : null;
 }
 
@@ -85,7 +86,13 @@ function organiserTools(ctx: Ctx, v: number, a: Api, seasonId: string, b: Board,
   const toggle = h('input', { type: 'checkbox', id: 'share-on' });
   const status = h('p', { id: 'share-status', role: 'status', 'aria-live': 'polite' });
   const linkBox = h('div', { class: 'share-link' });
+  const retryBox = h('div', { class: 'actions share-retry' });
+  // What the database last said of the share code; the switch is drawn only from an answer, never from a lost one
+  // (review R3.1-1). Each read or change takes a number, and an answer that is not the latest one's is dropped.
+  let known: string | null = null;
+  let gen = 0;
   const showLink = (code: string | null) => {
+    toggle.indeterminate = false;
     toggle.checked = code !== null;
     if (!code) {
       linkBox.replaceChildren();
@@ -103,34 +110,65 @@ function organiserTools(ctx: Ctx, v: number, a: Api, seasonId: string, b: Board,
     rotate.addEventListener('click', () => void change(true, true, rotate));
     linkBox.replaceChildren(h('p', {}, h('a', { href: link, id: 'share-url' }, link)), h('div', { class: 'actions' }, copyB, rotate), h('p', { class: 'hint' }, TEXT.newLinkHint));
   };
+  /** Not known: the switch shows neither on nor off, cannot be used, and "Try again" reads the database again. */
+  const unknown = (said: string) => {
+    toggle.checked = false;
+    toggle.indeterminate = true;
+    toggle.disabled = true;
+    linkBox.replaceChildren();
+    status.textContent = said;
+    const again = h('button', { type: 'button', id: 'share-retry' }, 'Try again');
+    again.addEventListener('click', () => void read(TEXT.shareChecking, ''));
+    retryBox.replaceChildren(again);
+  };
+  /** Reads the share code; `during` is said while it is asked and `after` once it has answered. */
+  const read = async (during: string, after: string) => {
+    const g = ++gen;
+    toggle.disabled = true;
+    retryBox.replaceChildren();
+    status.textContent = during;
+    try {
+      const r = await a.shareCodeOf(seasonId);
+      if (!ctx.live(v) || g !== gen) return;
+      if (isRefusal(r)) {
+        unknown(messageFor(r.code));
+        return;
+      }
+      known = r.share_code;
+      showLink(known);
+      toggle.disabled = false;
+      status.textContent = after;
+    } catch {
+      if (ctx.live(v) && g === gen) unknown(TEXT.shareUnknown);
+    }
+  };
   const change = async (on: boolean, rotate: boolean, control: HTMLInputElement | HTMLButtonElement) => {
+    const g = ++gen;
+    toggle.disabled = true;
     control.disabled = true;
     try {
       const r = await a.setShare(seasonId, on, rotate);
-      if (!ctx.live(v)) return;
-      if (isRefusal(r)) status.textContent = messageFor(r.code);
-      else {
+      if (!ctx.live(v) || g !== gen) return;
+      if (isRefusal(r)) {
+        // Refused: nothing changed, so the switch and the link go back to what was known, with the reason.
+        showLink(known);
+        status.textContent = messageFor(r.code);
+      } else {
+        known = r.share_code;
+        showLink(known);
         status.textContent = '';
-        showLink(r.share_code);
       }
+      toggle.disabled = false;
+      control.disabled = false;
     } catch {
-      if (ctx.live(v)) {
-        status.textContent = messageFor('network');
-        toggle.checked = !on;
-      }
+      // Lost on the way: the change may or may not have been made, so the database is asked again before the switch
+      // is drawn (after a failed "New link" it stays on, with whichever link works).
+      if (ctx.live(v) && g === gen) void read(messageFor('network'), messageFor('network'));
     }
-    control.disabled = false;
   };
   toggle.addEventListener('change', () => void change(toggle.checked, false, toggle));
-  box.append(h('div', { class: 'check' }, toggle, h('label', { for: 'share-on' }, 'Share this board')), h('p', { class: 'hint' }, TEXT.shareHint), linkBox, status, h('div', { class: 'actions' }, csv));
-  void (async () => {
-    try {
-      const r = await a.shareCodeOf(seasonId);
-      if (ctx.live(v) && !isRefusal(r)) showLink(r.share_code);
-    } catch {
-      /* the switch stays off; turning it on asks again */
-    }
-  })();
+  box.append(h('div', { class: 'check' }, toggle, h('label', { for: 'share-on' }, 'Share this board')), h('p', { class: 'hint' }, TEXT.shareHint), linkBox, status, retryBox, h('div', { class: 'actions' }, csv));
+  void read(TEXT.shareChecking, '');
   return box;
 }
 
@@ -144,7 +182,7 @@ export async function showShared(ctx: Ctx, v: number, a: Api, code: string): Pro
       ctx.show(alertLine(TEXT.badLink));
       return;
     }
-    const empty = emptyState(r.rows);
+    const empty = emptyState(r.rows, true);
     ctx.show(
       h('h2', {}, r.season_name),
       h('p', { class: 'role' }, `A season of ${r.group_name}.`),

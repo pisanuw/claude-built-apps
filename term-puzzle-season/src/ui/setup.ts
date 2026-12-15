@@ -12,7 +12,7 @@
  */
 import limits from '../core/limits.json' with { type: 'json' };
 import { CODE_MESSAGES, inputsReadySentence, messageFor, playersSentence, retentionSentence, TEXT } from '../core/messages';
-import { planMoves, planSeason } from '../core/plan';
+import { placeAfterOpened, planMoves, planSeason } from '../core/plan';
 import { AI_POLICIES, isPolicy } from '../core/policy';
 import { buildSchedule, localText, localToIso, offsetLabel, validZone, wallAt, wallText, type Cadence } from '../core/schedule';
 import { cleanName } from '../core/text';
@@ -326,7 +326,10 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     if (!validZone(tz) && (changed || tz !== groupZone)) return fail(messageFor('bad_zone'));
     let slots: { open_at: string; close_at: string }[] = [];
     if (changed && keys.length > 0) {
-      const sched = buildSchedule({ tz, firstOpen: firstOpen.value, cadence: c, count: keys.length, windowHours: win });
+      // When only the picks changed, the schedule runs to a season's most puzzles, so that every puzzle not yet open can
+      // be placed after the ones that have opened (review R3.1-5).
+      const count = onlyPicks ? limits.puzzlesPerSeasonMax : keys.length;
+      const sched = buildSchedule({ tz, firstOpen: firstOpen.value, cadence: c, count, windowHours: win });
       if (!sched.ok) return fail(messageFor(sched.error));
       slots = sched.slots;
     }
@@ -352,6 +355,10 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     void (async () => {
       try {
         const plan = planSeason(library, keys);
+        // Where each puzzle goes when only the picks changed (review R3.1-5): opened ones stay, the rest follow them.
+        const placed = onlyPicks ? placeAfterOpened(plan, library, slots, ctx.now()) : null;
+        if (onlyPicks && !placed) return void (writePending(ctx, season.id, null), ctx.live(v) && fail(TEXT.noSlotsLeft));
+        const slotAt = (position: number) => placed?.get(position) ?? slots[position - 1];
         // Nothing is replaced or removed once a player has an input for it (AC-22): checked before any write.
         // A refusal writes nothing, so the record goes, unless an earlier save of the schedule is still unfinished.
         const refused = (sentence: string) => void (writePending(ctx, season.id, unfinished ? typed : null), ctx.live(v) && fail(sentence));
@@ -378,18 +385,18 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         for (const [id, position] of planMoves(current, target)) await a.updatePuzzle(id, { position });
         for (const r of plan.replace) {
           const p = puzzleByKey(r.key);
-          await a.updatePuzzle(r.id, { kind: 'library', puzzle_key: r.key, title: p?.title ?? r.key, stages: p?.stages.length ?? 2, ...slots[r.position - 1] });
+          await a.updatePuzzle(r.id, { kind: 'library', puzzle_key: r.key, title: p?.title ?? r.key, stages: p?.stages.length ?? 2, ...slotAt(r.position) });
         }
         if (changed)
           for (const r of plan.keep) {
-            const row = library.find((p) => p.id === r.id);
-            if (onlyPicks && row && Date.parse(row.open_at) <= ctx.now()) continue;
-            await a.updatePuzzle(r.id, slots[r.position - 1]);
+            // A kept puzzle that has opened is not in `placed` and keeps its stored times (TR-tps-10).
+            if (onlyPicks && !placed?.has(r.position)) continue;
+            await a.updatePuzzle(r.id, slotAt(r.position));
           }
         await a.insertPuzzles(
           plan.add.map((r) => {
             const p = puzzleByKey(r.key);
-            return { season_id: season.id, position: r.position, kind: 'library' as const, puzzle_key: r.key, title: p?.title ?? r.key, stages: p?.stages.length ?? 2, ...slots[r.position - 1] };
+            return { season_id: season.id, position: r.position, kind: 'library' as const, puzzle_key: r.key, title: p?.title ?? r.key, stages: p?.stages.length ?? 2, ...slotAt(r.position) };
           }),
         );
         // The zone last (review R2.1-1): the instants are what players get, and a zone saved without them would make

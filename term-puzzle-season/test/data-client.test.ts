@@ -202,4 +202,114 @@ describe('review R2.3-2: a token the page got already aged, or handed over again
     expect(await refreshedToken(box, 'ann', { auth: { getSession: () => Promise.reject(new Error('down')) } })).toBeNull();
     expect(await refreshedToken(box, 'ann', { auth: { getSession: async () => ({ data: { session: { access_token: 'n', user: { id: 'eve' } } } }) } })).toBeNull();
   });
+
+  describe('review R2.3-2, reopened: the library tells its subscribers before refreshSession() resolves', () => {
+    const expiredAnswer = () => new Response(JSON.stringify({ code: 'PGRST303', message: 'JWT expired' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+    const okAnswer = () => new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+    it('a fake that writes the box first, as the library does: the first request is sent again and succeeds', async () => {
+      const box = new SessionBox();
+      const aged = tokenAt(NOW - 50 * 60_000);
+      const fresh = tokenAt(NOW);
+      box.set('ann', aged, NOW);
+      const seen: string[] = [];
+      const server = (async (_u: string | URL | Request, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get('Authorization') ?? '';
+        seen.push(auth);
+        return auth === `Bearer ${aged}` ? expiredAnswer() : okAnswer();
+      }) as typeof fetch;
+      // TOKEN_REFRESHED first (main.ts's callback writes the box), then the call resolves.
+      const src = {
+        auth: {
+          getSession: async () => ({ data: { session: null } }),
+          refreshSession: async () => {
+            box.set('ann', fresh, NOW);
+            return { data: { session: { access_token: fresh, user: { id: 'ann' } } } };
+          },
+        },
+      };
+      const client = dataClient(ENV, () => box.tokenFor('ann'), server, (refused) => refreshedToken(box, 'ann', src, refused));
+      const r = await client.from('groups').select('id');
+      expect(r.error).toBeNull();
+      expect(seen).toEqual([`Bearer ${aged}`, `Bearer ${fresh}`]);
+      // Without the refused token, the box read before the refresh is the one compared.
+      box.set('ann', aged, NOW);
+      expect(await refreshedToken(box, 'ann', src)).toBe(fresh);
+    });
+
+    it('with the real supabase-js auth client and the callback wired as main.ts wires it', async () => {
+      const box = new SessionBox();
+      const aged = tokenAt(NOW - 50 * 60_000);
+      const fresh = tokenAt(NOW);
+      const user = { id: 'ann', aud: 'authenticated', role: 'authenticated', email: 'ann@example.com', app_metadata: {}, user_metadata: {}, created_at: new Date(NOW).toISOString() };
+      const key = 'tps-r232-auth';
+      const store = new Map<string, string>([[key, JSON.stringify({ access_token: aged, refresh_token: 'r1', token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3000, user })]]);
+      const seen: string[] = [];
+      const events: string[] = [];
+      const net = (async (u: string | URL | Request, init?: RequestInit) => {
+        const url = String(u instanceof Request ? u.url : u);
+        if (url.includes('/auth/v1/token')) return new Response(JSON.stringify({ access_token: fresh, refresh_token: 'r2', token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, user }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        if (url.includes('/auth/v1/user')) return new Response(JSON.stringify(user), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        const auth = new Headers(init?.headers).get('Authorization') ?? '';
+        seen.push(auth);
+        return auth === `Bearer ${aged}` ? expiredAnswer() : okAnswer();
+      }) as typeof fetch;
+      const auth = createClient(ENV.url, ENV.anonKey, {
+        auth: {
+          storageKey: key,
+          storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) },
+          persistSession: true,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+        },
+        global: { fetch: net },
+      });
+      const { data: sub } = auth.auth.onAuthStateChange((event, session) => {
+        events.push(event);
+        box.set(session?.user.id ?? null, session?.access_token ?? null);
+      });
+      await auth.auth.getSession();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(box.tokenFor('ann')).toBe(aged);
+      const client = dataClient(ENV, () => box.tokenFor('ann'), net, (refused) => refreshedToken(box, 'ann', auth, refused));
+      const r = await client.from('groups').select('id');
+      sub.subscription.unsubscribe();
+      expect(events).toContain('TOKEN_REFRESHED');
+      expect(r.error).toBeNull();
+      expect(seen).toEqual([`Bearer ${aged}`, `Bearer ${fresh}`]);
+      expect(box.tokenFor('ann')).toBe(fresh);
+    });
+
+    it('the cases to keep: another person in the box after the refresh is never written or returned; a 401 that is not an expiry passes', async () => {
+      const box = new SessionBox();
+      box.set('ann', 'old', NOW);
+      const src = {
+        auth: {
+          getSession: async () => ({ data: { session: null } }),
+          refreshSession: async () => {
+            box.set('bob', 'tb', NOW); // a sign-in of someone else lands while the refresh runs
+            return { data: { session: { access_token: 'new', user: { id: 'ann' } } } };
+          },
+        },
+      };
+      expect(await refreshedToken(box, 'ann', src, 'old')).toBeNull();
+      expect(box.tokenFor('bob')).toBe('tb');
+      // The refused token already replaced in the box by another request's refresh: that token is used.
+      box.set('ann', 'newer', NOW);
+      const same = { auth: { getSession: async () => ({ data: { session: { access_token: 'newer', user: { id: 'ann' } } } }) } };
+      expect(await refreshedToken(box, 'ann', same, 'old')).toBe('newer');
+      // A session no newer than the refused token: nothing to retry with.
+      expect(await refreshedToken(box, 'ann', same, 'newer')).toBeNull();
+      let renewed = 0;
+      const plain = retryOnExpired((async () => new Response(JSON.stringify({ code: 'PGRST301', message: 'JWSError' }), { status: 401 })) as typeof fetch, async () => (renewed++, 'x'));
+      expect((await plain('https://x', { headers: { Authorization: 'Bearer y' } })).status).toBe(401);
+      expect(renewed).toBe(0);
+      // The refused token reaches renew from a Request's own headers too.
+      const got: (string | null)[] = [];
+      const fromRequest = retryOnExpired((async () => expiredAnswer()) as typeof fetch, async (t) => (got.push(t), null));
+      await fromRequest(new Request('https://x', { headers: { Authorization: 'Bearer req-token' } }));
+      await fromRequest('https://x');
+      expect(got).toEqual(['req-token', null]);
+    });
+  });
 });

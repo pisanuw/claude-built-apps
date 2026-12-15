@@ -29,9 +29,11 @@ export async function topUp(a: Api, ids: readonly string[], max: number, stillCu
       if (s.total >= max) continue;
       // Numbered after the highest stored index (0002's next_idx): a reset that ran during an earlier preparePool can
       // leave fewer rows than the highest index, and numbering from the count would collide forever (review R1.2-2 (b)).
-      const r = await preparePool(row, max - s.total, s.next_idx ?? s.total, { insert: (rows) => a.insertPool(rows), random, stillCurrent });
+      // The 500 a puzzle may have is counted on the rows stored, not on the index (review R3.1-7).
+      const r = await preparePool(row, max - s.total, s.next_idx ?? s.total, { insert: (rows) => a.insertPool(rows), random, stillCurrent }, s.total);
       if (!r.ok && r.reason === 'stopped') return { failed, stopped: true };
-      if (!r.ok) failed = true;
+      // A short batch (fewer rows than asked) is a failure too, so the page says so and "Try again" is offered.
+      if (!r.ok || r.inserted < max - s.total) failed = true;
     } catch {
       failed = true;
     }

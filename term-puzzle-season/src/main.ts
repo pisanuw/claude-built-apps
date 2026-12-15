@@ -43,7 +43,7 @@ mountApp(root, {
         () => freshToken(sessions, p.id, getSupabase() as unknown as SessionSource),
         undefined,
         // A request refused for an expired token is sent once more with a refreshed one (review R2.3-2).
-        () => refreshedToken(sessions, p.id, getSupabase() as unknown as SessionSource),
+        (refused) => refreshedToken(sessions, p.id, getSupabase() as unknown as SessionSource, refused),
       ),
     ),
   // The shared board, for a visitor who is not signed in: the anon key only, which reaches shared_board and nothing else.

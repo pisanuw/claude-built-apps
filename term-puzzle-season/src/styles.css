@@ -121,6 +121,17 @@ ul.groups, ul.puzzles, ul.players { padding-left: 1.25rem; }
 ul li { margin: 0.35rem 0; overflow-wrap: anywhere; }
 .nick { font-weight: 600; }
 
+/* The board and the admin tables (AC-31, AC-38; review R3.1-6): a table keeps its words whole and scrolls sideways
+   inside its own region, which is a keyboard stop, instead of breaking words between letters on a phone. */
+.board-scroll { max-width: 100%; overflow-x: auto; margin: 0.5rem 0; }
+.board-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+table.board, table.admin { border-collapse: collapse; overflow-wrap: normal; word-break: normal; }
+table.board caption, table.admin caption { text-align: left; font-weight: 600; padding: 0 0 0.35rem; }
+table.board th, table.board td, table.admin th, table.admin td { overflow-wrap: normal; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+table.board thead th, table.admin thead th { border-bottom: 2px solid var(--field-border); white-space: nowrap; }
+table.board td { text-align: right; }
+table.board tr.mine { font-weight: 700; }
+
 /* The sign-in panel follows the theme (the buttons keep Google's light theme until milestone 6, AC-57). */
 .hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--border); }
 .hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }

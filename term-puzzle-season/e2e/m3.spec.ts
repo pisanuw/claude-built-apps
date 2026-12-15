@@ -103,6 +103,17 @@ test('AC-31 to AC-34 and AC-39: the board, the share link, the CSV, remove a pla
   await expect(board.locator('tbody tr').nth(1).locator('th, td')).toHaveText(['2', 'Cleo', '0', '0', '0', '0']);
   await expect(main(b.page)).toContainText('Ranked by days solved, then longest streak, then stages solved. Speed does not count.');
   expect(await noSideScroll(b.page)).toBe(true);
+  // R3.1-6: at 375 px the words stay whole (each header and player cell on one line) and the table scrolls inside its
+  // own region, not the page.
+  const layout = await b.page.evaluate(() => {
+    const region = document.querySelector('.board-scroll') as HTMLElement;
+    const cells = [...document.querySelectorAll('table.board thead th, table.board tbody th')] as HTMLElement[];
+    const line = parseFloat(getComputedStyle(cells[0]).lineHeight) || 24;
+    return { overflow: getComputedStyle(region).overflowX, scrolls: region.scrollWidth > region.clientWidth, tallest: Math.max(...cells.map((c) => c.getBoundingClientRect().height)), line };
+  });
+  expect(layout.overflow).toBe('auto');
+  expect(layout.scrolls).toBe(true);
+  expect(layout.tallest).toBeLessThan(layout.line * 2 + 16);
 
   // AC-32: Ann shares the board; a visitor opens it signed out; "New link" retires the first link.
   const groupId = (await rest.db.query<{ id: string }>(`select id from ${SCHEMA}.groups where name = 'Beacon club'`)).rows[0].id;

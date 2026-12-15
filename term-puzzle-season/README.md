@@ -45,13 +45,17 @@ Sign-in and the group's data are kept in the HintWise database (Supabase, US Eas
   minutes).
 
 Your group sees your nickname and your stages solved, never your email. The board shows when each player last solved
-only if the organiser turns that on. Player data in a group is deleted the number of days after its last puzzle
-closes that the organiser chose (7 to 365, 30 by default).
+only if the organiser turns that on; the organiser can always see it, in the board's CSV. Player data in a group is
+deleted the number of days after its last puzzle closes that the organiser chose (7 to 365, 30 by default); someone
+who joins after that date is deleted at the next daily run. A group with no puzzle at all keeps its players until
+they leave or the organiser removes them.
 
 ## Delete your data
 
 Signed in, on the home page, "Delete my data" deletes the groups you run (with every player's progress in them) and
-your own progress in other groups, and keeps your account. "Export my data" first gives you a copy.
+your own progress in other groups, and keeps your account. "Export my data" first gives you a copy. If you gave a
+wrong answer in the last 10 minutes, the deletion (and "Leave this group") waits until that answer is 10 minutes old,
+so that leaving never resets the limit on guessing; the page says until when.
 
 ## Delete your account
 

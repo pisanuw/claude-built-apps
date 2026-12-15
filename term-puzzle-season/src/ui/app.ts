@@ -21,7 +21,7 @@ import { CODE_MESSAGES, messageFor, TEXT } from '../core/messages';
 import { cleanNickname } from '../core/nickname';
 import { cleanName } from '../core/text';
 import { preparePool } from '../core/pool';
-import { leaveConfirm, opensOnSentence, playersSentence, purgedSentence, removeConfirm, retentionSentence, solvedOnSentence } from '../core/messages';
+import { leaveConfirm, leaveWaitSentence, opensOnSentence, playersSentence, purgedSentence, removeConfirm, retentionSentence, solvedOnSentence } from '../core/messages';
 import { policySentence } from '../core/policy';
 import { browserZone, currentZoneName, formatDateInZone, sortedZones, formatInZone, phaseOf, puzzleStateText, seasonStateText, zoneList } from '../core/zones';
 import { puzzleByKey } from '../engine';
@@ -228,6 +228,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   let joined: { groupId: string; nickname: string; seasons: { name: string; ai_policy: string | null; ai_note: string | null }[] } | null = null;
   /** A sentence for the group page's next drawing: the outcome of the last "Try again" (review R1.2-4). */
   let groupSaid: { groupId: string; text: string } | null = null;
+  /** A sentence for the home page's next drawing, in "Your data": the outcome of "Delete my data" (review R3.1-4). */
+  let homeSaid: string | null = null;
   /**
    * What the database said of each season puzzle in this view: open or closed (AC-23, AC-25; D-35 as amended). For a
    * player who holds an input it decides the view, whatever the device's clock says; the clock is used only where the
@@ -291,6 +293,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       return;
     }
     if (!live(v)) return;
+    const said = homeSaid;
+    homeSaid = null;
     const nodes: Node[] = [];
     if (mine.groups.length === 0) nodes.push(h('p', { class: 'lead' }, TEXT.noGroups));
     else {
@@ -304,6 +308,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     }
     nodes.push(makeForm(v, a), joinForm(v, a, code), dataBlock(v, a));
     show(...nodes);
+    // Said once the page is drawn, into the live region the person reads (review R3.1-4).
+    if (said) main.querySelector('#data-status')?.replaceChildren(said);
     // The admin panel's link, for an admin only (AC-38); the page itself asks the database again.
     void a.isAdmin().then(
       (yes) => {
@@ -344,15 +350,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
           const r = await a.deleteMyData();
           if (!live(v)) return;
           if (isRefusal(r)) {
-            status.textContent = messageFor(r.code);
+            status.textContent = r.code === 'wait' ? leaveWaitSentence('delete', r.retry_at) : messageFor(r.code);
             deleteB.disabled = false;
             return;
           }
           groupSaid = null;
           joined = null;
+          homeSaid = TEXT.dataDeleted;
           render();
-          // Said after the page is drawn again, where the person reads it.
-          setTimeout(() => document.getElementById('data-status')?.replaceChildren(TEXT.dataDeleted), 0);
         } catch {
           if (!live(v)) return;
           status.textContent = TEXT.dataFailed;
@@ -647,7 +652,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
           const r = await a.leaveGroup(group.id);
           if (!live(v)) return;
           if (isRefusal(r)) {
-            status.textContent = messageFor(r.code);
+            status.textContent = r.code === 'wait' ? leaveWaitSentence('leave', r.retry_at) : messageFor(r.code);
             b.disabled = false;
             return;
           }
@@ -915,6 +920,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     // Nothing read or typed for the last person reaches the next (S2-5; m2 top-tier recheck, TR-tps-7).
     joined = null;
     groupSaid = null;
+    homeSaid = null;
     clearPending(storage, p?.id ?? null);
     if (before) {
       // The last person's code and route are theirs (a group id is in it); a code typed while signed out waits for

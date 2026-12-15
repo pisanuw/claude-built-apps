@@ -1618,6 +1618,82 @@ describe('milestone 3: the setup findings carried from milestone 2', () => {
     expect(st.open_at.toISOString()).not.toBe(before[2].open_at.toISOString());
   });
 
+  it('R3.1-5: unticking a closed puzzle ahead of an open one never opens the next one at once: it keeps its turn after the open one', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p02', 'p03'] });
+    save();
+    await saved();
+    // The reviewer's probe: Lantern Row closed an hour ago (nobody holds its input), Bakery Queue open until +23 h,
+    // Seed Trays opening in 23 hours.
+    const [p1, p2, p3] = await puzzlesOf(g.season_id);
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '25 hours', close_at = now() - interval '1 hour' where id = $1`, [p1.id]);
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '1 hour', close_at = now() + interval '23 hours' where id = $1`, [p2.id]);
+    await su(`update ${S}.season_puzzles set open_at = now() + interval '23 hours', close_at = now() + interval '47 hours' where id = $1`, [p3.id]);
+    const before = await puzzlesOf(g.season_id);
+    await reopenSetup(g.group_id, g.season_id);
+    check('setup-puzzle-p01', false);
+    save();
+    await saved('saved again');
+    const after = await puzzlesOf(g.season_id);
+    expect(after.map((x) => x.puzzle_key)).toEqual(['p02', 'p03']);
+    const bq = after[0];
+    expect([bq.position, bq.open_at.toISOString(), bq.close_at.toISOString()]).toEqual([1, before[1].open_at.toISOString(), before[1].close_at.toISOString()]);
+    const st = after[1];
+    expect(st.position).toBe(2);
+    // Its own turn, to the minute (the form's first opening has minutes only): not open now, not beside Bakery Queue.
+    expect(Math.abs(st.open_at.getTime() - before[2].open_at.getTime())).toBeLessThan(60_000);
+    expect(st.open_at.getTime()).toBeGreaterThan(Date.now());
+    expect(Math.abs(st.close_at.getTime() - before[2].close_at.getTime())).toBeLessThan(60_000);
+  });
+
+  it('R3.1-5, another form: a puzzle ticked into a season under way opens after the open one, never at a time that has passed', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01', 'p03'] });
+    save();
+    await saved();
+    // Lantern Row opened two days ago and closed; Seed Trays (now position 2) has been open an hour.
+    const [p1, p3] = await puzzlesOf(g.season_id);
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '49 hours', close_at = now() - interval '25 hours' where id = $1`, [p1.id]);
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '1 hour', close_at = now() + interval '23 hours' where id = $1`, [p3.id]);
+    const before = await puzzlesOf(g.season_id);
+    await reopenSetup(g.group_id, g.season_id);
+    // Bakery Queue goes between them in the list (position 2), but the slots before now are gone.
+    check('setup-puzzle-p02');
+    save();
+    await saved('saved again');
+    const after = await puzzlesOf(g.season_id);
+    expect(after.map((x) => x.puzzle_key)).toEqual(['p01', 'p02', 'p03']);
+    expect(after[0].open_at.toISOString()).toBe(before[0].open_at.toISOString());
+    expect(after[2].open_at.toISOString()).toBe(before[1].open_at.toISOString());
+    expect(after[1].open_at.getTime()).toBeGreaterThan(Date.now());
+    expect(after[1].open_at.getTime()).toBeGreaterThan(after[2].open_at.getTime());
+  });
+
+  it('R3.1-5, the edge: when the schedule has no opening left for a puzzle picked, nothing is written and the page says so', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g.group_id, g.season_id);
+    fillSetup({ policy: 'allowed', keys: ['p01'] });
+    save();
+    await saved();
+    // A season whose first opening was 40 days ago: every daily slot of the 30 has passed.
+    const [p1] = await puzzlesOf(g.season_id);
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '40 days', close_at = now() - interval '39 days' where id = $1`, [p1.id]);
+    await reopenSetup(g.group_id, g.season_id);
+    check('setup-puzzle-p02');
+    save();
+    await until(() => byId('setup-status')?.textContent === TEXT.noSlotsLeft, 'the sentence');
+    expect((await puzzlesOf(g.season_id)).map((x) => x.puzzle_key)).toEqual(['p01']);
+    expect(byId<HTMLButtonElement>('setup-save').disabled).toBe(false);
+  });
+
   it('TR-tps-7: an unfinished save\'s record holds its person; another person\'s record is never read, and the change of person removes it', async () => {
     const store = new Map<string, string>();
     const a = await person();
@@ -1652,5 +1728,35 @@ describe('milestone 3: the setup findings carried from milestone 2', () => {
     const r = await topUp(api, [g.season_puzzle_id], 100, () => true);
     expect(r).toEqual({ failed: false, stopped: false });
     expect(await api.poolStatus(g.season_puzzle_id)).toEqual({ ok: true, total: 100, claimed: 0, next_idx: 150 });
+  });
+
+  it('R3.1-7: a top-up near index 500 with few rows stored adds every input asked for, counted on the rows, not the index', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const api = apiOf(a);
+    // Ten rows, at 480 to 489: the old cap (500 - next_idx = 10) would have added 10 of the 90 asked and said it worked.
+    await su(
+      `insert into ${S}.pool (season_puzzle_id, user_id, idx, seed, salt, hash1, hash2) select $1, $2, i, i + 1, $3, $4, $4 from generate_series(480, 489) i`,
+      [g.season_puzzle_id, a.id, 'a'.repeat(32), 'b'.repeat(64)],
+    );
+    expect(await api.poolStatus(g.season_puzzle_id)).toEqual({ ok: true, total: 10, claimed: 0, next_idx: 490 });
+    expect(await topUp(api, [g.season_puzzle_id], 100, () => true)).toEqual({ failed: false, stopped: false });
+    expect(await api.poolStatus(g.season_puzzle_id)).toEqual({ ok: true, total: 100, claimed: 0, next_idx: 580 });
+  });
+
+  it('R3.1-7, the short batch: when fewer rows go in than asked, topUp says it failed so the page offers "Try again"', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const api = apiOf(a);
+    // The table's own index bound (0 to 9999) leaves room for 5 rows only.
+    await su(
+      `insert into ${S}.pool (season_puzzle_id, user_id, idx, seed, salt, hash1, hash2) values ($1, $2, 9994, 1, $3, $4, $4)`,
+      [g.season_puzzle_id, a.id, 'a'.repeat(32), 'b'.repeat(64)],
+    );
+    expect(await topUp(api, [g.season_puzzle_id], 100, () => true)).toEqual({ failed: true, stopped: false });
+    expect(await api.poolStatus(g.season_puzzle_id)).toEqual({ ok: true, total: 6, claimed: 0, next_idx: 10000 });
+    // The nearest case: a full top-up from an empty pool is not a failure.
+    const g2 = await groupOf(a, 'Fresh');
+    expect(await topUp(api, [g2.season_puzzle_id], 100, () => true)).toEqual({ failed: false, stopped: false });
   });
 });

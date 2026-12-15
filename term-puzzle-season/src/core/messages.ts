@@ -34,7 +34,7 @@ export const CODE_MESSAGES = {
   bad_times: 'A puzzle must close after it opens.',
   puzzle_in_use: 'Players already have inputs for this puzzle, so its kind and stages cannot change.',
   too_many_inputs: 'A puzzle can have 500 inputs.',
-  too_many_uploads: 'You can have 20 puzzles of your own.',
+  too_many_uploads: 'You can have inputs of your own in 60 puzzles at a time.',
   too_much_upload: 'The inputs of one puzzle can be 2 MB in all.',
   pool_kind_mismatch: 'Input text belongs to a puzzle of your own.',
   bad_season_name: 'The season name must be 1 to 60 characters.',
@@ -51,6 +51,17 @@ export const CODE_MESSAGES = {
 } as const;
 
 export type Code = keyof typeof CODE_MESSAGES;
+
+/**
+ * The sentence for `wait` from "Leave this group" and "Delete my data" (review R3.1-2, D-69): a wrong answer less than
+ * 10 minutes old holds the membership until then.
+ */
+export function leaveWaitSentence(action: 'leave' | 'delete', retryAt?: string, formatTime: (iso: string) => string = defaultTime): string {
+  const when = retryAt ? formatTime(retryAt) : 'a few minutes';
+  return action === 'leave'
+    ? `You gave a wrong answer in the last 10 minutes, so you can leave after ${when}.`
+    : `You gave a wrong answer in the last 10 minutes, so your data can be deleted after ${when}.`;
+}
 
 /** The sentence for a refusal; an unknown code gets the general sentence, never the code. */
 export function messageFor(code: string | null | undefined, retryAt?: string, formatTime: (iso: string) => string = defaultTime): string {
@@ -76,6 +87,7 @@ export const TEXT = {
   loading: 'Loading...',
   checking: 'Checking...',
   noPlayers: 'No players yet. Share the code.',
+  noPlayersShared: 'No players yet.',
   preparing: 'Getting inputs ready...',
   notReady: 'Inputs are not ready. Try again.',
   correct1: 'Correct. Stage 1 is done.',
@@ -121,6 +133,9 @@ export const TEXT = {
   deleteDataConfirm: "This deletes the groups you run, with every player's progress in them, and your own progress in other groups. Your account stays.",
   deleteAccountNote: "If you run a group, deleting your account also deletes the group and every player's progress in it.",
   dataDeleted: 'Your data in this app is deleted. Your account stays.',
+  noSlotsLeft: 'The schedule has no opening times left for every puzzle picked. Change the first opening, then save.',
+  shareChecking: 'Checking whether this board is shared...',
+  shareUnknown: 'Whether this board is shared could not be read. Try again.',
   exporting: 'Getting your data...',
   exported: 'Your data is downloaded.',
   dataFailed: 'That did not work. Try again.',

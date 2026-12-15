@@ -9,7 +9,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { boardCsv, csvCell, csvFileName, CSV_HEADER, daysLabel, parseCsv, safeName, streaks } from '../src/core/board';
-import { leaveConfirm, messageFor, purgedSentence, removeConfirm, TEXT } from '../src/core/messages';
+import { leaveConfirm, leaveWaitSentence, messageFor, purgedSentence, removeConfirm, TEXT } from '../src/core/messages';
 import { formatInZone, puzzleStateText, TIME_NOT_SET } from '../src/core/zones';
 import { SupabaseApi, type Api } from '../src/lib/api';
 import { CLIENT_OPTIONS } from '../src/lib/supabase';
@@ -632,5 +632,212 @@ describe('TR-tps-9: a stored time that cannot be read is said, not thrown', () =
   it('"time not set" in place of the time', () => {
     expect(formatInZone('infinity', 'UTC')).toBe(TIME_NOT_SET);
     expect(puzzleStateText({ open_at: '2026-01-01T00:00:00Z', close_at: 'infinity' }, 'UTC', Date.parse('2026-06-01T00:00:00Z'))).toBe(`Closed ${TIME_NOT_SET}`);
+  });
+});
+
+/** Person `p`'s Api with some calls replaced; everyone else's as usual. */
+function patched(p: Person, change: (base: Api) => Partial<Api>): (q: Person) => Api {
+  return (q) => {
+    const base = apiOf(q);
+    if (q.id !== p.id) return base;
+    const o = change(base) as Record<string | symbol, unknown>;
+    return new Proxy(base, {
+      get: (t, k) => {
+        if (k in o) return o[k];
+        const v = (t as unknown as Record<string | symbol, unknown>)[k];
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    }) as Api;
+  };
+}
+/** A promise and the means to settle it later. */
+function held<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((a, b) => ((resolve = a), (reject = b)));
+  return { promise, resolve, reject };
+}
+const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+const switchOf = () => byId<HTMLInputElement>('share-on');
+const sharedCode = async (seasonId: string) => (await su<{ c: string | null }>(`select share_code as c from ${S}.seasons where id = $1`, [seasonId]))[0].c;
+
+describe('review R3.1-1: the share switch is drawn only from what the database said', () => {
+  async function sharedSeason(name: string) {
+    const a = await person();
+    const g = await groupOf(a, name);
+    const on = await apiOf(a).setShare(g.season_id, true);
+    if (!on.ok || !on.share_code) throw new Error('not shared');
+    return { a, g, code: on.share_code };
+  }
+
+  it('the first read lost: the switch is neither on nor off and cannot be used; "Try again" reads it and shows it on', async () => {
+    const { a, g, code } = await sharedSeason('Lost read');
+    let fail = true;
+    mount(a, { apiFor: patched(a, (b) => ({ shareCodeOf: (id) => (fail ? ((fail = false), lost()) : b.shareCodeOf(id)) })) });
+    await openSeason(g);
+    await until(() => byId('share-status')?.textContent === TEXT.shareUnknown, 'the sentence');
+    expect(switchOf().checked).toBe(false);
+    expect(switchOf().indeterminate).toBe(true);
+    expect(switchOf().disabled).toBe(true);
+    expect(byId('share-url')).toBeNull();
+    byId('share-retry').click();
+    await until(() => switchOf().checked, 'the switch on');
+    expect(switchOf().indeterminate).toBe(false);
+    expect(switchOf().disabled).toBe(false);
+    expect(byId('share-url').textContent).toBe(shareLink(code));
+    expect(byId('share-retry')).toBeNull();
+    // A refusal of the read is said too, and the switch stays unusable.
+    mount(a, { apiFor: patched(a, () => ({ shareCodeOf: async () => ({ ok: false as const, code: 'not_allowed' }) })) });
+    await openSeason(g);
+    await until(() => byId('share-status')?.textContent === messageFor('not_allowed'), 'the refusal');
+    expect(switchOf().disabled).toBe(true);
+    expect(switchOf().indeterminate).toBe(true);
+  });
+
+  it('the first read held: the switch waits for it; a change started meanwhile wins over its late answer', async () => {
+    const { a, g } = await (async () => {
+      const a0 = await person();
+      return { a: a0, g: await groupOf(a0, 'Late read') };
+    })();
+    const first = held<Awaited<ReturnType<Api['shareCodeOf']>>>();
+    let calls = 0;
+    mount(a, { apiFor: patched(a, (b) => ({ shareCodeOf: (id) => (calls++ === 0 ? first.promise : b.shareCodeOf(id)) })) });
+    await openSeason(g);
+    await until(() => !!switchOf(), 'the switch');
+    expect(switchOf().disabled).toBe(true);
+    expect(byId('share-status').textContent).toBe(TEXT.shareChecking);
+    // A change event reaches the switch anyway (a script, or an old browser): it turns sharing on.
+    switchOf().checked = true;
+    switchOf().dispatchEvent(new Event('change'));
+    await until(() => !!byId('share-url'), 'the link');
+    const code = await sharedCode(g.season_id);
+    expect(code).toMatch(/^[0-9a-f]{20}$/);
+    // The first read answers late, with what was true before (not shared): it is dropped.
+    first.resolve({ ok: true, share_code: null });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(switchOf().checked).toBe(true);
+    expect(byId('share-url').textContent).toBe(shareLink(code!));
+  });
+
+  it('"New link" lost: the switch stays on, with the link that works, and the reason is said', async () => {
+    const { a, g, code } = await sharedSeason('Lost rotate');
+    mount(a, { apiFor: patched(a, (b) => ({ setShare: (id, on, rotate) => (rotate ? lost() : b.setShare(id, on, rotate)) })) });
+    await openSeason(g);
+    await until(() => !!byId('share-new'), 'New link');
+    byId('share-new').click();
+    await until(() => byId('share-status')?.textContent === messageFor('network') && !switchOf().disabled, 'the reason, read again');
+    expect(switchOf().checked).toBe(true);
+    expect(byId('share-url').textContent).toBe(shareLink(code));
+    expect(await sharedCode(g.season_id)).toBe(code);
+  });
+
+  it('a change lost after the database made it: the switch shows what the database holds', async () => {
+    const { a, g } = await sharedSeason('Lost after');
+    // Turning sharing off reaches the database, but its answer is lost.
+    mount(a, { apiFor: patched(a, (b) => ({ setShare: async (id, on, rotate) => (await b.setShare(id, on, rotate), lost()) })) });
+    await openSeason(g);
+    await until(() => switchOf()?.checked === true && !switchOf().disabled, 'the switch on');
+    switchOf().checked = false;
+    switchOf().dispatchEvent(new Event('change'));
+    await until(() => byId('share-status')?.textContent === messageFor('network') && !switchOf().disabled, 'read again');
+    expect(switchOf().checked).toBe(false);
+    expect(byId('share-url')).toBeNull();
+    expect(await sharedCode(g.season_id)).toBeNull();
+  });
+
+  it('a change lost and the read after it lost too: not known, with "Try again"; a refusal puts the switch back', async () => {
+    const { a, g, code } = await sharedSeason('Lost twice');
+    let reads = 0;
+    mount(a, { apiFor: patched(a, (b) => ({ setShare: () => lost(), shareCodeOf: (id) => (reads++ === 0 ? b.shareCodeOf(id) : lost()) })) });
+    await openSeason(g);
+    await until(() => switchOf()?.checked === true && !switchOf().disabled, 'the switch on');
+    switchOf().checked = false;
+    switchOf().dispatchEvent(new Event('change'));
+    await until(() => byId('share-status')?.textContent === TEXT.shareUnknown, 'not known');
+    expect(switchOf().indeterminate).toBe(true);
+    expect(switchOf().disabled).toBe(true);
+    expect(!!byId('share-retry')).toBe(true);
+    expect(await sharedCode(g.season_id)).toBe(code);
+    // Refused: back to what was known (on), with the reason.
+    mount(a, { apiFor: patched(a, () => ({ setShare: async () => ({ ok: false as const, code: 'not_allowed' }) })) });
+    await openSeason(g);
+    await until(() => switchOf()?.checked === true && !switchOf().disabled, 'the switch on');
+    switchOf().checked = false;
+    switchOf().dispatchEvent(new Event('change'));
+    await until(() => byId('share-status')?.textContent === messageFor('not_allowed'), 'the refusal');
+    expect(switchOf().checked).toBe(true);
+    expect(switchOf().disabled).toBe(false);
+    expect(byId('share-url').textContent).toBe(shareLink(code));
+  });
+});
+
+describe('review R3.1-4: the sentence after "Delete my data" is shown when the home page is read over a slow network', () => {
+  it('myGroups taking 30 ms: the page is drawn again, then says the data is deleted, once', async () => {
+    const a = await person();
+    await groupOf(a, 'Slow home');
+    const slow = patched(a, (b) => ({ myGroups: async () => (await new Promise((r) => setTimeout(r, 30)), b.myGroups()) }));
+    mount(a, { apiFor: slow });
+    await until(() => !!byId('delete-data'), 'the delete button');
+    byId('delete-data').click();
+    await until(() => text().includes(TEXT.noGroups) && byId('data-status')?.textContent === TEXT.dataDeleted, 'deleted, and said');
+    // Said once: the next drawing of home says nothing.
+    location.hash = '#/x';
+    location.hash = '#/';
+    await new Promise((r) => setTimeout(r, 80));
+    await until(() => !!byId('data-status'), 'home again');
+    expect(byId('data-status').textContent).toBe('');
+  });
+});
+
+describe('review R3.1-2 on the page: a leave or a deletion held by a recent wrong answer says until when', () => {
+  const at = '2026-12-15T12:40:00Z';
+  it('"Leave this group" answered wait: the sentence with the time; the player stays on the group page', async () => {
+    const a = await person();
+    const g = await groupOf(a, 'Held');
+    const pat = await joinAs(g.join_code, 'Pat');
+    mount(pat.p, { apiFor: patched(pat.p, () => ({ leaveGroup: async () => ({ ok: false as const, code: 'wait', retry_at: at }) })) });
+    location.hash = `#/g/${g.group_id}`;
+    await until(() => !!byId('leave-group'), 'the leave button');
+    byId('leave-group').click();
+    await until(() => (byId('leave-status')?.textContent ?? '') !== '', 'the sentence');
+    expect(byId('leave-status').textContent).toBe(leaveWaitSentence('leave', at));
+    expect(byId<HTMLButtonElement>('leave-group').disabled).toBe(false);
+    expect(await su(`select 1 from ${S}.members where id = $1`, [pat.member])).toHaveLength(1);
+  });
+
+  it('"Delete my data" answered wait: the sentence with the time; nothing is deleted; other refusals keep their sentence', async () => {
+    const a = await person();
+    await groupOf(a, 'Kept');
+    let code = 'wait';
+    mount(a, { apiFor: patched(a, () => ({ deleteMyData: async () => ({ ok: false as const, code, retry_at: at }) })) });
+    await until(() => !!byId('delete-data'), 'the delete button');
+    byId('delete-data').click();
+    await until(() => (byId('data-status')?.textContent ?? '') !== '', 'the sentence');
+    expect(byId('data-status').textContent).toBe(leaveWaitSentence('delete', at));
+    expect(await su(`select 1 from ${S}.groups where user_id = $1`, [a.id])).toHaveLength(1);
+    code = 'not_allowed';
+    byId('delete-data').click();
+    await until(() => byId('data-status').textContent === messageFor('not_allowed'), 'the other sentence');
+  });
+
+  it('the sentences, with a time and without', () => {
+    const fmt = () => '12:40';
+    expect(leaveWaitSentence('leave', at, fmt)).toBe('You gave a wrong answer in the last 10 minutes, so you can leave after 12:40.');
+    expect(leaveWaitSentence('delete', at, fmt)).toBe('You gave a wrong answer in the last 10 minutes, so your data can be deleted after 12:40.');
+    expect(leaveWaitSentence('leave')).toContain('after a few minutes.');
+  });
+});
+
+describe("Manager's observation 3: the shared board's empty state speaks to a visitor", () => {
+  it('a shared season with no players says "No players yet." without "Share the code."', async () => {
+    const a = await person();
+    const g = await groupOf(a, 'Empty shared');
+    const on = await apiOf(a).setShare(g.season_id, true);
+    if (!on.ok) throw new Error('not shared');
+    mount(null);
+    location.hash = `#/s/${on.share_code}`;
+    await until(() => !!document.querySelector('.board-empty'), 'the empty state');
+    expect(document.querySelector('.board-empty')?.textContent).toBe(TEXT.noPlayersShared);
+    expect(text()).not.toContain('Share the code');
   });
 });

@@ -68,3 +68,39 @@ export function planMoves(current: ReadonlyMap<string, number>, target: Readonly
   }
   return moves;
 }
+
+/**
+ * Times for a save that changed only the puzzles picked (TR-tps-10; review R3.1-5, D-72): a kept puzzle that has
+ * opened keeps its stored times, and every other puzzle of the list (kept and not opened, replaced or added) gets, in
+ * position order, the next slot of the schedule that opens after now and after the latest kept puzzle that has opened.
+ * So unticking an earlier puzzle never opens a later one at once, and a puzzle added to a season under way never gets
+ * a slot that has passed. `slots` is the schedule from the first opening, long enough to place every puzzle (the
+ * caller asks for the most a season can have). Returns each placed position's slot, or null when the schedule has too
+ * few slots left (nothing is written then).
+ */
+export function placeAfterOpened<S extends { open_at: string }>(
+  plan: SeasonPlan,
+  stored: readonly { id: string; open_at: string }[],
+  slots: readonly S[],
+  now: number,
+): Map<number, S> | null {
+  const openedAt = (id: string) => {
+    const t = Date.parse(stored.find((r) => r.id === id)?.open_at ?? '');
+    return Number.isFinite(t) && t <= now ? t : null;
+  };
+  let after = now;
+  const placed = new Set<number>();
+  for (const r of plan.keep) {
+    const t = openedAt(r.id);
+    if (t !== null) {
+      after = Math.max(after, t);
+      placed.add(r.position);
+    }
+  }
+  const rest = [...plan.keep.map((r) => r.position), ...plan.replace.map((r) => r.position), ...plan.add.map((r) => r.position)]
+    .filter((p) => !placed.has(p))
+    .sort((a, b) => a - b);
+  const free = slots.filter((s) => Date.parse(s.open_at) > after);
+  if (free.length < rest.length) return null;
+  return new Map(rest.map((p, i) => [p, free[i]]));
+}
