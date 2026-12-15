@@ -48,7 +48,7 @@ describe('AC-7: preparePool', () => {
     expect(batches.every((n) => n <= 100)).toBe(true);
     expect(batches.reduce((x, y) => x + y, 0)).toBe(120);
     expect(await count(group.season_puzzle_id)).toBe(120);
-    expect(await api(A).poolStatus(group.season_puzzle_id)).toEqual({ ok: true, total: 120, claimed: 0 });
+    expect(await api(A).poolStatus(group.season_puzzle_id)).toEqual({ ok: true, total: 120, claimed: 0, next_idx: 120 });
   });
 
   it('the same insert from a member and from a stranger is refused by the Data API, and nothing is added', async () => {
