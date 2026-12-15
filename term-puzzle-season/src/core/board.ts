@@ -126,7 +126,7 @@ export function boardCsv(rows: readonly CsvRow[]): string {
 
 /** The file name: "<season name>-board.csv", with characters a file system refuses replaced. */
 export function csvFileName(seasonName: string): string {
-  const clean = seasonName.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').trim() || 'season';
+  const clean = [...seasonName].map((c) => (c.charCodeAt(0) < 0x20 || '\\/:*?"<>|'.includes(c) ? '-' : c)).join('').trim() || 'season';
   return `${clean}-board.csv`;
 }
 

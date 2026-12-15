@@ -83,8 +83,12 @@ export function knownZone(tz: string): boolean {
   }
 }
 
+export const TIME_NOT_SET = 'time not set';
+
 /** "Mon 14 Dec, 09:00 (America/Los_Angeles)", or in UTC with the stored name when the zone is unknown here. */
 export function formatInZone(iso: string, tz: string): string {
+  // A stored time that cannot be read (infinity, through the Data API before 0002) is said, not thrown (TR-tps-9).
+  if (Number.isNaN(Date.parse(iso))) return TIME_NOT_SET;
   const known = knownZone(tz);
   const f = new Intl.DateTimeFormat('en-GB', { timeZone: known ? tz : 'UTC', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const parts = Object.fromEntries(f.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
@@ -95,6 +99,7 @@ export function formatInZone(iso: string, tz: string): string {
 
 /** "Tue 15 Dec" in the zone (UTC when the zone is unknown here). */
 export function formatDateInZone(iso: string, tz: string): string {
+  if (Number.isNaN(Date.parse(iso))) return TIME_NOT_SET;
   const f = new Intl.DateTimeFormat('en-GB', { timeZone: knownZone(tz) ? tz : 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
   const parts = Object.fromEntries(f.formatToParts(new Date(iso)).map((p) => [p.type, p.value]));
   return `${parts.weekday} ${parts.day} ${parts.month}`;

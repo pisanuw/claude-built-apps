@@ -241,7 +241,7 @@ describe('AC-16: the five states and their words', () => {
     await until(() => text().includes(TEXT.noGroups), 'the empty home');
     for (const label of ['Group name', 'Time zone', 'I am 13 or older and I run this group', 'Join code', 'Nickname', 'I am 13 or older'])
       expect([...document.querySelectorAll('label')].some((l) => l.textContent === label), label).toBe(true);
-    expect([...document.querySelectorAll('h2')].map((x) => x.textContent)).toEqual(['Make a group', 'Join a group']);
+    expect([...document.querySelectorAll('h2')].map((x) => x.textContent)).toEqual(['Make a group', 'Join a group', 'Your data']);
     expect(byId<HTMLSelectElement>('make-zone').value).toBe('Europe/Madrid');
   });
 

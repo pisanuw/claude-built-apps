@@ -3,11 +3,13 @@
  * puzzle), the join code and the invite link, join with a nickname and the 13 or older box (the join confirmation
  * shows each season's AI-use policy), the group page with its settings in words and its seasons, the season page, the
  * season setup (src/ui/setup.ts), your own input, check an answer, the stage-2 reveal, the closed and not-yet-open
- * pages, and the group's players with their stages solved.
+ * pages, and the group's players with their stages solved. Milestone 3 (AC-29 to AC-39): the streak board on the
+ * season page with the share link and CSV, the shared board, remove a player, leave a group, "New code", export and
+ * delete my data, the purge after sign-in and when an organiser opens a group, the admin panel and three events.
  *
  * Routes live after `#` so no code is ever in the path or the query (SPEC section 6): `#/`, `#/join/<code>`,
  * `#/g/<group>`, `#/g/<group>/season/<season>`, `#/g/<group>/season/<season>/setup` and
- * `#/g/<group>/season/<season>/p/<position>`.
+ * `#/g/<group>/season/<season>/p/<position>`, `#/s/<share code>` (no sign-in needed) and `#/admin`.
  *
  * A change of person (S2-5): everything read for the last person is dropped with the view (codes, roster, input,
  * results), a preparePool still running stops before its next batch, and a reply that arrives after the change is
@@ -19,17 +21,19 @@ import { CODE_MESSAGES, messageFor, TEXT } from '../core/messages';
 import { cleanNickname } from '../core/nickname';
 import { cleanName } from '../core/text';
 import { preparePool } from '../core/pool';
-import { opensOnSentence, playersSentence, retentionSentence, solvedOnSentence } from '../core/messages';
+import { leaveConfirm, opensOnSentence, playersSentence, purgedSentence, removeConfirm, retentionSentence, solvedOnSentence } from '../core/messages';
 import { policySentence } from '../core/policy';
 import { browserZone, currentZoneName, formatDateInZone, sortedZones, formatInZone, phaseOf, puzzleStateText, seasonStateText, zoneList } from '../core/zones';
 import { puzzleByKey } from '../engine';
-import { ApiError, type Api, type GroupRow, type Refusal, type SeasonPuzzleRow, type SeasonRow, type SolveRow } from '../lib/api';
+import { ApiError, type Api, type GroupRow, type Player, type Refusal, type SeasonPuzzleRow, type SeasonRow, type SolveRow } from '../lib/api';
+import { showAdmin } from './admin';
+import { showShared } from './board';
 import type { Ctx } from './context';
 import { h, paragraphs } from './dom';
 import { topUp } from './inputs';
 import { policyBlock } from './parts';
 import { showSeason } from './season';
-import { showSetup } from './setup';
+import { clearPending, showSetup } from './setup';
 
 export interface Person {
   id: string;
@@ -40,6 +44,9 @@ export interface KeyStore {
   getItem(k: string): string | null;
   setItem(k: string, v: string): void;
   removeItem(k: string): void;
+  /** sessionStorage lists its keys, so a change of person can remove the last person's records (TR-tps-7). */
+  readonly length?: number;
+  key?(i: number): string | null;
 }
 
 export interface AppDeps {
@@ -56,6 +63,21 @@ export interface AppDeps {
   zones?: () => string[];
   defaultZone?: () => string;
   now?: () => number;
+  /** The Data API with no person, for the shared board a visitor opens without signing in (AC-32). */
+  publicApi?: Api | null;
+  /** Asks the person to confirm a step that cannot be undone (AC-34, AC-36); the browser's own dialog by default. */
+  confirm?: (text: string) => boolean;
+  /** The platform's first-party analytics (`window.hintwise.track`), sent with no property at all (AC-39). */
+  track?: (name: 'group_created' | 'group_joined' | 'stage_solved') => void;
+}
+
+/** `window.hintwise.track` when the deploy's analytics script has defined it; nothing otherwise. */
+function defaultTrack(name: string): void {
+  try {
+    (window as unknown as { hintwise?: { track?: (n: string) => void } }).hintwise?.track?.(name);
+  } catch {
+    /* analytics never breaks the page */
+  }
 }
 
 export const PENDING_CODE = 'term-puzzle-season.joinCode';
@@ -65,7 +87,9 @@ export type Route =
   | { name: 'group'; groupId: string }
   | { name: 'season'; groupId: string; seasonId: string }
   | { name: 'setup'; groupId: string; seasonId: string }
-  | { name: 'puzzle'; groupId: string; seasonId: string; position: number };
+  | { name: 'puzzle'; groupId: string; seasonId: string; position: number }
+  | { name: 'shared'; code: string }
+  | { name: 'admin' };
 
 const ID = '[0-9a-f-]{36}';
 
@@ -84,6 +108,10 @@ export function parseRoute(hash: string): Route {
   }
   m = new RegExp(`^/g/(${ID})$`).exec(path);
   if (m) return { name: 'group', groupId: m[1] };
+  // A share code is never decoded or shown; the database answers no_such_share for any text that is not one (AC-32).
+  m = /^\/s\/([^/]{1,100})$/.exec(path);
+  if (m) return { name: 'shared', code: m[1] };
+  if (path === '/admin') return { name: 'admin' };
   m = new RegExp(`^/g/(${ID})/season/(${ID})(/setup)?$`).exec(path);
   if (m) return { name: m[3] ? 'setup' : 'season', groupId: m[1], seasonId: m[2] };
   m = new RegExp(`^/g/(${ID})/season/(${ID})/p/([1-9][0-9]?)$`).exec(path);
@@ -95,13 +123,19 @@ export function inviteLink(code: string, loc: { origin: string; pathname: string
   return `${loc.origin}${loc.pathname}#/join/${code}`;
 }
 
+/** The shared board's address: the code after `#`, never in the path or the query (AC-32, AC-39). */
+export function shareLink(code: string, loc: { origin: string; pathname: string } = location): string {
+  return `${loc.origin}${loc.pathname}#/s/${code}`;
+}
+
 export function fileNameFor(title: string): string {
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'puzzle';
   return `${slug}-input.txt`;
 }
 
 function defaultDownload(name: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  const type = name.endsWith('.csv') ? 'text/csv' : name.endsWith('.json') ? 'application/json' : 'text/plain';
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = h('a', { href: url, download: name });
   document.body.append(a);
   a.click();
@@ -125,6 +159,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   const zones = deps.zones ?? zoneList;
   const defaultZone = deps.defaultZone ?? browserZone;
   const now = deps.now ?? (() => Date.now());
+  const confirmStep = deps.confirm ?? ((t: string) => window.confirm(t));
+  const track = deps.track ?? defaultTrack;
 
   let person: Person | null | undefined; // undefined: not known yet
   let api: Api | null = null;
@@ -186,6 +222,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     zones,
     random: deps.random,
     storage,
+    board: { download, copy, shareLink: (code: string) => shareLink(code) },
   };
   /** Shown once on the group page right after a join (AC-26): the nickname and each season's AI-use policy. */
   let joined: { groupId: string; nickname: string; seasons: { name: string; ai_policy: string | null; ai_note: string | null }[] } | null = null;
@@ -207,6 +244,17 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     }
     const route = parseRoute(location.hash);
     if (route.name === 'home' && route.code) store.set(route.code);
+    if (route.name === 'shared') {
+      // Signed in or not: the shared board is the one page a visitor may open (AC-32).
+      const a = api ?? deps.publicApi ?? null;
+      if (a) void showShared(ctx, v, a, route.code);
+      else show(h('p', { role: 'alert' }, TEXT.badLink));
+      return;
+    }
+    if (route.name === 'admin' && (!person || !api)) {
+      show(h('h2', {}, TEXT.notFound));
+      return;
+    }
     if (!person || !api) {
       showSignedOut(route.name === 'home' ? route.code : null);
       return;
@@ -215,6 +263,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     else if (route.name === 'season') void showSeason(ctx, v, api, route.groupId, route.seasonId);
     else if (route.name === 'setup') void showSetup(ctx, v, api, route.groupId, route.seasonId);
     else if (route.name === 'puzzle') void showPuzzle(v, api, route);
+    else if (route.name === 'admin') void showAdmin(ctx, v, api);
     else void showHome(v, api, route.code ?? store.get());
   }
 
@@ -253,8 +302,74 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       }
       nodes.push(h('section', { 'aria-labelledby': 'groups-heading' }, h('h2', { id: 'groups-heading' }, 'Your groups'), list));
     }
-    nodes.push(makeForm(v, a), joinForm(v, a, code));
+    nodes.push(makeForm(v, a), joinForm(v, a, code), dataBlock(v, a));
     show(...nodes);
+    // The admin panel's link, for an admin only (AC-38); the page itself asks the database again.
+    void a.isAdmin().then(
+      (yes) => {
+        if (yes && live(v)) main.append(h('p', { class: 'admin-link' }, h('a', { href: '#/admin' }, 'Admin panel')));
+      },
+      () => undefined,
+    );
+  }
+
+  /** "Export my data" and "Delete my data" (AC-35, AC-36), with what account deletion also takes (TR-tps-4). */
+  function dataBlock(v: number, a: Api): HTMLElement {
+    const status = h('p', { id: 'data-status', role: 'status', 'aria-live': 'polite' });
+    const exportB = h('button', { type: 'button', id: 'export-data' }, 'Export my data');
+    const deleteB = h('button', { type: 'button', id: 'delete-data' }, 'Delete my data');
+    exportB.addEventListener('click', () => {
+      exportB.disabled = true;
+      status.textContent = TEXT.exporting;
+      void (async () => {
+        try {
+          const r = await a.exportMyData();
+          if (!live(v)) return;
+          if (isRefusal(r)) status.textContent = messageFor(r.code);
+          else {
+            download('term-puzzle-season-my-data.json', `${JSON.stringify(r, null, 2)}\n`);
+            status.textContent = TEXT.exported;
+          }
+        } catch {
+          if (live(v)) status.textContent = TEXT.dataFailed;
+        }
+        exportB.disabled = false;
+      })();
+    });
+    deleteB.addEventListener('click', () => {
+      if (!confirmStep(TEXT.deleteDataConfirm)) return;
+      deleteB.disabled = true;
+      void (async () => {
+        try {
+          const r = await a.deleteMyData();
+          if (!live(v)) return;
+          if (isRefusal(r)) {
+            status.textContent = messageFor(r.code);
+            deleteB.disabled = false;
+            return;
+          }
+          groupSaid = null;
+          joined = null;
+          render();
+          // Said after the page is drawn again, where the person reads it.
+          setTimeout(() => document.getElementById('data-status')?.replaceChildren(TEXT.dataDeleted), 0);
+        } catch {
+          if (!live(v)) return;
+          status.textContent = TEXT.dataFailed;
+          deleteB.disabled = false;
+        }
+      })();
+    });
+    return h(
+      'section',
+      { 'aria-labelledby': 'data-heading', class: 'your-data' },
+      h('h2', { id: 'data-heading' }, 'Your data'),
+      h('p', { class: 'hint' }, 'Download everything this app keeps for you, or delete it.'),
+      h('div', { class: 'actions' }, exportB, deleteB),
+      h('p', { class: 'hint' }, TEXT.deleteDataConfirm),
+      h('p', { class: 'hint' }, TEXT.deleteAccountNote),
+      status,
+    );
   }
 
   function makeForm(v: number, a: Api): HTMLElement {
@@ -298,6 +413,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
             button.disabled = false;
             return;
           }
+          track('group_created');
           status.textContent = TEXT.preparing;
           const pg = personGen;
           await preparePool({ id: r.season_puzzle_id, puzzle_key: 'p01', stages: 2 }, limits.poolFirstCount, 0, {
@@ -359,6 +475,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
             return;
           }
           store.clear();
+          if (!(r as { already?: boolean }).already) track('group_joined');
           joined = { groupId: r.group_id, nickname: r.nickname, seasons: r.seasons ?? [] };
           go(`#/g/${r.group_id}`);
         } catch (err) {
@@ -392,11 +509,18 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     const said = groupSaid?.groupId === groupId ? groupSaid.text : '';
     groupSaid = null;
     try {
-      const loaded = await loadGroup(a, groupId);
+      let loaded = await loadGroup(a, groupId);
       if (!live(v)) return;
       if (!loaded) {
         show(h('p', { role: 'alert' }, messageFor('not_member')), h('p', {}, h('a', { href: '#/' }, 'Back to your groups')));
         return;
+      }
+      // An organiser opening a group runs the retention clean-up (AC-37), and the page is read again when it deleted.
+      if (loaded.group.user_id === person?.id) {
+        const purged = await a.purgeExpired().catch(() => null);
+        if (!live(v)) return;
+        if (purged && !isRefusal(purged) && purged.groups > 0) loaded = (await loadGroup(a, groupId)) ?? loaded;
+        if (!live(v)) return;
       }
       const { group, seasons, puzzles } = loaded;
       const organiser = group.user_id === person?.id;
@@ -410,7 +534,10 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       if (welcome) nodes.push(joinedBlock(welcome));
       nodes.push(h('p', { class: 'role' }, organiser ? 'You run this group.' : 'You play in this group.'));
       nodes.push(h('p', { class: 'settings' }, `${retentionSentence(group.retention_days)} ${playersSentence(group.max_players)}`));
-      if (organiser && code && !isRefusal(code)) nodes.push(codeBlock(code.join_code));
+      // AC-37: the purge note while no season has a puzzle open or still to open; the join is offered again once one has.
+      const finished = group.purged_at !== null && !puzzles.some((p) => Date.parse(p.close_at) > now());
+      if (finished) nodes.push(h('p', { class: 'purged' }, purgedSentence(formatDateInZone(group.purged_at as string, group.tz))));
+      else if (organiser && code && !isRefusal(code)) nodes.push(codeBlock(v, a, group, code.join_code));
       const notReady = statuses.filter(({ s }) => !isRefusal(s) && s.total < group.max_players);
       if (notReady.length > 0) nodes.push(notReadyBlock(v, a, group, notReady.map(({ p }) => p), said));
 
@@ -440,10 +567,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       else if (progress.players.length === 0) players.append(h('p', {}, TEXT.noPlayers));
       else {
         const list = h('ul', { class: 'players' });
-        for (const p of progress.players) list.append(h('li', {}, h('span', { class: 'nick' }, p.nickname), `: ${p.stages_solved} ${p.stages_solved === 1 ? 'stage' : 'stages'} solved`));
+        for (const p of progress.players)
+          list.append(h('li', {}, h('span', { class: 'nick' }, p.nickname), `: ${p.stages_solved} ${p.stages_solved === 1 ? 'stage' : 'stages'} solved`, organiser ? removeButton(v, a, p) : null));
         players.append(list);
       }
-      nodes.push(players, h('p', {}, h('a', { href: '#/' }, 'Back to your groups')));
+      nodes.push(players);
+      if (!organiser) nodes.push(leaveBlock(v, a, group));
+      nodes.push(h('p', {}, h('a', { href: '#/' }, 'Back to your groups')));
       show(...nodes);
     } catch {
       if (live(v)) show(retry(TEXT.groupFailed, render));
@@ -479,7 +609,60 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     return h('div', { class: 'another' }, button, status);
   }
 
-  function codeBlock(code: string): HTMLElement {
+  /** "Remove" beside a player, for the organiser, after a confirmation that says what is lost (AC-34). */
+  function removeButton(v: number, a: Api, p: Player): HTMLElement {
+    const b = h('button', { type: 'button', class: 'remove', 'aria-label': `Remove ${p.nickname}` }, 'Remove');
+    b.addEventListener('click', () => {
+      if (!confirmStep(removeConfirm(p.nickname))) return;
+      b.disabled = true;
+      void (async () => {
+        try {
+          const r = await a.removeMember(p.member_id);
+          if (!live(v)) return;
+          if (isRefusal(r)) {
+            b.disabled = false;
+            b.after(h('span', { role: 'alert' }, ` ${messageFor(r.code)}`));
+            return;
+          }
+          render();
+        } catch (err) {
+          if (!live(v)) return;
+          b.disabled = false;
+          b.after(h('span', { role: 'alert' }, ` ${errorSentence(err)}`));
+        }
+      })();
+    });
+    return b;
+  }
+
+  /** "Leave this group", for a player, after their own confirmation (AC-34). */
+  function leaveBlock(v: number, a: Api, group: GroupRow): HTMLElement {
+    const status = h('p', { id: 'leave-status', role: 'status', 'aria-live': 'polite' });
+    const b = h('button', { type: 'button', id: 'leave-group' }, 'Leave this group');
+    b.addEventListener('click', () => {
+      if (!confirmStep(leaveConfirm(group.name))) return;
+      b.disabled = true;
+      void (async () => {
+        try {
+          const r = await a.leaveGroup(group.id);
+          if (!live(v)) return;
+          if (isRefusal(r)) {
+            status.textContent = messageFor(r.code);
+            b.disabled = false;
+            return;
+          }
+          go('#/');
+        } catch (err) {
+          if (!live(v)) return;
+          status.textContent = errorSentence(err);
+          b.disabled = false;
+        }
+      })();
+    });
+    return h('div', { class: 'leave' }, b, status);
+  }
+
+  function codeBlock(v: number, a: Api, group: GroupRow, code: string): HTMLElement {
     const status = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' });
     const copyButton = (label: string, text: () => string) => {
       const b = h('button', { type: 'button' }, label);
@@ -491,12 +674,35 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       });
       return b;
     };
+    // "New code" (AC-34): the organiser's only way to change the code; every member stays.
+    let current = code;
+    const value = h('code', { id: 'join-code-value' }, code);
+    const fresh = h('button', { type: 'button', id: 'new-code', 'aria-describedby': 'new-code-hint' }, 'New code');
+    fresh.addEventListener('click', () => {
+      fresh.disabled = true;
+      void (async () => {
+        try {
+          const r = await a.newJoinCode(group.id);
+          if (!live(v)) return;
+          if (isRefusal(r)) status.textContent = messageFor(r.code);
+          else {
+            current = r.join_code;
+            value.textContent = current;
+            status.textContent = `New code: ${current}. ${TEXT.newCodeHint}`;
+          }
+        } catch (err) {
+          if (live(v)) status.textContent = errorSentence(err);
+        }
+        fresh.disabled = false;
+      })();
+    });
     return h(
       'section',
       { 'aria-labelledby': 'code-heading', class: 'code-block' },
       h('h3', { id: 'code-heading' }, 'Join code'),
-      h('p', {}, h('code', { id: 'join-code-value' }, code)),
-      h('div', { class: 'actions' }, copyButton('Copy code', () => code), copyButton('Copy invite link', () => inviteLink(code))),
+      h('p', {}, value),
+      h('div', { class: 'actions' }, copyButton('Copy code', () => current), copyButton('Copy invite link', () => inviteLink(current)), fresh),
+      h('p', { id: 'new-code-hint', class: 'hint' }, TEXT.newCodeHint),
       status,
     );
   }
@@ -537,15 +743,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       // A fresh view asks the database again; its "closed" holds only until the page is drawn anew.
       dbPhase.delete(sp.id);
       const assigned = await a.assignInput(sp.id);
-      let solves = isRefusal(assigned) ? [] : await a.solvesOf([sp.id]);
-      let said: 'open' | 'closed' | 'judged' | null = null;
-      if (!isRefusal(assigned)) said = await askPhase(a, sp, solves);
-      // Stage 1 was solved elsewhere between the read and the question (review R2.2-2): the question was judged, so
-      // the puzzle is open; the solves are read again so the page draws the stage the player is on.
-      if (said === 'judged') solves = await a.solvesOf([sp.id]);
+      const solves = isRefusal(assigned) ? [] : await a.solvesOf([sp.id]);
+      const said = isRefusal(assigned) ? null : await askPhase(a, sp);
       if (!live(v)) return;
       // Only the view on screen records what the database said (review R2.2-8).
-      if (said) dbPhase.set(sp.id, said === 'closed' ? 'closed' : 'open');
+      if (said) dbPhase.set(sp.id, said);
       const back = h('p', {}, h('a', { href: `#/g/${loaded.group.id}/season/${season.id}` }, `Back to ${season.name}`), ' · ', h('a', { href: `#/g/${loaded.group.id}` }, `Back to ${loaded.group.name}`));
       const heading = h('h2', {}, sp.title);
       // AC-26: the season's policy above the statement on every puzzle page.
@@ -578,21 +780,17 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   }
 
   /**
-   * Asks the database whether a puzzle the player holds an input for is open, writing nothing (D-35 as amended):
-   * `record_answer` checks `closed` before `stage1_first` and `already_solved`, and both of those return before the
-   * wrong-answer limit is counted or an answer is judged (D-12). With stage 1 unsolved, stage 2 is asked (open:
-   * `stage1_first`); with stage 1 solved, stage 1 is asked again (open: `already_solved`). A one-stage puzzle with no
-   * solve has no such question (its stage 2 is `bad_stage`, checked first): null, and the page's clock draws until the
-   * first answer.
+   * Asks the database whether a puzzle the player holds an input for is open (D-56, which replaces D-45's question
+   * through `record_answer`): `puzzle_phase` of migration 0002 reads the stored times against the database's now() and
+   * writes nothing, for a one-stage puzzle as for a two-stage one (review R2.2-2's residue). A failed question, or an
+   * answer of "not open" (the organiser moved the opening after the input was handed out), leaves the page's clock to
+   * draw until the first answer, which the database judges.
    */
-  async function askPhase(a: Api, sp: SeasonPuzzleRow, solves: SolveRow[]): Promise<'open' | 'closed' | 'judged' | null> {
-    const stage1 = solves.some((s) => s.stage === 1);
-    if (!stage1 && sp.stages < 2) return null;
+  async function askPhase(a: Api, sp: SeasonPuzzleRow): Promise<'open' | 'closed' | null> {
     try {
-      const r = await a.recordAnswer(sp.id, stage1 ? 1 : 2, '');
-      if (!isRefusal(r)) return 'judged';
-      if (r.code === 'closed') return 'closed';
-      return r.code === 'stage1_first' || r.code === 'already_solved' ? 'open' : null;
+      const r = await a.puzzlePhase(sp.id);
+      if (isRefusal(r) || r.phase === 'not_open') return null;
+      return r.phase;
     } catch {
       return null;
     }
@@ -666,6 +864,15 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
           if (!live(v)) return;
           if (isRefusal(r)) {
             result.textContent = r.code === 'closed' ? TEXT.closedPuzzle : messageFor(r.code, r.retry_at);
+            if (r.code === 'already_solved') {
+              // Solved on another device since this page read the solves (review R2.2-2): read them again and draw the
+              // stage the player is on.
+              const fresh = await a.solvesOf([sp.id]);
+              if (!live(v)) return;
+              drawStage(v, a, sp, tz, view, result, statements, input, fresh);
+              document.getElementById('stage-heading')?.focus();
+              return;
+            }
             if (r.code === 'closed') {
               // The database's clock decides (AC-25): the page draws the closed puzzle, whatever its own clock says.
               dbPhase.set(sp.id, 'closed');
@@ -673,6 +880,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
               return;
             }
           } else if (r.correct) {
+            track('stage_solved');
             const after = [...solves, { season_puzzle_id: sp.id, stage, solved_at: new Date(now()).toISOString() }];
             drawStage(v, a, sp, tz, view, result, statements, input, after);
             // AC-24: the reveal is spoken by the live region and the focus moves to the stage-2 heading.
@@ -704,13 +912,21 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     api = p ? deps.apiFor(p) : null;
     main.replaceChildren();
     dbPhase.clear();
+    // Nothing read or typed for the last person reaches the next (S2-5; m2 top-tier recheck, TR-tps-7).
+    joined = null;
+    groupSaid = null;
+    clearPending(storage, p?.id ?? null);
     if (before) {
       // The last person's code and route are theirs (a group id is in it); a code typed while signed out waits for
       // the sign-in instead.
       store.clear();
       if (location.hash && location.hash !== '#/') history.replaceState(history.state, '', `${location.pathname}${location.search}#/`);
     }
-    if (api) void api.touchVisit().catch(() => undefined);
+    if (api) {
+      void api.touchVisit().catch(() => undefined);
+      // After each sign-in, the retention clean-up runs (AC-37), so a schedule that does not register costs a delay only.
+      void api.purgeExpired().catch(() => undefined);
+    }
     render();
   });
   render();

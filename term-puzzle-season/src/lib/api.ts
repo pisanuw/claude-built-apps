@@ -92,6 +92,55 @@ export interface Joined {
 }
 export type Assigned = { kind: 'seed'; puzzle_key: string; seed: number } | { kind: 'text'; input: string };
 
+/** One row of the board (AC-31): `last_solved` only to the organiser, or to members when the season shows times. */
+export interface BoardEntry {
+  rank: number;
+  nickname: string;
+  days_solved: number;
+  current_streak: number;
+  longest_streak: number;
+  stages_solved: number;
+  mine?: boolean;
+  last_solved?: string | null;
+}
+/** season_board's answer (migration 0002). */
+export interface Board {
+  group_name: string;
+  season_name: string;
+  cadence: string;
+  days_label: string;
+  show_times: boolean;
+  tz: string;
+  organiser: boolean;
+  rows: BoardEntry[];
+}
+/** shared_board's answer: what a visitor with the link may see (AC-32). */
+export interface SharedBoard {
+  group_name: string;
+  season_name: string;
+  days_label: string;
+  policy_sentence: string;
+  rows: BoardEntry[];
+}
+export interface AdminUser {
+  email: string | null;
+  display_name: string | null;
+  first_seen: string | null;
+  last_seen: string | null;
+  groups_run: number;
+  groups_joined: number;
+}
+export interface AdminGroup {
+  name: string;
+  organiser_email: string | null;
+  created_at: string;
+  players: number;
+  puzzles: number;
+  active_days: number;
+  purged_at: string | null;
+}
+export type Phase = 'not_open' | 'open' | 'closed';
+
 export interface Api {
   touchVisit(): Promise<void>;
   myGroups(): Promise<{ groups: GroupRow[]; members: MemberRow[] }>;
@@ -102,7 +151,7 @@ export interface Api {
   joinGroup(code: string, nickname: string, ageOk: boolean): Promise<Answer<Joined>>;
   joinCodeOf(groupId: string): Promise<Answer<{ join_code: string }>>;
   groupProgress(groupId: string): Promise<Answer<{ players: Player[] }>>;
-  poolStatus(seasonPuzzleId: string): Promise<Answer<{ total: number; claimed: number }>>;
+  poolStatus(seasonPuzzleId: string): Promise<Answer<{ total: number; claimed: number; next_idx?: number }>>;
   insertPool(rows: PoolRow[]): Promise<void>;
   assignInput(seasonPuzzleId: string): Promise<Answer<Assigned>>;
   recordAnswer(seasonPuzzleId: string, stage: number, answer: string): Promise<Answer<{ correct: boolean; stage?: number }>>;
@@ -118,6 +167,21 @@ export interface Api {
   updatePuzzle(id: string, patch: PuzzlePatch): Promise<void>;
   deletePuzzle(id: string): Promise<void>;
   resetPool(seasonPuzzleId: string): Promise<Answer<{ deleted: number }>>;
+  // Milestone 3 (migration 0002).
+  seasonBoard(seasonId: string): Promise<Answer<Board>>;
+  setShare(seasonId: string, on: boolean, rotate?: boolean): Promise<Answer<{ share_code: string | null }>>;
+  shareCodeOf(seasonId: string): Promise<Answer<{ share_code: string | null }>>;
+  sharedBoard(code: string): Promise<Answer<SharedBoard>>;
+  removeMember(memberId: string): Promise<Answer<object>>;
+  leaveGroup(groupId: string): Promise<Answer<object>>;
+  newJoinCode(groupId: string): Promise<Answer<{ join_code: string }>>;
+  exportMyData(): Promise<Answer<Record<string, unknown>>>;
+  deleteMyData(): Promise<Answer<{ groups: number; memberships: number }>>;
+  purgeExpired(): Promise<Answer<{ groups: number }>>;
+  isAdmin(): Promise<boolean>;
+  adminUsers(): Promise<Answer<{ users: AdminUser[] }>>;
+  adminGroups(): Promise<Answer<{ groups: AdminGroup[] }>>;
+  puzzlePhase(seasonPuzzleId: string): Promise<Answer<{ phase: Phase }>>;
 }
 
 export const GROUP_COLS = 'id,user_id,name,tz,max_players,retention_days,purged_at,created_at';
@@ -142,7 +206,7 @@ interface PgError {
 /** The refusal code a Data API error stands for (SPEC section 5, "Codes": constraint refusals the page maps; D-8, D-24). */
 export function codeOfError(e: PgError | null | undefined): string {
   const message = e?.message ?? '';
-  for (const code of ['too_many_seasons', 'too_many_puzzles', 'too_many_inputs', 'puzzle_in_use']) if (message.startsWith(code)) return code;
+  for (const code of ['too_many_seasons', 'too_many_puzzles', 'too_many_inputs', 'puzzle_in_use', 'bad_times', 'too_many_uploads', 'too_much_upload', 'pool_kind_mismatch']) if (message.startsWith(code)) return code;
   if (e?.code === '23505' && /puzzle_key_key/.test(message)) return 'puzzle_taken';
   if (e?.code === '23514') {
     const checks: [RegExp, string][] = [
@@ -251,7 +315,7 @@ export class SupabaseApi implements Api {
   }
 
   poolStatus(seasonPuzzleId: string) {
-    return this.call<{ total: number; claimed: number }>('pool_status', { season_puzzle_id: seasonPuzzleId });
+    return this.call<{ total: number; claimed: number; next_idx?: number }>('pool_status', { season_puzzle_id: seasonPuzzleId });
   }
 
   async insertPool(rows: PoolRow[]): Promise<void> {
@@ -311,5 +375,63 @@ export class SupabaseApi implements Api {
 
   resetPool(seasonPuzzleId: string) {
     return this.call<{ deleted: number }>('reset_pool', { season_puzzle_id: seasonPuzzleId });
+  }
+
+  seasonBoard(seasonId: string) {
+    return this.call<Board>('season_board', { season_id: seasonId });
+  }
+
+  setShare(seasonId: string, on: boolean, rotate = false) {
+    return this.call<{ share_code: string | null }>('set_share', { season_id: seasonId, on, rotate });
+  }
+
+  shareCodeOf(seasonId: string) {
+    return this.call<{ share_code: string | null }>('share_code_of', { season_id: seasonId });
+  }
+
+  sharedBoard(code: string) {
+    return this.call<SharedBoard>('shared_board', { code });
+  }
+
+  removeMember(memberId: string) {
+    return this.call<object>('remove_member', { member_id: memberId });
+  }
+
+  leaveGroup(groupId: string) {
+    return this.call<object>('leave_group', { group_id: groupId });
+  }
+
+  newJoinCode(groupId: string) {
+    return this.call<{ join_code: string }>('new_join_code', { group_id: groupId });
+  }
+
+  exportMyData() {
+    return this.call<Record<string, unknown>>('export_my_data');
+  }
+
+  deleteMyData() {
+    return this.call<{ groups: number; memberships: number }>('delete_my_data');
+  }
+
+  purgeExpired() {
+    return this.call<{ groups: number }>('purge_expired');
+  }
+
+  async isAdmin(): Promise<boolean> {
+    const { data, error } = await this.client.rpc('is_admin');
+    if (error) throw new ApiError(codeOfError(error), error.message ?? 'error');
+    return data === true;
+  }
+
+  adminUsers() {
+    return this.call<{ users: AdminUser[] }>('admin_users');
+  }
+
+  adminGroups() {
+    return this.call<{ groups: AdminGroup[] }>('admin_groups');
+  }
+
+  puzzlePhase(seasonPuzzleId: string) {
+    return this.call<{ phase: Phase }>('puzzle_phase', { season_puzzle_id: seasonPuzzleId });
   }
 }

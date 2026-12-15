@@ -5,7 +5,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { describe, expect, it } from 'vitest';
-import { dataClient, expiresAt, freshToken, lifetime, SessionBox } from '../src/lib/data-client';
+import { dataClient, expiresAt, freshToken, lifetime, refreshedToken, retryOnExpired, SessionBox } from '../src/lib/data-client';
 import { APP_SCHEMA } from '../src/lib/supabase';
 
 const ENV = { url: 'https://auth.hintwise.org', anonKey: 'anon-key' };
@@ -127,5 +127,79 @@ describe('an expiring token is refreshed before it is sent (R1.F1-1, reopened; R
     expect(expiresAt('x.!!!.y')).toBeNull();
     expect(lifetime(tokenAt(0))).toBe(HOUR);
     expect(lifetime('x.y.z')).toBeNull();
+  });
+});
+
+describe('review R2.3-2: a token the page got already aged, or handed over again', () => {
+  const HOUR = 3_600_000;
+  const NOW = 1_800_000_000_000;
+  const tokenAt = (iat: number, sub = 'ann') => `${btoa('{"alg":"HS256"}')}.${btoa(JSON.stringify({ sub, iat: iat / 1000, exp: (iat + HOUR) / 1000 })).replace(/=+$/, '')}.sig`;
+
+  it('the same token handed over again keeps the time the page first got it; a new token restarts it', async () => {
+    const box = new SessionBox();
+    const t = tokenAt(NOW - HOUR);
+    box.set('ann', t, NOW - HOUR);
+    box.set('ann', t, NOW); // the library's SIGNED_IN on the tab becoming visible
+    expect(box.receivedAt()).toBe(NOW - HOUR);
+    const calls: string[] = [];
+    const src = { auth: { getSession: async () => (calls.push('get'), { data: { session: { access_token: tokenAt(NOW), user: { id: 'ann' } } } }) } };
+    expect(await freshToken(box, 'ann', src, () => NOW)).toBe(tokenAt(NOW));
+    expect(calls).toEqual(['get']);
+    // The nearest case: a different token restarts the age (a refresh the library made).
+    box.set('ann', tokenAt(NOW + 1000), NOW + 1000);
+    expect(box.receivedAt()).toBe(NOW + 1000);
+    // Another person's token is a change, even if equal text.
+    box.set('bob', tokenAt(NOW + 1000), NOW + 2000);
+    expect(box.receivedAt()).toBe(NOW + 2000);
+  });
+
+  it('a request refused as "JWT expired" is sent again once, with the refreshed token; other refusals are not', async () => {
+    const box = new SessionBox();
+    const aged = tokenAt(NOW - 50 * 60_000);
+    box.set('ann', aged, NOW); // restored at load: the page cannot tell its age
+    const fresh = tokenAt(NOW);
+    const seen: string[] = [];
+    let refreshes = 0;
+    const server = (async (_u: string | URL | Request, init?: RequestInit) => {
+      const auth = new Headers(init?.headers).get('Authorization') ?? '';
+      seen.push(auth);
+      if (auth === `Bearer ${aged}`) return new Response(JSON.stringify({ code: 'PGRST303', message: 'JWT expired' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+    const src = { auth: { getSession: async () => ({ data: { session: null } }), refreshSession: async () => (refreshes++, { data: { session: { access_token: fresh, user: { id: 'ann' } } } }) } };
+    const client = dataClient({ url: 'https://auth.hintwise.org', anonKey: 'anon-key' }, () => freshToken(box, 'ann', src, () => NOW + 15 * 60_000), server, () => refreshedToken(box, 'ann', src));
+    const r = await client.from('groups').select('id');
+    expect(r.error).toBeNull();
+    expect(seen).toEqual([`Bearer ${aged}`, `Bearer ${fresh}`]);
+    expect(refreshes).toBe(1);
+    expect(box.tokenFor('ann')).toBe(fresh);
+    // Next request: the fresh token, no refresh.
+    await client.from('groups').select('id');
+    expect(seen.at(-1)).toBe(`Bearer ${fresh}`);
+    expect(refreshes).toBe(1);
+    // A 401 that is not an expired token, and a 403, are passed through as they are.
+    const plain = retryOnExpired((async () => new Response(JSON.stringify({ code: 'PGRST301', message: 'JWSError' }), { status: 401 })) as typeof fetch, async () => 'x');
+    expect((await plain('https://x')).status).toBe(401);
+    const unreadable = retryOnExpired((async () => new Response('not json', { status: 401 })) as typeof fetch, async () => 'x');
+    expect((await unreadable('https://x')).status).toBe(401);
+    // No new token (another person in the box, or the refresh failed): the refusal stands.
+    const none = retryOnExpired((async () => new Response(JSON.stringify({ message: 'JWT expired' }), { status: 401 })) as typeof fetch, async () => null);
+    expect((await none('https://x')).status).toBe(401);
+  });
+
+  it('the case to keep: a clock a day fast and a fresh token, eight requests, no refresh; refreshedToken never writes another person', async () => {
+    const box = new SessionBox();
+    box.set('ann', tokenAt(NOW), NOW + 24 * HOUR);
+    let asked = 0;
+    const src = { auth: { getSession: async () => (asked++, { data: { session: { access_token: 'x', user: { id: 'ann' } } } }) } };
+    for (let i = 0; i < 8; i++) await freshToken(box, 'ann', src, () => NOW + 24 * HOUR + i);
+    expect(asked).toBe(0);
+    box.set('bob', 'tb', NOW);
+    expect(await refreshedToken(box, 'ann', src)).toBeNull();
+    expect(box.tokenFor('bob')).toBe('tb');
+    box.set('ann', 'same', NOW);
+    expect(await refreshedToken(box, 'ann', { auth: { getSession: async () => ({ data: { session: { access_token: 'same', user: { id: 'ann' } } } }) } })).toBeNull();
+    expect(await refreshedToken(box, 'ann', { auth: { getSession: () => Promise.reject(new Error('down')) } })).toBeNull();
+    expect(await refreshedToken(box, 'ann', { auth: { getSession: async () => ({ data: { session: { access_token: 'n', user: { id: 'eve' } } } }) } })).toBeNull();
   });
 });

@@ -34,6 +34,9 @@ export const CODE_MESSAGES = {
   bad_times: 'A puzzle must close after it opens.',
   puzzle_in_use: 'Players already have inputs for this puzzle, so its kind and stages cannot change.',
   too_many_inputs: 'A puzzle can have 500 inputs.',
+  too_many_uploads: 'You can have 20 puzzles of your own.',
+  too_much_upload: 'The inputs of one puzzle can be 2 MB in all.',
+  pool_kind_mismatch: 'Input text belongs to a puzzle of your own.',
   bad_season_name: 'The season name must be 1 to 60 characters.',
   bad_title: 'A puzzle title must be 1 to 80 characters.',
   bad_note: 'The note for players can be at most 300 characters.',
@@ -105,7 +108,43 @@ export const TEXT = {
   readAgain: 'The season was read again. Press "Save season" to save what you typed.',
   readAgainLater: 'Done. The page could not be read again; it will be when you next save.',
   readAgainRows: 'The season was read again, so its puzzles are as stored. Press the button again.',
+  // Milestone 3 (AC-29 to AC-39).
+  loadingBoard: 'Loading the board...',
+  boardFailed: 'The board could not be loaded. Try again.',
+  noSolvesYet: 'No one has solved a puzzle yet.',
+  rankingRule: 'Ranked by days solved, then longest streak, then stages solved. Speed does not count.',
+  badLink: 'This link does not work.',
+  shareHint: 'Anyone with the link sees this board without signing in: nicknames and counts, never emails.',
+  newLinkHint: 'The old link stops working.',
+  newCodeHint: 'The old code and invite link stop working.',
+  csvKeep: 'To keep a copy of a board, download it as CSV from the season page before then.',
+  deleteDataConfirm: "This deletes the groups you run, with every player's progress in them, and your own progress in other groups. Your account stays.",
+  deleteAccountNote: "If you run a group, deleting your account also deletes the group and every player's progress in it.",
+  dataDeleted: 'Your data in this app is deleted. Your account stays.',
+  exporting: 'Getting your data...',
+  exported: 'Your data is downloaded.',
+  dataFailed: 'That did not work. Try again.',
+  loadingAdmin: 'Loading the admin panel...',
+  adminFailed: 'The admin panel could not be loaded. Try again.',
+  notFound: 'Not found',
+  noPeople: 'No one has signed in yet.',
+  noGroupsAdmin: 'No groups yet.',
 } as const;
+
+/** The confirmation before an organiser removes a player (AC-34). */
+export function removeConfirm(nickname: string): string {
+  return `Remove ${nickname} and the answers they gave in this group? This cannot be undone.`;
+}
+
+/** The confirmation before a player leaves a group (AC-34). */
+export function leaveConfirm(group: string): string {
+  return `Leave ${group}? Your input and the answers you gave in this group are deleted. This cannot be undone.`;
+}
+
+/** The purge note (AC-37). */
+export function purgedSentence(date: string): string {
+  return `Player data was deleted on ${date}, as the organiser set.`;
+}
 
 /** "Player data is deleted 30 days after the last puzzle closes." (AC-27) */
 export function retentionSentence(days: number): string {
