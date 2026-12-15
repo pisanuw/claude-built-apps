@@ -12,11 +12,17 @@ Seasons are opt-in and ungraded, and players must be 13 or older. The app is fre
 
 - Sign in with Google or an emailed code.
 - Make a group: it comes with a two-week warm-up season and its first puzzle, Lantern Row.
+- Set up a season on your own calendar: pick puzzles from the library (Lantern Row, Bakery Queue and Seed Trays),
+  daily or weekly, the first opening in your group's time zone and how long each puzzle stays open. Clock changes
+  are handled. You can change any one puzzle's times by hand afterwards.
+- Say whether AI help is allowed in the season; players see it when they join and on every puzzle.
+- Choose how long player data is kept after the last puzzle closes, and start another season in the same group.
 - Give out the join code or the invite link; players join with a nickname, never their email.
-- Each player opens the puzzle, gets their own input, and checks their answer for each stage.
-- The group page lists the players and how many stages each has solved.
+- Each player gets their own input for each puzzle and checks their answer; the second stage opens as soon as the
+  first is solved. A closed puzzle shows your input and your result.
+- The group page lists the seasons, the players and how many stages each has solved.
 
-More is on the way: seasons on your own calendar, more puzzles, the streak board and a share link.
+More is on the way: the streak board and a share link, more puzzles, and puzzles of your own.
 
 ## What is stored and where
 

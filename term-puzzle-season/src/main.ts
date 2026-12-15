@@ -7,7 +7,8 @@ import './lib/hw-theme.js';
 import './styles.css';
 import { mountSignIn, onAuth } from './lib/auth';
 import { SupabaseApi } from './lib/api';
-import { getSupabase, hasSupabase } from './lib/supabase';
+import { dataClient, freshToken, SessionBox, type SessionSource } from './lib/data-client';
+import { getSupabase, supabaseEnv } from './lib/supabase';
 import { mountApp } from './ui/app';
 
 const root = document.getElementById('app');
@@ -21,11 +22,21 @@ const tabStore = (() => {
   }
 })();
 
-const live = hasSupabase();
+const env = supabaseEnv();
+const live = env !== null;
+// The session each auth callback hands over, kept for the person's own Data API client (review R1.F1-1).
+const sessions = new SessionBox();
 mountApp(root, {
-  onPerson: live ? (cb) => void onAuth((u) => cb(u ? { id: u.id, email: u.email ?? null } : null)) : (cb) => cb(null),
-  // Row level security keeps every call to what the signed-in person may see (the client carries their token).
-  apiFor: () => new SupabaseApi(getSupabase()),
+  onPerson: live
+    ? (cb) =>
+        void onAuth((u, s) => {
+          sessions.set(u?.id ?? null, s?.access_token ?? null);
+          cb(u ? { id: u.id, email: u.email ?? null } : null);
+        })
+    : (cb) => cb(null),
+  // Row level security keeps every call to what the signed-in person may see: the client carries their token, from
+  // the callback's session, and never another person's.
+  apiFor: (p) => new SupabaseApi(dataClient(env as NonNullable<typeof env>, () => freshToken(sessions, p.id, getSupabase() as unknown as SessionSource))),
   mountSignIn: live ? (el) => void mountSignIn(el) : null,
   storage: tabStore,
 });

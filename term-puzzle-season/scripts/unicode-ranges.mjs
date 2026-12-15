@@ -6,6 +6,7 @@
 // With --sql it prints the four classes as Postgres regex bracket bodies, for supabase/migrations/0001_init.sql.
 // Run: node scripts/unicode-ranges.mjs [--sql]. test/unicode.test.ts checks the file, the runtime and the migration agree.
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 function ranges(test, from = 0, to = 0x10ffff) {
   const out = [];
@@ -34,9 +35,21 @@ const lists = {
 
 const hex = (n) => `0x${n.toString(16)}`;
 const esc = (cp) => (cp <= 0xffff ? `\\u${cp.toString(16).toUpperCase().padStart(4, '0')}` : `\\U${cp.toString(16).toUpperCase().padStart(8, '0')}`);
-export const sqlClass = (list) => list.map(([a, b]) => (a === b ? esc(a) : `${esc(a)}-${esc(b)}`)).join('');
+const sqlClass = (list) => list.map(([a, b]) => (a === b ? esc(a) : `${esc(a)}-${esc(b)}`)).join('');
 
-if (process.argv.includes('--sql')) {
+// Writes only when run as a script, never when imported (review R1.F1-5).
+// The file system paths are compared, not URL text, so a folder with a space or a non-ASCII letter, or Windows, still
+// counts as run (review R1.F1-5, reopened).
+const isMain = (() => {
+  try {
+    return process.argv[1] !== undefined && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+})();
+if (!isMain) {
+  // imported: nothing is written
+} else if (process.argv.includes('--sql')) {
   for (const [k, v] of Object.entries(lists)) console.log(`${k}: ${sqlClass(v)}`);
 } else {
   const body = Object.entries(lists)

@@ -1,6 +1,7 @@
 /**
- * AC-9: the library suite, run over every registered puzzle (M1 has p01; AC-28 and AC-40 add the others to the same
- * loop), and the purity scan of the engine's files with the TypeScript parser.
+ * AC-9: the library suite, run over every registered puzzle (M1 has p01; AC-28 adds p02 and p03 and AC-40 the others
+ * to the same loop), the registry's fields (AC-28, the fields of AC-41) and the purity scan of the engine's files with
+ * the TypeScript parser.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -21,6 +22,20 @@ const PINNED: Record<string, Record<number, string>> = {
     2024: '1c7b88683559dc20a977dff9350749f2725e7ae609ff853fd35aadcf568d50d7',
     1_000_000: 'e384b9b6566324ae6d0d3871de3e78f907a0a03096f1f9f1d8d204e16b2b88d0',
     2_147_483_647: '1975c35e9173b00a1bea002df85d0be74ff2d1f27b710b659ce5bc699a831270',
+  },
+  p02: {
+    1: '9cbb3f237e01fe98dcb34a2d802a379d6b54a098e0b29a327e9847d04210fa5c',
+    42: '4c719839e68bae40bb5d1fc0cf340cb5c604dd044791a6196b43b82540e4c5a5',
+    2024: '97fe524c8a72a4cc139a432b68afdcfda82ba02853814ac0f27af9e59eafca82',
+    1_000_000: '4d3be2428c9bae4142cd673822c6037bc36a8496672c0a17aef003bc3cba657c',
+    2_147_483_647: '32b7afdd4280f2d9b91843c78652feed3cd283e3d58ac66a637a0dafce1e1da2',
+  },
+  p03: {
+    1: '9ce12a0393241c89642079b52db3b457de947725e394ee7e708879df33027daf',
+    42: 'f0b867cf58268a680c7cb54eae053f0046860c34425f765a15cc7ae8bf135492',
+    2024: '49637086fe71513041714340424586a8b32ab718b0496ab6cd0c92d35c9030f6',
+    1_000_000: 'c7b7044d9b1050efa105e5d6678a7e878f3bfa89171fa6f31aaa02205bdedc07',
+    2_147_483_647: '4004ad5ff87f6262e5d35f0cb59bf46499316a3f4ace26191b19bcfd8f451b70',
   },
 };
 
@@ -114,9 +129,41 @@ for (const puzzle of LIBRARY) {
   });
 }
 
+describe('AC-28: the registry lists p01, p02 and p03 with the fields of AC-41', () => {
+  const LEVEL_LIMIT = { 1: { lines: 15, bytes: 1024 }, 2: { lines: 100, bytes: 10_240 }, 3: { lines: 10_000, bytes: 102_400 } } as const;
+
+  it('holds p01, p02 and p03 in order, at levels 1, 1 and 2, with distinct ids and titles', () => {
+    expect(LIBRARY.map((p) => [p.id, p.title, p.level])).toEqual([
+      ['p01', 'Lantern Row', 1],
+      ['p02', 'Bakery Queue', 1],
+      ['p03', 'Seed Trays', 2],
+    ]);
+  });
+
+  for (const p of LIBRARY) {
+    it(`${p.id}: a blurb of one sentence, concepts, two stage statements, an example shown in the statement, a size within its level, and a three-part originality note`, () => {
+      expect(p.blurb).toMatch(/^[A-Z][^.!?]*[.!?]$/);
+      expect(p.concepts.length).toBeGreaterThanOrEqual(2);
+      for (const c of p.concepts) expect(c).toMatch(/^[a-z][a-z ]+$/);
+      expect(p.stages).toHaveLength(2);
+      expect(p.solve(p.example.input)).toEqual(p.example.answers);
+      // The example's input and both answers are in the statements, so the player sees them worked through.
+      const firstLine = p.example.input.split('\n')[0].split(/\s+/)[0];
+      expect(p.stages[0].statement).toContain(firstLine);
+      p.example.answers.forEach((a, i) => expect(p.stages[i].statement, `stage ${i + 1}`).toContain(a));
+      expect(p.maxInput.lines).toBeLessThanOrEqual(LEVEL_LIMIT[p.level].lines);
+      expect(p.maxInput.bytes).toBeLessThanOrEqual(LEVEL_LIMIT[p.level].bytes);
+      for (const part of [p.originality.what, p.originality.nearest, p.originality.differs]) expect(part.trim().length).toBeGreaterThan(20);
+      const all = [p.blurb, ...p.stages.map((s) => s.statement), p.example.input].join(' ');
+      expect(all).not.toMatch(/\b(advent|aoc|price|pay|payment|waitlist|part 1|part 2)\b/i);
+    });
+  }
+});
+
 describe('the registry', () => {
   it('finds a puzzle by key and nothing for an unknown key', () => {
     expect(puzzleByKey('p01')?.title).toBe('Lantern Row');
+    expect(puzzleByKey('p03')?.title).toBe('Seed Trays');
     expect(puzzleByKey('nope')).toBeNull();
     expect(puzzleByKey(null)).toBeNull();
   });
@@ -124,5 +171,22 @@ describe('the registry', () => {
   it("p01's solver refuses an input that is not a line of numbers", () => {
     expect(() => puzzleByKey('p01')!.solve('1 2')).toThrow(/not a line of numbers/);
     expect(() => puzzleByKey('p01')!.solve('1 two 3')).toThrow(/not a line of numbers/);
+  });
+
+  it("p02's and p03's solvers refuse input of the wrong shape", () => {
+    expect(() => puzzleByKey('p02')!.solve('')).toThrow(/empty/);
+    expect(() => puzzleByKey('p02')!.solve('Ada five\n')).toThrow(/name and a number/);
+    expect(() => puzzleByKey('p03')!.solve('123\n45\n')).toThrow(/grid of digits/);
+    expect(() => puzzleByKey('p03')!.solve('120\n456\n')).toThrow(/grid of digits/);
+  });
+
+  it("p02 serves equal orders in the order of arrival, and p03 counts a row's ties and skips single cells", () => {
+    // Equal orders: the stable order keeps Ben before Cy, so the shortest-first total is the same either way.
+    expect(puzzleByKey('p02')!.solve('Ada 9\nBen 3\nCy 3\n')).toEqual(['21', '9']);
+    // Row 1 has two 9s (1x1x9 + 1x3x9 = 36); row 2's 7 (2x2x7 = 28). No two equal cells touch: stage 2 is 0.
+    expect(puzzleByKey('p03')!.solve('919\n171\n')).toEqual(['64', '0']);
+    // Stage 1: 1x2x2 + 1x3x2 + 2x1x3 + 3x1x3 + 3x2x3 = 43. Stage 2: the 2s (size 4 from row 1, column 2: 8) and the 3s
+    // (size 3 from row 2, column 1: 6); the two 1s touch only at a corner.
+    expect(puzzleByKey('p03')!.solve('122\n312\n332\n')).toEqual(['43', '14']);
   });
 });

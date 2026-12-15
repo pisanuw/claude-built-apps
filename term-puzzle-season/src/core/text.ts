@@ -24,12 +24,23 @@ export function inRanges(cp: number, list: Ranges): boolean {
 const points = (s: string) => [...s].map((c) => c.codePointAt(0) ?? 0);
 
 export function trimWhiteSpace(s: string): string {
-  const cps = points(s);
+  // Offsets in UTF-16 units: the string is sliced, never rebuilt from its code points, so a very long input cannot hit
+  // the engine's limit on arguments (review R1.F1-5).
   let a = 0;
-  let b = cps.length;
-  while (a < b && inRanges(cps[a], WHITE_SPACE)) a++;
-  while (b > a && inRanges(cps[b - 1], WHITE_SPACE)) b--;
-  return String.fromCodePoint(...cps.slice(a, b));
+  let b = s.length;
+  while (a < b) {
+    const cp = s.codePointAt(a) ?? 0;
+    if (!inRanges(cp, WHITE_SPACE)) break;
+    a += cp > 0xffff ? 2 : 1;
+  }
+  while (b > a) {
+    const low = s.charCodeAt(b - 1);
+    const pair = b - 2 >= a && low >= 0xdc00 && low <= 0xdfff && s.charCodeAt(b - 2) >= 0xd800 && s.charCodeAt(b - 2) <= 0xdbff;
+    const cp = s.codePointAt(pair ? b - 2 : b - 1) ?? 0;
+    if (!inRanges(cp, WHITE_SPACE)) break;
+    b -= pair ? 2 : 1;
+  }
+  return s.slice(a, b);
 }
 
 /** True when every character is White_Space or Default_Ignorable (the text draws nothing). */

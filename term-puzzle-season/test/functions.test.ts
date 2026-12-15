@@ -388,7 +388,25 @@ describe('AC-15: group_progress, puzzle_statement, pool_status and reset_pool', 
     for (const p of r.players) expect(Object.keys(p).sort()).toEqual(['member_id', 'nickname', 'stages_solved']);
     const memberIds = await d.su<{ id: string }>(`select id from ${S}.members where group_id = $1`, [g.group_id]);
     expect(new Set(r.players.map((p) => p.member_id))).toEqual(new Set(memberIds.map((m) => m.id)));
-    expect(JSON.stringify(r)).not.toMatch(/example\.com|801|00000000-0000-4000-8000/);
+    // No email, user id or seed in the answer (review R1.F1-2: the seed is looked for as a value and as a key, not as
+    // digits inside a random member id).
+    const values: unknown[] = [];
+    const keys: string[] = [];
+    const walk = (x: unknown): void => {
+      if (!x || typeof x !== 'object') {
+        values.push(x);
+        return;
+      }
+      for (const [k, v] of Object.entries(x)) {
+        keys.push(k);
+        walk(v);
+      }
+    };
+    walk(r);
+    expect(keys).not.toContain('seed');
+    expect(values).not.toContain(801);
+    expect(values).not.toContain('801');
+    expect(JSON.stringify(r)).not.toMatch(/example\.com|00000000-0000-4000-8000/);
     expect(await d.rpc(A2, 'group_progress', [g.group_id])).toEqual(r);
     expect(await d.rpc(STRANGER, 'group_progress', [g.group_id])).toEqual({ ok: false, code: 'not_member' });
   });
