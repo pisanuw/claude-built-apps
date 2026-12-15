@@ -20,17 +20,40 @@ Seasons are opt-in and ungraded, and players must be 13 or older. The app is fre
 - Give out the join code or the invite link; players join with a nickname, never their email.
 - Each player gets their own input for each puzzle and checks their answer; the second stage opens as soon as the
   first is solved. A closed puzzle shows your input and your result.
-- The group page lists the seasons, the players and how many stages each has solved.
+- The group page lists the seasons, the players and how many stages each has solved. The organiser can remove a
+  player, and can draw a new join code (the old code and invite link stop working); a player can leave a group.
+- Each season has a board that counts the days (or weeks) a player solved and their streaks, never speed. Ties
+  share a rank. The organiser can share a read-only link to the board, which works without signing in and shows
+  nicknames and counts only, make a new link that retires the old one, and download the board as a CSV file.
+- Player data is deleted automatically the number of days after the last puzzle closes that the organiser set
+  (once a day, and also when someone signs in or the organiser opens the group). Download the CSV first if you want
+  to keep a copy of the board.
+- "Export my data" downloads everything the app keeps for you as one file; "Delete my data" deletes it and keeps
+  your account.
 
-More is on the way: the streak board and a share link, more puzzles, and puzzles of your own.
+More is on the way: more puzzles, and puzzles of your own.
 
 ## What is stored and where
 
-Sign-in and the group's data are kept in the HintWise database (Supabase, US East): the groups you run, your
-nickname in each group, the puzzle input you were handed, the stages you solved and the count of wrong answers in
-the last few minutes. Your group sees your nickname and your stages solved, never your email.
+Sign-in and the group's data are kept in the HintWise database (Supabase, US East):
+
+- your account's email, held by sign-in and never shown to your group;
+- the groups you run: their names, time zone, settings, seasons and puzzles;
+- in each group you join: your nickname, when you joined and when you confirmed you are 13 or older, the puzzle input
+  you were handed, each stage you solved and when, and the time of each wrong answer (used to slow down guessing);
+- when you first and last used the app, and the time of any join code you typed that did not exist (kept 10
+  minutes).
+
+Your group sees your nickname and your stages solved, never your email. The board shows when each player last solved
+only if the organiser turns that on. Player data in a group is deleted the number of days after its last puzzle
+closes that the organiser chose (7 to 365, 30 by default).
+
+## Delete your data
+
+Signed in, on the home page, "Delete my data" deletes the groups you run (with every player's progress in them) and
+your own progress in other groups, and keeps your account. "Export my data" first gives you a copy.
 
 ## Delete your account
 
 Signed in, open your name at the top right and choose "Delete my account". That deletes your account and your data
-in every HintWise app.
+in every HintWise app. If you run a group, the group and every player's progress in it are deleted too.
