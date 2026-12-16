@@ -173,7 +173,7 @@ function p06(input: string): string[] {
     }
     return (rp * (x0 % m) + rq) % m;
   };
-  return [String(after(1000n)), String(after(1_000_000_000_000n))];
+  return [String(after(1000n)), String(after(1_000_000_000_000_000n))];
 }
 
 const SECOND: Record<string, (input: string) => string[]> = { p01, p02, p03, p04, p05, p06 };

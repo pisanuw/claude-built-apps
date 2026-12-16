@@ -245,10 +245,10 @@ describe('the registry', () => {
     expect(puzzleByKey('p05')!.solve('91 1\n')).toEqual(['92', '0']);
     // a = 2, c = 0, m = 8, start 1: 1, 2, 4, 0, 0, ... a tail of three, then 0 for ever.
     expect(puzzleByKey('p06')!.solve('2 0 8 1\n')).toEqual(['0', '0']);
-    // a = 3, c = 1, m = 10, start 0: 0, 1, 4, 3, 0, ... a loop of four through the start; 1000 and 10^12 are multiples of 4.
+    // a = 3, c = 1, m = 10, start 0: 0, 1, 4, 3, 0, ... a loop of four through the start; 1000 and 10^15 are multiples of 4.
     expect(puzzleByKey('p06')!.solve('3 1 10 0\n')).toEqual(['0', '0']);
     expect(puzzleByKey('p06')!.solve('3 1 10 1\n')).toEqual(['1', '1']);
-    // Review R4.1-1: seed 12's first dial (1320 44037 95000 7305: a tail of 4, a loop of 9, which divides 10^12 - 1000)
+    // Review R4.1-1: seed 12's first dial (1320 44037 95000 7305: a tail of 4, a loop of 9, which divides 10^15 - 1000)
     // shows 37677 after both counts, so the generator draws another; the first dial is still solved as it is.
     expect(puzzleByKey('p06')!.solve('1320 44037 95000 7305\n')).toEqual(['37677', '37677']);
     const twelve = puzzleByKey('p06')!.generate(12);

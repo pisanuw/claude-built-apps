@@ -1,9 +1,9 @@
 /**
  * p06, Vault Clock (level 3): one line `a c m x0`; the dial's next value is `(a * x + c) mod m`, with `m` up to 100,000.
  * Stage 1: the value after 1,000 steps.
- * Stage 2: the value after 1,000,000,000,000 steps, so the cycle must be found.
- * The ranges live in src/core/limits.json (`puzzles.p06`). Every product stays below 2^53 (m is at most 100,000), so
- * plain numbers are exact.
+ * Stage 2: the value after 1,000,000,000,000,000 steps (10^15, change request CR-5), so the cycle must be found.
+ * The ranges live in src/core/limits.json (`puzzles.p06`). Every product stays below 2^53 (m is at most 100,000), and so
+ * does 10^15, the largest power of ten below 2^53, so plain numbers are exact.
  */
 import limits from '../core/limits.json' with { type: 'json' };
 import { makeRng } from './rng';
@@ -11,7 +11,7 @@ import type { Generated, LibraryPuzzle } from './types';
 
 const L = limits.puzzles.p06;
 const SHORT = 1_000;
-const LONG = 1_000_000_000_000;
+const LONG = 1_000_000_000_000_000;
 
 interface Dial {
   a: number;
@@ -50,9 +50,9 @@ function answersOf(d: Dial): string[] {
 }
 
 /**
- * A dial whose loop length divides 999,999,999,000 shows the same number after 1,000 and after 10^12 ticks, so its
- * stage 1 answer would be right at stage 2 too (about 1 input in 12; review R4.1-1). Such a dial is drawn again from
- * the same generator, up to `L.redraws` times (all of them equal: about 1 seed in 10^20); a dial with different answers
+ * A dial whose loop length divides 999,999,999,999,000 shows the same number after 1,000 and after 10^15 ticks, so its
+ * stage 1 answer would be right at stage 2 too (about 1 input in 6; review R4.1-1). Such a dial is drawn again from
+ * the same generator, up to `L.redraws` times (all of them equal: about 1 seed in 10^15); a dial with different answers
  * draws nothing more, so every input that had them is unchanged.
  */
 function generate(seed: number): Generated {
@@ -75,7 +75,7 @@ export const p06: LibraryPuzzle = {
   id: 'p06',
   title: 'Vault Clock',
   level: 3,
-  blurb: 'Turn the dial of an old vault clock a thousand times, then a million million times, and say where it stops.',
+  blurb: 'Turn the dial of an old vault clock a thousand times, then a thousand million million times, and say where it stops.',
   concepts: ['simulation', 'cycles', 'modular arithmetic'],
   stages: [
     {
@@ -88,18 +88,18 @@ export const p06: LibraryPuzzle = {
     },
     {
       statement: [
-        'The vault opens only after 1000000000000 ticks (a million million). Nobody can wait that long, and a program that makes every tick one at a time would take hours or days.',
+        'The vault opens only after 1000000000000000 ticks (a thousand million million). Nobody can wait that long, and a program that makes every tick one at a time would take months, or years.',
         'The dial can show only m different numbers, so sooner or later it shows a number it has shown before, and from then on it repeats the same numbers in the same order. It may take some ticks before that loop begins, and the loop need not pass through the start.',
-        'What number does the dial show after 1000000000000 ticks?',
-        'Example: for the same line 5 3 16 1, the dial shows all 16 numbers and is back at 1 after 16 ticks, so it repeats every 16 ticks. 1000000000000 is a multiple of 16, so the dial shows 1. (That also explains stage 1: 1000 is 62 times 16 plus 8, and the eighth tick shows 9.)',
+        'What number does the dial show after 1000000000000000 ticks?',
+        'Example: for the same line 5 3 16 1, the dial shows all 16 numbers and is back at 1 after 16 ticks, so it repeats every 16 ticks. 1000000000000000 is a multiple of 16, so the dial shows 1. (That also explains stage 1: 1000 is 62 times 16 plus 8, and the eighth tick shows 9.)',
       ].join('\n\n'),
     },
   ],
   example: { input: EXAMPLE, answers: ['9', '1'] },
   originality: {
-    what: 'A linear congruential sequence from four given numbers: its value after a thousand steps by direct simulation, then after a million million steps, which needs its tail and cycle to be found.',
+    what: 'A linear congruential sequence from four given numbers: its value after a thousand steps by direct simulation, then after a thousand million million steps, which needs its tail and cycle to be found.',
     nearest: 'Cycle-detection exercises (the tortoise and the hare) and textbook questions on the period of a linear congruential random number generator.',
-    differs: 'It asks for one value far down the sequence rather than the cycle length, the sequence may have a tail before its loop, a thousand ticks can be simulated directly while a million million cannot, and every player gets their own a, c, m and start.',
+    differs: 'It asks for one value far down the sequence rather than the cycle length, the sequence may have a tail before its loop, a thousand ticks can be simulated directly while a thousand million million cannot, and every player gets their own a, c, m and start.',
   },
   maxInput: { lines: L.maxLines, bytes: L.maxBytes },
   generate,
