@@ -83,9 +83,44 @@ test('AC-43 and AC-44: the library by level, "Try it", and three puzzles put in 
   await expect(page.locator('#order-down-p05')).toBeFocused();
   await page.keyboard.press('Space');
   expect(await order(page)).toEqual(['p01', 'p03', 'p05']);
-  await expect(page.locator('#order-up-p05')).toBeFocused();
-  await expect(page.locator('#order-down-p05')).toBeDisabled();
+  await expect(page.locator('#order-down-p05')).toBeFocused();
+  await expect(page.locator('#order-down-p05')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.locator('#setup-picks-status')).toHaveText('Stepping Stones is puzzle 3 of this season.');
+  // Review R4.1-2: a second Enter at the end does nothing; a held Enter moves once, never back.
+  await page.keyboard.press('Enter');
+  expect(await order(page)).toEqual(['p01', 'p03', 'p05']);
+  await page.locator('#order-up-p05').focus();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await order(page)).toEqual(['p01', 'p05', 'p03']);
+  await page.keyboard.press('Enter');
+  expect(await order(page)).toEqual(['p05', 'p01', 'p03']);
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await order(page)).toEqual(['p05', 'p01', 'p03']);
+  // A held Enter on "Remove" removes one puzzle, and a second Enter removes nothing more (the focus is on a title).
+  await page.locator('#order-remove-p05').focus();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await order(page)).toEqual(['p01', 'p03']);
+  await expect(page.locator('#order-title-p01')).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(await order(page)).toEqual(['p01', 'p03']);
+  // Held Space on "Move down" acts once, when it is let go.
+  await page.locator('#order-down-p01').focus();
+  await page.keyboard.down(' ');
+  await page.keyboard.down(' ');
+  await page.keyboard.up(' ');
+  expect(await order(page)).toEqual(['p03', 'p01']);
+  // Back to the order of the criterion.
+  await press(page, 'pick-add-p05');
+  await press(page, 'order-up-p01');
+  expect(await order(page)).toEqual(['p01', 'p03', 'p05']);
   expect(await noSideScroll(page)).toBe(true);
 
   // Saved at positions 1, 2 and 3 in that order.

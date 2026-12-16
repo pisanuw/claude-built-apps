@@ -160,3 +160,6 @@ li.library-item p { margin: 0.25rem 0; }
 .try-answers { font-weight: 600; display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
 /* `display` above must not undo the `hidden` attribute: the answers stay hidden until asked for (AC-43). */
 .try[hidden], .try-answers[hidden], #setup-no-picks[hidden] { display: none; }
+/* A move button at an end of the list keeps the focus but does nothing (review R4.1-2). */
+main button[aria-disabled="true"] { cursor: not-allowed; opacity: 0.6; }
+.order-title:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }

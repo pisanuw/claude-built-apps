@@ -280,7 +280,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     const i = keys.indexOf(key);
     if (i < 0) return;
     keys.splice(i, 1);
-    // The focus goes to the next puzzle's "Remove", or the one before, or the list's empty sentence.
+    // The focus goes to the next puzzle's row, or the one before, or the list's empty sentence: never to a button, so a
+    // second Enter removes nothing more (review R4.1-2).
     const neighbour = keys[Math.min(i, keys.length - 1)];
     setOrder(keys, neighbour ? { key: neighbour, action: 'remove' } : undefined);
     if (!neighbour) noPicks.focus();
@@ -299,15 +300,23 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     orderList.replaceChildren(
       ...keys.map((key, i) => {
         const p = puzzleByKey(key) as LibraryPuzzle;
-        const button = (action: OrderAction, label: string, disabled: boolean, onClick: () => void) => {
-          const b = h('button', { type: 'button', id: `order-${action}-${key}`, class: 'small', 'aria-label': `${label}: ${p.title}`, disabled }, label);
-          b.addEventListener('click', onClick);
+        // A move button at an end is `aria-disabled`, not `disabled`, so it keeps the focus after the move that took the
+        // puzzle there, and a second Enter there does nothing (review R4.1-2).
+        const button = (action: OrderAction, label: string, atEnd: boolean, onClick: () => void) => {
+          const b = h('button', { type: 'button', id: `order-${action}-${key}`, class: 'small', 'aria-label': `${label}: ${p.title}`, 'aria-disabled': atEnd ? 'true' : null }, label);
+          b.addEventListener('click', () => {
+            if (b.getAttribute('aria-disabled') !== 'true') onClick();
+          });
+          // A held key acts once: Chromium presses a focused button again at every repeat of a held Enter.
+          b.addEventListener('keydown', (e) => {
+            if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+          });
           return b;
         };
         return h(
           'li',
           { 'data-key': key },
-          h('span', { class: 'order-title' }, `${p.title} (Level ${p.level})`),
+          h('span', { class: 'order-title', id: `order-title-${key}`, tabindex: -1 }, `${p.title} (Level ${p.level})`),
           h(
             'span',
             { class: 'order-buttons' },
@@ -320,11 +329,9 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     );
     noPicks.hidden = keys.length > 0;
     if (!focus) return;
-    // A button that a move has just disabled (the top or the bottom) hands the focus to the other move button.
-    const want = document.getElementById(`order-${focus.action}-${focus.key}`) as HTMLButtonElement | null;
-    const other = document.getElementById(`order-${focus.action === 'up' ? 'down' : 'up'}-${focus.key}`) as HTMLButtonElement | null;
-    const target = [want, other, document.getElementById(`order-remove-${focus.key}`)].find((b) => b && !(b as HTMLButtonElement).disabled);
-    target?.focus();
+    // After a move the focus stays on the button pressed, also when it has reached an end; after "Remove" it goes to
+    // the next puzzle's title (review R4.1-2).
+    document.getElementById(focus.action === 'remove' ? `order-title-${focus.key}` : `order-${focus.action}-${focus.key}`)?.focus();
   }
   // The library to pick from (AC-43): by level, each puzzle with its level in words, its blurb and concepts, "Add to
   // the season" and "Try it". "Try it" draws a seed in the page and reads and writes nothing stored.

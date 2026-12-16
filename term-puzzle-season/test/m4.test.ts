@@ -312,9 +312,13 @@ describe('AC-44: the order of the puzzles picked', () => {
       ['Move down', 'Move down: Stepping Stones', 'button'],
       ['Remove', 'Remove: Stepping Stones', 'button'],
     ]);
-    expect(byId<HTMLButtonElement>('order-up-p05').disabled).toBe(true);
-    expect(byId<HTMLButtonElement>('order-down-p03').disabled).toBe(true);
-    // Stepping Stones down twice: the focus follows it, and moves to "Move up" once it is last.
+    // The ends cannot move further: marked `aria-disabled`, so the button keeps the focus (review R4.1-2).
+    expect(byId('order-up-p05').getAttribute('aria-disabled')).toBe('true');
+    expect(byId('order-down-p03').getAttribute('aria-disabled')).toBe('true');
+    expect(byId('order-down-p05').hasAttribute('aria-disabled')).toBe(false);
+    click('order-up-p05');
+    expect(listed()).toEqual(['p05', 'p01', 'p03']);
+    // Stepping Stones down twice: the focus stays on "Move down", also once it is last.
     byId<HTMLButtonElement>('order-down-p05').focus();
     click('order-down-p05');
     expect(listed()).toEqual(['p01', 'p05', 'p03']);
@@ -322,11 +326,16 @@ describe('AC-44: the order of the puzzles picked', () => {
     expect(byId('setup-picks-status').textContent).toBe(pickedSentence('Stepping Stones', 2));
     click('order-down-p05');
     expect(listed()).toEqual(['p01', 'p03', 'p05']);
-    expect(document.activeElement?.id).toBe('order-up-p05');
+    expect(document.activeElement?.id).toBe('order-down-p05');
+    expect(byId('order-down-p05').getAttribute('aria-disabled')).toBe('true');
+    // A second press there (a second Enter) does nothing: the move is not undone (review R4.1-2).
+    click('order-down-p05');
+    expect(listed()).toEqual(['p01', 'p03', 'p05']);
+    expect(document.activeElement?.id).toBe('order-down-p05');
     // Up and down again: the same order.
     click('order-up-p03');
     expect(listed()).toEqual(['p03', 'p01', 'p05']);
-    expect(document.activeElement?.id).toBe('order-down-p03');
+    expect(document.activeElement?.id).toBe('order-up-p03');
     click('order-down-p03');
     expect(listed()).toEqual(['p01', 'p03', 'p05']);
     save();
@@ -352,7 +361,7 @@ describe('AC-44: the order of the puzzles picked', () => {
     ]);
   });
 
-  it('"Remove" takes a puzzle out and moves the focus to the next one; the last one removed leaves the empty sentence', async () => {
+  it('"Remove" takes a puzzle out and moves the focus to the next one\'s title, never to a button; the last one removed leaves the empty sentence', async () => {
     const a = await person();
     const g = await groupOf(a);
     mount(a);
@@ -360,14 +369,37 @@ describe('AC-44: the order of the puzzles picked', () => {
     pick(['p01', 'p02', 'p04']);
     click('order-remove-p02');
     expect(listed()).toEqual(['p01', 'p04']);
-    expect(document.activeElement?.id).toBe('order-remove-p04');
+    expect(document.activeElement?.id).toBe('order-title-p04');
     expect(byId('setup-picks-status').textContent).toBe(unpickedSentence('Bakery Queue'));
     click('order-remove-p04');
-    expect(document.activeElement?.id).toBe('order-remove-p01');
+    expect(document.activeElement?.id).toBe('order-title-p01');
     click('order-remove-p01');
     expect(listed()).toEqual([]);
     expect(document.activeElement?.id).toBe('setup-no-picks');
     expect(byId('setup-no-picks').textContent).toBe(TEXT.noPicks);
+  });
+
+  it('review R4.1-2: a repeated key on an order button is held back, a first press is not', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g);
+    pick(['p01', 'p02', 'p04']);
+    for (const id of ['order-up-p02', 'order-down-p02', 'order-remove-p02']) {
+      for (const key of ['Enter', ' ']) {
+        const held = new KeyboardEvent('keydown', { key, repeat: true, bubbles: true, cancelable: true });
+        byId(id).dispatchEvent(held);
+        expect(held.defaultPrevented, `${id} ${key} held`).toBe(true);
+        const first = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+        byId(id).dispatchEvent(first);
+        expect(first.defaultPrevented, `${id} ${key} first`).toBe(false);
+      }
+      // Another key, repeated, is left alone (Tab moves on).
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', repeat: true, bubbles: true, cancelable: true });
+      byId(id).dispatchEvent(tab);
+      expect(tab.defaultPrevented).toBe(false);
+    }
+    expect(listed()).toEqual(['p01', 'p02', 'p04']);
   });
 
   it('the same puzzle cannot be picked twice: the page says so, and the database refuses it', async () => {
@@ -539,7 +571,7 @@ describe('review R3.3-2: a schedule field typed while a save of only the picks i
    * The scene of reviews R3.2-1 and R3.3-2: Lantern Row closed an hour ago, Bakery Queue open from an hour ago to 23 hours
    * on, Seed Trays opening in 23 hours; Lantern Row taken out and "Save season" pressed, with the first time update lost.
    */
-  async function scene(during?: () => void) {
+  async function scene(during?: () => void, alsoLose: (keyof Api)[] = []) {
     const a = await person();
     const g = await groupOf(a);
     const r = rigged(a);
@@ -556,6 +588,7 @@ describe('review R3.3-2: a schedule field typed while a save of only the picks i
     await reopenSetup(g);
     click('order-remove-p01');
     r.lose('updatePuzzle');
+    for (const m of alsoLose) r.lose(m);
     if (during) r.onCall('updateSeason', during);
     save();
     await failed();
@@ -568,6 +601,22 @@ describe('review R3.3-2: a schedule field typed while a save of only the picks i
     expect(byId<HTMLInputElement>('setup-first').value).toBe('2027-04-01T09:00');
     save();
     await saved('saved again');
+    const after = await puzzlesOf(g.season_id);
+    expect(after.map((r) => [r.puzzle_key, r.open_at.toISOString(), r.close_at.toISOString()])).toEqual(
+      slotsOf('2027-04-01T09:00', 2).map((s, i) => [['p02', 'p03'][i], s.open_at, s.close_at]),
+    );
+  });
+
+  it('review R4.1-5: the page that stays after a failed read carries the fields as pressed into its next read, so the typed first opening still counts', async () => {
+    // The read after the failure is lost too: the page stays as it was (stale), and "Save season" reads the season
+    // again through carryForSave, which must carry the fields as pressed beside the mark.
+    const { g } = await scene(() => setValue('setup-first', '2027-04-01T09:00'), ['group']);
+    expect(byId<HTMLInputElement>('setup-first').value).toBe('2027-04-01T09:00');
+    save();
+    await until(() => status() === TEXT.readAgain, 'the season read again');
+    expect(byId<HTMLInputElement>('setup-first').value).toBe('2027-04-01T09:00');
+    save();
+    await saved('saved after the read');
     const after = await puzzlesOf(g.season_id);
     expect(after.map((r) => [r.puzzle_key, r.open_at.toISOString(), r.close_at.toISOString()])).toEqual(
       slotsOf('2027-04-01T09:00', 2).map((s, i) => [['p02', 'p03'][i], s.open_at, s.close_at]),
