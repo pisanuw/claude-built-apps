@@ -6,11 +6,14 @@
 import { p01 } from './p01';
 import { p02 } from './p02';
 import { p03 } from './p03';
+import { p04 } from './p04';
+import { p05 } from './p05';
+import { p06 } from './p06';
 import type { LibraryPuzzle } from './types';
 
 export type { Generated, LibraryPuzzle } from './types';
 
-export const LIBRARY: readonly LibraryPuzzle[] = [p01, p02, p03];
+export const LIBRARY: readonly LibraryPuzzle[] = [p01, p02, p03, p04, p05, p06];
 
 export function puzzleByKey(key: string | null | undefined): LibraryPuzzle | null {
   return LIBRARY.find((p) => p.id === key) ?? null;
