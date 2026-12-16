@@ -107,7 +107,8 @@ describe.skipIf(!MONOREPO)('the shared files a new app touches in this repositor
   it("the CI workflow has the app's job, with a postgres:17.6 service and TPS_PG_URL for the race (S2-4), and the Playwright run", () => {
     const ci = parse(fs.readFileSync('../.github/workflows/ci.yml', 'utf8')) as { jobs: Record<string, { services?: Record<string, { image: string }>; steps: { run?: string; env?: Record<string, string> }[] }> };
     const job = ci.jobs['term-puzzle-season'];
-    expect(job.services?.postgres.image).toBe('postgres:17.6');
+    // The official image, from Docker Hub or its ECR Public copy (Docker Hub refused runners' anonymous pulls on 16 Dec 2026).
+    expect(job.services?.postgres.image).toMatch(/^(public\.ecr\.aws\/docker\/library\/)?postgres:17\.6$/);
     const coverage = job.steps.find((s) => s.run === 'npm run coverage');
     expect(coverage?.env?.TPS_PG_URL).toMatch(/^postgres:\/\/postgres:race@127\.0\.0\.1:55432\/postgres$/);
     expect(job.steps.map((s) => s.run).filter(Boolean)).toEqual(['npm ci', 'npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'npx playwright install --with-deps chromium', 'npm run e2e']);
