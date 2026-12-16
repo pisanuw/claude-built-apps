@@ -1450,6 +1450,31 @@ being rated at once, and the agent track's notes are taken on trust.
 Live: [bot-ladder.hintwise.org](https://bot-ladder.hintwise.org).
 See its [README](./bot-ladder/README.md).
 
+### [AI for Professors](https://github.com/pisan-labs/ai-for-professors) (own repository)
+
+A free online course for college and university teachers in any discipline,
+widening Yusuf Pisan's guide for STEM professors: a short history of language
+models, choosing one, what students actually do with AI (dated, sourced
+surveys), detectors and why they fail, a course AI policy built in the page,
+AI literacy, stress-testing and redesigning assignments, secure assessment,
+discipline playbooks, feedback and grading, accessibility, and building small
+course tools. Twenty-two modules, each with quizzes, and ten small projects (a
+comment bank from a rubric, a reading guide, discussion prompts at three
+levels, a grade chart, a course FAQ, alt text for figures, a bench checklist).
+Every worked example is a real run of the `claude` command-line tool, quoted
+verbatim against its saved raw output, run from a clean environment so that no
+session context can leak into a transcript, and checked by tests (a canary
+run, prompt-token bounds, and a leak scan of every output). Facts are read
+from their sources and a module stays marked Draft until each claim holds.
+Progress stays in the browser. Signed in through the shared HintWise sign-in
+(Google or an emailed code), teachers share their Claude artifacts in a public
+gallery with their names and thumbs up, and "Run it here" boxes call Claude on
+the HintWise key through the capped gateway (20 runs a day and 60 a week per
+person). Built with Astro, in its own repository; the course's backend is a
+schema of its own with row level security on the shared database.
+Live: [ai-for-professors.hintwise.org](https://ai-for-professors.hintwise.org/).
+Code: [pisan-labs/ai-for-professors](https://github.com/pisan-labs/ai-for-professors).
+
 ### [`brick-by-constraint/`](./brick-by-constraint)
 
 Brick by Constraint: a shape made of cubes turned into standard bricks you can
@@ -1482,28 +1507,3 @@ hard studs grip, or glue, so a model that "holds together" here can still tip
 or sag.
 Live: [brick-by-constraint.hintwise.org](https://brick-by-constraint.hintwise.org).
 See its [README](./brick-by-constraint/README.md).
-
-### [AI for Professors](https://github.com/pisan-labs/ai-for-professors) (own repository)
-
-A free online course for college and university teachers in any discipline,
-widening Yusuf Pisan's guide for STEM professors: a short history of language
-models, choosing one, what students actually do with AI (dated, sourced
-surveys), detectors and why they fail, a course AI policy built in the page,
-AI literacy, stress-testing and redesigning assignments, secure assessment,
-discipline playbooks, feedback and grading, accessibility, and building small
-course tools. Twenty-two modules, each with quizzes, and ten small projects (a
-comment bank from a rubric, a reading guide, discussion prompts at three
-levels, a grade chart, a course FAQ, alt text for figures, a bench checklist).
-Every worked example is a real run of the `claude` command-line tool, quoted
-verbatim against its saved raw output, run from a clean environment so that no
-session context can leak into a transcript, and checked by tests (a canary
-run, prompt-token bounds, and a leak scan of every output). Facts are read
-from their sources and a module stays marked Draft until each claim holds.
-Progress stays in the browser. Signed in through the shared HintWise sign-in
-(Google or an emailed code), teachers share their Claude artifacts in a public
-gallery with their names and thumbs up, and "Run it here" boxes call Claude on
-the HintWise key through the capped gateway (20 runs a day and 60 a week per
-person). Built with Astro, in its own repository; the course's backend is a
-schema of its own with row level security on the shared database.
-Live: [ai-for-professors.hintwise.org](https://ai-for-professors.hintwise.org/).
-Code: [pisan-labs/ai-for-professors](https://github.com/pisan-labs/ai-for-professors).
