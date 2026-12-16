@@ -29,33 +29,44 @@ function parse(input: string): Dial {
 }
 
 /**
- * The value after `steps` steps: walk the dial, noting the step at which each value was first seen; at the first value
- * seen twice the walk has entered its cycle, and the rest of the steps are taken modulo the cycle's length.
+ * The values after 1,000 and after 1,000,000,000,000 steps, from one walk: note the step at which each value is first
+ * seen; at the first value seen twice the walk has entered its loop, and any later step is taken modulo the loop's
+ * length. The walk is at most m + 1 steps (at most 100,001), and most loops are a few thousand steps long.
  */
-function after(d: Dial, steps: number): number {
-  const firstSeen = new Int32Array(d.m).fill(-1);
+function answersOf(d: Dial): string[] {
+  // The step at which each value was first seen, plus one (0: not seen yet).
+  const seenAt = new Int32Array(d.m);
   const order: number[] = [];
   let x = d.x0;
-  for (let i = 0; i < steps; i++) {
-    if (firstSeen[x] >= 0) {
-      const start = firstSeen[x];
-      const length = i - start;
-      return order[start + ((steps - start) % length)];
-    }
-    firstSeen[x] = i;
+  while (seenAt[x] === 0) {
     order.push(x);
+    seenAt[x] = order.length;
     x = (d.a * x + d.c) % d.m;
   }
-  return x;
+  const start = seenAt[x] - 1;
+  const length = order.length - start;
+  const at = (steps: number) => (steps < order.length ? order[steps] : order[start + ((steps - start) % length)]);
+  return [String(at(SHORT)), String(at(LONG))];
 }
 
-const answersOf = (d: Dial): string[] => [String(after(d, SHORT)), String(after(d, LONG))];
-
+/**
+ * A dial whose loop length divides 999,999,999,000 shows the same number after 1,000 and after 10^12 ticks, so its
+ * stage 1 answer would be right at stage 2 too (about 1 input in 12; review R4.1-1). Such a dial is drawn again from
+ * the same generator, up to `L.redraws` times (all of them equal: about 1 seed in 10^20); a dial with different answers
+ * draws nothing more, so every input that had them is unchanged.
+ */
 function generate(seed: number): Generated {
   const rng = makeRng(seed);
-  const m = rng.int(L.mMin, L.mMax);
-  const d: Dial = { a: rng.int(2, m - 1), c: rng.int(1, m - 1), m, x0: rng.int(0, m - 1) };
-  return { input: `${d.a} ${d.c} ${d.m} ${d.x0}\n`, answers: answersOf(d) };
+  let d: Dial;
+  let answers: string[];
+  let tries = 0;
+  do {
+    const m = rng.int(L.mMin, L.mMax);
+    d = { a: rng.int(2, m - 1), c: rng.int(1, m - 1), m, x0: rng.int(0, m - 1) };
+    answers = answersOf(d);
+    tries += 1;
+  } while (answers[0] === answers[1] && tries < L.redraws);
+  return { input: `${d.a} ${d.c} ${d.m} ${d.x0}\n`, answers };
 }
 
 const EXAMPLE = '5 3 16 1\n';
@@ -77,7 +88,7 @@ export const p06: LibraryPuzzle = {
     },
     {
       statement: [
-        'The vault opens only after 1000000000000 ticks (a million million). Nobody can wait that long, and a program that makes every tick one at a time will not finish either.',
+        'The vault opens only after 1000000000000 ticks (a million million). Nobody can wait that long, and a program that makes every tick one at a time would take hours or days.',
         'The dial can show only m different numbers, so sooner or later it shows a number it has shown before, and from then on it repeats the same numbers in the same order. It may take some ticks before that loop begins, and the loop need not pass through the start.',
         'What number does the dial show after 1000000000000 ticks?',
         'Example: for the same line 5 3 16 1, the dial shows all 16 numbers and is back at 1 after 16 ticks, so it repeats every 16 ticks. 1000000000000 is a multiple of 16, so the dial shows 1. (That also explains stage 1: 1000 is 62 times 16 plus 8, and the eighth tick shows 9.)',

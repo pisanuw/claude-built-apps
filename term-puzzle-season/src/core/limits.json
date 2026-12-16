@@ -70,6 +70,7 @@
     "p06": {
       "mMin": 10000,
       "mMax": 100000,
+      "redraws": 20,
       "maxLines": 1,
       "maxBytes": 64
     }

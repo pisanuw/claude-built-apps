@@ -140,6 +140,17 @@ for (const puzzle of LIBRARY) {
       }
     });
 
+    it('the two answers of one input are equal for at most 20 of 20,000 seeds (review R4.1-1)', { timeout: 60_000 }, () => {
+      // A player who types their stage 1 answer again at stage 2 is right that often. The 1,000 seeds above, then
+      // 19,000 more of the same sequence.
+      let equal = 0;
+      for (let i = 0; i < 20_000; i++) {
+        const g = i < 1000 ? runs[i].g : puzzle.generate(1 + ((i * 2_654_435_761) % 2_147_483_647));
+        if (g.answers.length > 1 && g.answers[0] === g.answers[1]) equal += 1;
+      }
+      expect(equal).toBeLessThanOrEqual(20);
+    });
+
     it("inputs stay within the puzzle's size limit, and each answer is an integer or a short lower-case word", () => {
       for (const { g } of runs) {
         expect(new TextEncoder().encode(g.input).length).toBeLessThanOrEqual(puzzle.maxInput.bytes);
@@ -237,6 +248,13 @@ describe('the registry', () => {
     // a = 3, c = 1, m = 10, start 0: 0, 1, 4, 3, 0, ... a loop of four through the start; 1000 and 10^12 are multiples of 4.
     expect(puzzleByKey('p06')!.solve('3 1 10 0\n')).toEqual(['0', '0']);
     expect(puzzleByKey('p06')!.solve('3 1 10 1\n')).toEqual(['1', '1']);
+    // Review R4.1-1: seed 12's first dial (1320 44037 95000 7305: a tail of 4, a loop of 9, which divides 10^12 - 1000)
+    // shows 37677 after both counts, so the generator draws another; the first dial is still solved as it is.
+    expect(puzzleByKey('p06')!.solve('1320 44037 95000 7305\n')).toEqual(['37677', '37677']);
+    const twelve = puzzleByKey('p06')!.generate(12);
+    expect(twelve.input).not.toBe('1320 44037 95000 7305\n');
+    expect(twelve.answers[0]).not.toBe(twelve.answers[1]);
+    expect(puzzleByKey('p06')!.solve(twelve.input)).toEqual(twelve.answers);
     // Values at or above m are read modulo m.
     expect(puzzleByKey('p06')!.solve('13 11 10 21\n')).toEqual(puzzleByKey('p06')!.solve('3 1 10 1\n'));
   });
