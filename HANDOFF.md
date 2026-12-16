@@ -163,13 +163,14 @@ Waiting on the owner. The newest card is inbox/cards/2026-12-16T0546Z.md.
 ### Scheduling
 - **Earlier sessions:** session_01JyJzMXY6RAmKb5w3vkqBjo ("PManager: Nov 18"); session_01JyJzMZdo2cwHjA4hcPLrcu ("Nov 19"); session_01JyJzMVBimGQPKqzrxuBkMX ("Nov 20"); session_01JyJzMUrEkFwaycALEn2jxc ("Nov 24"); session_01JyJzMZE22xXn5grfKJace9 ("Nov 30"); session_01JyJzMVTpddYonoR2pr3PZZ ("Dec 3"); session_01JyJzMWtWTxjcvyK8VFFZoT ("Dec 4"); session_01JyJzMY6Ub4Sub4pfK5MBTW ("Dec 10", depth 7, archived 12 Dec 16:36Z); session_01JyJzMYKAZtg3eqoTqBsQfi ("PManager: Dec 12", depth 8, failed takeover, archived 14 Dec on the owner's word). All archived.
 - **Previous session (writing this): session_01JyJzMVdbFrTxFDPCwUtzz1 ("PManager"),** started by hand by the owner on 12 Dec; lineage depth 0 of limit 8, no parent. Took over 12 Dec 15:56Z. Hands over at the handover check of 16 Dec (this commit) on 560,451 used tokens.
-- **The next session is depth 1 of 8.**
-- **Relay routines, aimed at session_01JyJzMVdbFrTxFDPCwUtzz1** (list_triggers, 16 Dec 13:00Z; move them at takeover: recreate each aimed at the new session with the same name, cron and prompt, then delete the old one; registry/scheduled-tasks.md lists the ids):
-  - trig_011HiDr2v5w6FHxHMW4fA23B: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
-  - trig_01K6ECi3CzvJ3tFCZpZYzyVz: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
-  - trig_01GjoAoMDmLUSAnzKwNvxXS4: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
-  - one-shot trig_01917sFKVvNfjBsTco7Vm8Md: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
-  - one-shot trig_01L4gnMqc4B3TRquvU6TS3Nh: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
+- **Current session: session_01JyJzMX5gS2wXrhRe2aiuZe ("PManager: Dec 16"),** created 16 Dec 13:52Z by the session-start routine of session_01JyJzMVdbFrTxFDPCwUtzz1 (its parent); lineage depth 1 of limit 8. Took over 16 Dec 13:53Z (14:53 Barcelona): the five relay routines moved at 13:53Z and the old ids deleted.
+- **Relay routines, aimed at session_01JyJzMX5gS2wXrhRe2aiuZe** (list_triggers, 16 Dec 13:54Z; move them at takeover: recreate each aimed at the new session with the same name, cron and prompt, then delete the old one; registry/scheduled-tasks.md lists the ids):
+  - trig_01LYzi1jHXm98RHywGamC9ws: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
+  - trig_01TRDLJ4YGCARt6JGQgxQzv7: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
+  - trig_013XPNy9fyCo9wV9yxq7PqLy: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
+  - one-shot trig_01PdxbZCBMgvWi1Dtzy72WB1: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
+  - one-shot trig_011hyuyg9u1gSajeHd7gaW5B: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
+  - Deleted at takeover (the previous session's copies): trig_011HiDr2v5w6FHxHMW4fA23B, trig_01K6ECi3CzvJ3tFCZpZYzyVz, trig_01GjoAoMDmLUSAnzKwNvxXS4, trig_01917sFKVvNfjBsTco7Vm8Md, trig_01L4gnMqc4B3TRquvU6TS3Nh.
   - Fired or deleted, do not recreate: the TPS m2 and m3 release reminders (fired), the AfP TLS check (deleted).
 - **Leave alone** (not aimed at the relay): the owner's routines Finder trig_01NKR83ysfRfzGnpP4WyHJFk, "Build an idea I choose" trig_01BAP9nsXTtxTdpMiwk5GdXE, "TPT daily product builder" trig_013VN2RNYCwh2k3F2ZjgnK6U; the workflow routines Monitor daily trig_01UYXZfnrmu5nBozbutpwJbq, Monitor weekly trig_01LFVjPSBTNb6QCBKc1r37gg, Keeper trig_011fPUzUbmBx8UMYhjtwZCBH, Marketer trig_01753Q4m5drQMFdXXcnPDT5t; the expansion session's own reminders (aimed at session_01JyJzMVr8aLb1zPfYp4reLR).
 - **Dated tasks:**
