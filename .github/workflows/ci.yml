@@ -2176,7 +2176,7 @@ jobs:
     # A throwaway Postgres for test/schema-race.test.ts (two connections; PGlite has one).
     services:
       postgres:
-        image: postgres:17.6
+        image: public.ecr.aws/docker/library/postgres:17.6  # Docker Hub refused anonymous pulls from runners on 16 Dec 2026; same official image via ECR Public
         env:
           POSTGRES_PASSWORD: race
         ports:
@@ -2314,7 +2314,7 @@ jobs:
     # A throwaway Postgres for test/schema-race.test.ts (AC-11's race: two connections; PGlite has one). S2-4.
     services:
       postgres:
-        image: postgres:17.6
+        image: public.ecr.aws/docker/library/postgres:17.6  # Docker Hub refused anonymous pulls from runners on 16 Dec 2026; same official image via ECR Public
         env:
           POSTGRES_PASSWORD: race
         ports:
