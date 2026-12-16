@@ -7,6 +7,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { answerHash } from '../src/core/answers';
 import { CODE_MESSAGES, messageFor, pickedSentence, TEXT, unpickedSentence } from '../src/core/messages';
 import { openedFirst } from '../src/core/plan';
 import { buildSchedule } from '../src/core/schedule';
@@ -406,6 +407,44 @@ describe('AC-44: the order of the puzzles picked', () => {
     save();
     await until(() => status() === CODE_MESSAGES.puzzle_taken, 'the refusal');
     expect((await puzzlesOf(g.season_id)).filter((r) => r.puzzle_key === 'p04')).toHaveLength(1);
+  });
+});
+
+describe('AC-40 through the page and the database: the new puzzles are prepared, handed out and judged', () => {
+  it('a season of Postcard Swaps, Stepping Stones and Vault Clock: the inputs hashed from their generators, and a player\'s own answers right at both stages', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g);
+    fill(['p04', 'p05', 'p06']);
+    save();
+    await saved();
+    const rows = await puzzlesOf(g.season_id);
+    expect(rows.map((r) => r.puzzle_key)).toEqual(['p04', 'p05', 'p06']);
+    for (const r of rows) {
+      const pool = await su<{ seed: number; salt: string; hash1: string; hash2: string }>(`select seed, salt, hash1, hash2 from ${S}.pool where season_puzzle_id = $1 order by idx limit 3`, [r.id]);
+      expect(pool).toHaveLength(3);
+      for (const row of pool) {
+        const answers = puzzleByKey(r.puzzle_key)!.generate(Number(row.seed)).answers;
+        expect(row.hash1).toBe(await answerHash(row.salt, 1, answers[0]));
+        expect(row.hash2).toBe(await answerHash(row.salt, 2, answers[1]));
+      }
+    }
+    // Open now; a player joins, reads each input and answers with the reference solver's answers.
+    await su(`update ${S}.season_puzzles set open_at = now() - interval '1 hour', close_at = now() + interval '1 day' where season_id = $1`, [g.season_id]);
+    const ben = await person();
+    const api = apiOf(ben);
+    expect((await api.joinGroup(g.join_code, 'Ben', true)).ok).toBe(true);
+    for (const r of rows) {
+      const got = await api.assignInput(r.id);
+      if (!got.ok || got.kind !== 'seed') throw new Error('no seed');
+      const puzzle = puzzleByKey(got.puzzle_key)!;
+      const [s1, s2] = puzzle.solve(puzzle.generate(got.seed).input);
+      // A wrong answer first (one more than the right one), then the right ones.
+      expect(await api.recordAnswer(r.id, 1, String(Number(s1) + 1))).toMatchObject({ ok: true, correct: false });
+      expect(await api.recordAnswer(r.id, 1, s1)).toMatchObject({ ok: true, correct: true });
+      expect(await api.recordAnswer(r.id, 2, s2)).toMatchObject({ ok: true, correct: true });
+    }
   });
 });
 
