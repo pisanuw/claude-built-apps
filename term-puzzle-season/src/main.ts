@@ -7,7 +7,7 @@ import './lib/hw-theme.js';
 import './styles.css';
 import { mountSignIn, onAuth } from './lib/auth';
 import { SupabaseApi } from './lib/api';
-import { dataClient, freshToken, SessionBox, type SessionSource } from './lib/data-client';
+import { dataClient, freshToken, refreshedToken, SessionBox, type SessionSource } from './lib/data-client';
 import { getSupabase, supabaseEnv } from './lib/supabase';
 import { mountApp } from './ui/app';
 
@@ -36,7 +36,18 @@ mountApp(root, {
     : (cb) => cb(null),
   // Row level security keeps every call to what the signed-in person may see: the client carries their token, from
   // the callback's session, and never another person's.
-  apiFor: (p) => new SupabaseApi(dataClient(env as NonNullable<typeof env>, () => freshToken(sessions, p.id, getSupabase() as unknown as SessionSource))),
+  apiFor: (p) =>
+    new SupabaseApi(
+      dataClient(
+        env as NonNullable<typeof env>,
+        () => freshToken(sessions, p.id, getSupabase() as unknown as SessionSource),
+        undefined,
+        // A request refused for an expired token is sent once more with a refreshed one (review R2.3-2).
+        (refused) => refreshedToken(sessions, p.id, getSupabase() as unknown as SessionSource, refused),
+      ),
+    ),
+  // The shared board, for a visitor who is not signed in: the anon key only, which reaches shared_board and nothing else.
+  publicApi: live ? new SupabaseApi(dataClient(env as NonNullable<typeof env>, () => null)) : null,
   mountSignIn: live ? (el) => void mountSignIn(el) : null,
   storage: tabStore,
 });

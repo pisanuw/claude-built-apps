@@ -1,3 +1,4 @@
 dist-live/
 test-results/
 playwright-report/
+netlify/functions/

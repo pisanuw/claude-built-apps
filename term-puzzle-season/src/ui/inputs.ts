@@ -2,7 +2,7 @@
  * Making the inputs a season's library puzzles still need (SPEC AC-22, S2-6): for each puzzle, up to the group's
  * `max_players` rows. Before each puzzle the row and its pool count are read again (review R1.2-2): a puzzle that is no
  * longer a library puzzle is skipped, and the generator is the one the row names now, not the one a page drew earlier.
- * The rows are numbered from the count just read (D-10).
+ * The rows are numbered after the highest index stored (`next_idx`, migration 0002; D-10 as amended by D-58).
  */
 import { preparePool } from '../core/pool';
 import type { Api } from '../lib/api';
@@ -27,9 +27,13 @@ export async function topUp(a: Api, ids: readonly string[], max: number, stillCu
       }
       if (!row || row.kind !== 'library') continue;
       if (s.total >= max) continue;
-      const r = await preparePool(row, max - s.total, s.total, { insert: (rows) => a.insertPool(rows), random, stillCurrent });
+      // Numbered after the highest stored index (0002's next_idx): a reset that ran during an earlier preparePool can
+      // leave fewer rows than the highest index, and numbering from the count would collide forever (review R1.2-2 (b)).
+      // The 500 a puzzle may have is counted on the rows stored, not on the index (review R3.1-7).
+      const r = await preparePool(row, max - s.total, s.next_idx ?? s.total, { insert: (rows) => a.insertPool(rows), random, stillCurrent }, s.total);
       if (!r.ok && r.reason === 'stopped') return { failed, stopped: true };
-      if (!r.ok) failed = true;
+      // A short batch (fewer rows than asked) is a failure too, so the page says so and "Try again" is offered.
+      if (!r.ok || r.inserted < max - s.total) failed = true;
     } catch {
       failed = true;
     }

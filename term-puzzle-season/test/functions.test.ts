@@ -426,17 +426,17 @@ describe('AC-15: group_progress, puzzle_statement, pool_status and reset_pool', 
   it('pool_status gives { total, claimed } to the organiser only; reset_pool deletes unclaimed rows, or nothing once a row is claimed', async () => {
     const g = await makeGroup(A2, 'Pool');
     await insertPool(d, g.season_puzzle_id, A2, await poolFixtures('p01', [901, 902, 903]));
-    expect(await d.rpc(A2, 'pool_status', [g.season_puzzle_id])).toEqual({ ok: true, total: 3, claimed: 0 });
+    expect(await d.rpc(A2, 'pool_status', [g.season_puzzle_id])).toEqual({ ok: true, total: 3, claimed: 0, next_idx: 3 });
     const m = await joined(g.join_code, 'Claimer');
     expect(await d.rpc(m, 'pool_status', [g.season_puzzle_id])).toEqual({ ok: false, code: 'not_allowed' });
     expect(await d.rpc(STRANGER, 'pool_status', [g.season_puzzle_id])).toEqual({ ok: false, code: 'not_allowed' });
     expect(await d.rpc(m, 'reset_pool', [g.season_puzzle_id])).toEqual({ ok: false, code: 'not_allowed' });
     expect(await d.rpc(A2, 'reset_pool', [g.season_puzzle_id])).toEqual({ ok: true, deleted: 3 });
-    expect(await d.rpc(A2, 'pool_status', [g.season_puzzle_id])).toEqual({ ok: true, total: 0, claimed: 0 });
+    expect(await d.rpc(A2, 'pool_status', [g.season_puzzle_id])).toEqual({ ok: true, total: 0, claimed: 0, next_idx: 0 });
     await insertPool(d, g.season_puzzle_id, A2, await poolFixtures('p01', [904, 905]));
     await d.rpc(m, 'assign_input', [g.season_puzzle_id]);
-    expect(await d.rpc(A2, 'pool_status', [g.season_puzzle_id])).toEqual({ ok: true, total: 2, claimed: 1 });
+    expect(await d.rpc(A2, 'pool_status', [g.season_puzzle_id])).toEqual({ ok: true, total: 2, claimed: 1, next_idx: 2 });
     expect(await d.rpc(A2, 'reset_pool', [g.season_puzzle_id])).toEqual({ ok: false, code: 'already_claimed' });
-    expect(await d.rpc(A2, 'pool_status', [g.season_puzzle_id])).toEqual({ ok: true, total: 2, claimed: 1 });
+    expect(await d.rpc(A2, 'pool_status', [g.season_puzzle_id])).toEqual({ ok: true, total: 2, claimed: 1, next_idx: 2 });
   });
 });

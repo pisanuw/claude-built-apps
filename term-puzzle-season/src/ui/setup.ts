@@ -12,7 +12,7 @@
  */
 import limits from '../core/limits.json' with { type: 'json' };
 import { CODE_MESSAGES, inputsReadySentence, messageFor, playersSentence, retentionSentence, TEXT } from '../core/messages';
-import { planMoves, planSeason } from '../core/plan';
+import { forwardSlots, placeAfterOpened, planMoves, planSeason } from '../core/plan';
 import { AI_POLICIES, isPolicy } from '../core/policy';
 import { buildSchedule, localText, localToIso, offsetLabel, validZone, wallAt, wallText, type Cadence } from '../core/schedule';
 import { cleanName } from '../core/text';
@@ -78,6 +78,12 @@ export type Carry = Record<string, string | boolean>;
  * changed on its next save, which writes every time from `buildSchedule` with the fields shown. It is no control's key.
  */
 export const UNFINISHED = '#schedule-unfinished';
+/**
+ * The mark's value for a save that changed only the puzzles picked (review R3.2-1): such a save is finished the way it
+ * began, by `placeAfterOpened`, so a puzzle that has opened keeps its times on the save that finishes it too. Any other
+ * unfinished save's mark is `true`, and the next save writes every time.
+ */
+export const PICKS_ONLY = 'picks';
 
 export interface SetupOptions {
   /**
@@ -95,21 +101,65 @@ export interface SetupOptions {
 /** The key under which an unfinished save's form is kept for this tab (review R2.2-1: a reload after a failed save). */
 export const pendingKey = (seasonId: string) => `term-puzzle-season.unfinishedSave.${seasonId}`;
 
+/**
+ * The record holds whose form it is (m2 top-tier recheck, TR-tps-7): another person's record is never read, and the
+ * change of person removes every record that is not the new person's.
+ */
+interface PendingRecord {
+  person: string | null;
+  carry: Carry;
+}
+
 function readPending(ctx: Ctx, seasonId: string): Carry | null {
   try {
     const raw = ctx.storage?.getItem(pendingKey(seasonId));
     const parsed = raw ? (JSON.parse(raw) as unknown) : null;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Carry) : null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const rec = parsed as Partial<PendingRecord>;
+    if (rec.person !== ctx.personId() || !rec.carry || typeof rec.carry !== 'object' || Array.isArray(rec.carry)) return null;
+    return rec.carry;
   } catch {
     return null;
   }
 }
 function writePending(ctx: Ctx, seasonId: string, carry: Carry | null): void {
   try {
-    if (carry) ctx.storage?.setItem(pendingKey(seasonId), JSON.stringify(carry));
+    if (carry) ctx.storage?.setItem(pendingKey(seasonId), JSON.stringify({ person: ctx.personId(), carry } satisfies PendingRecord));
     else ctx.storage?.removeItem(pendingKey(seasonId));
   } catch {
     /* blocked storage: the page still carries the form while it is open */
+  }
+}
+
+/** The tab's storage as far as the change of person needs it: its keys can be listed (sessionStorage). */
+export interface ListableStore {
+  readonly length?: number;
+  key?(i: number): string | null;
+  getItem(k: string): string | null;
+  removeItem(k: string): void;
+}
+
+/** Removes every unfinished save's record that is not `person`'s (TR-tps-7); nothing when the store cannot list keys. */
+export function clearPending(store: ListableStore | null | undefined, person: string | null): void {
+  try {
+    if (!store || typeof store.key !== 'function' || typeof store.length !== 'number') return;
+    const prefix = pendingKey('');
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (k && k.startsWith(prefix)) keys.push(k);
+    }
+    for (const k of keys) {
+      let owner: unknown = undefined;
+      try {
+        owner = (JSON.parse(store.getItem(k) ?? 'null') as { person?: unknown } | null)?.person;
+      } catch {
+        /* unreadable: removed */
+      }
+      if (person === null || owner !== person) store.removeItem(k);
+    }
+  } catch {
+    /* blocked storage: nothing to clear */
   }
 }
 
@@ -162,7 +212,9 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   /** True after a redraw could not read the database: the page's rows may be out of date (R2.2-5). */
   let stale = false;
   /** True while a schedule save has not finished: the next save writes every time (R2.3-1). */
-  let unfinished = carry[UNFINISHED] === true;
+  let unfinished = carry[UNFINISHED] === true || carry[UNFINISHED] === PICKS_ONLY;
+  /** The unfinished save changed only the puzzles picked (review R3.2-1). */
+  let unfinishedPicks = carry[UNFINISHED] === PICKS_ONLY;
   const now = ctx.now();
   const library = puzzles.filter((p) => p.kind === 'library');
   const first = puzzles[0];
@@ -244,7 +296,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     h('div', { class: 'check' }, showTimes, h('label', { for: 'setup-show-times' }, 'Show when each player solved')),
     h('label', { for: 'setup-retention' }, 'Delete player data N days after the last puzzle closes (N from 7 to 365)'),
     retention,
-    h('p', { id: 'setup-retention-hint', class: 'hint' }, retentionSentence(group.retention_days)),
+    h('p', { id: 'setup-retention-hint', class: 'hint' }, `${retentionSentence(group.retention_days)} ${TEXT.csvKeep}`),
     save,
     status,
   );
@@ -270,13 +322,24 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     const keep = Number(retention.value);
     if (!Number.isInteger(keep) || keep < limits.retentionDaysMin || keep > limits.retentionDaysMax) return fail(messageFor('bad_retention'));
     const tz = zone.value;
-    if (!validZone(tz)) return fail(messageFor('bad_zone'));
     const keys = chosenKeys();
     const c = chosenCadence();
     const win = Number(windowHours.value);
-    const changed = unfinished || JSON.stringify([tz, firstOpen.value, c, win, keys]) !== JSON.stringify([initial.tz, initial.first, initial.cadence, initial.window, initial.keys]);
+    const fields = JSON.stringify([tz, firstOpen.value, c, win]);
+    // While a save of only the picks is unfinished, the fields carried from it (the first opening as it was before any
+    // puzzle was removed) count as unchanged until the organiser changes them (review R3.2-1).
+    const sameFields = fields === JSON.stringify([initial.tz, initial.first, initial.cadence, initial.window]) || (unfinishedPicks && fields === shownFields);
+    const changed = unfinished || !sameFields || JSON.stringify(keys) !== JSON.stringify(initial.keys);
+    // Only the puzzles picked changed (TR-tps-10): a kept puzzle that has opened keeps its stored times. So also when an
+    // earlier save of only the picks is finished (review R3.2-1), unless the organiser has changed a schedule field since.
+    const onlyPicks = changed && sameFields && (!unfinished || unfinishedPicks);
+    // A stored zone this browser does not know is kept by a save that changes no time (review R2.3-4 (b)); a zone the
+    // organiser chose, or a schedule to compute, still needs one this browser knows.
+    if (!validZone(tz) && (changed || tz !== groupZone)) return fail(messageFor('bad_zone'));
     let slots: { open_at: string; close_at: string }[] = [];
     if (changed && keys.length > 0) {
+      // The fields are checked here; when only the picks changed, the slots are taken later, after the opened puzzles
+      // (forwardSlots, review R3.2-2).
       const sched = buildSchedule({ tz, firstOpen: firstOpen.value, cadence: c, count: keys.length, windowHours: win });
       if (!sched.ok) return fail(messageFor(sched.error));
       slots = sched.slots;
@@ -291,14 +354,23 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     save.disabled = true;
     status.textContent = TEXT.saving;
     const pg = ctx.personGen();
+    const wasUnfinished = unfinished;
+    // What was typed, as pressed: it carries the mark only if an earlier schedule save is still unfinished.
     const typed = carryForSave();
-    // A schedule save carries the mark until its writes are done, so a failure part way is finished by the next save.
-    if (changed) typed[UNFINISHED] = true;
+    const pressed = new Map(controls.map((el) => [keyOf(el), stateOf(el)]));
+    /** True from just before the first write of a schedule save to just after its last one (review R2.F1-1). */
+    let started = false;
+    let finished = false;
     // Kept for this tab until the save is done, so a reload after a failure brings the form back (R2.2-1).
     writePending(ctx, season.id, typed);
     void (async () => {
       try {
         const plan = planSeason(library, keys);
+        // Where each puzzle goes when only the picks changed (review R3.1-5): opened ones stay, the rest follow them.
+        const after = (from: number, n: number) => forwardSlots({ tz, firstOpen: firstOpen.value, cadence: c, windowHours: win }, from, n);
+        const placed = onlyPicks ? placeAfterOpened(plan, library, after, ctx.now()) : null;
+        if (onlyPicks && !placed) return void (writePending(ctx, season.id, unfinished ? typed : null), ctx.live(v) && fail(TEXT.noSlotsLeft));
+        const slotAt = (position: number) => placed?.get(position) ?? slots[position - 1];
         // Nothing is replaced or removed once a player has an input for it (AC-22): checked before any write.
         // A refusal writes nothing, so the record goes, unless an earlier save of the schedule is still unfinished.
         const refused = (sentence: string) => void (writePending(ctx, season.id, unfinished ? typed : null), ctx.live(v) && fail(sentence));
@@ -307,6 +379,12 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
           const title = puzzles.find((p) => p.id === id)?.title ?? '';
           if (isRefusal(s)) return refused(messageFor(s.code));
           if (s.claimed > 0) return refused(`${title}: ${CODE_MESSAGES.already_claimed}`);
+        }
+        // The mark goes in just before the first write, so a failure before it leaves no mark (review R2.F1-1).
+        if (changed) {
+          typed[UNFINISHED] = onlyPicks ? PICKS_ONLY : true;
+          writePending(ctx, season.id, typed);
+          started = true;
         }
         await a.updateSeason(season.id, { name: cleanSeason, cadence: c, ai_policy: ai, ai_note: noteText === '' ? null : noteText, show_times: showTimes.checked });
         for (const id of [...plan.replace.map((r) => r.id), ...plan.remove]) {
@@ -319,32 +397,45 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         for (const [id, position] of planMoves(current, target)) await a.updatePuzzle(id, { position });
         for (const r of plan.replace) {
           const p = puzzleByKey(r.key);
-          await a.updatePuzzle(r.id, { kind: 'library', puzzle_key: r.key, title: p?.title ?? r.key, stages: p?.stages.length ?? 2, ...slots[r.position - 1] });
+          await a.updatePuzzle(r.id, { kind: 'library', puzzle_key: r.key, title: p?.title ?? r.key, stages: p?.stages.length ?? 2, ...slotAt(r.position) });
         }
-        if (changed) for (const r of plan.keep) await a.updatePuzzle(r.id, slots[r.position - 1]);
+        if (changed)
+          for (const r of plan.keep) {
+            // A kept puzzle that has opened is not in `placed` and keeps its stored times (TR-tps-10).
+            if (onlyPicks && !placed?.has(r.position)) continue;
+            await a.updatePuzzle(r.id, slotAt(r.position));
+          }
         await a.insertPuzzles(
           plan.add.map((r) => {
             const p = puzzleByKey(r.key);
-            return { season_id: season.id, position: r.position, kind: 'library' as const, puzzle_key: r.key, title: p?.title ?? r.key, stages: p?.stages.length ?? 2, ...slots[r.position - 1] };
+            return { season_id: season.id, position: r.position, kind: 'library' as const, puzzle_key: r.key, title: p?.title ?? r.key, stages: p?.stages.length ?? 2, ...slotAt(r.position) };
           }),
         );
         // The zone last (review R2.1-1): the instants are what players get, and a zone saved without them would make
         // the form read the old instants in the new zone after a reload.
         // Written only when it changed, and then under its current name (AC-60 (d)); the select offers only those.
         if (tz !== groupZone || keep !== group.retention_days) await a.updateGroup(group.id, tz !== groupZone ? { tz: currentZoneName(tz), retention_days: keep } : { retention_days: keep });
+        // Every write of the schedule is done: a failure from here on (the read before the inputs) marks nothing.
+        finished = true;
+        unfinished = false;
+        unfinishedPicks = false;
+        delete typed[UNFINISHED];
         writePending(ctx, season.id, null);
         if (!ctx.live(v)) return;
         // AC-22: every library puzzle of the season gets up to max_players inputs.
         status.textContent = TEXT.preparing;
         const now = await a.puzzles([season.id]);
         const made = await topUp(a, now.filter((p) => p.kind === 'library').map((p) => p.id), group.max_players, () => pg === ctx.personGen(), ctx.random);
-        if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, made.failed ? `${TEXT.saved} ${TEXT.retryFailed}` : TEXT.saved);
+        // What was typed while the save ran is kept (review R2.F1-2); the fields that were saved show the stored values.
+        if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, made.failed ? `${TEXT.saved} ${TEXT.retryFailed}` : TEXT.saved, { carry: () => typedSince(pressed) });
       } catch (err) {
         // Drawn again from the database, with what the organiser typed, so the next save plans from what is stored
         // (review R2.1-1): the form as pressed, the mark of an unfinished schedule (R2.3-1), and what was typed since
         // (R2.3-3), taken when the database has been read.
         if (!ctx.live(v)) return;
-        if (changed) unfinished = true;
+        unfinished = finished ? false : wasUnfinished || (changed && started);
+        unfinishedPicks = unfinished && typed[UNFINISHED] === PICKS_ONLY;
+        if (!unfinished) delete typed[UNFINISHED];
         const sentence = errorSentence(err);
         void showSetup(ctx, v, a, group.id, season.id, sentence, {
           carry: () => ({ ...typed, ...carryForSave() }),
@@ -367,8 +458,10 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     const rowStatus = h('p', { id: `times-status-${p.position}`, role: 'status', 'aria-live': 'polite' });
     const button = h('button', { type: 'button' }, `Save times for ${p.title}`);
     button.addEventListener('click', () => {
-      const o = localToIso(tzShown, open.value);
-      const cl = localToIso(tzShown, close.value);
+      // A field left as drawn keeps its stored instant: its text cannot tell the two instants of a repeated autumn hour
+      // apart (review R2.F1-3).
+      const o = open.value === open.defaultValue ? p.open_at : localToIso(tzShown, open.value);
+      const cl = close.value === close.defaultValue ? p.close_at : localToIso(tzShown, close.value);
       if (!o || !cl) {
         rowStatus.textContent = messageFor('bad_first_open');
         return;
@@ -479,6 +572,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   const controls = [form, times, inputs].flatMap((box) => [...box.querySelectorAll<Control>('input, select, textarea')]);
   const drawn = new Map(controls.map((el) => [keyOf(el), stateOf(el)]));
   for (const el of controls) if (Object.prototype.hasOwnProperty.call(carry, keyOf(el))) setState(el, carry[keyOf(el)]);
+  /** The schedule fields as drawn, carry included (review R3.2-1). */
+  const shownFields = JSON.stringify([zone.value, firstOpen.value, chosenCadence(), Number(windowHours.value)]);
   function dirty(): Carry {
     const out: Carry = {};
     for (const el of controls) if (stateOf(el) !== drawn.get(keyOf(el))) out[keyOf(el)] = stateOf(el);
@@ -491,7 +586,13 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   function carryForSave(): Carry {
     const out = dirty();
     if (unfinished || Object.keys(out).some((k) => SCHEDULE.test(k))) for (const el of controls) if (SCHEDULE.test(keyOf(el))) out[keyOf(el)] = stateOf(el);
-    if (unfinished) out[UNFINISHED] = true;
+    if (unfinished) out[UNFINISHED] = unfinishedPicks ? PICKS_ONLY : true;
+    return out;
+  }
+  /** The controls whose state changed since `pressed` was taken: what was typed while a save ran (R2.F1-2). */
+  function typedSince(pressed: ReadonlyMap<string, string | boolean>): Carry {
+    const out: Carry = {};
+    for (const el of controls) if (stateOf(el) !== pressed.get(keyOf(el))) out[keyOf(el)] = stateOf(el);
     return out;
   }
   /** What a row action's redraw carries: what was typed, and an unfinished schedule as shown with its mark (R2.3-1). */

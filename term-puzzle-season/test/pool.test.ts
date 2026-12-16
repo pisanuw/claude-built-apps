@@ -48,7 +48,7 @@ describe('AC-7: preparePool', () => {
     expect(batches.every((n) => n <= 100)).toBe(true);
     expect(batches.reduce((x, y) => x + y, 0)).toBe(120);
     expect(await count(group.season_puzzle_id)).toBe(120);
-    expect(await api(A).poolStatus(group.season_puzzle_id)).toEqual({ ok: true, total: 120, claimed: 0 });
+    expect(await api(A).poolStatus(group.season_puzzle_id)).toEqual({ ok: true, total: 120, claimed: 0, next_idx: 120 });
   });
 
   it('the same insert from a member and from a stranger is refused by the Data API, and nothing is added', async () => {
@@ -67,6 +67,11 @@ describe('AC-7: preparePool', () => {
     expect(await preparePool({ id: 'x', puzzle_key: 'p01', stages: 2 }, 450, 0, { insert: sink })).toEqual({ ok: true, inserted: limits.poolPerCallMax });
     expect(await preparePool({ id: 'x', puzzle_key: 'p01', stages: 2 }, 50, 480, { insert: sink })).toEqual({ ok: true, inserted: 20 });
     expect(rows.flat().at(-1)?.idx).toBe(499);
+    // R3.1-7: the 500 are counted on the rows stored, passed apart from the first index; the table's index bound holds.
+    expect(await preparePool({ id: 'x', puzzle_key: 'p01', stages: 2 }, 50, 480, { insert: sink }, 10)).toEqual({ ok: true, inserted: 50 });
+    expect(rows.flat().at(-1)?.idx).toBe(529);
+    expect(await preparePool({ id: 'x', puzzle_key: 'p01', stages: 2 }, 50, 9990, { insert: sink }, 10)).toEqual({ ok: true, inserted: 10 });
+    expect(await preparePool({ id: 'x', puzzle_key: 'p01', stages: 2 }, 50, 600, { insert: sink }, 490)).toEqual({ ok: true, inserted: 10 });
     const a = api(A);
     expect(await preparePool({ id: group.season_puzzle_id, puzzle_key: 'p01', stages: 2 }, 200, 120, { insert: (r) => a.insertPool(r) })).toEqual({ ok: true, inserted: 200 });
     expect(await preparePool({ id: group.season_puzzle_id, puzzle_key: 'p01', stages: 2 }, 200, 320, { insert: (r) => a.insertPool(r) })).toEqual({ ok: true, inserted: 180 });

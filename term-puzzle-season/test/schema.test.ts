@@ -8,7 +8,14 @@ import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { failure, insertPool, poolFixtures, S, startDb, uid, type Db } from './db';
 
-const MIGRATION = fs.readFileSync(path.join('supabase', 'migrations', '0001_init.sql'), 'utf8');
+const DIR = path.join('supabase', 'migrations');
+// Every migration in order (0001, then 0002 of milestone 3), so the second application is of the whole schema.
+const MIGRATION = fs
+  .readdirSync(DIR)
+  .filter((f) => f.endsWith('.sql'))
+  .sort()
+  .map((f) => fs.readFileSync(path.join(DIR, f), 'utf8'))
+  .join('\n');
 const A = uid(0xa); // organiser
 const B = uid(0xb); // player
 const C = uid(0xc); // player
@@ -21,7 +28,7 @@ let groupD: { group_id: string; season_id: string; season_puzzle_id: string; joi
 
 beforeAll(async () => {
   d = await startDb();
-  // AC-2: the second application raises nothing.
+  // AC-2: the second application raises nothing (0001 and 0002, each written to run twice).
   await d.db.exec(MIGRATION);
   for (const who of [A, B, C, D]) await d.addUser(who);
   group = await d.rpc(A, 'create_group', ['Club', 'America/Los_Angeles', true]);
@@ -53,6 +60,31 @@ const EXECUTE: Record<string, string[]> = {
   tg_season_puzzles_identity: [],
   tg_season_puzzles_limit: [],
   tg_seasons_limit: [],
+  // 0002 (milestone 3): section 5's list, puzzle_phase (D-56), and the helpers, which nobody may execute.
+  season_board: ['authenticated'],
+  season_stats: ['authenticated'],
+  set_share: ['authenticated'],
+  share_code_of: ['authenticated'],
+  shared_board: ['anon', 'authenticated'],
+  export_my_data: ['authenticated'],
+  delete_my_data: ['authenticated'],
+  remove_member: ['authenticated'],
+  new_join_code: ['authenticated'],
+  leave_group: ['authenticated'],
+  purge_expired: ['anon', 'authenticated'],
+  is_admin: ['authenticated'],
+  require_admin: [],
+  admin_users: ['authenticated'],
+  admin_groups: ['authenticated'],
+  puzzle_phase: ['authenticated'],
+  board_rows: [],
+  days_label: [],
+  policy_sentence: [],
+  new_share_code: [],
+  season_owner: [],
+  not_owner_of_group: [],
+  uploads_full: [],
+  leave_wait: [],
 };
 
 describe('AC-2: the schema, its row level security, grants and functions', () => {
@@ -65,8 +97,9 @@ describe('AC-2: the schema, its row level security, grants and functions', () =>
     expect(rows.every((r) => r.rls && !r.forced)).toBe(true);
   });
 
-  it('anon has no privilege on the schema, on any table or column, and execute on no function', async () => {
-    expect((await d.su<{ u: boolean }>(`select has_schema_privilege('anon', $1, 'USAGE') as u`, [S]))[0].u).toBe(false);
+  it('anon has no privilege on any table or column, and execute only on shared_board and purge_expired (0002)', async () => {
+    // 0002 gives anon the schema's usage for its two functions (SPEC section 5); 0001 gave it nothing.
+    expect((await d.su<{ u: boolean }>(`select has_schema_privilege('anon', $1, 'USAGE') as u`, [S]))[0].u).toBe(true);
     for (const t of TABLES) {
       const [r] = await d.su<{ t: boolean; c: boolean }>(
         `select has_table_privilege('anon', $1, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') as t, has_any_column_privilege('anon', $1, 'SELECT,INSERT,UPDATE,REFERENCES') as c`,
@@ -74,9 +107,9 @@ describe('AC-2: the schema, its row level security, grants and functions', () =>
       );
       expect(r, t).toEqual({ t: false, c: false });
     }
-    const fns = await d.su<{ x: boolean }>(`select has_function_privilege('anon', p.oid, 'EXECUTE') as x from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1`, [S]);
+    const fns = await d.su<{ proname: string; x: boolean }>(`select p.proname, has_function_privilege('anon', p.oid, 'EXECUTE') as x from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1`, [S]);
     expect(fns.length).toBe(Object.keys(EXECUTE).length);
-    expect(fns.every((f) => !f.x)).toBe(true);
+    expect(fns.filter((f) => f.x).map((f) => f.proname).sort()).toEqual(['purge_expired', 'shared_board']);
     // And anon's calls are refused by the grants, as the Data API would answer them.
     expect(await failure(d.as(null, `select id from ${S}.groups`))).toMatch(/^42501/);
     expect(await failure(d.rpc(null, 'group_progress', [group.group_id]))).toMatch(/^42501/);
@@ -193,7 +226,8 @@ describe('AC-3 and S2-1: the constraints and triggers of 0001, each with one acc
     const base = { idx: 0, seed: 5, salt: hex('a', 32), hash1: hex('b', 64), hash2: hex('c', 64) };
     let sp: string;
     beforeAll(async () => {
-      sp = await insert('season_puzzles', { ...spRow(groupD.season_id, { position: 9, puzzle_key: 'pool-case' }), user_id: D });
+      // A puzzle of the organiser's own (an upload): 0002 refuses input text under a library puzzle (TR-tps-1).
+      sp = await insert('season_puzzles', { ...spRow(groupD.season_id, { position: 9, kind: 'upload', puzzle_key: null, title: 'Pool case' }), user_id: D });
     });
     const row = (extra: Record<string, unknown>) => ({ season_puzzle_id: sp, user_id: D, ...base, ...extra });
     const sha = async (text: string) => (await d.su<{ h: string }>(`select encode(sha256(convert_to($1, 'UTF8')), 'hex') as h`, [text]))[0].h;

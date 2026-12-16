@@ -47,10 +47,18 @@ export function drawSeeds(count: number, random: (a: Uint32Array) => Uint32Array
   return [...seen];
 }
 
-export async function preparePool(target: PrepareTarget, count: number, firstIdx: number, deps: PrepareDeps): Promise<PrepareResult> {
+/** The highest index the table accepts, plus one (0001's `pool_idx_check`: 0 to 9999). */
+export const POOL_IDX_END = 10000;
+
+/**
+ * Makes up to `count` rows numbered from `firstIdx`. `stored` is how many rows the puzzle holds now (by default
+ * `firstIdx`, for a caller that numbers from the count): the 500 a puzzle may have is counted on it, not on the index,
+ * since a reset between batches leaves gaps in the numbering (review R3.1-7).
+ */
+export async function preparePool(target: PrepareTarget, count: number, firstIdx: number, deps: PrepareDeps, stored: number = firstIdx): Promise<PrepareResult> {
   const puzzle = puzzleByKey(target.puzzle_key);
   if (!puzzle) throw new Error(`preparePool: no library puzzle ${String(target.puzzle_key)}`);
-  const n = Math.max(0, Math.min(count, limits.poolPerCallMax, limits.poolPerPuzzleMax - firstIdx));
+  const n = Math.max(0, Math.min(count, limits.poolPerCallMax, limits.poolPerPuzzleMax - stored, POOL_IDX_END - firstIdx));
   const random = deps.random ?? ((a: Uint32Array) => crypto.getRandomValues(a));
   const current = deps.stillCurrent ?? (() => true);
   const seeds = drawSeeds(n, random);
