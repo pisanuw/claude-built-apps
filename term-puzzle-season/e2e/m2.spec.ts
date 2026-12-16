@@ -57,7 +57,7 @@ test('AC-21 to AC-27: a season of three puzzles on the calendar, the policy ever
   await a.page.getByLabel("The group's time zone", { exact: true }).selectOption('America/Los_Angeles');
   await expect(a.page.locator('#setup-zone-hint')).toHaveText(/^America\/Los_Angeles, UTC-[78]$/);
   await a.page.getByLabel('Hours each puzzle stays open', { exact: true }).fill('24');
-  for (const t of ['Bakery Queue', 'Seed Trays']) await a.page.locator('#setup-puzzles').getByLabel(new RegExp(`^${t} \\(level`)).check();
+  for (const t of ['Bakery Queue', 'Seed Trays']) await a.page.getByRole('button', { name: `Add to the season: ${t}`, exact: true }).click();
   await a.page.getByLabel('No AI help', { exact: true }).check();
   await a.page.getByLabel('A note for players about AI help (optional, up to 300 characters)').fill('Work it out on paper first.');
   await a.page.getByLabel('Show when each player solved', { exact: true }).check();

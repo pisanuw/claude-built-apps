@@ -55,7 +55,16 @@ async function until(check: () => boolean, what = 'condition'): Promise<void> {
 const text = () => document.querySelector('main')?.textContent ?? '';
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const buttonNamed = (name: string) => [...document.querySelectorAll('main button')].find((b) => b.textContent === name) as HTMLButtonElement | undefined;
+/** The puzzles picked, in order: the setup page's order control (AC-44). */
+const picked = () => byId<HTMLInputElement>('setup-puzzle-order').value.split(',').filter((k) => k !== '');
 const check = (id: string, on = true) => {
+  // A puzzle of the library (from milestone 4, AC-44): "Add to the season" puts it last; the list's "Remove" takes it out.
+  const key = /^setup-puzzle-(p\d\d)$/.exec(id)?.[1];
+  if (key) {
+    if (on && !picked().includes(key)) byId<HTMLButtonElement>(`pick-add-${key}`).click();
+    if (!on && picked().includes(key)) byId<HTMLButtonElement>(`order-remove-${key}`).click();
+    return;
+  }
   const el = byId<HTMLInputElement>(id);
   el.checked = on;
   el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -714,7 +723,7 @@ describe('review R2.1-1: a save that fails part way is finished by saving again'
     expect((await su<{ tz: string }>(`select tz from ${S}.groups where id = $1`, [g.group_id]))[0].tz).toBe('America/Los_Angeles');
     // Drawn again from the database, with what was typed.
     expect(byId<HTMLSelectElement>('setup-zone').value).toBe('Europe/Madrid');
-    expect(byId<HTMLInputElement>('setup-puzzle-p03').checked).toBe(false);
+    expect(picked().includes('p03')).toBe(false);
     save();
     await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved again');
     expect((await su<{ tz: string }>(`select tz from ${S}.groups where id = $1`, [g.group_id]))[0].tz).toBe('Europe/Madrid');
@@ -775,7 +784,7 @@ describe('review R2.1-3: a row-level action keeps what the organiser typed in th
     await until(() => byId('setup-status')?.textContent === `Lantern Row: ${TEXT.timesSaved}`, 'times saved');
     expect(byId<HTMLInputElement>('setup-ai-not_allowed').checked).toBe(true);
     expect(byId<HTMLTextAreaElement>('setup-ai-note').value).toBe('Paper first.');
-    expect(byId<HTMLInputElement>('setup-puzzle-p03').checked).toBe(true);
+    expect(picked().includes('p03')).toBe(true);
     expect(byId<HTMLInputElement>('times-open-2').value).toBe('2027-03-20T10:00');
     expect(byId<HTMLInputElement>('times-open-1').value).toBe('2027-03-13T10:00');
     setValue('setup-max-players', '110');
@@ -1663,16 +1672,19 @@ describe('milestone 3: the setup findings carried from milestone 2', () => {
     await su(`update ${S}.season_puzzles set open_at = now() - interval '1 hour', close_at = now() + interval '23 hours' where id = $1`, [p3.id]);
     const before = await puzzlesOf(g.season_id);
     await reopenSetup(g.group_id, g.season_id);
-    // Bakery Queue goes between them in the list (position 2), but the slots before now are gone.
+    // Bakery Queue is moved between them in the list, but the slots before now are gone; from milestone 4 the puzzles
+    // that have opened keep their place at the start, so position order is opening order (review R3.3-1).
     check('setup-puzzle-p02');
+    byId<HTMLButtonElement>('order-up-p02').click();
+    expect(picked()).toEqual(['p01', 'p02', 'p03']);
     save();
-    await saved('saved again');
+    await until(() => byId('setup-status')?.textContent === `${TEXT.saved} ${TEXT.openedFirst}`, 'saved again, with the sentence');
     const after = await puzzlesOf(g.season_id);
-    expect(after.map((x) => x.puzzle_key)).toEqual(['p01', 'p02', 'p03']);
+    expect(after.map((x) => x.puzzle_key)).toEqual(['p01', 'p03', 'p02']);
     expect(after[0].open_at.toISOString()).toBe(before[0].open_at.toISOString());
-    expect(after[2].open_at.toISOString()).toBe(before[1].open_at.toISOString());
-    expect(after[1].open_at.getTime()).toBeGreaterThan(Date.now());
-    expect(after[1].open_at.getTime()).toBeGreaterThan(after[2].open_at.getTime());
+    expect(after[1].open_at.toISOString()).toBe(before[1].open_at.toISOString());
+    expect(after[2].open_at.getTime()).toBeGreaterThan(Date.now());
+    expect(after[2].open_at.getTime()).toBeGreaterThan(after[1].open_at.getTime());
   });
 
   it('R3.2-2: a season begun 40 days ago takes another puzzle, after now; the opened puzzle keeps its times', async () => {

@@ -140,3 +140,23 @@ table.board tr.mine { font-weight: 700; }
 .hw-signin-panel input::placeholder { color: var(--signin-hint); opacity: 1; }
 .hw-signin-error { color: var(--signin-error); }
 .hw-signin-text { color: var(--signin-link); }
+
+/* The season's puzzles in order and the library to pick from (AC-43, AC-44). */
+ol.order-list { padding-left: 1.5rem; margin: 0.5rem 0; }
+ol.order-list li { margin: 0.5rem 0; }
+.order-title { display: block; font-weight: 600; }
+.order-buttons, .library-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.order-buttons button, .library-buttons button { margin-top: 0.25rem; }
+#setup-library { margin: 0.75rem 0 0; padding: 0.75rem; }
+h5 { font-size: 1rem; margin: 1rem 0 0.25rem; }
+h6 { font-size: 1rem; margin: 0; }
+ul.library-list { list-style: none; padding: 0; margin: 0; }
+li.library-item { border-top: 1px solid var(--border); padding: 0.75rem 0 0.5rem; }
+li.library-item p { margin: 0.25rem 0; }
+.level { font-weight: 600; }
+.try { margin-top: 0.5rem; }
+.try-input { font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; white-space: pre-wrap; overflow-wrap: anywhere; resize: vertical; max-width: 100% !important; }
+.try-stage { margin: 0.75rem 0 0; }
+.try-answers { font-weight: 600; display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+/* `display` above must not undo the `hidden` attribute: the answers stay hidden until asked for (AC-43). */
+.try[hidden], .try-answers[hidden], #setup-no-picks[hidden] { display: none; }
