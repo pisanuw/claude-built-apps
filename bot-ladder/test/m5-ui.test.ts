@@ -745,8 +745,10 @@ describe('AC-73: the sign-in record and the privacy note', () => {
     const note = p.$('#privacy-note').textContent ?? '';
     for (const s of [PRIVACY_VISITS, PRIVACY_ADMINS, PRIVACY_RUNNER]) expect(note).toContain(s);
     expect(PRIVACY_PARAGRAPHS).toContain(PRIVACY_VISITS);
-    expect(PRIVACY_VISITS).toMatch(/first and the last time.*at most once an hour.*No other tracking is added\./);
-    expect(PRIVACY_ADMINS).toBe('HintWise admins can see every ladder, class ladders too (handles, bot names, results and replays), to remove abusive names.');
+    expect(PRIVACY_VISITS).toMatch(/first and the last time.*at most once an hour.*Apart from HintWise's own cookieless visit counts, no tracking is added\./);
+    expect(PRIVACY_ADMINS).toBe(
+      "HintWise admins can see every ladder, class ladders too (handles, bot names, results and replays), to remove abusive names. Admins see each player's email address and when they last signed in.",
+    );
     expect(PRIVACY_RUNNER).toMatch(/runner reads the source of every bot entered/);
     expect(`${JOIN_TEACHER} ${JOIN_ADMINS}`).toBe('Your teacher can read the code of bots you enter here. HintWise admins can also see this ladder (names, results and replays) to remove abusive names.');
     expect(p.$('#privacy-link').getAttribute('href')).toBe('#/privacy');
