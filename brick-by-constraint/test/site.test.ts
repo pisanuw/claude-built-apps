@@ -177,18 +177,22 @@ describe('AC-74: the brick maker\'s name only in About\'s one disclaimer line', 
 });
 
 describe('the finish files on the branch (AC-78\'s catalog, write-up and mirror, prepared in M6)', () => {
-  it.skipIf(!MONOREPO)('the root README has the row, PROJECTS.md the write-up at its end, mirrors.txt the line and the pisan-labs list the row', () => {
+  it.skipIf(!MONOREPO)('the root README has the row, PROJECTS.md the write-up, mirrors.txt the line and the pisan-labs list the row', () => {
     const readme = fs.readFileSync('../README.md', 'utf8');
     expect(readme).toContain('| [Brick by Constraint](https://brick-by-constraint.hintwise.org/) ([code](./brick-by-constraint)) |');
     const projects = fs.readFileSync('../PROJECTS.md', 'utf8');
-    const at = projects.lastIndexOf('### [');
-    expect(projects.slice(at)).toMatch(/^### \[`brick-by-constraint\/`\]/);
+    // Brick's write-up found by its heading, up to the next write-up or the end: a later write-up may follow it.
+    const at = projects.indexOf('### [`brick-by-constraint/`]');
+    expect(at).toBeGreaterThanOrEqual(0);
+    const next = projects.indexOf('\n### [', at);
+    const section = next === -1 ? projects.slice(at) : projects.slice(at, next + 1);
+    expect(section).toMatch(/^### \[`brick-by-constraint\/`\]/);
     // The honest limitation of AC-44, in the write-up's words.
-    expect(projects.slice(at).replace(/\s+/g, ' ')).toContain('it checks how the bricks connect, stud to stud, not physics');
-    for (const never of [/\d+ (vitest )?tests/i, /coverage/i, /build (day|time)/i, /lego/i]) expect(projects.slice(at)).not.toMatch(never);
+    expect(section.replace(/\s+/g, ' ')).toContain('it checks how the bricks connect, stud to stud, not physics');
+    for (const never of [/\d+ (vitest )?tests/i, /coverage/i, /build (day|time)/i, /lego/i]) expect(section).not.toMatch(never);
     // R6.1-4: About is made from the page's tables; the README is not (only its word list is checked against About's).
-    expect(projects.slice(at).replace(/\s+/g, ' ')).toContain('About is made from the same tables the page uses');
-    expect(projects.slice(at).replace(/\s+/g, ' ')).not.toMatch(/README (are|is) made from/);
+    expect(section.replace(/\s+/g, ' ')).toContain('About is made from the same tables the page uses');
+    expect(section.replace(/\s+/g, ' ')).not.toMatch(/README (are|is) made from/);
     expect(fs.readFileSync('../.github/mirrors.txt', 'utf8').split('\n')).toContain('brick-by-constraint brick-by-constraint');
     const row = fs.readFileSync('../scripts/pisan-labs-repos.csv', 'utf8').split('\n').find((l) => l.startsWith('brick-by-constraint,'));
     expect(row).toBeDefined();
