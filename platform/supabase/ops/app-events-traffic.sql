@@ -52,7 +52,7 @@ select jsonb_pretty(jsonb_build_object(
       select extract(hour from at)::int h, count(*) n from e where name = 'pageview' group by 1) t),
   'referrer', (select jsonb_object_agg(r, n) from (
       select coalesce(referrer, '(none)') r, count(*) n from e where name = 'pageview'
-      group by 1 having count(*) >= 20 or referrer is null order by 2 desc limit 12) t),
+      group by referrer having count(*) >= 20 or referrer is null order by 2 desc limit 12) t),
   'path_first_segment', (select jsonb_object_agg(s, n) from (
       select '/' || coalesce(nullif(split_part(path, '/', 2), ''), '') s, count(*) n
       from e where name = 'pageview' group by 1 order by 2 desc limit 12) t),
