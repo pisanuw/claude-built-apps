@@ -31,9 +31,9 @@ import { showShared } from './board';
 import type { Ctx } from './context';
 import { h, paragraphs } from './dom';
 import { topUp } from './inputs';
-import { policyBlock } from './parts';
+import { plainStatement, policyBlock } from './parts';
 import { showSeason } from './season';
-import { clearPending, showSetup } from './setup';
+import { clearPending, forgetPreviews, showSetup } from './setup';
 
 export interface Person {
   id: string;
@@ -773,12 +773,20 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       }
       const library = puzzleByKey(sp.puzzle_key);
       const input = assigned.kind === 'seed' ? (puzzleByKey(assigned.puzzle_key)?.generate(assigned.seed).input ?? '') : assigned.input;
+      // An organiser's own puzzle has one statement, read through puzzle_statement once it has opened (AC-46, D-98).
+      let shared: string | null = null;
+      if (sp.kind === 'upload') {
+        const st = await a.puzzleStatement(sp.id);
+        if (!live(v)) return;
+        if (isRefusal(st)) throw new Error(st.code);
+        shared = st.statement ?? '';
+      }
       const view = h('div', { class: 'puzzle' });
       // One polite live region for the whole page, kept across redraws, so the stage-2 reveal is spoken (AC-24).
       const result = h('p', { id: 'answer-result', class: 'result', role: 'status', 'aria-live': 'polite' });
       const when = h('p', { class: 'when puzzle-when' });
       show(heading, policy, when, view, result, back);
-      drawStage(v, a, sp, tz, view, result, library ? library.stages.map((s) => s.statement) : [], input, solves);
+      drawStage(v, a, sp, tz, view, result, { stages: library ? library.stages.map((s) => s.statement) : [], shared }, input, solves);
     } catch {
       if (live(v)) show(retry(TEXT.puzzleFailed, render));
     }
@@ -807,7 +815,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     return said ? said === 'closed' : phaseOf(sp, now()) === 'closed';
   }
 
-  function drawStage(v: number, a: Api, sp: SeasonPuzzleRow, tz: string, view: HTMLElement, result: HTMLElement, statements: string[], input: string, solves: SolveRow[], announced = false): void {
+  /** A library puzzle's statement of each stage, or an organiser's own puzzle's one statement (`shared`). */
+  interface Statements {
+    stages: string[];
+    shared: string | null;
+  }
+
+  function drawStage(v: number, a: Api, sp: SeasonPuzzleRow, tz: string, view: HTMLElement, result: HTMLElement, statements: Statements, input: string, solves: SolveRow[], announced = false): void {
     const solved = solves.map((s) => s.stage);
     const stage = solved.includes(1) ? 2 : 1;
     const done = solved.includes(1) && (sp.stages < 2 || solved.includes(2));
@@ -821,8 +835,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     const nodes: Node[] = [];
     // After a `closed` answer the live region already says it; the view does not say it a second time (review R2.1-4).
     if (closed && !announced) nodes.push(h('p', { class: 'refusal closed' }, TEXT.closedPuzzle));
+    if (statements.shared !== null) {
+      // An own puzzle: its statement as plain text, always shown, then the heading of the stage to answer (AC-46).
+      nodes.push(plainStatement(statements.shared, 'puzzle-statement'));
+      if (!closed && !done) nodes.push(h('h3', { id: 'stage-heading', tabindex: -1 }, `Stage ${stage}`));
+    }
     // The statements of the stages this player has reached; a closed puzzle keeps them to read again.
-    const shown = closed || done ? statements.slice(0, Math.min(sp.stages, solved.includes(1) ? 2 : 1)) : [statements[stage - 1]];
+    const texts = statements.stages;
+    const shown = closed || done ? texts.slice(0, Math.min(sp.stages, solved.includes(1) ? 2 : 1)) : [texts[stage - 1]];
     shown.forEach((text, i) => {
       if (!text) return;
       const n = closed || done ? i + 1 : stage;
@@ -922,6 +942,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     groupSaid = null;
     homeSaid = null;
     clearPending(storage, p?.id ?? null);
+    // The pairs kept for "Preview as a player" are the last person's file (AC-49, D-97).
+    forgetPreviews();
     if (before) {
       // The last person's code and route are theirs (a group id is in it); a code typed while signed out waits for
       // the sign-in instead.

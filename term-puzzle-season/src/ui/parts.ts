@@ -16,3 +16,11 @@ export function policyBlock(season: { ai_policy: string | null; ai_note: string 
 export const statusLine = (text: string) => h('p', { role: 'status' }, text);
 export const alertLine = (text: string) => h('p', { role: 'alert' }, text);
 export const backTo = (href: string, text: string) => h('p', {}, h('a', { href }, text));
+
+/**
+ * An organiser's statement as players read it (AC-46): plain text with its line breaks (CSS `pre-wrap`), never HTML, so
+ * `<script>` or `<img onerror=...>` in it shows as written and runs nothing.
+ */
+export function plainStatement(text: string, id?: string): HTMLElement {
+  return h('div', { class: 'statement-text', id }, text);
+}
