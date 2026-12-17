@@ -144,7 +144,23 @@ export const TEXT = {
   notFound: 'Not found',
   noPeople: 'No one has signed in yet.',
   noGroupsAdmin: 'No groups yet.',
+  // Milestone 4 (AC-43, AC-44; review R3.3-1).
+  noPicks: 'No puzzles picked yet. Add one from the library below.',
+  tryIntro: 'An example input, made just now for you to try. Each player gets their own.',
+  showAnswers: 'Show the answers',
+  hideAnswers: 'Hide the answers',
+  openedFirst: 'Puzzles that have opened keep their place at the start, in the order they opened.',
 } as const;
+
+/** "Postcard Swaps is puzzle 3 of this season." (AC-44, the picker's live region) */
+export function pickedSentence(title: string, position: number): string {
+  return `${title} is puzzle ${position} of this season.`;
+}
+
+/** "Postcard Swaps is no longer in this season." */
+export function unpickedSentence(title: string): string {
+  return `${title} is no longer in this season.`;
+}
 
 /** The confirmation before an organiser removes a player (AC-34). */
 export function removeConfirm(nickname: string): string {

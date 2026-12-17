@@ -51,6 +51,28 @@
       "maxSide": 12,
       "maxLines": 100,
       "maxBytes": 10240
+    },
+    "p04": {
+      "minLines": 40,
+      "maxLines": 80,
+      "people": 99,
+      "maxBytes": 1024
+    },
+    "p05": {
+      "minCount": 40,
+      "maxCount": 200,
+      "min": 1,
+      "max": 99,
+      "safeMax": 90,
+      "maxLines": 1,
+      "maxBytes": 1024
+    },
+    "p06": {
+      "mMin": 10000,
+      "mMax": 100000,
+      "redraws": 20,
+      "maxLines": 1,
+      "maxBytes": 64
     }
   }
 }

@@ -134,3 +134,19 @@ export function forwardSlots(input: Omit<ScheduleInput, 'count'>, after: number,
   }
   return out;
 }
+
+/**
+ * The order a save of only the picks writes (review R3.3-1): every kept puzzle that has opened first, in the order it
+ * opened (then by its stored position), and the rest in the order the organiser set. `placeAfterOpened` gives the rest
+ * slots after the latest opened puzzle, so position order is opening order again, and the board, which counts streaks
+ * in position order (SPEC section 4), counts them in the order the days came. Hand-edited times (AC-21) can still differ.
+ */
+export function openedFirst(keys: readonly string[], stored: readonly { puzzle_key: string | null; position: number; open_at: string }[], now: number): string[] {
+  const opened = new Map<string, { at: number; position: number }>();
+  for (const r of stored) {
+    const at = Date.parse(r.open_at);
+    if (r.puzzle_key !== null && keys.includes(r.puzzle_key) && Number.isFinite(at) && at <= now) opened.set(r.puzzle_key, { at, position: r.position });
+  }
+  const first = [...opened.entries()].sort((x, y) => x[1].at - y[1].at || x[1].position - y[1].position).map(([k]) => k);
+  return [...first, ...keys.filter((k) => !opened.has(k))];
+}

@@ -11,17 +11,18 @@
  * adds the difference.
  */
 import limits from '../core/limits.json' with { type: 'json' };
-import { CODE_MESSAGES, inputsReadySentence, messageFor, playersSentence, retentionSentence, TEXT } from '../core/messages';
-import { forwardSlots, placeAfterOpened, planMoves, planSeason } from '../core/plan';
+import { CODE_MESSAGES, inputsReadySentence, messageFor, pickedSentence, playersSentence, retentionSentence, TEXT, unpickedSentence } from '../core/messages';
+import { forwardSlots, openedFirst, placeAfterOpened, planMoves, planSeason } from '../core/plan';
 import { AI_POLICIES, isPolicy } from '../core/policy';
 import { buildSchedule, localText, localToIso, offsetLabel, validZone, wallAt, wallText, type Cadence } from '../core/schedule';
 import { cleanName } from '../core/text';
 import { currentZoneName, puzzleStateText, sortedZones } from '../core/zones';
-import { LIBRARY, puzzleByKey } from '../engine';
+import { LIBRARY, puzzleByKey, type LibraryPuzzle } from '../engine';
 import { ApiError, type Api, type GroupRow, type SeasonPuzzleRow, type SeasonRow } from '../lib/api';
 import type { Ctx } from './context';
-import { h } from './dom';
+import { h, paragraphs } from './dom';
 import { topUp } from './inputs';
+import { drawSeeds } from '../core/pool';
 import { alertLine, backTo, isRefusal, statusLine } from './parts';
 
 const HOUR = 3_600_000;
@@ -40,6 +41,8 @@ export function defaultFirstOpen(tz: string, now: number): string {
 }
 
 const defaultWindow = (c: Cadence) => (c === 'daily' ? 24 : 168);
+
+type OrderAction = 'up' | 'down' | 'remove';
 
 interface Loaded {
   group: GroupRow;
@@ -84,6 +87,19 @@ export const UNFINISHED = '#schedule-unfinished';
  * unfinished save's mark is `true`, and the next save writes every time.
  */
 export const PICKS_ONLY = 'picks';
+/**
+ * Beside a `PICKS_ONLY` mark, the schedule fields (zone, first opening, cadence, window) as they were when that save was
+ * pressed (review R3.3-2). The next save is again a save of only the picks while its fields equal these; a field typed
+ * while the failed save was on its way, which the redraw brings back, then counts as a change. It is no control's key.
+ */
+export const PICKS_FIELDS = '#picks-fields';
+
+/** The library puzzles an order holds: known keys only, each once, in the order given (AC-44). */
+export function orderKeys(value: string): string[] {
+  const out: string[] = [];
+  for (const k of value.split(',')) if (puzzleByKey(k) && !out.includes(k)) out.push(k);
+  return out;
+}
 
 export interface SetupOptions {
   /**
@@ -215,6 +231,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   let unfinished = carry[UNFINISHED] === true || carry[UNFINISHED] === PICKS_ONLY;
   /** The unfinished save changed only the puzzles picked (review R3.2-1). */
   let unfinishedPicks = carry[UNFINISHED] === PICKS_ONLY;
+  /** That save's schedule fields as pressed (review R3.3-2); null without a picks-only mark or from an older record. */
+  let picksFields: string | null = unfinishedPicks && typeof carry[PICKS_FIELDS] === 'string' ? (carry[PICKS_FIELDS] as string) : null;
   const now = ctx.now();
   const library = puzzles.filter((p) => p.kind === 'library');
   const first = puzzles[0];
@@ -237,10 +255,133 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   for (const z of zones.includes(groupZone) ? zones : [groupZone, ...zones]) zone.append(h('option', { value: z, selected: z === groupZone }, z));
   const zoneHint = h('p', { id: 'setup-zone-hint', class: 'hint' });
   const windowHours = h('input', { id: 'setup-window', type: 'number', min: limits.windowHoursMin, max: limits.windowHoursMax, step: 1, value: initial.window, inputmode: 'numeric' });
-  const picks = h('fieldset', { id: 'setup-puzzles' }, h('legend', {}, 'Puzzles from the library, in this order'));
-  for (const p of LIBRARY) {
-    const id = `setup-puzzle-${p.id}`;
-    picks.append(h('div', { class: 'check' }, h('input', { type: 'checkbox', id, value: p.id, checked: initial.keys.includes(p.id) }), h('label', { for: id }, `${p.title} (level ${p.level}): ${p.blurb}`)));
+  // The puzzles picked, in order (AC-44): one hidden control holds the order, so it is carried and compared like every
+  // other field; the list and its buttons are drawn from it.
+  const order = h('input', { id: 'setup-puzzle-order', type: 'hidden', value: initial.keys.join(',') });
+  const orderList = h('ol', { id: 'setup-order', class: 'order-list' });
+  const noPicks = h('p', { id: 'setup-no-picks', class: 'hint', tabindex: -1 }, TEXT.noPicks);
+  const picksStatus = h('p', { id: 'setup-picks-status', role: 'status', 'aria-live': 'polite' });
+  const picks = h('fieldset', { id: 'setup-puzzles' }, h('legend', {}, 'Puzzles in this season, in order'), order, orderList, noPicks, picksStatus);
+  const setOrder = (keys: string[], focus?: { key: string; action: OrderAction }) => {
+    order.value = keys.join(',');
+    drawOrder(focus);
+  };
+  const move = (key: string, by: -1 | 1) => {
+    const keys = orderKeys(order.value);
+    const i = keys.indexOf(key);
+    const j = i + by;
+    if (i < 0 || j < 0 || j >= keys.length) return;
+    [keys[i], keys[j]] = [keys[j], keys[i]];
+    setOrder(keys, { key, action: by < 0 ? 'up' : 'down' });
+    picksStatus.textContent = pickedSentence(puzzleByKey(key)?.title ?? key, j + 1);
+  };
+  const remove = (key: string) => {
+    const keys = orderKeys(order.value);
+    const i = keys.indexOf(key);
+    if (i < 0) return;
+    keys.splice(i, 1);
+    // The focus goes to the next puzzle's row, or the one before, or the list's empty sentence: never to a button, so a
+    // second Enter removes nothing more (review R4.1-2).
+    const neighbour = keys[Math.min(i, keys.length - 1)];
+    setOrder(keys, neighbour ? { key: neighbour, action: 'remove' } : undefined);
+    if (!neighbour) noPicks.focus();
+    picksStatus.textContent = unpickedSentence(puzzleByKey(key)?.title ?? key);
+  };
+  const add = (key: string) => {
+    const keys = orderKeys(order.value);
+    const title = puzzleByKey(key)?.title ?? key;
+    if (keys.includes(key)) return void (picksStatus.textContent = CODE_MESSAGES.puzzle_taken);
+    if (keys.length >= limits.puzzlesPerSeasonMax) return void (picksStatus.textContent = CODE_MESSAGES.too_many_puzzles);
+    setOrder([...keys, key]);
+    picksStatus.textContent = pickedSentence(title, keys.length + 1);
+  };
+  function drawOrder(focus?: { key: string; action: OrderAction }): void {
+    const keys = orderKeys(order.value);
+    orderList.replaceChildren(
+      ...keys.map((key, i) => {
+        const p = puzzleByKey(key) as LibraryPuzzle;
+        // A move button at an end is `aria-disabled`, not `disabled`, so it keeps the focus after the move that took the
+        // puzzle there, and a second Enter there does nothing (review R4.1-2).
+        const button = (action: OrderAction, label: string, atEnd: boolean, onClick: () => void) => {
+          const b = h('button', { type: 'button', id: `order-${action}-${key}`, class: 'small', 'aria-label': `${label}: ${p.title}`, 'aria-disabled': atEnd ? 'true' : null }, label);
+          b.addEventListener('click', () => {
+            if (b.getAttribute('aria-disabled') !== 'true') onClick();
+          });
+          // A held key acts once: Chromium presses a focused button again at every repeat of a held Enter.
+          b.addEventListener('keydown', (e) => {
+            if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+          });
+          return b;
+        };
+        return h(
+          'li',
+          { 'data-key': key },
+          h('span', { class: 'order-title', id: `order-title-${key}`, tabindex: -1 }, `${p.title} (Level ${p.level})`),
+          h(
+            'span',
+            { class: 'order-buttons' },
+            button('up', 'Move up', i === 0, () => move(key, -1)),
+            button('down', 'Move down', i === keys.length - 1, () => move(key, 1)),
+            button('remove', 'Remove', false, () => remove(key)),
+          ),
+        );
+      }),
+    );
+    noPicks.hidden = keys.length > 0;
+    if (!focus) return;
+    // After a move the focus stays on the button pressed, also when it has reached an end; after "Remove" it goes to
+    // the next puzzle's title (review R4.1-2).
+    document.getElementById(focus.action === 'remove' ? `order-title-${focus.key}` : `order-${focus.action}-${focus.key}`)?.focus();
+  }
+  // The library to pick from (AC-43): by level, each puzzle with its level in words, its blurb and concepts, "Add to
+  // the season" and "Try it". "Try it" draws a seed in the page and reads and writes nothing stored.
+  const libraryBox = h('section', { id: 'setup-library', 'aria-labelledby': 'library-heading' }, h('h4', { id: 'library-heading' }, 'The puzzle library'));
+  for (const level of [1, 2, 3] as const) {
+    const list = h('ul', { class: 'library-list' });
+    for (const p of LIBRARY.filter((x) => x.level === level)) {
+      const tryBox = h('div', { id: `try-${p.id}`, class: 'try', hidden: true });
+      const addButton = h('button', { type: 'button', id: `pick-add-${p.id}`, 'aria-label': `Add to the season: ${p.title}` }, 'Add to the season');
+      const tryButton = h('button', { type: 'button', id: `pick-try-${p.id}`, 'aria-label': `Try it: ${p.title}`, 'aria-controls': tryBox.id }, 'Try it');
+      addButton.addEventListener('click', () => add(p.id));
+      tryButton.addEventListener('click', () => showTry(p, tryBox));
+      list.append(
+        h(
+          'li',
+          { class: 'library-item', 'data-key': p.id },
+          h('h6', { id: `pick-title-${p.id}` }, p.title),
+          h('p', { class: 'level' }, `Level ${p.level}`),
+          h('p', {}, p.blurb),
+          h('p', { class: 'hint' }, `Practises: ${p.concepts.join(', ')}.`),
+          h('p', { class: 'library-buttons' }, addButton, ' ', tryButton),
+          tryBox,
+        ),
+      );
+    }
+    libraryBox.append(h('h5', {}, `Level ${level}`), list);
+  }
+  /** "Try it" (AC-43): a fresh seed from crypto.getRandomValues, its input from `generate`, both statements, the answers on request. */
+  function showTry(p: LibraryPuzzle, box: HTMLElement): void {
+    const [seed] = drawSeeds(1, ctx.random);
+    const g = p.generate(seed);
+    const inputId = `try-${p.id}-input`;
+    const answers = h('p', { id: `try-${p.id}-answers`, class: 'try-answers', hidden: true }, ...g.answers.map((ans, i) => h('span', { class: 'try-answer' }, `Stage ${i + 1}: ${ans}`)));
+    const reveal = h('button', { type: 'button', id: `try-${p.id}-reveal`, 'aria-expanded': 'false', 'aria-controls': answers.id }, TEXT.showAnswers);
+    reveal.addEventListener('click', () => {
+      answers.hidden = !answers.hidden;
+      reveal.setAttribute('aria-expanded', String(!answers.hidden));
+      reveal.textContent = answers.hidden ? TEXT.showAnswers : TEXT.hideAnswers;
+    });
+    const input = h('textarea', { id: inputId, class: 'try-input', readonly: true, rows: Math.min(8, g.input.split('\n').length), spellcheck: 'false' });
+    input.value = g.input;
+    box.replaceChildren(
+      h('p', { class: 'hint' }, TEXT.tryIntro),
+      h('label', { for: inputId }, `Example input for ${p.title}`),
+      input,
+      ...p.stages.flatMap((st, i) => [h('p', { class: 'try-stage' }, h('strong', {}, `Stage ${i + 1}`)), ...paragraphs(st.statement)]),
+      reveal,
+      answers,
+    );
+    box.hidden = false;
   }
   const policy = h('fieldset', { id: 'setup-ai', tabindex: -1 }, h('legend', {}, 'AI help in this season'), ...AI_POLICIES.map((p) => radio('setup-ai', p.value, p.label, season.ai_policy === p.value)));
   const note = h('textarea', { id: 'setup-ai-note', maxlength: limits.aiNoteMax, rows: 3 });
@@ -253,7 +394,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
 
   const chosenPolicy = () => (policy.querySelector('input:checked') as HTMLInputElement | null)?.value ?? null;
   const chosenCadence = (): Cadence => ((cadence.querySelector('input:checked') as HTMLInputElement | null)?.value === 'weekly' ? 'weekly' : 'daily');
-  const chosenKeys = () => [...picks.querySelectorAll<HTMLInputElement>('input:checked')].map((i) => i.value);
+  const chosenKeys = () => orderKeys(order.value);
   const label = () => {
     save.textContent = chosenPolicy() ? 'Save season' : 'Save season: choose an AI-use policy first';
   };
@@ -290,6 +431,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     h('label', { for: 'setup-window' }, 'Hours each puzzle stays open'),
     windowHours,
     picks,
+    libraryBox,
     policy,
     h('label', { for: 'setup-ai-note' }, 'A note for players about AI help (optional, up to 300 characters)'),
     note,
@@ -328,7 +470,9 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     const fields = JSON.stringify([tz, firstOpen.value, c, win]);
     // While a save of only the picks is unfinished, the fields carried from it (the first opening as it was before any
     // puzzle was removed) count as unchanged until the organiser changes them (review R3.2-1).
-    const sameFields = fields === JSON.stringify([initial.tz, initial.first, initial.cadence, initial.window]) || (unfinishedPicks && fields === shownFields);
+    // Compared with the fields as that save was pressed (review R3.3-2), not as the redraw shows them, which also holds
+    // what was typed while it ran; a record from before that mark compares with the fields shown, as before.
+    const sameFields = fields === JSON.stringify([initial.tz, initial.first, initial.cadence, initial.window]) || (unfinishedPicks && fields === (picksFields ?? shownFields));
     const changed = unfinished || !sameFields || JSON.stringify(keys) !== JSON.stringify(initial.keys);
     // Only the puzzles picked changed (TR-tps-10): a kept puzzle that has opened keeps its stored times. So also when an
     // earlier save of only the picks is finished (review R3.2-1), unless the organiser has changed a schedule field since.
@@ -365,10 +509,13 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     writePending(ctx, season.id, typed);
     void (async () => {
       try {
-        const plan = planSeason(library, keys);
+        const at = ctx.now();
+        // When only the picks changed, the puzzles that have opened keep their place at the start (review R3.3-1).
+        const ordered = onlyPicks ? openedFirst(keys, library, at) : keys;
+        const plan = planSeason(library, ordered);
         // Where each puzzle goes when only the picks changed (review R3.1-5): opened ones stay, the rest follow them.
         const after = (from: number, n: number) => forwardSlots({ tz, firstOpen: firstOpen.value, cadence: c, windowHours: win }, from, n);
-        const placed = onlyPicks ? placeAfterOpened(plan, library, after, ctx.now()) : null;
+        const placed = onlyPicks ? placeAfterOpened(plan, library, after, at) : null;
         if (onlyPicks && !placed) return void (writePending(ctx, season.id, unfinished ? typed : null), ctx.live(v) && fail(TEXT.noSlotsLeft));
         const slotAt = (position: number) => placed?.get(position) ?? slots[position - 1];
         // Nothing is replaced or removed once a player has an input for it (AC-22): checked before any write.
@@ -383,6 +530,10 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         // The mark goes in just before the first write, so a failure before it leaves no mark (review R2.F1-1).
         if (changed) {
           typed[UNFINISHED] = onlyPicks ? PICKS_ONLY : true;
+          // The fields as pressed go with a picks-only mark (review R3.3-2).
+          picksFields = onlyPicks ? fields : null;
+          if (picksFields !== null) typed[PICKS_FIELDS] = picksFields;
+          else delete typed[PICKS_FIELDS];
           writePending(ctx, season.id, typed);
           started = true;
         }
@@ -419,7 +570,9 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         finished = true;
         unfinished = false;
         unfinishedPicks = false;
+        picksFields = null;
         delete typed[UNFINISHED];
+        delete typed[PICKS_FIELDS];
         writePending(ctx, season.id, null);
         if (!ctx.live(v)) return;
         // AC-22: every library puzzle of the season gets up to max_players inputs.
@@ -427,7 +580,9 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         const now = await a.puzzles([season.id]);
         const made = await topUp(a, now.filter((p) => p.kind === 'library').map((p) => p.id), group.max_players, () => pg === ctx.personGen(), ctx.random);
         // What was typed while the save ran is kept (review R2.F1-2); the fields that were saved show the stored values.
-        if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, made.failed ? `${TEXT.saved} ${TEXT.retryFailed}` : TEXT.saved, { carry: () => typedSince(pressed) });
+        // When the opened puzzles kept their place ahead of the order set (review R3.3-1), the page says so.
+        const said = [TEXT.saved, ...(ordered.join(',') !== keys.join(',') ? [TEXT.openedFirst] : []), ...(made.failed ? [TEXT.retryFailed] : [])].join(' ');
+        if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, said, { carry: () => typedSince(pressed) });
       } catch (err) {
         // Drawn again from the database, with what the organiser typed, so the next save plans from what is stored
         // (review R2.1-1): the form as pressed, the mark of an unfinished schedule (R2.3-1), and what was typed since
@@ -436,6 +591,10 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         unfinished = finished ? false : wasUnfinished || (changed && started);
         unfinishedPicks = unfinished && typed[UNFINISHED] === PICKS_ONLY;
         if (!unfinished) delete typed[UNFINISHED];
+        if (!unfinishedPicks) {
+          picksFields = null;
+          delete typed[PICKS_FIELDS];
+        }
         const sentence = errorSentence(err);
         void showSetup(ctx, v, a, group.id, season.id, sentence, {
           carry: () => ({ ...typed, ...carryForSave() }),
@@ -574,6 +733,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   for (const el of controls) if (Object.prototype.hasOwnProperty.call(carry, keyOf(el))) setState(el, carry[keyOf(el)]);
   /** The schedule fields as drawn, carry included (review R3.2-1). */
   const shownFields = JSON.stringify([zone.value, firstOpen.value, chosenCadence(), Number(windowHours.value)]);
+  drawOrder();
   function dirty(): Carry {
     const out: Carry = {};
     for (const el of controls) if (stateOf(el) !== drawn.get(keyOf(el))) out[keyOf(el)] = stateOf(el);
@@ -587,6 +747,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     const out = dirty();
     if (unfinished || Object.keys(out).some((k) => SCHEDULE.test(k))) for (const el of controls) if (SCHEDULE.test(keyOf(el))) out[keyOf(el)] = stateOf(el);
     if (unfinished) out[UNFINISHED] = unfinishedPicks ? PICKS_ONLY : true;
+    if (unfinishedPicks && picksFields !== null) out[PICKS_FIELDS] = picksFields;
     return out;
   }
   /** The controls whose state changed since `pressed` was taken: what was typed while a save ran (R2.F1-2). */

@@ -24,6 +24,11 @@
 # daily retention clean-up and the admin panel. `functionsDir: netlify/functions` ships two plain files that
 # `npm run build` writes (scripts/build-function.mjs): `purge.mjs`, a Scheduled Function (`@daily`) that calls
 # purge_expired() with the public anon key, and `api.mjs` for /api/health. Neither holds a secret.
+#
+# Milestone 4 (2026-12-16): a page release, no migration (the owner said no to any after 0002). The library: the
+# puzzles Postcard Swaps, Stepping Stones and Vault Clock, the picker by level with "Try it" (drawn in the page, nothing
+# stored), and the order controls ("Move up", "Move down", "Remove") on the season setup page. This edit is what makes
+# the Deploy workflow ship it.
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
 

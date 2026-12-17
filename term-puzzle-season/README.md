@@ -12,9 +12,12 @@ Seasons are opt-in and ungraded, and players must be 13 or older. The app is fre
 
 - Sign in with Google or an emailed code.
 - Make a group: it comes with a two-week warm-up season and its first puzzle, Lantern Row.
-- Set up a season on your own calendar: pick puzzles from the library (Lantern Row, Bakery Queue and Seed Trays),
-  daily or weekly, the first opening in your group's time zone and how long each puzzle stays open. Clock changes
+- Set up a season on your own calendar: pick puzzles from the library of six, two at each of three levels (Lantern
+  Row and Bakery Queue; Seed Trays and Postcard Swaps; Stepping Stones and Vault Clock), put them in the order you
+  want, daily or weekly, the first opening in your group's time zone and how long each puzzle stays open. Clock changes
   are handled. You can change any one puzzle's times by hand afterwards.
+- "Try it" on any library puzzle shows an example input made on the spot, the puzzle's text and, when you ask, its
+  answers, so you can judge whether it suits your group. Nothing is saved.
 - Say whether AI help is allowed in the season; players see it when they join and on every puzzle.
 - Choose how long player data is kept after the last puzzle closes, and start another season in the same group.
 - Give out the join code or the invite link; players join with a nickname, never their email.
@@ -31,7 +34,7 @@ Seasons are opt-in and ungraded, and players must be 13 or older. The app is fre
 - "Export my data" downloads everything the app keeps for you as one file; "Delete my data" deletes it and keeps
   your account.
 
-More is on the way: more puzzles, and puzzles of your own.
+More is on the way: puzzles of your own.
 
 ## What is stored and where
 
