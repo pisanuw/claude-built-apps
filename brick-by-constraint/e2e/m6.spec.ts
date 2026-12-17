@@ -471,6 +471,8 @@ test('R4.1-6: the turning view stops while it is scrolled out of view, and goes 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/#/sample/arch');
   const canvas = page.locator('.turn-canvas');
+  // The frame is on the page before the view's chunk takes it over (turn-frame.ts): Pause is enabled once it has.
+  await expect(page.locator('.turn-pause')).toBeEnabled();
   await canvas.scrollIntoViewIfNeeded();
   const angle = () => canvas.getAttribute('data-angle');
   const a0 = await angle();
