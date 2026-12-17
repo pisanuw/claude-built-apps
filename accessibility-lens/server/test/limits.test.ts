@@ -464,13 +464,12 @@ describe('snippetOf', () => {
       (x: string) => `<p id="r"><!--${x}--></p>`,
       (x: string) => `<p id="r"><script>${x}</script></p>`,
     ]) {
-      const small = doc(page(wrap('\u00a0'.repeat(250_000)))).getElementById('r')!;
-      const large = doc(page(wrap('\u00a0'.repeat(2_000_000)))).getElementById('r')!;
-      const ratio = timeFresh(() => doc(page(wrap('\u00a0'.repeat(2_000_000)))).getElementById('r')!, (el) => snippetOf(el), 1) /
-        timeFresh(() => doc(page(wrap('\u00a0'.repeat(250_000)))).getElementById('r')!, (el) => snippetOf(el), 1);
-      expect(snippetOf(large).length).toBeLessThanOrEqual(160);
-      expect(snippetOf(small).length).toBeLessThanOrEqual(160);
-      expect(ratio).toBeLessThan(24);
+      // A fresh document each run: snippet pieces are kept per node.
+      const make = (n: number) => () => doc(page(wrap('\u00a0'.repeat(n)))).getElementById('r')!;
+      const run = (n: number): number => timeFresh(make(n), (el) => expect(snippetOf(el).length).toBeLessThanOrEqual(160));
+      run(500_000);
+      // Four times the length: about 4 when linear, about 16 when quadratic.
+      expect(run(2_000_000) / run(500_000)).toBeLessThan(10);
     }
   });
 
