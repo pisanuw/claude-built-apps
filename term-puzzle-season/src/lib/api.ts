@@ -6,6 +6,7 @@
  * reading them back: `pool` has no select policy.
  */
 import type { PoolRow } from '../core/pool';
+import type { UploadPoolRow } from '../core/upload';
 
 /** A refusal: `{ ok: false, code }` from a function, or a Data API error mapped to a code (D-8). */
 export interface Refusal {
@@ -61,6 +62,17 @@ export interface NewPuzzle {
   kind: 'library';
   puzzle_key: string;
   title: string;
+  stages: number;
+  open_at: string;
+  close_at: string;
+}
+/** An organiser's own puzzle (AC-46): a statement and its stages, no key; its pool rows hold the input text. */
+export interface NewUploadPuzzle {
+  season_id: string;
+  position: number;
+  kind: 'upload';
+  title: string;
+  statement: string;
   stages: number;
   open_at: string;
   close_at: string;
@@ -152,7 +164,7 @@ export interface Api {
   joinCodeOf(groupId: string): Promise<Answer<{ join_code: string }>>;
   groupProgress(groupId: string): Promise<Answer<{ players: Player[] }>>;
   poolStatus(seasonPuzzleId: string): Promise<Answer<{ total: number; claimed: number; next_idx?: number }>>;
-  insertPool(rows: PoolRow[]): Promise<void>;
+  insertPool(rows: PoolRow[] | UploadPoolRow[]): Promise<void>;
   assignInput(seasonPuzzleId: string): Promise<Answer<Assigned>>;
   recordAnswer(seasonPuzzleId: string, stage: number, answer: string): Promise<Answer<{ correct: boolean; stage?: number }>>;
   mySolves(seasonPuzzleId: string): Promise<number[]>;
@@ -182,6 +194,9 @@ export interface Api {
   adminUsers(): Promise<Answer<{ users: AdminUser[] }>>;
   adminGroups(): Promise<Answer<{ groups: AdminGroup[] }>>;
   puzzlePhase(seasonPuzzleId: string): Promise<Answer<{ phase: Phase }>>;
+  // Milestone 5 (AC-46, AC-49): an organiser's own puzzle, and the statement of one (0001's puzzle_statement).
+  insertUploadPuzzle(row: NewUploadPuzzle): Promise<string>;
+  puzzleStatement(seasonPuzzleId: string): Promise<Answer<{ statement: string | null }>>;
 }
 
 export const GROUP_COLS = 'id,user_id,name,tz,max_players,retention_days,purged_at,created_at';
@@ -208,12 +223,15 @@ export function codeOfError(e: PgError | null | undefined): string {
   const message = e?.message ?? '';
   for (const code of ['too_many_seasons', 'too_many_puzzles', 'too_many_inputs', 'puzzle_in_use', 'bad_times', 'too_many_uploads', 'too_much_upload', 'pool_kind_mismatch']) if (message.startsWith(code)) return code;
   if (e?.code === '23505' && /puzzle_key_key/.test(message)) return 'puzzle_taken';
+  // The same input text twice in one puzzle (AC-48): 0001's unique key on the input's hash.
+  if (e?.code === '23505' && /pool_input_hash_key/.test(message)) return 'input_taken';
   if (e?.code === '23514') {
     const checks: [RegExp, string][] = [
       [/times_check/, 'bad_times'],
       [/seasons_name_check/, 'bad_season_name'],
       [/groups_name_check/, 'bad_name'],
       [/season_puzzles_title_check/, 'bad_title'],
+      [/season_puzzles_statement_check/, 'bad_statement'],
       [/ai_note_check/, 'bad_note'],
       [/retention_days_check/, 'bad_retention'],
       [/max_players_check/, 'bad_max_players'],
@@ -318,7 +336,7 @@ export class SupabaseApi implements Api {
     return this.call<{ total: number; claimed: number; next_idx?: number }>('pool_status', { season_puzzle_id: seasonPuzzleId });
   }
 
-  async insertPool(rows: PoolRow[]): Promise<void> {
+  async insertPool(rows: PoolRow[] | UploadPoolRow[]): Promise<void> {
     const { error } = await this.client.from('pool').insert(rows);
     if (error) throw new ApiError(codeOfError(error), error.message ?? 'error');
   }
@@ -433,5 +451,16 @@ export class SupabaseApi implements Api {
 
   puzzlePhase(seasonPuzzleId: string) {
     return this.call<{ phase: Phase }>('puzzle_phase', { season_puzzle_id: seasonPuzzleId });
+  }
+
+  async insertUploadPuzzle(row: NewUploadPuzzle): Promise<string> {
+    // Read back by `id` only: `statement` is granted to no role for select.
+    const [made] = await this.rows<{ id: string }>(this.client.from('season_puzzles').insert([row]).select('id'));
+    if (!made) throw new ApiError('not_allowed', 'no puzzle made');
+    return made.id;
+  }
+
+  puzzleStatement(seasonPuzzleId: string) {
+    return this.call<{ statement: string | null }>('puzzle_statement', { season_puzzle_id: seasonPuzzleId });
   }
 }
