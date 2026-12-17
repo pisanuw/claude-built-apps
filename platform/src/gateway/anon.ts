@@ -36,3 +36,19 @@ export async function appKeyMatches(provided: string | null | undefined, expecte
   if (typeof provided !== 'string' || provided.trim().length < MIN_KEY_CHARS || !isSha256Hex(expectedHex)) return false;
   return sameString(await sha256Hex(provided.trim()), expectedHex);
 }
+
+/**
+ * App-key-only apps (shared/0018, `platform.llm_apps.app_key_only`): the
+ * gateway answers such an app only for calls that carried the app's own valid
+ * key, so a signed-in account cannot spend the app's free allowance directly.
+ * `keyChecked` is true only after appKeyMatches() accepted the key. Anything
+ * but a literal true in the column (a missing column before 0018, null) is off.
+ */
+export function refusesWithoutAppKey(app: { app_key_only?: unknown } | null | undefined, keyChecked: boolean): boolean {
+  return app?.app_key_only === true && !keyChecked;
+}
+
+/** The 403 body for a call refused by refusesWithoutAppKey(). */
+export function appKeyOnlyError(slug: string): { error: 'app'; message: string } {
+  return { error: 'app', message: `App "${slug}" answers only its own server: calls without the app key are refused.` };
+}

@@ -570,6 +570,21 @@ model wherever deterministic code does the job.
   4. writes one `llm_usage` row (tokens, cost from the pricing table below,
      ok/error) and returns the Messages API response unchanged, or with
      `stream: true` passes the events on (below).
+- **App-key mode, for visitors who are not signed in** (owner, 15 Nov:
+  "1a"; `shared/0013_llm_app_anon.sql`). An app's own server sends
+  `x-hintwise-app-key: <secret>` with the public anon key as the bearer; when
+  the secret's sha256 matches the app's `platform.llm_app_anon` row (admin
+  command `anon-setup <slug> --key-sha256=<hex>`), the call runs as the
+  row's stand-in user, so every cap counts all such visitors as one person.
+  Browsers cannot send the header.
+  - **App key only** (owner, 14 Dec: "14dec06:46 yes all";
+    `shared/0018_llm_app_key_only.sql`). `llm_apps.app_key_only`, default
+    false. When true, the gateway refuses with 403 `app` every call for the
+    app that does not carry the app's own valid key, `check` included, so a
+    signed-in account cannot spend the visitors' shared allowance directly; a
+    wrong key is still 401. Set with `anon-setup ... --app-key-only` or SQL.
+    Order to ship: `apply-shared`, then `deploy-gateway`, then the ops file.
+    Let Me Claude That: `ops/letmeclaudethat-app-key-only.sql`.
 - **Thinking and effort** (Claude API documentation, checked 18 Nov).
   - All three models run adaptive thinking when a request has no `thinking`
     field. So a reply can begin with a `thinking` block (its text is empty
