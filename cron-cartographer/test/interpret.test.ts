@@ -87,4 +87,103 @@ describe('interpretInput', () => {
     expect(badRRule.ok).toBe(false);
     if (!badRRule.ok) expect(badRRule.error).toMatch(/RRULE/);
   });
+
+  describe('GitHub Actions schedules', () => {
+    const snippet = (entries: string): string => `on:\n  schedule:\n${entries}`;
+
+    it('runs a schedule with no timezone key in UTC', () => {
+      const r = interpretInput(snippet("    - cron: '30 5 * * 1-5'"));
+      expect(r.ok && r.scheduleZone).toBe('UTC');
+      if (r.ok) expect(r.notes.join(' ')).toMatch(/No timezone key, so GitHub Actions runs this schedule in UTC/);
+    });
+
+    it("honours the entry's timezone key, with a note on daylight saving time", () => {
+      const r = interpretInput(snippet("    - cron: '30 5 * * 1-5'\n      timezone: \"America/New_York\""));
+      expect(r.ok).toBe(true);
+      if (r.ok) {
+        expect(r.kind).toBe('github-actions');
+        expect(r.scheduleZone).toBe('America/New_York');
+        expect(r.notes.join(' ')).toMatch(/runs this schedule in America\/New_York, from its timezone key, with daylight saving time/);
+        expect(r.notes.join(' ')).not.toMatch(/always run in UTC/);
+      }
+      const tokyo = interpretInput(snippet("    - cron: '0 9 * * *'\n      timezone: Asia/Tokyo"));
+      expect(tokyo.ok && tokyo.scheduleZone).toBe('Asia/Tokyo');
+      if (tokyo.ok) expect(tokyo.notes.join(' ')).not.toMatch(/daylight/);
+    });
+
+    it('refuses a timezone that is not an IANA name', () => {
+      const r = interpretInput(snippet("    - cron: '0 9 * * *'\n      timezone: Mars/Olympus_Mons"));
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.error).toMatch(/Mars\/Olympus_Mons/);
+        expect(r.hint).toMatch(/IANA/);
+      }
+    });
+
+    it('warns that GitHub does not accept @ shortcuts', () => {
+      const r = interpretInput(snippet('    - cron: "@daily"'));
+      expect(r.ok).toBe(true);
+      if (r.ok) {
+        expect(r.cron).toBe('0 0 * * *');
+        expect(r.notes.join(' ')).toMatch(/GitHub Actions does not accept "@daily".*"0 0 \* \* \*"/);
+      }
+      const bad = interpretInput(snippet('    - cron: "@reboot"'));
+      expect(bad.ok).toBe(false);
+    });
+
+    it('warns about schedules more often than every 5 minutes, and only those', () => {
+      const every = interpretInput(snippet('    - cron: "* * * * *"'));
+      expect(every.ok).toBe(true);
+      if (every.ok) expect(every.notes.join(' ')).toMatch(/at most once every 5 minutes.*every minute/);
+      const three = interpretInput(snippet('    - cron: "*/3 * * * *"'));
+      if (three.ok) expect(three.notes.join(' ')).toMatch(/every 3 minutes/);
+      const five = interpretInput(snippet('    - cron: "*/5 * * * *"'));
+      expect(five.ok).toBe(true);
+      if (five.ok) expect(five.notes.join(' ')).not.toMatch(/at most once/);
+      // A plain cron line is not a GitHub snippet: no GitHub warnings.
+      const plain = interpretInput('* * * * *');
+      expect(plain.ok && plain.notes).toEqual([]);
+      expect(plain.ok && plain.scheduleZone).toBeNull();
+      const plainDaily = interpretInput('@daily');
+      expect(plainDaily.ok && plainDaily.notes).toEqual([]);
+    });
+
+    it('checks every entry, naming the one at fault', () => {
+      const r = interpretInput(snippet('    - cron: "0 6 * * *"\n    - cron: "@hourly"\n    - cron: "nonsense"'));
+      expect(r.ok).toBe(true);
+      if (r.ok) {
+        expect(r.cron).toBe('0 6 * * *');
+        expect(r.notes.join(' ')).toMatch(/"@hourly" \(entry 2\)/);
+        expect(r.notes.join(' ')).toMatch(/3 cron entries/);
+      }
+    });
+
+    it('reports an unparseable first entry', () => {
+      const r = interpretInput(snippet('    - cron: "61 * * * *"'));
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.hint).toMatch(/five-field/);
+    });
+  });
+
+  it('turns "every other tuesday" into an every-2-weeks RRULE and says why', () => {
+    const r = interpretInput('every other tuesday at 3pm');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.cron).toBeNull();
+      expect(r.schedule.source).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=TU;BYHOUR=15;BYMINUTE=0');
+      expect(r.notes.join(' ')).toMatch(/cron cannot express "every other Tuesday"/);
+      const out = expandSchedule(r.schedule, {
+        scheduleZone: 'UTC',
+        displayZone: 'UTC',
+        horizonDays: 42,
+        startMs: Date.UTC(2026, 11, 7), // Monday 7 December 2026
+      });
+      expect(out.days.filter((d) => d.count > 0).map((d) => d.date)).toEqual(['2026-12-08', '2026-12-22', '2027-01-05']);
+    }
+  });
+
+  it('turns "at noon on the 1st and 15th" into day-of-month 1,15', () => {
+    const r = interpretInput('at noon on the 1st and 15th');
+    expect(r.ok && r.cron).toBe('0 12 1,15 * *');
+  });
 });
