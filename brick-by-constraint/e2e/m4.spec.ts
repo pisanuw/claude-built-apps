@@ -328,6 +328,8 @@ test.describe('AC-80: the turning 3D view (since CR-4 above the tabs, so no step
     await pickSample(page, 'Arch');
     const canvas = page.locator('.turn-canvas');
     await expect(canvas).toBeVisible();
+    // The frame is on the page before the view's chunk takes it over (turn-frame.ts): Pause is enabled once it has.
+    await expect(page.locator('.turn-pause')).toBeEnabled();
     // It turns while it is on the screen (R4.1-6: scrolled out of view it stops).
     await canvas.scrollIntoViewIfNeeded();
     const first = await angle(page);
@@ -366,8 +368,9 @@ test.describe('AC-80: the turning 3D view (since CR-4 above the tabs, so no step
     await page.goto('/');
     await pickSample(page, 'Arch');
     await expect(page.locator('.turn-pause')).toHaveText('Turn');
+    // The frame shows "Turn" before the view's chunk arrives and sets the angle (turn-frame.ts): wait for the angle.
+    await expect(page.locator('.turn-canvas')).toHaveAttribute('data-angle', '0');
     const first = await angle(page);
-    expect(first).toBe('0');
     await page.waitForTimeout(3000);
     expect(await angle(page)).toBe(first);
   });
@@ -380,6 +383,8 @@ test.describe('AC-80: the turning 3D view (since CR-4 above the tabs, so no step
       await page.goto('/');
       await pickSample(page, 'Arch');
       const canvas = page.locator('.turn-canvas');
+      // The drag must reach the view, not the frame before its chunk arrives (turn-frame.ts).
+      await expect(page.locator('.turn-pause')).toBeEnabled();
       await canvas.scrollIntoViewIfNeeded();
       const box = (await canvas.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(375);
