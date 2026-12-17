@@ -14,7 +14,6 @@
  * - NAME_MAX: names and label texts are cut to this many characters. Every
  *   check on a name only asks whether it is empty or one of a few generic
  *   phrases, so cutting a long name never changes a finding.
- * - MAX_REF_IDS: at most this many ids of an aria-labelledby are read.
  * - ID_MAX: an id or class quoted in a finding is cut to this many characters.
  *
  * A page past the first three limits is read up to the element where it
@@ -26,7 +25,6 @@ export const MAX_DEPTH = 512;
 export const MAX_ELEMENTS = 60_000;
 export const MAX_DEPTH_SUM = 1_500_000;
 export const NAME_MAX = 500;
-export const MAX_REF_IDS = 16;
 export const ID_MAX = 200;
 
 /** Cut a string to `max` characters, ending with an ellipsis when it was cut. */
@@ -61,31 +59,56 @@ type P5Node = DefaultTreeAdapterMap['node'];
 type P5Map = DefaultTreeAdapterMap;
 
 /** Thrown inside the parser to stop it at the first element past a limit. */
-class LimitReached {
+export class LimitReached {
   constructor(
     readonly reason: CutReason,
     readonly offset: number,
   ) {}
 }
 
+/** Where an element starts in the source, if the parser recorded it. */
+function startOf(node: P5Node): number | undefined {
+  return 'sourceCodeLocation' in node ? (node.sourceCodeLocation?.startOffset ?? undefined) : undefined;
+}
+
+/** A node's children, with a template's content read as its children (as jsdom builds them). */
+function childrenOf(node: P5Node): P5Node[] {
+  if ('content' in node && node.content) return node.content.childNodes;
+  return 'childNodes' in node ? node.childNodes : [];
+}
+
 /**
  * Parse with parse5 (the parser jsdom uses, with jsdom's settings) and stop
  * at the first element that crosses a limit. Returns null when the whole
  * page is within the limits.
+ *
+ * Two checks. While parsing, the parser's own stack of open elements bounds
+ * the depth (an element is placed one level below the innermost open element),
+ * and each element is counted once, even when the parser moves it later: this
+ * stops the parse early, before the parser's own work grows. The stack does
+ * not always match the finished tree, so the tree is then measured exactly,
+ * the way jsdom will build it.
  */
-function findLimit(html: string, limits: PageLimits): LimitReached | null {
-  const depths = new WeakMap<P5Node, number>();
+export function findLimit(
+  html: string,
+  limits: PageLimits,
+  { checks = 'both' }: { checks?: 'both' | 'early' | 'tree' } = {},
+): LimitReached | null {
+  const counted = new WeakSet<P5Node>();
+  let open = 0;
   let elements = 0;
   let depthSum = 0;
   // Elements the parser makes up (an implied <body>) have no location; the
   // last known start offset stands in for them.
   let lastOffset = 0;
+  const offsetOf = (node: P5Node): number => (lastOffset = startOf(node) ?? lastOffset);
 
-  const place = (parent: P5Node, child: P5Node): void => {
-    if (!('tagName' in child)) return;
-    const depth = (depths.get(parent) ?? 0) + 1;
-    depths.set(child, depth);
-    lastOffset = child.sourceCodeLocation?.startOffset ?? lastOffset;
+  const early = checks !== 'tree';
+  const place = (child: P5Node): void => {
+    if (!early || !('tagName' in child) || counted.has(child)) return;
+    counted.add(child);
+    const depth = open + 1;
+    offsetOf(child);
     elements++;
     depthSum += depth;
     if (depth > limits.maxDepth) throw new LimitReached('depth', lastOffset);
@@ -97,39 +120,78 @@ function findLimit(html: string, limits: PageLimits): LimitReached | null {
   const adapter: TreeAdapter<P5Map> = {
     ...defaultTreeAdapter,
     appendChild(parent, child) {
-      place(parent, child);
+      place(child);
       defaultTreeAdapter.appendChild(parent, child);
     },
     insertBefore(parent, child, reference) {
-      place(parent, child);
+      place(child);
       defaultTreeAdapter.insertBefore(parent, child, reference);
     },
-    setTemplateContent(template, content) {
-      // A template's content is read as its children, as jsdom builds them.
-      depths.set(content, depths.get(template) ?? 0);
-      defaultTreeAdapter.setTemplateContent(template, content);
+    onItemPush(element) {
+      open++;
+      if (early && open > limits.maxDepth) throw new LimitReached('depth', offsetOf(element));
+    },
+    onItemPop() {
+      open--;
     },
   };
 
+  let doc: P5Map['document'];
   try {
-    parse(html, { scriptingEnabled: false, sourceCodeLocationInfo: true, treeAdapter: adapter });
-    return null;
+    doc = parse(html, { scriptingEnabled: false, sourceCodeLocationInfo: true, treeAdapter: adapter });
   } catch (err) {
     if (err instanceof LimitReached) return err;
     throw err;
   }
+  // checks: 'early' or 'tree' runs one check alone (tests).
+  return checks === 'early' ? null : measureTree(doc, limits);
+}
+
+/**
+ * Walk the finished tree in document order with its true depths, and return
+ * the first element past a limit. The cut goes before that element's start
+ * tag (or, for an element the parser made up, the last start seen); the
+ * caller checks the cut again, since the parser can move content.
+ */
+function measureTree(doc: P5Map['document'], limits: PageLimits): LimitReached | null {
+  let elements = 0;
+  let depthSum = 0;
+  let latest = 0;
+  const stack: Array<[P5Node, number]> = [];
+  const pushChildren = (node: P5Node, depth: number): void => {
+    const children = childrenOf(node);
+    for (let i = children.length - 1; i >= 0; i--) stack.push([children[i], depth]);
+  };
+  pushChildren(doc, 1);
+  while (stack.length) {
+    const [node, depth] = stack.pop()!;
+    if (!('tagName' in node)) continue;
+    const start = startOf(node);
+    if (start !== undefined) latest = start;
+    elements++;
+    depthSum += depth;
+    const reason: CutReason | null =
+      depth > limits.maxDepth
+        ? 'depth'
+        : elements > limits.maxElements || depthSum > limits.maxDepthSum
+          ? 'size'
+          : null;
+    if (reason) return new LimitReached(reason, start ?? latest);
+    pushChildren(node, depth + 1);
+  }
+  return null;
 }
 
 /**
  * Apply the page limits before the page becomes a DOM.
  *
- * Building a deeply nested page costs time quadratic in its depth before any
- * rule runs (8,000 nested divs: 13 s in jsdom; 350,000 never finished). So
- * the page is first read with parse5 alone, which stops at the first element
- * past a limit, while the work is still small. A page within the limits is
- * used unchanged, so it gives exactly the findings it gave before. A page
- * past one is cut just before that element's start tag; the cut is checked
- * again, since the parser can make up elements from earlier tags.
+ * The parser and jsdom both spend time on each element in proportion to its
+ * depth, so the page is first read with parse5 alone, which stops at the
+ * first element past a limit, while the work is still small. A page within
+ * the limits is used unchanged, so it gives exactly the findings it gave
+ * before. A page past one is cut just before that element's start tag; the
+ * cut is checked again, since the parser can make up elements from earlier
+ * tags.
  */
 export function cutPage(html: string, limits: PageLimits = PAGE_LIMITS): PageCut {
   let text = html;
@@ -151,5 +213,5 @@ export function cutNote(pageCut: PageCut, limits: PageLimits = PAGE_LIMITS): str
       ? `it nests elements more than ${limits.maxDepth} levels deep`
       : `it is larger than one scan reads (${limits.maxElements.toLocaleString('en-US')} elements, or their nesting depths adding up to ${limits.maxDepthSum.toLocaleString('en-US')})`;
   const share = Math.floor((100 * pageCut.html.length) / Math.max(1, pageCut.total));
-  return `Only part of this page was checked: ${why}, so the scan read the first ${share}% of its HTML and left out the rest. Problems in the part left out are not in this report, so a good score here does not mean the page passes.`;
+  return `Only part of this page was checked: ${why}, so the scan read the first ${share}% of its HTML and left out the rest. Problems in the part left out are not in this report, so a good score here does not mean the page passes. A finding about the last elements read, or about a label or id that sits in the part left out, may be caused by the cut.`;
 }

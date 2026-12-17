@@ -28,9 +28,8 @@ const LANDMARK_ROLES: Record<string, string> = {
   section: 'region',
 };
 
-// Children are read with firstChild/nextSibling: in jsdom, Array.from on a
-// live collection looks up named items for every index, which made a page of
-// many siblings take time quadratic in their number.
+// Children are read with firstElementChild/nextElementSibling: one step per
+// child.
 function walk(el: Element, doc: Document, out: ReadingOrderNode[]): void {
   for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
     visit(child, doc, out);

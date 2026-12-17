@@ -1,6 +1,6 @@
 # Accessibility Lens
 
-**Live:** [accessibility-lens.hintwise.org](https://accessibility-lens.hintwise.org) | TypeScript monorepo | 210 tests | MIT
+**Live:** [accessibility-lens.hintwise.org](https://accessibility-lens.hintwise.org) | TypeScript monorepo | 225 tests | MIT
 
 ![Scanning the W3C's deliberately inaccessible demo page gives a score of 0, then the profile tabs show that page as a screen reader's linear stream, and the low-vision and color-blindness demonstrations: blurred sample text and a deuteranopia filter on sample status colors](demo.gif)
 
@@ -163,7 +163,7 @@ npm test            # Vitest, both workspaces
 npm run coverage    # with coverage thresholds enforced
 ```
 
-Current state: **210 tests passing** (server 179, client 31). Server coverage ~98%
+Current state: **225 tests passing** (server 194, client 31). Server coverage ~98%
 (threshold 85%), client ~96% (threshold 70%). CI runs lint, typecheck, coverage, and build on every push
 via the repo-root [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
@@ -177,17 +177,24 @@ and a manual screen-reader walkthrough, not a replacement. The full reasoning is
 
 ## Limits
 
-The scan bounds its work so the time a page takes grows with its size. It reads a
-page up to 60,000 elements, 512 levels of nesting (where Chromium's own parser stops
-nesting), or until the nesting depths of its elements add up to 1,500,000, whichever
-comes first; the public pages we measured were far inside all three. When a page
-goes past one, the report says that only part of it was checked, so a cut page is
-never shown as a clean pass. Names are cut to 500 characters and ids quoted in a
-finding to 200. The server also limits requests per address: 30 scans a minute,
-enough for a person or a class sharing one network, after which it answers 429 with
-a short message and a Retry-After header. On Netlify the counts live in each warm
-function instance, so the limit is best effort, not a guarantee
-([`ASSUMPTIONS.md`](./ASSUMPTIONS.md), Security).
+The scan reads a page up to 60,000 elements, 512 levels of nesting (where Chromium's
+own parser stops nesting), or until the nesting depths of its elements add up to
+1,500,000, whichever comes first; the public pages we measured were far inside all
+three. These limits bound the size of the work; they do not guarantee a time, since
+the HTML parser and the DOM library can still be slow on some pages within them. A
+deadline for the whole scan is a possible later change. When a page goes past a
+limit, the report says that only part of it was checked, so a cut page is never
+shown as a clean pass, and that a finding near the cut may be caused by the cut.
+Names are cut to 500 characters and ids quoted in a finding to 200.
+
+The server also limits requests per address: 30 scans a minute, enough for a person
+or a class sharing one network, after which it answers 429 with a short message and
+a Retry-After header. An IPv6 address counts by its /64. On Netlify the address is
+the one Netlify itself puts in the `x-nf-client-connection-ip` header, and the limit
+rests on Netlify replacing any value a visitor sends there; the counts live in each
+warm function instance, so the limit is best effort, not a guarantee. The standalone
+server (Render, Docker) counts the connection's address, so behind a proxy it counts
+all visitors as one address ([`ASSUMPTIONS.md`](./ASSUMPTIONS.md), Security).
 
 ## Roadmap: natural extensions
 

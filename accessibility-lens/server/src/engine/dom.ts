@@ -2,7 +2,7 @@
  * Small DOM helpers shared across rules. Pure functions over DOM nodes.
  */
 import { lastValue } from './color.js';
-import { cut, ID_MAX, MAX_REF_IDS, NAME_MAX } from './limits.js';
+import { cut, ID_MAX, NAME_MAX } from './limits.js';
 
 const SNIPPET_MAX = 160;
 
@@ -29,25 +29,22 @@ const SNIPPET_KEEP = SNIPPET_MAX + 8;
 /**
  * A value with runs of plain whitespace made one space, cut after
  * SNIPPET_KEEP non-space characters, and how many non-space characters it
- * kept. Read in slices, so a long value costs one pass.
+ * kept. A no-break space counts as non-space (the serializer writes it as
+ * `&nbsp;`). Read in slices, each looked at once, so a long value costs one
+ * pass.
  */
 function snippetPiece(value: string): { text: string; solid: number } {
   let text = '';
   let solid = 0;
   for (let i = 0; i < value.length && solid < SNIPPET_KEEP; i += 1024) {
-    text = (text + value.slice(i, i + 1024)).replace(PLAIN_SPACE_RUN, ' ');
-    solid = text.replace(/\s+/g, '').length;
-  }
-  if (solid > SNIPPET_KEEP) {
-    // Trim back to exactly SNIPPET_KEEP non-space characters.
-    let seen = 0;
+    let part = value.slice(i, i + 1024).replace(PLAIN_SPACE_RUN, ' ');
+    if (part.startsWith(' ') && text.endsWith(' ')) part = part.slice(1);
     let end = 0;
-    while (end < text.length && seen < SNIPPET_KEEP) {
-      if (!/\s/.test(text[end])) seen++;
+    while (end < part.length && solid < SNIPPET_KEEP) {
+      if (part[end] !== ' ') solid++;
       end++;
     }
-    text = text.slice(0, end);
-    solid = seen;
+    text += part.slice(0, end);
   }
   return { text, solid };
 }
@@ -250,19 +247,19 @@ function imageName(el: Element, doc: Document): string {
 
 /**
  * Text of the elements an aria-labelledby attribute points at, collapsed and
- * cut to NAME_MAX. At most MAX_REF_IDS ids are read, and each element's text
- * is worked out once (shortText), so repeating an id costs nothing more.
+ * cut to NAME_MAX. Each element's text is worked out once (shortText), so a
+ * repeated id costs nothing more, and reading stops once the name is full.
  */
 function referencedText(el: Element, doc: Document): string {
   const labelledBy = el.getAttribute('aria-labelledby');
   if (!labelledBy) return '';
-  const ids = labelledBy.split(/\s+/, MAX_REF_IDS + 1).slice(0, MAX_REF_IDS);
   let text = '';
-  ids.forEach((id, i) => {
-    const target = id ? doc.getElementById(id) : null;
-    if (i > 0) text = append(text, ' ');
+  for (const [id] of labelledBy.matchAll(/\S+/g)) {
+    if (text.length >= NAME_KEEP) break;
+    const target = doc.getElementById(id);
+    text = append(text, ' ');
     if (target) text = append(text, shortText(target));
-  });
+  }
   return finishName(text);
 }
 

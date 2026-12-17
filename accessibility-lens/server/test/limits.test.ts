@@ -16,9 +16,9 @@ import {
   cut,
   cutNote,
   cutPage,
+  findLimit,
   ID_MAX,
   MAX_DEPTH,
-  MAX_REF_IDS,
   NAME_MAX,
   PAGE_LIMITS,
   type PageLimits,
@@ -35,6 +35,28 @@ const page = (body: string): string =>
 const nest = (open: string, close: string, n: number, inner = ''): string =>
   open.repeat(n) + inner + close.repeat(n);
 const doc = (html: string): Document => new JSDOM(html).window.document;
+
+/** Elements, deepest level and depth sum of the tree jsdom builds (template content inside its template). */
+function treeSize(html: string): { elements: number; maxDepth: number; depthSum: number } {
+  const d = doc(html);
+  let elements = 0;
+  let maxDepth = 0;
+  let depthSum = 0;
+  const stack: Array<[Node, number]> = [[d, 0]];
+  while (stack.length) {
+    const [node, depth] = stack.pop()!;
+    if (node.nodeType === 1) {
+      elements++;
+      depthSum += depth;
+      maxDepth = Math.max(maxDepth, depth);
+    }
+    const childDepth = node.nodeType === 1 ? depth + 1 : 1;
+    for (let c = node.firstChild; c; c = c.nextSibling) stack.push([c, childDepth]);
+    const content = node.nodeType === 1 ? (node as HTMLTemplateElement).content : undefined;
+    if (content) for (let c = content.firstChild; c; c = c.nextSibling) stack.push([c, childDepth]);
+  }
+  return { elements, maxDepth, depthSum };
+}
 
 /** Median of a few runs, in milliseconds. */
 function time(fn: () => void, runs = 3): number {
@@ -87,21 +109,39 @@ describe('depth limit', () => {
     expect(report.issues.filter((i) => i.ruleId === 'contrast')).toHaveLength(under);
   });
 
-  it('a link around nesting past the limit no longer ends in an error', () => {
+  it('a link around a cut page still reads as a link', () => {
     const report = analyzeHtml(page(`<a href="/x">${nest('<span>', '</span>', 6000, 'x')}</a>`), 'u', T);
     expect(report.cut).not.toBeNull();
     expect(report.readingOrder[0].role).toBe('link');
   });
 
-  it('time does not grow with how far past the limit a page goes', () => {
+  it('two pages past the limit by different amounts take about the same time', () => {
     const small = page(nest('<div>', '</div>', 2000, 'x'));
     const large = page(nest('<div>', '</div>', 16000, 'x'));
     analyzeHtml(small, 'u', T);
     const ratio = time(() => analyzeHtml(large, 'u', T)) / time(() => analyzeHtml(small, 'u', T));
-    // Both are cut at the same element. With no limit, eight times the depth
-    // costs about 64 times as much.
     expect(ratio).toBeLessThan(4);
   });
+
+  // The depth comes from the parser's own stack, so markup the parser
+  // rearranges is measured as it is built (RSC.1-1).
+  for (const [name, unit] of [
+    ['misnested formatting around blocks', '<b><s><div></b>'],
+    ['unclosed templates', '<template>'],
+    ['templates holding blocks', `<template>${'<div>'.repeat(40)}`],
+    ['forms closed inside blocks', '<form><div></form>'],
+  ] as const) {
+    it(`cuts ${name} at the depth limit, in about the same time at two sizes`, () => {
+      const small = page(unit.repeat(1200));
+      const large = page(unit.repeat(4800));
+      for (const html of [small, large]) {
+        const report = analyzeHtml(html, 'u', T);
+        expect(report.cut).toMatch(/more than 512 levels deep/);
+      }
+      const ratio = time(() => analyzeHtml(large, 'u', T)) / time(() => analyzeHtml(small, 'u', T));
+      expect(ratio).toBeLessThan(4);
+    });
+  }
 });
 
 describe('element limits', () => {
@@ -123,6 +163,17 @@ describe('element limits', () => {
     expect(report.cut).toMatch(/read the first \d+% of its HTML/);
   });
 
+  it('says a finding near the cut may be caused by the cut (RSC.1-4)', () => {
+    // html, head, title, body, a: 5 elements; the span holding the text is cut.
+    const html = page('<a href="/x"><span>Home</span></a>');
+    const report = analyzeHtml(html, 'u', T, { limits: { maxDepth: MAX_DEPTH, maxElements: 5, maxDepthSum: 1e9 } });
+    expect(report.issues.some((i) => i.ruleId === 'link-text')).toBe(true);
+    expect(report.cut).toMatch(
+      /A finding about the last elements read, or about a label or id that sits in the part left out, may be caused by the cut\.$/,
+    );
+    expect(analyzeHtml(html, 'u', T).issues.some((i) => i.ruleId === 'link-text')).toBe(false);
+  });
+
   it('the depth sum limit cuts a wide page deep down', () => {
     const limits: PageLimits = { maxDepth: MAX_DEPTH, maxElements: 1e9, maxDepthSum: 5000 };
     const html = page(nest('<div>', '</div>', 100, '<span>x</span>'.repeat(200)));
@@ -132,7 +183,7 @@ describe('element limits', () => {
     expect(whole.cut).toBeNull();
   });
 
-  it('time does not grow with how far past the element limit a page goes', () => {
+  it('two pages past the element limit by different amounts take about the same time', () => {
     const limits: PageLimits = { maxDepth: MAX_DEPTH, maxElements: 2000, maxDepthSum: 1e9 };
     const small = page('<p><a href="/a">Read the docs</a></p>'.repeat(4000));
     const large = page('<p><a href="/a">Read the docs</a></p>'.repeat(32000));
@@ -162,9 +213,80 @@ describe('cutPage', () => {
   });
 
   it('counts template content as nested in its template', () => {
+    // html 1, body 2, template 3, then the divs: 23 levels in all.
     const html = page(`<template>${nest('<div>', '</div>', 20, 'x')}</template>`);
-    expect(cutPage(html, { maxDepth: 10, maxElements: 1e9, maxDepthSum: 1e9 }).reason).toBe('depth');
-    expect(cutPage(html, { maxDepth: 30, maxElements: 1e9, maxDepthSum: 1e9 }).reason).toBeNull();
+    const at = (maxDepth: number) => cutPage(html, { maxDepth, maxElements: 1e9, maxDepthSum: 1e9 }).reason;
+    expect(at(22)).toBe('depth');
+    expect(at(23)).toBeNull();
+    // Content after a template is not counted inside it.
+    const two = page(`<template>${'<div>'.repeat(9)}</template><template>${'<div>'.repeat(9)}</template>`);
+    expect(cutPage(two, { maxDepth: 12, maxElements: 1e9, maxDepthSum: 1e9 }).reason).toBeNull();
+    expect(cutPage(two, { maxDepth: 11, maxElements: 1e9, maxDepthSum: 1e9 }).reason).toBe('depth');
+    // Each check alone sees the template's content.
+    for (const checks of ['early', 'tree'] as const) {
+      expect(findLimit(html, { maxDepth: 22, maxElements: 1e9, maxDepthSum: 1e9 }, { checks })?.reason).toBe('depth');
+      expect(findLimit(html, { maxDepth: 23, maxElements: 1e9, maxDepthSum: 1e9 }, { checks })).toBeNull();
+    }
+  });
+
+  it('the depth sum limit holds at exactly the limit', () => {
+    // html 1, head 2, title 3, body 2: 8; three divs in the body: 3 each.
+    const html = page('<div></div><div></div><div></div>');
+    const at = (maxDepthSum: number) => cutPage(html, { maxDepth: 100, maxElements: 1e9, maxDepthSum }).reason;
+    expect(at(17)).toBeNull();
+    expect(at(16)).toBe('size');
+    // The early check alone, at the same boundary.
+    const early = (maxDepthSum: number) =>
+      findLimit(html, { maxDepth: 100, maxElements: 1e9, maxDepthSum }, { checks: 'early' })?.reason ?? null;
+    expect(early(17)).toBeNull();
+    expect(early(16)).toBe('size');
+  });
+
+  it('the early check counts elements the parser moves in front of a table', () => {
+    // Text-level elements between table rows are placed before the table.
+    const html = page(`<table><tr><td>x</td></tr>${'<i>y</i>'.repeat(50)}<tr><td>z</td></tr></table>`);
+    const limits = { maxDepth: 100, maxElements: 30, maxDepthSum: 1e9 };
+    expect(findLimit(html, limits, { checks: 'early' })?.reason).toBe('size');
+    expect(findLimit(html, { ...limits, maxElements: 1e9 }, { checks: 'early' })).toBeNull();
+  });
+
+  it('checks a cut again when the parser rebuilds the cut page differently', () => {
+    // Each form closed inside a block stays in the tree, so the tree is
+    // deeper than the parser's stack.
+    const html = page('<form><div></form>'.repeat(10));
+    const limits = { maxDepth: 9, maxElements: 1e9, maxDepthSum: 1e9 };
+    const result = cutPage(html, limits);
+    expect(result.reason).toBe('depth');
+    expect(result.html.length).toBeGreaterThan(0);
+    expect(treeSize(result.html).maxDepth).toBeLessThanOrEqual(9);
+  });
+
+  it('never leaves a page past a limit, on a seeded mix of misnested markup', () => {
+    let seed = 2026;
+    const rnd = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor(seed / 65536) % n;
+    };
+    const tokens = [
+      '<b>', '</b>', '<i>', '</i>', '<s>', '</s>', '<a href=x>', '</a>', '<div>', '</div>', '<p>', '</p>',
+      '<template>', '</template>', '<table>', '<tr>', '<td>', '</table>', '<span>', '</span>', 'x', ' ',
+      '<img>', '<select>', '<option>', '</select>', '<svg>', '</svg>', '<li>', '<ul>', '</ul>', '<font>',
+      '</font>', '<nobr>', '<h2>', '</h2>', '<button>', '</button>', '<form>', '</form>', '<input>',
+      '<!-- c -->', '<math>', '<mi>', '</math>', '<textarea>', '</textarea>', '<noscript>', '</noscript>',
+    ];
+    let cutCount = 0;
+    for (let i = 0; i < 2500; i++) {
+      const html =
+        (rnd(2) ? '<!doctype html>' : '') + Array.from({ length: 5 + rnd(120) }, () => tokens[rnd(tokens.length)]).join('');
+      const limits = { maxDepth: 4 + rnd(12), maxElements: 8 + rnd(60), maxDepthSum: 30 + rnd(400) };
+      const result = cutPage(html, limits);
+      if (result.reason) cutCount++;
+      const size = treeSize(result.html);
+      const within =
+        size.maxDepth <= limits.maxDepth && size.elements <= limits.maxElements && size.depthSum <= limits.maxDepthSum;
+      expect(within, `${JSON.stringify(limits)} ${html}`).toBe(true);
+    }
+    expect(cutCount).toBeGreaterThan(1000);
   });
 });
 
@@ -192,18 +314,28 @@ describe('name limits', () => {
     expect(accessibleName(d.querySelector('button')!, d)).toHaveLength(NAME_MAX);
   });
 
-  it('reads at most MAX_REF_IDS ids of aria-labelledby, and a repeated id as often as it is named', () => {
+  it('reads every id of aria-labelledby, and a repeated id as often as it is named', () => {
     const targets = Array.from({ length: 20 }, (_, i) => `<span id="t${i}">w${i}</span>`).join('');
     const ids = Array.from({ length: 20 }, (_, i) => `t${i}`).join(' ');
     const d = doc(page(`${targets}<button aria-labelledby="${ids}"></button><button aria-labelledby="t1 t1"></button>`));
     const [many, twice] = Array.from(d.querySelectorAll('button'));
-    const name = accessibleName(many, d);
-    expect(name.split(' ')).toHaveLength(MAX_REF_IDS);
-    expect(name.endsWith(`w${MAX_REF_IDS - 1}`)).toBe(true);
+    expect(accessibleName(many, d)).toBe(Array.from({ length: 20 }, (_, i) => `w${i}`).join(' '));
     expect(accessibleName(twice, d)).toBe('w1 w1');
   });
 
-  it('a long aria-labelledby target gives a short name for every control', () => {
+  it('a button named by its 17th aria-labelledby id has a name (RSC.1-5)', () => {
+    const missing = Array.from({ length: 16 }, (_, i) => `n${i}`).join(' ');
+    const report = analyzeHtml(
+      page(`<h1>h</h1><button aria-labelledby="${missing} t"></button><span id="t">Save</span>`),
+      'u',
+      T,
+    );
+    expect(report.issues.filter((i) => i.ruleId === 'button-name')).toHaveLength(0);
+    expect(report.readingOrder.find((n) => n.role === 'button')?.text).toBe('Save');
+    expect(report.score).toBe(100);
+  });
+
+  it('a name from a long target is cut for every control that uses it', () => {
     const html = page(
       `<div id="t">${'y'.repeat(100_000)}</div>` + `<button aria-labelledby="${'t '.repeat(100)}"></button>`.repeat(40),
     );
@@ -214,7 +346,7 @@ describe('name limits', () => {
     expect(JSON.stringify(report).length).toBeLessThan(200_000);
   });
 
-  it('name work grows with the page, not with the nesting of named controls', () => {
+  it('name work for nested named controls grows in step with the page', () => {
     const run = (n: number): number =>
       timeFresh(
         () => doc(page(nest('<div role="button">', '</div>', n, '<span>x</span>'))),
@@ -223,7 +355,6 @@ describe('name limits', () => {
         },
       );
     run(100);
-    // Four times the depth: about 4 times the work now, 16 times before.
     expect(run(480) / run(120)).toBeLessThan(10);
   });
 
@@ -285,7 +416,7 @@ describe('snippetOf', () => {
     for (const el of Array.from(d.querySelectorAll('span, use, li'))) expect(snippetOf(el)).toBe(reference(el));
   });
 
-  it('costs the same for an element with a large subtree as for a small one', () => {
+  it('takes about the same time for an element with a large subtree as for a small one', () => {
     const smallDoc = doc(page(`<div id="r">${'<span>x</span>'.repeat(2000)}</div>`));
     const largeDoc = doc(page(`<div id="r">${'<span>x</span>'.repeat(64000)}</div>`));
     const small = smallDoc.getElementById('r')!;
@@ -316,7 +447,7 @@ describe('id limits', () => {
 });
 
 describe('contrast and label walks', () => {
-  it('contrast work grows with the page, not with the nesting of styled elements', () => {
+  it('contrast work for nested styled elements grows in step with the page', () => {
     const run = (n: number): number =>
       timeFresh(
         () => doc(page(nest('<span style="color:#949494">x', '</span>', n))),
@@ -326,7 +457,7 @@ describe('contrast and label walks', () => {
     expect(run(480) / run(120)).toBeLessThan(10);
   });
 
-  it('many controls in one label read the label once', () => {
+  it('label work for many controls in one label grows in step with the page', () => {
     const run = (n: number): number =>
       timeFresh(
         () => doc(page(`<label>${'<input>'.repeat(n)}Name</label>`)),
