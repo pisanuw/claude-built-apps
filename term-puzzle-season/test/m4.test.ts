@@ -9,8 +9,8 @@ import { createClient } from '@supabase/supabase-js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { answerHash } from '../src/core/answers';
 import { CODE_MESSAGES, messageFor, pickedSentence, TEXT, unpickedSentence } from '../src/core/messages';
-import { openedFirst } from '../src/core/plan';
-import { buildSchedule } from '../src/core/schedule';
+import { forwardSlots, openedFirst } from '../src/core/plan';
+import { buildSchedule, localText } from '../src/core/schedule';
 import { LIBRARY, puzzleByKey } from '../src/engine';
 import { SupabaseApi, type Api } from '../src/lib/api';
 import { CLIENT_OPTIONS } from '../src/lib/supabase';
@@ -21,6 +21,13 @@ import { PgRest, tokenFor } from './pglite-rest';
 
 // A save prepares up to 300 inputs in the page; the steps wait for conditions, never for time (D-31).
 vi.setConfig({ testTimeout: 60_000 });
+
+/**
+ * The next slot the page gives a puzzle not yet open, from its own first opening (review R4.1-6): the schedule keeps the
+ * wall time, so on the days Los Angeles changes its clocks it is 22 or 24 hours on, not 23.
+ */
+const nextSlotOf = (firstOpenAt: Date) =>
+  forwardSlots({ tz: 'America/Los_Angeles', firstOpen: localText('America/Los_Angeles', firstOpenAt.toISOString()), cadence: 'daily', windowHours: 24 }, Date.now(), 1)[0];
 
 let rest: PgRest;
 const su = async <R = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await rest.db.query<R>(sql, params)).rows;
@@ -639,7 +646,7 @@ describe('review R3.3-2: a schedule field typed while a save of only the picks i
     const after = await puzzlesOf(g.season_id);
     expect(after.map((r) => r.puzzle_key)).toEqual(['p02', 'p03']);
     expect([after[0].open_at.toISOString(), after[0].close_at.toISOString()]).toEqual([before[1].open_at.toISOString(), before[1].close_at.toISOString()]);
-    expect(Math.abs(after[1].open_at.getTime() - before[2].open_at.getTime())).toBeLessThan(60_000);
+    expect(after[1].open_at.toISOString()).toBe(nextSlotOf(before[0].open_at).open_at);
   });
 
   it('the tab\'s record keeps the fields as pressed beside the mark; a record from before that mark compares with the fields shown', async () => {

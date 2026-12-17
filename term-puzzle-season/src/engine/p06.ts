@@ -29,7 +29,7 @@ function parse(input: string): Dial {
 }
 
 /**
- * The values after 1,000 and after 1,000,000,000,000 steps, from one walk: note the step at which each value is first
+ * The values after 1,000 and after 1,000,000,000,000,000 steps (10^15), from one walk: note the step at which each value is first
  * seen; at the first value seen twice the walk has entered its loop, and any later step is taken modulo the loop's
  * length. The walk is at most m + 1 steps (at most 100,001), and most loops are a few thousand steps long.
  */
@@ -51,8 +51,8 @@ function answersOf(d: Dial): string[] {
 
 /**
  * A dial whose loop length divides 999,999,999,999,000 shows the same number after 1,000 and after 10^15 ticks, so its
- * stage 1 answer would be right at stage 2 too (about 1 input in 6; review R4.1-1). Such a dial is drawn again from
- * the same generator, up to `L.redraws` times (all of them equal: about 1 seed in 10^15); a dial with different answers
+ * stage 1 answer would be right at stage 2 too (about 1 input in 4: 4,542 of seeds 1 to 20,000; review R4.1-1, R4.F2-1). Such a dial is drawn again from
+ * the same generator, up to `L.redraws` times (all of them equal: about 1 seed in 10^13); a dial with different answers
  * draws nothing more, so every input that had them is unchanged.
  */
 function generate(seed: number): Generated {
