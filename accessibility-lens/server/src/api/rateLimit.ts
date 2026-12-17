@@ -56,8 +56,11 @@ function ipv6Groups(address: string): number[] | null {
 /**
  * The key an address is counted under. An IPv4 address (also written as an
  * IPv4-mapped IPv6 address) is itself. An IPv6 address counts by its first 64
- * bits, since one home or cloud connection is given a whole /64; spellings of
- * one address give one key. Anything else is kept as given, cut short.
+ * bits: one connection is usually given at least a /64, and many get a /56 or
+ * a /48, so a visitor may still hold many keys. Grouping by /64 is the choice
+ * made here, the usual compromise between that and counting unrelated
+ * neighbours together. Spellings of one address give one key. Anything else
+ * (a bracketed address, an address with a port) is kept as given, cut short.
  */
 export function addressKey(address: string): string {
   const trimmed = address.trim().replace(/%.*$/, '');

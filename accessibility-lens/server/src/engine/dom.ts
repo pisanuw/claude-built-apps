@@ -19,25 +19,33 @@ export function describeElement(el: Element): string {
   return tag;
 }
 
-// Whitespace the HTML serializer writes as it is: every \s except U+00A0,
-// which it writes as &nbsp;.
+// Whitespace the HTML serializer writes as it is in text and attribute
+// values: every \s except U+00A0, which it writes as &nbsp;.
 const PLAIN_SPACE_RUN = /[^\S\u00a0]+/g;
+// In comments and raw-text elements the serializer writes everything as it
+// is, U+00A0 included.
+const ANY_SPACE_RUN = /\s+/g;
+// Elements whose text the serializer writes unescaped (scripting is off).
+const RAW_TEXT = new Set(['style', 'script', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext']);
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
 // How many non-space characters of one text or attribute value a snippet can
 // need: a little more than the snippet holds.
 const SNIPPET_KEEP = SNIPPET_MAX + 8;
 
 /**
- * A value with runs of plain whitespace made one space, cut after
- * SNIPPET_KEEP non-space characters, and how many non-space characters it
- * kept. A no-break space counts as non-space (the serializer writes it as
- * `&nbsp;`). Read in slices, each looked at once, so a long value costs one
- * pass.
+ * A value with runs of whitespace made one space, cut after SNIPPET_KEEP
+ * non-space characters, and how many non-space characters it kept. Where the
+ * serializer escapes (`escaped`: text and attribute values), a no-break space
+ * is written as `&nbsp;`, so it is kept and counts as non-space; elsewhere
+ * (comments, raw text) it is whitespace like any other. Read in slices, each
+ * looked at once, so a long value costs one pass.
  */
-function snippetPiece(value: string): { text: string; solid: number } {
+function snippetPiece(value: string, escaped: boolean): { text: string; solid: number } {
+  const run = escaped ? PLAIN_SPACE_RUN : ANY_SPACE_RUN;
   let text = '';
   let solid = 0;
   for (let i = 0; i < value.length && solid < SNIPPET_KEEP; i += 1024) {
-    let part = value.slice(i, i + 1024).replace(PLAIN_SPACE_RUN, ' ');
+    let part = value.slice(i, i + 1024).replace(run, ' ');
     if (part.startsWith(' ') && text.endsWith(' ')) part = part.slice(1);
     let end = 0;
     while (end < part.length && solid < SNIPPET_KEEP) {
@@ -49,13 +57,20 @@ function snippetPiece(value: string): { text: string; solid: number } {
   return { text, solid };
 }
 
+/** True when the serializer writes this text node's data unescaped. */
+function isRawText(node: Node): boolean {
+  if (node.nodeType !== 3) return true; // a comment
+  const parent = node.parentNode as Element | null;
+  return !!parent && parent.nodeType === 1 && parent.namespaceURI === HTML_NS && RAW_TEXT.has(parent.localName);
+}
+
 const pieceCache = new WeakMap<Node, { text: string; solid: number }>();
 const attrCache = new WeakMap<Element, Array<{ name: string; text: string; solid: number }>>();
 
 function nodePiece(node: Node): { text: string; solid: number } {
   let piece = pieceCache.get(node);
   if (!piece) {
-    piece = snippetPiece((node as CharacterData).data ?? '');
+    piece = snippetPiece((node as CharacterData).data ?? '', !isRawText(node));
     pieceCache.set(node, piece);
   }
   return piece;
@@ -64,7 +79,7 @@ function nodePiece(node: Node): { text: string; solid: number } {
 function attrPieces(el: Element): Array<{ name: string; text: string; solid: number }> {
   let pieces = attrCache.get(el);
   if (!pieces) {
-    pieces = Array.from(el.attributes, (a) => ({ name: a.name, ...snippetPiece(a.value) }));
+    pieces = Array.from(el.attributes, (a) => ({ name: a.name, ...snippetPiece(a.value, true) }));
     attrCache.set(el, pieces);
   }
   return pieces;

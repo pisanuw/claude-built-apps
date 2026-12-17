@@ -1,6 +1,8 @@
 /**
- * Bounds on the work one scan does, so the time and the size of the answer
- * grow with the size of the page and not faster (README, "Limits").
+ * Bounds on the size of the work one scan does (README, "Limits"). They bound
+ * how much of a page is read, not how long reading takes: the HTML parser and
+ * jsdom can still be slow on some pages within them, and the size of the
+ * answer is not bounded here.
  *
  * - MAX_DEPTH: how deep elements may nest. Chromium's HTML parser stops
  *   nesting at 512 levels too, and the public pages we measured were at most
@@ -117,19 +119,30 @@ export function findLimit(
     }
   };
 
+  // Comments are not kept in this pass's tree: nothing here reads them, and
+  // parse5 moves a block's children one at a time (detaching each from an
+  // array), so a block with very many comment children would cost time
+  // quadratic in their number. Text is kept (the parser reads the last text
+  // node back), but with no comments between them, neighbouring text runs
+  // join into one node, as parse5 does for text. Elements are placed exactly
+  // as before, so every count and cut point is unchanged.
   const adapter: TreeAdapter<P5Map> = {
     ...defaultTreeAdapter,
     appendChild(parent, child) {
+      if (defaultTreeAdapter.isCommentNode(child)) return;
       place(child);
       defaultTreeAdapter.appendChild(parent, child);
     },
     insertBefore(parent, child, reference) {
+      if (defaultTreeAdapter.isCommentNode(child)) return;
       place(child);
       defaultTreeAdapter.insertBefore(parent, child, reference);
     },
-    onItemPush(element) {
+    // Every element pushed onto the stack has just been placed (and checked)
+    // one level below the innermost open element, so the stack only needs
+    // counting here, not checking.
+    onItemPush() {
       open++;
-      if (early && open > limits.maxDepth) throw new LimitReached('depth', offsetOf(element));
     },
     onItemPop() {
       open--;

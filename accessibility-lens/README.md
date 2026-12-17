@@ -1,6 +1,6 @@
 # Accessibility Lens
 
-**Live:** [accessibility-lens.hintwise.org](https://accessibility-lens.hintwise.org) | TypeScript monorepo | 225 tests | MIT
+**Live:** [accessibility-lens.hintwise.org](https://accessibility-lens.hintwise.org) | TypeScript monorepo | 234 tests | MIT
 
 ![Scanning the W3C's deliberately inaccessible demo page gives a score of 0, then the profile tabs show that page as a screen reader's linear stream, and the low-vision and color-blindness demonstrations: blurred sample text and a deuteranopia filter on sample status colors](demo.gif)
 
@@ -163,7 +163,7 @@ npm test            # Vitest, both workspaces
 npm run coverage    # with coverage thresholds enforced
 ```
 
-Current state: **225 tests passing** (server 194, client 31). Server coverage ~98%
+Current state: **234 tests passing** (server 203, client 31). Server coverage ~98%
 (threshold 85%), client ~96% (threshold 70%). CI runs lint, typecheck, coverage, and build on every push
 via the repo-root [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 

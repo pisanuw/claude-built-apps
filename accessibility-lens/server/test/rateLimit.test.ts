@@ -42,6 +42,7 @@ describe('addressKey', () => {
     expect(addressKey('2001:0DB8:0001:0002:ffff:eeee:dddd:cccc')).toBe(key);
     expect(addressKey('2001:db8:1:2:0:0:0:1')).toBe(key);
     expect(addressKey('2001:db8:1:2::1%eth0')).toBe(key);
+    expect(addressKey('::ffff:192.0.2.1%eth0')).toBe('192.0.2.1');
     expect(addressKey('2001:db8:1:3::1')).not.toBe(key);
     expect(addressKey('::1')).toBe('0:0:0:0::/64');
     expect(addressKey('fe80::')).toBe('fe80:0:0:0::/64');
@@ -81,14 +82,17 @@ describe('rateLimit memory', () => {
   });
 
   it('a new window moves an address to the back of the line', () => {
-    const { hit, tick } = setup(2);
+    const { hit, tick } = setup(4);
     hit('198.51.100.1');
-    tick(10);
+    tick(600);
     hit('198.51.100.2');
-    tick(1000);
-    expect(hit('198.51.100.1')).toBe(200); // new window for .1
-    expect(hit('198.51.100.3')).toBe(200); // drops .2, now the oldest
+    tick(400);
+    expect(hit('198.51.100.1')).toBe(200); // a new window for .1, behind .2
+    hit('198.51.100.3');
+    hit('198.51.100.4');
+    expect(hit('198.51.100.5')).toBe(200); // full: drops .2, now the oldest
     expect(hit('198.51.100.1')).toBe(429);
+    expect(hit('198.51.100.2')).toBe(200);
   });
 
   it('counts the hosts of one IPv6 /64 together', () => {

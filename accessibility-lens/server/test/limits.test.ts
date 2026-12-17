@@ -242,6 +242,43 @@ describe('cutPage', () => {
     expect(early(16)).toBe('size');
   });
 
+  it('the early check counts an element the parser moves only once', () => {
+    const html = page('<b><p>x</b>y</p>'.repeat(5));
+    const { elements } = treeSize(html);
+    const early = (maxElements: number) =>
+      findLimit(html, { maxDepth: 100, maxElements, maxDepthSum: 1e9 }, { checks: 'early' })?.reason ?? null;
+    expect(early(elements)).toBeNull();
+    expect(early(elements - 1)).toBe('size');
+  });
+
+  it('comments do not move a cut point', () => {
+    const plain = page('<i>1</i><i>2</i><i>3</i><i>4</i>');
+    const commented = page('<!--a--><i>1</i><!--b--><i>2</i><!--c--><i>3</i><!--d--><i>4</i>');
+    const limits = { maxDepth: 100, maxElements: 6, maxDepthSum: 1e9 };
+    expect(cutPage(plain, limits).html.endsWith('<i>2</i>')).toBe(true);
+    expect(cutPage(commented, limits).html.endsWith('<i>2</i><!--c-->')).toBe(true);
+  });
+
+  // A block that the parser moves (a formatting end tag across it) carries all
+  // its children with it; no limit counts comments or text (RSC.2-1).
+  for (const [name, unit, around] of [
+    ['comments', '<!---->', (x: string) => `<b><s><div>${x}</b>`],
+    ['text between comments', 'x<!---->', (x: string) => `<b><s><div>${x}</b>`],
+    ['bogus comments', '<?x>', (x: string) => `<b><s><div>${x}</b>`],
+    ['comments in a template', '<!---->', (x: string) => `<template><b><s><div>${x}</b></template>`],
+    ['comments in a table', '<!---->', (x: string) => `<table><b><s><div>${x}</b></table>`],
+    ['comments before the page', '<!---->', (x: string) => `${x}<p>`],
+  ] as const) {
+    it(`reads a moved block of many ${name} in time in step with its size`, () => {
+      const small = page(around(unit.repeat(20_000)));
+      const large = page(around(unit.repeat(160_000)));
+      cutPage(small);
+      const ratio = time(() => cutPage(large)) / time(() => cutPage(small));
+      // Eight times the page: about 8 when linear, about 64 when quadratic.
+      expect(ratio).toBeLessThan(24);
+    });
+  }
+
   it('the early check counts elements the parser moves in front of a table', () => {
     // Text-level elements between table rows are placed before the table.
     const html = page(`<table><tr><td>x</td></tr>${'<i>y</i>'.repeat(50)}<tr><td>z</td></tr></table>`);
@@ -406,14 +443,35 @@ describe('snippetOf', () => {
           `<div id="attr" data-x="${'  a  '.repeat(200)}">x</div>`,
           `<div id="cmt"><!-- ${'c '.repeat(200)} -->x</div>`,
           `<div id="script"><script>if (a < b) { x = "&amp;" }</script>${'q'.repeat(200)}</div>`,
+          `<p id="nbcmt" style="color:#bbb"><!--${'\u00a0'.repeat(300)}-->visible text here</p>`,
+          `<p id="nbscript" style="color:#bbb">text<script>${'\u00a0'.repeat(300)}</script>after the script</p>`,
+          `<p id="nbstyle" style="color:#bbb">text<style>${'\u00a0'.repeat(300)}</style>after the style</p>`,
+          `<p id="nbtext">${'\u00a0'.repeat(300)}tail</p>`,
+          `<p id="nbattr" title="${'\u00a0'.repeat(300)}">tail</p>`,
         ].join(''),
       ),
     );
-    for (const id of ['short', 'long', 'spaces', 'svg', 'tpl', 'list', 'attr', 'cmt', 'script']) {
+    for (const id of ['short', 'long', 'spaces', 'svg', 'tpl', 'list', 'attr', 'cmt', 'script', 'nbcmt', 'nbscript', 'nbstyle', 'nbtext', 'nbattr']) {
       const el = d.getElementById(id)!;
       expect(snippetOf(el), id).toBe(reference(el));
     }
     for (const el of Array.from(d.querySelectorAll('span, use, li'))) expect(snippetOf(el)).toBe(reference(el));
+  });
+
+  it('reads no-break spaces in text, comments and raw text in time in step with their length', () => {
+    for (const wrap of [
+      (x: string) => `<p id="r">${x}</p>`,
+      (x: string) => `<p id="r"><!--${x}--></p>`,
+      (x: string) => `<p id="r"><script>${x}</script></p>`,
+    ]) {
+      const small = doc(page(wrap('\u00a0'.repeat(250_000)))).getElementById('r')!;
+      const large = doc(page(wrap('\u00a0'.repeat(2_000_000)))).getElementById('r')!;
+      const ratio = timeFresh(() => doc(page(wrap('\u00a0'.repeat(2_000_000)))).getElementById('r')!, (el) => snippetOf(el), 1) /
+        timeFresh(() => doc(page(wrap('\u00a0'.repeat(250_000)))).getElementById('r')!, (el) => snippetOf(el), 1);
+      expect(snippetOf(large).length).toBeLessThanOrEqual(160);
+      expect(snippetOf(small).length).toBeLessThanOrEqual(160);
+      expect(ratio).toBeLessThan(24);
+    }
   });
 
   it('takes about the same time for an element with a large subtree as for a small one', () => {
