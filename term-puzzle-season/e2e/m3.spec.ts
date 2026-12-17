@@ -67,7 +67,8 @@ test('AC-31 to AC-34 and AC-39: the board, the share link, the CSV, remove a pla
   const b = await open(browser);
   await b.page.setViewportSize({ width: 375, height: 800 });
   // A doubled slash, as a link someone mistyped: the path "//" on this origin (a bare "//" would be a host).
-  await b.page.goto(`http://localhost:${process.env.TPS_E2E_PORT ?? 4211}//`);
+  // The config's own address (Manager's note at m5): no port is assumed.
+  await b.page.goto(`${new URL(String(test.info().project.use.baseURL)).origin}//`);
   expect(new URL(b.page.url()).pathname).toBe('//');
   await signInByStorage(b.page, ben);
   await b.page.goto(`/#/join/${code}`);

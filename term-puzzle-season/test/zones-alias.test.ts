@@ -13,6 +13,12 @@ import { CLIENT_OPTIONS } from '../src/lib/supabase';
 import { mountApp, type Person } from '../src/ui/app';
 import { S, uid } from './db';
 import { PgRest, tokenFor } from './pglite-rest';
+import { pinClock } from './clock-shift';
+
+// Review R5.1-4: this file's dates are written as of December 2026 (a schedule around the change of the clocks in
+// March 2027, a puzzle that has not opened, one closed in December), so its clock, and the stand-in database's, is
+// pinned there; the dates stay as written whenever it runs. The other files run with TPS_CLOCK_AT moved freely.
+pinClock('2026-12-17T12:00:00Z');
 
 vi.setConfig({ testTimeout: 60_000 });
 

@@ -18,6 +18,12 @@ import { mountApp, type AppDeps, type Person } from '../src/ui/app';
 import { orderKeys, pendingKey, PICKS_FIELDS, PICKS_ONLY, UNFINISHED } from '../src/ui/setup';
 import { S, uid } from './db';
 import { PgRest, tokenFor } from './pglite-rest';
+import { pinClock } from './clock-shift';
+
+// Review R5.1-4: this file's dates are written as of December 2026 (a schedule around the change of the clocks in
+// March 2027, a puzzle that has not opened, one closed in December), so its clock, and the stand-in database's, is
+// pinned there; the dates stay as written whenever it runs. The other files run with TPS_CLOCK_AT moved freely.
+pinClock('2026-12-17T12:00:00Z');
 
 // A save prepares up to 300 inputs in the page; the steps wait for conditions, never for time (D-31).
 vi.setConfig({ testTimeout: 60_000 });

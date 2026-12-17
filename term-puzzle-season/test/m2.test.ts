@@ -21,6 +21,12 @@ import { mountApp, parseRoute, type AppDeps, type Person } from '../src/ui/app';
 import { pendingKey, UNFINISHED } from '../src/ui/setup';
 import { S, uid } from './db';
 import { PgRest, tokenFor } from './pglite-rest';
+import { pinClock } from './clock-shift';
+
+// Review R5.1-4: this file's dates are written as of December 2026 (a schedule around the change of the clocks in
+// March 2027, a puzzle that has not opened, one closed in December), so its clock, and the stand-in database's, is
+// pinned there; the dates stay as written whenever it runs. The other files run with TPS_CLOCK_AT moved freely.
+pinClock('2026-12-17T12:00:00Z');
 
 // Saving a season prepares up to 300 inputs in the page (900 SHA-256 digests): more than vitest's default 5 s cap on a
 // slow machine. The steps still wait for conditions, never for time (D-31).
