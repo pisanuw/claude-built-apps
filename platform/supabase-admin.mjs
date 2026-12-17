@@ -1833,23 +1833,31 @@ export const anonEmail = (slug) => `visitors+${slug}@hintwise.org`;
  */
 export const STAND_IN_BAN = '876000h';
 
-/** Pure: the SQL that switches anonymous use on for an app (validated inputs only). */
-export function anonSetupSql(slug, userId, keySha256) {
+/**
+ * Pure: the SQL that switches anonymous use on for an app (validated inputs
+ * only). With appKeyOnly (flag --app-key-only, shared/0018) it also sets
+ * llm_apps.app_key_only, so the gateway answers the app only for calls that
+ * carry its key; without the flag the column is neither read nor changed.
+ */
+export function anonSetupSql(slug, userId, keySha256, { appKeyOnly = false } = {}) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new Error('anon-setup: bad slug');
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(userId)) throw new Error('anon-setup: bad user id');
   if (!/^[0-9a-f]{64}$/.test(keySha256)) throw new Error('anon-setup: --key-sha256 must be 64 lowercase hex characters');
   return `insert into platform.llm_app_anon (slug, user_id, key_sha256) values (${lit(slug)}, ${lit(userId)}::uuid, ${lit(keySha256)})
 on conflict (slug) do update set user_id = excluded.user_id, key_sha256 = excluded.key_sha256;
-select jsonb_build_object('slug', a.slug, 'has_user', a.user_id is not null, 'key_prefix', left(a.key_sha256, 8), 'app_enabled', l.enabled)::text as result
+${appKeyOnly ? `update platform.llm_apps set app_key_only = true where slug = ${lit(slug)};\n` : ''}select jsonb_build_object('slug', a.slug, 'has_user', a.user_id is not null, 'key_prefix', left(a.key_sha256, 8), 'app_enabled', l.enabled${appKeyOnly ? ", 'app_key_only', l.app_key_only" : ''})::text as result
   from platform.llm_app_anon a join platform.llm_apps l using (slug) where a.slug = ${lit(slug)};`;
 }
 
 /**
- * anon-setup <slug> --key-sha256=<hex>: creates (or reuses) the confirmed,
- * passwordless sign-in visitors+<slug>@hintwise.org and points the app's
- * platform.llm_app_anon row at it with the secret's sha256. The secret itself
- * never reaches this workflow: the owner makes it, puts it in the app's
- * Netlify env and passes only its hash. anon-off <slug> removes the row.
+ * anon-setup <slug> --key-sha256=<hex> [--app-key-only]: creates (or reuses)
+ * the confirmed, passwordless sign-in visitors+<slug>@hintwise.org and points
+ * the app's platform.llm_app_anon row at it with the secret's sha256. The
+ * secret itself never reaches this workflow: the owner makes it, puts it in
+ * the app's Netlify env and passes only its hash. --app-key-only also sets
+ * llm_apps.app_key_only (needs shared/0018); without it the column is left as
+ * it is. anon-off <slug> removes the row (app_key_only stays, so an
+ * app-key-only app is then refused on the HintWise key altogether).
  */
 /**
  * Creates (or reuses) the stand-in sign-in visitors+<slug>@hintwise.org and
@@ -1888,7 +1896,7 @@ async function anonSetup(slug) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!key) fail('anon-setup needs SUPABASE_SERVICE_ROLE_KEY (the workflow passes the repo secret)');
   const uid = await ensureStandIn(slug, key, 'anon-setup');
-  const row = queryResult(await sql(anonSetupSql(slug, uid, hash)));
+  const row = queryResult(await sql(anonSetupSql(slug, uid, hash, { appKeyOnly: flags.has('--app-key-only') })));
   console.log(`Anonymous use on for ${slug}: ${JSON.stringify(row)}`);
 }
 

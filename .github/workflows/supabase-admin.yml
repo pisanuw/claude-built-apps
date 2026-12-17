@@ -41,7 +41,8 @@
 #                            request; remove ONLY on a request sent from that address that passes DMARC,
 #                            or after a confirming reply from it
 #   anon-setup <arg: slug>   flag --key-sha256=<hex>: the stand-in sign-in visitors+<slug>@hintwise.org and
-#                            platform.llm_app_anon (shared/0013) for anonymous gateway use; anon-off <arg> removes it
+#                            platform.llm_app_anon (shared/0013) for anonymous gateway use; anon-off <arg> removes it;
+#                            with --app-key-only also llm_apps.app_key_only (shared/0018): no call without the app key
 #   account-deletion-test    live test of Delete my account with a throwaway sign-in (masked; counts only)
 #   gateway-check            post-deploy check of llm-gateway as the test app gateway-check (cheapest model,
 #                            $0.05 a day; switched off again at the end of every run): a fresh masked app
