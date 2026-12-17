@@ -225,6 +225,8 @@ export function codeOfError(e: PgError | null | undefined): string {
   if (e?.code === '23505' && /puzzle_key_key/.test(message)) return 'puzzle_taken';
   // The same input text twice in one puzzle (AC-48): 0001's unique key on the input's hash.
   if (e?.code === '23505' && /pool_input_hash_key/.test(message)) return 'input_taken';
+  // Another puzzle at the same place of the season (review R5.1-6 (a)): 0001's unique (season_id, position).
+  if (e?.code === '23505' && /season_puzzles_position_key/.test(message)) return 'position_taken';
   if (e?.code === '23514') {
     const checks: [RegExp, string][] = [
       [/times_check/, 'bad_times'],

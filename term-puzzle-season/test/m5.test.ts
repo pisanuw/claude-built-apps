@@ -10,8 +10,9 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { answerHash } from '../src/core/answers';
 import { CODE_MESSAGES, messageFor, ownAddedSentence, pairsAddedSentence, partialPairsSentence, pickedSentence, repeatsSentence, stagesMismatchSentence, TEXT, usedSentence } from '../src/core/messages';
 import { forwardSlots } from '../src/core/plan';
+import { formatInZone } from '../src/core/zones';
 import { localText } from '../src/core/schedule';
-import { SupabaseApi, type Api } from '../src/lib/api';
+import { ApiError, codeOfError as codeOf, SupabaseApi, type Api } from '../src/lib/api';
 import { CLIENT_OPTIONS } from '../src/lib/supabase';
 import { mountApp, type AppDeps, type Person } from '../src/ui/app';
 import { topUp } from '../src/ui/inputs';
@@ -87,7 +88,7 @@ afterEach(() => {
   history.replaceState(null, '', '/');
 });
 
-function mount(first: Person, opts: { apiFor?: (p: Person) => Api } = {}) {
+function mount(first: Person, opts: { apiFor?: (p: Person) => Api; store?: Map<string, string> } = {}) {
   for (const d of destroyers) d();
   destroyers = [];
   const root = document.createElement('div');
@@ -102,7 +103,17 @@ function mount(first: Person, opts: { apiFor?: (p: Person) => Api } = {}) {
     mountSignIn: null,
     zones: () => ['America/Los_Angeles', 'Europe/Madrid', 'UTC'],
     defaultZone: () => 'America/Los_Angeles',
-    storage: null,
+    storage: opts.store
+      ? {
+          getItem: (k) => opts.store!.get(k) ?? null,
+          setItem: (k, v) => void opts.store!.set(k, v),
+          removeItem: (k) => void opts.store!.delete(k),
+          get length() {
+            return opts.store!.size;
+          },
+          key: (i) => [...opts.store!.keys()][i] ?? null,
+        }
+      : null,
   };
   const app = mountApp(root, deps);
   destroyers.push(app.destroy);
@@ -154,6 +165,11 @@ const poolOf = (id: string) =>
     `select idx, seed, input_text, input_hash, salt, hash1, hash2 from ${S}.pool where season_puzzle_id = $1 order by idx`,
     [id],
   );
+/** The sentence after "Add my own puzzle", with when the puzzle opens as stored (review R5.1-7 (a)). */
+async function addedSentence(seasonId: string, title: string, position: number, inputs: number) {
+  const [row] = await su<{ open_at: Date }>(`select open_at from ${S}.season_puzzles where season_id = $1 and title = $2`, [seasonId, title]);
+  return ownAddedSentence(title, position, inputs, formatInZone(row.open_at.toISOString(), 'America/Los_Angeles'));
+}
 const csvOf = (pairs: [string, ...string[]][], stages: 1 | 2 = 1) => `input,answer1${stages === 2 ? ',answer2' : ''}\n${pairs.map((p) => p.map((f) => `"${f.replace(/"/g, '""')}"`).join(',')).join('\n')}\n`;
 /** Opens an own puzzle now, so players can get its inputs. */
 const openNow = (id: string) => su(`update ${S}.season_puzzles set open_at = now() - interval '1 hour', close_at = now() + interval '23 hours' where id = $1`, [id]);
@@ -179,7 +195,8 @@ describe('AC-46: "Add my own puzzle" hashes the answers in the page and sends no
     bodies = [];
     await addOwn({ title: 'Week 1 quiz', stages: 2, csv: csvOf(inputs.map((inp, i) => [inp, ...answers[i]] as [string, string, string]), 2) });
     const [sp] = await ownPuzzles(g.season_id);
-    expect(ownStatus()).toBe(ownAddedSentence('Week 1 quiz', 2, 3));
+    expect(ownStatus()).toBe(await addedSentence(g.season_id, 'Week 1 quiz', 2, 3));
+    expect(ownStatus()).toMatch(/It opens \w{3} \d{1,2} \w{3}, \d\d:\d\d \(America\/Los_Angeles\)\.$/);
     expect(document.activeElement?.id).toBe('own-save');
     expect([sp.position, sp.title, sp.stages, sp.statement]).toEqual([2, 'Week 1 quiz', 2, 'Add up the numbers of your input.\n\nThen multiply them.']);
     // The next slot of the stored schedule after Lantern Row (D-96).
@@ -280,10 +297,10 @@ describe('AC-46: "Add my own puzzle" hashes the answers in the page and sends no
     mount(a, { apiFor: () => flaky });
     await openSetup(g);
     await addOwn({ title: 'Repeats', csv: 'input,answer1\na,1\nb,2\na, 01\n' });
-    expect(ownStatus()).toBe(`${ownAddedSentence('Repeats', 2, 2)} ${repeatsSentence(1)}`);
+    expect(ownStatus()).toBe(`${await addedSentence(g.season_id, 'Repeats', 2, 2)} ${repeatsSentence(1)}`);
     const pairs = Array.from({ length: 60 }, (_, i) => [`in ${i}`, `${i}`] as [string, string]);
     await addOwn({ title: 'Half', csv: csvOf(pairs) });
-    expect(ownStatus()).toBe(`${ownAddedSentence('Half', 3, 50)} ${partialPairsSentence(50, 60, 51)}`);
+    expect(ownStatus()).toBe(`${await addedSentence(g.season_id, 'Half', 3, 50)} ${partialPairsSentence(50, 60, 51)}`);
     const half = (await ownPuzzles(g.season_id)).find((x) => x.title === 'Half');
     expect((await poolOf(half!.id)).map((r) => r.input_text)).toEqual(pairs.slice(0, 50).map((p) => p[0]));
   });
@@ -300,8 +317,10 @@ describe('AC-46: "Add my own puzzle" hashes the answers in the page and sends no
       [g.season_id, a.id],
     );
     await addOwn({ title: 'One too many' });
-    // The unique position or the 30-puzzle trigger refuses it; either way nothing is stored and the page says so.
-    expect([CODE_MESSAGES.too_many_puzzles, CODE_MESSAGES.network]).toContain(ownStatus());
+    // The 30-puzzle trigger refuses it: nothing is stored, the page is read again (review R5.1-6 (a)) and says so.
+    expect(ownStatus()).toBe(`${CODE_MESSAGES.too_many_puzzles} ${TEXT.chooseFileAgain}`);
+    // What was typed stays across that redraw.
+    expect(byId<HTMLInputElement>('own-title').value).toBe('One too many');
     expect(await ownPuzzles(g.season_id)).toEqual([]);
     await reopenSetup(g);
     await addOwn({ title: 'Still too many' });
@@ -674,7 +693,7 @@ describe('milestone 5: an own puzzle in the order list', () => {
     loseGroup = 1;
     await addOwn({ title: 'Kept page' });
     // Added, but the page could not be read again: it stays, with the sentence beside the button.
-    expect(ownStatus()).toBe(ownAddedSentence('Kept page', 2, 1));
+    expect(ownStatus()).toBe(await addedSentence(g.season_id, 'Kept page', 2, 1));
     expect((await ownPuzzles(g.season_id)).length).toBe(1);
     setValue('own-title', 'Next');
     setValue('own-statement', 'S');
@@ -776,5 +795,419 @@ describe('Manager\'s observation 1 at m4: after "Save season" the focus is on th
     await reopenSetup(g);
     expect(text('setup-status')).toBe('');
     expect(document.activeElement?.id).not.toBe('setup-save');
+  });
+});
+
+// ---- Round 2 (review build/review-m5-r1.md, CR-6) ----
+
+/** An Api whose named calls are lost (before they reach the database) as many times as asked, or after they ran. */
+function flakyApi(p: Person) {
+  const real = apiOf(p);
+  const before = new Map<string, number>();
+  const after = new Map<string, number>();
+  const hold = new Map<string, Promise<void>>();
+  const api = new Proxy(real, {
+    get(t, k, r) {
+      const fn = Reflect.get(t, k, r) as unknown;
+      if (typeof fn !== 'function') return fn;
+      return async (...args: unknown[]) => {
+        const key = String(k);
+        const held = hold.get(key);
+        if (held) await held;
+        if ((before.get(key) ?? 0) > 0) {
+          before.set(key, (before.get(key) ?? 0) - 1);
+          throw new Error('lost on the way');
+        }
+        const result = await (fn as (...x: unknown[]) => Promise<unknown>).apply(t, args);
+        if ((after.get(key) ?? 0) > 0) {
+          after.set(key, (after.get(key) ?? 0) - 1);
+          throw new Error('the answer was lost');
+        }
+        return result;
+      };
+    },
+  });
+  return {
+    api,
+    loseBefore: (k: keyof Api, n = 1) => void before.set(k, n),
+    loseAfter: (k: keyof Api, n = 1) => void after.set(k, n),
+    hold: (k: keyof Api) => {
+      let release = () => undefined as void;
+      hold.set(k, new Promise<void>((r) => (release = r)));
+      return () => {
+        hold.delete(k);
+        release();
+      };
+    },
+  };
+}
+const saveSeason = async (want: string = TEXT.saved) => {
+  byId<HTMLFormElement>('setup-form').requestSubmit();
+  const busy: string[] = ['', TEXT.saving, TEXT.preparing, TEXT.loadingSetup];
+  await until(() => !busy.includes(text('setup-status')), 'the season saved');
+  expect(text('setup-status')).toBe(want);
+};
+const NOT_UTF8 = (line: number) =>
+  `Line ${line}: the file is not saved as UTF-8, so some of its characters cannot be read. Save it as UTF-8 ("CSV UTF-8" in Excel; Google Sheets' CSV download already is) and choose it again.`;
+const SEMICOLONS = "Line 1: the file has semicolons between its fields. Save it with commas between the fields (Google Sheets' CSV download has them) and choose it again.";
+const cp1252 = (t: string) => new Blob([Uint8Array.from([...t].map((c) => c.charCodeAt(0)))]);
+const excelUtf8 = (t: string) => new Blob([new Uint8Array([0xef, 0xbb, 0xbf]), new TextEncoder().encode(t)]);
+const writes = () => bodies.filter((b) => /\/rest\/v1\/(season_puzzles|pool)(\?| |$)/.test(b) && !b.includes('select='));
+
+describe('review R5.1-1: "Save season" never deletes an own puzzle the order it saves did not know', () => {
+  async function failedSave(store: Map<string, string>) {
+    const a = await person();
+    const g = await groupOf(a);
+    const f = flakyApi(a);
+    mount(a, { apiFor: () => f.api, store });
+    await openSetup(g);
+    click('pick-add-p03');
+    tick('setup-ai-allowed');
+    f.loseBefore('insertPuzzles');
+    await saveSeason(CODE_MESSAGES.network);
+    return { a, g, f };
+  }
+
+  it('way 1, one tab: a save that failed, then "Add my own puzzle", then the page opened again from the tab\'s record, then "Save season"', async () => {
+    const store = new Map<string, string>();
+    const { g } = await failedSave(store);
+    await addOwn({ title: 'My quiz', csv: csvOf([['q1', '1'], ['q2', '2']]) });
+    const [sp] = await ownPuzzles(g.season_id);
+    await reopenSetup(g);
+    await until(() => text('setup-status') === TEXT.unfinishedSave, 'the unfinished-save sentence');
+    // The record's order did not know My quiz: it is put back at the end.
+    expect(listed()).toEqual(['p01', 'p03', `u-${sp.id}`]);
+    await saveSeason();
+    expect((await ownPuzzles(g.season_id)).map((x) => x.title)).toEqual(['My quiz']);
+    expect((await poolOf(sp.id)).length).toBe(2);
+  });
+
+  it('way 2, another tab: an order changed here and not saved; an own puzzle added elsewhere; a row action here; "Save season"', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g);
+    click('pick-add-p03');
+    // Another tab adds an own puzzle.
+    const other = apiOf(a);
+    const lr = (await su<{ open_at: Date }>(`select open_at from ${S}.season_puzzles where season_id = $1`, [g.season_id]))[0];
+    const id = await other.insertUploadPuzzle({ season_id: g.season_id, position: 2, kind: 'upload', title: 'From elsewhere', statement: 'S', stages: 1, open_at: new Date(lr.open_at.getTime() + 86_400_000).toISOString(), close_at: new Date(lr.open_at.getTime() + 2 * 86_400_000).toISOString() });
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Make more inputs')!.click();
+    await until(() => !!byId(`own-used-${id}`), 'the redraw with the other tab\'s puzzle');
+    expect(listed()).toEqual(['p01', 'p03', `u-${id}`]);
+    tick('setup-ai-allowed');
+    await saveSeason();
+    expect((await ownPuzzles(g.season_id)).map((x) => x.title)).toEqual(['From elsewhere']);
+  });
+
+  it('way 3, a failed read: the redraw after "Add my own puzzle" is lost with an order changed; the next "Save season" reads first and keeps it', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const f = flakyApi(a);
+    mount(a, { apiFor: () => f.api });
+    await openSetup(g);
+    click('pick-add-p03');
+    f.loseBefore('group');
+    await addOwn({ title: 'Kept anyway' });
+    const [sp] = await ownPuzzles(g.season_id);
+    tick('setup-ai-allowed');
+    await saveSeason(TEXT.readAgain);
+    expect(listed()).toEqual(['p01', 'p03', `u-${sp.id}`]);
+    await saveSeason();
+    expect((await ownPuzzles(g.season_id)).length).toBe(1);
+  });
+
+  it('the nearest case kept: an own puzzle removed with "Remove" stays removed across a redraw and a reload, and is deleted on "Save season"; another form: of two, only the one added later comes back', async () => {
+    const store = new Map<string, string>();
+    const a = await person();
+    const g = await groupOf(a);
+    const f = flakyApi(a);
+    mount(a, { apiFor: () => f.api, store });
+    await openSetup(g);
+    await addOwn({ title: 'First own' });
+    const [first] = await ownPuzzles(g.season_id);
+    click(`order-remove-u-${first.id}`);
+    // A redraw (a row action): still removed.
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Make more inputs')!.click();
+    await until(() => !document.querySelector('#inputs-status')?.textContent?.includes('Making'), 'the redraw');
+    await until(() => !listed().includes(`u-${first.id}`) && !!byId(`own-used-${first.id}`), 'still removed');
+    // A failed save keeps the record; a second own puzzle is added; a reload from the record.
+    tick('setup-ai-allowed');
+    f.loseBefore('updateSeason');
+    await saveSeason(CODE_MESSAGES.network);
+    await addOwn({ title: 'Second own' });
+    const all = await ownPuzzles(g.season_id);
+    const second = all.find((x) => x.title === 'Second own')!;
+    await reopenSetup(g);
+    await until(() => text('setup-status') === TEXT.unfinishedSave, 'the unfinished-save sentence');
+    expect(listed()).toEqual(['p01', `u-${second.id}`]);
+    await saveSeason();
+    expect((await ownPuzzles(g.season_id)).map((x) => x.title)).toEqual(['Second own']);
+  });
+});
+
+describe('CR-6 and review R5.1-2: the page reads every file as UTF-8 and refuses one that is not, and one with semicolons', () => {
+  it('a Windows-1252 file and a semicolon file chosen in the page: each sentence beside the file, and nothing written', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g);
+    bodies = [];
+    await addOwn({ title: 'Legacy', csv: cp1252('input,answer1\r\n"Paris 21°C, café crème",café\r\n"naïve",42\r\n') });
+    expect(ownStatus()).toBe(NOT_UTF8(2));
+    // Beside the file: the status line follows the file's chooser and its button.
+    expect(byId('own-file').nextElementSibling?.id).toBe('own-save');
+    expect(byId('own-save').nextElementSibling?.id).toBe('own-status');
+    await addOwn({ title: 'Semicolons', csv: excelUtf8('input;answer1\r\n"a;b";1\r\n') });
+    expect(ownStatus()).toBe(SEMICOLONS);
+    expect(writes()).toEqual([]);
+    expect(await ownPuzzles(g.season_id)).toEqual([]);
+    // "Add more pairs" refuses them the same way.
+    await addOwn({ title: 'Plain', csv: 'input,answer1\nx,1\n' });
+    const [sp] = await ownPuzzles(g.season_id);
+    choose(`own-more-file-${sp.id}`, cp1252('input,answer1\ncrème,1\n'));
+    click(`own-more-${sp.id}`);
+    await until(() => text(`own-more-status-${sp.id}`) === NOT_UTF8(2), 'the refusal of Add more pairs');
+  });
+
+  it('Excel\'s "CSV UTF-8" file (a byte order mark, \\r\\n) is accepted as written, and a player\'s "café" is right', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g);
+    await addOwn({ title: 'Accents', csv: excelUtf8('input,answer1\r\n"Paris 21°C, café crème",café\r\n') });
+    const [sp] = await ownPuzzles(g.season_id);
+    expect((await poolOf(sp.id)).map((r) => r.input_text)).toEqual(['Paris 21°C, café crème']);
+    await openNow(sp.id);
+    const p = await joined(g.join_code, 'Zoé');
+    expect(await apiOf(p).assignInput(sp.id)).toEqual({ ok: true, kind: 'text', input: 'Paris 21°C, café crème' });
+    expect(await apiOf(p).recordAnswer(sp.id, 1, '  café ')).toMatchObject({ ok: true, correct: true });
+  });
+});
+
+describe('review R5.1-3: "Save season" keeps what was typed under "Add my own puzzle"', () => {
+  it('the title, statement and stages stay; the file must be chosen again, and the page says so beside it', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g);
+    setValue('own-title', 'Half-written');
+    setValue('own-statement', 'x'.repeat(1280));
+    tick('own-stages-2');
+    choose('own-file', 'input,answer1,answer2\na,1,2\n');
+    tick('setup-ai-allowed');
+    await saveSeason();
+    expect(byId<HTMLInputElement>('own-title').value).toBe('Half-written');
+    expect(byId<HTMLTextAreaElement>('own-statement').value).toBe('x'.repeat(1280));
+    expect(byId<HTMLInputElement>('own-stages-2').checked).toBe(true);
+    await until(() => ownStatus() === TEXT.chooseFileAgain, 'the file note');
+    expect(await ownPuzzles(g.season_id)).toEqual([]);
+    // The nearest case: with no file chosen, nothing is said there.
+    await reopenSetup(g);
+    tick('setup-ai-allowed');
+    await saveSeason();
+    expect(ownStatus()).toBe('');
+  });
+});
+
+describe('review R5.1-6: no own puzzle is left with no inputs', () => {
+  it('(a) a lost answer to the puzzle\'s insert: the page is read again, the puzzle shows, and a second press takes the next place', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const f = flakyApi(a);
+    mount(a, { apiFor: () => f.api });
+    await openSetup(g);
+    f.loseAfter('insertUploadPuzzle');
+    await addOwn({ title: 'Lost reply' });
+    const [lost] = await ownPuzzles(g.season_id);
+    await until(() => ownStatus() === `${CODE_MESSAGES.network} ${TEXT.chooseFileAgain}`, 'the redraw');
+    expect(text(`own-used-${lost.id}`)).toBe(usedSentence(0, 0));
+    expect(byId<HTMLInputElement>('own-title').value).toBe('Lost reply');
+    await addOwn({ title: 'Lost reply' });
+    expect((await ownPuzzles(g.season_id)).map((x) => x.position)).toEqual([2, 3]);
+    expect(codeOf({ code: '23505', message: 'duplicate key value violates unique constraint "season_puzzles_position_key"' })).toBe('position_taken');
+  });
+
+  it('(b) a first batch refused: the puzzle just made is taken out, and the page says nothing was added; when that fails, the puzzle shows', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const real = apiOf(a);
+    let refuse = 0;
+    let loseDelete = 0;
+    const api = new Proxy(real, {
+      get(t, k, r) {
+        if (k === 'insertPool' && refuse > 0)
+          return async () => {
+            refuse -= 1;
+            throw new ApiError('too_many_uploads', 'too_many_uploads');
+          };
+        if (k === 'deletePuzzle' && loseDelete > 0)
+          return async () => {
+            loseDelete -= 1;
+            throw new Error('lost');
+          };
+        return Reflect.get(t, k, r) as unknown;
+      },
+    });
+    mount(a, { apiFor: () => api });
+    await openSetup(g);
+    const held = previewsHeld();
+    refuse = 2;
+    await addOwn({ title: 'Sixty-first' });
+    expect(ownStatus()).toBe(`${CODE_MESSAGES.too_many_uploads} ${TEXT.ownNothingAdded}`);
+    expect(await ownPuzzles(g.season_id)).toEqual([]);
+    expect(previewsHeld()).toBe(held);
+    // Pressed again with the same file (still chosen): the same, and still no puzzle.
+    byId<HTMLFormElement>('upload-form').requestSubmit();
+    await until(() => !byId<HTMLButtonElement>('own-save').disabled && ownStatus() !== TEXT.savingOwn, 'the second press');
+    expect(ownStatus()).toBe(`${CODE_MESSAGES.too_many_uploads} ${TEXT.ownNothingAdded}`);
+    expect(await ownPuzzles(g.season_id)).toEqual([]);
+    // The deletion lost too: the puzzle is shown, with 0 inputs, and the sentence says which pairs are stored.
+    refuse = 1;
+    loseDelete = 1;
+    await addOwn({ title: 'Stayed' });
+    const [kept] = await ownPuzzles(g.season_id);
+    await until(() => !!byId(`own-used-${kept.id}`), 'the redraw');
+    expect(ownStatus()).toBe(`${await addedSentence(g.season_id, 'Stayed', 2, 0)} ${CODE_MESSAGES.too_many_uploads} ${partialPairsSentence(0, 1, null)}`);
+  });
+});
+
+describe('review R5.1-7: the times an own puzzle gets', () => {
+  it('(b) puzzle 1 held open for 2,520 hours: the own puzzle takes the cadence\'s window, not the refusal', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    await su(`update ${S}.season_puzzles set close_at = open_at + interval '2520 hours' where id = $1`, [g.season_puzzle_id]);
+    mount(a);
+    await openSetup(g);
+    await addOwn({ title: 'After a long warm-up' });
+    const [sp] = await ownPuzzles(g.season_id);
+    expect(sp.close_at.getTime() - sp.open_at.getTime()).toBe(24 * 3_600_000);
+    expect(ownStatus()).toBe(await addedSentence(g.season_id, 'After a long warm-up', 2, 1));
+  });
+
+  it('review R5.1-10 (setup.ts:536): the slot comes after every stored puzzle, not only after now', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    // Lantern Row in 3 days at 09:00 Los Angeles time.
+    const d3 = forwardSlots({ tz: 'America/Los_Angeles', firstOpen: localText('America/Los_Angeles', new Date(Date.now() + 3 * 86_400_000).toISOString()).slice(0, 11) + '09:00', cadence: 'daily', windowHours: 24 }, Date.now(), 1)[0];
+    await su(`update ${S}.season_puzzles set open_at = $2, close_at = $3 where id = $1`, [g.season_puzzle_id, d3.open_at, d3.close_at]);
+    mount(a);
+    await openSetup(g);
+    await addOwn({ title: 'Later still' });
+    const [sp] = await ownPuzzles(g.season_id);
+    const next = forwardSlots({ tz: 'America/Los_Angeles', firstOpen: localText('America/Los_Angeles', d3.open_at), cadence: 'daily', windowHours: 24 }, Date.parse(d3.open_at), 1)[0];
+    expect(sp.open_at.toISOString()).toBe(next.open_at);
+  });
+});
+
+describe('review R5.1-10: the lines that had no test', () => {
+  it('setup.ts:609: "Add more pairs" numbers from pool_status read again, after pairs another tab added', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g);
+    await addOwn({ title: 'Two tabs', csv: csvOf([['a', '1'], ['b', '2']]) });
+    const [sp] = await ownPuzzles(g.season_id);
+    // Another tab adds one pair (idx 2) after this page was drawn.
+    const { uploadRows } = await import('../src/core/upload');
+    await apiOf(a).insertPool(await uploadRows(sp.id, [{ line: 2, input: 'c', answers: ['3'] }], 1, 2));
+    choose(`own-more-file-${sp.id}`, csvOf([['d', '4']]));
+    click(`own-more-${sp.id}`);
+    await until(() => text(`own-more-status-${sp.id}`) === pairsAddedSentence(1, 'Two tabs'), 'added');
+    expect((await poolOf(sp.id)).map((r) => [r.idx, r.input_text])).toEqual([
+      [0, 'a'],
+      [1, 'b'],
+      [2, 'c'],
+      [3, 'd'],
+    ]);
+  });
+
+  it('setup.ts:557: a pair is not kept for the preview when the person changed while the upload ran', async () => {
+    const a = await person();
+    const b = await person();
+    const g = await groupOf(a);
+    const f = flakyApi(a);
+    const h = mount(a, { apiFor: (p) => (p.id === a.id ? f.api : apiOf(p)) });
+    await openSetup(g);
+    const release = f.hold('insertPool');
+    setValue('own-title', 'Interrupted');
+    setValue('own-statement', 'S');
+    choose('own-file', 'input,answer1\nsecret,1\n');
+    byId<HTMLFormElement>('upload-form').requestSubmit();
+    await until(() => ownStatus() === TEXT.savingOwn, 'saving');
+    for (let i = 0; i < 200 && (await ownPuzzles(g.season_id)).length === 0; i++) await new Promise((r) => setTimeout(r, 0));
+    h.setPerson(b);
+    release();
+    await until(() => document.body.textContent?.includes(TEXT.noGroups) ?? false, "B's home");
+    for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(previewsHeld()).toBe(0);
+  });
+
+  it('setup.ts:613: "Add more pairs" into a puzzle that had inputs does not make its pairs the preview\'s "first pair"', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g);
+    await addOwn({ title: 'Had inputs', csv: csvOf([['first', '1']]) });
+    const [sp] = await ownPuzzles(g.season_id);
+    destroyers.forEach((d) => d());
+    mount(a);
+    await openSetup(g);
+    expect(previewsHeld()).toBe(0);
+    choose(`own-more-file-${sp.id}`, csvOf([['second', '2']]));
+    click(`own-more-${sp.id}`);
+    await until(() => text(`own-more-status-${sp.id}`) === pairsAddedSentence(1, 'Had inputs'), 'added');
+    expect(previewsHeld()).toBe(0);
+    click(`own-preview-${sp.id}`);
+    await until(() => !!byId(`own-preview-need-${sp.id}`), 'the preview asks for the file');
+    // Another form of the preview's file check: a file of two stages for a puzzle of one is refused there.
+    choose(`own-preview-file-${sp.id}`, 'input,answer1,answer2\nfirst,1,2\n');
+    await until(() => byId(`own-preview-box-${sp.id}`).textContent?.includes(stagesMismatchSentence(2, 1)) ?? false, 'the stages refusal');
+  });
+
+  it('setup.ts:533: a season of 30 puzzles is refused in the page, with no write', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    await su(
+      `insert into ${S}.season_puzzles (season_id, user_id, position, kind, puzzle_key, title, stages, open_at, close_at)
+       select $1, $2, n, 'library', 'k' || n, 'P' || n, 2, now() + n * interval '1 day', now() + n * interval '1 day' + interval '1 hour' from generate_series(2, 30) n`,
+      [g.season_id, a.id],
+    );
+    mount(a);
+    await openSetup(g);
+    bodies = [];
+    await addOwn({ title: 'Thirty-first' });
+    expect(ownStatus()).toBe(CODE_MESSAGES.too_many_puzzles);
+    expect(writes()).toEqual([]);
+  });
+
+  it('app.ts: a finished own puzzle shows no stage heading; a refused puzzle_statement is the page\'s failure, not an empty statement', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    mount(a);
+    await openSetup(g);
+    await addOwn({ title: 'Done soon', csv: csvOf([['in', '5'], ['in two', '6']]) });
+    const [sp] = await ownPuzzles(g.season_id);
+    await openNow(sp.id);
+    const p = await joined(g.join_code, 'Finisher');
+    await apiOf(p).assignInput(sp.id);
+    await apiOf(p).recordAnswer(sp.id, 1, '5');
+    mount(p);
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/2`;
+    await until(() => !!document.querySelector('p.done'), 'the finished page');
+    expect(byId('puzzle-statement')).not.toBeNull();
+    expect(document.querySelectorAll('main h3[id^="stage"]').length).toBe(0);
+    // puzzle_statement refused: the page says it could not load the puzzle.
+    const q = await joined(g.join_code, 'Refused');
+    const refusing = new Proxy(apiOf(q), {
+      get(t, k, r) {
+        if (k === 'puzzleStatement') return async () => ({ ok: false, code: 'not_member' });
+        return Reflect.get(t, k, r) as unknown;
+      },
+    });
+    mount(q, { apiFor: () => refusing });
+    location.hash = `#/g/${g.group_id}/season/${g.season_id}/p/2`;
+    await until(() => document.body.textContent?.includes(TEXT.puzzleFailed) ?? false, 'the failure');
+    expect(byId('puzzle-statement')).toBeNull();
   });
 });

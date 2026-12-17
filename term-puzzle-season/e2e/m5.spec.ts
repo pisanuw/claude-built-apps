@@ -34,9 +34,18 @@ test('AC-46 and AC-49: an own puzzle, hashed in the page, previewed and played; 
   const page = await context.newPage();
   // Every body sent to auth.hintwise.org (the Data API and the rest), and anything a statement might run.
   const bodies: string[] = [];
+  /** Every request that writes a table (not a function call): CR-6's refusals send none. */
+  const tableWrites: string[] = [];
   page.on('request', (r) => {
-    if (r.url().startsWith('https://auth.hintwise.org/')) bodies.push(`${r.url()} ${r.postData() ?? ''}`);
+    if (!r.url().startsWith('https://auth.hintwise.org/')) return;
+    bodies.push(`${r.url()} ${r.postData() ?? ''}`);
+    if (r.method() !== 'GET' && r.method() !== 'OPTIONS' && r.url().includes('/rest/v1/') && !r.url().includes('/rest/v1/rpc/')) tableWrites.push(`${r.method()} ${r.url()}`);
   });
+  /**
+   * The bodies holding an answer (review R5.1-5): an answer of digits only is looked for as a JSON string value ("007",
+   * "7"), since salts, hashes and ids are random hex in which "007" turns up about one run in eleven.
+   */
+  const leaks = (ans: string) => bodies.filter((b) => (/^\d+$/.test(ans) ? b.includes(`"${ans}"`) : b.includes(ans)));
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto('/');
   await signInByStorage(page, ann);
@@ -87,6 +96,22 @@ test('AC-46 and AC-49: an own puzzle, hashed in the page, previewed and played; 
   await expect(page.locator('#setup-save')).toBeFocused();
   expect(await inWindow(page, '#setup-status')).toBe(true);
 
+  // CR-6 (AC-46): a file saved in Windows-1252 and a file with semicolons are refused beside the file, and nothing is written.
+  await page.getByLabel('Title (1 to 80 characters)', { exact: true }).fill('Refused files');
+  tableWrites.length = 0;
+  await page.locator('#own-file').setInputFiles({ name: 'legacy.csv', mimeType: 'text/csv', buffer: Buffer.from('input,answer1\r\n"Paris 21°C, café crème",café\r\n', 'latin1') });
+  await page.locator('#own-save').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#own-status')).toHaveText(
+    'Line 2: the file is not saved as UTF-8, so some of its characters cannot be read. Save it as UTF-8 ("CSV UTF-8" in Excel; Google Sheets\' CSV download already is) and choose it again.',
+  );
+  expect(await inWindow(page, '#own-status')).toBe(true);
+  await page.locator('#own-file').setInputFiles({ name: 'semicolons.csv', mimeType: 'text/csv', buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('input;answer1\r\n"a;b";1\r\n', 'utf8')]) });
+  await page.locator('#own-save').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#own-status')).toHaveText("Line 1: the file has semicolons between its fields. Save it with commas between the fields (Google Sheets' CSV download has them) and choose it again.");
+  expect(tableWrites).toEqual([]);
+
   // AC-46: "Add my own puzzle", from the keyboard, with a file chosen.
   const statement = 'Add up the numbers.\n<script>window.__tpsRan = 1</script>\n<img src=x onerror="window.__tpsRan = 2">\nThat is all.';
   const csv = 'input,answer1,answer2\n"4 1 2\n9 9",007,Ostrich Feather\n"second, input",Pelican-41,Albatross Wing\n';
@@ -98,13 +123,13 @@ test('AC-46 and AC-49: an own puzzle, hashed in the page, previewed and played; 
   bodies.length = 0;
   await page.locator('#own-save').focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator('#own-status')).toHaveText('Bird count is puzzle 2 of this season, with 2 inputs.', { timeout: 30_000 });
+  await expect(page.locator('#own-status')).toHaveText(/^Bird count is puzzle 2 of this season, with 2 inputs\. It opens \w{3} \d{1,2} \w{3}, \d\d:\d\d \(America\/Los_Angeles\)\.$/, { timeout: 30_000 });
   await expect(page.locator('#own-save')).toBeFocused();
   expect(await inWindow(page, '#own-status')).toBe(true);
   // The requests went out (the puzzle and its pool rows), and no body holds a plain answer.
   expect(bodies.some((b) => b.includes('/rest/v1/season_puzzles'))).toBe(true);
   expect(bodies.some((b) => b.includes('/rest/v1/pool'))).toBe(true);
-  for (const ans of answers.filter((x) => x.length > 1)) expect(bodies.filter((b) => b.includes(ans)), ans).toEqual([]);
+  for (const ans of answers) expect(leaks(ans), ans).toEqual([]);
   const sp = (
     await rest.db.query<{ id: string; position: number; kind: string }>(
       `select sp.id, sp.position, sp.kind from ${SCHEMA}.season_puzzles sp join ${SCHEMA}.seasons s on s.id = sp.season_id join ${SCHEMA}.groups g on g.id = s.group_id where g.name = 'Own club' and sp.kind = 'upload'`,
@@ -128,7 +153,7 @@ test('AC-46 and AC-49: an own puzzle, hashed in the page, previewed and played; 
   await expect(page.locator(`#own-preview-answers-${sp.id}`)).toBeHidden();
   await page.getByRole('button', { name: 'Show the answer', exact: true }).click();
   await expect(page.locator(`#own-preview-answers-${sp.id}`)).toHaveText('Stage 1: 007Stage 2: Ostrich Feather');
-  for (const ans of answers.filter((x) => x.length > 1)) expect(bodies.filter((b) => b.includes(ans)), ans).toEqual([]);
+  for (const ans of answers) expect(leaks(ans), ans).toEqual([]);
   expect(await noSideScroll(page)).toBe(true);
   expect(await page.evaluate(() => (window as unknown as { __tpsRan?: number }).__tpsRan)).toBeUndefined();
 
