@@ -1,5 +1,5 @@
 import type { Issue, Rule } from '../types.js';
-import { describeElement, snippetOf, visibleText, isHiddenFromA11y } from '../dom.js';
+import { describeElement, snippetOf, textStart, isHiddenFromA11y } from '../dom.js';
 
 /**
  * WCAG 1.3.1 Info and Relationships. Headings should form a logical outline:
@@ -42,7 +42,7 @@ export const headingOrderRule: Rule = {
       if (previous !== 0 && level > previous + 1) {
         issues.push(
           this.makeIssue(
-            `Heading level jumps from h${previous} to h${level} ("${visibleText(h).slice(0, 40)}"), skipping a level and confusing the outline.`,
+            `Heading level jumps from h${previous} to h${level} ("${textStart(h, 40)}"), skipping a level and confusing the outline.`,
             describeElement(h),
             snippetOf(h),
           ),

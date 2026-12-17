@@ -81,6 +81,19 @@ easy to tune in `engine/analyze.ts`. They are not a recognized WCAG metric.
   deployment should also run the fetcher in a network-restricted egress sandbox.
 - Request body is capped (64 kB) and fetched pages are capped (4 MB) with a 12 s
   timeout.
+- The scan bounds its work (`server/src/engine/limits.ts`): a page is read up to
+  60,000 elements, 512 levels of nesting, or a nesting-depth sum of 1,500,000, and
+  the report carries a note when it was cut. Names are cut to 500 characters and
+  quoted ids to 200. Long names and ids only ever lose their end, which no check
+  depends on.
+- `/api/scan` allows 30 scans a minute per address, then answers 429 with a
+  Retry-After header. On Netlify the address is the `x-nf-client-connection-ip`
+  header, which Netlify sets itself; X-Forwarded-For, which a visitor can set, is
+  never read. The counts are kept in memory, so each warm function instance counts
+  on its own and a new instance starts at zero: it slows one address sending scan
+  after scan, but it is not a hard cap across instances. Netlify's own rate-limit
+  rules would be stronger, but they are set in `netlify.toml`, and the deploy runner
+  writes its own config for this site.
 
 ## Testing
 
@@ -95,5 +108,5 @@ easy to tune in `engine/analyze.ts`. They are not a recognized WCAG metric.
 - Persisting and sharing reports (the idea mentioned a shareable link). Would add
   a datastore; deliberately skipped to keep the deploy stateless and free.
 - Headless-browser rendering for SPA support.
-- Authentication, rate limiting, and per-user API keys.
+- Authentication, a rate limit shared across function instances, and per-user API keys.
 - A richer accessible-name computation (the current one is a pragmatic subset).

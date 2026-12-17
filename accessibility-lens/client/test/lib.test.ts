@@ -35,6 +35,24 @@ describe('scan', () => {
     await expect(scan('https://x.com', fetchImpl)).rejects.toThrow(/reach the server/);
   });
 
+  it('shows the server message when scans are limited', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ error: 'Too many scans from your address. Please wait 42 seconds and try again.' }, false, 429),
+    ) as unknown as typeof fetch;
+    await expect(scan('https://x.com', fetchImpl)).rejects.toThrow(/wait 42 seconds/);
+  });
+
+  it('explains a limit refusal that has no JSON body', async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: false,
+      status: 429,
+      json: async () => {
+        throw new Error('not json');
+      },
+    })) as unknown as typeof fetch;
+    await expect(scan('https://x.com', fetchImpl)).rejects.toThrow(/Too many scans/);
+  });
+
   it('falls back to a generic message when the error body is unparseable', async () => {
     const fetchImpl = vi.fn(async () => ({
       ok: false,

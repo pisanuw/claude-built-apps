@@ -112,4 +112,9 @@ export interface Report {
   readingOrder: ReadingOrderNode[];
   /** Overall score 0-100. */
   score: number;
+  /**
+   * A plain note when only part of the page was checked (limits.ts), so a
+   * cut page is never shown as a clean pass; null when all of it was.
+   */
+  cut: string | null;
 }

@@ -102,10 +102,24 @@ export function contrastRatio(a: Rgb, b: Rgb): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+// The declaration patterns, built once per property name instead of on every
+// call (the contrast rule calls styleValue for every styled element).
+const firstPatterns = new Map<string, RegExp>();
+const allPatterns = new Map<string, RegExp>();
+
+function declarationPattern(property: string, flags: 'i' | 'gi'): RegExp {
+  const cache = flags === 'i' ? firstPatterns : allPatterns;
+  let re = cache.get(property);
+  if (!re) {
+    re = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, flags);
+    cache.set(property, re);
+  }
+  return re;
+}
+
 /** Extract a single declaration value from an inline style string. */
 export function styleValue(style: string, property: string): string | null {
-  const re = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, 'i');
-  const match = style.match(re);
+  const match = style.match(declarationPattern(property, 'i'));
   return match ? match[1].trim() : null;
 }
 
@@ -117,7 +131,8 @@ export function styleValue(style: string, property: string): string | null {
  */
 export function lastValue(style: string, property: string): string | null {
   const text = style.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
-  const re = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, 'gi');
+  // matchAll works on a copy of the pattern, so the shared one keeps no state.
+  const re = declarationPattern(property, 'gi');
   let last: string | null = null;
   let important: string | null = null;
   for (const m of text.matchAll(re)) {

@@ -37,6 +37,16 @@ export function ScoreSummary({ report }: ScoreSummaryProps): JSX.Element {
         </div>
       </div>
 
+      {report.cut && (
+        <p
+          role="note"
+          className="mb-6 rounded-lg border-2 border-severity-serious bg-paper p-4 text-ink"
+        >
+          <span className="font-semibold">Partial scan. </span>
+          {report.cut}
+        </p>
+      )}
+
       <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {report.profileScores.map((ps) => {
           const meta = profileMeta(ps.profile);
@@ -50,7 +60,9 @@ export function ScoreSummary({ report }: ScoreSummaryProps): JSX.Element {
               <ScoreBar score={ps.score} />
               <p className="mt-2 text-sm text-muted">
                 {ps.issueCount === 0
-                  ? 'No issues detected.'
+                  ? report.cut
+                    ? 'No issues detected in the part checked.'
+                    : 'No issues detected.'
                   : `${ps.issueCount} issue${ps.issueCount === 1 ? '' : 's'} affecting this group.`}
               </p>
             </div>
