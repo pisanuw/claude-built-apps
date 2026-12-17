@@ -85,7 +85,15 @@ function compressList(values: number[]): string {
  * cannot express (it ORs day-of-month with day-of-week).
  */
 export function naturalLanguageToCron(input: string): NlResult | null {
-  let text = ` ${input.toLowerCase().replace(/[.!?]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  // "9.30" is a time ("9:30") and "12 noon" is noon: read them so before
+  // dots become spaces, or the minute (or the 12) would be left unread.
+  let text = ` ${input
+    .toLowerCase()
+    .replace(/\b(\d{1,2})\.(\d{2})(?!\d)/g, '$1:$2')
+    .replace(/\b12 (noon|midnight)\b/g, '$1')
+    .replace(/[.!?]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()} `;
   if (text.trim().length === 0) return null;
   const notes: string[] = [];
 
@@ -147,6 +155,7 @@ export function naturalLanguageToCron(input: string): NlResult | null {
   // rather than drop it ("dec 25 2026", "dec 24-26", "jan 1st to jan 7th").
   if (/\b\d{4}\b|\d:\d{2}/.test(text)) return null; // a year, or a time no rule read ("jan 23:00")
   if (/\d(?:st|nd|rd|th)?\s*(?:-|–|\bto\b|\bthrough\b|\bthru\b|\btill\b|\buntil\b)\s*(?:the\s+)?(?:[a-z]+\s+)?\d/.test(text)) return null;
+  if (/\d(?:st|nd|rd|th)?\s*[-–]/.test(text)) return null; // a range cut short ("dec 25th-")
   const monthNames = Object.keys(MONTHS).join('|');
   const monthsSet = new Set<number>();
   const doms: number[] = [];
@@ -191,6 +200,13 @@ export function naturalLanguageToCron(input: string): NlResult | null {
     if (d < 1 || d > 31) return null;
     doms.push(d);
   }
+  // A number that no rule above read would be dropped ("dec 25 and 26",
+  // "dec 25 9 p.m.", "dec 25 21h"): refuse rather than guess.
+  if (/\d/.test(text.replace(/\b\d{1,2}(?:st|nd|rd|th)\b/g, ' ').replace(/\bevery\s+\d+\s*(?:minute|min|hour|day|week|month)s?\b/g, ' '))) return null;
+  // The same for a part of the day with no clock time ("dec 25 morning"
+  // is not 00:00), and for a "week" no rule reads ("dec 25 week").
+  if (times.length === 0 && /\b(?:morning|afternoon|evening|night|tonight|dawn|dusk|sunrise|sunset)s?\b/.test(text)) return null;
+  if (/\bweek\b/.test(text) && !/\b(?:every|a|per|each|other|of the)\s+week\b/.test(text)) return null;
 
   // --- quarters -----------------------------------------------------------
   if (/\bevery quarter\b|\bquarterly\b/.test(text)) {

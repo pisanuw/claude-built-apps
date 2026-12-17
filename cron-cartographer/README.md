@@ -76,8 +76,11 @@ and the same input always produces the same answer, offline.
   "every other weekday", "the last day of the month", month and day pairs
   cron cannot say ("jan 1st and jul 4th"), a year or a range of days ("dec
   25 2026", "dec 24-26"), and ordinals that count weeks, months or minutes
-  ("every 2nd week", "the 15th minute") are refused rather than guessed. A
-  time is read once, so "every day in december 9 am" is not December 9th.
+  ("every 2nd week", "the 15th minute") are refused rather than guessed. So
+  is a number, a part of the day or a "week" that no rule reads ("dec 25 and
+  26", "dec 25 21h", "dec 25 morning"), and a 24-hour time without "at"
+  ("every weekday 17:45"). A time is read once, so "every day in december 9
+  am" is not December 9th, and "9.30pm" is read as 9:30 pm.
 - A GitHub Actions snippet with several `cron:` entries previews the first
   one (each entry is still checked for the warnings above). GitHub's docs
   do not say what happens in the hour repeated in autumn; the preview runs
@@ -102,7 +105,7 @@ npm run typecheck  # tsc --noEmit
 npm run build      # typecheck + vite build to dist/
 ```
 
-129 tests cover the cron parser, describer, natural-language converter,
+132 tests cover the cron parser, describer, natural-language converter,
 RRULE parser/expander, time-zone engine (including exact 2026 DST
 transition instants for America/Los_Angeles), heatmap aggregation, share
 links, GitHub Actions schedules (time zones, the spring-forward rule, the

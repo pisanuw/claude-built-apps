@@ -225,4 +225,51 @@ describe('naturalLanguageToCron', () => {
       expect(cron('on the 15th at 6am')).toBe('0 6 15 * *');
     });
   });
+
+  describe('numbers and words no rule reads after a date (review RCC.3-1)', () => {
+    it('refuses a number left over after a month and day, rather than drop it', () => {
+      expect(naturalLanguageToCron('dec 25 and 26')).toBeNull();
+      expect(naturalLanguageToCron('dec 25, 26')).toBeNull();
+      expect(naturalLanguageToCron('dec 25 9 p.m.')).toBeNull();
+      expect(naturalLanguageToCron('9 p.m. on dec 25')).toBeNull();
+      expect(naturalLanguageToCron('dec 25 21h')).toBeNull();
+      expect(naturalLanguageToCron('dec 25 9h')).toBeNull();
+      expect(naturalLanguageToCron("dec 25 9 o'clock")).toBeNull();
+      expect(naturalLanguageToCron('dec 25 9')).toBeNull();
+      expect(naturalLanguageToCron('dec 25 9am-5pm')).toBeNull();
+      expect(naturalLanguageToCron('dec 25 for 30 minutes')).toBeNull();
+      expect(naturalLanguageToCron('the 15th 21h')).toBeNull();
+      expect(naturalLanguageToCron('at 9 and 17')).toBeNull();
+      // The nearest phrases, already right, stay right.
+      expect(cron('dec 25th and 26th')).toBe('0 0 25,26 12 *');
+      expect(cron('dec 25 at 9pm')).toBe('0 21 25 12 *');
+      expect(cron('dec 25 at 21:30')).toBe('30 21 25 12 *');
+      expect(cron('every 15 minutes')).toBe('*/15 * * * *');
+      expect(cron('every 3 days')).toBe('0 0 */3 * *');
+    });
+
+    it('refuses a part of the day with no clock time, a "week" nothing reads, and a range cut short', () => {
+      expect(naturalLanguageToCron('dec 25 morning')).toBeNull();
+      expect(naturalLanguageToCron('dec 25 evening')).toBeNull();
+      expect(naturalLanguageToCron('dec 25 week')).toBeNull();
+      expect(naturalLanguageToCron('the week of dec 25')).toBeNull();
+      expect(naturalLanguageToCron('dec 25th-')).toBeNull();
+      // The nearest phrases that are understood.
+      expect(cron('every morning at 9am')).toBe('0 9 * * *');
+      expect(cron('every night at 11pm')).toBe('0 23 * * *');
+      expect(cron('every day of the week at 9am')).toBe('0 9 * * *');
+      expect(cron('once a week')).toBe('0 0 * * 1');
+      expect(cron('every week')).toBe('0 0 * * 1');
+    });
+
+    it('reads "9.30" as 9:30 and "12 noon" as noon', () => {
+      expect(cron('dec 25 9.30pm')).toBe('30 21 25 12 *');
+      expect(cron('dec 25 at 9.30pm')).toBe('30 21 25 12 *');
+      expect(cron('at 9.30am every day')).toBe('30 9 * * *');
+      expect(cron('every monday at 10.00')).toBe('0 10 * * 1');
+      expect(cron('12 noon')).toBe('0 12 * * *');
+      expect(cron('dec 25 12 noon')).toBe('0 12 25 12 *');
+      expect(cron('every day at 12 midnight')).toBe('0 0 * * *');
+    });
+  });
 });
