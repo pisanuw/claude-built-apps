@@ -4,10 +4,13 @@
  * page (AC-46: the salts, the stage hashes and the input's hash; the batches of AC-48's appends).
  */
 import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { answerHash } from '../src/core/answers';
 import limits from '../src/core/limits.json' with { type: 'json' };
-import { insertUpload, parseUpload, uploadBatches, uploadRows, utf8Length, type UploadResult } from '../src/core/upload';
+import { normalise } from '../src/core/normalise';
+import { hasBadCharacter, insertUpload, parseUpload, uploadBatches, uploadRows, utf8Length, type UploadResult } from '../src/core/upload';
 
 const ok = (r: UploadResult) => {
   if (!r.ok) throw new Error(`expected pairs, got ${r.message}`);
@@ -271,5 +274,101 @@ describe('AC-46: the pool rows an upload makes in the page', () => {
     }, () => current);
     expect(stopped).toEqual({ ok: false, inserted: 50, reason: 'stopped' });
     expect(await insertUpload(rows, async () => undefined)).toEqual({ ok: true, inserted: 120 });
+  });
+});
+
+/** Windows-1252 bytes of a text (its characters are all in Latin-1 here), as Excel's "CSV (Comma delimited)" writes. */
+const cp1252 = (s: string) => Uint8Array.from([...s].map((c) => c.charCodeAt(0)));
+/** UTF-8 bytes with Excel's "CSV UTF-8" byte order mark. */
+const excelUtf8 = (s: string) => new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(s)]);
+/** How the page reads a file: as UTF-8, with U+FFFD for bytes that are not (FileReader.readAsText does the same). */
+const asPageReads = (bytes: Uint8Array) => new TextDecoder('utf-8').decode(bytes);
+const NOT_UTF8 = (line: number) =>
+  `Line ${line}: the file is not saved as UTF-8, so some of its characters cannot be read. Save it as UTF-8 ("CSV UTF-8" in Excel; Google Sheets' CSV download already is) and choose it again.`;
+const SEMICOLONS = 'Line 1: the file has semicolons between its fields. Save it with commas between the fields (Google Sheets\' CSV download has them) and choose it again.';
+
+describe('CR-6 (AC-45): a file that is not UTF-8, and a header with semicolons or tabs, are refused with the way to fix them', () => {
+  it('a Windows-1252 file is refused at the line of its first character that is not UTF-8, before any pair is returned', () => {
+    const file = 'input,answer1\r\nplain,1\r\n"Paris 21°C, café crème",café\r\n"naïve",42\r\n';
+    const text = asPageReads(cp1252(file));
+    expect(text).toContain('\uFFFD');
+    const e = err(parseUpload(text));
+    expect(e).toMatchObject({ code: 'not_utf8', line: 3 });
+    expect(e.message).toBe(NOT_UTF8(3));
+    // Inside a quoted field over two lines, the line is where the character stands.
+    expect(err(parseUpload(asPageReads(cp1252('input,answer1\n"first line\nsecond é",1\n')))).line).toBe(3);
+  });
+
+  it('the same file saved as Excel\'s "CSV UTF-8" (a byte order mark, \\r\\n) is accepted as written', () => {
+    const file = 'input,answer1\r\nplain,1\r\n"Paris 21°C, café crème",café\r\n"naïve",42\r\n';
+    const r = ok(parseUpload(asPageReads(excelUtf8(file))));
+    expect(r.pairs.map((p) => [p.input, p.answers[0]])).toEqual([
+      ['plain', '1'],
+      ['Paris 21°C, café crème', 'café'],
+      ['naïve', '42'],
+    ]);
+    // And without the byte order mark.
+    expect(ok(parseUpload(asPageReads(new TextEncoder().encode(file)))).pairs).toEqual(r.pairs);
+  });
+
+  it('a header with semicolons, as Excel writes it where the list separator is ";", is refused at line 1 with the separator named', () => {
+    const excel = 'input;answer1\r\n"a;b";1\r\nc;2\r\n';
+    expect(err(parseUpload(asPageReads(excelUtf8(excel))))).toMatchObject({ code: 'semicolons', line: 1, message: SEMICOLONS });
+    expect(err(parseUpload('INPUT ; Answer1 ; answer2\n')).code).toBe('semicolons');
+    expect(err(parseUpload('"input";"answer1"\n"x";"1"\n')).code).toBe('semicolons');
+    expect(err(parseUpload('input\tanswer1\nx\t1\n')).message).toBe('Line 1: the file has tabs between its fields. Save it as CSV, with commas between the fields, and choose it again.');
+  });
+
+  it('U+FFFD is refused first, before the separator; the nearest cases are unchanged', () => {
+    expect(err(parseUpload(asPageReads(cp1252('input;answer1\ncafé;1\n')))).code).toBe('not_utf8');
+    // A comma header with semicolons inside the data is still a good file; a first line that is no header is bad_header.
+    expect(ok(parseUpload('input,answer1\na;b,1\n')).pairs[0].input).toBe('a;b');
+    expect(err(parseUpload('question;reply\n')).code).toBe('bad_header');
+    expect(err(parseUpload('input;answer1;answer2;answer3\n')).code).toBe('bad_header');
+  });
+});
+
+describe('review R5.1-8: no lookbehind, so the page runs in Safari before 16.4', () => {
+  it('hasBadCharacter finds U+0000 and lone surrogates by a loop', () => {
+    expect(hasBadCharacter('')).toBe(false);
+    expect(hasBadCharacter('a😀é')).toBe(false);
+    expect(hasBadCharacter('a\u0000')).toBe(true);
+    expect(hasBadCharacter('\uD800')).toBe(true);
+    expect(hasBadCharacter('\uD800x')).toBe(true);
+    expect(hasBadCharacter('x\uDC00')).toBe(true);
+    expect(hasBadCharacter('\uDC00\uD800')).toBe(true);
+    expect(hasBadCharacter('\uD83D\uDE00\uD83D\uDE00')).toBe(false);
+  });
+
+  it('no file of src/ holds a regular-expression lookbehind', () => {
+    const files = readdirSync('src', { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && /\.(ts|js)$/.test(f.name));
+    expect(files.length).toBeGreaterThan(10);
+    for (const f of files) expect(readFileSync(join(f.parentPath, f.name), 'utf8'), f.name).not.toMatch(/\(\?<[=!]/);
+  });
+});
+
+describe('review R5.1-9: a long run of spaces is read in linear time', () => {
+  const time = (fn: () => void) => {
+    let best = Infinity;
+    for (let k = 0; k < 3; k++) {
+      const t0 = performance.now();
+      fn();
+      best = Math.min(best, performance.now() - t0);
+    }
+    return best;
+  };
+  it('normalise and parseUpload: four times the spaces cost about four times the time, not sixteen', () => {
+    const answer = (n: number) => `a${' '.repeat(n)}b`;
+    expect(normalise(answer(5))).toBe('a b');
+    const n1 = time(() => normalise(answer(100_000)));
+    const n2 = time(() => normalise(answer(400_000)));
+    expect(n2 / Math.max(n1, 0.05)).toBeLessThan(10);
+    const file = (n: number) => `input${' '.repeat(n)},answer1\nx,a${'\t'.repeat(n)}b\n`;
+    expect(ok(parseUpload(file(10))).pairs[0].answers[0]).toBe(`a${'\t'.repeat(10)}b`);
+    const p1 = time(() => parseUpload(file(100_000)));
+    const p2 = time(() => parseUpload(file(400_000)));
+    expect(p2 / Math.max(p1, 0.05)).toBeLessThan(10);
+    // At the 2 MB cap, a single run of spaces takes well under a second.
+    expect(time(() => parseUpload(`input,answer1\nx,a${' '.repeat(2_000_000)}b\n`))).toBeLessThan(1000);
   });
 });

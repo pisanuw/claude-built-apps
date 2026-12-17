@@ -2,6 +2,10 @@
  * An organiser's own puzzle (SPEC US-10, AC-45 to AC-48): the CSV file of input and answer pairs, read in the page, and
  * the pool rows made from it in the page, so no plain answer ever leaves the browser (AC-46).
  *
+ * The file must be UTF-8 (CR-6): a text holding U+FFFD, which a decoder leaves for bytes that are not UTF-8, is refused
+ * first, at the line of the first one, and a header written with semicolons or tabs is refused next, naming the
+ * separator. The page never guesses an encoding or a separator: answers are hashed as read (D-101).
+ *
  * `parseUpload(text)` reads RFC 4180 with the header `input,answer1` or `input,answer1,answer2`: fields in double quotes
  * when they hold a comma, a quote (doubled) or a line break. It is one pass over the text, so its time is linear in the
  * file's size, and the size is checked before anything else (2 MB). Line breaks may be `\n` or `\r\n`; a `\r\n` inside a
@@ -31,6 +35,9 @@ export type UploadErrorCode =
   | 'empty_file'
   | 'file_too_big'
   | 'bad_header'
+  | 'not_utf8'
+  | 'semicolons'
+  | 'tabs'
   | 'open_quote'
   | 'after_quote'
   | 'field_count'
@@ -74,8 +81,36 @@ export function utf8Length(s: string): number {
 }
 
 /** A character Postgres text cannot hold (U+0000) or a lone surrogate, which no file decoded as UTF-8 holds. */
-// eslint-disable-next-line no-control-regex -- U+0000 is the character Postgres refuses
-const BAD_CHARACTER = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+/**
+ * A character Postgres text cannot hold (U+0000), or a lone surrogate, which no file decoded as UTF-8 holds. A loop over
+ * code units, not a regular expression: a lookbehind is a syntax error in Safari before 16.4, which would stop the whole
+ * page (review R5.1-8).
+ */
+export function hasBadCharacter(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 0) return true;
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i++;
+    } else if (c >= 0xdc00 && c <= 0xdfff) return true;
+  }
+  return false;
+}
+
+/** Spaces and tabs off both ends, by two index loops (a regular expression `[ \t]+$` is quadratic on a long run: R5.1-9). */
+function trimSpaceTab(s: string): string {
+  let a = 0;
+  let b = s.length;
+  while (a < b && (s.charCodeAt(a) === 32 || s.charCodeAt(a) === 9)) a++;
+  while (b > a && (s.charCodeAt(b - 1) === 32 || s.charCodeAt(b - 1) === 9)) b--;
+  return s.slice(a, b);
+}
+
+/** The two headers, as their names are read (case and spaces around them ignored). */
+const HEADERS: Record<string, 2 | 3> = { 'input,answer1': 2, 'input,answer1,answer2': 3 };
+const headerOf = (names: readonly string[]) => names.map((n) => trimSpaceTab(n).toLowerCase()).join(',');
 /** Section 4's white space: an input of nothing else is empty. */
 const ONLY_SPACE = /^[ \t\r\n]*$/;
 
@@ -141,6 +176,29 @@ export function parseUpload(raw: string): UploadResult {
   // The size first, before any parsing: a string of n UTF-16 units is at most 3n bytes.
   if (raw.length * 3 > limits.uploadFileBytesMax && utf8Length(raw) > limits.uploadFileBytesMax) return fail('file_too_big', null);
   const text = (raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw).replace(/\r\n/g, '\n');
+  // CR-6, first: a file that is not UTF-8 reaches the page with U+FFFD for its bytes (the page reads every file as
+  // UTF-8 and never guesses); its answers would be hashed damaged, so it is refused at the line of the first one.
+  const bad = text.indexOf('\uFFFD');
+  if (bad >= 0) {
+    let line = 1;
+    for (let i = text.indexOf('\n'); i >= 0 && i < bad; i = text.indexOf('\n', i + 1)) line++;
+    return fail('not_utf8', line);
+  }
+  // CR-6, then: a first line that is a header with semicolons or tabs between its names (Excel where the list separator
+  // is ";"), refused with the separator named. Quotes around the names are allowed, as Excel may write them.
+  {
+    let start = 0;
+    let line = 1;
+    while (text.charCodeAt(start) === 10) {
+      start++;
+      line++;
+    }
+    const end = text.indexOf('\n', start);
+    const first = text.slice(start, end < 0 ? text.length : end);
+    if (!first.includes(',') && first.length <= 200)
+      for (const [sep, code] of [[';', 'semicolons'], ['\t', 'tabs']] as const)
+        if (first.includes(sep) && HEADERS[headerOf(first.split(sep).map((n) => trimSpaceTab(n).replace(/^"(.*)"$/, '$1')))]) return fail(code, line);
+  }
   const at = { i: 0, line: 1 };
   let cols = 0;
   const pairs: UploadPair[] = [];
@@ -152,16 +210,15 @@ export function parseUpload(raw: string): UploadResult {
     // A blank line (one empty field) is skipped, wherever it is.
     if (row.fields.length === 1 && row.fields[0] === '') continue;
     if (cols === 0) {
-      const head = row.fields.map((f) => f.replace(/^[ \t]+|[ \t]+$/g, '').toLowerCase()).join(',');
-      if (head === 'input,answer1') cols = 2;
-      else if (head === 'input,answer1,answer2') cols = 3;
-      else return fail('bad_header', row.line);
+      const found = HEADERS[headerOf(row.fields)];
+      if (!found) return fail('bad_header', row.line);
+      cols = found;
       continue;
     }
     if (row.fields.length !== cols) return fail('field_count', row.line, { detail: cols, found: row.fields.length });
     const [input, ...answers] = row.fields;
     if (ONLY_SPACE.test(input)) return fail('empty_input', row.line);
-    if (row.fields.some((f) => BAD_CHARACTER.test(f))) return fail('bad_character', row.line);
+    if (row.fields.some(hasBadCharacter)) return fail('bad_character', row.line);
     if (utf8Length(input) > limits.uploadInputBytesMax) return fail('input_too_big', row.line);
     const normal: string[] = [];
     for (const [k, a] of answers.entries()) {

@@ -38,6 +38,7 @@ export const CODE_MESSAGES = {
   too_much_upload: 'The inputs of one puzzle can be 2 MB in all.',
   pool_kind_mismatch: 'Input text belongs to a puzzle of your own.',
   input_taken: 'One of these inputs is already in this puzzle. Add only new pairs.',
+  position_taken: 'The season changed since this page was drawn (perhaps in another tab), so the puzzle could not take its place.',
   bad_season_name: 'The season name must be 1 to 60 characters.',
   bad_title: 'A puzzle title must be 1 to 80 characters.',
   bad_statement: 'The statement can be at most 4,000 characters.',
@@ -155,7 +156,7 @@ export const TEXT = {
   // Milestone 5 (AC-45 to AC-49).
   ownHeading: 'Your own puzzles',
   ownIntro: 'Add a puzzle of your own: a title, the statement players read, and a CSV file of inputs with their answers. Each player gets a different input, and the answers are turned into hashes in this page before anything is sent.',
-  csvFormat: 'The file starts with the line input,answer1 (one stage) or input,answer1,answer2 (two stages), then one input and its answers a line. Put a field in double quotes when it holds a comma, a quote or a line break, and write a quote inside it twice. At most 500 pairs, an input at most 20 KB, an answer at most 200 characters, the file at most 2 MB.',
+  csvFormat: 'Save the file as CSV UTF-8, with commas between the fields. It starts with the line input,answer1 (one stage) or input,answer1,answer2 (two stages), then one input and its answers a line. Put a field in double quotes when it holds a comma, a quote or a line break, and write a quote inside it twice. At most 500 pairs, an input at most 20 KB, an answer at most 200 characters, the file at most 2 MB.',
   statementHint: 'Players see it as plain text, with your line breaks.',
   noOwn: 'No puzzles of your own in this season yet.',
   chooseFile: 'Choose a CSV file of inputs and answers.',
@@ -170,6 +171,9 @@ export const TEXT = {
   statementFailed: 'The statement could not be loaded. Try again.',
   previewIntro: 'What a player sees. Nothing you do here is sent or stored.',
   ownInLibrary: 'Your own puzzle',
+  // Round 2 (reviews R5.1-3, R5.1-6).
+  chooseFileAgain: 'Choose the file again: the page was read again, and a chosen file does not stay.',
+  ownNothingAdded: 'Nothing was added: no pair could be saved.',
 } as const;
 
 /** "30 of 30 inputs used" (AC-47), from pool_status. */
@@ -178,8 +182,10 @@ export function usedSentence(claimed: number, total: number): string {
 }
 
 /** After "Add my own puzzle": "Week 1 quiz is puzzle 4 of this season, with 30 inputs." */
-export function ownAddedSentence(title: string, position: number, inputs: number): string {
-  return `${title} is puzzle ${position} of this season, with ${inputs} ${inputs === 1 ? 'input' : 'inputs'}.`;
+export function ownAddedSentence(title: string, position: number, inputs: number, opens?: string): string {
+  const base = `${title} is puzzle ${position} of this season, with ${inputs} ${inputs === 1 ? 'input' : 'inputs'}.`;
+  // When it opens, from the stored schedule (review R5.1-7 (a)): "It opens Fri 18 Dec, 09:00 (America/Los_Angeles)."
+  return opens ? `${base} It opens ${opens}.` : base;
 }
 
 /** After "Add more pairs": "12 more inputs added to Week 1 quiz." */
@@ -216,6 +222,12 @@ export function uploadErrorSentence(e: { code: string; line: number | null; deta
       return TEXT.fileTooBig;
     case 'bad_header':
       return at('the first line must be input,answer1 or input,answer1,answer2');
+    case 'not_utf8':
+      return at('the file is not saved as UTF-8, so some of its characters cannot be read. Save it as UTF-8 ("CSV UTF-8" in Excel; Google Sheets\' CSV download already is) and choose it again');
+    case 'semicolons':
+      return at('the file has semicolons between its fields. Save it with commas between the fields (Google Sheets\' CSV download has them) and choose it again');
+    case 'tabs':
+      return at('the file has tabs between its fields. Save it as CSV, with commas between the fields, and choose it again');
     case 'open_quote':
       return at('a quoted field is not closed');
     case 'after_quote':
