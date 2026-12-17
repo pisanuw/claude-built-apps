@@ -73,3 +73,4 @@ netlify:
 
 # --- deploy trigger: manual run to create the Netlify site (observable run) ---
 # 2026-12-10: rule accuracy (image-link names, duplicate-id mapping, screen-reader paragraphs, a large-text note on contrast), README and hero text, encoded favicon
+# 2026-12-17: the scan bounds its work (page limits, with a note when a page is cut) and limits scans per address

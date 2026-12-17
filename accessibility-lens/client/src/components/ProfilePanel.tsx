@@ -90,7 +90,9 @@ export function ProfilePanel({ report }: ProfilePanelProps): JSX.Element {
 
         <h3 className="mb-3 mt-8 font-display text-xl font-semibold text-ink">
           {issues.length === 0
-            ? 'No detected issues for this group'
+            ? report.cut
+              ? 'No detected issues for this group in the part checked'
+              : 'No detected issues for this group'
             : `${issues.length} issue${issues.length === 1 ? '' : 's'} affecting this group`}
         </h3>
         <div className="space-y-4">

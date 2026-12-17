@@ -132,6 +132,62 @@ describe('App', () => {
     });
   });
 
+  it('shows the limit message when the server refuses a scan with 429', async () => {
+    vi.spyOn(global, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({
+        error: 'Too many scans from your address. Please wait 30 seconds and try again.',
+      }),
+    } as Response);
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(screen.getByLabelText(/Page URL to scan/i), 'https://example.com');
+    await user.click(screen.getByRole('button', { name: /Scan page/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Too many scans from your address/);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(/wait 30 seconds/);
+  });
+
+  it('says when only part of the page was checked', async () => {
+    const note = 'Only part of this page was checked: it nests elements more than 512 levels deep.';
+    vi.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ...sampleReport, cut: note }),
+    } as Response);
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(screen.getByLabelText(/Page URL to scan/i), 'https://example.com');
+    await user.click(screen.getByRole('button', { name: /Scan page/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('note')).toHaveTextContent(/Partial scan\. Only part of this page was checked/);
+    });
+    expect(screen.getAllByText('No issues detected in the part checked.').length).toBe(3);
+  });
+
+  it('shows no partial-scan note for a whole page', async () => {
+    vi.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ...sampleReport, cut: null }),
+    } as Response);
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(screen.getByLabelText(/Page URL to scan/i), 'https://example.com');
+    await user.click(screen.getByRole('button', { name: /Scan page/i }));
+
+    await waitFor(() => screen.getByText(/Overall accessibility score/i));
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(screen.getAllByText('No issues detected.').length).toBe(3);
+  });
+
   it('switches profile tabs to reveal profile-specific simulations', async () => {
     vi.spyOn(global, 'fetch').mockResolvedValue({
       ok: true,
