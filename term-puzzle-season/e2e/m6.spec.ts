@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
-import { SCREEN_STATES } from '../src/core/messages';
-import { PgRest } from '../test/pglite-rest';
-import { axe, serious, sideways, smallControls, smallText } from './a11y';
-import { serveAuth, signInByStorage, type Person } from './stubs';
+import { CODE_MESSAGES, SCREEN_STATES, TEXT } from '../src/core/messages';
+import { PgRest, SCHEMA } from '../test/pglite-rest';
+import { axe, excusedLinks, serious, sideways, smallControls, smallText } from './a11y';
+import { serveAuth, SESSION_KEY, sessionText, signInByStorage, type Person } from './stubs';
 import { makeWorld, type World } from './world';
 
 /**
@@ -90,6 +90,94 @@ test('AC-51: at 375 px no page scrolls sideways, the board scrolls in its own re
     expect(await smallText(page), url).toEqual([]);
     await context.close();
   }
+});
+
+test('AC-51, review R6.1-2: the lists of groups and puzzles are 44 px targets at 375 px, and every link the measure excuses is inside a sentence', async ({ browser }, info) => {
+  const excused: string[] = [];
+  for (const [who, url, ready, links] of [
+    [w.ann, w.urls.home, '#groups-heading', '#app main li > a[href^="#/g/"]'],
+    [w.ann, w.urls.group, '#players-heading', '#app main li > a[href*="/p/"]'],
+    [w.ben, w.urls.season, 'table.board tbody tr', '#app main li > a[href*="/p/"]'],
+  ] as const) {
+    const { context, page } = await open(browser);
+    await visit(page, who, url, ready);
+    const heights = await page.locator(links).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+    expect(heights.length, url).toBeGreaterThan(0);
+    for (const h of heights) expect(h, url).toBeGreaterThanOrEqual(44);
+    excused.push(...(await excusedLinks(page)).map((x) => `${url} ${x}`));
+    await context.close();
+  }
+  // Printed once, so a reader sees what the measure lets through as running text (none on these pages).
+  info.annotations.push({ type: 'excused links', description: excused.join('; ') || 'none' });
+});
+
+test('AC-51, acceptance/m6.md L-1: the sign-in panel at 375 px, in both themes: the email step, the code step and the signed-in panel have 44 px controls and 16 px text', async ({ browser }) => {
+  for (const scheme of ['light', 'dark'] as const) {
+    // A code asked for a minute ago in this browser: the panel opens by itself, and offers the way to the code step.
+    const { context, page } = await open(browser, { scheme });
+    await context.addInitScript(() => localStorage.setItem('hintwise.signInCodeAt', String(Date.now() - 60_000)));
+    await page.goto(w.urls.home);
+    const panel = page.locator('.hw-signin-panel');
+    await expect(panel).toBeVisible({ timeout: 30_000 });
+    await expect(panel.getByRole('button', { name: 'Email me a sign-in code' })).toBeVisible();
+    const send = await panel.getByRole('button', { name: 'Email me a sign-in code' }).evaluate((e) => ({ h: e.getBoundingClientRect().height, px: parseFloat(getComputedStyle(e).fontSize) }));
+    expect(send.h, scheme).toBeGreaterThanOrEqual(44);
+    expect(send.px, scheme).toBeGreaterThanOrEqual(16);
+    expect(await sideways(page), scheme).toBe(0);
+    expect(await smallControls(page), `${scheme} email step`).toEqual([]);
+    expect(await smallText(page), `${scheme} email step`).toEqual([]);
+    // The code step, for the address typed.
+    await panel.getByRole('textbox', { name: 'Email for a sign-in code' }).fill('ann@example.com');
+    await panel.getByRole('button', { name: 'Type a code I asked for in this browser' }).click();
+    await expect(panel.locator('input.hw-signin-code-input')).toBeVisible();
+    expect(await sideways(page), scheme).toBe(0);
+    expect(await smallControls(page), `${scheme} code step`).toEqual([]);
+    expect(await smallText(page), `${scheme} code step`).toEqual([]);
+    expect(await panel.locator('input.hw-signin-code-input').evaluate((e) => parseFloat(getComputedStyle(e).fontSize))).toBe(20);
+    await context.close();
+  }
+  // Signed in: the person's button opens the panel with "Signed in as" and the account's deletion.
+  const { context, page } = await open(browser);
+  await visit(page, w.ann, w.urls.home, '#groups-heading');
+  await page.locator('.hw-signin-person').click();
+  await expect(page.locator('.hw-signin-panel')).toBeVisible();
+  expect(await smallControls(page), 'signed-in panel').toEqual([]);
+  expect(await smallText(page), 'signed-in panel').toEqual([]);
+  // The bar's own two buttons keep Google's look: 44 px round icons below 640 px.
+  await context.close();
+});
+
+test('review R6.1-1, acceptance/m6.md L-2 (Manager\'s probe): two tabs of the setup page, the same own puzzle added in both: the first tab\'s puzzle and pairs stay, and the second says the place is taken', async ({ browser }) => {
+  const x = await makeWorld(rest, people, 'Two tab club');
+  const csv = 'input,answer1\nheron one,Alpha\nheron two,Beta\nheron three,Gamma\n';
+  const context = await browser.newContext({ colorScheme: 'light' });
+  await serveAuth(context, rest, people, { next: null });
+  await context.addInitScript(([k, v]) => { if (!localStorage.getItem(k)) localStorage.setItem(k, v); }, [SESSION_KEY, sessionText(x.ann)] as const);
+  const a = await context.newPage();
+  const b = await context.newPage();
+  for (const p of [a, b]) {
+    await p.goto(x.urls.setup);
+    await expect(p.locator('#own-save')).toBeVisible({ timeout: 30_000 });
+  }
+  const fill = async (p: Page) => {
+    await p.getByLabel('Title (1 to 80 characters)', { exact: true }).fill('Herons');
+    await p.locator('#own-file').setInputFiles({ name: 'h.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  };
+  await fill(a);
+  await a.locator('#own-save').click();
+  await expect(a.locator('#own-status')).toHaveText(/Herons is puzzle 2 of this season, with 3 inputs/, { timeout: 30_000 });
+  // Tab B was drawn before A's puzzle existed; the organiser tries the same upload there.
+  await fill(b);
+  await b.locator('#own-save').click();
+  await expect(b.locator('#own-status')).toHaveText(`${CODE_MESSAGES.position_taken} ${TEXT.chooseFileAgain}`, { timeout: 30_000 });
+  const rows = await rest.db.query<{ title: string; position: number; pairs: number }>(
+    `select sp.title, sp.position, (select count(*) from ${SCHEMA}.pool p where p.season_puzzle_id = sp.id)::int as pairs from ${SCHEMA}.season_puzzles sp where sp.season_id = $1 and sp.kind = 'upload' order by position`,
+    [x.seasonId],
+  );
+  expect(rows.rows).toEqual([{ title: 'Herons', position: 2, pairs: 3 }]);
+  // B was read again: Herons shows there too, and a second press would take the next place.
+  await expect(b.locator('#own-list')).toContainText('Herons');
+  await context.close();
 });
 
 test('AC-53: with every request to the Data API failing, each screen says its error sentence with "Try again", never a code or a blank page', async ({ browser }) => {

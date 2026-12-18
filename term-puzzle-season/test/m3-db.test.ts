@@ -11,6 +11,9 @@ import { rankBoard, type BoardMember, type BoardPuzzle, type BoardSolve } from '
 import { policySentence } from '../src/core/policy';
 import { failure, insertPool, poolFixtures, S, startDb, uid, type Db } from './db';
 
+/** In the monorepo, where the platform's shared SQL is (a mirror of the package alone has no `../platform`). */
+const MONOREPO = fs.existsSync('../platform/supabase.json') && fs.existsSync('../CLAUDE.md');
+
 type Made = { ok: true; group_id: string; season_id: string; season_puzzle_id: string; join_code: string };
 interface BoardAnswer {
   ok: boolean;
@@ -463,7 +466,8 @@ describe('AC-36: delete_my_data and account deletion', () => {
     expect(await rowsOf(B)).toEqual(bBefore);
   });
 
-  it("the platform's delete_hintwise_data (a copy of shared/0004) does the same for an organiser with players", async () => {
+  // The platform's file is in the monorepo only: a mirror of the package alone skips this test (review R6.1-3, D-118).
+  it.skipIf(!MONOREPO)("the platform's delete_hintwise_data (a copy of shared/0004) does the same for an organiser with players", async () => {
     const shared = fs.readFileSync(path.join('..', 'platform', 'supabase', 'shared', '0004_account_deletion.sql'), 'utf8');
     await d.db.exec(shared);
     const { X, other, B } = await busyPerson();

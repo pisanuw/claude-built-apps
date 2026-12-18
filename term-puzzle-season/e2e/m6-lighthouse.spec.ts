@@ -32,11 +32,14 @@ const people: Person[] = [];
 let w: World;
 let server: http2.Http2SecureServer;
 let port = 0;
+/** The throwaway key and certificate, removed after the run (review m6 r1, other notes). */
+let certDir = '';
 
 test.beforeAll(async () => {
   rest = await PgRest.start();
   w = await makeWorld(rest, people, 'Speed club');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tps-lighthouse-'));
+  certDir = dir;
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=auth.hintwise.org', '-addext', 'subjectAltName=DNS:auth.hintwise.org', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem')], { stdio: 'ignore' });
   // HTTP/2, as the live Data API answers (one connection for every request), and HTTP/1.1 for anything that asks for it.
   server = http2.createSecureServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')), allowHTTP1: true }, (req, res) => {
@@ -50,6 +53,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await new Promise((ok) => server?.close(ok));
+  if (certDir) fs.rmSync(certDir, { recursive: true, force: true });
 });
 
 test('AC-54: Lighthouse, mobile preset, on the home page, a group page, a puzzle page and the board: score 90 or more, LCP under 2.5 s, CLS 0.1 or less', async () => {

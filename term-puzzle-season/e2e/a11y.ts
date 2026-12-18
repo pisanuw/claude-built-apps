@@ -34,20 +34,25 @@ export const sideways = (page: Page) => page.evaluate(() => document.documentEle
 
 /**
  * AC-51: every visible button, and every link outside running text, smaller than 44 px high (or narrower than 44 px),
- * in the app's own parts and the top bar. A checkbox counts with its row (the box and its label); a link inside a
- * sentence is running text (WCAG 2.5.8's inline exception); the deploy's footer is not the app's.
+ * in the app's own parts, the top bar and the sign-in panel. A checkbox counts with its row (the box and its label); a
+ * link inside a sentence of a paragraph is running text (WCAG 2.5.8's inline exception), a link in a list is not; the
+ * deploy's footer is not the app's.
  */
 export async function smallControls(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const out: string[] = [];
+    const inlineLink = (e: HTMLElement): boolean => {
+      const prose = e.parentElement?.closest('p, dd');
+      return e.tagName === 'A' && !!prose && (prose.textContent ?? '').trim().length > (e.textContent ?? '').trim().length + 1 && getComputedStyle(e).display === 'inline';
+    };
     const sel = '#app button, #app a[href], #app input:not([type="hidden"]), #app select, #app textarea, #app summary, hw-theme-toggle';
     for (const e of document.querySelectorAll<HTMLElement>(sel)) {
       if (!e.getClientRects().length || e.closest('[hidden]')) continue;
       if (getComputedStyle(e).visibility === 'hidden' || e.closest('[aria-hidden="true"]')) continue;
-      // The sign-in panel's own form, opened by "Email code", is the template's; its two buttons in the bar are measured.
-      if (e.closest('.hw-signin-panel')) continue;
-      const prose = e.parentElement?.closest('p, li, dd');
-      if (e.tagName === 'A' && prose && (prose.textContent ?? '').trim().length > (e.textContent ?? '').trim().length + 1 && getComputedStyle(e).display === 'inline') continue;
+      // The sign-in panel, opened by "Email code" or the person's button, is measured too (acceptance/m6.md L-1, D-120).
+      // Only a link inside a sentence of a paragraph is running text; a list of names, each with a role or a time
+      // beside it, is navigation and is measured (review R6.1-2).
+      if (inlineLink(e)) continue;
       let box: HTMLElement = e;
       if (e instanceof HTMLInputElement && (e.type === 'checkbox' || e.type === 'radio')) {
         const label = e.id ? document.querySelector<HTMLElement>(`label[for="${e.id}"]`) : null;
@@ -61,9 +66,26 @@ export async function smallControls(page: Page): Promise<string[]> {
   });
 }
 
+/** The links smallControls excuses as running text, with their sizes, so a run can print what it let through. */
+export async function excusedLinks(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('#app a[href]')]
+      .filter((e) => e.getClientRects().length && !e.closest('[hidden]'))
+      .filter((e) => {
+        const prose = e.parentElement?.closest('p, dd');
+        return !!prose && (prose.textContent ?? '').trim().length > (e.textContent ?? '').trim().length + 1 && getComputedStyle(e).display === 'inline';
+      })
+      .map((e) => {
+        const r = e.getBoundingClientRect();
+        return `a "${(e.textContent ?? '').trim().slice(0, 40)}" ${Math.round(r.width)}x${Math.round(r.height)}`;
+      }),
+  );
+}
+
 /**
- * AC-51: every piece of visible text in the app's own parts drawn below 16 px. The sign-in buttons' labels are Google's
- * 14 px by its branding rules (BUILD_ROUTINE.md), and below 640 px they are hidden behind the icons anyway.
+ * AC-51: every piece of visible text in the app's own parts drawn below 16 px, the sign-in panel's included. The bar's
+ * two sign-in buttons' labels are Google's 14 px by its branding rules (BUILD_ROUTINE.md), and below 640 px they are
+ * hidden behind the icons anyway.
  */
 export async function smallText(page: Page): Promise<string[]> {
   return page.evaluate(() => {
@@ -71,7 +93,9 @@ export async function smallText(page: Page): Promise<string[]> {
     const walk = document.createTreeWalker(document.getElementById('app') as HTMLElement, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const el = n.parentElement;
-      if (!el || !(n.textContent ?? '').trim() || !el.getClientRects().length || el.closest('[hidden], .hw-signin-button')) continue;
+      if (!el || !(n.textContent ?? '').trim() || !el.getClientRects().length || el.closest('[hidden]')) continue;
+      // Only the bar's two buttons keep Google's 14 px label; the panel's buttons are the app's (D-120).
+      if (el.closest('.hw-signin-button') && !el.closest('.hw-signin-panel')) continue;
       const style = getComputedStyle(el);
       if (style.visibility === 'hidden' || style.clip === 'rect(0px, 0px, 0px, 0px)') continue;
       const px = parseFloat(style.fontSize);

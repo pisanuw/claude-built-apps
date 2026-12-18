@@ -40,6 +40,13 @@ describe('AC-50: the README is written for an instructor, and the privacy page s
     expect(limit).toContain('Per-player inputs stop answers being shared between players, not this.');
   });
 
+  it('review R6.1-4: the README and the privacy page say an unknown join code is kept until the next clean-up after 10 minutes, not "kept 10 minutes"', () => {
+    const said = 'deleted at the next clean-up after it is 10 minutes old; the clean-up runs at least once a day, so it is kept at most about a day';
+    expect(readme.replace(/\s+/g, ' ')).toContain(said);
+    expect(PRIVACY.flatMap((p) => p.lines).join(' ')).toContain(said);
+    for (const text of [readme.replace(/\s+/g, ' '), PRIVACY.flatMap((p) => p.lines).join(' ')]) expect(text).not.toMatch(/kept 10 minutes/);
+  });
+
   it('a sentence taken out of the privacy page is found missing (the check works); #/privacy is its route', () => {
     expect(parseRoute('#/privacy')).toEqual({ name: 'privacy' });
     const lines = PRIVACY.flatMap((p) => p.lines).join(' ');

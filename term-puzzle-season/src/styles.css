@@ -170,6 +170,17 @@ table.board tr.mine { font-weight: 700; }
 .hw-signin-panel input::placeholder { color: var(--signin-hint); opacity: 1; }
 .hw-signin-error { color: var(--signin-error); }
 .hw-signin-text { color: var(--signin-link); }
+/* The panel's own controls and text at the app's sizes (AC-51, acceptance/m6.md L-1, D-120): its buttons, fields, text
+   buttons and the account's "Delete" summary at least 44 px high, and its text at 16 px, the code box keeping its 20 px.
+   The template's files stay byte for byte; only the bar's two buttons keep Google's 40 px and 14 px label. */
+.top-actions .hw-signin-panel .hw-signin-button,
+.top-actions .hw-signin-panel input,
+.top-actions .hw-signin-panel .hw-signin-text,
+.top-actions .hw-signin-panel button,
+.top-actions .hw-signin-panel summary { min-height: 44px; font-size: 1rem; }
+.top-actions .hw-signin-panel summary { box-sizing: border-box; padding: 10px 0; line-height: 24px; }
+.top-actions .hw-signin-panel .hw-signin-hint { font-size: 1rem; }
+.top-actions .hw-signin-panel input.hw-signin-code-input { font-size: 20px; }
 
 /* The season's puzzles in order and the library to pick from (AC-43, AC-44). */
 ol.order-list { padding-left: 1.5rem; margin: 0.5rem 0; }
@@ -208,7 +219,8 @@ main input[type="file"] { font: inherit; max-width: 100%; min-height: 44px; marg
 .statement-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.75rem 0; }
 
 /* Milestone 6 (AC-51): a link that stands alone (not inside a sentence) is a 44 px target, like a button; the links
-   below the page and the privacy page. Text stays at 16 px or more everywhere in the app's own parts. */
-main p > a, main h4 > a, .page-links a { display: inline-flex; align-items: center; min-height: 44px; }
+   below the page and the privacy page, and the lists of groups and puzzles, each name with its role or time beside it
+   (review R6.1-2, D-120). Text stays at 16 px or more everywhere in the app's own parts. */
+main p > a, main h4 > a, main li > a, .page-links a { display: inline-flex; align-items: center; min-height: 44px; }
 .page-links { margin: 1rem 0 0; padding: 0 0.25rem; }
 ul.privacy { padding-left: 1.25rem; margin: 0.25rem 0; }

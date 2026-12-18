@@ -6,6 +6,8 @@ export const PRIVACY_MUST = [
   'Your progress: the puzzle input you were handed, each stage you solved and when.',
   'Your wrong-answer counts',
   'When you first and last used the app',
+  // Review R6.1-4: what the database keeps, not only the limit's 10 minutes.
+  'deleted at the next clean-up after it is 10 minutes old; the clean-up runs at least once a day, so it is kept at most about a day',
   "The group's join code, and its share code if the organiser shares a board.",
   'Visits are counted without cookies',
   'Players are 13 or older',

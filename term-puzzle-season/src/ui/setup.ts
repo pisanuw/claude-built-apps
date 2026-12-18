@@ -54,6 +54,44 @@ function errorSentence(e: unknown): string {
   return e instanceof ApiError && e.code !== 'network' ? messageFor(e.code) : CODE_MESSAGES.network;
 }
 
+/** A thrown error that is not the database's answer: the request or its reply was lost on the way (D-120). */
+export function lostReply(e: unknown): boolean {
+  return !(e instanceof ApiError) || e.code === 'network';
+}
+
+/**
+ * After a lost reply to an own puzzle's insert (D-109, amended by D-120): the puzzle that press may have stored. It is an
+ * own puzzle the page did not know, at the place pressed, with the title, the stages and the times pressed, and it holds
+ * no pair yet (review R6.1-1, R6.1-6), so a puzzle another tab has filled is never taken. Null when none is found or the
+ * reads fail.
+ */
+export async function findMade(
+  a: Api,
+  seasonId: string,
+  known: readonly SeasonPuzzleRow[],
+  want: { position: number; title: string; stages: number; open_at: string; close_at: string },
+): Promise<string | null> {
+  try {
+    const same = (x: string, y: string) => Date.parse(x) === Date.parse(y);
+    const rows = await a.puzzles([seasonId]);
+    const made = rows.find(
+      (p) =>
+        p.kind === 'upload' &&
+        p.position === want.position &&
+        p.title === want.title &&
+        p.stages === want.stages &&
+        same(p.open_at, want.open_at) &&
+        same(p.close_at, want.close_at) &&
+        !known.some((q) => q.id === p.id),
+    );
+    if (!made) return null;
+    const s = await a.poolStatus(made.id);
+    return !isRefusal(s) && s.total === 0 && s.claimed === 0 ? made.id : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The first opening offered for a season with no puzzles: tomorrow at 09:00 in the zone. */
 export function defaultFirstOpen(tz: string, now: number): string {
   const zone = validZone(tz) ? tz : 'UTC';
@@ -571,8 +609,11 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
           },
         });
       };
-      /** The hashes are made here; the plain answers are never sent (AC-46). */
-      const addPairs = async (id: string): Promise<void> => {
+      /**
+       * The hashes are made here; the plain answers are never sent (AC-46). `adopted` is a puzzle found after a lost
+       * reply (D-109, D-120): it may be another tab's of the same title at the same place, so this press never deletes it.
+       */
+      const addPairs = async (id: string, adopted: boolean): Promise<void> => {
         const rows = await uploadRows(id, file.pairs, stages, 0);
         const r = await insertUpload(rows, (batch) => a.insertPool(batch), () => pg === ctx.personGen());
         if (pg !== ctx.personGen()) return;
@@ -583,12 +624,12 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
           // players, and the page says nothing was added; the form and the file stay as they were. This runs also when
           // the organiser has left the page meanwhile (review R5.2-3): only the sentence and the redraw need the view.
           const why = !r.ok && r.reason === 'failed' && r.error instanceof ApiError && r.error.code !== 'network' ? messageFor(r.error.code) : CODE_MESSAGES.network;
-          try {
-            await a.deletePuzzle(id);
-          } catch {
-            // Still there: the page is read again, so the organiser sees it (0 inputs) and can add its pairs.
+          /** Still there: the page is read again, so the organiser sees it (with its inputs) and can add its pairs. */
+          const keep = (): void => {
             if (!ctx.live(v)) return;
-            const kept = `${ownAddedSentence(title, position, 0, formatInZone(slot.open_at, group.tz))} ${pairsOutcome(r, file.pairs, '')} ${TEXT.ownEmptyKept}`;
+            const kept = adopted
+              ? `${pairsOutcome(r, file.pairs, '')} ${TEXT.ownAdoptedKept}`
+              : `${ownAddedSentence(title, position, 0, formatInZone(slot.open_at, group.tz))} ${pairsOutcome(r, file.pairs, '')} ${TEXT.ownEmptyKept}`;
             void showSetup(ctx, v, a, group.id, season.id, '', {
               carry: rowCarry,
               notice: { at: 'own-status', text: kept, focus: 'own-save' },
@@ -597,7 +638,13 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
                 say(kept);
               },
             });
-            return;
+          };
+          // A found puzzle is never deleted (review R6.1-1, R6.1-6): it may hold another tab's pairs, or get them now.
+          if (adopted) return keep();
+          try {
+            await a.deletePuzzle(id);
+          } catch {
+            return keep();
           }
           if (ctx.live(v)) say(`${why} ${TEXT.ownNothingAdded}`);
           return;
@@ -627,16 +674,13 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       try {
         id = await a.insertUploadPuzzle({ season_id: season.id, position, kind: 'upload', title, statement, stages, ...slot });
       } catch (err) {
-        // The row may be stored though its answer was lost (review R5.2-2): an own puzzle this page did not know, at the
-        // place pressed, with the title pressed, is the one just made, and its pairs go in now, from the file in hand.
-        const made = await a.puzzles([season.id]).then(
-          (rows) => rows.find((p) => p.kind === 'upload' && p.position === position && p.title === title && !puzzles.some((q) => q.id === p.id)),
-          () => undefined,
-        );
-        if (made && pg === ctx.personGen()) id = made.id;
-        else return void lostInsert(err);
+        // The row may be stored though its answer was lost (review R5.2-2). Only a lost reply can hide one: a refusal the
+        // database gave (the place taken, a check) stored nothing, and is said as it is (review R6.1-1, D-120).
+        const made = lostReply(err) ? await findMade(a, season.id, puzzles, { position, title, stages, ...slot }) : null;
+        if (made !== null && pg === ctx.personGen()) return void addPairs(made, true);
+        return void lostInsert(err);
       }
-      return void addPairs(id);
+      return void addPairs(id, false);
     })();
   });
   const ownList = h('ul', { id: 'own-list', class: 'own-list' });

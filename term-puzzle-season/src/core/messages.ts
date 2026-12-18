@@ -177,6 +177,7 @@ export const TEXT = {
   ownNothingAdded: 'Nothing was added: no pair could be saved.',
   // Milestone 6 (Manager's notes at m5; review R5.2-2).
   ownEmptyKept: 'It is listed below with 0 inputs: add its pairs there with "Add more pairs", or remove it.',
+  ownAdoptedKept: 'The puzzle stored at that place is kept, as it is listed below: if it has 0 inputs, add its pairs there with "Add more pairs".',
   claimedNoRemove: 'Players already have inputs for this puzzle, so it cannot be removed.',
   loadingPuzzle: 'Loading the puzzle...',
 } as const;
@@ -329,7 +330,7 @@ export const PRIVACY: readonly { heading: string; lines: readonly string[] }[] =
       'Your nickname in each group you join, when you joined, and when you confirmed that you are 13 or older.',
       'Your progress: the puzzle input you were handed, each stage you solved and when.',
       'Your wrong-answer counts: the time of each wrong answer, used to slow down guessing.',
-      'When you first and last used the app, and the time of any join code you typed that did not exist (kept 10 minutes, to slow down guessing codes).',
+      'When you first and last used the app, and the time of any join code you typed that did not exist (kept to slow down guessing codes, and deleted at the next clean-up after it is 10 minutes old; the clean-up runs at least once a day, so it is kept at most about a day).',
       "The group's join code, and its share code if the organiser shares a board.",
       'For an organiser: the groups you run, their names, time zone, settings, seasons and puzzles, and for a puzzle of your own its statement and inputs. Its answers are kept only as salted hashes, which no page shows.',
       'It is kept in the HintWise database, in the United States (East).',

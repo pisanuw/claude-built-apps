@@ -76,8 +76,8 @@ Sign-in and the group's data are kept in the HintWise database, in the United St
   statement and inputs (its answers never in plain form: only as salted hashes, which no page of the app shows, to you either);
 - in each group you join: your nickname, when you joined and when you confirmed you are 13 or older, the puzzle input
   you were handed, each stage you solved and when, and the time of each wrong answer (used to slow down guessing);
-- when you first and last used the app, and the time of any join code you typed that did not exist (kept 10
-  minutes).
+- when you first and last used the app, and the time of any join code you typed that did not exist (deleted at the
+  next clean-up after it is 10 minutes old; the clean-up runs at least once a day, so it is kept at most about a day).
 
 Your group sees your nickname and your stages solved, never your email. The board shows when each player last solved
 only if the organiser turns that on; the organiser can always see it, in the board's CSV. Player data in a group is
