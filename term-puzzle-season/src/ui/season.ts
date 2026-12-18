@@ -23,15 +23,14 @@ export function ownMark(solves: readonly SolveRow[], seasonPuzzleId: string): st
 export async function showSeason(ctx: Ctx, v: number, a: Api, groupId: string, seasonId: string): Promise<void> {
   ctx.show(statusLine(TEXT.loadingSeason));
   try {
-    const group = await a.group(groupId);
-    const seasons = group ? await a.seasons(groupId) : [];
-    const season = seasons.find((s) => s.id === seasonId);
+    // The group, its seasons and this season's puzzles side by side (AC-54); a stranger gets none of them.
+    const [group, seasons, puzzles] = await Promise.all([a.group(groupId), a.seasons(groupId), a.puzzles([seasonId])]);
+    const season = group ? seasons.find((s) => s.id === seasonId) : undefined;
     if (!ctx.live(v)) return;
     if (!group || !season) {
       ctx.show(alertLine(messageFor('not_member')), backTo('#/', 'Back to your groups'));
       return;
     }
-    const puzzles = await a.puzzles([seasonId]);
     const solves = await a.solvesOf(puzzles.map((p) => p.id));
     if (!ctx.live(v)) return;
     const now = ctx.now();

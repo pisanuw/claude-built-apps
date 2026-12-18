@@ -9,7 +9,8 @@
  *
  * Routes live after `#` so no code is ever in the path or the query (SPEC section 6): `#/`, `#/join/<code>`,
  * `#/g/<group>`, `#/g/<group>/season/<season>`, `#/g/<group>/season/<season>/setup` and
- * `#/g/<group>/season/<season>/p/<position>`, `#/s/<share code>` (no sign-in needed) and `#/admin`.
+ * `#/g/<group>/season/<season>/p/<position>`, `#/s/<share code>` (no sign-in needed), `#/admin` and `#/privacy` (AC-50,
+ * no sign-in needed, nothing read from the network).
  *
  * A change of person (S2-5): everything read for the last person is dropped with the view (codes, roster, input,
  * results), a preparePool still running stops before its next batch, and a reply that arrives after the change is
@@ -17,7 +18,7 @@
  * library repeats SIGNED_IN when the tab becomes visible) changes nothing.
  */
 import limits from '../core/limits.json' with { type: 'json' };
-import { CODE_MESSAGES, messageFor, TEXT } from '../core/messages';
+import { CODE_MESSAGES, messageFor, PRIVACY, TEXT } from '../core/messages';
 import { cleanNickname } from '../core/nickname';
 import { cleanName } from '../core/text';
 import { preparePool } from '../core/pool';
@@ -89,7 +90,8 @@ export type Route =
   | { name: 'setup'; groupId: string; seasonId: string }
   | { name: 'puzzle'; groupId: string; seasonId: string; position: number }
   | { name: 'shared'; code: string }
-  | { name: 'admin' };
+  | { name: 'admin' }
+  | { name: 'privacy' };
 
 const ID = '[0-9a-f-]{36}';
 
@@ -112,6 +114,7 @@ export function parseRoute(hash: string): Route {
   m = /^\/s\/([^/]{1,100})$/.exec(path);
   if (m) return { name: 'shared', code: m[1] };
   if (path === '/admin') return { name: 'admin' };
+  if (path === '/privacy') return { name: 'privacy' };
   m = new RegExp(`^/g/(${ID})/season/(${ID})(/setup)?$`).exec(path);
   if (m) return { name: m[3] ? 'setup' : 'season', groupId: m[1], seasonId: m[2] };
   m = new RegExp(`^/g/(${ID})/season/(${ID})/p/([1-9][0-9]?)$`).exec(path);
@@ -170,7 +173,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   const signin = h('div', { id: 'signin', role: 'region', 'aria-label': 'Account' });
   const header = h('header', { class: 'top-bar' }, h('h1', {}, h('a', { href: '#/', class: 'home-link' }, 'Term Puzzle Season')), h('div', { class: 'top-actions' }, h('hw-theme-toggle' as 'div'), signin));
   const main = h('main', { id: 'main' });
-  root.replaceChildren(header, main);
+  // Below the page and above the deploy's footer: the privacy page, from every screen (AC-50). It is hidden while a
+  // screen says only that it is loading, and shown with the screen, so it never jumps down the page as the screen is
+  // drawn (a layout shift: AC-54).
+  const links = h('nav', { class: 'page-links', 'aria-label': 'About this app', hidden: true }, h('a', { href: '#/privacy' }, 'Privacy'));
+  root.replaceChildren(header, main, links);
   if (deps.mountSignIn) deps.mountSignIn(signin);
   else signin.append(h('p', { class: 'hint' }, TEXT.noSignIn));
 
@@ -200,7 +207,17 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
 
   /** True while the view started at `v` is still the one on screen (same person, same route). */
   const live = (v: number) => v === viewGen;
-  const show = (...nodes: (Node | string)[]) => main.replaceChildren(...nodes);
+  /** The sign-in's housekeeping calls, run once the first screen after the sign-in is drawn. */
+  let afterFirstScreen: (() => void) | null = null;
+  const show = (...nodes: (Node | string)[]) => {
+    main.replaceChildren(...nodes);
+    links.hidden = nodes.length === 1 && nodes[0] instanceof HTMLElement && nodes[0].getAttribute('role') === 'status';
+    if (!links.hidden && afterFirstScreen) {
+      const run = afterFirstScreen;
+      afterFirstScreen = null;
+      run();
+    }
+  };
   const go = (hash: string) => {
     if (location.hash === hash) render();
     else location.hash = hash;
@@ -240,6 +257,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   function render(): void {
     viewGen += 1;
     const v = viewGen;
+    // The privacy page needs no person and no network (AC-50): drawn at once, signed in or not.
+    if (parseRoute(location.hash).name === 'privacy') {
+      showPrivacy();
+      return;
+    }
     if (person === undefined) {
       show(h('p', { role: 'status' }, TEXT.loading));
       return;
@@ -266,7 +288,19 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     else if (route.name === 'setup') void showSetup(ctx, v, api, route.groupId, route.seasonId);
     else if (route.name === 'puzzle') void showPuzzle(v, api, route);
     else if (route.name === 'admin') void showAdmin(ctx, v, api);
-    else void showHome(v, api, route.code ?? store.get());
+    else void showHome(v, api, (route.name === 'home' ? route.code : null) ?? store.get());
+  }
+
+  // ---- privacy ---------------------------------------------------------------------------------------------------
+
+  function showPrivacy(): void {
+    const nodes: Node[] = [h('h2', {}, 'Privacy')];
+    for (const section of PRIVACY) {
+      const id = `privacy-${section.heading.toLowerCase().replace(/[^a-z]+/g, '-')}`;
+      nodes.push(h('section', { 'aria-labelledby': id }, h('h3', { id }, section.heading), h('ul', { class: 'privacy' }, ...section.lines.map((l) => h('li', {}, l)))));
+    }
+    nodes.push(h('p', {}, h('a', { href: '#/' }, 'Back to the home page')));
+    show(...nodes);
   }
 
   // ---- signed out -------------------------------------------------------------------------------------------------
@@ -496,9 +530,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   // ---- group -----------------------------------------------------------------------------------------------------
 
   async function loadGroup(a: Api, groupId: string): Promise<{ group: GroupRow; seasons: SeasonRow[]; puzzles: SeasonPuzzleRow[] } | null> {
-    const group = await a.group(groupId);
+    // The group and its seasons side by side (row level security gives a stranger neither), then the puzzles (AC-54).
+    const [group, seasons] = await Promise.all([a.group(groupId), a.seasons(groupId)]);
     if (!group) return null;
-    const seasons = await a.seasons(groupId);
     const puzzles = await a.puzzles(seasons.map((s) => s.id));
     return { group, seasons, puzzles };
   }
@@ -514,25 +548,29 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
     const said = groupSaid?.groupId === groupId ? groupSaid.text : '';
     groupSaid = null;
     try {
-      let loaded = await loadGroup(a, groupId);
+      // Read side by side where nothing depends on another reply, so the page is drawn after three round trips (AC-54).
+      const [first, seasonsFirst] = await Promise.all([a.group(groupId), a.seasons(groupId)]);
       if (!live(v)) return;
-      if (!loaded) {
+      if (!first) {
         show(h('p', { role: 'alert' }, messageFor('not_member')), h('p', {}, h('a', { href: '#/' }, 'Back to your groups')));
         return;
       }
-      // An organiser opening a group runs the retention clean-up (AC-37), and the page is read again when it deleted.
-      if (loaded.group.user_id === person?.id) {
-        const purged = await a.purgeExpired().catch(() => null);
-        if (!live(v)) return;
-        if (purged && !isRefusal(purged) && purged.groups > 0) loaded = (await loadGroup(a, groupId)) ?? loaded;
-        if (!live(v)) return;
-      }
+      // An organiser opening a group runs the retention clean-up (AC-37), beside the read of the puzzles (a purge leaves
+      // the puzzles), and the page is read again when it deleted something.
+      const [puzzlesFirst, purged] = await Promise.all([a.puzzles(seasonsFirst.map((s) => s.id)), first.user_id === person?.id ? a.purgeExpired().catch(() => null) : Promise.resolve(null)]);
+      if (!live(v)) return;
+      let loaded = { group: first, seasons: seasonsFirst, puzzles: puzzlesFirst };
+      if (purged && !isRefusal(purged) && purged.groups > 0) loaded = (await loadGroup(a, groupId)) ?? loaded;
+      if (!live(v)) return;
       const { group, seasons, puzzles } = loaded;
       const organiser = group.user_id === person?.id;
-      const [progress, code] = await Promise.all([a.groupProgress(groupId), organiser ? a.joinCodeOf(groupId) : Promise.resolve(null)]);
       // S2-6: the organiser's page reads how many inputs each puzzle that is open or still to open has.
       const pending = organiser ? puzzles.filter((p) => p.kind === 'library' && Date.parse(p.close_at) > now()) : [];
-      const statuses = await Promise.all(pending.map(async (p) => ({ p, s: await a.poolStatus(p.id) })));
+      const [progress, code, statuses] = await Promise.all([
+        a.groupProgress(groupId),
+        organiser ? a.joinCodeOf(groupId) : Promise.resolve(null),
+        Promise.all(pending.map(async (p) => ({ p, s: await a.poolStatus(p.id) }))),
+      ]);
       if (!live(v)) return;
 
       const nodes: Node[] = [h('h2', {}, group.name)];
@@ -734,11 +772,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   // ---- puzzle ----------------------------------------------------------------------------------------------------
 
   async function showPuzzle(v: number, a: Api, route: Extract<Route, { name: 'puzzle' }>): Promise<void> {
-    show(h('p', { role: 'status' }, TEXT.loading));
+    show(h('p', { role: 'status' }, TEXT.loadingPuzzle));
     try {
-      const loaded = await loadGroup(a, route.groupId);
+      // The group, its seasons and this season's puzzles side by side (AC-54); a stranger gets none of them.
+      const [group, seasons, seasonPuzzles] = await Promise.all([a.group(route.groupId), a.seasons(route.groupId), a.puzzles([route.seasonId])]);
       if (!live(v)) return;
-      const sp = loaded?.puzzles.find((p) => p.season_id === route.seasonId && p.position === route.position);
+      const loaded = group ? { group, seasons } : null;
+      const sp = seasonPuzzles.find((p) => p.season_id === route.seasonId && p.position === route.position);
       const season = loaded?.seasons.find((s) => s.id === route.seasonId);
       if (!loaded || !sp || !season) {
         show(h('p', { role: 'alert' }, messageFor('not_member')), h('p', {}, h('a', { href: '#/' }, 'Back to your groups')));
@@ -748,8 +788,10 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       // A fresh view asks the database again; its "closed" holds only until the page is drawn anew.
       dbPhase.delete(sp.id);
       const assigned = await a.assignInput(sp.id);
-      const solves = isRefusal(assigned) ? [] : await a.solvesOf([sp.id]);
-      const said = isRefusal(assigned) ? null : await askPhase(a, sp);
+      // The solves, the database's word on open or closed, and an own puzzle's statement, side by side (AC-54).
+      const [solves, said, st] = isRefusal(assigned)
+        ? [[], null, null]
+        : await Promise.all([a.solvesOf([sp.id]), askPhase(a, sp), sp.kind === 'upload' ? a.puzzleStatement(sp.id) : Promise.resolve(null)]);
       if (!live(v)) return;
       // Only the view on screen records what the database said (review R2.2-8).
       if (said) dbPhase.set(sp.id, said);
@@ -775,9 +817,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       const input = assigned.kind === 'seed' ? (puzzleByKey(assigned.puzzle_key)?.generate(assigned.seed).input ?? '') : assigned.input;
       // An organiser's own puzzle has one statement, read through puzzle_statement once it has opened (AC-46, D-98).
       let shared: string | null = null;
-      if (sp.kind === 'upload') {
-        const st = await a.puzzleStatement(sp.id);
-        if (!live(v)) return;
+      if (sp.kind === 'upload' && st) {
         if (isRefusal(st)) throw new Error(st.code);
         shared = st.statement ?? '';
       }
@@ -950,11 +990,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
       store.clear();
       if (location.hash && location.hash !== '#/') history.replaceState(history.state, '', `${location.pathname}${location.search}#/`);
     }
-    if (api) {
-      void api.touchVisit().catch(() => undefined);
-      // After each sign-in, the retention clean-up runs (AC-37), so a schedule that does not register costs a delay only.
-      void api.purgeExpired().catch(() => undefined);
-    }
+    // After each sign-in, the visit is counted and the retention clean-up runs (AC-37, so a schedule that does not
+    // register costs a delay only). Both wait until the first screen is drawn, so they do not delay it (AC-54).
+    afterFirstScreen = api
+      ? ((a: Api) => () => {
+          void a.touchVisit().catch(() => undefined);
+          void a.purgeExpired().catch(() => undefined);
+        })(api)
+      : null;
     render();
   });
   render();

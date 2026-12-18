@@ -131,7 +131,9 @@ export function csvFileName(seasonName: string): string {
 }
 
 /** A CSV text read back into rows of cells (RFC 4180), for the tests and for nothing else in the page. */
-export function parseCsv(text: string): string[][] {
+export function parseCsv(raw: string): string[][] {
+  // A byte order mark at the start (the downloaded file has one, for Excel) is not part of the first cell.
+  const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
   const out: string[][] = [];
   let row: string[] = [];
   let cell = '';

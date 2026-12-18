@@ -372,3 +372,37 @@ describe('review R5.1-9: a long run of spaces is read in linear time', () => {
     expect(time(() => parseUpload(`input,answer1\nx,a${' '.repeat(2_000_000)}b\n`))).toBeLessThan(1000);
   });
 });
+
+describe('milestone 6: reviews R5.2-1 and R5.2-5, and Manager\'s R2-1 at m5', () => {
+  const BAD_HEADER = (line: number) => `Line ${line}: the first line must be input,answer1 or input,answer1,answer2.`;
+  it('R5.2-1: a first line `constructor`, `__proto__` or another name on Object.prototype is no header', () => {
+    for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf', '__defineGetter__']) {
+      expect(err(parseUpload(`${name}\nabc,1\n`)), name).toMatchObject({ code: 'bad_header', line: 1, message: BAD_HEADER(1) });
+      // Another form of the same input: with semicolons, as Excel in a semicolon country writes it.
+      expect(err(parseUpload(`${name};x\nabc;1\n`)).code, `${name};x`).toBe('bad_header');
+    }
+    // The nearest cases a plain lookup got right: the two headers, in any case and with spaces.
+    expect(ok(parseUpload(' Input , ANSWER1 \nx,1\n')).stages).toBe(1);
+    expect(ok(parseUpload('input,answer1,answer2\nx,1,2\n')).stages).toBe(2);
+  });
+
+  it('R2-1: a header followed by empty columns (a sheet\'s used range one column wider) names the empty columns; any other wrong header is as before', () => {
+    const EMPTY = 'Line 1: the first line ends with empty columns. Delete the empty columns after the last answer (in a spreadsheet, select them and delete them) and save again.';
+    expect(err(parseUpload('input,answer1,\nx,1,\n'))).toMatchObject({ code: 'empty_columns', line: 1, message: EMPTY });
+    expect(err(parseUpload('input,answer1,answer2,,\nx,1,2,,\n')).code).toBe('empty_columns');
+    expect(err(parseUpload('input,answer1, \nx,1,\n')).code).toBe('empty_columns');
+    // Another form: the same file with semicolons is told about the semicolons first.
+    expect(err(parseUpload('input;answer1;\nx;1;\n')).code).toBe('semicolons');
+    // The nearest cases: no header at all, a header of three answers, and an empty column before the answer.
+    expect(err(parseUpload(',\nx,1\n')).message).toBe(BAD_HEADER(1));
+    expect(err(parseUpload('input,answer1,answer2,answer3\n')).code).toBe('bad_header');
+    expect(err(parseUpload('input,,answer1\n')).code).toBe('bad_header');
+  });
+
+  it('R5.2-5 (upload.ts, the separator check): blank lines before a semicolon header are skipped, and the line named is the header\'s', () => {
+    expect(err(parseUpload('\n\ninput;answer1\nx;1\n'))).toMatchObject({ code: 'semicolons', line: 3 });
+    expect(err(parseUpload('\r\ninput\tanswer1\n'))).toMatchObject({ code: 'tabs', line: 2 });
+    // The nearest case: blank lines before a comma header are skipped too, and the file is read.
+    expect(ok(parseUpload('\n\ninput,answer1\nx,1\n')).pairs.map((p) => p.line)).toEqual([4]);
+  });
+});

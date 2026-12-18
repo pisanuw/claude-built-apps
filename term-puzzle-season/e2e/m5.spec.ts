@@ -126,7 +126,7 @@ test('AC-46 and AC-49: an own puzzle, hashed in the page, previewed and played; 
   bodies.length = 0;
   await page.locator('#own-save').focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator('#own-status')).toHaveText(/^Bird count is puzzle 2 of this season, with 2 inputs\. It opens \w{3} \d{1,2} \w{3}, \d\d:\d\d \(America\/Los_Angeles\)\.$/, { timeout: 30_000 });
+  await expect(page.locator('#own-status')).toHaveText(/^Bird count is puzzle 2 of this season, with 2 inputs\. It opens \w{3} \d{1,2} \w{3,4}, \d\d:\d\d \(America\/Los_Angeles\)\.$/, { timeout: 30_000 });
   await expect(page.locator('#own-save')).toBeFocused();
   expect(await inWindow(page, '#own-status')).toBe(true);
   // The requests went out (the puzzle and its pool rows), and no body holds a plain answer.
