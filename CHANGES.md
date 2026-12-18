@@ -838,3 +838,5 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-17 [code] platform: llm_apps.app_key_only (shared/0018): the gateway refuses with 403 app any call for an app-key-only app without the app's own key, check included (TR-lmct-1; owner, 14 Dec "14dec06:46 yes all"); anon-setup --app-key-only; ops/letmeclaudethat-app-key-only.sql to turn it on for Let Me Claude That (branch fix/platform-gateway-app-only).
 
 2026-12-17 [doc] README lists the 77 live apps hintwise.org shows (was headed 61 with 71 rows): adds Chess TD, Summit Navigator, Digital Student Assistant, Tetromino Arcade, MyChessMaster, Photo to PGN; scripts/readme-app-count.test.mjs (CI) keeps heading and rows equal
+
+2026-12-18 [decision] BUILD_ROUTINE.md: a project takes three build days, was up to seven (owner: "shorten the development time down to 3 days"); fun projects first (hintwise-workflow roles/picker)
