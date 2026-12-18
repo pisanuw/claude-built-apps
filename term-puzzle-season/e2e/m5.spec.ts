@@ -83,6 +83,9 @@ test('AC-46 and AC-49: an own puzzle, hashed in the page, previewed and played; 
   const ring = () => page.locator('#order-down-p04').evaluate((el) => ({ opacity: getComputedStyle(el).opacity, outline: getComputedStyle(el).outlineColor, style: getComputedStyle(el).outlineStyle }));
   expect(await ring()).toEqual({ opacity: '1', outline: 'rgb(29, 78, 216)', style: 'solid' });
   await page.emulateMedia({ colorScheme: 'dark' });
+  // The page keeps data-theme="light" from its first paint until hw-theme.js hears the device's change, which Chromium
+  // reports on a later frame, not before emulateMedia returns: wait for that, then read the ring.
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   expect(await ring()).toEqual({ opacity: '1', outline: 'rgb(141, 180, 255)', style: 'solid' });
   await page.emulateMedia({ colorScheme: 'light' });
   // Back to the season as it was: Lantern Row only.
