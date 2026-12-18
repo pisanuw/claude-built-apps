@@ -1204,17 +1204,46 @@ describe('review R5.1-6: no own puzzle is left with no inputs', () => {
     expect((await poolOf(rows[0].id)).map((r) => r.input_text)).toEqual(['mine-1']);
   });
 
-  it('review R6.1-6: a lost reply, the puzzle found, and its first batch refused: the found puzzle is never deleted, and the page says it is kept', async () => {
+  it('review R6.1-6, R5.1-6 (b): a lost reply, the puzzle found, and its first batch refused: while it is still empty it is taken out, so no own puzzle opens with no inputs', async () => {
     const a = await person();
     const g = await groupOf(a);
     const o = otherTabFirst(a, { pairs: [], then: 'lost', refusePool: true });
     mount(a, { apiFor: () => o.api });
     await openSetup(g);
     await addOwn({ title: 'Bird count', csv: 'input,answer1\nmine-1,7\n' });
-    const rows = await ownPuzzles(g.season_id);
-    expect(rows.map((x) => x.id)).toEqual([o.other()]);
-    await until(() => !!byId(`own-used-${o.other()}`), 'the redraw');
-    expect(ownStatus()).toBe(`${CODE_MESSAGES.too_many_uploads} ${partialPairsSentence(0, 1, null)} ${TEXT.ownAdoptedKept}`);
+    expect(ownStatus()).toBe(`${CODE_MESSAGES.too_many_uploads} ${TEXT.ownNothingAdded}`);
+    expect(await ownPuzzles(g.season_id)).toEqual([]);
+  });
+
+  it('review R6.1-6: the same, but another tab put pairs into that puzzle meanwhile: it is kept with them, and the page says so', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const real = apiOf(a);
+    let first = true;
+    let other = '';
+    const api = new Proxy(real, {
+      get(t, k, r) {
+        if (k === 'insertUploadPuzzle' && first)
+          return async (row: Parameters<Api['insertUploadPuzzle']>[0]) => {
+            first = false;
+            other = await real.insertUploadPuzzle(row);
+            throw new Error('the reply was lost');
+          };
+        if (k === 'insertPool')
+          return async () => {
+            // The other tab's pairs land first; this press's batch then meets them.
+            await real.insertPool(await uploadRows(other, [{ line: 2, input: 'other-1', answers: ['1'] }], 1, 0));
+            throw new ApiError('input_taken', 'input_taken');
+          };
+        return Reflect.get(t, k, r) as unknown;
+      },
+    });
+    mount(a, { apiFor: () => api });
+    await openSetup(g);
+    await addOwn({ title: 'Bird count', csv: 'input,answer1\nmine-1,7\n' });
+    await until(() => !!byId(`own-used-${other}`), 'the redraw');
+    expect((await poolOf(other)).map((r) => r.input_text)).toEqual(['other-1']);
+    expect(ownStatus()).toBe(`${CODE_MESSAGES.input_taken} ${partialPairsSentence(0, 1, null)} ${TEXT.ownAdoptedKept}`);
   });
 
   it('review R6.1-1: the named case of R5.2-2 with the insert answered by "network" (an ApiError) is still adopted', async () => {

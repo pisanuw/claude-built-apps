@@ -611,7 +611,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       };
       /**
        * The hashes are made here; the plain answers are never sent (AC-46). `adopted` is a puzzle found after a lost
-       * reply (D-109, D-120): it may be another tab's of the same title at the same place, so this press never deletes it.
+       * reply (D-109, D-120): it may be another tab's of the same title at the same place, so this press deletes it only
+       * while it is still empty.
        */
       const addPairs = async (id: string, adopted: boolean): Promise<void> => {
         const rows = await uploadRows(id, file.pairs, stages, 0);
@@ -639,8 +640,12 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
               },
             });
           };
-          // A found puzzle is never deleted (review R6.1-1, R6.1-6): it may hold another tab's pairs, or get them now.
-          if (adopted) return keep();
+          // A found puzzle is deleted only while it still holds no pair and no claim, read again now (reviews R6.1-1,
+          // R6.1-6; R5.1-6 (b): no own puzzle opens empty): one another tab has filled meanwhile is kept.
+          if (adopted) {
+            const now = await a.poolStatus(id).catch(() => null);
+            if (now === null || isRefusal(now) || now.total > 0 || now.claimed > 0) return keep();
+          }
           try {
             await a.deletePuzzle(id);
           } catch {
