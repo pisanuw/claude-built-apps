@@ -170,7 +170,7 @@ table.board tr.mine { font-weight: 700; }
 .hw-signin-panel input::placeholder { color: var(--signin-hint); opacity: 1; }
 .hw-signin-error { color: var(--signin-error); }
 .hw-signin-text { color: var(--signin-link); }
-/* The panel's own controls and text at the app's sizes (AC-51, acceptance/m6.md L-1, D-120): its buttons, fields, text
+/* The panel's own controls and text at the app's sizes (AC-51, acceptance/m6.md L-1, D-121): its buttons, fields, text
    buttons and the account's "Delete" summary at least 44 px high, and its text at 16 px, the code box keeping its 20 px.
    The template's files stay byte for byte; only the bar's two buttons keep Google's 40 px and 14 px label. */
 .top-actions .hw-signin-panel .hw-signin-button,
@@ -220,7 +220,7 @@ main input[type="file"] { font: inherit; max-width: 100%; min-height: 44px; marg
 
 /* Milestone 6 (AC-51): a link that stands alone (not inside a sentence) is a 44 px target, like a button; the links
    below the page and the privacy page, and the lists of groups and puzzles, each name with its role or time beside it
-   (review R6.1-2, D-120). Text stays at 16 px or more everywhere in the app's own parts. */
+   (review R6.1-2, D-121). Text stays at 16 px or more everywhere in the app's own parts. */
 main p > a, main h4 > a, main li > a, .page-links a { display: inline-flex; align-items: center; min-height: 44px; }
 .page-links { margin: 1rem 0 0; padding: 0 0.25rem; }
 ul.privacy { padding-left: 1.25rem; margin: 0.25rem 0; }

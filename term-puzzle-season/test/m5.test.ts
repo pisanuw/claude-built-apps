@@ -1089,7 +1089,7 @@ describe('review R5.1-6: no own puzzle is left with no inputs', () => {
    * an own puzzle with the same title at the same place, with the same times, just before this press's insert. Then this
    * insert is either refused by the database (`refused`) or its reply is lost (`lost`, the insert never reaching it).
    */
-  function otherTabFirst(a: Person, o: { pairs: [string, string][]; then: 'refused' | 'lost'; refusePool?: boolean }) {
+  function otherTabFirst(a: Person, o: { pairs: [string, string][]; then: 'refused' | 'lost'; refusePool?: boolean; change?: (row: Parameters<Api['insertUploadPuzzle']>[0]) => Partial<Parameters<Api['insertUploadPuzzle']>[0]> }) {
     const real = apiOf(a);
     let first = true;
     let other: string | null = null;
@@ -1098,7 +1098,7 @@ describe('review R5.1-6: no own puzzle is left with no inputs', () => {
         if (k === 'insertUploadPuzzle' && first)
           return async (row: Parameters<Api['insertUploadPuzzle']>[0]) => {
             first = false;
-            other = await real.insertUploadPuzzle({ ...row, statement: 'The other tab\'s statement.' });
+            other = await real.insertUploadPuzzle({ ...row, statement: 'The other tab\'s statement.', ...(o.change?.(row) ?? {}) });
             if (o.pairs.length > 0) {
               const pairs = o.pairs.map(([input, answer], i) => ({ line: i + 2, input, answers: [answer] }));
               await real.insertPool(await uploadRows(other, pairs, 1, 0));
@@ -1244,6 +1244,104 @@ describe('review R5.1-6: no own puzzle is left with no inputs', () => {
     await until(() => !!byId(`own-used-${other}`), 'the redraw');
     expect((await poolOf(other)).map((r) => r.input_text)).toEqual(['other-1']);
     expect(ownStatus()).toBe(`${CODE_MESSAGES.input_taken} ${partialPairsSentence(0, 1, null)} ${TEXT.ownAdoptedKept}`);
+  });
+
+  it('review R6.2-3: a lost reply, and another tab\'s empty puzzle with the same title at that place but other stages: it is not taken', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const o = otherTabFirst(a, { pairs: [], then: 'lost', change: () => ({ stages: 2 }) });
+    mount(a, { apiFor: () => o.api });
+    await openSetup(g);
+    await addOwn({ title: 'Bird count', stages: 1, csv: 'input,answer1\nmine-1,7\n' });
+    await until(() => ownStatus() === `${CODE_MESSAGES.network} ${TEXT.chooseFileAgain}`, 'the redraw');
+    const rows = await ownPuzzles(g.season_id);
+    expect(rows.map((x) => [x.id, x.stages])).toEqual([[o.other(), 2]]);
+    expect(await poolOf(o.other() ?? '')).toEqual([]);
+  });
+
+  it('review R6.2-3: the same with other times (opening an hour later, or closing an hour later): it is not taken', async () => {
+    const hour = 3_600_000;
+    const later = (iso: string) => new Date(Date.parse(iso) + hour).toISOString();
+    for (const change of [(row: Parameters<Api['insertUploadPuzzle']>[0]) => ({ open_at: later(row.open_at) }), (row: Parameters<Api['insertUploadPuzzle']>[0]) => ({ close_at: later(row.close_at) })]) {
+      const a = await person();
+      const g = await groupOf(a);
+      const o = otherTabFirst(a, { pairs: [], then: 'lost', change });
+      mount(a, { apiFor: () => o.api });
+      await openSetup(g);
+      await addOwn({ title: 'Bird count', csv: 'input,answer1\nmine-1,7\n' });
+      await until(() => ownStatus() === `${CODE_MESSAGES.network} ${TEXT.chooseFileAgain}`, 'the redraw');
+      expect((await ownPuzzles(g.season_id)).map((x) => x.id)).toEqual([o.other()]);
+      expect(await poolOf(o.other() ?? '')).toEqual([]);
+    }
+  });
+
+  it('review R6.2-1 (probe Q1): a lost reply, the stored puzzle found, and its pairs\' read lost too: it is neither taken nor deleted, the page says it is stored there, and no second puzzle is made by that press', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const real = apiOf(a);
+    let made = '';
+    let loseStatus = true;
+    const api = new Proxy(real, {
+      get(t, k, r) {
+        if (k === 'insertUploadPuzzle')
+          return async (row: Parameters<Api['insertUploadPuzzle']>[0]) => {
+            const id = await real.insertUploadPuzzle(row);
+            if (!made) {
+              made = id;
+              throw new ApiError('network', 'Failed to fetch');
+            }
+            return id;
+          };
+        if (k === 'poolStatus')
+          return async (id: string) => {
+            if (loseStatus && id === made) {
+              loseStatus = false;
+              throw new ApiError('network', 'Failed to fetch');
+            }
+            return real.poolStatus(id);
+          };
+        return Reflect.get(t, k, r) as unknown;
+      },
+    });
+    mount(a, { apiFor: () => api });
+    await openSetup(g);
+    await addOwn({ title: 'Lost twice', csv: 'input,answer1\nfirst,1\n' });
+    await until(() => !!byId(`own-used-${made}`), 'the redraw');
+    expect(ownStatus()).toBe(`${CODE_MESSAGES.network} ${TEXT.ownAdoptedKept}`);
+    expect(text(`own-used-${made}`)).toBe(usedSentence(0, 0));
+    expect((await ownPuzzles(g.season_id)).map((x) => [x.id, x.position])).toEqual([[made, 2]]);
+    // What was typed stays, so the organiser can add the pairs to it with "Add more pairs" rather than press again.
+    expect(byId<HTMLInputElement>('own-title').value).toBe('Lost twice');
+  });
+
+  it('review R6.2-2 (a) (probe Q2): this press made the puzzle, another tab that found it put a pair in first, and this press\'s batch fails: it is read again and kept with that pair', async () => {
+    const a = await person();
+    const g = await groupOf(a);
+    const real = apiOf(a);
+    let made = '';
+    let first = true;
+    const api = new Proxy(real, {
+      get(t, k, r) {
+        if (k === 'insertUploadPuzzle') return async (row: Parameters<Api['insertUploadPuzzle']>[0]) => (made = await real.insertUploadPuzzle(row));
+        if (k === 'insertPool')
+          return async (batch: Parameters<Api['insertPool']>[0]) => {
+            if (first) {
+              first = false;
+              // The other tab (which took this puzzle after its own lost reply) stores its pair at idx 0 first.
+              await real.insertPool(await uploadRows(made, [{ line: 2, input: 'other-1', answers: ['1'] }], 1, 0));
+            }
+            return real.insertPool(batch);
+          };
+        return Reflect.get(t, k, r) as unknown;
+      },
+    });
+    mount(a, { apiFor: () => api });
+    await openSetup(g);
+    await addOwn({ title: 'Bird count', csv: 'input,answer1\nmine-1,7\n' });
+    await until(() => !!byId(`own-used-${made}`), 'the redraw');
+    expect(ownStatus().endsWith(TEXT.ownAdoptedKept)).toBe(true);
+    expect((await ownPuzzles(g.season_id)).map((x) => x.id)).toEqual([made]);
+    expect((await poolOf(made)).map((x) => x.input_text)).toEqual(['other-1']);
   });
 
   it('review R6.1-1: the named case of R5.2-2 with the insert answered by "network" (an ApiError) is still adopted', async () => {
