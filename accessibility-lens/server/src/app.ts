@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import type { AiProvider } from './ai/provider.js';
 import { scanUrl } from './api/scan.js';
 import { FetchError, type FetchImpl } from './engine/fetchPage.js';
+import { rateLimit, SCAN_LIMIT, SCAN_WINDOW_MS, type AddressSource } from './api/rateLimit.js';
 
 export interface AppDeps {
   ai: AiProvider;
@@ -11,6 +12,13 @@ export interface AppDeps {
   fetchImpl?: FetchImpl;
   /** Absolute path to built client assets; served if it exists. */
   clientDir?: string;
+  /**
+   * Where the per-address scan limit reads the client's address: 'netlify'
+   * in the Netlify function, 'socket' (the default) for the standalone server.
+   */
+  addressFrom?: AddressSource;
+  /** Scans per address per minute, and a clock (tests). */
+  scanLimit?: { limit?: number; windowMs?: number; now?: () => number };
 }
 
 /**
@@ -25,7 +33,14 @@ export function createApp(deps: AppDeps): Express {
     res.json({ status: 'ok', ai: { provider: deps.ai.name, enabled: deps.ai.enabled } });
   });
 
-  app.post('/api/scan', async (req: Request, res: Response, next: NextFunction) => {
+  const limitScans = rateLimit({
+    limit: deps.scanLimit?.limit ?? SCAN_LIMIT,
+    windowMs: deps.scanLimit?.windowMs ?? SCAN_WINDOW_MS,
+    now: deps.scanLimit?.now,
+    addressFrom: deps.addressFrom ?? 'socket',
+  });
+
+  app.post('/api/scan', limitScans, async (req: Request, res: Response, next: NextFunction) => {
     const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
     if (!url) {
       res.status(400).json({ error: 'A "url" field is required.' });

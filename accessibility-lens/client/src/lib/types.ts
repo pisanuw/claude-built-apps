@@ -49,4 +49,6 @@ export interface Report {
   profileScores: ProfileScore[];
   readingOrder: ReadingOrderNode[];
   score: number;
+  /** A plain note when only part of the page was checked; null (or absent) when all of it was. */
+  cut?: string | null;
 }

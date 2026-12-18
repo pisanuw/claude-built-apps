@@ -1,6 +1,6 @@
 import type { Issue, Rule } from '../types.js';
-import { describeElement, snippetOf, visibleText, isHiddenFromA11y } from '../dom.js';
-import { parseColor, contrastRatio, styleValue } from '../color.js';
+import { describeElement, snippetOf, hasText, isHiddenFromA11y } from '../dom.js';
+import { parseColor, contrastRatio, styleValue, type Rgb } from '../color.js';
 
 // WCAG AA threshold for normal-size text, used for all text here.
 const AA_NORMAL = 4.5;
@@ -30,6 +30,8 @@ export const contrastRule: Rule = {
   evaluate(doc: Document): Issue[] {
     const issues: Issue[] = [];
     const elements = Array.from(doc.querySelectorAll('[style]'));
+    // Each element's background is worked out once, from its parent's.
+    const backgrounds = new Map<Element, Rgb>();
 
     for (const el of elements) {
       if (isHiddenFromA11y(el)) continue;
@@ -39,9 +41,9 @@ export const contrastRule: Rule = {
       const fg = parseColor(fgRaw);
       if (!fg) continue;
       // Only meaningful if the element actually renders text.
-      if (!visibleText(el)) continue;
+      if (!hasText(el)) continue;
 
-      const bg = resolveBackground(el);
+      const bg = resolveBackground(el, backgrounds);
       const ratio = contrastRatio(fg, bg);
       if (ratio >= AA_NORMAL) continue;
 
@@ -68,16 +70,33 @@ export const contrastRule: Rule = {
   },
 };
 
-/** Nearest inline background-color up the tree, defaulting to white. */
-function resolveBackground(el: Element): { r: number; g: number; b: number } {
+const WHITE: Rgb = { r: 255, g: 255, b: 255 };
+
+/**
+ * Nearest inline background-color up the tree, defaulting to white. Each
+ * element's answer is kept in `known`, so every element is read once however
+ * many styled elements sit below it.
+ */
+function resolveBackground(el: Element, known: Map<Element, Rgb>): Rgb {
+  const path: Element[] = [];
   let node: Element | null = el;
+  let found: Rgb | undefined;
   while (node) {
+    found = known.get(node);
+    if (found) break;
     const style = node.getAttribute('style');
     if (style) {
       const bg = parseColor(styleValue(style, 'background-color') ?? styleValue(style, 'background'));
-      if (bg) return bg;
+      if (bg) {
+        found = bg;
+        known.set(node, bg);
+        break;
+      }
     }
+    path.push(node);
     node = node.parentElement;
   }
-  return { r: 255, g: 255, b: 255 };
+  const result = found ?? WHITE;
+  for (const p of path) known.set(p, result);
+  return result;
 }

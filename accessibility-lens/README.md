@@ -1,6 +1,6 @@
 # Accessibility Lens
 
-**Live:** [accessibility-lens.hintwise.org](https://accessibility-lens.hintwise.org) | TypeScript monorepo | 166 tests | MIT
+**Live:** [accessibility-lens.hintwise.org](https://accessibility-lens.hintwise.org) | TypeScript monorepo | 234 tests | MIT
 
 ![Scanning the W3C's deliberately inaccessible demo page gives a score of 0, then the profile tabs show that page as a screen reader's linear stream, and the low-vision and color-blindness demonstrations: blurred sample text and a deuteranopia filter on sample status colors](demo.gif)
 
@@ -163,7 +163,7 @@ npm test            # Vitest, both workspaces
 npm run coverage    # with coverage thresholds enforced
 ```
 
-Current state: **166 tests passing** (server 140, client 26). Server coverage ~97%
+Current state: **234 tests passing** (server 203, client 31). Server coverage ~98%
 (threshold 85%), client ~96% (threshold 70%). CI runs lint, typecheck, coverage, and build on every push
 via the repo-root [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
@@ -174,6 +174,27 @@ content injected by client-side JavaScript, and the contrast check only inspects
 inline styles. It is a fast, deployable, deterministic *complement* to a real audit
 and a manual screen-reader walkthrough, not a replacement. The full reasoning is in
 [`ASSUMPTIONS.md`](./ASSUMPTIONS.md).
+
+## Limits
+
+The scan reads a page up to 60,000 elements, 512 levels of nesting (where Chromium's
+own parser stops nesting), or until the nesting depths of its elements add up to
+1,500,000, whichever comes first; the public pages we measured were far inside all
+three. These limits bound the size of the work; they do not guarantee a time, since
+the HTML parser and the DOM library can still be slow on some pages within them. A
+deadline for the whole scan is a possible later change. When a page goes past a
+limit, the report says that only part of it was checked, so a cut page is never
+shown as a clean pass, and that a finding near the cut may be caused by the cut.
+Names are cut to 500 characters and ids quoted in a finding to 200.
+
+The server also limits requests per address: 30 scans a minute, enough for a person
+or a class sharing one network, after which it answers 429 with a short message and
+a Retry-After header. An IPv6 address counts by its /64. On Netlify the address is
+the one Netlify itself puts in the `x-nf-client-connection-ip` header, and the limit
+rests on Netlify replacing any value a visitor sends there; the counts live in each
+warm function instance, so the limit is best effort, not a guarantee. The standalone
+server (Render, Docker) counts the connection's address, so behind a proxy it counts
+all visitors as one address ([`ASSUMPTIONS.md`](./ASSUMPTIONS.md), Security).
 
 ## Roadmap: natural extensions
 
@@ -207,8 +228,8 @@ here, roughly in order of payoff:
 8. **Regression tracking.** Persist scores per URL over time and show the trend,
    so a team can see accessibility improving (or slipping) release over release.
 
-Operational hardening worth doing before any high-traffic public deploy: request
-rate limiting, a short-lived response cache keyed by URL, and running the fetcher
+Operational hardening worth doing before any high-traffic public deploy: a rate
+limit shared by all function instances, a short-lived response cache keyed by URL, and running the fetcher
 in a network-restricted egress sandbox (the SSRF guard is a first line, not the
 last). The handful of `npm audit` advisories are in the dev/build toolchain
 (Vite/esbuild), not the runtime path; worth tracking but not shipping blockers.

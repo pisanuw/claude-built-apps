@@ -15,8 +15,12 @@ Google sign-in button rules, the deploy rules and the finish checklist below
 still apply to every project, as build-day.md says.
 
 Since 9 November 2026 (owner's decision) the routine builds **one substantial
-project per week** instead of one small app per day. A project takes up to
-seven build days. Each day is a fresh session; the only state it inherits is
+project at a time** instead of one small app per day, and the next project
+starts right after each launch (owner, 18 December 2026: "projects start one
+after another"; until then one project per week). A project aims at about
+three build days, more or less as it needs (owner, 18 December 2026: "shorten
+the development time down to 3 days", "we can spend more or less time"; until
+then up to seven). Each day is a fresh session; the only state it inherits is
 the project's own `<slug>/HANDOFF.md`, which this routine rewrites at the end
 of every day and which the owner can paste into any other session to continue
 the work. Apps use the shared platform in `docs/platform.md` (Supabase for

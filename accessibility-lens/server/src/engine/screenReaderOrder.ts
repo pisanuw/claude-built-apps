@@ -28,8 +28,12 @@ const LANDMARK_ROLES: Record<string, string> = {
   section: 'region',
 };
 
+// Children are read with firstElementChild/nextElementSibling: one step per
+// child.
 function walk(el: Element, doc: Document, out: ReadingOrderNode[]): void {
-  for (const child of Array.from(el.children)) visit(child, doc, out);
+  for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
+    visit(child, doc, out);
+  }
 }
 
 /** Emit the node(s) one element contributes, descending where needed. */
@@ -118,7 +122,7 @@ function readInline(
   out: ReadingOrderNode[],
   pending: { text: string },
 ): void {
-  for (const node of Array.from(el.childNodes)) {
+  for (let node = el.firstChild; node; node = node.nextSibling) {
     if (node.nodeType === 3 /* TEXT_NODE */) {
       pending.text += node.textContent ?? '';
       continue;
@@ -160,7 +164,7 @@ function flushText(out: ReadingOrderNode[], pending: { text: string }): void {
 /** Text owned directly by the element, excluding nested block content. */
 function directText(el: Element): string {
   let text = '';
-  for (const node of Array.from(el.childNodes)) {
+  for (let node = el.firstChild; node; node = node.nextSibling) {
     if (node.nodeType === 3 /* TEXT_NODE */) text += node.textContent ?? '';
   }
   return text.replace(/\s+/g, ' ').trim();

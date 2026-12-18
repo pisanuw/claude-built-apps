@@ -1,4 +1,5 @@
 import type { Issue, IssueLevel, Rule, Severity } from '../types.js';
+import { cut, ID_MAX } from '../limits.js';
 
 /**
  * Duplicate ids. Not mapped to 4.1.1 Parsing: WCAG 2.2 removed that
@@ -64,6 +65,8 @@ export const duplicateIdRule: Rule = {
       const mapping = names.length ? SC_NAME : relations.length ? SC_RELATION : BEST_PRACTICE;
       const severity: Severity = mapping === BEST_PRACTICE ? 'minor' : this.defaultSeverity;
       const attrs = [...names, ...relations].map((a) => (a === 'for' ? 'label for' : a));
+      // The finding quotes the id up to five times: a long one is cut.
+      const shown = cut(id, ID_MAX);
 
       issues.push({
         ruleId: this.id,
@@ -73,13 +76,13 @@ export const duplicateIdRule: Rule = {
         wcagLevel: mapping.level,
         profiles: this.profiles,
         impact: attrs.length
-          ? `The id "${id}" appears ${count} times and is referenced by ${attrs.join(', ')}. A reference reaches only the first element with that id, so the others can lose their ${names.length ? 'name' : 'relationship'} or get the wrong one.`
+          ? `The id "${shown}" appears ${count} times and is referenced by ${attrs.join(', ')}. A reference reaches only the first element with that id, so the others can lose their ${names.length ? 'name' : 'relationship'} or get the wrong one.`
           : fragments.has(id)
-            ? `The id "${id}" appears ${count} times. No label or ARIA reference points at it, so this is not a WCAG failure on its own, but the link to "#${id}" on this page reaches only the first one.`
-            : `The id "${id}" appears ${count} times. Nothing on the page refers to it, so this is not a WCAG failure on its own, but a label, ARIA reference or "#${id}" link added later would reach only the first one.`,
-        selector: `[id="${id}"]`,
-        snippet: `id="${id}" (×${count})`,
-        suggestedFix: `Make every id unique. Rename the duplicate "${id}" values, e.g. "${id}-1", "${id}-2".`,
+            ? `The id "${shown}" appears ${count} times. No label or ARIA reference points at it, so this is not a WCAG failure on its own, but the link to "#${shown}" on this page reaches only the first one.`
+            : `The id "${shown}" appears ${count} times. Nothing on the page refers to it, so this is not a WCAG failure on its own, but a label, ARIA reference or "#${shown}" link added later would reach only the first one.`,
+        selector: `[id="${shown}"]`,
+        snippet: `id="${shown}" (×${count})`,
+        suggestedFix: `Make every id unique. Rename the duplicate "${shown}" values, e.g. "${shown}-1", "${shown}-2".`,
       });
     }
     return issues;

@@ -74,7 +74,11 @@ const json = (res: ServerResponse, status: number, body: unknown, headers: Recor
   res.end(JSON.stringify(body));
 };
 
-describe('AC-68: the sample script against a test service built from the mount', () => {
+// Every test here starts the script as a Node process, from once to several times, and the first also runs the real
+// engine as a child process for each check: about 1.5 s alone, but on a shared CI runner under coverage the first test
+// passed vitest's default 5 s three times in a week (runs 48563598959, 49211725171, 50005251871) and its siblings reach
+// 4 s under load. The limit is not what they prove, so each has 30 s (the script's own child timeout is 60 s).
+describe('AC-68: the sample script against a test service built from the mount', { timeout: 30_000 }, () => {
   it('good-table as the baseline, then no-alt for the same document: exit 1 with the new fault; good-table twice: exit 0', async () => {
     const runner = new StandInRunner();
     runner.auto = engineRun;
