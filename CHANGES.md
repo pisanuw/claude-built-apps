@@ -840,3 +840,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-17 [doc] README lists the 77 live apps hintwise.org shows (was headed 61 with 71 rows): adds Chess TD, Summit Navigator, Digital Student Assistant, Tetromino Arcade, MyChessMaster, Photo to PGN; scripts/readme-app-count.test.mjs (CI) keeps heading and rows equal
 
 2026-12-18 [decision] BUILD_ROUTINE.md: a project takes three build days, was up to seven (owner: "shorten the development time down to 3 days"); fun projects first (hintwise-workflow roles/picker)
+2026-12-18 [decision] BUILD_ROUTINE.md: projects start one after another; about three build days, more or less as needed (owner)
