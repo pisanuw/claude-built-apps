@@ -1507,3 +1507,35 @@ hard studs grip, or glue, so a model that "holds together" here can still tip
 or sag.
 Live: [brick-by-constraint.hintwise.org](https://brick-by-constraint.hintwise.org).
 See its [README](./brick-by-constraint/README.md).
+
+### [`term-puzzle-season/`](./term-puzzle-season)
+
+Term Puzzle Season: a short coding-puzzle season for a class or a coding club,
+on the organiser's own calendar, for university CS instructors and club
+advisers. An organiser makes a group (it comes with a warm-up season and its
+first puzzle), sets a season of puzzles from a library of six original ones at
+three levels, daily or weekly, with the first opening and each puzzle's window
+in the group's time zone (clock changes handled), states whether AI help is
+allowed, and gives out a join code or an invite link. Players join with a
+nickname, never their email, and each gets their own input for every puzzle,
+made in the organiser's browser from a seed (the engine runs in the page:
+every puzzle has a generator, two independent solvers that must agree, and a
+worked example), with one answer checked by the database against salted
+hashes; the second stage opens when the first is solved. An organiser can also
+upload a puzzle of their own as a CSV of inputs and answers, read as UTF-8
+only, with the answers hashed in the browser before anything is sent, and
+hand out up to 500 inputs without repeats. The board counts the days (or
+weeks) a player solved and their streaks, never speed, in SQL and in an
+independent TypeScript reference that the tests hold to the same table; it can
+be shared as a read-only link and downloaded as CSV. Player data is deleted a
+number of days after the season's last puzzle closes, by a scheduled Netlify
+function and whenever someone signs in. Sign-in is the platform's (Google or
+an emailed code), and the data is a schema of the app's own with row level
+security; the page is checked with axe in both themes, by keyboard alone, at
+375 px and with Lighthouse's mobile preset. The honest limitation: it cannot
+stop a player from asking an AI, and the library's solvers are published with
+the source, so a player who runs one on their own input gets their answer;
+per-player inputs stop answers being shared, not that, which is why the board
+counts showing up rather than speed and seasons are ungraded.
+Live: [term-puzzle-season.hintwise.org](https://term-puzzle-season.hintwise.org).
+See its [README](./term-puzzle-season/README.md).

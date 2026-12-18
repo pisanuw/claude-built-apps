@@ -65,3 +65,4 @@ tagging-doctor tagging-doctor
 heard-as-check heard-as-check
 bot-ladder bot-ladder
 brick-by-constraint brick-by-constraint
+term-puzzle-season term-puzzle-season
