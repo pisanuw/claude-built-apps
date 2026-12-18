@@ -11,7 +11,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { answerHash } from '../src/core/answers';
 import { CODE_MESSAGES, messageFor, TEXT } from '../src/core/messages';
 import { NO_POLICY } from '../src/core/policy';
-import { buildSchedule } from '../src/core/schedule';
+import { forwardSlots } from '../src/core/plan';
+import { buildSchedule, localText } from '../src/core/schedule';
 import { puzzleByKey } from '../src/engine';
 import { SupabaseApi, type Api } from '../src/lib/api';
 import { CLIENT_OPTIONS } from '../src/lib/supabase';
@@ -20,10 +21,23 @@ import { mountApp, parseRoute, type AppDeps, type Person } from '../src/ui/app';
 import { pendingKey, UNFINISHED } from '../src/ui/setup';
 import { S, uid } from './db';
 import { PgRest, tokenFor } from './pglite-rest';
+import { pinClock } from './clock-shift';
+
+// Review R5.1-4: this file's dates are written as of December 2026 (a schedule around the change of the clocks in
+// March 2027, a puzzle that has not opened, one closed in December), so its clock, and the stand-in database's, is
+// pinned there; the dates stay as written whenever it runs. The other files run with TPS_CLOCK_AT moved freely.
+pinClock('2026-12-17T12:00:00Z');
 
 // Saving a season prepares up to 300 inputs in the page (900 SHA-256 digests): more than vitest's default 5 s cap on a
 // slow machine. The steps still wait for conditions, never for time (D-31).
 vi.setConfig({ testTimeout: 60_000 });
+
+/**
+ * The next slot the page gives a puzzle not yet open, from its own first opening (review R4.1-6): the schedule keeps the
+ * wall time, so on the days Los Angeles changes its clocks it is 22 or 24 hours on, not 23.
+ */
+const nextSlotOf = (firstOpenAt: Date) =>
+  forwardSlots({ tz: 'America/Los_Angeles', firstOpen: localText('America/Los_Angeles', firstOpenAt.toISOString()), cadence: 'daily', windowHours: 24 }, Date.now(), 1)[0];
 
 let rest: PgRest;
 const su = async <R = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await rest.db.query<R>(sql, params)).rows;
@@ -1652,10 +1666,11 @@ describe('milestone 3: the setup findings carried from milestone 2', () => {
     expect([bq.position, bq.open_at.toISOString(), bq.close_at.toISOString()]).toEqual([1, before[1].open_at.toISOString(), before[1].close_at.toISOString()]);
     const st = after[1];
     expect(st.position).toBe(2);
-    // Its own turn, to the minute (the form's first opening has minutes only): not open now, not beside Bakery Queue.
-    expect(Math.abs(st.open_at.getTime() - before[2].open_at.getTime())).toBeLessThan(60_000);
+    // Its own turn: the schedule's next slot from the form's first opening (review R4.1-6), not open now, not beside
+    // Bakery Queue, and within a minute of where it was on a day the clocks do not change.
+    const turn = nextSlotOf(before[0].open_at);
+    expect([st.open_at.toISOString(), st.close_at.toISOString()]).toEqual([turn.open_at, turn.close_at]);
     expect(st.open_at.getTime()).toBeGreaterThan(Date.now());
-    expect(Math.abs(st.close_at.getTime() - before[2].close_at.getTime())).toBeLessThan(60_000);
   });
 
   it('R3.1-5, another form: a puzzle ticked into a season under way opens after the open one, never at a time that has passed', async () => {
@@ -1739,7 +1754,7 @@ describe('milestone 3: the setup findings carried from milestone 2', () => {
     const after = await puzzlesOf(g.season_id);
     expect(after.map((x) => x.puzzle_key)).toEqual(['p02', 'p03']);
     expect([after[0].open_at.toISOString(), after[0].close_at.toISOString()]).toEqual([before[1].open_at.toISOString(), before[1].close_at.toISOString()]);
-    expect(Math.abs(after[1].open_at.getTime() - before[2].open_at.getTime())).toBeLessThan(60_000);
+    expect(after[1].open_at.toISOString()).toBe(nextSlotOf(before[0].open_at).open_at);
     expect(after[1].open_at.getTime()).toBeGreaterThan(Date.now());
   });
 

@@ -4,6 +4,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['test/**/*.test.ts'],
+    // Review R5.1-4: TPS_CLOCK_AT=<ISO time> runs the suite with the clock moved there (test/clock-shift.ts).
+    setupFiles: process.env.TPS_CLOCK_AT ? ['test/clock-shift.ts'] : [],
     // No Supabase env in tests, whatever the shell or a local .env holds (the template's line, with its auth.ts, TR-tps-3).
     env: { VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '' },
     coverage: {

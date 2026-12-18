@@ -3,7 +3,9 @@
  *
  * `planSeason` keeps a library row whose puzzle is still picked, gives a row whose puzzle was dropped to a newly picked
  * puzzle (its unclaimed inputs are removed by `reset_pool` first, AC-22), removes the rows left over and adds rows for
- * the puzzles left over; every picked puzzle's position is its place in the list, from 1.
+ * the puzzles left over; every picked puzzle's position is its place in the list, from 1. An organiser's own puzzle
+ * (milestone 5) is in the list as `u-<its id>` (`tokenOf`): it is kept or removed, and its row is never given to a
+ * library puzzle, because its inputs are text the library cannot use (D-93).
  *
  * `planMoves` orders the position changes so that no update meets the unique `(season_id, position)` key: each request
  * of the Data API is its own statement, so a row can move only to a free position, and a cycle (a swap) goes through a
@@ -13,6 +15,16 @@ import limits from './limits.json' with { type: 'json' };
 import { buildSchedule, parseWall, wallText, type ScheduleInput, type Slot } from './schedule';
 
 const DAY = 86_400_000;
+
+/** The prefix of an organiser's own puzzle in the order: `u-` and the season puzzle's id (D-93). */
+export const UPLOAD_PREFIX = 'u-';
+
+/** A season puzzle's place in the order: its library key, or `u-<id>` for an organiser's own puzzle. */
+export function tokenOf(row: { id: string; kind: string; puzzle_key: string | null }): string {
+  return row.kind === 'upload' || row.puzzle_key === null ? `${UPLOAD_PREFIX}${row.id}` : row.puzzle_key;
+}
+
+export const isUploadToken = (key: string) => key.startsWith(UPLOAD_PREFIX);
 
 export interface ExistingRow {
   id: string;
@@ -31,16 +43,19 @@ export function planSeason(existing: readonly ExistingRow[], keys: readonly stri
   const rows = [...existing].sort((a, b) => a.position - b.position);
   const at = (key: string) => keys.indexOf(key) + 1;
   const kept = rows.filter((r) => r.puzzle_key !== null && keys.includes(r.puzzle_key));
-  const spare = rows.filter((r) => !kept.includes(r));
+  // Only a library row is given to a newly picked library puzzle; an own puzzle left out of the list is removed.
+  const spare = rows.filter((r) => !kept.includes(r) && r.puzzle_key !== null && !isUploadToken(r.puzzle_key));
+  const dropped = rows.filter((r) => !kept.includes(r) && !spare.includes(r)).map((r) => r.id);
   const keptKeys = new Set(kept.map((r) => r.puzzle_key));
-  const fresh = keys.filter((k) => !keptKeys.has(k));
+  // An own puzzle's token names a row that exists; one that does not is no puzzle to add.
+  const fresh = keys.filter((k) => !keptKeys.has(k) && !isUploadToken(k));
   const plan: SeasonPlan = { keep: kept.map((r) => ({ id: r.id, key: r.puzzle_key as string, position: at(r.puzzle_key as string) })), replace: [], remove: [], add: [] };
   fresh.forEach((key, i) => {
     const row = spare[i];
     if (row) plan.replace.push({ id: row.id, from: row.puzzle_key, key, position: at(key) });
     else plan.add.push({ key, position: at(key) });
   });
-  plan.remove = spare.slice(fresh.length).map((r) => r.id);
+  plan.remove = [...spare.slice(fresh.length).map((r) => r.id), ...dropped];
   return plan;
 }
 
@@ -149,4 +164,18 @@ export function openedFirst(keys: readonly string[], stored: readonly { puzzle_k
   }
   const first = [...opened.entries()].sort((x, y) => x[1].at - y[1].at || x[1].position - y[1].position).map(([k]) => k);
   return [...first, ...keys.filter((k) => !opened.has(k))];
+}
+
+/**
+ * The times of an organiser's own puzzle added to a season (D-96): the next slot of the season's stored schedule that
+ * opens after now and after every puzzle the season holds, so it goes at the end in time as it goes at the end in
+ * position, and never at a time that has passed. Null when the schedule gives none.
+ */
+export function slotAfterAll(input: Omit<ScheduleInput, 'count'>, stored: readonly { open_at: string }[], now: number): Slot | null {
+  let after = now;
+  for (const r of stored) {
+    const t = Date.parse(r.open_at);
+    if (Number.isFinite(t)) after = Math.max(after, t);
+  }
+  return forwardSlots(input, after, 1)[0] ?? null;
 }

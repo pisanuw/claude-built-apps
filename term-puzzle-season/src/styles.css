@@ -160,6 +160,19 @@ li.library-item p { margin: 0.25rem 0; }
 .try-answers { font-weight: 600; display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
 /* `display` above must not undo the `hidden` attribute: the answers stay hidden until asked for (AC-43). */
 .try[hidden], .try-answers[hidden], #setup-no-picks[hidden] { display: none; }
-/* A move button at an end of the list keeps the focus but does nothing (review R4.1-2). */
-main button[aria-disabled="true"] { cursor: not-allowed; opacity: 0.6; }
+/* A move button at an end of the list keeps the focus but does nothing (review R4.1-2). It is dimmed by the theme's
+   muted colours, not by opacity, which would dim its focus ring too (review R4.F1-1: 2.9:1 in the light theme). */
+main button[aria-disabled="true"] { cursor: not-allowed; color: var(--muted); background: var(--bg); border-color: var(--border); border-style: dashed; }
 .order-title:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Milestone 5: an organiser's own puzzles (AC-46 to AC-49). The empty form that owns "Add my own puzzle" draws nothing. */
+form#upload-form { border: 0; padding: 0; margin: 0; background: none; }
+#setup-own { margin: 0.75rem 0 0; padding: 0.75rem; }
+ul.own-list { list-style: none; padding: 0; margin: 0; }
+li.own-item { border-top: 1px solid var(--border); padding: 0.75rem 0 0.5rem; }
+li.own-item p { margin: 0.25rem 0; }
+.own-used, .in-season { font-weight: 600; }
+.own-preview { margin-top: 0.5rem; }
+main input[type="file"] { font: inherit; max-width: 100%; min-height: 44px; margin: 0.25rem 0; }
+/* A statement as written: plain text with its line breaks, long words broken rather than scrolled. */
+.statement-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.75rem 0; }

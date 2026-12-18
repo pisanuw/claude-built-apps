@@ -33,15 +33,42 @@ Seasons are opt-in and ungraded, and players must be 13 or older. The app is fre
   to keep a copy of the board.
 - "Export my data" downloads everything the app keeps for you as one file; "Delete my data" deletes it and keeps
   your account.
+- Add a puzzle of your own to a season: a title, the statement players read (shown as plain text with your line
+  breaks), one or two stages, and a CSV file of inputs with their answers. Each player gets a different input. The
+  answers are turned into salted hashes in your browser before anything is sent, so the app never stores them. The
+  page shows how many inputs are used ("12 of 30 inputs used"); "Add more pairs" adds a file of new ones, and
+  "Preview as a player" shows the statement and the first input, with its answer from the file you just chose (after
+  a reload, choose the file again: the answers are not kept anywhere).
 
-More is on the way: puzzles of your own.
+### The file for a puzzle of your own
+
+Save the file as UTF-8 ("CSV UTF-8" in Excel; Google Sheets' CSV download already is), with commas between the
+fields. A file saved in another encoding (Excel's plain "CSV (Comma delimited)" on Windows) is refused, with the way to
+save it, because its accented letters would arrive damaged and an answer holding one could never be given; a file with
+semicolons or tabs between its fields (Excel where the list separator is `;`) is refused too. The page never guesses an
+encoding or a separator.
+
+The first line is `input,answer1` for one stage or `input,answer1,answer2` for two, then one input and its answers a
+line. Put a field in double quotes when it holds a comma, a quote or a line break (a quote inside is written twice),
+so an input can span several lines. At most 500 pairs, an input at most 20 KB, an answer at most 200 characters and
+the file at most 2 MB. Answers are compared the way players' answers are: spaces at the ends and runs of spaces are
+ignored, A to Z ignore case, and "007" is "7". A row that repeats an earlier input with the same answer is left out;
+the same input with a different answer is refused, as is an input already in the puzzle.
+
+```csv
+input,answer1,answer2
+"3 1 4
+1 5 9",23,9
+"2, 7, 1",10,7
+```
 
 ## What is stored and where
 
 Sign-in and the group's data are kept in the HintWise database (Supabase, US East):
 
 - your account's email, held by sign-in and never shown to your group;
-- the groups you run: their names, time zone, settings, seasons and puzzles;
+- the groups you run: their names, time zone, settings, seasons and puzzles, and for a puzzle of your own its
+  statement and inputs (its answers never in plain form: only as salted hashes, which no page of the app shows, to you either);
 - in each group you join: your nickname, when you joined and when you confirmed you are 13 or older, the puzzle input
   you were handed, each stage you solved and when, and the time of each wrong answer (used to slow down guessing);
 - when you first and last used the app, and the time of any join code you typed that did not exist (kept 10

@@ -29,6 +29,12 @@
 # puzzles Postcard Swaps, Stepping Stones and Vault Clock, the picker by level with "Try it" (drawn in the page, nothing
 # stored), and the order controls ("Move up", "Move down", "Remove") on the season setup page. This edit is what makes
 # the Deploy workflow ship it.
+#
+# Milestone 5 (2026-12-17): a page release, no migration (0001 already holds the tables, the pool's input text and
+# its unique input hash, and puzzle_statement). An organiser's own puzzles on the season setup page: "Add my own
+# puzzle" (a CSV file of inputs and answers read in the browser, the answers hashed there before anything is sent),
+# "N of M inputs used", "Add more pairs" and "Preview as a player"; an own puzzle's statement on the puzzle page as
+# plain text. This edit is what makes the Deploy workflow ship it.
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
 

@@ -9,21 +9,43 @@
  * it (`already_claimed`). After the save the page makes the inputs every library puzzle still needs, up to the group's
  * `max_players`, and says how many each has from `pool_status` (AC-22). "Make more inputs" raises `max_players` and
  * adds the difference.
+ *
+ * Milestone 5 (AC-45 to AC-49): "Your own puzzles". "Add my own puzzle" reads the organiser's CSV file in the page
+ * (`parseUpload`), inserts the season puzzle at the end of the season with the next slot of its stored schedule, and its
+ * pool rows with the hashes made here, so no plain answer is sent (D-93 to D-96). An own puzzle joins the order list as
+ * `u-<id>` and moves and goes like a library puzzle. Each shows "N of M inputs used" from `pool_status`, "Add more
+ * pairs", and "Preview as a player", whose answers come only from the file chosen in this page (D-97).
  */
 import limits from '../core/limits.json' with { type: 'json' };
-import { CODE_MESSAGES, inputsReadySentence, messageFor, pickedSentence, playersSentence, retentionSentence, TEXT, unpickedSentence } from '../core/messages';
-import { forwardSlots, openedFirst, placeAfterOpened, planMoves, planSeason } from '../core/plan';
+import {
+  CODE_MESSAGES,
+  inputsReadySentence,
+  messageFor,
+  ownAddedSentence,
+  pairsAddedSentence,
+  partialPairsSentence,
+  pickedSentence,
+  playersSentence,
+  repeatsSentence,
+  retentionSentence,
+  stagesMismatchSentence,
+  TEXT,
+  unpickedSentence,
+  usedSentence,
+} from '../core/messages';
+import { forwardSlots, isUploadToken, openedFirst, placeAfterOpened, planMoves, planSeason, slotAfterAll, tokenOf, UPLOAD_PREFIX } from '../core/plan';
+import { insertUpload, parseUpload, uploadRows, type UploadPair } from '../core/upload';
 import { AI_POLICIES, isPolicy } from '../core/policy';
 import { buildSchedule, localText, localToIso, offsetLabel, validZone, wallAt, wallText, type Cadence } from '../core/schedule';
-import { cleanName } from '../core/text';
-import { currentZoneName, puzzleStateText, sortedZones } from '../core/zones';
+import { cleanName, trimWhiteSpace } from '../core/text';
+import { currentZoneName, formatInZone, puzzleStateText, sortedZones } from '../core/zones';
 import { LIBRARY, puzzleByKey, type LibraryPuzzle } from '../engine';
 import { ApiError, type Api, type GroupRow, type SeasonPuzzleRow, type SeasonRow } from '../lib/api';
 import type { Ctx } from './context';
 import { h, paragraphs } from './dom';
 import { topUp } from './inputs';
 import { drawSeeds } from '../core/pool';
-import { alertLine, backTo, isRefusal, statusLine } from './parts';
+import { alertLine, backTo, isRefusal, plainStatement, statusLine } from './parts';
 
 const HOUR = 3_600_000;
 
@@ -49,6 +71,8 @@ interface Loaded {
   season: SeasonRow;
   puzzles: SeasonPuzzleRow[];
   counts: { id: string; title: string; total: number }[];
+  /** Each own puzzle's inputs from `pool_status` (AC-47). */
+  own: { id: string; total: number; claimed: number; next: number }[];
 }
 
 async function load(a: Api, groupId: string, seasonId: string): Promise<Loaded | 'not_member' | 'not_allowed'> {
@@ -59,12 +83,50 @@ async function load(a: Api, groupId: string, seasonId: string): Promise<Loaded |
   if (!season) return 'not_member';
   const puzzles = await a.puzzles([seasonId]);
   const counts: Loaded['counts'] = [];
-  for (const p of puzzles.filter((x) => x.kind === 'library')) {
+  const own: Loaded['own'] = [];
+  for (const p of puzzles) {
     const s = await a.poolStatus(p.id);
     if (isRefusal(s)) return 'not_allowed';
-    counts.push({ id: p.id, title: p.title, total: s.total });
+    if (p.kind === 'library') counts.push({ id: p.id, title: p.title, total: s.total });
+    else own.push({ id: p.id, total: s.total, claimed: s.claimed, next: s.next_idx ?? s.total });
   }
-  return { group, season, puzzles, counts };
+  return { group, season, puzzles, counts, own };
+}
+
+/**
+ * The first pair of each own puzzle made in this page, for "Preview as a player" (AC-49): kept only in this page's
+ * memory, never sent or stored, and forgotten at a change of person (D-97).
+ */
+const previews = new Map<string, { input: string; answers: string[] }>();
+/** Forgets every preview's pair: called when the person changes (the sign-in test of milestone 5). */
+export function forgetPreviews(): void {
+  previews.clear();
+}
+/** How many own puzzles have a pair in memory (for the tests of AC-49 and the change of person). */
+export const previewsHeld = (): number => previews.size;
+
+/** A file's text, read in the page (FileReader, as UTF-8). */
+function readText(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(typeof r.result === 'string' ? r.result : '');
+    r.onerror = () => reject(r.error ?? new Error('unreadable'));
+    r.readAsText(file);
+  });
+}
+
+/** Reads and checks a chosen file: its size before reading (2 MB), then `parseUpload`. */
+async function readUpload(file: File | undefined): Promise<{ ok: true; stages: 1 | 2; pairs: UploadPair[]; repeats: number } | { ok: false; sentence: string }> {
+  if (!file) return { ok: false, sentence: TEXT.chooseFile };
+  if (file.size > limits.uploadFileBytesMax) return { ok: false, sentence: TEXT.fileTooBig };
+  let text: string;
+  try {
+    text = await readText(file);
+  } catch {
+    return { ok: false, sentence: TEXT.fileUnreadable };
+  }
+  const r = parseUpload(text);
+  return r.ok ? r : { ok: false, sentence: r.message };
 }
 
 /**
@@ -93,11 +155,22 @@ export const PICKS_ONLY = 'picks';
  * while the failed save was on its way, which the redraw brings back, then counts as a change. It is no control's key.
  */
 export const PICKS_FIELDS = '#picks-fields';
+/**
+ * Beside a carried order, the ids of the own puzzles the page that made it knew (review R5.1-1). An own puzzle missing
+ * from a carried order is one the organiser removed only if that page knew it; one added since (by this page before a
+ * reload from the tab's record, by another tab, or before a failed read) is put back at the order's end when the page is
+ * drawn, so "Save season" never deletes it unasked. It is no control's key.
+ */
+export const ORDER_KNEW = '#order-knew';
+const ORDER_KEY = 'setup-puzzle-order';
 
-/** The library puzzles an order holds: known keys only, each once, in the order given (AC-44). */
-export function orderKeys(value: string): string[] {
+/**
+ * The puzzles an order holds: known library keys, and `u-<id>` for an own puzzle of this season (`own`), each once, in
+ * the order given (AC-44).
+ */
+export function orderKeys(value: string, own: ReadonlySet<string> = new Set()): string[] {
   const out: string[] = [];
-  for (const k of value.split(',')) if (puzzleByKey(k) && !out.includes(k)) out.push(k);
+  for (const k of value.split(',')) if ((puzzleByKey(k) || (isUploadToken(k) && own.has(k.slice(UPLOAD_PREFIX.length)))) && !out.includes(k)) out.push(k);
   return out;
 }
 
@@ -112,6 +185,18 @@ export interface SetupOptions {
    * called instead of drawing the load's error (review R2.2-5).
    */
   onLoadFail?: () => void;
+  /**
+   * A sentence for a status line other than the season's, said once the page is drawn, and the control to focus: an own
+   * puzzle's result goes beside the button pressed (review R4.1-3's lesson).
+   */
+  notice?: { at: string; text: string; focus?: string };
+  /**
+   * A redraw after "Save season" (Manager's observation 1 at m4): the focus goes back to "Save season" and its sentence
+   * is scrolled into the window, instead of the page left at the top with the focus on the body.
+   */
+  atSave?: boolean;
+  /** A sentence beside "Add my own puzzle" once drawn: the file it had chosen is gone with the redraw (review R5.1-3). */
+  ownNote?: string;
 }
 
 /** The key under which an unfinished save's form is kept for this tab (review R2.2-1: a reload after a failed save). */
@@ -204,7 +289,9 @@ export async function showSetup(ctx: Ctx, v: number, a: Api, groupId: string, se
       said = said || TEXT.unfinishedSave;
     }
   }
-  draw(ctx, v, a, loaded, said, carry ?? {});
+  // After "Save season", its sentence is said as a notice: beside the button, which takes the focus, and in the window.
+  const atSave = !opts.notice && opts.atSave === true;
+  draw(ctx, v, a, loaded, atSave ? '' : said, carry ?? {}, atSave ? { at: 'setup-status', text: said, focus: 'setup-save' } : opts.notice, opts.ownNote);
 }
 
 /** The schedule's controls: carried together, so the wall time shown stays paired with the zone chosen (R2.2-1). */
@@ -223,8 +310,11 @@ function radio(name: string, value: string, label: string, checked: boolean): HT
   return h('div', { class: 'check' }, h('input', { type: 'radio', id, name, value, checked }), h('label', { for: id }, label));
 }
 
-function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Carry): void {
-  const { group, season, puzzles, counts } = data;
+/** The controls of "Add my own puzzle", which a redraw after the puzzle is added leaves empty. */
+const OWN_FIELDS = ['own-title', 'own-statement', 'own-stages-1', 'own-stages-2'];
+
+function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Carry, notice?: SetupOptions['notice'], ownNote?: string): void {
+  const { group, season, puzzles, counts, own } = data;
   /** True after a redraw could not read the database: the page's rows may be out of date (R2.2-5). */
   let stale = false;
   /** True while a schedule save has not finished: the next save writes every time (R2.3-1). */
@@ -235,6 +325,11 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   let picksFields: string | null = unfinishedPicks && typeof carry[PICKS_FIELDS] === 'string' ? (carry[PICKS_FIELDS] as string) : null;
   const now = ctx.now();
   const library = puzzles.filter((p) => p.kind === 'library');
+  // An organiser's own puzzles (milestone 5) are in the order as `u-<id>` (D-93).
+  const ownRows = puzzles.filter((p) => p.kind === 'upload');
+  const ownIds = new Set(ownRows.map((p) => p.id));
+  const tokRows = puzzles.map((p) => ({ id: p.id, position: p.position, puzzle_key: tokenOf(p), open_at: p.open_at }));
+  const titleOf = (key: string) => (isUploadToken(key) ? (ownRows.find((p) => tokenOf(p) === key)?.title ?? key) : (puzzleByKey(key)?.title ?? key));
   const first = puzzles[0];
   // The group's zone under its current name (AC-60): shown and compared so, never rewritten only by being shown.
   const groupZone = currentZoneName(group.tz);
@@ -243,7 +338,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     first: first ? localText(validZone(group.tz) ? group.tz : 'UTC', first.open_at) : defaultFirstOpen(group.tz, now),
     cadence: (season.cadence === 'weekly' ? 'weekly' : 'daily') as Cadence,
     window: first ? Math.max(1, Math.round((Date.parse(first.close_at) - Date.parse(first.open_at)) / HOUR)) : defaultWindow(season.cadence === 'weekly' ? 'weekly' : 'daily'),
-    keys: library.map((p) => p.puzzle_key as string),
+    keys: puzzles.map(tokenOf),
   };
 
   // ---- the form ----
@@ -262,21 +357,24 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   const noPicks = h('p', { id: 'setup-no-picks', class: 'hint', tabindex: -1 }, TEXT.noPicks);
   const picksStatus = h('p', { id: 'setup-picks-status', role: 'status', 'aria-live': 'polite' });
   const picks = h('fieldset', { id: 'setup-puzzles' }, h('legend', {}, 'Puzzles in this season, in order'), order, orderList, noPicks, picksStatus);
+  const keysOf = () => orderKeys(order.value, ownIds);
+  /** Beside each library puzzle, its place in the season (review R4.1-3): what "Add to the season" did, where it was pressed. */
+  const inSeason = new Map<string, HTMLElement>();
   const setOrder = (keys: string[], focus?: { key: string; action: OrderAction }) => {
     order.value = keys.join(',');
     drawOrder(focus);
   };
   const move = (key: string, by: -1 | 1) => {
-    const keys = orderKeys(order.value);
+    const keys = keysOf();
     const i = keys.indexOf(key);
     const j = i + by;
     if (i < 0 || j < 0 || j >= keys.length) return;
     [keys[i], keys[j]] = [keys[j], keys[i]];
     setOrder(keys, { key, action: by < 0 ? 'up' : 'down' });
-    picksStatus.textContent = pickedSentence(puzzleByKey(key)?.title ?? key, j + 1);
+    picksStatus.textContent = pickedSentence(titleOf(key), j + 1);
   };
   const remove = (key: string) => {
-    const keys = orderKeys(order.value);
+    const keys = keysOf();
     const i = keys.indexOf(key);
     if (i < 0) return;
     keys.splice(i, 1);
@@ -285,21 +383,41 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     const neighbour = keys[Math.min(i, keys.length - 1)];
     setOrder(keys, neighbour ? { key: neighbour, action: 'remove' } : undefined);
     if (!neighbour) noPicks.focus();
-    picksStatus.textContent = unpickedSentence(puzzleByKey(key)?.title ?? key);
+    picksStatus.textContent = unpickedSentence(titleOf(key));
   };
   const add = (key: string) => {
-    const keys = orderKeys(order.value);
-    const title = puzzleByKey(key)?.title ?? key;
-    if (keys.includes(key)) return void (picksStatus.textContent = CODE_MESSAGES.puzzle_taken);
-    if (keys.length >= limits.puzzlesPerSeasonMax) return void (picksStatus.textContent = CODE_MESSAGES.too_many_puzzles);
+    const keys = keysOf();
+    const title = titleOf(key);
+    // A refusal is said in the list's live region and, without a second announcement, beside the button (R4.1-3).
+    const beside = (text: string) => {
+      const line = inSeason.get(key);
+      if (line) {
+        line.textContent = text;
+        line.hidden = false;
+      }
+    };
+    if (keys.includes(key)) {
+      picksStatus.textContent = CODE_MESSAGES.puzzle_taken;
+      return beside(`${CODE_MESSAGES.puzzle_taken} It is puzzle ${keys.indexOf(key) + 1}.`);
+    }
+    if (keys.length >= limits.puzzlesPerSeasonMax) {
+      picksStatus.textContent = CODE_MESSAGES.too_many_puzzles;
+      return beside(CODE_MESSAGES.too_many_puzzles);
+    }
     setOrder([...keys, key]);
     picksStatus.textContent = pickedSentence(title, keys.length + 1);
   };
   function drawOrder(focus?: { key: string; action: OrderAction }): void {
-    const keys = orderKeys(order.value);
+    const keys = keysOf();
+    for (const [key, line] of inSeason) {
+      const at = keys.indexOf(key);
+      line.textContent = at < 0 ? '' : `In this season: puzzle ${at + 1}.`;
+      line.hidden = at < 0;
+    }
     orderList.replaceChildren(
       ...keys.map((key, i) => {
-        const p = puzzleByKey(key) as LibraryPuzzle;
+        const lib = isUploadToken(key) ? null : (puzzleByKey(key) as LibraryPuzzle);
+        const p = { title: titleOf(key) };
         // A move button at an end is `aria-disabled`, not `disabled`, so it keeps the focus after the move that took the
         // puzzle there, and a second Enter there does nothing (review R4.1-2).
         const button = (action: OrderAction, label: string, atEnd: boolean, onClick: () => void) => {
@@ -316,7 +434,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         return h(
           'li',
           { 'data-key': key },
-          h('span', { class: 'order-title', id: `order-title-${key}`, tabindex: -1 }, `${p.title} (Level ${p.level})`),
+          h('span', { class: 'order-title', id: `order-title-${key}`, tabindex: -1 }, lib ? `${p.title} (Level ${lib.level})` : `${p.title} (${TEXT.ownInLibrary})`),
           h(
             'span',
             { class: 'order-buttons' },
@@ -344,6 +462,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       const tryButton = h('button', { type: 'button', id: `pick-try-${p.id}`, 'aria-label': `Try it: ${p.title}`, 'aria-controls': tryBox.id }, 'Try it');
       addButton.addEventListener('click', () => add(p.id));
       tryButton.addEventListener('click', () => showTry(p, tryBox));
+      const here = h('p', { id: `pick-in-${p.id}`, class: 'in-season', hidden: true });
+      inSeason.set(p.id, here);
       list.append(
         h(
           'li',
@@ -353,6 +473,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
           h('p', {}, p.blurb),
           h('p', { class: 'hint' }, `Practises: ${p.concepts.join(', ')}.`),
           h('p', { class: 'library-buttons' }, addButton, ' ', tryButton),
+          here,
           tryBox,
         ),
       );
@@ -383,6 +504,279 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     );
     box.hidden = false;
   }
+  // ---- your own puzzles (AC-46 to AC-49) ----
+  // "Add my own puzzle" is a form of its own: its controls sit here, beside the library, and belong to `ownForm` (the
+  // `form` attribute), which is placed after the season's form, so no form is inside another (D-93).
+  const ownForm = h('form', { id: 'upload-form', novalidate: true, 'aria-label': 'Add my own puzzle' });
+  const ownTitle = h('input', { id: 'own-title', type: 'text', form: ownForm.id, maxlength: limits.titleMax, autocomplete: 'off' });
+  const ownStatement = h('textarea', { id: 'own-statement', form: ownForm.id, maxlength: limits.statementMax, rows: 6, 'aria-describedby': 'own-statement-hint' });
+  const ownStages = h(
+    'fieldset',
+    { id: 'own-stages' },
+    h('legend', {}, 'Stages'),
+    h('div', { class: 'check' }, h('input', { type: 'radio', id: 'own-stages-1', name: 'own-stages', value: '1', form: ownForm.id, checked: true }), h('label', { for: 'own-stages-1' }, 'One stage: one answer a row')),
+    h('div', { class: 'check' }, h('input', { type: 'radio', id: 'own-stages-2', name: 'own-stages', value: '2', form: ownForm.id }), h('label', { for: 'own-stages-2' }, 'Two stages: two answers a row')),
+  );
+  const ownFile = h('input', { id: 'own-file', type: 'file', form: ownForm.id, accept: '.csv,text/csv,text/plain', 'aria-describedby': 'own-format' });
+  const ownSave = h('button', { id: 'own-save', type: 'submit', form: ownForm.id }, 'Add my own puzzle');
+  const ownStatus = h('p', { id: 'own-status', role: 'status', 'aria-live': 'polite' });
+  /** The sentence of a save of pairs that did not store them all: the error, then which pairs are stored. */
+  const pairsOutcome = (r: Awaited<ReturnType<typeof insertUpload>>, pairs: readonly UploadPair[], done: string): string => {
+    if (r.ok) return done;
+    const why = r.reason === 'failed' && r.error instanceof ApiError && r.error.code !== 'network' ? `${messageFor(r.error.code)} ` : '';
+    return `${why}${partialPairsSentence(r.inserted, pairs.length, r.inserted > 0 ? pairs[r.inserted - 1].line : null)}`;
+  };
+  ownForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (ownSave.disabled) return;
+    const say = (sentence: string) => {
+      ownStatus.textContent = sentence;
+      ownSave.disabled = false;
+    };
+    // Checked in the page first, as the database checks them.
+    const title = cleanName(ownTitle.value, limits.titleMax);
+    if (title === null) return say(messageFor('bad_title'));
+    const statement = trimWhiteSpace(ownStatement.value);
+    if ([...statement].length > limits.statementMax) return say(messageFor('bad_statement'));
+    const stages: 1 | 2 = (document.getElementById('own-stages-2') as HTMLInputElement | null)?.checked ? 2 : 1;
+    const position = Math.max(0, ...puzzles.map((p) => p.position)) + 1;
+    if (puzzles.length >= limits.puzzlesPerSeasonMax || position > limits.puzzlesPerSeasonMax) return say(CODE_MESSAGES.too_many_puzzles);
+    if (!validZone(group.tz)) return say(messageFor('bad_zone'));
+    // The next slot of the schedule as stored, after every puzzle of the season and after now (D-96). A stored window out
+    // of range (puzzle 1 held open by hand for more than 720 hours) gives way to the cadence's own (review R5.1-7 (b)).
+    const win = initial.window >= limits.windowHoursMin && initial.window <= limits.windowHoursMax ? initial.window : defaultWindow(initial.cadence);
+    const slot = slotAfterAll({ tz: group.tz, firstOpen: initial.first, cadence: initial.cadence, windowHours: win }, puzzles, ctx.now());
+    if (!slot) return say(TEXT.noSlotsLeft);
+    ownSave.disabled = true;
+    if (stale) return readFirst(say);
+    ownStatus.textContent = TEXT.savingOwn;
+    const pg = ctx.personGen();
+    void (async () => {
+      const file = await readUpload(ownFile.files?.[0]);
+      if (!ctx.live(v)) return;
+      if (!file.ok) return say(file.sentence);
+      if (file.stages !== stages) return say(stagesMismatchSentence(file.stages, stages));
+      let id: string;
+      try {
+        id = await a.insertUploadPuzzle({ season_id: season.id, position, kind: 'upload', title, statement, stages, ...slot });
+      } catch (err) {
+        if (!ctx.live(v)) return;
+        // The row may be stored though its answer was lost, or another tab took the place (review R5.1-6 (a)): the page
+        // is read again, so such a puzzle shows, and the next press numbers from what is stored. What was typed stays.
+        const sentence = `${errorSentence(err)} ${TEXT.chooseFileAgain}`;
+        void showSetup(ctx, v, a, group.id, season.id, '', {
+          carry: rowCarry,
+          notice: { at: 'own-status', text: sentence, focus: 'own-save' },
+          onLoadFail: () => {
+            stale = true;
+            say(errorSentence(err));
+          },
+        });
+        return;
+      }
+      // The hashes are made here; the plain answers are never sent (AC-46).
+      const rows = await uploadRows(id, file.pairs, stages, 0);
+      const r = await insertUpload(rows, (batch) => a.insertPool(batch), () => pg === ctx.personGen());
+      if (pg !== ctx.personGen()) return;
+      // The first pair is what the first player gets: kept for the preview while this page is open (AC-49).
+      if (r.inserted > 0) previews.set(id, { input: file.pairs[0].input, answers: [...file.pairs[0].answers] });
+      if (!ctx.live(v)) return;
+      if (r.inserted === 0) {
+        // No pair stored (review R5.1-6 (b)): the puzzle just made is taken out again, so no empty puzzle opens for
+        // players, and the page says nothing was added; the form and the file stay as they were.
+        const why = !r.ok && r.reason === 'failed' && r.error instanceof ApiError && r.error.code !== 'network' ? messageFor(r.error.code) : CODE_MESSAGES.network;
+        try {
+          await a.deletePuzzle(id);
+        } catch {
+          // Still there: the page is read again, so the organiser sees it (0 inputs) and can add its pairs.
+          if (!ctx.live(v)) return;
+          const kept = `${ownAddedSentence(title, position, 0, formatInZone(slot.open_at, group.tz))} ${pairsOutcome(r, file.pairs, '')}`;
+          void showSetup(ctx, v, a, group.id, season.id, '', {
+            carry: rowCarry,
+            notice: { at: 'own-status', text: kept, focus: 'own-save' },
+            onLoadFail: () => {
+              stale = true;
+              say(kept);
+            },
+          });
+          return;
+        }
+        if (ctx.live(v)) say(`${why} ${TEXT.ownNothingAdded}`);
+        return;
+      }
+      // When it opens is said too (review R5.1-7 (a)): the time comes from the stored schedule, not from the form.
+      const added = ownAddedSentence(title, position, r.inserted, formatInZone(slot.open_at, group.tz));
+      const done = [added, ...(file.repeats > 0 ? [repeatsSentence(file.repeats)] : [])].join(' ');
+      const text = r.ok ? done : `${added} ${pairsOutcome(r, file.pairs, done)}`;
+      void showSetup(ctx, v, a, group.id, season.id, '', {
+        // What was typed stays, but this form is empty again; an order the organiser changed and has not saved gains
+        // the new puzzle at its end, as the database has it.
+        carry: () => {
+          const c = rowCarry();
+          for (const k of OWN_FIELDS) delete c[k];
+          // A carried order did not know the new puzzle, so the redraw puts it at the end (ORDER_KNEW, R5.1-1).
+          return c;
+        },
+        notice: { at: 'own-status', text, focus: 'own-save' },
+        onLoadFail: () => {
+          stale = true;
+          say(text);
+        },
+      });
+    })();
+  });
+  const ownList = h('ul', { id: 'own-list', class: 'own-list' });
+  for (const row of ownRows) {
+    const count = own.find((x) => x.id === row.id) ?? { total: 0, claimed: 0, next: 0 };
+    const moreFile = h('input', { id: `own-more-file-${row.id}`, type: 'file', accept: '.csv,text/csv,text/plain' });
+    const more = h('button', { type: 'button', id: `own-more-${row.id}`, 'aria-label': `Add more pairs: ${row.title}` }, 'Add more pairs');
+    const moreStatus = h('p', { id: `own-more-status-${row.id}`, role: 'status', 'aria-live': 'polite' });
+    const box = h('div', { id: `own-preview-box-${row.id}`, class: 'own-preview', hidden: true });
+    const preview = h('button', { type: 'button', id: `own-preview-${row.id}`, 'aria-label': `Preview as a player: ${row.title}`, 'aria-expanded': 'false', 'aria-controls': box.id }, 'Preview as a player');
+    more.addEventListener('click', () => {
+      if (more.disabled) return;
+      const say = (sentence: string) => {
+        moreStatus.textContent = sentence;
+        more.disabled = false;
+      };
+      more.disabled = true;
+      if (stale) return readFirst(say);
+      moreStatus.textContent = TEXT.addingPairs;
+      const pg = ctx.personGen();
+      void (async () => {
+        try {
+          const file = await readUpload(moreFile.files?.[0]);
+          if (!ctx.live(v)) return;
+          if (!file.ok) return say(file.sentence);
+          if (file.stages !== row.stages) return say(stagesMismatchSentence(file.stages, row.stages));
+          // The count and the next index read again now: another tab may have added pairs (AC-48).
+          const st = await a.poolStatus(row.id);
+          if (!ctx.live(v)) return;
+          if (isRefusal(st)) return say(messageFor(st.code));
+          if (st.total + file.pairs.length > limits.poolPerPuzzleMax) return say(CODE_MESSAGES.too_many_inputs);
+          const rows = await uploadRows(row.id, file.pairs, row.stages === 2 ? 2 : 1, st.next_idx ?? st.total);
+          const r = await insertUpload(rows, (batch) => a.insertPool(batch), () => pg === ctx.personGen());
+          if (pg !== ctx.personGen()) return;
+          // A puzzle that had no input now begins with this file's first pair.
+          if (st.total === 0 && r.inserted > 0 && !previews.has(row.id)) previews.set(row.id, { input: file.pairs[0].input, answers: [...file.pairs[0].answers] });
+          if (!ctx.live(v)) return;
+          const done = [pairsAddedSentence(r.inserted, row.title), ...(file.repeats > 0 ? [repeatsSentence(file.repeats)] : [])].join(' ');
+          const text = pairsOutcome(r, file.pairs, done);
+          // Nothing stored: the page stays as it is, with the sentence beside the button.
+          if (r.inserted === 0) return say(text);
+          void showSetup(ctx, v, a, group.id, season.id, '', {
+            carry: rowCarry,
+            notice: { at: moreStatus.id, text, focus: more.id },
+            onLoadFail: () => {
+              stale = true;
+              say(text);
+            },
+          });
+        } catch (err) {
+          if (ctx.live(v)) say(errorSentence(err));
+        }
+      })();
+    });
+    preview.addEventListener('click', () => {
+      const open = box.hidden;
+      box.hidden = !open;
+      preview.setAttribute('aria-expanded', String(open));
+      if (open) void showPreview(row, box);
+    });
+    ownList.append(
+      h(
+        'li',
+        { class: 'own-item', 'data-id': row.id },
+        h('h6', { id: `own-title-${row.id}`, tabindex: -1 }, row.title),
+        h('p', { class: 'hint' }, row.stages === 2 ? 'Two stages' : 'One stage'),
+        h('p', { id: `own-used-${row.id}`, class: 'own-used' }, usedSentence(count.claimed, count.total)),
+        h('label', { for: moreFile.id }, `More pairs for ${row.title} (a CSV file in the same form)`),
+        moreFile,
+        h('p', { class: 'library-buttons' }, more, ' ', preview),
+        moreStatus,
+        box,
+      ),
+    );
+  }
+  /**
+   * "Preview as a player" (AC-49): the statement as players read it (from the database), and the first pair's input
+   * with "Show the answer" from the file chosen in this page. Nothing of the pair is sent or stored; without the file,
+   * the organiser may choose it again, and it is read here only.
+   */
+  async function showPreview(row: SeasonPuzzleRow, box: HTMLElement): Promise<void> {
+    box.replaceChildren(statusLine(TEXT.loadingStatement));
+    let statement: string;
+    try {
+      const r = await a.puzzleStatement(row.id);
+      if (isRefusal(r)) throw new ApiError(r.code, r.code);
+      statement = r.statement ?? '';
+    } catch {
+      if (!ctx.live(v)) return;
+      const again = h('button', { type: 'button' }, 'Try again');
+      again.addEventListener('click', () => void showPreview(row, box));
+      box.replaceChildren(alertLine(TEXT.statementFailed), again);
+      return;
+    }
+    if (!ctx.live(v)) return;
+    const pairBox = h('div', { class: 'own-pair' });
+    const drawPair = () => {
+      const pair = previews.get(row.id);
+      if (!pair) {
+        const again = h('input', { id: `own-preview-file-${row.id}`, type: 'file', accept: '.csv,text/csv,text/plain' });
+        const note = h('p', { role: 'status', 'aria-live': 'polite' });
+        again.addEventListener('change', () => {
+          void (async () => {
+            const file = await readUpload(again.files?.[0]);
+            if (!ctx.live(v)) return;
+            if (!file.ok) return void (note.textContent = file.sentence);
+            // A file of one stage for a puzzle of two (or the other way) is not this puzzle's file.
+            if (file.stages !== row.stages) return void (note.textContent = stagesMismatchSentence(file.stages, row.stages));
+            previews.set(row.id, { input: file.pairs[0].input, answers: [...file.pairs[0].answers] });
+            drawPair();
+          })();
+        });
+        pairBox.replaceChildren(h('p', { id: `own-preview-need-${row.id}` }, TEXT.needFileAgain), h('label', { for: again.id }, 'Choose the file again (it is read in this page only)'), again, note);
+        return;
+      }
+      const inputId = `own-preview-input-${row.id}`;
+      const input = h('textarea', { id: inputId, class: 'try-input', readonly: true, rows: Math.min(8, pair.input.split('\n').length), spellcheck: 'false' });
+      input.value = pair.input;
+      const answers = h('p', { id: `own-preview-answers-${row.id}`, class: 'try-answers', hidden: true }, ...pair.answers.slice(0, row.stages).map((ans, i) => h('span', { class: 'try-answer' }, `Stage ${i + 1}: ${ans}`)));
+      const reveal = h('button', { type: 'button', id: `own-preview-reveal-${row.id}`, 'aria-expanded': 'false', 'aria-controls': answers.id }, TEXT.showAnswer);
+      reveal.addEventListener('click', () => {
+        answers.hidden = !answers.hidden;
+        reveal.setAttribute('aria-expanded', String(!answers.hidden));
+        reveal.textContent = answers.hidden ? TEXT.showAnswer : TEXT.hideAnswer;
+      });
+      pairBox.replaceChildren(h('label', { for: inputId }, 'Input of the first pair'), input, reveal, answers);
+    };
+    drawPair();
+    box.replaceChildren(h('p', { class: 'hint' }, TEXT.previewIntro), h('p', { class: 'try-stage' }, h('strong', {}, row.title)), plainStatement(statement, `own-preview-statement-${row.id}`), pairBox);
+  }
+  const ownBox = h(
+    'section',
+    { id: 'setup-own', 'aria-labelledby': 'own-heading' },
+    h('h4', { id: 'own-heading' }, TEXT.ownHeading),
+    ownRows.length === 0 ? h('p', { class: 'hint' }, TEXT.noOwn) : ownList,
+    h(
+      'fieldset',
+      { id: 'own-add' },
+      h('legend', {}, 'Add my own puzzle'),
+      h('p', { class: 'hint' }, TEXT.ownIntro),
+      h('label', { for: 'own-title' }, 'Title (1 to 80 characters)'),
+      ownTitle,
+      h('label', { for: 'own-statement' }, 'Statement (up to 4,000 characters)'),
+      ownStatement,
+      h('p', { id: 'own-statement-hint', class: 'hint' }, TEXT.statementHint),
+      ownStages,
+      h('label', { for: 'own-file' }, 'CSV file of inputs and answers (UTF-8)'),
+      h('p', { id: 'own-format', class: 'hint' }, TEXT.csvFormat),
+      // The file, its button and the sentence about it together: a refused file is said beside it (CR-6, AC-46).
+      ownFile,
+      ownSave,
+      ownStatus,
+    ),
+  );
   const policy = h('fieldset', { id: 'setup-ai', tabindex: -1 }, h('legend', {}, 'AI help in this season'), ...AI_POLICIES.map((p) => radio('setup-ai', p.value, p.label, season.ai_policy === p.value)));
   const note = h('textarea', { id: 'setup-ai-note', maxlength: limits.aiNoteMax, rows: 3 });
   note.value = season.ai_note ?? '';
@@ -394,7 +788,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
 
   const chosenPolicy = () => (policy.querySelector('input:checked') as HTMLInputElement | null)?.value ?? null;
   const chosenCadence = (): Cadence => ((cadence.querySelector('input:checked') as HTMLInputElement | null)?.value === 'weekly' ? 'weekly' : 'daily');
-  const chosenKeys = () => orderKeys(order.value);
+  const chosenKeys = keysOf;
   const label = () => {
     save.textContent = chosenPolicy() ? 'Save season' : 'Save season: choose an AI-use policy first';
   };
@@ -432,6 +826,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     windowHours,
     picks,
     libraryBox,
+    ownBox,
     policy,
     h('label', { for: 'setup-ai-note' }, 'A note for players about AI help (optional, up to 300 characters)'),
     note,
@@ -492,7 +887,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       // The last redraw could not read the database (R2.2-5): read it now, keeping what was typed, before planning.
       save.disabled = true;
       status.textContent = TEXT.loadingSetup;
-      void showSetup(ctx, v, a, group.id, season.id, TEXT.readAgain, { carry: carryForSave, onLoadFail: () => fail(CODE_MESSAGES.network) });
+      void showSetup(ctx, v, a, group.id, season.id, TEXT.readAgain, { carry: carryForSave, onLoadFail: () => fail(CODE_MESSAGES.network), atSave: true, ...fileNote() });
       return;
     }
     save.disabled = true;
@@ -511,11 +906,11 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       try {
         const at = ctx.now();
         // When only the picks changed, the puzzles that have opened keep their place at the start (review R3.3-1).
-        const ordered = onlyPicks ? openedFirst(keys, library, at) : keys;
-        const plan = planSeason(library, ordered);
+        const ordered = onlyPicks ? openedFirst(keys, tokRows, at) : keys;
+        const plan = planSeason(tokRows, ordered);
         // Where each puzzle goes when only the picks changed (review R3.1-5): opened ones stay, the rest follow them.
         const after = (from: number, n: number) => forwardSlots({ tz, firstOpen: firstOpen.value, cadence: c, windowHours: win }, from, n);
-        const placed = onlyPicks ? placeAfterOpened(plan, library, after, at) : null;
+        const placed = onlyPicks ? placeAfterOpened(plan, puzzles, after, at) : null;
         if (onlyPicks && !placed) return void (writePending(ctx, season.id, unfinished ? typed : null), ctx.live(v) && fail(TEXT.noSlotsLeft));
         const slotAt = (position: number) => placed?.get(position) ?? slots[position - 1];
         // Nothing is replaced or removed once a player has an input for it (AC-22): checked before any write.
@@ -543,7 +938,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
           if (isRefusal(r)) throw new ApiError(r.code, r.code);
         }
         for (const id of plan.remove) await a.deletePuzzle(id);
-        const current = new Map([...plan.keep, ...plan.replace].map((r) => [r.id, library.find((p) => p.id === r.id)?.position ?? 0]));
+        const current = new Map([...plan.keep, ...plan.replace].map((r) => [r.id, puzzles.find((p) => p.id === r.id)?.position ?? 0]));
         const target = new Map([...plan.keep, ...plan.replace].map((r) => [r.id, r.position]));
         for (const [id, position] of planMoves(current, target)) await a.updatePuzzle(id, { position });
         for (const r of plan.replace) {
@@ -582,7 +977,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         // What was typed while the save ran is kept (review R2.F1-2); the fields that were saved show the stored values.
         // When the opened puzzles kept their place ahead of the order set (review R3.3-1), the page says so.
         const said = [TEXT.saved, ...(ordered.join(',') !== keys.join(',') ? [TEXT.openedFirst] : []), ...(made.failed ? [TEXT.retryFailed] : [])].join(' ');
-        if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, said, { carry: () => typedSince(pressed) });
+        // "Save season" does not save "Add my own puzzle": its title, statement and stages stay (review R5.1-3).
+        if (ctx.live(v)) void showSetup(ctx, v, a, group.id, season.id, said, { carry: () => ({ ...ownTyped(), ...typedSince(pressed) }), atSave: true, ...fileNote() });
       } catch (err) {
         // Drawn again from the database, with what the organiser typed, so the next save plans from what is stored
         // (review R2.1-1): the form as pressed, the mark of an unfinished schedule (R2.3-1), and what was typed since
@@ -597,6 +993,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         }
         const sentence = errorSentence(err);
         void showSetup(ctx, v, a, group.id, season.id, sentence, {
+          atSave: true,
+          ...fileNote(),
           carry: () => ({ ...typed, ...carryForSave() }),
           onLoadFail: () => {
             stale = true;
@@ -636,6 +1034,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
           const done = `${p.title}: ${TEXT.timesSaved}`;
           if (ctx.live(v))
             void showSetup(ctx, v, a, group.id, season.id, done, {
+              ...fileNote(),
               // The rest of what the organiser typed stays (review R2.1-3), taken when the database has been read
               // (R2.3-3); this puzzle's times are now the stored ones.
               carry: () => {
@@ -697,6 +1096,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
         const done = made.failed ? TEXT.retryFailed : '';
         if (ctx.live(v))
           void showSetup(ctx, v, a, group.id, season.id, done, {
+            ...fileNote(),
             carry: () => {
               const keepTyped = rowCarry();
               delete keepTyped['setup-max-players'];
@@ -728,16 +1128,32 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   );
 
   // What the page drew from the database, then what the organiser had typed and not saved (R2.1-1, R2.1-3).
-  const controls = [form, times, inputs].flatMap((box) => [...box.querySelectorAll<Control>('input, select, textarea')]);
+  // A file input holds no text to carry (and its value cannot be set): left out.
+  const controls = [form, times, inputs].flatMap((box) => [...box.querySelectorAll<Control>('input:not([type="file"]), select, textarea')]);
   const drawn = new Map(controls.map((el) => [keyOf(el), stateOf(el)]));
   for (const el of controls) if (Object.prototype.hasOwnProperty.call(carry, keyOf(el))) setState(el, carry[keyOf(el)]);
+  // A carried order keeps out only the own puzzles its page knew; any added since goes at its end (review R5.1-1). A
+  // carry without the list (a record from before this round) knew none, so nothing is ever deleted unasked.
+  if (Object.prototype.hasOwnProperty.call(carry, ORDER_KEY)) {
+    const knew = new Set(String(carry[ORDER_KNEW] ?? '').split(',').filter(Boolean));
+    const keys = keysOf();
+    for (const p of ownRows) if (!knew.has(p.id) && !keys.includes(tokenOf(p))) keys.push(tokenOf(p));
+    order.value = keys.join(',');
+  }
+  /** The ids of the own puzzles this page's order knows: every own puzzle it drew. */
+  const knewNow = ownRows.map((p) => p.id).join(',');
+  /** An order carried goes with the own puzzles its page knew (ORDER_KNEW). */
+  const withKnew = (out: Carry): Carry => {
+    if (Object.prototype.hasOwnProperty.call(out, ORDER_KEY)) out[ORDER_KNEW] = knewNow;
+    return out;
+  };
   /** The schedule fields as drawn, carry included (review R3.2-1). */
   const shownFields = JSON.stringify([zone.value, firstOpen.value, chosenCadence(), Number(windowHours.value)]);
   drawOrder();
   function dirty(): Carry {
     const out: Carry = {};
     for (const el of controls) if (stateOf(el) !== drawn.get(keyOf(el))) out[keyOf(el)] = stateOf(el);
-    return out;
+    return withKnew(out);
   }
   /**
    * What was typed, with every schedule control as shown when any of them was changed (R2.2-1) or while a schedule save
@@ -748,14 +1164,20 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     if (unfinished || Object.keys(out).some((k) => SCHEDULE.test(k))) for (const el of controls) if (SCHEDULE.test(keyOf(el))) out[keyOf(el)] = stateOf(el);
     if (unfinished) out[UNFINISHED] = unfinishedPicks ? PICKS_ONLY : true;
     if (unfinishedPicks && picksFields !== null) out[PICKS_FIELDS] = picksFields;
-    return out;
+    return withKnew(out);
   }
   /** The controls whose state changed since `pressed` was taken: what was typed while a save ran (R2.F1-2). */
   function typedSince(pressed: ReadonlyMap<string, string | boolean>): Carry {
     const out: Carry = {};
     for (const el of controls) if (stateOf(el) !== pressed.get(keyOf(el))) out[keyOf(el)] = stateOf(el);
-    return out;
+    return withKnew(out);
   }
+  /** What was typed under "Add my own puzzle", which "Save season" does not save (review R5.1-3). */
+  function ownTyped(): Carry {
+    return Object.fromEntries(Object.entries(dirty()).filter(([k]) => OWN_FIELDS.includes(k)));
+  }
+  /** A redraw loses a file chosen under "Add my own puzzle" (its value cannot be set): the page says so beside it. */
+  const fileNote = (): { ownNote?: string } => ((ownFile.files?.length ?? 0) > 0 ? { ownNote: TEXT.chooseFileAgain } : {});
   /** What a row action's redraw carries: what was typed, and an unfinished schedule as shown with its mark (R2.3-1). */
   const rowCarry = () => (unfinished ? carryForSave() : dirty());
   /**
@@ -763,7 +1185,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
    * typed, and the organiser presses again, so nothing acts on rows that may be gone.
    */
   function readFirst(onFail: (sentence: string) => void): void {
-    void showSetup(ctx, v, a, group.id, season.id, TEXT.readAgainRows, { carry: carryForSave, onLoadFail: () => onFail(CODE_MESSAGES.network) });
+    void showSetup(ctx, v, a, group.id, season.id, TEXT.readAgainRows, { carry: carryForSave, onLoadFail: () => onFail(CODE_MESSAGES.network), ...fileNote() });
   }
   label();
   hint();
@@ -772,6 +1194,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     h('h2', {}, `Set up ${season.name}`),
     h('p', { class: 'role' }, `A season of ${group.name}.`),
     form,
+    ownForm,
     times,
     inputs,
     backTo(`#/g/${group.id}/season/${season.id}`, 'Open the season page'),
@@ -780,4 +1203,19 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
   if (said) setTimeout(() => {
     if (ctx.live(v) && status.isConnected && status.textContent === '') status.textContent = said;
   }, 0);
+  if (ownNote) setTimeout(() => {
+    const el = document.getElementById('own-status');
+    if (ctx.live(v) && el && el.textContent === '') el.textContent = ownNote;
+  }, 0);
+  if (notice) {
+    // The focus goes back to the control pressed, drawn anew, and the sentence beside it once the page is on screen.
+    if (notice.focus) document.getElementById(notice.focus)?.focus();
+    setTimeout(() => {
+      const el = document.getElementById(notice.at);
+      if (!ctx.live(v) || !el || el.textContent !== '') return;
+      el.textContent = notice.text;
+      // The focus brought the button into the window; the sentence under it comes too (measured in e2e/m5.spec.ts).
+      if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
+    }, 0);
+  }
 }

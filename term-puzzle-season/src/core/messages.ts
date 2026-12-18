@@ -37,8 +37,11 @@ export const CODE_MESSAGES = {
   too_many_uploads: 'You can have inputs of your own in 60 puzzles at a time.',
   too_much_upload: 'The inputs of one puzzle can be 2 MB in all.',
   pool_kind_mismatch: 'Input text belongs to a puzzle of your own.',
+  input_taken: 'One of these inputs is already in this puzzle. Add only new pairs.',
+  position_taken: 'The season changed since this page was drawn (perhaps in another tab), so the puzzle could not take its place.',
   bad_season_name: 'The season name must be 1 to 60 characters.',
   bad_title: 'A puzzle title must be 1 to 80 characters.',
+  bad_statement: 'The statement can be at most 4,000 characters.',
   bad_note: 'The note for players can be at most 300 characters.',
   bad_retention: 'Player data can be kept for 7 to 365 days after the last puzzle closes.',
   bad_max_players: 'A group can allow 1 to 200 players.',
@@ -150,7 +153,107 @@ export const TEXT = {
   showAnswers: 'Show the answers',
   hideAnswers: 'Hide the answers',
   openedFirst: 'Puzzles that have opened keep their place at the start, in the order they opened.',
+  // Milestone 5 (AC-45 to AC-49).
+  ownHeading: 'Your own puzzles',
+  ownIntro: 'Add a puzzle of your own: a title, the statement players read, and a CSV file of inputs with their answers. Each player gets a different input, and the answers are turned into hashes in this page before anything is sent.',
+  csvFormat: 'Save the file as CSV UTF-8, with commas between the fields. It starts with the line input,answer1 (one stage) or input,answer1,answer2 (two stages), then one input and its answers a line. Put a field in double quotes when it holds a comma, a quote or a line break, and write a quote inside it twice. At most 500 pairs, an input at most 20 KB, an answer at most 200 characters, the file at most 2 MB.',
+  statementHint: 'Players see it as plain text, with your line breaks.',
+  noOwn: 'No puzzles of your own in this season yet.',
+  chooseFile: 'Choose a CSV file of inputs and answers.',
+  fileTooBig: 'A file can be at most 2 MB.',
+  fileUnreadable: 'The file could not be read. Choose it again.',
+  savingOwn: 'Saving your puzzle...',
+  addingPairs: 'Adding the pairs...',
+  needFileAgain: 'Previews of the pairs need the file again.',
+  showAnswer: 'Show the answer',
+  hideAnswer: 'Hide the answer',
+  loadingStatement: 'Loading the statement...',
+  statementFailed: 'The statement could not be loaded. Try again.',
+  previewIntro: 'What a player sees. Nothing you do here is sent or stored.',
+  ownInLibrary: 'Your own puzzle',
+  // Round 2 (reviews R5.1-3, R5.1-6).
+  chooseFileAgain: 'Choose the file again: the page was read again, and a chosen file does not stay.',
+  ownNothingAdded: 'Nothing was added: no pair could be saved.',
 } as const;
+
+/** "30 of 30 inputs used" (AC-47), from pool_status. */
+export function usedSentence(claimed: number, total: number): string {
+  return `${claimed} of ${total} ${total === 1 ? 'input' : 'inputs'} used`;
+}
+
+/** After "Add my own puzzle": "Week 1 quiz is puzzle 4 of this season, with 30 inputs." */
+export function ownAddedSentence(title: string, position: number, inputs: number, opens?: string): string {
+  const base = `${title} is puzzle ${position} of this season, with ${inputs} ${inputs === 1 ? 'input' : 'inputs'}.`;
+  // When it opens, from the stored schedule (review R5.1-7 (a)): "It opens Fri 18 Dec, 09:00 (America/Los_Angeles)."
+  return opens ? `${base} It opens ${opens}.` : base;
+}
+
+/** After "Add more pairs": "12 more inputs added to Week 1 quiz." */
+export function pairsAddedSentence(n: number, title: string): string {
+  return `${n} more ${n === 1 ? 'input' : 'inputs'} added to ${title}.`;
+}
+
+/** A row repeated in the file, with the same answers, is left out: said beside the result. */
+export function repeatsSentence(n: number): string {
+  return n === 1 ? 'One repeated row of the file was left out.' : `${n} repeated rows of the file were left out.`;
+}
+
+/** A save of the pairs that stopped part way: what is stored is the first `saved` pairs of the file. */
+export function partialPairsSentence(saved: number, all: number, lastLine: number | null): string {
+  const upTo = lastLine === null ? 'none of them' : `up to line ${lastLine} of the file`;
+  return `Only ${saved} of the ${all} pairs were saved (${upTo}). Add the others with "Add more pairs".`;
+}
+
+/** The file's stages and the puzzle's stages differ. */
+export function stagesMismatchSentence(fileStages: number, puzzleStages: number): string {
+  const has = fileStages === 1 ? 'one answer a row' : 'two answers a row';
+  const wants = puzzleStages === 1 ? 'one stage' : 'two stages';
+  return `The file has ${has}, but the puzzle has ${wants}. Choose the stages that match the file.`;
+}
+
+/** The sentence of an upload file's error (AC-45): "Line 4: the answer is empty". */
+export function uploadErrorSentence(e: { code: string; line: number | null; detail?: number; found?: number }): string {
+  const at = (s: string) => (e.line === null ? `${s.charAt(0).toUpperCase()}${s.slice(1)}.` : `Line ${e.line}: ${s}.`);
+  const which = e.detail === 2 ? 'the stage 2 answer' : 'the answer';
+  switch (e.code) {
+    case 'empty_file':
+      return 'The file is empty. It needs the header input,answer1 or input,answer1,answer2 and one pair a line.';
+    case 'file_too_big':
+      return TEXT.fileTooBig;
+    case 'bad_header':
+      return at('the first line must be input,answer1 or input,answer1,answer2');
+    case 'not_utf8':
+      return at('the file is not saved as UTF-8, so some of its characters cannot be read. Save it as UTF-8 ("CSV UTF-8" in Excel; Google Sheets\' CSV download already is) and choose it again');
+    case 'semicolons':
+      return at('the file has semicolons between its fields. Save it with commas between the fields (Google Sheets\' CSV download has them) and choose it again');
+    case 'tabs':
+      return at('the file has tabs between its fields. Save it as CSV, with commas between the fields, and choose it again');
+    case 'open_quote':
+      return at('a quoted field is not closed');
+    case 'after_quote':
+      return at('after a closing quote there must be a comma or the end of the line');
+    case 'field_count':
+      return at(`expected ${e.detail} fields, found ${e.found}`);
+    case 'empty_input':
+      return at('the input is empty');
+    case 'bad_character':
+      return at('a field holds a character that cannot be stored');
+    case 'input_too_big':
+      return at('an input can be at most 20 KB');
+    case 'empty_answer':
+      return at(`${which} is empty`);
+    case 'answer_too_long':
+      return at(`${which} is longer than 200 characters`);
+    case 'same_input':
+      return at(`this input is also on line ${e.detail}, with a different answer`);
+    case 'too_many_pairs':
+      return at('a puzzle can have at most 500 pairs, and this is the 501st');
+    case 'no_pairs':
+      return 'The file has a header but no pairs.';
+    default:
+      return CODE_MESSAGES.network;
+  }
+}
 
 /** "Postcard Swaps is puzzle 3 of this season." (AC-44, the picker's live region) */
 export function pickedSentence(title: string, position: number): string {
