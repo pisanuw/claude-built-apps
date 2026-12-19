@@ -20,6 +20,11 @@
   --signin-hint: #444746;
   --signin-error: #b3261e;
   --signin-link: #0b57d0;
+  /* Google's sign-in button, Light theme (BUILD_ROUTINE.md, "Google sign-in button"); the dark sets take its Dark theme. */
+  --g-fill: #ffffff;
+  --g-stroke: #747775;
+  --g-text: #1f1f1f;
+  --g-hover: #f8f9fa;
 }
 @media screen {
   :root[data-theme="dark"] {
@@ -37,6 +42,10 @@
     --signin-hint: #a8aeb9;
     --signin-error: #ff9b91;
     --signin-link: #8db4ff;
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
   }
 }
 @media screen and (prefers-color-scheme: dark) {
@@ -55,6 +64,10 @@
     --signin-hint: #a8aeb9;
     --signin-error: #ff9b91;
     --signin-link: #8db4ff;
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
   }
 }
 @media print {
@@ -70,8 +83,13 @@ body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--text); back
 /* The top bar: the name at the left; the theme switch, then sign-in, at the right. */
 .top-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .top-bar h1 { margin: 0; font-size: 1.5rem; min-width: 0; overflow-wrap: anywhere; }
-.top-bar h1 a { color: inherit; text-decoration: none; }
-.top-actions { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
+.top-bar h1 a { color: inherit; text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; }
+.top-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; margin-left: auto; min-height: 44px; }
+/* Below 640 px the switch and sign-in take a row of their own, in the served HTML (an empty row) as in the drawn page,
+   so the page below does not move when the script draws them (AC-54's layout shift). */
+@media (max-width: 639.98px) {
+  .top-actions { flex: 1 0 100%; }
+}
 hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
 
 a { color: var(--accent); }
@@ -79,8 +97,10 @@ h2 { font-size: 1.25rem; margin: 1.25rem 0 0.5rem; }
 h3 { font-size: 1.05rem; margin: 1rem 0 0.5rem; }
 /* A 60-character name with no break opportunity (in a heading, a link or a sentence) must not widen the page (review R1.1-5). */
 main, h2, h3 { overflow-wrap: anywhere; }
+/* main's first child's top margin stays inside main, so main does not move when "Loading..." gives way to a heading. */
+main { display: flow-root; }
 .promise, .hint, .role, .when { color: var(--muted); }
-.hint { font-size: 0.95rem; margin: 0.25rem 0; }
+.hint { margin: 0.25rem 0; }
 .lead { font-weight: 600; }
 section, form { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1rem 0; }
 main label { display: block; font-weight: 600; margin-top: 0.75rem; }
@@ -112,7 +132,7 @@ main button:disabled { cursor: not-allowed; opacity: 0.6; }
 .answer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .answer-row input { flex: 1 1 12rem; }
 .answer-row button { margin-top: 0; }
-.input-text { font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; white-space: pre-wrap; overflow-wrap: anywhere; resize: vertical; max-width: 100% !important; }
+.input-text { font: 16px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; white-space: pre-wrap; overflow-wrap: anywhere; resize: vertical; max-width: 100% !important; }
 code { font: 1.25rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.08em; overflow-wrap: anywhere; }
 .result { font-weight: 600; min-height: 1.5em; }
 [role="alert"] { color: var(--error); font-weight: 600; }
@@ -133,13 +153,34 @@ table.board td { text-align: right; }
 table.board th, table.board td { white-space: nowrap; }
 table.board tr.mine { font-weight: 700; }
 
-/* The sign-in panel follows the theme (the buttons keep Google's light theme until milestone 6, AC-57). */
+/* The sign-in buttons follow the page's theme with Google's own two themes (AC-57): the template's G is unchanged, and
+   only its square background and border, which Google's Dark asset draws #131314 and #8E918F, take the theme's
+   values. Below 640 px the two round icon buttons are 44 px, the app's touch size (AC-51), keeping their shape. */
+.hw-signin-button { background: var(--g-fill); border-color: var(--g-stroke); color: var(--g-text); }
+.hw-signin-button:hover { background: var(--g-hover); }
+.hw-signin-google-logo svg > path:nth-of-type(1) { fill: var(--g-fill); }
+.hw-signin-google-logo svg > path:nth-of-type(2) { stroke: var(--g-stroke); }
+@media (max-width: 639.98px) {
+  .hw-signin-icon { width: 44px; height: 44px; }
+}
+/* The sign-in panel follows the theme. */
 .hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--border); }
 .hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
 .hw-signin-hint { color: var(--signin-hint); }
 .hw-signin-panel input::placeholder { color: var(--signin-hint); opacity: 1; }
 .hw-signin-error { color: var(--signin-error); }
 .hw-signin-text { color: var(--signin-link); }
+/* The panel's own controls and text at the app's sizes (AC-51, acceptance/m6.md L-1, D-121): its buttons, fields, text
+   buttons and the account's "Delete" summary at least 44 px high, and its text at 16 px, the code box keeping its 20 px.
+   The template's files stay byte for byte; only the bar's two buttons keep Google's 40 px and 14 px label. */
+.top-actions .hw-signin-panel .hw-signin-button,
+.top-actions .hw-signin-panel input,
+.top-actions .hw-signin-panel .hw-signin-text,
+.top-actions .hw-signin-panel button,
+.top-actions .hw-signin-panel summary { min-height: 44px; font-size: 1rem; }
+.top-actions .hw-signin-panel summary { box-sizing: border-box; padding: 10px 0; line-height: 24px; }
+.top-actions .hw-signin-panel .hw-signin-hint { font-size: 1rem; }
+.top-actions .hw-signin-panel input.hw-signin-code-input { font-size: 20px; }
 
 /* The season's puzzles in order and the library to pick from (AC-43, AC-44). */
 ol.order-list { padding-left: 1.5rem; margin: 0.5rem 0; }
@@ -155,7 +196,7 @@ li.library-item { border-top: 1px solid var(--border); padding: 0.75rem 0 0.5rem
 li.library-item p { margin: 0.25rem 0; }
 .level { font-weight: 600; }
 .try { margin-top: 0.5rem; }
-.try-input { font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; white-space: pre-wrap; overflow-wrap: anywhere; resize: vertical; max-width: 100% !important; }
+.try-input { font: 16px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; white-space: pre-wrap; overflow-wrap: anywhere; resize: vertical; max-width: 100% !important; }
 .try-stage { margin: 0.75rem 0 0; }
 .try-answers { font-weight: 600; display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
 /* `display` above must not undo the `hidden` attribute: the answers stay hidden until asked for (AC-43). */
@@ -176,3 +217,10 @@ li.own-item p { margin: 0.25rem 0; }
 main input[type="file"] { font: inherit; max-width: 100%; min-height: 44px; margin: 0.25rem 0; }
 /* A statement as written: plain text with its line breaks, long words broken rather than scrolled. */
 .statement-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.75rem 0; }
+
+/* Milestone 6 (AC-51): a link that stands alone (not inside a sentence) is a 44 px target, like a button; the links
+   below the page and the privacy page, and the lists of groups and puzzles, each name with its role or time beside it
+   (review R6.1-2, D-121). Text stays at 16 px or more everywhere in the app's own parts. */
+main p > a, main h4 > a, main li > a, .page-links a { display: inline-flex; align-items: center; min-height: 44px; }
+.page-links { margin: 1rem 0 0; padding: 0 0.25rem; }
+ul.privacy { padding-left: 1.25rem; margin: 0.25rem 0; }

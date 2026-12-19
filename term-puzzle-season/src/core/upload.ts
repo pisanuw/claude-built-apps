@@ -35,6 +35,7 @@ export type UploadErrorCode =
   | 'empty_file'
   | 'file_too_big'
   | 'bad_header'
+  | 'empty_columns'
   | 'not_utf8'
   | 'semicolons'
   | 'tabs'
@@ -108,9 +109,21 @@ function trimSpaceTab(s: string): string {
   return s.slice(a, b);
 }
 
-/** The two headers, as their names are read (case and spaces around them ignored). */
-const HEADERS: Record<string, 2 | 3> = { 'input,answer1': 2, 'input,answer1,answer2': 3 };
+/**
+ * The two headers, as their names are read (case and spaces around them ignored). A Map, not an object literal, so a
+ * first line `constructor` or `__proto__` finds nothing on Object.prototype (review R5.2-1).
+ */
+const HEADERS: ReadonlyMap<string, 2 | 3> = new Map([
+  ['input,answer1', 2],
+  ['input,answer1,answer2', 3],
+]);
 const headerOf = (names: readonly string[]) => names.map((n) => trimSpaceTab(n).toLowerCase()).join(',');
+/** A header followed by empty names only (Excel's used range a column wider than the data: Manager's R2-1 at m5). */
+function emptyColumnsAfterHeader(names: readonly string[]): boolean {
+  let end = names.length;
+  while (end > 0 && trimSpaceTab(names[end - 1]) === '') end--;
+  return end < names.length && HEADERS.has(headerOf(names.slice(0, end)));
+}
 /** Section 4's white space: an input of nothing else is empty. */
 const ONLY_SPACE = /^[ \t\r\n]*$/;
 
@@ -197,7 +210,10 @@ export function parseUpload(raw: string): UploadResult {
     const first = text.slice(start, end < 0 ? text.length : end);
     if (!first.includes(',') && first.length <= 200)
       for (const [sep, code] of [[';', 'semicolons'], ['\t', 'tabs']] as const)
-        if (first.includes(sep) && HEADERS[headerOf(first.split(sep).map((n) => trimSpaceTab(n).replace(/^"(.*)"$/, '$1')))]) return fail(code, line);
+        if (first.includes(sep)) {
+          const names = first.split(sep).map((n) => trimSpaceTab(n).replace(/^"(.*)"$/, '$1'));
+          if (HEADERS.has(headerOf(names)) || emptyColumnsAfterHeader(names)) return fail(code, line);
+        }
   }
   const at = { i: 0, line: 1 };
   let cols = 0;
@@ -210,8 +226,8 @@ export function parseUpload(raw: string): UploadResult {
     // A blank line (one empty field) is skipped, wherever it is.
     if (row.fields.length === 1 && row.fields[0] === '') continue;
     if (cols === 0) {
-      const found = HEADERS[headerOf(row.fields)];
-      if (!found) return fail('bad_header', row.line);
+      const found = HEADERS.get(headerOf(row.fields));
+      if (!found) return fail(emptyColumnsAfterHeader(row.fields) ? 'empty_columns' : 'bad_header', row.line);
       cols = found;
       continue;
     }

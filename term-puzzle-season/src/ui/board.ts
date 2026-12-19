@@ -82,7 +82,8 @@ export function boardSection(ctx: Ctx, v: number, a: Api, seasonId: string, deps
 function organiserTools(ctx: Ctx, v: number, a: Api, seasonId: string, b: Board, deps: BoardDeps): HTMLElement {
   const box = h('div', { class: 'board-tools' });
   const csv = h('button', { type: 'button', id: 'board-csv' }, 'Download CSV');
-  csv.addEventListener('click', () => deps.download(csvFileName(b.season_name), boardCsv(b.rows)));
+  // With a byte order mark, so Excel reads the file as UTF-8 and an accented nickname arrives whole (Manager's note at m5).
+  csv.addEventListener('click', () => deps.download(csvFileName(b.season_name), `\uFEFF${boardCsv(b.rows)}`));
   const toggle = h('input', { type: 'checkbox', id: 'share-on' });
   const status = h('p', { id: 'share-status', role: 'status', 'aria-live': 'polite' });
   const linkBox = h('div', { class: 'share-link' });

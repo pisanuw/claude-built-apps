@@ -267,7 +267,7 @@ describe('AC-21 and AC-22: the season setup page writes the season from buildSch
     check('setup-puzzle-p01', false);
     setValue('setup-window', '24');
     save();
-    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${CODE_MESSAGES.already_claimed}`, 'already_claimed');
+    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${TEXT.claimedNoRemove}`, 'the refusal of a removal');
     expect((await puzzlesOf(g.season_id)).map((r) => r.puzzle_key)).toEqual(['p01', 'p02', 'p03']);
     h.setPerson(null);
   });
@@ -1444,7 +1444,7 @@ describe('review R2.3-5: the record of an unfinished save after a refusal, and a
     const { store } = await claimed();
     check('setup-puzzle-p01', false);
     save();
-    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${CODE_MESSAGES.already_claimed}`, 'already_claimed');
+    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${TEXT.claimedNoRemove}`, 'the refusal of a removal');
     expect(store.size).toBe(0);
   });
 
@@ -1458,7 +1458,7 @@ describe('review R2.3-5: the record of an unfinished save after a refusal, and a
     await failed();
     check('setup-puzzle-p01', false);
     save();
-    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${CODE_MESSAGES.already_claimed}`, 'already_claimed');
+    await until(() => byId('setup-status')?.textContent === `Lantern Row: ${TEXT.claimedNoRemove}`, 'the refusal of a removal');
     expect(JSON.parse(store.get(pendingKey(g.season_id)) ?? '{"carry":{}}').carry[UNFINISHED]).toBe(true);
     check('setup-puzzle-p01');
     save();

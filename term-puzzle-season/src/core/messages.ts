@@ -157,7 +157,8 @@ export const TEXT = {
   ownHeading: 'Your own puzzles',
   ownIntro: 'Add a puzzle of your own: a title, the statement players read, and a CSV file of inputs with their answers. Each player gets a different input, and the answers are turned into hashes in this page before anything is sent.',
   csvFormat: 'Save the file as CSV UTF-8, with commas between the fields. It starts with the line input,answer1 (one stage) or input,answer1,answer2 (two stages), then one input and its answers a line. Put a field in double quotes when it holds a comma, a quote or a line break, and write a quote inside it twice. At most 500 pairs, an input at most 20 KB, an answer at most 200 characters, the file at most 2 MB.',
-  statementHint: 'Players see it as plain text, with your line breaks.',
+  // Manager's observation 2 at m5: a two-stage own puzzle has one statement, read from the start.
+  statementHint: "Players see it as plain text, with your line breaks, from the moment the puzzle opens: for two stages, write both stages' questions in it.",
   noOwn: 'No puzzles of your own in this season yet.',
   chooseFile: 'Choose a CSV file of inputs and answers.',
   fileTooBig: 'A file can be at most 2 MB.',
@@ -174,6 +175,11 @@ export const TEXT = {
   // Round 2 (reviews R5.1-3, R5.1-6).
   chooseFileAgain: 'Choose the file again: the page was read again, and a chosen file does not stay.',
   ownNothingAdded: 'Nothing was added: no pair could be saved.',
+  // Milestone 6 (Manager's notes at m5; review R5.2-2).
+  ownEmptyKept: 'It is listed below with 0 inputs: add its pairs there with "Add more pairs", or remove it.',
+  ownAdoptedKept: 'The puzzle stored at that place is kept, as it is listed below: if it has 0 inputs, add its pairs there with "Add more pairs".',
+  claimedNoRemove: 'Players already have inputs for this puzzle, so it cannot be removed.',
+  loadingPuzzle: 'Loading the puzzle...',
 } as const;
 
 /** "30 of 30 inputs used" (AC-47), from pool_status. */
@@ -200,6 +206,8 @@ export function repeatsSentence(n: number): string {
 
 /** A save of the pairs that stopped part way: what is stored is the first `saved` pairs of the file. */
 export function partialPairsSentence(saved: number, all: number, lastLine: number | null): string {
+  // Nothing stored: no "Only 0 of the 2" (Manager's observation 1 at m5).
+  if (saved === 0) return all === 1 ? 'The pair was not saved.' : `None of the ${all} pairs were saved.`;
   const upTo = lastLine === null ? 'none of them' : `up to line ${lastLine} of the file`;
   return `Only ${saved} of the ${all} pairs were saved (${upTo}). Add the others with "Add more pairs".`;
 }
@@ -222,6 +230,8 @@ export function uploadErrorSentence(e: { code: string; line: number | null; deta
       return TEXT.fileTooBig;
     case 'bad_header':
       return at('the first line must be input,answer1 or input,answer1,answer2');
+    case 'empty_columns':
+      return at('the first line ends with empty columns. Delete the empty columns after the last answer (in a spreadsheet, select them and delete them) and save again');
     case 'not_utf8':
       return at('the file is not saved as UTF-8, so some of its characters cannot be read. Save it as UTF-8 ("CSV UTF-8" in Excel; Google Sheets\' CSV download already is) and choose it again');
     case 'semicolons':
@@ -307,3 +317,80 @@ export function inputsReadySentence(counts: readonly { title: string; total: num
   if (counts.every((c) => c.total === first)) return `Inputs ready: ${first} for each puzzle`;
   return `Inputs ready: ${counts.map((c) => `${c.total} for ${c.title}`).join(', ')}`;
 }
+
+/**
+ * The privacy page, `#/privacy` (AC-50): what is kept, who sees it, how long, and how to export and delete. Each
+ * section is a heading and its sentences; test/m6.test.ts holds the sentences AC-50 names and fails if one is missing.
+ */
+export const PRIVACY: readonly { heading: string; lines: readonly string[] }[] = [
+  {
+    heading: 'What is kept',
+    lines: [
+      "Your account's email, held by HintWise sign-in. It is never shown to your group.",
+      'Your nickname in each group you join, when you joined, and when you confirmed that you are 13 or older.',
+      'Your progress: the puzzle input you were handed, each stage you solved and when.',
+      'Your wrong-answer counts: the time of each wrong answer, used to slow down guessing.',
+      'When you first and last used the app, and the time of any join code you typed that did not exist (kept to slow down guessing codes, and deleted at the next clean-up after it is 10 minutes old; the clean-up runs at least once a day, so it is kept at most about a day).',
+      "The group's join code, and its share code if the organiser shares a board.",
+      'For an organiser: the groups you run, their names, time zone, settings, seasons and puzzles, and for a puzzle of your own its statement and inputs. Its answers are kept only as salted hashes, which no page shows.',
+      'It is kept in the HintWise database, in the United States (East).',
+    ],
+  },
+  {
+    heading: 'Who sees what',
+    lines: [
+      'Your group sees your nickname and the stages you solved, never your email.',
+      'The organiser can always see when each player solved, in the board\'s CSV file. The group sees those times only if the organiser turns that on.',
+      "To run the service, HintWise admins can see group names, organisers' emails and nicknames, and the email of everyone who has signed in to the app. They do not see answers.",
+      'Visits are counted without cookies, by HintWise\'s own counter. It is sent the page\'s path and an event name, and nothing that names you or your group.',
+    ],
+  },
+  {
+    heading: 'Who it is for',
+    lines: [
+      'Players are 13 or older: joining a group asks you to confirm it.',
+      'Seasons are opt-in practice. Nothing is graded, and nothing is synced to a learning platform.',
+    ],
+  },
+  {
+    heading: 'How long it is kept',
+    lines: [
+      "Player data in a group is deleted after the organiser's retention: the number of days after the season's last puzzle closes that the organiser chose (7 to 365, 30 by default). The clean-up runs once a day, and also when someone signs in or the organiser opens the group.",
+      'Someone who joins after that date is deleted at the next clean-up.',
+      'A group with no puzzle at all keeps its players until they leave or the organiser removes them.',
+      'The group itself, its seasons and its puzzles stay until the organiser deletes their data or their account.',
+    ],
+  },
+  {
+    heading: 'Export and delete',
+    lines: [
+      'Signed in, on the home page, "Export my data" downloads everything the app keeps for you as one file.',
+      '"Delete my data" deletes it and keeps your account: the groups you run, with every player\'s progress in them, and your own progress in other groups.',
+      '"Leave this group", on a group\'s page, deletes your input and answers in that group.',
+      'To delete your account itself, open your name at the top right and choose "Delete my account". That deletes your account and your data in every HintWise app.',
+    ],
+  },
+];
+
+/** One screen's three states (AC-53): what it says with nothing to show, while it loads, and when its reading failed. */
+export interface ScreenStates {
+  empty: string;
+  loading: string;
+  error: string;
+}
+
+/**
+ * Every screen's empty, loading and error sentence (AC-53), from the words above. An error is shown with a "Try again"
+ * button. The privacy page reads nothing from the network, so it is drawn whole at once and has none of the three (D-111).
+ */
+export const SCREEN_STATES: Readonly<Record<'home' | 'group' | 'setup' | 'season' | 'puzzle' | 'board' | 'shared' | 'admin', ScreenStates>> & { privacy: null } = {
+  home: { empty: TEXT.noGroups, loading: TEXT.loadingGroups, error: TEXT.groupsFailed },
+  group: { empty: TEXT.noPlayers, loading: TEXT.loadingGroup, error: TEXT.groupFailed },
+  setup: { empty: TEXT.noPicks, loading: TEXT.loadingSetup, error: TEXT.setupFailed },
+  season: { empty: TEXT.noPuzzlesYet, loading: TEXT.loadingSeason, error: TEXT.seasonFailed },
+  puzzle: { empty: CODE_MESSAGES.no_input, loading: TEXT.loadingPuzzle, error: TEXT.puzzleFailed },
+  board: { empty: TEXT.noSolvesYet, loading: TEXT.loadingBoard, error: TEXT.boardFailed },
+  shared: { empty: TEXT.noPlayersShared, loading: TEXT.loadingBoard, error: TEXT.boardFailed },
+  admin: { empty: TEXT.noPeople, loading: TEXT.loadingAdmin, error: TEXT.adminFailed },
+  privacy: null,
+};

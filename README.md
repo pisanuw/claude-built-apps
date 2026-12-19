@@ -1,4 +1,4 @@
-# 77 apps built by Claude
+# 78 apps built by Claude
 
 Free tools for small businesses, teachers, students and the curious. Every
 one is live: click a name below and it opens in your browser. Most need no
@@ -129,6 +129,7 @@ addresses for now.
 | [Code Analogy Forge](https://code-analogy-forge.hintwise.org/) ([code](./code-analogy-forge)) | Three analogies for a piece of code or a CS concept, pitched at the audience you choose. |
 | [Lewis Structure Alt Text](https://lewis-alt-text.hintwise.org/) ([code](./lewis-alt-text)) | Screen-reader alt text for Lewis structures and related chemistry figures that describes what is drawn without giving away the answer. |
 | [Tagging Doctor](https://tagging-doctor.hintwise.org/) ([code](./tagging-doctor)) | For LaTeX course materials and the April 2027 accessibility deadline: see in your browser what stops each document from producing a tagged PDF, take the fixes and the alt texts you approve on a copy, then compile it and check it against PDF/UA-2. |
+| [Term Puzzle Season](https://term-puzzle-season.hintwise.org/) ([code](./term-puzzle-season)) | For instructors and coding-club advisers: a short coding-puzzle season on your own calendar, where every player gets their own input and the board counts the days they solve, not their speed. |
 | [Dossier Comment Reflector](https://dossier-comment-reflector.hintwise.org/) ([code](./dossier-comment-reflector)) | Years of student evaluation comments in; themes, before-and-after evidence for your course changes, fair quotes and a page-limited tenure reflection draft out. |
 | [Research Map](https://research-map.hintwise.org/) ([code](https://github.com/pisan-labs/research-map)) | A school's faculty as a map where people with similar research sit close together; search a topic or paste a project idea to find possible advisors and collaborators. Live for UW Bothell STEM and UW Tacoma. |
 | [AI for Professors](https://ai-for-professors.hintwise.org/) ([code](https://github.com/pisan-labs/ai-for-professors)) | A free course for college and university teachers in any discipline: what students do with AI, how to stress-test and redesign assignments, course policy, and small projects to build in Claude, with real worked examples; sign in to share what you built and try Claude in the page. |

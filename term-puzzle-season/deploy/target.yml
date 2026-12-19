@@ -35,6 +35,12 @@
 # puzzle" (a CSV file of inputs and answers read in the browser, the answers hashed there before anything is sent),
 # "N of M inputs used", "Add more pairs" and "Preview as a player"; an own puzzle's statement on the puzzle page as
 # plain text. This edit is what makes the Deploy workflow ship it.
+#
+# Milestone 6 (2026-12-18): a page release, no migration. Polish: the privacy page (#/privacy, linked below every
+# page), every screen's states from one file, 16 px text and 44 px targets at 375 px, the header's row kept in the
+# served HTML and a preconnect to auth.hintwise.org (no layout shift), the reads of a page made side by side, the
+# Google button in Google's Dark theme on the dark page, the board's CSV with a byte order mark for Excel, and the
+# upload's clearer sentences. This edit is what makes the Deploy workflow ship it.
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
 

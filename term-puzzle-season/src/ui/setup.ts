@@ -54,6 +54,47 @@ function errorSentence(e: unknown): string {
   return e instanceof ApiError && e.code !== 'network' ? messageFor(e.code) : CODE_MESSAGES.network;
 }
 
+/** A thrown error that is not the database's answer: the request or its reply was lost on the way (D-120). */
+export function lostReply(e: unknown): boolean {
+  return !(e instanceof ApiError) || e.code === 'network';
+}
+
+/**
+ * After a lost reply to an own puzzle's insert (D-109, amended by D-120): the puzzle that press may have stored. It is an
+ * own puzzle the page did not know, at the place pressed, with the title, the stages and the times pressed, and it holds
+ * no pair yet (review R6.1-1, R6.1-6), so a puzzle another tab has filled is never taken. `checked` is false when such a
+ * puzzle is there but its pairs could not be read (review R6.2-1): it is then neither taken nor deleted. Null when none
+ * is found, or the season could not be read.
+ */
+export async function findMade(
+  a: Api,
+  seasonId: string,
+  known: readonly SeasonPuzzleRow[],
+  want: { position: number; title: string; stages: number; open_at: string; close_at: string },
+): Promise<{ id: string; checked: boolean } | null> {
+  const same = (x: string, y: string) => Date.parse(x) === Date.parse(y);
+  let rows: SeasonPuzzleRow[];
+  try {
+    rows = await a.puzzles([seasonId]);
+  } catch {
+    return null;
+  }
+  const made = rows.find(
+    (p) =>
+      p.kind === 'upload' &&
+      p.position === want.position &&
+      p.title === want.title &&
+      p.stages === want.stages &&
+      same(p.open_at, want.open_at) &&
+      same(p.close_at, want.close_at) &&
+      !known.some((q) => q.id === p.id),
+  );
+  if (!made) return null;
+  const s = await a.poolStatus(made.id).catch(() => null);
+  if (s === null || isRefusal(s)) return { id: made.id, checked: false };
+  return s.total === 0 && s.claimed === 0 ? { id: made.id, checked: true } : null;
+}
+
 /** The first opening offered for a season with no puzzles: tomorrow at 09:00 in the zone. */
 export function defaultFirstOpen(tz: string, now: number): string {
   const zone = validZone(tz) ? tz : 'UTC';
@@ -556,14 +597,12 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       if (!ctx.live(v)) return;
       if (!file.ok) return say(file.sentence);
       if (file.stages !== stages) return say(stagesMismatchSentence(file.stages, stages));
-      let id: string;
-      try {
-        id = await a.insertUploadPuzzle({ season_id: season.id, position, kind: 'upload', title, statement, stages, ...slot });
-      } catch (err) {
+      /** No puzzle of this press is stored, or none could be found: the page is read again with the reason. */
+      const lostInsert = (err: unknown, then: string = TEXT.chooseFileAgain): void => {
         if (!ctx.live(v)) return;
-        // The row may be stored though its answer was lost, or another tab took the place (review R5.1-6 (a)): the page
-        // is read again, so such a puzzle shows, and the next press numbers from what is stored. What was typed stays.
-        const sentence = `${errorSentence(err)} ${TEXT.chooseFileAgain}`;
+        // Or another tab took the place (review R5.1-6 (a)): the page is read again, so such a puzzle shows, and the next
+        // press numbers from what is stored. What was typed stays.
+        const sentence = `${errorSentence(err)} ${then}`;
         void showSetup(ctx, v, a, group.id, season.id, '', {
           carry: rowCarry,
           notice: { at: 'own-status', text: sentence, focus: 'own-save' },
@@ -572,57 +611,92 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
             say(errorSentence(err));
           },
         });
-        return;
-      }
-      // The hashes are made here; the plain answers are never sent (AC-46).
-      const rows = await uploadRows(id, file.pairs, stages, 0);
-      const r = await insertUpload(rows, (batch) => a.insertPool(batch), () => pg === ctx.personGen());
-      if (pg !== ctx.personGen()) return;
-      // The first pair is what the first player gets: kept for the preview while this page is open (AC-49).
-      if (r.inserted > 0) previews.set(id, { input: file.pairs[0].input, answers: [...file.pairs[0].answers] });
-      if (!ctx.live(v)) return;
-      if (r.inserted === 0) {
-        // No pair stored (review R5.1-6 (b)): the puzzle just made is taken out again, so no empty puzzle opens for
-        // players, and the page says nothing was added; the form and the file stay as they were.
-        const why = !r.ok && r.reason === 'failed' && r.error instanceof ApiError && r.error.code !== 'network' ? messageFor(r.error.code) : CODE_MESSAGES.network;
-        try {
-          await a.deletePuzzle(id);
-        } catch {
-          // Still there: the page is read again, so the organiser sees it (0 inputs) and can add its pairs.
-          if (!ctx.live(v)) return;
-          const kept = `${ownAddedSentence(title, position, 0, formatInZone(slot.open_at, group.tz))} ${pairsOutcome(r, file.pairs, '')}`;
-          void showSetup(ctx, v, a, group.id, season.id, '', {
-            carry: rowCarry,
-            notice: { at: 'own-status', text: kept, focus: 'own-save' },
-            onLoadFail: () => {
-              stale = true;
-              say(kept);
-            },
-          });
+      };
+      /**
+       * The hashes are made here; the plain answers are never sent (AC-46). `adopted` is a puzzle found after a lost
+       * reply (D-109, D-120): it may be another tab's of the same title at the same place. Either way the press deletes
+       * a puzzle only while it is still empty.
+       */
+      const addPairs = async (id: string, adopted: boolean): Promise<void> => {
+        const rows = await uploadRows(id, file.pairs, stages, 0);
+        const r = await insertUpload(rows, (batch) => a.insertPool(batch), () => pg === ctx.personGen());
+        if (pg !== ctx.personGen()) return;
+        // The first pair is what the first player gets: kept for the preview while this page is open (AC-49).
+        if (r.inserted > 0) previews.set(id, { input: file.pairs[0].input, answers: [...file.pairs[0].answers] });
+        if (r.inserted === 0) {
+          // No pair stored (review R5.1-6 (b)): the puzzle just made is taken out again, so no empty puzzle opens for
+          // players, and the page says nothing was added; the form and the file stay as they were. This runs also when
+          // the organiser has left the page meanwhile (review R5.2-3): only the sentence and the redraw need the view.
+          const why = !r.ok && r.reason === 'failed' && r.error instanceof ApiError && r.error.code !== 'network' ? messageFor(r.error.code) : CODE_MESSAGES.network;
+          /**
+           * Still there: the page is read again, so the organiser sees it (with its inputs) and can add its pairs. `empty`
+           * is true only for this press's own puzzle read with no pair, where "with 0 inputs" is known to be true.
+           */
+          const keep = (empty: boolean): void => {
+            if (!ctx.live(v)) return;
+            const kept = empty
+              ? `${ownAddedSentence(title, position, 0, formatInZone(slot.open_at, group.tz))} ${pairsOutcome(r, file.pairs, '')} ${TEXT.ownEmptyKept}`
+              : `${pairsOutcome(r, file.pairs, '')} ${TEXT.ownAdoptedKept}`;
+            void showSetup(ctx, v, a, group.id, season.id, '', {
+              carry: rowCarry,
+              notice: { at: 'own-status', text: kept, focus: 'own-save' },
+              onLoadFail: () => {
+                stale = true;
+                say(kept);
+              },
+            });
+          };
+          // Deleted only while it still holds no pair and no claim, read again now, whether this press made it or found
+          // it (reviews R6.1-1, R6.1-6, R6.2-2 (a); R5.1-6 (b): no own puzzle opens empty): another tab that found it after
+          // its own lost reply may have filled it meanwhile, and then it is kept. Pairs stored between this read and the
+          // deletion would still go with it; only a migration could close that (D-120, "What is left").
+          const now = await a.poolStatus(id).catch(() => null);
+          if (now === null || isRefusal(now) || now.total > 0 || now.claimed > 0) return keep(false);
+          try {
+            await a.deletePuzzle(id);
+          } catch {
+            return keep(!adopted);
+          }
+          if (ctx.live(v)) say(`${why} ${TEXT.ownNothingAdded}`);
           return;
         }
-        if (ctx.live(v)) say(`${why} ${TEXT.ownNothingAdded}`);
-        return;
+        if (!ctx.live(v)) return;
+        // When it opens is said too (review R5.1-7 (a)): the time comes from the stored schedule, not from the form.
+        const added = ownAddedSentence(title, position, r.inserted, formatInZone(slot.open_at, group.tz));
+        const done = [added, ...(file.repeats > 0 ? [repeatsSentence(file.repeats)] : [])].join(' ');
+        const text = r.ok ? done : `${added} ${pairsOutcome(r, file.pairs, done)}`;
+        void showSetup(ctx, v, a, group.id, season.id, '', {
+          // What was typed stays, but this form is empty again; an order the organiser changed and has not saved gains
+          // the new puzzle at its end, as the database has it.
+          carry: () => {
+            const c = rowCarry();
+            for (const k of OWN_FIELDS) delete c[k];
+            // A carried order did not know the new puzzle, so the redraw puts it at the end (ORDER_KNEW, R5.1-1).
+            return c;
+          },
+          notice: { at: 'own-status', text, focus: 'own-save' },
+          onLoadFail: () => {
+            stale = true;
+            say(text);
+          },
+        });
+      };
+      let id: string;
+      try {
+        id = await a.insertUploadPuzzle({ season_id: season.id, position, kind: 'upload', title, statement, stages, ...slot });
+      } catch (err) {
+        // The row may be stored though its answer was lost (review R5.2-2). Only a lost reply can hide one: a refusal the
+        // database gave (the place taken, a check) stored nothing, and is said as it is (review R6.1-1, D-120).
+        const made = lostReply(err) ? await findMade(a, season.id, puzzles, { position, title, stages, ...slot }) : null;
+        if (made !== null && pg === ctx.personGen()) {
+          if (made.checked) return void addPairs(made.id, true);
+          // Found, but its pairs could not be read (review R6.2-1): neither taken nor deleted; the page is read again
+          // and says a puzzle is stored there, so the organiser adds its pairs there instead of making a second one.
+          return void lostInsert(err, TEXT.ownAdoptedKept);
+        }
+        return void lostInsert(err);
       }
-      // When it opens is said too (review R5.1-7 (a)): the time comes from the stored schedule, not from the form.
-      const added = ownAddedSentence(title, position, r.inserted, formatInZone(slot.open_at, group.tz));
-      const done = [added, ...(file.repeats > 0 ? [repeatsSentence(file.repeats)] : [])].join(' ');
-      const text = r.ok ? done : `${added} ${pairsOutcome(r, file.pairs, done)}`;
-      void showSetup(ctx, v, a, group.id, season.id, '', {
-        // What was typed stays, but this form is empty again; an order the organiser changed and has not saved gains
-        // the new puzzle at its end, as the database has it.
-        carry: () => {
-          const c = rowCarry();
-          for (const k of OWN_FIELDS) delete c[k];
-          // A carried order did not know the new puzzle, so the redraw puts it at the end (ORDER_KNEW, R5.1-1).
-          return c;
-        },
-        notice: { at: 'own-status', text, focus: 'own-save' },
-        onLoadFail: () => {
-          stale = true;
-          say(text);
-        },
-      });
+      return void addPairs(id, false);
     })();
   });
   const ownList = h('ul', { id: 'own-list', class: 'own-list' });
@@ -687,7 +761,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
       h(
         'li',
         { class: 'own-item', 'data-id': row.id },
-        h('h6', { id: `own-title-${row.id}`, tabindex: -1 }, row.title),
+        h('h5', { id: `own-title-${row.id}`, tabindex: -1 }, row.title),
         h('p', { class: 'hint' }, row.stages === 2 ? 'Two stages' : 'One stage'),
         h('p', { id: `own-used-${row.id}`, class: 'own-used' }, usedSentence(count.claimed, count.total)),
         h('label', { for: moreFile.id }, `More pairs for ${row.title} (a CSV file in the same form)`),
@@ -920,7 +994,8 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
           const s = await a.poolStatus(id);
           const title = puzzles.find((p) => p.id === id)?.title ?? '';
           if (isRefusal(s)) return refused(messageFor(s.code));
-          if (s.claimed > 0) return refused(`${title}: ${CODE_MESSAGES.already_claimed}`);
+          // A puzzle left out is "removed", not "replaced" (Manager's observation 1 at m5).
+          if (s.claimed > 0) return refused(`${title}: ${plan.remove.includes(id) ? TEXT.claimedNoRemove : CODE_MESSAGES.already_claimed}`);
         }
         // The mark goes in just before the first write, so a failure before it leaves no mark (review R2.F1-1).
         if (changed) {
