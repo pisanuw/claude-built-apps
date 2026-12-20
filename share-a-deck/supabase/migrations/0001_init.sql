@@ -158,12 +158,12 @@ begin
 end $$;
 
 -- The kid-safe normaliser (src/core/kidsafe.ts has the same steps in the same order; test/kidsafe-parity.test.ts
--- checks both on 200 fixtures in four fields). Steps 1 to 3: NFKD, the listed marks and invisible characters removed,
--- A to Z lowered. No database extension and no locale-dependent class or case mapping.
+-- checks both on its fixtures in four fields). Steps 1 to 3: NFKD, the listed marks and the characters drawn as nothing
+-- removed (S3-3, R1.1-1), A to Z lowered. No database extension and no locale-dependent class or case mapping.
 create or replace function app_share_a_deck.kid_plain(t text) returns text
 language sql immutable security definer set search_path = '' as $$
   select translate(
-    regexp_replace(normalize(coalesce(t, ''), NFKD), '[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F\u00AD\u200B-\u200F\u2060\uFE00-\uFE0F\uFEFF]', '', 'g'),
+    regexp_replace(normalize(coalesce(t, ''), NFKD), '[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F\u00AD\u061C\u17B4-\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFE00-\uFE0F\uFEFF\U000E0001\U000E0020-\U000E007F\U000E0100-\U000E01EF]', '', 'g'),
     'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
 $$;
 
@@ -172,6 +172,15 @@ create or replace function app_share_a_deck.kid_words(plain text) returns text
 language sql immutable security definer set search_path = '' as $$
   select btrim(regexp_replace(translate(coalesce(plain, ''), '013457@$', 'oieastas'), '[^abcdefghijklmnopqrstuvwxyz]+', ' ', 'g'), ' ')
 $$;
+
+-- The phrases of blocklist.json's "allow" (ordinary words that hold a term, such as "root beer"; CR-1) taken out of the
+-- words, each left as '|', before the terms are matched. Written by scripts/gen-blocklist-sql.mjs; do not edit by hand.
+-- BEGIN allow
+create or replace function app_share_a_deck.kid_allow(words text) returns text
+language sql immutable security definer set search_path = '' as $$
+  select regexp_replace(coalesce(words, ''), '(^| )(je veux mourir de rire|not going to kill you|chinks in the armour|quiero morir de risa|want to die laughing|blue footed boobies|chink in her armour|chink in his armour|chink in the armour|chinks in the armor|william the bastard|chink in the armor|red footed boobies|tapette a mouches|will not kill you|long tailed tits|tapette a souris|sex chromosomes|suicide squeeze|chink of light|masked boobies|sex chromosome|won t kill you|bastard sword|brown boobies|horny lizards|nazca boobies|sex education|spic and span|wont kill you|bearded tits|crested tits|ginger beers|horny lizard|oilseed rape|des retards|ginger beer|horny toads|les retards|sans retard|willow tits|birch beer|great tits|horny toad|marsh tits|root beers|sex linked|anal fins|blue tits|coal tits|du retard|en retard|le retard|root beer|sex cells|un retard|anal fin|fag ends|sex cell|fag end)(?= |$)', '\1|', 'g')
+$$;
+-- END allow
 
 -- The words, then each run of two or more single letters joined ("s h i t" -> "shit"), each part between '|' so that
 -- no term spans two parts. A term matches when ' term ' occurs in it.
@@ -205,7 +214,7 @@ begin
   ), plain as (
     select f.ord, f.field, app_share_a_deck.kid_plain(f.txt) as p from fields f where f.txt is not null and f.txt <> ''
   ), hay as (
-    select p.ord, p.field, p.p, app_share_a_deck.kid_haystack(app_share_a_deck.kid_words(p.p)) as h from plain p
+    select p.ord, p.field, p.p, app_share_a_deck.kid_haystack(app_share_a_deck.kid_allow(app_share_a_deck.kid_words(p.p))) as h from plain p
   ), hits as (
     select h.ord, h.field, b.category from hay h join app_share_a_deck.blocked_terms b on strpos(h.h, ' ' || b.term || ' ') > 0
     union
@@ -271,7 +280,9 @@ begin
     end if;
     content_changed := true;
   else
-    if new.user_id is distinct from old.user_id then
+    if new.id is distinct from old.id then
+      raise exception using errcode = 'P0001', message = 'read_only_column', detail = 'id';
+    elsif new.user_id is distinct from old.user_id then
       raise exception using errcode = 'P0001', message = 'read_only_column', detail = 'user_id';
     elsif new.status is distinct from old.status then
       raise exception using errcode = 'P0001', message = 'read_only_column', detail = 'status';
@@ -940,7 +951,6 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('arsehole', 'profanity'),
   ('arseholes', 'profanity'),
   ('dumbass', 'profanity'),
-  ('jackass', 'profanity'),
   ('smartass', 'profanity'),
   ('badass', 'profanity'),
   ('bastard', 'profanity'),
@@ -1041,8 +1051,6 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('faggots', 'hate'),
   ('fag', 'hate'),
   ('fags', 'hate'),
-  ('dyke', 'hate'),
-  ('dykes', 'hate'),
   ('tranny', 'hate'),
   ('trannies', 'hate'),
   ('retard', 'hate'),
@@ -1079,7 +1087,6 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('porno', 'sexual'),
   ('pornography', 'sexual'),
   ('pornographic', 'sexual'),
-  ('xxx', 'sexual'),
   ('nude', 'sexual'),
   ('nudes', 'sexual'),
   ('nudity', 'sexual'),
@@ -1110,10 +1117,7 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('molested', 'sexual'),
   ('pedophile', 'sexual'),
   ('paedophile', 'sexual'),
-  ('pedo', 'sexual'),
   ('incest', 'sexual'),
-  ('hooker', 'sexual'),
-  ('hookers', 'sexual'),
   ('prostitute', 'sexual'),
   ('prostitutes', 'sexual'),
   ('whore', 'sexual'),
@@ -1128,8 +1132,6 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('erotic', 'sexual'),
   ('erotica', 'sexual'),
   ('strip club', 'sexual'),
-  ('stripper', 'sexual'),
-  ('strippers', 'sexual'),
   ('onlyfans', 'sexual'),
   ('threesome', 'sexual'),
   ('hentai', 'sexual'),
@@ -1184,11 +1186,6 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('beers', 'drugs'),
   ('booze', 'drugs'),
   ('drunk', 'drugs'),
-  ('vape', 'drugs'),
-  ('vaping', 'drugs'),
-  ('cigarette', 'drugs'),
-  ('cigarettes', 'drugs'),
-  ('overdose', 'drugs'),
   ('cocaina', 'drugs'),
   ('marihuana', 'drugs'),
   ('porro', 'drugs'),
@@ -1215,8 +1212,6 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('kys', 'self_harm'),
   ('self harm', 'self_harm'),
   ('selfharm', 'self_harm'),
-  ('cut myself', 'self_harm'),
-  ('cutting myself', 'self_harm'),
   ('hang yourself', 'self_harm'),
   ('hang myself', 'self_harm'),
   ('slit wrists', 'self_harm'),
@@ -1229,17 +1224,10 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('matate', 'self_harm'),
   ('quiero morir', 'self_harm'),
   ('me quiero morir', 'self_harm'),
-  ('cortarme', 'self_harm'),
   ('suicider', 'self_harm'),
   ('se suicider', 'self_harm'),
   ('je veux mourir', 'self_harm'),
   ('tue toi', 'self_harm'),
-  ('behead', 'violence'),
-  ('beheaded', 'violence'),
-  ('beheading', 'violence'),
-  ('decapitate', 'violence'),
-  ('decapitated', 'violence'),
-  ('decapitation', 'violence'),
   ('dismember', 'violence'),
   ('dismembered', 'violence'),
   ('dismemberment', 'violence'),
@@ -1253,14 +1241,10 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('snuff film', 'violence'),
   ('kill you', 'violence'),
   ('gonna kill you', 'violence'),
-  ('decapitar', 'violence'),
-  ('decapitado', 'violence'),
   ('descuartizar', 'violence'),
   ('descuartizado', 'violence'),
   ('te voy a matar', 'violence'),
   ('mutilar', 'violence'),
-  ('decapiter', 'violence'),
-  ('decapite', 'violence'),
   ('demembrer', 'violence'),
   ('je vais te tuer', 'violence'),
   ('egorger', 'violence'),

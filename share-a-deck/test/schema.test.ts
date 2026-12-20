@@ -81,8 +81,8 @@ describe('AC-10 the schema, its grants and its functions', () => {
       'admin_add_blocked_term', 'admin_block_sharing', 'admin_deck', 'admin_delete_deck', 'admin_dismiss_reports', 'admin_hide_deck',
       'admin_remove_blocked_term', 'admin_reports', 'admin_restore_deck', 'admin_stats', 'admin_unblock_sharing', 'admin_users',
     ];
-    // Section 5's helpers, the normaliser's three steps and code_bytes (D-8), and the trigger function.
-    const none = ['code_bytes', 'decks_guard', 'is_admin', 'kid_haystack', 'kid_plain', 'kid_words', 'new_code', 'require_admin', 'require_user', 'valid_cards'];
+    // Section 5's helpers, the normaliser's steps and code_bytes (D-8), and the trigger function.
+    const none = ['code_bytes', 'decks_guard', 'is_admin', 'kid_allow', 'kid_haystack', 'kid_plain', 'kid_words', 'new_code', 'require_admin', 'require_user', 'valid_cards'];
     const expected = Object.fromEntries([
       ...both.map((f) => [f, 'anon, authenticated']),
       ...[...signedIn, ...admin].map((f) => [f, 'authenticated']),
@@ -155,11 +155,14 @@ describe('AC-11 an owner writes decks through the Data API', () => {
       ['last_played_at', 'now()'],
       ['created_at', `now() - interval '1 day'`],
       ['user_id', `'${B}'`],
+      ['id', 'gen_random_uuid()'],
     ];
     for (const [col, val] of cases) {
       expect(await failure(d.as(A, `update ${S}.decks set ${col} = ${val} where id = $1`, [id])), col).toBe(`P0001 read_only_column | ${col}`);
     }
     expect(await deckRow(id)).toEqual(before);
+    // R1.1-2's nearest case: the same update that sets id to itself, with a title change, passes.
+    expect(await d.as(A, `update ${S}.decks set id = id, title = 'Kept' where id = $1 returning id`, [id])).toEqual([{ id }]);
   });
 
   it('refuses an insert by a person who has not confirmed, or who has no people row', async () => {
@@ -227,6 +230,12 @@ describe('AC-11 an owner writes decks through the Data API', () => {
     await runs(admin, 'admin_restore_deck', [id]);
     await runs(shared.owner, 'unshare_deck', [id]);
     await runs(shared.owner, 'share_deck', [id]);
+    // R1.1-5: an owner's edit of the source alone moves it.
+    const src = await d.insertDeck(shared.owner, { source: 'typed' });
+    await d.su(`update ${S}.decks set updated_at = updated_at - interval '1 hour' where id = $1`, [src]);
+    const s0 = ((await deckRow(src)).updated_at as Date).getTime();
+    await d.as(shared.owner, `update ${S}.decks set source = 'pasted' where id = $1`, [src]);
+    expect(((await deckRow(src)).updated_at as Date).getTime()).toBeGreaterThan(s0);
     // An update that changes nothing the owner may change keeps it too.
     await d.as(shared.owner, `update ${S}.decks set title = title where id = $1`, [id]);
     expect(((await deckRow(id)).updated_at as Date).getTime()).toBe(t1.getTime());

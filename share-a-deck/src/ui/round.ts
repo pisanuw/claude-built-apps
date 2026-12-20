@@ -87,7 +87,6 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
     wordEl = el('div', { class: 'word', dir: 'auto' }, '');
     const correct = button(MESSAGES.correct, () => onAnswer('correct'), { class: 'correct', 'data-autofocus': true });
     const pass = button(MESSAGES.pass, () => onAnswer('pass'), { class: 'pass' });
-    for (const b of [correct, pass]) b.addEventListener('keydown', ignoreHeldKey);
     show(
       heading(),
       el('div', { class: 'round-status' }, timeEl, scoreEl),
@@ -163,14 +162,18 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
       el('div', {}, el('h2', {}, label), words.length ? el('ul', { 'aria-label': label }, ...words.map((w) => el('li', { dir: 'auto' }, w))) : el('p', { class: 'muted' }, 'None'));
     show(
       heading(),
-      el('p', { class: 'result-reason', role: 'status' }, round.ended === 'deck' ? MESSAGES.deckDone : MESSAGES.timeUp),
+      // The focus goes to the result line, not to "Play again", so an Enter pressed or held as the round ends does not
+      // start the next round before the results are read (R1.1-3).
+      el('p', { class: 'result-reason', role: 'status', tabindex: '-1', 'data-autofocus': true }, round.ended === 'deck' ? MESSAGES.deckDone : MESSAGES.timeUp),
       el('p', { class: 'count-line' }, countLine('Correct', round.correct.length)),
       el('p', { class: 'count-line' }, countLine('Passed', round.passed.length)),
       el('div', { class: 'results-lists' }, list(round.correct, 'Correct words'), list(round.passed, 'Passed words')),
-      el('div', { class: 'actions' }, button(MESSAGES.playAgain, startCountdown, { class: 'primary', 'data-autofocus': true }), button(MESSAGES.chooseAnother, onChooseAnother)),
+      el('div', { class: 'actions' }, button(MESSAGES.playAgain, startCountdown, { class: 'primary' }), button(MESSAGES.chooseAnother, onChooseAnother)),
     );
   }
 
+  // A held key repeats its keydown; on every button of this screen only the first press acts (S3-4, R1.1-3).
+  node.addEventListener('keydown', ignoreHeldKey, true);
   const onVisibility = () => {
     if (deps.doc.visibilityState === 'hidden') pause();
   };
@@ -191,7 +194,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
   };
 }
 
-/** A key held on an answer button repeats its keydown; only the first press answers (S3-4, built here in M1). */
+/** A held Enter or Space repeats its keydown: the repeats are cancelled, so a button acts once (S3-4, R1.1-3). */
 function ignoreHeldKey(e: KeyboardEvent): void {
   if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
 }

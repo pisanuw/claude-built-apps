@@ -59,6 +59,28 @@ test.describe('AC-5 a round on a phone', () => {
     await page.getByRole('button', { name: 'Choose another deck' }).count();
   });
 
+  test('Enter held on Correct as the time runs out, or pressed after, keeps the results (R1.1-3)', async ({ page }) => {
+    await page.clock.install();
+    await page.goto('/#/starter/animals/phone');
+    await page.getByRole('button', { name: 'Start round' }).click();
+    await page.clock.runFor(3000 + 59_850);
+    await expect(page.getByRole('button', { name: 'Correct', exact: true })).toBeFocused();
+    await page.keyboard.down('Enter');
+    await page.clock.runFor(300);
+    await expect(page.getByText('Time is up')).toBeVisible();
+    // Held: the browser repeats the keydown; each repeat lands on the result line.
+    for (let i = 0; i < 5; i++) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Time is up')).toBeVisible();
+    await expect(page.locator('.countdown')).toHaveCount(0);
+    // Tab to "Play again" and press Enter: that starts the next round.
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Play again' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.countdown')).toHaveText('3');
+  });
+
   test('"Choose another deck" goes back to the decks', async ({ page }) => {
     await page.clock.install();
     await page.goto('/#/starter/space/phone');

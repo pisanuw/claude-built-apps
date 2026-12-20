@@ -10,6 +10,7 @@
  *   4. read the digits and symbols `0 1 3 4 5 7 @ $` as the letters `o i e a s t a s`;
  *   5. every character outside a to z becomes a space; runs of spaces become one; the ends are trimmed.
  *
+ * The phrases of the list's "allow" (ordinary words that hold a term, such as "root beer"; CR-1) are then taken out.
  * Words are then matched whole: a term (one or more words) is found when ' term ' occurs in ' text '. A run of two or
  * more single letters ("s h i t") is also read joined ("shit") as one more word. Text in a script other than Latin
  * reaches the list only as spaces and is not checked by it (the limit the privacy page states, AC-81).
@@ -49,19 +50,36 @@ export const MARK_RANGES: readonly (readonly [number, number])[] = [
   [0xfe20, 0xfe2f],
 ];
 
-/** Soft hyphen, zero-width and direction marks, word joiner, byte order mark and the variation selectors. */
+/**
+ * Characters drawn as nothing, removed with the marks: the soft hyphen, the zero-width characters and direction marks,
+ * the invisible operators and the other format controls (U+2060 to U+206F), the byte order mark, the variation
+ * selectors, the Arabic letter mark, the Mongolian vowel separator, the Khmer inherent vowels and the tag characters
+ * (S3-3 (b); R1.1-1).
+ */
 export const INVISIBLE_RANGES: readonly (readonly [number, number])[] = [
   [0x00ad, 0x00ad],
+  [0x061c, 0x061c],
+  [0x17b4, 0x17b5],
+  [0x180e, 0x180e],
   [0x200b, 0x200f],
-  [0x2060, 0x2060],
+  [0x202a, 0x202e],
+  [0x2060, 0x2064],
+  [0x2066, 0x206f],
   [0xfe00, 0xfe0f],
   [0xfeff, 0xfeff],
+  [0xe0001, 0xe0001],
+  [0xe0020, 0xe007f],
+  [0xe0100, 0xe01ef],
 ];
 
-const hex = (n: number) => `\\u${n.toString(16).toUpperCase().padStart(4, '0')}`;
-/** The character class of step 2, as written in both languages: `[\u0300-\u036F...]`. */
-export const REMOVE_CLASS = `[${[...MARK_RANGES, ...INVISIBLE_RANGES].map(([a, b]) => (a === b ? hex(a) : `${hex(a)}-${hex(b)}`)).join('')}]`;
-const REMOVE = new RegExp(REMOVE_CLASS, 'g');
+const RANGES = [...MARK_RANGES, ...INVISIBLE_RANGES];
+const classOf = (esc: (n: number) => string) => `[${RANGES.map(([a, b]) => (a === b ? esc(a) : `${esc(a)}-${esc(b)}`)).join('')}]`;
+const hexOf = (n: number, width: number) => n.toString(16).toUpperCase().padStart(width, '0');
+/** Step 2's class in JavaScript (read with the `u` flag): `[\u0300-\u036F...\u{E0020}-\u{E007F}...]`. */
+export const REMOVE_CLASS = classOf((n) => (n > 0xffff ? `\\u{${hexOf(n, 4)}}` : `\\u${hexOf(n, 4)}`));
+/** The same class as 0001_init.sql writes it for PostgreSQL: `[\u0300-\u036F...\U000E0020-\U000E007F...]`. */
+export const REMOVE_CLASS_SQL = classOf((n) => (n > 0xffff ? `\\U${hexOf(n, 8)}` : `\\u${hexOf(n, 4)}`));
+const REMOVE = new RegExp(REMOVE_CLASS, 'gu');
 
 export const LOWER_FROM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 export const LOWER_TO = 'abcdefghijklmnopqrstuvwxyz';
@@ -100,6 +118,16 @@ export function normalise(text: string): string {
 }
 
 /** The words, then each run of single letters joined, each part between '|' so no term spans two parts. */
+/** The phrases of blocklist.json's "allow", longest first (CR-1). */
+export const ALLOW: readonly string[] = [...(list as { allow: string[] }).allow].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+/** Takes each allowed phrase out of the words, leaving '|' in its place, so no term inside it is found (CR-1). */
+export const ALLOW_PATTERN = `(^| )(${ALLOW.join('|')})(?= |$)`;
+const ALLOW_RE = new RegExp(ALLOW_PATTERN, 'g');
+
+export function allowOut(words: string): string {
+  return words.replace(ALLOW_RE, '$1|');
+}
+
 export function haystack(words: string): string {
   const runs = [...words.matchAll(new RegExp(LETTER_RUN, 'g'))].map((m) => m[1].replace(/ /g, ''));
   return [` ${words} `, ...runs.map((r) => ` ${r} `)].join('|');
@@ -122,7 +150,7 @@ const TERMS = listTerms();
 /** The categories (sorted, distinct) and 'link' found in one text. */
 export function checkText(text: string, terms: readonly Term[] = TERMS): FlagCategory[] {
   const plain = plainText(text);
-  const hay = haystack(wordsOf(plain));
+  const hay = haystack(allowOut(wordsOf(plain)));
   const found = new Set<FlagCategory>();
   for (const { term, category } of terms) if (hay.includes(` ${term} `)) found.add(category);
   if (LINK_RE.test(plain)) found.add('link');

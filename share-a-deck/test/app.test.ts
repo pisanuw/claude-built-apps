@@ -139,6 +139,8 @@ describe('AC-5 a round on the buttons, to the results', () => {
     expect([...main().querySelectorAll('ul[aria-label="Correct words"] li')].map((li) => li.textContent)).toEqual(seen.slice(0, 2));
     expect([...main().querySelectorAll('ul[aria-label="Passed words"] li')].map((li) => li.textContent)).toEqual(seen.slice(2));
     expect(buttonNamed('Play again')).toBeTruthy();
+    // R1.1-3: the focus is on the result line, not on "Play again".
+    expect(document.activeElement).toBe(main().querySelector('.result-reason'));
     expect(intervals.size).toBe(0);
     press('Play again');
     expect(main().querySelector('.countdown')?.textContent).toBe('3');
@@ -158,6 +160,38 @@ describe('AC-5 a round on the buttons, to the results', () => {
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     expect(window.location.hash).toBe('#/');
     expect(main().querySelector('h1')?.textContent).toBe('Share-a-Deck');
+  });
+
+  it('an Enter held as the round ends, or pressed after, does not start a new round; a press on "Play again" does (R1.1-3)', () => {
+    start();
+    visit('#/starter/animals/phone');
+    press('Start round');
+    run(3000);
+    const correct = buttonNamed('Correct')!;
+    run(59_900);
+    // The key goes down on Correct, and the time runs out while it is held.
+    correct.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: false, cancelable: true, bubbles: true }));
+    run(100);
+    expect(main().textContent).toContain('Time is up');
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.classList.contains('result-reason')).toBe(true);
+    // The repeats land on the result line: nothing there acts, and a repeat on any button of the screen is cancelled.
+    const repeat = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, cancelable: true, bubbles: true });
+    focused.dispatchEvent(repeat);
+    const again = buttonNamed('Play again')!;
+    const heldOnAgain = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, cancelable: true, bubbles: true });
+    again.dispatchEvent(heldOnAgain);
+    expect(heldOnAgain.defaultPrevented).toBe(true);
+    const heldSpace = new KeyboardEvent('keydown', { key: ' ', repeat: true, cancelable: true, bubbles: true });
+    buttonNamed('Choose another deck')!.dispatchEvent(heldSpace);
+    expect(heldSpace.defaultPrevented).toBe(true);
+    expect(main().textContent).toContain('Time is up');
+    // A first press on "Play again" is not cancelled, and its click starts the next round.
+    const fresh = new KeyboardEvent('keydown', { key: 'Enter', repeat: false, cancelable: true, bubbles: true });
+    again.dispatchEvent(fresh);
+    expect(fresh.defaultPrevented).toBe(false);
+    again.click();
+    expect(main().querySelector('.countdown')?.textContent).toBe('3');
   });
 
   it('an answer button ignores a held key (a repeated keydown), and takes the first press', () => {

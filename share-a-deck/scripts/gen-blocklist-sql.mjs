@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Writes src/core/blocklist.json into supabase/migrations/0001_init.sql, between the lines "-- BEGIN blocklist" and
-// "-- END blocklist", as one insert into app_share_a_deck.blocked_terms. `--check` writes nothing and exits 1 when the
+// Writes src/core/blocklist.json into supabase/migrations/0001_init.sql: its terms between the lines "-- BEGIN blocklist"
+// and "-- END blocklist", as one insert into app_share_a_deck.blocked_terms, and its "allow" phrases between
+// "-- BEGIN allow" and "-- END allow", as the helper kid_allow (the same pattern as src/core/kidsafe.ts ALLOW_PATTERN). `--check` writes nothing and exits 1 when the
 // migration differs from what it would write (test/kidsafe-parity.test.ts runs the same comparison).
 //
 // After the app's first deploy 0001 is frozen: this script must then never change it. A term added later reaches the
@@ -26,16 +27,40 @@ export function blockSql(list) {
   return `-- BEGIN blocklist\ninsert into app_share_a_deck.blocked_terms (term, category) values\n${rows.join(',\n')}\non conflict (term) do nothing;\n-- END blocklist`;
 }
 
-export function withBlock(sql, block) {
-  const re = /-- BEGIN blocklist\n[\s\S]*?-- END blocklist/;
-  if (!re.test(sql)) throw new Error('0001_init.sql has no "-- BEGIN blocklist" ... "-- END blocklist" block');
+/** The allowed phrases, longest first, as one alternation: kidsafe.ts builds the same string. */
+export function allowPattern(list) {
+  const allow = [...(list.allow ?? [])];
+  for (const a of allow) if (!TERM.test(a)) throw new Error(`blocklist.json: allow "${a}" is not normalised`);
+  allow.sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+  return `(^| )(${allow.join('|')})(?= |$)`;
+}
+
+export function allowSql(list) {
+  return [
+    '-- BEGIN allow',
+    'create or replace function app_share_a_deck.kid_allow(words text) returns text',
+    "language sql immutable security definer set search_path = '' as $$",
+    `  select regexp_replace(coalesce(words, ''), '${allowPattern(list)}', '\\1|', 'g')`,
+    '$$;',
+    '-- END allow',
+  ].join('\n');
+}
+
+function replaceBlock(sql, name, block) {
+  const re = new RegExp(`-- BEGIN ${name}\\n[\\s\\S]*?-- END ${name}`);
+  if (!re.test(sql)) throw new Error(`0001_init.sql has no "-- BEGIN ${name}" ... "-- END ${name}" block`);
   return sql.replace(re, () => block);
+}
+
+export function withBlock(sql, block, allow) {
+  const out = replaceBlock(sql, 'blocklist', block);
+  return allow === undefined ? out : replaceBlock(out, 'allow', allow);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const list = JSON.parse(fs.readFileSync(LIST, 'utf8'));
   const sql = fs.readFileSync(MIGRATION, 'utf8');
-  const next = withBlock(sql, blockSql(list));
+  const next = withBlock(sql, blockSql(list), allowSql(list));
   if (process.argv.includes('--check')) {
     if (next !== sql) {
       console.error('0001_init.sql is out of date with src/core/blocklist.json');
