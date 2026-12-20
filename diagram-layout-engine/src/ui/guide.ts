@@ -5,7 +5,7 @@ export const GUIDE_HTML = `
 <div class="guide">
   <section>
     <h2>What this is</h2>
-    <p>A from-scratch layout engine for a subset of Mermaid flowchart syntax. Nothing here calls Mermaid, dagre or ELK: the parser, the five-step Sugiyama pipeline, the edge router and the SVG writer are about 3,000 lines of TypeScript that run in your browser. Type in the <strong>Editor</strong>, compare two versions in <strong>Diff</strong>, step through each stage in <strong>Pipeline</strong>, and score layout choices in <strong>Benchmark</strong>.</p>
+    <p>A from-scratch layout engine for a subset of Mermaid flowchart syntax. Nothing here calls Mermaid, dagre or ELK: the parser, the five-step Sugiyama pipeline, the edge router and the SVG writer are about 3,000 lines of TypeScript that run in your browser. Type in the <strong>Editor</strong>, compare two versions in <strong>Diff</strong>, step through each stage in <strong>Pipeline</strong>, and score layout choices in <strong>Benchmark</strong>. Who it is for, what is stored and its limits are on the <a href="#about">About Diagram Layout Engine</a> page.</p>
   </section>
 
   <section>
