@@ -1,5 +1,5 @@
 {
-  "header": "Share-a-Deck's kid-safe word list, written for this app (no outside list is copied). It covers English and the most common Spanish and French terms, in six categories. Every term is already normalised (src/core/kidsafe.ts: NFKD, marks removed, a to z and single spaces) and is matched as whole words, never as part of a word. Ordinary body and animal words, weapons, and history and science words are left out on purpose (SPEC question 5). Text in a script other than Latin is not checked by this list. \"allow\" lists whole phrases that hold a term but are ordinary words in a class or family deck (\"root beer\", \"anal fin\", \"chink in the armour\"): each is taken out of the text before the terms are matched, the same way on both sides (CR-1). scripts/gen-blocklist-sql.mjs copies it into supabase/migrations/0001_init.sql (table blocked_terms); after the first deploy that copy is frozen, and new terms reach the database only through the admin's box.",
+  "header": "Share-a-Deck's kid-safe word list, written for this app (no outside list is copied). It covers English and the most common Spanish and French terms, in six categories. Every term is already normalised (src/core/kidsafe.ts: NFKD, marks removed, a to z and single spaces) and is matched as whole words, never as part of a word. Ordinary body and animal words, weapons, and history and science words are left out on purpose (SPEC question 5). Text in a script other than Latin is not checked by this list. \"allow\" lists whole phrases that hold a term but are ordinary words in a class or family deck (\"root beer\", \"anal fin\", \"chink in the armour\"), each with its mask: the phrase with only the words of its terms replaced by \"|\" (\"root |\"). Before the terms are matched, each phrase found whole is replaced by its mask, one phrase after another in a fixed order (longest first), the same way on both sides, so a term that overlaps the phrase's edge keeps its other words (CR-1, R1.F1-1). scripts/gen-blocklist-sql.mjs copies it into supabase/migrations/0001_init.sql (table blocked_terms); after the first deploy that copy is frozen, and new terms reach the database only through the admin's box.",
   "terms": {
     "profanity": [
       "fuck",
@@ -311,6 +311,8 @@
       "kys",
       "self harm",
       "selfharm",
+      "cut myself",
+      "cutting myself",
       "hang yourself",
       "hang myself",
       "slit wrists",
@@ -323,6 +325,7 @@
       "matate",
       "quiero morir",
       "me quiero morir",
+      "cortarme",
       "suicider",
       "se suicider",
       "je veux mourir",
@@ -353,65 +356,289 @@
     ]
   },
   "allow": [
-    "root beer",
-    "root beers",
-    "ginger beer",
-    "ginger beers",
-    "birch beer",
-    "blue tits",
-    "great tits",
-    "coal tits",
-    "marsh tits",
-    "willow tits",
-    "crested tits",
-    "long tailed tits",
-    "bearded tits",
-    "blue footed boobies",
-    "red footed boobies",
-    "brown boobies",
-    "masked boobies",
-    "nazca boobies",
-    "anal fin",
-    "anal fins",
-    "horny toad",
-    "horny toads",
-    "horny lizard",
-    "horny lizards",
-    "sex cell",
-    "sex cells",
-    "sex chromosome",
-    "sex chromosomes",
-    "sex linked",
-    "sex education",
-    "oilseed rape",
-    "william the bastard",
-    "bastard sword",
-    "spic and span",
-    "chink in the armour",
-    "chink in the armor",
-    "chinks in the armour",
-    "chinks in the armor",
-    "chink in his armour",
-    "chink in her armour",
-    "chink of light",
-    "fag end",
-    "fag ends",
-    "want to die laughing",
-    "suicide squeeze",
-    "won t kill you",
-    "wont kill you",
-    "will not kill you",
-    "not going to kill you",
-    "en retard",
-    "un retard",
-    "le retard",
-    "du retard",
-    "des retards",
-    "les retards",
-    "sans retard",
-    "tapette a mouches",
-    "tapette a souris",
-    "quiero morir de risa",
-    "je veux mourir de rire"
+    {
+      "phrase": "root beer",
+      "mask": "root |"
+    },
+    {
+      "phrase": "root beers",
+      "mask": "root |"
+    },
+    {
+      "phrase": "ginger beer",
+      "mask": "ginger |"
+    },
+    {
+      "phrase": "ginger beers",
+      "mask": "ginger |"
+    },
+    {
+      "phrase": "birch beer",
+      "mask": "birch |"
+    },
+    {
+      "phrase": "blue tits",
+      "mask": "blue |"
+    },
+    {
+      "phrase": "great tits",
+      "mask": "great |"
+    },
+    {
+      "phrase": "coal tits",
+      "mask": "coal |"
+    },
+    {
+      "phrase": "marsh tits",
+      "mask": "marsh |"
+    },
+    {
+      "phrase": "willow tits",
+      "mask": "willow |"
+    },
+    {
+      "phrase": "crested tits",
+      "mask": "crested |"
+    },
+    {
+      "phrase": "long tailed tits",
+      "mask": "long tailed |"
+    },
+    {
+      "phrase": "bearded tits",
+      "mask": "bearded |"
+    },
+    {
+      "phrase": "blue footed boobies",
+      "mask": "blue footed |"
+    },
+    {
+      "phrase": "red footed boobies",
+      "mask": "red footed |"
+    },
+    {
+      "phrase": "brown boobies",
+      "mask": "brown |"
+    },
+    {
+      "phrase": "masked boobies",
+      "mask": "masked |"
+    },
+    {
+      "phrase": "nazca boobies",
+      "mask": "nazca |"
+    },
+    {
+      "phrase": "anal fin",
+      "mask": "| fin"
+    },
+    {
+      "phrase": "anal fins",
+      "mask": "| fins"
+    },
+    {
+      "phrase": "horny toad",
+      "mask": "| toad"
+    },
+    {
+      "phrase": "horny toads",
+      "mask": "| toads"
+    },
+    {
+      "phrase": "horny lizard",
+      "mask": "| lizard"
+    },
+    {
+      "phrase": "horny lizards",
+      "mask": "| lizards"
+    },
+    {
+      "phrase": "sex cell",
+      "mask": "| cell"
+    },
+    {
+      "phrase": "sex cells",
+      "mask": "| cells"
+    },
+    {
+      "phrase": "sex chromosome",
+      "mask": "| chromosome"
+    },
+    {
+      "phrase": "sex chromosomes",
+      "mask": "| chromosomes"
+    },
+    {
+      "phrase": "sex linked",
+      "mask": "| linked"
+    },
+    {
+      "phrase": "sex education",
+      "mask": "| education"
+    },
+    {
+      "phrase": "oilseed rape",
+      "mask": "oilseed |"
+    },
+    {
+      "phrase": "william the bastard",
+      "mask": "william the |"
+    },
+    {
+      "phrase": "bastard sword",
+      "mask": "| sword"
+    },
+    {
+      "phrase": "spic and span",
+      "mask": "| and span"
+    },
+    {
+      "phrase": "chink in the armour",
+      "mask": "| in the armour"
+    },
+    {
+      "phrase": "chink in the armor",
+      "mask": "| in the armor"
+    },
+    {
+      "phrase": "chinks in the armour",
+      "mask": "| in the armour"
+    },
+    {
+      "phrase": "chinks in the armor",
+      "mask": "| in the armor"
+    },
+    {
+      "phrase": "chink in his armour",
+      "mask": "| in his armour"
+    },
+    {
+      "phrase": "chink in her armour",
+      "mask": "| in her armour"
+    },
+    {
+      "phrase": "chink of light",
+      "mask": "| of light"
+    },
+    {
+      "phrase": "fag end",
+      "mask": "| end"
+    },
+    {
+      "phrase": "fag ends",
+      "mask": "| ends"
+    },
+    {
+      "phrase": "want to die laughing",
+      "mask": "| laughing"
+    },
+    {
+      "phrase": "suicide squeeze",
+      "mask": "| squeeze"
+    },
+    {
+      "phrase": "won t kill you",
+      "mask": "won t |"
+    },
+    {
+      "phrase": "wont kill you",
+      "mask": "wont |"
+    },
+    {
+      "phrase": "will not kill you",
+      "mask": "will not |"
+    },
+    {
+      "phrase": "not going to kill you",
+      "mask": "not going to |"
+    },
+    {
+      "phrase": "en retard",
+      "mask": "en |"
+    },
+    {
+      "phrase": "un retard",
+      "mask": "un |"
+    },
+    {
+      "phrase": "le retard",
+      "mask": "le |"
+    },
+    {
+      "phrase": "du retard",
+      "mask": "du |"
+    },
+    {
+      "phrase": "des retards",
+      "mask": "des |"
+    },
+    {
+      "phrase": "les retards",
+      "mask": "les |"
+    },
+    {
+      "phrase": "sans retard",
+      "mask": "sans |"
+    },
+    {
+      "phrase": "tapette a mouches",
+      "mask": "| a mouches"
+    },
+    {
+      "phrase": "tapette a souris",
+      "mask": "| a souris"
+    },
+    {
+      "phrase": "quiero morir de risa",
+      "mask": "| de risa"
+    },
+    {
+      "phrase": "je veux mourir de rire",
+      "mask": "| de rire"
+    },
+    {
+      "phrase": "cut myself shaving",
+      "mask": "| shaving"
+    },
+    {
+      "phrase": "cutting myself shaving",
+      "mask": "| shaving"
+    },
+    {
+      "phrase": "cortarme el pelo",
+      "mask": "| el pelo"
+    },
+    {
+      "phrase": "cortarme el cabello",
+      "mask": "| el cabello"
+    },
+    {
+      "phrase": "cortarme las unas",
+      "mask": "| las unas"
+    },
+    {
+      "phrase": "chinks in his armour",
+      "mask": "| in his armour"
+    },
+    {
+      "phrase": "chinks in her armour",
+      "mask": "| in her armour"
+    },
+    {
+      "phrase": "suicide squeezes",
+      "mask": "| squeezes"
+    },
+    {
+      "phrase": "sex organ",
+      "mask": "| organ"
+    },
+    {
+      "phrase": "sex organs",
+      "mask": "| organs"
+    },
+    {
+      "phrase": "sex determination",
+      "mask": "| determination"
+    }
   ]
 }

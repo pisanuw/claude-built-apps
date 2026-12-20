@@ -7,9 +7,9 @@ import { execFileSync } from 'node:child_process';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   ALLOW,
-  ALLOW_PATTERN,
   allowOut,
   checkDeck,
+  checkText,
   INVISIBLE_RANGES,
   LEET_FROM,
   LEET_TO,
@@ -17,6 +17,7 @@ import {
   LINK,
   listTerms,
   MARK_RANGES,
+  maskOf,
   normalise,
   NOT_LETTER_CLASS,
   REMOVE_CLASS,
@@ -103,27 +104,39 @@ describe('AC-15 the two sides agree', () => {
   });
 
   it("migration 0001 writes each step with the page's own classes and maps (S3-3 (a), R1.1-1, CR-1)", () => {
-    for (const s of [REMOVE_CLASS_SQL, NOT_LETTER_CLASS, LETTER_RUN, LINK, `'${LEET_FROM}', '${LEET_TO}'`, `'${ALLOW_PATTERN}', '\\1|', 'g'`]) {
+    for (const s of [REMOVE_CLASS_SQL, NOT_LETTER_CLASS, LETTER_RUN, LINK, `'${LEET_FROM}', '${LEET_TO}'`]) {
       expect(MIGRATION.includes(s), s).toBe(true);
     }
     expect(MIGRATION).toContain('normalize(coalesce(t, \'\'), NFKD)');
-    expect(REMOVE_CLASS_SQL).toBe(
-      '[\\u0300-\\u036F\\u1AB0-\\u1AFF\\u1DC0-\\u1DFF\\u20D0-\\u20FF\\uFE20-\\uFE2F\\u00AD\\u061C\\u17B4-\\u17B5\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u206F\\uFE00-\\uFE0F\\uFEFF\\U000E0001\\U000E0020-\\U000E007F\\U000E0100-\\U000E01EF]',
-    );
     expect(REMOVE_CLASS).toBe(REMOVE_CLASS_SQL.replace(/\\U000([0-9A-F]{5})/g, '\\u{$1}'));
-    expect(MARK_RANGES.length + INVISIBLE_RANGES.length).toBe(18);
+    // kid_allow holds the phrases and their masks in the page's order (R1.F1-1).
+    const body = MIGRATION.match(/-- BEGIN allow\n([\s\S]*?)-- END allow/)![1];
+    const arr = (name: string) => [...body.match(new RegExp(`${name} constant text\\[\\] := array\\[([\\s\\S]*?)\\];`))![1].matchAll(/'([^']*)'/g)].map((m) => m[1]);
+    expect(arr('phrases')).toEqual(ALLOW.map((a) => a.phrase));
+    expect(arr('masks')).toEqual(ALLOW.map((a) => a.mask));
   });
 
-  it('every character of the removed ranges is removed on both sides, at both ends of each range (R1.1-1)', async () => {
-    const chars = [...MARK_RANGES, ...INVISIBLE_RANGES].flatMap(([a, b]) => [a, b]).map((c) => `sh${String.fromCodePoint(c)}it`);
-    const rows = await d.su<{ w: string }>(`select ${S}.kid_words(${S}.kid_plain(t)) as w from unnest($1::text[]) with ordinality as x(t, i) order by i`, [chars]);
-    expect(rows.map((r) => r.w)).toEqual(chars.map(() => 'shit'));
-    expect(chars.map((c) => normalise(c))).toEqual(chars.map(() => 'shit'));
-    // The nearest characters outside the ranges still split the word, on both sides alike.
-    const near = [0x061b, 0x2065, 0x2072, 0xe0000, 0xe0080, 0xe01f0].map((c) => `sh${String.fromCodePoint(c)}it`);
+  // The characters Unicode calls default-ignorable, read from this engine's own property, one string per code point.
+  const DICP: number[] = [];
+  for (let c = 0; c < 0x110000; c++) if ((c < 0xd800 || c > 0xdfff) && /\p{Default_Ignorable_Code_Point}/u.test(String.fromCodePoint(c))) DICP.push(c);
+
+  it('every Default_Ignorable_Code_Point, U+070F and U+FFF9 to U+FFFB is removed inside a word, on both sides (R1.1-1)', async () => {
+    expect(DICP.length).toBeGreaterThan(4000);
+    const all = [...DICP, 0x070f, 0xfff9, 0xfffa, 0xfffb, ...[...MARK_RANGES, ...INVISIBLE_RANGES].flatMap(([a, b]) => [a, b])];
+    const left = all.filter((c) => normalise(`sh${String.fromCodePoint(c)}it`) !== 'shit');
+    expect(left.map((c) => c.toString(16))).toEqual([]);
+    const texts = all.map((c) => `sh${String.fromCodePoint(c)}it`);
+    const rows = await d.su<{ w: string }>(`select ${S}.kid_words(${S}.kid_plain(t)) as w from unnest($1::text[]) with ordinality as x(t, i) order by i`, [texts]);
+    expect(rows.filter((r) => r.w !== 'shit').length).toBe(0);
+    expect(checkText('fu\u{E0000}ck \u3164 sh\uFFFBit')).toEqual(['profanity']);
+  }, 60_000);
+
+  it('characters that are drawn, next to the removed ranges, still split a word on both sides alike', async () => {
+    // U+061B Arabic semicolon, U+2010 hyphen, U+2058 four dot punctuation, U+FE19 vertical ellipsis, U+1BC9F Duployan full stop.
+    const near = [0x061b, 0x2010, 0x2058, 0xfe19, 0x1bc9f].map((c) => `sh${String.fromCodePoint(c)}it`);
     const nearSql = await d.su<{ w: string }>(`select ${S}.kid_words(${S}.kid_plain(t)) as w from unnest($1::text[]) with ordinality as x(t, i) order by i`, [near]);
     expect(nearSql.map((r) => r.w)).toEqual(near.map((c) => normalise(c)));
-    expect(near.map((c) => normalise(c)).every((w) => w === 'sh it')).toBe(true);
+    expect(near.map((c) => normalise(c))).toEqual(near.map(() => 'sh it'));
   });
 });
 
@@ -140,20 +153,54 @@ describe('AC-15 the list', () => {
     expect(new Set(terms.map((t) => t.term)).size).toBe(terms.length);
   });
 
-  it('each allowed phrase is normalised, holds a term, and is taken out the same way on both sides (CR-1)', async () => {
+  it('each allowed phrase is normalised, holds a term, has the mask its terms give, and is masked the same way on both sides (CR-1, R1.F1-1)', async () => {
     const terms = listTerms().map((t) => t.term);
-    expect(ALLOW.length).toBeGreaterThan(20);
-    expect(new Set(ALLOW).size).toBe(ALLOW.length);
-    for (const a of ALLOW) {
-      expect(normalise(a), a).toBe(a);
-      expect(terms.some((t) => ` ${a} `.includes(` ${t} `)), `${a} holds no term`).toBe(true);
+    expect(ALLOW.length).toBeGreaterThan(60);
+    expect(new Set(ALLOW.map((a) => a.phrase)).size).toBe(ALLOW.length);
+    for (const { phrase, mask } of ALLOW) {
+      expect(normalise(phrase), phrase).toBe(phrase);
+      expect(mask, phrase).toBe(maskOf(phrase, terms));
+      expect(mask, `${phrase} holds no term`).toContain('|');
     }
-    const samples = ['root beer root beer', 'beer root beer', 'root beer beer', 'xroot beer', 'root beers', 'chink in the armour of light', ...ALLOW];
+    const samples = ['root beer root beer', 'beer root beer', 'root beer beer', 'xroot beer', 'root beers', 'chink in the armour of light', 'fag end my life', 'me cago en retard', 'me quiero morir de risa', ...ALLOW.map((a) => a.phrase)];
     const rows = await d.su<{ w: string }>(`select ${S}.kid_allow(t) as w from unnest($1::text[]) with ordinality as x(t, i) order by i`, [samples]);
     expect(rows.map((r) => r.w)).toEqual(samples.map(allowOut));
-    expect(allowOut('root beer root beer')).toBe('| |');
-    expect(allowOut('beer root beer')).toBe('beer |');
+    expect(allowOut('root beer root beer')).toBe('root | root |');
+    expect(allowOut('beer root beer')).toBe('beer root |');
     expect(allowOut('xroot beer')).toBe('xroot beer');
+    expect(allowOut('fag end my life')).toBe('| end my life');
+    expect(allowOut('me cago en retard')).toBe('me cago en |');
+    expect(maskOf('a b c d', ['b c', 'c', 'x'])).toBe('a | d');
+    expect(maskOf('a b c d', ['a', 'c d'])).toBe('| b |');
+  });
+
+  it('a multi-word term overlapping an allowed phrase keeps the words the mask leaves, on both sides alike (R1.F1-1)', async () => {
+    const terms = listTerms();
+    const cases: { text: string; flagged: boolean }[] = [];
+    for (const { phrase, mask } of ALLOW) {
+      const pw = phrase.split(' ');
+      const mw = new Set(mask.split(' '));
+      for (const { term } of terms) {
+        const tw = term.split(' ');
+        // The term starts inside the phrase and ends after it, or starts before it and ends inside it.
+        for (let k = 1; k < tw.length; k++) {
+          if (pw.slice(-k).join(' ') === tw.slice(0, k).join(' ')) cases.push({ text: `${phrase} ${tw.slice(k).join(' ')}`, flagged: tw.slice(0, k).every((w) => mw.has(w)) });
+          if (pw.slice(0, k).join(' ') === tw.slice(-k).join(' ')) cases.push({ text: `${tw.slice(0, -k).join(' ')} ${phrase}`, flagged: tw.slice(-k).every((w) => mw.has(w)) });
+        }
+      }
+    }
+    // Every overlap in the frozen list: the two the review named, and the idiom "quiero morir de risa" was written for.
+    // ("fag ends my life" is not one: the list has "end my life", not "ends my life".)
+    expect(cases.map((c) => c.text).sort()).toEqual(['fag end my life', 'me cago en retard', 'me quiero morir de risa']);
+    for (const c of cases) {
+      const r = checkDeck(c.text, null, []);
+      expect(r.ok, c.text).toBe(!c.flagged);
+      expect(await d.rpc(A, 'check_deck', [c.text, null, '[]']), c.text).toEqual(r);
+    }
+    // The two the review named are flagged; the idiom the phrase was written for passes.
+    expect(checkText('fag end my life')).toEqual(['self_harm']);
+    expect(checkText('Me cago en retard!')).toEqual(['profanity']);
+    expect(checkText('me quiero morir de risa')).toEqual([]);
   });
 
   it('agrees word for word with the block in 0001_init.sql and with the seeded table', async () => {

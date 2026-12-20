@@ -10,7 +10,8 @@
  *   4. read the digits and symbols `0 1 3 4 5 7 @ $` as the letters `o i e a s t a s`;
  *   5. every character outside a to z becomes a space; runs of spaces become one; the ends are trimmed.
  *
- * The phrases of the list's "allow" (ordinary words that hold a term, such as "root beer"; CR-1) are then taken out.
+ * The phrases of the list's "allow" (ordinary words that hold a term, such as "root beer"; CR-1) are then masked: only
+ * the words of their terms become '|' (R1.F1-1).
  * Words are then matched whole: a term (one or more words) is found when ' term ' occurs in ' text '. A run of two or
  * more single letters ("s h i t") is also read joined ("shit") as one more word. Text in a script other than Latin
  * reaches the list only as spaces and is not checked by it (the limit the privacy page states, AC-81).
@@ -51,25 +52,31 @@ export const MARK_RANGES: readonly (readonly [number, number])[] = [
 ];
 
 /**
- * Characters drawn as nothing, removed with the marks: the soft hyphen, the zero-width characters and direction marks,
- * the invisible operators and the other format controls (U+2060 to U+206F), the byte order mark, the variation
- * selectors, the Arabic letter mark, the Mongolian vowel separator, the Khmer inherent vowels and the tag characters
- * (S3-3 (b); R1.1-1).
+ * Characters drawn as nothing, removed with the marks: Unicode's whole Default_Ignorable_Code_Point set (the soft
+ * hyphen, the zero-width characters and direction controls, the invisible operators, the Hangul fillers, the variation
+ * selectors, the byte order mark, the tag block, and the rest), and three format characters browsers also draw as
+ * nothing, U+070F and U+FFF9 to U+FFFB (S3-3 (b); R1.1-1, reopened). test/kidsafe-parity.test.ts checks that no
+ * character the browser's \p{Default_Ignorable_Code_Point} matches is left out.
  */
 export const INVISIBLE_RANGES: readonly (readonly [number, number])[] = [
   [0x00ad, 0x00ad],
+  [0x034f, 0x034f],
   [0x061c, 0x061c],
+  [0x070f, 0x070f],
+  [0x115f, 0x1160],
   [0x17b4, 0x17b5],
-  [0x180e, 0x180e],
+  [0x180b, 0x180f],
   [0x200b, 0x200f],
   [0x202a, 0x202e],
-  [0x2060, 0x2064],
-  [0x2066, 0x206f],
+  [0x2060, 0x206f],
+  [0x3164, 0x3164],
   [0xfe00, 0xfe0f],
   [0xfeff, 0xfeff],
-  [0xe0001, 0xe0001],
-  [0xe0020, 0xe007f],
-  [0xe0100, 0xe01ef],
+  [0xffa0, 0xffa0],
+  [0xfff0, 0xfffb],
+  [0x1bca0, 0x1bca3],
+  [0x1d173, 0x1d17a],
+  [0xe0000, 0xe0fff],
 ];
 
 const RANGES = [...MARK_RANGES, ...INVISIBLE_RANGES];
@@ -118,14 +125,43 @@ export function normalise(text: string): string {
 }
 
 /** The words, then each run of single letters joined, each part between '|' so no term spans two parts. */
-/** The phrases of blocklist.json's "allow", longest first (CR-1). */
-export const ALLOW: readonly string[] = [...(list as { allow: string[] }).allow].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
-/** Takes each allowed phrase out of the words, leaving '|' in its place, so no term inside it is found (CR-1). */
-export const ALLOW_PATTERN = `(^| )(${ALLOW.join('|')})(?= |$)`;
-const ALLOW_RE = new RegExp(ALLOW_PATTERN, 'g');
+export interface Allowed {
+  phrase: string;
+  /** The phrase with only the words of its terms replaced by '|' ("root beer" -> "root |"). */
+  mask: string;
+}
+
+/**
+ * The phrases of blocklist.json's "allow" with their masks, longest first then in order (CR-1). Each phrase found whole
+ * is replaced by its mask, one phrase after another in this order, so the terms inside it are not found and a term
+ * that overlaps its edge keeps its other words ("fag end my life" -> "| end my life", still "end my life"; R1.F1-1).
+ * 0001's kid_allow holds the same two lists in the same order (scripts/gen-blocklist-sql.mjs).
+ */
+export const ALLOW: readonly Allowed[] = [...(list as { allow: Allowed[] }).allow].sort(
+  (a, b) => b.phrase.length - a.phrase.length || (a.phrase < b.phrase ? -1 : 1),
+);
+const ALLOW_RES = ALLOW.map(({ phrase, mask }) => ({ re: new RegExp(`(^| )${phrase}(?= |$)`, 'g'), to: `$1${mask}` }));
 
 export function allowOut(words: string): string {
-  return words.replace(ALLOW_RE, '$1|');
+  let out = words;
+  for (const { re, to } of ALLOW_RES) out = out.replace(re, to);
+  return out;
+}
+
+/** The mask a phrase should have: each maximal run of words covered by a term of `terms` becomes one '|'. */
+export function maskOf(phrase: string, terms: readonly string[]): string {
+  const toks = phrase.split(' ');
+  const covered = toks.map(() => false);
+  for (const t of terms) {
+    const tt = t.split(' ');
+    for (let i = 0; i + tt.length <= toks.length; i++) if (tt.every((w, j) => toks[i + j] === w)) for (let j = 0; j < tt.length; j++) covered[i + j] = true;
+  }
+  const out: string[] = [];
+  toks.forEach((w, i) => {
+    if (!covered[i]) out.push(w);
+    else if (i === 0 || !covered[i - 1]) out.push('|');
+  });
+  return out.join(' ');
 }
 
 export function haystack(words: string): string {

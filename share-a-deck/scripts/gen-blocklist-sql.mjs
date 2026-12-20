@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Writes src/core/blocklist.json into supabase/migrations/0001_init.sql: its terms between the lines "-- BEGIN blocklist"
 // and "-- END blocklist", as one insert into app_share_a_deck.blocked_terms, and its "allow" phrases between
-// "-- BEGIN allow" and "-- END allow", as the helper kid_allow (the same pattern as src/core/kidsafe.ts ALLOW_PATTERN). `--check` writes nothing and exits 1 when the
+// "-- BEGIN allow" and "-- END allow", as the helper kid_allow (each phrase replaced by its mask, in the order of
+// src/core/kidsafe.ts ALLOW). `--check` writes nothing and exits 1 when the
 // migration differs from what it would write (test/kidsafe-parity.test.ts runs the same comparison).
 //
 // After the app's first deploy 0001 is frozen: this script must then never change it. A term added later reaches the
@@ -27,21 +28,36 @@ export function blockSql(list) {
   return `-- BEGIN blocklist\ninsert into app_share_a_deck.blocked_terms (term, category) values\n${rows.join(',\n')}\non conflict (term) do nothing;\n-- END blocklist`;
 }
 
-/** The allowed phrases, longest first, as one alternation: kidsafe.ts builds the same string. */
-export function allowPattern(list) {
+/** The allowed phrases with their masks, longest first then in order: kidsafe.ts sorts them the same way. */
+export function allowList(list) {
   const allow = [...(list.allow ?? [])];
-  for (const a of allow) if (!TERM.test(a)) throw new Error(`blocklist.json: allow "${a}" is not normalised`);
-  allow.sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
-  return `(^| )(${allow.join('|')})(?= |$)`;
+  for (const { phrase, mask } of allow) {
+    if (!TERM.test(phrase)) throw new Error(`blocklist.json: allow "${phrase}" is not normalised`);
+    if (!/^([a-z]+|\|)( ([a-z]+|\|))*$/.test(mask)) throw new Error(`blocklist.json: the mask of "${phrase}" is not words and "|"`);
+  }
+  return allow.sort((a, b) => b.phrase.length - a.phrase.length || (a.phrase < b.phrase ? -1 : 1));
 }
 
 export function allowSql(list) {
+  const allow = allowList(list);
+  const arr = (xs) => `array[\n    ${xs.map((x) => `'${x}'`).join(',\n    ')}\n  ]`;
   return [
     '-- BEGIN allow',
     'create or replace function app_share_a_deck.kid_allow(words text) returns text',
-    "language sql immutable security definer set search_path = '' as $$",
-    `  select regexp_replace(coalesce(words, ''), '${allowPattern(list)}', '\\1|', 'g')`,
-    '$$;',
+    "language plpgsql immutable security definer set search_path = '' as $$",
+    'declare',
+    `  phrases constant text[] := ${arr(allow.map((a) => a.phrase))};`,
+    `  masks constant text[] := ${arr(allow.map((a) => a.mask))};`,
+    "  out_ text := coalesce(words, '');",
+    '  i integer;',
+    'begin',
+    '  for i in 1 .. array_length(phrases, 1) loop',
+    '    if strpos(out_, phrases[i]) > 0 then',
+    "      out_ := regexp_replace(out_, '(^| )' || phrases[i] || '(?= |$)', '\\1' || masks[i], 'g');",
+    '    end if;',
+    '  end loop;',
+    '  return out_;',
+    'end $$;',
     '-- END allow',
   ].join('\n');
 }

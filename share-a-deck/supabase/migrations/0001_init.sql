@@ -159,11 +159,11 @@ end $$;
 
 -- The kid-safe normaliser (src/core/kidsafe.ts has the same steps in the same order; test/kidsafe-parity.test.ts
 -- checks both on its fixtures in four fields). Steps 1 to 3: NFKD, the listed marks and the characters drawn as nothing
--- removed (S3-3, R1.1-1), A to Z lowered. No database extension and no locale-dependent class or case mapping.
+-- (Default_Ignorable_Code_Point, U+070F and U+FFF9 to U+FFFB) removed (S3-3, R1.1-1), A to Z lowered. No database extension and no locale-dependent class or case mapping.
 create or replace function app_share_a_deck.kid_plain(t text) returns text
 language sql immutable security definer set search_path = '' as $$
   select translate(
-    regexp_replace(normalize(coalesce(t, ''), NFKD), '[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F\u00AD\u061C\u17B4-\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFE00-\uFE0F\uFEFF\U000E0001\U000E0020-\U000E007F\U000E0100-\U000E01EF]', '', 'g'),
+    regexp_replace(normalize(coalesce(t, ''), NFKD), '[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F\u00AD\u034F\u061C\u070F\u115F-\u1160\u17B4-\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0000-\U000E0FFF]', '', 'g'),
     'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
 $$;
 
@@ -173,13 +173,170 @@ language sql immutable security definer set search_path = '' as $$
   select btrim(regexp_replace(translate(coalesce(plain, ''), '013457@$', 'oieastas'), '[^abcdefghijklmnopqrstuvwxyz]+', ' ', 'g'), ' ')
 $$;
 
--- The phrases of blocklist.json's "allow" (ordinary words that hold a term, such as "root beer"; CR-1) taken out of the
--- words, each left as '|', before the terms are matched. Written by scripts/gen-blocklist-sql.mjs; do not edit by hand.
+-- The phrases of blocklist.json's "allow" (ordinary words that hold a term, such as "root beer"; CR-1), each replaced
+-- by its mask (only the words of its terms become '|', so a term overlapping the phrase's edge keeps its other words;
+-- R1.F1-1), one phrase after another in a fixed order, before the terms are matched. Written by
+-- scripts/gen-blocklist-sql.mjs; do not edit by hand.
 -- BEGIN allow
 create or replace function app_share_a_deck.kid_allow(words text) returns text
-language sql immutable security definer set search_path = '' as $$
-  select regexp_replace(coalesce(words, ''), '(^| )(je veux mourir de rire|not going to kill you|chinks in the armour|quiero morir de risa|want to die laughing|blue footed boobies|chink in her armour|chink in his armour|chink in the armour|chinks in the armor|william the bastard|chink in the armor|red footed boobies|tapette a mouches|will not kill you|long tailed tits|tapette a souris|sex chromosomes|suicide squeeze|chink of light|masked boobies|sex chromosome|won t kill you|bastard sword|brown boobies|horny lizards|nazca boobies|sex education|spic and span|wont kill you|bearded tits|crested tits|ginger beers|horny lizard|oilseed rape|des retards|ginger beer|horny toads|les retards|sans retard|willow tits|birch beer|great tits|horny toad|marsh tits|root beers|sex linked|anal fins|blue tits|coal tits|du retard|en retard|le retard|root beer|sex cells|un retard|anal fin|fag ends|sex cell|fag end)(?= |$)', '\1|', 'g')
-$$;
+language plpgsql immutable security definer set search_path = '' as $$
+declare
+  phrases constant text[] := array[
+    'cutting myself shaving',
+    'je veux mourir de rire',
+    'not going to kill you',
+    'chinks in her armour',
+    'chinks in his armour',
+    'chinks in the armour',
+    'quiero morir de risa',
+    'want to die laughing',
+    'blue footed boobies',
+    'chink in her armour',
+    'chink in his armour',
+    'chink in the armour',
+    'chinks in the armor',
+    'cortarme el cabello',
+    'william the bastard',
+    'chink in the armor',
+    'cut myself shaving',
+    'red footed boobies',
+    'cortarme las unas',
+    'sex determination',
+    'tapette a mouches',
+    'will not kill you',
+    'cortarme el pelo',
+    'long tailed tits',
+    'suicide squeezes',
+    'tapette a souris',
+    'sex chromosomes',
+    'suicide squeeze',
+    'chink of light',
+    'masked boobies',
+    'sex chromosome',
+    'won t kill you',
+    'bastard sword',
+    'brown boobies',
+    'horny lizards',
+    'nazca boobies',
+    'sex education',
+    'spic and span',
+    'wont kill you',
+    'bearded tits',
+    'crested tits',
+    'ginger beers',
+    'horny lizard',
+    'oilseed rape',
+    'des retards',
+    'ginger beer',
+    'horny toads',
+    'les retards',
+    'sans retard',
+    'willow tits',
+    'birch beer',
+    'great tits',
+    'horny toad',
+    'marsh tits',
+    'root beers',
+    'sex linked',
+    'sex organs',
+    'anal fins',
+    'blue tits',
+    'coal tits',
+    'du retard',
+    'en retard',
+    'le retard',
+    'root beer',
+    'sex cells',
+    'sex organ',
+    'un retard',
+    'anal fin',
+    'fag ends',
+    'sex cell',
+    'fag end'
+  ];
+  masks constant text[] := array[
+    '| shaving',
+    '| de rire',
+    'not going to |',
+    '| in her armour',
+    '| in his armour',
+    '| in the armour',
+    '| de risa',
+    '| laughing',
+    'blue footed |',
+    '| in her armour',
+    '| in his armour',
+    '| in the armour',
+    '| in the armor',
+    '| el cabello',
+    'william the |',
+    '| in the armor',
+    '| shaving',
+    'red footed |',
+    '| las unas',
+    '| determination',
+    '| a mouches',
+    'will not |',
+    '| el pelo',
+    'long tailed |',
+    '| squeezes',
+    '| a souris',
+    '| chromosomes',
+    '| squeeze',
+    '| of light',
+    'masked |',
+    '| chromosome',
+    'won t |',
+    '| sword',
+    'brown |',
+    '| lizards',
+    'nazca |',
+    '| education',
+    '| and span',
+    'wont |',
+    'bearded |',
+    'crested |',
+    'ginger |',
+    '| lizard',
+    'oilseed |',
+    'des |',
+    'ginger |',
+    '| toads',
+    'les |',
+    'sans |',
+    'willow |',
+    'birch |',
+    'great |',
+    '| toad',
+    'marsh |',
+    'root |',
+    '| linked',
+    '| organs',
+    '| fins',
+    'blue |',
+    'coal |',
+    'du |',
+    'en |',
+    'le |',
+    'root |',
+    '| cells',
+    '| organ',
+    'un |',
+    '| fin',
+    '| ends',
+    '| cell',
+    '| end'
+  ];
+  out_ text := coalesce(words, '');
+  i integer;
+begin
+  for i in 1 .. array_length(phrases, 1) loop
+    if strpos(out_, phrases[i]) > 0 then
+      out_ := regexp_replace(out_, '(^| )' || phrases[i] || '(?= |$)', '\1' || masks[i], 'g');
+    end if;
+  end loop;
+  return out_;
+end $$;
 -- END allow
 
 -- The words, then each run of two or more single letters joined ("s h i t" -> "shit"), each part between '|' so that
@@ -1212,6 +1369,8 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('kys', 'self_harm'),
   ('self harm', 'self_harm'),
   ('selfharm', 'self_harm'),
+  ('cut myself', 'self_harm'),
+  ('cutting myself', 'self_harm'),
   ('hang yourself', 'self_harm'),
   ('hang myself', 'self_harm'),
   ('slit wrists', 'self_harm'),
@@ -1224,6 +1383,7 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('matate', 'self_harm'),
   ('quiero morir', 'self_harm'),
   ('me quiero morir', 'self_harm'),
+  ('cortarme', 'self_harm'),
   ('suicider', 'self_harm'),
   ('se suicider', 'self_harm'),
   ('je veux mourir', 'self_harm'),
