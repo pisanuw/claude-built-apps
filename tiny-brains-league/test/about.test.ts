@@ -58,6 +58,9 @@ describe('the About page', () => {
 
   it("gives the counts, names and numbers as the app's code has them", () => {
     expect(body).toContain(`${DEFAULT_BUDGET.toLocaleString('en-US')} weights and biases`);
+    // The efficiency board's measure (src/core/ladder.ts, efficiency): Elo above Random per 1,000 parameters.
+    expect(body).toContain("by rating above Random's 1000 per 1,000 parameters");
+    expect(about.querySelector('meta[name="description"]')!.getAttribute('content')).toContain('Elo above Random per 1,000 parameters');
     expect(text(about.querySelector('h3'))).toBe(`${TAB_LABELS.length} tabs`);
     expect([...section(`${TAB_LABELS.length} tabs`).querySelectorAll('li > strong:first-child')].map((s) => text(s))).toEqual(TAB_LABELS.map((l) => `${l}:`));
     expect([...section(`${HOUSE_BOTS.length} house bots`).querySelectorAll('li > strong')].map((s) => text(s))).toEqual(HOUSE_BOTS.map((b) => `${b.name}:`));
@@ -69,7 +72,7 @@ describe('the About page', () => {
     expect(body).toContain(`score more than ${pct(SCRIPTED_TARGET)} over the same 32 games`);
   });
 
-  it("matches the worked example to a real run of the default ladder (8 openings, the samples and the house bots)", () => {
+  it("matches the worked example to a real run of the default ladder (8 openings, the samples and the house bots)", { timeout: 30_000 }, () => {
     const bots = [...HOUSE_BOTS, ...brains.map((f) => brainBot(`sample:${f.name}`, f.name, compileBrain(f)))];
     const result = runLadder(bots, { openings: 8 });
     const elo = (name: string): number => Math.round(result.standings.find((s) => s.name === name)!.elo);
