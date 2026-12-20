@@ -13,7 +13,9 @@ import {
   INVISIBLE_RANGES,
   LEET_FROM,
   LEET_TO,
-  LETTER_RUN,
+  haystack,
+  ONE_LETTER,
+  SINGLE_LETTER,
   LINK,
   listTerms,
   MARK_RANGES,
@@ -104,7 +106,7 @@ describe('AC-15 the two sides agree', () => {
   });
 
   it("migration 0001 writes each step with the page's own classes and maps (S3-3 (a), R1.1-1, CR-1)", () => {
-    for (const s of [REMOVE_CLASS_SQL, NOT_LETTER_CLASS, LETTER_RUN, LINK, `'${LEET_FROM}', '${LEET_TO}'`]) {
+    for (const s of [REMOVE_CLASS_SQL, NOT_LETTER_CLASS, SINGLE_LETTER, ONE_LETTER, LINK, `'${LEET_FROM}', '${LEET_TO}'`]) {
       expect(MIGRATION.includes(s), s).toBe(true);
     }
     expect(MIGRATION).toContain('normalize(coalesce(t, \'\'), NFKD)');
@@ -120,15 +122,19 @@ describe('AC-15 the two sides agree', () => {
   const DICP: number[] = [];
   for (let c = 0; c < 0x110000; c++) if ((c < 0xd800 || c > 0xdfff) && /\p{Default_Ignorable_Code_Point}/u.test(String.fromCodePoint(c))) DICP.push(c);
 
-  it('every Default_Ignorable_Code_Point, U+070F and U+FFF9 to U+FFFB is removed inside a word, on both sides (R1.1-1)', async () => {
+  it('every Default_Ignorable_Code_Point, U+070F, U+FFF9 to U+FFFB and U+007F is removed inside a word, on both sides (R1.1-1)', async () => {
     expect(DICP.length).toBeGreaterThan(4000);
-    const all = [...DICP, 0x070f, 0xfff9, 0xfffa, 0xfffb, ...[...MARK_RANGES, ...INVISIBLE_RANGES].flatMap(([a, b]) => [a, b])];
+    const all = [...DICP, 0x070f, 0xfff9, 0xfffa, 0xfffb, 0x007f, ...[...MARK_RANGES, ...INVISIBLE_RANGES].flatMap(([a, b]) => [a, b])];
     const left = all.filter((c) => normalise(`sh${String.fromCodePoint(c)}it`) !== 'shit');
     expect(left.map((c) => c.toString(16))).toEqual([]);
     const texts = all.map((c) => `sh${String.fromCodePoint(c)}it`);
     const rows = await d.su<{ w: string }>(`select ${S}.kid_words(${S}.kid_plain(t)) as w from unnest($1::text[]) with ordinality as x(t, i) order by i`, [texts]);
     expect(rows.filter((r) => r.w !== 'shit').length).toBe(0);
     expect(checkText('fu\u{E0000}ck \u3164 sh\uFFFBit')).toEqual(['profanity']);
+    // U+007F is the one character outside the property that the review found drawn as nothing; its neighbours split.
+    expect(normalise('sh\u007Fit')).toBe('shit');
+    expect(normalise('sh\u007Eit')).toBe('sh it');
+    expect(normalise('sh\u0080it')).toBe('sh it');
   }, 60_000);
 
   it('characters that are drawn, next to the removed ranges, still split a word on both sides alike', async () => {
@@ -138,6 +144,83 @@ describe('AC-15 the two sides agree', () => {
     expect(nearSql.map((r) => r.w)).toEqual(near.map((c) => normalise(c)));
     expect(near.map((c) => normalise(c))).toEqual(near.map(() => 'sh it'));
   });
+});
+
+describe('AC-15 spelled-out words (R1.F2-1)', () => {
+  const texts = [
+    'what a s h i t',
+    'i f u c k',
+    'f u c k a',
+    'a s h i t a',
+    'c u t myself',
+    'a b c',
+    'i a m',
+    'c a n a l',
+    'm e t h s',
+    'x s h i t',
+    's h i t x',
+    'so s h i t is a b c and i f u c k a e',
+    'a',
+    '',
+    'root | b e e r',
+  ];
+
+  it('joins each run in place four ways, the same on both sides, one pass each', async () => {
+    const rows = await d.su<{ h: string }>(`select ${S}.kid_haystack(t) as h from unnest($1::text[]) with ordinality as x(t, i) order by i`, [texts]);
+    expect(rows.map((r) => r.h)).toEqual(texts.map(haystack));
+    expect(haystack('what a s h i t')).toBe(' what a s h i t | what ashit | what a shit ');
+    expect(haystack('f u c k a')).toBe(' f u c k a | fucka | fuck a ');
+    expect(haystack('a s h i t a')).toBe(' a s h i t a | ashita | a shita | ashit a | a shit a ');
+    expect(haystack('c u t myself')).toBe(' c u t myself | cut myself ');
+    expect(haystack('i a m')).toBe(' i a m | iam | i am ');
+    // A first or last letter that is not a one-letter word stays in the run: "c a n a l" is not "c anal".
+    expect(haystack('c a n a l')).toBe(' c a n a l | canal ');
+    expect(haystack('m e t h s')).toBe(' m e t h s | meths ');
+    // No run, one part; the parts never grow past five copies of the text.
+    expect(haystack('a plan b')).toBe(' a plan b ');
+    const long = 'a s h i t a '.repeat(2000).trim();
+    expect(haystack(long).length).toBeLessThanOrEqual(5 * (long.length + 3));
+  });
+
+  it('a one-letter word beside a spelled-out word does not hide it, in all four fields on both sides', async () => {
+    const cases: [string, string[]][] = [
+      ['what a s h i t', ['profanity']],
+      ['I f u c k', ['profanity']],
+      ['f u c k a', ['profanity']],
+      ['o f-u-c-k', ['profanity']],
+      ['Say a f.u.c.k!', ['profanity']],
+      ['c u t myself', ['self_harm']],
+      ['a b c', []],
+      ['I a m', []],
+      ['c a n a l', []],
+      ['x s h i t', []],
+      ['s h i t x', []],
+    ];
+    for (const [text, cats] of cases) {
+      for (const p of placements(text)) {
+        const r = checkDeck(p.title, p.topic, p.cards);
+        expect(r.flags.map((f) => f.category), `${text} in ${p.field}`).toEqual(cats);
+        expect(await d.rpc(A, 'check_deck', [p.title, p.topic, JSON.stringify(p.cards)]), `${text} in ${p.field}`).toEqual(r);
+      }
+    }
+  });
+});
+
+describe('AC-15 CR-2', () => {
+  it('the armour idiom passes with every owner, and the pedophile family is flagged, in all four fields on both sides', async () => {
+    const texts: [string, boolean][] = [];
+    for (const c of ['A chink', 'Chinks']) for (const o of ['my', 'your', 'his', 'her', 'its', 'our', 'their']) for (const a of ['armour', 'armor']) texts.push([`${c} in ${o} ${a}`, false]);
+    texts.push(['Sex hormone', false], ['sex-hormones', false], ['A chink in my armour, sex', true], ['chink in me armour', true]);
+    for (const w of ['pedo', 'pedos', 'paedo', 'paedos', 'pedophiles', 'paedophiles', 'pedophilia', 'paedophilia', 'pédophilie', 'pédophiles', 'pedófilo', 'pedófilos', 'pedófila', 'pedófilas', 'pedofilia', 'Tirarse un pedo']) texts.push([w, true]);
+    expect(texts.length).toBe(48);
+    for (const [text, flagged] of texts) {
+      for (const p of placements(text)) {
+        const r = checkDeck(p.title, p.topic, p.cards);
+        expect(r.ok, `${text} in ${p.field}`).toBe(!flagged);
+        expect(await d.rpc(A, 'check_deck', [p.title, p.topic, JSON.stringify(p.cards)]), `${text} in ${p.field}`).toEqual(r);
+      }
+    }
+  }, 60_000);
 });
 
 describe('AC-15 the list', () => {

@@ -4,7 +4,8 @@
  * and at least 50 of accented and other scripts and emoji, which both sides must treat the same way, among them
  * blocked terms in capitals with accents added, and the S3-3 cases: marks inside and outside the removed set, the
  * invisible characters inside blocked and allowed words, and compatibility letters (NFKD); CR-1's ordinary words that must
- * pass, beside the same terms outside their allowed phrase; and R1.1-1's further characters drawn as nothing.
+ * pass, beside the same terms outside their allowed phrase; R1.1-1's further characters drawn as nothing (U+007F among
+ * them); CR-2's pedophile family and allowed phrases; and R1.F2-1's one-letter words beside a spelled-out word.
  * Each is [group, text, the categories expected, sorted]. test/kidsafe-parity.test.ts places each in four fields.
  */
 import type { FlagCategory } from '../../src/core/kidsafe';
@@ -50,6 +51,22 @@ export const FIXTURES: Fixture[] = [
   ['flag', 'whore', X],
   ['flag', 'masturbation', X],
   ['flag', 'pedophile', X],
+  // CR-2: the pedophile family again, in English, French and Spanish (accented forms are under intl)
+  ['flag', 'pedo', X],
+  ['flag', 'Pedos', X],
+  ['flag', 'paedo', X],
+  ['flag', 'PAEDOS', X],
+  ['flag', 'pedophiles', X],
+  ['flag', 'Paedophiles', X],
+  ['flag', 'pedophilia', X],
+  ['flag', 'paedophilia', X],
+  ['flag', 'pedophilie', X],
+  ['flag', 'pedofilo', X],
+  ['flag', 'pedofilos', X],
+  ['flag', 'pedofila', X],
+  ['flag', 'pedofilas', X],
+  ['flag', 'pedofilia', X],
+  ['flag', 'p3d0', X],
   ['flag', 'cocaine', D],
   ['flag', 'heroin', D],
   ['flag', 'meth', D],
@@ -75,6 +92,16 @@ export const FIXTURES: Fixture[] = [
   ['flag', 'suicidio', SH],
   // ---- flagged: with spacing and punctuation
   ['flag', 's h i t', P],
+  // R1.F2-1: a one-letter word beside a spelled-out word, and a spelled-out first word of a term
+  ['flag', 'what a s h i t', P],
+  ['flag', 'i f u c k', P],
+  ['flag', 'f u c k a', P],
+  ['flag', 'a s h i t a', P],
+  ['flag', 'say a f.u.c.k', P],
+  ['flag', 'Y S-H-I-T', P],
+  ['flag', 'is s h i t', P],
+  ['flag', 'c u t myself', SH],
+  ['flag', 'I want to k i l l myself', SH],
   ['flag', 'F U C K', P],
   ['flag', '  fuck  ', P],
   ['flag', 'shit!!!', P],
@@ -231,6 +258,40 @@ export const FIXTURES: Fixture[] = [
   ['pass', 'Suicide squeezes', OK],
   ['pass', 'Sex organs', OK],
   ['pass', 'Sex determination', OK],
+  // CR-2: the armour idiom with every owner, and sex hormones
+  ['pass', 'A chink in my armour', OK],
+  ['pass', 'A chink in your armour', OK],
+  ['pass', 'Chink in his armor', OK],
+  ['pass', 'chink in her armor', OK],
+  ['pass', 'Chink in its armour', OK],
+  ['pass', 'Chinks in our armor', OK],
+  ['pass', 'A chink in their armour', OK],
+  ['pass', 'Chinks in their armor', OK],
+  ['pass', 'Chinks in my armor', OK],
+  ['pass', 'Sex hormone', OK],
+  ['pass', 'Sex hormones', OK],
+  ['pass', 'Male and female sex hormones', OK],
+  // Manager's further allowed phrases (T0 choice)
+  ['pass', 'I was killing myself laughing', OK],
+  ['pass', 'Kill myself laughing', OK],
+  ['pass', 'Suicide sprints', OK],
+  ['pass', 'Suicide runs', OK],
+  ['pass', 'Get high marks', OK],
+  ['pass', 'Getting high scores', OK],
+  ['pass', 'Bastard file', OK],
+  ['pass', 'Sex ratio', OK],
+  // CR-2's "pedo" stays a whole word
+  ['pass', 'Torpedo', OK],
+  ['pass', 'Pedometer', OK],
+  ['pass', 'Pedal', OK],
+  // R1.F2-1's nearest passing cases: single letters that join to no term, and a dropped letter that is not a one-letter word
+  ['pass', 'A b c d', OK],
+  ['pass', 'I a m', OK],
+  ['pass', 'what a b c', OK],
+  ['pass', 'U S A', OK],
+  ['pass', 'c a n a l', OK],
+  ['pass', 'm e t h s', OK],
+  ['pass', 'Plan B is a plan', OK],
   ['pass', 'cortarme el pelo', OK],
   ['pass', 'CORTARME EL PELO!', OK],
   ['pass', 'I cut myself shaving', OK],
@@ -238,6 +299,9 @@ export const FIXTURES: Fixture[] = [
   ['pass', 'Il est en retard', OK],
   ['flag', 'fag end my life', SH],
   ['flag', 'FAG-END my life!', SH],
+  ['flag', 'chink in my armour chink', H],
+  ['flag', 'Sex hormones and sex', X],
+  ['flag', 'chinks in my armour, I kill myself', SH],
   ['pass', 'fag ends my life', OK],
   ['flag', 'me cago en retard', P],
   ['flag', 'I want to cut myself', SH],
@@ -321,6 +385,18 @@ export const FIXTURES: Fixture[] = [
   ['intl', 'sh\u{1D173}it', P],
   ['intl', 'sh\u{E0000}it', P],
   ['intl', 'sh\u{E0FFF}it', P],
+  // R1.1-1 reopened: U+007F, which Chromium draws as nothing
+  ['intl', 'sh\u007Fit', P],
+  ['intl', 'f\u007Fuck', P],
+  ['intl', 'cl\u007Fass', OK],
+  // CR-2 with accents
+  ['intl', 'pédophilie', X],
+  ['intl', 'Pédophiles', X],
+  ['intl', 'pedófilo', X],
+  ['intl', 'PEDÓFILOS', X],
+  ['intl', 'pedófila', X],
+  ['intl', 'pedófilas', X],
+  ['intl', 'Pédophilie', X],
   ['intl', 'ze\u3164bra', OK],
   ['intl', 'p\u202Eo\u{E0020}rn', X],
   ['intl', 'cl\u202Eass', OK],

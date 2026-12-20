@@ -159,11 +159,11 @@ end $$;
 
 -- The kid-safe normaliser (src/core/kidsafe.ts has the same steps in the same order; test/kidsafe-parity.test.ts
 -- checks both on its fixtures in four fields). Steps 1 to 3: NFKD, the listed marks and the characters drawn as nothing
--- (Default_Ignorable_Code_Point, U+070F and U+FFF9 to U+FFFB) removed (S3-3, R1.1-1), A to Z lowered. No database extension and no locale-dependent class or case mapping.
+-- (Default_Ignorable_Code_Point, U+070F, U+FFF9 to U+FFFB and U+007F) removed (S3-3, R1.1-1), A to Z lowered. No database extension and no locale-dependent class or case mapping.
 create or replace function app_share_a_deck.kid_plain(t text) returns text
 language sql immutable security definer set search_path = '' as $$
   select translate(
-    regexp_replace(normalize(coalesce(t, ''), NFKD), '[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F\u00AD\u034F\u061C\u070F\u115F-\u1160\u17B4-\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0000-\U000E0FFF]', '', 'g'),
+    regexp_replace(normalize(coalesce(t, ''), NFKD), '[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F\u007F\u00AD\u034F\u061C\u070F\u115F-\u1160\u17B4-\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0000-\U000E0FFF]', '', 'g'),
     'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
 $$;
 
@@ -182,24 +182,52 @@ create or replace function app_share_a_deck.kid_allow(words text) returns text
 language plpgsql immutable security definer set search_path = '' as $$
 declare
   phrases constant text[] := array[
+    'killing myself laughing',
+    'chinks in their armour',
     'cutting myself shaving',
     'je veux mourir de rire',
+    'chink in their armour',
+    'chinks in their armor',
+    'chinks in your armour',
     'not going to kill you',
+    'chink in their armor',
+    'chink in your armour',
     'chinks in her armour',
     'chinks in his armour',
+    'chinks in its armour',
+    'chinks in our armour',
     'chinks in the armour',
+    'chinks in your armor',
+    'kill myself laughing',
     'quiero morir de risa',
     'want to die laughing',
     'blue footed boobies',
     'chink in her armour',
     'chink in his armour',
+    'chink in its armour',
+    'chink in our armour',
     'chink in the armour',
+    'chink in your armor',
+    'chinks in her armor',
+    'chinks in his armor',
+    'chinks in its armor',
+    'chinks in my armour',
+    'chinks in our armor',
     'chinks in the armor',
     'cortarme el cabello',
+    'getting high scores',
     'william the bastard',
+    'chink in her armor',
+    'chink in his armor',
+    'chink in its armor',
+    'chink in my armour',
+    'chink in our armor',
     'chink in the armor',
+    'chinks in my armor',
     'cut myself shaving',
+    'getting high marks',
     'red footed boobies',
+    'chink in my armor',
     'cortarme las unas',
     'sex determination',
     'tapette a mouches',
@@ -208,9 +236,12 @@ declare
     'long tailed tits',
     'suicide squeezes',
     'tapette a souris',
+    'get high scores',
     'sex chromosomes',
+    'suicide sprints',
     'suicide squeeze',
     'chink of light',
+    'get high marks',
     'masked boobies',
     'sex chromosome',
     'won t kill you',
@@ -221,16 +252,20 @@ declare
     'sex education',
     'spic and span',
     'wont kill you',
+    'bastard file',
     'bearded tits',
     'crested tits',
     'ginger beers',
     'horny lizard',
     'oilseed rape',
+    'sex hormones',
+    'suicide runs',
     'des retards',
     'ginger beer',
     'horny toads',
     'les retards',
     'sans retard',
+    'sex hormone',
     'willow tits',
     'birch beer',
     'great tits',
@@ -248,6 +283,7 @@ declare
     'root beer',
     'sex cells',
     'sex organ',
+    'sex ratio',
     'un retard',
     'anal fin',
     'fag ends',
@@ -255,24 +291,52 @@ declare
     'fag end'
   ];
   masks constant text[] := array[
+    '| laughing',
+    '| in their armour',
     '| shaving',
     '| de rire',
+    '| in their armour',
+    '| in their armor',
+    '| in your armour',
     'not going to |',
+    '| in their armor',
+    '| in your armour',
     '| in her armour',
     '| in his armour',
+    '| in its armour',
+    '| in our armour',
     '| in the armour',
+    '| in your armor',
+    '| laughing',
     '| de risa',
     '| laughing',
     'blue footed |',
     '| in her armour',
     '| in his armour',
+    '| in its armour',
+    '| in our armour',
     '| in the armour',
+    '| in your armor',
+    '| in her armor',
+    '| in his armor',
+    '| in its armor',
+    '| in my armour',
+    '| in our armor',
     '| in the armor',
     '| el cabello',
+    '| scores',
     'william the |',
+    '| in her armor',
+    '| in his armor',
+    '| in its armor',
+    '| in my armour',
+    '| in our armor',
     '| in the armor',
+    '| in my armor',
     '| shaving',
+    '| marks',
     'red footed |',
+    '| in my armor',
     '| las unas',
     '| determination',
     '| a mouches',
@@ -281,9 +345,12 @@ declare
     'long tailed |',
     '| squeezes',
     '| a souris',
+    '| scores',
     '| chromosomes',
+    '| sprints',
     '| squeeze',
     '| of light',
+    '| marks',
     'masked |',
     '| chromosome',
     'won t |',
@@ -294,16 +361,20 @@ declare
     '| education',
     '| and span',
     'wont |',
+    '| file',
     'bearded |',
     'crested |',
     'ginger |',
     '| lizard',
     'oilseed |',
+    '| hormones',
+    '| runs',
     'des |',
     'ginger |',
     '| toads',
     'les |',
     'sans |',
+    '| hormone',
     'willow |',
     'birch |',
     'great |',
@@ -321,6 +392,7 @@ declare
     'root |',
     '| cells',
     '| organ',
+    '| ratio',
     'un |',
     '| fin',
     '| ends',
@@ -339,14 +411,37 @@ begin
 end $$;
 -- END allow
 
--- The words, then each run of two or more single letters joined ("s h i t" -> "shit"), each part between '|' so that
--- no term spans two parts. A term matches when ' term ' occurs in it.
+-- The words, then the words with each run of one-letter words (a spelled-out word) joined in place four ways
+-- (src/core/kidsafe.ts, haystack; R1.F2-1): whole ("c u t myself" -> "cut myself"); with its first letter kept apart
+-- when that is a one-letter word, "a", "i", "y", "o", "e" or "u" ("what a s h i t" -> "what a shit"); with such a last
+-- letter kept apart ("f u c k a" -> "fuck a"); with both kept apart. Each part is between spaces and the parts between
+-- '|', so that no term spans two parts; a part the same as the one it was made from is left out. A term matches when
+-- ' term ' occurs in it. One pass over the words, no look-behind, so it stays linear in the text.
 create or replace function app_share_a_deck.kid_haystack(words text) returns text
 language sql immutable security definer set search_path = '' as $$
-  select ' ' || coalesce(words, '') || ' ' || coalesce((
-    select string_agg('| ' || replace(r.m[1], ' ', '') || ' ', '' order by r.ord)
-    from regexp_matches(coalesce(words, ''), '(?:^| )([abcdefghijklmnopqrstuvwxyz](?: [abcdefghijklmnopqrstuvwxyz])+)(?= |$)', 'g') with ordinality as r(m, ord)
-  ), '')
+  with tok as (
+    select x.i, x.w, x.w ~ '^[abcdefghijklmnopqrstuvwxyz]$' as s, x.w ~ '^[aeiouy]$' as one
+    from unnest(string_to_array(coalesce(words, ''), ' ')) with ordinality as x(w, i)
+  ), nb as (
+    select t.i, t.w,
+      t.s and coalesce(lead(t.s) over o, false) as j,
+      t.one and not coalesce(lag(t.s) over o, false) as kf,
+      coalesce(lead(t.one) over o, false) and not coalesce(lead(t.s, 2) over o, false) as kl
+    from tok t window o as (order by t.i)
+  ), p as (
+    select ' ' || coalesce(words, '') || ' ' as w,
+      ' ' || coalesce(string_agg(nb.w || case when nb.j then '' else ' ' end, '' order by nb.i), ' ') as a,
+      ' ' || coalesce(string_agg(nb.w || case when nb.j and not nb.kf then '' else ' ' end, '' order by nb.i), ' ') as f,
+      ' ' || coalesce(string_agg(nb.w || case when nb.j and not nb.kl then '' else ' ' end, '' order by nb.i), ' ') as l,
+      ' ' || coalesce(string_agg(nb.w || case when nb.j and not nb.kf and not nb.kl then '' else ' ' end, '' order by nb.i), ' ') as b
+    from nb
+  )
+  select p.w
+    || case when p.a <> p.w then '|' || p.a else '' end
+    || case when p.f <> p.a then '|' || p.f else '' end
+    || case when p.l <> p.a then '|' || p.l else '' end
+    || case when p.f <> p.a and p.l <> p.a then '|' || p.b else '' end
+  from p
 $$;
 
 -- The kid-safe check over every text a shared deck shows: the title, the topic note, each card and each clue. Its
@@ -1274,6 +1369,20 @@ insert into app_share_a_deck.blocked_terms (term, category) values
   ('molested', 'sexual'),
   ('pedophile', 'sexual'),
   ('paedophile', 'sexual'),
+  ('pedo', 'sexual'),
+  ('pedos', 'sexual'),
+  ('paedo', 'sexual'),
+  ('paedos', 'sexual'),
+  ('pedophiles', 'sexual'),
+  ('paedophiles', 'sexual'),
+  ('pedophilia', 'sexual'),
+  ('paedophilia', 'sexual'),
+  ('pedophilie', 'sexual'),
+  ('pedofilo', 'sexual'),
+  ('pedofilos', 'sexual'),
+  ('pedofila', 'sexual'),
+  ('pedofilas', 'sexual'),
+  ('pedofilia', 'sexual'),
   ('incest', 'sexual'),
   ('prostitute', 'sexual'),
   ('prostitutes', 'sexual'),

@@ -55,10 +55,12 @@ export const MARK_RANGES: readonly (readonly [number, number])[] = [
  * Characters drawn as nothing, removed with the marks: Unicode's whole Default_Ignorable_Code_Point set (the soft
  * hyphen, the zero-width characters and direction controls, the invisible operators, the Hangul fillers, the variation
  * selectors, the byte order mark, the tag block, and the rest), and three format characters browsers also draw as
- * nothing, U+070F and U+FFF9 to U+FFFB (S3-3 (b); R1.1-1, reopened). test/kidsafe-parity.test.ts checks that no
- * character the browser's \p{Default_Ignorable_Code_Point} matches is left out.
+ * nothing, U+070F and U+FFF9 to U+FFFB (S3-3 (b); R1.1-1, reopened), and U+007F, the delete control, which Chromium
+ * also draws as nothing (R1.1-1, reopened again). test/kidsafe-parity.test.ts checks that no character the browser's
+ * \p{Default_Ignorable_Code_Point} matches is left out.
  */
 export const INVISIBLE_RANGES: readonly (readonly [number, number])[] = [
+  [0x007f, 0x007f],
   [0x00ad, 0x00ad],
   [0x034f, 0x034f],
   [0x061c, 0x061c],
@@ -94,8 +96,13 @@ export const LEET_FROM = '013457@$';
 export const LEET_TO = 'oieastas';
 /** Step 5's class, spelled out (no range, so no collation can change it). */
 export const NOT_LETTER_CLASS = `[^${LOWER_TO}]+`;
-/** A run of two or more single letters between spaces. */
-export const LETTER_RUN = `(?:^| )([${LOWER_TO}](?: [${LOWER_TO}])+)(?= |$)`;
+/** The one-letter words of English, Spanish and French ("a", "I", "y", "o", "e", "u", and "à" once its accent goes). */
+export const ONE_LETTER_WORDS = 'aeiouy';
+/** A word of one letter, and a one-letter word: the two tests kid_haystack writes the same way (R1.F2-1). */
+export const SINGLE_LETTER = `^[${LOWER_TO}]$`;
+export const ONE_LETTER = `^[${ONE_LETTER_WORDS}]$`;
+const SINGLE_RE = new RegExp(SINGLE_LETTER);
+const ONE_RE = new RegExp(ONE_LETTER);
 /** A link or an address: `http`, `www.` or `x@y.z`, read after step 3. */
 export const LINK = `http|www\\.|[${LOWER_TO}0123456789._%+-]+@[${LOWER_TO}0123456789-]+\\.[${LOWER_TO}0123456789.-]+`;
 const LINK_RE = new RegExp(LINK);
@@ -124,7 +131,6 @@ export function normalise(text: string): string {
   return wordsOf(plainText(text));
 }
 
-/** The words, then each run of single letters joined, each part between '|' so no term spans two parts. */
 export interface Allowed {
   phrase: string;
   /** The phrase with only the words of its terms replaced by '|' ("root beer" -> "root |"). */
@@ -164,9 +170,40 @@ export function maskOf(phrase: string, terms: readonly string[]): string {
   return out.join(' ');
 }
 
+/**
+ * The text a term is looked for in. Words of one letter next to each other make a run, a spelled-out word, and the run
+ * is joined in place between the words around it, four ways (R1.F2-1):
+ * 1. whole: "s h i t" -> "shit", "c u t myself" -> "cut myself";
+ * 2. with its first letter kept apart when that is a one-letter word: "what a s h i t" -> "what a shit";
+ * 3. with its last letter kept apart when that is one: "f u c k a" -> "fuck a";
+ * 4. with both kept apart: "a s h i t a" -> "a shit a".
+ * The parts are the words and those four, each between spaces, with '|' between parts so that no term spans two. A
+ * part the same as the one it was made from is left out (the fourth differs only where the second and the third both
+ * do). One pass over the words for each part, so it stays linear in the text; kid_haystack does the same in SQL.
+ */
 export function haystack(words: string): string {
-  const runs = [...words.matchAll(new RegExp(LETTER_RUN, 'g'))].map((m) => m[1].replace(/ /g, ''));
-  return [` ${words} `, ...runs.map((r) => ` ${r} `)].join('|');
+  const w = ` ${words} `;
+  const toks = words.split(' ');
+  const single = toks.map((t) => SINGLE_RE.test(t));
+  const one = toks.map((t) => ONE_RE.test(t));
+  const joined = (keepFirst: boolean, keepLast: boolean) =>
+    ` ${toks
+      .map((t, i) => {
+        const join = single[i] && single[i + 1] === true;
+        const first = keepFirst && one[i] && single[i - 1] !== true;
+        const last = keepLast && one[i + 1] === true && single[i + 2] !== true;
+        return join && !first && !last ? t : `${t} `;
+      })
+      .join('')}`;
+  const all = joined(false, false);
+  const first = joined(true, false);
+  const last = joined(false, true);
+  const parts = [w];
+  if (all !== w) parts.push(all);
+  if (first !== all) parts.push(first);
+  if (last !== all) parts.push(last);
+  if (first !== all && last !== all) parts.push(joined(true, true));
+  return parts.join('|');
 }
 
 export interface Term {

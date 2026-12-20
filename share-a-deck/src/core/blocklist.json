@@ -212,6 +212,20 @@
       "molested",
       "pedophile",
       "paedophile",
+      "pedo",
+      "pedos",
+      "paedo",
+      "paedos",
+      "pedophiles",
+      "paedophiles",
+      "pedophilia",
+      "paedophilia",
+      "pedophilie",
+      "pedofilo",
+      "pedofilos",
+      "pedofila",
+      "pedofilas",
+      "pedofilia",
       "incest",
       "prostitute",
       "prostitutes",
@@ -639,6 +653,150 @@
     {
       "phrase": "sex determination",
       "mask": "| determination"
+    },
+    {
+      "phrase": "chink in my armour",
+      "mask": "| in my armour"
+    },
+    {
+      "phrase": "chink in my armor",
+      "mask": "| in my armor"
+    },
+    {
+      "phrase": "chink in your armour",
+      "mask": "| in your armour"
+    },
+    {
+      "phrase": "chink in your armor",
+      "mask": "| in your armor"
+    },
+    {
+      "phrase": "chink in his armor",
+      "mask": "| in his armor"
+    },
+    {
+      "phrase": "chink in her armor",
+      "mask": "| in her armor"
+    },
+    {
+      "phrase": "chink in its armour",
+      "mask": "| in its armour"
+    },
+    {
+      "phrase": "chink in its armor",
+      "mask": "| in its armor"
+    },
+    {
+      "phrase": "chink in our armour",
+      "mask": "| in our armour"
+    },
+    {
+      "phrase": "chink in our armor",
+      "mask": "| in our armor"
+    },
+    {
+      "phrase": "chink in their armour",
+      "mask": "| in their armour"
+    },
+    {
+      "phrase": "chink in their armor",
+      "mask": "| in their armor"
+    },
+    {
+      "phrase": "chinks in my armour",
+      "mask": "| in my armour"
+    },
+    {
+      "phrase": "chinks in my armor",
+      "mask": "| in my armor"
+    },
+    {
+      "phrase": "chinks in your armour",
+      "mask": "| in your armour"
+    },
+    {
+      "phrase": "chinks in your armor",
+      "mask": "| in your armor"
+    },
+    {
+      "phrase": "chinks in his armor",
+      "mask": "| in his armor"
+    },
+    {
+      "phrase": "chinks in her armor",
+      "mask": "| in her armor"
+    },
+    {
+      "phrase": "chinks in its armour",
+      "mask": "| in its armour"
+    },
+    {
+      "phrase": "chinks in its armor",
+      "mask": "| in its armor"
+    },
+    {
+      "phrase": "chinks in our armour",
+      "mask": "| in our armour"
+    },
+    {
+      "phrase": "chinks in our armor",
+      "mask": "| in our armor"
+    },
+    {
+      "phrase": "chinks in their armour",
+      "mask": "| in their armour"
+    },
+    {
+      "phrase": "chinks in their armor",
+      "mask": "| in their armor"
+    },
+    {
+      "phrase": "sex hormone",
+      "mask": "| hormone"
+    },
+    {
+      "phrase": "sex hormones",
+      "mask": "| hormones"
+    },
+    {
+      "phrase": "kill myself laughing",
+      "mask": "| laughing"
+    },
+    {
+      "phrase": "killing myself laughing",
+      "mask": "| laughing"
+    },
+    {
+      "phrase": "suicide sprints",
+      "mask": "| sprints"
+    },
+    {
+      "phrase": "suicide runs",
+      "mask": "| runs"
+    },
+    {
+      "phrase": "get high marks",
+      "mask": "| marks"
+    },
+    {
+      "phrase": "get high scores",
+      "mask": "| scores"
+    },
+    {
+      "phrase": "getting high marks",
+      "mask": "| marks"
+    },
+    {
+      "phrase": "getting high scores",
+      "mask": "| scores"
+    },
+    {
+      "phrase": "bastard file",
+      "mask": "| file"
+    },
+    {
+      "phrase": "sex ratio",
+      "mask": "| ratio"
     }
   ]
 }
