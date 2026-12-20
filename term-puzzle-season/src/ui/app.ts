@@ -32,6 +32,7 @@ import { showShared } from './board';
 import type { Ctx } from './context';
 import { h, paragraphs } from './dom';
 import { topUp } from './inputs';
+import { introSections } from './intro';
 import { plainStatement, policyBlock } from './parts';
 import { showSeason } from './season';
 import { clearPending, forgetPreviews, showSetup } from './setup';
@@ -308,11 +309,12 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   function showSignedOut(code: string | null): void {
     const input = h('input', { id: 'pending-code', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'pending-hint', value: code ?? store.get() ?? '' });
     input.addEventListener('input', () => (input.value.trim() ? store.set(input.value.trim()) : store.clear()));
-    show(
-      h('p', { class: 'promise' }, TEXT.promise),
-      h('p', { class: 'lead' }, TEXT.signedOut),
-      h('section', { 'aria-labelledby': 'join-heading' }, h('h2', { id: 'join-heading' }, 'Join a group'), h('label', { for: 'pending-code' }, 'Join code'), input, h('p', { id: 'pending-hint', class: 'hint' }, TEXT.codeKept)),
-    );
+    const join = h('section', { 'aria-labelledby': 'join-heading' }, h('h2', { id: 'join-heading' }, 'Join a group'), h('label', { for: 'pending-code' }, 'Join code'), input, h('p', { id: 'pending-hint', class: 'hint' }, TEXT.codeKept));
+    // The introduction for a new visitor (D-124). A visitor who came with a code (an invite link, or one typed before
+    // Google's round trip) sees the join box first; anyone else reads the introduction first and finds the box after it.
+    const intro = introSections();
+    const first = input.value.trim() ? [join, ...intro] : [...intro, join];
+    show(h('p', { class: 'promise' }, TEXT.promise), h('p', { class: 'lead' }, TEXT.signedOut), ...first);
   }
 
   // ---- home ------------------------------------------------------------------------------------------------------

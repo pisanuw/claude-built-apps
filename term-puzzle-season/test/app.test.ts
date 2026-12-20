@@ -212,6 +212,40 @@ describe('AC-1: the sign-in controls at the right of the top bar', () => {
   });
 });
 
+describe('D-124: the introduction on the signed-out home', () => {
+  const intro = () => document.querySelector('section[aria-labelledby="intro-for"]');
+  const order = () => [...document.querySelectorAll('main > section')].map((s) => s.getAttribute('aria-labelledby'));
+
+  it('signed out with no code: the sentence, then the introduction, then the join box; the headings go h1, h2, h3 in order', () => {
+    mount(null);
+    expect(text()).toContain(TEXT.signedOut);
+    expect(order()).toEqual(['intro-for', 'intro-steps', 'intro-library', 'intro-own', 'intro-good', 'intro-limits', 'join-heading']);
+    const levels = [...document.querySelectorAll('h1, h2, h3')].map((x) => Number(x.tagName[1]));
+    expect(levels[0]).toBe(1);
+    for (let i = 1; i < levels.length; i++) expect(levels[i]).toBeLessThanOrEqual(levels[i - 1] + 1);
+    expect(document.querySelectorAll('main').length).toBe(1);
+  });
+
+  it('signed out with a code from an invite link: the join box first, the introduction after it', () => {
+    history.replaceState(null, '', '/#/join/abcd-2345');
+    mount(null);
+    expect(order()[0]).toBe('join-heading');
+    expect(order().slice(1)).toEqual(['intro-for', 'intro-steps', 'intro-library', 'intro-own', 'intro-good', 'intro-limits']);
+  });
+
+  it('signed in: not shown; A signs out and it is back, with nothing of A\'s groups', async () => {
+    const a = newPerson();
+    await addUser(a);
+    const h = mount(a);
+    await until(() => !!byId('make-name'), 'the signed-in home');
+    expect(intro()).toBeNull();
+    const { code } = await makeGroupInPage(h, 'Intro club');
+    h.setPerson(null);
+    expect(intro()).not.toBeNull();
+    for (const secret of [code, 'Intro club']) expect(document.body.innerHTML).not.toContain(secret);
+  });
+});
+
 describe('AC-16: the five states and their words', () => {
   it('signed out: the sentence and the join code box; a code from an invite link is kept for after the sign-in', async () => {
     history.replaceState(null, '', '/#/join/abcd-2345');

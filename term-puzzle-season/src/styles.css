@@ -224,3 +224,9 @@ main input[type="file"] { font: inherit; max-width: 100%; min-height: 44px; marg
 main p > a, main h4 > a, main li > a, .page-links a { display: inline-flex; align-items: center; min-height: 44px; }
 .page-links { margin: 1rem 0 0; padding: 0 0.25rem; }
 ul.privacy { padding-left: 1.25rem; margin: 0.25rem 0; }
+
+/* The signed-out home's introduction for a new visitor (D-124): the library's puzzles one to a line, what each
+   practises in the muted colour. */
+section.intro ul, section.intro ol { padding-left: 1.25rem; margin: 0.25rem 0; }
+section.intro p { margin: 0.25rem 0 0.5rem; }
+.practises { color: var(--muted); }

@@ -328,6 +328,8 @@ test('AC-50: the privacy page, signed out, from the link below every page', asyn
   await page.goto('/');
   await page.locator('nav.page-links').getByRole('link', { name: 'Privacy', exact: true }).click();
   await expect(page).toHaveURL(/#\/privacy$/);
+  // The signed-out home it came from has several h2s (D-124), so wait for the privacy page before reading its one h2.
+  await expect(page.locator('#privacy-what-is-kept')).toBeVisible();
   await expect(page.locator('main h2')).toHaveText('Privacy');
   await expect(page.locator('main h3')).toHaveText(['What is kept', 'Who sees what', 'Who it is for', 'How long it is kept', 'Export and delete']);
   await expect(page.locator('main')).toContainText('Players are 13 or older');

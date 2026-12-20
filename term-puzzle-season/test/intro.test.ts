@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+/**
+ * The signed-out home's introduction for a new visitor (owner, 20 December 2026; D-124): its sections and headings in
+ * order, the library's count, levels, puzzles and what each practises read from the registry, the numbers from
+ * limits.json, the honest limits, no control or link in it (AC-52's keyboard path), none of AC-57's words, and the
+ * helpers. The page around it (the order beside the join box, not shown signed in) is in test/app.test.ts.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import limits from '../src/core/limits.json' with { type: 'json' };
+import { INTRO } from '../src/core/messages';
+import { LIBRARY, type LibraryPuzzle } from '../src/engine';
+import { countWord, introSections, listWords } from '../src/ui/intro';
+
+const draw = (library?: readonly LibraryPuzzle[]) => {
+  const root = document.createElement('main');
+  root.append(...introSections(library));
+  document.body.replaceChildren(root);
+  return root;
+};
+const words = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ');
+
+afterEach(() => document.body.replaceChildren());
+
+describe('D-124: the introduction', () => {
+  it('has six regions, each named by its h2, and the library has an h3 per level, in order', () => {
+    const root = draw();
+    const sections = [...root.querySelectorAll('section')];
+    expect(sections.map((s) => s.querySelector('h2')?.textContent)).toEqual(['Who it is for', 'How a season works', 'The puzzle library', 'Your own puzzles', 'Good to know', 'What it does not do']);
+    for (const s of sections) expect(document.getElementById(s.getAttribute('aria-labelledby') ?? '')?.tagName).toBe('H2');
+    expect([...root.querySelectorAll('#intro-library ~ h3, section h3')].map((x) => x.textContent)).toEqual(['Level 1: first steps', 'Level 2: building up', 'Level 3: a stretch']);
+  });
+
+  it('says who it is for: organisers by kind, and players 13 or older with a nickname, never their email', () => {
+    const t = words(draw().querySelector('section')!);
+    for (const s of ['CS instructors', 'teaching assistants', 'coding-club advisers', '13 or older', 'nickname, never their email']) expect(t).toContain(s);
+  });
+
+  it('a season in four steps, naming the warm-up, the join code, own inputs and a board by days and streaks, never speed', () => {
+    const steps = [...draw().querySelectorAll('section[aria-labelledby="intro-steps"] ol > li')].map(words);
+    expect(steps).toHaveLength(4);
+    expect(steps.join(' ')).toMatch(/two-week warm-up.*Lantern Row.*join code.*their own input.*streaks, never speed/);
+  });
+
+  it('the library: its count in words, two at each of three levels, every puzzle under its level with its blurb and what it practises', () => {
+    const root = draw();
+    const lib = root.querySelector('section[aria-labelledby="intro-library"]')!;
+    expect(words(lib)).toContain(`${countWord(LIBRARY.length)} original puzzles, two at each of three levels`);
+    expect(LIBRARY).toHaveLength(6);
+    for (const level of [1, 2, 3] as const) {
+      const list = lib.querySelector(`ul[aria-labelledby="intro-level-${level}"]`)!;
+      const mine = LIBRARY.filter((p) => p.level === level);
+      expect(mine).toHaveLength(2);
+      expect([...list.querySelectorAll('li > strong')].map((x) => x.textContent)).toEqual(mine.map((p) => p.title));
+      for (const p of mine) {
+        expect(words(list)).toContain(p.blurb);
+        expect(words(list)).toContain(`Practises ${listWords(p.concepts)}.`);
+      }
+    }
+    expect([...lib.querySelectorAll('li > strong')].map((x) => x.textContent)).toEqual(['Lantern Row', 'Bakery Queue', 'Seed Trays', 'Postcard Swaps', 'Stepping Stones', 'Vault Clock']);
+  });
+
+  it('your own puzzles, and the numbers from limits.json: the pairs, and the retention default and range', () => {
+    const t = words(draw());
+    expect(t).toContain(`a CSV file of up to ${limits.uploadPairsMax} inputs with their answers`);
+    expect(t).toContain(`${limits.retentionDaysDefault} days after the last puzzle closes, or the number of days the organiser picks (${limits.retentionDaysMin} to ${limits.retentionDaysMax})`);
+    expect(t).not.toMatch(/\{\w+\}/);
+  });
+
+  it('the honest limits: AI help it cannot stop, no grading, no email', () => {
+    const t = words(draw().querySelector('section[aria-labelledby="intro-limits"]')!);
+    expect(t).toContain('cannot stop a player asking an AI for help');
+    expect(t).toContain('grades no one');
+    expect(t).toContain('sends no email');
+  });
+
+  it('holds no control and no link, so the keyboard path of the signed-out home is unchanged (AC-52)', () => {
+    expect(draw().querySelectorAll('a, button, input, select, textarea, [tabindex]')).toHaveLength(0);
+  });
+
+  it("none of AC-57's words, whole and in any case, and no star glyph", () => {
+    const t = words(draw());
+    for (const w of ['advent', 'aoc', 'price', 'pay', 'payment', 'waitlist', 'part 1', 'part 2']) expect(t).not.toMatch(new RegExp(`\\b${w}\\b`, 'i'));
+    expect(t).not.toMatch(/[\u2605\u2606\u2B50$]/u);
+    expect(JSON.stringify(INTRO)).not.toMatch(/\bdecember\b/i);
+  });
+
+  it('a library with one level draws only that level; a count beyond twelve is written in digits', () => {
+    const one = LIBRARY.filter((p) => p.level === 3);
+    const root = draw(one);
+    expect([...root.querySelectorAll('h3')].map((x) => x.textContent)).toEqual(['Level 3: a stretch']);
+    expect(words(root)).toContain('Two original puzzles');
+    expect(countWord(13)).toBe('13');
+    expect(countWord(0)).toBe('No');
+  });
+
+  it('listWords: none, one, two and three', () => {
+    expect(listWords([])).toBe('');
+    expect(listWords(['loops'])).toBe('loops');
+    expect(listWords(['a', 'b'])).toBe('a and b');
+    expect(listWords(['a', 'b', 'c'])).toBe('a, b and c');
+  });
+});

@@ -372,6 +372,51 @@ export const PRIVACY: readonly { heading: string; lines: readonly string[] }[] =
   },
 ];
 
+/**
+ * The signed-out home's introduction for a new visitor (owner, 20 December 2026; D-124): who it is for, how a season
+ * works, the library by level (its puzzles, their count and what each practises come from src/engine), a puzzle of
+ * your own, and the honest limits. Plain text only, never the name of the yearly December event (AC-57).
+ */
+export const INTRO = {
+  forHeading: 'Who it is for',
+  forOrganisers:
+    'Organisers: CS instructors and teaching assistants, coding-club advisers, and bootcamp or meetup leads who want a short, friendly puzzle season for their own group, at the group\'s level and during their own term.',
+  forPlayers: 'Players: the students or club members, 13 or older. They join with a code and a nickname, never their email.',
+  stepsHeading: 'How a season works',
+  steps: [
+    'Sign in and make a group. It comes with a two-week warm-up season, with its first puzzle, Lantern Row, open at once.',
+    "Set up the season: pick puzzles from the library or add your own, daily or weekly, when each opens and how long it stays open, in the group's time zone, and the season's rule on AI help.",
+    'Give your players the join code or the invite link. Each player gets their own input for every puzzle, so an answer copied from a friend is wrong.',
+    'Players check their answers, and the second stage opens once the first is solved. The board counts the days (or weeks) each player solved and their streaks, never speed. Share a read-only link to it, or download it as a CSV file.',
+  ],
+  libraryHeading: 'The puzzle library',
+  /** `{count}` is the number of library puzzles, in words. */
+  libraryLead: '{count} original puzzles, two at each of three levels. Each has two stages: the second asks a new question about the same input. Pick the ones that suit your group, in any order.',
+  levels: {
+    1: { heading: 'Level 1: first steps', suits: 'For players in or just after a first programming course, who can write a loop and read lines of input.' },
+    2: { heading: 'Level 2: building up', suits: 'For players at home with lists and dictionaries and ready for grids and graphs, as in a second course or a club.' },
+    3: { heading: 'Level 3: a stretch', suits: 'For players who have met recursion, as in a data structures or algorithms course: a plain loop is far too slow for some answers.' },
+  },
+  practises: 'Practises',
+  ownHeading: 'Your own puzzles',
+  /** `{pairs}` is the most inputs a puzzle of your own holds. */
+  own: 'Add a puzzle of your own: a title, a statement and a CSV file of up to {pairs} inputs with their answers, for one or two stages. Each player gets a different input. The answers are turned into salted hashes in your browser, so the app never stores them.',
+  goodHeading: 'Good to know',
+  /** `{min}`, `{max}` and `{days}` are the retention limits and default, in days. */
+  good: [
+    'Free, opt-in and ungraded. Nothing is sent to a learning platform.',
+    'Players must be 13 or older. Their group sees their nickname and stages solved, never their email.',
+    'Player data is deleted after the season: {days} days after the last puzzle closes, or the number of days the organiser picks ({min} to {max}). Download the board first to keep a copy.',
+    'Signing in, with Google or an emailed code, is needed to make a group or to play. A shared board can be read without signing in.',
+  ],
+  limitsHeading: 'What it does not do',
+  limits: [
+    "It cannot stop a player asking an AI for help, and it does not try. Each season states its rule on AI help on every puzzle, and the board rewards coming back, not speed.",
+    'It grades no one. A season is practice, for fun.',
+    'It sends no email, so no one is reminded when a puzzle opens.',
+  ],
+} as const;
+
 /** One screen's three states (AC-53): what it says with nothing to show, while it loads, and when its reading failed. */
 export interface ScreenStates {
   empty: string;
