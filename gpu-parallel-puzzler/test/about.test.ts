@@ -77,11 +77,15 @@ describe('the About page', () => {
   });
 
   it('says what is stored, under the keys the app uses', () => {
-    const store = readFileSync('src/ui/store.ts', 'utf8');
-    for (const key of ['gpu-parallel-puzzler:v1', 'gpu-parallel-puzzler:name']) {
+    const src = readFileSync('src/ui/store.ts', 'utf8') + readFileSync('src/ui/puzzleView.ts', 'utf8');
+    for (const key of ['gpu-parallel-puzzler:v1', 'gpu-parallel-puzzler:name', 'gpu-parallel-puzzler:current']) {
       expect(body).toContain(key);
-      expect(store).toContain(`'${key}'`);
+      expect(src).toContain(`'${key}'`);
     }
+    // The Grading tab's button that erases progress, under its "Start over" heading.
+    const grading = readFileSync('src/ui/instructorView.ts', 'utf8');
+    expect(grading).toMatch(/h\('h3', \{\}, 'Start over'\),\s*h\('button'[^\n]*'Erase my progress'\)/);
+    expect(body).toContain('Erase my progress (under Start over on the Grading tab) clears your progress');
   });
 
   it('links back to the app and to the source folder, with clear link text', () => {
