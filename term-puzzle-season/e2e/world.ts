@@ -34,7 +34,7 @@ export interface World {
   code: string;
   shareCode: string;
   /** The app's own routes for this group. */
-  urls: { home: string; group: string; setup: string; season: string; puzzle: string; shared: string; admin: string; privacy: string };
+  urls: { home: string; group: string; setup: string; season: string; puzzle: string; shared: string; admin: string; privacy: string; about: string };
 }
 
 /**
@@ -92,6 +92,7 @@ export async function makeWorld(rest: PgRest, people: Person[], name = 'Polish c
       shared: `/#/s/${share.share_code}`,
       admin: '/#/admin',
       privacy: '/#/privacy',
+      about: '/#/about',
     },
   };
 }

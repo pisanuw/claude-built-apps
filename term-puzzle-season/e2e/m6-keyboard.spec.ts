@@ -109,11 +109,11 @@ test('AC-52: the main flow with the keyboard alone, in reading order with a visi
   const ben = person('Ben');
   people.push(ann, ben);
 
-  // Signed out: the top bar, then the join code box, then the privacy link.
+  // Signed out: the top bar, the link to the About page, then the join code box, then the links below the page (D-125).
   const a = await open(browser, { next: ann });
   await a.page.goto('/');
   await expect(a.page.locator('#pending-code')).toBeVisible();
-  await checkScreen(a.page, 'home, signed out', ['Term Puzzle Season', 'Switch to dark mode', 'Sign in with Google', 'Email code', '[Join code]', 'Privacy']);
+  await checkScreen(a.page, 'home, signed out', ['Term Puzzle Season', 'Switch to dark mode', 'Sign in with Google', 'Email code', 'About Term Puzzle Season', '[Join code]', 'About', 'Privacy']);
 
   // Ann signs in and makes a group.
   await signInByKeyboard(a.page);
@@ -131,6 +131,7 @@ test('AC-52: the main flow with the keyboard alone, in reading order with a visi
     'Join the group',
     'Export my data',
     'Delete my data',
+    'About',
     'Privacy',
   ]);
   await toTop(a.page);
@@ -156,6 +157,7 @@ test('AC-52: the main flow with the keyboard alone, in reading order with a visi
     'Set up Warm-up',
     'Start another season',
     'Back to your groups',
+    'About',
     'Privacy',
   ]);
 
@@ -178,7 +180,7 @@ test('AC-52: the main flow with the keyboard alone, in reading order with a visi
   await tabTo(b.page, 'Lantern Row');
   await b.page.keyboard.press('Enter');
   await expect(b.page.locator('#puzzle-input')).toBeVisible({ timeout: 30_000 });
-  await checkScreen(b.page, 'puzzle', ['Term Puzzle Season', 'Switch to dark mode', ...bar(ben), '[Your input]', 'Copy', 'Download', '[Your answer for stage 1]', 'Check', 'Back to Warm-up', 'Back to Keys club', 'Privacy']);
+  await checkScreen(b.page, 'puzzle', ['Term Puzzle Season', 'Switch to dark mode', ...bar(ben), '[Your input]', 'Copy', 'Download', '[Your answer for stage 1]', 'Check', 'Back to Warm-up', 'Back to Keys club', 'About', 'Privacy']);
   // The answer box points at its result, a polite live region.
   const answer = b.page.locator('#answer');
   await expect(answer).toHaveAttribute('aria-describedby', 'answer-result');
@@ -212,7 +214,7 @@ test('AC-52: the main flow with the keyboard alone, in reading order with a visi
   for (const th of await b.page.locator('table.board thead th').all()) await expect(th).toHaveAttribute('scope', 'col');
   for (const th of await b.page.locator('table.board tbody th').all()) await expect(th).toHaveAttribute('scope', 'row');
   await expect(b.page.locator('table.board tbody tr').first()).toContainText('Benkeys (you)');
-  await checkScreen(b.page, 'season and board', ['Term Puzzle Season', 'Switch to dark mode', ...bar(ben), 'Lantern Row', /* the board's own region */ 'Warm-up', 'Back to Keys club', 'Privacy']);
+  await checkScreen(b.page, 'season and board', ['Term Puzzle Season', 'Switch to dark mode', ...bar(ben), 'Lantern Row', /* the board's own region */ 'Warm-up', 'Back to Keys club', 'About', 'Privacy']);
   await a.context.close();
   await b.context.close();
 });

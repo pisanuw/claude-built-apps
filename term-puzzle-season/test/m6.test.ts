@@ -59,8 +59,10 @@ describe('AC-53: every screen has its empty, loading and error sentence in src/c
   const screens = ['home', 'group', 'setup', 'season', 'puzzle', 'board', 'shared', 'admin'] as const;
 
   it('each of the eight screens that read data has three plain sentences from the file; the privacy page reads none (D-111)', () => {
-    expect(Object.keys(SCREEN_STATES).sort()).toEqual([...screens, 'privacy'].sort());
+    expect(Object.keys(SCREEN_STATES).sort()).toEqual([...screens, 'privacy', 'about'].sort());
     expect(SCREEN_STATES.privacy).toBeNull();
+    // The About page reads nothing either (D-125).
+    expect(SCREEN_STATES.about).toBeNull();
     for (const s of screens) {
       const st = SCREEN_STATES[s];
       for (const [k, v] of Object.entries(st)) {

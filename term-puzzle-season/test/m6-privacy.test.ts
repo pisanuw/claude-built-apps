@@ -24,7 +24,7 @@ describe('AC-50: the privacy page', () => {
       for (const s of PRIVACY_MUST) expect(text, s).toContain(s);
       expect([...document.querySelectorAll('main h3')].map((h) => h.textContent)).toEqual(PRIVACY.map((p) => p.heading));
       // The link to it below every page, and the privacy page shows it too.
-      const link = document.querySelector<HTMLAnchorElement>('nav.page-links a');
+      const link = document.querySelector<HTMLAnchorElement>('nav.page-links a[href="#/privacy"]');
       expect(link?.getAttribute('href')).toBe('#/privacy');
       expect(link?.closest('nav')?.hidden).toBe(false);
     } finally {

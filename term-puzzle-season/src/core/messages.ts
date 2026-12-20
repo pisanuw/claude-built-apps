@@ -372,6 +372,68 @@ export const PRIVACY: readonly { heading: string; lines: readonly string[] }[] =
   },
 ];
 
+/**
+ * The About page, `#/about`, and the short introduction on the signed-out home (owner, 20 December 2026: "All 16 apps
+ * should have a detailed about page and a shorter introduction on the main page"; D-124, D-125). The About page says who
+ * it is for, how a season works, the library by level (its puzzles, their count and what each practises come from
+ * src/engine), a puzzle of your own, and the honest limits. Plain text only, never the name of the yearly December
+ * event (AC-57).
+ */
+export const ABOUT = {
+  /** The About page's h1 and the browser tab's title on it. */
+  title: 'About Term Puzzle Season',
+  /** The signed-out home's short introduction; `{count}` is the number of library puzzles, in words. */
+  shortHeading: 'In short',
+  short: [
+    'For CS instructors, teaching assistants and coding-club advisers, and their players, 13 or older.',
+    '{count} original puzzles at three levels, from first loops to dynamic programming, or puzzles of your own from a CSV file.',
+    'Free and ungraded. Each player gets their own input, and the board counts the days solved and streaks, never speed.',
+  ],
+  /** The link to the About page, from the signed-out home (its words name the page) and below every page. */
+  moreLink: 'About Term Puzzle Season',
+  footerLink: 'About',
+  back: 'Back to the home page',
+  forHeading: 'Who it is for',
+  forOrganisers:
+    'Organisers: CS instructors and teaching assistants, coding-club advisers, and bootcamp or meetup leads who want a short, friendly puzzle season for their own group, at the group\'s level and during their own term.',
+  forPlayers: 'Players: the students or club members, 13 or older. They sign in, then join with a code and a nickname; their group never sees their email.',
+  stepsHeading: 'How a season works',
+  /** `{warmUp}` is the warm-up season's length in days. */
+  steps: [
+    'Sign in and make a group. It comes with a warm-up season: one puzzle, Lantern Row, open at once for {warmUp} days.',
+    "Set up the season: pick puzzles from the library or add your own, daily or weekly, when each opens and how long it stays open, in the group's time zone, and the season's rule on AI help.",
+    'Give your players the join code or the invite link. Each player gets their own input for every puzzle, so an answer copied from a friend will almost never work for them.',
+    'Players check their answers, and the second stage opens once the first is solved. The board counts the days (or weeks) each player solved and their streaks, never speed. Share a read-only link to it, or download it as a CSV file.',
+  ],
+  libraryHeading: 'The puzzle library',
+  /** `{count}` is the number of library puzzles, in words. */
+  libraryLead: '{count} original puzzles, two at each of three levels. Each has two stages: the second asks a new question about the same input. Pick the ones that suit your group, in any order.',
+  levels: {
+    1: { heading: 'Level 1: first steps', suits: 'For players in or just after a first programming course, who can write a loop and read lines of input.' },
+    2: { heading: 'Level 2: building up', suits: 'For players at home with lists and dictionaries and ready for grids and graphs, as in a second course or a club.' },
+    3: { heading: 'Level 3: a stretch', suits: 'For players who have met recursion, as in a data structures or algorithms course: trying every possibility, or every step, is far too slow for some answers.' },
+  },
+  practises: 'Practises',
+  ownHeading: 'Your own puzzles',
+  /** `{pairs}` is the most inputs a puzzle of your own holds. */
+  own: 'Add a puzzle of your own: a title, a statement and a CSV file of up to {pairs} inputs with their answers, for one or two stages. Each player gets a different input. The answers are turned into salted hashes in your browser, so the app never stores them.',
+  goodHeading: 'Good to know',
+  /** `{min}`, `{max}` and `{days}` are the retention limits and default, in days. */
+  good: [
+    'Free, opt-in and ungraded. Nothing is sent to a learning platform.',
+    'Players must be 13 or older. Their group sees their nickname and stages solved, never their email.',
+    'Player data is deleted after the season: {days} days after the last puzzle closes, or the number of days the organiser picks ({min} to {max}). Download the board first to keep a copy.',
+    'Signing in, with Google or an emailed code, is needed to make a group or to play. A shared board can be read without signing in.',
+  ],
+  limitsHeading: 'What it does not do',
+  limits: [
+    "It cannot stop a player asking an AI for help, and it does not try. Each season states its rule on AI help on every puzzle, and the board rewards coming back, not speed.",
+    "The library's solvers are published with the app's source, so per-player inputs stop answers being shared, not a player who runs one.",
+    'It grades no one. A season is practice, for fun.',
+    'It sends no reminders or news: the only email is the sign-in code, if you choose it, so no one is reminded when a puzzle opens.',
+  ],
+} as const;
+
 /** One screen's three states (AC-53): what it says with nothing to show, while it loads, and when its reading failed. */
 export interface ScreenStates {
   empty: string;
@@ -383,7 +445,7 @@ export interface ScreenStates {
  * Every screen's empty, loading and error sentence (AC-53), from the words above. An error is shown with a "Try again"
  * button. The privacy page reads nothing from the network, so it is drawn whole at once and has none of the three (D-111).
  */
-export const SCREEN_STATES: Readonly<Record<'home' | 'group' | 'setup' | 'season' | 'puzzle' | 'board' | 'shared' | 'admin', ScreenStates>> & { privacy: null } = {
+export const SCREEN_STATES: Readonly<Record<'home' | 'group' | 'setup' | 'season' | 'puzzle' | 'board' | 'shared' | 'admin', ScreenStates>> & { privacy: null; about: null } = {
   home: { empty: TEXT.noGroups, loading: TEXT.loadingGroups, error: TEXT.groupsFailed },
   group: { empty: TEXT.noPlayers, loading: TEXT.loadingGroup, error: TEXT.groupFailed },
   setup: { empty: TEXT.noPicks, loading: TEXT.loadingSetup, error: TEXT.setupFailed },
@@ -393,4 +455,5 @@ export const SCREEN_STATES: Readonly<Record<'home' | 'group' | 'setup' | 'season
   shared: { empty: TEXT.noPlayersShared, loading: TEXT.loadingBoard, error: TEXT.boardFailed },
   admin: { empty: TEXT.noPeople, loading: TEXT.loadingAdmin, error: TEXT.adminFailed },
   privacy: null,
+  about: null,
 };
