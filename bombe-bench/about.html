@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Light and dark mode: sets data-theme before the first paint (platform/src/theme/README.md; test/theme.test.ts pins it) -->
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+    <title>About Bombe Bench</title>
+    <meta
+      name="description"
+      content="About Bombe Bench: an Enigma I you can step through rotor by rotor, and a working Turing-Welchman Bombe that breaks messages from a crib. What is inside, how to use it, how the attack works, and what it leaves out."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20100%20100'%3E%3Ctext%20y='.9em'%20font-size='90'%3E%F0%9F%94%90%3C/text%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="top">
+        <div class="title-row"><h1>About Bombe Bench</h1><hw-theme-toggle></hw-theme-toggle></div>
+        <a class="about-back" href="./">Open Bombe Bench</a>
+      </header>
+      <main class="about-page">
+        <h2>What it is</h2>
+        <p>Bombe Bench pairs an accurate Enigma I, the cipher machine of the German armed forces (the Wehrmacht) in the Second World War, with the attack that broke it: the Turing-Welchman Bombe. On one side you can open up the machine and follow every keypress through it. On the other you can break a message the way the Bombe did, starting from a guessed piece of its plaintext (a <em>crib</em>).</p>
+
+        <h2>Who it is for</h2>
+        <ul>
+          <li><strong>Students</strong> learning how Enigma worked and how it was broken: the permutations, the crib, the menu and its loops, and why the Bombe needed so few guesses.</li>
+          <li><strong>Instructors</strong> who want exercises: the Challenge tab makes a message with hidden settings and gives you a link to send; the student breaks it and the app grades the answer.</li>
+          <li>Anyone curious about the history of codebreaking.</li>
+        </ul>
+
+        <h2>What's inside</h2>
+        <h3>3 tabs</h3>
+        <ul>
+          <li><strong>Machine:</strong> choose three of rotors I to V in any order, reflector A, B or C, ring settings, window positions and up to 13 plug pairs. Type a message and the lampboard lights the output letter; a slider steps back through every keypress. The wiring view draws the plugboard, the three rotors and the reflector with their 26 contacts, and the current keypress's path in orange (outbound) and blue (return). It says which rotors moved, naming the double step when it happens, and shows the cycles of each rotor and of the whole machine (always 13 swaps, which is why no letter ever enciphers to itself).</li>
+          <li><strong>Attack:</strong> four steps. (1) Slide the crib along the ciphertext; every offset where a letter would encipher to itself is marked impossible. (2) The menu: a graph of letters with one edge per crib position, its loops listed and drawn in colour. (3) Run the Bombe over every rotor order and position, and read the stops it leaves, each with its implied plugs and a checking-machine verdict; a stop can be decrypted and loaded into the Machine tab. (4) Trace one hypothesis step by step, with or without Welchman's diagonal board.</li>
+          <li><strong>Challenge:</strong> pick a message, the number of plug pairs, whether ring settings are random (harder) and whether the crib's position is given, and get a link. The student opens it, breaks it on the Attack tab, pastes a decryption and gets it graded letter by letter; the settings can then be revealed and loaded into the machine.</li>
+        </ul>
+        <h3>The search</h3>
+        <p>5 rotors give 60 rotor orders, each with 17,576 positions: 1,054,560 positions in all, each tested for all 26 plug guesses of one letter. The search runs in the background in your browser and shows its progress as it goes.</p>
+        <h3>8 challenge messages</h3>
+        <p>Stereotyped wartime traffic, each with its crib: Weather report, Nothing to report ("keine besonderen Ereignisse"), Convoy sighted, High command, Daily weather, Position report, Fuel and water, and Weather, Biscay. Following Enigma practice, X stands for a full stop or a space, there are no umlauts, and numbers are written out.</p>
+
+        <h2>How to use it</h2>
+        <ol>
+          <li>On <strong>Machine</strong>, press <strong>Example (weather report)</strong> or <strong>Random settings</strong>, and type in the message box. Watch the lamp and the wiring, and move the slider to step back.</li>
+          <li>On <strong>Attack</strong>, paste a ciphertext and type a crib, or press <strong>Load example</strong> or <strong>Use the Machine tab's output</strong>.</li>
+          <li>Pick an offset that is not impossible, look at the menu's loops, and press <strong>Run Bombe</strong>.</li>
+          <li>Open a stop that passes the checking machine and decrypt it, or load it into the Machine tab.</li>
+        </ol>
+        <h3>A worked example</h3>
+        <ol>
+          <li>Open the <strong>Attack</strong> tab and press <strong>Load example</strong>. It loads a weather report enciphered with rotors II IV I, reflector B, rings AAA, start position KQZ and the plugs AB CD EF GH IJ KL, with the crib <code>WETTERVORHERSAGE</code> at the start of the message.</li>
+          <li>Press <strong>Run Bombe</strong> with all five rotors in play. It tests 1,054,560 positions and leaves 5 stops.</li>
+          <li>One stop passes the checking machine: rotors II IV I with the window at KQA at the start of the crib (the machine steps before each letter, so KQZ becomes KQA). Decrypt it to read the weather report.</li>
+        </ol>
+
+        <h2>How the attack works</h2>
+        <p><strong>The machine.</strong> Pressing a key moves the rotors first, then sends current through the plugboard, the three rotors right to left, the reflector, the rotors left to right, and the plugboard again. Because the reflector pairs letters up, the whole machine at any position is its own inverse: the key that enciphers A to K also enciphers K to A, and no letter ever enciphers to itself. That second fact is the crack the attack starts from.</p>
+        <p><strong>The attack.</strong> A crib is a guess at a stretch of plaintext (weather reports began with WETTERVORHERSAGE often enough). Slide it along the ciphertext, and every position where a letter would have to encipher to itself is impossible. At a surviving position, each crib letter and the ciphertext letter above it make one edge of the <em>menu</em>, labelled by its position in the crib. Loops in the menu are what the Bombe needs: follow a loop's scramblers around and you must get back to the plugboard partner you started from. That holds for the true settings and fails for almost every other; at a wrong position a loop rules out about 25 of the 26 plug guesses. The Bombe tries the 26 possibilities for one letter's plug partner at every rotor order and position. Welchman's diagonal board adds the observation that if A is plugged to B, then B is plugged to A, so the implications spread through the whole menu. A position where every guess contradicts itself is rejected; the rest are <em>stops</em>, which the checking machine (here: a consistency check on the implied plugs and the other parts of the menu) then thins out.</p>
+
+        <h2>Sign-in and what is stored</h2>
+        <ul>
+          <li>There is no sign-in, no account and no server. The machine, the Bombe search and the challenges all run in your browser, with no AI calls.</li>
+          <li>Nothing you type is saved or sent. The only thing kept is your light or dark choice, in this browser's local storage under <code>hw-theme</code>.</li>
+          <li>A challenge link carries its settings inside the link itself, lightly scrambled.</li>
+        </ul>
+
+        <h2>Limits</h2>
+        <ul>
+          <li>The Bombe assumes the middle rotor does not move during the crib. The challenge generator makes sure of that; real traffic did not, and a crib longer than about fifteen letters has a fair chance of crossing a turnover.</li>
+          <li>Stops give rotor positions with the ring settings at A, as the historical machine did. A message with other ring settings decrypts correctly through the crib and then drifts after the first turnover; finding the ring setting that fixes it is the student's last step.</li>
+          <li>The checking machine here is a consistency check, not a simulation of the historical checking machine, and there is no model of the Bombe's drums, relays or mechanical stop: the search is the logic, not the hardware.</li>
+          <li>Enigma I only: no four-rotor M4, no Uhr, no rewirable reflector.</li>
+          <li>A student who decodes a challenge link can read its settings.</li>
+          <li>The search over all 60 rotor orders takes seconds, depending on the menu and the computer.</li>
+        </ul>
+
+        <h2>Where it came from</h2>
+        <ul>
+          <li>Built from idea #2, "Bombe Bench", of the 2026-10-03 ideas day in <a href="https://github.com/pisanuw/daily-project-ideas">pisanuw/daily-project-ideas</a>.</li>
+          <li>The source code is in the <a href="https://github.com/pisanuw/claude-built-apps/tree/main/bombe-bench">bombe-bench folder of pisanuw/claude-built-apps</a>, under the MIT License.</li>
+        </ul>
+      </main>
+      <footer class="about">
+        <p><a href="./">Back to Bombe Bench</a></p>
+      </footer>
+    </div>
+    <script type="module" src="./src/ui/about.ts"></script>
+  </body>
+</html>

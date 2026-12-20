@@ -694,6 +694,59 @@ pre.plain .under {
   font-weight: 700;
 }
 
+/* The introduction between the header and the tabs (the details are on about.html). */
+.intro {
+  margin: 12px auto 0;
+  padding: 10px 14px;
+  /* As wide as the panels in main (1180px less its 16px padding each side). */
+  max-width: 1148px;
+  width: calc(100% - 32px);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.intro p {
+  margin: 0 0 6px;
+  max-width: 110ch;
+}
+
+.intro a,
+.about-back,
+.about-page a {
+  color: var(--accent);
+}
+
+.intro a {
+  font-weight: 600;
+}
+
+/* The About page (about.html). */
+.about-page {
+  font-size: 15px;
+  max-width: 900px;
+  overflow-wrap: break-word;
+}
+
+.about-page h2 {
+  font-size: 18px;
+  margin: 26px 0 8px;
+}
+
+.about-page h3 {
+  font-size: 15px;
+  margin: 16px 0 6px;
+}
+
+.about-page ul,
+.about-page ol {
+  padding-left: 1.3em;
+}
+
+.about-page li + li {
+  margin-top: 4px;
+}
+
 footer.about {
   padding: 12px 16px 20px;
   max-width: 1180px;
