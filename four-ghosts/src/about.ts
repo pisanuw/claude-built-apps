@@ -25,7 +25,7 @@ const Count = (n: number): string => count(n).replace(/^./, (c) => c.toUpperCase
 export const INTRO: IntroContent = {
   paragraphs: [
     `A teaching lab for game-AI and introductory AI courses: it shows how the four ghosts of the 1980 arcade maze game pick their moves. Each one aims at its own target tile and takes the exit closest to it, and the lab draws every target, exit and distance, one tick at a time.`,
-    `Inside: ${count(MAZES.length)} mazes, ${count(LESSONS.length)} lesson scenarios (the Scenario menu beside the maze), a greedy-versus-search experiment and the rules written out. To start, pick "1. One decision, by hand" in the Scenario menu and press "Next decision". No sign-in; everything runs in your browser.`,
+    `Inside: ${count(MAZES.length)} mazes, ${count(LESSONS.length)} lesson scenarios (in the Scenario menu on the Maze tab), a greedy-versus-search experiment and the rules written out. To start, pick "1. One decision, by hand" in the Scenario menu and press "Next decision". No sign-in; everything runs in your browser.`,
   ],
   about: { href: ABOUT_HREF, text: `About ${APP_NAME}` },
 };
@@ -89,7 +89,7 @@ export const ABOUT: AboutContent = {
         { kind: 'h3', text: `${Count(LESSONS.length)} lesson scenarios, and free play` },
         {
           kind: 'p',
-          text: 'Each scenario sets up one situation and lists, beside the maze, what to do and what to look for.',
+          text: 'Each scenario sets up one situation and lists, under the Scenario menu, what to do and what to look for.',
         },
         { kind: 'ol', items: LESSONS.map((s) => s.title.replace(/^\d+\.\s*/, '')) },
         { kind: 'h3', text: 'Ways to steer the ghosts and the runner' },
