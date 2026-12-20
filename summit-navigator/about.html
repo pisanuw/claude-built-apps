@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Light and dark mode: sets data-theme before the first paint (platform/src/theme/README.md; test/theme.test.ts pins it) -->
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="About Summit Navigator: a phone-friendly program for the ACM AI Leadership Summit 2026 (Atlanta, 30 August to 2 September 2026; the event is over). What it holds, who it is for, how to use it, and what it stores."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%234c1d95'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif'%3E%F0%9F%97%93%3C/text%3E%3C/svg%3E"
+    />
+    <title>About Summit Navigator</title>
+  </head>
+  <body>
+    <div class="app">
+      <header class="hdr">
+        <div class="title-row"><h1>About Summit Navigator</h1><hw-theme-toggle></hw-theme-toggle></div>
+        <a class="back" href="./">Open the schedule</a>
+      </header>
+      <main class="about-page">
+        <p class="note"><strong>The event is over.</strong> The ACM AI Leadership Summit 2026 ran from Sunday 30 August to Wednesday 2 September 2026. This page stays up as an archive of its program and as an example of a schedule app that any conference can reuse.</p>
+
+        <h2>What it is</h2>
+        <p class="lede">Summit Navigator is a conference program you can use on a phone in a hallway. It lists every session of the inaugural ACM AI Leadership Summit (Hyatt Regency Atlanta, Atlanta, GA, USA), lets you filter and search them, and lets you star the ones you want into a personal agenda.</p>
+
+        <h2>Who it is for</h2>
+        <ul>
+          <li>People who attended the summit, or want to look back at what was on its program.</li>
+          <li>Conference organisers who want a simple schedule app: the app reads the whole conference from one data file, so swapping that file gives a schedule app for another event.</li>
+        </ul>
+
+        <h2>What's inside</h2>
+        <h3>The program</h3>
+        <ul>
+          <li><strong>4 days:</strong> Sunday 30 August, Monday 31 August, Tuesday 1 September and Wednesday 2 September 2026. Times are Atlanta time (Eastern Time).</li>
+          <li><strong>43 program items:</strong> 7 plenary talks (4 keynotes, a fireside chat, and the opening and closing remarks), 4 panels, 14 talk sessions, 3 workshops, 2 paper sessions, 3 social events and 10 breaks. 2 items (the Doctoral Consortium) are marked invitation only.</li>
+          <li><strong>11 tracks:</strong> Plenary; Rethinking the Future; AI for Science; AI for Software Development; AI for Infrastructure &amp; Systems; AI &amp; Society; AI &amp; Education; Governance &amp; Policy; Papers Track; Doctoral Consortium; Community.</li>
+          <li><strong>Announced speakers:</strong> keynotes by Yann LeCun, Andrew Barto, Markus Gross and Rodney Brooks; a fireside chat with Jaime Teevan; Amandeep Singh Gill and Gabriela Ramos on the panel "Governing AI Across Borders".</li>
+        </ul>
+        <h3>The tools</h3>
+        <ul>
+          <li><strong>Day tabs</strong> that stay at the top of the screen as you scroll, with sessions grouped by start time.</li>
+          <li><strong>Track chips:</strong> tap one or more tracks to show only those.</li>
+          <li><strong>Search</strong> over titles, speakers, rooms, track names and descriptions. Every word you type must match.</li>
+          <li><strong>My agenda:</strong> star (☆) any session, then press "My agenda" in the header to see only your starred sessions.</li>
+          <li><strong>Now and next:</strong> during the event, a banner showed what was on and what started next, in Atlanta time. Now that the event is over it no longer appears.</li>
+          <li><strong>Times in your zone:</strong> if your device is not on Atlanta time, a header button switches every time between Atlanta time and yours.</li>
+          <li><strong>Descriptions:</strong> tap a session's title to open its description.</li>
+          <li><strong>Light and dark mode:</strong> the switch at the top right.</li>
+        </ul>
+
+        <h2>How to use it</h2>
+        <ol>
+          <li>Open the <a href="./">schedule</a>. It starts on the first day, Sunday 30 August.</li>
+          <li>Pick a day from the tabs.</li>
+          <li>Narrow the list with a track chip or the search box.</li>
+          <li>Tap ☆ on a session to star it; tap ★ again to remove it.</li>
+          <li>Press "My agenda" to see only your starred sessions; press it again to see everything.</li>
+        </ol>
+        <h3>A worked example</h3>
+        <p>Plan the Monday keynotes and anything on AI agents:</p>
+        <ol>
+          <li>Tap <strong>Mon Aug 31</strong>, then the <strong>Plenary</strong> chip. The list shows the Monday plenary items, among them "Keynote: Beyond Autoregression" (Yann LeCun, 9:00 AM) and "Fireside Chat: AI and the Transformation of Work" (Jaime Teevan, 1:30 PM).</li>
+          <li>Star those two, then tap <strong>Plenary</strong> again to clear the filter.</li>
+          <li>Type <strong>agentic</strong> in the search box. "AI for Software Development: The Agentic Turn" (10:30 AM) appears; star it.</li>
+          <li>Clear the search and press <strong>My agenda (3)</strong>: Monday now shows only your three sessions.</li>
+        </ol>
+
+        <h2>Sign-in and what is stored</h2>
+        <ul>
+          <li>There is no sign-in and no account. The whole app runs in your browser; it has no server of its own.</li>
+          <li>Your stars are saved in this browser's local storage (under the key <code>summit-navigator:starred:v1</code>), and your light or dark choice under <code>hw-theme</code>. Nothing is sent anywhere.</li>
+          <li>They stay until you clear this site's data in your browser. If storage is blocked, stars last only until you close the page.</li>
+        </ul>
+
+        <h2>Limits</h2>
+        <ul>
+          <li>The event is over, so nothing on this page is live.</li>
+          <li>The schedule is an <strong>unofficial snapshot</strong> reconstructed from ACM's public summit announcements (April to August 2026). The conference, venue, dates, tracks and announced keynote speakers are real; session times and rooms are illustrative, not authoritative. The official program is at <a href="https://aisummit.acm.org/detailed-program">aisummit.acm.org</a>.</li>
+          <li>Stars are kept per browser: there is no sync between your phone and your laptop.</li>
+        </ul>
+
+        <h2>Where it came from</h2>
+        <ul>
+          <li>Built from idea #1, "Summit Navigator", of the 2026-09-03 ideas day in <a href="https://github.com/pisanuw/daily-project-ideas">pisanuw/daily-project-ideas</a>.</li>
+          <li>The source code is in the <a href="https://github.com/pisanuw/claude-built-apps/tree/main/summit-navigator">summit-navigator folder of pisanuw/claude-built-apps</a>, under the MIT License. The whole conference is in <code>src/data/schedule.json</code>; replace that file to reuse the app for another event.</li>
+        </ul>
+      </main>
+      <footer class="foot">
+        <p><a href="./">Back to Summit Navigator</a></p>
+      </footer>
+    </div>
+    <script type="module" src="./src/ui/about.ts"></script>
+  </body>
+</html>

@@ -256,7 +256,8 @@ describe('the switch in the header', () => {
 
   it('ends the title row above the tabs, and says what it will do', () => {
     expectInTitleRow(root);
-    expect(root.querySelector('header .title-row + nav[role="tablist"]')).not.toBeNull();
+    // The introduction (about.html's short form) sits between the title row and the tabs.
+    expect(root.querySelector('header .title-row + section.intro + nav[role="tablist"]')).not.toBeNull();
     expect(button().getAttribute('aria-label')).toBe('Switch to dark mode');
   });
 

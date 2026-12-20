@@ -240,7 +240,10 @@ export class App {
   private render(): void {
     this.root.textContent = '';
     const wrap = el('div', 'wrap');
-    wrap.append(this.renderHeader(), this.renderTabs());
+    wrap.append(this.renderHeader());
+    // A new visitor's first lines, on the Practice tab (the first screen); the details are on about.html.
+    if (this.tab === 'practice') wrap.append(renderIntro());
+    wrap.append(this.renderTabs());
     if (this.tab === 'practice') wrap.append(...this.renderPractice());
     else if (this.tab === 'stats') wrap.append(...this.renderStats());
     else wrap.append(...this.renderSets());
@@ -248,7 +251,10 @@ export class App {
     const repo = document.createElement('a');
     repo.href = 'https://github.com/pisanuw/Claude-capstone/tree/main/shortcut-sprint';
     repo.textContent = 'source';
-    foot.append('Shortcut Sprint — SM-2 spaced repetition, entirely in your browser. ', repo);
+    const about = document.createElement('a');
+    about.href = 'about.html';
+    about.textContent = 'About Shortcut Sprint';
+    foot.append('Shortcut Sprint — SM-2 spaced repetition, entirely in your browser. ', repo, ' · ', about);
     wrap.append(foot);
     this.root.append(wrap);
   }
@@ -581,6 +587,33 @@ export class App {
     };
     this.render();
   }
+}
+
+// ---------- introduction (owner, 20 December 2026) ----------
+
+/** The short introduction above the tabs: what it is, who it is for, what is inside, how to start, no sign-in. */
+export function renderIntro(): HTMLElement {
+  const intro = el('section', 'intro');
+  intro.setAttribute('aria-label', 'Introduction');
+  const total = bundledSets.reduce((n, s) => n + s.shortcuts.length, 0);
+  const what = document.createElement('p');
+  const name = document.createElement('strong');
+  name.textContent = 'Shortcut Sprint';
+  what.append(
+    name,
+    ' teaches keyboard shortcuts by spaced repetition. It shows a task, such as "Go to definition"; you press the shortcut, and it works out when to ask you that one again.',
+  );
+  const inside = document.createElement('p');
+  inside.textContent =
+    `For anyone who wants to work faster in their tools: ${bundledSets.length} ready-made sets with ${total} shortcuts in all, ` +
+    'for VS Code, Chrome DevTools, Figma, Vim, Emacs, Excel, Visio, Word and Acrobat Reader, and you can add your own. ' +
+    'Pick a set under Sets, then press Start session. No sign-in: your progress stays in this browser.';
+  const link = document.createElement('a');
+  link.href = 'about.html';
+  link.className = 'intro-link';
+  link.textContent = 'About Shortcut Sprint';
+  intro.append(what, inside, link);
+  return intro;
 }
 
 // ---------- small DOM helpers ----------

@@ -40,6 +40,19 @@ function h(html: string): HTMLElement {
   return t.content.firstElementChild as HTMLElement;
 }
 
+/**
+ * A new visitor's first lines (owner, 20 December 2026), between the header and the tabs' content, on every tab:
+ * what it is, who it is for, what is inside, how to start, and that there is no sign-in. The details, with what
+ * the footer's "How this works" panel used to hold, are on about.html.
+ */
+export function introView(): HTMLElement {
+  return h(`<section class="intro" aria-label="Introduction">
+    <p><strong>Bombe Bench</strong> is a working Enigma I, the cipher machine of the German armed forces in the Second World War, that you can open up rotor by rotor, together with the Turing-Welchman Bombe that broke it. It is for students and instructors (an instructor can send a challenge as a link), and for anyone curious how Enigma was broken.</p>
+    <p>Inside are 3 tabs: Machine (type a message and watch each letter's path through plugboard, rotors and reflector), Attack (slide a guessed word along a message, build the menu and run the Bombe over all ${allRotorOrders(ROTOR_NAMES).length} rotor orders) and Challenge (${MESSAGES.length} stock messages with hidden settings). To start, press Load example on the Attack tab, then Run Bombe. No sign-in: everything runs in this browser.</p>
+    <a class="intro-link" href="about.html">About Bombe Bench</a>
+  </section>`);
+}
+
 function esc(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 }
@@ -117,18 +130,14 @@ export class App {
           <button data-tab="challenge" role="tab">Challenge</button>
         </nav>
       </header>`),
+      introView(),
       h(`<main>
         <section id="tab-machine" class="tab"></section>
         <section id="tab-attack" class="tab"></section>
         <section id="tab-challenge" class="tab"></section>
       </main>`),
       h(`<footer class="about">
-        <details>
-          <summary>How this works, and what it leaves out</summary>
-          <p><strong>The machine.</strong> This is the Wehrmacht Enigma I: rotors I to V (any three, in any order), reflectors A, B and C, ring settings, a plugboard with up to thirteen leads, and the stepping mechanism including the double step of the middle rotor. Pressing a key moves the rotors first, then sends current through the plugboard, the three rotors right to left, the reflector, the rotors left to right, and the plugboard again. Because the reflector pairs letters up, the whole machine is an involution at every position: the key that enciphers A to K also enciphers K to A, and no letter ever enciphers to itself. That second fact is the crack the attack starts from.</p>
-          <p><strong>The attack.</strong> A crib is a guess at a stretch of plaintext (weather reports began with WETTERVORHERSAGE often enough). Slide it along the ciphertext and every position where a letter would have to encipher to itself is impossible. At a surviving position, each crib letter and the ciphertext letter above it make one edge of the <em>menu</em>, labelled by its position in the crib. Loops in the menu are what the Bombe needs: follow a loop's scramblers around and you must get back to the plugboard partner you started from, which holds for the true settings and fails for almost every other. The Bombe tries the 26 possibilities for one letter's plug partner at every rotor order and position; Welchman's diagonal board adds the observation that if A is plugged to B, then B is plugged to A, so the implications spread through the whole menu. A position where every hypothesis contradicts itself is rejected; the rest are stops, which the checking machine (here: a consistency check on the implied plugs plus the other menu components) then thins out.</p>
-          <p><strong>Left out.</strong> The Bombe assumes the middle rotor does not move during the crib, and reports rotor positions with the ring settings at A, which is what the historical machine did too. A challenge with random ring settings therefore decrypts correctly through the crib and then drifts after the first turnover; finding the ring setting that fixes it is the student's last step. There is no Enigma M4, no Uhr, and no simulation of the Bombe's actual drums and relays; the search is the logic, not the hardware. Everything runs in your browser, with no server and no AI calls.</p>
-        </details>
+        <p><a href="about.html">About Bombe Bench: how it works, and what it leaves out</a></p>
         <p class="credits">Built from an idea on the <a href="https://pisanuw.github.io/daily-project-ideas/">daily project ideas</a> page. Source: <a href="https://github.com/pisanuw/Claude-capstone/tree/main/bombe-bench">pisanuw/Claude-capstone</a>.</p>
       </footer>`),
     );

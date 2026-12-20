@@ -99,6 +99,22 @@ hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--h
 .logo { letter-spacing: -0.15em; font-size: 1.2rem; background: linear-gradient(90deg, var(--p1) 50%, var(--p2) 50%); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .tagline { font-size: 1rem; font-weight: 500; color: var(--muted); }
 
+/* The introduction above the tabs (the details are on about.html). */
+.intro { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; font-size: 0.95rem; }
+.intro p { margin: 0 0 6px; max-width: 95ch; }
+.intro a, .about-page a { color: var(--accent); }
+.intro a { font-weight: 600; }
+/* The About page (about.html). */
+.about-back { display: inline-block; color: var(--accent); }
+.about-page { overflow-wrap: break-word; }
+.about-page h2 { margin-top: 26px; }
+.about-page ul, .about-page ol { padding-left: 1.3em; }
+.about-page li + li { margin-top: 4px; }
+.about-page .table-scroll { overflow-x: auto; }
+.about-page table { border-collapse: collapse; }
+.about-page th, .about-page td { text-align: left; padding: 4px 14px 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.about-foot { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--line); }
+
 nav { display: flex; flex-wrap: wrap; gap: 6px; }
 nav button { background: transparent; color: var(--ink); border-color: var(--line); }
 nav button[aria-selected='true'] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }

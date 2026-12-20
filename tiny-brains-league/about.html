@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Light and dark mode: sets data-theme before the first paint (platform/src/theme/README.md; test/theme.test.ts pins it) -->
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+    <title>About Tiny Brains League</title>
+    <meta name="description" content="About Tiny Brains League: a class assignment where students train the smallest Connect Four neural network they can within 5,000 weights and climb a ladder ranked by Elo and by Elo above Random per 1,000 parameters. What is inside, how to use it, what it stores, and its limits." />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%231e40af'/%3E%3Ccircle cx='30' cy='70' r='13' fill='%23ef4444'/%3E%3Ccircle cx='70' cy='70' r='13' fill='%23facc15'/%3E%3Ccircle cx='50' cy='35' r='13' fill='%23ef4444'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="site-header">
+        <div class="title-row">
+          <h1><span class="logo" aria-hidden="true">●●●●</span> About Tiny Brains League</h1>
+          <hw-theme-toggle></hw-theme-toggle>
+        </div>
+        <a class="about-back" href="./">Open Tiny Brains League</a>
+      </header>
+      <main class="about-page prose">
+        <h2>What it is</h2>
+        <p>Tiny Brains League is a classroom assignment kit for a multi-week machine learning project. Students train the smallest neural network they can to play Connect Four, under a hard budget of 5,000 weights and biases, and hand it in as a plain JSON file of weights. A class ladder then plays every network against every other, and ranks them twice: by rating (Elo), and by rating above Random's 1000 per 1,000 parameters, so a small network that plays nearly as well can come out on top.</p>
+        <p>The network sees only the board and picks a column. There is no search at play time and no student code runs, so every submission is judged the same way.</p>
+
+        <h2>Who it is for</h2>
+        <ul>
+          <li><strong>Instructors</strong> of a machine learning or neural networks course who want a ready assignment with milestones, rules, and a fair way to rank submissions.</li>
+          <li><strong>Students</strong> doing the assignment: they can train in the browser, or in Python on their own machine.</li>
+          <li>Anyone curious how small a network can be and still play a game well.</li>
+        </ul>
+
+        <h2>What's inside</h2>
+        <h3>5 tabs</h3>
+        <ul>
+          <li><strong>Train:</strong> pick up to three hidden layers, ReLU or tanh, and a seed; a meter shows the parameter count against the budget. Two methods, alone or one after the other: <em>imitation</em> (learn from games played by a teacher: the Scripted bot, Lookahead-2 or Lookahead-4) and <em>evolution</em> (mutate a population and keep the best). 4 presets: Quick start (32 hidden), Tiny (8 hidden), Budget max (54 hidden) and Evolution only (16 hidden). Every run is logged, and the log exports as a Markdown ablation table or CSV for the write-up.</li>
+          <li><strong>Brains:</strong> submit weight files (choose files or paste JSON). Each file is checked against the interface and the budget; a rejected file lists every problem. Each brain shows its three milestones.</li>
+          <li><strong>Ladder:</strong> a round robin among any mix of house bots and brains. Every pair plays each fixed opening twice, swapping colours. It shows the rating table, the efficiency board, and a head-to-head grid that opens the games of any pair; results download as JSON.</li>
+          <li><strong>Replay:</strong> step through any ladder game. For a network, the probability it gave each column is drawn above the board, and moves that missed a win, missed a block, or let the opponent win are listed in red.</li>
+          <li><strong>Guide:</strong> the assignment, the exact interface, the scoring rules, and a download of the Python runtime.</li>
+        </ul>
+        <h3>3 house bots</h3>
+        <ul>
+          <li><strong>Random:</strong> any legal column, at random.</li>
+          <li><strong>Scripted:</strong> wins if it can, blocks if it must, avoids playing under an opponent's win, and otherwise takes the best one-move score for open lines and centre pieces.</li>
+          <li><strong>Lookahead-4:</strong> a four-move search (negamax with alpha-beta) on the same scoring.</li>
+        </ul>
+        <h3>2 sample brains</h3>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="The sample brains">
+          <table>
+            <thead><tr><th scope="col">Brain</th><th scope="col">Hidden units</th><th scope="col">Parameters</th><th scope="col">Score vs Random</th><th scope="col">Score vs Scripted</th></tr></thead>
+            <tbody>
+              <tr><td>Pocket-12</td><td>12</td><td>1,111</td><td>75%</td><td>28%</td></tr>
+              <tr><td>Starter-48</td><td>48</td><td>4,423</td><td>91%</td><td>47%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Both were trained by imitating the Scripted bot.</p>
+        <h3>The assignment's milestones</h3>
+        <ol>
+          <li>Beat Random: score at least 90% over 32 games (16 fixed openings, both colours).</li>
+          <li>Beat Scripted: score more than 50% over the same 32 games.</li>
+          <li>Climb the ladder: enter the class round robin.</li>
+          <li>Write-up and ablation: explain the training choices and compare at least two budgets or two methods.</li>
+        </ol>
+        <h3>The interface</h3>
+        <p>A brain is a multilayer perceptron stored as JSON (format <code>tiny-brains/v1</code>): 84 inputs (42 cells for the mover's pieces, 42 for the opponent's), 1 to 4 layers, 7 outputs (one per column), at most 5,000 parameters, every weight finite and within ±1000, and a file under 1 MB. The runtime plays the legal column with the highest output, the lowest column on a tie.</p>
+        <p>A Python runtime, <code>tiny_brains.py</code> (NumPy only), has the same board, encoding and move rule, a validator and a save helper, so a network trained in Python plays the same on the ladder.</p>
+
+        <h2>How to use it</h2>
+        <h3>For a student</h3>
+        <ol>
+          <li>On <strong>Train</strong>, pick a preset (or set your own layers) and press <strong>Train</strong>. The finished brain goes to the Brains tab.</li>
+          <li>On <strong>Brains</strong>, check its milestones, and download its weight file to hand in.</li>
+          <li>On <strong>Ladder</strong>, run a ladder with the house bots to see where it stands.</li>
+          <li>Export the experiment log from Train to start your write-up.</li>
+        </ol>
+        <h3>For an instructor</h3>
+        <ol>
+          <li>Share the <strong>Guide</strong> tab: it is the assignment.</li>
+          <li>Collect the students' weight files, and load them all on the Brains tab in one browser.</li>
+          <li>Run the official ladder on the Ladder tab and download the results as JSON.</li>
+        </ol>
+        <h3>A worked example</h3>
+        <ol>
+          <li>Open the <strong>Ladder</strong> tab. The two sample brains and the three house bots are ticked, with 8 openings per pair (16 games).</li>
+          <li>Press <strong>Run ladder</strong>. The house bots and the samples always play the same games, so the result is the same each time: Starter-48 rates about 1380, level with Scripted, and Pocket-12 about 1310 (Random is fixed at 1000).</li>
+          <li>The efficiency board ranks Pocket-12 first: it has a quarter of Starter-48's parameters and gives up about 70 points of rating.</li>
+          <li>In the head-to-head grid, click the score in Pocket-12's row under Starter-48, then press <strong>Replay</strong> on a game Pocket-12 won, to see the network's move probabilities above each column.</li>
+        </ol>
+
+        <h2>Sign-in and what is stored</h2>
+        <ul>
+          <li>There is no sign-in, no account and no server: training, the ladder and replays all run in your browser.</li>
+          <li>The brains you train or upload, and the experiment log, are saved in this browser's local storage (keys <code>tbl:brains:v1</code> and <code>tbl:runs:v1</code>), and your light or dark choice under <code>hw-theme</code>. Nothing is sent anywhere. Files leave only when you download them.</li>
+          <li>They stay until you delete a brain, or clear this site's data in your browser. If storage is blocked, the session still works but nothing is kept.</li>
+        </ul>
+
+        <h2>Limits</h2>
+        <ul>
+          <li>No shared server: there are no accounts or online submissions, and the official ladder is whatever the instructor runs in one browser.</li>
+          <li>Training is single-threaded JavaScript. Big datasets, the Lookahead-4 teacher and long evolution runs take minutes; serious training belongs in Python.</li>
+          <li>One game (Connect Four, 7 columns by 6 rows) and one input encoding. Self-play training is not built in.</li>
+          <li>Milestone scores come from 32 games, so a brain near a threshold can pass or fail on small changes.</li>
+        </ul>
+
+        <h2>Where it came from</h2>
+        <ul>
+          <li>Built from idea 2026-09-26 n3 in <a href="https://github.com/pisanuw/daily-project-ideas">pisanuw/daily-project-ideas</a>. The idea suggested a Flask ladder server, a React replay viewer and a database for submissions; this build is a static app that runs entirely in the browser instead.</li>
+          <li>The source code, with the Python runtime, is in the <a href="https://github.com/pisanuw/claude-built-apps/tree/main/tiny-brains-league">tiny-brains-league folder of pisanuw/claude-built-apps</a>, under the MIT License.</li>
+        </ul>
+      </main>
+      <footer class="about-foot">
+        <a href="./">Back to Tiny Brains League</a>
+      </footer>
+    </div>
+    <script type="module" src="./src/ui/about.ts"></script>
+  </body>
+</html>

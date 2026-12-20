@@ -326,6 +326,32 @@ hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--h
 }
 .foot a { color: var(--accent); }
 
+/* ---------- introduction (a new visitor's first lines; the details are on about.html) ---------- */
+.intro {
+  margin: 10px 12px 0;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+.intro p { margin: 0 0 6px; }
+.intro a { color: var(--accent); font-weight: 600; }
+
+/* ---------- the About page (about.html) ---------- */
+.hdr .back { display: inline-block; margin-top: 8px; color: var(--hdr-ink); font-size: 0.85rem; }
+.about-page { flex: 1; padding: 4px 16px 24px; line-height: 1.55; overflow-wrap: break-word; }
+.about-page h2 { font-size: 1.1rem; margin: 26px 0 8px; }
+.about-page h3 { font-size: 0.98rem; margin: 16px 0 6px; }
+.about-page p, .about-page li { font-size: 0.93rem; }
+.about-page ul, .about-page ol { padding-left: 1.3em; }
+.about-page li + li { margin-top: 4px; }
+.about-page a { color: var(--accent); }
+.about-page .lede { font-size: 1rem; }
+.about-page .note { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
+.about-page code { font-size: 0.85em; overflow-wrap: anywhere; }
+
 @media (min-width: 600px) {
   .hdr h1 { font-size: 1.35rem; }
   .daytab { flex: 1 1 0; }
