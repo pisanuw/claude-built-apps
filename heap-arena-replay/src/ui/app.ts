@@ -20,6 +20,8 @@ import { buildQtiPackage } from '../core/qti';
 import { annotateTrace, diffTraces, type DiffResult } from '../core/diff';
 import { decodeShare, encodeShare } from '../core/share';
 import { renderRanges, renderStrip } from './strip';
+import { ABOUT, APP_NAME, INTRO, TAGLINE } from '../about';
+import { isAboutHash, renderAbout as drawAbout, renderIntro } from '../aboutPage';
 import { legend, renderChart, type Series } from './chart';
 
 type Tab = 'replay' | 'compare' | 'quiz' | 'diff' | 'about';
@@ -129,18 +131,26 @@ export function mountApp(root: HTMLElement): void {
     { key: 'about', label: 'About' },
   ];
   const nav = h('nav', { class: 'tabs', role: 'tablist' });
+  // The app's name is the page's h1 on the tool's tabs; on the About page that page's own heading is the h1,
+  // and the name becomes a link back to the replay.
+  const title = h('h1', {}, APP_NAME);
+  const homeTitle = h('p', { class: 'site-title' }, h('a', { href: '#replay' }, APP_NAME));
+  const pageTitle = document.title;
   const header = h(
     'header',
     { class: 'top' },
     // The light and dark mode switch at the end of the title's row (platform/src/theme).
-    h('div', { class: 'title-row' }, h('h1', {}, 'Heap Arena Replay'), h('hw-theme-toggle', {})),
-    h('span', { class: 'tag' }, 'malloc, free and realloc on a word-accurate heap, one op at a time'),
+    h('div', { class: 'title-row' }, title, h('hw-theme-toggle', {})),
+    h('span', { class: 'tag' }, TAGLINE),
     nav,
     h('a', { class: 'ext', href: 'https://github.com/pisanuw/Claude-capstone/tree/main/heap-arena-replay', target: '_blank', rel: 'noopener' }, 'Source'),
   );
   const side = h('aside', { class: 'side' });
   const main = h('main', { class: 'main' });
-  root.replaceChildren(header, h('div', { class: 'layout' }, side, main));
+  // The introduction sits between the header and the tool, on every tab but About.
+  const intro = renderIntro(document, INTRO);
+  const layout = h('div', { class: 'layout' }, side, main);
+  root.replaceChildren(header, intro, layout);
 
   // ---- sidebar: trace ----------------------------------------------------------
 
@@ -303,7 +313,18 @@ export function mountApp(root: HTMLElement): void {
   }
   main.append(...Object.values(panels));
 
-  function setTab(t: Tab): void {
+  function setTab(t: Tab, focus = false): void {
+    // The About page is a page of its own at #about (it loads there directly), shown full width without the trace panel.
+    const onAbout = t === 'about';
+    const wasAbout = state.tab === 'about';
+    layout.classList.toggle('about-mode', onAbout);
+    intro.hidden = onAbout;
+    if (onAbout && title.isConnected) title.replaceWith(homeTitle);
+    if (!onAbout && homeTitle.isConnected) homeTitle.replaceWith(title);
+    document.title = onAbout ? ABOUT.title : pageTitle;
+    if (onAbout && !isAboutHash(location.hash)) history.replaceState(null, '', '#about');
+    else if (!onAbout && isAboutHash(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+    if (onAbout && !wasAbout && focus) queueMicrotask(() => panels.about.querySelector<HTMLElement>('h1')?.focus());
     state.tab = t;
     nav.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.tab === t));
     for (const [k, p] of Object.entries(panels)) p.hidden = k !== t;
@@ -853,28 +874,20 @@ export function mountApp(root: HTMLElement): void {
   // ---- about -------------------------------------------------------------------------------
 
   function renderAbout(): void {
+    // The old About tab's reference notes are now part of the About page (src/about.ts).
     if (panels.about.childElementCount > 0) return;
-    panels.about.append(
-      h('h3', {}, 'What the strip shows'),
-      h('p', {}, 'Each cell is one word. A block is a header word (size and allocated bit), the payload, any padding needed to reach the alignment, and a footer word that repeats the header so the previous block can be found when coalescing. The heap starts with an alignment word and a prologue block, and ends with a zero-size epilogue header, as in the CS:APP allocator. Free blocks on an explicit or segregated list keep their pred and succ pointers in the first two payload words; arcs above the strip follow succ pointers from the list head.'),
-      h('h3', {}, 'Block sizes'),
-      h('p', {}, 'A request of n bytes becomes a block of n plus two words, rounded up to the alignment (twice the word size), and never smaller than four words so a free block can hold both pointers. A free block is split when the remainder is at least the minimum block; otherwise the spare bytes stay in the allocated block as padding.'),
-      h('h3', {}, 'Policies'),
-      h('ul', {}, h('li', {}, h('b', {}, 'First fit'), ' takes the first free block that is big enough, scanning from the start of the heap (implicit list) or the head of the free list.'), h('li', {}, h('b', {}, 'Next fit'), ' is first fit that resumes where the previous search ended (the rover marker). Implicit list only.'), h('li', {}, h('b', {}, 'Best fit'), ' takes the smallest block that fits; ', h('b', {}, 'worst fit'), ' the largest.'), h('li', {}, h('b', {}, 'Segregated lists'), ' keep one list per power-of-two size class, starting at the minimum block; a search starts in the class of the request and moves to larger classes.'), h('li', {}, h('b', {}, 'Coalescing'), ' merges a freed block with free neighbours immediately, never, or only in a sweep when a malloc fails (deferred).')),
-      h('h3', {}, 'Realloc'),
-      h('p', {}, 'Shrinks in place when the new size fits (releasing the tail if it can form a block), absorbs the next block when it is free and big enough, and otherwise allocates, copies and frees.'),
-      h('h3', {}, 'Trace format'),
-      h('pre', { class: 'ctx', tabindex: '0', role: 'region', 'aria-label': 'Trace format' }, 'a 0 24        # p0 = malloc(24)\nf 0           # free(p0)\nr 1 48        # p1 = realloc(p1, 48)\na 2 16 -> 0x10  # with the address your allocator returned (diff mode)'),
-      h('p', {}, 'Malloc-lab trace files (with their four header lines) paste straight in. Addresses are byte offsets from the start of the heap.'),
-      h('h3', {}, 'Keys'),
-      h('p', {}, 'Left and right arrows step, Home and End jump, and the charts seek on click.'),
-    );
+    panels.about.append(drawAbout(document, ABOUT));
   }
 
   // ---- boot ----------------------------------------------------------------------------------
 
   presetBlurb.textContent = first.blurb;
   readCfg();
-  setTab('replay');
+  setTab(isAboutHash(location.hash) ? 'about' : 'replay');
   if (shared) history.replaceState(null, '', location.pathname);
+  // A link to #about (the introduction's, or one from elsewhere) opens the About page; leaving it shows the replay.
+  window.addEventListener('hashchange', () => {
+    if (isAboutHash(location.hash)) setTab('about', true);
+    else if (state.tab === 'about') setTab('replay');
+  });
 }
