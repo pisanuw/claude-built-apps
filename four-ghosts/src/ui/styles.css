@@ -140,6 +140,27 @@ hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--h
 .logo .s { background: #e8890c; }
 .tagline { font-size: 1rem; font-weight: 500; color: var(--muted); }
 
+/* The About link beside the mode switch, the app's name as a link on the About page, the introduction and the About page. */
+.nav-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }
+.about-link, .intro a, .about a { color: var(--accent); text-underline-offset: 2px; }
+.about-link { font-weight: 600; padding: 6px 4px; }
+.about-link[aria-current='page'] { color: var(--ink); }
+a:focus-visible, h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.site-header .site-title { margin: 0; min-width: 0; font-size: 1.7rem; font-weight: 700; line-height: 1.2; }
+.site-title a { color: var(--ink); text-decoration: none; display: inline-flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; }
+.site-title a:hover span { text-decoration: underline; }
+.intro { max-width: 80ch; margin: 0 0 12px; }
+.intro p { margin: 0 0 6px; }
+.intro .intro-more { margin: 0; font-weight: 600; }
+.about { max-width: 860px; }
+.about h1 { margin: 4px 0 8px; font-size: 1.7rem; }
+.about h2 { margin-top: 26px; }
+.about h3 { margin-top: 16px; }
+.about-lede { color: var(--muted); font-size: 1.08rem; }
+.about li { margin-bottom: 4px; }
+.about-table { overflow-x: auto; max-width: 100%; margin: 4px 0 8px; }
+.about-back { margin-top: 28px; font-weight: 600; }
+
 nav { display: flex; flex-wrap: wrap; gap: 6px; }
 nav button { background: transparent; color: var(--ink); border: 1px solid var(--line); }
 nav button[aria-selected='true'] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
@@ -271,7 +292,7 @@ pre.code { background: var(--panel); border: 1px solid var(--line); border-radiu
   .maze-layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
-  .site-header h1 { font-size: 1.35rem; }
+  .site-header h1, .site-header .site-title, .about h1 { font-size: 1.35rem; }
   .keys-help { display: none; }
   .hover-read { display: none; }
 }
