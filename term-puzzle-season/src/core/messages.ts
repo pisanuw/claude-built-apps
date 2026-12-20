@@ -381,12 +381,13 @@ export const INTRO = {
   forHeading: 'Who it is for',
   forOrganisers:
     'Organisers: CS instructors and teaching assistants, coding-club advisers, and bootcamp or meetup leads who want a short, friendly puzzle season for their own group, at the group\'s level and during their own term.',
-  forPlayers: 'Players: the students or club members, 13 or older. They join with a code and a nickname, never their email.',
+  forPlayers: 'Players: the students or club members, 13 or older. They sign in, then join with a code and a nickname; their group never sees their email.',
   stepsHeading: 'How a season works',
+  /** `{warmUp}` is the warm-up season's length in days. */
   steps: [
-    'Sign in and make a group. It comes with a two-week warm-up season, with its first puzzle, Lantern Row, open at once.',
+    'Sign in and make a group. It comes with a warm-up season: one puzzle, Lantern Row, open at once for {warmUp} days.',
     "Set up the season: pick puzzles from the library or add your own, daily or weekly, when each opens and how long it stays open, in the group's time zone, and the season's rule on AI help.",
-    'Give your players the join code or the invite link. Each player gets their own input for every puzzle, so an answer copied from a friend is wrong.',
+    'Give your players the join code or the invite link. Each player gets their own input for every puzzle, so an answer copied from a friend will almost never work for them.',
     'Players check their answers, and the second stage opens once the first is solved. The board counts the days (or weeks) each player solved and their streaks, never speed. Share a read-only link to it, or download it as a CSV file.',
   ],
   libraryHeading: 'The puzzle library',
@@ -395,7 +396,7 @@ export const INTRO = {
   levels: {
     1: { heading: 'Level 1: first steps', suits: 'For players in or just after a first programming course, who can write a loop and read lines of input.' },
     2: { heading: 'Level 2: building up', suits: 'For players at home with lists and dictionaries and ready for grids and graphs, as in a second course or a club.' },
-    3: { heading: 'Level 3: a stretch', suits: 'For players who have met recursion, as in a data structures or algorithms course: a plain loop is far too slow for some answers.' },
+    3: { heading: 'Level 3: a stretch', suits: 'For players who have met recursion, as in a data structures or algorithms course: trying every possibility, or every step, is far too slow for some answers.' },
   },
   practises: 'Practises',
   ownHeading: 'Your own puzzles',
@@ -412,8 +413,9 @@ export const INTRO = {
   limitsHeading: 'What it does not do',
   limits: [
     "It cannot stop a player asking an AI for help, and it does not try. Each season states its rule on AI help on every puzzle, and the board rewards coming back, not speed.",
+    "The library's solvers are published with the app's source, so per-player inputs stop answers being shared, not a player who runs one.",
     'It grades no one. A season is practice, for fun.',
-    'It sends no email, so no one is reminded when a puzzle opens.',
+    'It sends no reminders or news: the only email is the sign-in code, if you choose it, so no one is reminded when a puzzle opens.',
   ],
 } as const;
 

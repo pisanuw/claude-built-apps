@@ -38,9 +38,10 @@ async function visit(page: Page, who: Person | null, url: string, ready: string)
   await expect(page.locator(ready).first()).toBeVisible({ timeout: 30_000 });
 }
 
-/** The five pages AC-51 and AC-55 name, with who opens each and what shows it is drawn. */
+/** The five pages AC-51 and AC-55 name, and the signed-out home with its introduction (D-124, review RI.5 (c)), with who opens each and what shows it is drawn. */
 const PAGES = (x: World) =>
   [
+    { name: 'home, signed out', who: null, url: x.urls.home, ready: '#intro-for' },
     { name: 'home', who: x.ann, url: x.urls.home, ready: '#groups-heading' },
     { name: 'group', who: x.ann, url: x.urls.group, ready: '#players-heading' },
     { name: 'puzzle', who: x.ben, url: x.urls.puzzle, ready: '#puzzle-input' },
@@ -245,7 +246,7 @@ test('AC-55: axe finds no serious or critical issue on the home page, a group pa
       await context.close();
     }
   }
-  expect(runs).toBe(10);
+  expect(runs).toBe(12);
   expect(found).toEqual([]);
 });
 

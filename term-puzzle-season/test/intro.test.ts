@@ -5,6 +5,8 @@
  * limits.json, the honest limits, no control or link in it (AC-52's keyboard path), none of AC-57's words, and the
  * helpers. The page around it (the order beside the join box, not shown signed in) is in test/app.test.ts.
  */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import limits from '../src/core/limits.json' with { type: 'json' };
 import { INTRO } from '../src/core/messages';
@@ -32,13 +34,20 @@ describe('D-124: the introduction', () => {
 
   it('says who it is for: organisers by kind, and players 13 or older with a nickname, never their email', () => {
     const t = words(draw().querySelector('section')!);
-    for (const s of ['CS instructors', 'teaching assistants', 'coding-club advisers', '13 or older', 'nickname, never their email']) expect(t).toContain(s);
+    for (const s of ['CS instructors', 'teaching assistants', 'coding-club advisers', '13 or older', 'They sign in, then join with a code and a nickname; their group never sees their email.']) expect(t).toContain(s);
+    // Review RI.1: no sentence says a player needs no email.
+    expect(t).not.toContain('nickname, never their email');
   });
 
   it('a season in four steps, naming the warm-up, the join code, own inputs and a board by days and streaks, never speed', () => {
     const steps = [...draw().querySelectorAll('section[aria-labelledby="intro-steps"] ol > li')].map(words);
     expect(steps).toHaveLength(4);
-    expect(steps.join(' ')).toMatch(/two-week warm-up.*Lantern Row.*join code.*their own input.*streaks, never speed/);
+    expect(steps.join(' ')).toMatch(/warm-up season: one puzzle, Lantern Row, open at once for \d+ days.*join code.*their own input.*almost never work for them.*streaks, never speed/);
+    // Review RI.4: the warm-up's length is limits.json's, which is the length the database gives it (0001_init.sql).
+    expect(steps[0]).toContain(`open at once for ${limits.warmUpDays} days`);
+    const sql = readFileSync(path.join(__dirname, '../supabase/migrations/0001_init.sql'), 'utf8');
+    expect(sql).toMatch(new RegExp(`'library', 'p01', 'Lantern Row', 2, now\\(\\), now\\(\\) \\+ interval '${limits.warmUpDays} days'`));
+    expect(steps.join(' ')).not.toMatch(/first puzzle|is wrong/);
   });
 
   it('the library: its count in words, two at each of three levels, every puzzle under its level with its blurb and what it practises', () => {
@@ -46,6 +55,9 @@ describe('D-124: the introduction', () => {
     const lib = root.querySelector('section[aria-labelledby="intro-library"]')!;
     expect(words(lib)).toContain(`${countWord(LIBRARY.length)} original puzzles, two at each of three levels`);
     expect(LIBRARY).toHaveLength(6);
+    // Review RI.5 (a): the lead's "Each has two stages" holds for every library puzzle.
+    expect(words(lib)).toContain('Each has two stages');
+    expect(LIBRARY.every((p) => p.stages.length === 2 && p.example.answers.length === 2)).toBe(true);
     for (const level of [1, 2, 3] as const) {
       const list = lib.querySelector(`ul[aria-labelledby="intro-level-${level}"]`)!;
       const mine = LIBRARY.filter((p) => p.level === level);
@@ -66,11 +78,20 @@ describe('D-124: the introduction', () => {
     expect(t).not.toMatch(/\{\w+\}/);
   });
 
-  it('the honest limits: AI help it cannot stop, no grading, no email', () => {
+  it('the honest limits: AI help it cannot stop, the published solvers, no grading, no reminders (the sign-in code is the only email)', () => {
     const t = words(draw().querySelector('section[aria-labelledby="intro-limits"]')!);
     expect(t).toContain('cannot stop a player asking an AI for help');
+    expect(t).toContain("The library's solvers are published with the app's source, so per-player inputs stop answers being shared, not a player who runs one.");
     expect(t).toContain('grades no one');
-    expect(t).toContain('sends no email');
+    expect(t).toContain('It sends no reminders or news: the only email is the sign-in code, if you choose it');
+    // Review RI.1: nothing on the page says it sends no email at all, beside the emailed sign-in code.
+    expect(words(draw())).not.toMatch(/sends no email/);
+  });
+
+  it('level 3 says that trying everything is too slow, not that a plain loop is (review RI.2: Stepping Stones is a plain loop)', () => {
+    const t = words(draw().querySelector('section[aria-labelledby="intro-library"]')!);
+    expect(t).toContain('trying every possibility, or every step, is far too slow for some answers');
+    expect(t).not.toMatch(/plain loop/);
   });
 
   it('holds no control and no link, so the keyboard path of the signed-out home is unchanged (AC-52)', () => {

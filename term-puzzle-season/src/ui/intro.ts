@@ -42,7 +42,7 @@ export function introSections(library: readonly LibraryPuzzle[] = LIBRARY): HTML
   const days = { days: limits.retentionDaysDefault, min: limits.retentionDaysMin, max: limits.retentionDaysMax };
   return [
     section('intro-for', INTRO.forHeading, h('ul', {}, h('li', {}, INTRO.forOrganisers), h('li', {}, INTRO.forPlayers))),
-    section('intro-steps', INTRO.stepsHeading, h('ol', {}, ...INTRO.steps.map((s) => h('li', {}, s)))),
+    section('intro-steps', INTRO.stepsHeading, h('ol', {}, ...INTRO.steps.map((s) => h('li', {}, fill(s, { warmUp: limits.warmUpDays }))))),
     section('intro-library', INTRO.libraryHeading, h('p', {}, fill(INTRO.libraryLead, { count: countWord(library.length) })), ...byLevel),
     section('intro-own', INTRO.ownHeading, h('p', {}, fill(INTRO.own, { pairs: limits.uploadPairsMax }))),
     section('intro-good', INTRO.goodHeading, h('ul', {}, ...INTRO.good.map((s) => h('li', {}, fill(s, days))))),

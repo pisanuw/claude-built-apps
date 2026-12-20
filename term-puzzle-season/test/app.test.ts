@@ -233,6 +233,13 @@ describe('D-124: the introduction on the signed-out home', () => {
     expect(order().slice(1)).toEqual(['intro-for', 'intro-steps', 'intro-library', 'intro-own', 'intro-good', 'intro-limits']);
   });
 
+  it('signed out with a code kept in the tab from before a reload (review RI.5 (b)): the join box first, holding the code', () => {
+    const storage = new Map([[PENDING_CODE, 'WXYZ-2345']]);
+    mount(null, { storage });
+    expect(order()[0]).toBe('join-heading');
+    expect(byId<HTMLInputElement>('pending-code').value).toBe('WXYZ-2345');
+  });
+
   it('signed in: not shown; A signs out and it is back, with nothing of A\'s groups', async () => {
     const a = newPerson();
     await addUser(a);
