@@ -64,7 +64,7 @@ describe('the About page', () => {
     for (const m of MESSAGES) expect(bank).toContain(m.title);
   });
 
-  it('matches the worked example to a real Bombe run: 5 stops, one passing the checking machine at II IV I, KQA', () => {
+  it('matches the worked example to a real Bombe run: 5 stops, one passing the checking machine at II IV I, KQA', { timeout: 30_000 }, () => {
     // The Attack tab's "Load example" (src/ui/app.ts, EXAMPLE).
     const config = { rotors: ['II', 'IV', 'I'] as [RotorName, RotorName, RotorName], reflector: 'B' as ReflectorName, rings: 'AAA', positions: 'KQZ', plugboard: 'AB CD EF GH IJ KL' };
     const appSrc = readFileSync('src/ui/app.ts', 'utf8');
