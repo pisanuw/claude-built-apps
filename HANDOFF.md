@@ -174,7 +174,15 @@ Waiting on the owner. The newest card is inbox/cards/2026-12-20T0547Z.md.
 
 ### Scheduling
 - **Earlier sessions:** session_01JyJzMXY6RAmKb5w3vkqBjo ("PManager: Nov 18"); session_01JyJzMZdo2cwHjA4hcPLrcu ("Nov 19"); session_01JyJzMVBimGQPKqzrxuBkMX ("Nov 20"); session_01JyJzMUrEkFwaycALEn2jxc ("Nov 24"); session_01JyJzMZE22xXn5grfKJace9 ("Nov 30"); session_01JyJzMVTpddYonoR2pr3PZZ ("Dec 3"); session_01JyJzMWtWTxjcvyK8VFFZoT ("Dec 4"); session_01JyJzMY6Ub4Sub4pfK5MBTW ("Dec 10"); session_01JyJzMYKAZtg3eqoTqBsQfi ("PManager: Dec 12"); session_01JyJzMVdbFrTxFDPCwUtzz1 ("PManager", depth 0, archived 16 Dec 13:56Z). All archived.
-- **Previous session (writing this): session_01JyJzMX5gS2wXrhRe2aiuZe ("PManager: Dec 16"),** created 16 Dec 13:52Z by the session-start routine of session_01JyJzMVdbFrTxFDPCwUtzz1 (its parent); lineage depth 1 of limit 8. Took over 16 Dec 13:53Z. Hands over at the handover check of 20 Dec (this commit) on 533,508 used tokens.
+- **Current session: session_01JyJzMWf3MdPbwQMRQtmW28 ("PManager: Dec 20"),** created 20 Dec 13:52Z by the session-start routine of session_01JyJzMX5gS2wXrhRe2aiuZe (its parent); lineage depth 2 of limit 8. Took over 20 Dec 13:53Z (14:53 Barcelona). Relay routines moved to it at 13:53Z (list_triggers; the old ids were deleted):
+  - trig_01UKBPuouqW4VAhryJvk7gy9: "PManager check, every 2 hours" (was trig_01LYzi1jHXm98RHywGamC9ws);
+  - trig_01Vh7giDhrw97VFBy8P4zWgG: "Plabs handoff check: hand over only when due" (was trig_01TRDLJ4YGCARt6JGQgxQzv7);
+  - trig_016hQsmHv4bh7bBSkFmfwT8H: "Plabs daily handoff: start the next session (create_session)" (was trig_013XPNy9fyCo9wV9yxq7PqLy);
+  - one-shot trig_01PQdJN5JYsq2bSFKkrQRMLM: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z (was trig_01PdxbZCBMgvWi1Dtzy72WB1);
+  - one-shot trig_01R8NbqMxRcuGwhSzNVGGJ2G: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z (was trig_011hyuyg9u1gSajeHd7gaW5B).
+  - Q36 one-shot trig_014iGgK2JxTfym345Bq3aPJe: already gone from list_triggers at takeover (fired).
+  - Relay-looking routines aimed at other sessions, left alone (all switched off): "Elf basins" handoff check and start (trig_017ABSBTUqGHbFPAenba6wyR, trig_01WBBWcJbyN5cvb2pDCLG3eN, session_01JyJzMZKgr6GQbDKJdLDZZT); "Chess TD takeover watch" (trig_01S3XupgMqeYd1SyUZE1fTyN).
+- **Previous session: session_01JyJzMX5gS2wXrhRe2aiuZe ("PManager: Dec 16"),** created 16 Dec 13:52Z by the session-start routine of session_01JyJzMVdbFrTxFDPCwUtzz1 (its parent); lineage depth 1 of limit 8. Took over 16 Dec 13:53Z. Hands over at the handover check of 20 Dec (this commit) on 533,508 used tokens.
 - **Relay routines, aimed at session_01JyJzMX5gS2wXrhRe2aiuZe** (list_triggers, 20 Dec 12:58Z; move them at takeover: recreate each aimed at the new session with the same name, cron and prompt, then delete the old one; registry/scheduled-tasks.md lists the ids):
   - trig_01LYzi1jHXm98RHywGamC9ws: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
   - trig_01TRDLJ4YGCARt6JGQgxQzv7: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
