@@ -104,6 +104,9 @@
       h1 { font-size: 34px; margin: 0; letter-spacing: -0.02em; flex: 1 1 auto; min-width: 0; padding-left: 56px; }
       h1 .em { filter: saturate(1.2); }
       .sub { color: var(--muted); margin: 0; font-size: 15px; }
+      /* The introduction for a first-time visitor (test/about.test.ts). */
+      .intro { margin: 12px auto 0; max-width: 620px; font-size: 15px; line-height: 1.55; }
+      .intro a, footer a { color: var(--accent); }
       .switch {
         display: flex; gap: 8px; justify-content: center; margin: 22px 0 16px; flex-wrap: wrap;
       }
@@ -185,6 +188,13 @@
           <hw-theme-toggle></hw-theme-toggle>
         </div>
         <p class="sub">Translate English into emoji, and emoji back into English.</p>
+        <p class="intro" id="intro">
+          A small translator for anyone who likes emoji: turn a sentence into emoji, or read a row of emoji back as words.
+          It uses a dictionary of 18,474 English words and phrases and 4,218 emoji, built from Unicode's own emoji names.
+          To start, type or paste up to 500 characters and press Translate, or try one of the two examples below.
+          No sign-in, and nothing you type is kept.
+          <a href="about.html">About Emoji Lingua</a>
+        </p>
       </header>
 
       <div class="switch" role="group" aria-label="Translation direction">
@@ -223,7 +233,7 @@
         <button type="button" data-ex="🐱🍕🌧️😢">Emoji example</button>
       </p>
 
-      <footer>Dictionary translation always works; when an AI key is configured, translations get smarter.</footer>
+      <footer>Every translation comes from the built-in dictionary. <a href="about.html">About Emoji Lingua</a></footer>
     </div>
 
     <script>

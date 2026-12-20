@@ -110,6 +110,9 @@
         padding-left: 56px;
       }
       .sub { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+      /* The introduction for a first-time visitor (test/about.test.ts). */
+      .intro { margin: -8px 0 20px; font-size: 14px; line-height: 1.5; }
+      .intro a { color: var(--accent); font-weight: 500; }
       .mode-btns {
         display: flex;
         gap: 10px;
@@ -221,6 +224,13 @@
         </div>
       </header>
       <p class="sub" id="sub">Ten in a row wins.</p>
+      <p class="intro" id="intro">
+        A mental-arithmetic game for anyone who wants to practise. Choose &times; Multiplication (two numbers from 10
+        to 999) or &#247; Factoring (break a number from 1,000 to 1,000,000 into its primes), then type your answer.
+        Ten right in a row wins a crown, and the game then rests for 24 hours; one wrong answer sets the streak back to
+        zero. No sign-in: your streak is kept in a cookie in this browser.
+        <a href="about.html">About Mult Streak</a>
+      </p>
       <div id="mode-select" style="display:none">
         <div class="mode-btns">
           <button class="mode-btn" id="mode-mult" type="button">&times; Multiplication</button>
