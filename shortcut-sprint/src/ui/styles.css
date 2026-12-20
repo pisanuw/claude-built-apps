@@ -61,6 +61,83 @@ header.top h1 .zap {
   font-weight: 600;
 }
 
+/* The introduction above the tabs (the details are on about.html). */
+.intro {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.92rem;
+}
+
+.intro p {
+  margin: 0 0 0.4rem;
+}
+
+.intro a,
+header.top a,
+.about-page a {
+  color: var(--accent);
+}
+
+.intro a {
+  font-weight: 600;
+}
+
+/* The About page (about.html). */
+.about-page {
+  overflow-wrap: break-word;
+}
+
+.about-page h2 {
+  font-size: 1.15rem;
+  margin: 1.75rem 0 0.5rem;
+}
+
+.about-page h3 {
+  font-size: 1rem;
+  margin: 1.1rem 0 0.4rem;
+}
+
+.about-page ul,
+.about-page ol {
+  padding-left: 1.3em;
+}
+
+.about-page li + li {
+  margin-top: 0.25rem;
+}
+
+.about-page .table-scroll {
+  overflow-x: auto;
+}
+
+.about-page table {
+  border-collapse: collapse;
+  min-width: 18rem;
+}
+
+.about-page th,
+.about-page td {
+  text-align: left;
+  padding: 0.3rem 0.9rem 0.3rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.about-page pre {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem;
+  overflow-x: auto;
+  font-size: 0.85rem;
+}
+
+.about-page code {
+  overflow-wrap: anywhere;
+}
+
 nav.tabs {
   display: flex;
   gap: 0.4rem;
@@ -339,4 +416,10 @@ footer.foot {
 
 footer.foot a {
   color: var(--muted);
+}
+
+.about-page kbd {
+  font-size: 0.85rem;
+  padding: 0.05rem 0.4rem;
+  border-bottom-width: 2px;
 }

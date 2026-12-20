@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>About Shortcut Sprint</title>
+    <meta
+      name="description"
+      content="About Shortcut Sprint: a spaced-repetition trainer for keyboard shortcuts, with 9 ready-made sets (181 shortcuts) for VS Code, Chrome DevTools, Figma, Vim, Emacs, Excel, Visio, Word and Acrobat Reader. How to use it, what it stores, and its limits."
+    />
+    <!-- HintWise icon (platform/brand/hintwise-icon.svg) -->
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 1000'%3E%3Crect width='1000' height='1000' rx='250' fill='%23312E81'/%3E%3Cg transform='translate%280 1000%29 scale%281 -1%29'%3E%3Cpath fill='%23FFFFFF' d='M557 253V442Q557 467 541 483Q525 499 501 499Q484 499 471 492Q458 485 450 472Q443 459 443 442L403 461Q403 500 419 529Q435 558 465 574Q494 590 532 590Q571 590 600 574Q629 558 645 530Q661 502 661 465V253ZM339 253V747H443V253Z'/%3E%3Cpath fill='%23FF7A45' d='M750 893 L781 781 L893 750 L781 719 L750 607 L719 719 L607 750 L719 781Z'/%3E%3C/g%3E%3C/svg%3E%0A" />
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <h1><span class="zap" aria-hidden="true">⌨</span> About Shortcut Sprint</h1>
+        <a href="./">Start practising</a>
+      </header>
+      <main class="about-page">
+        <h2>What it is</h2>
+        <p>Shortcut Sprint is a trainer for keyboard shortcuts that works like a flashcard app. It shows a task, such as "Go to definition", and you press the shortcut on your keyboard. A spaced-repetition scheduler (SM-2, the SuperMemo 2 method) then decides when you see that card again: soon if you struggled, later and later as you get it right.</p>
+
+        <h2>Who it is for</h2>
+        <p>Anyone who wants to learn the shortcuts of a tool they use every day instead of reaching for the mouse: programmers (VS Code, Chrome DevTools, Vim, Emacs), designers (Figma), and anyone working in Excel, Word, Visio or Acrobat Reader. If your tool is not here, you can add your own set.</p>
+
+        <h2>What's inside</h2>
+        <h3>9 ready-made sets, 181 shortcuts</h3>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="The ready-made sets">
+          <table>
+            <thead><tr><th scope="col">Set</th><th scope="col">Shortcuts</th></tr></thead>
+            <tbody>
+              <tr><td>VS Code essentials</td><td>22</td></tr>
+              <tr><td>Chrome DevTools</td><td>14</td></tr>
+              <tr><td>Figma basics</td><td>18</td></tr>
+              <tr><td>Vim survival kit</td><td>21</td></tr>
+              <tr><td>Emacs essentials</td><td>20</td></tr>
+              <tr><td>Excel essentials</td><td>22</td></tr>
+              <tr><td>Visio essentials</td><td>22</td></tr>
+              <tr><td>Word essentials</td><td>22</td></tr>
+              <tr><td>Acrobat Reader essentials</td><td>20</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Shortcuts are the Windows and Linux defaults. <strong>macOS mode</strong> (switched on automatically on a Mac, and changeable under Sets) expects ⌘ where Windows uses Ctrl, and uses the real Mac binding where it differs. Visio has no Mac app, so its set keeps the Windows bindings, as Emacs does. Some shortcuts are sequences of several key presses, such as Vim's <code>ciw</code> or VS Code's <code>Ctrl+K Ctrl+S</code>.</p>
+        <h3>Three tabs</h3>
+        <ul>
+          <li><strong>Practice:</strong> how many cards are due and new today, and the session itself. Each session brings back the cards that are due and adds up to 8 new ones (you can change the number).</li>
+          <li><strong>Stats:</strong> a radar chart of your mastery of each tool, a table of cards started, cards mature (asked again only after 21 days or more), mastery and accuracy per set, and your daily streak. Mastery is half the share of cards you have started and half the share that are mature.</li>
+          <li><strong>Sets:</strong> choose the set to practise, set the number of new cards per session (1 to 50), switch macOS mode, and add or delete your own sets.</li>
+        </ul>
+        <h3>Your own sets</h3>
+        <p>Paste or upload a JSON file under Sets. Each shortcut has an id, a task and a combo; keys are joined with <code>+</code> and key presses in a sequence are separated by spaces (up to 4). A different Mac binding goes in <code>mac</code>:</p>
+        <pre tabindex="0" role="region" aria-label="An example custom set"><code>{
+  "version": 1,
+  "id": "my-tool",
+  "name": "My tool shortcuts",
+  "tool": "My Tool",
+  "shortcuts": [
+    { "id": "do-thing", "task": "Do the thing", "combo": "Ctrl+Shift+K" },
+    { "id": "chord", "task": "A two-chord shortcut", "combo": "Ctrl+K Ctrl+S" },
+    { "id": "mac-differs", "task": "Different on macOS", "combo": "Ctrl+L", "mac": "Meta+K" }
+  ]
+}</code></pre>
+        <p>A set that is not valid is refused with a list of what is wrong. Shortcuts the browser keeps for itself (such as Ctrl+W) are dropped with a warning.</p>
+
+        <h2>How to use it</h2>
+        <ol>
+          <li>Open <a href="./">the trainer</a>. It starts on VS Code essentials; to change, open <strong>Sets</strong> and press <strong>Practice this</strong> next to another set.</li>
+          <li>On <strong>Practice</strong>, press <strong>Start session</strong>.</li>
+          <li>Read the task and press the shortcut.</li>
+          <li>Right first time: "Correct!" and the next card. Wrong: "Not quite", with a hint if the card has one; try again. Wrong twice, or <strong>Show answer</strong>: the answer is shown, press any key to go on, and the card comes back later in the same session.</li>
+          <li>Come back on the following days: the cards that are due come first, then new ones.</li>
+        </ol>
+        <h3>A worked example</h3>
+        <ol>
+          <li>Press <strong>Start session</strong> on VS Code essentials. Before you start, the card says "0 due · 8 new"; the first task is "Open the Command Palette".</li>
+          <li>Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> (<kbd>⌘</kbd><kbd>⇧</kbd><kbd>P</kbd> in macOS mode). It says "Correct!" and shows "Quick Open a file by name".</li>
+          <li>Press a wrong key: "Not quite — try again." Press a wrong key again and the answer, <kbd>Ctrl</kbd>+<kbd>P</kbd>, is shown; press any key to go on.</li>
+          <li>At the end it says, for example, "Session complete: 7/8 first-pass correct (88%)." The card you missed is asked again before the session ends, and its next review is set sooner.</li>
+        </ol>
+        <p>How a card is graded: right within 2 seconds is a 5, within 5 seconds a 4, slower a 3, right on the second try a 2, and a shown answer a 0. A grade under 3 starts the card's schedule again.</p>
+
+        <h2>Sign-in and what is stored</h2>
+        <ul>
+          <li>There is no sign-in, no account and no server. Everything runs in your browser.</li>
+          <li>Your progress (each card's schedule, the days you practised, your settings and your own sets) is saved in this browser's local storage under the key <code>shortcut-sprint:v1</code>. Nothing is sent anywhere.</li>
+          <li>It stays until you clear this site's data in your browser. If storage is blocked (some private windows), progress lasts only until you close the page.</li>
+        </ul>
+
+        <h2>Limits</h2>
+        <ul>
+          <li>A web page cannot catch some shortcuts the browser keeps for itself, such as Ctrl+W, Ctrl+T, Ctrl+N and, on a Mac, ⌘M and ⌘H. The sets leave them out.</li>
+          <li>A few well-known shortcuts are left out for the same reason: switching sheets or pages with Ctrl+Page Down (Excel, Visio), Excel's AutoSum on macOS, Word's Normal style, Visio's fit to window, and Acrobat's Go to Page.</li>
+          <li>Acrobat's single-letter tool keys work in Acrobat only after you turn on Preferences &gt; General &gt; "Use single-key accelerators to access tools"; those cards say so in their hint.</li>
+          <li>macOS uses ⌃Space to switch input sources. To practise Excel's select-column or Emacs's set-mark, free it in System Settings &gt; Keyboard &gt; Keyboard Shortcuts &gt; Input Sources.</li>
+          <li>Punctuation is matched by the character it types, so on an unusual keyboard layout a custom set may need the character (for example <code>"$"</code>) rather than the key.</li>
+          <li>Progress belongs to one browser: there is no sync between computers.</li>
+        </ul>
+
+        <h2>Where it came from</h2>
+        <ul>
+          <li>Built from an idea in <a href="https://github.com/pisanuw/daily-project-ideas">pisanuw/daily-project-ideas</a>.</li>
+          <li>The source code is in the <a href="https://github.com/pisanuw/claude-built-apps/tree/main/shortcut-sprint">shortcut-sprint folder of pisanuw/claude-built-apps</a>, under the MIT License.</li>
+        </ul>
+      </main>
+      <footer class="foot">
+        <a href="./">Back to Shortcut Sprint</a>
+      </footer>
+    </div>
+    <script type="module" src="./src/ui/about.ts"></script>
+  </body>
+</html>
