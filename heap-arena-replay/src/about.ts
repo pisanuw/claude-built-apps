@@ -23,7 +23,7 @@ export const LISTS = ['an implicit list', 'an explicit free list', 'segregated s
 export const INTRO: IntroContent = {
   paragraphs: [
     `${APP_NAME} shows how a memory allocator works: it replays a list of malloc, free and realloc calls on a simulated heap, draws every word of it, and says in a sentence what the allocator did and why. It is for students and instructors in systems courses that teach allocators in the style of the CS:APP textbook.`,
-    `Inside: ${PRESETS.length} ready-made traces, ${FITS.length} placement policies on ${LISTS.length} kinds of free list, a Compare tab, a Quiz tab with ${QUESTION_TYPES.length} kinds of question (exported to Markdown or Canvas) and a Diff tab that checks a student allocator's addresses. To start, press Play under the heap: the textbook walk-through is already loaded. No sign-in; everything runs in your browser.`,
+    `Inside: ${PRESETS.length} ready-made traces, ${FITS.length} placement policies on ${LISTS.length} kinds of free list, a Compare tab, a Quiz tab with ${QUESTION_TYPES.length} kinds of question (exported to Markdown or Canvas) and a Diff tab that checks a student allocator's addresses. To start, press Play above the heap: the textbook walk-through is already loaded. No sign-in; everything runs in your browser.`,
   ],
   about: { href: ABOUT_HREF, text: `About ${APP_NAME}` },
 };
