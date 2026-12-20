@@ -6,5 +6,9 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: true,
     target: 'es2022',
+    rollupOptions: {
+      // Two pages: the app, and the About page at /about.html.
+      input: { main: 'index.html', about: 'about.html' },
+    },
   },
 });

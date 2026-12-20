@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Light and dark mode: sets data-theme before the first paint (platform/src/theme/README.md; test/theme.test.ts pins it) -->
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+    <title>About Type Witness</title>
+    <meta
+      name="description"
+      content="What Type Witness is, who it is for, the eight examples and the kinds of inference step it shows, how to use it, what it keeps in your browser, and its limits."
+    />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔎</text></svg>" />
+  </head>
+  <body>
+    <div id="app" class="about-page">
+      <header class="about-top">
+        <p class="about-home"><a href="./">🔎 Type Witness</a></p>
+        <hw-theme-toggle></hw-theme-toggle>
+      </header>
+      <main class="about">
+        <h1>About Type Witness</h1>
+        <p class="lead">
+          Type Witness shows how TypeScript works out the types in your code. Paste a snippet and you get its
+          <em>inference story</em>: every literal, name, call and declaration in order, each with the type the
+          compiler gave it and one plain-English sentence saying why.
+        </p>
+        <p><a href="./">Open Type Witness</a></p>
+
+        <section aria-labelledby="what">
+          <h2 id="what">What it is</h2>
+          <p>
+            TypeScript's error messages say what went wrong, not how the compiler got there. Type Witness runs the real
+            TypeScript compiler (version 5.6.3) on your snippet and replays what it computed, expression by expression,
+            like a slow-motion replay of the type checker. Compiler errors appear in the story right after the step
+            where things went astray, and the code they are about gets a wavy underline.
+          </p>
+        </section>
+
+        <section aria-labelledby="who">
+          <h2 id="who">Who it is for</h2>
+          <ul>
+            <li><strong>Developers</strong> puzzling over a type error, or over why a value has the type it has.</li>
+            <li><strong>Students</strong> learning TypeScript's type system, who want to see it think rather than guess.</li>
+            <li><strong>Instructors</strong> who teach typed languages: a share link loads a given example in class.</li>
+          </ul>
+          <p>You need to read a little TypeScript or JavaScript; nothing else.</p>
+        </section>
+
+        <section aria-labelledby="inside">
+          <h2 id="inside">What's inside</h2>
+          <h3>8 examples</h3>
+          <p>Each one is chosen to show one kind of step:</p>
+          <ul>
+            <li><strong>Literal types and widening</strong>: <code>const</code> keeps the literal type; <code>let</code> widens it.</li>
+            <li><strong>Generic function inference</strong>: the compiler picks <code>T</code> from the argument it sees.</li>
+            <li><strong>Contextual typing in callbacks</strong>: the unannotated parameter of a <code>map</code> callback gets its type from the array.</li>
+            <li><strong>Union narrowing with typeof</strong>: one variable, three types, depending on the branch.</li>
+            <li><strong>Discriminated union</strong>: checking a shared <code>kind</code> property narrows the whole object.</li>
+            <li><strong>An error, step by step</strong>: rewind to the step where the compiler and the code disagree.</li>
+            <li><strong>Return type inference</strong>: a function's return type assembled from its return statements.</li>
+            <li><strong>Truthiness and equality narrowing</strong>: plain <code>if</code> checks against <code>null</code> take members out of a union, with no <code>typeof</code>.</li>
+          </ul>
+          <h3>What a step can show</h3>
+          <ul>
+            <li>Literal types and widening (<code>42</code> versus <code>number</code>).</li>
+            <li>Generic calls: the declared signature, the binding chosen (for example <code>T = string</code>) and the resolved signature.</li>
+            <li>Contextual typing, control-flow narrowing (declared type against the type here), and inferred return types.</li>
+            <li>Compiler errors, in place in the story.</li>
+          </ul>
+          <h3>The screen</h3>
+          <ul>
+            <li><strong>Your snippet</strong>: the editor. The story updates as you type.</li>
+            <li><strong>Witness view</strong>: your code again; hover any expression for its exact type, or click it to jump to its step.</li>
+            <li><strong>Inference story</strong>: the steps, with Previous, Play and Next, a slider, the list of all steps, and a "major steps only" filter.</li>
+            <li><strong>Share link</strong>: copies a link that carries your snippet.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="how">
+          <h2 id="how">How to use it</h2>
+          <ol>
+            <li>Pick an example from the <strong>Example</strong> list, or type or paste your own code into <strong>Your snippet</strong>.</li>
+            <li>Press <strong>▶ Play</strong> to run through the story, or step with ◀ and ▶ (or the left and right arrow keys).</li>
+            <li>Read the card for the current step: its kind, the type, and the sentence that explains it.</li>
+            <li>Hover over code in the Witness view to see any expression's type; click it to jump to that step.</li>
+          </ol>
+          <h3>A worked example</h3>
+          <p>Choose <strong>Union narrowing with typeof</strong>. The snippet is:</p>
+          <pre tabindex="0" aria-label="The example's code"><code>function describe(value: string | number) {
+  if (typeof value === "string") {
+    return value.toUpperCase();
+  }
+  return value.toFixed(2);
+}</code></pre>
+          <p>
+            Step through it. At the check, <code>value</code> is <code>string | number</code>. Inside the
+            <code>if</code> branch the same <code>value</code> is <code>string</code>, shown as a narrowing step with the
+            declared type next to the type here. After the branch it is <code>number</code>, which is why
+            <code>toFixed</code> is allowed.
+          </p>
+        </section>
+
+        <section aria-labelledby="privacy">
+          <h2 id="privacy">Sign-in and what is stored</h2>
+          <ul>
+            <li>There is no sign-in, no account, no server and no API key. The compiler runs in a Web Worker in your browser, so nothing you paste leaves your machine.</li>
+            <li>Your last snippet is kept in this browser's local storage, so it is there when you come back. Clearing the site's data removes it.</li>
+            <li>A share link carries the snippet inside the link itself.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="limits">
+          <h2 id="limits">Limits</h2>
+          <ul>
+            <li>The story is a replay in source order (inner expressions before outer ones, statements in order). It reads like evaluation order, but it is not a literal trace of the checker's internal work.</li>
+            <li>Showing bindings such as <code>T = string</code> reads two internal compiler fields. The TypeScript version is pinned, and if those fields ever change the declared and resolved signatures still tell the story.</li>
+            <li>The compiler is a large download (about 1 MB compressed) on the first visit; after that, analysis is instant and works offline.</li>
+            <li>There is no browser (DOM) library, so <code>document</code> is honestly "Cannot find name". Only <code>console</code> is declared.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="origin">
+          <h2 id="origin">Where it came from</h2>
+          <p>
+            Type Witness implements idea 1 of 2 August 2026 in
+            <a href="https://github.com/pisanuw/daily-project-ideas">pisanuw/daily-project-ideas</a>. It is one of the
+            HintWise apps, and its source code is in the
+            <a href="https://github.com/pisanuw/claude-built-apps/tree/main/type-witness">type-witness folder of pisanuw/claude-built-apps</a>
+            (MIT licence).
+          </p>
+        </section>
+      </main>
+      <footer class="foot">
+        <p><a href="./">Back to Type Witness</a></p>
+      </footer>
+    </div>
+    <script type="module" src="/src/about.ts"></script>
+  </body>
+</html>
