@@ -373,11 +373,26 @@ export const PRIVACY: readonly { heading: string; lines: readonly string[] }[] =
 ];
 
 /**
- * The signed-out home's introduction for a new visitor (owner, 20 December 2026; D-124): who it is for, how a season
- * works, the library by level (its puzzles, their count and what each practises come from src/engine), a puzzle of
- * your own, and the honest limits. Plain text only, never the name of the yearly December event (AC-57).
+ * The About page, `#/about`, and the short introduction on the signed-out home (owner, 20 December 2026: "All 16 apps
+ * should have a detailed about page and a shorter introduction on the main page"; D-124, D-125). The About page says who
+ * it is for, how a season works, the library by level (its puzzles, their count and what each practises come from
+ * src/engine), a puzzle of your own, and the honest limits. Plain text only, never the name of the yearly December
+ * event (AC-57).
  */
-export const INTRO = {
+export const ABOUT = {
+  /** The About page's h1 and the browser tab's title on it. */
+  title: 'About Term Puzzle Season',
+  /** The signed-out home's short introduction; `{count}` is the number of library puzzles, in words. */
+  shortHeading: 'In short',
+  short: [
+    'For CS instructors, teaching assistants and coding-club advisers, and their players, 13 or older.',
+    '{count} original puzzles at three levels, from first loops to dynamic programming, or puzzles of your own from a CSV file.',
+    'Free and ungraded. Each player gets their own input, and the board counts the days solved and streaks, never speed.',
+  ],
+  /** The link to the About page, from the signed-out home (its words name the page) and below every page. */
+  moreLink: 'About Term Puzzle Season',
+  footerLink: 'About',
+  back: 'Back to the home page',
   forHeading: 'Who it is for',
   forOrganisers:
     'Organisers: CS instructors and teaching assistants, coding-club advisers, and bootcamp or meetup leads who want a short, friendly puzzle season for their own group, at the group\'s level and during their own term.',
@@ -430,7 +445,7 @@ export interface ScreenStates {
  * Every screen's empty, loading and error sentence (AC-53), from the words above. An error is shown with a "Try again"
  * button. The privacy page reads nothing from the network, so it is drawn whole at once and has none of the three (D-111).
  */
-export const SCREEN_STATES: Readonly<Record<'home' | 'group' | 'setup' | 'season' | 'puzzle' | 'board' | 'shared' | 'admin', ScreenStates>> & { privacy: null } = {
+export const SCREEN_STATES: Readonly<Record<'home' | 'group' | 'setup' | 'season' | 'puzzle' | 'board' | 'shared' | 'admin', ScreenStates>> & { privacy: null; about: null } = {
   home: { empty: TEXT.noGroups, loading: TEXT.loadingGroups, error: TEXT.groupsFailed },
   group: { empty: TEXT.noPlayers, loading: TEXT.loadingGroup, error: TEXT.groupFailed },
   setup: { empty: TEXT.noPicks, loading: TEXT.loadingSetup, error: TEXT.setupFailed },
@@ -440,4 +455,5 @@ export const SCREEN_STATES: Readonly<Record<'home' | 'group' | 'setup' | 'season
   shared: { empty: TEXT.noPlayersShared, loading: TEXT.loadingBoard, error: TEXT.boardFailed },
   admin: { empty: TEXT.noPeople, loading: TEXT.loadingAdmin, error: TEXT.adminFailed },
   privacy: null,
+  about: null,
 };

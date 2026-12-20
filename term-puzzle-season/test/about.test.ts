@@ -1,21 +1,22 @@
 // @vitest-environment jsdom
 /**
- * The signed-out home's introduction for a new visitor (owner, 20 December 2026; D-124): its sections and headings in
- * order, the library's count, levels, puzzles and what each practises read from the registry, the numbers from
- * limits.json, the honest limits, no control or link in it (AC-52's keyboard path), none of AC-57's words, and the
- * helpers. The page around it (the order beside the join box, not shown signed in) is in test/app.test.ts.
+ * The About page and the signed-out home's short introduction (owner, 20 December 2026; D-124, D-125): the page's
+ * sections and headings in order, the library's count, levels, puzzles and what each practises read from the registry,
+ * the numbers from limits.json, the honest limits, none of AC-57's words, the short introduction's lines and its link,
+ * and the helpers. The pages around them (the route, the order beside the join box, the links below every page) are in
+ * test/app.test.ts.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import limits from '../src/core/limits.json' with { type: 'json' };
-import { INTRO } from '../src/core/messages';
+import { ABOUT } from '../src/core/messages';
 import { LIBRARY, type LibraryPuzzle } from '../src/engine';
-import { countWord, introSections, listWords } from '../src/ui/intro';
+import { aboutPage, aboutSections, countWord, listWords, shortIntro } from '../src/ui/about';
 
 const draw = (library?: readonly LibraryPuzzle[]) => {
   const root = document.createElement('main');
-  root.append(...introSections(library));
+  root.append(...aboutSections(library));
   document.body.replaceChildren(root);
   return root;
 };
@@ -23,7 +24,7 @@ const words = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ');
 
 afterEach(() => document.body.replaceChildren());
 
-describe('D-124: the introduction', () => {
+describe('D-124, D-125: the About page', () => {
   it('has six regions, each named by its h2, and the library has an h3 per level, in order', () => {
     const root = draw();
     const sections = [...root.querySelectorAll('section')];
@@ -94,15 +95,22 @@ describe('D-124: the introduction', () => {
     expect(t).not.toMatch(/plain loop/);
   });
 
-  it('holds no control and no link, so the keyboard path of the signed-out home is unchanged (AC-52)', () => {
+  it('its sections hold no control and no link; the page is its h1, the promise, the sections and one link home', () => {
     expect(draw().querySelectorAll('a, button, input, select, textarea, [tabindex]')).toHaveLength(0);
+    const root = document.createElement('main');
+    root.append(...aboutPage('The promise.'));
+    expect(root.firstElementChild?.tagName).toBe('H1');
+    expect(root.firstElementChild?.textContent).toBe('About Term Puzzle Season');
+    expect(root.querySelector('p.promise')?.textContent).toBe('The promise.');
+    expect([...root.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['Back to the home page', '#/']]);
+    expect(root.querySelectorAll('section')).toHaveLength(6);
   });
 
   it("none of AC-57's words, whole and in any case, and no star glyph", () => {
     const t = words(draw());
     for (const w of ['advent', 'aoc', 'price', 'pay', 'payment', 'waitlist', 'part 1', 'part 2']) expect(t).not.toMatch(new RegExp(`\\b${w}\\b`, 'i'));
     expect(t).not.toMatch(/[\u2605\u2606\u2B50$]/u);
-    expect(JSON.stringify(INTRO)).not.toMatch(/\bdecember\b/i);
+    expect(JSON.stringify(ABOUT)).not.toMatch(/\bdecember\b/i);
   });
 
   it('a library with one level draws only that level; a count beyond twelve is written in digits', () => {
@@ -112,6 +120,23 @@ describe('D-124: the introduction', () => {
     expect(words(root)).toContain('Two original puzzles');
     expect(countWord(13)).toBe('13');
     expect(countWord(0)).toBe('No');
+  });
+
+  it('the short introduction: who it is for, the count of puzzles at three levels or your own, free, and the link to the About page', () => {
+    const el = shortIntro();
+    document.body.replaceChildren(el);
+    expect(el.querySelector('h2')?.textContent).toBe('In short');
+    const lines = [...el.querySelectorAll('li')].map(words);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('CS instructors, teaching assistants and coding-club advisers, and their players, 13 or older');
+    expect(lines[1]).toContain(`${countWord(LIBRARY.length)} original puzzles at three levels`);
+    expect(lines[1]).toContain('or puzzles of your own from a CSV file');
+    expect(lines[2]).toMatch(/^Free and ungraded\./);
+    expect(new Set(LIBRARY.map((p) => p.level)).size).toBe(3);
+    const links = [...el.querySelectorAll('a')];
+    expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['About Term Puzzle Season', '#/about']]);
+    for (const w of ['advent', 'aoc', 'price', 'pay', 'payment', 'waitlist']) expect(words(el)).not.toMatch(new RegExp(`\\b${w}\\b`, 'i'));
+    expect(words(shortIntro(LIBRARY.slice(0, 4)))).toContain('Four original puzzles');
   });
 
   it('listWords: none, one, two and three', () => {

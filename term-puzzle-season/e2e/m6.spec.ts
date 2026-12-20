@@ -38,10 +38,12 @@ async function visit(page: Page, who: Person | null, url: string, ready: string)
   await expect(page.locator(ready).first()).toBeVisible({ timeout: 30_000 });
 }
 
-/** The five pages AC-51 and AC-55 name, and the signed-out home with its introduction (D-124, review RI.5 (c)), with who opens each and what shows it is drawn. */
+/** The five pages AC-51 and AC-55 name, the signed-out home with its short introduction and the About page signed out and in (D-124, D-125, review RI.5 (c)), with who opens each and what shows it is drawn. */
 const PAGES = (x: World) =>
   [
-    { name: 'home, signed out', who: null, url: x.urls.home, ready: '#intro-for' },
+    { name: 'home, signed out', who: null, url: x.urls.home, ready: '#intro-short' },
+    { name: 'about', who: null, url: x.urls.about, ready: '#intro-limits' },
+    { name: 'about, signed in', who: x.ann, url: x.urls.about, ready: '#intro-limits' },
     { name: 'home', who: x.ann, url: x.urls.home, ready: '#groups-heading' },
     { name: 'group', who: x.ann, url: x.urls.group, ready: '#players-heading' },
     { name: 'puzzle', who: x.ben, url: x.urls.puzzle, ready: '#puzzle-input' },
@@ -246,7 +248,7 @@ test('AC-55: axe finds no serious or critical issue on the home page, a group pa
       await context.close();
     }
   }
-  expect(runs).toBe(12);
+  expect(runs).toBe(16);
   expect(found).toEqual([]);
 });
 
@@ -258,6 +260,7 @@ test('AC-57: no price, payment or waitlist words on any page; the Google button 
   for (const [who, url, ready] of [
     [null, w.urls.home, '#pending-code'],
     [null, w.urls.privacy, '#privacy-what-is-kept'],
+    [null, w.urls.about, '#intro-limits'],
     [null, w.urls.shared, 'table.board'],
     [w.ann, w.urls.home, '#groups-heading'],
     [w.ann, w.urls.group, '#players-heading'],
@@ -322,6 +325,23 @@ test('AC-57: no price, payment or waitlist words on any page; the Google button 
   expect([...hosts].filter((h) => !allowed(h))).toEqual([]);
   expect(hosts.has('localhost')).toBe(true);
   expect(hosts.has('auth.hintwise.org')).toBe(true);
+});
+
+test('D-125: the About page from the signed-out home\'s link and from the link below a signed-in screen: its h1, its tab title and its sections', async ({ browser }) => {
+  for (const [who, url, ready, link] of [
+    [null, w.urls.home, '#intro-short', '#about-link'],
+    [w.ann, w.urls.group, '#players-heading', 'nav.page-links a[href="#/about"]'],
+  ] as const) {
+    const { context, page } = await open(browser);
+    await visit(page, who, url, ready);
+    await page.locator(link).click();
+    await expect(page).toHaveURL(/#\/about$/);
+    await expect(page.locator('main h1')).toHaveText('About Term Puzzle Season');
+    await expect(page).toHaveTitle('About Term Puzzle Season');
+    await expect(page.locator('main > section h2')).toHaveText(['Who it is for', 'How a season works', 'The puzzle library', 'Your own puzzles', 'Good to know', 'What it does not do']);
+    expect(await page.locator('#app h1').count(), url).toBe(1);
+    await context.close();
+  }
 });
 
 test('AC-50: the privacy page, signed out, from the link below every page', async ({ browser }) => {

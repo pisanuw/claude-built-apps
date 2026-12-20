@@ -212,43 +212,84 @@ describe('AC-1: the sign-in controls at the right of the top bar', () => {
   });
 });
 
-describe('D-124: the introduction on the signed-out home', () => {
-  const intro = () => document.querySelector('section[aria-labelledby="intro-for"]');
+describe('D-124, D-125: the short introduction on the signed-out home, and the About page', () => {
   const order = () => [...document.querySelectorAll('main > section')].map((s) => s.getAttribute('aria-labelledby'));
+  const levels = () => [...document.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((x) => Number(x.tagName[1]));
+  const inOrder = () => {
+    const l = levels();
+    expect(l.filter((x) => x === 1)).toHaveLength(1);
+    expect(l[0]).toBe(1);
+    for (let i = 1; i < l.length; i++) expect(l[i]).toBeLessThanOrEqual(l[i - 1] + 1);
+  };
+  const footerLinks = () => [...document.querySelectorAll('nav.page-links a')].map((a) => [a.textContent, a.getAttribute('href')]);
 
-  it('signed out with no code: the sentence, then the introduction, then the join box; the headings go h1, h2, h3 in order', () => {
+  it('signed out with no code: the sentence, then the short introduction with its link, then the join box; headings in order', () => {
     mount(null);
     expect(text()).toContain(TEXT.signedOut);
-    expect(order()).toEqual(['intro-for', 'intro-steps', 'intro-library', 'intro-own', 'intro-good', 'intro-limits', 'join-heading']);
-    const levels = [...document.querySelectorAll('h1, h2, h3')].map((x) => Number(x.tagName[1]));
-    expect(levels[0]).toBe(1);
-    for (let i = 1; i < levels.length; i++) expect(levels[i]).toBeLessThanOrEqual(levels[i - 1] + 1);
+    expect(order()).toEqual(['intro-short', 'join-heading']);
+    expect(byId<HTMLAnchorElement>('about-link').getAttribute('href')).toBe('#/about');
+    expect(document.querySelector('#intro-for')).toBeNull();
+    inOrder();
     expect(document.querySelectorAll('main').length).toBe(1);
+    expect(footerLinks()).toEqual([['About', '#/about'], ['Privacy', '#/privacy']]);
   });
 
-  it('signed out with a code from an invite link: the join box first, the introduction after it', () => {
+  it('signed out with a code from an invite link: the join box first, the short introduction after it', () => {
     history.replaceState(null, '', '/#/join/abcd-2345');
     mount(null);
-    expect(order()[0]).toBe('join-heading');
-    expect(order().slice(1)).toEqual(['intro-for', 'intro-steps', 'intro-library', 'intro-own', 'intro-good', 'intro-limits']);
+    expect(order()).toEqual(['join-heading', 'intro-short']);
   });
 
   it('signed out with a code kept in the tab from before a reload (review RI.5 (b)): the join box first, holding the code', () => {
     const storage = new Map([[PENDING_CODE, 'WXYZ-2345']]);
     mount(null, { storage });
-    expect(order()[0]).toBe('join-heading');
+    expect(order()).toEqual(['join-heading', 'intro-short']);
     expect(byId<HTMLInputElement>('pending-code').value).toBe('WXYZ-2345');
   });
 
-  it('signed in: not shown; A signs out and it is back, with nothing of A\'s groups', async () => {
+  it('#/about signed out: its own h1 and tab title, the six sections, the app name kept as a link but not a heading; leaving it puts both back', async () => {
+    expect(parseRoute('#/about')).toEqual({ name: 'about' });
+    mount(null);
+    location.hash = byId<HTMLAnchorElement>('about-link').getAttribute('href') ?? '';
+    await until(() => !!document.querySelector('main h1'), 'the About page');
+    expect(document.querySelector('main h1')?.textContent).toBe('About Term Puzzle Season');
+    expect(document.title).toBe('About Term Puzzle Season');
+    expect(document.querySelector('header h1')).toBeNull();
+    expect(document.querySelector('header .site-name a')?.getAttribute('href')).toBe('#/');
+    expect(order()).toEqual(['intro-for', 'intro-steps', 'intro-library', 'intro-own', 'intro-good', 'intro-limits']);
+    inOrder();
+    expect(text()).toContain('Six original puzzles, two at each of three levels');
+    expect(document.querySelector('#pending-code')).toBeNull();
+    location.hash = '#/';
+    await until(() => !!document.querySelector('header h1'), 'the home page');
+    expect(document.querySelector('header h1')?.textContent).toBe('Term Puzzle Season');
+    expect(document.title).toBe('Term Puzzle Season');
+    expect(document.querySelector('main h1')).toBeNull();
+  });
+
+  it('signed in: no short introduction on the home; the About link below the page; the About page opens signed in, with nothing of the group', async () => {
     const a = newPerson();
     await addUser(a);
     const h = mount(a);
     await until(() => !!byId('make-name'), 'the signed-in home');
-    expect(intro()).toBeNull();
+    expect(document.querySelector('#intro-short')).toBeNull();
+    const { groupId, code } = await makeGroupInPage(h, 'Intro club');
+    expect(location.hash).toBe(`#/g/${groupId}`);
+    expect(footerLinks()).toEqual([['About', '#/about'], ['Privacy', '#/privacy']]);
+    location.hash = '#/about';
+    await until(() => !!document.querySelector('main h1'), 'the About page');
+    expect(document.querySelector('#intro-library')).not.toBeNull();
+    for (const secret of [code, 'Intro club']) expect(document.querySelector('main')?.innerHTML).not.toContain(secret);
+  });
+
+  it('signed in, A signs out: the short introduction is back, with nothing of A\'s groups', async () => {
+    const a = newPerson();
+    await addUser(a);
+    const h = mount(a);
     const { code } = await makeGroupInPage(h, 'Intro club');
+    location.hash = '#/';
     h.setPerson(null);
-    expect(intro()).not.toBeNull();
+    expect(document.querySelector('#intro-short')).not.toBeNull();
     for (const secret of [code, 'Intro club']) expect(document.body.innerHTML).not.toContain(secret);
   });
 });
