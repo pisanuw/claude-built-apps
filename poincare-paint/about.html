@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Light and dark mode: sets data-theme before the first paint (platform/src/theme/README.md; test/theme.test.ts pins it) -->
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+    <title>About Poincaré Paint</title>
+    <meta
+      name="description"
+      content="What Poincaré Paint is, who it is for, the tilings, brushes and tools inside, how to use it, what it keeps in your browser, and its limits."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='45' fill='%23f1ece1' stroke='%231f2a44' stroke-width='6'/%3E%3Cpath d='M50 5A60 60 0 0 1 95 50M5 50A60 60 0 0 0 50 95M50 5A60 60 0 0 0 5 50M95 50A60 60 0 0 1 50 95' fill='none' stroke='%231d4ed8' stroke-width='5'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app" class="about-page">
+      <header class="site-header">
+        <div class="title-row">
+          <p class="about-home"><a href="./">Poincaré Paint</a></p>
+          <hw-theme-toggle></hw-theme-toggle>
+        </div>
+      </header>
+      <main class="about">
+        <h1>About Poincaré Paint</h1>
+        <p class="lead">
+          Poincaré Paint is a drawing toy that lives in the Poincaré disk, a map of the whole hyperbolic plane squeezed
+          into a circle. Every stroke you make is copied into every tile of a hyperbolic tiling straight away, so a
+          doodle turns into a pattern like M. C. Escher's Circle Limit prints.
+        </p>
+        <p><a href="./">Start drawing</a></p>
+
+        <section aria-labelledby="what">
+          <h2 id="what">What it is</h2>
+          <p>
+            A {p,q} tiling packs regular p-sided polygons, q around each corner. On a flat page that only works for a few
+            pairs; for most it needs the hyperbolic plane. In the disk all the polygons are the same size: they only look
+            smaller near the rim. When you drag, the plane slides under you and nothing ever reaches the rim, which shows
+            that the disk has no centre and its edge is infinitely far away.
+          </p>
+        </section>
+
+        <section aria-labelledby="who">
+          <h2 id="who">Who it is for</h2>
+          <ul>
+            <li>Anyone who likes drawing symmetric patterns, or Escher's Circle Limit prints, and wants to make their own.</li>
+            <li>Students meeting non-Euclidean geometry: you can measure a triangle and see its angles add up to less than 180°.</li>
+            <li>Teachers who want a classroom demo of hyperbolic geometry and of symmetry groups.</li>
+          </ul>
+          <p>No mathematics is needed to draw; the measuring tools and the "How it works" notes are there when you want them.</p>
+        </section>
+
+        <section aria-labelledby="inside">
+          <h2 id="inside">What's inside</h2>
+          <h3>Tilings</h3>
+          <ul>
+            <li>10 presets: {7,3}, {5,4}, {4,5}, {3,7}, {8,3}, {6,4}, {4,6}, {5,5}, {3,8} and {7,7}.</li>
+            <li>Any other p and q from 3 to 20 with (p − 2)(q − 2) &gt; 4. Changing the tiling keeps your strokes.</li>
+            <li>2 kinds of symmetry: <strong>Rotations</strong> (Circle Limit style) and <strong>Kaleidoscope</strong>, which adds mirror images.</li>
+            <li>Shading, polygon edges and mirror lines, each of which you can turn on or off.</li>
+          </ul>
+          <h3>4 tools</h3>
+          <ul>
+            <li><strong>Freehand</strong>: draw freely; the copies follow every tile.</li>
+            <li><strong>Geodesic</strong>: drag out a hyperbolic straight line, drawn as an arc that meets the rim at right angles.</li>
+            <li><strong>Measure</strong>: click two points for their hyperbolic distance, or three for a triangle with its sides, angles, angle sum and area.</li>
+            <li><strong>Move</strong>: drag to slide the plane; double-click a point to glide it to the centre.</li>
+          </ul>
+          <h3>Colour, saving and sharing</h3>
+          <ul>
+            <li>8 quick colours, a colour wheel with a brightness slider and a hex box, and a brush width.</li>
+            <li>Undo, Redo, Clear and Re-centre.</li>
+            <li><strong>Save PNG</strong> and <strong>Save JPG</strong> (2400 × 2400), and <strong>Export SVG</strong> (1200 × 1200).</li>
+            <li><strong>Copy share link</strong>: the whole drawing travels inside the link.</li>
+            <li>A Detail panel that trades how far towards the rim tiles are drawn for speed, and a "This tiling" panel of facts about the current tiling.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="how">
+          <h2 id="how">How to use it</h2>
+          <ol>
+            <li>Pick a tiling from the list, or type your own p and q.</li>
+            <li>Choose a brush (Freehand or Geodesic) and a colour, and draw inside the disk.</li>
+            <li>Pick Move, or hold Shift and drag (or drag with the right button), to slide the plane. With the disk focused, the arrow keys move the view and 0 resets it.</li>
+            <li>Save your picture as PNG, JPG or SVG, or copy a share link.</li>
+          </ol>
+          <h3>A worked example</h3>
+          <p>
+            Choose {7,3} and Rotations. With Freehand, draw a small curl near the centre: it appears at once in every
+            seven-sided tile, smaller and smaller towards the rim. Pick Move and drag: the curls slide, but none of them
+            ever reaches the edge. Now pick Measure and click three points: the panel shows the triangle's angles, which
+            add up to less than 180°; the shortfall (π minus the angle sum) is its area.
+          </p>
+        </section>
+
+        <section aria-labelledby="privacy">
+          <h2 id="privacy">Sign-in and what is stored</h2>
+          <ul>
+            <li>There is no sign-in, no account and no server. Drawing, measuring and saving all happen in your browser.</li>
+            <li>Your last drawing is kept in this browser's local storage, so it is still there when you come back. Clearing the site's data removes it.</li>
+            <li>A share link carries the drawing inside the link itself; nothing is uploaded.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="limits">
+          <h2 id="limits">Limits</h2>
+          <ul>
+            <li>It draws with Canvas 2D only, so very deep tilings with many strokes get slow on weak devices. The Detail panel trades depth for speed.</li>
+            <li>A stroke's width is set once, from the middle of the stroke, so a single very long stroke does not taper along its length.</li>
+            <li>Measurement marks are not part of the drawing: they are not shared or exported.</li>
+            <li>There is no pinch-zoom, because zooming is not a hyperbolic motion. On a touch screen, pan with the Move tool.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="origin">
+          <h2 id="origin">Where it came from</h2>
+          <p>
+            Poincaré Paint was built from idea 1 of 10 October 2026 in
+            <a href="https://github.com/pisanuw/daily-project-ideas">pisanuw/daily-project-ideas</a>. It is one of the
+            HintWise apps, and its source code is in the
+            <a href="https://github.com/pisanuw/claude-built-apps/tree/main/poincare-paint">poincare-paint folder of pisanuw/claude-built-apps</a>
+            (MIT licence).
+          </p>
+        </section>
+      </main>
+      <footer class="about-foot">
+        <a href="./">Back to Poincaré Paint</a>
+      </footer>
+    </div>
+    <script type="module" src="/src/about.ts"></script>
+  </body>
+</html>
