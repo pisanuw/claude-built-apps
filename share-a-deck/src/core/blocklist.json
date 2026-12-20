@@ -1,0 +1,65 @@
+{
+  "header": "Share-a-Deck's kid-safe word list, written for this app (no outside list is copied). It covers English and the most common Spanish and French terms, in six categories. Every term is already normalised (src/core/kidsafe.ts: NFKD, marks removed, a to z and single spaces) and is matched as whole words, never as part of a word. Ordinary body and animal words, weapons, and history and science words are left out on purpose (SPEC question 5). Text in a script other than Latin is not checked by this list. scripts/gen-blocklist-sql.mjs copies it into supabase/migrations/0001_init.sql (table blocked_terms); after the first deploy that copy is frozen, and new terms reach the database only through the admin's box.",
+  "terms": {
+    "profanity": [
+      "fuck", "fucks", "fucked", "fucker", "fuckers", "fucking", "fuckin", "fuckface", "fuck off", "fuck you",
+      "motherfucker", "motherfuckers", "motherfucking", "fck", "fuk", "fuq", "f ck", "f cking", "wtf", "stfu",
+      "shit", "shits", "shitty", "shithead", "shitheads", "bullshit", "horseshit", "dipshit", "shite", "sh t",
+      "bitch", "bitches", "bitchy", "b tch", "son of a bitch", "asshole", "assholes", "arsehole", "arseholes",
+      "dumbass", "jackass", "smartass", "badass", "bastard", "bastards", "cunt", "cunts", "twat", "twats",
+      "wanker", "wankers", "bollocks", "dickhead", "dickheads", "douchebag", "douchebags", "cocksucker",
+      "cocksuckers", "goddamn", "goddammit", "dammit", "damn it", "piss off", "pissed off", "jerk off",
+      "screw you",
+      "mierda", "joder", "jodido", "jodida", "cabron", "cabrona", "cabrones", "pendejo", "pendeja", "pendejos",
+      "chingar", "chingada", "chingado", "chinga tu madre", "gilipollas", "hijo de puta", "hijoputa", "hijueputa",
+      "carajo", "culero", "culera", "verga", "malparido", "puta", "putas", "puto", "putos", "me cago en",
+      "merde", "putain", "connard", "connards", "connasse", "salaud", "salopard", "encule", "encules", "enfoire",
+      "enfoires", "nique ta mere", "ta gueule", "ferme ta gueule", "va te faire foutre", "foutre",
+      "bordel de merde", "branleur", "branleurs", "couilles"
+    ],
+    "hate": [
+      "nigger", "niggers", "nigga", "niggas", "sandnigger", "chink", "chinks", "gook", "gooks", "spic", "spics",
+      "wetback", "wetbacks", "beaner", "beaners", "kike", "kikes", "raghead", "ragheads", "towelhead",
+      "towelheads", "paki", "pakis", "faggot", "faggots", "fag", "fags", "dyke", "dykes", "tranny", "trannies",
+      "retard", "retards", "retarded", "heil hitler", "sieg heil", "white power", "gas the jews",
+      "maricon", "maricones", "marica", "sudaca", "sudacas", "negrata",
+      "pede", "pedes", "tapette", "tapettes", "bougnoule", "bougnoules", "youpin", "youpins", "negre", "negres",
+      "bicot", "sale arabe", "sale juif", "sale noir"
+    ],
+    "sexual": [
+      "sex", "sexy", "sex tape", "porn", "porno", "pornography", "pornographic", "xxx", "nude", "nudes",
+      "nudity", "orgasm", "orgasms", "dildo", "dildos", "vibrator", "vibrators", "blowjob", "blow job",
+      "handjob", "hand job", "boobs", "boobies", "tits", "titties", "masturbate", "masturbating", "masturbation",
+      "rape", "raped", "rapist", "rapists", "raping", "molest", "molester", "molested", "pedophile",
+      "paedophile", "pedo", "incest", "hooker", "hookers", "prostitute", "prostitutes", "whore", "whores",
+      "slut", "sluts", "slutty", "anal", "milf", "bdsm", "horny", "erotic", "erotica", "strip club", "stripper",
+      "strippers", "onlyfans", "threesome", "hentai", "cumshot", "jizz",
+      "sexo", "follar", "folla", "follando", "polla", "pollas", "tetas", "chupapollas", "mamada", "puton",
+      "pajero",
+      "sexe", "salope", "salopes", "pute", "putes", "branler", "branlette", "fellation", "sodomie",
+      "pornographie", "pornographique", "partouze", "violer", "niquer"
+    ],
+    "drugs": [
+      "cocaine", "crack cocaine", "crackhead", "crackheads", "heroin", "meth", "methamphetamine", "crystal meth",
+      "marijuana", "cannabis", "get high", "getting high", "lsd", "mdma", "ketamine", "fentanyl", "vodka", "whiskey", "whisky", "tequila", "beer", "beers", "booze", "drunk", "vape", "vaping",
+      "cigarette", "cigarettes", "overdose",
+      "cocaina", "marihuana", "porro", "porros", "borracho", "borracha", "borrachera", "cerveza", "cervezas",
+      "droga", "drogas", "drogarse", "emborracharse",
+      "drogue", "drogues", "biere", "bieres", "ivre"
+    ],
+    "self_harm": [
+      "suicide", "suicidal", "kill yourself", "kill myself", "killing myself", "kys", "self harm",
+      "selfharm", "cut myself", "cutting myself", "hang yourself", "hang myself", "slit wrists",
+      "slit my wrists", "want to die", "end my life",
+      "suicidio", "suicidarse", "suicidate", "matate", "quiero morir", "me quiero morir", "cortarme",
+      "suicider", "se suicider", "je veux mourir", "tue toi"
+    ],
+    "violence": [
+      "behead", "beheaded", "beheading", "decapitate", "decapitated", "decapitation", "dismember",
+      "dismembered", "dismemberment", "disembowel", "disemboweled", "mutilate", "mutilated", "mutilation",
+      "school shooting", "mass shooting", "snuff film", "kill you", "gonna kill you",
+      "decapitar", "decapitado", "descuartizar", "descuartizado", "te voy a matar", "mutilar",
+      "decapiter", "decapite", "demembrer", "je vais te tuer", "egorger", "egorge"
+    ]
+  }
+}

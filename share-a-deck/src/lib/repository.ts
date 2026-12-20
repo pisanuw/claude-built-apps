@@ -86,3 +86,24 @@ export class SupabaseRepository<T extends Entity> implements Repository<T> {
     if (error) throw new Error(`${this.table}: ${error.message}`);
   }
 }
+
+/** What the page stores for a signed-in person; milestone 1 has the visit, milestone 5 adds the decks. */
+export interface PersonStore {
+  /** app_share_a_deck.touch_person(): "this person used the app", at most once an hour on the server's side. */
+  touchPerson(): Promise<void>;
+}
+
+/** The part of the Supabase client a PersonStore calls (its `db.schema` is the app's schema). */
+export interface RpcClient {
+  rpc(fn: string, args?: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string } | null }>;
+}
+
+/** The live site's store: the schema's functions, called with the signed-in person's session. */
+export class SupabasePersonStore implements PersonStore {
+  constructor(private readonly client: RpcClient) {}
+
+  async touchPerson(): Promise<void> {
+    const { error } = await this.client.rpc('touch_person');
+    if (error) throw new Error(error.message);
+  }
+}
