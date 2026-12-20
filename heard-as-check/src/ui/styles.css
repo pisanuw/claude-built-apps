@@ -196,3 +196,23 @@ ul.keys > li > p { flex: 1 1 100%; margin: 0; }
 label.switch { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; }
 label.switch input, .compare-pick { width: 24px; height: 24px; margin: 0; }
 .hw-account-delete input, .hw-account-delete button { min-height: 44px; box-sizing: border-box; }
+
+/* The introduction under the promise, the About link at the foot of every screen, and the About page (#about). */
+.intro { margin: -0.75rem 0 1.25rem; }
+.intro p { margin: 0 0 0.5rem; }
+.intro .intro-more { margin: -0.5rem 0 0; font-weight: 600; }
+.app-foot { margin: 2rem 0 0; padding-top: 0.75rem; border-top: 1px solid var(--line); }
+.app-foot a[aria-current='page'] { color: var(--text); }
+/* On the About page the home screen's parts stay in place, hidden. */
+main.on-about > :not(.about) { display: none !important; }
+.top-bar .site-title { margin: 0; font-size: 1.375rem; font-weight: 700; min-width: 0; overflow-wrap: anywhere; margin-right: auto; flex: 1 1 0; }
+.top-bar .site-title a { color: inherit; text-decoration: none; }
+.top-bar .site-title a:hover { text-decoration: underline; }
+.about h1 { font-size: 1.75rem; margin: 1rem 0 0.5rem; }
+.about h2 { font-size: 1.25rem; margin: 1.75rem 0 0.5rem; }
+.about h3 { font-size: 1.05rem; margin: 1.25rem 0 0.4rem; }
+.about-lede { color: var(--muted); font-size: 1.125rem; }
+.about li { margin-bottom: 0.35rem; }
+.about-back { margin-top: 2rem; font-weight: 600; }
+/* Links that stand alone are 44 px tall, like every other control here (AC-73); links inside a sentence are not. */
+.intro-more a, .app-foot a, .about-back a, .top-bar .site-title a { display: inline-flex; align-items: center; min-height: 44px; }
