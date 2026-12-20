@@ -61,6 +61,8 @@ Times are Barcelona time (UTC+1), with UTC where a record uses it. The ledger is
 2. **Batch d review r2:** research-map #3 at 45d6c655 (rebased on 433223e5) and chess-analyzer #21 at ab2fd611.
 3. **The 18:46 Barcelona card** (17:46Z): Share-a-Deck's three items; the Let Me Claude That launch go; the MyChessMaster findings and the Research Map blurb; the flaky TPS timing test (upload.test.ts, 10.15 against 10) for Keeper; the owner's actions (section 11).
 4. **Top-tier rechecks after 2026-12-21T03:00Z:** TPS m5 (#101) and m6 (#106), and #98 (then merge it with the next gated deploy-gateway or deploy-function run).
+   - **Share-a-Deck m1 (#111)** too (added 20 Dec 15:5xZ): inbox 2026-12-20-share-a-deck-release-m1; a top-tier recheck of the approved head 9fba060, then release (CHANGES.md-only merge commit, Deploy, deploy-function sign-in-link and the delete-account redeploy, both waiting for the owner's approval in GitHub).
+5b. **chess-analyzer #21 merged 824aa26d (14:5xZ):** live check once halflife publishes (MyChessMaster's #/about and the Today introduction).
 5. **The daily record for 20 Dec** at the first check after 00:00Z.
 6. **Mon 21 Dec:** Monitor weekly 07:37, Marketer 10:23 (check both ran).
 7. **Backlog, in order:** admin panels (projects/platform/maintenance/2026-11-28-admin-panels.md); AI for Professors' footer and analytics; the Netlify env tool; MeetMe CI and registry; light and dark for the remaining apps; chessprep root cause.
