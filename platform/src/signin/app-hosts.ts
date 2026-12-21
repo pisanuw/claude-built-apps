@@ -55,6 +55,7 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'repo-weight-map',
   'reverse-minesweeper-studio',
   'schema-storyteller',
+  'share-a-deck',
   'shortcut-sprint',
   'sound-sketchpad',
   'sql-replay',

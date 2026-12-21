@@ -1,0 +1,22 @@
+/** The home screen (AC-1): the name, one sentence, and the starter decks as buttons with their title and card count. */
+import { cardCount, MESSAGES } from '../core/messages';
+import { routeHash } from '../core/router';
+import { STARTERS } from '../core/starters';
+import { el } from './dom';
+
+export function homeScreen(go: (hash: string) => void): HTMLElement {
+  const list = el('ul', { class: 'deck-list', 'aria-label': MESSAGES.starterHeading });
+  for (const d of STARTERS) {
+    const b = el('button', { type: 'button', 'data-deck': d.id }, el('span', { class: 'deck-title' }, d.title), el('span', { class: 'deck-count' }, cardCount(d.cards.length)));
+    b.addEventListener('click', () => go(routeHash({ name: 'deck', deck: { kind: 'starter', id: d.id } })));
+    list.append(el('li', {}, b));
+  }
+  return el(
+    'section',
+    { class: 'home' },
+    el('h1', { tabindex: '-1' }, MESSAGES.appName),
+    el('p', { class: 'tagline' }, MESSAGES.tagline),
+    el('h2', {}, MESSAGES.starterHeading),
+    list,
+  );
+}

@@ -1,0 +1,34 @@
+# Deploy control file for Share-a-Deck (Netlify, static site with a Supabase schema).
+# The deploy workflow auto-discovers `*/deploy/target.yml`.
+#
+# Milestone 1 (2026-12-20): the first deploy. The home page with ten starter decks, a deck's page, a round on a phone
+# with the Correct and Pass buttons (the 3-2-1 countdown, the pause, the results), sign-in in the top bar and the
+# light and dark switch. `supabase: true` makes the Deploy workflow apply supabase/migrations/0001_init.sql, which
+# holds every table, trigger, function, grant and policy of SPEC section 5 and touches only app_share_a_deck
+# (standing authorization 3), expose the schema through PostgREST and run check-schema. `env` holds the build's
+# public client values from platform/supabase.json (public by design: the anon key reaches only shared_deck,
+# report_deck and count_play in this schema); the service-role key never appears here. No serverless functions.
+# package-lock.json is force-added (the root .gitignore excludes lockfiles) because `npm ci` needs it.
+#
+# Code-only pushes do not trigger a deploy: the workflow watches this file, so a milestone's release edits it.
+
+provider: netlify
+projectName: share-a-deck
+directory: share-a-deck
+build: npm ci && npm run build
+publish: dist
+
+supabase: true
+env:
+  VITE_SUPABASE_URL: https://auth.hintwise.org
+  VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE
+
+envPassthrough: []
+
+netlify:
+  # No serverless functions; the browser talks to Supabase and the gateway.
+  functionsDir: ''
+  siteName: share-a-deck
+  # Primary domain; the runner swaps in APP_DOMAIN (hintwise.org) and creates the Cloudflare CNAME (DNS only).
+  customDomain: share-a-deck.pisan.me
+  accountSlug: yusuf-pisan
