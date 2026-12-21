@@ -24,10 +24,11 @@ describe('the app allow-list', () => {
     expect(DEPLOYED_APP_LABELS.length).toBeGreaterThan(10);
     expect(isAppLabel('pluck-lab')).toBe(true);
     expect(isAppLabel('qualified-overtime-checker')).toBe(true);
-    expect(EXTERNAL_APP_LABELS).toEqual(['stepwise', 'photo2pgn', 'udebt', 'ypai', 'screen-reader-journeys', 'ranked-voting', 'letmeclaudethat', 'ai-for-professors']);
+    expect(EXTERNAL_APP_LABELS).toEqual(['stepwise', 'photo2pgn', 'udebt', 'ypai', 'screen-reader-journeys', 'ranked-voting', 'letmeclaudethat', 'ai-for-professors', 'autocomplete-mess']);
     expect(isAppLabel('ranked-voting')).toBe(true);
     expect(isAppLabel('letmeclaudethat')).toBe(true);
     expect(isAppLabel('ai-for-professors')).toBe(true);
+    expect(isAppLabel('autocomplete-mess')).toBe(true);
     expect(isAppLabel('photo2pgn')).toBe(true);
     expect(isAppLabel('stepwise')).toBe(true);
     for (const label of NON_APP_LABELS) expect(isAppLabel(label), label).toBe(false);
@@ -39,6 +40,7 @@ describe('the app allow-list', () => {
     expect(isAppOrigin('https://pluck-lab.hintwise.org')).toBe(true);
     expect(isAppOrigin('https://stepwise.hintwise.org')).toBe(true);
     expect(isAppOrigin('https://letmeclaudethat.hintwise.org')).toBe(true);
+    expect(isAppOrigin('https://autocomplete-mess.hintwise.org')).toBe(true);
     expect(isAppOrigin('https://auth.hintwise.org')).toBe(false);
     expect(isAppOrigin('https://not-an-app.hintwise.org')).toBe(false);
     expect(isAppOrigin('http://pluck-lab.hintwise.org')).toBe(false);
