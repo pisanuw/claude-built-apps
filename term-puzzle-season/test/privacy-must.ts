@@ -19,7 +19,8 @@ export const PRIVACY_MUST = [
   "Player data in a group is deleted after the organiser's retention",
   // TR-tps-11: purge_expired deletes by group, after the last puzzle of any of its seasons.
   "counted from when the group's last puzzle closes, in any of its seasons",
-  'if the group runs another season after it, everything is kept until that many days after the later season\'s last puzzle closes',
+  // Review RPT.1: only puzzles added before that date move it; data already deleted does not come back.
+  'if the organiser adds another season\'s puzzles before that date, everything in the group is kept until that many days after the last of them closes',
   'Someone who joins after that date is deleted at the next clean-up.',
   'A group with no puzzle at all keeps its players until they leave or the organiser removes them.',
   "The organiser can always see when each player solved, in the board's CSV file.",

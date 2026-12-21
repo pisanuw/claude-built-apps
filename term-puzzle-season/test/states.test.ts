@@ -29,8 +29,8 @@ describe('state words (AC-23, AC-27)', () => {
     expect(inputsReadySentence([{ title: 'A', total: 100 }, { title: 'B', total: 100 }])).toBe('Inputs ready: 100 for each puzzle');
     expect(inputsReadySentence([{ title: 'Lantern Row', total: 100 }, { title: 'Seed Trays', total: 60 }])).toBe('Inputs ready: 100 for Lantern Row, 60 for Seed Trays');
     expect(inputsReadySentence([])).toBe('No library puzzles need inputs.');
-    expect(retentionSentence(30)).toBe('Player data is deleted 30 days after the last puzzle closes.');
-    expect(retentionSentence(1)).toBe('Player data is deleted 1 day after the last puzzle closes.');
+    expect(retentionSentence(30)).toBe("Player data is deleted 30 days after the group's last puzzle closes.");
+    expect(retentionSentence(1)).toBe("Player data is deleted 1 day after the group's last puzzle closes.");
     expect(playersSentence(1)).toBe('Up to 1 player.');
     expect(opensOnSentence('Mon 14 Dec, 09:00 (America/Los_Angeles)')).toBe('This puzzle opens on Mon 14 Dec, 09:00 (America/Los_Angeles).');
     expect(solvedOnSentence(1, 'Tue 15 Dec, 07:42 (America/Los_Angeles)')).toBe('Stage 1 solved on Tue 15 Dec, 07:42 (America/Los_Angeles).');

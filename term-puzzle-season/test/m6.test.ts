@@ -71,6 +71,18 @@ describe('AC-50: the README is written for an instructor, and the privacy page s
     const about = ABOUT.good.join(' ');
     expect(about).not.toContain('Player data is deleted after the season');
     expect(about).toContain("Player data is deleted by group: {days} days after the group's last puzzle closes, in any of its seasons");
+    // Review r1. RPT.1: only puzzles added before the date move it. RPT.2: the setup page and README step 2 name the
+    // group. RPT.3: the README does not count the export's gaps. Nit: the group's board shows days and streaks too.
+    for (const text of [page, flat]) {
+      expect(text).not.toContain('if the group runs another season after it');
+      expect(text).toContain("if the organiser adds another season's puzzles before that date");
+    }
+    expect(flat).not.toContain('how long player data is kept after the last puzzle closes');
+    expect(flat).toContain("how long the group's player data is kept after its last puzzle closes, in any season");
+    expect(flat).not.toContain('with two gaps');
+    expect(CODE_MESSAGES.bad_retention).toContain("The group's player data");
+    expect(page).toContain('Your group sees your nickname, days solved, streaks and stages solved on the board');
+    expect(about).toContain('Their group sees their nickname, days solved, streaks and stages solved');
   });
 
   it('a sentence taken out of the privacy page is found missing (the check works); #/privacy is its route', () => {

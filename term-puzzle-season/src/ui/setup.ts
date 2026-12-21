@@ -905,7 +905,7 @@ function draw(ctx: Ctx, v: number, a: Api, data: Loaded, said: string, carry: Ca
     h('label', { for: 'setup-ai-note' }, 'A note for players about AI help (optional, up to 300 characters)'),
     note,
     h('div', { class: 'check' }, showTimes, h('label', { for: 'setup-show-times' }, 'Show when each player solved')),
-    h('label', { for: 'setup-retention' }, 'Delete player data N days after the last puzzle closes (N from 7 to 365)'),
+    h('label', { for: 'setup-retention' }, 'Delete the group\'s player data N days after its last puzzle closes, in any season (N from 7 to 365)'),
     retention,
     h('p', { id: 'setup-retention-hint', class: 'hint' }, `${retentionSentence(group.retention_days)} ${TEXT.csvKeep}`),
     save,
