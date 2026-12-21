@@ -21,8 +21,8 @@ waiting list.
    levels (Lantern Row and Bakery Queue; Seed Trays and Postcard Swaps; Stepping Stones and Vault Clock), and put them
    in the order you want. "Try it" shows an example input and, when you ask, its answers, so you can judge a puzzle
    before you add it. Choose daily or weekly, the first opening and how long each puzzle stays open (clock changes are
-   handled), whether AI help is allowed, whether players see when each other solved, and how long player data is kept
-   after the last puzzle closes. You can also add a puzzle of your own (below), and change any one puzzle's times by
+   handled), whether AI help is allowed, whether players see when each other solved, and how long the group's player data is
+   kept after its last puzzle closes, in any season. You can also add a puzzle of your own (below), and change any one puzzle's times by
    hand afterwards.
 3. **Invite your players.** Give out the join code or the invite link from the group's page. Players join with a
    nickname, never their email, and see the season's rule on AI help when they join and on every puzzle. "New code"
@@ -79,17 +79,26 @@ Sign-in and the group's data are kept in the HintWise database, in the United St
 - when you first and last used the app, and the time of any join code you typed that did not exist (deleted at the
   next clean-up after it is 10 minutes old; the clean-up runs at least once a day, so it is kept at most about a day).
 
-Your group sees your nickname and your stages solved, never your email. The board shows when each player last solved
-only if the organiser turns that on; the organiser can always see it, in the board's CSV. Player data in a group is
-deleted the number of days after its last puzzle closes that the organiser chose (7 to 365, 30 by default); someone
-who joins after that date is deleted at the next daily run. A group with no puzzle at all keeps its players until
-they leave or the organiser removes them. To run the service, HintWise admins can see group names, organisers' emails
-and nicknames. Visits are counted without cookies, and nothing is graded or sent to a learning platform.
+Your group sees your nickname, days solved, streaks and stages solved on the board, never your email. The board shows
+when each player last solved only if the organiser turns that on; the organiser can always see it, in the board's CSV. If the organiser shares a
+season's board, anyone with the link sees it without signing in: every player's nickname, days solved, streaks and
+stages solved, never emails. Player data in a group is deleted the number of days that the organiser chose (7 to 365,
+30 by default) after the group's last puzzle closes, in any of its seasons: a season's player data is not deleted on
+its own, and if the organiser adds another season's puzzles before that date, everything in the group is kept until
+that many days after the group's last puzzle closes, counting the new ones. Someone who joins after that date is
+deleted at the next daily run. A group with no puzzle at all keeps its players until they leave or the organiser
+removes them. To run the service, HintWise admins
+can see the email and account name of everyone who has signed in to the app, when they first and last used it, and
+how many groups they run and joined, and each group's name, its organiser's email and its numbers of players, puzzles
+and active days; they do not see nicknames or answers. Visits are counted without cookies, and nothing is graded or
+sent to a learning platform.
 
 ## Delete your data
 
 Signed in, on the home page, "Delete my data" deletes the groups you run (with every player's progress in them) and
-your own progress in other groups, and keeps your account. "Export my data" first gives you a copy. If you gave a
+your own progress in other groups, and keeps your account. "Export my data" first gives you a file of what is kept
+for you, with gaps, among them: your wrong answers are in it as a count for each puzzle, and the text of an input
+of an organiser's own puzzle is not in it (a library puzzle's input is, as the seed it is made from). If you gave a
 wrong answer in the last 10 minutes, the deletion (and "Leave this group") waits until that answer is 10 minutes old,
 so that leaving never resets the limit on guessing; the page says until when.
 

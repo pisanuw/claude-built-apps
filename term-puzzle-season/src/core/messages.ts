@@ -43,7 +43,7 @@ export const CODE_MESSAGES = {
   bad_title: 'A puzzle title must be 1 to 80 characters.',
   bad_statement: 'The statement can be at most 4,000 characters.',
   bad_note: 'The note for players can be at most 300 characters.',
-  bad_retention: 'Player data can be kept for 7 to 365 days after the last puzzle closes.',
+  bad_retention: 'The group\'s player data can be kept for 7 to 365 days after its last puzzle closes.',
   bad_max_players: 'A group can allow 1 to 200 players.',
   no_policy: 'Choose an AI-use policy before you save the season.',
   bad_first_open: 'Choose the date and time of the first opening.',
@@ -290,9 +290,9 @@ export function purgedSentence(date: string): string {
   return `Player data was deleted on ${date}, as the organiser set.`;
 }
 
-/** "Player data is deleted 30 days after the last puzzle closes." (AC-27) */
+/** "Player data is deleted 30 days after the group's last puzzle closes." (AC-27; review RPT.2: the group's, in any season) */
 export function retentionSentence(days: number): string {
-  return `Player data is deleted ${days} ${days === 1 ? 'day' : 'days'} after the last puzzle closes.`;
+  return `Player data is deleted ${days} ${days === 1 ? 'day' : 'days'} after the group's last puzzle closes.`;
 }
 
 /** "Up to 100 players." */
@@ -339,9 +339,10 @@ export const PRIVACY: readonly { heading: string; lines: readonly string[] }[] =
   {
     heading: 'Who sees what',
     lines: [
-      'Your group sees your nickname and the stages you solved, never your email.',
+      'Your group sees your nickname, days solved, streaks and stages solved on the board, never your email.',
       'The organiser can always see when each player solved, in the board\'s CSV file. The group sees those times only if the organiser turns that on.',
-      "To run the service, HintWise admins can see group names, organisers' emails and nicknames, and the email of everyone who has signed in to the app. They do not see answers.",
+      "If the organiser shares a season's board, anyone with the link sees it without signing in: every player's nickname, days solved, streaks and stages solved, never emails.",
+      "To run the service, HintWise admins can see the email and account name of everyone who has signed in to the app, when they first and last used it, and how many groups they run and joined; and each group's name, its organiser's email and its numbers of players, puzzles and active days. They do not see nicknames or answers.",
       'Visits are counted without cookies, by HintWise\'s own counter. It is sent the page\'s path and an event name, and nothing that names you or your group.',
     ],
   },
@@ -355,7 +356,7 @@ export const PRIVACY: readonly { heading: string; lines: readonly string[] }[] =
   {
     heading: 'How long it is kept',
     lines: [
-      "Player data in a group is deleted after the organiser's retention: the number of days after the season's last puzzle closes that the organiser chose (7 to 365, 30 by default). The clean-up runs once a day, and also when someone signs in or the organiser opens the group.",
+      "Player data in a group is deleted after the organiser's retention: the number of days that the organiser chose (7 to 365, 30 by default), counted from when the group's last puzzle closes, in any of its seasons. A season's player data is not deleted on its own: if the organiser adds another season's puzzles before that date, everything in the group is kept until that many days after the group's last puzzle closes, counting the new ones. The clean-up runs once a day, and also when someone signs in or the organiser opens the group.",
       'Someone who joins after that date is deleted at the next clean-up.',
       'A group with no puzzle at all keeps its players until they leave or the organiser removes them.',
       'The group itself, its seasons and its puzzles stay until the organiser deletes their data or their account.',
@@ -364,7 +365,7 @@ export const PRIVACY: readonly { heading: string; lines: readonly string[] }[] =
   {
     heading: 'Export and delete',
     lines: [
-      'Signed in, on the home page, "Export my data" downloads everything the app keeps for you as one file.',
+      'Signed in, on the home page, "Export my data" downloads one file of what the app keeps for you: when you first and last used the app; the groups you run, with their seasons and puzzles; your nickname in each group you joined; the inputs you were handed, and when; each stage you solved and when; your wrong answers, as a count for each puzzle (not their times); and the times of join codes you typed that did not exist. A library puzzle\'s input is in it as the seed it is made from. The text of an input of an organiser\'s own puzzle is not in it: neither the one you were handed nor, for an organiser, the ones you uploaded.',
       '"Delete my data" deletes it and keeps your account: the groups you run, with every player\'s progress in them, and your own progress in other groups.',
       '"Leave this group", on a group\'s page, deletes your input and answers in that group.',
       'To delete your account itself, open your name at the top right and choose "Delete my account". That deletes your account and your data in every HintWise app.',
@@ -421,8 +422,8 @@ export const ABOUT = {
   /** `{min}`, `{max}` and `{days}` are the retention limits and default, in days. */
   good: [
     'Free, opt-in and ungraded. Nothing is sent to a learning platform.',
-    'Players must be 13 or older. Their group sees their nickname and stages solved, never their email.',
-    'Player data is deleted after the season: {days} days after the last puzzle closes, or the number of days the organiser picks ({min} to {max}). Download the board first to keep a copy.',
+    'Players must be 13 or older. Their group sees their nickname, days solved, streaks and stages solved, never their email.',
+    'Player data is deleted by group: {days} days after the group\'s last puzzle closes, in any of its seasons, or the number of days the organiser picks ({min} to {max}). Download the board first to keep a copy.',
     'Signing in, with Google or an emailed code, is needed to make a group or to play. A shared board can be read without signing in.',
   ],
   limitsHeading: 'What it does not do',

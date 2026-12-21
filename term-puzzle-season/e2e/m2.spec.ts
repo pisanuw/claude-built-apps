@@ -130,7 +130,7 @@ test('AC-21 to AC-27: a season of three puzzles on the calendar, the policy ever
   // The group page in words, and another season with the first one's cadence and policy.
   await a.page.goto('/');
   await main(a.page).getByRole('link', { name: 'Term club', exact: true }).click();
-  await expect(main(a.page)).toContainText('Player data is deleted 30 days after the last puzzle closes.');
+  await expect(main(a.page)).toContainText("Player data is deleted 30 days after the group's last puzzle closes.");
   await expect(main(a.page)).toContainText('When each player solved is shown.');
   await a.page.getByRole('button', { name: 'Start another season', exact: true }).click();
   await expect(a.page.locator('#setup-save')).toBeVisible();

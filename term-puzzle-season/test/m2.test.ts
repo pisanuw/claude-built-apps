@@ -592,12 +592,14 @@ describe('AC-27: settings in words, another season, newest first, and a sixth se
     await openSetup(g.group_id, g.season_id);
     fillSetup({ policy: 'with_credit', keys: ['p01'], cadence: 'weekly', note: 'Say which tool.' });
     check('setup-show-times');
+    // Review RPT.2 and RPF1.1: the field names the group's last puzzle, in any season.
+    expect(document.querySelector('label[for="setup-retention"]')?.textContent).toBe("Delete the group's player data N days after its last puzzle closes, in any season (N from 7 to 365)");
     setValue('setup-retention', '45');
     save();
     await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');
     location.hash = `#/g/${g.group_id}`;
     await until(() => text().includes('You run this group.'), 'the group page');
-    expect(text()).toContain('Player data is deleted 45 days after the last puzzle closes.');
+    expect(text()).toContain("Player data is deleted 45 days after the group's last puzzle closes.");
     expect(text()).toContain('When each player solved is shown.');
     expect(text()).toContain('Up to 100 players.');
     buttonNamed('Start another season')!.click();
