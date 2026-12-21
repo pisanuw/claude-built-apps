@@ -592,6 +592,8 @@ describe('AC-27: settings in words, another season, newest first, and a sixth se
     await openSetup(g.group_id, g.season_id);
     fillSetup({ policy: 'with_credit', keys: ['p01'], cadence: 'weekly', note: 'Say which tool.' });
     check('setup-show-times');
+    // Review RPT.2 and RPF1.1: the field names the group's last puzzle, in any season.
+    expect(document.querySelector('label[for="setup-retention"]')?.textContent).toBe("Delete the group's player data N days after its last puzzle closes, in any season (N from 7 to 365)");
     setValue('setup-retention', '45');
     save();
     await until(() => byId('setup-status')?.textContent === TEXT.saved, 'saved');

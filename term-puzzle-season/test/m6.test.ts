@@ -76,6 +76,9 @@ describe('AC-50: the README is written for an instructor, and the privacy page s
     for (const text of [page, flat]) {
       expect(text).not.toContain('if the group runs another season after it');
       expect(text).toContain("if the organiser adds another season's puzzles before that date");
+      // RPF1.1: the date is counted from the group's last puzzle, not from the added season's.
+      expect(text).not.toContain('after the last of them closes');
+      expect(text).toContain("after the group's last puzzle closes, counting the new ones");
     }
     expect(flat).not.toContain('how long player data is kept after the last puzzle closes');
     expect(flat).toContain("how long the group's player data is kept after its last puzzle closes, in any season");

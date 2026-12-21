@@ -85,8 +85,9 @@ season's board, anyone with the link sees it without signing in: every player's 
 stages solved, never emails. Player data in a group is deleted the number of days that the organiser chose (7 to 365,
 30 by default) after the group's last puzzle closes, in any of its seasons: a season's player data is not deleted on
 its own, and if the organiser adds another season's puzzles before that date, everything in the group is kept until
-that many days after the last of them closes. Someone who joins after that date is deleted at the next daily run. A group with no
-puzzle at all keeps its players until they leave or the organiser removes them. To run the service, HintWise admins
+that many days after the group's last puzzle closes, counting the new ones. Someone who joins after that date is
+deleted at the next daily run. A group with no puzzle at all keeps its players until they leave or the organiser
+removes them. To run the service, HintWise admins
 can see the email and account name of everyone who has signed in to the app, when they first and last used it, and
 how many groups they run and joined, and each group's name, its organiser's email and its numbers of players, puzzles
 and active days; they do not see nicknames or answers. Visits are counted without cookies, and nothing is graded or

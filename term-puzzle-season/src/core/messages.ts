@@ -356,7 +356,7 @@ export const PRIVACY: readonly { heading: string; lines: readonly string[] }[] =
   {
     heading: 'How long it is kept',
     lines: [
-      "Player data in a group is deleted after the organiser's retention: the number of days that the organiser chose (7 to 365, 30 by default), counted from when the group's last puzzle closes, in any of its seasons. A season's player data is not deleted on its own: if the organiser adds another season's puzzles before that date, everything in the group is kept until that many days after the last of them closes. The clean-up runs once a day, and also when someone signs in or the organiser opens the group.",
+      "Player data in a group is deleted after the organiser's retention: the number of days that the organiser chose (7 to 365, 30 by default), counted from when the group's last puzzle closes, in any of its seasons. A season's player data is not deleted on its own: if the organiser adds another season's puzzles before that date, everything in the group is kept until that many days after the group's last puzzle closes, counting the new ones. The clean-up runs once a day, and also when someone signs in or the organiser opens the group.",
       'Someone who joins after that date is deleted at the next clean-up.',
       'A group with no puzzle at all keeps its players until they leave or the organiser removes them.',
       'The group itself, its seasons and its puzzles stay until the organiser deletes their data or their account.',
