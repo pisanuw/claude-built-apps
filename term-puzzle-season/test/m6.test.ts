@@ -47,6 +47,28 @@ describe('AC-50: the README is written for an instructor, and the privacy page s
     for (const text of [readme.replace(/\s+/g, ' '), PRIVACY.flatMap((p) => p.lines).join(' ')]) expect(text).not.toMatch(/kept 10 minutes/);
   });
 
+  it('top-tier recheck TR-tps-11 to 13: the page, the README and PROJECTS.md no longer say what the code does not do', () => {
+    const page = PRIVACY.flatMap((p) => p.lines).join(' ');
+    const flat = readme.replace(/\s+/g, ' ');
+    // TR-tps-11: purge_expired deletes by group, after the latest close of any of its seasons, not per season.
+    for (const text of [page, flat]) expect(text).toContain("the group's last puzzle closes, in any of its seasons");
+    expect(page).not.toContain("the season's last puzzle closes that");
+    if (MONOREPO) {
+      const projects = fs.readFileSync('../PROJECTS.md', 'utf8').replace(/\s+/g, ' ');
+      expect(projects).not.toContain("after the season's last puzzle closes");
+      expect(projects).toContain("a number of days after the group's last puzzle closes in any of its seasons");
+    }
+    // TR-tps-12: the shared board is named; admins see no nicknames (admin_users and admin_groups return none).
+    for (const text of [page, flat]) {
+      expect(text).toContain('anyone with the link sees it without signing in');
+      expect(text).not.toMatch(/organisers' emails and nicknames/);
+      expect(text).toMatch(/do not see nicknames or answers/i);
+    }
+    // TR-tps-13: export_my_data has no input text for an own puzzle, and wrong answers as a count.
+    expect(page).not.toContain('everything the app keeps for you');
+    for (const text of [page, flat]) expect(text).toMatch(/own puzzle is not in it/);
+  });
+
   it('a sentence taken out of the privacy page is found missing (the check works); #/privacy is its route', () => {
     expect(parseRoute('#/privacy')).toEqual({ name: 'privacy' });
     const lines = PRIVACY.flatMap((p) => p.lines).join(' ');

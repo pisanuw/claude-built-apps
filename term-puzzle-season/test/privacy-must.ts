@@ -12,12 +12,21 @@ export const PRIVACY_MUST = [
   'Visits are counted without cookies',
   'Players are 13 or older',
   'Nothing is graded, and nothing is synced to a learning platform.',
-  "HintWise admins can see group names, organisers' emails and nicknames",
+  // Top-tier recheck TR-tps-12: the shared board, and what the admin panel shows.
+  "If the organiser shares a season's board, anyone with the link sees it without signing in: every player's nickname, days solved, streaks and stages solved, never emails.",
+  "HintWise admins can see the email and account name of everyone who has signed in to the app, when they first and last used it, and how many groups they run and joined",
+  "They do not see nicknames or answers.",
   "Player data in a group is deleted after the organiser's retention",
+  // TR-tps-11: purge_expired deletes by group, after the last puzzle of any of its seasons.
+  "counted from when the group's last puzzle closes, in any of its seasons",
+  'if the group runs another season after it, everything is kept until that many days after the later season\'s last puzzle closes',
   'Someone who joins after that date is deleted at the next clean-up.',
   'A group with no puzzle at all keeps its players until they leave or the organiser removes them.',
   "The organiser can always see when each player solved, in the board's CSV file.",
-  '"Export my data" downloads everything the app keeps for you as one file.',
+  // TR-tps-13: what export_my_data holds, not "everything".
+  '"Export my data" downloads one file of what the app keeps for you',
+  'your wrong answers, as a count for each puzzle (not their times)',
+  "The text of an input of an organiser's own puzzle is not in it",
   '"Delete my data" deletes it and keeps your account',
   '"Delete my account"',
 ];

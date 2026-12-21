@@ -1527,9 +1527,9 @@ only, with the answers hashed in the browser before anything is sent, and
 hand out up to 500 inputs without repeats. The board counts the days (or
 weeks) a player solved and their streaks, never speed, in SQL and in an
 independent TypeScript reference that the tests hold to the same table; it can
-be shared as a read-only link and downloaded as CSV. Player data is deleted a
-number of days after the season's last puzzle closes, by a scheduled Netlify
-function and whenever someone signs in. Sign-in is the platform's (Google or
+be shared as a read-only link and downloaded as CSV. Player data is deleted by
+group, a number of days after the group's last puzzle closes in any of its
+seasons, by a scheduled Netlify function and whenever someone signs in. Sign-in is the platform's (Google or
 an emailed code), and the data is a schema of the app's own with row level
 security; the page is checked with axe in both themes, by keyboard alone, at
 375 px and with Lighthouse's mobile preset. The honest limitation: it cannot
