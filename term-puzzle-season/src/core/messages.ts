@@ -423,7 +423,7 @@ export const ABOUT = {
   good: [
     'Free, opt-in and ungraded. Nothing is sent to a learning platform.',
     'Players must be 13 or older. Their group sees their nickname and stages solved, never their email.',
-    'Player data is deleted after the season: {days} days after the last puzzle closes, or the number of days the organiser picks ({min} to {max}). Download the board first to keep a copy.',
+    'Player data is deleted by group: {days} days after the group\'s last puzzle closes, in any of its seasons, or the number of days the organiser picks ({min} to {max}). Download the board first to keep a copy.',
     'Signing in, with Google or an emailed code, is needed to make a group or to play. A shared board can be read without signing in.',
   ],
   limitsHeading: 'What it does not do',

@@ -12,7 +12,7 @@ import { build } from 'vite';
 import { parse } from 'yaml';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { boardCsv, CSV_HEADER, parseCsv } from '../src/core/board';
-import { CODE_MESSAGES, PRIVACY, SCREEN_STATES, TEXT } from '../src/core/messages';
+import { ABOUT, CODE_MESSAGES, PRIVACY, SCREEN_STATES, TEXT } from '../src/core/messages';
 import { parseRoute } from '../src/ui/app';
 import { PRIVACY_MUST } from './privacy-must';
 
@@ -67,6 +67,10 @@ describe('AC-50: the README is written for an instructor, and the privacy page s
     // TR-tps-13: export_my_data has no input text for an own puzzle, and wrong answers as a count.
     expect(page).not.toContain('everything the app keeps for you');
     for (const text of [page, flat]) expect(text).toMatch(/own puzzle is not in it/);
+    // The About page's short retention sentence, the same as TR-tps-11.
+    const about = ABOUT.good.join(' ');
+    expect(about).not.toContain('Player data is deleted after the season');
+    expect(about).toContain("Player data is deleted by group: {days} days after the group's last puzzle closes, in any of its seasons");
   });
 
   it('a sentence taken out of the privacy page is found missing (the check works); #/privacy is its route', () => {

@@ -75,7 +75,7 @@ describe('D-124, D-125: the About page', () => {
   it('your own puzzles, and the numbers from limits.json: the pairs, and the retention default and range', () => {
     const t = words(draw());
     expect(t).toContain(`a CSV file of up to ${limits.uploadPairsMax} inputs with their answers`);
-    expect(t).toContain(`${limits.retentionDaysDefault} days after the last puzzle closes, or the number of days the organiser picks (${limits.retentionDaysMin} to ${limits.retentionDaysMax})`);
+    expect(t).toContain(`${limits.retentionDaysDefault} days after the group's last puzzle closes, in any of its seasons, or the number of days the organiser picks (${limits.retentionDaysMin} to ${limits.retentionDaysMax})`);
     expect(t).not.toMatch(/\{\w+\}/);
   });
 
