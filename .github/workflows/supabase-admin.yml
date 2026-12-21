@@ -208,13 +208,13 @@ jobs:
           git push origin "HEAD:$GITHUB_REF_NAME"
           echo "Committed platform/supabase.json."
 
-      - uses: supabase/setup-cli@v2
+      - uses: supabase/setup-cli@v3
         if: inputs.command == 'deploy-function' || inputs.command == 'deploy-gateway' || inputs.command == 'set-gateway-key' || inputs.command == 'set-sign-in-secrets' || inputs.command == 'notify-schedule' || inputs.command == 'report-secret' || inputs.command == 'email-hook'
         with:
           version: latest
-          # Resolving "latest" without a token hits GitHub's unauthenticated rate limit
-          # (failed run 43611572630, 14 Nov); the run's own token lifts it.
-          github-token: ${{ github.token }}
+          # v3 resolves and installs the CLI from npm and takes no github-token (the
+          # v2 token was there for GitHub's unauthenticated rate limit, failed run
+          # 43611572630, 14 Nov).
 
       - name: Deploy an edge function
         if: inputs.command == 'deploy-function' || inputs.command == 'deploy-gateway'

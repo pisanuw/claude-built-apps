@@ -12,7 +12,7 @@ import { build } from 'vite';
 import { parse } from 'yaml';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { boardCsv, CSV_HEADER, parseCsv } from '../src/core/board';
-import { CODE_MESSAGES, PRIVACY, SCREEN_STATES, TEXT } from '../src/core/messages';
+import { ABOUT, CODE_MESSAGES, PRIVACY, SCREEN_STATES, TEXT } from '../src/core/messages';
 import { parseRoute } from '../src/ui/app';
 import { PRIVACY_MUST } from './privacy-must';
 
@@ -47,6 +47,47 @@ describe('AC-50: the README is written for an instructor, and the privacy page s
     for (const text of [readme.replace(/\s+/g, ' '), PRIVACY.flatMap((p) => p.lines).join(' ')]) expect(text).not.toMatch(/kept 10 minutes/);
   });
 
+  it('top-tier recheck TR-tps-11 to 13: the page, the README and PROJECTS.md no longer say what the code does not do', () => {
+    const page = PRIVACY.flatMap((p) => p.lines).join(' ');
+    const flat = readme.replace(/\s+/g, ' ');
+    // TR-tps-11: purge_expired deletes by group, after the latest close of any of its seasons, not per season.
+    for (const text of [page, flat]) expect(text).toContain("the group's last puzzle closes, in any of its seasons");
+    expect(page).not.toContain("the season's last puzzle closes that");
+    if (MONOREPO) {
+      const projects = fs.readFileSync('../PROJECTS.md', 'utf8').replace(/\s+/g, ' ');
+      expect(projects).not.toContain("after the season's last puzzle closes");
+      expect(projects).toContain("a number of days after the group's last puzzle closes in any of its seasons");
+    }
+    // TR-tps-12: the shared board is named; admins see no nicknames (admin_users and admin_groups return none).
+    for (const text of [page, flat]) {
+      expect(text).toContain('anyone with the link sees it without signing in');
+      expect(text).not.toMatch(/organisers' emails and nicknames/);
+      expect(text).toMatch(/do not see nicknames or answers/i);
+    }
+    // TR-tps-13: export_my_data has no input text for an own puzzle, and wrong answers as a count.
+    expect(page).not.toContain('everything the app keeps for you');
+    for (const text of [page, flat]) expect(text).toMatch(/own puzzle is not in it/);
+    // The About page's short retention sentence, the same as TR-tps-11.
+    const about = ABOUT.good.join(' ');
+    expect(about).not.toContain('Player data is deleted after the season');
+    expect(about).toContain("Player data is deleted by group: {days} days after the group's last puzzle closes, in any of its seasons");
+    // Review r1. RPT.1: only puzzles added before the date move it. RPT.2: the setup page and README step 2 name the
+    // group. RPT.3: the README does not count the export's gaps. Nit: the group's board shows days and streaks too.
+    for (const text of [page, flat]) {
+      expect(text).not.toContain('if the group runs another season after it');
+      expect(text).toContain("if the organiser adds another season's puzzles before that date");
+      // RPF1.1: the date is counted from the group's last puzzle, not from the added season's.
+      expect(text).not.toContain('after the last of them closes');
+      expect(text).toContain("after the group's last puzzle closes, counting the new ones");
+    }
+    expect(flat).not.toContain('how long player data is kept after the last puzzle closes');
+    expect(flat).toContain("how long the group's player data is kept after its last puzzle closes, in any season");
+    expect(flat).not.toContain('with two gaps');
+    expect(CODE_MESSAGES.bad_retention).toContain("The group's player data");
+    expect(page).toContain('Your group sees your nickname, days solved, streaks and stages solved on the board');
+    expect(about).toContain('Their group sees their nickname, days solved, streaks and stages solved');
+  });
+
   it('a sentence taken out of the privacy page is found missing (the check works); #/privacy is its route', () => {
     expect(parseRoute('#/privacy')).toEqual({ name: 'privacy' });
     const lines = PRIVACY.flatMap((p) => p.lines).join(' ');
@@ -59,8 +100,10 @@ describe('AC-53: every screen has its empty, loading and error sentence in src/c
   const screens = ['home', 'group', 'setup', 'season', 'puzzle', 'board', 'shared', 'admin'] as const;
 
   it('each of the eight screens that read data has three plain sentences from the file; the privacy page reads none (D-111)', () => {
-    expect(Object.keys(SCREEN_STATES).sort()).toEqual([...screens, 'privacy'].sort());
+    expect(Object.keys(SCREEN_STATES).sort()).toEqual([...screens, 'privacy', 'about'].sort());
     expect(SCREEN_STATES.privacy).toBeNull();
+    // The About page reads nothing either (D-125).
+    expect(SCREEN_STATES.about).toBeNull();
     for (const s of screens) {
       const st = SCREEN_STATES[s];
       for (const [k, v] of Object.entries(st)) {

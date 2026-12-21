@@ -14,6 +14,8 @@ import { DEFAULT_OPTIONS, type Flowchart, type Layout, type LayoutOptions } from
 import { BenchView } from './bench-view';
 import { $, copyText, download, esc, fmt, options, storageGet, storageSet, toast } from './dom';
 import { GUIDE_HTML } from './guide';
+import { ABOUT, APP_NAME, INTRO, TAGLINE } from '../about';
+import { isAboutHash, renderAbout, renderIntro } from '../aboutPage';
 import { renderPipeline, type PipelineState } from './pipeline';
 import { Viewport } from './viewport';
 
@@ -101,13 +103,15 @@ function shell(): string {
       <h1>Diagram Layout Engine</h1>
       <hw-theme-toggle></hw-theme-toggle>
     </div>
-    <p class="tagline">Mermaid flowcharts, laid out from scratch with the Sugiyama pipeline</p>
+    <p class="tagline">${esc(TAGLINE)}</p>
     <nav class="tabs" role="tablist" aria-label="Views">
       ${tab('editor', 'Editor')}${tab('diff', 'Diff')}${tab('pipeline', 'Pipeline')}${tab('bench', 'Benchmark')}${tab('guide', 'Guide')}
     </nav>
+    <a class="about-link" href="#about">About</a>
   </header>
 
   <main>
+    <div id="intro-slot"></div>
     <section id="panel-editor" role="tabpanel" aria-labelledby="tab-editor" class="panel editor-panel">
       <aside class="side">
         <label class="opt wide"><span>Example</span><select id="example">${options(exampleOpts, state.example)}</select></label>
@@ -183,8 +187,9 @@ function shell(): string {
 
     <section id="panel-bench" role="tabpanel" aria-labelledby="tab-bench" class="panel" hidden><div id="bench"></div></section>
     <section id="panel-guide" role="tabpanel" aria-labelledby="tab-guide" class="panel" hidden>${GUIDE_HTML}</section>
+    <section id="panel-about" class="panel about-panel" hidden></section>
   </main>
-  <footer class="foot">Runs entirely in your browser. Part of <a href="https://github.com/pisanuw/Claude-capstone/tree/main/diagram-layout-engine">Claude-capstone</a>.</footer>`;
+  <footer class="foot">Runs entirely in your browser. <a href="#about">About ${APP_NAME}</a>. Part of <a href="https://github.com/pisanuw/Claude-capstone/tree/main/diagram-layout-engine">Claude-capstone</a>.</footer>`;
 }
 
 // ------------------------------------------------------------ editor
@@ -606,7 +611,42 @@ function renderPipelineTab(): void {
 
 let bench: BenchView | null = null;
 
+// ------------------------------------------------------------ the About page (#about)
+
+let pageTitle = '';
+let onAbout = false;
+let homeTitle: HTMLElement | null = null;
+
+/** The About page: every tab panel hidden, the page's own h1 in place of the name's, its own title. */
+function showAbout(focus: boolean): void {
+  const panel = $('#panel-about');
+  if (!panel.firstChild) panel.append(renderAbout(document, ABOUT));
+  onAbout = true;
+  document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => b.setAttribute('aria-selected', 'false'));
+  document.querySelectorAll<HTMLElement>('.panel').forEach((p) => (p.hidden = p !== panel));
+  $('#intro').hidden = true;
+  const h1 = document.querySelector('header.top h1');
+  if (h1 && homeTitle) h1.replaceWith(homeTitle);
+  $('.about-link').setAttribute('aria-current', 'page');
+  document.title = ABOUT.title;
+  if (focus) panel.querySelector<HTMLElement>('h1')?.focus();
+}
+
+/** Back from the About page to a tab: the name is the h1 again, and the address loses #about. */
+function leaveAbout(): void {
+  if (!onAbout) return;
+  onAbout = false;
+  $('#intro').hidden = false;
+  if (homeTitle?.isConnected) homeTitle.replaceWith(siteH1);
+  $('.about-link').removeAttribute('aria-current');
+  document.title = pageTitle;
+  if (isAboutHash(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+}
+
+let siteH1: HTMLElement;
+
 function showTab(tab: Tab): void {
+  leaveAbout();
   state.tab = tab;
   document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
   document.querySelectorAll<HTMLElement>('.panel').forEach((p) => (p.hidden = p.id !== `panel-${tab}`));
@@ -654,7 +694,12 @@ export async function start(root: HTMLElement): Promise<void> {
       }
     }
   }
+  pageTitle = document.title;
   root.innerHTML = shell();
+  $('#intro-slot').replaceWith(Object.assign(renderIntro(document, INTRO), { id: 'intro' }));
+  siteH1 = $('header.top h1');
+  homeTitle = Object.assign(document.createElement('p'), { className: 'site-title' });
+  homeTitle.append(Object.assign(document.createElement('a'), { href: '#editor', textContent: APP_NAME }));
   setTheme();
   wireCanvas();
   wireEditor();
@@ -677,4 +722,13 @@ export async function start(root: HTMLElement): Promise<void> {
   });
   showTab(initialTab);
   if (initialTab !== 'editor') renderEditor(false);
+  if (isAboutHash(location.hash)) showAbout(false);
+  // A link to #about (the introduction's, the header's or the footer's) opens the About page; leaving it shows a tab.
+  window.addEventListener('hashchange', () => {
+    if (isAboutHash(location.hash)) showAbout(true);
+    else if (onAbout) {
+      const id = location.hash.slice(1);
+      showTab((['editor', 'diff', 'pipeline', 'bench', 'guide'] as const).find((t) => t === id) ?? state.tab);
+    }
+  });
 }

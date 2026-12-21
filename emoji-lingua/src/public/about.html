@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Light and dark mode: sets data-theme before the first paint (platform/src/theme/README.md; test/theme.test.ts pins it) -->
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+    <!-- The switch (<hw-theme-toggle>), a pinned copy of platform/src/theme/hw-theme.js -->
+    <script defer src="hw-theme.js"></script>
+    <title>About Emoji Lingua</title>
+    <meta
+      name="description"
+      content="What Emoji Lingua is, who it is for, the dictionary inside, how to use it, what happens to your text, and its limits."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;700&family=Space+Mono:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      /* The main page's colours (index.html), light and dark; test/about.test.ts keeps them the same. */
+      :root {
+        color-scheme: light;
+        --bg: #f6f5ff;
+        --panel: #ffffff;
+        --panel-2: #f3f2fb;
+        --line: #d6d4ea;
+        --text: #1c1b33;
+        --muted: #55546f;
+        --accent: #8a5d00;
+      }
+      @media screen {
+        :root[data-theme="dark"] {
+          color-scheme: dark;
+          --bg: #0f1020;
+          --panel: #191b33;
+          --panel-2: #21243f;
+          --line: #32365a;
+          --text: #f0efff;
+          --muted: #a7a6c8;
+          --accent: #ffd166;
+        }
+      }
+      @media screen and (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          color-scheme: dark;
+          --bg: #0f1020;
+          --panel: #191b33;
+          --panel-2: #21243f;
+          --line: #32365a;
+          --text: #f0efff;
+          --muted: #a7a6c8;
+          --accent: #ffd166;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: 'Outfit', system-ui, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.6;
+        padding: 24px 20px 48px;
+      }
+      .wrap { max-width: 720px; margin: 0 auto; }
+      .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
+      .home { margin: 0; font-weight: 700; }
+      a { color: var(--accent); }
+      h1 { font-size: 32px; margin: 12px 0 12px; letter-spacing: -0.02em; line-height: 1.2; }
+      h2 { font-size: 22px; margin: 30px 0 8px; }
+      h3 { font-size: 17px; margin: 18px 0 6px; }
+      .lead { font-size: 17px; }
+      li { margin: 4px 0; }
+      code, .mono { font-family: 'Space Mono', monospace; font-size: 0.9em; }
+      table { border-collapse: collapse; width: 100%; font-size: 15px; }
+      th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+      .table-wrap { overflow-x: auto; }
+      footer { margin-top: 32px; }
+      footer a { display: inline-block; padding: 8px 0; }
+      @media print { hw-theme-toggle { display: none !important; } }
+    </style>
+    <!-- HintWise icon (platform/brand/hintwise-icon.svg) -->
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 1000'%3E%3Crect width='1000' height='1000' rx='250' fill='%23312E81'/%3E%3Cg transform='translate%280 1000%29 scale%281 -1%29'%3E%3Cpath fill='%23FFFFFF' d='M557 253V442Q557 467 541 483Q525 499 501 499Q484 499 471 492Q458 485 450 472Q443 459 443 442L403 461Q403 500 419 529Q435 558 465 574Q494 590 532 590Q571 590 600 574Q629 558 645 530Q661 502 661 465V253ZM339 253V747H443V253Z'/%3E%3Cpath fill='%23FF7A45' d='M750 893 L781 781 L893 750 L781 719 L750 607 L719 719 L607 750 L719 781Z'/%3E%3C/g%3E%3C/svg%3E%0A" />
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <p class="home"><a href="./">🔤 Emoji Lingua</a></p>
+        <hw-theme-toggle></hw-theme-toggle>
+      </header>
+      <main>
+        <h1>About Emoji Lingua</h1>
+        <p class="lead">
+          Emoji Lingua translates English into emoji, and emoji back into English. Type
+          <span class="mono">I love pizza on a rainy night</span> and get
+          <span class="mono">👤 ❤️ 🍕 🔛 🌧️ 🌙</span>; paste <span class="mono">🐱🍕🌧️😢</span> and read
+          <span class="mono">cat pizza rain sad</span>.
+        </p>
+        <p><a href="./">Start translating</a></p>
+
+        <section aria-labelledby="what">
+          <h2 id="what">What it is</h2>
+          <p>
+            A small translator that works from a large dictionary. Each English word or phrase it knows becomes an
+            emoji; each emoji becomes a short English word. It gives the same answer every time for the same text.
+          </p>
+        </section>
+
+        <section aria-labelledby="who">
+          <h2 id="who">Who it is for</h2>
+          <ul>
+            <li>Anyone who likes emoji and wants to write a message, a caption or a riddle in them.</li>
+            <li>Anyone puzzling over a row of emoji someone sent them.</li>
+            <li>Learners and teachers who want to play with words and pictures: which words have an emoji, and which do not.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="inside">
+          <h2 id="inside">What's inside</h2>
+          <h3>Two directions</h3>
+          <ul>
+            <li><strong>English → Emoji</strong>: known words and phrases become emoji. Words with no emoji stay in place, and a note under the result says how many there were.</li>
+            <li><strong>Emoji → English</strong>: each emoji becomes a word, in order (a word-by-word gloss).</li>
+          </ul>
+          <h3>The dictionary</h3>
+          <ul>
+            <li><strong>18,474</strong> English entries, of which <strong>1,535</strong> are phrases of more than one word, such as <span class="mono">good morning</span> → 🌅.</li>
+            <li><strong>4,218</strong> emoji with an English gloss.</li>
+          </ul>
+          <p>It is built in layers, the later ones winning:</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th scope="col">Layer</th><th scope="col">What it adds</th></tr></thead>
+              <tbody>
+                <tr><td>Unicode keywords</td><td>The keywords in Unicode's emoji annotations (CLDR), for 4,011 emoji.</td></tr>
+                <tr><td>Unicode names</td><td>Each emoji's own name.</td></tr>
+                <tr><td>Word forms</td><td>Plurals and verb forms of everything above.</td></tr>
+                <tr><td>Composed</td><td>Abstract words made from one or two emoji: <span class="mono">justice</span> → ⚖️, <span class="mono">forecast</span> → 🔮📊.</td></tr>
+                <tr><td>Common words</td><td>Everyday words Unicode lacks: pronouns, irregular verbs (<span class="mono">gave</span> → 🎁), prepositions.</td></tr>
+                <tr><td>Small words</td><td>Glue words; "a", "an" and "the" are dropped so the result reads cleanly.</td></tr>
+                <tr><td>Curated</td><td>The obvious choice for everyday words: <span class="mono">cat</span> → 🐱, not 🐈.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Forms the dictionary does not list are found by their endings (-ing, -ed, -ly, -ness, -tion and others), and
+            phrases are matched longest first.
+          </p>
+        </section>
+
+        <section aria-labelledby="how">
+          <h2 id="how">How to use it</h2>
+          <ol>
+            <li>Choose a direction: <strong>English → Emoji</strong> or <strong>Emoji → English</strong>.</li>
+            <li>Type or paste up to 500 characters.</li>
+            <li>Press <strong>Translate</strong> (or Ctrl+Enter, ⌘+Enter on a Mac).</li>
+            <li>Press <strong>Copy</strong> to copy the result.</li>
+          </ol>
+          <h3>A worked example</h3>
+          <p>
+            Press <strong>English example</strong>. The text <span class="mono">I love pizza on a rainy night</span> is
+            translated at once: <span class="mono">👤 ❤️ 🍕 🔛 🌧️ 🌙</span>. "I" became 👤, "love" ❤️, "pizza" 🍕,
+            "on" 🔛, "a" was dropped, "rainy" 🌧️ and "night" 🌙. The tag under the result says
+            <span class="mono">dictionary</span>. Then press <strong>Emoji example</strong>:
+            <span class="mono">🐱🍕🌧️😢</span> reads back as <span class="mono">cat pizza rain sad</span>.
+          </p>
+        </section>
+
+        <section aria-labelledby="privacy">
+          <h2 id="privacy">Sign-in and what is stored</h2>
+          <ul>
+            <li>There is no sign-in and no account.</li>
+            <li>Your text is sent to this site's own translation function, which looks it up in the dictionary and sends the result back. The app does not store your text or the translation.</li>
+            <li>Only your light or dark mode choice is kept, in this browser.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="limits">
+          <h2 id="limits">Limits</h2>
+          <ul>
+            <li>Emoji → English is a gloss, not grammar: <span class="mono">🐱🍕</span> becomes "cat pizza", not "the cat ate pizza".</li>
+            <li>A round trip loses detail, because many words share an emoji: "night" and "moon" are both 🌙.</li>
+            <li>Rare, technical and proper-noun words often have no emoji and pass through untranslated.</li>
+            <li>The app can also use an AI model for translations that follow context, but this site does not have one connected. So "Interpret meaning" gives the same word-by-word gloss as "Literal gloss".</li>
+            <li>500 characters at a time.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="origin">
+          <h2 id="origin">Where it came from</h2>
+          <p>
+            Emoji Lingua is one of the HintWise apps, built in the
+            <a href="https://github.com/pisanuw/claude-built-apps">pisanuw/claude-built-apps</a> repository. Its
+            dictionary is generated from the Unicode CLDR emoji annotations with hand-written vocabulary on top. The
+            source code is in the
+            <a href="https://github.com/pisanuw/claude-built-apps/tree/main/emoji-lingua">emoji-lingua folder of pisanuw/claude-built-apps</a>
+            (MIT licence).
+          </p>
+        </section>
+      </main>
+      <footer>
+        <a href="./">Back to Emoji Lingua</a>
+      </footer>
+    </div>
+  </body>
+</html>

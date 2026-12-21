@@ -222,20 +222,22 @@ function expectFieldToken(fields: Element[]): void {
   }
 }
 
-/** The switch is the last thing in a one-line title row, right after the h1, inside a header. */
+/** The switch is the last thing in a one-line title row, right after the h1 (the name's link on the About page), inside a header. */
 function expectInTitleRow(root: ParentNode): void {
   const toggles = root.querySelectorAll('hw-theme-toggle');
   expect(toggles).toHaveLength(1);
   const row = toggles[0].parentElement!;
   expect(row.classList.contains('title-row')).toBe(true);
   expect(row.lastElementChild).toBe(toggles[0]);
-  expect(toggles[0].previousElementSibling?.tagName).toBe('H1');
+  // On the About page its own heading is the h1, and the app's name beside the switch is a link (p.site-title).
+  const title = toggles[0].previousElementSibling!;
+  expect(title.tagName === 'H1' || title.matches('p.site-title'), title.outerHTML).toBe(true);
   expect(row.closest('header')).not.toBeNull();
   const own = rulesFor(row);
   expect(own).toMatch(/display:\s*flex/);
   expect(own).toMatch(/justify-content:\s*space-between/);
   expect(own).not.toMatch(/flex-wrap:\s*wrap|flex-flow:[^;]*\bwrap\b/);
-  expect(rulesFor(row.querySelector('h1')!)).toMatch(/min-width:\s*0/);
+  expect(rulesFor(title)).toMatch(/min-width:\s*0/);
   expect(rules('hw-theme-toggle:not([hidden])')).toMatch(/flex:\s*none/);
   // In a header that wraps (flex-wrap), the row takes a whole line, so the switch is never alone on one.
   const header = row.parentElement!;

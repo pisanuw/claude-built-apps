@@ -1527,9 +1527,9 @@ only, with the answers hashed in the browser before anything is sent, and
 hand out up to 500 inputs without repeats. The board counts the days (or
 weeks) a player solved and their streaks, never speed, in SQL and in an
 independent TypeScript reference that the tests hold to the same table; it can
-be shared as a read-only link and downloaded as CSV. Player data is deleted a
-number of days after the season's last puzzle closes, by a scheduled Netlify
-function and whenever someone signs in. Sign-in is the platform's (Google or
+be shared as a read-only link and downloaded as CSV. Player data is deleted by
+group, a number of days after the group's last puzzle closes in any of its
+seasons, by a scheduled Netlify function and whenever someone signs in. Sign-in is the platform's (Google or
 an emailed code), and the data is a schema of the app's own with row level
 security; the page is checked with axe in both themes, by keyboard alone, at
 375 px and with Lighthouse's mobile preset. The honest limitation: it cannot
@@ -1539,3 +1539,46 @@ per-player inputs stop answers being shared, not that, which is why the board
 counts showing up rather than speed and seasons are ungraded.
 Live: [term-puzzle-season.hintwise.org](https://term-puzzle-season.hintwise.org).
 See its [README](./term-puzzle-season/README.md).
+
+### [Let Me Claude That](https://github.com/pisan-labs/let-me-claude-that-for-you) (own repository)
+
+Let Me Claude That, a HintWise app in the spirit of Let Me Google That For
+You: someone asks you a question Claude could answer, and you send them a link
+that replays the question being asked and Claude's real answer arriving. The
+creator types the question (at most 500 characters) and picks a tone: Snarky,
+Kind, or Teach, which adds up to three tips on asking well, picked by simple
+rules from the question with no extra model call. Tones change only the
+captions and the punchline, never the answer. The answer is made once, when
+the link is made, and stored; opening a link never asks Claude again. It comes
+from Claude Haiku through the HintWise LLM gateway, which holds the key and
+enforces the app's model allow-list, its output limit and its daily, weekly
+and monthly caps; the app's Netlify Function calls it with a secret app key,
+behind a Cloudflare Turnstile check, and refuses new links when either is
+missing rather than falling back to a canned answer. A creator can instead use
+their own Anthropic key, which goes from their browser straight to
+api.anthropic.com and is never sent to HintWise; such answers are stored as
+sent and labelled as made with the sender's own key. Each link is an
+unguessable eight-character code in Netlify Blobs holding the question, the
+answer, the tone, where the answer came from, the model and the time, plus a
+hash of a delete token kept in the creator's browser; no account, name or IP
+address. The recipient's page is a mock chat page in HintWise's own look: a
+pure timeline types `claude.ai` into a mock address bar, types the question
+and streams the AI-made answer in as Markdown (marked, then DOMPurify), with a
+"Skip to the answer" button and, under reduced motion, the steps as a list. It
+ends with "Continue in Claude", which opens the real claude.ai with the
+question filled in, and "Open in the desktop app". Because the question lands
+in the recipient's own Claude, invisible characters (Unicode tags,
+bidirectional controls, zero-width characters and the other default-ignorable
+blocks) are stripped in the browser and again in the function, and a stored
+question is cleaned again on every read. The page carries a meta CSP added at
+build time, a `strict-origin` referrer policy so that claude.ai never sees a
+link's code, and `noindex` on links; analytics masks the code. HintWise admins
+have a signed-in panel at `/admin` to search and delete links. The footer,
+analytics and theme switch are byte-for-byte copies of the platform's, pinned
+by sha256 in the tests. The honest limitation: "Continue in Claude" fills in
+the question through the `?q=` address claude.ai accepts today; if claude.ai
+stops accepting it, the button opens an empty chat and the recipient pastes
+the question. Not affiliated with or endorsed by Anthropic. Claude is a
+trademark of Anthropic, PBC.
+Live: [letmeclaudethat.hintwise.org](https://letmeclaudethat.hintwise.org/).
+Code: [pisan-labs/let-me-claude-that-for-you](https://github.com/pisan-labs/let-me-claude-that-for-you).

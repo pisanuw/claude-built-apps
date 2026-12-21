@@ -2,6 +2,8 @@ import type { AnalyzeResult, Step } from '../core/types';
 import { segment } from '../core/segments';
 import { examples, findExample } from '../core/examples';
 import { encodeShare, decodeShare } from '../core/share';
+import { nearestScroll } from '../core/scroll';
+import { ABOUT_HREF, ABOUT_LABEL, introHtml } from '../intro';
 
 const STORAGE_KEY = 'type-witness:code';
 
@@ -34,6 +36,16 @@ const KIND_LABELS: Record<string, string> = {
   error: 'error',
 };
 
+/** Scroll `box` alone so that `item` is in view; the page itself never moves (core/scroll.ts). */
+function revealIn(box: HTMLElement, item: Element): void {
+  const b = box.getBoundingClientRect();
+  const r = item.getBoundingClientRect();
+  const top = r.top - b.top - box.clientTop + box.scrollTop;
+  box.scrollTop = nearestScroll(box.scrollTop, box.clientHeight, top, r.height);
+  const left = r.left - b.left - box.clientLeft + box.scrollLeft;
+  box.scrollLeft = nearestScroll(box.scrollLeft, box.clientWidth, left, r.width);
+}
+
 interface WorkerResponse {
   id: number;
   result: AnalyzeResult;
@@ -45,6 +57,7 @@ export function mountApp(root: HTMLElement): void {
     <header class="top">
       <div class="title-row"><h1>🔎 Type Witness</h1><hw-theme-toggle></hw-theme-toggle></div>
       <p class="tagline">Paste TypeScript. Watch the compiler think, one expression at a time.</p>
+      ${introHtml()}
       <div class="toolbar">
         <label class="picker">Example
           <select id="example-picker">
@@ -91,6 +104,7 @@ export function mountApp(root: HTMLElement): void {
         The real TypeScript compiler (5.6) runs in a Web Worker in your browser.
         Nothing you paste leaves your machine.
         <a href="https://github.com/pisanuw/Claude-capstone/tree/main/type-witness">Source</a>
+        · <a href="${ABOUT_HREF}">${ABOUT_LABEL}</a>
       </p>
     </footer>
   `;
@@ -110,6 +124,7 @@ export function mountApp(root: HTMLElement): void {
   const blurb = root.querySelector<HTMLElement>('#example-blurb')!;
   const shareBtn = root.querySelector<HTMLButtonElement>('#share-btn')!;
   const tooltip = root.querySelector<HTMLElement>('#tooltip')!;
+  const stepsScroll = root.querySelector<HTMLElement>('.steps-scroll')!;
 
   const worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
 
@@ -183,7 +198,7 @@ export function mountApp(root: HTMLElement): void {
       witness.appendChild(span);
     }
     const mark = witness.querySelector('.current');
-    if (mark) mark.scrollIntoView({ block: 'nearest' });
+    if (mark) revealIn(witness, mark);
   };
 
   const renderCard = (step: Step | null) => {
@@ -246,7 +261,7 @@ export function mountApp(root: HTMLElement): void {
     renderCard(currentIndex >= 0 ? (steps[currentIndex] ?? null) : null);
     renderWitness();
     const active = stepList.querySelector('.active');
-    if (active) active.scrollIntoView({ block: 'nearest' });
+    if (active) revealIn(stepsScroll, active);
   };
 
   const setCurrent = (i: number) => {

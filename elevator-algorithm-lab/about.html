@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Light and dark mode: sets data-theme before the first paint (platform/src/theme/README.md; test/theme.test.ts pins it) -->
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+    <title>About Elevator Algorithm Lab</title>
+    <meta
+      name="description"
+      content="What Elevator Algorithm Lab is, who it is for, the six policies and six scenarios inside, how to use it, what it keeps in your browser, and its limits."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%9B%97%3C/text%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header>
+      <div class="title-row">
+        <p class="about-home"><a href="./">Elevator Algorithm Lab</a></p>
+        <hw-theme-toggle></hw-theme-toggle>
+      </div>
+    </header>
+    <main class="about">
+      <h1>About Elevator Algorithm Lab</h1>
+      <p class="lead">
+        Elevator Algorithm Lab is a browser sandbox where you write an elevator dispatch policy in JavaScript, run it
+        against traffic in an animated building, and then see the same run drawn as a disk head sweeping across
+        cylinders. FCFS, SSTF, SCAN and LOOK, the disk-scheduling policies of an operating-systems course, are
+        elevator algorithms.
+      </p>
+      <p><a href="./">Open the lab</a></p>
+
+      <section aria-labelledby="what">
+        <h2 id="what">What it is</h2>
+        <p>
+          Operating-systems courses usually teach disk scheduling as lists of cylinder numbers. Here the same policies
+          move an elevator car past waiting passengers. Every run reports how long people waited, including the
+          longest wait (starvation) and the energy used, and two policies can be replayed side by side on the same
+          traffic.
+        </p>
+      </section>
+
+      <section aria-labelledby="who">
+        <h2 id="who">Who it is for</h2>
+        <ul>
+          <li><strong>Students</strong> in an operating-systems or algorithms course who want to feel why starvation matters, not memorise a table.</li>
+          <li><strong>Instructors</strong> who want a lab or a demo: they can write their own traffic scenarios, hide one for grading, and collect results.</li>
+          <li>Anyone who can write a short JavaScript function and wonders how elevators decide where to go.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="inside">
+        <h2 id="inside">What's inside</h2>
+        <h3>6 ready-made policies</h3>
+        <p>All written in the same JavaScript you write, so you can read and change them:</p>
+        <ul>
+          <li><strong>FCFS</strong>: oldest request first.</li>
+          <li><strong>SSTF</strong>: closest request first.</li>
+          <li><strong>SCAN</strong>: sweep to each end of the building.</li>
+          <li><strong>LOOK</strong>: sweep, reversing at the last request.</li>
+          <li><strong>C-LOOK</strong>: one-way sweep, then jump back.</li>
+          <li><strong>Zoned LOOK</strong>: for several cars; each car owns a slice of floors.</li>
+        </ul>
+        <h3>6 built-in scenarios</h3>
+        <ul>
+          <li><strong>Textbook disk trace</strong> (disk): the classic example, a 200-cylinder disk with the head at 53 moving toward 0.</li>
+          <li><strong>Morning rush</strong>: everyone arrives in the lobby within four minutes; 20 floors, 2 cars.</li>
+          <li><strong>Lunch spike</strong>: half the building goes down while the other half comes back up; 20 floors, 3 cars.</li>
+          <li><strong>Starvation trap</strong>: one person on floor 1 waits while a stream of people rides between floors 30 and 40; SSTF never comes down.</li>
+          <li><strong>Quiet evening</strong>: 25 scattered trips in a 12-floor building with one car, to check that a new policy runs at all.</li>
+          <li><strong>Cylinder storm</strong> (disk): 60 random requests on a 200-cylinder disk.</li>
+        </ul>
+        <h3>Tools</h3>
+        <ul>
+          <li><strong>Metrics</strong> for every run: mean, 95th-percentile and maximum wait, mean ride, energy (floors travelled, or total head movement on a disk), finish time, stops, served and unserved.</li>
+          <li><strong>Compare with</strong>: run a second policy on the same traffic, animated in step, with the better value of each metric highlighted.</li>
+          <li><strong>Disk view</strong>: the same run drawn with cylinders across and time going down, the diagram from the textbook.</li>
+          <li><strong>Policy API</strong>: the panel that lists what your function receives and the helpers <code>pending</code>, <code>nearest</code> and <code>heading</code>.</li>
+          <li><strong>Your own scenarios</strong> as small JSON files: floors, cars, capacity, door time, explicit passengers or a seeded traffic generator (up-peak, down-peak, lunch, interfloor). Add <code>"hidden": true</code> for a grading scenario whose requests are not shown.</li>
+          <li><strong>Class leaderboard</strong>: saves names and scores, exports CSV or JSON, and imports classmates' JSON files.</li>
+          <li><strong>Share link</strong>: puts your policy and scenario in the address, so a link opens the same run.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="how">
+        <h2 id="how">How to use it</h2>
+        <ol>
+          <li>Choose a scenario in the Scenario panel.</li>
+          <li>Under Dispatch policy, pick a policy in <strong>Start from</strong>, or write your own <code>dispatch(car, state)</code> function. It returns the next floor for the car, or <code>null</code> to stay.</li>
+          <li>Optionally pick a second policy in <strong>compare with</strong>.</li>
+          <li>Press <strong>Run</strong>, then <strong>Play</strong> to watch, and read the metrics.</li>
+          <li>Press <strong>Disk view</strong> to see the same run as a disk head.</li>
+        </ol>
+        <h3>A worked example</h3>
+        <p>
+          Choose <strong>Textbook disk trace</strong>, start from <strong>FCFS</strong>, compare with
+          <strong>LOOK</strong>, and press Run. The queue is 98, 183, 37, 122, 14, 124, 65, 67. FCFS moves the head
+          640 cylinders; LOOK moves it 208. SSTF and SCAN move it 236 and C-LOOK 326: the numbers from the
+          operating-systems textbook. Then try the <strong>Starvation trap</strong> with SSTF against LOOK: SSTF's
+          line in the Disk view never leaves floors 30 to 40, so the person on floor 1 is never served.
+        </p>
+      </section>
+
+      <section aria-labelledby="privacy">
+        <h2 id="privacy">Sign-in and what is stored</h2>
+        <ul>
+          <li>There is no sign-in, no account and no server. Your policy runs in your browser and is never uploaded.</li>
+          <li>The leaderboard and the name you type for it are kept in this browser's local storage. The leaderboard stores names, scores and an 8-character hash of each policy, never the code. Clearing the site's data removes them.</li>
+          <li>A share link carries the policy and the scenario inside the link itself.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="limits">
+        <h2 id="limits">Limits</h2>
+        <ul>
+          <li>The leaderboard is per browser. A class table is built by exporting and importing files, not on a shared server.</li>
+          <li>Hidden scenarios are hidden on the page only. The share link still contains the scenario, so a determined student can decode it.</li>
+          <li>A car goes straight to the floor your policy names and does not stop on the way. Every stop is the policy's choice: simpler to reason about, and exactly like disk scheduling, but less like a real elevator.</li>
+          <li>A policy that runs longer than 8 seconds is stopped, so an endless loop only costs one Run.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="origin">
+        <h2 id="origin">Where it came from</h2>
+        <p>
+          Elevator Algorithm Lab implements idea 2 of 29 September 2026 in
+          <a href="https://github.com/pisanuw/daily-project-ideas">pisanuw/daily-project-ideas</a>. It is one of the
+          HintWise apps, and its source code is in the
+          <a href="https://github.com/pisanuw/claude-built-apps/tree/main/elevator-algorithm-lab">elevator-algorithm-lab folder of pisanuw/claude-built-apps</a>
+          (MIT licence).
+        </p>
+      </section>
+    </main>
+    <footer>
+      <a href="./">Back to Elevator Algorithm Lab</a>
+    </footer>
+    <script type="module" src="/src/about.ts"></script>
+  </body>
+</html>

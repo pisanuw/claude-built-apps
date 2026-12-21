@@ -9,6 +9,7 @@ import { carry, dragView, easeInOut, rebase, recenterAt } from '../core/view';
 import { CanvasSink } from './canvasSink';
 import { colorWheel } from './colorWheel';
 import { clear, h } from './dom';
+import { introBlock } from '../intro';
 
 type Tool = 'free' | 'geodesic' | 'measure' | 'move';
 
@@ -214,7 +215,7 @@ export function mountApp(root: HTMLElement): void {
   );
 
   root.append(
-    h('header', { class: 'site-header' }, h('div', { class: 'title-row' }, h('h1', {}, 'Poincaré Paint'), h('hw-theme-toggle')), h('p', { class: 'tagline' }, 'Draw once, and the hyperbolic plane repeats it forever. Drag to slide the plane: the disk has no centre and its rim is infinitely far away.')),
+    h('header', { class: 'site-header' }, h('div', { class: 'title-row' }, h('h1', {}, 'Poincaré Paint'), h('hw-theme-toggle')), h('p', { class: 'tagline' }, 'Draw once, and the hyperbolic plane repeats it forever. Drag to slide the plane: the disk has no centre and its rim is infinitely far away.'), introBlock()),
     h('main', { class: 'layout' }, h('div', { class: 'stage-col' }, stage, h('p', { class: 'readout' }, 'Cursor: ', cursorOut, ' · ', countOut), status), panel),
     h(
       'section',

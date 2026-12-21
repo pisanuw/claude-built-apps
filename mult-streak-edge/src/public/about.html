@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Light and dark mode: sets data-theme before the first paint (platform/src/theme/README.md; test/theme.test.ts pins it) -->
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+    <!-- The switch (<hw-theme-toggle>), a pinned copy of platform/src/theme/hw-theme.js -->
+    <script defer src="hw-theme.js"></script>
+    <title>About Mult Streak</title>
+    <meta
+      name="description"
+      content="What Mult Streak is, who it is for, its two modes and rules, how to play, what is kept about you, and its limits."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Space+Grotesk:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #14110d;
+        --paper: #f3efe6;
+        --card: #fbf9f4;
+        --line: #e0d8c8;
+        --muted: #6b6256;
+        --accent: #b3431f;
+      }
+      /* The main page's dark set (index.html), for the switch and for the device setting; test/about.test.ts keeps
+         them the same. */
+      @media screen {
+        :root[data-theme="dark"] {
+          color-scheme: dark;
+          --ink: #f1ece2;
+          --paper: #16130f;
+          --card: #211d17;
+          --line: #3a342a;
+          --muted: #b3a999;
+          --accent: #f08a65;
+        }
+      }
+      @media screen and (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          color-scheme: dark;
+          --ink: #f1ece2;
+          --paper: #16130f;
+          --card: #211d17;
+          --line: #3a342a;
+          --muted: #b3a999;
+          --accent: #f08a65;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: 'Space Grotesk', system-ui, sans-serif;
+        background: var(--paper);
+        color: var(--ink);
+        line-height: 1.6;
+        padding: 24px 16px 40px;
+      }
+      .wrap {
+        max-width: 680px;
+        margin: 0 auto;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        padding: 24px 22px 20px;
+      }
+      .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
+      .home { margin: 0; font-weight: 700; }
+      a { color: var(--accent); }
+      h1, h2 { font-family: 'Fraunces', Georgia, serif; line-height: 1.2; }
+      h1 { font-size: 30px; margin: 14px 0 12px; }
+      h2 { font-size: 22px; margin: 28px 0 8px; }
+      h3 { font-size: 17px; margin: 18px 0 6px; }
+      .lead { font-size: 17px; }
+      li { margin: 4px 0; }
+      .problem { font-family: 'Fraunces', Georgia, serif; font-weight: 700; }
+      footer { margin-top: 28px; }
+      footer a { display: inline-block; padding: 8px 0; }
+      @media print { hw-theme-toggle { display: none !important; } }
+    </style>
+    <!-- HintWise icon (platform/brand/hintwise-icon.svg) -->
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 1000'%3E%3Crect width='1000' height='1000' rx='250' fill='%23312E81'/%3E%3Cg transform='translate%280 1000%29 scale%281 -1%29'%3E%3Cpath fill='%23FFFFFF' d='M557 253V442Q557 467 541 483Q525 499 501 499Q484 499 471 492Q458 485 450 472Q443 459 443 442L403 461Q403 500 419 529Q435 558 465 574Q494 590 532 590Q571 590 600 574Q629 558 645 530Q661 502 661 465V253ZM339 253V747H443V253Z'/%3E%3Cpath fill='%23FF7A45' d='M750 893 L781 781 L893 750 L781 719 L750 607 L719 719 L607 750 L719 781Z'/%3E%3C/g%3E%3C/svg%3E%0A" />
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <p class="home"><a href="./">Mult Streak</a></p>
+        <hw-theme-toggle></hw-theme-toggle>
+      </header>
+      <main>
+        <h1>About Mult Streak</h1>
+        <p class="lead">
+          Mult Streak is a small mental-arithmetic game. You get one problem at a time and type the answer. Ten right
+          in a row wins a crown; one wrong answer sets the streak back to zero.
+        </p>
+        <p><a href="./">Play now</a></p>
+
+        <section aria-labelledby="what">
+          <h2 id="what">What it is</h2>
+          <p>
+            A streak game played against yourself. There are no levels, no timer and no score table: just the
+            current streak, shown as ten dots that fill in as you go. When you reach ten, you win and the game rests for
+            24 hours, so the crown means something and a short daily practice is the natural way to play.
+          </p>
+        </section>
+
+        <section aria-labelledby="who">
+          <h2 id="who">Who it is for</h2>
+          <ul>
+            <li>Anyone who wants to keep their mental arithmetic sharp.</li>
+            <li>Students practising long multiplication or prime factorisation.</li>
+            <li>Teachers looking for a quick, no-account challenge to give a class.</li>
+          </ul>
+          <p>The problems are hard on purpose: three-digit products and six-digit factorisations are worked out on paper or in your head, not at a glance.</p>
+        </section>
+
+        <section aria-labelledby="inside">
+          <h2 id="inside">What's inside</h2>
+          <h3>2 modes</h3>
+          <ul>
+            <li><strong>&times; Multiplication</strong>: multiply two numbers, each from 10 to 999, for example <span class="problem">347 &times; 86</span>.</li>
+            <li><strong>&#247; Factoring</strong>: write a number from 1,000 to 1,000,000 as a product of primes. Each number is made of 2 to 5 primes under 100.</li>
+          </ul>
+          <h3>The rules</h3>
+          <ul>
+            <li>A right answer adds one to your streak; a wrong answer sets it back to zero and shows the right answer.</li>
+            <li>10 in a row wins a crown, and then the game is closed to you for 24 hours.</li>
+            <li>You can switch modes only at the start of a streak (when it is zero).</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="how">
+          <h2 id="how">How to use it</h2>
+          <ol>
+            <li>At the start, choose <strong>&times; Multiplication</strong> or <strong>&#247; Factoring</strong>.</li>
+            <li>Type your answer in the box and press <strong>Check answer</strong> (or Enter).</li>
+            <li>Keep going until the ten dots are full.</li>
+          </ol>
+          <h3>A worked example</h3>
+          <p>
+            In Factoring mode you are shown <span class="problem">2,431</span>. It is 11 &times; 221, and 221 is
+            13 &times; 17, so type <strong>11 &times; 13 &times; 17</strong>. You can also type
+            <strong>11*13*17</strong>, <strong>11 x 13 x 17</strong> or just <strong>11 13 17</strong>, in any
+            order. Your streak goes up by one and the next number appears. Had you typed 11 &times; 221, the game would
+            say "Not quite", show 2431 = 11 &times; 13 &times; 17, and set the streak back to zero: 221 is not a prime.
+          </p>
+        </section>
+
+        <section aria-labelledby="privacy">
+          <h2 id="privacy">Sign-in and what is stored</h2>
+          <ul>
+            <li>There is no sign-in and no account. Your browser gets a random ID in a cookie, and your streak, the current problem and any 24-hour rest are kept in that cookie (signed, so they cannot be changed by hand). The cookie lasts 30 days.</li>
+          <li>The site's server keeps, for each player who has answered, that random ID, the current streak and the time of the last answer, in Netlify's storage. Every 15 minutes, if anyone has stopped playing, the site's owner gets an email listing them: the first characters of the ID, the streak and how many minutes ago they stopped. A player is removed once they are in an email that was sent, and in any case after a day.</li>
+            <li>Nothing else about you is kept: no name, no email address.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="limits">
+          <h2 id="limits">Limits</h2>
+          <ul>
+            <li>Your streak belongs to this browser. On another device, or after clearing cookies, you start again as a new player (which also ends a 24-hour rest).</li>
+            <li>There are no difficulty settings: every problem is drawn from the same ranges.</li>
+            <li>There is no history and no leaderboard, only the current streak.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="origin">
+          <h2 id="origin">Where it came from</h2>
+          <p>
+            Mult Streak is one of the first HintWise apps. Its source code is in
+            the <a href="https://github.com/pisanuw/claude-built-apps/tree/main/mult-streak-edge">mult-streak-edge folder of pisanuw/claude-built-apps</a>
+            (MIT licence). This site is the Netlify version; the same game also runs as
+            <a href="https://github.com/pisanuw/claude-built-apps/tree/main/mult-streak">mult-streak</a> on HintWise's shared server on Render.
+          </p>
+        </section>
+      </main>
+      <footer>
+        <a href="./">Back to Mult Streak</a>
+      </footer>
+    </div>
+  </body>
+</html>

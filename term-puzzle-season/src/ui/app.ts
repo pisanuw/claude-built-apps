@@ -18,7 +18,7 @@
  * library repeats SIGNED_IN when the tab becomes visible) changes nothing.
  */
 import limits from '../core/limits.json' with { type: 'json' };
-import { CODE_MESSAGES, messageFor, PRIVACY, TEXT } from '../core/messages';
+import { ABOUT, CODE_MESSAGES, messageFor, PRIVACY, TEXT } from '../core/messages';
 import { cleanNickname } from '../core/nickname';
 import { cleanName } from '../core/text';
 import { preparePool } from '../core/pool';
@@ -32,6 +32,7 @@ import { showShared } from './board';
 import type { Ctx } from './context';
 import { h, paragraphs } from './dom';
 import { topUp } from './inputs';
+import { aboutPage, shortIntro } from './about';
 import { plainStatement, policyBlock } from './parts';
 import { showSeason } from './season';
 import { clearPending, forgetPreviews, showSetup } from './setup';
@@ -91,7 +92,8 @@ export type Route =
   | { name: 'puzzle'; groupId: string; seasonId: string; position: number }
   | { name: 'shared'; code: string }
   | { name: 'admin' }
-  | { name: 'privacy' };
+  | { name: 'privacy' }
+  | { name: 'about' };
 
 const ID = '[0-9a-f-]{36}';
 
@@ -115,6 +117,7 @@ export function parseRoute(hash: string): Route {
   if (m) return { name: 'shared', code: m[1] };
   if (path === '/admin') return { name: 'admin' };
   if (path === '/privacy') return { name: 'privacy' };
+  if (path === '/about') return { name: 'about' };
   m = new RegExp(`^/g/(${ID})/season/(${ID})(/setup)?$`).exec(path);
   if (m) return { name: m[3] ? 'setup' : 'season', groupId: m[1], seasonId: m[2] };
   m = new RegExp(`^/g/(${ID})/season/(${ID})/p/([1-9][0-9]?)$`).exec(path);
@@ -171,12 +174,22 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   let viewGen = 0;
 
   const signin = h('div', { id: 'signin', role: 'region', 'aria-label': 'Account' });
-  const header = h('header', { class: 'top-bar' }, h('h1', {}, h('a', { href: '#/', class: 'home-link' }, 'Term Puzzle Season')), h('div', { class: 'top-actions' }, h('hw-theme-toggle' as 'div'), signin));
+  // The app's name is the page's h1 on every screen but the About page, whose h1 is its own title (D-125): there the
+  // name is the same link in a plain block, so the page keeps one h1.
+  const siteName = (tag: 'h1' | 'div') => h(tag, { class: 'site-name' }, h('a', { href: '#/', class: 'home-link' }, 'Term Puzzle Season'));
+  let nameEl: HTMLElement = siteName('h1');
+  const header = h('header', { class: 'top-bar' }, nameEl, h('div', { class: 'top-actions' }, h('hw-theme-toggle' as 'div'), signin));
+  const nameAs = (tag: 'h1' | 'div') => {
+    if (nameEl.tagName.toLowerCase() === tag) return;
+    const next = siteName(tag);
+    nameEl.replaceWith(next);
+    nameEl = next;
+  };
   const main = h('main', { id: 'main' });
   // Below the page and above the deploy's footer: the privacy page, from every screen (AC-50). It is hidden while a
   // screen says only that it is loading, and shown with the screen, so it never jumps down the page as the screen is
   // drawn (a layout shift: AC-54).
-  const links = h('nav', { class: 'page-links', 'aria-label': 'About this app', hidden: true }, h('a', { href: '#/privacy' }, 'Privacy'));
+  const links = h('nav', { class: 'page-links', 'aria-label': 'About this app', hidden: true }, h('a', { href: '#/about' }, ABOUT.footerLink), h('a', { href: '#/privacy' }, 'Privacy'));
   root.replaceChildren(header, main, links);
   if (deps.mountSignIn) deps.mountSignIn(signin);
   else signin.append(h('p', { class: 'hint' }, TEXT.noSignIn));
@@ -257,9 +270,16 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   function render(): void {
     viewGen += 1;
     const v = viewGen;
-    // The privacy page needs no person and no network (AC-50): drawn at once, signed in or not.
+    const about = parseRoute(location.hash).name === 'about';
+    nameAs(about ? 'div' : 'h1');
+    document.title = about ? ABOUT.title : 'Term Puzzle Season';
+    // The privacy and About pages need no person and no network (AC-50, D-125): drawn at once, signed in or not.
     if (parseRoute(location.hash).name === 'privacy') {
       showPrivacy();
+      return;
+    }
+    if (about) {
+      show(...aboutPage(TEXT.promise));
       return;
     }
     if (person === undefined) {
@@ -308,11 +328,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { destroy(): void } 
   function showSignedOut(code: string | null): void {
     const input = h('input', { id: 'pending-code', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'pending-hint', value: code ?? store.get() ?? '' });
     input.addEventListener('input', () => (input.value.trim() ? store.set(input.value.trim()) : store.clear()));
-    show(
-      h('p', { class: 'promise' }, TEXT.promise),
-      h('p', { class: 'lead' }, TEXT.signedOut),
-      h('section', { 'aria-labelledby': 'join-heading' }, h('h2', { id: 'join-heading' }, 'Join a group'), h('label', { for: 'pending-code' }, 'Join code'), input, h('p', { id: 'pending-hint', class: 'hint' }, TEXT.codeKept)),
-    );
+    const join = h('section', { 'aria-labelledby': 'join-heading' }, h('h2', { id: 'join-heading' }, 'Join a group'), h('label', { for: 'pending-code' }, 'Join code'), input, h('p', { id: 'pending-hint', class: 'hint' }, TEXT.codeKept));
+    // The short introduction for a new visitor, with its link to the About page (D-124, D-125). A visitor who came with a
+    // code (an invite link, or one typed before Google's round trip) sees the join box first; anyone else reads the
+    // introduction first and finds the box after it.
+    const intro = shortIntro();
+    const first = input.value.trim() ? [join, intro] : [intro, join];
+    show(h('p', { class: 'promise' }, TEXT.promise), h('p', { class: 'lead' }, TEXT.signedOut), ...first);
   }
 
   // ---- home ------------------------------------------------------------------------------------------------------
