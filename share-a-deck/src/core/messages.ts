@@ -34,6 +34,7 @@ export const MESSAGES = {
   newGame: 'New game',
   oneMoreRound: 'Play one more round',
   scoreboard: 'Scoreboard',
+  playoff: 'Play-off',
   signInUnfinished: 'The sign-in did not finish. Try again.',
 } as const;
 
@@ -61,7 +62,8 @@ export function nameList(names: readonly string[]): string {
 }
 
 /** The final screen's line (AC-32, AC-33). */
-export const winnerLine = (names: readonly string[]) => (names.length === 1 ? `${names[0]} wins` : `A tie between ${nameList(names)}`);
+export const winnerLine = (names: readonly string[], playoff = false) =>
+  names.length === 1 ? `${names[0]} wins${playoff ? ' the play-off' : ''}` : `A tie between ${nameList(names)}`;
 
 /** "Score: 3", the results' score with the pass cost taken off. */
 export const scoreLine = (n: number) => `Score: ${n}`;

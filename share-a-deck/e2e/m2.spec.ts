@@ -135,6 +135,37 @@ test.describe('AC-24 and AC-25 a round by tilt', () => {
     await expect(score(page)).toHaveText('Score: 0');
   });
 
+  test('"Resume" with tilt on answers nothing until the phone is held upright again (R2.1-1)', async ({ page }) => {
+    await page.clock.install();
+    await setup(page, 'animals');
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.getByRole('button', { name: 'Turn on tilt' }).click();
+    await expect(page.locator('.tilt-words')).toHaveText('Tilt is on. Hold the phone to your forehead.');
+    await orient(page, 90);
+    await page.getByRole('button', { name: 'Start round' }).click();
+    await page.clock.runFor(3000);
+    await orient(page, 90);
+    const w = await page.getByRole('region', { name: 'Word' }).textContent();
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.getByRole('button', { name: 'Resume' }).click();
+    // In the hand, screen up, then face down: nothing.
+    await orient(page, 45);
+    await orient(page, 180);
+    await expect(score(page)).toHaveText('Score: 0');
+    await expect(page.getByRole('region', { name: 'Word' })).toHaveText(w!);
+    await expect(page.locator('.passes')).toHaveCount(0);
+    // Back at the forehead, then a real down tilt.
+    await orient(page, 90);
+    await page.clock.runFor(600);
+    await orient(page, 140);
+    await expect(score(page)).toHaveText('Score: 1');
+  });
+
   test('with no reading in 2 seconds, the page says so and tilt goes off', async ({ page }) => {
     await page.clock.install();
     await setup(page, 'space');
@@ -281,6 +312,31 @@ test.describe('AC-33 teams', () => {
     const stored = await page.evaluate(() => JSON.stringify(Object.entries(localStorage)));
     expect(stored).not.toMatch(/Red|Blue|Team 3/);
     for (const b of bodies) expect(b).not.toMatch(/Red|Blue/);
+  });
+
+  test('a 20-letter name with no space does not scroll the page sideways at 320 px (R2.1-8)', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.clock.install();
+    await setup(page, 'animals');
+    await page.getByLabel('Teams', { exact: true }).selectOption('2');
+    await page.getByLabel('Team 1 name', { exact: true }).fill('W'.repeat(20));
+    await page.getByLabel('Team 2 name', { exact: true }).fill('THUNDERBOLTWARRIORS!');
+    await page.getByLabel('Game ends', { exact: true }).selectOption('rounds:1');
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    await page.getByRole('button', { name: 'Start game' }).click();
+    await expect(page.locator('.up-next')).toHaveText(`${'W'.repeat(20)} is up next`);
+    expect(await sideways()).toBe(0);
+    await page.getByRole('button', { name: 'Start round' }).click();
+    await page.clock.runFor(3000);
+    await expect(page.locator('.team-turn')).toHaveText(`${'W'.repeat(20)} is playing`);
+    expect(await sideways()).toBe(0);
+    await page.getByRole('button', { name: 'Correct', exact: true }).click();
+    await page.clock.runFor(60_000);
+    expect(await sideways()).toBe(0);
+    await page.getByRole('button', { name: 'Start round' }).click();
+    await page.clock.runFor(63_000);
+    await expect(page.locator('.winner')).toHaveText(`${'W'.repeat(20)} wins`);
+    expect(await sideways()).toBe(0);
   });
 
   test('a tie names the tied teams and plays one more round for them', async ({ page }) => {

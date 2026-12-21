@@ -25,6 +25,8 @@ export interface TiltEnv {
   now: () => number;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (h: unknown) => void;
+  /** The page's document: the 2 seconds count only while it is shown (R2.1-5). */
+  doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>;
 }
 
 export type TiltStatus = 'off' | 'asking' | 'on';
@@ -60,9 +62,29 @@ export function createTiltSource(env: TiltEnv, cb: TiltCallbacks): TiltSource {
     }
     cb.sample({ t: env.now(), beta, gamma });
   };
+  // A hidden page gets no readings: when the 2 seconds end while it is hidden, they start again once it is shown.
+  const onShown = () => {
+    if (env.doc.visibilityState === 'hidden') return;
+    env.doc.removeEventListener('visibilitychange', onShown);
+    waitingToBeShown = false;
+    startWatchdog();
+  };
+  let waitingToBeShown = false;
   const clearWatchdog = () => {
     if (watchdog !== null) env.clearTimeout(watchdog);
     watchdog = null;
+    if (waitingToBeShown) env.doc.removeEventListener('visibilitychange', onShown);
+    waitingToBeShown = false;
+  };
+  const startWatchdog = () => {
+    watchdog = env.setTimeout(() => {
+      watchdog = null;
+      if (status !== 'on' || heard) return;
+      if (env.doc.visibilityState === 'hidden') {
+        waitingToBeShown = true;
+        env.doc.addEventListener('visibilitychange', onShown);
+      } else api.turnOff(TILT_WORDS.silent);
+    }, NO_READING_MS);
   };
   const listen = () => {
     if (listening) return;
@@ -83,10 +105,7 @@ export function createTiltSource(env: TiltEnv, cb: TiltCallbacks): TiltSource {
     listen();
     set('on', TILT_WORDS.on);
     clearWatchdog();
-    watchdog = env.setTimeout(() => {
-      watchdog = null;
-      if (status === 'on' && !heard) api.turnOff(TILT_WORDS.silent);
-    }, NO_READING_MS);
+    startWatchdog();
   };
 
   const api: TiltSource = {

@@ -1,6 +1,6 @@
 /** AC-32: the teams engine, pure. */
 import { describe, expect, it } from 'vitest';
-import { newGame, playOff, recordRound, restart, result, teamName, totals, upNext, type Game } from '../src/core/teams';
+import { hasPlayoff, newGame, playOff, playoffTotal, recordRound, restart, result, teamName, totals, upNext, type Game } from '../src/core/teams';
 
 /** Plays rounds with the given scores, checking that the teams take turns in order. */
 function play(g: Game, scores: number[]): Game {
@@ -77,14 +77,38 @@ describe('AC-32 teams', () => {
     expect(result(g)).toEqual({ winners: [0, 2], tie: true });
     g = play(playOff(g), [0, 1]);
     expect(result(g)).toEqual({ winners: [2], tie: false });
-    expect(totals(g)).toEqual([5, 1, 6]);
+    // The play-off's rounds are kept apart: the totals are the game's, the play-off's points decide.
+    expect(totals(g)).toEqual([3, 1, 3]);
+    expect(g.teams.map(playoffTotal)).toEqual([2, 0, 3]);
+    expect(g.teams.map((t) => t.rounds.length)).toEqual([1, 1, 1]);
+    expect(hasPlayoff(g)).toBe(true);
     // B never played the play-off rounds.
-    expect(g.teams[1].rounds).toHaveLength(1);
+    expect(g.teams[1].playoffRounds).toHaveLength(0);
     // A three-way tie plays off all three; playOff on a game with a winner changes nothing.
     const three = play(newGame(['A', 'B', 'C'], { kind: 'rounds', rounds: 1 }), [2, 2, 2]);
     expect(result(three)).toEqual({ winners: [0, 1, 2], tie: true });
     expect(playOff(g)).toBe(g);
     expect(recordRound(g, 5)).toBe(g);
+  });
+
+  it('a negative play-off round never puts the winner below a team that was not in the play-off (R2.1-2)', () => {
+    let g = play(newGame(['A', 'B', 'C'], { kind: 'rounds', rounds: 1 }), [2, 2, 1]);
+    g = play(playOff(g), [-2, -3]);
+    expect(result(g)).toEqual({ winners: [0], tie: false });
+    const t = totals(g);
+    expect(t).toEqual([2, 2, 1]);
+    expect(Math.max(...result(g)!.winners.map((i) => t[i]))).toBe(Math.max(...t));
+    // The nearest case the old rule got right: positive play-off rounds give the same winner.
+    let h = play(newGame(['A', 'B', 'C'], { kind: 'rounds', rounds: 1 }), [2, 2, 1]);
+    h = play(playOff(h), [3, 1]);
+    expect(result(h)).toEqual({ winners: [0], tie: false });
+    // First to a score: a play-off after a tie at the target is decided the same way.
+    let k = play(newGame(['A', 'B'], { kind: 'score', target: 5 }), [5, 5]);
+    expect(result(k)).toEqual({ winners: [0, 1], tie: true });
+    k = play(playOff(k), [-1, 0]);
+    expect(result(k)).toEqual({ winners: [1], tie: false });
+    expect(totals(k)).toEqual([5, 5]);
+    expect(hasPlayoff(newGame(['A'], { kind: 'rounds', rounds: 1 }))).toBe(false);
   });
 
   it('a name is trimmed to 20 characters, defaults to "Team <n>", and is kept as text', () => {

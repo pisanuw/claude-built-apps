@@ -121,6 +121,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
               orientation: deps.orientation ?? (() => (win as unknown as { DeviceOrientationEvent?: OrientationCtor }).DeviceOrientationEvent),
               setTimeout: deps.setTimeout ?? ((fn, ms) => win.setTimeout(fn, ms)),
               clearTimeout: deps.clearTimeout ?? ((h) => win.clearTimeout(h as number)),
+              doc,
             },
             screenAngle: deps.screenAngle ?? (() => screenAngleOf(win)),
           },

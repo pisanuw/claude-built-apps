@@ -14,6 +14,8 @@ export interface Sound {
   correct(): void;
   pass(): void;
   end(): void;
+  /** Closes the context, so it holds no audio thread after the round screen is left (R2.1-3). */
+  close(): void;
 }
 
 interface Note {
@@ -73,7 +75,8 @@ export function createSound(getCtor: () => AudioContextCtor | undefined, on: boo
           if (!Ctor) return;
           ctx = new Ctor();
         }
-        if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+        // Safari also has 'interrupted' (a call, the lock screen): resume anything but running or closed (R2.1-3).
+        if (ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => undefined);
       } catch {
         ctx = null;
       }
@@ -85,6 +88,16 @@ export function createSound(getCtor: () => AudioContextCtor | undefined, on: boo
     correct: () => play(SOUNDS.correct),
     pass: () => play(SOUNDS.pass),
     end: () => play(SOUNDS.end),
+    close() {
+      const c = ctx;
+      ctx = null;
+      if (!c) return;
+      try {
+        void c.close().catch(() => undefined);
+      } catch {
+        /* already gone */
+      }
+    },
   };
 }
 

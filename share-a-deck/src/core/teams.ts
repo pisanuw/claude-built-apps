@@ -3,7 +3,8 @@
  * score). The game ends after a chosen number of rounds for each team (1 to 5), or when a team has reached a chosen
  * score (5 to 50) at the end of a cycle in which every team has had the same number of turns. The highest total
  * wins; a tie names every tied team and may be played off with one more round for each of them, again until one
- * leads. Names are text: trimmed, cut to 20 characters, "Team <n>" when empty.
+ * leads. A play-off's rounds are kept apart from the totals and decide only among the tied teams, so a negative
+ * play-off round (a pass cost) never puts the winner below a team that was not in it (R2.1-2). Names are text: trimmed, cut to 20 characters, "Team <n>" when empty.
  */
 import { LIMITS } from './limits';
 
@@ -12,6 +13,8 @@ export type GameEnd = { kind: 'rounds'; rounds: number } | { kind: 'score'; targ
 export interface Team {
   readonly name: string;
   readonly rounds: readonly number[];
+  /** The team's play-off rounds, kept out of its total. */
+  readonly playoffRounds: readonly number[];
 }
 
 export interface Game {
@@ -42,7 +45,7 @@ export function teamName(raw: string, index: number): string {
 
 export function newGame(names: readonly string[], end: GameEnd): Game {
   const n = Math.min(LIMITS.teams.max, Math.max(LIMITS.teams.min, names.length));
-  const teams = Array.from({ length: n }, (_, i) => ({ name: teamName(names[i] ?? '', i), rounds: [] as number[] }));
+  const teams = Array.from({ length: n }, (_, i) => ({ name: teamName(names[i] ?? '', i), rounds: [] as number[], playoffRounds: [] as number[] }));
   const clean: GameEnd =
     end.kind === 'rounds'
       ? { kind: 'rounds', rounds: Math.min(5, Math.max(1, Math.round(end.rounds))) }
@@ -52,6 +55,10 @@ export function newGame(names: readonly string[], end: GameEnd): Game {
 
 export const total = (t: Team) => t.rounds.reduce((a, b) => a + b, 0);
 export const totals = (g: Game) => g.teams.map(total);
+/** A team's points in the play-offs so far. */
+export const playoffTotal = (t: Team) => t.playoffRounds.reduce((a, b) => a + b, 0);
+/** True once any team has played a play-off round. */
+export const hasPlayoff = (g: Game) => g.teams.some((t) => t.playoffRounds.length > 0);
 
 /** The team up next, or null when the game is over (or waits for a play-off to be asked for). */
 export function upNext(g: Game): number | null {
@@ -62,14 +69,14 @@ export function upNext(g: Game): number | null {
 export function recordRound(g: Game, score: number): Game {
   const who = upNext(g);
   if (who === null) return g;
-  const teams = g.teams.map((t, i) => (i === who ? { ...t, rounds: [...t.rounds, score] } : t));
+  const teams = g.teams.map((t, i) => (i !== who ? t : g.inPlayoff ? { ...t, playoffRounds: [...t.playoffRounds, score] } : { ...t, rounds: [...t.rounds, score] }));
   const turn = g.turn + 1;
   if (turn < g.playing.length) return { ...g, teams, turn };
   return { ...g, teams, turn: 0, playoff: g.inPlayoff ? g.playoff + 1 : g.playoff };
 }
 
-const best = (g: Game, among: readonly number[]): number[] => {
-  const t = totals(g);
+const best = (g: Game, among: readonly number[], points: (t: Team) => number = total): number[] => {
+  const t = g.teams.map(points);
   const top = Math.max(...among.map((i) => t[i]));
   return among.filter((i) => t[i] === top);
 };
@@ -79,7 +86,8 @@ export function result(g: Game): GameResult | null {
   if (g.turn !== 0) return null;
   if (g.inPlayoff) {
     if (g.playoff === 0) return null;
-    const w = best(g, g.playing);
+    // Tied on their totals, the teams in the play-off are decided by their play-off rounds alone.
+    const w = best(g, g.playing, playoffTotal);
     return { winners: w, tie: w.length > 1 };
   }
   const played = g.teams[0].rounds.length;

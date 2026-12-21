@@ -83,9 +83,13 @@ export function setupView(title: string, h: SetupHandlers): SetupView {
     const rows: HTMLElement[] = [];
     for (let i = 0; i < teams.count; i++) {
       const id = `sad-team-${i}-${++ids}`;
-      const input = el('input', { id, type: 'text', maxlength: String(LIMITS.teamName), placeholder: `Team ${i + 1}`, autocomplete: 'off', spellcheck: 'false' });
+      // maxlength counts UTF-16 units (an emoji is two): the box takes twice as many, and the listener cuts the name
+      // to 20 characters by code points, as the engine counts them (R2.1-10).
+      const input = el('input', { id, type: 'text', maxlength: String(LIMITS.teamName * 2), placeholder: `Team ${i + 1}`, autocomplete: 'off', spellcheck: 'false' });
       input.value = teams.names[i] ?? '';
       input.addEventListener('input', () => {
+        const chars = Array.from(input.value);
+        if (chars.length > LIMITS.teamName) input.value = chars.slice(0, LIMITS.teamName).join('');
         teams.names[i] = input.value;
         h.changeTeams({ ...teams, names: [...teams.names] });
       });

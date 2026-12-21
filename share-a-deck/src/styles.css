@@ -288,6 +288,8 @@ main input[type="checkbox"] { width: 1.5rem; height: 1.5rem; margin: 0; accent-c
 
 /* Teams */
 .up-next, .winner { font-size: 1.5rem; }
+/* A team's name of 20 letters with no space wraps instead of scrolling the page (R2.1-8). */
+.up-next, .winner, .team-turn { overflow-wrap: anywhere; }
 .up-next:focus, .winner:focus, .result-reason:focus { outline: none; }
 .scoreboard { border-collapse: collapse; width: 100%; margin: 0.5rem 0 1rem; }
 .scoreboard caption { text-align: left; font-weight: 700; padding-bottom: 0.25rem; }

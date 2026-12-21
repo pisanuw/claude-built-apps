@@ -11,7 +11,7 @@ import { countLine, MESSAGES, playingLine, SAY, scoreLine, upNextLine, winnerLin
 import type { Rng } from '../core/random';
 import { answer, currentCard, newRound, score, timeUp, type Answer, type Round } from '../core/round';
 import { readSettings, writeSettings, type Settings, type StorageLike } from '../core/settings';
-import { newGame, playOff, recordRound, restart, result, totals, upNext, type Game } from '../core/teams';
+import { hasPlayoff, newGame, playOff, playoffTotal, recordRound, restart, result, totals, upNext, type Game } from '../core/teams';
 import { TiltMachine, uprightRotation, type QuarterTurn, type TiltSample } from '../core/tilt';
 import { createHaptics, createWakeLock, type NavigatorLike } from '../lib/device';
 import { createSound, type AudioContextCtor } from '../lib/sound';
@@ -126,7 +126,8 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
 
   function change<K extends keyof Settings>(key: K, value: Settings[K]): void {
     settings = { ...settings, [key]: value };
-    writeSettings(deps.storage, settings);
+    // Read the stored object again and change only this field, so a change made in another tab is kept (R2.1-9).
+    writeSettings(deps.storage, { ...readSettings(deps.storage), [key]: value });
     if (key === 'sound') sound.setOn(settings.sound);
     if (key === 'vibration') haptics.setOn(settings.vibration);
     if (key === 'motion') applyLook();
@@ -378,10 +379,9 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
       }
       const n = timer.leftSeconds();
       if (timeEl) timeEl.textContent = `Time left: ${n}`;
-      if (n !== lastShown) {
-        if (n === 30 || n === 10) say(SAY.secondsLeft(n));
-        if (n >= 1 && n <= 5) sound.tick();
-      }
+      // The marks are crossed, not hit: a tick that comes late still says them and still ticks (R2.1-6).
+      for (const mark of [30, 10]) if (lastShown > mark && n <= mark) say(SAY.secondsLeft(mark));
+      if (n < lastShown && n <= 5 && n >= 1) sound.tick();
       lastShown = n;
     }
   }
@@ -401,6 +401,8 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
 
   function resume(): void {
     if (phase !== 'paused') return;
+    // The phone was in the hand to press "Resume": the next tilt counts only once it is held upright again (R2.1-1).
+    machine.reset();
     sound.unlock();
     wake.request();
     if (pausedFrom === 'countdown') {
@@ -456,12 +458,27 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
 
   function scoreboard(g: Game): HTMLElement {
     const t = totals(g);
+    // A play-off's points are their own column: they decide among the tied teams only (R2.1-2).
+    const off = hasPlayoff(g);
     return el(
       'table',
       { class: 'scoreboard' },
       el('caption', {}, MESSAGES.scoreboard),
-      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Team'), el('th', { scope: 'col' }, 'Rounds'), el('th', { scope: 'col' }, 'Points'))),
-      el('tbody', {}, ...g.teams.map((team, i) => el('tr', {}, el('th', { scope: 'row', dir: 'auto' }, team.name), el('td', {}, String(team.rounds.length)), el('td', {}, String(t[i]))))),
+      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Team'), el('th', { scope: 'col' }, 'Rounds'), el('th', { scope: 'col' }, 'Points'), off ? el('th', { scope: 'col' }, MESSAGES.playoff) : null)),
+      el(
+        'tbody',
+        {},
+        ...g.teams.map((team, i) =>
+          el(
+            'tr',
+            {},
+            el('th', { scope: 'row', dir: 'auto' }, team.name),
+            el('td', {}, String(team.rounds.length)),
+            el('td', {}, String(t[i])),
+            off ? el('td', {}, team.playoffRounds.length ? String(playoffTotal(team)) : '-') : null,
+          ),
+        ),
+      ),
     );
   }
 
@@ -484,7 +501,10 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
     const g = game;
     show(
       heading(),
-      el('h2', { class: 'winner', tabindex: '-1', 'data-autofocus': true }, winnerLine(r.winners.map((i) => g.teams[i].name))),
+      el('h2', { class: 'winner', tabindex: '-1', 'data-autofocus': true }, winnerLine(
+          r.winners.map((i) => g.teams[i].name),
+          g.inPlayoff,
+        )),
       scoreboard(g),
       el(
         'div',
@@ -537,6 +557,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
       stopTicking();
       clearFeedback();
       tilt.dispose();
+      sound.close();
       wake.release();
       deps.doc.removeEventListener('visibilitychange', onVisibility);
     },
@@ -545,6 +566,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
 
 /** A held Enter or Space repeats its keydown: the repeats are cancelled, so a button acts once (S3-4, R1.1-3). */
 function ignoreHeldKey(e: KeyboardEvent): void {
-  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+  // Buttons only: a held key in a team's name box types as it always does (R2.1-10).
+  if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target as Element | null)?.closest?.('button')) e.preventDefault();
 }
 

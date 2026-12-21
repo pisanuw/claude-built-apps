@@ -54,11 +54,17 @@ class FakeAudio {
   static made: { inGesture: boolean }[] = [];
   static resumes: boolean[] = [];
   static played: { type: string; freq: number; to?: number; at: number }[] = [];
-  state: 'suspended' | 'running' = 'suspended';
+  static all: FakeAudio[] = [];
+  state: 'suspended' | 'running' | 'interrupted' | 'closed' = 'suspended';
   currentTime = 0;
   destination = {};
   constructor() {
     FakeAudio.made.push({ inGesture });
+    FakeAudio.all.push(this);
+  }
+  close() {
+    this.state = 'closed';
+    return Promise.resolve();
   }
   resume() {
     FakeAudio.resumes.push(inGesture);
@@ -85,6 +91,7 @@ class FakeAudio {
   }
   static reset() {
     FakeAudio.made = [];
+    FakeAudio.all = [];
     FakeAudio.resumes = [];
     FakeAudio.played = [];
   }
@@ -925,7 +932,7 @@ describe('AC-33 teams on the page', () => {
     expect(buttonNamed('Start game')).toBeTruthy();
     for (let i = 0; i < 3; i++) {
       const input = labelled<HTMLInputElement>(`Team ${i + 1} name`);
-      expect(input.maxLength).toBe(20);
+      expect(input.maxLength).toBe(40);
       expect(input.placeholder).toBe(`Team ${i + 1}`);
     }
     setTeams(['Red', 'Blue', ''], 'rounds:2');
@@ -983,12 +990,16 @@ describe('AC-33 teams on the page', () => {
     playRound(1);
     expect(main().querySelector('.up-next')?.textContent).toBe('Blue is up next');
     playRound(0);
-    expect(main().querySelector('.winner')?.textContent).toBe('Red wins');
+    expect(main().querySelector('.winner')?.textContent).toBe('Red wins the play-off');
+    expect([...main().querySelectorAll('.scoreboard thead th')].map((th) => th.textContent)).toEqual(['Team', 'Rounds', 'Points', 'Play-off']);
     expect(scoreRows()).toEqual([
-      ['Red', '2', '3'],
-      ['Blue', '2', '2'],
-      ['Gold', '1', '1'],
+      ['Red', '1', '2', '1'],
+      ['Blue', '1', '2', '0'],
+      ['Gold', '1', '1', '-'],
     ]);
+    // Play again: the play-off column goes with the scores.
+    press('Play again with the same teams');
+    expect(main().querySelectorAll('.scoreboard thead th')).toHaveLength(3);
   });
 
   it('first to a score ends at the end of the cycle; a name is shown as text, never as markup', () => {
@@ -1083,5 +1094,328 @@ describe('TR-sad-5 a failed sign-in comes back to home, and the address is clean
     expect(app!.route()).toEqual({ name: 'home' });
     visit('#starter');
     expect(main().querySelector('h1')?.textContent).toBe('That page is not here');
+  });
+});
+
+describe('R2.1-1 Resume with tilt on, and every new round, start disarmed', () => {
+  it('the first reading after Resume answers nothing until the phone has been held upright again', () => {
+    start({ orientation: () => ({}) });
+    visit('#/starter/animals/phone');
+    press('Turn on tilt');
+    press('Start round');
+    orient(90, 0); // at the forehead
+    run(3000);
+    orient(90, 0);
+    run(2000);
+    const w = word();
+    setHidden(true);
+    setHidden(false);
+    press('Resume');
+    orient(45, 0); // in the hand, screen up, as it is held to press "Resume"
+    expect(word()).toBe(w);
+    expect(main().querySelector('.score')?.textContent).toBe('Score: 0');
+    orient(180, 0); // picked up face down
+    expect(main().querySelector('.score')?.textContent).toBe('Score: 0');
+    orient(90, 0); // back at the forehead
+    run(600);
+    orient(45, 0); // a real up tilt
+    expect(word()).not.toBe(w);
+    // The nearest case the old code got right: without a pause, the armed machine answers at once.
+    run(700);
+    orient(90, 0);
+    run(600);
+    const before = word();
+    orient(140, 0);
+    expect(word()).not.toBe(before);
+    expect(main().querySelector('.score')?.textContent).toBe('Score: 1');
+  });
+
+  it('"Play again" and a team’s next round start disarmed too', () => {
+    start({ orientation: () => ({}) });
+    visit('#/starter/animals/phone');
+    press('Turn on tilt');
+    orient(90, 0);
+    press('Start round');
+    run(3000);
+    orient(90, 0);
+    run(60_000);
+    press('Play again');
+    run(3000);
+    // No reading since the last round: the first tilt answers nothing.
+    orient(140, 0);
+    expect(main().querySelector('.score')?.textContent).toBe('Score: 0');
+    visit('#/starter/animals/phone');
+    // Tilt was on: it is on again at load (no permission to ask), and a reading keeps it on.
+    orient(90, 0);
+    setTeams(['A', 'B'], 'rounds:1');
+    press('Start game');
+    press('Start round');
+    run(3000);
+    orient(90, 0);
+    run(60_000);
+    press('Start round');
+    run(3000);
+    orient(140, 0);
+    expect(main().querySelector('.score')?.textContent).toBe('Score: 0');
+    orient(90, 0);
+    orient(140, 0);
+    expect(main().querySelector('.score')?.textContent).toBe('Score: 1');
+  });
+});
+
+describe('R2.1-4 the gaps the mutations found', () => {
+  it('"Tilt sensitivity" reaches the round: Firm ignores a 40-degree tilt that Sensitive takes', () => {
+    start({ orientation: () => ({}) });
+    visit('#/starter/animals/phone');
+    press('Turn on tilt');
+    orient(90, 0);
+    for (const [sens, expected] of [
+      ['firm', 'Score: 0'],
+      ['sensitive', 'Score: 1'],
+      ['normal', 'Score: 1'],
+    ]) {
+      choose('Tilt sensitivity', sens);
+      press('Start round');
+      run(3000);
+      orient(90, 0);
+      orient(130, 0); // elevation -40
+      expect(main().querySelector('.score')?.textContent, sens).toBe(expected);
+      run(60_000);
+      // Tilt was on: it is on again at load.
+      visit('#/starter/animals/phone');
+      orient(90, 0);
+    }
+  });
+
+  it('a tilt during the countdown answers nothing', () => {
+    start({ orientation: () => ({}) });
+    visit('#/starter/animals/phone');
+    press('Turn on tilt');
+    orient(90, 0);
+    press('Start round');
+    run(1000);
+    orient(140, 0);
+    run(2000);
+    expect(main().querySelector('.score')?.textContent).toBe('Score: 0');
+    // The tilt during the countdown disarmed the machine: it must come back upright before a tilt counts.
+    orient(140, 0);
+    expect(main().querySelector('.score')?.textContent).toBe('Score: 0');
+  });
+
+  it('"Resume" resumes a suspended context, inside its click', () => {
+    start({ audio: () => FakeAudio as unknown as AudioContextCtor });
+    visit('#/starter/animals/phone');
+    press('Start round');
+    run(3000);
+    FakeAudio.all[0].state = 'suspended';
+    setHidden(true);
+    setHidden(false);
+    FakeAudio.resumes = [];
+    press('Resume');
+    expect(FakeAudio.resumes).toEqual([true]);
+  });
+
+  for (const answer of ['prompt', 'default']) {
+    it(`a permission that answers "${answer}" is a refusal`, async () => {
+      const spy = orientationSpy();
+      start({ orientation: () => ({ requestPermission: async () => answer }) });
+      visit('#/starter/animals/phone');
+      press('Turn on tilt');
+      await flush();
+      expect(main().querySelector('.tilt-words')?.textContent).toBe(TILT_WORDS.refused);
+      expect(spy.added()).toBe(0);
+    });
+  }
+
+  it('a permission granted after the route was left adds no listener', async () => {
+    const spy = orientationSpy();
+    let grant: (v: string) => void = () => undefined;
+    start({ orientation: () => ({ requestPermission: () => new Promise<string>((r) => (grant = r)) }) });
+    visit('#/starter/animals/phone');
+    press('Turn on tilt');
+    visit('#/');
+    grant('granted');
+    await flush();
+    expect(spy.added()).toBe(0);
+    expect(spy.live()).toBe(0);
+  });
+
+  it('a second request for the wake lock while the first is pending asks once, and both are let go', async () => {
+    const { nav, sentinels } = fakeNav();
+    start({ nav: nav as unknown as NavigatorLike });
+    visit('#/starter/animals/phone');
+    press('Start round');
+    // Shown again before the lock arrives.
+    setHidden(false);
+    expect(nav.wakeLock.request).toHaveBeenCalledTimes(1);
+    await flush();
+    run(63_000);
+    expect(sentinels).toHaveLength(1);
+    expect(sentinels[0].released).toBe(true);
+  });
+});
+
+describe('R2.1-3 the sound context is closed with the screen, and any stopped state is resumed', () => {
+  it('leaving the route closes the context; an interrupted context is resumed at the next click', () => {
+    start({ audio: () => FakeAudio as unknown as AudioContextCtor });
+    visit('#/starter/animals/phone');
+    press('Start round');
+    run(3000);
+    const first = FakeAudio.all[0];
+    first.state = 'interrupted';
+    setHidden(true);
+    setHidden(false);
+    FakeAudio.resumes = [];
+    press('Resume');
+    expect(FakeAudio.resumes).toEqual([true]);
+    expect(first.state).toBe('running');
+    // A running context is not resumed again.
+    press('Correct');
+    run(60_000);
+    FakeAudio.resumes = [];
+    press('Play again');
+    expect(FakeAudio.resumes).toEqual([]);
+    visit('#/');
+    expect(first.state).toBe('closed');
+    // A new screen makes a new context, and closes it in turn.
+    visit('#/starter/space/phone');
+    press('Start round');
+    expect(FakeAudio.all).toHaveLength(2);
+    visit('#/');
+    expect(FakeAudio.all[1].state).toBe('closed');
+  });
+
+  it('a screen that never made a sound closes nothing, and a close that throws is ignored', () => {
+    start({ audio: () => FakeAudio as unknown as AudioContextCtor });
+    visit('#/starter/animals/phone');
+    visit('#/');
+    expect(FakeAudio.all).toHaveLength(0);
+    class Throws extends FakeAudio {
+      override close(): Promise<void> {
+        throw new Error('gone');
+      }
+    }
+    app!.dispose();
+    start({ audio: () => Throws as unknown as AudioContextCtor });
+    visit('#/starter/animals/phone');
+    press('Start round');
+    expect(() => visit('#/')).not.toThrow();
+  });
+});
+
+describe('R2.1-5 the 2-second check counts only while the page is shown', () => {
+  it('hidden when the 2 seconds end: tilt stays on; shown, 2 more seconds, then the sentence', () => {
+    start({ orientation: () => ({}) });
+    visit('#/starter/animals/phone');
+    press('Turn on tilt');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    run(5000);
+    expect(main().querySelector('.tilt-mode')?.textContent).toBe('Tilt and buttons');
+    setHidden(false);
+    run(1900);
+    expect(main().querySelector('.tilt-mode')?.textContent).toBe('Tilt and buttons');
+    run(100);
+    expect(main().querySelector('.tilt-words')?.textContent).toBe(TILT_WORDS.silent);
+  });
+
+  it('a reading once shown keeps tilt on; turning off while waiting removes the wait', () => {
+    start({ orientation: () => ({}) });
+    visit('#/starter/animals/phone');
+    press('Turn on tilt');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    run(3000);
+    setHidden(false);
+    orient(90, 0);
+    run(5000);
+    expect(main().querySelector('.tilt-words')?.textContent).toBe(TILT_WORDS.on);
+    visit('#/starter/animals/phone');
+    expect(main().querySelector('.tilt-mode')?.textContent).toBe('Tilt and buttons');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    run(3000);
+    press('Turn off tilt');
+    setHidden(false);
+    run(3000);
+    expect(main().querySelector('.tilt-words')?.textContent).toBe('');
+  });
+});
+
+describe('R2.1-6 a late tick still says the marks and ticks', () => {
+  it('a tick 2 seconds late past 30 and past 10 says them; a jump past 5 ticks once', () => {
+    start({ audio: () => FakeAudio as unknown as AudioContextCtor });
+    visit('#/starter/animals/phone');
+    press('Start round');
+    run(3000);
+    // Time left 31: the next tick comes 1.2 s late.
+    run(29_000);
+    expect(main().querySelector('.time')?.textContent).toBe('Time left: 31');
+    clock += 2100;
+    for (const fn of [...intervals.values()]) fn();
+    listen();
+    // 30 was never on show: the mark is crossed, and said.
+    expect(main().querySelector('.time')?.textContent).toBe('Time left: 29');
+    expect(said[said.length - 1]).toBe('30 seconds left');
+    run(18_000);
+    expect(main().querySelector('.time')?.textContent).toBe('Time left: 11');
+    clock += 2000;
+    for (const fn of [...intervals.values()]) fn();
+    listen();
+    expect(main().querySelector('.time')?.textContent).toBe('Time left: 9');
+    expect(said[said.length - 1]).toBe('10 seconds left');
+    run(2_900);
+    expect(main().querySelector('.time')?.textContent).toBe('Time left: 6');
+    FakeAudio.played = [];
+    // From 6 straight to 3: one tick.
+    clock += 3000;
+    for (const fn of [...intervals.values()]) fn();
+    expect(main().querySelector('.time')?.textContent).toBe('Time left: 3');
+    expect(FakeAudio.played.filter((p) => p.type === 'square')).toHaveLength(1);
+    expect(said.filter((x) => x === '30 seconds left')).toHaveLength(1);
+    expect(said.filter((x) => x === '10 seconds left')).toHaveLength(1);
+  });
+});
+
+describe('R2.1-9 two tabs keep each other’s settings', () => {
+  it('a change in one tab writes only that field over what the other tab stored', () => {
+    start();
+    visit('#/starter/animals/phone');
+    // Another tab stores its choices after this setup was drawn.
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ v: 1, theme: 'ocean', textSize: 'huge' }));
+    choose('Round time', '90');
+    expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!)).toMatchObject({ time: 90, theme: 'ocean', textSize: 'huge' });
+    // This tab's own earlier choice stays in this tab's round.
+    choose('Countdown', '0');
+    press('Start round');
+    expect(main().querySelector('.time')?.textContent).toBe('Time left: 90');
+  });
+});
+
+describe('R2.1-10 the name box and a held Space', () => {
+  it('a name is cut to 20 characters by code points, so 20 emoji fit; ASCII stops at 20 too', () => {
+    start();
+    visit('#/starter/animals/phone');
+    choose('Teams', '1');
+    const input = labelled<HTMLInputElement>('Team 1 name');
+    input.value = '🦊'.repeat(25);
+    input.dispatchEvent(new Event('input'));
+    expect(Array.from(input.value)).toHaveLength(20);
+    input.value = 'x'.repeat(30);
+    input.dispatchEvent(new Event('input'));
+    expect(input.value).toBe('x'.repeat(20));
+    input.value = 'Red';
+    input.dispatchEvent(new Event('input'));
+    expect(input.value).toBe('Red');
+  });
+
+  it('a held Space in a name box is not cancelled; on a button it is', () => {
+    start();
+    visit('#/starter/animals/phone');
+    choose('Teams', '1');
+    const input = labelled<HTMLInputElement>('Team 1 name');
+    const held = new KeyboardEvent('keydown', { key: ' ', repeat: true, cancelable: true, bubbles: true });
+    input.dispatchEvent(held);
+    expect(held.defaultPrevented).toBe(false);
+    const onButton = new KeyboardEvent('keydown', { key: ' ', repeat: true, cancelable: true, bubbles: true });
+    buttonNamed('Start game')!.dispatchEvent(onButton);
+    expect(onButton.defaultPrevented).toBe(true);
   });
 });
