@@ -2,9 +2,9 @@
 
 This is the rolling handoff for the PManager relay (the session-relay skill). Each handover rewrites it; the last section holds the owner's standing instructions, the relay parameters and Scheduling.
 
-- **Written:** 21 December 2026, from the repositories at about 15:50 to 16:20 UTC (16:50 to 17:20 Barcelona).
-- **By:** session_01JyJzMWf3MdPbwQMRQtmW28 ("PManager: Dec 20"), for the handover check of 21 December. That check fired at 12:56Z but ran late, at 15:46Z, because the session was stopped by the 5-hour usage limit from about 12:00Z to 14:40Z. Condition (1) holds: 600,754 used tokens (get_session, 15:46Z), over the owner's 500,000 mark. Lineage depth 2 of limit 8.
-- **The session start:** its routine (trig_016hQsmHv4bh7bBSkFmfwT8H) also fired during the stop (13:52Z). This session runs its procedure by hand right after this commit, so the next session starts this afternoon.
+- **Written:** 22 December 2026, from the repositories at about 12:55 to 13:30 UTC (13:55 to 14:30 Barcelona).
+- **By:** session_01JyJzMXWH2kozTuLTSMz4uW ("PManager: Dec 21"), for the handover check of 22 December (fired 12:56Z). Condition (1) holds: 609,609 used tokens (get_session, 12:56Z), over the owner's 500,000 mark. Lineage depth 3 of limit 8.
+- **The session start:** its routine (trig_01N96BBYaXEiVypsSsuYoEeo) fires at 13:52Z and creates the next session because this commit exists.
 
 ## 1. Goal
 
@@ -17,35 +17,37 @@ The owner's words, 18 November 2026: "I want a more structured approach to my we
 
 ## 2. Status
 
-Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions/2026-12.md; the newest card is inbox/cards/2026-12-21T0546Z.md (06:46 Barcelona; email success). The daily record for 20 Dec is runs/2026/12/2026-12-21T0150Z-pmanager.json.
+Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions/2026-12.md; the newest card is inbox/cards/2026-12-22T0548Z.md (06:46 Barcelona). The daily record for 21 Dec is runs/2026/12/2026-12-22T0147Z-pmanager.json.
 
-**Since the last handoff (20 Dec 13:00Z)**
-- **About pages, question 35: done, 17 of 17 live.** Batches a, b, c (#108, #110, #109) deployed and checked; MyChessMaster (chess-analyzer #21, 824aa26d, after review r4 CHANGES, PManager's T1 ruling for the Reviewer, a fix and a diff check) live at mychessmaster.net/#/about after the owner's halflife publish; Research Map (research-map #3, 4b32f74c) deployed by the owner from the Mac on 21 Dec (/about and sitemap.xml with 8 URLs live).
-- **Let Me Claude That launched** (owner "lmct 1", 20 Dec, after the launch review's trademark point: Anthropic's guidelines allow the name only as specifically permitted; the owner accepted the risk). Catalog 06bc3188 (79 apps), Studio daily-project-ideas 5d6e684, portfolio pisanorg/yusuf #9 (2f74c292), Marketer's four drafts emailed. Link card, 404 disclaimer and README live line: let-me-claude-that-for-you #4 merged c1b4d036 on 21 Dec 01:4xZ, live checked. projects/letmeclaudethat/releases/launch.md, link-card.md.
-- **Term Puzzle Season:** top-tier recheck of m5 and m6 CONFIRMED (build/review-m5-m6-toprecheck.md); the privacy and About text made true of purge_expired and the export (#112, squash e7938e85, Deploy 50735695472, live; releases/privacy-text.md). The owner kept per-group deletion (06:46 card, decision 2).
-- **Share-a-Deck m1 released**: top-tier recheck CONFIRMED with conditions (DECISIONS D-33 to D-35; authenticated statement_timeout 8 s read in Supabase admin run 50727831647); PManager's merge commit 7527f425 of b376089 (CHANGES.md the only conflict); first deploy 50793799995 success; live at https://share-a-deck.hintwise.org (releases/m1.md). sign-in-link redeployed (run 50794101780, success); **delete-account run 50794121767 was cancelled**, so "Delete my account" is still refused there and for autocomplete-mess: dispatch it again (next step 1). m2 is #113 (retargeted to main; review r1 CHANGES, build/review-m2-r1.md, the conductor's).
-- **Platform:** #98 (supabase/setup-cli v3) top-tier CONFIRMED and squash-merged 642e1431; its first gated run (sign-in-link) resolved CLI 3.7.0 and passed (condition 2 met). #114 (autocomplete-mess in EXTERNAL_APP_LABELS) merged by the owner 845ee23a; post-merge review APPROVE.
-- **autocomplete-mess** (pisan-labs/autocomplete-mess, built by the owner's session "auto-mess", session_01JyJzMYv9kjjoHyHt9xLRFZ, outside the roles): merged and deployed on the owner's word ("deploy now", "reviewer can send fixes later"); live at https://autocomplete-mess.hintwise.org (Attach custom domain run 50784593319 created the CNAME and set the domain; it ended "failure" only because the site had no deploy yet; the certificate is Netlify's retry); live check of DEPLOY.md passed 21 Dec; analytics-register run 50794012182 success; the owner turned on Netlify analytics. Content release #3 (1,949 sentences, no repeats) deployed by that session on the owner's word (inbox 2026-12-21-autocomplete-mess-release-content). **The post-merge top-tier review is not done** (it stopped on the usage limit): next step 2.
-- **MyChessMaster privacy notice and FAQ** (pisanuw/chess-analyzer #22, the owner's to merge): rounds 1 to 3 reviewed (reports/mcm-privacy-review-r1.md to -r3.md); r3 APPROVE at 9f859db6 with the owner's four choices in. A Builder's round 4 (RMP.8 to RMP.10, and the owner's "use builder@hintwise.org, not pisan@uw.edu") **stopped on the usage limit; nothing of it was pushed** (head still 9f859db6): next step 3.
-- **The owner's answers:** "20dec18:47 yes all", "lmct 1", "21dec06:46 yes all", "4-13 completed", "1-3 yes" (autocomplete-mess), "1 yes 2 yes" (its domain), "use builder@hintwise.org, not pisan@uw.edu". All in the ledger.
+**Since the last handoff (21 Dec 16:20Z)**
+- **delete-account redeploy (the earlier one):** run 50839962838, approved by the owner, success; "Delete my account" works again in Share-a-Deck.
+- **MyChessMaster members exposure (incident, closed):** cards 2026-12-21T1753Z-incident.md and 2106Z-incident.md. chess-analyzer #23 (members list admin only; no member ids or emails to anyone but the owner) squash 594d52c3 after three top-tier rounds; the owner published from halflife; live check 22 Dec 05:48Z passed (memberGame flag only, /api/members 403, no "@" in the Players list).
+- **MyChessMaster privacy notice (chess-analyzer #22):** rounds 4 to 6 done; APPROVE at 19d1a7cc. It now conflicts with main (almost certainly only CHANGES.md); the owner's answers to the 06:46 card decision 1 ((a) to (h), T3) go into one more round, then a review, then the owner merges.
+- **Share-a-Deck m2 (#113):** squash aafd94bd after the owner allowed the exact merge call the classifier had refused; Deploy 51015452055 success; live check passed (round options, tilt, teams; no errors). projects/share-a-deck/releases/m2.md. Its conductor runs the daily build routine (build day 3 on 22 Dec).
+- **Autocomplete Mess** (pisan-labs/autocomplete-mess, the owner's session "auto-mess", session_01JyJzMYv9kjjoHyHt9xLRFZ): post-merge top-tier review done (build/review-main-r1.md, review-fixes-r2/-r3, review-signin-r1.md). #4 (review fixes) merged by that session on the owner's word. The owner: "I donts see the Google login", then "Deploy asap with login / Do the full fix afterwards". **#5 (sign-in on)** merged by PManager as merge commit 4b90817d (head 97af582 pinned) after a top-tier diff check APPROVE; live check passed (Google and Email code buttons, Google reaches accounts.google.com with a client id; no errors). releases/signin.md. Decision 3 of the 06:46 card is therefore settled: the "deletion from another app does not reach this game" text now (option ii), and the platform fix (option i) built as #115.
+- **Platform #115** (delete-account asks outside apps to forget the person first; Autocomplete Mess's /api/forget the first): review r1 CHANGES (PD.1 to PD.8), round 2, diff checks 1 and 2 APPROVE at d1d31ac (projects/platform/build/review-pr115-r1.md); CI green; squash-merged by PManager as **64a26e7d**. **The delete-account redeploy run 51063323914 waits at the owner-approval gate** (link sent): https://github.com/pisanuw/claude-built-apps/actions/runs/51063323914
+- **MyUni** (pisanuw/myuni, Netlify from main): the owner asked to check myuni.top/sitemap-uwb.xml. Findings: well-formed, 1,502 URLs, all 200; the run-together text was the browser's display of raw XML; unknown ids answer 404 from the server but the SPA rendered an empty page; three same-person duplicate professor pages. The owner: "Yes to all" (an XSL stylesheet for the sitemaps, merging the duplicates, a not-found view). The fix is **myuni #12**, three rounds, **APPROVE at 557d5f9** (MU.14 minor carried; MU.6 the owner's). Merging deploys MyUni, so it waits for the owner's yes.
+- **Usage-limit stops** 21 Dec 12:00 to 14:40Z and 18:07 to 19:40Z, and 22 Dec about 10:45 to 12:10Z: subagents, the Share-a-Deck conductor (session_01JyJzMVsi4z6BtMx18qfmHe) and the Finder (session_01JyJzMYUnkmLoV3EzPojEuy) restarted under standing authorization 13. List the 22 Dec restarts on the next card.
 
 ## 3. Current state
 
-- **Commits (about 15:50Z):** claude-built-apps origin/main 642e1431 or later; hintwise-workflow origin/main 1e36377 or later (consistency: 59 findings, 0 new, 59 known, in this session's shallow clone; a full clone shows 69); chess-analyzer #22 head 9f859db6; let-me-claude-that-for-you main c1b4d036; autocomplete-mess main b2e638e or later.
-- **Open pull requests:** claude-built-apps #113 (Share-a-Deck m2, the conductor's), #72 (cron-cartographer, Keeper Thu 24 Dec), #37 (draft, HOLD); chess-analyzer #22 (the owner merges).
-- **Sessions:** the relay (this one, until the takeover); the owner's "auto-mess" session (session_01JyJzMYv9kjjoHyHt9xLRFZ: do not archive); Share-a-Deck's conductor (the daily routine); the AfP expansion session session_01JyJzMVr8aLb1zPfYp4reLR; the Paddle session session_01JyJzMVmMLCD5P562RRmj9g (delegated, do not archive).
+- **Commits (about 13:00Z):** claude-built-apps origin/main 64a26e7d or later (this handoff on top); hintwise-workflow origin/main 45ade59 or later (consistency: the gate passes with one known new finding, Share-a-Deck runs/2026-12-21T1832Z-junior.json "ends before it starts"; its conductor filed a correction beside it; the 06:46 card raised it); chess-analyzer #22 head 19d1a7cc; myuni #12 head 557d5f9b; autocomplete-mess main 4b90817d or later, #6 head 8050b6e3.
+- **Open pull requests:** claude-built-apps #72 (cron-cartographer, Keeper Thu 24 Dec), #37 (draft, HOLD); chess-analyzer #22 (the owner merges); myuni #12 (PManager merges on the owner's yes); autocomplete-mess #6 (sign-in follow-ups AM.39 to AM.44; a top-tier review was running in this session at the handover); hintwise-workflow #34 to #38 (Monitor's proposals, the owner's; #34's trial week ended 22 Dec 15:06Z unless merged).
+- **Sessions:** the relay (this one, until the takeover); "auto-mess" session_01JyJzMYv9kjjoHyHt9xLRFZ (do not archive); the Share-a-Deck conductor; the Finder; the AfP expansion session session_01JyJzMVr8aLb1zPfYp4reLR; the Paddle session session_01JyJzMVmMLCD5P562RRmj9g (delegated, do not archive).
 
 ## 4. Next step
 
-**First:** the takeover prompt's steps (move the relay routines, record the takeover, archive session_01JyJzMWf3MdPbwQMRQtmW28 once you have started work). Re-check each item against git before starting it. Restart the usage-limit stops below under standing authorization 13, and list them on the next card.
+**First:** the takeover prompt's steps (move the relay routines, record the takeover, archive session_01JyJzMXWH2kozTuLTSMz4uW once you have started work). Re-check each item against git before starting it.
 
-1. **delete-account redeploy:** dispatch Supabase admin `deploy-function delete-account` again (`gh api -X POST repos/pisanuw/claude-built-apps/actions/workflows/supabase-admin.yml/dispatches -f ref=main -f "inputs[command]=deploy-function" -f "inputs[arg]=delete-account"`), send the owner the run link (it waits at the owner-approval gate), and check it passed. Run 50794121767 was cancelled at 12:05:26Z after the owner had approved it at the gate but before any step ran, so the new run needs the owner's approval again. Then the autocomplete-mess session (or a Builder) switches its sign-in on (`SIGN_IN_ENABLED = true`, a one-line PR there).
-2. **autocomplete-mess post-merge review** (the owner: "reviewer can send fixes later"): a fresh Reviewer of main (b2e638e or later, including #3), top tier because it touches sign-in, a person's data and the database (projects/autocomplete-mess/README.md; ledger 2026-12-21T11:34Z); write the report to projects/autocomplete-mess/build/review-main-r1.md (the folder does not exist yet). The earlier attempt stopped on the usage limit and left no brief or file. Send the findings to session_01JyJzMYv9kjjoHyHt9xLRFZ (send_message) for fixes as pull requests. Then a Manager launch review on the live site, the launch steps (Studio, catalog, portfolio, Marketer) on the owner's go, the registry row and footer-audit list (DEPLOY.md step 8). Inbox items 2026-12-21-autocomplete-mess-handoff, -release-first and -release-content are open: answer and close them.
-3. **chess-analyzer #22 round 4:** a fresh Builder for RMP.8 to RMP.10 (reports/mcm-privacy-review-r3.md) and builder@hintwise.org in every visitor-facing text; then a diff check. Owner questions still open (asked in the session 21 Dec, not yet on a card): 1 Anthropic's plan and training setting; 2 cookies for measurement (recommend storing nothing: drop the anon cookie, tab ids in memory, A/B by id); 3 narrow the deletion promise and add a runbook; 4 remove visitor-seed; 6 a transfers line and drop "withdraw consent"; 7 signins-*.json in data/.gitignore. Put them on the 18:46 card in full.
-4. **The 18:46 Barcelona card** (17:46Z): the #22 questions above; Monitor's five proposal PRs (hintwise-workflow #34 to #38) for the owner; AI for Professors post 4 (MERLOT, Fri 15 Jan; needs a MERLOT account and an author email); the delete-account run link; the restarts after the usage-limit stop; the session handover.
-5. **Keeper's list (Thu 24 Dec):** the flaky chess-analyzer admin.test.js engine-queue race (review r3, commit 462ea2c4); the flaky TPS timing test (upload.test.ts); TR-scv3-1 to -3 (pin setup-cli 3.7.0 and the action by sha; persist-credentials false); the HintWise footer on separate about.html and /about pages in the next runner change that redeploys anyway (owner's yes, 20 Dec); SPEC AC-50 in Term Puzzle Season ("organisers' emails and nicknames").
-6. **The daily record for 21 Dec** at the first check after 00:00Z; Monday visit counts cannot run here (no Supabase database credential).
-7. **Backlog, in order:** admin panels (projects/platform/maintenance/2026-11-28-admin-panels.md); AI for Professors' footer and analytics; the Netlify env tool; MeetMe CI and registry; light and dark for the remaining apps; chessprep root cause.
+1. **delete-account run 51063323914:** when the owner approves it, check it passed, then the live check (a test deletion is production data: do not delete a real account; read the function's version and its log counts only). Then tell session_01JyJzMYv9kjjoHyHt9xLRFZ (send_message) to replace Autocomplete Mess's "deletion from another app does not reach this game" text, as a pull request, reviewed before the merge.
+2. **autocomplete-mess #6** (AM.39 to AM.44): if no review of head 8050b6e3 is in projects/autocomplete-mess/build/, run a fresh top-tier Reviewer (it touches sign-in). APPROVE and CI green: merge with the head pinned (one deploy per app per UTC day) and run the live check. Follow-up there: count accepted bearers per account in the rate limit.
+3. **myuni #12:** ask the owner for the yes (merging deploys MyUni). After the merge: the live check (sitemap stylesheet, not-found view for an unknown id, the three duplicate pages folded), then the owner rebuilds the data on the Mac and adds the six 301 lines. Owner questions open: fold Imaizumi under `Imaizumi,Takato` (recommend yes); keep the sitemap stylesheet although Chrome 155+ drops XSLT (recommend keep: the XML stays valid and other browsers show it styled). MU.14 a follow-up.
+4. **chess-analyzer #22:** when the owner answers decision 1 ((a) to (h)) on the 06:46 card, a fresh Builder applies the answers, resolves the CHANGES.md conflict and makes the metadb.cc and federation wording fix; then a review; then the owner merges and publishes.
+5. **The 18:46 Barcelona card** (17:46Z): delete-account run 51063323914 if still waiting; myuni #12 and its two questions; decisions 1 and 2 of the 06:46 card (T3); decision 4 (decoy words, T2) defaults Wed 23 Dec 05:48Z to the recommendation; Monitor's #34 to #38; the Let Me Claude That example link (before Tue 29 Dec); the 22 Dec restarts; this handover.
+6. **Follow-ups:** PD.3 (nine apps' account.ts copies still carry the old deletion text); DC.2 (whether other apps keep data outside the shared database, for Keeper); forget endpoints for UpvoteMe, PasteMD and YPai (each label also on the sign-in allow-list); MU.14.
+7. **Keeper's list (Thu 24 Dec):** the flaky chess-analyzer admin.test.js engine-queue race (462ea2c4); the flaky TPS timing test (upload.test.ts); TR-scv3-1 to -3 (pin setup-cli 3.7.0 and the action by sha; persist-credentials false); the HintWise footer on separate about.html and /about pages in the next runner change that redeploys anyway; SPEC AC-50 in Term Puzzle Season; DC.2.
+8. **The daily record for 22 Dec** at the first check after 00:00Z.
+9. **Backlog, in order:** admin panels (projects/platform/maintenance/2026-11-28-admin-panels.md); AI for Professors' footer and analytics; the Netlify env tool; MeetMe CI and registry; light and dark for the remaining apps; chessprep root cause.
 
 ## 5. Decisions and why
 
@@ -62,6 +64,8 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 - **Secrets:** the 9 Nov JWT exposure is accepted: do not raise rotation again. Never rotate EMAIL_OPTOUT_SECRET or SIGN_IN_HASH_KEY. Never replace DELIVERY_CANARY_KEY.
 - **Analytics:** first-party and cookieless. The Monday visit counts stay private.
 - **The server move** (owner, 29 Nov): raise it again mid-January 2027 (one-shot routine).
+- **Autocomplete Mess sign-in** (owner, 22 Dec): "Deploy asap with login / Do the full fix afterwards": sign-in went live with the honest text about outside deletions; the platform's forget call (#115) is the full fix.
+- **MyUni sitemap** (owner, 22 Dec): "Yes to all": an XSL stylesheet, merging three same-person duplicate professor pages, a not-found view for unknown ids (myuni #12).
 - **NVDA:** "No work on n da or windows machine" (owner, 4 Dec). Do not raise it again.
 
 ## 6. Tried and rejected
@@ -76,7 +80,7 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 ## 7. Constraints and gotchas
 
 - **Commits:** Conventional Commits (`git config core.hooksPath .git-hooks`); fetch before work and before every push; never force-push main.
-- **hintwise-workflow commits:** run `python3 .github/scripts/consistency.py`; it must say "69 findings: 0 new, 69 known". **Never chain a push after a grep of its output** (a grep succeeds whatever the count; it happened twice, last 726b7a7d): test `[[ "$R" == *" 0 new"* ]]` before pushing. A rule-file change needs its pipe-format ledger line (`time | subject | tier | who/what asked | who | outcome`) in the same push. Ledger and inbox times must not be after their commit; the ledger is append-only. Run records: `project` is a projects/ folder or none/all/next (subagents write "claude-built-apps" or "CHANGES"; fix it), `outcome` lowercase: done, draft, approve, revise, changes, explain, accept, reject, escalated, failed.
+- **hintwise-workflow commits:** run `python3 .github/scripts/consistency.py`; its last line must contain " 0 new" (the gate script used on 22 Dec tolerated only the known Share-a-Deck record 2026-12-21T1832Z-junior.json). **Never chain a push after a grep of its output** (a grep succeeds whatever the count; it happened twice, last 726b7a7d): test `[[ "$R" == *" 0 new"* ]]` before pushing. A rule-file change needs its pipe-format ledger line (`time | subject | tier | who/what asked | who | outcome`) in the same push. Ledger and inbox times must not be after their commit; the ledger is append-only. Run records: `project` is a projects/ folder or none/all/next (subagents write "claude-built-apps" or "CHANGES"; fix it), `outcome` lowercase: done, draft, approve, revise, changes, explain, accept, reject, escalated, failed.
 - **Merges into production:** the session's safety classifier refuses `gh api -X PUT .../merge` for a production branch; the owner then allows that exact call. Record the refusal, retry once as the turn's last call, and end with "What's left is to ...".
 - **Deploys:** claude-built-apps' Deploy workflow runs on a push only when a `**/deploy/target.yml` (or shortcut-sprint/**, code-analogy-forge/**) changes; otherwise dispatch it.
 - **GitHub:** `gh api` (REST) only; repository-settings writes and branch deletes are refused.
@@ -104,19 +108,23 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 
 Times are Barcelona time, with Los Angeles time where the schedule uses it. Ids are in Scheduling.
 - **Relay routines** (aimed at this session; move them at takeover): the PManager check every two hours at :46 past the even Barcelona hours (cards at 06:46 and 18:46); the handover check 13:56 (04:56 LA); the session start 14:52 (05:52 LA); one-shots: reporting zone ends (2027-01-05T08:37Z), the server move again (2027-01-15T13:37Z).
-- **Owner's routines:** Finder 10:51 (01:51 LA); "Build an idea I choose" 11:49 (02:49 LA; Share-a-Deck, day 2 of 7 on 21 Dec); TPT 06:37.
+- **Owner's routines:** Finder 10:51 (01:51 LA); "Build an idea I choose" 11:49 (02:49 LA; Share-a-Deck, day 3 of 7 on 22 Dec); TPT 06:37.
 - **Workflow routines:** Monitor daily 08:13; Monitor weekly Mondays 07:37; Keeper Thursdays 08:43 (next 24 Dec); Marketer Mondays 10:23.
-- **Workflow Actions (hintwise-workflow):** Watchdog 12:17Z and 21:17Z slots (13:17 and 22:17 Barcelona; they run late); Rules guard; Needs-you email; Marketing email; Weekly email; Checks.
-- **Subagents of this session** (end with it; none left running at the handover): the chess-analyzer #22 round 4 Builder and the autocomplete-mess top-tier Reviewer both stopped on the usage limit at about 12:00Z with nothing pushed; run them fresh (next steps 2 and 3).
+- **Workflow Actions (hintwise-workflow):** Watchdog 12:17Z and 21:17Z slots (they run late); Rules guard; Needs-you email; Marketing email; Weekly email; Checks.
+- **Gated run waiting:** Supabase admin deploy-function delete-account, run 51063323914 (the owner approves in GitHub).
+- **Subagents of this session** (end with it): the top-tier Reviewer of autocomplete-mess #6 may still be running at the handover; if its report is not in projects/autocomplete-mess/build/, run it fresh (next step 2).
 
 ## 11. Open questions
 
-Waiting on the owner. The newest card is inbox/cards/2026-12-21T0546Z.md.
-1. **MyChessMaster privacy (#22):** questions 1 to 4, 6 and 7 of review r3 (next step 3); the owner merges #22 when content.
-2. **Monitor's proposals:** hintwise-workflow #34 to #38 (opened 21 Dec 07:11Z), for the owner to merge or close.
-3. **AI for Professors post 4** (inbox 2026-12-21-ai-for-professors-posts-ready, answered T1: to the owner's card).
-4. **Let Me Claude That posts** (owner, "21dec06:46 yes all"): the owner makes the example link; Product Hunt only with an existing account; Show HN skipped; caps left.
-5. **Owner actions still open:** Term Puzzle Season posts (a) to (e) are the owner's to post (LinkedIn post 1 Mon 4 Jan); LinkedIn post about AI for Professors Tue 5 Jan 17:00; MyUni Search Console about 31 Dec; optional `SUPABASE_DB_URL` for a read-only role (Monday visit counts). Actions 4 to 13 of the 06:46 card were reported done by the owner on 21 Dec ("4-13 completed"); 7 (Research Map) was redone and checked live.
+Waiting on the owner. The newest card is inbox/cards/2026-12-22T0548Z.md (06:46 Barcelona, 22 Dec).
+1. **Approve** delete-account run 51063323914.
+2. **MyUni #12:** the yes to merge (it deploys); fold Imaizumi under `Imaizumi,Takato` (recommend yes); keep the sitemap stylesheet despite Chrome 155+ (recommend keep). Raised in this session 22 Dec, not yet on a card.
+3. **06:46 card decision 1:** MyChessMaster privacy choices (a) to (h), T3 (inbox 2026-12-20-mcm-privacy-owner-choices).
+4. **06:46 card decision 2:** members on the public Players list, T3, recommend no self-service listing (inbox 2026-12-22-mcm-players-list-members).
+5. **06:46 card decision 4:** grim decoy words in Pick it, T2, defaults to the recommendation Wed 23 Dec 05:48Z (inbox 2026-12-22-autocomplete-mess-decoy-words).
+6. **Monitor's proposals** hintwise-workflow #34 to #38 (recommend merge all, #34 first).
+7. **Let Me Claude That example link** (06:46 card action 6, before Tue 29 Dec).
+8. **Owner actions still open:** Term Puzzle Season posts (LinkedIn post 1 Mon 4 Jan); AI for Professors LinkedIn post Tue 5 Jan 17:00; MyUni Search Console about 31 Dec; the MyUni data rebuild and six 301 lines after #12; AI for Professors post 4 (MERLOT, planned Fri 15 Jan: a MERLOT account and an author email); optional `SUPABASE_DB_URL` for a read-only role.
 
 ## Notes for the next session
 
@@ -145,10 +153,17 @@ Waiting on the owner. The newest card is inbox/cards/2026-12-21T0546Z.md.
 - A session working outside the roles wrote times about 17 minutes ahead of the clock in its inbox item; take times from git and date -u.
 - Many parallel subagents hit the 5-hour usage limit; pace top-tier and Builder runs.
 
+### Lessons from 21 and 22 December
+- Three usage-limit stops in two days; pace top-tier runs and avoid several at once.
+- The classifier refuses production merges; the owner allowing the exact call worked (#113).
+- A Builder left the claude-built-apps checkout on its feature branch; check `git status -sb` before committing to main.
+- xargs splits on apostrophes (o'neill); use `-d '\n'`.
+- A Reviewer's last diff check sat uncommitted in hintwise-workflow until the handover; commit each review file when its verdict arrives.
+
 ### Relay parameters (session-relay skill)
 | Parameter | Value |
 |---|---|
-| Repository | pisanuw/claude-built-apps; also pisan-labs/hintwise-workflow, pisanuw/daily-project-ideas, pisanorg/yusuf, pisan-labs/let-me-claude-that-for-you, pisan-labs/research-map, pisanuw/chess-analyzer (in this session); others added when needed |
+| Repository | pisanuw/claude-built-apps; also pisan-labs/hintwise-workflow, pisanuw/daily-project-ideas, pisanorg/yusuf, pisan-labs/let-me-claude-that-for-you, pisan-labs/research-map, pisanuw/chess-analyzer, pisanuw/myuni, pisan-labs/autocomplete-mess (in this session); others added when needed |
 | Handoff document | HANDOFF.md (this file) |
 | Routine time zone | America/Los_Angeles (the check runs on Europe/Madrid) |
 | Report time zone | Europe/Madrid (Barcelona) until 6 January 2027, then America/Los_Angeles by default |
@@ -159,21 +174,21 @@ Waiting on the owner. The newest card is inbox/cards/2026-12-21T0546Z.md.
 | Merge rule | push to main after `node --test scripts/site-footer.test.mjs` passes |
 
 ### Scheduling
-- **Earlier sessions:** session_01JyJzMXY6RAmKb5w3vkqBjo ("PManager: Nov 18"); session_01JyJzMZdo2cwHjA4hcPLrcu ("Nov 19"); session_01JyJzMVBimGQPKqzrxuBkMX ("Nov 20"); session_01JyJzMUrEkFwaycALEn2jxc ("Nov 24"); session_01JyJzMZE22xXn5grfKJace9 ("Nov 30"); session_01JyJzMVTpddYonoR2pr3PZZ ("Dec 3"); session_01JyJzMWtWTxjcvyK8VFFZoT ("Dec 4"); session_01JyJzMY6Ub4Sub4pfK5MBTW ("Dec 10"); session_01JyJzMYKAZtg3eqoTqBsQfi ("PManager: Dec 12"); session_01JyJzMVdbFrTxFDPCwUtzz1 ("PManager", depth 0, archived 16 Dec 13:56Z); session_01JyJzMX5gS2wXrhRe2aiuZe ("PManager: Dec 16", depth 1, archived 20 Dec 13:56Z). All archived.
-- **Previous session (writing this): session_01JyJzMWf3MdPbwQMRQtmW28 ("PManager: Dec 20"),** created 20 Dec 13:52Z by the session-start routine of session_01JyJzMX5gS2wXrhRe2aiuZe (its parent); lineage depth 2 of limit 8, so the next session is depth 3. Took over 20 Dec 13:53Z. Hands over at the handover check of 21 Dec (run late at 15:46Z after the usage-limit stop) on 600,754 used tokens.
-- **Current session: session_01JyJzMXWH2kozTuLTSMz4uW ("PManager: Dec 21"),** created 21 Dec 15:54Z by session_01JyJzMWf3MdPbwQMRQtmW28 (its parent, the session start run by hand); lineage depth 3 of limit 8. Took over 21 Dec 15:55Z (16:55 Barcelona): the five relay routines below moved to it at 15:55Z as trig_01QAHBo2uwMhjiGPBefcizi1 (check), trig_0141z9CFAyd8WxnX2jaAioVF (handover check), trig_01N96BBYaXEiVypsSsuYoEeo (session start), trig_01Gb3KbYruekgYzStR9xFVRH (reporting zone, 2027-01-05T08:37Z) and trig_01412JVCNVXpTKScWvF48zuG (server move, 2027-01-15T13:37Z); the old ids were deleted. Previous session session_01JyJzMWf3MdPbwQMRQtmW28 archived 21 Dec 15:58Z (16:58 Barcelona; status_bucket completed, no owner message after the handoff).
-- **Relay routines as written at the handover, aimed at session_01JyJzMWf3MdPbwQMRQtmW28 (moved and deleted 21 Dec 15:55Z)** (list_triggers, 21 Dec 15:5xZ; move them at takeover: recreate each aimed at the new session with the same name, cron and prompt, then delete the old one; registry/scheduled-tasks.md lists the ids):
-  - trig_01UKBPuouqW4VAhryJvk7gy9: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
-  - trig_01Vh7giDhrw97VFBy8P4zWgG: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
-  - trig_016hQsmHv4bh7bBSkFmfwT8H: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
-  - one-shot trig_01PQdJN5JYsq2bSFKkrQRMLM: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
-  - one-shot trig_01R8NbqMxRcuGwhSzNVGGJ2G: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
+- **Earlier sessions:** session_01JyJzMXY6RAmKb5w3vkqBjo ("PManager: Nov 18"); session_01JyJzMZdo2cwHjA4hcPLrcu ("Nov 19"); session_01JyJzMVBimGQPKqzrxuBkMX ("Nov 20"); session_01JyJzMUrEkFwaycALEn2jxc ("Nov 24"); session_01JyJzMZE22xXn5grfKJace9 ("Nov 30"); session_01JyJzMVTpddYonoR2pr3PZZ ("Dec 3"); session_01JyJzMWtWTxjcvyK8VFFZoT ("Dec 4"); session_01JyJzMY6Ub4Sub4pfK5MBTW ("Dec 10"); session_01JyJzMYKAZtg3eqoTqBsQfi ("PManager: Dec 12"); session_01JyJzMVdbFrTxFDPCwUtzz1 ("PManager", depth 0, archived 16 Dec 13:56Z); session_01JyJzMX5gS2wXrhRe2aiuZe ("PManager: Dec 16", depth 1, archived 20 Dec 13:56Z); session_01JyJzMWf3MdPbwQMRQtmW28 ("PManager: Dec 20", depth 2, archived 21 Dec 15:58Z). All archived.
+- **Previous session (writing this): session_01JyJzMXWH2kozTuLTSMz4uW ("PManager: Dec 21"),** created 21 Dec 15:54Z by session_01JyJzMWf3MdPbwQMRQtmW28 (its parent, the session start run by hand); lineage depth 3 of limit 8, so the next session is depth 4. Took over 21 Dec 15:55Z. Hands over at the handover check of 22 Dec (12:56Z) on 609,609 used tokens.
+- **Relay routines as written at the handover, aimed at session_01JyJzMXWH2kozTuLTSMz4uW** (move them at takeover: recreate each aimed at the new session with the same name, cron and prompt, then delete the old one; registry/scheduled-tasks.md lists the ids):
+  - trig_01QAHBo2uwMhjiGPBefcizi1: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
+  - trig_0141z9CFAyd8WxnX2jaAioVF: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
+  - trig_01N96BBYaXEiVypsSsuYoEeo: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
+  - one-shot trig_01Gb3KbYruekgYzStR9xFVRH: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
+  - one-shot trig_01412JVCNVXpTKScWvF48zuG: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
 - **Leave alone** (not aimed at the relay): the owner's routines Finder trig_01NKR83ysfRfzGnpP4WyHJFk, "Build an idea I choose" trig_01BAP9nsXTtxTdpMiwk5GdXE, "TPT daily product builder" trig_013VN2RNYCwh2k3F2ZjgnK6U; the workflow routines Monitor daily trig_01UYXZfnrmu5nBozbutpwJbq, Monitor weekly trig_01LFVjPSBTNb6QCBKc1r37gg, Keeper trig_011fPUzUbmBx8UMYhjtwZCBH, Marketer trig_01753Q4m5drQMFdXXcnPDT5t. Switched-off relay routines of older sessions (cannot fire): "Elf basins" trig_017ABSBTUqGHbFPAenba6wyR and trig_01WBBWcJbyN5cvb2pDCLG3eN; "Chess TD takeover watch" trig_01S3XupgMqeYd1SyUZE1fTyN.
 - **Dated tasks:**
-  - Mon 21 Dec: the 18:46 card (17:46Z); the delete-account redeploy; the autocomplete-mess review; #22 round 4.
-  - Tue 22 Dec: the daily record for 21 Dec at the first check after 00:00Z.
-  - Thu 24 Dec: Keeper 08:43 (#72; the list in next step 5).
+  - Tue 22 Dec: the 18:46 card (17:46Z).
+  - Wed 23 Dec 05:48Z: decision 4 (decoy words, T2) defaults; the daily record for 22 Dec at the first check after 00:00Z.
+  - Thu 24 Dec: Keeper 08:43 (#72; the list in next step 7).
+  - Tue 29 Dec: the Let Me Claude That example link (the owner's).
   - About 31 Dec: MyUni Search Console recheck (the owner's).
-  - Sun 3 Jan: TPS warm-up group (the owner reported it done 21 Dec).
+  - Mon 4 Jan: TPS LinkedIn post 1 (the owner's).
   - 5 Jan 2027 08:37Z: the reporting-zone reminder; Tue 5 Jan 17:00 the LinkedIn post (the owner's).
   - 15 Jan 2027 13:37Z: the server move again; Fri 15 Jan AI for Professors' MERLOT listing (the owner's).
