@@ -5,7 +5,8 @@
  * data in every app on it, then their sign-in, unless another app on the
  * shared sign-in service still uses it. It needs a sign-in from the last 15
  * minutes and the word DELETE typed out. A few apps it does not reach yet
- * (UpvoteMe, PasteMD, YPai); the messages name them.
+ * (UpvoteMe, PasteMD, YPai, Chess TD, MeetMe); the description says so
+ * before deleting, and the messages name them after.
  *
  * Each app keeps a copy in src/lib/, the same as platform/templates/app's.
  * The sign-in controls (auth.ts, mountSignIn) show deleteAccountControl in
@@ -27,7 +28,7 @@ export type DeleteResult =
 
 /** The function's own words for a deletion, the same as its DELETED (platform/src/account/delete-service.ts); used when it sends none. */
 export const DELETED_MESSAGE =
-  'Your account is deleted, and so is your data in every HintWise app but UpvoteMe, PasteMD and YPai. If you used any of them, delete what you made there, or email support@hintwise.org.';
+  'Your account is deleted, and so is your data in every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe. If you used any of them, delete what you made there, or email support@hintwise.org.';
 /** Shown on the signed-out panel after "Sign in again". */
 export const SIGN_IN_AGAIN = 'Sign in again, then open "Delete my account" within 15 minutes.';
 
@@ -104,7 +105,8 @@ export function deleteAccountControl(opts: DeleteOptions & { onDone?: (message: 
   summary.textContent = 'Delete my account';
   const what = document.createElement('p');
   what.textContent =
-    'This deletes your sign-in and what every HintWise app but UpvoteMe, PasteMD and YPai keeps for you. It cannot be undone. ' +
+    'This deletes your sign-in and what HintWise apps keep for you, and cannot be undone. ' +
+    'It does not reach UpvoteMe, PasteMD, YPai, Chess TD or MeetMe: delete what you made there first. ' +
     'If you signed in more than 15 minutes ago, you will be asked to sign in again first.';
   const form = document.createElement('form');
   const label = document.createElement('label');

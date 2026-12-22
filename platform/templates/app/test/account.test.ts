@@ -68,7 +68,7 @@ describe('toDeleteResult and deleteAccountUrl', () => {
     // The function's own words win, so they can change without a new copy of this file.
     expect(toDeleteResult(200, { status: 'deleted', message: 'Gone, all of it.' })).toEqual({ status: 'deleted', message: 'Gone, all of it.' });
     expect(toDeleteResult(200, { status: 'deleted', message: 7 })).toEqual({ status: 'deleted', message: DELETED_MESSAGE });
-    expect(DELETED_MESSAGE).toContain('every HintWise app but UpvoteMe, PasteMD and YPai');
+    expect(DELETED_MESSAGE).toContain('every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe');
     expect(toDeleteResult(403, { status: 'reauth' }).status).toBe('reauth');
     expect(toDeleteResult(400, { status: 'error', message: 'Type DELETE' })).toEqual({ status: 'error', message: 'Type DELETE' });
     expect(toDeleteResult(502, null)).toEqual({ status: 'error', message: 'The account service answered 502.' });
@@ -108,7 +108,8 @@ describe('deleteAccountControl', () => {
   it('shows the function\'s own words after a deletion, and says what it does not reach', async () => {
     const onDone = vi.fn();
     const el = deleteAccountControl({ client: client().c, env, fetch: answering(200, { status: 'deleted', message: 'Gone, all of it.' }), onDone });
-    expect(el.querySelector('p')!.textContent).toContain('what every HintWise app but UpvoteMe, PasteMD and YPai keeps for you');
+    // Before deleting, while the advice can still be followed.
+    expect(el.querySelector('p')!.textContent).toContain('It does not reach UpvoteMe, PasteMD, YPai, Chess TD or MeetMe: delete what you made there first.');
     const input = el.querySelector('input')!;
     input.value = CONFIRM_WORD;
     input.dispatchEvent(new Event('input'));

@@ -61,6 +61,13 @@ describe('the list of outside apps', () => {
     }
     expect(forgetUrlOk(at('https://www.hintwise.org/api/forget', 'www'))).toBe(false);
   });
+  it('refuses a label that is not on the sign-in allow-list, even in the right shape', () => {
+    for (const label of ['autocomplete-mes', '-', 'upvoteme', 'chesstd', 'retired-app']) {
+      expect(forgetUrlOk({ label, name: 'x', forgetUrl: `https://${label}.hintwise.org/api/forget` })).toBe(false);
+    }
+    // One on the allow-list from this repository's target.yml files passes the same check.
+    expect(forgetUrlOk({ label: 'share-a-deck', name: 'x', forgetUrl: 'https://share-a-deck.hintwise.org/api/forget' })).toBe(true);
+  });
 });
 
 describe('listNames', () => {
@@ -70,6 +77,8 @@ describe('listNames', () => {
     expect(listNames(n('A'))).toBe('A');
     expect(listNames(n('A', 'B'))).toBe('A and B');
     expect(listNames(n('A', 'B', 'C'))).toBe('A, B and C');
+    expect(listNames(n('A', 'B', 'C'), 'or')).toBe('A, B or C');
+    expect(listNames(n('A'), 'or')).toBe('A');
   });
 });
 

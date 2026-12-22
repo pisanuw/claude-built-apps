@@ -17,8 +17,11 @@
  *   3. Every app that keeps data outside the shared project (OUTSIDE_APPS,
  *      outside-apps.ts) is asked, with this same session token, to forget
  *      the person. Unless every one answers that it is done (or that nothing
- *      was stored), nothing is deleted here and the person is asked to try
- *      again, so the account and an app's data never come apart.
+ *      was stored), nothing more is deleted and the person is told the
+ *      account was not deleted and to try again. So the account is never
+ *      deleted while an outside app may still hold the person's data. An
+ *      app's data may be gone before the account is (it answered late, or
+ *      done beside one that failed); a retry finishes the job.
  *   4. platform.delete_hintwise_data(uid) deletes the user's rows in
  *      platform and every app_% schema (0004_account_deletion.sql) and says
  *      which other schemas on the shared project still refer to the user.
@@ -31,7 +34,7 @@
  *   200 { status: 'data-deleted', message }          HintWise data gone, sign-in kept
  *   401 { status: 'error', message }                 no or expired session
  *   403 { status: 'reauth', message }                sign in again first
- *   503 { status: 'error', message }                 an outside app did not forget; nothing deleted
+ *   503 { status: 'error', message }                 an outside app did not answer done; account not deleted
  *   400/403/405/413/500 { status: 'error', message }
  *
  * The log holds counts and outcomes only: never the user id or address, and
@@ -81,6 +84,15 @@ export function deletedMessage(notReached: readonly KnownApp[]): string {
   );
 }
 
+/**
+ * What the page says before deleting, while the advice can still be
+ * followed (an app keyed to the sign-in cannot be reached once it is gone).
+ * The template's "Delete my account" description carries these words.
+ */
+export function notReachedNote(notReached: readonly KnownApp[]): string {
+  return notReached.length ? `It does not reach ${listNames(notReached, 'or')}: delete what you made there first.` : '';
+}
+
 function dataDeleted(notReached: readonly KnownApp[]): string {
   return `Your data in every HintWise app${notReached.length ? ` but ${listNames(notReached)}` : ''} is deleted`;
 }
@@ -99,12 +111,20 @@ export function signInNotRemovedMessage(notReached: readonly KnownApp[]): string
   return `${dataDeleted(notReached)}, but your sign-in could not be removed. Try again, or email support@hintwise.org.`;
 }
 
-/** When an outside app could not forget the person: nothing is deleted. */
-export function outsideFailedMessage(failed: readonly KnownApp[]): string {
-  return `Your data in ${listNames(failed)} could not be removed just now, so nothing was deleted. Try again in a minute, or email support@hintwise.org.`;
+/**
+ * When an outside app did not answer done: the account stays. Only that is
+ * certain (an app may have removed the data and answered late). `later`
+ * when an app asked to slow down (429): its limit may last the hour.
+ */
+export function outsideFailedMessage(failed: readonly KnownApp[], later = false): string {
+  return (
+    `Your data in ${listNames(failed)} could not be removed just now, so your account was not deleted. ` +
+    `Try again ${later ? 'later' : 'in a minute'}, or email support@hintwise.org.`
+  );
 }
 
 export const DELETED = deletedMessage(NOT_REACHED_APPS);
+export const NOT_REACHED_NOTE = notReachedNote(NOT_REACHED_APPS);
 export const SIGN_IN_KEPT = signInKeptMessage(NOT_REACHED_APPS);
 export const SIGN_IN_NOT_REMOVED = signInNotRemovedMessage(NOT_REACHED_APPS);
 export const REAUTH =
@@ -217,8 +237,9 @@ export async function handleDeleteAccount(req: Request, deps: DeleteDeps): Promi
     const outside = await forgetOutside(deps.fetch, token, { apps: deps.outsideApps, timeoutSignal: deps.timeoutSignal });
     const failed = outside.filter((o) => o.failure !== null);
     if (failed.length) {
-      log(`delete-account: ${failed.length} of ${outside.length} outside app(s) failed (${failed.map((o) => `${o.app.label} ${o.failure}`).join(', ')}), nothing deleted`);
-      return reply(503, { status: 'error', message: outsideFailedMessage(failed.map((o) => o.app)) });
+      log(`delete-account: ${failed.length} of ${outside.length} outside app(s) failed (${failed.map((o) => `${o.app.label} ${o.failure}`).join(', ')}), account not deleted`);
+      const later = failed.some((o) => o.failure === 'HTTP 429');
+      return reply(503, { status: 'error', message: outsideFailedMessage(failed.map((o) => o.app), later) });
     }
     const asked = `${outside.length} outside app(s)`;
 

@@ -3,7 +3,10 @@
  * shared Supabase project (docs/platform.md, "Account deletion"). This file
  * is the one list. delete-account (delete-service.ts) asks every app in
  * OUTSIDE_APPS to forget the person before it deletes anything itself, and
- * deletes nothing unless every one of them answers that it is done.
+ * deletes nothing of its own unless every one of them answers that it is
+ * done. An app's forget cannot be undone: one that removed the data and
+ * answered late, or answered done beside one that failed, has removed it
+ * although the account stays; a retry finishes the job.
  *
  * The forget contract, which an app answers before it is listed here:
  *
@@ -19,10 +22,18 @@
  * fine). Anything else is a failure: another status, a redirect, an answer
  * that is not JSON with a boolean `forgotten`, or no answer within
  * OUTSIDE_TIMEOUT_MS. The token goes nowhere but a
- * https://<label>.hintwise.org address.
+ * https://<label>.hintwise.org address whose label is on the sign-in
+ * allow-list (isAppLabel).
+ *
+ * The token reads and writes the person's rows in every HintWise app until
+ * it expires, so an app never logs, stores or forwards the Authorization
+ * header or the token: it sends it only to the sign-in service to check it.
+ * A listed app's function is reviewed for that before it joins the list.
+ * Take an app out of OUTSIDE_APPS, and redeploy delete-account, before its
+ * site is retired, so its name never gets anyone's token.
  */
 import { readBody } from '../signin/util.ts';
-import { NON_APP_LABELS } from '../signin/validate.ts';
+import { isAppLabel } from '../signin/validate.ts';
 
 export interface OutsideApp {
   /** The app's hintwise.org label. */
@@ -46,10 +57,14 @@ export const OUTSIDE_APPS: readonly OutsideApp[] = [
 ];
 
 /**
- * Apps known to keep a person's data where account deletion does not reach
- * yet, because they have no forget address. The messages name them, so
- * they say no more than is done. An app moves to OUTSIDE_APPS once it
- * answers the contract above.
+ * The rule: every HintWise app (one served at https://<app>.hintwise.org)
+ * that keeps a person's data outside the shared project, under their
+ * HintWise sign-in or their email address, is either in OUTSIDE_APPS or
+ * here. The apps here have no forget address yet, so account deletion does
+ * not reach them, and the messages name them, so they say no more than is
+ * done. An app moves to OUTSIDE_APPS once it answers the contract above.
+ * Data the shared project holds with no key to auth.users counts as
+ * outside it (UpvoteMe).
  */
 export const NOT_REACHED_APPS: readonly KnownApp[] = [
   // pisanuw/upvote: NextAuth users in app_upvoteme, with no key to auth.users.
@@ -58,6 +73,12 @@ export const NOT_REACHED_APPS: readonly KnownApp[] = [
   { label: 'paste-md', name: 'PasteMD' },
   // pisanuw/digitalme: conversations and saved keys in SQLite on its Render server.
   { label: 'ypai', name: 'YPai' },
+  // pisan-labs/chess-tournament-director: its own accounts (Google sign-in on
+  // its Render server, td.hintwise.org; docs/google-oauth.md).
+  { label: 'chesstd', name: 'Chess TD' },
+  // pisanuw/meetme: its own accounts and calendar access (Google sign-in on its
+  // Netlify functions; docs/google-oauth.md).
+  { label: 'meetme', name: 'MeetMe' },
 ];
 
 /** How long one outside app may take to answer: its own token check, its store's writes and a cold start. */
@@ -67,16 +88,20 @@ export const MAX_ANSWER_BYTES = 4096;
 
 const FORGET_URL = /^https:\/\/([a-z0-9-]{1,63})\.hintwise\.org\/[A-Za-z0-9/_-]*$/;
 
-/** True when the app's forget address is https://<its label>.hintwise.org/<plain path>. */
+/**
+ * True when the app's forget address is https://<its label>.hintwise.org/<plain path>
+ * and the label is on the sign-in allow-list, so a mistyped or retired name
+ * that someone else could take never gets a token.
+ */
 export function forgetUrlOk(app: OutsideApp): boolean {
   const m = FORGET_URL.exec(app.forgetUrl);
-  return !!m && m[1] === app.label && !NON_APP_LABELS.includes(app.label);
+  return !!m && m[1] === app.label && isAppLabel(app.label);
 }
 
-/** "A", "A and B", "A, B and C". */
-export function listNames(apps: readonly KnownApp[]): string {
+/** "A", "A and B", "A, B and C" (or "A, B or C"). */
+export function listNames(apps: readonly KnownApp[], word: 'and' | 'or' = 'and'): string {
   const names = apps.map((a) => a.name);
-  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${word} ${names[names.length - 1]}`;
 }
 
 /** Why an app's forget failed; null when it is done. No more than this is ever logged. */

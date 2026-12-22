@@ -532,29 +532,59 @@ app to forget the person (below), and only when all of them are done runs
   Before it deletes anything, the function sends each one, all at once,
   `POST <forgetUrl>` with `Authorization: Bearer <the person's session token>`
   (the same token, already checked as recent) and `{"confirm":"DELETE"}`, with
-  8 seconds to answer and no redirect followed. The app checks the token
-  itself (`GET https://auth.hintwise.org/auth/v1/user` with the public anon
-  key) and answers 200 `{"forgotten": true}` (removed) or `{"forgotten":
-  false}` (nothing was stored). Anything else (another status, a redirect, no
-  boolean `forgotten`, an answer over 4 KB, no answer in time) is a failure:
-  then nothing of the platform's is deleted, and the person gets 503 "Your
-  data in <app> could not be removed just now, so nothing was deleted. Try
-  again in a minute", so the account and an app's data never come apart. An
-  app that answered before another failed has already forgotten the person;
-  it answers "nothing stored" on the retry. The token goes only to a
-  `https://<label>.hintwise.org/<path>` address with the app's own label
-  (checked in code and tested).
-- **Not reached yet** (`NOT_REACHED_APPS`, which the messages name, so they
-  say no more than is done): UpvoteMe (NextAuth users in `app_upvoteme`, with
+  8 seconds to answer and no redirect followed.
+- **The forget contract**, which an app answers before it is listed:
+  - it checks the token itself (`GET https://auth.hintwise.org/auth/v1/user`
+    with the public anon key), removes everything it keeps for that account,
+    and answers 200 `{"forgotten": true}` (removed) or `{"forgotten": false}`
+    (nothing was stored, also on a repeat);
+  - it never logs, stores or forwards the `Authorization` header or the
+    token: it sends it only to the sign-in service to check it. The token
+    reads and writes the person's rows in every HintWise app until it
+    expires, so a listed app's function is reviewed for that before it joins
+    the list;
+  - anything else (another status, a redirect, no boolean `forgotten`, an
+    answer over 4 KB, no answer in time) is a failure.
+- **When an outside app fails**, nothing more is deleted, and the person gets
+  503 "Your data in <app> could not be removed just now, so your account was
+  not deleted. Try again in a minute, or email support@hintwise.org." ("Try
+  again later" when the app answered 429, whose limit may last the hour). So
+  the account is never deleted while an outside app may still hold the
+  person's data. An app's forget cannot be undone, though: an app that
+  removed the data and answered late, or answered done beside one that
+  failed, has already forgotten the person while the account stays, and it
+  answers "nothing stored" on the retry, which finishes the job. Likewise,
+  if every app answered done and `delete_hintwise_data` then fails, the
+  outside data is gone and the account stays until a retry.
+- **Where the token goes:** only to a `https://<label>.hintwise.org/<path>`
+  address with the app's own label, and only when that label is on the
+  sign-in allow-list (`isAppLabel`: the generated app-hosts list or
+  `EXTERNAL_APP_LABELS`), checked in code before any request and tested. Take
+  an app out of `OUTSIDE_APPS`, and redeploy delete-account, before its site
+  is retired, so its name never gets anyone's token.
+- **Not reached yet** (`NOT_REACHED_APPS`). The rule: every HintWise app (one
+  served at `https://<app>.hintwise.org`) that keeps a person's data outside
+  the shared project, under their HintWise sign-in or their email address, is
+  in `OUTSIDE_APPS` or here; data in the project with no key to `auth.users`
+  counts as outside. Today: UpvoteMe (NextAuth users in `app_upvoteme`, with
   no key to `auth.users`), PasteMD (users and posts in Netlify Blobs, keyed by
-  email address) and YPai (conversations and saved keys in SQLite on its
-  Render server). Each moves to `OUTSIDE_APPS` once it answers the forget
-  contract at its hintwise.org address; then delete-account is redeployed.
-  The success message reads "Your account is deleted, and so is your data in
-  every HintWise app but UpvoteMe, PasteMD and YPai. If you used any of them,
-  delete what you made there, or email support@hintwise.org." The function
-  sends it with `deleted`, and the template shows the function's words (its
-  own `DELETED_MESSAGE` is the same text, kept equal by a platform test).
+  email address), YPai (conversations and saved keys in SQLite on its Render
+  server), Chess TD (its own accounts, Google sign-in on its Render server,
+  `td.hintwise.org`) and MeetMe (its own accounts and calendar access, Google
+  sign-in on its Netlify functions; both from docs/google-oauth.md). Each
+  moves to `OUTSIDE_APPS` once it answers the forget contract at its
+  hintwise.org address; then delete-account is redeployed. The messages name
+  them, so they say no more than is done:
+  - before deleting, the template's "Delete my account" description says "It
+    does not reach UpvoteMe, PasteMD, YPai, Chess TD or MeetMe: delete what
+    you made there first." (while that can still be done: an app keyed to the
+    sign-in cannot be reached once it is gone);
+  - after, the success message reads "Your account is deleted, and so is your
+    data in every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and
+    MeetMe. If you used any of them, delete what you made there, or email
+    support@hintwise.org." The function sends it with `deleted`, and the
+    template shows the function's words (its own `DELETED_MESSAGE` and the
+    description are the same text, kept equal by a platform test).
 - The log holds counts and outcomes only (an error logs its SQLSTATE code; an
   outside app that failed logs its label and the kind of failure). It never
   says whether an outside app held anything for the person.
