@@ -44,6 +44,8 @@ function deckRef(kind: string, id: string | undefined): DeckRef | null {
 export function parseRoute(hash: string): Route {
   let path = hash.startsWith('#') ? hash.slice(1) : hash;
   if (path === '' || path === '/') return { name: 'home' };
+  // The sign-in service's answer in the fragment (`#error=access_denied&...`): home, not "not here" (TR-sad-5).
+  if (/^[A-Za-z_]+=/.test(path)) return { name: 'home' };
   if (!path.startsWith('/')) return { name: 'notFound' };
   path = path.slice(1);
   if (path.endsWith('/')) path = path.slice(0, -1);

@@ -59,6 +59,14 @@ describe('AC-6 the router', () => {
     for (const h of unknown) expect(parseRoute(h), h).toEqual({ name: 'notFound' });
   });
 
+  it('reads the sign-in service’s answer in the fragment as home, not as "not here" (TR-sad-5)', () => {
+    for (const h of ['#error=access_denied&error_code=403&error_description=Denied', 'error=x', '#access_token=a&type=b', '#error_description=x']) {
+      expect(parseRoute(h), h).toEqual({ name: 'home' });
+    }
+    // The nearest forms that are not such an answer stay "not here".
+    for (const h of ['#starter', '#=x', '#/error=x', '#1error=x']) expect(parseRoute(h), h).toEqual({ name: 'notFound' });
+  });
+
   it('milestone 1 draws home, a starter deck and its phone round, and "not here" for the rest', () => {
     expect(BUILT).toEqual({ names: ['home', 'deck', 'mode', 'notFound'], kinds: ['starter'], modes: ['phone'] });
     expect(builtRoute(parseRoute('#/starter/animals/phone')).name).toBe('mode');

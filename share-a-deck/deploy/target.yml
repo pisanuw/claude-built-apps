@@ -10,6 +10,12 @@
 # report_deck and count_play in this schema); the service-role key never appears here. No serverless functions.
 # package-lock.json is force-added (the root .gitignore excludes lockfiles) because `npm ci` needs it.
 #
+# Milestone 2 (2026-12-21): a page release, no migration (0001 already holds every function). Tilt (the permission
+# asked inside "Turn on tilt", the word turned upright, "Buttons only" by default), the round's options (time,
+# countdown, passes, pass cost, text size, word direction, sensitivity), sound from the oscillator, vibration, the
+# wake lock, the live-region announcements, four card themes, reduced motion, and 1 to 6 teams that take turns and
+# keep score; a failed Google sign-in now opens home. This edit is what makes the Deploy workflow ship it.
+#
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so a milestone's release edits it.
 
 provider: netlify

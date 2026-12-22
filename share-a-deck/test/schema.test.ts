@@ -741,9 +741,11 @@ describe('AC-17 the admin functions', () => {
     await d.rpc(ADMIN, 'admin_hide_deck', [s.id]);
     const r = await d.rpc<{ ok: boolean; deck: Record<string, unknown>; reports: Record<string, unknown>[] }>(ADMIN, 'admin_deck', [s.id]);
     expect(r.deck).toMatchObject({ id: s.id, title: 'Look', cards: cards(5), status: 'hidden', hidden_reason: 'admin', shared: true });
-    expect(r.reports.map((x) => [x.reason, x.note])).toEqual([
-      ['personal_info', 'has a name'],
+    // Ordered by time, then by the random id: two reports in the same millisecond may come either way (a flake seen
+    // once on day 2, D-37), so the pair is compared without its order.
+    expect(r.reports.map((x) => [x.reason, x.note]).sort()).toEqual([
       ['other', null],
+      ['personal_info', 'has a name'],
     ]);
     expect(r.reports[0].created_at).toEqual(expect.any(String));
     expect(await d.rpc(ADMIN, 'admin_deck', [uid(0xdead)])).toEqual({ ok: false, code: 'not_found' });

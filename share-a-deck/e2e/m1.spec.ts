@@ -46,7 +46,7 @@ test.describe('AC-5 a round on a phone', () => {
     }
     expect(ANIMALS).toContain((await word(page).textContent())!.trim());
     await page.clock.runFor(60_000);
-    await expect(page.getByText('Time is up')).toBeVisible();
+    await expect(page.getByText('Time is up', { exact: true })).toBeVisible();
     await expect(page.getByText('Correct: 2', { exact: true })).toBeVisible();
     await expect(page.getByText('Passed: 1', { exact: true })).toBeVisible();
     await expect(page.getByRole('list', { name: 'Correct words' }).getByRole('listitem')).toHaveText(shown.slice(0, 2));
@@ -67,12 +67,12 @@ test.describe('AC-5 a round on a phone', () => {
     await expect(page.getByRole('button', { name: 'Correct', exact: true })).toBeFocused();
     await page.keyboard.down('Enter');
     await page.clock.runFor(300);
-    await expect(page.getByText('Time is up')).toBeVisible();
+    await expect(page.getByText('Time is up', { exact: true })).toBeVisible();
     // Held: the browser repeats the keydown; each repeat lands on the result line.
     for (let i = 0; i < 5; i++) await page.keyboard.down('Enter');
     await page.keyboard.up('Enter');
     await page.keyboard.press('Enter');
-    await expect(page.getByText('Time is up')).toBeVisible();
+    await expect(page.getByText('Time is up', { exact: true })).toBeVisible();
     await expect(page.locator('.countdown')).toHaveCount(0);
     // Tab to "Play again" and press Enter: that starts the next round.
     await page.keyboard.press('Tab');
@@ -102,16 +102,16 @@ test.describe('AC-4 the pause', () => {
     await page.clock.runFor(3000 + 10_000);
     await expect(page.locator('.time')).toHaveText('Time left: 50');
     await hide(page, true);
-    await expect(page.getByText('Paused')).toBeVisible();
+    await expect(page.locator('p.paused')).toBeVisible();
     await page.clock.runFor(30_000);
     await hide(page, false);
-    await expect(page.getByText('Paused')).toBeVisible();
+    await expect(page.locator('p.paused')).toBeVisible();
     await page.getByRole('button', { name: 'Resume' }).click();
     await expect(page.locator('.time')).toHaveText('Time left: 50');
     await page.clock.runFor(50_000);
-    await expect(page.getByText('Time is up')).toHaveCount(1);
+    await expect(page.getByText('Time is up', { exact: true })).toHaveCount(1);
     await page.clock.runFor(5_000);
-    await expect(page.getByText('Time is up')).toHaveCount(1);
+    await expect(page.getByText('Time is up', { exact: true })).toHaveCount(1);
   });
 });
 
@@ -282,7 +282,7 @@ test.describe('AC-20 no other host', () => {
     await page.getByRole('button', { name: 'Correct', exact: true }).click();
     await page.getByRole('button', { name: 'Pass', exact: true }).click();
     await page.clock.runFor(60_000);
-    await expect(page.getByText('Time is up')).toBeVisible();
+    await expect(page.getByText('Time is up', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Sign in with Google' }).click();
     await page.getByRole('button', { name: 'Email code' }).click();
     const own = new URL(baseURL!).origin;
