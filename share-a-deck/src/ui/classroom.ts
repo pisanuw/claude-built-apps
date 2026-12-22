@@ -107,6 +107,24 @@ const MIN_WORD_PX = 24;
 /** AC-39's least height for a word of 12 characters or fewer at 1280 x 720. */
 const SHORT_WORD_PX = 96;
 
+/** A card of this many characters or fewer is a short word (AC-39's 96 px). */
+const SHORT_CARD = 12;
+
+/**
+ * The sizes a classroom word tries, largest first: steps of 5 % from its CSS size, down to 24 px, or for a short word
+ * (12 characters or fewer) down to AC-39's 96 px, with 96 among them. A short word that fits no step whole (twelve
+ * wide capitals in a wide font) then breaks onto a second line at the largest step that fits (`fitText`), so it never
+ * goes below 96 px.
+ */
+export function wordSteps(base: number, short: boolean): number[] {
+  const floor = short && base > SHORT_WORD_PX ? SHORT_WORD_PX : MIN_WORD_PX;
+  if (!(base > floor)) return [];
+  const steps: number[] = [];
+  for (let px = base; px > floor; px *= 0.95) steps.push(Math.floor(px));
+  steps.push(floor);
+  return [...new Set(steps)];
+}
+
 /** True for a field that takes typing: the keys do nothing there (AC-40). */
 function isTextField(t: EventTarget | null): boolean {
   const e = t as HTMLElement | null;
@@ -329,7 +347,7 @@ export function classroomScreen(deck: PlayDeck, deps: ClassroomDeps): Screen {
     const i = currentIndex(round);
     const card = i === null ? null : deck.cards[i];
     stage.word.textContent = card ? card.t : '';
-    stage.word.classList.toggle('long', !!card && Array.from(card.t).length > 12);
+    stage.word.classList.toggle('long', !!card && Array.from(card.t).length > SHORT_CARD);
     const hint = clueOn && card?.h ? card.h : '';
     stage.hint.textContent = hint;
     stage.hint.hidden = blank || !hint;
@@ -347,13 +365,7 @@ export function classroomScreen(deck: PlayDeck, deps: ClassroomDeps): Screen {
     const { word, box } = stage;
     word.style.fontSize = '';
     const base = parseFloat(deps.doc.defaultView?.getComputedStyle(word).fontSize ?? '');
-    if (!(base > MIN_WORD_PX)) return;
-    const steps: number[] = [];
-    // Steps of 5 %, with AC-39's 96 px among them, so a 12-letter word of wide capitals keeps 96 px at 1280 x 720.
-    for (let px = base; px > MIN_WORD_PX; px *= 0.95) steps.push(Math.floor(px));
-    steps.push(MIN_WORD_PX);
-    if (base > SHORT_WORD_PX) steps.push(SHORT_WORD_PX);
-    steps.sort((a, b) => b - a);
+    const steps = wordSteps(base, Array.from(word.textContent ?? '').length <= SHORT_CARD);
     const over = deps.overflows ?? ((w: HTMLElement) => w.scrollWidth > w.clientWidth || box.scrollHeight > box.clientHeight);
     fitText([word], steps, 'px', over);
   }

@@ -13,7 +13,7 @@ import { SETTINGS_KEY } from '../src/core/settings';
 import { STARTERS } from '../src/core/starters';
 import type { AudioContextCtor } from '../src/lib/sound';
 import { mountApp, type App, type AppDeps } from '../src/ui/app';
-import { browserFullscreen, KEYS, STAGE_CLASS } from '../src/ui/classroom';
+import { browserFullscreen, KEYS, STAGE_CLASS, wordSteps } from '../src/ui/classroom';
 import { PRINT_ROUTE_CLASS } from '../src/ui/print';
 
 const HTML = fs.readFileSync('index.html', 'utf8');
@@ -736,6 +736,21 @@ describe('the classroom screen', () => {
     key('b', {}, document.body);
     run(10_000);
     expect(counts()).toBe('Correct: 1Passed: 3');
+  });
+
+  it('AC-39: a short word tries sizes down to 96 px and no lower; a long one down to 24 px', () => {
+    const short = wordSteps(140.8, true);
+    expect(short[0]).toBe(140);
+    expect(short.at(-1)).toBe(96);
+    expect(short.every((v, i) => i === 0 || v < short[i - 1])).toBe(true);
+    expect(short.every((v) => v >= 96)).toBe(true);
+    const long = wordSteps(70, false);
+    expect(long[0]).toBe(70);
+    expect(long.at(-1)).toBe(24);
+    // Where the CSS size is already under 96 (a small window), the floor is 24 px for any word.
+    expect(wordSteps(60, true).at(-1)).toBe(24);
+    expect(wordSteps(20, true)).toEqual([]);
+    expect(wordSteps(Number.NaN, false)).toEqual([]);
   });
 
   it('AC-41: with the setting off nothing moves by itself', () => {

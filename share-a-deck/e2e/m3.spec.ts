@@ -130,13 +130,23 @@ test.describe('AC-39 the classroom screen fits the viewport', () => {
   test('at 1280 x 720 a word of 12 characters or fewer is at least 96 px high; an Arabic word is drawn right to left', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await draft(page, deck);
-    for (const word of ['Thunderstorm', 'WWWWWWWWWWWW', 'Cat']) {
-      await showWord(page, word, false);
-      const m = await measure(page);
-      expect(m.wordFont, word).toBeGreaterThanOrEqual(96);
-      expect(m.word!.height, word).toBeGreaterThanOrEqual(96);
-      expect(m.wordFits, word).toBe(true);
-      expect(m.sh).toBeLessThanOrEqual(m.vh);
+    // In the page's own font and in two wider ones (a CI runner's system font differs from this session's).
+    for (const font of ['', 'DejaVu Sans', 'Liberation Sans']) {
+      for (const word of ['Thunderstorm', 'WWWWWWWWWWWW', 'Cat']) {
+        await showWord(page, word, false);
+        if (font) {
+          await page.addStyleTag({ content: `.stage-word { font-family: '${font}', sans-serif !important; }` });
+          // A change of size fits the word again, now in this font.
+          await page.setViewportSize({ width: 1280, height: 719 });
+          await page.setViewportSize({ width: 1280, height: 720 });
+          await expect(page.locator('.stage-word')).toHaveText(word);
+        }
+        const m = await measure(page);
+        expect(m.wordFont, `${word} ${font}`).toBeGreaterThanOrEqual(96);
+        expect(m.word!.height, `${word} ${font}`).toBeGreaterThanOrEqual(96);
+        expect(m.wordFits, `${word} ${font}`).toBe(true);
+        expect(m.sh).toBeLessThanOrEqual(m.vh);
+      }
     }
     await showWord(page, ARABIC, true);
     const m = await measure(page);
