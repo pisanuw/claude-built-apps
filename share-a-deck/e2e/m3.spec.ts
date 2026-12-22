@@ -652,19 +652,38 @@ test.describe('milestone 3 round 1 fixes', () => {
     expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
   });
 
-  test('R3.1-4: a word list over one sheet keeps a 10 mm margin on every sheet (the named list pages)', async ({ page }) => {
+  test('R3.1-4, R3.2-1: a word list prints on named pages with a 10 mm margin, at the width of their content area', async ({ page }) => {
     await draft(page, { title: 'Two hundred', cards: Array.from({ length: 200 }, (_, i) => ({ t: `Card number ${i + 1}` })) });
     await open(page, '#/draft/print');
+    // The page rules themselves: the list's pages have a 10 mm margin and the paper's size; the cards' have none.
+    const rules = await page.evaluate(() => {
+      const out: Record<string, { margin: string; size: string }> = {};
+      for (const sheet of [...document.styleSheets]) {
+        for (const r of [...sheet.cssRules]) {
+          if (r instanceof CSSPageRule && r.selectorText) out[r.selectorText] = { margin: r.style.getPropertyValue('margin'), size: r.style.getPropertyValue('size') };
+        }
+      }
+      return out;
+    });
+    expect(rules).toEqual({
+      'sad-a4': { margin: '0px', size: 'a4' },
+      'sad-letter': { margin: '0px', size: 'letter' },
+      'sad-a4-list': { margin: '10mm', size: 'a4' },
+      'sad-letter-list': { margin: '10mm', size: 'letter' },
+    });
     await page.getByLabel('Format').selectOption('list');
-    for (const [paper, name] of [
-      ['a4', 'sad-a4-list'],
-      ['letter', 'sad-letter-list'],
-    ]) {
+    const mm = 96 / 25.4;
+    for (const [paper, name, widthMm] of [
+      ['a4', 'sad-a4-list', 210],
+      ['letter', 'sad-letter-list', 215.9],
+    ] as const) {
       await page.emulateMedia({ media: 'screen' });
       await page.getByLabel('Paper').selectOption(paper);
       await page.emulateMedia({ media: 'print' });
-      const list = await page.locator('.sheet-list').evaluate((e) => ({ page: getComputedStyle(e).getPropertyValue('page'), padding: getComputedStyle(e).paddingTop }));
-      expect(list, paper).toEqual({ page: name, padding: '0px' });
+      const list = await page.locator('.sheet-list').evaluate((e) => ({ page: getComputedStyle(e).getPropertyValue('page'), padding: getComputedStyle(e).paddingTop, width: e.getBoundingClientRect().width }));
+      expect({ page: list.page, padding: list.padding }, paper).toEqual({ page: name, padding: '0px' });
+      // The page's content area is the paper less 10 mm a side: a wider list would be shrunk to fit, or cut (R3.2-1).
+      expect(Math.abs(list.width - (widthMm - 20) * mm), `${paper}: ${list.width} px`).toBeLessThan(1);
       const pdf = pdfInfo(await page.pdf({ preferCSSPageSize: true }));
       expect(pdf.pages, paper).toBeGreaterThan(1);
       expect(Math.round(pdf.width)).toBe(paper === 'a4' ? 595 : 612);
@@ -699,14 +718,26 @@ test.describe('milestone 3 round 1 fixes', () => {
     }
   });
 
-  test('R3.1-7: F5 during a classroom round does not reload the page; the game and its score stay', async ({ page }) => {
+  test('R3.1-7, R3.2-2: F5 during a classroom round is cancelled, so the browser does not reload; before the round it is not', async ({ page }) => {
+    // Headless Chromium does not reload on a synthesized F5 (R3.2-2), so the step reads what the page did with the
+    // key: a listener on the window, after the page's own, records whether F5's default was cancelled.
+    await page.addInitScript(() => {
+      const w = window as unknown as { __f5: boolean[] };
+      w.__f5 = [];
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'F5') w.__f5.push(e.defaultPrevented);
+      });
+    });
     await open(page, '#/starter/animals/screen');
-    await page.evaluate(() => ((window as unknown as { __loaded: boolean }).__loaded = true));
+    const f5 = () => page.evaluate(() => (window as unknown as { __f5: boolean[] }).__f5);
+    await page.keyboard.press('F5');
+    expect(await f5()).toEqual([false]);
     await page.getByRole('button', { name: 'Start round' }).click();
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('F5');
+    await page.keyboard.press('Control+F5');
+    expect(await f5()).toEqual([false, true, false]);
     await page.keyboard.press('ArrowRight');
     await expect(page.locator('.stage-score')).toHaveText('Correct: 2Passed: 0');
-    expect(await page.evaluate(() => (window as unknown as { __loaded?: boolean }).__loaded)).toBe(true);
   });
 });
