@@ -32,7 +32,7 @@ describe('deleteAccount', () => {
   it('posts the confirm word with the session token and signs out locally when deleted', async () => {
     const { c, signOut } = client();
     const f = answering(200, { status: 'deleted' });
-    expect(await deleteAccount(CONFIRM_WORD, { client: c, env, fetch: f })).toEqual({ status: 'deleted' });
+    expect(await deleteAccount(CONFIRM_WORD, { client: c, env, fetch: f })).toEqual({ status: 'deleted', message: DELETED_MESSAGE });
     const [url, init] = (f as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://auth.hintwise.org/functions/v1/delete-account');
     expect(init.headers).toMatchObject({ authorization: 'Bearer jwt', apikey: 'anon' });
@@ -65,6 +65,10 @@ describe('deleteAccount', () => {
 describe('toDeleteResult and deleteAccountUrl', () => {
   it('fills in messages and rejects odd answers', () => {
     expect(toDeleteResult(200, { status: 'data-deleted' })).toEqual({ status: 'data-deleted', message: DELETED_MESSAGE });
+    // The function's own words win, so they can change without a new copy of this file.
+    expect(toDeleteResult(200, { status: 'deleted', message: 'Gone, all of it.' })).toEqual({ status: 'deleted', message: 'Gone, all of it.' });
+    expect(toDeleteResult(200, { status: 'deleted', message: 7 })).toEqual({ status: 'deleted', message: DELETED_MESSAGE });
+    expect(DELETED_MESSAGE).toContain('every HintWise app but UpvoteMe, PasteMD and YPai');
     expect(toDeleteResult(403, { status: 'reauth' }).status).toBe('reauth');
     expect(toDeleteResult(400, { status: 'error', message: 'Type DELETE' })).toEqual({ status: 'error', message: 'Type DELETE' });
     expect(toDeleteResult(502, null)).toEqual({ status: 'error', message: 'The account service answered 502.' });
@@ -99,6 +103,20 @@ describe('deleteAccountControl', () => {
     expect(onDone).toHaveBeenCalledWith(DELETED_MESSAGE);
     expect(el.querySelector('[role="status"]')!.textContent).toBe(DELETED_MESSAGE);
     expect(go.disabled).toBe(true);
+  });
+
+  it('shows the function\'s own words after a deletion, and says what it does not reach', async () => {
+    const onDone = vi.fn();
+    const el = deleteAccountControl({ client: client().c, env, fetch: answering(200, { status: 'deleted', message: 'Gone, all of it.' }), onDone });
+    expect(el.querySelector('p')!.textContent).toContain('what every HintWise app but UpvoteMe, PasteMD and YPai keeps for you');
+    const input = el.querySelector('input')!;
+    input.value = CONFIRM_WORD;
+    input.dispatchEvent(new Event('input'));
+    el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flush();
+    await flush();
+    expect(onDone).toHaveBeenCalledWith('Gone, all of it.');
+    expect(el.querySelector('[role="status"]')!.textContent).toBe('Gone, all of it.');
   });
 
   it('shows the reason and lets the visitor try again after reauth', async () => {

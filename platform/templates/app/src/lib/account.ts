@@ -1,9 +1,11 @@
 /**
  * "Delete my account" for a signed-in visitor (docs/platform.md, "Account
- * deletion"). The platform's delete-account function deletes the visitor's
- * data in every HintWise app, then their sign-in, unless another app on the
+ * deletion"). The platform's delete-account function asks the apps that keep
+ * data outside the shared project to forget the visitor, then deletes their
+ * data in every app on it, then their sign-in, unless another app on the
  * shared sign-in service still uses it. It needs a sign-in from the last 15
- * minutes and the word DELETE typed out.
+ * minutes and the word DELETE typed out. A few apps it does not reach yet
+ * (UpvoteMe, PasteMD, YPai); the messages name them.
  *
  * Each app keeps a copy in src/lib/, the same as platform/templates/app's.
  * The sign-in controls (auth.ts, mountSignIn) show deleteAccountControl in
@@ -18,12 +20,14 @@ export type AccountClient = Pick<SupabaseClient, 'auth'>;
 export const CONFIRM_WORD = 'DELETE';
 
 export type DeleteResult =
-  | { status: 'deleted' }
+  | { status: 'deleted'; message: string }
   | { status: 'data-deleted'; message: string }
   | { status: 'reauth'; message: string }
   | { status: 'error'; message: string };
 
-export const DELETED_MESSAGE = 'Your account and your data in every HintWise app are deleted.';
+/** The function's own words for a deletion, the same as its DELETED (platform/src/account/delete-service.ts); used when it sends none. */
+export const DELETED_MESSAGE =
+  'Your account is deleted, and so is your data in every HintWise app but UpvoteMe, PasteMD and YPai. If you used any of them, delete what you made there, or email support@hintwise.org.';
 /** Shown on the signed-out panel after "Sign in again". */
 export const SIGN_IN_AGAIN = 'Sign in again, then open "Delete my account" within 15 minutes.';
 
@@ -37,7 +41,7 @@ export function deleteAccountUrl(env: Record<string, unknown> = import.meta.env)
 export function toDeleteResult(httpStatus: number, data: unknown): DeleteResult {
   const d = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
   const message = typeof d.message === 'string' && d.message ? d.message : '';
-  if (d.status === 'deleted') return { status: 'deleted' };
+  if (d.status === 'deleted') return { status: 'deleted', message: message || DELETED_MESSAGE };
   if (d.status === 'data-deleted') return { status: 'data-deleted', message: message || DELETED_MESSAGE };
   if (d.status === 'reauth') return { status: 'reauth', message: message || 'Sign in again, then delete your account.' };
   return { status: 'error', message: message || `The account service answered ${httpStatus}.` };
@@ -100,7 +104,7 @@ export function deleteAccountControl(opts: DeleteOptions & { onDone?: (message: 
   summary.textContent = 'Delete my account';
   const what = document.createElement('p');
   what.textContent =
-    'This deletes your sign-in and what every HintWise app keeps for you. It cannot be undone. ' +
+    'This deletes your sign-in and what every HintWise app but UpvoteMe, PasteMD and YPai keeps for you. It cannot be undone. ' +
     'If you signed in more than 15 minutes ago, you will be asked to sign in again first.';
   const form = document.createElement('form');
   const label = document.createElement('label');
@@ -131,9 +135,8 @@ export function deleteAccountControl(opts: DeleteOptions & { onDone?: (message: 
     go.disabled = true;
     status.textContent = 'Deleting...';
     void deleteAccount(CONFIRM_WORD, opts).then((r) => {
-      if (r.status === 'deleted') opts.onDone?.(DELETED_MESSAGE);
-      else if (r.status === 'data-deleted') opts.onDone?.(r.message);
-      status.textContent = r.status === 'deleted' ? DELETED_MESSAGE : r.message;
+      if (r.status === 'deleted' || r.status === 'data-deleted') opts.onDone?.(r.message);
+      status.textContent = r.message;
       go.disabled = r.status === 'deleted' || r.status === 'data-deleted';
       if (r.status === 'reauth' && !again.isConnected) box.append(again);
     });

@@ -4,15 +4,22 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   CONFIRM_WORD,
+  DELETED,
   MAX_BODY_BYTES,
   REAUTH,
   RECENT_SIGN_IN_MS,
   SIGN_IN_KEPT,
+  SIGN_IN_NOT_REMOVED,
+  deletedMessage,
   handleDeleteAccount,
+  outsideFailedMessage,
   sessionSignInAt,
+  signInKeptMessage,
+  signInNotRemovedMessage,
   signedInRecently,
   type DeleteDeps,
 } from '../src/account/delete-service.ts';
+import { NOT_REACHED_APPS, OUTSIDE_APPS, OUTSIDE_TIMEOUT_MS, type OutsideApp } from '../src/account/outside-apps.ts';
 
 const URL_ = 'https://auth.hintwise.org';
 const KEY = 'service-key';
@@ -27,7 +34,12 @@ function jwt(amr: unknown, raw = false): string {
 }
 const FRESH = jwt([{ method: 'password', timestamp: 1 }, { method: 'otp', timestamp: Math.floor((NOW - 60_000) / 1000) }]);
 
-interface Call { url: string; method: string; headers: Record<string, string>; body?: string }
+const FORGET = OUTSIDE_APPS[0].forgetUrl;
+
+interface Call { url: string; method: string; headers: Record<string, string>; body?: string; redirect?: RequestRedirect; signal?: AbortSignal | null }
+
+/** How an outside app answers: a status, a JSON body (200), raw text (200), or a way to fail. */
+type Outside = number | Record<string, unknown> | { raw: string } | 'throw' | 'hang';
 
 function fakeFetch(opts: {
   user?: number | Record<string, unknown>;
@@ -35,13 +47,39 @@ function fakeFetch(opts: {
   admin?: number;
   rpcError?: Record<string, unknown>;
   throwOn?: 'user' | 'rpc' | 'admin';
+  /** Per forget URL; the default is { forgotten: true, onBoard: true }. */
+  outside?: Record<string, Outside>;
+  /** Resolves when an outside app's request is waiting ('hang'). */
+  onHang?: () => void;
 } = {}) {
   const calls: Call[] = [];
   const f = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = String(input);
     const method = init.method ?? 'GET';
-    calls.push({ url, method, headers: Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>)), body: init.body as string | undefined });
+    calls.push({
+      url,
+      method,
+      headers: Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>)),
+      body: init.body as string | undefined,
+      redirect: init.redirect,
+      signal: init.signal,
+    });
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+    if (url.endsWith('.hintwise.org/api/forget') || url.includes('/forget')) {
+      const o = opts.outside?.[url] ?? { forgotten: true, onBoard: true };
+      const signal = init.signal;
+      if (signal?.aborted) throw signal.reason;
+      if (o === 'throw') throw new TypeError('fetch failed');
+      if (o === 'hang') {
+        return new Promise<Response>((_, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason));
+          opts.onHang?.();
+        });
+      }
+      if (typeof o === 'number') return json(o, { error: 'x', message: 'no' });
+      if ('raw' in o && typeof o.raw === 'string') return new Response(o.raw, { status: 200 });
+      return json(200, o);
+    }
     if (url.endsWith('/auth/v1/user')) {
       if (opts.throwOn === 'user') throw new Error('network');
       const u = opts.user ?? { id: UID };
@@ -62,9 +100,11 @@ function fakeFetch(opts: {
   return { f, calls };
 }
 
-function deps(f: typeof fetch, logs: string[] = [], env = { SUPABASE_URL: URL_, SUPABASE_SERVICE_ROLE_KEY: KEY }): DeleteDeps {
-  return { env, fetch: f, now: () => NOW, log: (l) => logs.push(l) };
+function deps(f: typeof fetch, logs: string[] = [], env = { SUPABASE_URL: URL_, SUPABASE_SERVICE_ROLE_KEY: KEY }, more: Partial<DeleteDeps> = {}): DeleteDeps {
+  return { env, fetch: f, now: () => NOW, log: (l) => logs.push(l), ...more };
 }
+
+const timedOut = () => new DOMException('The operation timed out.', 'TimeoutError');
 
 function req(body: unknown = { confirm: CONFIRM_WORD }, opts: { origin?: string | null; token?: string | null; method?: string; raw?: string } = {}) {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
@@ -83,21 +123,137 @@ async function answer(res: Response) {
 }
 
 describe('delete-account', () => {
-  it('deletes the HintWise data, then the sign-in, and logs counts only', async () => {
+  it('asks the outside apps first, then deletes the HintWise data and the sign-in, and logs counts only', async () => {
     const { f, calls } = fakeFetch();
     const logs: string[] = [];
     const a = await answer(await handleDeleteAccount(req(), deps(f, logs)));
-    expect(a).toEqual({ status: 200, body: { status: 'deleted' }, cors: APP });
+    expect(a).toEqual({ status: 200, body: { status: 'deleted', message: DELETED }, cors: APP });
     expect(calls.map((c) => `${c.method} ${c.url.replace(URL_, '')}`)).toEqual([
       'GET /auth/v1/user',
+      `POST ${FORGET}`,
       'POST /rest/v1/rpc/delete_hintwise_data',
       `DELETE /auth/v1/admin/users/${UID}`,
     ]);
     expect(calls[0].headers.authorization).toBe(`Bearer ${FRESH}`);
-    expect(JSON.parse(calls[1].body!)).toEqual({ p_uid: UID });
-    expect(calls[2].headers.authorization).toBe(`Bearer ${KEY}`);
-    expect(logs).toEqual(['delete-account: deleted (3 rows and the sign-in)']);
+    // The outside app gets the same session token, and nothing else of the platform's.
+    expect(calls[1].headers).toEqual({ authorization: `Bearer ${FRESH}`, 'content-type': 'application/json', accept: 'application/json' });
+    expect(JSON.parse(calls[1].body!)).toEqual({ confirm: 'DELETE' });
+    expect(calls[1].redirect).toBe('error');
+    expect(calls[1].signal).toBeInstanceOf(AbortSignal);
+    expect(JSON.parse(calls[2].body!)).toEqual({ p_uid: UID });
+    expect(calls[3].headers.authorization).toBe(`Bearer ${KEY}`);
+    expect(logs).toEqual(['delete-account: deleted (3 rows, 1 outside app(s) and the sign-in)']);
     expect(logs.join(' ')).not.toContain(UID);
+    expect(logs.join(' ')).not.toContain(FRESH);
+  });
+
+  it('goes ahead when an outside app answers that nothing was stored, and logs the same either way', async () => {
+    const held: string[] = [];
+    await handleDeleteAccount(req(), deps(fakeFetch({ outside: { [FORGET]: { forgotten: true, onBoard: true } } }).f, held));
+    const none: string[] = [];
+    const { f, calls } = fakeFetch({ outside: { [FORGET]: { forgotten: false, onBoard: false } } });
+    const a = await answer(await handleDeleteAccount(req(), deps(f, none)));
+    expect(a.body).toEqual({ status: 'deleted', message: DELETED });
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(true);
+    // Whether the app held anything is the person's business: the log does not say.
+    expect(none).toEqual(held);
+  });
+
+  it('deletes nothing when an outside app fails, and says which app to try again for', async () => {
+    for (const [outside, failure] of [
+      [503, 'HTTP 503'],
+      [401, 'HTTP 401'],
+      [404, 'HTTP 404'],
+      [302, 'HTTP 302'],
+      ['throw', 'network'],
+      [{ raw: '<!doctype html><p>Page not found</p>' }, 'bad-answer'],
+      [{ ok: true }, 'bad-answer'],
+      [{ forgotten: 'yes' }, 'bad-answer'],
+      [{ raw: '' }, 'bad-answer'],
+      [{ raw: 'null' }, 'bad-answer'],
+    ] as [Outside, string][]) {
+      const { f, calls } = fakeFetch({ outside: { [FORGET]: outside } });
+      const logs: string[] = [];
+      const a = await answer(await handleDeleteAccount(req(), deps(f, logs)));
+      expect(a).toEqual({ status: 503, body: { status: 'error', message: outsideFailedMessage([OUTSIDE_APPS[0]]) }, cors: APP });
+      expect(calls.map((c) => c.url.replace(URL_, ''))).toEqual(['/auth/v1/user', FORGET]);
+      expect(logs).toEqual([`delete-account: 1 of 1 outside app(s) failed (autocomplete-mess ${failure}), nothing deleted`]);
+    }
+    expect(outsideFailedMessage([OUTSIDE_APPS[0]])).toBe(
+      'Your data in Autocomplete Mess could not be removed just now, so nothing was deleted. Try again in a minute, or email support@hintwise.org.',
+    );
+  });
+
+  it('deletes nothing when an outside app does not answer in time', async () => {
+    const ctrl = new AbortController();
+    let waiting!: () => void;
+    const hung = new Promise<void>((r) => (waiting = r));
+    const { f, calls } = fakeFetch({ outside: { [FORGET]: 'hang' }, onHang: () => waiting() });
+    const logs: string[] = [];
+    const asked: number[] = [];
+    const pending = handleDeleteAccount(req(), deps(f, logs, undefined, { timeoutSignal: (ms) => (asked.push(ms), ctrl.signal) }));
+    await hung;
+    ctrl.abort(timedOut());
+    const a = await answer(await pending);
+    expect(asked).toEqual([OUTSIDE_TIMEOUT_MS]);
+    expect(a).toMatchObject({ status: 503, body: { status: 'error', message: outsideFailedMessage([OUTSIDE_APPS[0]]) } });
+    expect(calls.some((c) => c.url.includes('delete_hintwise_data') || c.method === 'DELETE')).toBe(false);
+    expect(logs).toEqual(['delete-account: 1 of 1 outside app(s) failed (autocomplete-mess timeout), nothing deleted']);
+    // A signal that is already over, as a timeout firing before the request goes out.
+    const late: string[] = [];
+    const r = await answer(await handleDeleteAccount(req(), deps(fakeFetch().f, late, undefined, { timeoutSignal: () => AbortSignal.abort(timedOut()) })));
+    expect(r.status).toBe(503);
+    expect(late[0]).toContain('(autocomplete-mess timeout)');
+  });
+
+  it('asks every outside app at once, and names only those that failed', async () => {
+    const apps: OutsideApp[] = [OUTSIDE_APPS[0], { label: 'paste-md', name: 'PasteMD', forgetUrl: 'https://paste-md.hintwise.org/api/forget' }];
+    const { f, calls } = fakeFetch({ outside: { [apps[1].forgetUrl]: 500 } });
+    const logs: string[] = [];
+    const a = await answer(await handleDeleteAccount(req(), deps(f, logs, undefined, { outsideApps: apps })));
+    expect(a.body).toEqual({ status: 'error', message: outsideFailedMessage([apps[1]]) });
+    expect(calls.filter((c) => c.url.endsWith('/api/forget')).map((c) => c.url)).toEqual(apps.map((x) => x.forgetUrl));
+    expect(logs).toEqual(['delete-account: 1 of 2 outside app(s) failed (paste-md HTTP 500), nothing deleted']);
+    const both = await answer(await handleDeleteAccount(req(), deps(fakeFetch({ outside: { [apps[0].forgetUrl]: 'throw', [apps[1].forgetUrl]: 500 } }).f, [], undefined, { outsideApps: apps })));
+    expect(both.body.message).toBe('Your data in Autocomplete Mess and PasteMD could not be removed just now, so nothing was deleted. Try again in a minute, or email support@hintwise.org.');
+    // All of them done: the deletion goes on, and the log counts them.
+    const ok: string[] = [];
+    const done = await answer(await handleDeleteAccount(req(), deps(fakeFetch().f, ok, undefined, { outsideApps: apps })));
+    expect(done.body.status).toBe('deleted');
+    expect(ok).toEqual(['delete-account: deleted (3 rows, 2 outside app(s) and the sign-in)']);
+  });
+
+  it('never sends the token to an address that is not the app\'s own hintwise.org one', async () => {
+    const bad: OutsideApp[] = [
+      { label: 'autocomplete-mess', name: 'A', forgetUrl: 'http://autocomplete-mess.hintwise.org/api/forget' },
+      { label: 'autocomplete-mess', name: 'B', forgetUrl: 'https://autocomplete-mess.hintwise.org.evil.example/api/forget' },
+      { label: 'autocomplete-mess', name: 'C', forgetUrl: 'https://paste-md.hintwise.org/api/forget' },
+      { label: 'auth', name: 'D', forgetUrl: 'https://auth.hintwise.org/forget' },
+      { label: 'autocomplete-mess', name: 'E', forgetUrl: 'https://autocomplete-mess.hintwise.org/api/forget?x=1' },
+      { label: 'autocomplete-mess', name: 'F', forgetUrl: 'https://user@autocomplete-mess.hintwise.org/api/forget' },
+    ];
+    const { f, calls } = fakeFetch();
+    const logs: string[] = [];
+    const a = await answer(await handleDeleteAccount(req(), deps(f, logs, undefined, { outsideApps: bad })));
+    expect(a.status).toBe(503);
+    expect(a.body.message).toContain('A, B, C, D, E and F could not be removed');
+    expect(calls).toHaveLength(1);
+    expect(logs[0]).toContain('6 of 6 outside app(s) failed (autocomplete-mess bad-url,');
+  });
+
+  it('asks no outside app when the session is missing, dead or too old', async () => {
+    for (const d of [
+      fakeFetch({ user: 401 }),
+      fakeFetch({ user: { id: 'not-a-uuid' } }),
+      fakeFetch({ throwOn: 'user' }),
+    ]) {
+      await handleDeleteAccount(req(), deps(d.f));
+      expect(d.calls.map((c) => c.url)).toEqual([`${URL_}/auth/v1/user`]);
+    }
+    const old = jwt([{ method: 'otp', timestamp: Math.floor((NOW - RECENT_SIGN_IN_MS - 1000) / 1000) }]);
+    const d = fakeFetch();
+    await handleDeleteAccount(req(undefined, { token: old }), deps(d.f));
+    expect(d.calls.some((c) => c.url === FORGET)).toBe(false);
   });
 
   it('keeps the sign-in when another app on the project uses it', async () => {
@@ -105,8 +261,9 @@ describe('delete-account', () => {
     const logs: string[] = [];
     const a = await answer(await handleDeleteAccount(req(), deps(f, logs)));
     expect(a.body).toEqual({ status: 'data-deleted', message: SIGN_IN_KEPT });
+    expect(calls.some((c) => c.url === FORGET)).toBe(true);
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
-    expect(logs[0]).toContain('sign-in kept (used by 1 other schema(s))');
+    expect(logs[0]).toBe('delete-account: data deleted (1 rows, 1 outside app(s)), sign-in kept (used by 1 other schema(s))');
     expect(logs[0]).not.toContain('wcv');
   });
 
@@ -187,11 +344,13 @@ describe('delete-account', () => {
   });
 
   it('says the data is gone when only the sign-in removal fails; a 404 there counts as removed', async () => {
-    const r = await answer(await handleDeleteAccount(req(), deps(fakeFetch({ admin: 500 }).f)));
+    const logs: string[] = [];
+    const r = await answer(await handleDeleteAccount(req(), deps(fakeFetch({ admin: 500 }).f, logs)));
     expect(r.status).toBe(500);
-    expect(String(r.body.message)).toContain('HintWise data is deleted');
+    expect(r.body.message).toBe(SIGN_IN_NOT_REMOVED);
+    expect(logs).toEqual(['delete-account: data deleted (3 rows, 1 outside app(s)), auth delete failed HTTP 500']);
     const gone = await answer(await handleDeleteAccount(req(), deps(fakeFetch({ admin: 404 }).f)));
-    expect(gone.body).toEqual({ status: 'deleted' });
+    expect(gone.body).toEqual({ status: 'deleted', message: DELETED });
   });
 
   it('sends a sb_secret_ key in apikey only', async () => {
@@ -200,6 +359,40 @@ describe('delete-account', () => {
     const del = calls.find((c) => c.method === 'DELETE')!;
     expect(del.headers.apikey).toBe('sb_secret_x');
     expect(del.headers.authorization).toBeUndefined();
+  });
+});
+
+describe('the messages say no more than is done', () => {
+  it('names every app that deletion does not reach yet', () => {
+    expect(NOT_REACHED_APPS.map((a) => a.name)).toEqual(['UpvoteMe', 'PasteMD', 'YPai']);
+    expect(DELETED).toBe(
+      'Your account is deleted, and so is your data in every HintWise app but UpvoteMe, PasteMD and YPai. ' +
+        'If you used any of them, delete what you made there, or email support@hintwise.org.',
+    );
+    expect(SIGN_IN_KEPT).toBe(
+      'Your data in every HintWise app but UpvoteMe, PasteMD and YPai is deleted. Your sign-in is also used by another app on this service, so it was kept. ' +
+        'To remove it, or your data in UpvoteMe, PasteMD and YPai, email support@hintwise.org from this address.',
+    );
+    expect(SIGN_IN_NOT_REMOVED).toBe(
+      'Your data in every HintWise app but UpvoteMe, PasteMD and YPai is deleted, but your sign-in could not be removed. Try again, or email support@hintwise.org.',
+    );
+  });
+  it('says "every HintWise app" plainly once every app is reached', () => {
+    expect(deletedMessage([])).toBe('Your account is deleted, and so is your data in every HintWise app.');
+    expect(deletedMessage([{ label: 'paste-md', name: 'PasteMD' }])).toBe(
+      'Your account is deleted, and so is your data in every HintWise app but PasteMD. If you used it, delete what you made there, or email support@hintwise.org.',
+    );
+    expect(signInKeptMessage([])).toBe(
+      'Your data in every HintWise app is deleted. Your sign-in is also used by another app on this service, so it was kept. To remove it too, email support@hintwise.org from this address.',
+    );
+    expect(signInNotRemovedMessage([])).toBe('Your data in every HintWise app is deleted, but your sign-in could not be removed. Try again, or email support@hintwise.org.');
+  });
+  it('matches the app template, which shows the same words', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const template = fs.readFileSync(path.join(here, '..', 'templates', 'app', 'src', 'lib', 'account.ts'), 'utf8');
+    expect(template).toContain(`export const DELETED_MESSAGE =\n  '${DELETED}';`);
+    const what = /what\.textContent =\n\s+'([^']+)' \+/.exec(template)?.[1] ?? '';
+    for (const app of NOT_REACHED_APPS) expect(what).toContain(app.name);
   });
 });
 

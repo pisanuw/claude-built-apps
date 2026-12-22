@@ -505,7 +505,8 @@ Ship order, each step a "Supabase admin" dispatch after the owner's yes:
 the sign-in panel, in the person's panel next to Sign out) lets a signed-in person delete their
 account. The `delete-account` edge function
 (platform/src/account/delete-service.ts) checks the session token, needs a
-sign-in from the last 15 minutes and the word DELETE, then runs
+sign-in from the last 15 minutes and the word DELETE, then asks every outside
+app to forget the person (below), and only when all of them are done runs
 `platform.delete_hintwise_data(uid)` (shared/0004_account_deletion.sql):
 
 - In `platform` and every `app_%` schema, each column with a foreign key to
@@ -524,9 +525,39 @@ sign-in from the last 15 minutes and the word DELETE, then runs
   they are listed in `platform.account_auto_references` (0005; today
   `public.profiles`, from `public.handle_new_user`), and their rows go with
   the sign-in by cascade.
-- Data a HintWise app keeps outside this project (UpvoteMe, PasteMD) is not
-  covered yet.
-- The log holds counts and outcomes only (an error logs its SQLSTATE code).
+- **Outside apps** (owner, 22 Dec 2026: "Do the full fix afterwards"). An app
+  that keeps a person's data in its own store is listed, with its forget
+  address, in `platform/src/account/outside-apps.ts` (`OUTSIDE_APPS`, the one
+  list; today Autocomplete Mess, `https://autocomplete-mess.hintwise.org/api/forget`).
+  Before it deletes anything, the function sends each one, all at once,
+  `POST <forgetUrl>` with `Authorization: Bearer <the person's session token>`
+  (the same token, already checked as recent) and `{"confirm":"DELETE"}`, with
+  8 seconds to answer and no redirect followed. The app checks the token
+  itself (`GET https://auth.hintwise.org/auth/v1/user` with the public anon
+  key) and answers 200 `{"forgotten": true}` (removed) or `{"forgotten":
+  false}` (nothing was stored). Anything else (another status, a redirect, no
+  boolean `forgotten`, an answer over 4 KB, no answer in time) is a failure:
+  then nothing of the platform's is deleted, and the person gets 503 "Your
+  data in <app> could not be removed just now, so nothing was deleted. Try
+  again in a minute", so the account and an app's data never come apart. An
+  app that answered before another failed has already forgotten the person;
+  it answers "nothing stored" on the retry. The token goes only to a
+  `https://<label>.hintwise.org/<path>` address with the app's own label
+  (checked in code and tested).
+- **Not reached yet** (`NOT_REACHED_APPS`, which the messages name, so they
+  say no more than is done): UpvoteMe (NextAuth users in `app_upvoteme`, with
+  no key to `auth.users`), PasteMD (users and posts in Netlify Blobs, keyed by
+  email address) and YPai (conversations and saved keys in SQLite on its
+  Render server). Each moves to `OUTSIDE_APPS` once it answers the forget
+  contract at its hintwise.org address; then delete-account is redeployed.
+  The success message reads "Your account is deleted, and so is your data in
+  every HintWise app but UpvoteMe, PasteMD and YPai. If you used any of them,
+  delete what you made there, or email support@hintwise.org." The function
+  sends it with `deleted`, and the template shows the function's words (its
+  own `DELETED_MESSAGE` is the same text, kept equal by a platform test).
+- The log holds counts and outcomes only (an error logs its SQLSTATE code; an
+  outside app that failed logs its label and the kind of failure). It never
+  says whether an outside app held anything for the person.
 - Rules for app schemas: every table holding a person's rows has a foreign
   key to `auth.users(id)`, and a table that points at another app table uses
   `on delete cascade` (a `no action` key there makes the delete fail, and the
@@ -536,7 +567,10 @@ sign-in from the last 15 minutes and the word DELETE, then runs
   user's `last_sign_in_at`. After "data-deleted" the app signs out every
   session of the person (scope global).
 - Known small race: if another app creates a row for the person between the
-  check and the sign-in's removal, that row cascades away with it.
+  check and the sign-in's removal, that row cascades away with it. Likewise,
+  an outside app that writes for the person (a game open in another tab)
+  between its forget and the sign-in's removal keeps that write, under an
+  account that no longer exists.
 
 ## 3. LLM calls: bring your own key, or the owner's key behind caps
 
