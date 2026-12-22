@@ -11,6 +11,7 @@ import { LIMITS } from '../core/limits';
 import { MESSAGES, clockLine, impostersLine, passToLine, startsLine, wordWasLine } from '../core/messages';
 import type { Rng } from '../core/random';
 import { readSettings, writeSettings, type StorageLike } from '../core/settings';
+import { createWakeLock, type NavigatorLike } from '../lib/device';
 import { createSound, type AudioContextCtor } from '../lib/sound';
 import { button, el, ignoreHeldKey, type Child, type Screen } from './dom';
 import { nameInput } from './name-input';
@@ -26,6 +27,8 @@ export interface ImposterDeps {
   doc: Document;
   storage: () => StorageLike | null;
   audio: () => AudioContextCtor | undefined;
+  /** The wake lock's navigator (R3.1-2). */
+  nav: NavigatorLike;
   /** The deck page's hash, for "Back to the deck". */
   backHash: string;
 }
@@ -50,6 +53,7 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
   let minutes: number = IMPOSTER.defaultMinutes;
   let sound = readSettings(deps.storage).sound;
   const audio = createSound(deps.audio, sound);
+  const wake = createWakeLock(deps.nav);
 
   let phase: Phase = 'setup';
   let dealer: Dealer | null = null;
@@ -132,6 +136,8 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
         {},
         el('legend', {}, 'Options'),
         select<ImposterClue>('The imposter sees', clue, ['none', 'title', 'hint'], (c) => ({ none: 'Nothing', title: "The deck's title", hint: "The card's clue" })[c], (c) => (clue = c), 'clue'),
+        // What "The card's clue" shows on a card without one (Manager's observation 2 on M3).
+        el('p', { class: 'muted field-note' }, MESSAGES.clueFallback),
         select('Discussion timer', minutes, IMPOSTER.minutes, (m) => (m === 0 ? 'Off' : `${m} ${m === 1 ? 'minute' : 'minutes'}`), (m) => (minutes = m), 'talk'),
         checkbox(
           'Sound',
@@ -162,6 +168,8 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
     dealer ??= new Dealer(deck.cards.length, deps.rng());
     deal = dealer.deal(n, k);
     seat = 0;
+    // The last game's reveal leaves the live region (Manager's observation 1 on M3).
+    announcer.replaceChildren();
     drawPass();
   }
 
@@ -248,9 +256,11 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
     const time = el('p', { class: 'talk-time' }, minutes ? `Time left: ${clockLine(minutes * 60)}` : MESSAGES.noTimer);
     const vote = el('p', { class: 'vote notice', hidden: true }, MESSAGES.timeToVote);
     const actions = el('div', { class: 'actions' });
-    const pausedLine = el('p', { class: 'paused', hidden: true }, MESSAGES.paused);
     const revealButton = button(MESSAGES.reveal, () => ask(), { class: 'primary', 'data-autofocus': true });
-    const resumeButton = button(MESSAGES.resume, () => resumeTalk(), { hidden: true });
+    // "Paused" and its "Resume" sit apart from the row that the reveal's question replaces, so a pause during the
+    // question still offers "Resume" (R3.1-5). The row is drawn only while paused (R3.1-1).
+    const resumeButton = button(MESSAGES.resume, () => resumeTalk());
+    const pausedLine = el('div', { class: 'paused-row', hidden: true }, el('p', { class: 'paused' }, MESSAGES.paused), resumeButton);
     const ask = () => {
       const qId = fieldId('reveal-ask');
       const yes = button(MESSAGES.revealYes, () => drawReveal(), { class: 'primary', 'aria-describedby': qId });
@@ -258,13 +268,13 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
         el('p', { class: 'reveal-ask', id: qId }, MESSAGES.revealAsk),
         yes,
         button(MESSAGES.revealNo, () => {
-          actions.replaceChildren(revealButton, resumeButton);
+          actions.replaceChildren(revealButton);
           revealButton.focus();
         }),
       );
       yes.focus();
     };
-    actions.append(revealButton, resumeButton);
+    actions.append(revealButton);
     const update = () => {
       if (!minutes) return;
       time.textContent = `Time left: ${clockLine(talk.leftSeconds())}`;
@@ -274,16 +284,17 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
       talkPaused = false;
       audio.unlock();
       pausedLine.hidden = true;
-      resumeButton.hidden = true;
       talk.start();
-      revealButton.focus();
+      wake.request();
+      // Back to the row's first button: "Reveal", or "Yes, show them" when the question is on show.
+      actions.querySelector<HTMLElement>('button')?.focus();
     };
     pauseTalk = () => {
       if (!minutes || talkPaused || talk.ended) return;
       talkPaused = true;
       talk.pause();
+      wake.release();
       pausedLine.hidden = false;
-      resumeButton.hidden = false;
       say(MESSAGES.paused);
     };
     show(
@@ -297,9 +308,13 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
     say(startsLine(nameOf(deal.first)));
     if (minutes) {
       talk.start();
+      // R3.1-2: nobody touches the phone while the players talk, so the screen is kept on while the timer runs, as a
+      // round keeps it (AC-29); the lock is let go at a pause, at the end, at the reveal and on leaving.
+      wake.request();
       tick = deps.setInterval(() => {
         if (talk.checkEnd()) {
           stopTick();
+          wake.release();
           update();
           vote.hidden = false;
           say(MESSAGES.timeToVote);
@@ -315,6 +330,7 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
     if (!deal || !dealer) return;
     phase = 'reveal';
     stopTick();
+    wake.release();
     const word = deck.cards[deal.card].t;
     const who = deal.imposters.map((i) => nameOf(i));
     show(
@@ -342,7 +358,11 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
   node.addEventListener('pointerdown', onActivity);
   // A phone put to sleep with a word on show hides it; the talk's timer pauses as a round does (AC-4).
   const onVisibility = () => {
-    if (deps.doc.visibilityState !== 'hidden') return;
+    if (deps.doc.visibilityState !== 'hidden') {
+      // Shown again: a lock the browser let go while hidden is asked for again while the talk still counts down.
+      if (phase === 'talk' && minutes && !talkPaused && !talk.ended) wake.request();
+      return;
+    }
     if (phase === 'word') drawHidden(MESSAGES.wordHidden);
     else if (phase === 'talk') pauseTalk();
   };
@@ -355,6 +375,7 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
     dispose() {
       clearHide();
       stopTick();
+      wake.release();
       audio.close();
       deps.doc.removeEventListener('visibilitychange', onVisibility);
     },

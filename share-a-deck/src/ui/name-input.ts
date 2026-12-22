@@ -15,12 +15,19 @@ const cps = (s: string) => Array.from(s);
  * code points: the common start and end of the two are kept, and the inserted middle is cut to what fits. Returns
  * the value and the caret's place in UTF-16 units.
  */
-export function limitEdit(prev: string, next: string, max: number): { value: string; caret: number } {
+export function limitEdit(prev: string, next: string, max: number, caretAfter = -1): { value: string; caret: number } {
   if (cps(next).length <= max) return { value: next, caret: -1 };
   const a = cps(prev);
   const b = cps(next);
+  // Where the browser left the caret, the text after it is the part of the name the edit did not touch: with it the
+  // inserted text is found exactly, even when it equals its neighbour ("Mississippi", R3.1-9). Without it, the
+  // longest common start and end.
+  const after = caretAfter >= 0 && caretAfter <= next.length ? cps(next.slice(caretAfter)) : null;
+  const known = after !== null && after.length <= a.length && after.join('') === a.slice(a.length - after.length).join('') ? after.length : -1;
   let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  const startLimit = known >= 0 ? Math.min(a.length, b.length) - known : Math.min(a.length, b.length);
+  while (start < startLimit && a[start] === b[start]) start++;
+  // With the caret known, `start` stops where the untouched end begins, so this loop finds exactly that end.
   let end = 0;
   while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
   const head = b.slice(0, start);
@@ -48,7 +55,7 @@ export function nameInput(o: NameInputOptions): HTMLInputElement {
   input.value = cps(o.value).slice(0, max).join('');
   let kept = input.value;
   const check = () => {
-    const { value, caret } = limitEdit(kept, input.value, max);
+    const { value, caret } = limitEdit(kept, input.value, max, input.selectionEnd ?? -1);
     if (value !== input.value) {
       input.value = value;
       if (caret >= 0) input.setSelectionRange(caret, caret);

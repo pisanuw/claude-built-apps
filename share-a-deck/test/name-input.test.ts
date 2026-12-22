@@ -32,6 +32,21 @@ describe('limitEdit', () => {
     expect(limitEdit(fox.repeat(20), `${fox.repeat(10)}a${fox.repeat(10)}`, 20)).toEqual({ value: fox.repeat(20), caret: 20 });
   });
 
+  it('R3.1-9: with the browser’s caret, a refused letter equal to its neighbour leaves the caret where it was', () => {
+    const name = 'Team Mississippi 123';
+    expect(name.length).toBe(20);
+    // "s" typed with the caret at 8: the browser's caret is at 9.
+    expect(limitEdit(name, 'Team Misssissippi 123', 20, 9)).toEqual({ value: name, caret: 8 });
+    // Without the caret, the longest common start puts it one further (the old reading).
+    expect(limitEdit(name, 'Team Misssissippi 123', 20)).toEqual({ value: name, caret: 9 });
+    // The nearest cases with the caret: the middle of a full name, a paste that partly fits, and a caret that does
+    // not match the old name's end (the common start and end are used).
+    expect(limitEdit(FULL, 'ABCxDEFGHIJKLMNOPQRST', 20, 4)).toEqual({ value: FULL, caret: 3 });
+    expect(limitEdit('Red Dragons', 'Red Mighty Fire Dragons', 20, 16)).toEqual({ value: 'Red Mighty FiDragons', caret: 13 });
+    expect(limitEdit(FULL, 'ABCxDEFGHIJKLMNOPQRST', 20, 99)).toEqual({ value: FULL, caret: 3 });
+    expect(limitEdit(FULL, 'ABCxDEFGHIJKLMNOPQRST', 20, 1)).toEqual({ value: FULL, caret: 3 });
+  });
+
   it('a selection replaced by longer text keeps what fits in its place', () => {
     // "DEF" selected and replaced by "123456": three fit.
     expect(limitEdit(FULL, 'ABC123456GHIJKLMNOPQRST', 20)).toEqual({ value: 'ABC123GHIJKLMNOPQRST', caret: 6 });
@@ -59,6 +74,14 @@ describe('the name box in the page', () => {
     expect(input.value).toBe(FULL);
     expect(input.selectionStart).toBe(3);
     expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('R3.1-9: "s" typed at 8 into "Team Mississippi 123" leaves the name and the caret at 8', () => {
+    const { input } = box();
+    type(input, 'Team Mississippi 123', 20);
+    type(input, 'Team Misssissippi 123', 9);
+    expect(input.value).toBe('Team Mississippi 123');
+    expect(input.selectionStart).toBe(8);
   });
 
   it('25 emoji keep 20, 30 letters keep 20, a space types', () => {

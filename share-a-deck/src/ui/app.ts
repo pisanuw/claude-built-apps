@@ -140,7 +140,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     if (mode === 'screen') {
       return classroomScreen(deck, { ...timers, doc, storage, audio, fullscreen: deps.fullscreen ? deps.fullscreen() : browserFullscreen(doc), backHash, overflows: deps.overflows });
     }
-    if (mode === 'imposter') return imposterScreen(deck, { ...timers, doc, storage, audio, backHash });
+    if (mode === 'imposter') return imposterScreen(deck, { ...timers, doc, storage, audio, nav: deps.nav ?? (win.navigator as unknown as NavigatorLike), backHash });
     return roundScreen(
       deck.title,
       deck.cards.map((c) => c.t),

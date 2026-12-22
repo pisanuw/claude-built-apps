@@ -589,3 +589,124 @@ test.describe('the new screens on a phone', () => {
     });
   }
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+test.describe('milestone 3 round 1 fixes', () => {
+  test.use({ viewport: { width: 375, height: 667 } });
+
+  test('R3.1-1, R3.1-5: the talk screen shows "Resume" only while it is paused, also with the reveal question on show', async ({ page }) => {
+    await page.clock.install();
+    await open(page, '#/starter/animals/imposter');
+    await page.getByRole('button', { name: 'Start game' }).click();
+    for (let i = 0; i < 4; i++) {
+      await page.clock.runFor(600);
+      await page.getByRole('button', { name: 'Show my word' }).click();
+      await page.getByRole('button', { name: 'Hide and pass on' }).click();
+    }
+    await expect(page.getByRole('button', { name: 'Reveal' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Resume' })).toHaveCount(0);
+    await expect(page.getByText('Paused', { exact: true })).toBeHidden();
+    const hide = (h: boolean) =>
+      page.evaluate((hidden) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, h);
+    await hide(true);
+    await hide(false);
+    await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
+    await expect(page.locator('.paused')).toBeVisible();
+    await page.getByRole('button', { name: 'Resume' }).click();
+    await expect(page.getByRole('button', { name: 'Resume' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Reveal' })).toBeFocused();
+    await page.getByRole('button', { name: 'Reveal' }).click();
+    await hide(true);
+    await hide(false);
+    await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Yes, show them' })).toBeVisible();
+    await page.getByRole('button', { name: 'Resume' }).click();
+    await expect(page.getByRole('button', { name: 'Yes, show them' })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Resume' })).toHaveCount(0);
+    // No element with the hidden attribute is drawn anywhere on the page.
+    const drawn = await page.evaluate(() => [...document.querySelectorAll('[hidden]')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.outerHTML.slice(0, 60)));
+    expect(drawn).toEqual([]);
+  });
+
+  test('R3.1-3: Enter held on "Print cards" opens the print view and prints nothing', async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __printed: number; __events: unknown[]; print: () => void; hintwise: { track: (n: string, p?: unknown) => void } };
+      w.__printed = 0;
+      w.__events = [];
+      w.print = () => void w.__printed++;
+      w.hintwise = { track: (n, p) => void w.__events.push([n, p]) };
+    });
+    await open(page, '#/starter/animals');
+    await page.getByRole('button', { name: 'Print cards' }).focus();
+    await page.keyboard.down('Enter');
+    await expect(page.getByRole('button', { name: 'Print', exact: true })).toBeFocused();
+    for (let i = 0; i < 5; i++) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { __events: unknown[] }).__events)).toEqual([]);
+    // The nearest case: a fresh press prints.
+    await page.keyboard.press('Enter');
+    expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+  });
+
+  test('R3.1-4: a word list over one sheet keeps a 10 mm margin on every sheet (the named list pages)', async ({ page }) => {
+    await draft(page, { title: 'Two hundred', cards: Array.from({ length: 200 }, (_, i) => ({ t: `Card number ${i + 1}` })) });
+    await open(page, '#/draft/print');
+    await page.getByLabel('Format').selectOption('list');
+    for (const [paper, name] of [
+      ['a4', 'sad-a4-list'],
+      ['letter', 'sad-letter-list'],
+    ]) {
+      await page.emulateMedia({ media: 'screen' });
+      await page.getByLabel('Paper').selectOption(paper);
+      await page.emulateMedia({ media: 'print' });
+      const list = await page.locator('.sheet-list').evaluate((e) => ({ page: getComputedStyle(e).getPropertyValue('page'), padding: getComputedStyle(e).paddingTop }));
+      expect(list, paper).toEqual({ page: name, padding: '0px' });
+      const pdf = pdfInfo(await page.pdf({ preferCSSPageSize: true }));
+      expect(pdf.pages, paper).toBeGreaterThan(1);
+      expect(Math.round(pdf.width)).toBe(paper === 'a4' ? 595 : 612);
+    }
+    // The cards keep their own page with no margin (their cut lines sit 10 mm inside).
+    await page.emulateMedia({ media: 'screen' });
+    await page.getByLabel('Format').selectOption('cards');
+    await page.emulateMedia({ media: 'print' });
+    expect(await page.locator('.sheet-page').first().evaluate((e) => getComputedStyle(e).getPropertyValue('page'))).toBe('sad-letter');
+    expect(await page.locator('.sheet-scroll').evaluate((e) => getComputedStyle(e).backgroundImage + getComputedStyle(e).backgroundColor)).toBe('nonergba(0, 0, 0, 0)');
+  });
+
+  test('R3.1-6: at 375 px a 40-character word with no space is fitted on the classroom stage, and no "break" is left on the next word', async ({ page }) => {
+    await draft(page, { title: 'Narrow', cards: [{ t: LONG_SOLID }, { t: 'W'.repeat(40) }, { t: LONG_SPACED }, { t: 'Cat' }, { t: 'Dog' }] });
+    for (const [w, h] of [
+      [375, 667],
+      [320, 568],
+    ]) {
+      await page.setViewportSize({ width: w, height: h });
+      await open(page, '#/draft/screen');
+      await page.getByRole('button', { name: 'Start round' }).click();
+      for (let i = 0; i < 5; i++) {
+        const m = await page.evaluate(() => {
+          const word = document.querySelector<HTMLElement>('.stage-word')!;
+          const box = document.querySelector<HTMLElement>('.stage-word-box')!;
+          return { t: word.textContent, fits: word.scrollWidth <= word.clientWidth && box.scrollWidth <= box.clientWidth && box.scrollHeight <= box.clientHeight, cls: word.className };
+        });
+        expect(m.fits, `${w}: ${m.t}`).toBe(true);
+        if (m.t === LONG_SPACED || m.t === 'Cat' || m.t === 'Dog') expect(m.cls, `${w}: ${m.t}`).not.toContain('break');
+        await page.keyboard.press('ArrowDown');
+      }
+    }
+  });
+
+  test('R3.1-7: F5 during a classroom round does not reload the page; the game and its score stay', async ({ page }) => {
+    await open(page, '#/starter/animals/screen');
+    await page.evaluate(() => ((window as unknown as { __loaded: boolean }).__loaded = true));
+    await page.getByRole('button', { name: 'Start round' }).click();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('F5');
+    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('.stage-score')).toHaveText('Correct: 2Passed: 0');
+    expect(await page.evaluate(() => (window as unknown as { __loaded?: boolean }).__loaded)).toBe(true);
+  });
+});

@@ -13,10 +13,11 @@ export const overflows: Overflows = (e) => e.scrollWidth > e.clientWidth || e.sc
 
 export function fitText(els: readonly HTMLElement[], steps: readonly number[], unit: 'pt' | 'px', over: Overflows = overflows): Map<HTMLElement, number> {
   const size = new Map<HTMLElement, number>();
+  // The last word's permission to break never stays on the next one, even with nothing to try (R3.1-6).
+  for (const e of els) e.classList.remove('break');
   if (steps.length === 0) return size;
   const broken = new Set<HTMLElement>();
   for (const e of els) {
-    e.classList.remove('break');
     e.style.fontSize = `${steps[0]}${unit}`;
     size.set(e, 0);
   }

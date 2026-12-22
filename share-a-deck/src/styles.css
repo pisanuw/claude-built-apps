@@ -92,7 +92,9 @@
   html.sad-print-route .print-controls { display: none !important; }
   html.sad-print-route #app { min-height: 0; display: block; }
   html.sad-print-route main { max-width: none; padding: 0; margin: 0; }
-  .sheet-scroll { overflow: visible !important; border: none !important; }
+  .sheet-scroll { overflow: visible !important; border: none !important; background: none !important; }
+  /* The word list flows over sheets: its margin is the named page's, so every sheet keeps 10 mm (R3.1-4). */
+  .sheet-list { padding: 0 !important; min-height: 0 !important; }
   .sheet { gap: 0 !important; }
   .sheet-page, .sheet-list { box-shadow: none !important; }
 }
@@ -106,6 +108,9 @@ body {
 }
 #app { min-height: 100vh; display: flex; flex-direction: column; box-sizing: border-box; }
 *, *::before, *::after { box-sizing: border-box; }
+/* The hidden attribute always hides: a class or element rule that sets display (main button's inline-flex) must not
+   undo it (R3.1-1; knowledge, 16 December). */
+[hidden] { display: none !important; }
 
 .top-bar {
   display: flex;
@@ -339,7 +344,8 @@ main button.big { min-height: 4rem; font-size: 1.3rem; padding: 0.75rem 1.5rem; 
 .starts { font-size: 1.25rem; font-weight: 600; }
 .reveal-ask { flex-basis: 100%; font-weight: 600; margin: 0; }
 .reveal-imposters { font-size: 1.4rem; font-weight: 600; overflow-wrap: anywhere; }
-.vote[hidden], .paused[hidden] { display: none; }
+.paused-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.paused-row .paused { margin: 0; font-weight: 700; }
 
 /* The classroom screen. While a round is on, the page is the stage alone (AC-39). */
 html.sad-stage .top-bar,
@@ -388,6 +394,7 @@ html.sad-stage main { max-width: none; padding: 0; }
 .stage-word.long { font-size: min(10vh, 5.5vw); }
 .stage-word.break { overflow-wrap: anywhere; }
 .stage-word[hidden], .stage-hint[hidden], .stage-hidden[hidden] { display: none; }
+.stage-hint.no-clue { font-style: italic; }
 .stage-hint { font-size: min(5vh, 3vw); line-height: 1.2; max-width: 100%; overflow-wrap: anywhere; }
 .stage-hidden { font-size: min(6vh, 4vw); font-weight: 700; }
 .stage-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
@@ -438,10 +445,14 @@ html.sad-print-route main { max-width: 64rem; }
 }
 .sheet-list { min-height: calc(var(--paper-h) - 1mm); }
 .sheet-page:last-child, .sheet-list:last-child { break-after: auto; }
-.sheet[data-paper="a4"] .sheet-page, .sheet[data-paper="a4"] .sheet-list { page: sad-a4; }
-.sheet[data-paper="letter"] .sheet-page, .sheet[data-paper="letter"] .sheet-list { page: sad-letter; }
+.sheet[data-paper="a4"] .sheet-page { page: sad-a4; }
+.sheet[data-paper="letter"] .sheet-page { page: sad-letter; }
+.sheet[data-paper="a4"] .sheet-list { page: sad-a4-list; }
+.sheet[data-paper="letter"] .sheet-list { page: sad-letter-list; }
 @page sad-a4 { size: A4; margin: 0; }
 @page sad-letter { size: letter; margin: 0; }
+@page sad-a4-list { size: A4; margin: 10mm; }
+@page sad-letter-list { size: letter; margin: 10mm; }
 .print-card {
   display: flex;
   flex-direction: column;

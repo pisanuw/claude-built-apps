@@ -8,7 +8,7 @@ import type { PlayDeck } from '../core/deck';
 import { MESSAGES } from '../core/messages';
 import { FIT_STEPS, PAPER, defaultPaper, pages, type Paper, type PrintFormat } from '../core/print';
 import type { Track } from '../lib/analytics';
-import { button, el, type Screen } from './dom';
+import { button, el, ignoreHeldKey, type Screen } from './dom';
 import { fitText, type Overflows } from './fit';
 import { checkbox, select } from './setup';
 
@@ -121,6 +121,8 @@ export function printScreen(deck: PlayDeck, deps: PrintDeps): Screen {
   drawSheet();
   deps.doc.documentElement.classList.add(PRINT_ROUTE_CLASS);
   const node = el('section', { class: 'print-view' }, controls, scroll);
+  // A held Enter on the deck page's "Print cards" lands on "Print", which has the focus: its repeats press nothing (R3.1-3).
+  node.addEventListener('keydown', ignoreHeldKey, true);
 
   return {
     node,

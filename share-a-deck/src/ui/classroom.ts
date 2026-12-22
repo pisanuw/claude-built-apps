@@ -112,13 +112,17 @@ const SHORT_CARD = 12;
 
 /**
  * The sizes a classroom word tries, largest first: steps of 5 % from its CSS size, down to 24 px, or for a short word
- * (12 characters or fewer) down to AC-39's 96 px, with 96 among them. A short word that fits no step whole (twelve
+ * (12 characters or fewer) down to AC-39's 96 px, with 96 among them; a CSS size already at or under the floor is the
+ * only step. A short word that fits no step whole (twelve
  * wide capitals in a wide font) then breaks onto a second line at the largest step that fits (`fitText`), so it never
  * goes below 96 px.
  */
 export function wordSteps(base: number, short: boolean): number[] {
+  if (!(base > 0)) return [];
   const floor = short && base > SHORT_WORD_PX ? SHORT_WORD_PX : MIN_WORD_PX;
-  if (!(base > floor)) return [];
+  // At or under the floor (a window under about 436 px): the CSS size is the one step, so a word too long for a
+  // line may still break rather than be cut (R3.1-6).
+  if (base <= floor) return [base];
   const steps: number[] = [];
   for (let px = base; px > floor; px *= 0.95) steps.push(Math.floor(px));
   steps.push(floor);
@@ -309,6 +313,8 @@ export function classroomScreen(deck: PlayDeck, deps: ClassroomDeps): Screen {
       el(
         'div',
         { class: 'stage' },
+        // One heading for the page while the top bar is hidden; for screen readers only (Manager's observation 3 on M3).
+        el('h1', { class: 'visually-hidden', dir: 'auto' }, MESSAGES.stageHeading(deck.title)),
         el('div', { class: 'stage-top' }, el('div', { class: 'timer-bar', 'aria-hidden': 'true' }, fill), el('div', { class: 'stage-info' }, num, team, paused)),
         scoreEl,
         box,
@@ -348,8 +354,10 @@ export function classroomScreen(deck: PlayDeck, deps: ClassroomDeps): Screen {
     const card = i === null ? null : deck.cards[i];
     stage.word.textContent = card ? card.t : '';
     stage.word.classList.toggle('long', !!card && Array.from(card.t).length > SHORT_CARD);
-    const hint = clueOn && card?.h ? card.h : '';
+    // "Show clue" on a card with no clue says so, rather than nothing (Manager's observation 2 on M3).
+    const hint = clueOn && card ? (card.h ?? MESSAGES.noClue) : '';
     stage.hint.textContent = hint;
+    stage.hint.classList.toggle('no-clue', clueOn && !!card && !card.h);
     stage.hint.hidden = blank || !hint;
     stage.word.hidden = blank;
     stage.hidden.hidden = !blank;
@@ -557,6 +565,11 @@ export function classroomScreen(deck: PlayDeck, deps: ClassroomDeps): Screen {
   const onKeyDown = (e: KeyboardEvent) => {
     if (phase !== 'playing') return;
     if (e.ctrlKey || e.metaKey || e.altKey || isTextField(e.target)) return;
+    // A remote's "start the slide show" button sends F5, which would reload the page and lose the game (R3.1-7).
+    if (e.key === 'F5') {
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Escape' && keysOpen) {
       act('keys');
       return;

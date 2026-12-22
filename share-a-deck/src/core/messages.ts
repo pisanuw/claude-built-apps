@@ -63,7 +63,9 @@ export const MESSAGES = {
   revealYes: 'Yes, show them',
   revealNo: 'Not yet',
   deckUsedUp: 'That was the last new word in this deck. "Play again" shuffles the words again.',
-  reshuffled: 'Every word in this deck has been played, so the words were shuffled again.',
+  noClue: 'No clue for this card',
+  clueFallback: "On a card with no clue, the imposter sees the deck's title.",
+  stageHeading: (title: string) => `${title}: classroom screen`,
 } as const;
 
 const points = (n: number) => `${n} ${n === 1 || n === -1 ? 'point' : 'points'}`;
