@@ -546,9 +546,11 @@ app to forget the person (below), and only when all of them are done runs
   - anything else (another status, a redirect, no boolean `forgotten`, an
     answer over 4 KB, no answer in time) is a failure.
 - **When an outside app fails**, nothing more is deleted, and the person gets
-  503 "Your data in <app> could not be removed just now, so your account was
-  not deleted. Try again in a minute, or email support@hintwise.org." ("Try
-  again later" when the app answered 429, whose limit may last the hour). So
+  503 "We could not confirm that your data in <app> was removed, so your
+  account was not deleted. Try again in a minute, or email
+  support@hintwise.org." ("Try again later" when the app answered 429, whose
+  limit may last the hour; "could not confirm", because a late or lost answer
+  may follow a removal that happened). So
   the account is never deleted while an outside app may still hold the
   person's data. An app's forget cannot be undone, though: an app that
   removed the data and answered late, or answered done beside one that

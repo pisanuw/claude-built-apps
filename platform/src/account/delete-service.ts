@@ -113,12 +113,14 @@ export function signInNotRemovedMessage(notReached: readonly KnownApp[]): string
 
 /**
  * When an outside app did not answer done: the account stays. Only that is
- * certain (an app may have removed the data and answered late). `later`
- * when an app asked to slow down (429): its limit may last the hour.
+ * certain: an app may have removed the data and answered late, or its
+ * answer may have been lost, so the message says the removal could not be
+ * confirmed, not that it failed. `later` when an app asked to slow down
+ * (429): its limit may last the hour.
  */
 export function outsideFailedMessage(failed: readonly KnownApp[], later = false): string {
   return (
-    `Your data in ${listNames(failed)} could not be removed just now, so your account was not deleted. ` +
+    `We could not confirm that your data in ${listNames(failed)} was removed, so your account was not deleted. ` +
     `Try again ${later ? 'later' : 'in a minute'}, or email support@hintwise.org.`
   );
 }

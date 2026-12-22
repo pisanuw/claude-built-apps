@@ -192,11 +192,11 @@ describe('delete-account', () => {
     }
     // Only what is certain: the account stays. The app may have removed the data and answered late.
     expect(outsideFailedMessage([OUTSIDE_APPS[0]])).toBe(
-      'Your data in Autocomplete Mess could not be removed just now, so your account was not deleted. Try again in a minute, or email support@hintwise.org.',
+      'We could not confirm that your data in Autocomplete Mess was removed, so your account was not deleted. Try again in a minute, or email support@hintwise.org.',
     );
     // A limit that asked to slow down may last the hour.
     expect(outsideFailedMessage([OUTSIDE_APPS[0]], true)).toBe(
-      'Your data in Autocomplete Mess could not be removed just now, so your account was not deleted. Try again later, or email support@hintwise.org.',
+      'We could not confirm that your data in Autocomplete Mess was removed, so your account was not deleted. Try again later, or email support@hintwise.org.',
     );
   });
 
@@ -234,7 +234,7 @@ describe('delete-account', () => {
     expect(calls.filter((c) => c.url.endsWith('/api/forget')).map((c) => c.url)).toEqual(apps.map((x) => x.forgetUrl));
     expect(logs).toEqual(['delete-account: 1 of 2 outside app(s) failed (photo2pgn HTTP 500), account not deleted']);
     const both = await answer(await handleDeleteAccount(req(), deps(fakeFetch({ outside: { [apps[0].forgetUrl]: 'throw', [apps[1].forgetUrl]: 429 } }).f, [], undefined, { outsideApps: apps })));
-    expect(both.body.message).toBe('Your data in Autocomplete Mess and Photo to PGN could not be removed just now, so your account was not deleted. Try again later, or email support@hintwise.org.');
+    expect(both.body.message).toBe('We could not confirm that your data in Autocomplete Mess and Photo to PGN was removed, so your account was not deleted. Try again later, or email support@hintwise.org.');
     // All of them done: the deletion goes on, and the log counts them.
     const ok: string[] = [];
     const done = await answer(await handleDeleteAccount(req(), deps(fakeFetch().f, ok, undefined, { outsideApps: apps })));
@@ -258,7 +258,7 @@ describe('delete-account', () => {
     const logs: string[] = [];
     const a = await answer(await handleDeleteAccount(req(), deps(f, logs, undefined, { outsideApps: bad })));
     expect(a.status).toBe(503);
-    expect(a.body.message).toContain('A, B, C, D, E, F, G and H could not be removed');
+    expect(a.body.message).toContain('your data in A, B, C, D, E, F, G and H was removed');
     expect(calls).toHaveLength(1);
     expect(logs[0]).toContain('8 of 8 outside app(s) failed (autocomplete-mess bad-url,');
   });
