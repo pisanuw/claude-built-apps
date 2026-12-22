@@ -84,6 +84,7 @@ Details: docs/platform.md sections 2 and "Sign-in links".
 - **Email: a 6-digit code** (owner, 22 November 2026: "it should send a 6 digit code like upvoteme, so all hintwise apps have the same approach to sign-in and magic link/code", and "That should be the default for all new apps"). The platform's `sign-in-link` function emails the code, with the link below it while apps move to the code; the template's `sendMagicLink` asks for it and `mountSignIn` shows the code box. **Never `signInWithOtp`**: the email hook refuses that for hintwise.org pages. An app with its own sign-in UI uses `sendMagicLink` and `verifySignInCode` and has the same box (the template's README, "Email sign-in").
 - **New app label:** in option A, run `npm run app-hosts` in `platform/` and commit it (CI fails while it's stale). In option B, add the label to `EXTERNAL_APP_LABELS`. In both cases `sign-in-link` and `delete-account` are then redeployed, or email links and account deletion are refused for the app.
 - **"Delete my account" is required** (`account.ts`, in the person's panel next to Sign out).
+- **Data kept outside the shared project** (Netlify Blobs, its own database): the app answers the forget contract and is listed in `platform/src/account/outside-apps.ts`, then `delete-account` is redeployed, so a deletion from any HintWise app reaches it (docs/platform.md, "Account deletion").
 - Sign-in returns only to `https://*.hintwise.org/**`: not localhost, netlify.app or deploy previews. Tests and the Playwright walkthrough use fakes.
 
 ## 5. Data
