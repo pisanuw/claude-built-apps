@@ -26,6 +26,9 @@
   --card-midnight: #1f2a4d;
   --on-card-midnight: #f4f1ff;
   --focus: #3b2f99;
+  /* The print sheet is black on white in every theme (AC-43); these two are not redefined for dark. */
+  --print-ink: #000000;
+  --print-paper: #ffffff;
 }
 @media screen {
   :root[data-theme="dark"] {
@@ -82,6 +85,16 @@
 @media print {
   hw-theme-toggle { display: none !important; }
   .signin-slot { display: none !important; }
+  /* AC-43: on the print route only the sheet goes on paper: no top bar, controls or the deploy's footer. */
+  html.sad-print-route, html.sad-print-route body { background: var(--print-paper); }
+  html.sad-print-route .top-bar,
+  html.sad-print-route body > :not(#app),
+  html.sad-print-route .print-controls { display: none !important; }
+  html.sad-print-route #app { min-height: 0; display: block; }
+  html.sad-print-route main { max-width: none; padding: 0; margin: 0; }
+  .sheet-scroll { overflow: visible !important; border: none !important; }
+  .sheet { gap: 0 !important; }
+  .sheet-page, .sheet-list { box-shadow: none !important; }
 }
 
 html { background: var(--bg); }
@@ -297,3 +310,166 @@ main input[type="checkbox"] { width: 1.5rem; height: 1.5rem; margin: 0; accent-c
 .scoreboard td { text-align: right; }
 
 .notice { font-weight: 600; }
+
+/* ---- Milestone 3 ---- */
+.mode-buttons button { flex: 1 1 14rem; }
+.form-error { color: var(--pass); font-weight: 600; }
+main input[type="number"] {
+  font: inherit;
+  min-height: 44px;
+  width: 6rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--field-border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--text);
+}
+main input[aria-invalid="true"] { border-color: var(--pass); border-width: 2px; }
+
+/* The imposter game: one big line and one big button for each screen of the pass round. */
+.pass-to { font-size: 2rem; text-align: center; margin: 2rem 0 1rem; overflow-wrap: anywhere; }
+.player-name { text-align: center; overflow-wrap: anywhere; }
+.imposter .actions { justify-content: center; }
+main button.big { min-height: 4rem; font-size: 1.3rem; padding: 0.75rem 1.5rem; }
+.secret { text-align: center; margin: 1.5rem 0; }
+.secret-label { color: var(--muted); margin: 0; }
+.secret-word { font-size: 2.5rem; font-weight: 800; line-height: 1.2; margin: 0.25rem 0; overflow-wrap: anywhere; }
+.secret-clue { font-size: 1.25rem; overflow-wrap: anywhere; }
+.talk-time { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.starts { font-size: 1.25rem; font-weight: 600; }
+.reveal-ask { flex-basis: 100%; font-weight: 600; margin: 0; }
+.reveal-imposters { font-size: 1.4rem; font-weight: 600; overflow-wrap: anywhere; }
+.vote[hidden], .paused[hidden] { display: none; }
+
+/* The classroom screen. While a round is on, the page is the stage alone (AC-39). */
+html.sad-stage .top-bar,
+html.sad-stage body > :not(#app) { display: none !important; }
+html.sad-stage #app { min-height: 0; }
+html.sad-stage main { max-width: none; padding: 0; }
+.stage {
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  padding: 0.75rem 0.5rem;
+  overflow: hidden;
+}
+.stage-top { display: flex; flex-direction: column; gap: 0.25rem; }
+.timer-bar { height: 1rem; border-radius: 0.5rem; background: var(--border); overflow: hidden; }
+.timer-fill { height: 100%; background: var(--accent); width: 100%; }
+.stage-info { display: flex; align-items: baseline; gap: 1.5rem; flex-wrap: wrap; }
+.timer-num { font-size: min(9vh, 6vw); line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
+.stage-team { font-size: min(4.5vh, 3vw); font-weight: 700; overflow-wrap: anywhere; }
+.stage-paused { font-size: min(4.5vh, 3vw); font-weight: 700; color: var(--pass); }
+.stage-paused[hidden] { display: none; }
+.stage-score { display: flex; gap: 1.5rem; flex-wrap: wrap; font-size: min(3.5vh, 2.4vw); font-weight: 600; }
+.stage-teams { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; list-style: none; margin: 0; padding: 0; }
+.stage-teams li { overflow-wrap: anywhere; }
+.stage-teams li.active { text-decoration: underline; text-decoration-thickness: 0.15em; text-underline-offset: 0.2em; }
+.stage-word-box {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: var(--card);
+  color: var(--on-card);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  /* Little side padding: twelve wide capitals keep 96 px at 1280 px (AC-39). */
+  padding: 0.5rem 0.25rem;
+  text-align: center;
+}
+/* At least 96 px for a word of 12 characters or fewer at 1280 x 720; a longer one starts smaller and wraps. */
+.stage-word { font-size: min(20vh, 11vw); line-height: 1.1; font-weight: 800; max-width: 100%; overflow-wrap: normal; }
+.stage-word.long { font-size: min(10vh, 5.5vw); }
+.stage-word.break { overflow-wrap: anywhere; }
+.stage-word[hidden], .stage-hint[hidden], .stage-hidden[hidden] { display: none; }
+.stage-hint { font-size: min(5vh, 3vw); line-height: 1.2; max-width: 100%; overflow-wrap: anywhere; }
+.stage-hidden { font-size: min(6vh, 4vw); font-weight: 700; }
+.stage-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
+main .stage-controls button, main .stage-controls .button { flex-direction: column; gap: 0; padding: 0.25rem 0.75rem; line-height: 1.2; }
+main .stage-controls .stage-correct { background: var(--correct); color: var(--on-correct); border-color: var(--correct); }
+main .stage-controls .stage-pass { background: var(--pass); color: var(--on-pass); border-color: var(--pass); }
+.stage-controls kbd { font: inherit; font-size: 0.8rem; font-weight: 600; opacity: 0.9; white-space: pre; }
+.key-list {
+  position: fixed;
+  right: 1rem;
+  bottom: 6rem;
+  max-width: min(30rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 8rem);
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 2px solid var(--accent);
+  border-radius: 0.75rem;
+  padding: 0.5rem 1rem 1rem;
+}
+.key-list[hidden] { display: none; }
+.key-list dl { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; margin: 0 0 0.75rem; }
+.key-list dt { font-weight: 700; white-space: pre; }
+.key-list dd { margin: 0; }
+
+/* The print sheet: drawn at its printed size, so a word that fits on screen fits on paper (AC-42, AC-44). */
+html.sad-print-route main { max-width: 64rem; }
+.print-fields { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.print-fields .field { flex: 0 1 auto; justify-content: flex-start; }
+.sheet-scroll { width: fit-content; max-width: 100%; overflow: auto; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--border); }
+.sheet-scroll:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.sheet { --paper-w: 215.9mm; --paper-h: 279.4mm; display: flex; flex-direction: column; gap: 4mm; width: max-content; color: var(--print-ink); }
+.sheet[data-paper="a4"] { --paper-w: 210mm; --paper-h: 297mm; }
+.sheet-page, .sheet-list {
+  /* A millimetre under the paper's height, so rounding never pushes a page onto a second sheet. */
+  width: var(--paper-w);
+  background: var(--print-paper);
+  color: var(--print-ink);
+  padding: 10mm;
+  break-after: page;
+}
+.sheet-page {
+  height: calc(var(--paper-h) - 1mm);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  overflow: hidden;
+}
+.sheet-list { min-height: calc(var(--paper-h) - 1mm); }
+.sheet-page:last-child, .sheet-list:last-child { break-after: auto; }
+.sheet[data-paper="a4"] .sheet-page, .sheet[data-paper="a4"] .sheet-list { page: sad-a4; }
+.sheet[data-paper="letter"] .sheet-page, .sheet[data-paper="letter"] .sheet-list { page: sad-letter; }
+@page sad-a4 { size: A4; margin: 0; }
+@page sad-letter { size: letter; margin: 0; }
+.print-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 4mm;
+  text-align: center;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+}
+.sheet[data-cuts="on"] .print-card { border-right: 0.3mm dotted var(--print-ink); border-bottom: 0.3mm dotted var(--print-ink); }
+.sheet[data-cuts="on"] .print-card:nth-child(3n + 1) { border-left: 0.3mm dotted var(--print-ink); }
+.sheet[data-cuts="on"] .print-card:nth-child(-n + 3) { border-top: 0.3mm dotted var(--print-ink); }
+.print-word {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28pt;
+  line-height: 1.15;
+  font-weight: 700;
+  overflow-wrap: normal;
+}
+.print-word.break { overflow-wrap: anywhere; word-break: break-all; }
+.print-card .print-clue { flex: none; font-size: 10pt; line-height: 1.2; overflow-wrap: anywhere; }
+.print-list-title { margin: 0 0 6mm; font-size: 16pt; }
+.print-list { columns: 2; column-gap: 12mm; margin: 0; padding-left: 8mm; font-size: 13pt; line-height: 1.5; }
+.print-list li { break-inside: avoid; overflow-wrap: anywhere; }
+.print-list .print-clue { font-size: 10pt; }
+

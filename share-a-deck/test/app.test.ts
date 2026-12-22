@@ -282,11 +282,15 @@ describe('AC-6 the screens of the router', () => {
       ['#/', 'Share-a-Deck'],
       ['#/starter/space', 'Space'],
       ['#/starter/space/phone', 'Space'],
+      ['#/starter/space/screen', 'Space'],
+      ['#/starter/space/imposter', 'Space'],
+      ['#/starter/space/print', 'Space'],
     ]) {
       visit(hash);
       expect(main().querySelector('h1')?.textContent, hash).toBe(heading);
     }
-    for (const hash of ['#/nowhere', '#/starter/none', '#/starter/none/phone', '#/d/!!', '#/d/ember777cake', '#/make', '#/starter/space/print']) {
+    // Without a draft reader (a live build in milestone 3), the draft's routes are not here either.
+    for (const hash of ['#/nowhere', '#/starter/none', '#/starter/none/phone', '#/starter/none/print', '#/d/!!', '#/d/ember777cake', '#/d/ember777cake/imposter', '#/make', '#/draft', '#/draft/screen']) {
       visit(hash);
       expect(main().querySelector('h1')?.textContent, hash).toBe('That page is not here');
       const back = main().querySelector<HTMLAnchorElement>('a')!;

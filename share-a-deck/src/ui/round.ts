@@ -11,13 +11,14 @@ import { countLine, MESSAGES, playingLine, SAY, scoreLine, upNextLine, winnerLin
 import type { Rng } from '../core/random';
 import { answer, currentCard, newRound, score, timeUp, type Answer, type Round } from '../core/round';
 import { readSettings, writeSettings, type Settings, type StorageLike } from '../core/settings';
-import { hasPlayoff, newGame, playOff, playoffTotal, recordRound, restart, result, totals, upNext, type Game } from '../core/teams';
+import { newGame, playOff, recordRound, restart, result, upNext, type Game } from '../core/teams';
 import { TiltMachine, uprightRotation, type QuarterTurn, type TiltSample } from '../core/tilt';
 import { createHaptics, createWakeLock, type NavigatorLike } from '../lib/device';
 import { createSound, type AudioContextCtor } from '../lib/sound';
 import { createTiltSource, type TiltEnv, type TiltStatus } from '../lib/tilt-source';
-import { button, el, type Child } from './dom';
+import { button, el, ignoreHeldKey, type Child, type Screen } from './dom';
 import { correctIcon, passIcon } from './icons';
+import { scoreboard } from './scoreboard';
 import { DEFAULT_TEAMS, setupView, type SetupView, type TeamsDraft } from './setup';
 
 export interface RoundDeps {
@@ -39,10 +40,7 @@ export interface RoundDeps {
   screenAngle: () => number;
 }
 
-export interface Screen {
-  node: HTMLElement;
-  dispose(): void;
-}
+export type { Screen } from './dom';
 
 type Phase = 'setup' | 'between' | 'countdown' | 'playing' | 'paused' | 'results' | 'final';
 
@@ -456,32 +454,6 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
     phase = 'results';
   }
 
-  function scoreboard(g: Game): HTMLElement {
-    const t = totals(g);
-    // A play-off's points are their own column: they decide among the tied teams only (R2.1-2).
-    const off = hasPlayoff(g);
-    return el(
-      'table',
-      { class: 'scoreboard' },
-      el('caption', {}, MESSAGES.scoreboard),
-      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Team'), el('th', { scope: 'col' }, 'Rounds'), el('th', { scope: 'col' }, 'Points'), off ? el('th', { scope: 'col' }, MESSAGES.playoff) : null)),
-      el(
-        'tbody',
-        {},
-        ...g.teams.map((team, i) =>
-          el(
-            'tr',
-            {},
-            el('th', { scope: 'row', dir: 'auto' }, team.name),
-            el('td', {}, String(team.rounds.length)),
-            el('td', {}, String(t[i])),
-            off ? el('td', {}, team.playoffRounds.length ? String(playoffTotal(team)) : '-') : null,
-          ),
-        ),
-      ),
-    );
-  }
-
   function drawBetween(): void {
     if (!game) return;
     const next = upNext(game) ?? 0;
@@ -563,10 +535,3 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
     },
   };
 }
-
-/** A held Enter or Space repeats its keydown: the repeats are cancelled, so a button acts once (S3-4, R1.1-3). */
-function ignoreHeldKey(e: KeyboardEvent): void {
-  // Buttons only: a held key in a team's name box types as it always does (R2.1-10).
-  if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target as Element | null)?.closest?.('button')) e.preventDefault();
-}
-

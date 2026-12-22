@@ -67,11 +67,15 @@ describe('AC-6 the router', () => {
     for (const h of ['#starter', '#=x', '#/error=x', '#1error=x']) expect(parseRoute(h), h).toEqual({ name: 'notFound' });
   });
 
-  it('milestone 1 draws home, a starter deck and its phone round, and "not here" for the rest', () => {
-    expect(BUILT).toEqual({ names: ['home', 'deck', 'mode', 'notFound'], kinds: ['starter'], modes: ['phone'] });
-    expect(builtRoute(parseRoute('#/starter/animals/phone')).name).toBe('mode');
+  it('milestone 3 draws home, a deck and its four modes (starter and draft), and "not here" for the rest', () => {
+    expect(BUILT).toEqual({ names: ['home', 'deck', 'mode', 'notFound'], kinds: ['starter', 'draft'], modes: ['phone', 'screen', 'imposter', 'print'] });
+    for (const m of ['phone', 'screen', 'imposter', 'print']) {
+      expect(builtRoute(parseRoute(`#/starter/animals/${m}`))).toEqual({ name: 'mode', deck: { kind: 'starter', id: 'animals' }, mode: m });
+      expect(builtRoute(parseRoute(`#/draft/${m}`))).toEqual({ name: 'mode', deck: { kind: 'draft', id: '' }, mode: m });
+    }
     expect(builtRoute(parseRoute('#/starter/animals')).name).toBe('deck');
-    for (const h of ['#/starter/animals/screen', '#/d/ember777cake', '#/draft/phone', '#/make', '#/mine', '#/privacy']) {
+    expect(builtRoute(parseRoute('#/draft')).name).toBe('deck');
+    for (const h of ['#/d/ember777cake', '#/d/ember777cake/screen', '#/mine/00000000-0000-4000-8000-000000000001/print', '#/make', '#/mine', '#/privacy', '#/edit/new']) {
       expect(builtRoute(parseRoute(h)), h).toEqual({ name: 'notFound' });
     }
   });

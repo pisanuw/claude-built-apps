@@ -91,11 +91,15 @@ export function routeHash(r: Route): string {
   }
 }
 
-/** The routes milestone 1 draws; every other route shows "That page is not here" until its milestone. */
+/**
+ * The routes drawn so far; every other route shows "That page is not here" until its milestone. Milestone 3 adds the
+ * classroom screen, the imposter game and the print sheet, and the draft's routes, which the page draws only where it
+ * has a draft (a build without Supabase env, until milestone 4's editor).
+ */
 export const BUILT: { names: readonly Route['name'][]; kinds: readonly DeckKind[]; modes: readonly DeckMode[] } = {
   names: ['home', 'deck', 'mode', 'notFound'],
-  kinds: ['starter'],
-  modes: ['phone'],
+  kinds: ['starter', 'draft'],
+  modes: ['phone', 'screen', 'imposter', 'print'],
 };
 
 /** The route as the page draws it: a route of a later milestone is "not here" for now. */
