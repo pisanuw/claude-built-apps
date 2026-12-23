@@ -92,12 +92,12 @@ export function routeHash(r: Route): string {
 }
 
 /**
- * The routes drawn so far; every other route shows "That page is not here" until its milestone. Milestone 3 adds the
- * classroom screen, the imposter game and the print sheet, and the draft's routes, which the page draws only where it
- * has a draft (a build without Supabase env, until milestone 4's editor).
+ * The routes drawn so far; every other route shows "That page is not here" until its milestone. Milestone 3 added the
+ * classroom screen, the imposter game and the print sheet; milestone 4 adds "Make a deck" (`#/make`), the editor of
+ * the unsaved deck (`#/edit/new`; a saved deck's `#/edit/<id>` is milestone 5's) and the draft's routes in every build.
  */
 export const BUILT: { names: readonly Route['name'][]; kinds: readonly DeckKind[]; modes: readonly DeckMode[] } = {
-  names: ['home', 'deck', 'mode', 'notFound'],
+  names: ['home', 'deck', 'mode', 'make', 'edit', 'notFound'],
   kinds: ['starter', 'draft'],
   modes: ['phone', 'screen', 'imposter', 'print'],
 };
@@ -105,6 +105,7 @@ export const BUILT: { names: readonly Route['name'][]; kinds: readonly DeckKind[
 /** The route as the page draws it: a route of a later milestone is "not here" for now. */
 export function builtRoute(r: Route): Route {
   if (!BUILT.names.includes(r.name)) return { name: 'notFound' };
+  if (r.name === 'edit' && r.id !== 'new') return { name: 'notFound' };
   if ((r.name === 'deck' || r.name === 'mode') && !BUILT.kinds.includes(r.deck.kind)) return { name: 'notFound' };
   if (r.name === 'mode' && !BUILT.modes.includes(r.mode)) return { name: 'notFound' };
   return r;

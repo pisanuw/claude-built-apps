@@ -17,6 +17,7 @@ export function homeScreen(go: (hash: string) => void, signInFailed = false): HT
     el('h1', { tabindex: '-1' }, MESSAGES.appName),
     el('p', { class: 'tagline' }, MESSAGES.tagline),
     signInFailed ? el('p', { class: 'notice', role: 'status' }, MESSAGES.signInUnfinished) : null,
+    el('div', { class: 'actions home-actions' }, el('a', { href: '#/make', class: 'button primary' }, MESSAGES.makeDeck)),
     el('h2', {}, MESSAGES.starterHeading),
     list,
   );

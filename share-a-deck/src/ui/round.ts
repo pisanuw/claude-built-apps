@@ -17,6 +17,7 @@ import { createHaptics, createWakeLock, type NavigatorLike } from '../lib/device
 import { createSound, type AudioContextCtor } from '../lib/sound';
 import { createTiltSource, type TiltEnv, type TiltStatus } from '../lib/tilt-source';
 import { button, el, ignoreHeldKey, type Child, type Screen } from './dom';
+import { fitText } from './fit';
 import { correctIcon, passIcon } from './icons';
 import { scoreboard } from './scoreboard';
 import { DEFAULT_TEAMS, setupView, type SetupView, type TeamsDraft } from './setup';
@@ -50,6 +51,8 @@ export const FEEDBACK_MS = 700;
 const FIXED_TURN: Record<Settings['direction'], QuarterTurn> = { auto: 0, upright: 0, left: 90, right: 270 };
 /** A card longer than this is drawn smaller than its size's floor (AC-27 sets the floor for 12 characters or fewer). */
 export const SHORT_CARD = 12;
+/** The smallest size a turned word is fitted down to (R2.1-7). */
+export const TURNED_MIN_PX = 16;
 
 export function roundScreen(title: string, cards: readonly string[], onChooseAnother: () => void, deps: RoundDeps): Screen {
   const node = el('section', { class: 'round' });
@@ -94,6 +97,8 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
   let passesEl: HTMLElement | null = null;
   let wordEl: HTMLElement | null = null;
   let cardEl: HTMLElement | null = null;
+  /** What the turned word was last fitted for (R2.1-7): the word, its turn, its size and the window. */
+  let fittedFor = '';
   let feedbackEl: HTMLElement | null = null;
   let passButton: HTMLElement | null = null;
   let correctButton: HTMLElement | null = null;
@@ -296,6 +301,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
       wordEl.textContent = w;
       wordEl.className = `word size-${settings.textSize}${Array.from(w).length > SHORT_CARD ? ' long' : ''}`;
       wordEl.dataset.turn = String(settings.direction === 'auto' ? turn : FIXED_TURN[settings.direction]);
+      fitTurned(wordEl, w);
     }
     const left = passesLeft();
     if (passesEl) passesEl.textContent = left > 0 ? `Passes left: ${left}` : MESSAGES.noPassesLeft;
@@ -303,6 +309,29 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
       if (left > 0) passButton.removeAttribute('aria-disabled');
       else passButton.setAttribute('aria-disabled', 'true');
     }
+  }
+
+  /**
+   * R2.1-7: a word turned a quarter is drawn turned (the stylesheet's rotate), so its lines run across the card's width;
+   * a long one at a large size is wider than the card once turned. Its size steps down from the text size's until the
+   * card holds it: the card's scroll size counts the turned box (a transform adds to the scrollable overflow). An
+   * upright word keeps the stylesheet's size.
+   */
+  function fitTurned(word: HTMLElement, w: string): void {
+    const turned = word.dataset.turn === '90' || word.dataset.turn === '270';
+    const view = deps.doc.defaultView;
+    const key = `${w}|${word.dataset.turn}|${word.className}|${view?.innerWidth}x${view?.innerHeight}`;
+    if (key === fittedFor) return;
+    fittedFor = key;
+    word.style.fontSize = '';
+    const card = cardEl;
+    if (!turned || !card || !view) return;
+    const base = parseFloat(view.getComputedStyle(word).fontSize);
+    if (!(base > 0)) return;
+    const steps: number[] = [];
+    for (let px = base; px > TURNED_MIN_PX; px *= 0.9) steps.push(Math.round(px));
+    steps.push(TURNED_MIN_PX);
+    fitText([word], steps, 'px', () => card.scrollWidth > card.clientWidth + 1 || card.scrollHeight > card.clientHeight + 1);
   }
 
   function showFeedback(a: Answer, full: boolean): void {

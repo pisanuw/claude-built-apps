@@ -12,7 +12,7 @@
  * `ask` takes its dependencies (storage, fetch, token, SDK factory) as an
  * optional second argument so tests never touch the network.
  */
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 import { currentToken } from './auth';
 import { APP_SLUG } from './supabase';
 
@@ -35,11 +35,15 @@ export interface AskRequest {
   model?: string;
   max_tokens?: number;
   tools?: Tool[];
+  /** The least thinking a model allows (docs/platform.md section 3): `{ type: 'disabled' }` on the small model. */
+  thinking?: Anthropic.Messages.ThinkingConfigParam;
+  /** Only `effort` passes the gateway. */
+  output_config?: { effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' };
 }
 
 /** The minimum of the Anthropic client that BYOK mode uses. */
 export interface AnthropicLike {
-  messages: { create(body: Anthropic.Messages.MessageCreateParamsNonStreaming): Promise<Message> };
+  messages: { create(body: Anthropic.Messages.MessageCreateParamsNonStreaming, options?: { signal?: AbortSignal }): Promise<Message> };
 }
 
 export interface AskDeps {
@@ -49,6 +53,8 @@ export interface AskDeps {
   getToken?: () => Promise<string | null>;
   createAnthropic?: (apiKey: string) => AnthropicLike;
   gatewayUrl?: string;
+  /** Stops the call: the fetch to the gateway, or the SDK's request to api.anthropic.com. */
+  signal?: AbortSignal;
 }
 
 /** A spending cap of the owner's key is reached; `resetsAt` is an ISO time. */
@@ -156,6 +162,8 @@ export function requestBody(req: AskRequest): Anthropic.Messages.MessageCreatePa
   };
   if (req.system) body.system = req.system;
   if (req.tools) body.tools = req.tools;
+  if (req.thinking) body.thinking = req.thinking;
+  if (req.output_config) body.output_config = req.output_config;
   return body;
 }
 
@@ -174,8 +182,10 @@ export async function ask(req: AskRequest, deps: AskDeps = {}): Promise<Message>
   if (mode === 'byok') {
     const apiKey = getByokKey(storage);
     if (!apiKey) throw new LlmUnavailable('Paste your Anthropic API key first.');
-    const create = deps.createAnthropic ?? ((key: string) => new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true }));
-    return create(apiKey).messages.create(body);
+    // The SDK is loaded only when a person makes something with their own key, so no other visit downloads it.
+    const create = deps.createAnthropic ?? (await sdkClient());
+    const client = create(apiKey);
+    return deps.signal ? client.messages.create(body, { signal: deps.signal }) : client.messages.create(body);
   }
 
   const token = await (deps.getToken ?? currentToken)();
@@ -185,11 +195,18 @@ export async function ask(req: AskRequest, deps: AskDeps = {}): Promise<Message>
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     body: JSON.stringify({ app: GATEWAY_APP, ...body }),
+    signal: deps.signal,
   });
   const data: unknown = await res.json().catch(() => ({}));
   if (res.status === 429 && isCap(data)) throw new CapReached(data.scope, data.resets_at, data.message);
   if (!res.ok) throw new GatewayError(res.status, data);
   return data as Message;
+}
+
+/** The browser SDK's client maker, from a chunk of its own (about 500 KB). */
+async function sdkClient(): Promise<(key: string) => AnthropicLike> {
+  const { default: Sdk } = await import('@anthropic-ai/sdk');
+  return (key: string) => new Sdk({ apiKey: key, dangerouslyAllowBrowser: true });
 }
 
 function isCap(data: unknown): data is { error: 'cap'; scope: string; resets_at: string; message?: string } {
@@ -207,4 +224,41 @@ export function textOf(message: Message): string {
 /** A safety classifier declined the request (HTTP 200 with stop_reason "refusal"). */
 export function isRefusal(message: Message): boolean {
   return message.stop_reason === 'refusal';
+}
+
+/** The gateway's check mode (docs/platform.md section 3, "Showing what is left before a call"): no model call, no cost. */
+export interface Allowance {
+  allowed: boolean;
+  scope: string | null;
+  resets_at: string | null;
+  app_open?: boolean;
+  limits?: { scope: string; unit: 'calls' | 'usd'; used: number; cap: number; resets_at: string }[];
+  calls_left: number | null;
+}
+
+/**
+ * Asks the gateway what the next call would get (`{ app, check: true }`). Throws LlmUnavailable when nobody is signed
+ * in, GatewayError on an error answer (403 `{ error: 'app' }` when the app's row is not switched on).
+ */
+export async function checkAllowance(deps: Omit<AskDeps, 'mode' | 'storage' | 'createAnthropic'> = {}): Promise<Allowance> {
+  const token = await (deps.getToken ?? currentToken)();
+  if (!token) throw new LlmUnavailable('Sign in to use the HintWise key.');
+  const doFetch = deps.fetch ?? fetch;
+  const res = await doFetch(deps.gatewayUrl ?? gatewayUrl(), {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ app: GATEWAY_APP, check: true }),
+    signal: deps.signal,
+  });
+  const data: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new GatewayError(res.status, data);
+  const a = (typeof data === 'object' && data !== null ? data : {}) as Partial<Allowance>;
+  return {
+    allowed: a.allowed === true,
+    scope: typeof a.scope === 'string' ? a.scope : null,
+    resets_at: typeof a.resets_at === 'string' ? a.resets_at : null,
+    app_open: a.app_open,
+    limits: Array.isArray(a.limits) ? a.limits : [],
+    calls_left: typeof a.calls_left === 'number' && Number.isFinite(a.calls_left) ? a.calls_left : null,
+  };
 }

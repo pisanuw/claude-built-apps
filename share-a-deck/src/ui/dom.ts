@@ -2,6 +2,8 @@
  * A small element builder. Every text from a deck or a person goes in as text (a Text node or textContent), never as
  * markup (AC-74 scans src/ for innerHTML and its kin in milestone 5).
  */
+import { drawable } from '../core/kidsafe';
+
 export type Child = Node | string | null | undefined | false;
 
 export function el<K extends keyof HTMLElementTagNameMap>(
@@ -38,4 +40,20 @@ export interface Screen {
   node: HTMLElement;
   mounted?(): void;
   dispose(): void;
+}
+
+/**
+ * TR-sad-1: a text box never keeps a direction control that reorders what is drawn (U+202A to U+202E, U+2066 to
+ * U+2069). Listen with it in the capture phase on a screen's node, so it runs before the box's own listener: the
+ * controls are taken out and the caret stays where it was, so the box shows what the check reads.
+ */
+export function scrubInput(e: Event): void {
+  const box = e.target;
+  if (!(box instanceof HTMLInputElement) && !(box instanceof HTMLTextAreaElement)) return;
+  const v = box.value;
+  const clean = drawable(v);
+  if (clean === v) return;
+  const before = drawable(v.slice(0, box.selectionStart ?? v.length)).length;
+  box.value = clean;
+  box.setSelectionRange(before, before);
 }

@@ -70,6 +70,7 @@ beforeEach(() => {
   clock = 0;
   intervals.clear();
   history.replaceState(null, '', '/');
+  sessionStorage.clear();
 });
 afterEach(() => {
   app?.dispose();
@@ -285,12 +286,17 @@ describe('AC-6 the screens of the router', () => {
       ['#/starter/space/screen', 'Space'],
       ['#/starter/space/imposter', 'Space'],
       ['#/starter/space/print', 'Space'],
+      ['#/make', 'Make a deck'],
+      ['#/edit/new', 'Edit your deck'],
+      ['#/draft', 'Your deck'],
+      ['#/draft/phone', 'Your deck'],
     ]) {
       visit(hash);
       expect(main().querySelector('h1')?.textContent, hash).toBe(heading);
     }
-    // Without a draft reader (a live build in milestone 3), the draft's routes are not here either.
-    for (const hash of ['#/nowhere', '#/starter/none', '#/starter/none/phone', '#/starter/none/print', '#/d/!!', '#/d/ember777cake', '#/d/ember777cake/imposter', '#/make', '#/draft', '#/draft/screen']) {
+    // Milestone 4: the draft's routes are drawn in every build once the tab has a draft (the editor above made one);
+    // a saved deck's editor, my decks and the shared links are milestone 5's.
+    for (const hash of ['#/nowhere', '#/starter/none', '#/starter/none/phone', '#/starter/none/print', '#/d/!!', '#/d/ember777cake', '#/d/ember777cake/imposter', '#/mine', '#/edit/00000000-0000-4000-8000-000000000001']) {
       visit(hash);
       expect(main().querySelector('h1')?.textContent, hash).toBe('That page is not here');
       const back = main().querySelector<HTMLAnchorElement>('a')!;

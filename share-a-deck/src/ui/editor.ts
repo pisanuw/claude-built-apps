@@ -1,0 +1,255 @@
+/**
+ * The editor (`#/edit/new`; AC-47, AC-48, AC-57): the unsaved deck's title, topic note and cards, each checked as it is
+ * typed and marked "Not kid-safe" with its category in words; add, edit in place, remove, "Undo" for the last 10
+ * removals, "Remove not kid-safe cards"; "Play" opens `#/draft/phone`. Every change is kept in the tab's draft. After
+ * "Remove" the focus moves to the next card's text (S3-4). Save and Share are drawn only when the page has them
+ * (milestone 5); their blocking is the model's (`blockersOf`).
+ */
+import { countLine, DeckEditor, EDIT_MESSAGES, blockersOf, markLine, marksOf } from '../core/editor';
+import { checkText, type FlagCategory } from '../core/kidsafe';
+import { MESSAGES } from '../core/messages';
+import type { Draft } from '../core/deck';
+import type { DraftStore } from '../lib/draft-store';
+import { button, el, ignoreHeldKey, scrubInput, type Screen } from './dom';
+
+/** Save and Share, which milestone 5 brings; the editor draws them only when given. */
+export interface DeckActions {
+  save(d: Draft): void;
+  share(d: Draft): void;
+}
+
+export interface EditorDeps {
+  doc: Document;
+  go: (hash: string) => void;
+  drafts: DraftStore;
+  /** A note to show once at the top (what the paste left out, what the maker wrote). */
+  note?: string | null;
+  actions?: DeckActions;
+}
+
+let screens = 0;
+
+export function editorScreen(deps: EditorDeps): Screen {
+  const prefix = `ed${++screens}`;
+  const ed = new DeckEditor(deps.drafts.get() ?? { title: '', topic: '', cards: [], source: 'typed' });
+  const keep = () => deps.drafts.set(ed.draft);
+  keep();
+
+  const announcer = el('p', { class: 'announcer visually-hidden', role: 'status', 'aria-live': 'polite' });
+  const say = (text: string) => announcer.replaceChildren(el('span', {}, text));
+
+  /** A labelled text field with its mark and its message below it. */
+  function field(id: string, label: string, value: string, maxlength: number) {
+    const input = el('input', { id, type: 'text', value, maxlength: String(maxlength), dir: 'auto', autocomplete: 'off', 'aria-describedby': `${id}-mark ${id}-msg` });
+    input.value = value;
+    const mark = el('p', { id: `${id}-mark`, class: 'mark', hidden: true });
+    const msg = el('p', { id: `${id}-msg`, class: 'field-error', hidden: true });
+    return { wrap: el('div', { class: 'field' }, el('label', { for: id }, label), input, mark, msg), input, mark, msg };
+  }
+  const showMark = (mark: HTMLElement, cats: readonly FlagCategory[], owner?: HTMLElement) => {
+    mark.textContent = cats.length ? markLine(cats) : '';
+    mark.hidden = cats.length === 0;
+    owner?.classList.toggle('marked', cats.length > 0);
+  };
+  const showMsg = (msg: HTMLElement, input: HTMLInputElement, text: string | null) => {
+    msg.textContent = text ?? '';
+    msg.hidden = !text;
+    if (text) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  };
+
+  const title = field(`${prefix}-title`, MESSAGES.deckTitleLabel, ed.draft.title, 200);
+  const topic = field(`${prefix}-topic`, MESSAGES.topicNoteLabel, ed.draft.topic, 400);
+  const bind = (f: ReturnType<typeof field>, set: (v: string) => string | null, get: () => string) => {
+    f.input.addEventListener('input', () => {
+      showMsg(f.msg, f.input, set(f.input.value));
+      showMark(f.mark, checkText(f.input.value), f.wrap);
+      keep();
+      update();
+    });
+    f.input.addEventListener('change', () => {
+      if (f.input.getAttribute('aria-invalid')) f.input.value = get();
+    });
+    showMark(f.mark, checkText(get()), f.wrap);
+  };
+  bind(title, (v) => ed.setTitle(v), () => ed.draft.title);
+  bind(topic, (v) => ed.setTopic(v), () => ed.draft.topic);
+
+  const count = el('p', { class: 'card-count' });
+  const removeMarked = button(MESSAGES.removeMarked, () => {
+    const n = ed.removeMarked();
+    keep();
+    drawCards();
+    say(MESSAGES.removed(n));
+    undo.focus();
+  });
+  const undo = button(MESSAGES.undo, () => {
+    if (undo.getAttribute('aria-disabled')) return;
+    const at = ed.undo();
+    if (!at) {
+      showMsg(addMsg, addText, ed.undoable ? EDIT_MESSAGES.deckFull : null);
+      return;
+    }
+    keep();
+    drawCards();
+    say(MESSAGES.restored(at.length));
+    list.querySelectorAll<HTMLInputElement>('.card-text')[at[0]]?.focus();
+  });
+  const list = el('ol', { class: 'card-list', 'aria-label': MESSAGES.cardsHeading });
+
+  function row(i: number): HTMLElement {
+    const card = ed.draft.cards[i];
+    const n = i + 1;
+    const id = `${prefix}-c${i}`;
+    const text = el('input', { type: 'text', class: 'card-text', maxlength: '100', dir: 'auto', autocomplete: 'off', 'aria-label': MESSAGES.cardLabel(n), 'aria-describedby': `${id}-mark ${id}-msg` });
+    text.value = card.t;
+    const clue = el('input', { type: 'text', class: 'card-clue', maxlength: '150', dir: 'auto', autocomplete: 'off', placeholder: 'Clue (optional)', 'aria-label': MESSAGES.clueLabel(n), 'aria-describedby': `${id}-cmark ${id}-msg` });
+    clue.value = card.h ?? '';
+    const mark = el('p', { id: `${id}-mark`, class: 'mark', hidden: true });
+    const cmark = el('p', { id: `${id}-cmark`, class: 'mark', hidden: true });
+    const msg = el('p', { id: `${id}-msg`, class: 'field-error', hidden: true });
+    const remove = button(MESSAGES.removeCard, () => removeAt(i), { class: 'remove', 'aria-label': MESSAGES.removeCardName(n) });
+    const li = el('li', { class: 'card-row' }, el('div', { class: 'card-inputs' }, text, clue, remove), mark, cmark, msg);
+    showMark(mark, checkText(card.t), li);
+    showMark(cmark, card.h ? checkText(card.h) : []);
+    text.addEventListener('input', () => {
+      showMsg(msg, text, ed.editCard(i, text.value));
+      showMark(mark, checkText(text.value), li);
+      keep();
+      update();
+    });
+    clue.addEventListener('input', () => {
+      showMsg(msg, clue, ed.editClue(i, clue.value));
+      showMark(cmark, checkText(clue.value));
+      keep();
+      update();
+    });
+    // A refused edit leaves the card as it was; the message stays to say why.
+    text.addEventListener('change', () => {
+      if (text.getAttribute('aria-invalid')) text.value = ed.draft.cards[i]?.t ?? text.value;
+    });
+    clue.addEventListener('change', () => {
+      if (clue.getAttribute('aria-invalid')) clue.value = ed.draft.cards[i]?.h ?? '';
+    });
+    return li;
+  }
+
+  function removeAt(i: number): void {
+    const was = ed.draft.cards[i]?.t;
+    ed.remove(i);
+    keep();
+    drawCards();
+    if (was !== undefined) say(`Removed ${was}.`);
+    // S3-4: the focus goes to the next card's text, or the one before at the end, or the new card's box.
+    const texts = list.querySelectorAll<HTMLInputElement>('.card-text');
+    (texts[i] ?? texts[i - 1] ?? addText).focus();
+  }
+
+  function drawCards(): void {
+    list.replaceChildren(...ed.draft.cards.map((_, i) => row(i)));
+    update();
+  }
+
+  const addText = el('input', { id: `${prefix}-new`, type: 'text', maxlength: '100', dir: 'auto', autocomplete: 'off' });
+  const addClue = el('input', { id: `${prefix}-newclue`, type: 'text', maxlength: '150', dir: 'auto', autocomplete: 'off' });
+  const addMsg = el('p', { class: 'field-error', hidden: true, role: 'alert' });
+  const add = () => {
+    const err = ed.add(addText.value, addClue.value);
+    showMsg(addMsg, addText, err);
+    if (err) {
+      addText.focus();
+      return;
+    }
+    const t = ed.draft.cards[ed.draft.cards.length - 1].t;
+    addText.value = '';
+    addClue.value = '';
+    keep();
+    drawCards();
+    say(`Added ${t}.`);
+    addText.focus();
+  };
+  const addButton = button(MESSAGES.addCard, add, { class: 'add-card' });
+  for (const box of [addText, addClue]) {
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.repeat) {
+        e.preventDefault();
+        add();
+      }
+    });
+  }
+
+  const play = button(MESSAGES.play, () => {
+    if (!play.getAttribute('aria-disabled')) deps.go('#/draft/phone');
+  }, { class: 'primary' });
+  const more = button(MESSAGES.moreWays, () => {
+    if (!more.getAttribute('aria-disabled')) deps.go('#/draft');
+  });
+  const save = deps.actions ? button(MESSAGES.save, () => !save!.getAttribute('aria-disabled') && deps.actions!.save(ed.draft)) : null;
+  const share = deps.actions ? button(MESSAGES.share, () => !share!.getAttribute('aria-disabled') && deps.actions!.share(ed.draft)) : null;
+  const playWhy = el('p', { id: `${prefix}-playwhy`, class: 'blocked muted' });
+  const saveWhy = el('p', { id: `${prefix}-savewhy`, class: 'blocked muted' });
+  play.setAttribute('aria-describedby', playWhy.id);
+  more.setAttribute('aria-describedby', playWhy.id);
+  save?.setAttribute('aria-describedby', saveWhy.id);
+  share?.setAttribute('aria-describedby', saveWhy.id);
+
+  const setBlocked = (b: HTMLButtonElement | null, blocked: boolean) => {
+    if (!b) return;
+    if (blocked) b.setAttribute('aria-disabled', 'true');
+    else b.removeAttribute('aria-disabled');
+  };
+
+  function update(): void {
+    const marks = marksOf(ed.draft);
+    const marked = marks.cards.filter((m) => m.t.length).length;
+    count.textContent = countLine(ed.draft.cards.length, marked);
+    removeMarked.hidden = marked === 0;
+    setBlocked(undo, ed.undoable === 0);
+    const b = blockersOf(ed.draft, marks);
+    setBlocked(play, b.play.length > 0);
+    setBlocked(more, b.play.length > 0);
+    playWhy.textContent = b.play.join(' ');
+    playWhy.hidden = b.play.length === 0;
+    setBlocked(save, b.save.length > 0);
+    setBlocked(share, b.share.length > 0);
+    const saveOnly = b.save.filter((r) => !b.play.includes(r));
+    saveWhy.textContent = deps.actions ? saveOnly.join(' ') : '';
+    saveWhy.hidden = !deps.actions || saveOnly.length === 0;
+  }
+
+  const node = el(
+    'section',
+    { class: 'editor' },
+    el('h1', { tabindex: '-1' }, MESSAGES.editTitle),
+    deps.note ? el('p', { class: 'notice' }, deps.note) : null,
+    deps.drafts.memoryOnly ? el('p', { class: 'notice' }, MESSAGES.onlyInPage) : null,
+    title.wrap,
+    topic.wrap,
+    el('h2', {}, MESSAGES.cardsHeading),
+    count,
+    el('div', { class: 'actions editor-tools' }, removeMarked, undo),
+    el('p', { class: 'muted small' }, MESSAGES.undoHelp),
+    list,
+    el(
+      'div',
+      { class: 'add-row' },
+      el('label', { for: addText.id }, MESSAGES.newCardLabel),
+      addText,
+      el('label', { for: addClue.id }, MESSAGES.newClueLabel),
+      addClue,
+      addButton,
+      addMsg,
+    ),
+    el('div', { class: 'actions editor-actions' }, play, more, save, share),
+    playWhy,
+    saveWhy,
+    el('p', {}, el('a', { href: '#/make' }, MESSAGES.makeDeck)),
+    announcer,
+  );
+  node.addEventListener('keydown', ignoreHeldKey, true);
+  // Every box of the editor, the card rows' too (they are drawn again on each change), in the capture phase: before the
+  // box's own listener reads it.
+  node.addEventListener('input', scrubInput, true);
+  drawCards();
+  return { node, dispose: () => undefined };
+}

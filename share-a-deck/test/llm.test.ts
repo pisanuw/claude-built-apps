@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  ask, BYOK_KEY, CapReached, DEFAULT_MAX_TOKENS, DEFAULT_MODEL, GATEWAY_APP, GatewayError, gatewayUrl, getByokKey, getMode,
+  ask, BYOK_KEY, CapReached, checkAllowance, DEFAULT_MAX_TOKENS, DEFAULT_MODEL, GATEWAY_APP, GatewayError, gatewayUrl, getByokKey, getMode,
   isRefusal, LlmUnavailable, memoryStorage, MODE_KEY, requestBody, setByokKey, setMode, textOf, type AnthropicLike, type Message,
 } from '../src/lib/llm';
 
@@ -149,5 +149,58 @@ describe('ask in each mode', () => {
   });
   it('gateway: without a URL override it needs VITE_SUPABASE_URL', async () => {
     await expect(ask({ messages }, { mode: 'gateway', getToken: async () => 'jwt', fetch: vi.fn() })).rejects.toThrow(LlmUnavailable);
+  });
+});
+
+describe('milestone 4: thinking, effort, a signal, and the gateway’s check mode', () => {
+  it('passes thinking and output_config through, and a signal to fetch and to the SDK', async () => {
+    const body = requestBody({ messages, thinking: { type: 'disabled' }, output_config: { effort: 'low' } });
+    expect(body).toMatchObject({ thinking: { type: 'disabled' }, output_config: { effort: 'low' } });
+    const ctl = new AbortController();
+    const fetchSpy = vi.fn(async () => jsonResponse(200, reply));
+    await ask({ messages }, { mode: 'gateway', fetch: fetchSpy as unknown as typeof fetch, getToken: async () => 't', gatewayUrl: 'https://x/gw', signal: ctl.signal });
+    expect((fetchSpy.mock.calls[0] as unknown[])[1]).toMatchObject({ signal: ctl.signal });
+    const storage = memoryStorage();
+    setByokKey('k', storage);
+    const create = vi.fn(async () => reply);
+    await ask({ messages }, { mode: 'byok', storage, createAnthropic: () => ({ messages: { create } }), signal: ctl.signal });
+    expect(create.mock.calls[0]).toEqual([expect.any(Object), { signal: ctl.signal }]);
+  });
+
+  it('checkAllowance: needs a session, posts { app, check: true }, reads the answer, and throws on an error answer', async () => {
+    await expect(checkAllowance({ getToken: async () => null })).rejects.toBeInstanceOf(LlmUnavailable);
+    const fetchSpy = vi.fn(async () => jsonResponse(200, { allowed: false, scope: 'app-user-day-calls', resets_at: '2026-12-24T00:00:00.000Z', calls_left: 0, limits: [], app_open: true }));
+    const a = await checkAllowance({ fetch: fetchSpy as unknown as typeof fetch, getToken: async () => 'tok', gatewayUrl: 'https://x/gw' });
+    expect(a).toEqual({ allowed: false, scope: 'app-user-day-calls', resets_at: '2026-12-24T00:00:00.000Z', calls_left: 0, limits: [], app_open: true });
+    expect(fetchSpy).toHaveBeenCalledWith('https://x/gw', expect.objectContaining({ method: 'POST', body: JSON.stringify({ app: GATEWAY_APP, check: true }), headers: { authorization: 'Bearer tok', 'content-type': 'application/json' } }));
+    const odd = await checkAllowance({ fetch: (async () => new Response('[]', { status: 200 })) as unknown as typeof fetch, getToken: async () => 'tok', gatewayUrl: 'https://x/gw' });
+    expect(odd).toEqual({ allowed: false, scope: null, resets_at: null, app_open: undefined, limits: [], calls_left: null });
+    const bad = await checkAllowance({ fetch: (async () => new Response('not json', { status: 200 })) as unknown as typeof fetch, getToken: async () => 'tok', gatewayUrl: 'https://x/gw' });
+    expect(bad.calls_left).toBeNull();
+    const off = checkAllowance({ fetch: (async () => jsonResponse(403, { error: 'app', message: 'off' })) as unknown as typeof fetch, getToken: async () => 'tok', gatewayUrl: 'https://x/gw' });
+    await expect(off).rejects.toMatchObject({ name: 'GatewayError', status: 403, body: { error: 'app', message: 'off' } });
+  });
+});
+
+describe('milestone 4: the SDK is loaded only for a make with the person’s own key', () => {
+  it('without a client maker, ask loads the browser SDK, which sends only to api.anthropic.com with the key', async () => {
+    const seen: { url: string; headers: Headers; body: string }[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      seen.push({ url: req.url, headers: req.headers, body: await req.text() });
+      return jsonResponse(200, reply);
+    });
+    try {
+      const storage = memoryStorage();
+      setByokKey('sk-ant-own-key', storage);
+      const out = await ask({ messages, model: 'claude-haiku-5-5', max_tokens: 100 }, { mode: 'byok', storage });
+      expect(textOf(out)).toBe('Hello there');
+      expect(seen).toHaveLength(1);
+      expect(new URL(seen[0].url).origin).toBe('https://api.anthropic.com');
+      expect(`${seen[0].headers.get('x-api-key') ?? ''} ${seen[0].headers.get('authorization') ?? ''}`).toContain('sk-ant-own-key');
+      expect(seen[0].body).not.toContain('sk-ant-own-key');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -18,14 +18,24 @@ see the word, and guess it from their clues before the time runs out. Free, and 
 - The imposter word game on one phone: everyone but the imposters gets the same secret word; pass the phone round,
   talk, vote, and reveal.
 - Printed cards: twelve to a page on Letter or A4, with dotted cut lines, or the words as a numbered list.
+- Make your own deck: paste or type a word list (one word a line, or words separated by commas), or type a topic and
+  let the deck maker write the cards. Then change, add or remove cards, with **Undo**. A card the kid-safe check
+  does not pass is marked and left out of play. Making a deck from a topic needs your own Anthropic key, or signing
+  in once HintWise switches on its daily allowance for it.
 - A light and a dark look, with the switch at the top of the page.
 
-Coming in the next updates: decks you make from a topic or a pasted word list, and sharing them with one link.
+Coming in the next updates: saving your decks and sharing them with one link.
 
 ## What is stored and where
 
 Playing stores nothing about the players. If an adult signs in (with Google or an emailed code), Share-a-Deck keeps
 the dates they first and last used it, in HintWise's database (Supabase, US East). Accounts are for adults.
+
+A deck you paste, type or make stays in this browser tab, and is gone when you close the tab; it is not sent to
+HintWise. To make a deck from a topic, the topic and the choices beside it go to the model provider, Anthropic:
+through HintWise’s gateway when you are signed in, which records who made a deck, when, and its size in tokens for the daily
+allowance but not the topic, or straight from your browser with your own key. If you save your own key, it stays in
+this browser only, is sent only to Anthropic, and stays after you sign out until you press **Forget my key**.
 
 ## Delete your data
 
