@@ -18,9 +18,10 @@ see the word, and guess it from their clues before the time runs out. Free, and 
 - The imposter word game on one phone: everyone but the imposters gets the same secret word; pass the phone round,
   talk, vote, and reveal.
 - Printed cards: twelve to a page on Letter or A4, with dotted cut lines, or the words as a numbered list.
-- Make your own deck: paste or type a word list (one word a line, or words separated by commas), or type a topic and
-  let the deck maker write the cards. Then change, add or remove cards, with **Undo**. A card the kid-safe check
-  does not pass is marked and left out of play. Making a deck from a topic needs your own Anthropic key, or signing
+- Make your own deck: paste or type a word list (one word a line, or words separated by commas; two columns copied
+  from a spreadsheet give each card its clue), or type a topic and let the deck maker write the cards. Then change,
+  add or remove cards, with **Undo**. A card the kid-safe check does not pass is marked and left out of play and of
+  saving. Making a deck from a topic needs your own Anthropic key, or signing
   in once HintWise switches on its daily allowance for it.
 - A light and a dark look, with the switch at the top of the page.
 

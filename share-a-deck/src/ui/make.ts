@@ -49,7 +49,7 @@ export function makeScreen(deps: MakeDeps): Screen {
   const fields = el(
     'div',
     { class: 'maker-fields' },
-    el('div', { class: 'field' }, el('label', { for: topicId }, MESSAGES.topicLabel), topicInput),
+    el('div', { class: 'field stack' }, el('label', { for: topicId }, MESSAGES.topicLabel), topicInput),
     el('p', { id: `${topicId}-hint`, class: 'muted small' }, MESSAGES.topicHint),
     select(MESSAGES.languageLabel, opts.language, LANGUAGES, (v) => v, (v) => (opts.language = v), 'language'),
     select(MESSAGES.ageLabel, opts.age, AGE_BANDS, (v) => AGE_WORDS[v], (v) => (opts.age = v), 'age'),
@@ -106,7 +106,12 @@ export function makeScreen(deps: MakeDeps): Screen {
       gate = isAppOff(err) ? { kind: 'off' } : { kind: 'unknown' };
     }
     if (checkCtl === ctl) checkCtl = null;
+    // The topic area now says it: the make's result would say it a second time (Manager's observation 1 on M4).
+    const doc = deps.doc;
+    const hadFocus = result.contains(doc.activeElement);
+    if (gate.kind === 'off' || gate.kind === 'capped') result.replaceChildren();
     drawHow();
+    if (hadFocus && !result.contains(doc.activeElement)) (how.querySelector<HTMLElement>('button') ?? topicInput).focus();
   }
 
   async function start(): Promise<void> {
@@ -120,6 +125,7 @@ export function makeScreen(deps: MakeDeps): Screen {
     progress.hidden = false;
     status.textContent = MESSAGES.making;
     cancel.focus();
+    // makeDeck keeps the form as it was pressed (R4.1-2, D-92): the fields stay live while it waits.
     const r = await makeDeck(opts, m, deps.calls, deps, ctl.signal, now);
     if (makeCtl !== ctl) return;
     makeCtl = null;
@@ -164,6 +170,8 @@ export function makeScreen(deps: MakeDeps): Screen {
     if (saved) {
       const forget = button(MESSAGES.forgetKey, () => {
         setByokKey(null, deps.keys);
+        // The panel stays open, with its confirmation and an empty key box to take the focus (R4.1-5).
+        keyOpen = true;
         keyMsg.textContent = MESSAGES.keyForgotten;
         drawKey();
         drawHow();
@@ -211,7 +219,7 @@ export function makeScreen(deps: MakeDeps): Screen {
       pasteBox.focus();
       return;
     }
-    deps.drafts.set({ title: '', topic: '', cards: p.cards.map((t) => ({ t })), source: 'pasted' });
+    deps.drafts.set({ title: '', topic: '', cards: p.cards, source: 'pasted' });
     deps.note(notes.length ? MESSAGES.leftOut(notes.join(', ')) : null);
     deps.go('#/edit/new');
   }, { class: 'primary' });

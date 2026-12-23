@@ -249,6 +249,8 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
     const sc = el('span', { class: 'score' }, '');
     const passes = el('span', { class: 'passes' }, '');
     const word = el('div', { class: 'word', dir: 'auto' }, '');
+    // A new word element has no fitted size yet: fit it again even for the same word (R4.1-1, after Resume).
+    fittedFor = '';
     const region = el('div', { class: 'word-region', role: 'region', 'aria-label': 'Word' }, word);
     const fb = el('div', { class: 'feedback', hidden: true });
     const card = el('div', { class: 'word-card', 'data-card': settings.theme }, region, fb);

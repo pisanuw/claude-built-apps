@@ -524,3 +524,7 @@ main .card-inputs input.card-clue { flex: 3 1 12rem; }
 main button[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
 .blocked:empty { display: none; }
 .card-count { font-weight: 600; }
+.undo-note:empty { display: none; }
+.field.stack { flex-direction: column; align-items: stretch; }
+.field.stack label { flex: none; }
+.field.stack input { flex: none; width: 100%; }

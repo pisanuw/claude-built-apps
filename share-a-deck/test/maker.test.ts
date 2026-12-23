@@ -46,6 +46,9 @@ describe('AC-56 the checks before any request', () => {
     expect(topicProblem('sh1t jokes')).toBe('That topic is not kid-safe. Try another.');
     expect(topicProblem('see www.example.com')).toBe('Leave links and email addresses out of the topic.');
     expect(topicProblem('Farm animals')).toBeNull();
+    // R4.1-10(1) (D-98): a topic that cleans to nothing (only angle brackets, controls) is an empty topic, not a request.
+    expect(topicProblem('<<>>')).toBe('Type a topic first.');
+    expect(topicProblem('\uff1c\u200b\u3009')).toBe('Type a topic first.');
     const ask = vi.fn();
     const t = fakeTimers();
     const r = await makeDeck({ ...opts, topic: 'shit' }, 'gateway', calls(ask), t, new AbortController().signal);
@@ -98,9 +101,15 @@ describe('AC-51 the deck, the title from the topic', () => {
     expect(allowanceLine(a, now)).toBe(`3 deck makes left today, new ones at ${localTime(resets, now)}`);
     expect(localTime(resets, now)).toBe(new Date(resets).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     expect(allowanceLine({ ...a, calls_left: 1 }, now)).toMatch(/^1 deck make left today/);
-    // The week's limit binds when it has fewer left; a time on another day says the day.
+    // R4.1-7 (D-96): the week's limit binds when it has fewer left, so the line says "this week" and the day it resets.
     const week = { ...a, calls_left: 2, limits: [{ ...a.limits![0], used: 1 }, { ...a.limits![1], used: 28 }] };
-    expect(allowanceLine(week, now)).toBe(`2 deck makes left today, new ones at ${localTime(tomorrow, now)}`);
+    const t = new Date(tomorrow);
+    expect(allowanceLine(week, now)).toBe(`2 deck makes left this week, new ones on ${t.toLocaleDateString([], { weekday: 'short' })} at ${t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+    expect(allowanceLine(week, now)).not.toContain('today');
+    expect(allowanceLine({ ...week, calls_left: 1 }, now)).toMatch(/^1 deck make left this week, new ones on /);
+    expect(allowanceLine({ ...week, limits: [week.limits[0], { ...week.limits[1], resets_at: 'not a time' }] }, now)).toBe('2 deck makes left this week');
+    // The day's limit still binds when it has fewer left, even with the week's limit present.
+    expect(allowanceLine({ ...a, calls_left: 1, limits: [{ ...a.limits![0], used: 9 }, a.limits![1]] }, now)).toBe(`1 deck make left today, new ones at ${localTime(resets, now)}`);
     expect(localTime(tomorrow, now)).toMatch(/^\S+ \d/);
     expect(allowanceLine({ ...a, calls_left: null }, now)).toBeNull();
     expect(allowanceLine({ allowed: true, scope: null, resets_at: resets, calls_left: 4 }, now)).toBe(`4 deck makes left today, new ones at ${localTime(resets, now)}`);
@@ -146,6 +155,9 @@ describe('AC-51 and AC-55 the other answers in words', () => {
     expect(errorResult(new GatewayError(418, {}), 'gateway').sentence).toBe('The deck maker answered with an error (418). Try again.');
     expect(errorResult({ status: 529 }, 'byok')).toEqual({ sentence: 'The model is busy right now. Try again in a minute.', offers: ['tryAgain', 'typeList'] });
     expect(errorResult({ status: 401 }, 'byok')).toEqual({ sentence: 'Anthropic did not accept your key. Check it, or forget it and paste it again.', offers: ['ownKey', 'typeList'] });
+    // R4.1-6 (D-95): Anthropic's 400 and 403 on the person's own key (no credit, no access to the model) say so, not "try again".
+    for (const status of [400, 403]) expect(errorResult({ status }, 'byok')).toEqual({ sentence: 'Anthropic refused this key’s request. Check the key’s credit and its access to models, or forget it and paste another.', offers: ['ownKey', 'typeList'] });
+    expect(errorResult(new GatewayError(400, {}), 'gateway').sentence).toBe('The deck maker answered with an error (400). Try again.');
     expect(errorResult({ status: 429 }, 'byok')).toEqual({ sentence: 'Your key’s rate limit or credit is used up for now. Try again later.', offers: ['tryAgain', 'typeList'] });
     expect(errorResult(new LlmUnavailable('x'), 'gateway').offers).toEqual(['signIn', 'ownKey']);
     expect(errorResult(new LlmUnavailable('x'), 'byok')).toEqual({ sentence: 'Paste a key first.', offers: ['ownKey'] });
@@ -212,6 +224,24 @@ describe('AC-55 the time limit and "Cancel"', () => {
     const pre = new AbortController();
     pre.abort();
     expect((await makeDeck(opts, 'byok', calls(async () => reply(cards(30))), t, pre.signal)).kind).toBe('stopped');
+  });
+});
+
+describe('R4.1-2 the form as it was pressed (D-92)', () => {
+  it('a topic and a count changed while the answer is awaited change neither the title nor the number of cards', async () => {
+    const form: MakeOptions = { ...opts, topic: 'Farm animals', count: 40 };
+    let release: (v: unknown) => void = () => undefined;
+    const p = makeDeck(form, 'gateway', calls(() => new Promise((r) => (release = r)) as never), fakeTimers(), new AbortController().signal);
+    await Promise.resolve();
+    form.topic = 'shit planets';
+    form.count = 20;
+    release(reply(cards(40)));
+    const r = await p;
+    expect(r.kind).toBe('deck');
+    if (r.kind === 'deck') {
+      expect(r.title).toBe('Farm animals');
+      expect(r.cards).toHaveLength(40);
+    }
   });
 });
 

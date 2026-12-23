@@ -22,6 +22,7 @@ export const EDIT_MESSAGES = {
   cardCleared: 'A card needs at least 1 character. Use "Remove" to take it out.',
   cardRepeated: 'That card is already in the deck.',
   deckFull: `A deck holds at most ${LIMITS.cardsPerDeck} cards.`,
+  notBack: (n: number) => (n === 1 ? '1 card was not brought back: it is already in the deck.' : `${n} cards were not brought back: they are already in the deck.`),
   minCards: `At least ${LIMITS.minCardsToPlay} cards to play`,
   needTitle: 'Give the deck a title to save or share it.',
   markedText: 'Change or remove the marked title, topic note or clue to save or share the deck.',
@@ -168,20 +169,31 @@ export class DeckEditor {
     return removal.length;
   }
 
-  /** Brings back the last removal where it was; the indices it restored, or null when there is nothing to undo. */
-  undo(): number[] | null {
+  /**
+   * Brings back the last removal where it was: the indices it restored and how many cards it left out because a card
+   * added or edited since repeats them (R4.1-3: the deck never holds one card twice), or null when there is nothing to
+   * undo or no room (a deck filled to 200 since the removal keeps the removal for later).
+   */
+  undo(): { at: number[]; skipped: number } | null {
     const removal = this.removals[this.removals.length - 1];
-    // Nothing to undo, or no room: a deck filled to 200 since the removal keeps the removal for later.
-    if (!removal || this.d.cards.length + removal.length > LIMITS.cardsPerDeck) return null;
+    if (!removal) return null;
+    const keys = new Set(this.d.cards.map((c) => cardKey(c.t)));
+    const back = removal.filter(({ card }) => {
+      const k = cardKey(card.t);
+      if (keys.has(k)) return false;
+      keys.add(k);
+      return true;
+    });
+    if (this.d.cards.length + back.length > LIMITS.cardsPerDeck) return null;
     this.removals.pop();
     const cards = [...this.d.cards];
     const at: number[] = [];
-    for (const { index, card } of removal) {
+    for (const { index, card } of back) {
       const i = Math.min(index, cards.length);
       cards.splice(i, 0, card);
       at.push(i);
     }
     this.d = { ...this.d, cards };
-    return at;
+    return { at, skipped: removal.length - back.length };
   }
 }

@@ -13,8 +13,10 @@
 -- - One model only (allowed_models and default_model), so no signed-in person
 --   can send other prompts to a larger model under this app's name.
 -- - max_tokens 5000: the app asks for 5000, enough for 40 cards and clues at
---   their longest in any script with thinking off; a typical deck of 30 is
---   about 600 output tokens (projects/share-a-deck/build/DECISIONS.md D-83).
+--   their longest at one token a character with thinking off (worked out, not
+--   measured; it holds for the scripts measured), and a reply cut at it keeps
+--   its complete cards; a typical deck of 30 is about 600 output tokens
+--   (projects/share-a-deck/build/DECISIONS.md D-83, D-97).
 -- - Each person in Share-a-Deck: 10 decks a day and 30 a week, counted in
 --   successful calls (cap_app_user_day_calls, cap_app_user_week_calls); no
 --   per-person dollar cap in the app (null), as photo2pgn does.

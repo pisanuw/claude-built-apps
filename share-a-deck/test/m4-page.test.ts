@@ -125,6 +125,7 @@ const typeInto = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => 
   el.value = value;
   el.dispatchEvent(new Event('input', { bubbles: true }));
 };
+const PASTE = 'Your list: one card a line, or cards separated by commas. A second column copied from a spreadsheet becomes the card’s clue.';
 const byLabel = (label: string) => {
   const l = [...main().querySelectorAll('label')].find((x) => x.textContent === label);
   const el = (l ? document.getElementById(l.htmlFor) : main().querySelector(`[aria-label="${label}"]`)) as HTMLInputElement | null;
@@ -174,7 +175,7 @@ describe('AC-54 signed out with no key', () => {
     press('Sign in');
     expect(document.activeElement?.textContent).toBe('Sign in with Google');
     // Pasting works signed out.
-    typeInto(byLabel('Your list: one card a line, or cards separated by commas'), 'Mercury, Venus, Earth, Mars, Jupiter');
+    typeInto(byLabel(PASTE), 'Mercury, Venus, Earth, Mars, Jupiter');
     press('Use this list');
     expect(location.hash).toBe('#/edit/new');
     expect(storedDraft()).toEqual({ title: '', topic: '', cards: ['Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter'].map((t) => ({ t })), source: 'pasted' });
@@ -187,7 +188,7 @@ describe('AC-54 signed out with no key', () => {
     press('Use this list');
     expect(text()).toContain('Paste or type at least one card first.');
     expect(location.hash).toBe('#/make');
-    typeInto(byLabel('Your list: one card a line, or cards separated by commas'), '-\n2.\n""');
+    typeInto(byLabel(PASTE), '-\n2.\n""');
     press('Use this list');
     expect(text()).toContain('Paste or type at least one card first. Left out: 3 empty.');
     press('Start with an empty deck');
@@ -263,7 +264,7 @@ describe('AC-51 signed in, through the gateway', () => {
     expect(buttonNamed('Make a deck')).toBeUndefined();
     expect(main().querySelector('.allowance')).toBeNull();
     press('Type or paste a list instead');
-    expect(document.activeElement).toBe(byLabel('Your list: one card a line, or cards separated by commas'));
+    expect(document.activeElement).toBe(byLabel(PASTE));
     expect(maker.asks).toHaveLength(0);
   });
 
@@ -279,11 +280,50 @@ describe('AC-51 signed in, through the gateway', () => {
     typeInto(byLabel('Topic'), 'Planets');
     press('Make a deck');
     await flush();
+    // Manager's observation 1 (D-98): the check after the make says it in the topic area, so the result does not say it twice.
     const result = main().querySelector('.maker-result')!;
-    expect(result.textContent).toContain("Making decks from a topic with HintWise's allowance is not switched on yet");
-    expect([...result.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Use my own key', 'Type or paste a list instead']);
+    expect(result.textContent).toBe('');
+    const how = main().querySelector('.maker-how')!;
+    expect(how.textContent).toContain("Making decks from a topic with HintWise's allowance is not switched on yet");
+    expect([...how.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Use my own key', 'Type or paste a list instead']);
+    expect(text().split('not switched on yet')).toHaveLength(2);
+    expect([...main().querySelectorAll('button')].filter((b) => b.textContent === 'Use my own key')).toHaveLength(1);
+    // The focus was on the result's first offer; it moves to the same offer in the topic area, not to the page.
+    expect(document.activeElement).toBe(how.querySelector('button'));
     expect(maker.checks).toBe(2);
     expect(main().querySelector('.allowance')).toBeNull();
+  });
+
+  it('a 429 at the make that the check then confirms is said once, and the focus stays on an offer (observation 1)', async () => {
+    let checks = 0;
+    const capped = allowance({ allowed: false, scope: 'app-user-day-calls', resets_at: RESETS, calls_left: 0 });
+    const maker = fakeMaker(async () => Promise.reject(new CapReached('app-user-day-calls', RESETS)), async () => (++checks > 1 ? capped : allowance()));
+    start({ maker });
+    signIn();
+    visit('#/make');
+    await flush();
+    typeInto(byLabel('Topic'), 'Planets');
+    press('Make a deck');
+    await flush();
+    const sentence = `Your daily allowance in this app is used up. It comes back at ${localTime(RESETS, NOW)}.`;
+    expect(text().split(sentence)).toHaveLength(2);
+    expect(main().querySelector('.maker-result')!.textContent).toBe('');
+    expect(main().querySelector('.maker-how')!.textContent).toContain(sentence);
+    expect(document.activeElement?.textContent).toBe('Use my own key');
+    expect(buttonNamed('Make a deck')).toBeUndefined();
+  });
+
+  it('a result that the check does not repeat stays (a 500), and a check that is open keeps it', async () => {
+    const maker = fakeMaker(async () => Promise.reject(new GatewayError(500, {})));
+    start({ maker });
+    signIn();
+    visit('#/make');
+    await flush();
+    typeInto(byLabel('Topic'), 'Planets');
+    press('Make a deck');
+    await flush();
+    expect(main().querySelector('.maker-result p')?.textContent).toBe('The deck maker had a problem on its side (error 500). Try again.');
+    expect(document.activeElement?.textContent).toBe('Try again');
   });
 
   it('a check that says the allowance is used up shows it in words, with the offers', async () => {
@@ -788,7 +828,7 @@ describe('AC-57 the draft in the tab', () => {
       },
     });
     visit('#/make');
-    typeInto(byLabel('Your list: one card a line, or cards separated by commas'), 'A1, B2, C3, D4, E5, F6');
+    typeInto(byLabel(PASTE), 'A1, B2, C3, D4, E5, F6');
     press('Use this list');
     visit('#/edit/new');
     expect(text()).toContain('This deck is only in this page until you save it');
@@ -809,5 +849,193 @@ describe('AC-57 the draft in the tab', () => {
     }
     visit('#/draft');
     expect([...main().querySelectorAll('a')].map((a) => a.textContent)).toContain('Back to the editor');
+  });
+});
+
+describe('round 1 fixes on the page (R4.1-2, -5, -6, -7, -8, -10, CR-4)', () => {
+  const pasted = (cardsIn: { t: string; h?: string }[], over: Partial<Draft> = {}) => session.set(DRAFT_KEY, JSON.stringify({ title: '', topic: '', cards: cardsIn, source: 'pasted', ...over }));
+  const words = (n: number) => Array.from({ length: n }, (_, i) => ({ t: `Word ${i + 1}` }));
+
+  it('R4.1-8 (AC-47, D-88): Save and Share are handed the deck without its two marked cards; the editor still shows them', () => {
+    pasted([{ t: 'Word 1', h: 'One' }, ...words(6).slice(1), { t: 'shit' }, { t: 'f u c k', h: 'clue' }], { title: 'Fine', topic: 'Note' });
+    const actions = { save: vi.fn(), share: vi.fn() };
+    start({ deckActions: actions });
+    visit('#/edit/new');
+    expect(main().querySelector('.card-count')?.textContent).toBe('8 cards, 2 not kid-safe');
+    expect(buttonNamed('Save')!.getAttribute('aria-disabled')).toBeNull();
+    press('Save');
+    press('Share');
+    const good = { title: 'Fine', topic: 'Note', cards: [{ t: 'Word 1', h: 'One' }, ...words(6).slice(1)], source: 'pasted' };
+    expect(actions.save).toHaveBeenCalledTimes(1);
+    expect(actions.save.mock.calls[0][0]).toEqual(good);
+    expect(actions.share.mock.calls[0][0]).toEqual(good);
+    // The adult still sees the marked cards, to change them; the draft keeps them.
+    expect(main().querySelectorAll('.card-row.marked')).toHaveLength(2);
+    expect(storedDraft()!.cards).toHaveLength(8);
+  });
+
+  it('R4.1-2 (D-92): a topic and a count changed while a make waits change nothing in the deck that comes back', async () => {
+    let release: (v: unknown) => void = () => undefined;
+    const maker = fakeMaker(() => new Promise((r) => (release = r)));
+    start({ maker });
+    signIn();
+    visit('#/make');
+    await flush();
+    typeInto(byLabel('Topic'), 'Farm animals');
+    const count = byLabel('How many cards') as unknown as HTMLSelectElement;
+    count.value = '40';
+    count.dispatchEvent(new Event('change'));
+    press('Make a deck');
+    await flush();
+    typeInto(byLabel('Topic'), 'shit planets');
+    count.value = '20';
+    count.dispatchEvent(new Event('change'));
+    release(reply(cards(40)));
+    await flush();
+    expect(location.hash).toBe('#/edit/new');
+    const d = storedDraft()!;
+    expect(d.title).toBe('Farm animals');
+    expect(d.cards).toHaveLength(40);
+    expect(maker.asks[0].req.messages[0].content).toContain('<topic>Farm animals</topic>');
+  });
+
+  it('R4.1-5 (D-94): "Forget my key" on a later visit keeps the panel open, shows its sentence and puts the focus in the empty key box', async () => {
+    keys.setItem(BYOK_KEY, 'sk-ant-old-ABCD');
+    const maker = fakeMaker();
+    start({ maker });
+    visit('#/make');
+    await flush();
+    expect(text()).toContain('Your key ending in ABCD is saved.');
+    press('Forget my key');
+    await flush();
+    const panel = main().querySelector<HTMLElement>('.own-key')!;
+    expect(panel.hidden).toBe(false);
+    expect(panel.querySelector('.key-msg')?.textContent).toBe('Your key is forgotten on this device.');
+    const box = byLabel('Anthropic API key');
+    expect(box.value).toBe('');
+    expect(document.activeElement).toBe(box);
+    expect(keys.getItem(BYOK_KEY)).toBeNull();
+    // Signed out with no key now: the topic area says so, and nothing is sent.
+    expect(text()).toContain('Sign in, or use your own key, to make a deck from a topic');
+    expect(maker.checks + maker.asks.length).toBe(0);
+  });
+
+  it.each([400, 403])('R4.1-6 (D-95): a %i from Anthropic on the own key says so, with no "Try again"', async (status) => {
+    keys.setItem(BYOK_KEY, 'sk-ant-k-ABCD');
+    const maker = fakeMaker(async () => Promise.reject(Object.assign(new Error('x'), { status })));
+    start({ maker });
+    visit('#/make');
+    await flush();
+    typeInto(byLabel('Topic'), 'Planets');
+    press('Make a deck');
+    await flush();
+    const result = main().querySelector('.maker-result')!;
+    expect(result.querySelector('p')?.textContent).toBe('Anthropic refused this key’s request. Check the key’s credit and its access to models, or forget it and paste another.');
+    expect([...result.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Use my own key', 'Type or paste a list instead']);
+    expect(buttonNamed('Try again')).toBeUndefined();
+    expect(document.activeElement?.textContent).toBe('Use my own key');
+    noStack();
+  });
+
+  it('R4.1-7 (D-96): when the week’s calls bind, the line says "this week" and the day it comes back', async () => {
+    const week = new Date(2026, 11, 28, 1, 0);
+    start({
+      maker: fakeMaker(undefined, async () =>
+        allowance({
+          calls_left: 2,
+          limits: [
+            { scope: 'app-user-day-calls', unit: 'calls', used: 1, cap: 10, resets_at: RESETS },
+            { scope: 'app-user-week-calls', unit: 'calls', used: 28, cap: 30, resets_at: week.toISOString() },
+          ],
+        }),
+      ),
+    });
+    signIn();
+    visit('#/make');
+    await flush();
+    const line = main().querySelector('.allowance')?.textContent ?? '';
+    expect(line).toBe(`2 deck makes left this week, new ones on ${week.toLocaleDateString([], { weekday: 'short' })} at ${week.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+    expect(line).not.toContain('today');
+  });
+
+  it('R4.1-10 (D-98): a topic of only angle brackets is an empty topic and nothing is sent', async () => {
+    const maker = fakeMaker();
+    start({ maker });
+    signIn();
+    visit('#/make');
+    await flush();
+    typeInto(byLabel('Topic'), '<<>>');
+    press('Make a deck');
+    await flush();
+    expect(main().querySelector('.maker-result p')?.textContent).toBe('Type a topic first.');
+    expect(document.activeElement).toBe(byLabel('Topic'));
+    expect(maker.asks).toHaveLength(0);
+  });
+
+  it('R4.1-10 (D-98): the new card and its clue are marked as they are typed, and the marks go after "Add card"', () => {
+    pasted(words(5));
+    start();
+    visit('#/edit/new');
+    const add = byLabel('New card');
+    const clue = byLabel('Clue for the new card (optional)');
+    const mark = document.getElementById(add.getAttribute('aria-describedby')!)!;
+    const clueMark = document.getElementById(clue.getAttribute('aria-describedby')!)!;
+    expect(mark.hidden).toBe(true);
+    typeInto(add, 'shit');
+    expect(mark.hidden).toBe(false);
+    expect(mark.textContent).toBe('Not kid-safe: rude words');
+    typeInto(clue, 'cocaine');
+    expect(clueMark.hidden).toBe(false);
+    expect(clueMark.textContent).toMatch(/^Not kid-safe: /);
+    typeInto(add, 'Comet');
+    expect(mark.hidden).toBe(true);
+    typeInto(clue, 'Has a tail');
+    press('Add card');
+    expect(storedDraft()!.cards.at(-1)).toEqual({ t: 'Comet', h: 'Has a tail' });
+    typeInto(add, 'shit');
+    press('Add card');
+    expect(mark.hidden).toBe(true);
+    expect(add.value).toBe('');
+  });
+
+  it('R4.1-3 (D-93): an Undo that would bring back a repeat leaves it out and says so, beside Undo and aloud', () => {
+    pasted([{ t: 'Cat' }, { t: 'Dog' }, ...words(4)]);
+    start();
+    visit('#/edit/new');
+    press('Remove card 1');
+    typeInto(byLabel('New card'), 'cat');
+    press('Add card');
+    press('Undo');
+    const texts = [...main().querySelectorAll<HTMLInputElement>('.card-text')].map((i) => i.value);
+    expect(texts.filter((t) => t.toLowerCase() === 'cat')).toEqual(['cat']);
+    expect(main().querySelector('.undo-note')?.textContent).toBe('1 card was not brought back: it is already in the deck.');
+    expect(main().querySelector('.announcer')?.textContent).toBe('1 card was not brought back: it is already in the deck.');
+    expect(document.activeElement?.textContent).toBe('Undo');
+  });
+
+  it('CR-4 (AC-46, D-90): two columns pasted become cards with clues; a long clue is counted; a bad clue is marked in the editor', () => {
+    start({ maker: fakeMaker() });
+    visit('#/make');
+    const label = [...main().querySelectorAll('label')].find((l) => l.htmlFor === byLabel(PASTE).id)!;
+    expect(label.textContent).toContain('A second column copied from a spreadsheet becomes the card’s clue.');
+    typeInto(byLabel(PASTE), `Cat\tA pet that purrs, mostly\nDog\tA pet that barks; loudly\n1.\tHorse\nOwl\t${'w'.repeat(61)}\nRat\ta shit clue\nFox`);
+    press('Use this list');
+    expect(location.hash).toBe('#/edit/new');
+    expect(storedDraft()!.cards).toEqual([
+      { t: 'Cat', h: 'A pet that purrs, mostly' },
+      { t: 'Dog', h: 'A pet that barks; loudly' },
+      { t: 'Horse' },
+      { t: 'Owl' },
+      { t: 'Rat', h: 'a shit clue' },
+      { t: 'Fox' },
+    ]);
+    visit('#/edit/new');
+    expect(text()).toContain('Left out: 1 clue too long (over 60 characters).');
+    expect(text()).not.toContain('empty');
+    expect(byLabel("Card 1's clue").value).toBe('A pet that purrs, mostly');
+    const ratClue = byLabel("Card 5's clue");
+    const mark = document.getElementById(ratClue.getAttribute('aria-describedby')!.split(' ')[0])!;
+    expect(mark.hidden).toBe(false);
+    expect(mark.textContent).toBe('Not kid-safe: rude words');
   });
 });

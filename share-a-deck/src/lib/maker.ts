@@ -3,7 +3,7 @@
  * the person's own key, the 60-second limit and "Cancel", and every answer turned into a sentence. The calls come in
  * through `MakerCalls`, so the tests use fakes; the page draws what `makeDeck` returns.
  */
-import { buildRequest, type MakeOptions, type MakerRequest } from '../core/prompt';
+import { buildRequest, cleanTopic, type MakeOptions, type MakerRequest } from '../core/prompt';
 import { checkText, type CardIn } from '../core/kidsafe';
 import { parseReply, type ReplyDropped, type ReplyMessage } from '../core/reply';
 import { MESSAGES } from '../core/messages';
@@ -74,14 +74,24 @@ export function capSentence(scope: string, resetsAt: string | null, now: Date = 
   return at ? `${words}. It comes back at ${at}.` : `${words}.`;
 }
 
-/** "3 deck makes left today, new ones at 01:00" from the check (AC-51); null when the gateway counts no calls. */
+/**
+ * "3 deck makes left today, new ones at 01:00" from the check (AC-51); null when the gateway counts no calls. When the
+ * week's calls cap is the one that binds (fewer left than the day's), the number is the week's, so the line says so:
+ * "2 deck makes left this week, new ones on Mon at 01:00" (R4.1-7, D-96).
+ */
 export function allowanceLine(a: Allowance, now: Date = new Date()): string | null {
   if (a.calls_left === null) return null;
   const calls = (a.limits ?? []).filter((l) => l.unit === 'calls');
   const binding = calls.reduce<(typeof calls)[number] | null>((best, l) => (!best || l.cap - l.used < best.cap - best.used ? l : best), null);
-  const at = binding ? localTime(binding.resets_at, now) : a.resets_at ? localTime(a.resets_at, now) : '';
   const n = a.calls_left;
-  return `${n} deck ${n === 1 ? 'make' : 'makes'} left today${at ? `, new ones at ${at}` : ''}`;
+  const makes = `${n} deck ${n === 1 ? 'make' : 'makes'}`;
+  if (binding?.scope === 'app-user-week-calls') {
+    const d = new Date(binding.resets_at);
+    if (Number.isNaN(d.getTime())) return `${makes} left this week`;
+    return `${makes} left this week, new ones on ${d.toLocaleDateString([], { weekday: 'short' })} at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  }
+  const at = binding ? localTime(binding.resets_at, now) : a.resets_at ? localTime(a.resets_at, now) : '';
+  return `${makes} left today${at ? `, new ones at ${at}` : ''}`;
 }
 
 /** True when the gateway refused because the app's row is not switched on (403 `{ error: 'app' }`). */
@@ -104,6 +114,8 @@ export function errorResult(err: unknown, mode: MakeMode, now: Date = new Date()
   if (status === null) return { sentence: MESSAGES.networkFailed, offers: ['tryAgain', ...alternatives] };
   if (status === 401) return mode === 'gateway' ? { sentence: MESSAGES.sessionEnded, offers: ['signIn', 'ownKey'] } : { sentence: MESSAGES.keyRefused, offers: ['ownKey', 'typeList'] };
   if (mode === 'byok' && status === 429) return { sentence: MESSAGES.keyLimited, offers: ['tryAgain', 'typeList'] };
+  // An own key with no credit left gets 400, one without access to the model 403: trying again fails the same way (R4.1-6).
+  if (mode === 'byok' && (status === 400 || status === 403)) return { sentence: MESSAGES.keyRequestRefused, offers: ['ownKey', 'typeList'] };
   if (status === 529) return { sentence: MESSAGES.modelBusy, offers: ['tryAgain', ...alternatives] };
   if (status === 500) return { sentence: MESSAGES.serverError, offers: ['tryAgain', ...alternatives] };
   if (status === 502) return { sentence: MESSAGES.upstreamError, offers: ['tryAgain', ...alternatives] };
@@ -113,7 +125,8 @@ export function errorResult(err: unknown, mode: MakeMode, now: Date = new Date()
 /** The checks before any request (AC-56): a topic, kid-safe, with no link. Null when it may be sent. */
 export function topicProblem(topic: string): string | null {
   const t = topic.trim();
-  if (!t) return MESSAGES.topicEmpty;
+  // What is sent is the cleaned topic: one of only angle brackets or controls would reach the model empty (R4.1-10).
+  if (!t || !cleanTopic(t)) return MESSAGES.topicEmpty;
   const flags = checkText(t);
   if (flags.some((f) => f !== 'link')) return MESSAGES.topicNotKidSafe;
   if (flags.includes('link')) return MESSAGES.topicLink;
@@ -129,7 +142,9 @@ export function titleFromTopic(topic: string): string {
  * One make. Resolves with the deck or with what stopped it; never rejects. `signal` is the page's "Cancel" (and a
  * change of person); the 60-second limit aborts the call too, and an answer that comes after either is dropped.
  */
-export async function makeDeck(o: MakeOptions, mode: MakeMode, calls: MakerCalls, timers: Timers, signal: AbortSignal, now: () => Date = () => new Date()): Promise<MakeResult> {
+export async function makeDeck(form: MakeOptions, mode: MakeMode, calls: MakerCalls, timers: Timers, signal: AbortSignal, now: () => Date = () => new Date()): Promise<MakeResult> {
+  // The form as it was pressed: what is typed or chosen while the answer is awaited changes nothing (R4.1-2).
+  const o: MakeOptions = { ...form };
   const problem = topicProblem(o.topic);
   if (problem) return { kind: 'stopped', sentence: problem, offers: [] };
   const ctl = new AbortController();

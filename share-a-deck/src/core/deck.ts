@@ -93,3 +93,12 @@ export function playDeckOf(d: Draft): PlayDeck {
     cards: d.cards.filter((c) => !flagged(c.t)).map((c) => (c.h && !flagged(c.h) ? { t: c.t, h: c.h } : { t: c.t })),
   };
 }
+
+/**
+ * The deck Save and Share are handed (AC-47, R4.1-8): the draft without the cards the check marks. The editor keeps
+ * showing them, so the adult can change them; a marked title, topic note or clue blocks Save and Share instead
+ * (`blockersOf`), so they are never handed one.
+ */
+export function saveDeckOf(d: Draft): Draft {
+  return { title: d.title, topic: d.topic, cards: d.cards.filter((c) => !flagged(c.t)).map((c) => ({ ...c })), source: d.source };
+}

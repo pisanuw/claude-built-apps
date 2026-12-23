@@ -9,7 +9,11 @@ import { LIMITS } from './limits';
 
 /** The one model the app asks for; the gateway's row allows only this one (platform/supabase/ops/share-a-deck-llm-app.sql). */
 export const MAKER_MODEL = 'claude-haiku-5-5';
-/** Enough for 40 cards with clues at their longest in any script, thinking off (DECISIONS D-83). */
+/**
+ * Enough for 40 cards with clues at their longest at one token a character, thinking off (D-83). That bound was worked
+ * out, not measured, and holds for the scripts measured (English, Chinese); a reply cut at it still keeps its complete
+ * cards (D-97).
+ */
 export const MAKER_MAX_TOKENS = 5000;
 /** The longest topic sent (section 4's topic note). */
 export const TOPIC_MAX = LIMITS.topicNote;

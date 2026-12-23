@@ -8,7 +8,7 @@
 import { countLine, DeckEditor, EDIT_MESSAGES, blockersOf, markLine, marksOf } from '../core/editor';
 import { checkText, type FlagCategory } from '../core/kidsafe';
 import { MESSAGES } from '../core/messages';
-import type { Draft } from '../core/deck';
+import { saveDeckOf, type Draft } from '../core/deck';
 import type { DraftStore } from '../lib/draft-store';
 import { button, el, ignoreHeldKey, scrubInput, type Screen } from './dom';
 
@@ -85,16 +85,19 @@ export function editorScreen(deps: EditorDeps): Screen {
   });
   const undo = button(MESSAGES.undo, () => {
     if (undo.getAttribute('aria-disabled')) return;
-    const at = ed.undo();
-    if (!at) {
+    const r = ed.undo();
+    if (!r) {
       showMsg(addMsg, addText, ed.undoable ? EDIT_MESSAGES.deckFull : null);
       return;
     }
     keep();
     drawCards();
-    say(MESSAGES.restored(at.length));
-    list.querySelectorAll<HTMLInputElement>('.card-text')[at[0]]?.focus();
+    const words = [r.at.length ? MESSAGES.restored(r.at.length) : '', r.skipped ? EDIT_MESSAGES.notBack(r.skipped) : ''].filter(Boolean).join(' ');
+    say(words);
+    undoNote.textContent = r.skipped ? EDIT_MESSAGES.notBack(r.skipped) : '';
+    (r.at.length ? list.querySelectorAll<HTMLInputElement>('.card-text')[r.at[0]] : undo)?.focus();
   });
+  const undoNote = el('p', { class: 'undo-note notice' });
   const list = el('ol', { class: 'card-list', 'aria-label': MESSAGES.cardsHeading });
 
   function row(i: number): HTMLElement {
@@ -150,8 +153,13 @@ export function editorScreen(deps: EditorDeps): Screen {
     update();
   }
 
-  const addText = el('input', { id: `${prefix}-new`, type: 'text', maxlength: '100', dir: 'auto', autocomplete: 'off' });
-  const addClue = el('input', { id: `${prefix}-newclue`, type: 'text', maxlength: '150', dir: 'auto', autocomplete: 'off' });
+  const addText = el('input', { id: `${prefix}-new`, type: 'text', maxlength: '100', dir: 'auto', autocomplete: 'off', 'aria-describedby': `${prefix}-new-mark` });
+  const addClue = el('input', { id: `${prefix}-newclue`, type: 'text', maxlength: '150', dir: 'auto', autocomplete: 'off', 'aria-describedby': `${prefix}-newclue-mark` });
+  // The new card and its clue are checked as they are typed too (AC-47; R4.1-10).
+  const addMark = el('p', { id: `${prefix}-new-mark`, class: 'mark', hidden: true });
+  const addClueMark = el('p', { id: `${prefix}-newclue-mark`, class: 'mark', hidden: true });
+  addText.addEventListener('input', () => showMark(addMark, checkText(addText.value)));
+  addClue.addEventListener('input', () => showMark(addClueMark, checkText(addClue.value)));
   const addMsg = el('p', { class: 'field-error', hidden: true, role: 'alert' });
   const add = () => {
     const err = ed.add(addText.value, addClue.value);
@@ -163,6 +171,8 @@ export function editorScreen(deps: EditorDeps): Screen {
     const t = ed.draft.cards[ed.draft.cards.length - 1].t;
     addText.value = '';
     addClue.value = '';
+    showMark(addMark, []);
+    showMark(addClueMark, []);
     keep();
     drawCards();
     say(`Added ${t}.`);
@@ -184,8 +194,8 @@ export function editorScreen(deps: EditorDeps): Screen {
   const more = button(MESSAGES.moreWays, () => {
     if (!more.getAttribute('aria-disabled')) deps.go('#/draft');
   });
-  const save = deps.actions ? button(MESSAGES.save, () => !save!.getAttribute('aria-disabled') && deps.actions!.save(ed.draft)) : null;
-  const share = deps.actions ? button(MESSAGES.share, () => !share!.getAttribute('aria-disabled') && deps.actions!.share(ed.draft)) : null;
+  const save = deps.actions ? button(MESSAGES.save, () => !save!.getAttribute('aria-disabled') && deps.actions!.save(saveDeckOf(ed.draft))) : null;
+  const share = deps.actions ? button(MESSAGES.share, () => !share!.getAttribute('aria-disabled') && deps.actions!.share(saveDeckOf(ed.draft))) : null;
   const playWhy = el('p', { id: `${prefix}-playwhy`, class: 'blocked muted' });
   const saveWhy = el('p', { id: `${prefix}-savewhy`, class: 'blocked muted' });
   play.setAttribute('aria-describedby', playWhy.id);
@@ -229,14 +239,17 @@ export function editorScreen(deps: EditorDeps): Screen {
     count,
     el('div', { class: 'actions editor-tools' }, removeMarked, undo),
     el('p', { class: 'muted small' }, MESSAGES.undoHelp),
+    undoNote,
     list,
     el(
       'div',
       { class: 'add-row' },
       el('label', { for: addText.id }, MESSAGES.newCardLabel),
       addText,
+      addMark,
       el('label', { for: addClue.id }, MESSAGES.newClueLabel),
       addClue,
+      addClueMark,
       addButton,
       addMsg,
     ),

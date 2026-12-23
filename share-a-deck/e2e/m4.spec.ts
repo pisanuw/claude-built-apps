@@ -5,11 +5,13 @@
  * answered by a stand-in for api.anthropic.com that never reaches it; the key in no other request and no page text),
  * AC-55's "Cancel" in a real browser, AC-57 (a reload keeps the draft, a new tab has none), S3-4 (after "Remove" the
  * focus is on the next card; Enter held on "Remove" removes one card), R2.1-7 (a 40-character card turned a quarter at
- * "Huge" stays inside the card at 375 and 320 px) and TR-sad-1 (a right-to-left override is not drawn).
+ * "Huge" stays inside the card at 375 and 320 px, and still after Pause and Resume, R4.1-1), TR-sad-1 (a right-to-left
+ * override is not drawn), "Forget my key" on a later visit (R4.1-5) and CR-4's two-column paste (AC-46).
  */
 import { expect, test, type Page, type Request, type Route } from '@playwright/test';
 
 const PHONE = { width: 375, height: 667 };
+const PASTE_LABEL = 'Your list: one card a line, or cards separated by commas. A second column copied from a spreadsheet becomes the card’s clue.';
 test.use({ viewport: PHONE });
 
 interface Card {
@@ -53,7 +55,7 @@ test.describe('AC-46 to AC-48 a pasted list in the editor', () => {
     await page.goto('/');
     await page.getByRole('link', { name: 'Make a deck' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Make a deck');
-    await page.getByLabel('Your list: one card a line, or cards separated by commas').fill(PASTE);
+    await page.getByLabel(PASTE_LABEL, { exact: true }).fill(PASTE);
     await page.getByRole('button', { name: 'Use this list' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Edit your deck');
     await expect(page.getByText('Left out: 4 repeated, 2 empty, 1 too long (over 40 characters).')).toBeVisible();
@@ -141,10 +143,28 @@ test.describe('S3-4 "Remove" moves the focus, and a held Enter removes one card'
   });
 });
 
+test.describe('CR-4 (AC-46) two columns copied from a spreadsheet', () => {
+  test('each card comes with its clue from the second column, and a marker column before it is no empty card', async ({ page }) => {
+    await page.goto('/#/make');
+    await page.getByLabel(PASTE_LABEL, { exact: true }).fill('Cat\tA pet that purrs, mostly\nDog\tA pet that barks; loudly\n1.\tHorse\tFarm animal\tA third column is ignored\n•\tCow\nOwl\tHoots at night');
+    await page.getByRole('button', { name: 'Use this list' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Edit your deck');
+    await expect(page.getByText('Left out:')).toHaveCount(0);
+    const rows = await page.locator('.card-row').evaluateAll((els) => els.map((e) => [(e.querySelector('.card-text') as HTMLInputElement).value, (e.querySelector('.card-clue') as HTMLInputElement | null)?.value ?? '']));
+    expect(rows).toEqual([
+      ['Cat', 'A pet that purrs, mostly'],
+      ['Dog', 'A pet that barks; loudly'],
+      ['Horse', 'Farm animal'],
+      ['Cow', ''],
+      ['Owl', 'Hoots at night'],
+    ]);
+  });
+});
+
 test.describe('AC-57 the draft is kept in the tab', () => {
   test('a reload brings the deck back; another tab has none', async ({ page, context }) => {
     await page.goto('/#/make');
-    await page.getByLabel('Your list: one card a line, or cards separated by commas').fill('Red, Blue, Green, Yellow, Pink, Black');
+    await page.getByLabel(PASTE_LABEL, { exact: true }).fill('Red, Blue, Green, Yellow, Pink, Black');
     await page.getByRole('button', { name: 'Use this list' }).click();
     await page.getByLabel('Title').fill('Colours');
     await page.getByLabel('Topic note (optional)').fill('Say the colour in French');
@@ -232,6 +252,19 @@ test.describe('AC-53 and AC-54 signed out: a choice first, then the person’s o
     await expect(page.getByText('Sign in, or use your own key, to make a deck from a topic')).toBeVisible();
   });
 
+  test('R4.1-5: "Forget my key" on a later visit keeps its panel, shows its sentence and puts the focus in the key box', async ({ page }) => {
+    await page.goto('/#/');
+    await page.evaluate((k) => localStorage.setItem('hintwise.anthropicKey', k), KEY);
+    await page.goto('/#/make');
+    await expect(page.getByText('Your key ending in WXYZ is saved.')).toBeVisible();
+    await page.getByRole('button', { name: 'Forget my key' }).click();
+    expect(await page.evaluate(() => localStorage.getItem('hintwise.anthropicKey'))).toBeNull();
+    await expect(page.locator('.own-key')).toBeVisible();
+    await expect(page.getByText('Your key is forgotten on this device.')).toBeVisible();
+    await expect(page.getByLabel('Anthropic API key')).toBeFocused();
+    expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
+  });
+
   test('AC-55 "Cancel" stops a make that does not answer, and no deck is made', async ({ page }) => {
     await page.addInitScript((k) => localStorage.setItem('hintwise.anthropicKey', k), KEY);
     let release: () => void = () => undefined;
@@ -291,6 +324,42 @@ test.describe('R2.1-7 a long card turned a quarter at "Huge" stays in the card',
   }
 });
 
+test.describe('R4.1-1 the turned word stays fitted after Pause and Resume', () => {
+  test('a locked screen pauses the round; after "Resume" the same long word is fitted again and stays in the card', async ({ page }) => {
+    const LONG40 = ['The quick brown fox jumps over a lazy do', 'Pneumonoultramicroscopicsilicovolcanoco1', 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW', 'Photosynthesis makes sugar from sunlight', 'Mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm'];
+    await draft(page, { title: 'Long', cards: LONG40.map((t) => ({ t })) });
+    await page.clock.install();
+    await open(page, '#/draft/phone');
+    await page.getByLabel('Text size', { exact: true }).selectOption('huge');
+    await page.getByLabel('Word direction', { exact: true }).selectOption('left');
+    await page.getByLabel('Countdown', { exact: true }).selectOption('0');
+    await page.getByRole('button', { name: 'Start round' }).click();
+    const measure = () =>
+      page.locator('.word').evaluate((e) => {
+        const card = e.closest('.word-card')!;
+        return { text: e.textContent, overflowX: card.scrollWidth - card.clientWidth, inline: (e as HTMLElement).style.fontSize };
+      });
+    const before = await measure();
+    expect(before.overflowX).toBeLessThanOrEqual(1);
+    expect(before.inline).not.toBe('');
+    const visibility = (state: 'hidden' | 'visible') =>
+      page.evaluate((s) => {
+        Object.defineProperty(document, 'visibilityState', { value: s, configurable: true });
+        Object.defineProperty(document, 'hidden', { value: s === 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, state);
+    await visibility('hidden');
+    await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
+    await visibility('visible');
+    await page.getByRole('button', { name: 'Resume' }).click();
+    await expect(page.locator('.word')).toBeVisible();
+    const after = await measure();
+    expect(after.text).toBe(before.text);
+    expect(after.inline, JSON.stringify(after)).toBe(before.inline);
+    expect(after.overflowX, JSON.stringify(after)).toBeLessThanOrEqual(1);
+  });
+});
+
 test.describe('TR-sad-1 a right-to-left override is not drawn', () => {
   test('pasted, typed and stored, the letters show in the order the check read them', async ({ page }) => {
     await draft(page, { title: '\u202Ekcuf deck', cards: ['\u202Etihs', 'Two', 'Three', 'Four', 'Five'].map((t) => ({ t })) });
@@ -307,7 +376,7 @@ test.describe('TR-sad-1 a right-to-left override is not drawn', () => {
     await page.reload();
     expect(await page.locator('.card-text').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(['tihs', 'kcuf', 'Three', 'Four', 'Five', 'abc']);
     await page.goto('/#/make');
-    await page.getByLabel('Your list: one card a line, or cards separated by commas').fill('\u202Etihs, a, b, c, d');
+    await page.getByLabel(PASTE_LABEL, { exact: true }).fill('\u202Etihs, a, b, c, d');
     await page.getByRole('button', { name: 'Use this list' }).click();
     await expect(page.getByLabel('Card 1', { exact: true })).toHaveValue('tihs');
   });
@@ -319,6 +388,11 @@ test.describe('the new screens on a phone', () => {
       await page.setViewportSize({ width, height: 667 });
       await draft(page, { title: 'A long title for a deck of cards here', cards: [{ t: 'Pneumonoultramicroscopicsilicovolcanoco1', h: 'W'.repeat(60) }, ...['b', 'c', 'd', 'e'].map((t) => ({ t }))] });
       await open(page, '#/make');
+      // The topic's label sits above its box, like every other field of the maker (Manager's observation 3 on M4).
+      const label = (await page.locator('label', { hasText: /^Topic$/ }).boundingBox())!;
+      const topic = (await page.getByLabel('Topic', { exact: true }).boundingBox())!;
+      expect(label.y + label.height).toBeLessThanOrEqual(topic.y + 1);
+      expect(topic.width).toBeGreaterThan(width - 80);
       await page.locator('.maker-how').getByRole('button', { name: 'Use my own key' }).click();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
       await open(page, '#/edit/new');

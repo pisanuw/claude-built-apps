@@ -53,7 +53,7 @@ describe('AC-47 the kid-safe marks', () => {
     expect(e.draft.cards.map((c) => c.t)).toEqual(['A', 'B', 'C']);
     expect(e.removeMarked()).toBe(0);
     expect(e.undoable).toBe(1);
-    expect(e.undo()).toEqual([1, 3]);
+    expect(e.undo()).toEqual({ at: [1, 3], skipped: 0 });
     expect(e.draft.cards.map((c) => c.t)).toEqual(['A', 'shit', 'B', 'bastard', 'C']);
   });
 
@@ -115,7 +115,7 @@ describe('AC-48 the editor’s edits', () => {
     for (let i = 0; i < 11; i++) e.remove(0);
     expect(e.undoable).toBe(UNDO_DEPTH);
     const back: number[][] = [];
-    for (let at = e.undo(); at; at = e.undo()) back.push(at);
+    for (let r = e.undo(); r; r = e.undo()) back.push(r.at);
     expect(back).toHaveLength(10);
     // The oldest removal (Word 0) is gone for good; the other ten are back in order.
     expect(e.draft.cards.map((c) => c.t)).toEqual(words(14, 1).map((c) => c.t));
@@ -130,10 +130,10 @@ describe('AC-48 the editor’s edits', () => {
     expect(e.undo()).toBeNull();
     expect(e.undoable).toBe(1);
     e.remove(0);
-    expect(e.undo()).toEqual([0]);
+    expect(e.undo()).toEqual({ at: [0], skipped: 0 });
     expect(e.undo()).toBeNull();
     e.remove(199);
-    expect(e.undo()).toEqual([199]);
+    expect(e.undo()).toEqual({ at: [199], skipped: 0 });
   });
 
   it('TR-sad-1: what the editor keeps has no direction control that reorders what is drawn', () => {
@@ -145,5 +145,29 @@ describe('AC-48 the editor’s edits', () => {
     e.editClue(1, '\u2067rtl\u2069');
     expect(e.draft).toEqual({ title: 'kcuf deck', topic: 'ab', cards: [{ t: 'xy' }, { t: 'Word 1', h: 'rtl' }, { t: 'tihs', h: 'clue' }], source: 'pasted' });
     expect(drawable('\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069ok\u200F')).toBe('ok\u200F');
+  });
+
+  it('R4.1-3: Undo leaves out a card that a card added or edited since repeats, and says how many', () => {
+    const e = new DeckEditor(draft({ cards: [{ t: 'Cat' }, { t: 'Dog' }, { t: 'Owl' }] }));
+    e.remove(0);
+    expect(e.add('cat')).toBeNull();
+    expect(e.undo()).toEqual({ at: [], skipped: 1 });
+    expect(e.draft.cards.map((c) => c.t)).toEqual(['Dog', 'Owl', 'cat']);
+    expect(EDIT_MESSAGES.notBack(1)).toBe('1 card was not brought back: it is already in the deck.');
+    expect(EDIT_MESSAGES.notBack(2)).toBe('2 cards were not brought back: they are already in the deck.');
+    // The nearest case the old code got right: nothing repeats, everything comes back in place.
+    e.remove(0);
+    expect(e.undo()).toEqual({ at: [0], skipped: 0 });
+    // A group removal with one repeat: the other card still comes back; an edit to the same text counts too.
+    const g = new DeckEditor(draft({ cards: [{ t: 'shit' }, { t: 'Ant' }, { t: 'bastard' }] }));
+    g.removeMarked();
+    expect(g.editCard(0, 'SHIT')).toBeNull();
+    expect(g.undo()).toEqual({ at: [1], skipped: 1 });
+    expect(g.draft.cards.map((c) => c.t)).toEqual(['SHIT', 'bastard']);
+    // A repeat left out makes room: a full deck can still bring the rest back.
+    const f = new DeckEditor(draft({ cards: Array.from({ length: 200 }, (_, i) => ({ t: `C${i}` })) }));
+    f.remove(0);
+    expect(f.add('c0')).toBeNull();
+    expect(f.undo()).toEqual({ at: [], skipped: 1 });
   });
 });

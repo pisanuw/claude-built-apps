@@ -1,7 +1,7 @@
 /** AC-49 (the prompt builder) and AC-50 (the reply parser). */
 import { describe, expect, it } from 'vitest';
 import { AGE_BANDS, buildRequest, cleanTopic, COUNTS, KINDS, LANGUAGES, MAKER_MAX_TOKENS, MAKER_MODEL, SYSTEM_PROMPT, TOPIC_CLOSE, TOPIC_OPEN, type MakeOptions } from '../src/core/prompt';
-import { droppedCount, findJson, parseReply, REPLY_MAX_CHARS, replyText } from '../src/core/reply';
+import { cutOffCards, droppedCount, findJson, MAX_STARTS, objectEnd, parseReply, REPLY_MAX_CHARS, replyText } from '../src/core/reply';
 import { LIMITS } from '../src/core/limits';
 
 const base: MakeOptions = { topic: 'Farm animals', language: 'English', age: '5-7', kind: 'words', count: 30 };
@@ -136,5 +136,39 @@ describe('AC-50 the reply parser', () => {
   it('TR-sad-1 and AC-56: an override is taken out before the check, so a reversed word is caught; no failing card passes', () => {
     const r = parseReply(msg(cardsJson([{ t: '\u202Etihs' }, { t: 'f\u202Euck' }, { t: 'kcuf' }])), 30);
     expect(r).toEqual({ kind: 'cards', cards: [{ t: 'tihs' }, { t: 'kcuf' }], dropped: { invalid: 0, tooLong: 0, repeated: 0, notKidSafe: 1, clues: 0, beyondCount: 0 } });
+  });
+});
+
+describe('R4.1-9 and Manager’s observation 4: a reply cut at max_tokens, and a brace in the prose', () => {
+  const thirty = Array.from({ length: 30 }, (_, i) => ({ t: `Card ${i}`, h: `Clue {${i}} "q"` }));
+
+  it('a reply cut off at max_tokens keeps its complete cards', () => {
+    const full = JSON.stringify({ refused: false, cards: thirty });
+    const cut = full.slice(0, full.length - 30);
+    const r = parseReply(msg(cut, { stop_reason: 'max_tokens' }), 40);
+    expect(r.kind).toBe('cards');
+    if (r.kind === 'cards') expect(r.cards).toEqual(thirty.slice(0, 29));
+    // The same text without the stop reason is not read as cut off: it is a bad reply.
+    expect(parseReply(msg(cut), 40)).toEqual({ kind: 'error', reason: 'no_json' });
+    // A cut before any card is complete, or one with no cards array, is still an error.
+    expect(parseReply(msg('{"refused":false,"cards":[{"t":"Ca', { stop_reason: 'max_tokens' }), 40)).toEqual({ kind: 'error', reason: 'cut_off' });
+    expect(parseReply(msg('{"refused":false,"words":[{"t":"Ca"}', { stop_reason: 'max_tokens' }), 40)).toEqual({ kind: 'error', reason: 'cut_off' });
+    expect(parseReply(msg('{"refused":false,"cards" {', { stop_reason: 'max_tokens' }), 40)).toEqual({ kind: 'error', reason: 'cut_off' });
+    // A broken object among complete ones is read as not a card; the ones after it still count.
+    expect(cutOffCards('{"cards":[{"t":"A"}, {"t":}, {"t":"B"}, x')).toEqual([{ t: 'A' }, undefined, { t: 'B' }]);
+    expect(cutOffCards('{"cards":[\n\t{"t":"A"},\r\n{"t":"B"}]')).toEqual([{ t: 'A' }, { t: 'B' }]);
+  });
+
+  it('a brace in the prose before the JSON does not hide it; an object without cards or refused is not taken for it', () => {
+    const json = JSON.stringify({ refused: false, cards: thirty.slice(0, 3) });
+    const r = parseReply(msg(`Sure {here it is}: ${json} enjoy {it}`), 30);
+    expect(r.kind).toBe('cards');
+    expect(findJson('{} and {}')).toBeNull();
+    expect(findJson('Note {"a":1} then {"refused":true} {')).toEqual({ refused: true });
+    expect(objectEnd('{"a":"}\\"{","b":{"c":1}} tail', 0)).toBe(23);
+    expect(objectEnd('{"a":{', 0)).toBe(-1);
+    // At most 32 starts are tried, so a reply of many braces stays linear.
+    expect(findJson(`${'{x} '.repeat(MAX_STARTS)}{"refused":true}`)).toBeNull();
+    expect(findJson(`${'{x} '.repeat(MAX_STARTS - 1)}{"refused":true}`)).toEqual({ refused: true });
   });
 });
