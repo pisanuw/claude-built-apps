@@ -37,13 +37,13 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 - **Commits (about 13:00Z):** claude-built-apps origin/main cc5159d or later (this handoff on top); hintwise-workflow origin/main adcaa9e2 or later (consistency: 70 findings, 1 new, the known Share-a-Deck record); autocomplete-mess main 39037ef9; myuni main 4163a8f8; chess-analyzer #22 head 99c702bb.
 - **Open pull requests:** claude-built-apps #117 (Share-a-Deck m4, the conductor's), #72 (cron-cartographer, Keeper Thu 24 Dec), #37 (draft, HOLD); autocomplete-mess #7 (APPROVE at 3fccc79; waits for the top-tier recheck); chess-analyzer #22 (the owner merges and publishes).
 - **Sessions:** the relay (this one, until the takeover); "auto-mess" session_01JyJzMYv9kjjoHyHt9xLRFZ (do not archive; holds #7 at 3fccc79); the Share-a-Deck conductor of build day 4; the AfP expansion session session_01JyJzMVr8aLb1zPfYp4reLR; the Paddle session session_01JyJzMVmMLCD5P562RRmj9g (delegated, do not archive).
-- **Subagent at the handover:** the strong-tier diff check of chess-analyzer #22 (33d557d4..99c702bb). If its review file is not in hintwise-workflow when you start, run the diff check again (the brief: verify RMP.23 to RMP.29 of mcm-privacy-review-r7.md; test every changed sentence in every case; lint, npm test, test:ui, test:budget; verdict for 99c702bb).
+- **Subagent at the handover:** none left; the #22 round-8 diff check finished (CHANGES, see Next step 1).
 
 ## 4. Next step
 
 **First:** the takeover prompt's steps (move the relay routines, record the takeover, archive session_01JyJzMWbghNE2UZT6hoa2LB once you have started work). Re-check each item against git before starting it.
 
-1. **chess-analyzer #22:** get the round-8 diff check's verdict (above). APPROVE: tell the owner #22 is ready for them to merge and publish, with (a) and (h) still theirs, and the two new clauses quoted (on the next card). CHANGES: a Builder round 9 (strong) on chore/privacy-faq-refresh, then one diff check.
+1. **chess-analyzer #22:** the round-8 diff check came back after the handoff commit: **CHANGES at 99c702bb for RMP.31 to RMP.33** (projects/mychessmaster/build/mcm-privacy-review-r8.md; RMP.32 adds words to the deletion sentence that go to the owner; RMP.34 to RMP.37 carried; raise the test:ui cap with a dated note next time). Run a Builder round 9 for RMP.31 to RMP.33, then one diff check. Earlier text kept for the steps after: APPROVE: tell the owner #22 is ready for them to merge and publish, with (a) and (h) still theirs, and the two new clauses quoted (on the next card). CHANGES: a Builder round 9 (strong) on chore/privacy-faq-refresh, then one diff check.
 2. **The new clauses for the owner** (they add to wording the owner chose; put both on the 18:46 card in full): the deletion sentence now ends "...and the games of yours that came from tournament game files, metadb.cc, yottachess.com or another player's public game archive, which stay in the library like any player's (see "Players whose games are in the library", where you may object)"; the transfers line reads "GitHub, Anthropic, Resend, Netlify, Supabase and Google are companies in the United States (Supabase keeps our hosted records there), so what they hold or handle for us is transferred outside the EEA and the UK."
 3. **MyChessMaster, decision 3 (i) and RMP.30:** one small PR on chess-analyzer (a Builder, strong): the public Players list shows only members the owner added and library players; and fix `moveTrialMember` writing `players` as {id, color} objects (server/trialmembers.js:53; the fix and test in mcm-privacy-review-r7.md, RMP.30). Then a review; the owner merges.
 4. **autocomplete-mess #7:** on or after 2026-12-28T03:00Z, a top-tier recheck of 3fccc79 (and a top-tier recheck of #6's merged code, 39037ef9, promised on the card). APPROVE and CI green: merge with 3fccc79 pinned, live check. Then the auto-mess session pushes its three-commit follow-up (restart branch from main, cherry-pick); PManager opens the PR and calls the Reviewer.
@@ -117,7 +117,7 @@ Times are Barcelona time, with Los Angeles time where the schedule uses it. Ids 
 - **Owner's routines:** Finder 10:51 (01:51 LA); "Build an idea I choose" 11:49 (02:49 LA; Share-a-Deck, day 4 of 7 on 23 Dec, m4 PR #117); TPT 06:37.
 - **Workflow routines:** Monitor daily 08:13; Monitor weekly Mondays 07:37; Keeper Thursdays 08:43 (next 24 Dec); Marketer Mondays 10:23.
 - **Workflow Actions (hintwise-workflow):** Watchdog 12:17Z and 21:17Z slots (they run late; the check runs watchdog.py itself); Rules guard; Needs-you email; Marketing email; Weekly email; Checks (failing on the known Share-a-Deck record).
-- **Subagents of this session:** the #22 round-8 diff check (see section 3).
+- **Subagents of this session:** none left running.
 
 ## 11. Open questions
 
