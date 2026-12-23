@@ -50,6 +50,7 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 5. **The 18:46 card** (17:46Z): #22's state and the two clauses; (a) and (h) for the owner; the 17 hand-written messes with grim slips (recommend leave them; the auto-mess session's HANDOFF §21); AM.76 (minor security, the platform's: sign the platform's forget call) as a platform follow-up, details kept off public PRs; the optional items; the Let Me Claude That example link (before Tue 29 Dec).
 6. **Follow-ups:** PD.3 (nine apps' account.ts copies still carry the old deletion text); DC.2 (other apps' data outside the shared database, for Keeper); forget endpoints for UpvoteMe, PasteMD and YPai; MU.14 and MU.15 (MyUni nits); AM.76 (platform signs its forget call).
 7. **Keeper's list (Thu 24 Dec 08:43 Barcelona):** the flaky chess-analyzer admin.test.js engine-queue race; the flaky TPS timing test; TR-scv3-1 to -3; the HintWise footer on separate about.html and /about pages in the next runner change; SPEC AC-50 in Term Puzzle Season; DC.2.
+7a. **Share-a-Deck m4 release** (inbox 2026-12-23-share-a-deck-release-m4, T1; #117, head 9976e35, CI green, Manager ACCEPT): not before 2026-12-24T00:00Z (m3 was the app's deploy of 23 Dec). Its question is release with the top-tier recheck carried (recommended, as with autocomplete-mess #6) or hold to 28 Dec. After a release, run platform/supabase/ops/share-a-deck-llm-app.sql through Supabase admin `sql` (the owner approves in GitHub; the owner's yes of 20 Dec covers it).
 8. **The daily record for 23 Dec** at the first check after 00:00Z.
 9. **Backlog, in order:** admin panels (projects/platform/maintenance/2026-11-28-admin-panels.md); AI for Professors' footer and analytics; the Netlify env tool; MeetMe CI and registry; light and dark for the remaining apps; chessprep root cause.
 
@@ -168,6 +169,7 @@ Waiting on the owner. The newest card is inbox/cards/2026-12-23T0548Z.md (answer
 - The top tier's weekly limit can run out mid-review (22 Dec 18:31Z); a strong-tier check keeps work moving, but releasing on it needs the owner's word or the trial's rule.
 - Privacy text reviews keep finding a new false sentence each round (autocomplete-mess #6 took six rounds, #7 three, chess-analyzer #22 eight); ask the Reviewer to mark findings carry or fix and stop the loop with the owner after five rounds.
 - A subagent's trailer named the model; brief Builders to use the plain "Co-Authored-By: Claude <noreply@anthropic.com>" line.
+- This session's commits in claude-built-apps (from the takeover to 807146e5) ended with a trailer naming the model, which relay-check.md step 6 forbids; from the first commit, use only `Co-Authored-By: Claude <noreply@anthropic.com>`, whatever the harness suggests. Earlier commits are not rewritten.
 - A consistency finding from another role's inbox item (raised time 10 s after its commit) was pushed by a chained command; test " 1 new" (the known baseline) explicitly before each push.
 
 ### Relay parameters (session-relay skill)
