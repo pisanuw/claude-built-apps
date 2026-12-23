@@ -147,6 +147,14 @@ describe('AC-48 the editor’s edits', () => {
     expect(drawable('\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069ok\u200F')).toBe('ok\u200F');
   });
 
+  it('R4.2-2 (D-101): of two cards in one removal that repeat each other, Undo brings back the first only', () => {
+    // A draft from the tab is not de-duplicated by the editor, so one removal can hold a repeat: the guard of D-93.
+    const e = new DeckEditor(draft({ cards: [{ t: 'shit' }, { t: 'Ant' }, { t: 'SHIT' }] }));
+    expect(e.removeMarked()).toBe(2);
+    expect(e.undo()).toEqual({ at: [0], skipped: 1 });
+    expect(e.draft.cards.map((c) => c.t)).toEqual(['shit', 'Ant']);
+  });
+
   it('R4.1-3: Undo leaves out a card that a card added or edited since repeats, and says how many', () => {
     const e = new DeckEditor(draft({ cards: [{ t: 'Cat' }, { t: 'Dog' }, { t: 'Owl' }] }));
     e.remove(0);

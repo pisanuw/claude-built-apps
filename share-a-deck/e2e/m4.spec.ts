@@ -11,7 +11,7 @@
 import { expect, test, type Page, type Request, type Route } from '@playwright/test';
 
 const PHONE = { width: 375, height: 667 };
-const PASTE_LABEL = 'Your list: one card a line, or cards separated by commas. A second column copied from a spreadsheet becomes the card’s clue.';
+const PASTE_LABEL = 'Your list: one card a line, or cards separated by commas. With two or more rows copied from a spreadsheet, the second column becomes each card’s clue.';
 test.use({ viewport: PHONE });
 
 interface Card {

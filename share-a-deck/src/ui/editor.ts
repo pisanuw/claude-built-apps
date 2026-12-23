@@ -210,6 +210,8 @@ export function editorScreen(deps: EditorDeps): Screen {
   };
 
   function update(): void {
+    // The Undo note describes the last Undo only: any later edit takes it away (R4.2-2, D-101); Undo sets it after this.
+    undoNote.textContent = '';
     const marks = marksOf(ed.draft);
     const marked = marks.cards.filter((m) => m.t.length).length;
     count.textContent = countLine(ed.draft.cards.length, marked);

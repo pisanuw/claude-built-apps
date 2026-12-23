@@ -112,7 +112,7 @@ export const MESSAGES = {
   keyForgotten: 'Your key is forgotten on this device.',
   makingWithKey: 'Decks from a topic are made with your own key.',
   pasteTitle: 'Type or paste a list',
-  pasteLabel: 'Your list: one card a line, or cards separated by commas. A second column copied from a spreadsheet becomes the card’s clue.',
+  pasteLabel: 'Your list: one card a line, or cards separated by commas. With two or more rows copied from a spreadsheet, the second column becomes each card’s clue.',
   useList: 'Use this list',
   pasteEmpty: 'Paste or type at least one card first.',
   startEmpty: 'Start with an empty deck',

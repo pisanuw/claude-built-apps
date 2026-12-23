@@ -114,8 +114,9 @@ export function errorResult(err: unknown, mode: MakeMode, now: Date = new Date()
   if (status === null) return { sentence: MESSAGES.networkFailed, offers: ['tryAgain', ...alternatives] };
   if (status === 401) return mode === 'gateway' ? { sentence: MESSAGES.sessionEnded, offers: ['signIn', 'ownKey'] } : { sentence: MESSAGES.keyRefused, offers: ['ownKey', 'typeList'] };
   if (mode === 'byok' && status === 429) return { sentence: MESSAGES.keyLimited, offers: ['tryAgain', 'typeList'] };
-  // An own key with no credit left gets 400, one without access to the model 403: trying again fails the same way (R4.1-6).
-  if (mode === 'byok' && (status === 400 || status === 403)) return { sentence: MESSAGES.keyRequestRefused, offers: ['ownKey', 'typeList'] };
+  // An own key with no credit left gets 400 or 402 (billing_error), one without access to the model 403 or 404: trying
+  // again fails the same way (R4.1-6, D-95, D-99).
+  if (mode === 'byok' && (status === 400 || status === 402 || status === 403 || status === 404)) return { sentence: MESSAGES.keyRequestRefused, offers: ['ownKey', 'typeList'] };
   if (status === 529) return { sentence: MESSAGES.modelBusy, offers: ['tryAgain', ...alternatives] };
   if (status === 500) return { sentence: MESSAGES.serverError, offers: ['tryAgain', ...alternatives] };
   if (status === 502) return { sentence: MESSAGES.upstreamError, offers: ['tryAgain', ...alternatives] };

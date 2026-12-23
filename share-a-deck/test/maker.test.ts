@@ -156,8 +156,10 @@ describe('AC-51 and AC-55 the other answers in words', () => {
     expect(errorResult({ status: 529 }, 'byok')).toEqual({ sentence: 'The model is busy right now. Try again in a minute.', offers: ['tryAgain', 'typeList'] });
     expect(errorResult({ status: 401 }, 'byok')).toEqual({ sentence: 'Anthropic did not accept your key. Check it, or forget it and paste it again.', offers: ['ownKey', 'typeList'] });
     // R4.1-6 (D-95): Anthropic's 400 and 403 on the person's own key (no credit, no access to the model) say so, not "try again".
-    for (const status of [400, 403]) expect(errorResult({ status }, 'byok')).toEqual({ sentence: 'Anthropic refused this key’s request. Check the key’s credit and its access to models, or forget it and paste another.', offers: ['ownKey', 'typeList'] });
+    for (const status of [400, 402, 403, 404]) expect(errorResult({ status }, 'byok')).toEqual({ sentence: 'Anthropic refused this key’s request. Check the key’s credit and its access to models, or forget it and paste another.', offers: ['ownKey', 'typeList'] });
     expect(errorResult(new GatewayError(400, {}), 'gateway').sentence).toBe('The deck maker answered with an error (400). Try again.');
+    expect(errorResult(new GatewayError(404, {}), 'gateway').offers).toContain('tryAgain');
+    expect(errorResult({ status: 405 }, 'byok').offers).toContain('tryAgain');
     expect(errorResult({ status: 429 }, 'byok')).toEqual({ sentence: 'Your key’s rate limit or credit is used up for now. Try again later.', offers: ['tryAgain', 'typeList'] });
     expect(errorResult(new LlmUnavailable('x'), 'gateway').offers).toEqual(['signIn', 'ownKey']);
     expect(errorResult(new LlmUnavailable('x'), 'byok')).toEqual({ sentence: 'Paste a key first.', offers: ['ownKey'] });

@@ -83,11 +83,14 @@ function endsWithSeparator(line: string): boolean {
   return i >= 0 && (line[i] === ',' || line[i] === ';');
 }
 
-/** The columns of a line with tabs: a bullet or number alone in a column before the card is a marker, and is skipped (CR-4). */
+/**
+ * The columns of a line with tabs: a column before the card that is blank, or a bullet or number alone, is skipped, so
+ * an indented line keeps its card (CR-4; R4.2-1, D-100).
+ */
 function columns(line: string): RawItem {
   const cols = line.split('\t');
   let i = 0;
-  while (i < cols.length - 1 && cols[i].trim() !== '' && cleanItem(cols[i]) === '') i++;
+  while (i < cols.length - 1 && cleanItem(cols[i]) === '') i++;
   return cols[i + 1] === undefined ? { t: cols[i] } : { t: cols[i], h: cols[i + 1] };
 }
 

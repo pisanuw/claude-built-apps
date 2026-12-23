@@ -101,7 +101,8 @@ export function findJson(text: string): Record<string, unknown> | null {
   }
   for (let at = first, n = 0; at !== -1 && n < MAX_STARTS; at = text.indexOf('{', at + 1), n++) {
     const end = objectEnd(text, at);
-    if (end === -1) break;
+    // A brace that never closes (a stray "{" in the prose) is skipped, not the end of the search (R4.2-2, D-101).
+    if (end === -1) continue;
     const v = parse(text.slice(at, end + 1));
     if (isAnswer(v)) return v;
   }

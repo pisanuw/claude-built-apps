@@ -125,7 +125,7 @@ const typeInto = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => 
   el.value = value;
   el.dispatchEvent(new Event('input', { bubbles: true }));
 };
-const PASTE = 'Your list: one card a line, or cards separated by commas. A second column copied from a spreadsheet becomes the card’s clue.';
+const PASTE = 'Your list: one card a line, or cards separated by commas. With two or more rows copied from a spreadsheet, the second column becomes each card’s clue.';
 const byLabel = (label: string) => {
   const l = [...main().querySelectorAll('label')].find((x) => x.textContent === label);
   const el = (l ? document.getElementById(l.htmlFor) : main().querySelector(`[aria-label="${label}"]`)) as HTMLInputElement | null;
@@ -920,7 +920,7 @@ describe('round 1 fixes on the page (R4.1-2, -5, -6, -7, -8, -10, CR-4)', () => 
     expect(maker.checks + maker.asks.length).toBe(0);
   });
 
-  it.each([400, 403])('R4.1-6 (D-95): a %i from Anthropic on the own key says so, with no "Try again"', async (status) => {
+  it.each([400, 402, 403, 404])('R4.1-6 (D-95): a %i from Anthropic on the own key says so, with no "Try again"', async (status) => {
     keys.setItem(BYOK_KEY, 'sk-ant-k-ABCD');
     const maker = fakeMaker(async () => Promise.reject(Object.assign(new Error('x'), { status })));
     start({ maker });
@@ -1011,13 +1011,24 @@ describe('round 1 fixes on the page (R4.1-2, -5, -6, -7, -8, -10, CR-4)', () => 
     expect(main().querySelector('.undo-note')?.textContent).toBe('1 card was not brought back: it is already in the deck.');
     expect(main().querySelector('.announcer')?.textContent).toBe('1 card was not brought back: it is already in the deck.');
     expect(document.activeElement?.textContent).toBe('Undo');
+    // R4.2-2 (D-101): the note describes that Undo only; the next edit takes it away, whether an add or an edit in place.
+    typeInto(byLabel('New card'), 'Emu');
+    press('Add card');
+    expect(main().querySelector('.undo-note')?.textContent).toBe('');
+    press('Remove card 1');
+    typeInto(byLabel('New card'), 'dog');
+    press('Add card');
+    press('Undo');
+    expect(main().querySelector('.undo-note')?.textContent).toBe('1 card was not brought back: it is already in the deck.');
+    typeInto(byLabel('Card 1'), 'Yak');
+    expect(main().querySelector('.undo-note')?.textContent).toBe('');
   });
 
   it('CR-4 (AC-46, D-90): two columns pasted become cards with clues; a long clue is counted; a bad clue is marked in the editor', () => {
     start({ maker: fakeMaker() });
     visit('#/make');
     const label = [...main().querySelectorAll('label')].find((l) => l.htmlFor === byLabel(PASTE).id)!;
-    expect(label.textContent).toContain('A second column copied from a spreadsheet becomes the card’s clue.');
+    expect(label.textContent).toContain('With two or more rows copied from a spreadsheet, the second column becomes each card’s clue.');
     typeInto(byLabel(PASTE), `Cat\tA pet that purrs, mostly\nDog\tA pet that barks; loudly\n1.\tHorse\nOwl\t${'w'.repeat(61)}\nRat\ta shit clue\nFox`);
     press('Use this list');
     expect(location.hash).toBe('#/edit/new');

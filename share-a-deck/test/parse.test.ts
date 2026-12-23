@@ -98,10 +98,22 @@ describe('AC-46 (CR-4) a second column is the card’s clue', () => {
     expect(droppedNotes({ repeated: 0, empty: 0, tooLong: 0, cluesTooLong: 1, beyondLimit: 0 })).toEqual(['1 clue too long (over 60 characters)']);
   });
 
-  it('a bullet or number alone before the tab is a marker, not an empty item; an empty first column is an empty item', () => {
-    const p = parseRaw('1.\tHorse\n•\tCow\n2)\tGoat\tLikes to climb\n\tNo card here');
-    expect(p.cards).toEqual([{ t: 'Horse' }, { t: 'Cow' }, { t: 'Goat', h: 'Likes to climb' }]);
-    expect(p.dropped).toEqual({ repeated: 0, empty: 1, tooLong: 0, cluesTooLong: 0, beyondLimit: 0 });
+  it('a bullet or number alone before the tab is a marker, not an empty item; so is a blank column (R4.2-1, D-100)', () => {
+    const p = parseRaw('1.\tHorse\n•\tCow\n2)\tGoat\tLikes to climb\n\tOwl');
+    expect(p.cards).toEqual([{ t: 'Horse' }, { t: 'Cow' }, { t: 'Goat', h: 'Likes to climb' }, { t: 'Owl' }]);
+    expect(p.dropped).toEqual({ repeated: 0, empty: 0, tooLong: 0, cluesTooLong: 0, beyondLimit: 0 });
+  });
+
+  it('R4.2-1 (D-100): an indented line keeps its card; a sheet whose data starts in column B keeps its clues', () => {
+    const none = { repeated: 0, empty: 0, tooLong: 0, cluesTooLong: 0, beyondLimit: 0 };
+    expect(parseRaw('\tcat\n\tdog\n\tbird')).toEqual({ cards: [{ t: 'cat' }, { t: 'dog' }, { t: 'bird' }], dropped: none });
+    expect(parseRaw('Animals\n\tcat\n\tdog')).toEqual({ cards: [{ t: 'Animals' }, { t: 'cat' }, { t: 'dog' }], dropped: none });
+    expect(parseRaw('\t•\tcat\n\t•\tdog')).toEqual({ cards: [{ t: 'cat' }, { t: 'dog' }], dropped: none });
+    expect(parseRaw('\tCat\tA pet\n\t\tDog\tBarks').cards).toEqual([{ t: 'Cat', h: 'A pet' }, { t: 'Dog', h: 'Barks' }]);
+    // A line of a card and an empty clue column keeps its card; a line of only tabs and spaces is no item.
+    expect(parseRaw('Cat\t\nDog\n\t \t\n')).toEqual({ cards: [{ t: 'Cat' }, { t: 'Dog' }], dropped: none });
+    // One row alone is a text of one line, read as before (AC-46): two cards. The label says "two or more rows" (D-102).
+    expect(parseRaw('Elephant\tbig grey animal\n').cards).toEqual([{ t: 'Elephant' }, { t: 'big grey animal' }]);
   });
 
   it('a repeated card with another clue is still a repeat; a text of one line keeps reading tabs as separators', () => {

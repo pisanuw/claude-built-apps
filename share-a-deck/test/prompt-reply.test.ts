@@ -165,6 +165,10 @@ describe('R4.1-9 and Manager’s observation 4: a reply cut at max_tokens, and a
     expect(r.kind).toBe('cards');
     expect(findJson('{} and {}')).toBeNull();
     expect(findJson('Note {"a":1} then {"refused":true} {')).toEqual({ refused: true });
+    // R4.2-2 (D-101): a brace in the prose that never closes is skipped, with or without a quotation mark after it.
+    const answer = '{"refused":false,"cards":[{"t":"Cat"}]}';
+    expect(findJson(`Here you go :{ ${answer}`)).toEqual({ refused: false, cards: [{ t: 'Cat' }] });
+    expect(findJson(`Note {"x: it} ${answer}`)).toEqual({ refused: false, cards: [{ t: 'Cat' }] });
     expect(objectEnd('{"a":"}\\"{","b":{"c":1}} tail', 0)).toBe(23);
     expect(objectEnd('{"a":{', 0)).toBe(-1);
     // At most 32 starts are tried, so a reply of many braces stays linear.
