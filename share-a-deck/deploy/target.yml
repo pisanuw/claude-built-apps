@@ -16,6 +16,12 @@
 # wake lock, the live-region announcements, four card themes, reduced motion, and 1 to 6 teams that take turns and
 # keep score; a failed Google sign-in now opens home. This edit is what makes the Deploy workflow ship it.
 #
+# Milestone 3 (2026-12-22): a page release, no migration (nothing under supabase/ changed). Three more ways to play
+# every starter deck from its page: the classroom screen (one big word, a timer bar, keys and a presentation remote,
+# Back, hide word, clue, next word every N seconds, full screen, teams), the imposter word game on one phone (players
+# and imposters, the hidden pass round, what the imposter sees, the discussion timer, the reveal), and the print sheet
+# (12 cards a page on A4 or Letter, cut lines, clues, or a word list). This edit is what makes the Deploy workflow ship it.
+#
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so a milestone's release edits it.
 
 provider: netlify

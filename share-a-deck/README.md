@@ -11,10 +11,16 @@ see the word, and guess it from their clues before the time runs out. Free, and 
   that go, space, and actions to act out.
 - A round on one phone: a 3-2-1 countdown, a 60-second timer, and big **Correct** and **Pass** buttons. The round
   pauses when the phone switches to another app, and the results list the words you got and the ones you passed.
+- Tilt the phone down for Correct and up for Pass, or keep to the buttons; set the time, the passes, the text size,
+  the card colours and the sounds, and play in 1 to 6 teams that take turns and keep score.
+- The classroom screen: one big word on the projector, a timer bar, the teams' scores, and buttons with keys written
+  on them, so a presentation clicker works too (Page Down for Correct, Page Up to go back).
+- The imposter word game on one phone: everyone but the imposters gets the same secret word; pass the phone round,
+  talk, vote, and reveal.
+- Printed cards: twelve to a page on Letter or A4, with dotted cut lines, or the words as a numbered list.
 - A light and a dark look, with the switch at the top of the page.
 
-Coming in the next updates: tilting the phone to answer, teams, the imposter word game, a classroom screen for the
-projector, printed cards, and decks you make from a topic or a pasted word list and share with one link.
+Coming in the next updates: decks you make from a topic or a pasted word list, and sharing them with one link.
 
 ## What is stored and where
 

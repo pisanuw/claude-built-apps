@@ -6,11 +6,19 @@
 import { MESSAGES } from '../core/messages';
 import type { PersonStore } from '../lib/repository';
 import { browserRng, type Rng } from '../core/random';
-import { builtRoute, parseRoute, type Route } from '../core/router';
+import type { PlayDeck } from '../core/deck';
+import { LIMITS } from '../core/limits';
+import { builtRoute, parseRoute, routeHash, type DeckRef, type Route } from '../core/router';
 import { starterById } from '../core/starters';
-import { deckScreen, notFoundScreen } from './deck';
+import { pageTrack, type Track } from '../lib/analytics';
+import { browserFullscreen, classroomScreen, type Fullscreen } from './classroom';
+import { deckScreen, notFoundScreen, tooFewScreen } from './deck';
+import type { Screen } from './dom';
+import type { Overflows } from './fit';
 import { homeScreen } from './home';
-import { roundScreen, type Screen } from './round';
+import { imposterScreen } from './imposter';
+import { printScreen } from './print';
+import { roundScreen } from './round';
 import type { StorageLike } from '../core/settings';
 import type { NavigatorLike } from '../lib/device';
 import { browserAudioContext, type AudioContextCtor } from '../lib/sound';
@@ -43,6 +51,22 @@ export interface AppDeps {
   orientation?: () => OrientationCtor | undefined;
   screenAngle?: () => number;
   win?: Window;
+  /**
+   * The tab's unsaved draft (the deck of the `#/draft` routes, AC-48, AC-57), or undefined where the build has no
+   * draft yet: milestone 3 passes it only in a build without Supabase env, so the tests can play any deck; the
+   * editor that writes it arrives in milestone 4.
+   */
+  draft?: () => PlayDeck | null;
+  /** The app events (AC-45, AC-75): `window.hintwise.track` from the deploy's hw-events.js by default. */
+  track?: Track;
+  /** `window.print` (AC-45). */
+  print?: () => void;
+  /** The browser's language, for the print sheet's paper. */
+  locale?: () => string | undefined;
+  /** The Fullscreen API, or null where there is none (AC-41). */
+  fullscreen?: () => Fullscreen | null;
+  /** How a fitted text's overflow is measured (the print sheet, the classroom screen); the browser's by default. */
+  overflows?: Overflows;
 }
 
 /**
@@ -82,6 +106,66 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     win.location.hash = hash;
   };
 
+  /** The deck a route names: a starter deck, or the tab's draft where the build has one. */
+  function deckOf(ref: DeckRef): PlayDeck | null {
+    if (ref.kind === 'starter') return starterById(ref.id);
+    if (ref.kind === 'draft') return deps.draft?.() ?? null;
+    return null;
+  }
+
+  function modeScreen(ref: DeckRef, mode: 'phone' | 'screen' | 'imposter' | 'print', deck: PlayDeck): Screen {
+    const backHash = routeHash({ name: 'deck', deck: ref });
+    const timers = {
+      now: deps.now ?? (() => win.performance.now()),
+      rng: deps.rng ?? (() => browserRng()),
+      setInterval: deps.setInterval ?? ((fn: () => void, ms: number) => win.setInterval(fn, ms)),
+      clearInterval: deps.clearInterval ?? ((h: unknown) => win.clearInterval(h as number)),
+      setTimeout: deps.setTimeout ?? ((fn: () => void, ms: number) => win.setTimeout(fn, ms)),
+      clearTimeout: deps.clearTimeout ?? ((h: unknown) => win.clearTimeout(h as number)),
+    };
+    const storage = deps.storage ?? (() => win.localStorage);
+    const audio = deps.audio ?? (() => browserAudioContext(win));
+    // Section 4: every mode needs at least 5 cards.
+    if (mode !== 'phone' && deck.cards.length < LIMITS.minCardsToPlay) return { node: tooFewScreen(deck.title), dispose: () => undefined };
+    if (mode === 'print') {
+      return printScreen(deck, {
+        doc,
+        print: deps.print ?? (() => win.print()),
+        track: deps.track ?? pageTrack(win),
+        locale: deps.locale ?? (() => win.navigator.languages?.[0] ?? win.navigator.language),
+        backHash,
+        overflows: deps.overflows,
+      });
+    }
+    if (mode === 'screen') {
+      return classroomScreen(deck, { ...timers, doc, storage, audio, fullscreen: deps.fullscreen ? deps.fullscreen() : browserFullscreen(doc), backHash, overflows: deps.overflows });
+    }
+    if (mode === 'imposter') return imposterScreen(deck, { ...timers, doc, storage, audio, nav: deps.nav ?? (win.navigator as unknown as NavigatorLike), backHash });
+    return roundScreen(
+      deck.title,
+      deck.cards.map((c) => c.t),
+      () => go('#/'),
+      {
+        now: timers.now,
+        rng: timers.rng,
+        setInterval: timers.setInterval,
+        clearInterval: timers.clearInterval,
+        doc,
+        storage,
+        audio,
+        nav: deps.nav ?? (win.navigator as unknown as NavigatorLike),
+        tilt: {
+          win,
+          orientation: deps.orientation ?? (() => (win as unknown as { DeviceOrientationEvent?: OrientationCtor }).DeviceOrientationEvent),
+          setTimeout: timers.setTimeout,
+          clearTimeout: timers.clearTimeout,
+          doc,
+        },
+        screenAngle: deps.screenAngle ?? (() => screenAngleOf(win)),
+      },
+    );
+  }
+
   function draw(): void {
     screen?.dispose();
     screen = null;
@@ -97,39 +181,18 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     let node: HTMLElement;
     if (current.name === 'home') node = homeScreen(go, signInFailed);
     else if (current.name === 'deck' || current.name === 'mode') {
-      const deck = starterById(current.deck.id);
+      const deck = deckOf(current.deck);
       if (!deck) {
         current = { name: 'notFound' };
         node = notFoundScreen();
       } else if (current.name === 'deck') node = deckScreen(current.deck, deck, go);
       else {
-        screen = roundScreen(
-          deck.title,
-          deck.cards.map((c) => c.t),
-          () => go('#/'),
-          {
-            now: deps.now ?? (() => win.performance.now()),
-            rng: deps.rng ?? (() => browserRng()),
-            setInterval: deps.setInterval ?? ((fn, ms) => win.setInterval(fn, ms)),
-            clearInterval: deps.clearInterval ?? ((h) => win.clearInterval(h as number)),
-            doc,
-            storage: deps.storage ?? (() => win.localStorage),
-            audio: deps.audio ?? (() => browserAudioContext(win)),
-            nav: deps.nav ?? (win.navigator as unknown as NavigatorLike),
-            tilt: {
-              win,
-              orientation: deps.orientation ?? (() => (win as unknown as { DeviceOrientationEvent?: OrientationCtor }).DeviceOrientationEvent),
-              setTimeout: deps.setTimeout ?? ((fn, ms) => win.setTimeout(fn, ms)),
-              clearTimeout: deps.clearTimeout ?? ((h) => win.clearTimeout(h as number)),
-              doc,
-            },
-            screenAngle: deps.screenAngle ?? (() => screenAngleOf(win)),
-          },
-        );
+        screen = modeScreen(current.deck, current.mode, deck);
         node = screen.node;
       }
     } else node = notFoundScreen();
     main.replaceChildren(node);
+    screen?.mounted?.();
     // The new screen's heading takes the focus, so a screen reader starts there; the first load keeps it on the page.
     if (drawn) (main.querySelector<HTMLElement>('[data-autofocus]') ?? main.querySelector<HTMLElement>('h1'))?.focus();
     drawn = true;

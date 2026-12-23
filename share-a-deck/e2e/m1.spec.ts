@@ -120,6 +120,9 @@ test.describe('AC-6 the routes', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Share-a-Deck');
     for (const [hash, h1] of [
+      ['#/starter/jobs/screen', 'Jobs'],
+      ['#/starter/jobs/imposter', 'Jobs'],
+      ['#/starter/jobs/print', 'Jobs'],
       ['#/starter/jobs', 'Jobs'],
       ['#/starter/jobs/phone', 'Jobs'],
       ['#/nowhere', 'That page is not here'],
@@ -137,6 +140,12 @@ test.describe('AC-6 the routes', () => {
     await expect(page.getByRole('button', { name: 'Start round' })).toBeVisible();
     await page.goBack();
     await expect(page.getByRole('button', { name: 'Play on a phone' })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('button', { name: 'Print', exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('button', { name: 'Show my word' }).or(page.getByRole('heading', { name: 'The imposter game' }))).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'Classroom screen' })).toBeVisible();
     await page.goBack();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Share-a-Deck');
     await page.goto('/#/nowhere');
@@ -283,6 +292,27 @@ test.describe('AC-20 no other host', () => {
     await page.getByRole('button', { name: 'Pass', exact: true }).click();
     await page.clock.runFor(60_000);
     await expect(page.getByText('Time is up', { exact: true })).toBeVisible();
+    // Milestone 3's routes: the classroom screen with a round, an imposter deal, the print sheet, and the draft's.
+    await page.evaluate(() => {
+      window.print = () => undefined;
+      sessionStorage.setItem('share-a-deck.draft', JSON.stringify({ title: 'Draft', cards: ['a', 'b', 'c', 'd', 'e', 'f'].map((t) => ({ t, h: `clue ${t}` })) }));
+      location.hash = '#/starter/space/screen';
+    });
+    await page.getByRole('button', { name: 'Start round' }).click();
+    await page.keyboard.press('ArrowRight');
+    await page.clock.runFor(60_000);
+    await expect(page.locator('.result-reason')).toHaveText('Time is up');
+    await page.evaluate(() => (location.hash = '#/starter/space/imposter'));
+    await page.getByRole('button', { name: 'Start game' }).click();
+    await page.clock.runFor(600);
+    await page.getByRole('button', { name: 'Show my word' }).click();
+    await page.evaluate(() => (location.hash = '#/starter/space/print'));
+    await page.getByRole('button', { name: 'Print', exact: true }).click();
+    for (const m of ['', '/phone', '/screen', '/imposter', '/print']) {
+      await page.evaluate((h) => (location.hash = h), `#/draft${m}`);
+      await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Draft');
+    }
+    await page.evaluate(() => (location.hash = '#/'));
     await page.getByRole('button', { name: 'Sign in with Google' }).click();
     await page.getByRole('button', { name: 'Email code' }).click();
     const own = new URL(baseURL!).origin;

@@ -36,6 +36,36 @@ export const MESSAGES = {
   scoreboard: 'Scoreboard',
   playoff: 'Play-off',
   signInUnfinished: 'The sign-in did not finish. Try again.',
+  // Milestone 3: the deck page's other modes, the print sheet, the classroom screen and the imposter game.
+  playOnScreen: 'Play on the classroom screen',
+  playImposter: 'Play the imposter game',
+  printCards: 'Print cards',
+  backToDeck: 'Back to the deck',
+  print: 'Print',
+  printHelp: 'Twelve cards to a page. Print, cut along the dotted lines, and play on paper.',
+  printPreview: 'Print preview',
+  screenHelp: 'One big word for the whole class on a projector or a large screen. Use the buttons, or the keys written on them, or a presentation remote.',
+  imposterTitle: 'The imposter game',
+  imposterHelp:
+    'Everyone gets the same secret word except the imposters, who do not. Pass the phone round so each player sees their word alone. Then take turns to say something about the word without saying it, and vote on who the imposter is.',
+  showMyWord: 'Show my word',
+  hideAndPass: 'Hide and pass on',
+  passOn: 'Pass on',
+  yourWord: 'Your word',
+  youAreImposter: 'You are the imposter',
+  autoHidden: 'Your word was hidden after 15 seconds with no action.',
+  wordHidden: 'Your word was hidden while the screen was off.',
+  talkTitle: 'Talk about the word',
+  timeToVote: 'Time to vote',
+  noTimer: 'No timer: talk, then vote.',
+  reveal: 'Reveal',
+  revealAsk: 'Show who the imposters were?',
+  revealYes: 'Yes, show them',
+  revealNo: 'Not yet',
+  deckUsedUp: 'That was the last new word in this deck. "Play again" shuffles the words again.',
+  noClue: 'No clue for this card',
+  clueFallback: "On a card with no clue, the imposter sees the deck's title.",
+  stageHeading: (title: string) => `${title}: classroom screen`,
 } as const;
 
 const points = (n: number) => `${n} ${n === 1 || n === -1 ? 'point' : 'points'}`;
@@ -70,6 +100,15 @@ export const scoreLine = (n: number) => `Score: ${n}`;
 
 /** "Correct: 2", the results' count lines (AC-5). */
 export const countLine = (label: 'Correct' | 'Passed', n: number) => `${label}: ${n}`;
+
+/** The imposter game's lines (AC-36, AC-37). */
+export const passToLine = (name: string) => `Pass to ${name}`;
+export const startsLine = (name: string) => `${name} starts.`;
+export const wordWasLine = (word: string) => `The word was ${word}`;
+export const impostersLine = (names: readonly string[]) => (names.length === 1 ? `The imposter was ${names[0]}` : `The imposters were ${nameList(names)}`);
+
+/** "4:05", a discussion timer's time left. */
+export const clockLine = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 /** "40 cards", "1 card". */
 export const cardCount = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`;
