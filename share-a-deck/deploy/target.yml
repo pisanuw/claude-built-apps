@@ -30,6 +30,13 @@
 # making decks from a topic with HintWise's allowance is not switched on yet. This edit is what makes the Deploy
 # workflow ship it.
 #
+# Milestone 5a (2026-12-24): a page release, no migration (nothing under supabase/ changed; every function it calls is
+# in 0001). Keeping decks: the adult confirmation before the first save or share, Save and Share in the editor, "My
+# decks" (#/mine: Play, Edit, Duplicate, Share or Stop sharing, Delete deck), a saved deck's page, modes and editor
+# (#/mine/<id>, #/edit/<id>), a signed-out Save completed after sign-in, the clean-up at a change of person, and "My
+# data" (#/data: download and delete all). The page a share link opens (#/d/<code>), reports and the admin page are
+# milestone 5b's. This edit is what makes the Deploy workflow ship it.
+#
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so a milestone's release edits it.
 
 provider: netlify
