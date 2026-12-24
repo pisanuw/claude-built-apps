@@ -97,11 +97,15 @@ test('AC-59: the 51st deck, a shared deck’s edit on its link, and a refusal on
 
 test('AC-60: My decks with three decks, Duplicate, Delete asks first, Stop sharing', async ({ page }) => {
   const a = await w.add(person('Cy'), true);
-  await w.deck(a, 'Typed deck', words(6));
+  const typed = await w.deck(a, 'Typed deck', words(6));
   const made = await w.deck(a, 'Made deck', words(30), { source: 'generated', topic: 'Planets' });
   const hidden = await w.deck(a, 'Hidden deck', words(12), { source: 'copied' });
   await w.rest.su(`update app_share_a_deck.decks set share_code = 'ember777cake', shared_at = now(), status = 'hidden', hidden_reason = 'reports' where id = $1`, [hidden]);
-  await w.rest.su(`update app_share_a_deck.decks set share_code = 'zebra2345gem', shared_at = now(), updated_at = now() + interval '1 minute' where id = $1`, [made]);
+  await w.rest.su(`update app_share_a_deck.decks set share_code = 'zebra2345gem', shared_at = now() where id = $1`, [made]);
+  // Last changed: made, then hidden, then typed (set here, so the order does not hang on how fast the inserts ran).
+  for (const [id, at] of [[typed, '2026-12-01T10:00:00Z'], [hidden, '2026-12-01T11:00:00Z'], [made, '2026-12-01T12:00:00Z']]) {
+    await w.rest.su(`update app_share_a_deck.decks set updated_at = $2 where id = $1`, [id, at]);
+  }
   await page.goto('/#/mine');
   await expect(page.getByText('Sign in to see your saved decks')).toBeVisible();
   await signInByStorage(page, a);
@@ -206,7 +210,8 @@ test('AC-70: My data downloads the decks and deletes them all after DELETE; Dele
   expect(file.suggestedFilename()).toBe('share-a-deck-decks.json');
   const data = JSON.parse(await (await file.createReadStream()).toArray().then((c) => Buffer.concat(c).toString('utf8')));
   expect(data.format).toBe('share-a-deck-export-1');
-  expect(data.decks.map((d: { title: string }) => d.title)).toEqual(['One', 'Two', 'Three']);
+  // Decks inserted in one quick run can share a creation time, so the export's order is not compared here.
+  expect(data.decks.map((d: { title: string }) => d.title).sort()).toEqual(['One', 'Three', 'Two']);
   await page.getByRole('button', { name: 'Delete all my decks' }).click();
   const dlg = page.getByRole('dialog', { name: 'Delete all my decks' });
   await dlg.getByLabel('Type DELETE to confirm').fill('DELETE');

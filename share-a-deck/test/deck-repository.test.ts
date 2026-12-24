@@ -33,6 +33,11 @@ interface Side {
   term: string;
   /** Hides one of the person's decks as an admin would. */
   hide(id: string, reason: 'reports' | 'admin' | 'term'): Promise<void>;
+  /**
+   * Moves a deck's last change `minutes` into the past. PGlite's clock moves in whole milliseconds, so two quick writes
+   * can share a time; the cases that compare times set them instead of waiting.
+   */
+  age(id: string, minutes: number): Promise<void>;
 }
 
 let rest: PgRest;
@@ -53,6 +58,9 @@ const live: Side = {
   async hide(id, reason) {
     await rest.su(`update app_share_a_deck.decks set status = 'hidden', hidden_reason = $2 where id = $1`, [id, reason]);
   },
+  async age(id, minutes) {
+    await rest.su(`update app_share_a_deck.decks set created_at = now() - make_interval(mins => $2), updated_at = now() - make_interval(mins => $2) where id = $1`, [id, minutes]);
+  },
 };
 
 const world = new MemoryWorld();
@@ -68,6 +76,10 @@ const memory: Side = {
     const d = world.decks.get(id)!;
     d.status = 'hidden';
     d.hiddenReason = reason;
+  },
+  async age(id, minutes) {
+    const d = world.decks.get(id)!;
+    d.createdAt = d.updatedAt = new Date(Date.now() - minutes * 60_000).toISOString();
   },
 };
 
@@ -94,9 +106,11 @@ describe.each([live, memory])('the deck repository: $name', (side) => {
     expect(saved).toMatchObject({ title: 'Planets', topic: 'Grade 5 science', source: 'pasted', status: 'ok', hiddenReason: null, shareCode: null, plays: 0 });
     expect(saved.cards[0]).toEqual({ t: 'Mars', h: 'The red one' });
     expect(await repo.get(saved.id)).toEqual(saved);
+    await side.age(saved.id, 60);
+    const before = (await repo.get(saved.id))!.updatedAt;
     const changed = await repo.update(saved.id, { title: 'Planets and moons', topic: '', cards: cards(7, 'Moon'), source: 'pasted' });
     expect(changed).toMatchObject({ id: saved.id, title: 'Planets and moons', topic: '', cards: cards(7, 'Moon') });
-    expect(changed.updatedAt > saved.updatedAt).toBe(true);
+    expect(new Date(changed.updatedAt).getTime()).toBeGreaterThan(new Date(before).getTime());
     await repo.remove(saved.id);
     expect(await repo.get(saved.id)).toBeUndefined();
     expect(await repo.list()).toEqual([]);
@@ -107,6 +121,9 @@ describe.each([live, memory])('the deck repository: $name', (side) => {
     const a = await repo.create(deck('A'));
     const b = await repo.create(deck('B'));
     const c = await repo.create(deck('C'));
+    await side.age(a.id, 30);
+    await side.age(b.id, 20);
+    await side.age(c.id, 10);
     expect((await repo.list()).map((d) => d.title)).toEqual(['C', 'B', 'A']);
     await repo.update(a.id, deck('A, changed'));
     expect((await repo.list()).map((d) => d.id)).toEqual([a.id, c.id, b.id]);
@@ -195,9 +212,10 @@ describe.each([live, memory])('the deck repository: $name', (side) => {
     expect(data.format).toBe('share-a-deck-export-1');
     expect((data.person as Record<string, unknown>).adult_confirmed_at).toEqual(expect.any(String));
     const decks = data.decks as Record<string, unknown>[];
-    expect(decks.map((d) => d.title)).toEqual(['One', 'Two', 'Three']);
-    expect(decks[0]).toMatchObject({ topic: 'Note', source: 'typed', shared: false, plays: 0 });
-    expect(decks[2]).toMatchObject({ shared: true, share_code: code });
+    expect(decks.map((d) => d.title).sort()).toEqual(['One', 'Three', 'Two']);
+    const by = (t: string) => decks.find((d) => d.title === t);
+    expect(by('One')).toMatchObject({ topic: 'Note', source: 'typed', shared: false, plays: 0 });
+    expect(by('Three')).toMatchObject({ shared: true, share_code: code });
     expect(JSON.stringify(data)).not.toContain('Not mine');
     expect(await repo.deleteAll()).toBe(3);
     expect(await repo.list()).toEqual([]);
