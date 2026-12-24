@@ -272,4 +272,94 @@ describe('naturalLanguageToCron', () => {
       expect(cron('every day at 12 midnight')).toBe('0 0 * * *');
     });
   });
+
+  describe('words no rule reads after a month and day (review RCC.F1-1)', () => {
+    it('refuses a word it cannot read, rather than answer midnight', () => {
+      for (const phrase of [
+        'dec 25 at nine', 'dec 25 nine', 'dec 25 nine pm', 'dec 25 at nine am', 'nine on dec 25',
+        'jan 1st at midday', 'dec 25 midday', 'jan 1st at lunch', 'dec 25 lunchtime', 'dec 25 noonish',
+        'dec 25 weeks', 'dec 25 a week', 'dec 25 fortnight', 'dec 25 month', 'dec 25 quarter',
+        'dec 25 every leap year', 'dec 25 early', 'dec 25 late', 'dec 25 eve',
+        'dec 25 twenty-six', 'dec 25 and twenty sixth', 'the day after dec 25', 'except dec 25',
+        'dec 25 xyzzy', 'dec 25 à neuf',
+      ]) expect(naturalLanguageToCron(phrase), phrase).toBeNull();
+    });
+
+    it('refuses allowed words in a phrase no rule reads, and a phrase cut short', () => {
+      for (const phrase of [
+        'dec 25 each hour', 'dec 25 each minute', 'dec 25 on the hour', 'dec 25 every min', 'dec 25 hour', 'dec 25 day',
+        'once on dec 25', "dec 25 o'clock", 'dec 25 at', 'dec 25 @', 'dec 25 and', 'dec 25 or', 'dec 25 every', 'dec 25 &', 'dec 25 and,',
+        'dec 25 at the 26th', 'dec 25 and each 26th', 'dec 25 dry run', 'dec 25 run',
+      ]) expect(naturalLanguageToCron(phrase), phrase).toBeNull();
+    });
+
+    it('refuses a time or a day rule it would answer wrongly next to a date', () => {
+      for (const phrase of [
+        'every day in december 9 a.m.', 'dec 25 at 9 p.m.', 'dec 25 9am to 5pm', 'dec 25 at 9 tonight', 'dec 25 at 9am utc',
+        'dec 25 at 9am except weekends', 'monday, dec 25th', 'dec 25 weekdays', 'weekly on dec 25th', 'every other day on dec 25th',
+        'dec 25 every 2 days', 'dec 25 every month', 'feb 1st and 30th', 'jan 1st and jul 1st and 4th',
+      ]) expect(naturalLanguageToCron(phrase), phrase).toBeNull();
+    });
+
+    it('keeps the nearest phrases it reads', () => {
+      const right: Record<string, string> = {
+        'dec 25 at 9am': '0 9 25 12 *',
+        'dec 25th and 26th': '0 0 25,26 12 *',
+        'dec 25 or 26th': '0 0 25,26 12 *',
+        'dec 25 & 26th': '0 0 25,26 12 *',
+        'dec 25, 26th': '0 0 25,26 12 *',
+        'every year on dec 25 at 9am': '0 9 25 12 *',
+        'dec 25 at 9am each year': '0 9 25 12 *',
+        'once a year on dec 25': '0 0 25 12 *',
+        'each dec 25, 9am': '0 9 25 12 *',
+        'run on dec 25 at 9am': '0 9 25 12 *',
+        'dec 25 9.30pm': '30 21 25 12 *',
+        'july 4th at 9:30pm': '30 21 4 7 *',
+        'dec 25 @ 9am': '0 9 25 12 *',
+        'dec 25 at noon and midnight': '0 0,12 25 12 *',
+        "dec 25 at 9 o'clock": '0 9 25 12 *',
+        'dec 25 at 9am or 10am': '0 9,10 25 12 *',
+        'dec 25 every 2 hours': '0 */2 25 12 *',
+        'dec 25 every hour': '0 * 25 12 *',
+        'hourly on dec 25': '0 * 25 12 *',
+        'dec 25 every 30 min': '*/30 * 25 12 *',
+        'dec 25 every minute': '* * 25 12 *',
+        'feb 1st and 15th': '0 0 1,15 2 *',
+      };
+      for (const [phrase, want] of Object.entries(right)) expect(cron(phrase), phrase).toBe(want);
+    });
+  });
+
+  describe('a day name and a time without "at" (review RCC.F1-2)', () => {
+    it('keeps Saturday: the "at" inside "sat" is not the word "at"', () => {
+      expect(cron('sat 10:00')).not.toBe('0 10 * * *');
+      expect(cron('sat 10:00')).toBe('0 10 * * 6');
+      expect(cron('sat at 10:00')).toBe('0 10 * * 6');
+      expect(cron('sat 10am')).toBe('0 10 * * 6');
+      expect(cron('sat 9:30')).toBe('30 9 * * 6');
+      expect(cron('Sat 19:15')).toBe('15 19 * * 6');
+      expect(cron('every sat 10:00')).toBe('0 10 * * 6');
+      expect(cron('sun and sat 10:00')).toBe('0 10 * * 0,6');
+      expect(cron('mon 10:00')).toBe('0 10 * * 1');
+      // "9" alone could be a time or a date.
+      expect(naturalLanguageToCron('sat 9')).toBeNull();
+    });
+
+    it('reads it only when nothing else is in the phrase', () => {
+      for (const phrase of [
+        'mon 9:30 in the evening', 'mon 10:00 p.m.', 'sat 10:00-12:00', 'sat 10:00 to 12:00', 'mon-fri 10:00',
+        'last sat 10:00', 'every other sat 10:00', 'sat 10:00 except holidays', 'sat 24:00', 'dec 25 10:00',
+      ]) expect(naturalLanguageToCron(phrase), phrase).toBeNull();
+    });
+  });
+
+  it('answers long hostile phrases without backtracking', () => {
+    // 10,000 characters each: a pattern that backtracks exponentially would
+    // never finish, and the test's own limit would stop it.
+    for (const unit of ['dec 25 ', 'dec 25th and ', 'dec 25 or ', 'and ', 'every ', 'every 1', ', ', 'tues, ', 'tues and ']) {
+      const long = unit.repeat(Math.ceil(10_000 / unit.length));
+      expect(naturalLanguageToCron(`dec 25 ${long}nine`), unit).toBeNull();
+      expect(naturalLanguageToCron(`${long}nine 10:00`), unit).toBeNull();
+    }
+  }, 20_000);
 });

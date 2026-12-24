@@ -56,6 +56,24 @@ const MONTHS: Record<string, number> = {
 /** The most days each month can have (February 29 in leap years). */
 const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
+/**
+ * What may be left in a phrase once its month and day (and its clock times)
+ * were read. Day names, "every day", "weekly" and "monthly" are not here: cron
+ * would not AND them with the date, or they contradict it.
+ */
+const DATE_LEFTOVERS = new RegExp(
+  [
+    '\\bevery\\s+(?:\\d+|other)\\s*(?:minute|min|hour)s?\\b',
+    '\\bevery (?:minute|hour)\\b|\\bhourly\\b',
+    '\\b(?:once )?(?:every|each|a) year\\b|\\byearly\\b|\\bannually\\b',
+    '\\bnoon\\b|\\bmidnight\\b',
+    '\\b\\d{1,2}(?:st|nd|rd|th)\\b',
+    '\\b(?:every|each)\\b(?!\\s+\\d)', // "every dec 25"
+    '\\b(?:on|the|of|and|or)\\b|[,&]',
+  ].join('|'),
+  'g',
+);
+
 interface TimeOfDay {
   hour: number;
   minute: number;
@@ -95,6 +113,15 @@ export function naturalLanguageToCron(input: string): NlResult | null {
     .replace(/\s+/g, ' ')
     .trim()} `;
   if (text.trim().length === 0) return null;
+  const whole = text.trim();
+  // "sat 10:00": when the whole phrase is day names and one clock time, the
+  // time is one even without "at". Anything more ("mon 9:30 in the evening")
+  // is left alone, so a word that changes the time is never dropped.
+  const dayNames = `(?:${Object.keys(DOW).join('|')})s?`;
+  text = text.replace(
+    new RegExp(`^( (?:(?:every|each|on) )?${dayNames}(?:(?:,|,? and| &) ${dayNames}){0,6},? )(\\d{1,2}:\\d{2} )$`),
+    '$1at $2',
+  );
   const notes: string[] = [];
 
   // --- ordinal weekdays ("the last friday") ------------------------------
@@ -124,12 +151,12 @@ export function naturalLanguageToCron(input: string): NlResult | null {
 
   // --- times of day -------------------------------------------------------
   const times: TimeOfDay[] = [];
-  const timeRe = /(?:^|[\s@])(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=[\s,])|(?:at\s+)(\d{1,2})(?::(\d{2}))?(?=[\s,])/g;
+  const timeRe = /(?:^|[\s@])(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=[\s,])|(?:\bat\s+)(\d{1,2})(?::(\d{2}))?(?=[\s,])/g;
   // Each time read is taken out of the text, so no later rule reads its hour
   // as a day ("every day in december 9 am" is not December 9th).
-  text = text.replace(timeRe, (whole, h1?: string, m1?: string, ap?: string, h2?: string, m2?: string) => {
+  text = text.replace(timeRe, (match, h1?: string, m1?: string, ap?: string, h2?: string, m2?: string) => {
     const t = h1 !== undefined ? parseTimeToken(h1, m1, ap) : parseTimeToken(h2 as string, m2, undefined);
-    if (!t) return whole;
+    if (!t) return match;
     times.push(t);
     return ' ';
   });
@@ -198,6 +225,9 @@ export function naturalLanguageToCron(input: string): NlResult | null {
     if (/^\s+(?:minutes?|mins?|hours?|weeks?|months?|years?|quarters?)\b/.test(text.slice(dm.index + dm[0].length))) return null;
     const d = Number(dm[1]);
     if (d < 1 || d > 31) return null;
+    // Next to a month and day it is a day of that month: refuse one the month
+    // lacks ("feb 1st and 30th") or one of several months could own.
+    if (pairs.length > 0 && !doms.includes(d) && [...monthsSet].some((m) => monthsSet.size > 1 || d > DAYS_IN_MONTH[m - 1])) return null;
     doms.push(d);
   }
   // A number that no rule above read would be dropped ("dec 25 and 26",
@@ -207,6 +237,17 @@ export function naturalLanguageToCron(input: string): NlResult | null {
   // is not 00:00), and for a "week" no rule reads ("dec 25 week").
   if (times.length === 0 && /\b(?:morning|afternoon|evening|night|tonight|dawn|dusk|sunrise|sunset)s?\b/.test(text)) return null;
   if (/\bweek\b/.test(text) && !/\b(?:every|a|per|each|other|of the)\s+week\b/.test(text)) return null;
+
+  // After a month and day, a word no rule reads would be dropped ("dec 25 at
+  // nine", "jan 1st at midday", "dec 25 each hour"). List what may be left, not
+  // what may not: phrases a rule reads, and joining words that change nothing.
+  if (pairs.length > 0) {
+    let left = text.replace(DATE_LEFTOVERS, ' ');
+    if (times.length > 0) left = left.replace(/\bat\b|@|\bo['’]clock\b/g, ' ');
+    if (/^run\b/.test(whole)) left = left.replace(/\brun\b/, ' '); // "run on dec 25"
+    if (/\S/.test(left)) return null;
+    if (/(?:\b(?:and|or|on|the|of|every|each)[\s,&]*|&)$/.test(whole)) return null; // cut short: "dec 25 and"
+  }
 
   // --- quarters -----------------------------------------------------------
   if (/\bevery quarter\b|\bquarterly\b/.test(text)) {

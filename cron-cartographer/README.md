@@ -79,7 +79,10 @@ and the same input always produces the same answer, offline.
   ("every 2nd week", "the 15th minute") are refused rather than guessed. So
   is a number, a part of the day or a "week" that no rule reads ("dec 25 and
   26", "dec 25 21h", "dec 25 morning"), and a 24-hour time without "at"
-  ("every weekday 17:45"). A time is read once, so "every day in december 9
+  ("every weekday 17:45"), unless the phrase is only day names and the time
+  ("sat 10:00"). After a month and day, any word outside a short list is
+  refused ("dec 25 at nine", "jan 1st at midday", "dec 25 at 9am sharp"), and
+  so is a second day rule ("monday, dec 25th"). A time is read once, so "every day in december 9
   am" is not December 9th, and "9.30pm" is read as 9:30 pm.
 - A GitHub Actions snippet with several `cron:` entries previews the first
   one (each entry is still checked for the warnings above). GitHub's docs
@@ -105,7 +108,7 @@ npm run typecheck  # tsc --noEmit
 npm run build      # typecheck + vite build to dist/
 ```
 
-132 tests cover the cron parser, describer, natural-language converter,
+139 tests cover the cron parser, describer, natural-language converter,
 RRULE parser/expander, time-zone engine (including exact 2026 DST
 transition instants for America/Los_Angeles), heatmap aggregation, share
 links, GitHub Actions schedules (time zones, the spring-forward rule, the
