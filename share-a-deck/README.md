@@ -39,10 +39,10 @@ the dates they first and last used it, in HintWise's database (Supabase, US East
 are 18 or older. Accounts are for adults.
 
 A deck you paste, type or make stays in this browser tab, and is gone when you close the tab; it is not sent to
-HintWise until you save it. A saved deck (its title, topic note, cards and clues, where it came from, and when it was
-made and last changed) is kept in that database until you delete it, delete all your decks in **My data**, or delete
-your account. Once you share a deck, anyone with its link can see its title, topic note, cards and clues; **Stop
-sharing** ends the link. To make a deck from a topic, the topic and the choices beside it go to the model provider, Anthropic:
+HintWise until you save it. A saved deck (its title, topic note, cards and clues, where it came from, whether it is
+shared, its play count, and when it was made and last changed) is kept in that database until you delete it, delete
+all your decks in **My data**, or delete your account. Once you share a deck, anyone with its link can see its title,
+topic note, cards, clues and play count, and nothing about you; **Stop sharing** ends the link. To make a deck from a topic, the topic and the choices beside it go to the model provider, Anthropic:
 through HintWise’s gateway when you are signed in, which records who made a deck, when, and its size in tokens for the daily
 allowance but not the topic, or straight from your browser with your own key. If you save your own key, it stays in
 this browser only, is sent only to Anthropic, and stays after you sign out until you press **Forget my key**.
