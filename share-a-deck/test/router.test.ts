@@ -67,8 +67,14 @@ describe('AC-6 the router', () => {
     for (const h of ['#starter', '#=x', '#/error=x', '#1error=x']) expect(parseRoute(h), h).toEqual({ name: 'notFound' });
   });
 
-  it('milestone 4 draws home, a deck and its four modes (starter and draft), "Make a deck" and the new deck\'s editor, and "not here" for the rest', () => {
-    expect(BUILT).toEqual({ names: ['home', 'deck', 'mode', 'make', 'edit', 'notFound'], kinds: ['starter', 'draft'], modes: ['phone', 'screen', 'imposter', 'print'] });
+  it('milestone 5a draws home, a deck and its four modes (starter, draft and mine), "Make a deck", both editors, My decks and My data, and "not here" for the rest', () => {
+    expect(BUILT).toEqual({ names: ['home', 'deck', 'mode', 'make', 'edit', 'mine', 'data', 'notFound'], kinds: ['starter', 'draft', 'mine'], modes: ['phone', 'screen', 'imposter', 'print'] });
+    const id = '00000000-0000-4000-8000-000000000001';
+    expect(builtRoute(parseRoute('#/mine'))).toEqual({ name: 'mine' });
+    expect(builtRoute(parseRoute('#/data'))).toEqual({ name: 'data' });
+    expect(builtRoute(parseRoute(`#/edit/${id}`))).toEqual({ name: 'edit', id });
+    expect(builtRoute(parseRoute(`#/mine/${id}`))).toEqual({ name: 'deck', deck: { kind: 'mine', id } });
+    for (const m of ['phone', 'screen', 'imposter', 'print']) expect(builtRoute(parseRoute(`#/mine/${id}/${m}`))).toEqual({ name: 'mode', deck: { kind: 'mine', id }, mode: m });
     expect(builtRoute(parseRoute('#/make'))).toEqual({ name: 'make' });
     expect(builtRoute(parseRoute('#/edit/new'))).toEqual({ name: 'edit', id: 'new' });
     for (const m of ['phone', 'screen', 'imposter', 'print']) {
@@ -77,7 +83,7 @@ describe('AC-6 the router', () => {
     }
     expect(builtRoute(parseRoute('#/starter/animals')).name).toBe('deck');
     expect(builtRoute(parseRoute('#/draft')).name).toBe('deck');
-    for (const h of ['#/d/ember777cake', '#/d/ember777cake/screen', '#/mine/00000000-0000-4000-8000-000000000001/print', '#/mine', '#/privacy', '#/edit/00000000-0000-4000-8000-000000000001', '#/data', '#/admin']) {
+    for (const h of ['#/d/ember777cake', '#/d/ember777cake/screen', '#/privacy', '#/admin']) {
       expect(builtRoute(parseRoute(h)), h).toEqual({ name: 'notFound' });
     }
   });

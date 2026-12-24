@@ -4,6 +4,9 @@
  * vitest, `vite preview` and the Playwright walkthrough; SupabaseRepository
  * over one table of the app's schema for the live site.
  */
+import { SOURCES, type Source } from '../core/deck';
+import { checkDeck, drawable, type CardIn, type Flag, type FlagCategory } from '../core/kidsafe';
+import { DECK_LIMIT_SENTENCE, LIMITS } from '../core/limits';
 import type { AppClient } from './supabase';
 
 export interface Entity {
@@ -105,5 +108,529 @@ export class SupabasePersonStore implements PersonStore {
   async touchPerson(): Promise<void> {
     const { error } = await this.client.rpc('touch_person');
     if (error) throw new Error(error.message);
+  }
+}
+
+// ---- Saved decks (milestone 5: AC-58 to AC-62, AC-70) ------------------------------------------------------------
+
+/** Why a deck is hidden (section 5, `decks.hidden_reason`). */
+export type HiddenReason = 'reports' | 'admin' | 'term';
+
+/** A saved deck as the page holds it: the owner's view of a `decks` row, every text through `drawable` (TR-sad-1). */
+export interface SavedDeck {
+  id: string;
+  title: string;
+  /** The topic note; '' for none. */
+  topic: string;
+  cards: CardIn[];
+  source: Source;
+  status: 'ok' | 'hidden';
+  hiddenReason: HiddenReason | null;
+  shareCode: string | null;
+  sharedAt: string | null;
+  plays: number;
+  lastPlayedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What the owner writes: the four columns `decks_guard` lets an owner set. */
+export interface DeckInput {
+  title: string;
+  topic: string;
+  cards: CardIn[];
+  source: Source;
+}
+
+/** What anyone with a link reads (`shared_deck`, AC-13). */
+export type SharedView = { status: 'ok'; title: string; topic: string; cards: CardIn[]; plays: number } | { status: 'hidden' } | { status: 'not_found' };
+
+/** The codes the database refuses with, and `failed` for an answer the page cannot read. */
+export type RefusalCode =
+  | 'not_signed_in'
+  | 'adult_not_confirmed'
+  | 'deck_limit'
+  | 'not_kid_safe'
+  | 'bad_card'
+  | 'bad_deck'
+  | 'no_such_deck'
+  | 'sharing_blocked'
+  | 'deck_hidden'
+  | 'too_few_cards'
+  | 'failed';
+
+/**
+ * A refusal from the database (or the in-memory repository that stands for it), with the fields that failed for
+ * `not_kid_safe` and `bad_card` (S3-2: the trigger and `share_deck` both carry them) and, for the 51st deck, the
+ * database's own sentence as `message` (AC-59: "shown as it is").
+ */
+export class DeckRefusal extends Error {
+  constructor(
+    readonly code: RefusalCode,
+    message: string = code,
+    readonly fields: Flag[] = [],
+  ) {
+    super(message);
+    this.name = 'DeckRefusal';
+  }
+}
+
+/**
+ * The signed-in person's decks and data, through the schema's table and functions (section 5). One interface for the
+ * live site (SupabaseDeckRepository) and for the tests and `vite preview` (InMemoryDeckRepository), so the page and
+ * test/deck-repository.test.ts run the same calls against both (AC-59). Refusals throw DeckRefusal; anything else
+ * (the network, a reply the page cannot read) throws a plain Error, which the page shows as "failed" in words.
+ */
+export interface DeckRepository {
+  /** Has this person confirmed they are an adult (`people.adult_confirmed_at`)? */
+  adultConfirmed(): Promise<boolean>;
+  /** `confirm_adult()`: kept once, the first time. */
+  confirmAdult(): Promise<void>;
+  /** The person's decks, newest-changed first. */
+  list(): Promise<SavedDeck[]>;
+  get(id: string): Promise<SavedDeck | undefined>;
+  create(d: DeckInput): Promise<SavedDeck>;
+  /** An owner's edit: an update, never an upsert (an upsert at 50 decks would be refused by the insert's count). */
+  update(id: string, d: DeckInput): Promise<SavedDeck>;
+  remove(id: string): Promise<void>;
+  /** `share_deck`: the deck's share code. */
+  share(id: string): Promise<string>;
+  unshare(id: string): Promise<void>;
+  /** `shared_deck(code)`: what a link shows. */
+  shared(code: string): Promise<SharedView>;
+  /** `export_my_data()`: the person's row and every deck, as one object. */
+  exportData(): Promise<Record<string, unknown>>;
+  /** `delete_my_data()`: how many decks were deleted. */
+  deleteAll(): Promise<number>;
+}
+
+const HIDDEN_REASONS: readonly HiddenReason[] = ['reports', 'admin', 'term'];
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+const strOrNull = (v: unknown) => (typeof v === 'string' ? v : null);
+
+/** A deck's cards as the page keeps them: only `{ t, h? }` with text, every text through `drawable` (TR-sad-1). */
+export function cardsOf(v: unknown): CardIn[] {
+  if (!Array.isArray(v)) return [];
+  const out: CardIn[] = [];
+  for (const c of v) {
+    if (!c || typeof c !== 'object') continue;
+    const t = drawable(str((c as { t?: unknown }).t)).trim();
+    if (!t) continue;
+    const h = drawable(str((c as { h?: unknown }).h)).trim();
+    out.push(h ? { t, h } : { t });
+  }
+  return out;
+}
+
+/** A `decks` row (snake case, as the Data API answers) as a SavedDeck. */
+export function deckFromRow(r: Record<string, unknown>): SavedDeck {
+  const source = SOURCES.includes(r.source as Source) ? (r.source as Source) : 'typed';
+  const reason = HIDDEN_REASONS.includes(r.hidden_reason as HiddenReason) ? (r.hidden_reason as HiddenReason) : null;
+  return {
+    id: str(r.id),
+    title: drawable(str(r.title)),
+    topic: drawable(str(r.topic)),
+    cards: cardsOf(r.cards),
+    source,
+    status: r.status === 'hidden' ? 'hidden' : 'ok',
+    hiddenReason: r.status === 'hidden' ? (reason ?? 'admin') : null,
+    shareCode: strOrNull(r.share_code),
+    sharedAt: strOrNull(r.shared_at),
+    plays: typeof r.plays === 'number' ? r.plays : 0,
+    lastPlayedAt: strOrNull(r.last_played_at),
+    createdAt: str(r.created_at),
+    updatedAt: str(r.updated_at),
+  };
+}
+
+/** `shared_deck`'s answer as the page reads it; anything else is `not_found`. */
+export function sharedFrom(v: unknown): SharedView {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  if (o.status === 'hidden') return { status: 'hidden' };
+  if (o.status !== 'ok') return { status: 'not_found' };
+  return { status: 'ok', title: drawable(str(o.title)), topic: drawable(str(o.topic)), cards: cardsOf(o.cards), plays: typeof o.plays === 'number' ? o.plays : 0 };
+}
+
+/** The `fields` of a `not_kid_safe` or `bad_card` answer (a JSON array, or its text in an error's detail). */
+export function flagsOf(v: unknown): Flag[] {
+  let a = v;
+  if (typeof v === 'string') {
+    try {
+      a = JSON.parse(v);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(a)) return [];
+  return a
+    .filter((f): f is { field: string; category: FlagCategory } => !!f && typeof f === 'object' && typeof (f as Flag).field === 'string' && typeof (f as Flag).category === 'string')
+    .map((f) => ({ field: f.field, category: f.category }));
+}
+
+const KNOWN: readonly RefusalCode[] = ['not_signed_in', 'adult_not_confirmed', 'not_kid_safe', 'bad_card', 'bad_deck', 'no_such_deck', 'sharing_blocked', 'deck_hidden', 'too_few_cards'];
+
+/** A Data API error (PostgREST's `{ message, details, hint, code }`) as a refusal, or a plain Error. */
+export function refusalOf(e: { message?: string; details?: string | null; hint?: string | null } | null | undefined): Error {
+  const message = e?.message ?? '';
+  if (e?.hint === 'deck_limit') return new DeckRefusal('deck_limit', message || DECK_LIMIT_SENTENCE);
+  if ((KNOWN as readonly string[]).includes(message)) return new DeckRefusal(message as RefusalCode, message, flagsOf(e?.details));
+  return new Error(message || 'The database did not answer.');
+}
+
+/** A function's `{ ok: false, code, fields?, message? }` answer as a refusal. */
+function refusalFrom(o: Record<string, unknown>): DeckRefusal {
+  const code = str(o.code);
+  if (code === 'deck_limit') return new DeckRefusal('deck_limit', str(o.message) || DECK_LIMIT_SENTENCE);
+  return new DeckRefusal((KNOWN as readonly string[]).includes(code) ? (code as RefusalCode) : 'failed', code || 'failed', flagsOf(o.fields));
+}
+
+const DECK_COLUMNS = 'id,title,topic,cards,source,status,hidden_reason,share_code,shared_at,plays,last_played_at,created_at,updated_at';
+
+/** The part of the Supabase client the deck repository calls (its `db.schema` is the app's schema). */
+export type DeckClient = Pick<AppClient, 'from' | 'rpc'>;
+
+/** The live site's decks: the table through row level security and `decks_guard`, and the schema's functions. */
+export class SupabaseDeckRepository implements DeckRepository {
+  constructor(private readonly client: DeckClient) {}
+
+  private async call(fn: string, args?: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data, error } = await this.client.rpc(fn, args);
+    if (error) throw refusalOf(error);
+    if (!data || typeof data !== 'object') throw new Error(`${fn}: no answer`);
+    const o = data as Record<string, unknown>;
+    if (o.ok === false) throw refusalFrom(o);
+    return o;
+  }
+
+  async adultConfirmed(): Promise<boolean> {
+    const { data, error } = await this.client.from('people').select('adult_confirmed_at').limit(1);
+    if (error) throw refusalOf(error);
+    return Array.isArray(data) && data.length > 0 && typeof (data[0] as { adult_confirmed_at?: unknown }).adult_confirmed_at === 'string';
+  }
+
+  async confirmAdult(): Promise<void> {
+    await this.call('confirm_adult');
+  }
+
+  async list(): Promise<SavedDeck[]> {
+    const { data, error } = await this.client.from('decks').select(DECK_COLUMNS).order('updated_at', { ascending: false }).order('id', { ascending: true });
+    if (error) throw refusalOf(error);
+    return ((data ?? []) as Record<string, unknown>[]).map(deckFromRow);
+  }
+
+  async get(id: string): Promise<SavedDeck | undefined> {
+    const { data, error } = await this.client.from('decks').select(DECK_COLUMNS).eq('id', id).limit(1);
+    if (error) throw refusalOf(error);
+    const row = (data ?? [])[0] as Record<string, unknown> | undefined;
+    return row ? deckFromRow(row) : undefined;
+  }
+
+  async create(d: DeckInput): Promise<SavedDeck> {
+    const { data, error } = await this.client.from('decks').insert(rowOf(d)).select(DECK_COLUMNS);
+    if (error) throw refusalOf(error);
+    const row = (data ?? [])[0] as Record<string, unknown> | undefined;
+    if (!row) throw new Error('decks: no row came back');
+    return deckFromRow(row);
+  }
+
+  async update(id: string, d: DeckInput): Promise<SavedDeck> {
+    const { data, error } = await this.client.from('decks').update(rowOf(d)).eq('id', id).select(DECK_COLUMNS);
+    if (error) throw refusalOf(error);
+    const row = (data ?? [])[0] as Record<string, unknown> | undefined;
+    if (!row) throw new DeckRefusal('no_such_deck');
+    return deckFromRow(row);
+  }
+
+  async remove(id: string): Promise<void> {
+    const { error } = await this.client.from('decks').delete().eq('id', id);
+    if (error) throw refusalOf(error);
+  }
+
+  async share(id: string): Promise<string> {
+    const o = await this.call('share_deck', { deck_id: id });
+    if (typeof o.share_code !== 'string') throw new Error('share_deck: no code');
+    return o.share_code;
+  }
+
+  async unshare(id: string): Promise<void> {
+    await this.call('unshare_deck', { deck_id: id });
+  }
+
+  async shared(code: string): Promise<SharedView> {
+    const { data, error } = await this.client.rpc('shared_deck', { code });
+    if (error) throw refusalOf(error);
+    return sharedFrom(data);
+  }
+
+  async exportData(): Promise<Record<string, unknown>> {
+    const rest: Record<string, unknown> = { ...(await this.call('export_my_data')) };
+    delete rest.ok;
+    return rest;
+  }
+
+  async deleteAll(): Promise<number> {
+    const o = await this.call('delete_my_data');
+    return typeof o.deleted === 'number' ? o.deleted : 0;
+  }
+}
+
+/** The four columns an owner writes; an empty topic note is stored as null. */
+function rowOf(d: DeckInput): Record<string, unknown> {
+  return { title: d.title, topic: d.topic ? d.topic : null, cards: d.cards.map((c) => (c.h ? { t: c.t, h: c.h } : { t: c.t })), source: d.source };
+}
+
+// ---- The in-memory stand-in -------------------------------------------------------------------------------------
+
+interface MemoryPerson {
+  adultConfirmedAt: string | null;
+  shareBlockedAt: string | null;
+  firstSeen: string;
+}
+
+interface MemoryDeck extends SavedDeck {
+  owner: string;
+}
+
+/**
+ * What the database holds, in one page: people and decks, for any number of fake people (the tests and `vite
+ * preview`). Each person's InMemoryDeckRepository reads and writes it with the rules of migration 0001 that the
+ * page meets (the adult confirmation, 50 decks, the shapes and lengths, the kid-safe check of a shared deck's edit
+ * and at sharing, with the browser's list), so the page cannot tell it from the live one.
+ */
+export class MemoryWorld {
+  readonly people = new Map<string, MemoryPerson>();
+  readonly decks = new Map<string, MemoryDeck>();
+  /** Every call, as "person fn", for tests that count what the page asked. */
+  readonly calls: string[] = [];
+  private last = 0;
+
+  constructor(
+    private readonly clock: () => number = () => Date.now(),
+    readonly randomCode: () => string = randomShareCode,
+  ) {}
+
+  /** A time after every earlier one, so "newest-changed first" is a strict order. */
+  stamp(): string {
+    this.last = Math.max(this.clock(), this.last + 1);
+    return new Date(this.last).toISOString();
+  }
+
+  /** A person who has used the app and, with `adult`, confirmed they are an adult. */
+  addPerson(id: string, adult = false): void {
+    const at = this.stamp();
+    this.people.set(id, { adultConfirmedAt: adult ? at : null, shareBlockedAt: null, firstSeen: at });
+  }
+
+  repository(person: string): InMemoryDeckRepository {
+    return new InMemoryDeckRepository(this, person);
+  }
+}
+
+/** A 12-character code from the 31-letter alphabet (section 4), from the browser's random source. */
+export function randomShareCode(): string {
+  const alphabet = LIMITS.shareCodeAlphabet;
+  const bytes = new Uint8Array(LIMITS.shareCodeLength);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
+
+const len = (s: string) => Array.from(s).length;
+const blank = (s: string) => s.replace(/[ \t\r\n]/g, '') === '';
+
+/** The shape and lengths `decks_guard` checks, with the field it names. */
+function shapeError(d: DeckInput): DeckRefusal | null {
+  if (len(d.title) < 1 || len(d.title) > LIMITS.deckTitle || blank(d.title)) return new DeckRefusal('bad_deck', 'Title');
+  if (len(d.topic) > LIMITS.topicNote) return new DeckRefusal('bad_deck', 'Topic note');
+  if (d.cards.length > LIMITS.cardsPerDeck) return new DeckRefusal('bad_deck', 'Cards');
+  for (let i = 0; i < d.cards.length; i++) {
+    const c = d.cards[i];
+    if (len(c.t) < 1 || len(c.t) > LIMITS.cardText || blank(c.t)) return new DeckRefusal('bad_deck', `Card ${i + 1}`);
+    if (c.h !== undefined && len(c.h) > LIMITS.hintText) return new DeckRefusal('bad_deck', `Card ${i + 1}'s clue`);
+  }
+  if (!SOURCES.includes(d.source)) return new DeckRefusal('bad_deck', 'Source');
+  return null;
+}
+
+/** The kid-safe refusal for a deck's texts, or null: `not_kid_safe`, or `bad_card` when only links fail. */
+function kidSafeError(d: Pick<DeckInput, 'title' | 'topic' | 'cards'>): DeckRefusal | null {
+  const r = checkDeck(d.title, d.topic, d.cards);
+  if (r.ok) return null;
+  return new DeckRefusal(r.flags.some((f) => f.category !== 'link') ? 'not_kid_safe' : 'bad_card', 'not_kid_safe', r.flags);
+}
+
+const copyCards = (cards: readonly CardIn[]) => cards.map((c) => (c.h ? { t: c.t, h: c.h } : { t: c.t }));
+/** The owner's view of a stored deck, read as the live repository reads a row (`drawable` on every text). */
+const view = (d: MemoryDeck): SavedDeck => {
+  const rest: Partial<MemoryDeck> = { ...d };
+  delete rest.owner;
+  return { ...(rest as SavedDeck), title: drawable(d.title), topic: drawable(d.topic), cards: cardsOf(d.cards) };
+};
+
+export class InMemoryDeckRepository implements DeckRepository {
+  constructor(
+    private readonly world: MemoryWorld,
+    readonly person: string,
+  ) {}
+
+  private note(fn: string) {
+    this.world.calls.push(`${this.person} ${fn}`);
+  }
+
+  private own(id: string): MemoryDeck | undefined {
+    const d = this.world.decks.get(id);
+    return d && d.owner === this.person ? d : undefined;
+  }
+
+  async adultConfirmed(): Promise<boolean> {
+    this.note('adultConfirmed');
+    return !!this.world.people.get(this.person)?.adultConfirmedAt;
+  }
+
+  async confirmAdult(): Promise<void> {
+    this.note('confirm_adult');
+    const p = this.world.people.get(this.person);
+    if (!p) this.world.people.set(this.person, { adultConfirmedAt: this.world.stamp(), shareBlockedAt: null, firstSeen: this.world.stamp() });
+    else if (!p.adultConfirmedAt) p.adultConfirmedAt = this.world.stamp();
+  }
+
+  async list(): Promise<SavedDeck[]> {
+    this.note('list');
+    return [...this.world.decks.values()]
+      .filter((d) => d.owner === this.person)
+      .sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? -1 : 1) : a.updatedAt < b.updatedAt ? 1 : -1))
+      .map(view);
+  }
+
+  async get(id: string): Promise<SavedDeck | undefined> {
+    this.note('get');
+    const d = this.own(id);
+    return d ? view(d) : undefined;
+  }
+
+  async create(input: DeckInput): Promise<SavedDeck> {
+    this.note('create');
+    if (!this.world.people.get(this.person)?.adultConfirmedAt) throw new DeckRefusal('adult_not_confirmed');
+    if ([...this.world.decks.values()].filter((d) => d.owner === this.person).length >= LIMITS.decksPerPerson) throw new DeckRefusal('deck_limit', DECK_LIMIT_SENTENCE);
+    const bad = shapeError(input);
+    if (bad) throw bad;
+    const at = this.world.stamp();
+    const d: MemoryDeck = {
+      id: newId(),
+      owner: this.person,
+      title: input.title,
+      topic: input.topic,
+      cards: copyCards(input.cards),
+      source: input.source,
+      status: 'ok',
+      hiddenReason: null,
+      shareCode: null,
+      sharedAt: null,
+      plays: 0,
+      lastPlayedAt: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    this.world.decks.set(d.id, d);
+    return view(d);
+  }
+
+  async update(id: string, input: DeckInput): Promise<SavedDeck> {
+    this.note('update');
+    const d = this.own(id);
+    if (!d) throw new DeckRefusal('no_such_deck');
+    const bad = shapeError(input);
+    if (bad) throw bad;
+    const changed = d.title !== input.title || d.topic !== input.topic || JSON.stringify(d.cards) !== JSON.stringify(copyCards(input.cards));
+    if (changed && d.shareCode) {
+      const unsafe = kidSafeError(input);
+      if (unsafe) throw unsafe;
+    }
+    const moved = changed || d.source !== input.source;
+    Object.assign(d, { title: input.title, topic: input.topic, cards: copyCards(input.cards), source: input.source });
+    if (moved) d.updatedAt = this.world.stamp();
+    return view(d);
+  }
+
+  async remove(id: string): Promise<void> {
+    this.note('remove');
+    if (this.own(id)) this.world.decks.delete(id);
+  }
+
+  async share(id: string): Promise<string> {
+    this.note('share_deck');
+    const d = this.own(id);
+    if (!d) throw new DeckRefusal('no_such_deck');
+    const p = this.world.people.get(this.person);
+    if (!p?.adultConfirmedAt) throw new DeckRefusal('adult_not_confirmed');
+    if (p.shareBlockedAt) throw new DeckRefusal('sharing_blocked');
+    if (d.status === 'hidden') throw new DeckRefusal('deck_hidden');
+    if (d.cards.length < LIMITS.minCardsToPlay) throw new DeckRefusal('too_few_cards');
+    const unsafe = kidSafeError(d);
+    if (unsafe) throw unsafe;
+    if (!d.shareCode) {
+      let code = this.world.randomCode();
+      while ([...this.world.decks.values()].some((x) => x.shareCode === code)) code = this.world.randomCode();
+      d.shareCode = code;
+      d.sharedAt = new Date().toISOString();
+    }
+    return d.shareCode;
+  }
+
+  async unshare(id: string): Promise<void> {
+    this.note('unshare_deck');
+    const d = this.own(id);
+    if (!d) throw new DeckRefusal('no_such_deck');
+    d.shareCode = null;
+    d.sharedAt = null;
+  }
+
+  async shared(code: string): Promise<SharedView> {
+    this.note('shared_deck');
+    const d = [...this.world.decks.values()].find((x) => x.shareCode === code);
+    if (!d) return { status: 'not_found' };
+    if (d.status === 'hidden') return { status: 'hidden' };
+    return { status: 'ok', title: d.title, topic: d.topic, cards: copyCards(d.cards), plays: d.plays };
+  }
+
+  async exportData(): Promise<Record<string, unknown>> {
+    this.note('export_my_data');
+    const p = this.world.people.get(this.person);
+    const decks = [...this.world.decks.values()]
+      .filter((d) => d.owner === this.person)
+      .sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))
+      .map((d) => ({
+        id: d.id,
+        title: d.title,
+        topic: d.topic || null,
+        cards: copyCards(d.cards),
+        source: d.source,
+        status: d.status,
+        hidden_reason: d.hiddenReason,
+        shared: d.shareCode !== null,
+        share_code: d.shareCode,
+        shared_at: d.sharedAt,
+        plays: d.plays,
+        last_played_at: d.lastPlayedAt,
+        created_at: d.createdAt,
+        updated_at: d.updatedAt,
+      }));
+    return {
+      format: 'share-a-deck-export-1',
+      exported_at: new Date().toISOString(),
+      person: p ? { first_seen: p.firstSeen, last_seen: p.firstSeen, adult_confirmed_at: p.adultConfirmedAt, share_blocked_at: p.shareBlockedAt } : null,
+      decks,
+    };
+  }
+
+  async deleteAll(): Promise<number> {
+    this.note('delete_my_data');
+    let n = 0;
+    for (const [id, d] of this.world.decks) {
+      if (d.owner === this.person) {
+        this.world.decks.delete(id);
+        n++;
+      }
+    }
+    return n;
   }
 }

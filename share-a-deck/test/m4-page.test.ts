@@ -657,7 +657,7 @@ describe('AC-47 and AC-48 the editor on the page', () => {
     }
     press('Save');
     press('Share');
-    expect(actions.save).toHaveBeenCalledWith(expect.objectContaining({ title: 'Fine', cards: words(6) }));
+    expect(actions.save).toHaveBeenCalledWith(expect.objectContaining({ title: 'Fine', cards: words(6) }), expect.objectContaining({ host: expect.anything() }));
     expect(actions.share).toHaveBeenCalledTimes(1);
     // A card typed in place is checked the same way.
     typeInto(byLabel('Card 2'), 'bastard');
@@ -668,12 +668,12 @@ describe('AC-47 and AC-48 the editor on the page', () => {
     expect(text()).toContain('Give the deck a title to save or share it.');
   });
 
-  it('without milestone 5’s actions the editor draws no Save or Share', () => {
+  it('since milestone 5 the editor draws Save and Share in every build (test/m5-page.test.ts presses them)', () => {
     pasted(words(6));
     start();
     visit('#/edit/new');
-    expect(buttonNamed('Save')).toBeUndefined();
-    expect(buttonNamed('Share')).toBeUndefined();
+    expect(buttonNamed('Save')).toBeDefined();
+    expect(buttonNamed('Share')).toBeDefined();
   });
 
   it('add, edit in place, remove and Undo (up to 10); the limits in words; below 5 cards Play is held back; Play opens #/draft/phone', () => {
