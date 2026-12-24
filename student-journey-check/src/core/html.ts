@@ -1,5 +1,5 @@
 import { parse, type HTMLElement } from 'node-html-parser';
-import { cutPage, removeAll } from './limits';
+import { cutPage, readWithout } from './limits';
 
 /**
  * Reading a page the way a student would see it, from its HTML alone. These
@@ -14,14 +14,15 @@ export interface Doc {
   cut: boolean;
 }
 
+/** Elements whose text a student does not see. */
+const UNSEEN = 'head, script, style, noscript, template, svg';
+
 export function readPage(page: string): Doc {
   const { html, cut } = cutPage(page);
   const root = parse(html, { comment: false });
-  const textRoot = parse(html, { comment: false });
-  removeAll(textRoot, 'head, script, style, noscript, template, svg');
   // structuredText puts a line break between block elements, so "Academy" in
   // the title and "Warning:" in the body do not run together.
-  const text = decodeEntities(textRoot.structuredText).replace(/\s+/g, ' ').trim();
+  const text = readWithout(root, UNSEEN, () => decodeEntities(root.structuredText).replace(/\s+/g, ' ').trim());
   return { root, text, html, cut };
 }
 
@@ -175,6 +176,8 @@ export interface VideoInfo {
   src: string;
   /** A problem we can see from the HTML alone. */
   problem?: string;
+  /** The problem is that something is not there, which a page read only in part cannot show. */
+  absent?: boolean;
 }
 
 function providerOf(src: string): VideoProvider {
@@ -212,12 +215,12 @@ export function findVideos(doc: Doc): VideoInfo[] {
   }
   for (const v of doc.root.querySelectorAll('video')) {
     const src = (v.getAttribute('src') ?? v.querySelector('source')?.getAttribute('src') ?? '').trim();
-    out.push(src ? { provider: 'html5', src } : { provider: 'html5', src, problem: 'A video player on the lesson has no video file attached.' });
+    out.push(src ? { provider: 'html5', src } : { provider: 'html5', src, problem: 'A video player on the lesson has no video file attached.', absent: true });
   }
   // Tutor LMS's own player wrapper with nothing inside it.
   for (const wrap of doc.root.querySelectorAll('.tutor-video-player, .tutor-video-player-wrapper')) {
     if (!wrap.querySelector('iframe, video, [data-plyr-provider], [data-plyr-embed-id]')) {
-      out.push({ provider: 'other', src: '', problem: 'The lesson video area is empty: Tutor LMS printed the player but no video inside it.' });
+      out.push({ provider: 'other', src: '', problem: 'The lesson video area is empty: Tutor LMS printed the player but no video inside it.', absent: true });
     }
   }
   for (const p of doc.root.querySelectorAll('[data-plyr-provider]')) {
@@ -263,12 +266,13 @@ export function enrolmentState(doc: Doc): 'enrolled' | 'not-enrolled' | 'unknown
 
 /**
  * Text of the page with struck-through (old) prices removed, and the old prices
- * on their own. It parses doc.html, so the page limits hold here too.
+ * on their own. It reads doc.root, so the page limits hold here too.
  */
 export function priceText(doc: Doc): { current: string; old: string } {
-  const copy = parse(doc.html, { comment: false });
-  removeAll(copy, 'head, script, style, noscript, template, svg');
-  const struck = removeAll(copy, 'del, s, strike, .tutor-course-price-regular, .regular-price');
-  const old = struck.map((el) => decodeEntities(el.textContent)).join(' ');
-  return { current: decodeEntities(copy.structuredText).replace(/\s+/g, ' '), old: old.replace(/\s+/g, ' ') };
+  return readWithout(doc.root, UNSEEN, () =>
+    readWithout(doc.root, 'del, s, strike, .tutor-course-price-regular, .regular-price', (struck) => ({
+      current: decodeEntities(doc.root.structuredText).replace(/\s+/g, ' '),
+      old: struck.map((el) => decodeEntities(el.textContent)).join(' ').replace(/\s+/g, ' '),
+    })),
+  );
 }

@@ -66,8 +66,8 @@ export interface NetOptions {
   now?: () => number;
 }
 
-async function readCapped(res: Response, maxBytes: number): Promise<string> {
-  if (!res.body) return '';
+async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; capped: boolean }> {
+  if (!res.body) return { text: '', capped: false };
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -76,7 +76,7 @@ async function readCapped(res: Response, maxBytes: number): Promise<string> {
     if (done) break;
     chunks.push(value);
     size += value.byteLength;
-    if (size >= maxBytes) {
+    if (size > maxBytes) {
       await reader.cancel();
       break;
     }
@@ -89,7 +89,7 @@ async function readCapped(res: Response, maxBytes: number): Promise<string> {
     at += take;
     if (at >= all.length) break;
   }
-  return new TextDecoder().decode(all);
+  return { text: new TextDecoder().decode(all), capped: size > maxBytes };
 }
 
 export function netTransport(opts: NetOptions = {}): Transport {
@@ -113,8 +113,8 @@ export function netTransport(opts: NetOptions = {}): Transport {
       });
       const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
       const type = headers['content-type'] ?? '';
-      const text = !type || /html|xml|text/i.test(type) ? await readCapped(res, maxBytes) : '';
-      return { status: res.status, headers, setCookies, text };
+      const { text, capped } = !type || /html|xml|text/i.test(type) ? await readCapped(res, maxBytes) : { text: '', capped: false };
+      return { status: res.status, headers, setCookies, text, capped };
     } catch (e) {
       if (e instanceof CheckError) throw e;
       if ((e as Error).name === 'AbortError') throw new CheckError('The site took too long to answer.', 'timeout');

@@ -14,6 +14,8 @@ export interface RawResponse {
   headers: Record<string, string>;
   setCookies: string[];
   text: string;
+  /** True when the page was longer than the transport reads, so `text` is only its start. */
+  capped?: boolean;
 }
 
 /** Sends one request. The real one runs on the server; the demo academy answers in the browser. */
@@ -33,6 +35,8 @@ export interface Page {
   status: number;
   url: string;
   html: string;
+  /** True when `html` is only the start of a longer page. */
+  capped?: boolean;
   /** Every address visited, first to last (redirects included). */
   hops: string[];
 }
@@ -174,7 +178,7 @@ export class Session {
         }
         continue;
       }
-      return { status: res.status, url: url.toString(), html: res.text, hops };
+      return { status: res.status, url: url.toString(), html: res.text, capped: res.capped, hops };
     }
   }
 }

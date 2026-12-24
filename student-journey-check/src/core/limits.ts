@@ -4,21 +4,24 @@ import { parse, type HTMLElement, type Node } from 'node-html-parser';
  * How much of one page is read. This file is the same in Misrepresentation
  * Preflight and Student Journey Check.
  *
- * - MAX_TAGS: opening and closing tags and comments, counted as every "<"
- *   followed by a letter, "/" or "!". It is counted before the page is parsed.
- *   The largest of the public pages we measured had about 33,000, and a made-up
- *   page of 2,500 products about 43,000.
+ * - MAX_TAGS: opening and closing tags and comments, counted before the page is
+ *   parsed as every "<" followed by a letter, "/" or "!". A "<" inside a script,
+ *   a comment or an attribute counts too, so the count can only be too high: a
+ *   page may be cut early, never late. The largest of the public pages we
+ *   measured had about 73,000.
  * - MAX_DEPTH: how deep elements may nest, as this parser reads the page. An
- *   element with no end tag holds everything after it, so ordinary pages with
- *   small mistakes nest far deeper here than in a browser: the deepest we
- *   measured was 413 levels. Chromium stops nesting at 512 too.
+ *   element with no end tag holds everything after it, so the depth grows with
+ *   the number of forgotten end tags, not with the design of the page. The
+ *   deepest public page we measured had 1,633 levels.
+ * - MAX_DEPTH_SUM: the depths of all elements and texts added up, which is what
+ *   the work on a page follows. The highest we measured was 27.5 million.
  *
  * A page past a limit is read up to the first tag that crosses it, and the
  * result says so.
  */
-export const MAX_TAGS = 60_000;
-export const MAX_DEPTH = 512;
-export const MAX_DEPTH_SUM = 6_000_000;
+export const MAX_TAGS = 120_000;
+export const MAX_DEPTH = 2_500;
+export const MAX_DEPTH_SUM = 30_000_000;
 
 export interface PageCut {
   /** The page, or the part of it before the cut. */
@@ -65,14 +68,16 @@ export function cutPage(html: string, { maxTags = MAX_TAGS, maxDepth = MAX_DEPTH
 }
 
 /**
- * Remove every element that matches, in one pass over the page. Returns the
- * removed elements in page order, without those inside another removed one.
+ * Run `read` on the page without the elements that match, then put them back,
+ * so that a page is parsed once and not once more for each reading. `read` gets
+ * the elements left out, in page order, without those inside another of them.
  */
-export function removeAll(root: HTMLElement, selector: string): HTMLElement[] {
+export function readWithout<T>(root: HTMLElement, selector: string, read: (left: HTMLElement[]) => T): T {
   const matches = root.querySelectorAll(selector);
-  if (!matches.length) return [];
+  if (!matches.length) return read([]);
   const gone = new Set<Node>(matches);
   const outer = new Set<Node>();
+  const before: Array<[Node, Node[]]> = [];
   const todo: Node[] = [root];
   for (let node = todo.pop(); node; node = todo.pop()) {
     const kept: Node[] = [];
@@ -80,8 +85,15 @@ export function removeAll(root: HTMLElement, selector: string): HTMLElement[] {
       if (gone.has(child)) outer.add(child);
       else kept.push(child);
     }
-    if (kept.length !== node.childNodes.length) node.childNodes = kept;
+    if (kept.length !== node.childNodes.length) {
+      before.push([node, node.childNodes]);
+      node.childNodes = kept;
+    }
     for (const child of kept) if (child.nodeType === 1) todo.push(child);
   }
-  return matches.filter((el) => outer.has(el));
+  try {
+    return read(matches.filter((el) => outer.has(el)));
+  } finally {
+    for (const [node, children] of before) node.childNodes = children;
+  }
 }

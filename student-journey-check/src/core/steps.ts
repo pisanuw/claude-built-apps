@@ -61,8 +61,17 @@ export const PARTIAL_NOTE =
 
 function read(ctx: Ctx, page: Page): Doc {
   const doc = readPage(page.html);
+  if (page.capped) doc.cut = true;
   if (doc.cut) ctx.cut = true;
   return doc;
+}
+
+/**
+ * The answer when a check looked for something, did not find it, and the page
+ * was read only in part. It may be in the rest, so it is never a "fail".
+ */
+function notChecked(what: string, at: Partial<Draft>): Draft {
+  return result('warn', `${what} could not be checked: only the first part of this page was read.`, at);
 }
 
 /** Problems every logged-in page can have. Returns null when the page is fine so far. */
@@ -117,7 +126,7 @@ function loginWall(page: Page, doc: Doc, ctx: Ctx): boolean {
   return (
     /\/wp-login\.php/i.test(page.url) ||
     (login !== '' && page.url.split('?')[0] === login.split('?')[0]) ||
-    (findLoginForm(doc, page.url) !== null && !/tutor-dashboard|logout|log out/i.test(doc.html))
+    (!doc.cut && findLoginForm(doc, page.url) !== null && !/tutor-dashboard|logout|log out/i.test(doc.html))
   );
 }
 
@@ -135,8 +144,9 @@ async function home(ctx: Ctx): Promise<Draft> {
     });
   }
   const notes: string[] = [];
-  if (!isWordPress(doc)) notes.push('It does not look like a WordPress site; the later steps expect WordPress with Tutor LMS.');
-  else if (!hasTutorMarkup(doc)) notes.push('Tutor LMS is not visible on the home page. That is fine if courses live on other pages.');
+  if (doc.cut && !isWordPress(doc)) notes.push('Whether it is a WordPress site could not be checked.');
+  else if (!isWordPress(doc)) notes.push('It does not look like a WordPress site; the later steps expect WordPress with Tutor LMS.');
+  else if (!doc.cut && !hasTutorMarkup(doc)) notes.push('Tutor LMS is not visible on the home page. That is fine if courses live on other pages.');
   const warning = findPhpWarning(doc);
   if (warning) {
     return result('warn', 'Your site opens, but a PHP warning is printed on the page for visitors to see.', {
@@ -175,6 +185,7 @@ async function login(ctx: Ctx): Promise<Draft> {
     });
   }
   const form = findLoginForm(doc, page.url);
+  if (!form && doc.cut) return notChecked('The login form', { url: page.url, httpStatus: page.status });
   if (!form) {
     return result('fail', 'The login page opened, but it has no login form on it.', {
       url: page.url,
@@ -253,6 +264,7 @@ async function dashboard(ctx: Ctx): Promise<Draft> {
       advice: 'Open the dashboard as the test student and try to close the popup. After Tutor LMS 4.1.1 a stuck welcome popup blocked dashboards on some sites.',
     });
   }
+  if (doc.cut && !/tutor-dashboard/i.test(doc.html)) return notChecked('The student dashboard', { url: page.url, httpStatus: page.status });
   if (!/tutor-dashboard/i.test(doc.html)) {
     return result('warn', 'A page opened, but it does not look like the Tutor LMS student dashboard.', {
       url: page.url,
@@ -263,6 +275,7 @@ async function dashboard(ctx: Ctx): Promise<Draft> {
   }
   const title = ctx.config.courseTitle?.trim();
   if (title && !doc.text.toLowerCase().includes(title.toLowerCase())) {
+    if (doc.cut) return notChecked(`Whether “${title}” is on the dashboard`, { url: page.url, httpStatus: page.status });
     return result('warn', `The dashboard opened, but “${title}” is not listed on it.`, {
       url: page.url,
       httpStatus: page.status,
@@ -283,6 +296,7 @@ async function course(ctx: Ctx): Promise<Draft> {
   const enrol = ctx.state.loggedIn ? enrolmentState(doc) : 'unknown';
   ctx.state.enrolled = enrol === 'enrolled';
   const at = { url: page.url, httpStatus: page.status };
+  if (enrol === 'not-enrolled' && doc.cut) return notChecked('Whether the test student is enrolled', at);
   if (enrol === 'not-enrolled') {
     return result('warn', 'The course page opens, but it offers the test student “Enroll” or “Buy”, as if they were not enrolled.', {
       ...at,
@@ -291,6 +305,7 @@ async function course(ctx: Ctx): Promise<Draft> {
   }
   const title = ctx.config.courseTitle?.trim();
   if (title && !doc.text.toLowerCase().includes(title.toLowerCase())) {
+    if (doc.cut) return notChecked(`Whether the course title “${title}” is on the page`, at);
     return result('warn', `The page opens, but the course title “${title}” is not on it.`, {
       ...at,
       advice: 'Check the course page address under “Page addresses”.',
@@ -298,14 +313,14 @@ async function course(ctx: Ctx): Promise<Draft> {
   }
   return result('pass', enrol === 'enrolled' ? 'The course page opens and shows the student as enrolled.' : 'The course page opens.', {
     ...at,
-    detail: lessons.length ? `Found ${lessons.length} lesson link${lessons.length === 1 ? '' : 's'}.` : 'No lesson links were found on the course page.',
+    detail: lessons.length ? `Found ${lessons.length} lesson link${lessons.length === 1 ? '' : 's'}.` : doc.cut ? 'No lesson links were found in the part of the page that was read.' : 'No lesson links were found on the course page.',
   });
 }
 
 async function lesson(ctx: Ctx): Promise<Draft> {
   const target = ctx.config.lessonPath?.trim() ? resolveOnSite(ctx.site, ctx.config.lessonPath) : ctx.state.lessonUrl;
   if (!target) {
-    return result('skip', 'No lesson to open: the course page had no lesson links and no lesson address was given.', {
+    return result('skip', 'No lesson to open: no lesson links were found on the course page, and no lesson address was given.', {
       advice: 'Type one lesson’s address under “Page addresses” to check it.',
     });
   }
@@ -325,7 +340,7 @@ async function lesson(ctx: Ctx): Promise<Draft> {
       advice: 'Students who paid may be locked out too. Check the student’s enrolment, and the course’s content drip or prerequisite settings.',
     });
   }
-  const videos = findVideos(doc);
+  const videos = findVideos(doc).filter((v) => !(doc.cut && v.absent));
   const broken = videos.find((v) => v.problem);
   if (broken) {
     return result('fail', 'The lesson opens, but its video will not play.', {
@@ -337,6 +352,7 @@ async function lesson(ctx: Ctx): Promise<Draft> {
           : 'Edit the lesson in Tutor LMS and add the video again.',
     });
   }
+  if (!videos.length && doc.cut) return notChecked('The lesson’s video', at);
   if (!videos.length) {
     return result('pass', 'The lesson opens. It has no video.', { ...at, detail: 'If this lesson should have a video, it is missing from the page.' });
   }
@@ -358,7 +374,9 @@ async function quiz(ctx: Ctx): Promise<Draft> {
   if (loginWall(page, doc, ctx)) return result('fail', 'The quiz sends the logged-in student to the login page.', at);
   const denied = findAccessDenied(doc);
   if (denied) return result('fail', 'The quiz tells the test student they have no access to it.', { ...at, evidence: denied });
-  if (!/start[_-]quiz|tutor-quiz|Start Quiz|quiz-attempt|tutor-start-quiz/i.test(doc.html)) {
+  const startButton = /start[_-]quiz|tutor-quiz|Start Quiz|quiz-attempt|tutor-start-quiz/i.test(doc.html);
+  if (!startButton && doc.cut) return notChecked('The quiz’s Start button', at);
+  if (!startButton) {
     return result('warn', 'A page opened, but there is no “Start Quiz” button on it.', { ...at, evidence: excerpt(doc.text) });
   }
   return result('pass', 'The quiz page opens with its Start button.', {
@@ -382,6 +400,7 @@ async function certificate(ctx: Ctx): Promise<Draft> {
   }
   const problem = commonProblems(page, doc, 'certificate page');
   if (problem) return problem;
+  if (doc.cut && !/certificate/i.test(doc.html)) return notChecked('The certificate', { url: page.url, httpStatus: page.status });
   if (!/certificate/i.test(doc.html)) {
     return result('warn', 'A page opened, but it does not look like a certificate.', { url: page.url, httpStatus: page.status, evidence: excerpt(doc.text) });
   }
@@ -407,6 +426,7 @@ async function price(ctx: Ctx): Promise<Draft> {
   if (shown.some((p) => samePrice(p, expected))) {
     return result('pass', `New customers see the price you expect (${expected.raw}).`, at);
   }
+  if (doc.cut) return notChecked('The price', at);
   if (struck.some((p) => samePrice(p, expected))) {
     return result('fail', `Your price ${expected.raw} is crossed out; customers see ${shown[0]?.raw ?? 'another price'} instead.`, {
       ...at,
