@@ -1,4 +1,5 @@
-import { parse, type HTMLElement } from 'node-html-parser';
+import { parse, type HTMLElement, type Node } from 'node-html-parser';
+import { cutPage, readWithout } from './limits';
 
 /**
  * Reading a page the way a student would see it, from its HTML alone. These
@@ -8,17 +9,21 @@ export interface Doc {
   root: HTMLElement;
   /** Visible text with whitespace collapsed (scripts and styles removed). */
   text: string;
+  /** The HTML that was read: the page, or its first part when it was past a limit (limits.ts). */
   html: string;
+  cut: boolean;
 }
 
-export function readPage(html: string): Doc {
+/** Elements whose text a student does not see. */
+const UNSEEN = 'head, script, style, noscript, template, svg';
+
+export function readPage(page: string): Doc {
+  const { html, cut } = cutPage(page);
   const root = parse(html, { comment: false });
-  const textRoot = parse(html, { comment: false });
-  for (const el of textRoot.querySelectorAll('head, script, style, noscript, template, svg')) el.remove();
   // structuredText puts a line break between block elements, so "Academy" in
   // the title and "Warning:" in the body do not run together.
-  const text = decodeEntities(textRoot.structuredText).replace(/\s+/g, ' ').trim();
-  return { root, text, html };
+  const text = readWithout(root, UNSEEN, () => decodeEntities(root.structuredText).replace(/\s+/g, ' ').trim());
+  return { root, text, html, cut };
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', hellip: '…', ndash: '–', mdash: '—', euro: '€', pound: '£', yen: '¥' };
@@ -105,8 +110,10 @@ export interface LoginForm {
 
 /** The WordPress (or Tutor LMS) login form on a page, with its hidden fields. */
 export function findLoginForm(doc: Doc, pageUrl: string): LoginForm | null {
-  for (const form of doc.root.querySelectorAll('form')) {
-    const pass = form.querySelector('input[type="password"]');
+  const forms = doc.root.querySelectorAll('form');
+  const passwords = firstInside(doc.root, forms, 'input[type="password"]');
+  for (const form of forms) {
+    const pass = passwords.get(form);
     if (!pass) continue;
     const fields: Record<string, string> = {};
     for (const input of form.querySelectorAll('input')) {
@@ -171,6 +178,8 @@ export interface VideoInfo {
   src: string;
   /** A problem we can see from the HTML alone. */
   problem?: string;
+  /** The problem is that something is not there, which a page read only in part cannot show. */
+  absent?: boolean;
 }
 
 function providerOf(src: string): VideoProvider {
@@ -208,12 +217,14 @@ export function findVideos(doc: Doc): VideoInfo[] {
   }
   for (const v of doc.root.querySelectorAll('video')) {
     const src = (v.getAttribute('src') ?? v.querySelector('source')?.getAttribute('src') ?? '').trim();
-    out.push(src ? { provider: 'html5', src } : { provider: 'html5', src, problem: 'A video player on the lesson has no video file attached.' });
+    out.push(src ? { provider: 'html5', src } : { provider: 'html5', src, problem: 'A video player on the lesson has no video file attached.', absent: true });
   }
   // Tutor LMS's own player wrapper with nothing inside it.
-  for (const wrap of doc.root.querySelectorAll('.tutor-video-player, .tutor-video-player-wrapper')) {
-    if (!wrap.querySelector('iframe, video, [data-plyr-provider], [data-plyr-embed-id]')) {
-      out.push({ provider: 'other', src: '', problem: 'The lesson video area is empty: Tutor LMS printed the player but no video inside it.' });
+  const wrappers = doc.root.querySelectorAll('.tutor-video-player, .tutor-video-player-wrapper');
+  const players = firstInside(doc.root, wrappers, 'iframe, video, [data-plyr-provider], [data-plyr-embed-id]');
+  for (const wrap of wrappers) {
+    if (!players.has(wrap)) {
+      out.push({ provider: 'other', src: '', problem: 'The lesson video area is empty: Tutor LMS printed the player but no video inside it.', absent: true });
     }
   }
   for (const p of doc.root.querySelectorAll('[data-plyr-provider]')) {
@@ -244,7 +255,7 @@ export function hasTutorMarkup(doc: Doc): boolean {
 }
 
 export function isWordPress(doc: Doc): boolean {
-  return /\/wp-content\/|\/wp-includes\/|<meta[^>]+generator[^>]+WordPress/i.test(doc.html);
+  return /\/wp-content\/|\/wp-includes\//i.test(doc.html) || inOneTag(doc.html, '<meta', 'generator', 'wordpress');
 }
 
 /** What the course page says about the test student's enrolment. */
@@ -257,12 +268,52 @@ export function enrolmentState(doc: Doc): 'enrolled' | 'not-enrolled' | 'unknown
   return 'unknown';
 }
 
-/** Text of the page with struck-through (old) prices removed, and the old prices on their own. */
+/**
+ * Text of the page with struck-through (old) prices removed, and the old prices
+ * on their own. It reads doc.root, so the page limits hold here too.
+ */
 export function priceText(doc: Doc): { current: string; old: string } {
-  const copy = parse(doc.html, { comment: false });
-  for (const el of copy.querySelectorAll('head, script, style, noscript, template, svg')) el.remove();
-  const struck = copy.querySelectorAll('del, s, strike, .tutor-course-price-regular, .regular-price');
-  const old = struck.map((el) => decodeEntities(el.textContent)).join(' ');
-  for (const el of struck) el.remove();
-  return { current: decodeEntities(copy.structuredText).replace(/\s+/g, ' '), old: old.replace(/\s+/g, ' ') };
+  return readWithout(doc.root, UNSEEN, () =>
+    readWithout(doc.root, 'del, s, strike, .tutor-course-price-regular, .regular-price', (struck) => ({
+      current: decodeEntities(doc.root.structuredText).replace(/\s+/g, ' '),
+      old: struck.map((el) => decodeEntities(el.textContent)).join(' ').replace(/\s+/g, ' '),
+    })),
+  );
+}
+
+/**
+ * True when the words stand in this order with no ">" between them, each at
+ * least one character after the last: /first[^>]+second[^>]+third/i. Each part
+ * of the page is looked at once, which that pattern does not do. Words are
+ * given in lower case.
+ */
+export function inOneTag(html: string, first: string, ...rest: string[]): boolean {
+  return html
+    .toLowerCase()
+    .split('>')
+    .some((part) => {
+      let at = part.indexOf(first);
+      let end = at + first.length;
+      for (const word of rest) {
+        if (at === -1) return false;
+        at = part.indexOf(word, end + 1);
+        end = at + word.length;
+      }
+      return at !== -1;
+    });
+}
+
+/**
+ * For each of the given elements, the first match inside it (what its own
+ * querySelector would find), from one search of the page.
+ */
+export function firstInside(root: HTMLElement, elements: HTMLElement[], selector: string): Map<Node, HTMLElement> {
+  const wanted = new Set<Node>(elements);
+  const found = new Map<Node, HTMLElement>();
+  if (!wanted.size) return found;
+  for (const match of root.querySelectorAll(selector)) {
+    // An element that has its match got it for everything around it too.
+    for (let el: Node | null = match.parentNode; el && !found.has(el); el = el.parentNode) if (wanted.has(el)) found.set(el, match);
+  }
+  return found;
 }
