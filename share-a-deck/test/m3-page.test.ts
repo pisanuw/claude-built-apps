@@ -1194,11 +1194,10 @@ describe('milestone 3 round 1 fixes', () => {
     expect(key('ArrowDown', {}, document.body).down.defaultPrevented).toBe(false);
   });
 
-  it('R3.1-8 (2): D-59’s live side: main.ts passes the draft reader only to a build without Supabase env', () => {
+  it('R3.1-8 (2), replaced in milestone 4 as D-74 said: main.ts gives the tab’s storage to the draft in every build', () => {
     const main = fs.readFileSync('src/main.ts', 'utf8');
-    expect(main).toMatch(/^const live = hasSupabase\(\);$/m);
-    expect(main).toMatch(/^\s*draft: live \? undefined : \(\) => readDraft\(\(\) => window\.sessionStorage\),$/m);
-    expect(main.match(/readDraft/g)!.length).toBe(2);
+    expect(main).toMatch(/^\s*draftStorage: \(\) => window\.sessionStorage,$/m);
+    expect(main).not.toMatch(/readDraft|draft: live/);
   });
 
   it('the classroom stage has one heading, for screen readers (Manager’s observation 3 on M3)', () => {

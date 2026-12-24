@@ -6,7 +6,7 @@
 import { MESSAGES } from '../core/messages';
 import type { PersonStore } from '../lib/repository';
 import { browserRng, type Rng } from '../core/random';
-import type { PlayDeck } from '../core/deck';
+import { playDeckOf, type PlayDeck } from '../core/deck';
 import { LIMITS } from '../core/limits';
 import { builtRoute, parseRoute, routeHash, type DeckRef, type Route } from '../core/router';
 import { starterById } from '../core/starters';
@@ -16,6 +16,11 @@ import { deckScreen, notFoundScreen, tooFewScreen } from './deck';
 import type { Screen } from './dom';
 import type { Overflows } from './fit';
 import { homeScreen } from './home';
+import { editorScreen, type DeckActions } from './editor';
+import { makeScreen } from './make';
+import { DraftStore, type DraftStorage } from '../lib/draft-store';
+import { memoryStorage } from '../lib/llm';
+import { llmCalls, type MakerCalls } from '../lib/maker';
 import { imposterScreen } from './imposter';
 import { printScreen } from './print';
 import { roundScreen } from './round';
@@ -52,11 +57,20 @@ export interface AppDeps {
   screenAngle?: () => number;
   win?: Window;
   /**
-   * The tab's unsaved draft (the deck of the `#/draft` routes, AC-48, AC-57), or undefined where the build has no
-   * draft yet: milestone 3 passes it only in a build without Supabase env, so the tests can play any deck; the
-   * editor that writes it arrives in milestone 4.
+   * The deck of the `#/draft` routes, for the tests of the modes; by default the editor's draft (`drafts`), with what
+   * the kid-safe check marks left out (AC-47, AC-48).
    */
   draft?: () => PlayDeck | null;
+  /** The tab's draft storage (sessionStorage, AC-57); it may throw, and then the draft lives in page memory. */
+  draftStorage?: () => DraftStorage | null;
+  /** The deck maker's two calls (AC-51 to AC-55); by default src/lib/llm.ts's `ask` and `checkAllowance`. */
+  maker?: MakerCalls;
+  /** Where the person's own key is kept (AC-53): localStorage, or page memory where it throws. */
+  keyStorage?: () => Storage;
+  /** Save and Share in the editor: milestone 5's; drawn only when given. */
+  deckActions?: DeckActions;
+  /** The local time for the allowance and its resets (AC-51, AC-52). */
+  date?: () => Date;
   /** The app events (AC-45, AC-75): `window.hintwise.track` from the deploy's hw-events.js by default. */
   track?: Track;
   /** `window.print` (AC-45). */
@@ -93,12 +107,34 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   // completes. The library repeats SIGNED_IN when the tab is shown again; the same person is not counted again. A
   // failure is ignored, so nothing on the page changes (AC-7).
   let touched: string | null = null;
+  let person: Person | null = null;
+  const personListeners = new Set<() => void>();
   deps.onPerson((p) => {
+    const changed = (p?.id ?? null) !== (person?.id ?? null);
+    person = p;
+    if (changed) for (const fn of [...personListeners]) fn();
     if (!p || p.id === touched) return;
     touched = p.id;
     const store = deps.storeFor(p);
     if (store) void store.touchPerson().catch(() => undefined);
   });
+
+  const drafts = new DraftStore(deps.draftStorage ?? (() => win.sessionStorage));
+  let keys: Storage | null = null;
+  const keyStore = () => {
+    if (!keys) {
+      try {
+        keys = deps.keyStorage ? deps.keyStorage() : win.localStorage;
+        keys.getItem('hintwise.anthropicKey');
+      } catch {
+        keys = memoryStorage();
+      }
+    }
+    return keys;
+  };
+  const maker: MakerCalls = deps.maker ?? llmCalls({ storage: keyStore() });
+  /** A note for the editor's next draw (what the paste left out, what the maker wrote). */
+  let editorNote: string | null = null;
 
   let screen: Screen | null = null;
   let current: Route = { name: 'home' };
@@ -109,7 +145,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   /** The deck a route names: a starter deck, or the tab's draft where the build has one. */
   function deckOf(ref: DeckRef): PlayDeck | null {
     if (ref.kind === 'starter') return starterById(ref.id);
-    if (ref.kind === 'draft') return deps.draft?.() ?? null;
+    if (ref.kind === 'draft') {
+      if (deps.draft) return deps.draft();
+      const d = drafts.get();
+      return d ? playDeckOf(d) : null;
+    }
     return null;
   }
 
@@ -126,7 +166,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     const storage = deps.storage ?? (() => win.localStorage);
     const audio = deps.audio ?? (() => browserAudioContext(win));
     // Section 4: every mode needs at least 5 cards.
-    if (mode !== 'phone' && deck.cards.length < LIMITS.minCardsToPlay) return { node: tooFewScreen(deck.title), dispose: () => undefined };
+    if ((mode !== 'phone' || ref.kind === 'draft') && deck.cards.length < LIMITS.minCardsToPlay) return { node: tooFewScreen(deck.title, ref.kind === 'draft'), dispose: () => undefined };
     if (mode === 'print') {
       return printScreen(deck, {
         doc,
@@ -180,6 +220,30 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     current = builtRoute(parseRoute(win.location.hash));
     let node: HTMLElement;
     if (current.name === 'home') node = homeScreen(go, signInFailed);
+    else if (current.name === 'make') {
+      screen = makeScreen({
+        doc,
+        go,
+        drafts,
+        calls: maker,
+        keys: keyStore(),
+        signedIn: () => person !== null,
+        onPersonChange: (fn) => {
+          personListeners.add(fn);
+          return () => personListeners.delete(fn);
+        },
+        signIn: () => root.querySelector<HTMLElement>('#signin button')?.focus(),
+        note: (text) => (editorNote = text),
+        setTimeout: deps.setTimeout ?? ((fn: () => void, ms: number) => win.setTimeout(fn, ms)),
+        clearTimeout: deps.clearTimeout ?? ((h: unknown) => win.clearTimeout(h as number)),
+        now: deps.date,
+      });
+      node = screen.node;
+    } else if (current.name === 'edit') {
+      screen = editorScreen({ doc, go, drafts, note: editorNote, actions: deps.deckActions });
+      editorNote = null;
+      node = screen.node;
+    }
     else if (current.name === 'deck' || current.name === 'mode') {
       const deck = deckOf(current.deck);
       if (!deck) {

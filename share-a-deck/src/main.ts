@@ -10,7 +10,6 @@ import { mountSignIn, onAuth } from './lib/auth';
 import { previewAuthClient, previewSendLink } from './lib/preview';
 import { SupabasePersonStore } from './lib/repository';
 import { getSupabase, hasSupabase } from './lib/supabase';
-import { readDraft } from './core/deck';
 import { mountApp } from './ui/app';
 
 const root = document.getElementById('app');
@@ -23,7 +22,6 @@ mountApp(root, {
     : (el) => void mountSignIn(el, { client: previewAuthClient(), profileClient: false, sendLink: previewSendLink, completeFromUrl: false, storage: null }),
   onPerson: live ? (cb) => void onAuth((u) => cb(u ? { id: u.id, email: u.email ?? null } : null)) : (cb) => cb(null),
   storeFor: () => (live ? new SupabasePersonStore(getSupabase()) : null),
-  // The `#/draft` routes read the tab's draft only in a build without Supabase env until milestone 4's editor writes
-  // it, so the Playwright runs can play and print any deck; a live build has no draft yet.
-  draft: live ? undefined : () => readDraft(() => window.sessionStorage),
+  // The editor's draft lives in the tab (AC-57) in every build since milestone 4, so the `#/draft` routes play it.
+  draftStorage: () => window.sessionStorage,
 });

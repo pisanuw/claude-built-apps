@@ -125,6 +125,8 @@ test.describe('AC-6 the routes', () => {
       ['#/starter/jobs/print', 'Jobs'],
       ['#/starter/jobs', 'Jobs'],
       ['#/starter/jobs/phone', 'Jobs'],
+      ['#/make', 'Make a deck'],
+      ['#/edit/new', 'Edit your deck'],
       ['#/nowhere', 'That page is not here'],
       ['#/starter/none', 'That page is not here'],
       ['#/d/!!', 'That page is not here'],
@@ -136,6 +138,10 @@ test.describe('AC-6 the routes', () => {
     await page.goBack();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('That page is not here');
     await page.goBack();
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Edit your deck');
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Make a deck');
     await page.goBack();
     await expect(page.getByRole('button', { name: 'Start round' })).toBeVisible();
     await page.goBack();
@@ -312,6 +318,13 @@ test.describe('AC-20 no other host', () => {
       await page.evaluate((h) => (location.hash = h), `#/draft${m}`);
       await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Draft');
     }
+    // Milestone 4's routes: "Make a deck" (signed out, so it asks nothing), a pasted list, and the editor.
+    await page.evaluate(() => (location.hash = '#/make'));
+    await page.getByLabel('Your list: one card a line, or cards separated by commas').fill('One, Two, Three, Four, Five');
+    await page.getByRole('button', { name: 'Use this list' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Edit your deck');
+    await page.getByRole('button', { name: 'Remove card 1' }).click();
+    await page.getByRole('button', { name: 'Undo' }).click();
     await page.evaluate(() => (location.hash = '#/'));
     await page.getByRole('button', { name: 'Sign in with Google' }).click();
     await page.getByRole('button', { name: 'Email code' }).click();

@@ -9,8 +9,13 @@ describe('the draft deck (read side, a build without Supabase env in milestone 3
   const ok = { title: ' Fish ', topic: 'Fins', cards: [{ t: ' Shark ', h: ' Big ' }, { t: 'Cod' }, { t: 'Eel', h: '' }, { t: 'Ray', h: null }] };
 
   it('reads a deck within the limits of section 4, trimmed', () => {
-    expect(parseDraft(JSON.stringify(ok))).toEqual({ title: 'Fish', topic: 'Fins', cards: [{ t: 'Shark', h: 'Big' }, { t: 'Cod' }, { t: 'Eel' }, { t: 'Ray' }] });
-    expect(parseDraft(JSON.stringify({ title: 'T', cards: [{ t: 'a' }] }))).toEqual({ title: 'T', topic: '', cards: [{ t: 'a' }] });
+    expect(parseDraft(JSON.stringify(ok))).toEqual({ title: 'Fish', topic: 'Fins', cards: [{ t: 'Shark', h: 'Big' }, { t: 'Cod' }, { t: 'Eel' }, { t: 'Ray' }], source: 'typed' });
+    expect(parseDraft(JSON.stringify({ title: 'T', cards: [{ t: 'a' }] }))).toEqual({ title: 'T', topic: '', cards: [{ t: 'a' }], source: 'typed' });
+    // Milestone 4: the editor's draft may have no title and no card yet, and says where it came from.
+    expect(parseDraft(JSON.stringify({ title: '   ', cards: [], source: 'pasted' }))).toEqual({ title: '', topic: '', cards: [], source: 'pasted' });
+    expect(parseDraft(JSON.stringify({ title: '', cards: [], source: 'generated' }))?.source).toBe('generated');
+    expect(parseDraft(JSON.stringify({ title: '', cards: [], source: 'copied' }))?.source).toBe('copied');
+    expect(parseDraft(JSON.stringify({ title: '', cards: [], source: 'nonsense' }))?.source).toBe('typed');
     expect(parseDraft(JSON.stringify({ title: 'T'.repeat(60), topic: 'x'.repeat(120), cards: Array.from({ length: 200 }, () => ({ t: '🦊'.repeat(40), h: 'h'.repeat(60) })) }))).not.toBeNull();
   });
 
@@ -23,11 +28,11 @@ describe('the draft deck (read side, a build without Supabase env in milestone 3
       '3',
       'null',
       JSON.stringify({ cards: [{ t: 'a' }] }),
-      JSON.stringify({ title: '   ', cards: [{ t: 'a' }] }),
       JSON.stringify({ title: 'T'.repeat(61), cards: [{ t: 'a' }] }),
       JSON.stringify({ title: 'T', topic: 'x'.repeat(121), cards: [{ t: 'a' }] }),
       JSON.stringify({ title: 'T', topic: 5, cards: [{ t: 'a' }] }),
-      JSON.stringify({ title: 'T', cards: [] }),
+      JSON.stringify({ title: 'T', cards: [{ t: '\u202E' }] }),
+      JSON.stringify({ title: 'T', cards: [{ t: '   ' }] }),
       JSON.stringify({ title: 'T', cards: {} }),
       JSON.stringify({ title: 'T', cards: Array.from({ length: 201 }, () => ({ t: 'a' })) }),
       JSON.stringify({ title: 'T', cards: [{ t: '' }] }),

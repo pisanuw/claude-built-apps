@@ -22,6 +22,14 @@
 # and imposters, the hidden pass round, what the imposter sees, the discussion timer, the reveal), and the print sheet
 # (12 cards a page on A4 or Letter, cut lines, clues, or a word list). This edit is what makes the Deploy workflow ship it.
 #
+# Milestone 4 (2026-12-23): a page release, no migration (nothing under supabase/ changed). "Make a deck": paste or
+# type a word list, or make a deck from a topic with the person's own Anthropic key (straight from the browser to
+# api.anthropic.com) or, signed in, through HintWise's LLM gateway; the editor (add, edit, remove, Undo, the kid-safe
+# marks); the unsaved deck kept in the tab and played from #/draft. The gateway's row is not switched on by this
+# release: platform/supabase/ops/share-a-deck-llm-app.sql is run by PManager afterwards, and until then the page says
+# making decks from a topic with HintWise's allowance is not switched on yet. This edit is what makes the Deploy
+# workflow ship it.
+#
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so a milestone's release edits it.
 
 provider: netlify

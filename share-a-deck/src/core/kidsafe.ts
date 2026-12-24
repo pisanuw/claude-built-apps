@@ -248,3 +248,29 @@ export function checkDeck(title: string | null | undefined, topic: string | null
   for (const { field, text } of deckFields(title, topic, cards)) for (const category of checkText(text, terms)) flags.push({ field, category });
   return { ok: flags.length === 0, flags };
 }
+
+/**
+ * The direction controls that change the order in which letters are drawn: the embeddings and overrides U+202A to
+ * U+202E and the isolates U+2066 to U+2069. The check removes them (they are in INVISIBLE_RANGES) and reads the letters
+ * in stored order, but U+202E draws every letter after it backwards, so "\u202Etihs" passes the check and reads as a
+ * blocked word (TR-sad-1). The page removes them from a person's text wherever it takes it in (a pasted list, the
+ * editor, the deck maker's reply, the tab's draft), so what is drawn is what was checked.
+ */
+export const REORDER_CLASS = '[\\u202A-\\u202E\\u2066-\\u2069]';
+const REORDER = new RegExp(REORDER_CLASS, 'gu');
+
+/** A person's text without the direction controls of REORDER_CLASS (TR-sad-1). */
+export function drawable(text: string): string {
+  return text.replace(REORDER, '');
+}
+
+/** The category of a flag in words, for the editor's "Not kid-safe" marks (AC-47). */
+export const CATEGORY_WORDS: Readonly<Record<FlagCategory, string>> = {
+  profanity: 'rude words',
+  hate: 'hate or slurs',
+  sexual: 'sexual content',
+  drugs: 'drugs or alcohol',
+  self_harm: 'self-harm',
+  violence: 'graphic violence',
+  link: 'a link or an email address',
+};
