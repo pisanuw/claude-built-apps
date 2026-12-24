@@ -66,9 +66,15 @@ function start(over: Partial<AppDeps> = {}): App {
   });
   return app;
 }
-const signIn = (id: string) => personCb!({ id, email: `${id.slice(-1)}@example.com` });
+/** Who is signed in now, as the live client's session would say at the moment a request leaves (R5a.1-7). */
+let whoNow: string | null = null;
+const signIn = (id: string) => {
+  whoNow = id;
+  personCb!({ id, email: `${id.slice(-1)}@example.com` });
+};
 const pressSignOut = () => {
   document.querySelector<HTMLButtonElement>('#signin .hw-signin-signout')!.click();
+  whoNow = null;
   personCb!(null);
 };
 
@@ -101,6 +107,7 @@ const confirmAdult = async () => {
 const input = (d: DeckInput) => d;
 
 beforeEach(async () => {
+  whoNow = null;
   session = new Map();
   world = new MemoryWorld();
   downloads = [];
@@ -834,5 +841,317 @@ describe('a person reported before the first screen is drawn', () => {
     start({ onPerson: (cb) => cb({ id: A, email: 'a@example.com' }) });
     await flush();
     expect(text()).toContain('Early');
+  });
+});
+
+
+/**
+ * A repository that, like the live one (one supabase-js client), acts for whoever is signed in when each call leaves,
+ * not for the person it was made for. `hold` keeps a call waiting until its gate is opened (R5a.1-7).
+ */
+function sessionRepo(hold: Partial<Record<keyof DeckRepository, Promise<void>>> = {}): DeckRepository {
+  return new Proxy({} as DeckRepository, {
+    get: (_t, k: string) =>
+      async (...args: unknown[]) => {
+        await hold[k as keyof DeckRepository];
+        const r = world.repository(whoNow ?? 'nobody') as unknown as Record<string, (...a: unknown[]) => unknown>;
+        return r[k](...args);
+      },
+  });
+}
+const gate = () => {
+  let open: () => void = () => undefined;
+  const p = new Promise<void>((r) => (open = r));
+  return { p, open: () => open() };
+};
+
+describe('round 1 fixes: a Share of a new deck that saved it (R5a.1-1, M5a-D1)', () => {
+  const cases: [string, (real: DeckRepository) => Partial<DeckRepository>, string][] = [
+    ['sharing_blocked', () => ({ share: () => Promise.reject(new DeckRefusal('sharing_blocked')) }), 'A HintWise admin has turned off sharing'],
+    ['a term only the database knows', () => ({ share: () => Promise.reject(new DeckRefusal('not_kid_safe', 'not_kid_safe', [{ field: 'Card 2', category: 'profanity' }])) }), 'Card 2: Word 2 (rude words)'],
+    ['a lost share_deck', () => ({ share: () => Promise.reject(new TypeError('Failed to fetch')) }), 'We could not reach your decks.'],
+  ];
+  for (const [name, fail, words_] of cases) {
+    it(`${name}: the deck is saved once, its editor opens with the answer, and Save and Share again keep one deck`, async () => {
+      world.addPerson(A, true);
+      const real = world.repository(A);
+      let failing = true;
+      const broken = fail(real);
+      const repo: DeckRepository = Object.assign(Object.create(real), { share: (id: string) => (failing ? broken.share!(id) : real.share(id)) });
+      pasted(words(6), { title: 'Planets' });
+      start({ decksFor: () => repo });
+      signIn(A);
+      visit('#/edit/new');
+      press('Share');
+      await flush();
+      expect(decksOf(A)).toHaveLength(1);
+      const id = decksOf(A)[0].id;
+      expect(location.hash).toBe(`#/edit/${id}`);
+      expect(text()).toContain('Saved to My decks.');
+      expect(main().querySelector('.save-outcome')!.textContent).toContain(words_);
+      if (name.startsWith('a term')) {
+        press('Edit Card 2');
+        expect(document.activeElement).toBe(main().querySelectorAll('.card-text')[1]);
+      }
+      expect(session.get(DRAFT_KEY) ?? '').not.toContain('Planets');
+      press('Save');
+      await flush();
+      expect(decksOf(A)).toHaveLength(1);
+      failing = false;
+      press('Share');
+      await flush();
+      expect(decksOf(A)).toHaveLength(1);
+      expect(decksOf(A)[0].shareCode).toMatch(/^[23456789a-z]{12}$/);
+    });
+  }
+});
+
+describe('round 1 fixes: AC-48 on both editors (R5a.1-2, Manager’s REJECT)', () => {
+  it('a saved deck’s Play and "More ways to play" open that deck, with another draft in the tab and with none; unsaved changes hold Play back', async () => {
+    world.addPerson(A, true);
+    const d = await world.repository(A).create(input({ title: 'Saved planets', topic: '', cards: words(6, 'Planet'), source: 'typed' }));
+    pasted(words(6, 'Other'), { title: 'Other deck' });
+    start();
+    signIn(A);
+    visit(`#/edit/${d.id}`);
+    await flush();
+    press('Play');
+    await flush();
+    expect(location.hash).toBe(`#/mine/${d.id}/phone`);
+    expect(text()).toContain('Saved planets');
+    expect(text()).not.toContain('Other deck');
+    visit(`#/edit/${d.id}`);
+    await flush();
+    press('More ways to play');
+    await flush();
+    expect(location.hash).toBe(`#/mine/${d.id}`);
+    expect(main().querySelector('h1')!.textContent).toBe('Saved planets');
+    // An unsaved change: Play waits, and says why; after Save it plays the changed deck.
+    session.delete(DRAFT_KEY);
+    visit(`#/edit/${d.id}`);
+    await flush();
+    typeInto(main().querySelectorAll<HTMLInputElement>('.card-text')[0], 'Mercury');
+    expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBe('true');
+    expect(buttonNamed('More ways to play')!.getAttribute('aria-disabled')).toBe('true');
+    expect(text()).toContain('Save your changes to play them.');
+    press('Play');
+    expect(location.hash).toBe(`#/edit/${d.id}`);
+    press('Save');
+    await flush();
+    expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBeNull();
+    press('Play');
+    await flush();
+    expect(location.hash).toBe(`#/mine/${d.id}/phone`);
+    expect(world.decks.get(d.id)!.cards[0].t).toBe('Mercury');
+  });
+
+  it('the unsaved deck’s Play still opens #/draft/phone', () => {
+    pasted(words(6));
+    start();
+    visit('#/edit/new');
+    press('Play');
+    expect(location.hash).toBe('#/draft/phone');
+  });
+});
+
+describe('round 1 fixes: the editor of a hidden deck (R5a.1-3, M5a-D2)', () => {
+  for (const reason of ['reports', 'admin', 'term'] as const) {
+    it(`hidden for ${reason}: no share panel, no "Changes show", no Share; the reason and how to share a copy`, async () => {
+      world.addPerson(A, true);
+      const repo = world.repository(A);
+      const d = await repo.create(input({ title: 'Hidden', topic: '', cards: words(6), source: 'typed' }));
+      await repo.share(d.id);
+      Object.assign(world.decks.get(d.id)!, { status: 'hidden', hiddenReason: reason });
+      start();
+      signIn(A);
+      visit(`#/edit/${d.id}`);
+      await flush();
+      expect(text()).not.toContain('Shared. Anyone with the link');
+      expect(main().querySelector('.share-link')).toBeNull();
+      expect(main().querySelector<HTMLElement>('.changes-note')!.hidden).toBe(true);
+      expect(buttonNamed('Share')).toBeUndefined();
+      expect(text()).toContain(HIDDEN_WORDS[reason]);
+      expect(text()).toContain('Duplicate it to share a copy.');
+      expect(buttonNamed('Save')).toBeDefined();
+    });
+  }
+});
+
+describe('round 1 fixes: the smaller ones', () => {
+  it('M5a-D3: #/make says the sign-in is for adults where it asks to sign in', () => {
+    start();
+    visit('#/make');
+    expect(text()).toContain('Sign in, or use your own key');
+    expect(text()).toContain('Children should not sign in');
+  });
+
+  it('R5a.1-4: Duplicate and Share pressed twice run once', async () => {
+    world.addPerson(A, true);
+    await world.repository(A).create(input({ title: 'Planets', topic: '', cards: words(6), source: 'typed' }));
+    start();
+    signIn(A);
+    visit('#/mine');
+    await flush();
+    const dup = buttonNamed('Duplicate: Planets')!;
+    dup.click();
+    dup.click();
+    await flush();
+    expect(decksOf(A).map((x) => x.title).sort()).toEqual(['Copy of Planets', 'Planets']);
+    const share = buttonNamed('Share: Planets')!;
+    share.click();
+    share.click();
+    await flush();
+    expect(callsOf('share_deck')).toBe(1);
+    // The focus goes to the new link, not to the page's body (Manager's observation 1).
+    expect(document.activeElement).toBe(main().querySelector('.share-link'));
+  });
+
+  it('Manager’s observations 1 to 3: Cancel first in Delete and Stop sharing; the heading after Duplicate and Stop sharing; Sign in on a saved deck’s routes', async () => {
+    world.addPerson(A, true);
+    const repo = world.repository(A);
+    const d = await repo.create(input({ title: 'Animals', topic: '', cards: words(6), source: 'typed' }));
+    await repo.share(d.id);
+    start();
+    signIn(A);
+    visit('#/mine');
+    await flush();
+    press('Delete deck: Animals');
+    expect((document.activeElement as HTMLElement).textContent).toBe('Cancel');
+    press('Cancel');
+    await flush();
+    press('Stop sharing: Animals');
+    expect((document.activeElement as HTMLElement).textContent).toBe('Cancel');
+    dialog()!.querySelector<HTMLButtonElement>('button.primary')!.click();
+    await flush();
+    expect(document.activeElement).toBe(main().querySelector('h1'));
+    buttonNamed('Duplicate: Animals')!.focus();
+    press('Duplicate: Animals');
+    await flush();
+    expect(document.activeElement).toBe(main().querySelector('h1'));
+    pressSignOut();
+    for (const h of [`#/mine/${d.id}`, `#/edit/${d.id}`]) {
+      visit(h);
+      expect(buttonNamed('Sign in')).toBeDefined();
+    }
+  });
+
+  it('R5a.1-5: after "Delete my account" on My data, the signed-out page says the account is deleted', async () => {
+    world.addPerson(A, true);
+    let done: (m: string) => void = () => undefined;
+    start({ accountControl: (onDone) => ((done = onDone), Object.assign(document.createElement('details'), { innerHTML: '<summary>Delete my account</summary>' })) });
+    signIn(A);
+    visit('#/data');
+    // The platform's function ends the session before it answers.
+    pressSignOut();
+    expect(text()).toContain('Sign in to download or delete your saved decks.');
+    done('Your account and your data in every HintWise app are deleted.');
+    expect(text()).toContain('Your account and your data in every HintWise app are deleted.');
+    visit('#/mine');
+    visit('#/data');
+    expect(text()).not.toContain('are deleted');
+  });
+
+  it('R5a.1-6: until the library says who is signed in, the person’s screens say they are checking, not "Sign in"', async () => {
+    world.addPerson(A, true);
+    await world.repository(A).create(input({ title: 'Mine', topic: '', cards: words(6), source: 'typed' }));
+    let report: (p: Person | null) => void = () => undefined;
+    for (const h of ['#/mine', '#/data', '#/edit/00000000-0000-4000-8000-000000000001', '#/mine/00000000-0000-4000-8000-000000000001/phone']) {
+      app?.dispose();
+      history.replaceState(null, '', h);
+      start({ onPerson: (cb) => (report = cb) });
+      expect(text(), h).toContain('Checking your sign-in...');
+      expect(text(), h).not.toContain('Sign in to');
+    }
+    app!.dispose();
+    history.replaceState(null, '', '#/mine');
+    start({ onPerson: (cb) => (report = cb) });
+    report({ id: A, email: 'a@example.com' });
+    await flush();
+    expect(text()).toContain('Mine');
+    app!.dispose();
+    start({ onPerson: (cb) => (report = cb) });
+    report(null);
+    expect(text()).toContain('Sign in to see your saved decks');
+  });
+});
+
+describe('round 1 fixes: the guards the mutation pass left without a test (R5a.1-7)', () => {
+  it('(b) an adult check answered after B signed in does not save A’s deck under B’s session', async () => {
+    world.addPerson(A, true);
+    world.addPerson(B, true);
+    const g = gate();
+    pasted(words(6), { title: 'Alpha deck' });
+    start({ decksFor: () => sessionRepo({ adultConfirmed: g.p }) });
+    signIn(A);
+    visit('#/edit/new');
+    press('Save');
+    await flush();
+    pressSignOut();
+    signIn(B);
+    g.open();
+    await flush();
+    expect(decksOf(B)).toHaveLength(0);
+    expect(decksOf(A)).toHaveLength(0);
+  });
+
+  it('(a) a confirmation answered after B signed in does not save A’s deck under B’s session', async () => {
+    world.addPerson(A, false);
+    world.addPerson(B, true);
+    const g = gate();
+    pasted(words(6), { title: 'Alpha deck' });
+    start({ decksFor: () => sessionRepo({ confirmAdult: g.p }) });
+    signIn(A);
+    visit('#/edit/new');
+    press('Save');
+    await flush();
+    const box = dialog()!;
+    box.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    box.querySelector<HTMLButtonElement>('button.primary')!.click();
+    await flush();
+    pressSignOut();
+    signIn(B);
+    g.open();
+    await flush();
+    expect(decksOf(B)).toHaveLength(0);
+  });
+
+  it('(c) Save pressed twice while the first is under way saves once', async () => {
+    world.addPerson(A, true);
+    pasted(words(6), { title: 'Once' });
+    start();
+    signIn(A);
+    visit('#/edit/new');
+    const save = buttonNamed('Save')!;
+    save.click();
+    save.click();
+    await flush();
+    expect(decksOf(A)).toHaveLength(1);
+  });
+
+  it('(d) a pending Save that the database refuses after sign-in is over: it is not pressed again at the next sign-in', async () => {
+    world.addPerson(A, true);
+    const repo = world.repository(A);
+    for (let i = 0; i < 50; i++) await repo.create(input({ title: `D${i}`, topic: '', cards: words(1), source: 'typed' }));
+    pasted(words(6), { title: 'Fifty-first' });
+    start();
+    visit('#/edit/new');
+    press('Save');
+    signIn(A);
+    await flush();
+    expect(main().querySelector('.save-outcome')!.textContent).toBe(DECK_LIMIT_SENTENCE);
+    expect(session.has(PENDING_KEY)).toBe(false);
+  });
+
+  it('(e) after a "Sign out", a later session lost without one keeps the next person’s draft', () => {
+    start();
+    signIn(A);
+    pressSignOut();
+    signIn(B);
+    pasted(words(6), { title: 'Bravo draft' });
+    visit('#/edit/new');
+    typeInto(main().querySelectorAll<HTMLInputElement>('.card-text')[0], 'Bravo card');
+    whoNow = null;
+    personCb!(null);
+    expect(session.get(DRAFT_KEY) ?? '').toContain('Bravo card');
   });
 });

@@ -221,3 +221,67 @@ test('AC-70: My data downloads the decks and deletes them all after DELETE; Dele
   await hash(page, '#/mine');
   await expect(page.getByText('No decks yet')).toBeVisible();
 });
+
+test('R5a.1-1 (M5a-D1): a Share refused after the save keeps one deck, also after Save and Share again', async ({ page }) => {
+  const a = await w.add(person('Eve'), true);
+  await w.rest.su(`update app_share_a_deck.people set share_blocked_at = now() where user_id = $1`, [a.id]);
+  await page.goto('/#/');
+  await signInByStorage(page, a);
+  await setDraft(page, { title: 'Planets', cards: words(6, 'Planet') });
+  await hash(page, '#/edit/new');
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(page).toHaveURL(/#\/edit\/[0-9a-f-]{36}$/);
+  await expect(page.locator('.save-outcome')).toContainText('A HintWise admin has turned off sharing for your account');
+  await expect(page.getByText('Saved to My decks.')).toBeVisible();
+  expect(await decksOf(a.id)).toHaveLength(1);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Your changes are saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(page.locator('.save-outcome')).toContainText('turned off sharing');
+  expect(await decksOf(a.id)).toHaveLength(1);
+});
+
+test('R5a.1-2 (AC-48): Play in a saved deck’s editor plays that deck, with no other draft and with one; unsaved changes wait for Save', async ({ page }) => {
+  const a = await w.add(person('Fay'), true);
+  const id = await w.deck(a, 'Saved planets', words(6, 'Planet'));
+  await page.goto('/#/');
+  await signInByStorage(page, a);
+  for (const other of [false, true]) {
+    if (other) await setDraft(page, { title: 'Other deck', cards: words(6, 'Other') });
+    await hash(page, `#/edit/${id}`);
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#/mine/${id}/phone$`));
+    await expect(page.getByRole('button', { name: 'Start round' })).toBeVisible();
+    await expect(page.locator('main')).toContainText('Saved planets');
+    await expect(page.locator('main')).not.toContainText('Other deck');
+  }
+  await hash(page, `#/edit/${id}`);
+  await page.getByRole('button', { name: 'More ways to play' }).click();
+  await expect(page).toHaveURL(new RegExp(`#/mine/${id}$`));
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Saved planets');
+  await hash(page, `#/edit/${id}`);
+  await page.getByRole('textbox', { name: 'Card 1', exact: true }).fill('Mercury');
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByText('Save your changes to play them.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Your changes are saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`#/mine/${id}/phone$`));
+});
+
+test('R5a.1-3 (M5a-D2): the editor of a deck hidden with its code says it is hidden, not shared', async ({ page }) => {
+  const a = await w.add(person('Gus'), true);
+  const id = await w.deck(a, 'Reported deck', words(6));
+  await w.rest.su(`update app_share_a_deck.decks set share_code = 'abcdefghjkmn', shared_at = now(), status = 'hidden', hidden_reason = 'reports' where id = $1`, [id]);
+  await page.goto('/#/');
+  await signInByStorage(page, a);
+  await hash(page, `#/edit/${id}`);
+  await expect(page.getByText('Hidden for review after reports from people with the link. The old link no longer plays.')).toBeVisible();
+  await expect(page.getByText('Duplicate it to share a copy.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Shared. Anyone with the link', { exact: false })).toHaveCount(0);
+  await expect(page.locator('.share-link')).toHaveCount(0);
+  await expect(page.getByText('Changes show on your link right away')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
+  const [{ r }] = await w.rest.su<{ r: { status: string } }>(`select app_share_a_deck.shared_deck('abcdefghjkmn') as r`);
+  expect(r.status).toBe('hidden');
+});

@@ -116,7 +116,11 @@ describe('the saver', () => {
     expect(await saver.unshare('nope')).toMatchObject({ kind: 'refused', refusal: { code: 'no_such_deck' } });
     repo = Object.assign(Object.create(real), { unshare: () => Promise.reject(new Error('offline')) });
     expect(await saver.unshare('x')).toEqual({ kind: 'failed' });
+    // A lost share_deck after the insert: the outcome carries the deck that was saved (R5a.1-1).
     repo = Object.assign(Object.create(real), { share: () => Promise.reject(new Error('offline')) });
+    expect(await saver.share(deck, null, at)).toMatchObject({ kind: 'failed', deck: { title: 'T' } });
+    // A save that never happened carries none.
+    repo = Object.assign(Object.create(real), { create: () => Promise.reject(new Error('offline')) });
     expect(await saver.share(deck, null, at)).toEqual({ kind: 'failed' });
   });
 

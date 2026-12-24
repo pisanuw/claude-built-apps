@@ -20,8 +20,9 @@ export type Outcome =
   | { kind: 'cancelled' }
   | { kind: 'saved'; deck: SavedDeck; created: boolean }
   | { kind: 'shared'; deck: SavedDeck; code: string }
-  | { kind: 'refused'; refusal: DeckRefusal }
-  | { kind: 'failed' }
+  /** `deck`: the deck was saved before the step that was refused or lost (a Share of a new deck, R5a.1-1). */
+  | { kind: 'refused'; refusal: DeckRefusal; deck?: SavedDeck }
+  | { kind: 'failed'; deck?: SavedDeck }
   | { kind: 'stale' };
 
 export interface SaverDeps {
@@ -114,12 +115,17 @@ export function makeSaver(deps: SaverDeps): Saver {
     save: (d, id, at) => asPerson(at, async (repo) => ({ kind: 'saved', deck: await write(repo, d, id), created: !id })),
     share: (d, id, at) =>
       asPerson(at, async (repo) => {
-        let deck = d ? await write(repo, d, id) : await repo.get(id ?? '');
+        const deck = d ? await write(repo, d, id) : await repo.get(id ?? '');
         if (!deck) throw new DeckRefusal('no_such_deck');
-        const code = await repo.share(deck.id);
-        deck = { ...deck, shareCode: code };
-        deps.track('deck_shared');
-        return { kind: 'shared', deck, code };
+        // R5a.1-1: from here the deck is saved, whatever the share answers; the outcome says so, so a second press
+        // updates this deck instead of saving another.
+        try {
+          const code = await repo.share(deck.id);
+          deps.track('deck_shared');
+          return { kind: 'shared', deck: { ...deck, shareCode: code }, code };
+        } catch (e) {
+          return e instanceof DeckRefusal ? { kind: 'refused', refusal: e, deck } : { kind: 'failed', deck };
+        }
       }),
     async unshare(id) {
       const who = deps.person();
@@ -189,7 +195,7 @@ export function sharePanel(opts: { code: string; host: HTMLElement; clipboard?: 
     opts.clipboard.writeText(link).then(() => (said.textContent = MESSAGES.copied), byHand);
   });
   const stop = button(MESSAGES.stopSharing, () => {
-    void ask({ host: opts.host, opener: stop, title: MESSAGES.stopSharing, body: [el('p', {}, MESSAGES.stopSharingAsk)], confirm: MESSAGES.stopSharing }).then(async (yes) => {
+    void ask({ host: opts.host, opener: stop, title: MESSAGES.stopSharing, body: [el('p', {}, MESSAGES.stopSharingAsk)], confirm: MESSAGES.stopSharing, safe: true }).then(async (yes) => {
       if (yes) opts.onStopped(await opts.stop());
     });
   });

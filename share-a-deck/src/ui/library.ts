@@ -57,48 +57,70 @@ export function libraryScreen(deps: LibraryDeps): Screen {
       button(MESSAGES.play, () => deps.go(`#/mine/${d.id}/phone`), { 'aria-label': named(MESSAGES.play) }),
       button(MESSAGES.edit, () => deps.go(`#/edit/${d.id}`), { 'aria-label': named(MESSAGES.edit) }),
     );
-    const dup = button(MESSAGES.duplicate, () => {
-      if (!repo) return;
-      void (async () => {
+    // R5a.1-4: one action of a row at a time, its question included, so a double press runs it once.
+    let busy = false;
+    const once = (fn: () => Promise<void>) => () => {
+      if (busy) return;
+      busy = true;
+      void fn().finally(() => (busy = false));
+    };
+    /** After a list read again, the focus goes to the heading (or to the new share link), never to the page's body. */
+    const heading = () => node.querySelector<HTMLElement>('h1')?.focus();
+    const dup = button(
+      MESSAGES.duplicate,
+      once(async () => {
+        if (!repo) return;
         const copy = copyTitle(d.title);
         const o = await deps.saver.save({ title: copy, topic: d.topic, cards: d.cards, source: 'copied' }, null, { host: node, opener: dup });
         if (!live) return;
-        if (o.kind === 'saved') {
-          await load();
-          said.replaceChildren(el('p', {}, MESSAGES.duplicated(shownTitle(copy))));
-        } else sayOutcome(o);
-      })();
-    }, { 'aria-label': named(MESSAGES.duplicate) });
+        if (o.kind !== 'saved') return sayOutcome(o);
+        await load();
+        said.replaceChildren(el('p', {}, MESSAGES.duplicated(shownTitle(copy))));
+        heading();
+      }),
+      { 'aria-label': named(MESSAGES.duplicate) },
+    );
     actions.append(dup);
+    const stopped = async (o: Outcome | null) => {
+      if (!live) return;
+      if (o) return sayOutcome(o);
+      await load();
+      said.replaceChildren(el('p', {}, MESSAGES.stopped));
+      heading();
+    };
     // A hidden deck cannot be shared; its owner may share a duplicate, which gets a new link (AC-60, AC-67).
     if (d.status !== 'hidden') {
       if (d.shareCode) {
-        const stop = button(MESSAGES.stopSharing, () => {
-          void ask({ host: node, opener: stop, title: MESSAGES.stopSharing, body: [el('p', {}, MESSAGES.stopSharingAsk)], confirm: MESSAGES.stopSharing }).then(async (yes) => {
-            if (!yes) return;
-            const o = await deps.saver.unshare(d.id);
-            if (!live) return;
-            if (o) return sayOutcome(o);
-            await load();
-            said.replaceChildren(el('p', {}, MESSAGES.stopped));
-          });
-        }, { 'aria-label': named(MESSAGES.stopSharing) });
+        const stop = button(
+          MESSAGES.stopSharing,
+          once(async () => {
+            const yes = await ask({ host: node, opener: stop, title: MESSAGES.stopSharing, body: [el('p', {}, MESSAGES.stopSharingAsk)], confirm: MESSAGES.stopSharing, safe: true });
+            if (yes) await stopped(await deps.saver.unshare(d.id));
+          }),
+          { 'aria-label': named(MESSAGES.stopSharing) },
+        );
         actions.append(stop);
       } else {
-        const share = button(MESSAGES.share, () => {
-          void deps.saver.share(null, d.id, { host: node, opener: share }).then(async (o) => {
+        const share = button(
+          MESSAGES.share,
+          once(async () => {
+            const o = await deps.saver.share(null, d.id, { host: node, opener: share });
             if (!live) return;
             if (o.kind !== 'shared') return sayOutcome(o);
             await load();
             const again = body.querySelector<HTMLElement>(`[data-id="${d.id}"] .share-area`);
-            again?.replaceChildren(sharePanel({ code: o.code, host: node, clipboard: deps.clipboard, stop: () => deps.saver.unshare(d.id), onStopped: (x) => (x ? sayOutcome(x) : void load().then(() => said.replaceChildren(el('p', {}, MESSAGES.stopped)))) }));
-          });
-        }, { 'aria-label': named(MESSAGES.share) });
+            again?.replaceChildren(sharePanel({ code: o.code, host: node, clipboard: deps.clipboard, stop: () => deps.saver.unshare(d.id), onStopped: (x) => void stopped(x) }));
+            (again?.querySelector<HTMLElement>('.share-link') ?? node.querySelector<HTMLElement>('h1'))?.focus();
+          }),
+          { 'aria-label': named(MESSAGES.share) },
+        );
         actions.append(share);
       }
     }
-    const del = button(MESSAGES.deleteDeck, () => {
-      void ask({ host: node, opener: del, title: MESSAGES.deleteDeck, body: [el('p', { dir: 'auto' }, MESSAGES.deleteAsk(title))], confirm: MESSAGES.deleteDeck }).then(async (yes) => {
+    const del = button(
+      MESSAGES.deleteDeck,
+      once(async () => {
+        const yes = await ask({ host: node, opener: del, title: MESSAGES.deleteDeck, body: [el('p', { dir: 'auto' }, MESSAGES.deleteAsk(title))], confirm: MESSAGES.deleteDeck, safe: true });
         if (!yes || !repo) return;
         try {
           await repo.remove(d.id);
@@ -109,9 +131,10 @@ export function libraryScreen(deps: LibraryDeps): Screen {
         if (!live) return;
         await load();
         said.replaceChildren(el('p', { dir: 'auto' }, MESSAGES.deletedDeck(title)));
-        node.querySelector<HTMLElement>('h1')?.focus();
-      });
-    }, { 'aria-label': named(MESSAGES.deleteDeck) });
+        heading();
+      }),
+      { 'aria-label': named(MESSAGES.deleteDeck) },
+    );
     actions.append(del);
     return el(
       'li',
@@ -162,6 +185,8 @@ export interface DataDeps {
   download: (name: string, text: string) => void;
   /** The sign-in panel's "Delete my account", or null where there is none (a build without the database). */
   accountControl: (() => HTMLElement | null) | null;
+  /** A sentence to show first: the farewell after "Delete my account" (R5a.1-5). */
+  note?: string | null;
 }
 
 export const EXPORT_FILE = 'share-a-deck-decks.json';
@@ -171,6 +196,7 @@ export function dataScreen(deps: DataDeps): Screen {
   const node = el('section', { class: 'my-data' }, el('h1', { tabindex: '-1' }, MESSAGES.dataHeading));
   let live = true;
   const repo = deps.repo;
+  if (deps.note) node.append(el('p', { class: 'notice', role: 'status' }, deps.note));
   if (!repo) {
     node.append(...signedOut(MESSAGES.dataSignedOut, deps.signIn));
     return { node, dispose: () => undefined };

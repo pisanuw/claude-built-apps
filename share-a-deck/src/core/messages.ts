@@ -155,6 +155,8 @@ export const MESSAGES = {
   saved: 'Saved to My decks.',
   savedChanges: 'Your changes are saved.',
   changesShow: 'Changes show on your link right away',
+  saveToPlay: 'Save your changes to play them.',
+  checkingSignIn: 'Checking your sign-in...',
   sharedNow: 'Shared. Anyone with the link can play this deck without signing in.',
   shareLinkLabel: 'Link to share',
   copyLink: 'Copy link',

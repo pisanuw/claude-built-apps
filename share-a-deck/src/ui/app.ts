@@ -15,7 +15,7 @@ import { browserFullscreen, classroomScreen, type Fullscreen } from './classroom
 import { deckScreen, loadingScreen, notFoundScreen, tooFewScreen } from './deck';
 import { dataScreen, libraryScreen } from './library';
 import { makeSaver, type ClipboardLike, type Outcome } from './saving';
-import { el, type Screen } from './dom';
+import { button, el, type Screen } from './dom';
 import type { Overflows } from './fit';
 import { homeScreen } from './home';
 import { editorScreen, type DeckActions } from './editor';
@@ -73,8 +73,11 @@ export interface AppDeps {
   deckActions?: DeckActions;
   /** The signed-in person's decks (milestone 5); null in a build without the database. */
   decksFor?: (p: Person) => DeckRepository | null;
-  /** "Delete my account" for the My data page (AC-70); the sign-in panel's control on the live site. */
-  accountControl?: (() => HTMLElement | null) | null;
+  /**
+   * "Delete my account" for the My data page (AC-70); the sign-in panel's control on the live site. `onDone` gets the
+   * farewell, which My data shows after the sign-out has drawn it again (R5a.1-5).
+   */
+  accountControl?: ((onDone: (message: string) => void) => HTMLElement | null) | null;
   /** Saves a file (My data's download, AC-70). */
   download?: (name: string, text: string) => void;
   /** The clipboard for "Copy link". */
@@ -123,6 +126,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   let decks: DeckRepository | null = null;
   /** The first screen has been drawn (a person reported before it changes nothing on the page yet). */
   let drawn = false;
+  /** The sign-in library has said who is signed in (or nobody) at least once (R5a.1-6). */
+  let personKnown = false;
   const personListeners = new Set<() => void>();
   // "Sign out" in the sign-in panel: the only sign-out that drops the draft (AC-62). A session the library loses (a
   // refresh that fails at load) also reports nobody, and keeps it.
@@ -133,6 +138,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   const drafts = new DraftStore(deps.draftStorage ?? (() => win.sessionStorage), () => person?.id ?? null);
 
   deps.onPerson((p) => {
+    const first = !personKnown;
+    personKnown = true;
     const was = person?.id ?? null;
     const now = p?.id ?? null;
     person = p;
@@ -146,7 +153,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       if (now === null) signOutPressed = false;
       for (const fn of [...personListeners]) fn();
       personChanged();
-    }
+    } else if (first && drawn && personOnly(current)) draw(false);
     if (!p || p.id === touched) return;
     touched = p.id;
     const store = deps.storeFor(p);
@@ -170,6 +177,10 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   let editorNote: string | null = null;
   /** A share code for the editor's next draw: the deck was just saved and shared. */
   let editorShare: string | null = null;
+  /** The farewell after "Delete my account" on My data, for its next draw (R5a.1-5). */
+  let dataNote: string | null = null;
+  /** A refused or lost Share of a deck just saved, for its editor's first draw (R5a.1-1). */
+  let editorOutcome: Outcome | null = null;
   const track = deps.track ?? pageTrack(win);
   const saver = makeSaver({ person: () => person?.id ?? null, repo: () => decks, track });
   const focusSignIn = () => root.querySelector<HTMLElement>('#signin button')?.focus();
@@ -188,11 +199,15 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       const o = which === 'save' ? await saver.save(d, savedId, at) : await saver.share(d, savedId, at);
       if (o.kind === 'stale') return o;
       if (!savedId) drafts.setPending(null);
-      if (!savedId && (o.kind === 'saved' || o.kind === 'shared')) {
+      // A new deck that is now saved opens in its own editor, also when the Share after its save was refused or lost
+      // (R5a.1-1): the refusal is shown there, and the next press updates that deck instead of saving another.
+      const kept = o.kind === 'saved' || o.kind === 'shared' ? o.deck : o.kind === 'refused' || o.kind === 'failed' ? o.deck : undefined;
+      if (!savedId && kept) {
         drafts.clear();
-        editorNote = o.kind === 'saved' ? MESSAGES.saved : null;
+        editorNote = o.kind === 'saved' || o.kind === 'refused' || o.kind === 'failed' ? MESSAGES.saved : null;
         editorShare = o.kind === 'shared' ? o.code : null;
-        go(`#/edit/${o.deck.id}`);
+        editorOutcome = o.kind === 'refused' || o.kind === 'failed' ? o : null;
+        go(`#/edit/${kept.id}`);
       }
       return o;
     };
@@ -278,6 +293,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     );
   }
 
+  /** The screens that show a signed-in person's decks: until the library has answered, they say they are checking. */
+  function personOnly(r: Route): boolean {
+    return r.name === 'mine' || r.name === 'data' || (r.name === 'edit' && r.id !== 'new') || ((r.name === 'deck' || r.name === 'mode') && r.deck.kind === 'mine');
+  }
+
   /** A change of person draws the screen again from nothing, so nothing of the last person stays in it (AC-62). */
   function personChanged(): void {
     if (!drawn) return;
@@ -310,14 +330,16 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       if (!d) throw new DeckRefusal('no_such_deck');
       return d;
     };
-    const signedOutMine = () => el('section', {}, el('h1', { tabindex: '-1' }, MESSAGES.myDecks), el('p', { class: 'notice' }, MESSAGES.mineSignedOut), el('p', { class: 'muted small' }, MESSAGES.adultsOnly));
+    // Manager's observation 3: a saved deck's routes, signed out, offer the same Sign in button as My decks.
+    const signedOutMine = () => el('section', {}, el('h1', { tabindex: '-1' }, MESSAGES.myDecks), el('p', { class: 'notice' }, MESSAGES.mineSignedOut), el('div', { class: 'actions' }, button(MESSAGES.signIn, focusSignIn, { class: 'primary' })), el('p', { class: 'muted small' }, MESSAGES.adultsOnly));
     const notMine = (e: unknown) => {
       if (e instanceof DeckRefusal) return el('section', {}, el('h1', { tabindex: '-1' }, MESSAGES.deckNotYours), el('p', {}, el('a', { href: '#/mine', class: 'button' }, MESSAGES.backToMine)));
       throw e;
     };
     const clipboard = () => deps.clipboard?.() ?? win.navigator.clipboard ?? null;
     const r = current;
-    if (r.name === 'home') node = homeScreen(go, signInFailed);
+    if (!personKnown && personOnly(r)) node = el('section', {}, el('h1', { tabindex: '-1' }, r.name === 'data' ? MESSAGES.dataHeading : MESSAGES.myDecks), el('p', { role: 'status' }, MESSAGES.checkingSignIn));
+    else if (r.name === 'home') node = homeScreen(go, signInFailed);
     else if (r.name === 'make') {
       screen = makeScreen({
         doc,
@@ -341,7 +363,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       screen = libraryScreen({ doc, go, repo: decks, saver, signIn: focusSignIn, when: deps.when, clipboard: clipboard() });
       node = screen.node;
     } else if (r.name === 'data') {
-      screen = dataScreen({ doc, repo: decks, signIn: focusSignIn, download: deps.download ?? ((name, text) => downloadText(win, name, text)), accountControl: deps.accountControl ?? null });
+      const control = deps.accountControl;
+      const onDone = (message: string) => {
+        dataNote = message;
+        if (current.name === 'data') draw(false);
+      };
+      screen = dataScreen({ doc, repo: decks, signIn: focusSignIn, download: deps.download ?? ((name, text) => downloadText(win, name, text)), accountControl: control ? () => control(onDone) : null, note: dataNote });
+      dataNote = null;
       node = screen.node;
     } else if (r.name === 'edit' && r.id === 'new') {
       screen = editorScreen({ doc, go, drafts, note: editorNote, actions: deps.deckActions ?? editorActions(null), resume: person ? drafts.pending() : null, clipboard: clipboard() });
@@ -357,9 +385,10 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
               const page = pageStorage();
               const store = new DraftStore(() => page);
               store.set({ title: d.title, topic: d.topic, cards: d.cards, source: d.source });
-              const s = editorScreen({ doc, go, drafts: store, note: editorNote, actions: deps.deckActions ?? editorActions(id), saved: d, shareCode: editorShare, clipboard: clipboard() });
+              const s = editorScreen({ doc, go, drafts: store, note: editorNote, actions: deps.deckActions ?? editorActions(id), saved: d, shareCode: editorShare, firstOutcome: editorOutcome, clipboard: clipboard() });
               editorNote = null;
               editorShare = null;
+              editorOutcome = null;
               return s;
             }, notMine),
           );

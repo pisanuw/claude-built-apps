@@ -19,6 +19,8 @@ export interface AskOptions {
   opener?: HTMLElement | null;
   /** The element that takes the focus first; by default the first control. */
   first?: () => HTMLElement | null;
+  /** A destructive question: the focus starts on "Cancel", so a second Enter does not act (Manager's observation 2). */
+  safe?: boolean;
 }
 
 let dialogs = 0;
@@ -70,6 +72,6 @@ export function ask(opts: AskOptions): Promise<boolean> {
       }
     });
     opts.host.append(box);
-    (opts.first?.() ?? box.querySelector<HTMLElement>('input, button'))?.focus();
+    (opts.first?.() ?? (opts.safe ? cancel : box.querySelector<HTMLElement>('input, button')))?.focus();
   });
 }

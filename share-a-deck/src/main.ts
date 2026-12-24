@@ -26,7 +26,7 @@ mountApp(root, {
   // The signed-in person's decks (milestone 5): the client carries the session, so one repository serves whoever is
   // signed in; a build without the database has none, and its pages ask to sign in.
   decksFor: live ? () => new SupabaseDeckRepository(getSupabase()) : undefined,
-  accountControl: live ? () => deleteAccountControl({ client: getSupabase() }) : null,
+  accountControl: live ? (onDone) => deleteAccountControl({ client: getSupabase(), onDone }) : null,
   // The editor's draft lives in the tab (AC-57) in every build since milestone 4, so the `#/draft` routes play it.
   draftStorage: () => window.sessionStorage,
 });
