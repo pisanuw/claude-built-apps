@@ -1,4 +1,5 @@
 import { parse, type HTMLElement } from 'node-html-parser';
+import { cutPage, removeAll } from './limits';
 
 /**
  * A page as the checker reads it: the HTML the store's server sends, with no
@@ -13,6 +14,9 @@ export interface Doc {
   /** Footer text only (empty when the page has no footer element). */
   footerLines: string[];
   title: string;
+  /** The HTML that was read: the page, or its first part when it was past a limit (limits.ts). */
+  html: string;
+  cut: boolean;
 }
 
 const ENTITIES: Record<string, string> = {
@@ -37,10 +41,11 @@ function textLines(el: HTMLElement): string[] {
     .filter(Boolean);
 }
 
-export function readPage(html: string): Doc {
+export function readPage(page: string): Doc {
+  const { html, cut } = cutPage(page);
   const root = parse(html, { comment: false });
   const textRoot = parse(html, { comment: false });
-  for (const el of textRoot.querySelectorAll('head, script, style, noscript, template, svg, select')) el.remove();
+  removeAll(textRoot, 'head, script, style, noscript, template, svg, select');
   const footer = textRoot.querySelector('footer');
   const titleEl = root.querySelector('title');
   return {
@@ -48,6 +53,8 @@ export function readPage(html: string): Doc {
     lines: textLines(textRoot),
     footerLines: footer ? textLines(footer) : [],
     title: titleEl ? decodeEntities(titleEl.text).replace(/\s+/g, ' ').trim() : '',
+    html,
+    cut,
   };
 }
 

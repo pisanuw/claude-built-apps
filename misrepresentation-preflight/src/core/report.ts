@@ -87,7 +87,7 @@ export function markdownReport(r: ScanResult, diff?: Comparison): string {
   }
   if (!r.findings.length) lines.push('No contradictions were found on the pages read.', '');
   lines.push('## Pages read', '');
-  for (const p of r.pages) lines.push(`- ${KIND_LABEL[p.kind]}: ${p.url}${p.blocked ? ' (blocked)' : ''}`);
+  for (const p of r.pages) lines.push(`- ${KIND_LABEL[p.kind]}: ${p.url}${p.blocked ? ' (blocked)' : ''}${p.partial ? `. ${p.partial}` : ''}`);
   for (const e of failed) lines.push(`- Could not open: ${e.url} (${e.error})`);
   if (r.skippedByRobots.length) {
     lines.push('', `Skipped because the store’s robots.txt asks crawlers not to read them: ${r.skippedByRobots.map(shortUrl).join(', ')}.`);
