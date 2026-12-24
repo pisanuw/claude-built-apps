@@ -1,4 +1,4 @@
-import { parse, type HTMLElement } from 'node-html-parser';
+import { parse, type HTMLElement, type Node } from 'node-html-parser';
 import { cutPage, readWithout } from './limits';
 
 /**
@@ -110,8 +110,10 @@ export interface LoginForm {
 
 /** The WordPress (or Tutor LMS) login form on a page, with its hidden fields. */
 export function findLoginForm(doc: Doc, pageUrl: string): LoginForm | null {
-  for (const form of doc.root.querySelectorAll('form')) {
-    const pass = form.querySelector('input[type="password"]');
+  const forms = doc.root.querySelectorAll('form');
+  const passwords = firstInside(doc.root, forms, 'input[type="password"]');
+  for (const form of forms) {
+    const pass = passwords.get(form);
     if (!pass) continue;
     const fields: Record<string, string> = {};
     for (const input of form.querySelectorAll('input')) {
@@ -218,8 +220,10 @@ export function findVideos(doc: Doc): VideoInfo[] {
     out.push(src ? { provider: 'html5', src } : { provider: 'html5', src, problem: 'A video player on the lesson has no video file attached.', absent: true });
   }
   // Tutor LMS's own player wrapper with nothing inside it.
-  for (const wrap of doc.root.querySelectorAll('.tutor-video-player, .tutor-video-player-wrapper')) {
-    if (!wrap.querySelector('iframe, video, [data-plyr-provider], [data-plyr-embed-id]')) {
+  const wrappers = doc.root.querySelectorAll('.tutor-video-player, .tutor-video-player-wrapper');
+  const players = firstInside(doc.root, wrappers, 'iframe, video, [data-plyr-provider], [data-plyr-embed-id]');
+  for (const wrap of wrappers) {
+    if (!players.has(wrap)) {
       out.push({ provider: 'other', src: '', problem: 'The lesson video area is empty: Tutor LMS printed the player but no video inside it.', absent: true });
     }
   }
@@ -251,7 +255,7 @@ export function hasTutorMarkup(doc: Doc): boolean {
 }
 
 export function isWordPress(doc: Doc): boolean {
-  return /\/wp-content\/|\/wp-includes\/|<meta[^>]+generator[^>]+WordPress/i.test(doc.html);
+  return /\/wp-content\/|\/wp-includes\//i.test(doc.html) || inOneTag(doc.html, '<meta', 'generator', 'wordpress');
 }
 
 /** What the course page says about the test student's enrolment. */
@@ -275,4 +279,41 @@ export function priceText(doc: Doc): { current: string; old: string } {
       old: struck.map((el) => decodeEntities(el.textContent)).join(' ').replace(/\s+/g, ' '),
     })),
   );
+}
+
+/**
+ * True when the words stand in this order with no ">" between them, each at
+ * least one character after the last: /first[^>]+second[^>]+third/i. Each part
+ * of the page is looked at once, which that pattern does not do. Words are
+ * given in lower case.
+ */
+export function inOneTag(html: string, first: string, ...rest: string[]): boolean {
+  return html
+    .toLowerCase()
+    .split('>')
+    .some((part) => {
+      let at = part.indexOf(first);
+      let end = at + first.length;
+      for (const word of rest) {
+        if (at === -1) return false;
+        at = part.indexOf(word, end + 1);
+        end = at + word.length;
+      }
+      return at !== -1;
+    });
+}
+
+/**
+ * For each of the given elements, the first match inside it (what its own
+ * querySelector would find), from one search of the page.
+ */
+export function firstInside(root: HTMLElement, elements: HTMLElement[], selector: string): Map<Node, HTMLElement> {
+  const wanted = new Set<Node>(elements);
+  const found = new Map<Node, HTMLElement>();
+  if (!wanted.size) return found;
+  for (const match of root.querySelectorAll(selector)) {
+    // An element that has its match got it for everything around it too.
+    for (let el: Node | null = match.parentNode; el && !found.has(el); el = el.parentNode) if (wanted.has(el)) found.set(el, match);
+  }
+  return found;
 }
