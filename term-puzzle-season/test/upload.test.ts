@@ -16,6 +16,29 @@ const ok = (r: UploadResult) => {
   if (!r.ok) throw new Error(`expected pairs, got ${r.message}`);
   return r;
 };
+/**
+ * How the time of `run` grows with the size of its input: one run at `size` against 16 runs at a 16th of it. The work is
+ * the same when the time is linear, so the ratio is about 1, and about 16 when it is quadratic. Both sides take about as
+ * long, so a slow runner or coverage weighs on both; they are timed in turn, five times, and the least of each is kept.
+ */
+const GROWTH_LIMIT = 4; // the geometric middle of 1 and 16
+function growth(size: number, make: (size: number) => string, run: (text: string) => unknown): number {
+  const big = make(size);
+  const small = make(size / 16);
+  const time = (text: string, times: number) => {
+    const t0 = performance.now();
+    for (let k = 0; k < times; k++) run(text);
+    return performance.now() - t0;
+  };
+  time(small, 16); // warm up, so the first small runs are not timed cold
+  let bigBest = Infinity;
+  let smallBest = Infinity;
+  for (let k = 0; k < 5; k++) {
+    smallBest = Math.min(smallBest, time(small, 16));
+    bigBest = Math.min(bigBest, time(big, 1));
+  }
+  return bigBest / smallBest;
+}
 const err = (r: UploadResult) => {
   if (r.ok) throw new Error('expected an error');
   return r;
@@ -159,27 +182,15 @@ describe('AC-45: the limits, each at its edge', () => {
     expect(err(parseUpload(`nonsense${text}`)).message).toBe('A file can be at most 2 MB.');
   });
 
-  it('parses in time linear in the size: a file at the cap of the worst kind (every character a quote) costs about four times a quarter of it', () => {
-    // Doubled quotes are the parser's slowest path (a slice each). Each size is timed three times and the least kept.
+  it('parses in time linear in the size: a file at the cap of the worst kind (every character a quote) costs about as much as 16 files of a 16th of it', () => {
+    // Doubled quotes are the parser's slowest path (a slice each).
     const quoted = (bytes: number) => {
       const fieldChars = Math.floor((bytes - 20) / 2) - 2;
       return `input,answer1\n"${'""'.repeat(Math.floor(fieldChars / 2))}",1\n`.slice(0, bytes);
     };
-    const time = (text: string) => {
-      let best = Infinity;
-      for (let k = 0; k < 3; k++) {
-        const t0 = performance.now();
-        parseUpload(text);
-        best = Math.min(best, performance.now() - t0);
-      }
-      return best;
-    };
     const big = quoted(limits.uploadFileBytesMax);
-    const small = quoted(limits.uploadFileBytesMax / 4);
     expect(utf8Length(big)).toBeLessThanOrEqual(limits.uploadFileBytesMax);
-    const ratio = time(big) / Math.max(time(small), 0.05);
-    // Linear gives about 4; a quadratic parser would give about 16.
-    expect(ratio).toBeLessThan(10);
+    expect(growth(limits.uploadFileBytesMax, quoted, parseUpload)).toBeLessThan(GROWTH_LIMIT);
   });
 });
 
@@ -357,17 +368,13 @@ describe('review R5.1-9: a long run of spaces is read in linear time', () => {
     }
     return best;
   };
-  it('normalise and parseUpload: four times the spaces cost about four times the time, not sixteen', () => {
+  it('normalise and parseUpload: 16 times the spaces cost about 16 times the time, not 256', () => {
     const answer = (n: number) => `a${' '.repeat(n)}b`;
     expect(normalise(answer(5))).toBe('a b');
-    const n1 = time(() => normalise(answer(100_000)));
-    const n2 = time(() => normalise(answer(400_000)));
-    expect(n2 / Math.max(n1, 0.05)).toBeLessThan(10);
+    expect(growth(100_000, answer, normalise)).toBeLessThan(GROWTH_LIMIT);
     const file = (n: number) => `input${' '.repeat(n)},answer1\nx,a${'\t'.repeat(n)}b\n`;
     expect(ok(parseUpload(file(10))).pairs[0].answers[0]).toBe(`a${'\t'.repeat(10)}b`);
-    const p1 = time(() => parseUpload(file(100_000)));
-    const p2 = time(() => parseUpload(file(400_000)));
-    expect(p2 / Math.max(p1, 0.05)).toBeLessThan(10);
+    expect(growth(100_000, file, parseUpload)).toBeLessThan(GROWTH_LIMIT);
     // At the 2 MB cap, a single run of spaces takes well under a second.
     expect(time(() => parseUpload(`input,answer1\nx,a${' '.repeat(2_000_000)}b\n`))).toBeLessThan(1000);
   });
