@@ -1,6 +1,6 @@
 import { classify } from './classify';
 import { findRiskyClaims } from './claims';
-import { decodeEntities, jsonLd, readPage, sentences } from './html';
+import { decodeEntities, inOneTag, jsonLd, labelText, readPage, sentences } from './html';
 import { findAddresses, findEmails, findNames, findPhones } from './identity';
 import { readProducts } from './products';
 import type { PageFacts, Platform } from './types';
@@ -18,7 +18,7 @@ export function blockedReason(html: string, title: string, url: string): string 
   } catch {
     // keep empty
   }
-  if (path === '/password' || /<form[^>]+action="\/password"/i.test(html)) {
+  if (path === '/password' || inOneTag(html, '<form', 'action="/password"')) {
     return 'The store is password protected, so only its password page could be read. Remove the password (Online Store > Preferences in Shopify) before Google reviews it.';
   }
   return undefined;
@@ -52,7 +52,7 @@ export function extractFacts(page: string, url: string, status: number): PageFac
     const clean = cleanUrl(href, url);
     if (!clean || !sameSite(clean, url) || seen.has(clean)) continue;
     seen.add(clean);
-    links.push({ url: clean, text: decodeEntities(a.text).replace(/\s+/g, ' ').trim().slice(0, 80) });
+    links.push({ url: clean, text: decodeEntities(labelText(a)).replace(/\s+/g, ' ').trim().slice(0, 80) });
     if (links.length >= MAX_LINKS) break;
   }
   const products = readProducts(doc.root, ld);
