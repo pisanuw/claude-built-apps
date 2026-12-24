@@ -1,5 +1,5 @@
 import { parse, type HTMLElement } from 'node-html-parser';
-import { cutPage, removeAll } from './limits';
+import { cutPage, readWithout } from './limits';
 
 /**
  * A page as the checker reads it: the HTML the store's server sends, with no
@@ -44,14 +44,15 @@ function textLines(el: HTMLElement): string[] {
 export function readPage(page: string): Doc {
   const { html, cut } = cutPage(page);
   const root = parse(html, { comment: false });
-  const textRoot = parse(html, { comment: false });
-  removeAll(textRoot, 'head, script, style, noscript, template, svg, select');
-  const footer = textRoot.querySelector('footer');
+  const { lines, footerLines } = readWithout(root, 'head, script, style, noscript, template, svg, select', () => {
+    const footer = root.querySelector('footer');
+    return { lines: textLines(root), footerLines: footer ? textLines(footer) : [] };
+  });
   const titleEl = root.querySelector('title');
   return {
     root,
-    lines: textLines(textRoot),
-    footerLines: footer ? textLines(footer) : [],
+    lines,
+    footerLines,
     title: titleEl ? decodeEntities(titleEl.text).replace(/\s+/g, ' ').trim() : '',
     html,
     cut,
