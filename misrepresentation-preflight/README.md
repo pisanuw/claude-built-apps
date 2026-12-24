@@ -84,6 +84,8 @@ review.
 - It reads each page as your store's server sends it, without running
   scripts. Text that an app adds after the page loads (some announcement bars,
   review widgets, chat popups) is not seen.
+- A page that is very large or deeply nested is read only up to a limit
+  (`src/core/limits.ts`), and the report says so.
 - It reads wording with patterns, not understanding. "Ships in 3-5 days" is
   read correctly; an unusual sentence may be missed or misread. Check each
   finding against the page before you change anything.

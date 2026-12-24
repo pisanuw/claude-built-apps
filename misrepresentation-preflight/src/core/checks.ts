@@ -75,9 +75,17 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/** Added to a finding that says something is missing, when a page it rests on was read only in part. */
+export function maybeUnread(pages: PageFacts[]): string {
+  const n = pages.filter((p) => p.partial).length;
+  if (!n) return '';
+  return ` ${plural(n, 'page')} ${n === 1 ? 'was' : 'were'} read only in part, so this may be in the part that was not read: check your store before you change anything.`;
+}
+
 // ---------------------------------------------------------------- pages
 
 function pageChecks(pages: PageFacts[], errors: PageError[], out: Finding[]): void {
+  const from = out.length;
   const has = (k: PageFacts['kind']) => pages.some((p) => p.kind === k);
   const anyEmail = pages.some((p) => p.emails.length);
   const anyPhone = pages.some((p) => p.phones.length);
@@ -153,6 +161,8 @@ function pageChecks(pages: PageFacts[], errors: PageError[], out: Finding[]): vo
       evidence: [],
     });
   }
+  // Every finding so far says something is missing from the pages read.
+  for (const f of out.slice(from)) f.detail += maybeUnread(pages);
   // Only "not found" counts as broken: a refusal (403, 429) is usually bot protection turning the checker away.
   const broken = errors.filter((e) => !e.guessed && isGone(e) && e.kind && ['contact', 'shipping', 'returns', 'terms', 'privacy', 'about'].includes(e.kind));
   if (broken.length) {
@@ -558,7 +568,7 @@ function productChecks(pages: PageFacts[], out: Finding[]): void {
       severity: 'low',
       area: 'data',
       title: `${n(noData)} ${have(noData.length)} no product data Google can read`,
-      detail: 'Without product data, Google has to guess the price and stock from the page, and it compares that guess with your feed.',
+      detail: 'Without product data, Google has to guess the price and stock from the page, and it compares that guess with your feed.' + maybeUnread(pages.filter((p) => noData.some((e) => e.url === p.url))),
       fix: 'Most themes add product data automatically; if yours does not, a structured-data app can.',
       evidence: cap(noData),
     });

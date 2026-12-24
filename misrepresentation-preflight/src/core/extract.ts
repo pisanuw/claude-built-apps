@@ -1,6 +1,6 @@
 import { classify } from './classify';
 import { findRiskyClaims } from './claims';
-import { decodeEntities, jsonLd, readPage, sentences } from './html';
+import { decodeEntities, inOneTag, jsonLd, labelText, readPage, sentences } from './html';
 import { findAddresses, findEmails, findNames, findPhones } from './identity';
 import { readProducts } from './products';
 import type { PageFacts, Platform } from './types';
@@ -18,13 +18,16 @@ export function blockedReason(html: string, title: string, url: string): string 
   } catch {
     // keep empty
   }
-  if (path === '/password' || /<form[^>]+action="\/password"/i.test(html)) {
+  if (path === '/password' || inOneTag(html, '<form', 'action="/password"')) {
     return 'The store is password protected, so only its password page could be read. Remove the password (Online Store > Preferences in Shopify) before Google reviews it.';
   }
   return undefined;
 }
 
 const MAX_LINKS = 400;
+
+export const PARTIAL_NOTE =
+  'Only the first part of this page was read, because it is very large or deeply nested. Details in the rest of it are missing from this report, so check a finding that says something is missing against the page itself.';
 
 export function detectPlatform(html: string): Platform | undefined {
   const head = html.slice(0, 200_000);
@@ -37,8 +40,8 @@ export function detectPlatform(html: string): Platform | undefined {
 }
 
 /** Read one page into the facts the cross-page checks compare. */
-export function extractFacts(html: string, url: string, status: number): PageFacts {
-  const doc = readPage(html);
+export function extractFacts(page: string, url: string, status: number): PageFacts {
+  const doc = readPage(page);
   const ld = jsonLd(doc.root);
   const said = sentences(doc.lines);
   const links: PageFacts['links'] = [];
@@ -49,7 +52,7 @@ export function extractFacts(html: string, url: string, status: number): PageFac
     const clean = cleanUrl(href, url);
     if (!clean || !sameSite(clean, url) || seen.has(clean)) continue;
     seen.add(clean);
-    links.push({ url: clean, text: decodeEntities(a.text).replace(/\s+/g, ' ').trim().slice(0, 80) });
+    links.push({ url: clean, text: decodeEntities(labelText(a)).replace(/\s+/g, ' ').trim().slice(0, 80) });
     if (links.length >= MAX_LINKS) break;
   }
   const products = readProducts(doc.root, ld);
@@ -71,7 +74,8 @@ export function extractFacts(html: string, url: string, status: number): PageFac
     structuredPrices: products.structuredPrices,
     productSchemaCount: products.productSchemaCount,
     risky: findRiskyClaims(said),
-    platform: detectPlatform(html),
-    blocked: blockedReason(html, doc.title, url),
+    platform: detectPlatform(doc.html),
+    blocked: blockedReason(doc.html, doc.title, url),
+    partial: doc.cut ? PARTIAL_NOTE : undefined,
   };
 }
