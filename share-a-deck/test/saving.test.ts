@@ -76,6 +76,8 @@ describe('the share panel', () => {
     h.append(panel);
     const stop = [...panel.querySelectorAll('button')].find((b) => b.textContent === 'Stop sharing')!;
     stop.click();
+    // R5a.2-5 (c): the question starts on Cancel, so Enter does not end a link by accident.
+    expect(document.activeElement?.textContent).toBe('Cancel');
     [...h.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === 'Cancel')!.click();
     await flush();
     expect(stops).toBe(0);

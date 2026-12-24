@@ -1155,3 +1155,399 @@ describe('round 1 fixes: the guards the mutation pass left without a test (R5a.1
     expect(session.get(DRAFT_KEY) ?? '').toContain('Bravo card');
   });
 });
+
+/** The page holds `s` anywhere: its text, an attribute, or a box's value (a share link is in a box). */
+const pageHas = (s: string) => main().innerHTML.includes(s) || [...main().querySelectorAll('input')].some((i) => i.value.includes(s));
+/** A's repository whose reads of any deck but `keep` are lost while `lost.on` is set, and whose Share may be refused. */
+function losingRepo(id: string, keep: string[], lost: { on: boolean }, share?: () => Promise<string>): DeckRepository {
+  const real = world.repository(id);
+  return Object.assign(Object.create(real), {
+    get: (d: string) => (lost.on && !keep.includes(d) ? Promise.reject(new TypeError('Failed to fetch')) : real.get(d)),
+    share: (d: string) => (share ? share() : real.share(d)),
+  });
+}
+
+describe('round 2 fixes: what a Save or Share hands over is for its own route and person (R5a.2-1)', () => {
+  const answers: [string, (() => Promise<string>) | undefined, string][] = [
+    ['shared', undefined, 'Shared. Anyone with the link'],
+    ['refused', () => Promise.reject(new DeckRefusal('sharing_blocked')), 'A HintWise admin has turned off sharing'],
+    ['lost', () => Promise.reject(new TypeError('Failed to fetch')), 'We could not reach your decks.'],
+  ];
+  for (const [name, share, said] of answers) {
+    it(`${name}: the new deck's read lost, then another deck's editor shows no link, note or answer of it; Try again shows them`, async () => {
+      world.addPerson(A, true);
+      const other = await world.repository(A).create(input({ title: 'Other deck', topic: '', cards: words(6, 'Other'), source: 'typed' }));
+      const lost = { on: true };
+      const repo = losingRepo(A, [other.id], lost, share);
+      pasted(words(6), { title: 'Planets' });
+      start({ decksFor: () => repo });
+      signIn(A);
+      visit('#/edit/new');
+      press('Share');
+      await flush();
+      const planets = decksOf(A).find((d) => d.title === 'Planets')!;
+      expect(location.hash).toBe(`#/edit/${planets.id}`);
+      expect(text()).toContain('We could not open the deck');
+      visit('#/mine');
+      await flush();
+      press('Edit: Other deck');
+      await flush();
+      expect(location.hash).toBe(`#/edit/${other.id}`);
+      expect(main().querySelector<HTMLInputElement>('input[id$="-title"]')!.value).toBe('Other deck');
+      expect(text()).not.toContain('Saved to My decks.');
+      expect(text()).not.toContain(said);
+      expect(main().querySelector('.share-area')!.childElementCount).toBe(0);
+      if (planets.shareCode) expect(pageHas(planets.shareCode)).toBe(false);
+      // Back on the lost deck's route, the hand-over went with the other screen: only what the database holds shows.
+      lost.on = false;
+      visit(`#/edit/${planets.id}`);
+      await flush();
+      expect(text()).not.toContain('Saved to My decks.');
+      if (name !== 'shared') expect(text()).not.toContain(said);
+    });
+
+    it(`${name}: "Try again" on the lost read of the new deck still shows its link or its answer`, async () => {
+      world.addPerson(A, true);
+      const lost = { on: true };
+      pasted(words(6), { title: 'Planets' });
+      start({ decksFor: () => losingRepo(A, [], lost, share) });
+      signIn(A);
+      visit('#/edit/new');
+      press('Share');
+      await flush();
+      expect(text()).toContain('We could not open the deck');
+      press('Try again');
+      await flush();
+      expect(text()).toContain('We could not open the deck');
+      lost.on = false;
+      press('Try again');
+      await flush();
+      const planets = decksOf(A)[0];
+      expect(main().querySelector<HTMLInputElement>('input[id$="-title"]')!.value).toBe('Planets');
+      expect(text()).toContain(said);
+      if (name === 'shared') expect(pageHas(planets.shareCode!)).toBe(true);
+      else expect(text()).toContain('Saved to My decks.');
+    });
+
+    it(`${name}: A's read lost, A signs out and B signs in: B's editor shows nothing of A's`, async () => {
+      world.addPerson(A, true);
+      world.addPerson(B, true);
+      const bDeck = await world.repository(B).create(input({ title: 'Bravo deck', topic: '', cards: words(6, 'Bravo'), source: 'typed' }));
+      const lost = { on: true };
+      const repoA = losingRepo(A, [], lost, share);
+      pasted(words(6), { title: 'Planets' });
+      start({ decksFor: (p) => (p.id === A ? repoA : world.repository(p.id)) });
+      signIn(A);
+      visit('#/edit/new');
+      press('Share');
+      await flush();
+      const planets = decksOf(A)[0];
+      expect(text()).toContain('We could not open the deck');
+      pressSignOut();
+      signIn(B);
+      await flush();
+      visit(`#/edit/${bDeck.id}`);
+      await flush();
+      expect(main().querySelector<HTMLInputElement>('input[id$="-title"]')!.value).toBe('Bravo deck');
+      expect(text()).not.toContain('Saved to My decks.');
+      expect(text()).not.toContain(said);
+      expect(main().querySelector('.share-area')!.childElementCount).toBe(0);
+      if (planets.shareCode) expect(pageHas(planets.shareCode)).toBe(false);
+    });
+  }
+
+  it('a change of person without leaving the route drops it too: a session lost without "Sign out" and found again', async () => {
+    world.addPerson(A, true);
+    const lost = { on: true };
+    pasted(words(6), { title: 'Planets' });
+    start({ decksFor: () => losingRepo(A, [], lost, () => Promise.reject(new DeckRefusal('sharing_blocked'))) });
+    signIn(A);
+    visit('#/edit/new');
+    press('Share');
+    await flush();
+    expect(text()).toContain('We could not open the deck');
+    // The library loses the session and finds it again: the route is the same, the person changed twice.
+    whoNow = null;
+    personCb!(null);
+    lost.on = false;
+    signIn(A);
+    await flush();
+    expect(main().querySelector<HTMLInputElement>('input[id$="-title"]')!.value).toBe('Planets');
+    expect(text()).not.toContain('Saved to My decks.');
+    expect(text()).not.toContain('A HintWise admin has turned off sharing');
+  });
+
+});
+
+describe('round 2 fixes: a hand-over is used once, by the read of its own deck (R5a.2-1)', () => {
+  it('a slow read of another deck, answered after the new deck’s Share, does not take the new deck’s answer', async () => {
+    world.addPerson(A, true);
+    const slow = await world.repository(A).create(input({ title: 'Slow deck', topic: '', cards: words(6, 'Slow'), source: 'typed' }));
+    const real = world.repository(A);
+    const gates = new Map<string, () => void>();
+    const repo: DeckRepository = Object.assign(Object.create(real), {
+      get: (id: string) => new Promise((res) => gates.set(id, () => res(real.get(id)))),
+      share: () => Promise.reject(new DeckRefusal('sharing_blocked')),
+    });
+    pasted(words(6), { title: 'Planets' });
+    start({ decksFor: () => repo });
+    signIn(A);
+    visit(`#/edit/${slow.id}`);
+    await flush();
+    visit('#/edit/new');
+    press('Share');
+    await flush();
+    const planets = decksOf(A).find((d) => d.title === 'Planets')!;
+    expect(location.hash).toBe(`#/edit/${planets.id}`);
+    gates.get(slow.id)!();
+    await flush();
+    gates.get(planets.id)!();
+    await flush();
+    expect(main().querySelector<HTMLInputElement>('input[id$="-title"]')!.value).toBe('Planets');
+    expect(text()).toContain('Saved to My decks.');
+    expect(main().querySelector('.save-outcome')!.textContent).toContain('A HintWise admin has turned off sharing');
+  });
+
+  it('My data’s farewell is for the signed-out page, and is shown there once', async () => {
+    world.addPerson(A, true);
+    let done: (m: string) => void = () => undefined;
+    start({ accountControl: (onDone) => ((done = onDone), Object.assign(document.createElement('details'), { innerHTML: '<summary>Delete my account</summary>' })) });
+    signIn(A);
+    visit('#/data');
+    await flush();
+    done('Sign in again, then open "Delete my account" within 15 minutes.');
+    // My data drawn again while A is still signed in: not for A's page, and not used up.
+    visit('#/data');
+    await flush();
+    expect(text()).not.toContain('within 15 minutes');
+    whoNow = null;
+    personCb!(null);
+    expect(text()).toContain('within 15 minutes');
+    visit('#/data');
+    expect(text()).not.toContain('within 15 minutes');
+  });
+});
+
+describe('round 2 fixes: a saved deck’s Share saves its changes (R5a.2-2, M5a-D4)', () => {
+  it('Share with a change: the deck is updated and shared, Play opens the saved deck with the change', async () => {
+    world.addPerson(A, true);
+    const d = await world.repository(A).create(input({ title: 'Saved planets', topic: '', cards: words(6, 'Planet'), source: 'typed' }));
+    start();
+    signIn(A);
+    visit(`#/edit/${d.id}`);
+    await flush();
+    typeInto(main().querySelectorAll<HTMLInputElement>('.card-text')[0], 'Mercury');
+    expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBe('true');
+    press('Share');
+    await flush();
+    expect(world.decks.get(d.id)!.cards[0].t).toBe('Mercury');
+    expect(text()).toContain('Shared. Anyone with the link');
+    expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBeNull();
+    expect(buttonNamed('More ways to play')!.getAttribute('aria-disabled')).toBeNull();
+    expect(text()).not.toContain('Save your changes to play them.');
+    press('Play');
+    await flush();
+    expect(location.hash).toBe(`#/mine/${d.id}/phone`);
+  });
+
+  const refusals: [string, () => Promise<string>, string][] = [
+    ['refused', () => Promise.reject(new DeckRefusal('sharing_blocked')), 'A HintWise admin has turned off sharing'],
+    ['lost', () => Promise.reject(new TypeError('Failed to fetch')), 'We could not reach your decks.'],
+  ];
+  for (const [name, share, said] of refusals) {
+    it(`a ${name} Share after the update says the changes are saved, and Play plays them`, async () => {
+      world.addPerson(A, true);
+      const d = await world.repository(A).create(input({ title: 'Saved planets', topic: '', cards: words(6, 'Planet'), source: 'typed' }));
+      start({ decksFor: () => losingRepo(A, [d.id], { on: false }, share) });
+      signIn(A);
+      visit(`#/edit/${d.id}`);
+      await flush();
+      typeInto(main().querySelectorAll<HTMLInputElement>('.card-text')[0], 'Mercury');
+      press('Share');
+      await flush();
+      expect(world.decks.get(d.id)!.cards[0].t).toBe('Mercury');
+      const out = main().querySelector('.save-outcome')!;
+      expect(out.textContent).toContain('Your changes are saved.');
+      expect(out.textContent).toContain(said);
+      expect(out.querySelector('[role="status"]')!.textContent).toBe('Your changes are saved.');
+      expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBeNull();
+      press('Play');
+      await flush();
+      expect(location.hash).toBe(`#/mine/${d.id}/phone`);
+    });
+  }
+
+  it('a Share refused before any update (the deck’s own check) keeps Play held and says nothing is saved', async () => {
+    world.addPerson(A, true);
+    const d = await world.repository(A).create(input({ title: 'Saved planets', topic: '', cards: words(6, 'Planet'), source: 'typed' }));
+    const real = world.repository(A);
+    start({ decksFor: () => Object.assign(Object.create(real), { update: () => Promise.reject(new DeckRefusal('sharing_blocked')) }) });
+    signIn(A);
+    visit(`#/edit/${d.id}`);
+    await flush();
+    typeInto(main().querySelectorAll<HTMLInputElement>('.card-text')[0], 'Mercury');
+    press('Share');
+    await flush();
+    expect(text()).toContain('A HintWise admin has turned off sharing');
+    expect(text()).not.toContain('Your changes are saved.');
+    expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('a new deck’s editor opened by a refused Share says "Saved to My decks." once, not also "Your changes are saved."', async () => {
+    world.addPerson(A, true);
+    pasted(words(6), { title: 'Planets' });
+    start({ decksFor: () => losingRepo(A, [], { on: false }, () => Promise.reject(new DeckRefusal('sharing_blocked'))) });
+    signIn(A);
+    visit('#/edit/new');
+    press('Share');
+    await flush();
+    expect(text()).toContain('Saved to My decks.');
+    expect(text()).toContain('A HintWise admin has turned off sharing');
+    expect(text()).not.toContain('Your changes are saved.');
+  });
+});
+
+describe('round 2 fixes: the smaller ones (R5a.2-3 to R5a.2-5)', () => {
+  it('R5a.2-3: "Sign in again" says its sentence before the sign-out, and the signed-out My data shows it once', async () => {
+    world.addPerson(A, true);
+    let done: (m: string) => void = () => undefined;
+    start({ accountControl: (onDone) => ((done = onDone), Object.assign(document.createElement('details'), { innerHTML: '<summary>Delete my account</summary>' })) });
+    signIn(A);
+    visit('#/data');
+    await flush();
+    const sentence = 'Sign in again, then open "Delete my account" within 15 minutes.';
+    done(sentence);
+    // The account control signs out next; the library reports nobody (not the panel's "Sign out").
+    whoNow = null;
+    personCb!(null);
+    await flush();
+    expect(text()).toContain('Sign in to download or delete your saved decks.');
+    expect(text()).toContain(sentence);
+    visit('#/mine');
+    visit('#/data');
+    expect(text()).not.toContain(sentence);
+  });
+
+  it('R5a.2-3: the farewell is not carried to another screen, nor to a person who signs in', async () => {
+    world.addPerson(A, true);
+    let done: (m: string) => void = () => undefined;
+    start({ accountControl: (onDone) => ((done = onDone), Object.assign(document.createElement('details'), { innerHTML: '<summary>Delete my account</summary>' })) });
+    signIn(A);
+    visit('#/data');
+    await flush();
+    done('Sign in again, then open "Delete my account" within 15 minutes.');
+    signIn(B);
+    whoNow = null;
+    personCb!(null);
+    await flush();
+    expect(text()).not.toContain('within 15 minutes');
+    signIn(A);
+    visit('#/data');
+    await flush();
+    done('Sign in again, then open "Delete my account" within 15 minutes.');
+    visit('#/mine');
+    whoNow = null;
+    personCb!(null);
+    visit('#/data');
+    expect(text()).not.toContain('within 15 minutes');
+  });
+
+  it('R5a.2-4: a sign-in on #/make keeps what was typed: the topic, the choices and the paste box', () => {
+    start();
+    visit('#/make');
+    const topicBox = main().querySelector<HTMLInputElement>('.maker-fields input[type="text"]')!;
+    typeInto(topicBox, 'farm animals');
+    const count = main().querySelectorAll<HTMLSelectElement>('.maker-fields select');
+    count[count.length - 1].selectedIndex = 1;
+    count[count.length - 1].dispatchEvent(new Event('change', { bubbles: true }));
+    const paste = main().querySelector<HTMLTextAreaElement>('textarea')!;
+    paste.value = 'cat\ndog\nfox';
+    signIn(A);
+    expect(main().querySelector('.maker-fields input[type="text"]')).toBe(topicBox);
+    expect(topicBox.value).toBe('farm animals');
+    expect(count[count.length - 1].selectedIndex).toBe(1);
+    expect(main().querySelector('textarea')).toBe(paste);
+    expect(paste.value).toBe('cat\ndog\nfox');
+  });
+
+  it('R5a.2-4: a change from a person (a lost session, or another person) still draws #/make again', () => {
+    start();
+    signIn(A);
+    visit('#/make');
+    const topicBox = main().querySelector<HTMLInputElement>('.maker-fields input[type="text"]')!;
+    typeInto(topicBox, 'farm animals');
+    whoNow = null;
+    personCb!(null);
+    const after = main().querySelector<HTMLInputElement>('.maker-fields input[type="text"]')!;
+    expect(after).not.toBe(topicBox);
+    expect(after.value).toBe('');
+  });
+
+  it('R5a.2-4: a round on the draft deck goes on at a sign-in, and a draft of somebody else’s still goes', () => {
+    pasted(words(6), { title: 'Planets' });
+    start();
+    visit('#/draft/phone');
+    const round = main().firstElementChild;
+    signIn(A);
+    expect(main().firstElementChild).toBe(round);
+    visit('#/draft');
+    // The library loses A's session without "Sign out": the draft is still A's. B signs in from nobody.
+    whoNow = null;
+    personCb!(null);
+    expect(text()).toContain('Planets');
+    const deck = main().firstElementChild;
+    signIn(B);
+    // A's draft, and B signed in: the draft goes, and the screen with it.
+    expect(main().firstElementChild).not.toBe(deck);
+    expect(text()).not.toContain('Planets');
+  });
+
+  it('R5a.2-5 (a, b): a saved deck whose only change is a clue, or the topic note, holds Play until it is saved', async () => {
+    world.addPerson(A, true);
+    const d = await world.repository(A).create(input({ title: 'Saved planets', topic: '', cards: words(6, 'Planet'), source: 'typed' }));
+    start();
+    signIn(A);
+    for (const change of [() => typeInto(main().querySelectorAll<HTMLInputElement>('.card-clue')[0], 'Closest to the sun'), () => typeInto(main().querySelector<HTMLInputElement>('input[id$="-topic"]')!, 'The solar system')]) {
+      visit('#/mine');
+      visit(`#/edit/${d.id}`);
+      await flush();
+      expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBeNull();
+      change();
+      expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBe('true');
+      expect(text()).toContain('Save your changes to play them.');
+      press('Save');
+      await flush();
+      expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBeNull();
+    }
+    expect(world.decks.get(d.id)!.cards[0].h).toBe('Closest to the sun');
+    expect(world.decks.get(d.id)!.topic).toBe('The solar system');
+  });
+
+  it('R5a.2-5 (d): main.ts hands "Delete my account" its onDone', () => {
+    const src = fs.readFileSync('src/main.ts', 'utf8').replace(/\s+/g, ' ');
+    expect(src).toMatch(/accountControl: live \? \(onDone\) => deleteAccountControl\(\{ client: getSupabase\(\), onDone \}\)/);
+  });
+
+  it('R5a.2-5 (e): deck_shared is counted once for each share that worked, and never for a refused one', async () => {
+    world.addPerson(A, true);
+    const events: string[] = [];
+    let refuse = false;
+    const real = world.repository(A);
+    pasted(words(6), { title: 'Planets' });
+    start({ track: (name) => void events.push(name), decksFor: () => Object.assign(Object.create(real), { share: (id: string) => (refuse ? Promise.reject(new DeckRefusal('sharing_blocked')) : real.share(id)) }) });
+    signIn(A);
+    visit('#/edit/new');
+    press('Share');
+    await flush();
+    expect(events.filter((e) => e === 'deck_shared')).toHaveLength(1);
+    press('Share');
+    await flush();
+    expect(events.filter((e) => e === 'deck_shared')).toHaveLength(2);
+    refuse = true;
+    press('Share');
+    await flush();
+    expect(text()).toContain('A HintWise admin has turned off sharing');
+    expect(events.filter((e) => e === 'deck_shared')).toHaveLength(2);
+    expect(events.filter((e) => e === 'deck_saved')).toHaveLength(1);
+  });
+});

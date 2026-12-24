@@ -36,8 +36,6 @@ export interface EditorDeps {
   actions?: DeckActions;
   /** The saved deck being edited (`#/edit/<id>`), whose draft is in page memory; none for the tab's unsaved deck. */
   saved?: SavedDeck | null;
-  /** A share code to show at once (the deck was just saved and shared). */
-  shareCode?: string | null;
   /** Press Save or Share as soon as the editor is drawn: the action asked for before signing in (AC-61). */
   resume?: 'save' | 'share' | null;
   clipboard?: ClipboardLike | null;
@@ -262,15 +260,24 @@ export function editorScreen(deps: EditorDeps): Screen {
     };
   };
 
-  function show(o: Outcome, snapshot: Draft): void {
+  /** `first`: the outcome a new deck's editor is opened with, whose save the editor's note has already told. */
+  function show(o: Outcome, snapshot: Draft, first = false): void {
     if (o.kind === 'stale') return;
     if (o.kind === 'cancelled') return void outcome.replaceChildren();
     if (o.kind === 'signIn') return void outcome.replaceChildren(el('p', { class: 'notice', role: 'status' }, MESSAGES.signInToSave), el('p', { class: 'muted small' }, MESSAGES.adultsOnly));
-    if (o.kind === 'failed') return void outcome.replaceChildren(el('p', { role: 'alert' }, REFUSAL_WORDS.failed));
+    // R5a.2-2: a saved deck's Share updates the deck before it shares it, so once the deck came back the changes are
+    // saved, whatever the share answered: Play plays them, and a refusal says they are saved.
+    const keptChanges = !!saved && (o.kind === 'shared' || ((o.kind === 'refused' || o.kind === 'failed') && !!o.deck));
+    if (keptChanges) {
+      baseline = deckKey(snapshot);
+      update();
+    }
+    const savedLine: Node[] = keptChanges && !first ? [el('p', { role: 'status' }, MESSAGES.savedChanges)] : [];
+    if (o.kind === 'failed') return void outcome.replaceChildren(...savedLine, el('p', { role: 'alert' }, REFUSAL_WORDS.failed));
     if (o.kind === 'refused') {
       const n = refusalNode(o.refusal, fieldOf(snapshot));
       n.setAttribute('role', 'alert');
-      return void outcome.replaceChildren(n);
+      return void outcome.replaceChildren(...savedLine, n);
     }
     if (o.kind === 'saved') {
       if (saved && !o.created) {
@@ -380,8 +387,8 @@ export function editorScreen(deps: EditorDeps): Screen {
   // box's own listener reads it.
   node.addEventListener('input', scrubInput, true);
   drawCards();
-  drawShare(deps.shareCode ?? deps.saved?.shareCode ?? null);
-  if (deps.firstOutcome) show(deps.firstOutcome, ed.draft);
+  drawShare(deps.saved?.shareCode ?? null);
+  if (deps.firstOutcome) show(deps.firstOutcome, ed.draft, true);
   return {
     node,
     mounted() {

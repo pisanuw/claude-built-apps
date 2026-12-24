@@ -285,3 +285,56 @@ test('R5a.1-3 (M5a-D2): the editor of a deck hidden with its code says it is hid
   const [{ r }] = await w.rest.su<{ r: { status: string } }>(`select app_share_a_deck.shared_deck('abcdefghjkmn') as r`);
   expect(r.status).toBe('hidden');
 });
+
+test('R5a.2-1: a Share whose next read is lost hands nothing to another deck’s editor; Try again there shows the link', async ({ page }) => {
+  test.setTimeout(60_000);
+  const a = await w.add(person('Hal'), true);
+  const other = await w.deck(a, 'Other deck', words(6, 'Other'));
+  let losing = true;
+  // The connection drops after share_deck: every read of one deck fails, past postgrest-js's three retries.
+  await page.route(/\/rest\/v1\/decks\?.*id=eq\./, (route) => (losing && route.request().method() === 'GET' && !route.request().url().includes(other) ? route.abort('internetdisconnected') : route.fallback()));
+  await page.goto('/#/');
+  await signInByStorage(page, a);
+  await setDraft(page, { title: 'Planets', cards: words(6, 'Planet') });
+  await hash(page, '#/edit/new');
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(page.getByText('We could not open the deck')).toBeVisible({ timeout: 20_000 });
+  const [planets] = (await decksOf(a.id)).filter((d) => d.title === 'Planets');
+  expect(planets.share_code).toMatch(/^[23456789a-z]{12}$/);
+  await hash(page, '#/mine');
+  await page.getByRole('button', { name: 'Edit: Other deck' }).click();
+  await expect(page.getByRole('textbox', { name: 'Title' })).toHaveValue('Other deck');
+  await expect(page.locator('.share-link')).toHaveCount(0);
+  await expect(page.getByText('Shared. Anyone with the link', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('Saved to My decks.')).toHaveCount(0);
+  expect(await page.locator('main').innerHTML()).not.toContain(planets.share_code!);
+  // The same loss, and "Try again" once the connection is back: the new deck's editor, with its link.
+  await hash(page, '#/make');
+  await setDraft(page, { title: 'Moons', cards: words(6, 'Moon') });
+  await hash(page, '#/edit/new');
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(page.getByText('We could not open the deck')).toBeVisible({ timeout: 20_000 });
+  losing = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('textbox', { name: 'Title' })).toHaveValue('Moons');
+  const [moons] = (await decksOf(a.id)).filter((d) => d.title === 'Moons');
+  await expect(page.locator('.share-link')).toHaveValue(new RegExp(`#/d/${moons.share_code}$`));
+});
+
+test('R5a.2-2 (M5a-D4): Share in a saved deck’s editor saves the change, and Play plays it at once', async ({ page }) => {
+  const a = await w.add(person('Ida'), true);
+  const id = await w.deck(a, 'Saved planets', words(6, 'Planet'));
+  await page.goto('/#/');
+  await signInByStorage(page, a);
+  await hash(page, `#/edit/${id}`);
+  await page.getByRole('textbox', { name: 'Card 1', exact: true }).fill('Mercury');
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toHaveAttribute('aria-disabled', 'true');
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(page.getByText('Shared. Anyone with the link', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByText('Save your changes to play them.')).toBeHidden();
+  expect((await decksOf(a.id))[0].cards[0].t).toBe('Mercury');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`#/mine/${id}/phone$`));
+  await expect(page.getByRole('button', { name: 'Start round' })).toBeVisible();
+});

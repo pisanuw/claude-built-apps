@@ -129,6 +129,20 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   /** The sign-in library has said who is signed in (or nobody) at least once (R5a.1-6). */
   let personKnown = false;
   const personListeners = new Set<() => void>();
+  /**
+   * What one screen hands to the next (R5a.2-1): the editor's note ("Saved", what the paste left out), a refused or
+   * lost Share of a deck just saved (R5a.1-1), My data's farewell (R5a.1-5). It is for one route and one person only:
+   * a draw of any other route drops it, and so does a change to any other person. A deck's share link is not handed
+   * over: its editor reads it with the deck.
+   */
+  let handOver: HandOver | null = null;
+  /** The hand-over for `hash` and the person signed in now, used up; null if there is none for them. */
+  const take = (hash: string): HandOver | null => {
+    const h = handOver;
+    if (!h || h.hash !== hash || h.person !== (person?.id ?? null)) return null;
+    handOver = null;
+    return h;
+  };
   // "Sign out" in the sign-in panel: the only sign-out that drops the draft (AC-62). A session the library loses (a
   // refresh that fails at load) also reports nobody, and keeps it.
   let signOutPressed = false;
@@ -148,11 +162,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       // AC-62: the draft (with its pending Save) goes when "Sign out" is pressed, or when somebody other than its maker
       // signs in; a draft made while signed out becomes the next person's (AC-61).
       const by = drafts.owner();
-      if ((now === null && signOutPressed) || (now !== null && by !== null && by !== now)) drafts.clear();
+      const dropped = (now === null && signOutPressed) || (now !== null && by !== null && by !== now);
+      if (dropped) drafts.clear();
       else if (now !== null && by === null && drafts.get()) drafts.setOwner(now);
       if (now === null) signOutPressed = false;
+      // R5a.2-1: what was handed over for somebody else is not shown to this person.
+      if (handOver && handOver.person !== now) handOver = null;
       for (const fn of [...personListeners]) fn();
-      personChanged();
+      personChanged(was, dropped);
     } else if (first && drawn && personOnly(current)) draw(false);
     if (!p || p.id === touched) return;
     touched = p.id;
@@ -173,14 +190,6 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     return keys;
   };
   const maker: MakerCalls = deps.maker ?? llmCalls({ storage: keyStore() });
-  /** A note for the editor's next draw (what the paste left out, what the maker wrote, "Saved"). */
-  let editorNote: string | null = null;
-  /** A share code for the editor's next draw: the deck was just saved and shared. */
-  let editorShare: string | null = null;
-  /** The farewell after "Delete my account" on My data, for its next draw (R5a.1-5). */
-  let dataNote: string | null = null;
-  /** A refused or lost Share of a deck just saved, for its editor's first draw (R5a.1-1). */
-  let editorOutcome: Outcome | null = null;
   const track = deps.track ?? pageTrack(win);
   const saver = makeSaver({ person: () => person?.id ?? null, repo: () => decks, track });
   const focusSignIn = () => root.querySelector<HTMLElement>('#signin button')?.focus();
@@ -204,9 +213,12 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       const kept = o.kind === 'saved' || o.kind === 'shared' ? o.deck : o.kind === 'refused' || o.kind === 'failed' ? o.deck : undefined;
       if (!savedId && kept) {
         drafts.clear();
-        editorNote = o.kind === 'saved' || o.kind === 'refused' || o.kind === 'failed' ? MESSAGES.saved : null;
-        editorShare = o.kind === 'shared' ? o.code : null;
-        editorOutcome = o.kind === 'refused' || o.kind === 'failed' ? o : null;
+        handOver = {
+          hash: `#/edit/${kept.id}`,
+          person: person?.id ?? null,
+          note: o.kind === 'shared' ? null : MESSAGES.saved,
+          outcome: o.kind === 'refused' || o.kind === 'failed' ? o : null,
+        };
         go(`#/edit/${kept.id}`);
       }
       return o;
@@ -298,12 +310,17 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     return r.name === 'mine' || r.name === 'data' || (r.name === 'edit' && r.id !== 'new') || ((r.name === 'deck' || r.name === 'mode') && r.deck.kind === 'mine');
   }
 
-  /** A change of person draws the screen again from nothing, so nothing of the last person stays in it (AC-62). */
-  function personChanged(): void {
+  /**
+   * A change of person draws the screen again from nothing, so nothing of the last person stays in it (AC-62). A first
+   * sign-in that dropped nothing leaves the screens that hold nothing of a person as they are (R5a.2-4): `#/make`
+   * updates itself, and a draft deck's round goes on.
+   */
+  function personChanged(was: string | null, dropped: boolean): void {
     if (!drawn) return;
     if ((current.name === 'deck' || current.name === 'mode') && current.deck.kind === 'starter') return;
     // A Save asked for before signing in: back to the editor, which presses it again (AC-61).
     if (person && drafts.pending() && win.location.hash !== '#/edit/new') return go('#/edit/new');
+    if (was === null && !dropped && (current.name === 'make' || ((current.name === 'deck' || current.name === 'mode') && current.deck.kind === 'draft'))) return;
     draw(false);
   }
 
@@ -319,6 +336,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       win.history.replaceState(win.history.state, '', url.toString());
     }
     current = builtRoute(parseRoute(win.location.hash));
+    const here = win.location.hash;
+    // R5a.2-1: a hand-over is for its own route only; any other screen drops it.
+    if (handOver && handOver.hash !== here) handOver = null;
     let node: HTMLElement;
     const loaded = (text: string, load: () => Promise<Screen | HTMLElement>) => {
       screen = loadingScreen(text, load, () => draw());
@@ -353,7 +373,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
           return () => personListeners.delete(fn);
         },
         signIn: focusSignIn,
-        note: (text) => (editorNote = text),
+        note: (text) => void (handOver = text ? { hash: '#/edit/new', person: person?.id ?? null, note: text } : null),
         setTimeout: deps.setTimeout ?? ((fn: () => void, ms: number) => win.setTimeout(fn, ms)),
         clearTimeout: deps.clearTimeout ?? ((h: unknown) => win.clearTimeout(h as number)),
         now: deps.date,
@@ -364,16 +384,17 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       node = screen.node;
     } else if (r.name === 'data') {
       const control = deps.accountControl;
+      // The farewell is for the signed-out page (R5a.1-5). "Sign in again" says it before its sign-out, so it waits for
+      // the sign-out's draw (R5a.2-3); after a deletion the sign-out has come first, so it is drawn at once.
       const onDone = (message: string) => {
-        dataNote = message;
-        if (current.name === 'data') draw(false);
+        if (current.name !== 'data') return;
+        handOver = { hash: here, person: null, note: message };
+        if (!person) draw(false);
       };
-      screen = dataScreen({ doc, repo: decks, signIn: focusSignIn, download: deps.download ?? ((name, text) => downloadText(win, name, text)), accountControl: control ? () => control(onDone) : null, note: dataNote });
-      dataNote = null;
+      screen = dataScreen({ doc, repo: decks, signIn: focusSignIn, download: deps.download ?? ((name, text) => downloadText(win, name, text)), accountControl: control ? () => control(onDone) : null, note: take(here)?.note ?? null });
       node = screen.node;
     } else if (r.name === 'edit' && r.id === 'new') {
-      screen = editorScreen({ doc, go, drafts, note: editorNote, actions: deps.deckActions ?? editorActions(null), resume: person ? drafts.pending() : null, clipboard: clipboard() });
-      editorNote = null;
+      screen = editorScreen({ doc, go, drafts, note: take(here)?.note ?? null, actions: deps.deckActions ?? editorActions(null), resume: person ? drafts.pending() : null, clipboard: clipboard() });
       node = screen.node;
     } else if (r.name === 'edit') {
       const id = r.id;
@@ -385,11 +406,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
               const page = pageStorage();
               const store = new DraftStore(() => page);
               store.set({ title: d.title, topic: d.topic, cards: d.cards, source: d.source });
-              const s = editorScreen({ doc, go, drafts: store, note: editorNote, actions: deps.deckActions ?? editorActions(id), saved: d, shareCode: editorShare, firstOutcome: editorOutcome, clipboard: clipboard() });
-              editorNote = null;
-              editorShare = null;
-              editorOutcome = null;
-              return s;
+              // Used up only by a load that worked, so "Try again" after a lost read still shows it (R5a.2-1).
+              const h = take(here);
+              return editorScreen({ doc, go, drafts: store, note: h?.note ?? null, actions: deps.deckActions ?? editorActions(id), saved: d, firstOutcome: h?.outcome ?? null, clipboard: clipboard() });
             }, notMine),
           );
     } else if ((r.name === 'deck' || r.name === 'mode') && r.deck.kind === 'mine') {
@@ -428,6 +447,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       win.removeEventListener('hashchange', onHash);
     },
   };
+}
+
+/** What one screen hands to the next draw of one route, for one person (R5a.2-1). */
+interface HandOver {
+  hash: string;
+  person: string | null;
+  note?: string | null;
+  outcome?: Outcome | null;
 }
 
 /** A storage that lives in this page only (a saved deck's edits in its editor). */
