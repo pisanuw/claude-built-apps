@@ -89,6 +89,8 @@ export interface ExpandResult {
   truncated: boolean;
   /** Firings lost to a DST spring-forward gap in the schedule zone. */
   skippedInDstGap: number;
+  /** Firings moved to the end of a spring-forward gap (`dstGap: 'advance'`). */
+  movedInDstGap: number;
 }
 
 export function pad2(n: number): string {

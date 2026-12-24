@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   CronParseError,
   extractGithubActionsCrons,
+  extractGithubActionsSchedules,
   matchesDay,
   matchesWall,
   parseCron,
+  shortestGapMinutes,
 } from '../src/core/cron.js';
 
 describe('parseCron', () => {
@@ -121,5 +123,66 @@ describe('extractGithubActionsCrons', () => {
   it('returns [] when no cron keys are present', () => {
     expect(extractGithubActionsCrons('15 4 * * 1-5')).toEqual([]);
     expect(extractGithubActionsCrons('on: push')).toEqual([]);
+  });
+});
+
+describe('extractGithubActionsSchedules', () => {
+  it('reads the timezone key of each entry, after or before its cron', () => {
+    const yaml = [
+      'on:',
+      '  schedule:',
+      "    - cron: '30 5 * * 1-5'",
+      '      timezone: "America/New_York"   # New York office',
+      '    - cron: "0 12 * * 0"',
+      '    - timezone: Europe/Berlin',
+      "      cron: '15 8 * * *'",
+      '  workflow_dispatch:',
+    ].join('\n');
+    expect(extractGithubActionsSchedules(yaml)).toEqual([
+      { cron: '30 5 * * 1-5', timezone: 'America/New_York' },
+      { cron: '0 12 * * 0', timezone: null },
+      { cron: '15 8 * * *', timezone: 'Europe/Berlin' },
+    ]);
+  });
+
+  it('reads one-line flow items and a bare mapping', () => {
+    expect(
+      extractGithubActionsSchedules("on:\n  schedule:\n    - {cron: '0 6 * * *', timezone: 'Asia/Tokyo'}\n    - { cron: \"0 18 * * *\" }"),
+    ).toEqual([
+      { cron: '0 6 * * *', timezone: 'Asia/Tokyo' },
+      { cron: '0 18 * * *', timezone: null },
+    ]);
+    expect(extractGithubActionsSchedules("cron: '0 9 * * 1'\ntimezone: Australia/Sydney")).toEqual([
+      { cron: '0 9 * * 1', timezone: 'Australia/Sydney' },
+    ]);
+  });
+
+  it('does not lend a timezone to the next entry', () => {
+    const yaml = "- cron: '0 1 * * *'\n  timezone: Europe/Paris\n- cron: '0 2 * * *'";
+    expect(extractGithubActionsSchedules(yaml)[1]).toEqual({ cron: '0 2 * * *', timezone: null });
+  });
+
+  it('ignores comments and items with no cron', () => {
+    expect(extractGithubActionsSchedules("# - cron: '0 0 * * *'\n- timezone: UTC")).toEqual([]);
+  });
+});
+
+describe('shortestGapMinutes', () => {
+  const gap = (expr: string): number | null => shortestGapMinutes(parseCron(expr));
+
+  it('measures the gap inside an hour and across hours', () => {
+    expect(gap('* * * * *')).toBe(1);
+    expect(gap('*/5 * * * *')).toBe(5);
+    expect(gap('*/3 * * * *')).toBe(3);
+    expect(gap('0-4 * * * *')).toBe(1);
+    expect(gap('58,1 * * * *')).toBe(3); // 00:58 then 01:01
+    expect(gap('0 */2 * * *')).toBe(120);
+  });
+
+  it('counts the gap across midnight only when consecutive days both fire', () => {
+    expect(gap('1,58 0,23 * * *')).toBe(3); // 23:58 then 00:01 the next day
+    expect(gap('1,58 0,23 * * 1')).toBe(57); // Mondays only: no next-day run
+    expect(gap('0 12 * * *')).toBe(1440);
+    expect(gap('0 12 1 1 *')).toBeNull(); // once a year
   });
 });

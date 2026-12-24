@@ -122,3 +122,43 @@ describe('expandSchedule with RRULE', () => {
     expect(r.days.find((d) => d.date === '2026-09-07')?.times).toEqual(['09:00']);
   });
 });
+
+describe('expandSchedule in a DST spring-forward gap', () => {
+  // New York springs forward on Sunday 2027-03-14: 2:00 jumps to 3:00 EDT (07:00Z).
+  const JAN_2027 = Date.UTC(2027, 0, 1, 5); // 00:00 in New York
+  const opts = { scheduleZone: 'America/New_York', displayZone: 'America/New_York', horizonDays: 365, startMs: JAN_2027 };
+
+  it('skips the firing by default, as system cron does', () => {
+    const r = expandSchedule(parseCron('30 2 * * *'), opts);
+    expect(r.totalFirings).toBe(364);
+    expect(r.skippedInDstGap).toBe(1);
+    expect(r.movedInDstGap).toBe(0);
+    expect(r.days.find((d) => d.date === '2027-03-14')?.count).toBe(0);
+  });
+
+  it("moves it to the next valid time with dstGap 'advance', as GitHub Actions does", () => {
+    const r = expandSchedule(parseCron('30 2 * * *'), { ...opts, dstGap: 'advance' });
+    expect(r.totalFirings).toBe(365);
+    expect(r.skippedInDstGap).toBe(0);
+    expect(r.movedInDstGap).toBe(1);
+    expect(r.days.find((d) => d.date === '2027-03-14')?.times).toEqual(['03:00']);
+  });
+
+  it('counts a moved firing and the one already at the gap end once', () => {
+    const skip = expandSchedule(parseCron('*/30 * * * *'), { ...opts, horizonDays: 90 });
+    const advance = expandSchedule(parseCron('*/30 * * * *'), { ...opts, horizonDays: 90, dstGap: 'advance' });
+    // 2:00 and 2:30 do not exist; both move to 3:00, which already fires.
+    expect(skip.days.find((d) => d.date === '2027-03-14')?.count).toBe(46);
+    expect(advance.days.find((d) => d.date === '2027-03-14')?.count).toBe(46);
+    expect(advance.movedInDstGap).toBe(2);
+    expect(advance.totalFirings).toBe(skip.totalFirings);
+    const times = advance.days.find((d) => d.date === '2027-03-14')?.times ?? [];
+    expect(new Set(times).size).toBe(times.length);
+  });
+
+  it('moves RRULE firings the same way', () => {
+    const r = expandSchedule(parseRRule('FREQ=DAILY;BYHOUR=2;BYMINUTE=15'), { ...opts, horizonDays: 90, dstGap: 'advance' });
+    expect(r.movedInDstGap).toBe(1);
+    expect(r.days.find((d) => d.date === '2027-03-14')?.times).toEqual(['03:00']);
+  });
+});

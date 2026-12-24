@@ -5,7 +5,8 @@ import { weekdayOf } from './types.js';
  * A five-field cron parser (minute hour day-of-month month day-of-week)
  * with the extensions people actually paste: lists, ranges, steps, month
  * and weekday names, @shortcuts, 7-as-Sunday, and wrap-around ranges like
- * FRI-MON. GitHub Actions `schedule:` uses exactly this syntax.
+ * FRI-MON. GitHub Actions `schedule:` uses the same five fields, without
+ * the @shortcuts (interpret.ts warns about those).
  */
 
 export class CronParseError extends Error {}
@@ -178,16 +179,111 @@ export function matchesWall(s: CronSchedule, w: WallTime): boolean {
 }
 
 /**
- * Pull cron expressions out of a pasted GitHub Actions `on.schedule` YAML
- * snippet. Returns the expressions in order, or [] if none are present.
+ * The shortest gap, in minutes, between two consecutive firings of the
+ * schedule (time-zone changes aside), or null when it fires at most once.
+ * Used to warn that GitHub Actions runs schedules at most every 5 minutes.
  */
-export function extractGithubActionsCrons(text: string): string[] {
-  const out: string[] = [];
-  const re = /-?\s*cron\s*:\s*(?:"([^"]+)"|'([^']+)'|([^\n#]+))/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const expr = (m[1] ?? m[2] ?? m[3] ?? '').trim();
-    if (expr.length > 0) out.push(expr);
+export function shortestGapMinutes(s: CronSchedule): number | null {
+  const times: number[] = [];
+  for (const h of s.hour.values) for (const m of s.minute.values) times.push(h * 60 + m);
+  times.sort((a, b) => a - b);
+  let best: number | null = null;
+  for (let i = 1; i < times.length; i++) {
+    const gap = times[i] - times[i - 1];
+    if (best === null || gap < best) best = gap;
   }
+  // Across midnight: only when two consecutive calendar days both fire.
+  const wrap = 1440 - times[times.length - 1] + times[0];
+  if (best === null || wrap < best) {
+    const day0 = Date.UTC(2024, 0, 1);
+    for (let i = 0; i < 2 * 366; i++) {
+      const a = new Date(day0 + i * 86_400_000);
+      const b = new Date(day0 + (i + 1) * 86_400_000);
+      if (
+        matchesDay(s, a.getUTCFullYear(), a.getUTCMonth() + 1, a.getUTCDate()) &&
+        matchesDay(s, b.getUTCFullYear(), b.getUTCMonth() + 1, b.getUTCDate())
+      ) {
+        best = wrap;
+        break;
+      }
+    }
+  }
+  return best;
+}
+
+/** One entry of a GitHub Actions `on.schedule` list. */
+export interface GithubSchedule {
+  cron: string;
+  /** The entry's `timezone:` value (an IANA name), or null when it has none. */
+  timezone: string | null;
+}
+
+const GH_KEY_RE = /\b(cron|timezone)\s*:\s*(?:"([^"]*)"|'([^']*)'|([^\n#]*))/g;
+const GH_FLOW_KEY_RE = /\b(cron|timezone)\s*:\s*(?:"([^"]*)"|'([^']*)'|([^,}\n#]*))/g;
+
+function readGithubKeys(fragment: string, re: RegExp, into: { cron: string | null; timezone: string | null }): void {
+  re.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(fragment)) !== null) {
+    const value = (m[2] ?? m[3] ?? m[4] ?? '').trim();
+    if (value.length === 0) continue;
+    if (m[1] === 'cron') into.cron = value;
+    else into.timezone = value;
+  }
+}
+
+/**
+ * Pull the entries out of a pasted GitHub Actions `on.schedule` YAML
+ * snippet: each `- cron:` item with the `timezone:` key of the same item
+ * (GitHub's docs, "schedule": an optional IANA time zone per entry, UTC
+ * without one). Block style and one-line `{cron: ..., timezone: ...}`
+ * items both work. Returns the entries in order, or [] if there are none.
+ */
+export function extractGithubActionsSchedules(text: string): GithubSchedule[] {
+  const out: GithubSchedule[] = [];
+  let item: { indent: number; cron: string | null; timezone: string | null } | null = null;
+  const flush = (): void => {
+    if (item !== null && item.cron !== null) out.push({ cron: item.cron, timezone: item.timezone });
+    item = null;
+  };
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim().length === 0 || /^\s*#/.test(line)) continue;
+    const indent = line.length - line.trimStart().length;
+    const flows = line.match(/\{[^{}]*\}/g)?.filter((f) => /\bcron\s*:/.test(f)) ?? [];
+    if (flows.length > 0) {
+      // One-line items such as `- {cron: '0 5 * * *', timezone: 'Europe/Paris'}`.
+      flush();
+      for (const flow of flows) {
+        const entry = { indent, cron: null as string | null, timezone: null as string | null };
+        readGithubKeys(flow, GH_FLOW_KEY_RE, entry);
+        item = entry;
+        flush();
+      }
+      continue;
+    }
+    const dash = /^(\s*)-\s*(.*)$/.exec(line);
+    if (dash !== null) {
+      flush();
+      item = { indent: dash[1].length, cron: null, timezone: null };
+      readGithubKeys(dash[2], GH_KEY_RE, item);
+      continue;
+    }
+    if (item !== null && indent > item.indent) {
+      readGithubKeys(line, GH_KEY_RE, item);
+      continue;
+    }
+    flush();
+    if (/\b(cron|timezone)\s*:/.test(line)) {
+      // A bare mapping with no list dash: siblings at the same indent belong to it.
+      item = { indent: indent - 1, cron: null, timezone: null };
+      readGithubKeys(line, GH_KEY_RE, item);
+    }
+  }
+  flush();
   return out;
+}
+
+/** The cron expressions of a GitHub Actions snippet, in order (see above). */
+export function extractGithubActionsCrons(text: string): string[] {
+  return extractGithubActionsSchedules(text).map((s) => s.cron);
 }
