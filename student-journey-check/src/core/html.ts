@@ -1,4 +1,5 @@
 import { parse, type HTMLElement } from 'node-html-parser';
+import { cutPage, removeAll } from './limits';
 
 /**
  * Reading a page the way a student would see it, from its HTML alone. These
@@ -8,17 +9,20 @@ export interface Doc {
   root: HTMLElement;
   /** Visible text with whitespace collapsed (scripts and styles removed). */
   text: string;
+  /** The HTML that was read: the page, or its first part when it was past a limit (limits.ts). */
   html: string;
+  cut: boolean;
 }
 
-export function readPage(html: string): Doc {
+export function readPage(page: string): Doc {
+  const { html, cut } = cutPage(page);
   const root = parse(html, { comment: false });
   const textRoot = parse(html, { comment: false });
-  for (const el of textRoot.querySelectorAll('head, script, style, noscript, template, svg')) el.remove();
+  removeAll(textRoot, 'head, script, style, noscript, template, svg');
   // structuredText puts a line break between block elements, so "Academy" in
   // the title and "Warning:" in the body do not run together.
   const text = decodeEntities(textRoot.structuredText).replace(/\s+/g, ' ').trim();
-  return { root, text, html };
+  return { root, text, html, cut };
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', hellip: '…', ndash: '–', mdash: '—', euro: '€', pound: '£', yen: '¥' };
@@ -257,12 +261,14 @@ export function enrolmentState(doc: Doc): 'enrolled' | 'not-enrolled' | 'unknown
   return 'unknown';
 }
 
-/** Text of the page with struck-through (old) prices removed, and the old prices on their own. */
+/**
+ * Text of the page with struck-through (old) prices removed, and the old prices
+ * on their own. It parses doc.html, so the page limits hold here too.
+ */
 export function priceText(doc: Doc): { current: string; old: string } {
   const copy = parse(doc.html, { comment: false });
-  for (const el of copy.querySelectorAll('head, script, style, noscript, template, svg')) el.remove();
-  const struck = copy.querySelectorAll('del, s, strike, .tutor-course-price-regular, .regular-price');
+  removeAll(copy, 'head, script, style, noscript, template, svg');
+  const struck = removeAll(copy, 'del, s, strike, .tutor-course-price-regular, .regular-price');
   const old = struck.map((el) => decodeEntities(el.textContent)).join(' ');
-  for (const el of struck) el.remove();
   return { current: decodeEntities(copy.structuredText).replace(/\s+/g, ' '), old: old.replace(/\s+/g, ' ') };
 }

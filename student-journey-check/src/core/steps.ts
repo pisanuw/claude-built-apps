@@ -52,6 +52,17 @@ interface Ctx {
   session: Session;
   transport: Transport;
   state: JourneyState;
+  /** Set when a page of this step was past a limit, so only its first part was read. */
+  cut?: boolean;
+}
+
+export const PARTIAL_NOTE =
+  'Only the first part of the page was checked, because it is very large or deeply nested. Something in the rest of it, such as a button, a video or a price, would be missed.';
+
+function read(ctx: Ctx, page: Page): Doc {
+  const doc = readPage(page.html);
+  if (doc.cut) ctx.cut = true;
+  return doc;
 }
 
 /** Problems every logged-in page can have. Returns null when the page is fine so far. */
@@ -112,7 +123,7 @@ function loginWall(page: Page, doc: Doc, ctx: Ctx): boolean {
 
 async function home(ctx: Ctx): Promise<Draft> {
   const page = await ctx.session.get(ctx.site + '/');
-  const doc = readPage(page.html);
+  const doc = read(ctx, page);
   const problem = commonProblems(page, doc, 'home page');
   if (problem) return problem;
   const captcha = findCaptcha(doc);
@@ -146,7 +157,7 @@ async function login(ctx: Ctx): Promise<Draft> {
   const loginUrl = resolveOnSite(ctx.site, ctx.config.loginPath || DEFAULT_LOGIN_PATH);
   if (!ctx.config.password) return result('skip', 'No password was given, so the login was not tried.');
   const page = await ctx.session.get(loginUrl);
-  const doc = readPage(page.html);
+  const doc = read(ctx, page);
   const problem = commonProblems(page, doc, 'login page');
   if (problem) {
     if (page.status === 404 || looksNotFound(doc)) {
@@ -182,7 +193,7 @@ async function login(ctx: Ctx): Promise<Draft> {
   if (!('redirect_to' in fields)) fields.redirect_to = dashboard;
   if (!('testcookie' in fields) && /wp-login\.php/.test(form.action)) fields.testcookie = '1';
   const after = await ctx.session.post(form.action, fields, page.url);
-  const afterDoc = readPage(after.html);
+  const afterDoc = read(ctx, after);
   const loggedIn = ctx.session.hasCookie('wordpress_logged_in_');
   if (loggedIn) {
     ctx.state.loggedIn = true;
@@ -224,7 +235,7 @@ async function login(ctx: Ctx): Promise<Draft> {
 async function dashboard(ctx: Ctx): Promise<Draft> {
   const url = resolveOnSite(ctx.site, ctx.config.dashboardPath || DEFAULT_DASHBOARD_PATH);
   const page = await ctx.session.get(url);
-  const doc = readPage(page.html);
+  const doc = read(ctx, page);
   const problem = commonProblems(page, doc, 'student dashboard');
   if (problem) return problem;
   if (loginWall(page, doc, ctx)) {
@@ -264,7 +275,7 @@ async function dashboard(ctx: Ctx): Promise<Draft> {
 async function course(ctx: Ctx): Promise<Draft> {
   if (!ctx.config.coursePath.trim()) return result('skip', 'No course page was given.');
   const page = await ctx.session.get(resolveOnSite(ctx.site, ctx.config.coursePath));
-  const doc = readPage(page.html);
+  const doc = read(ctx, page);
   const problem = commonProblems(page, doc, 'course page');
   if (problem) return problem;
   const lessons = findLessonLinks(doc, page.url);
@@ -299,7 +310,7 @@ async function lesson(ctx: Ctx): Promise<Draft> {
     });
   }
   const page = await ctx.session.get(target);
-  const doc = readPage(page.html);
+  const doc = read(ctx, page);
   const problem = commonProblems(page, doc, 'lesson');
   if (problem) return problem;
   const at = { url: page.url, httpStatus: page.status };
@@ -340,7 +351,7 @@ async function lesson(ctx: Ctx): Promise<Draft> {
 async function quiz(ctx: Ctx): Promise<Draft> {
   if (!ctx.config.quizPath?.trim()) return result('skip', 'No quiz address was given.');
   const page = await ctx.session.get(resolveOnSite(ctx.site, ctx.config.quizPath));
-  const doc = readPage(page.html);
+  const doc = read(ctx, page);
   const problem = commonProblems(page, doc, 'quiz page');
   if (problem) return problem;
   const at = { url: page.url, httpStatus: page.status };
@@ -359,7 +370,7 @@ async function quiz(ctx: Ctx): Promise<Draft> {
 async function certificate(ctx: Ctx): Promise<Draft> {
   if (!ctx.config.certificatePath?.trim()) return result('skip', 'No certificate address was given.');
   const page = await ctx.session.get(resolveOnSite(ctx.site, ctx.config.certificatePath));
-  const doc = readPage(page.html);
+  const doc = read(ctx, page);
   const nonce = findNonceError(doc);
   if (nonce) {
     return result('fail', 'The certificate page shows a security error (“Nonce not matched”) instead of the certificate.', {
@@ -386,7 +397,7 @@ async function price(ctx: Ctx): Promise<Draft> {
   // A logged-out visitor sees the price a new customer sees.
   const visitor = new Session(ctx.transport, ctx.site);
   const page = await visitor.get(resolveOnSite(ctx.site, path));
-  const doc = readPage(page.html);
+  const doc = read(ctx, page);
   const problem = commonProblems(page, doc, ctx.config.pricePath ? 'checkout page' : 'course page');
   if (problem) return problem;
   const { current, old } = priceText(doc);
@@ -447,7 +458,9 @@ export async function runStep(step: StepId, config: JourneyConfig, state: Journe
       draft = result('skip', 'Not checked, because the test student is not logged in.');
     } else {
       const session = new Session(transport, site, next.cookies);
-      draft = await RUNNERS[step]({ config, site, session, transport, state: next });
+      const ctx: Ctx = { config, site, session, transport, state: next };
+      draft = await RUNNERS[step](ctx);
+      if (ctx.cut) draft.detail = [draft.detail, PARTIAL_NOTE].filter(Boolean).join(' ');
       next.cookies = session.cookies;
     }
   } catch (e) {
