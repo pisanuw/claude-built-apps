@@ -205,6 +205,8 @@ export const MESSAGES = {
   makeCopy: 'Make my own copy',
   copySignIn: 'Sign in to make your own copy. You come back to this deck when you are signed in.',
   copying: 'Making your copy...',
+  copyNotMade: 'The copy of the shared deck you asked for was not made: your own deck was saved first.',
+  openSharedDeck: 'Open the shared deck to make your copy',
   copyHidden: 'This deck is under review and cannot be copied right now.',
   copyMade: 'Your copy is in My decks. Change it as you like: the shared deck stays as it is.',
   reportDeck: 'Report this deck',
@@ -231,7 +233,7 @@ export const MESSAGES = {
   adminNoReports: 'No reported decks',
   adminNoPeople: 'Nobody has signed in yet',
   adminTerms: 'Blocked terms',
-  adminTermsHelp: 'A term added here is checked by the database from now on: every shared deck that holds it is hidden at once, and a deck with it cannot be shared or edited to hold it. The page’s own list does not change.',
+  adminTermsHelp: 'A term added here is checked by the database from now on: every shared deck that holds it is hidden at once, a deck with it cannot be shared, and a shared deck cannot be edited to hold it. The page’s own list does not change.',
   adminTermLabel: 'Term',
   adminCategoryLabel: 'Category',
   adminAddTerm: 'Add term',
@@ -253,6 +255,8 @@ export const MESSAGES = {
   adminNotFound: 'That deck or person is no longer there. The list is read again.',
   adminStillShared: (n: number) => `Still sharing ${n === 1 ? '1 deck' : `${n} decks`}: a share was under way. Block again.`,
   noNote: 'No note',
+  adminRereadFailed: 'The lists could not be read again, so they may be out of date.',
+  adminBlockUnchecked: 'Sharing is blocked. Whether a share under way escaped the block could not be checked: block again to be sure.',
 } as const;
 
 /** The admin's questions before each action (AC-73), and what each does in words. */

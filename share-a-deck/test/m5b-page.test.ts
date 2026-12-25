@@ -13,7 +13,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DECK_LIMIT_SENTENCE } from '../src/core/limits';
 import { HIDDEN_WORDS } from '../src/core/messages';
 import { seeded } from '../src/core/random';
-import { PENDING_COPY_KEY } from '../src/lib/draft-store';
+import { DRAFT_KEY } from '../src/core/deck';
+import { PENDING_COPY_KEY, PENDING_KEY } from '../src/lib/draft-store';
 import { memoryStorage } from '../src/lib/llm';
 import type { MakerCalls } from '../src/lib/maker';
 import { MemoryWorld, type MemoryDeck } from '../src/lib/repository';
@@ -737,6 +738,9 @@ describe('AC-72 and AC-73 the admin panel', () => {
     expect(counts).toEqual(['People: 3', 'New in the last 7 days: 3', 'Decks: 1', 'Shared decks: 1', 'Plays: 0', 'Open reports: 2']);
     const rows = [...main().querySelectorAll('.admin-people-table tbody tr')].map((r) => r.querySelector('td')!.textContent);
     expect(rows).toEqual(['admin@example.com', 'bob@example.com', 'ann@example.com']);
+    // The table's scroll box can be reached and scrolled by keyboard (axe scrollable-region-focusable, Manager's note).
+    const box = main().querySelector<HTMLElement>('.table-wrap')!;
+    expect([box.getAttribute('tabindex'), box.getAttribute('role'), box.getAttribute('aria-label')]).toEqual(['0', 'region', 'People who signed in']);
     const ann = main().querySelector(`tr[data-user="${A}"]`)!;
     expect(ann.textContent).toContain('Ann');
     expect(ann.textContent).toContain('Sharing blocked');
@@ -1000,6 +1004,427 @@ describe('the admin page before the sign-in library has answered', () => {
     personCb!(null);
     await flush();
     expect(h1()).toBe('This page is for HintWise admins');
+  });
+});
+
+describe('round 1 fixes (review-m5b-r1.md)', () => {
+  /** A visitor presses "Make my own copy" signed out on #/d/<code>, and does not sign in (Reviewer's probe). */
+  async function copyWaiting(title = 'Weather') {
+    const d = sharedDeck(ADMIN, { title });
+    world.addPerson(B, true);
+    start();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(session.get(PENDING_COPY_KEY)).toBe(d.shareCode);
+    return d;
+  }
+  const ownDeck = () => session.set(DRAFT_KEY, JSON.stringify({ title: 'My own deck', topic: '', cards: words(6), source: 'pasted' }));
+
+  it('R5b.1-1: a Save pressed signed out (AC-61) is the one completed at the sign-in, not an older waiting copy', async () => {
+    await copyWaiting();
+    ownDeck();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    expect(session.get(PENDING_KEY)).toBe('save');
+    expect(session.get(PENDING_COPY_KEY)).toBeDefined();
+    signIn(B);
+    await flush();
+    expect(decksOf(B).map((x) => x.title)).toEqual(['My own deck']);
+    expect(location.hash).toMatch(/^#\/edit\/[0-9a-f-]{36}$/);
+    expect(text()).not.toContain('Your copy is in My decks.');
+    expect(session.has(PENDING_KEY)).toBe(false);
+    // The copy is not made, and the saved deck's editor says so with a link back to its deck (D-135).
+    expect(session.has(PENDING_COPY_KEY)).toBe(false);
+    const notice = main().querySelector('.copy-notice')!;
+    expect(notice.textContent).toBe('The copy of the shared deck you asked for was not made: your own deck was saved first. Open the shared deck to make your copy');
+    expect(notice.querySelector('a')!.getAttribute('href')).toMatch(/^#\/d\/[23456789a-z]{12}$/);
+    // Nothing is copied later: the deck's page opens with no copy, and the sentence is gone from other screens.
+    visit(notice.querySelector('a')!.getAttribute('href')!);
+    await flush();
+    expect(h1()).toBe('Weather');
+    expect(decksOf(B)).toHaveLength(1);
+    visit('#/mine');
+    visit(`#/edit/${decksOf(B)[0].id}`);
+    await flush();
+    expect(main().querySelector('.copy-notice')).toBeNull();
+  });
+
+  it('R5b.1-1: the same through Google’s return at /?code=', async () => {
+    await copyWaiting();
+    ownDeck();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    app!.dispose();
+    history.replaceState(null, '', '/?code=fake');
+    start();
+    expect(location.hash).toBe('#/edit/new');
+    signIn(B);
+    await flush();
+    expect(decksOf(B).map((x) => x.title)).toEqual(['My own deck']);
+    expect(location.hash).toMatch(/^#\/edit\/[0-9a-f-]{36}$/);
+    expect(main().querySelector('.copy-notice')).not.toBeNull();
+  });
+
+  it('R5b.1-1, the other order: a Save, then a copy pressed; at the sign-in on the deck’s page the Save completes and the copy is said not made', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    expect(session.get(PENDING_KEY)).toBe('save');
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(session.get(PENDING_KEY)).toBe('save');
+    expect(session.get(PENDING_COPY_KEY)).toBe(d.shareCode);
+    signIn(B);
+    await flush();
+    expect(decksOf(B).map((x) => x.title)).toEqual(['My own deck']);
+    expect(location.hash).toMatch(/^#\/edit\/[0-9a-f-]{36}$/);
+    expect(main().querySelector('.copy-notice a')!.getAttribute('href')).toBe(`#/d/${d.shareCode}`);
+    expect(session.has(PENDING_COPY_KEY)).toBe(false);
+  });
+
+  it('R5b.1-2: a copy that could not be made at the sign-in (deck hidden meanwhile) stops waiting; a later sign-in leaves a starter round alone', async () => {
+    const d = await copyWaiting();
+    Object.assign(d, { status: 'hidden', hiddenReason: 'reports' });
+    visit('#/');
+    signIn(B);
+    await flush();
+    expect(h1()).toBe('This deck is under review and cannot be played right now');
+    expect(session.has(PENDING_COPY_KEY)).toBe(false);
+    visit('#/starter/animals/phone');
+    press('Start round');
+    run(3_000);
+    const word = main().querySelector('.word')!.textContent;
+    pressSignOut();
+    signIn(B);
+    await flush();
+    expect(main().querySelector('.word')?.textContent).toBe(word);
+    // Restored later: its link opens without making a copy nobody pressed for.
+    Object.assign(d, { status: 'ok', hiddenReason: null });
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    expect(h1()).toBe('Weather');
+    expect(decksOf(B)).toHaveLength(0);
+  });
+
+  it('M5b-D1 (R5b.1-2): a copy whose read failed at the sign-in ends when the visitor leaves its page; a session lost on a starter round leaves the round going', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    const links = new InMemoryPublicDecks(world);
+    let offline = false;
+    start({ publicDecks: { shared: (c) => (offline ? Promise.reject(new Error('offline')) : links.shared(c)), report: (...a) => links.report(...a), countPlay: (c) => links.countPlay(c) } });
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    offline = true;
+    signIn(B);
+    await flush();
+    expect(session.get(PENDING_COPY_KEY)).toBe(d.shareCode);
+    visit('#/starter/animals/phone');
+    press('Start round');
+    run(3_000);
+    const word = main().querySelector('.word')!.textContent;
+    personCb!(null);
+    await flush();
+    expect(main().querySelector('.word')?.textContent).toBe(word);
+    // M5b-D1: the copy waited for that one sign-in; leaving its deck's page ended it, so nothing is copied later.
+    expect(session.has(PENDING_COPY_KEY)).toBe(false);
+    offline = false;
+    signIn(B);
+    await flush();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    expect(h1()).toBe('Weather');
+    expect(decksOf(B)).toHaveLength(0);
+  });
+
+  it('M5b-D1: after a failed read at the sign-in, "Try again" on that page still makes the copy', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    const links = new InMemoryPublicDecks(world);
+    let offline = false;
+    start({ publicDecks: { shared: (c) => (offline ? Promise.reject(new Error('offline')) : links.shared(c)), report: (...a) => links.report(...a), countPlay: (c) => links.countPlay(c) } });
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    offline = true;
+    signIn(B);
+    await flush();
+    expect(h1()).toBe('We could not open the deck');
+    offline = false;
+    press('Try again');
+    await flush();
+    expect(decksOf(B).map((x) => x.title)).toEqual(['Copy of Weather']);
+  });
+
+  it('R5b.1-1: a tab holding both a waiting Save and a waiting copy (from before this fix) completes the Save', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    ownDeck();
+    session.set(PENDING_KEY, 'save');
+    session.set(PENDING_COPY_KEY, d.shareCode!);
+    start();
+    visit('#/edit/new');
+    await flush();
+    signIn(B);
+    await flush();
+    expect(decksOf(B).map((x) => x.title)).toEqual(['My own deck']);
+  });
+
+  it('R5b.1-4 (c): a people list that cannot be read after the block is "not known" too', async () => {
+    const d = sharedDeck(B, { title: 'Bad deck' });
+    await new InMemoryPublicDecks(world).report(d.shareCode!, 'a'.repeat(32), 'spam', null);
+    let lose = false;
+    await adminWith((real) => ({ users: () => (lose ? Promise.reject(new Error('offline')) : real.users()), block: async (id: string) => ((lose = true), real.block(id)) }));
+    press("Block this person's sharing: Bad deck");
+    await flush();
+    await confirmDialog("Block this person's sharing");
+    expect(main().querySelector('.admin-status')!.textContent).toContain('Sharing is blocked. Whether a share under way escaped the block could not be checked');
+  });
+
+  it('R5b.1-2: a removed deck ends the wait the same way', async () => {
+    const d = await copyWaiting();
+    world.decks.delete(d.id);
+    signIn(B);
+    await flush();
+    expect(h1()).toBe('This deck is not here. The link may be wrong, or the owner may have removed it');
+    expect(session.has(PENDING_COPY_KEY)).toBe(false);
+  });
+
+  it('R5b.1-3: a shared deck’s phone and classroom rounds go on at a sign-in or sign-out from another tab, with no second read', async () => {
+    const d = sharedDeck(ADMIN, { cards: words(8, 'Cow') });
+    world.addPerson(B, true);
+    start();
+    visit(`#/d/${d.shareCode}/phone`);
+    await flush();
+    press('Start round');
+    await flush();
+    run(3_000);
+    const word = main().querySelector('.word')?.textContent;
+    expect(word).toMatch(/^Cow \d$/);
+    signIn(B);
+    await flush();
+    expect(main().querySelector('.word')?.textContent).toBe(word);
+    pressSignOut();
+    await flush();
+    expect(main().querySelector('.word')?.textContent).toBe(word);
+    expect(callsOf('shared_deck')).toBe(1);
+    visit(`#/d/${d.shareCode}/screen`);
+    await flush();
+    press('Start round');
+    signIn(B);
+    await flush();
+    expect(buttonNamed('Start round')).toBeUndefined();
+    expect(main().querySelector('.stage-word')!.textContent).toMatch(/^Cow \d$/);
+  });
+
+  it('R5b.1-3: a report half written on the shared page stays at a sign-in from another tab', async () => {
+    const d = sharedDeck(ADMIN);
+    world.addPerson(B, true);
+    start();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Report this deck');
+    main().querySelector('textarea')!.value = 'Half a note';
+    signIn(B);
+    await flush();
+    expect(main().querySelector<HTMLElement>('.report-form')!.hidden).toBe(false);
+    expect(main().querySelector('textarea')!.value).toBe('Half a note');
+    expect(callsOf('shared_deck')).toBe(1);
+  });
+
+  it('R5b.1-3: the deck page is drawn again for a copy under way, so "Making your copy..." does not stay', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Kimplanet' });
+    world.addPerson(A, true);
+    world.addPerson(B, true);
+    let release!: () => void;
+    world.hold = (fn) => (fn === 'copy_shared_deck' ? new Promise<void>((r) => (release = r)) : undefined);
+    start();
+    signIn(A);
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(text()).toContain('Making your copy...');
+    pressSignOut();
+    await flush();
+    expect(text()).not.toContain('Making your copy...');
+    release();
+    await flush();
+    expect(text()).not.toContain('Making your copy...');
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+  });
+
+  async function adminWith(over: (real: InMemoryAdmin) => Partial<AdminApi>) {
+    world.addPerson(ADMIN, true);
+    world.admins.add(ADMIN);
+    const real = new InMemoryAdmin(world, ADMIN);
+    const api = Object.assign(Object.create(real) as AdminApi, over(real));
+    start({ adminFor: () => api });
+    signIn(ADMIN);
+    visit('#/admin');
+    await flush();
+  }
+
+  it('R5b.1-4 (a): an action that worked and a lost re-read say the action is done and offer "Try again" for the lists', async () => {
+    const d = sharedDeck(B, { title: 'Bad deck', status: 'hidden', hiddenReason: 'admin' });
+    let lose = false;
+    await adminWith((real) => ({ users: () => (lose ? Promise.reject(new Error('offline')) : real.users()) }));
+    lose = true;
+    press('Delete deck: Bad deck');
+    await flush();
+    await confirmDialog('Delete deck');
+    expect(world.decks.has(d.id)).toBe(false);
+    const status = main().querySelector('.admin-status')!.textContent!;
+    expect(status).not.toContain('That did not work');
+    expect(status).toContain('Done. The lists could not be read again, so they may be out of date.');
+    lose = false;
+    press('Try again');
+    await flush();
+    expect(main().querySelector('.admin-status')!.textContent).toBe('Done.');
+    expect(text()).toContain('No reported decks');
+  });
+
+  it('R5b.1-4 (a): the same for a term added while the lists cannot be read, and an action that failed still says so', async () => {
+    sharedDeck(B, { title: 'Odd', cards: [{ t: 'A quuxly thing' }, ...words(5)] });
+    let lose = false;
+    let failHide = false;
+    await adminWith((real) => ({ reports: () => (lose ? Promise.reject(new Error('offline')) : real.reports()), hide: (id: string) => (failHide ? Promise.reject(new Error('offline')) : real.hide(id)) }));
+    lose = true;
+    main().querySelector<HTMLInputElement>('#admin-term')!.value = 'quuxly';
+    press('Add term');
+    await flush();
+    await confirmDialog('Add term');
+    expect(main().querySelector('.term-status')!.textContent).toContain('Added "quuxly". 1 shared deck was hidden. The lists could not be read again');
+    lose = false;
+    sharedDeck(B, { title: 'Reported', status: 'ok' });
+    await new InMemoryPublicDecks(world).report([...world.decks.values()].find((x) => x.title === 'Reported')!.shareCode!, 'a'.repeat(32), 'spam', null);
+    visit('#/');
+    visit('#/admin');
+    await flush();
+    failHide = true;
+    press('Hide: Reported');
+    await flush();
+    await confirmDialog('Hide');
+    expect(main().querySelector('.admin-status')!.textContent).toBe('That did not work. Check your connection and try again.');
+  });
+
+  it('R5b.1-4 (b): a deck gone meanwhile with a lost re-read says both, with no unhandled failure', async () => {
+    const d = sharedDeck(B, { title: 'Gone deck', status: 'hidden', hiddenReason: 'admin' });
+    let lose = false;
+    await adminWith((real) => ({ stats: () => (lose ? Promise.reject(new Error('offline')) : real.stats()) }));
+    world.decks.delete(d.id);
+    lose = true;
+    press('Restore: Gone deck');
+    await flush();
+    await confirmDialog('Restore');
+    expect(main().querySelector('.admin-status')!.textContent).toContain('That deck or person is no longer there. The list is read again. The lists could not be read again');
+  });
+
+  it('R5b.1-4 (c): a person the people list does not show (past its 2,000 newest) is not taken as sharing nothing', async () => {
+    const d = sharedDeck(B, { title: 'Bad deck' });
+    await new InMemoryPublicDecks(world).report(d.shareCode!, 'a'.repeat(32), 'spam', null);
+    await adminWith((real) => ({ users: async () => (await real.users()).filter((p) => p.userId !== B) }));
+    press("Block this person's sharing: Bad deck");
+    await flush();
+    await confirmDialog("Block this person's sharing");
+    expect(world.people.get(B)!.shareBlockedAt).not.toBeNull();
+    expect(main().querySelector('.admin-status')!.textContent).toBe('Sharing is blocked. Whether a share under way escaped the block could not be checked: block again to be sure.');
+    expect(callsOf('admin_block_sharing')).toBe(1);
+  });
+
+  it('R5b.1-5 (M2): a copy waiting for one deck is never made from another deck’s page', async () => {
+    const x = sharedDeck(ADMIN, { title: 'Waiting deck' });
+    const y = sharedDeck(ADMIN, { title: 'Other deck' });
+    world.addPerson(B, true);
+    const links = new InMemoryPublicDecks(world);
+    let offline = false;
+    start({ publicDecks: { shared: (c) => (offline && c === x.shareCode ? Promise.reject(new Error('offline')) : links.shared(c)), report: (...a) => links.report(...a), countPlay: (c) => links.countPlay(c) } });
+    visit(`#/d/${x.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    offline = true;
+    signIn(B);
+    await flush();
+    expect(h1()).toBe('We could not open the deck');
+    expect(session.get(PENDING_COPY_KEY)).toBe(x.shareCode);
+    visit(`#/d/${y.shareCode}`);
+    await flush();
+    expect(h1()).toBe('Other deck');
+    expect(decksOf(B)).toHaveLength(0);
+    expect(callsOf('copy_shared_deck')).toBe(0);
+  });
+
+  it('R5b.1-5 (M6): after a reload, the database’s "already reported" is remembered, so the next press sends nothing', async () => {
+    const d = sharedDeck(A);
+    const sent: unknown[] = [];
+    const links = new InMemoryPublicDecks(world);
+    const pub: PublicDecks = { shared: (c) => links.shared(c), countPlay: (c) => links.countPlay(c), report: (...a) => (sent.push(a), links.report(...a)) };
+    const choose = (label: string) => {
+      const l = [...main().querySelectorAll('label')].find((x) => x.textContent === label)!;
+      (document.getElementById(l.htmlFor) as HTMLInputElement).click();
+    };
+    start({ publicDecks: pub });
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Report this deck');
+    choose('Spam');
+    press('Send report');
+    await flush();
+    app!.dispose();
+    start({ publicDecks: pub });
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Report this deck');
+    choose('Other');
+    press('Send report');
+    await flush();
+    expect(text()).toContain('You already reported this deck.');
+    expect(sent).toHaveLength(2);
+    press('Report this deck');
+    await flush();
+    expect(main().querySelector<HTMLElement>('.report-form')!.hidden).toBe(true);
+    expect(text()).toContain('You already reported this deck.');
+    expect(sent).toHaveLength(2);
+  });
+
+  it('R5b.1-5 (M7): rounds of a saved deck and of the draft count no play; only a link’s do (D-127)', async () => {
+    world.addPerson(A, true);
+    const own = sharedDeck(A, { title: 'Mine and shared' });
+    ownDeck();
+    let counted = 0;
+    const links = new InMemoryPublicDecks(world);
+    start({ publicDecks: { shared: (c) => links.shared(c), report: (...a) => links.report(...a), countPlay: (c) => (counted++, links.countPlay(c)) } });
+    signIn(A);
+    for (const hash of [`#/mine/${own.id}/phone`, '#/draft/phone']) {
+      visit(hash);
+      await flush();
+      press('Start round');
+      await flush();
+    }
+    for (const hash of [`#/mine/${own.id}/screen`, '#/draft/screen']) {
+      visit(hash);
+      await flush();
+      press('Start round');
+    }
+    expect(counted).toBe(0);
+    expect(events.filter(([n]) => n === 'deck_started')).toHaveLength(4);
+    visit(`#/d/${own.shareCode}/phone`);
+    await flush();
+    press('Start round');
+    expect(counted).toBe(1);
   });
 });
 

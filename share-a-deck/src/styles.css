@@ -581,3 +581,4 @@ main button.link-button { min-height: 44px; margin-left: 0.5rem; }
 .admin-people-table th, .admin-people-table td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
 .badge { font-weight: 600; }
 .admin-terms .field input, .admin-terms .field select { flex: 0 1 16rem; }
+.table-wrap:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }

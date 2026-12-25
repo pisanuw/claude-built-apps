@@ -48,8 +48,33 @@ export function adminScreen(deps: AdminDeps): Screen {
     if (!live) return;
     if (e instanceof AdminRefusal && e.code === 'not_admin') return onlyAdmins();
     said.replaceChildren(el('p', { role: 'alert' }, e instanceof AdminRefusal && e.code === 'not_found' ? MESSAGES.adminNotFound : MESSAGES.adminActionFailed));
-    if (e instanceof AdminRefusal && e.code === 'not_found') void refresh();
+    // R5b.1-4 (b): the lists are read again after a deck or person that is gone; a failure of that read is said too.
+    if (e instanceof AdminRefusal && e.code === 'not_found') void reread(said, MESSAGES.adminNotFound);
   };
+
+  /**
+   * R5b.1-4 (a): reads the lists again after an action that worked, then says `sentence` in `where`. When the lists cannot
+   * be read, the action still worked: it says so, that the lists are out of date, and offers "Try again".
+   */
+  async function reread(where: HTMLElement, sentence: string): Promise<boolean> {
+    try {
+      await refresh();
+    } catch (e) {
+      if (!live) return false;
+      if (e instanceof AdminRefusal && e.code === 'not_admin') {
+        onlyAdmins();
+        return false;
+      }
+      where.replaceChildren(
+        el('p', { role: 'alert', dir: 'auto' }, `${sentence} ${MESSAGES.adminRereadFailed}`),
+        el('div', { class: 'actions' }, button(MESSAGES.tryAgain, () => void reread(where, sentence))),
+      );
+      return false;
+    }
+    if (!live) return false;
+    where.replaceChildren(el('p', { dir: 'auto' }, sentence));
+    return true;
+  }
 
   /** Asks, runs `act`, reads the lists again and says what happened. */
   const action = (opener: HTMLElement, question: string, confirm: string, act: () => Promise<string | null>) => () => {
@@ -59,11 +84,14 @@ export function adminScreen(deps: AdminDeps): Screen {
       try {
         const yes = await ask({ host: node, opener, title: confirm, body: [el('p', { dir: 'auto' }, question)], confirm, safe: true });
         if (!yes || !live) return;
-        const sentence = await act();
+        let sentence: string | null;
+        try {
+          sentence = await act();
+        } catch (e) {
+          return refused(e);
+        }
         if (!live) return;
-        await refresh();
-        said.replaceChildren(el('p', {}, sentence ?? MESSAGES.adminDone));
-        node.querySelector<HTMLElement>('h1')?.focus();
+        if (await reread(said, sentence ?? MESSAGES.adminDone)) node.querySelector<HTMLElement>('h1')?.focus();
       } catch (e) {
         refused(e);
       } finally {
@@ -141,7 +169,15 @@ export function adminScreen(deps: AdminDeps): Screen {
   async function blockUntilDone(userId: string): Promise<string | null> {
     for (let i = 0; i < BLOCK_TRIES; i++) {
       await api!.block(userId);
-      const left = (await api!.users()).find((p) => p.userId === userId)?.shared ?? 0;
+      // R5b.1-4 (c): a person the list cannot show (past its 2,000 newest) or a list that cannot be read is not known to
+      // share nothing: the block is done, and the admin is told to repeat it to be sure.
+      let left: number | undefined;
+      try {
+        left = (await api!.users()).find((p) => p.userId === userId)?.shared;
+      } catch {
+        left = undefined;
+      }
+      if (left === undefined) return MESSAGES.adminBlockUnchecked;
       if (left === 0) return null;
       if (i === BLOCK_TRIES - 1) return MESSAGES.adminStillShared(left);
     }
@@ -169,7 +205,7 @@ export function adminScreen(deps: AdminDeps): Screen {
     people.replaceChildren(
       el('h2', {}, MESSAGES.adminPeople),
       list.length
-        ? el('div', { class: 'table-wrap' }, el('table', { class: 'admin-people-table' }, el('thead', {}, el('tr', {}, ...head.map((h) => el('th', { scope: 'col' }, h)))), el('tbody', {}, ...list.map(personRow))))
+        ? el('div', { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': MESSAGES.adminPeople }, el('table', { class: 'admin-people-table' }, el('thead', {}, el('tr', {}, ...head.map((h) => el('th', { scope: 'col' }, h)))), el('tbody', {}, ...list.map(personRow))))
         : el('p', {}, MESSAGES.adminNoPeople),
     );
   }
@@ -193,11 +229,15 @@ export function adminScreen(deps: AdminDeps): Screen {
       try {
         const yes = await ask({ host: node, opener: b, title: b.textContent ?? '', body: [el('p', { dir: 'auto' }, question(t))], confirm: b.textContent ?? '', safe: true });
         if (!yes || !live) return;
-        const sentence = await act(t);
+        let sentence: string;
+        try {
+          sentence = await act(t);
+        } catch (e) {
+          return termRefused(e);
+        }
         if (!live) return;
         termBox.value = '';
-        await refresh();
-        termStatus.replaceChildren(el('p', { dir: 'auto' }, sentence));
+        await reread(termStatus, sentence);
       } catch (e) {
         termRefused(e);
       } finally {

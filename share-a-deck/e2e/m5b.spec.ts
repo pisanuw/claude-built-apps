@@ -185,6 +185,82 @@ test('AC-68: Make my own copy signed in, and signed out through Google’s round
   expect(calls('copy_shared_deck')).toBe(2);
 });
 
+for (const order of ['copy, then Save', 'Save, then copy'] as const) {
+  for (const path of ['emailed code', 'Google'] as const) {
+    test(`R5b.1-1 (AC-61, AC-68): ${order}, signed in by the ${path}: the Save completes, and the copy is said not made, with a link to its deck`, async ({ page }) => {
+      const owner = await w.add(person('Opal'), true);
+      const { code } = await sharedDeck(owner, 'Colleague deck');
+      const v = await w.add(person('Val'), true);
+      w.next = v;
+      const pressCopy = async () => {
+        await page.goto(`/#/d/${code}`);
+        await page.getByRole('button', { name: 'Make my own copy' }).click();
+        await expect(page.getByText('Sign in to make your own copy.', { exact: false })).toBeVisible();
+      };
+      const pressSave = async () => {
+        await page.goto('/#/');
+        await page.evaluate((d) => sessionStorage.setItem('share-a-deck.draft', JSON.stringify(d)), { title: 'My own words', topic: '', cards: words(6), source: 'pasted' });
+        await hash(page, '#/edit/new');
+        await page.getByRole('button', { name: 'Save', exact: true }).click();
+        await expect(page.getByText('Sign in to save your deck.', { exact: false })).toBeVisible();
+      };
+      if (order === 'copy, then Save') {
+        await pressCopy();
+        await pressSave();
+      } else {
+        await pressSave();
+        await pressCopy();
+      }
+      expect(await page.evaluate(() => [sessionStorage.getItem('share-a-deck.pending'), sessionStorage.getItem('share-a-deck.pending-copy')])).toEqual(['save', code]);
+      if (path === 'Google') {
+        await page.getByRole('button', { name: 'Sign in with Google' }).click();
+        await page.waitForURL(/\?code=fake/);
+      } else {
+        await page.getByRole('button', { name: 'Email code' }).click();
+        await page.getByRole('textbox', { name: 'Email for a sign-in code' }).fill(v.email);
+        await page.getByRole('button', { name: 'Email me a sign-in code' }).click();
+        await expect(page.getByText(`We sent a 6-digit code to ${v.email}`, { exact: false })).toBeVisible();
+        await page.getByRole('textbox', { name: 'Sign-in code' }).fill('123456');
+        await expect(page.getByRole('textbox', { name: 'Sign-in code' })).toHaveValue('123456');
+        await page.locator('#signin').getByRole('button', { name: 'Sign in', exact: true }).click();
+      }
+      await expect(page.getByText('Saved to My decks.')).toBeVisible();
+      await expect(page).toHaveURL(/#\/edit\/[0-9a-f-]{36}$/);
+      await expect(page.getByLabel('Title')).toHaveValue('My own words');
+      const notice = page.locator('.copy-notice');
+      await expect(notice).toHaveText('The copy of the shared deck you asked for was not made: your own deck was saved first. Open the shared deck to make your copy');
+      await expect(notice.getByRole('link')).toHaveAttribute('href', `#/d/${code}`);
+      const titles = async () => (await w.rest.su<{ title: string }>('select title from app_share_a_deck.decks where user_id = $1', [v.id])).map((r) => r.title);
+      expect(await titles()).toEqual(['My own words']);
+      expect(await page.evaluate(() => [sessionStorage.getItem('share-a-deck.pending'), sessionStorage.getItem('share-a-deck.pending-copy')])).toEqual([null, null]);
+      // Nothing is done later without a press: a reload and the deck's own page make no copy.
+      await notice.getByRole('link').click();
+      await expect(h1(page)).toHaveText('Colleague deck');
+      await page.reload();
+      await expect(h1(page)).toHaveText('Colleague deck');
+      expect(calls('copy_shared_deck')).toBe(0);
+      expect(await titles()).toEqual(['My own words']);
+    });
+  }
+}
+
+test('R5b.1-3: a sign-in in another tab leaves a shared deck’s round going, with no second read', async ({ page, context }) => {
+  const owner = await w.add(person('Jon'), true);
+  const { code } = await sharedDeck(owner, 'Moons', words(6, 'Moon'));
+  const k = await w.add(person('Kit'), true);
+  await page.goto(`/#/d/${code}/phone`);
+  await page.getByRole('button', { name: 'Start round' }).click();
+  await expect(page.locator('.word')).toHaveText(/^Moon \d$/, { timeout: 6_000 });
+  const word = await page.locator('.word').textContent();
+  const other = await context.newPage();
+  await other.goto('/#/');
+  await signInByStorage(other, k);
+  await expect(other.locator('.hw-signin-user')).toHaveText(`Signed in as ${k.email}`);
+  await expect(page.locator('.hw-signin-user')).toHaveText(`Signed in as ${k.email}`);
+  await expect(page.locator('.word')).toHaveText(word!);
+  expect(calls('shared_deck')).toBe(1);
+});
+
 test('AC-71: #/admin signed out calls no admin function; a signed-in non-admin makes the one admin_stats call', async ({ page }) => {
   await page.goto('/#/admin');
   await expect(h1(page)).toHaveText('This page is for HintWise admins');

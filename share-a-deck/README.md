@@ -29,8 +29,8 @@ see the word, and guess it from their clues before the time runs out. Free, and 
 - **My data**: download every deck you saved as one file, or delete them all.
 - Share a deck with one link: anyone who opens it plays the deck on a phone, on the classroom screen, as the imposter
   game or on printed cards, without signing in. **Make my own copy** puts a private copy in your decks to change as
-  you like. **Report this deck** tells HintWise's admins about a deck that is not right for children; after reports
-  from three different devices the deck is hidden until an admin looks at it.
+  you like. **Report this deck** tells HintWise's admins about a deck that is not right for children; after three
+  reports from different browsers (a private window counts as another) the deck is hidden until an admin looks at it.
 - **My decks** shows how often a shared deck was played (counted per round, and approximate).
 - A light and a dark look, with the switch at the top of the page.
 
@@ -47,12 +47,12 @@ all your decks in **My data**, or delete your account. Once you share a deck, an
 topic note, cards, clues and play count, and nothing about you; **Stop sharing** ends the link. A round played from a
 link adds one to the deck's play count and sets the time of its last play, and records nothing about the player. A
 report keeps its reason, its note and its time with the deck, and a code made from a random number that this browser
-keeps for reports (`share-a-deck.reporter`, until you clear the site's data) and the deck, so one device reports a
+keeps for reports (`share-a-deck.reporter`, until you clear the site's data) and the deck, so one browser reports a
 deck once; it holds no name or address. Report notes are deleted when an admin dismisses the reports or restores the
 deck, and reports go with the deck when it is deleted. HintWise's admins see the email and name of each person who
 signed in, when they first and last used the app, and how many decks they saved and share, whether their sharing is
-blocked, and a reported deck's cards, reports and owner's email. To make a deck from a topic, the topic and the
-choices beside it go to the model provider, Anthropic: through HintWise’s gateway when you are signed in, which
+blocked, and a reported or hidden deck's cards, reports and owner's email. To make a deck from a topic, the topic and
+the choices beside it go to the model provider, Anthropic: through HintWise’s gateway when you are signed in, which
 records who made a deck, when, and its size in tokens for the daily allowance but not the topic, or straight from
 your browser with your own key. If you save your own key, it stays in this browser only, is sent only to Anthropic,
 and stays after you sign out until you press **Forget my key**.

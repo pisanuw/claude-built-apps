@@ -39,6 +39,8 @@ export interface EditorDeps {
   /** Press Save or Share as soon as the editor is drawn: the action asked for before signing in (AC-61). */
   resume?: 'save' | 'share' | null;
   clipboard?: ClipboardLike | null;
+  /** A sentence with a link, shown at the top: a copy asked for before signing in that was not made (R5b.1-1, D-135). */
+  notice?: { text: string; href: string; label: string } | null;
   /** An outcome to show at once: a Share of a new deck that saved it and was then refused or lost (R5a.1-1). */
   firstOutcome?: Outcome | null;
 }
@@ -357,6 +359,7 @@ export function editorScreen(deps: EditorDeps): Screen {
     { class: 'editor' },
     el('h1', { tabindex: '-1' }, MESSAGES.editTitle),
     deps.note ? el('p', { class: 'notice', role: 'status' }, deps.note) : null,
+    deps.notice ? el('p', { class: 'notice copy-notice', role: 'status' }, `${deps.notice.text} `, el('a', { href: deps.notice.href }, deps.notice.label)) : null,
     deps.drafts.memoryOnly && !deps.saved ? el('p', { class: 'notice' }, MESSAGES.onlyInPage) : null,
     title.wrap,
     topic.wrap,

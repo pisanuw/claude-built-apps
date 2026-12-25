@@ -253,6 +253,12 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
    * deck; signed in, the adult question once, then `copy_shared_deck`, and the copy opens in the editor. An answer that
    * comes after a change of person is dropped (AC-62).
    */
+  /** A copy asked for before signing in that was not made because a Save waited too: the editors say so (D-135). */
+  let copyNotice: { person: string; code: string } | null = null;
+  const noticeHere = () =>
+    copyNotice && copyNotice.person === (person?.id ?? null) ? { text: MESSAGES.copyNotMade, href: `#/d/${copyNotice.code}`, label: MESSAGES.openSharedDeck } : null;
+  /** Copies under way (signed in): a change of person draws their deck page again, so "Making your copy..." goes. */
+  let copying = 0;
   async function copyShared(code: string, at: { host: HTMLElement; opener?: HTMLElement | null }): Promise<CopyOutcome> {
     const who = person?.id ?? null;
     const repo = decks;
@@ -263,6 +269,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     }
     pendingCopy.set(null);
     if (!repo) return { kind: 'failed' };
+    copying++;
     try {
       const ok = await saver.adult(at);
       if (ok === 'stale') return { kind: 'stale' };
@@ -275,6 +282,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     } catch (e) {
       if ((person?.id ?? null) !== who) return { kind: 'stale' };
       return e instanceof DeckRefusal ? { kind: 'refused', refusal: e } : { kind: 'failed' };
+    } finally {
+      copying--;
     }
   }
 
@@ -382,12 +391,24 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
    */
   function personChanged(was: string | null, dropped: boolean): void {
     if (!drawn) return;
-    if ((current.name === 'deck' || current.name === 'mode') && current.deck.kind === 'starter' && !pendingCopy.get()) return;
-    // A Save asked for before signing in: back to the editor, which presses it again (AC-61).
-    if (person && drafts.pending() && win.location.hash !== '#/edit/new') return go('#/edit/new');
-    // A copy asked for before signing in: back to the shared deck, which presses it again (AC-68).
     const copyOf = person ? pendingCopy.get() : null;
-    if (copyOf && win.location.hash !== `#/d/${copyOf}`) return go(`#/d/${copyOf}`);
+    const kind = current.name === 'deck' || current.name === 'mode' ? current.deck.kind : null;
+    if (kind === 'starter' && !copyOf) return;
+    // R5b.1-3: a shared deck holds nothing of a person, so its page and its rounds go on as a starter deck's do. Its page
+    // is drawn again only for the copy waiting for it (pressed again below) or a copy under way (its answer is dropped).
+    if (kind === 'd' && !copyOf && !(current.name === 'deck' && copying > 0)) return;
+    if (person && drafts.pending()) {
+      // A Save asked for before signing in: back to the editor, which presses it again (AC-61); nothing else takes over.
+      // R5b.1-1 (D-135): a copy asked for too is not made; the editors say so, with a link back to its deck.
+      if (copyOf) {
+        pendingCopy.set(null);
+        copyNotice = { person: person.id, code: copyOf };
+      }
+      if (win.location.hash !== '#/edit/new') return go('#/edit/new');
+    } else if (copyOf && win.location.hash !== `#/d/${copyOf}`) {
+      // A copy asked for before signing in: back to the shared deck, which presses it again (AC-68).
+      return go(`#/d/${copyOf}`);
+    }
     if (was === null && !dropped && (current.name === 'make' || ((current.name === 'deck' || current.name === 'mode') && current.deck.kind === 'draft'))) return;
     draw(false);
   }
@@ -407,6 +428,12 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     const here = win.location.hash;
     // R5a.2-1: a hand-over is for its own route only; any other screen drops it.
     if (handOver && handOver.hash !== here) handOver = null;
+    // D-135: the "copy not made" sentence is for the editors the sign-in leads to; any other screen ends it.
+    if (current.name !== 'edit') copyNotice = null;
+    // M5b-D1 (R5b.1-2): a copy waits for one sign-in. Signed in, it is kept only on its own deck's page (where "Try again"
+    // after a failed read can still make it); any other screen ends it, so nothing is copied later without a press.
+    const waiting = person ? pendingCopy.get() : null;
+    if (waiting && !(current.name === 'deck' && current.deck.kind === 'd' && current.deck.id === waiting)) pendingCopy.set(null);
     let node: HTMLElement;
     const loaded = (text: string, load: () => Promise<Screen | HTMLElement>) => {
       screen = loadingScreen(text, load, () => draw());
@@ -463,7 +490,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       screen = dataScreen({ doc, repo: decks, signIn: focusSignIn, download: deps.download ?? ((name, text) => downloadText(win, name, text)), accountControl: control ? () => control(onDone) : null, note: take(here)?.note ?? null });
       node = screen.node;
     } else if (r.name === 'edit' && r.id === 'new') {
-      screen = editorScreen({ doc, go, drafts, note: take(here)?.note ?? null, actions: deps.deckActions ?? editorActions(null), resume: person ? drafts.pending() : null, clipboard: clipboard() });
+      screen = editorScreen({ doc, go, drafts, note: take(here)?.note ?? null, notice: noticeHere(), actions: deps.deckActions ?? editorActions(null), resume: person ? drafts.pending() : null, clipboard: clipboard() });
       node = screen.node;
     } else if (r.name === 'edit') {
       const id = r.id;
@@ -477,7 +504,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
               store.set({ title: d.title, topic: d.topic, cards: d.cards, source: d.source });
               // Used up only by a load that worked, so "Try again" after a lost read still shows it (R5a.2-1).
               const h = take(here);
-              return editorScreen({ doc, go, drafts: store, note: h?.note ?? null, actions: deps.deckActions ?? editorActions(id), saved: d, firstOutcome: h?.outcome ?? null, clipboard: clipboard() });
+              return editorScreen({ doc, go, drafts: store, note: h?.note ?? null, notice: noticeHere(), actions: deps.deckActions ?? editorActions(id), saved: d, firstOutcome: h?.outcome ?? null, clipboard: clipboard() });
             }, notMine),
           );
     } else if ((r.name === 'deck' || r.name === 'mode') && r.deck.kind === 'mine') {
@@ -492,6 +519,10 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
         ? notFoundScreen()
         : loaded(MESSAGES.openingDeck, () =>
             pub.shared(ref.id).then((v) => {
+              // R5b.1-2: a copy waiting for a deck that is now hidden or gone ends at its read, signed in or not; after a
+              // failed read it waits on,
+              // so "Try again" can still make it.
+              if (v.status !== 'ok' && pendingCopy.get() === ref.id) pendingCopy.set(null);
               if (v.status !== 'ok') return sharedGoneScreen(v.status);
               if (r.name === 'mode') return modeScreen(ref, r.mode, playShared(v));
               const resumeCopy = !!person && pendingCopy.get() === ref.id;
