@@ -393,10 +393,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     if (!drawn) return;
     const copyOf = person ? pendingCopy.get() : null;
     const kind = current.name === 'deck' || current.name === 'mode' ? current.deck.kind : null;
-    if (kind === 'starter' && !copyOf) return;
+    // R5b.2-4 (D-144): a deck's page holds nothing to lose, so a Save waiting for this sign-in takes the page to its editor
+    // from there too (AC-61); only the rounds (mode routes) of starter and shared decks are left to go on.
+    const saveWaits = !!person && !!drafts.pending() && current.name === 'deck';
+    if (kind === 'starter' && !copyOf && !saveWaits) return;
     // R5b.1-3: a shared deck holds nothing of a person, so its page and its rounds go on as a starter deck's do. Its page
     // is drawn again only for the copy waiting for it (pressed again below) or a copy under way (its answer is dropped).
-    if (kind === 'd' && !copyOf && !(current.name === 'deck' && copying > 0)) return;
+    if (kind === 'd' && !copyOf && !saveWaits && !(current.name === 'deck' && copying > 0)) return;
     if (person && drafts.pending()) {
       // A Save asked for before signing in: back to the editor, which presses it again (AC-61); nothing else takes over.
       // R5b.1-1 (D-135): a copy asked for too is not made; the editors say so, with a link back to its deck.

@@ -228,7 +228,7 @@ for (const order of ['copy, then Save', 'Save, then copy'] as const) {
       await expect(page).toHaveURL(/#\/edit\/[0-9a-f-]{36}$/);
       await expect(page.getByLabel('Title')).toHaveValue('My own words');
       const notice = page.locator('.copy-notice');
-      await expect(notice).toHaveText('The copy of the shared deck you asked for was not made: your own deck was saved first. Open the shared deck to make your copy');
+      await expect(notice).toHaveText('The copy of the shared deck you asked for was not made, because a Save was waiting too. Open the shared deck to make your copy');
       await expect(notice.getByRole('link')).toHaveAttribute('href', `#/d/${code}`);
       const titles = async () => (await w.rest.su<{ title: string }>('select title from app_share_a_deck.decks where user_id = $1', [v.id])).map((r) => r.title);
       expect(await titles()).toEqual(['My own words']);

@@ -1040,7 +1040,7 @@ describe('round 1 fixes (review-m5b-r1.md)', () => {
     // The copy is not made, and the saved deck's editor says so with a link back to its deck (D-135).
     expect(session.has(PENDING_COPY_KEY)).toBe(false);
     const notice = main().querySelector('.copy-notice')!;
-    expect(notice.textContent).toBe('The copy of the shared deck you asked for was not made: your own deck was saved first. Open the shared deck to make your copy');
+    expect(notice.textContent).toBe('The copy of the shared deck you asked for was not made, because a Save was waiting too. Open the shared deck to make your copy');
     expect(notice.querySelector('a')!.getAttribute('href')).toMatch(/^#\/d\/[23456789a-z]{12}$/);
     // Nothing is copied later: the deck's page opens with no copy, and the sentence is gone from other screens.
     visit(notice.querySelector('a')!.getAttribute('href')!);
@@ -1425,6 +1425,145 @@ describe('round 1 fixes (review-m5b-r1.md)', () => {
     await flush();
     press('Start round');
     expect(counted).toBe(1);
+  });
+});
+
+describe('fix after round 2 (review-m5b-r2.md)', () => {
+  const NOT_MADE = 'The copy of the shared deck you asked for was not made, because a Save was waiting too. Open the shared deck to make your copy';
+  const ownDeck = () => session.set(DRAFT_KEY, JSON.stringify({ title: 'My own deck', topic: '', cards: words(6), source: 'pasted' }));
+  /** A copy and a Save both pressed signed out; the person B exists, an adult when `adult`. */
+  async function bothWaiting(adult: boolean) {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, adult);
+    start();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    ownDeck();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    return d;
+  }
+
+  it('R5b.2-1: a cancelled adult question leaves a true sentence: the copy was not made, and nothing claims a save', async () => {
+    const d = await bothWaiting(false);
+    signIn(B);
+    await flush();
+    expect(dialog()!.textContent).toContain('Accounts are for adults. Are you 18 or older?');
+    await cancelDialog();
+    expect(decksOf(B)).toHaveLength(0);
+    expect(main().querySelector('.copy-notice')!.textContent).toBe(NOT_MADE);
+    expect(main().querySelector('.copy-notice a')!.getAttribute('href')).toBe(`#/d/${d.shareCode}`);
+    expect(text()).not.toMatch(/saved first|Saved to My decks/);
+  });
+
+  it('R5b.2-1: at the 51st deck the sentence and the database’s refusal do not contradict each other', async () => {
+    await bothWaiting(true);
+    for (let i = 0; i < 50; i++) await world.repository(B).create({ title: `D${i}`, topic: '', cards: words(5), source: 'typed' });
+    signIn(B);
+    await flush();
+    expect(decksOf(B)).toHaveLength(50);
+    expect(main().querySelector('.copy-notice')!.textContent).toBe(NOT_MADE);
+    expect(text()).toContain(DECK_LIMIT_SENTENCE);
+    expect(text()).not.toMatch(/saved first|Saved to My decks/);
+  });
+
+  it('R5b.2-1: after a Save that worked, the sentence is the same and the deck is saved', async () => {
+    await bothWaiting(true);
+    signIn(B);
+    await flush();
+    expect(decksOf(B).map((x) => x.title)).toEqual(['My own deck']);
+    expect(main().querySelector('.copy-notice')!.textContent).toBe(NOT_MADE);
+  });
+
+  it('R5b.2-4: a Save waiting while the emailed code is typed on a shared deck’s page or a starter deck’s page completes (AC-61)', async () => {
+    for (const page of ['shared', 'starter'] as const) {
+      app?.dispose();
+      session.clear();
+      world = new MemoryWorld();
+      const d = sharedDeck(ADMIN, { title: 'Weather' });
+      world.addPerson(B, true);
+      ownDeck();
+      start();
+      visit('#/edit/new');
+      await flush();
+      press('Save');
+      await flush();
+      visit(page === 'shared' ? `#/d/${d.shareCode}` : '#/starter/animals');
+      await flush();
+      signIn(B);
+      await flush();
+      expect(decksOf(B).map((x) => x.title), page).toEqual(['My own deck']);
+      expect(location.hash, page).toMatch(/^#\/edit\/[0-9a-f-]{36}$/);
+    }
+  });
+
+  it('R5b.2-4: a round in progress (starter or shared) still goes on with a Save waiting', async () => {
+    const d = sharedDeck(ADMIN, { cards: words(8, 'Cow') });
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    visit(`#/d/${d.shareCode}/phone`);
+    await flush();
+    press('Start round');
+    await flush();
+    run(3_000);
+    const word = main().querySelector('.word')?.textContent;
+    expect(word).toMatch(/^Cow \d$/);
+    signIn(B);
+    await flush();
+    expect(main().querySelector('.word')?.textContent).toBe(word);
+    expect(session.get(PENDING_KEY)).toBe('save');
+  });
+
+  it('R5b.2-5 (M3): a resumed copy refused at the sign-in stops waiting, so a reload makes no second try', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    for (let i = 0; i < 50; i++) await world.repository(B).create({ title: `D${i}`, topic: '', cards: words(5), source: 'typed' });
+    start();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    signIn(B);
+    await flush();
+    expect(text()).toContain('50 saved decks');
+    expect(session.has(PENDING_COPY_KEY)).toBe(false);
+    app!.dispose();
+    start();
+    signIn(B);
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    expect(callsOf('copy_shared_deck')).toBe(1);
+  });
+
+  it('R5b.2-5 (N14): a person no longer an admin at the re-read after an action sees the gate sentence', async () => {
+    world.addPerson(ADMIN, true);
+    world.admins.add(ADMIN);
+    sharedDeck(B, { title: 'Bad deck', status: 'hidden', hiddenReason: 'admin' });
+    start();
+    signIn(ADMIN);
+    visit('#/admin');
+    await flush();
+    let deleted = false;
+    world.hold = (fn) => {
+      // The admin row goes after the delete worked and before the lists are read again.
+      if (fn === 'admin_delete_deck') deleted = true;
+      else if (deleted) world.admins.delete(ADMIN);
+    };
+    press('Delete deck: Bad deck');
+    await flush();
+    await confirmDialog('Delete deck');
+    expect([...world.decks.values()].some((x) => x.title === 'Bad deck')).toBe(false);
+    expect(h1()).toBe('This page is for HintWise admins');
+    expect(text()).not.toContain('Try again');
   });
 });
 
