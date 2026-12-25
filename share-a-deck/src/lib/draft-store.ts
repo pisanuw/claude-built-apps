@@ -5,6 +5,12 @@
  */
 import { DRAFT_KEY, draftJson, readDraft, type Draft } from '../core/deck';
 
+/** Who made the tab's draft (AC-62): a person's id, kept beside the draft and removed with it. */
+export const DRAFT_BY_KEY = 'share-a-deck.draft-by';
+/** The Save or Share asked for before signing in (AC-61), kept in the tab until it is done or dropped. */
+export const PENDING_KEY = 'share-a-deck.pending';
+export type Pending = 'save' | 'share';
+
 export interface DraftStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -14,8 +20,14 @@ export interface DraftStorage {
 export class DraftStore {
   private value: Draft | null;
   private memory = false;
+  private by: string | null = null;
+  private wants: Pending | null = null;
 
-  constructor(private readonly storage: () => DraftStorage | null) {
+  /** `whoNow` names the person signed in now, so a draft made while signed in is that person's. */
+  constructor(
+    private readonly storage: () => DraftStorage | null,
+    private readonly whoNow: () => string | null = () => null,
+  ) {
     let s: DraftStorage | null = null;
     try {
       s = storage();
@@ -25,6 +37,47 @@ export class DraftStore {
       this.memory = true;
     }
     this.value = this.memory ? null : readDraft(() => s);
+    if (!this.memory) {
+      try {
+        this.by = s!.getItem(DRAFT_BY_KEY) || null;
+        const p = s!.getItem(PENDING_KEY);
+        this.wants = p === 'save' || p === 'share' ? p : null;
+      } catch {
+        // read as none
+      }
+    }
+  }
+
+  /** The person who made the draft, or null for one made while signed out (kept for whoever signs in). */
+  owner(): string | null {
+    return this.get() ? this.by : null;
+  }
+
+  /** Marks the draft as this person's (a signed-out draft taken by the person who signs in). */
+  setOwner(id: string | null): void {
+    this.by = id;
+    this.write(DRAFT_BY_KEY, id);
+  }
+
+  /** The action asked for before signing in, or null. */
+  pending(): Pending | null {
+    return this.get() ? this.wants : null;
+  }
+
+  setPending(p: Pending | null): void {
+    this.wants = p;
+    this.write(PENDING_KEY, p);
+  }
+
+  private write(key: string, v: string | null): void {
+    if (this.memory) return;
+    try {
+      const s = this.storage()!;
+      if (v === null) s.removeItem(key);
+      else s.setItem(key, v);
+    } catch {
+      // the page's copy is the one that counts from here
+    }
   }
 
   /** True when the draft is kept in this page only (the storage threw, or there is none). */
@@ -39,6 +92,7 @@ export class DraftStore {
   }
 
   set(d: Draft): void {
+    if (this.by === null) this.setOwner(this.whoNow());
     this.value = d;
     if (!this.memory) {
       try {
@@ -55,7 +109,10 @@ export class DraftStore {
     }
   }
 
+  /** Drops the draft with its maker and its pending action. */
   clear(): void {
+    this.setOwner(null);
+    this.setPending(null);
     this.value = null;
     if (!this.memory) {
       try {

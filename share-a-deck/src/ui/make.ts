@@ -77,7 +77,8 @@ export function makeScreen(deps: MakeDeps): Screen {
     const m = mode();
     makeButton.hidden = m === null || (m === 'gateway' && (gate.kind === 'off' || gate.kind === 'capped'));
     if (m === 'byok') how.replaceChildren(el('p', {}, MESSAGES.makingWithKey));
-    else if (m === null) how.replaceChildren(el('p', { class: 'notice' }, MESSAGES.signInOrKey), offerButtons(['signIn', 'ownKey'])!);
+    // M5a-D3: where the page asks to sign in, it says the sign-in is for adults (AC-58, D-106).
+    else if (m === null) how.replaceChildren(el('p', { class: 'notice' }, MESSAGES.signInOrKey), offerButtons(['signIn', 'ownKey'])!, el('p', { class: 'muted small adults-line' }, MESSAGES.adultsOnly));
     else if (gate.kind === 'off') how.replaceChildren(el('p', { class: 'notice' }, MESSAGES.notSwitchedOn), offerButtons(['ownKey', 'typeList'])!);
     else if (gate.kind === 'capped') how.replaceChildren(el('p', { class: 'notice' }, gate.sentence), offerButtons(['ownKey', 'typeList'])!);
     else if (gate.kind === 'open' && gate.line) how.replaceChildren(el('p', { class: 'allowance' }, gate.line), offerButtons(['ownKey'])!);

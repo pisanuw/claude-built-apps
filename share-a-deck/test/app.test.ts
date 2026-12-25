@@ -294,9 +294,21 @@ describe('AC-6 the screens of the router', () => {
       visit(hash);
       expect(main().querySelector('h1')?.textContent, hash).toBe(heading);
     }
-    // Milestone 4: the draft's routes are drawn in every build once the tab has a draft (the editor above made one);
-    // a saved deck's editor, my decks and the shared links are milestone 5's.
-    for (const hash of ['#/nowhere', '#/starter/none', '#/starter/none/phone', '#/starter/none/print', '#/d/!!', '#/d/ember777cake', '#/d/ember777cake/imposter', '#/mine', '#/edit/00000000-0000-4000-8000-000000000001']) {
+    // Milestone 4: the draft's routes are drawn in every build once the tab has a draft (the editor above made one).
+    // Milestone 5a: My decks, My data, a saved deck and its editor (signed out here, so each asks to sign in); the
+    // shared links and the admin page are milestone 5b's.
+    for (const [hash, heading] of [
+      ['#/mine', 'My decks'],
+      ['#/data', 'My data'],
+      ['#/edit/00000000-0000-4000-8000-000000000001', 'My decks'],
+      ['#/mine/00000000-0000-4000-8000-000000000001', 'My decks'],
+      ['#/mine/00000000-0000-4000-8000-000000000001/screen', 'My decks'],
+    ]) {
+      visit(hash);
+      expect(main().querySelector('h1')?.textContent, hash).toBe(heading);
+      expect(main().textContent, hash).toContain('Sign in');
+    }
+    for (const hash of ['#/nowhere', '#/starter/none', '#/starter/none/phone', '#/starter/none/print', '#/d/!!', '#/d/ember777cake', '#/d/ember777cake/imposter', '#/admin', '#/privacy']) {
       visit(hash);
       expect(main().querySelector('h1')?.textContent, hash).toBe('That page is not here');
       const back = main().querySelector<HTMLAnchorElement>('a')!;

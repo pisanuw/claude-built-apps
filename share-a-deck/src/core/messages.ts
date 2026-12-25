@@ -142,7 +142,94 @@ export const MESSAGES = {
   removed: (n: number) => (n === 1 ? '1 card removed.' : `${n} cards removed.`),
   restored: (n: number) => (n === 1 ? '1 card back.' : `${n} cards back.`),
   madeFrom: (n: number) => `The deck maker wrote ${n} cards. Change any of them before you play.`,
+  // Milestone 5a: the adult confirmation, saving, My decks, the sign-in path, My data.
+  myDecks: 'My decks',
+  myData: 'My data',
+  adultsOnly: 'Accounts are for adults who save and share decks. Children should not sign in: they play without an account.',
+  adultAsk: 'Accounts are for adults. Are you 18 or older?',
+  adultCheck: 'I am 18 or older',
+  adultConfirm: 'Confirm and save',
+  adultTick: 'Tick "I am 18 or older" to go on, or press Cancel.',
+  signInToSave: 'Sign in to save your deck. It stays in this tab while you sign in, and is saved when you are back.',
+  saving: 'Saving...',
+  saved: 'Saved to My decks.',
+  savedChanges: 'Your changes are saved.',
+  changesShow: 'Changes show on your link right away',
+  saveToPlay: 'Save your changes to play them.',
+  checkingSignIn: 'Checking your sign-in...',
+  sharedNow: 'Shared. Anyone with the link can play this deck without signing in.',
+  shareLinkLabel: 'Link to share',
+  copyLink: 'Copy link',
+  copied: 'The link is copied.',
+  copyByHand: 'Copy the selected link by hand (Ctrl+C or Command+C).',
+  stopSharing: 'Stop sharing',
+  stopSharingAsk: 'Stop sharing this deck? The old link will stop working, and sharing again makes a new link.',
+  stopped: 'Sharing stopped. The old link no longer works.',
+  mineHeading: 'My decks',
+  mineSignedOut: 'Sign in to see your saved decks',
+  mineLoading: 'Loading your decks...',
+  mineEmpty: 'No decks yet',
+  mineFailed: 'We could not load your decks. Check your connection and try again.',
+  edit: 'Edit',
+  duplicate: 'Duplicate',
+  deleteDeck: 'Delete deck',
+  deleteAsk: (title: string) => `Delete "${title}"? This cannot be undone.`,
+  deletedDeck: (title: string) => `Deleted ${title}.`,
+  duplicated: (title: string) => `Made ${title}.`,
+  sharedState: 'Shared',
+  notSharedState: 'Not shared',
+  hiddenState: 'Hidden',
+  lastChanged: (when: string) => `Last changed ${when}`,
+  untitled: 'Untitled deck',
+  deckNotYours: 'This deck is not in your decks',
+  loadingDeck: 'Loading your deck...',
+  openingDeck: 'Opening the deck...',
+  deckFailed: 'We could not open the deck',
+  backToMine: 'Back to My decks',
+  dataHeading: 'My data',
+  dataHelp: 'Download every deck you saved as one file, or delete them all. Deleting your account deletes your decks too.',
+  dataSignedOut: 'Sign in to download or delete your saved decks.',
+  downloadDecks: 'Download my decks',
+  downloaded: 'Your decks are downloaded as share-a-deck-decks.json.',
+  deleteAll: 'Delete all my decks',
+  deleteAllAsk: 'Delete every deck you saved? Shared links stop working. This cannot be undone.',
+  typeDelete: 'Type DELETE to confirm',
+  typeDeleteFirst: 'Type DELETE in capitals to confirm.',
+  deletedCount: (n: number) => (n === 1 ? '1 deck deleted.' : `${n} decks deleted.`),
+  dataFailed: 'We could not reach your data. Check your connection and try again.',
 } as const;
+
+/** "Copy of Planets", cut to the title's 60 characters (AC-16, AC-60). */
+export const copyTitle = (title: string) => Array.from(`Copy of ${title}`).slice(0, 60).join('');
+
+/** Where a saved deck came from, in words (AC-60). */
+export const SOURCE_WORDS = { typed: 'Typed', pasted: 'Pasted', generated: 'Made from a topic', copied: 'Copied' } as const;
+
+/** Why a deck is hidden, in the owner's words (AC-60). */
+export const HIDDEN_WORDS = {
+  reports: 'Hidden for review after reports from people with the link. The old link no longer plays.',
+  admin: 'Hidden by a HintWise admin. The old link no longer plays.',
+  term: 'Hidden because a word in it is now on the kid-safe list. The old link no longer plays.',
+} as const;
+
+/** A refusal of a save or a share, in words (AC-58, AC-59, AC-63). `not_kid_safe` and `bad_card` list the fields after. */
+export const REFUSAL_WORDS = {
+  not_signed_in: 'Sign in first.',
+  adult_not_confirmed: 'Confirm that you are 18 or older first.',
+  not_kid_safe: 'Some of this deck is not kid-safe. Change or remove these, then try again:',
+  bad_card: 'Links and email addresses cannot be in a deck. Change or remove these, then try again:',
+  bad_deck: 'The deck could not be saved as it is. Check its title, its topic note and its cards.',
+  no_such_deck: 'This deck is not in your decks',
+  sharing_blocked: 'A HintWise admin has turned off sharing for your account, so this deck cannot be shared.',
+  deck_hidden: 'This deck is hidden for review, so it cannot be shared. Duplicate it to share a copy.',
+  too_few_cards: 'A deck needs at least 5 cards to be shared.',
+  failed: 'We could not reach your decks. Check your connection and try again.',
+} as const;
+
+/** A title for the page: "Untitled deck" when nothing in it would be seen (spaces and invisible characters only). */
+export function shownTitle(title: string): string {
+  return /^[\s\p{Default_Ignorable_Code_Point}]*$/u.test(title) ? MESSAGES.untitled : title;
+}
 
 const points = (n: number) => `${n} ${n === 1 || n === -1 ? 'point' : 'points'}`;
 

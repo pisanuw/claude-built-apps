@@ -93,19 +93,20 @@ export function routeHash(r: Route): string {
 
 /**
  * The routes drawn so far; every other route shows "That page is not here" until its milestone. Milestone 3 added the
- * classroom screen, the imposter game and the print sheet; milestone 4 adds "Make a deck" (`#/make`), the editor of
- * the unsaved deck (`#/edit/new`; a saved deck's `#/edit/<id>` is milestone 5's) and the draft's routes in every build.
+ * classroom screen, the imposter game and the print sheet; milestone 4 "Make a deck" (`#/make`), the editor of the
+ * unsaved deck (`#/edit/new`) and the draft's routes in every build; milestone 5a "My decks" (`#/mine`), a saved deck
+ * (`#/mine/<id>` and its modes), its editor (`#/edit/<id>`) and "My data" (`#/data`). The shared deck (`#/d/<code>`)
+ * and the admin page are milestone 5b's.
  */
 export const BUILT: { names: readonly Route['name'][]; kinds: readonly DeckKind[]; modes: readonly DeckMode[] } = {
-  names: ['home', 'deck', 'mode', 'make', 'edit', 'notFound'],
-  kinds: ['starter', 'draft'],
+  names: ['home', 'deck', 'mode', 'make', 'edit', 'mine', 'data', 'notFound'],
+  kinds: ['starter', 'draft', 'mine'],
   modes: ['phone', 'screen', 'imposter', 'print'],
 };
 
 /** The route as the page draws it: a route of a later milestone is "not here" for now. */
 export function builtRoute(r: Route): Route {
   if (!BUILT.names.includes(r.name)) return { name: 'notFound' };
-  if (r.name === 'edit' && r.id !== 'new') return { name: 'notFound' };
   if ((r.name === 'deck' || r.name === 'mode') && !BUILT.kinds.includes(r.deck.kind)) return { name: 'notFound' };
   if (r.name === 'mode' && !BUILT.modes.includes(r.mode)) return { name: 'notFound' };
   return r;

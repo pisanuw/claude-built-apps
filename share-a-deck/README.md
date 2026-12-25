@@ -23,25 +23,35 @@ see the word, and guess it from their clues before the time runs out. Free, and 
   cards. Then change, add or remove cards, with **Undo**. A card the kid-safe check does not pass is marked and left
   out of play and of saving. Making a deck from a topic needs your own Anthropic key, or signing in once HintWise
   switches on its daily allowance for it.
+- Save your decks: sign in (accounts are for adults; children play without one), confirm once that you are 18 or
+  older, and press **Save**. **My decks** lists them with **Play**, **Edit**, **Duplicate**, **Share** or **Stop
+  sharing**, and **Delete deck**. A deck you started before signing in is saved as soon as you are back.
+- **My data**: download every deck you saved as one file, or delete them all.
 - A light and a dark look, with the switch at the top of the page.
 
-Coming in the next updates: saving your decks and sharing them with one link.
+Coming in the next update: the page a shared link opens, where anyone plays the deck without signing in, a way to
+report a deck, and the HintWise admin's page.
 
 ## What is stored and where
 
 Playing stores nothing about the players. If an adult signs in (with Google or an emailed code), Share-a-Deck keeps
-the dates they first and last used it, in HintWise's database (Supabase, US East). Accounts are for adults.
+the dates they first and last used it, in HintWise's database (Supabase, US East), and the date they confirmed they
+are 18 or older. Accounts are for adults.
 
 A deck you paste, type or make stays in this browser tab, and is gone when you close the tab; it is not sent to
-HintWise. To make a deck from a topic, the topic and the choices beside it go to the model provider, Anthropic:
+HintWise until you save it. A saved deck (its title, topic note, cards and clues, where it came from, whether it is
+shared, its play count, and when it was made and last changed) is kept in that database until you delete it, delete
+all your decks in **My data**, or delete your account. Once you share a deck, anyone with its link can see its title,
+topic note, cards, clues and play count, and nothing about you; **Stop sharing** ends the link. To make a deck from a topic, the topic and the choices beside it go to the model provider, Anthropic:
 through HintWise’s gateway when you are signed in, which records who made a deck, when, and its size in tokens for the daily
 allowance but not the topic, or straight from your browser with your own key. If you save your own key, it stays in
 this browser only, is sent only to Anthropic, and stays after you sign out until you press **Forget my key**.
 
 ## Delete your data
 
-Signed in, open your name at the top right and choose **Delete my account**: your account and your data in every
-HintWise app are deleted.
+**My data** downloads every deck you saved as one file (`share-a-deck-decks.json`), or deletes them all after you
+type DELETE; their shared links stop working. Signed in, open your name at the top right (or go to **My data**) and
+choose **Delete my account**: your account and your data in every HintWise app are deleted.
 
 ## One honest limit
 

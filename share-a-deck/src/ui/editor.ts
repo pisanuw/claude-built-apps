@@ -6,16 +6,25 @@
  * (milestone 5); their blocking is the model's (`blockersOf`).
  */
 import { countLine, DeckEditor, EDIT_MESSAGES, blockersOf, markLine, marksOf } from '../core/editor';
-import { checkText, type FlagCategory } from '../core/kidsafe';
-import { MESSAGES } from '../core/messages';
+import { checkText, type Flag, type FlagCategory } from '../core/kidsafe';
+import { HIDDEN_WORDS, MESSAGES, REFUSAL_WORDS } from '../core/messages';
 import { saveDeckOf, type Draft } from '../core/deck';
 import type { DraftStore } from '../lib/draft-store';
+import type { SavedDeck } from '../lib/repository';
 import { button, el, ignoreHeldKey, scrubInput, type Screen } from './dom';
+import { refusalNode, sharePanel, type Asker, type ClipboardLike, type FieldRef, type Outcome } from './saving';
 
-/** Save and Share, which milestone 5 brings; the editor draws them only when given. */
+/**
+ * Save and Share (milestone 5); the editor draws them only when given. Each is handed the deck without its marked
+ * cards (AC-47) and where to ask (the adult dialog of AC-58), and answers an outcome the editor words.
+ */
 export interface DeckActions {
-  save(d: Draft): void;
-  share(d: Draft): void;
+  save(d: Draft, at: Asker): Promise<Outcome> | void;
+  share(d: Draft, at: Asker): Promise<Outcome> | void;
+  /** Stops sharing the saved deck being edited. */
+  unshare?(): Promise<Outcome | null>;
+  /** The editor did not press the resumed Save or Share (it is blocked): the pending action is over. */
+  resumeDone?(): void;
 }
 
 export interface EditorDeps {
@@ -25,7 +34,20 @@ export interface EditorDeps {
   /** A note to show once at the top (what the paste left out, what the maker wrote). */
   note?: string | null;
   actions?: DeckActions;
+  /** The saved deck being edited (`#/edit/<id>`), whose draft is in page memory; none for the tab's unsaved deck. */
+  saved?: SavedDeck | null;
+  /** Press Save or Share as soon as the editor is drawn: the action asked for before signing in (AC-61). */
+  resume?: 'save' | 'share' | null;
+  clipboard?: ClipboardLike | null;
+  /** An outcome to show at once: a Share of a new deck that saved it and was then refused or lost (R5a.1-1). */
+  firstOutcome?: Outcome | null;
 }
+
+/** The deck as it would be saved, as one string, to tell a saved deck's editor from its unsaved changes. */
+const deckKey = (d: Draft) => {
+  const s = saveDeckOf(d);
+  return JSON.stringify([s.title, s.topic, s.cards.map((c) => [c.t, c.h ?? '']), s.source]);
+};
 
 let screens = 0;
 
@@ -188,14 +210,109 @@ export function editorScreen(deps: EditorDeps): Screen {
     });
   }
 
+  // AC-48 on both editors (R5a.1-2): the unsaved deck plays from the tab's draft, a saved deck from its own routes,
+  // which read the saved version, so its Play waits until its changes are saved.
+  const saved = deps.saved ?? null;
+  const hidden = saved?.status === 'hidden';
+  const playHash = saved ? `#/mine/${saved.id}/phone` : '#/draft/phone';
+  const moreHash = saved ? `#/mine/${saved.id}` : '#/draft';
+  let baseline = saved ? deckKey({ title: saved.title, topic: saved.topic, cards: saved.cards, source: saved.source }) : '';
+  const unsaved = () => !!saved && deckKey(ed.draft) !== baseline;
   const play = button(MESSAGES.play, () => {
-    if (!play.getAttribute('aria-disabled')) deps.go('#/draft/phone');
+    if (!play.getAttribute('aria-disabled')) deps.go(playHash);
   }, { class: 'primary' });
   const more = button(MESSAGES.moreWays, () => {
-    if (!more.getAttribute('aria-disabled')) deps.go('#/draft');
+    if (!more.getAttribute('aria-disabled')) deps.go(moreHash);
   });
-  const save = deps.actions ? button(MESSAGES.save, () => !save!.getAttribute('aria-disabled') && deps.actions!.save(saveDeckOf(ed.draft))) : null;
-  const share = deps.actions ? button(MESSAGES.share, () => !share!.getAttribute('aria-disabled') && deps.actions!.share(saveDeckOf(ed.draft))) : null;
+  const outcome = el('div', { class: 'save-outcome' });
+  const shareArea = el('div', { class: 'share-area' });
+  let busy = false;
+  /** Runs Save or Share and words its outcome (AC-58, AC-59, AC-61). */
+  const act = (which: 'save' | 'share', b: HTMLButtonElement) => {
+    if (b.getAttribute('aria-disabled') || busy) return;
+    const snapshot = ed.draft;
+    const deck = saveDeckOf(snapshot);
+    const answer = deps.actions![which](deck, { host: node, opener: b });
+    if (!answer) return;
+    busy = true;
+    outcome.replaceChildren(el('p', { role: 'status' }, MESSAGES.saving));
+    void answer.then((o) => {
+      busy = false;
+      show(o, snapshot);
+    });
+  };
+  const save = deps.actions ? button(MESSAGES.save, () => act('save', save!)) : null;
+  // A hidden deck cannot be shared (AC-67's rule, as on My decks); its owner may share a duplicate (R5a.1-3).
+  const share = deps.actions && !hidden ? button(MESSAGES.share, () => act('share', share!)) : null;
+
+  /** The failing field a refusal names, as the editor shows it: the database counts only the cards it was handed. */
+  const fieldOf = (snapshot: Draft) => {
+    const kept = snapshot.cards.map((c, i) => (checkText(c.t).length ? -1 : i)).filter((i) => i >= 0);
+    return (f: Flag): FieldRef => {
+      if (f.field === 'Title') return { label: MESSAGES.deckTitleLabel, text: snapshot.title, change: () => title.input.focus() };
+      if (f.field === 'Topic note') return { label: 'Topic note', text: snapshot.topic, change: () => topic.input.focus() };
+      const m = /^Card (\d+)('s clue)?$/.exec(f.field);
+      const i = m ? kept[Number(m[1]) - 1] : undefined;
+      if (i === undefined) return { label: f.field, text: '' };
+      const card = snapshot.cards[i];
+      const box = () => list.querySelectorAll<HTMLInputElement>(m![2] ? '.card-clue' : '.card-text')[i];
+      return m![2] ? { label: MESSAGES.clueLabel(i + 1), text: card.h ?? '', change: () => box()?.focus() } : { label: MESSAGES.cardLabel(i + 1), text: card.t, change: () => box()?.focus() };
+    };
+  };
+
+  /** `first`: the outcome a new deck's editor is opened with, whose save the editor's note has already told. */
+  function show(o: Outcome, snapshot: Draft, first = false): void {
+    if (o.kind === 'stale') return;
+    if (o.kind === 'cancelled') return void outcome.replaceChildren();
+    if (o.kind === 'signIn') return void outcome.replaceChildren(el('p', { class: 'notice', role: 'status' }, MESSAGES.signInToSave), el('p', { class: 'muted small' }, MESSAGES.adultsOnly));
+    // R5a.2-2: a saved deck's Share updates the deck before it shares it, so once the deck came back the changes are
+    // saved, whatever the share answered: Play plays them, and a refusal says they are saved.
+    const keptChanges = !!saved && (o.kind === 'shared' || ((o.kind === 'refused' || o.kind === 'failed') && !!o.deck));
+    if (keptChanges) {
+      baseline = deckKey(snapshot);
+      update();
+    }
+    const savedLine: Node[] = keptChanges && !first ? [el('p', { role: 'status' }, MESSAGES.savedChanges)] : [];
+    if (o.kind === 'failed') return void outcome.replaceChildren(...savedLine, el('p', { role: 'alert' }, REFUSAL_WORDS.failed));
+    if (o.kind === 'refused') {
+      const n = refusalNode(o.refusal, fieldOf(snapshot));
+      n.setAttribute('role', 'alert');
+      return void outcome.replaceChildren(...savedLine, n);
+    }
+    if (o.kind === 'saved') {
+      if (saved && !o.created) {
+        baseline = deckKey(snapshot);
+        update();
+      }
+      return void outcome.replaceChildren(el('p', { role: 'status' }, o.created ? MESSAGES.saved : MESSAGES.savedChanges));
+    }
+    outcome.replaceChildren();
+    drawShare(o.code);
+  }
+
+  function drawShare(code: string | null): void {
+    if (hidden && saved?.hiddenReason) {
+      changesNote.hidden = true;
+      return void shareArea.replaceChildren(el('p', { class: 'hidden-reason' }, HIDDEN_WORDS[saved.hiddenReason]), el('p', {}, REFUSAL_WORDS.deck_hidden));
+    }
+    if (!code || !deps.actions) return void shareArea.replaceChildren();
+    shareArea.replaceChildren(
+      sharePanel({
+        code,
+        host: node,
+        clipboard: deps.clipboard,
+        stop: () => deps.actions!.unshare?.() ?? Promise.resolve(null),
+        onStopped: (o) => {
+          if (o) return show(o, ed.draft);
+          shareArea.replaceChildren(el('p', { role: 'status' }, MESSAGES.stopped));
+          changesNote.hidden = true;
+        },
+      }),
+    );
+    changesNote.hidden = false;
+  }
+  // AC-59: an edit of a shared deck shows on its link at once, and the editor says so.
+  const changesNote = el('p', { class: 'muted changes-note', hidden: !deps.saved?.shareCode || hidden }, MESSAGES.changesShow);
   const playWhy = el('p', { id: `${prefix}-playwhy`, class: 'blocked muted' });
   const saveWhy = el('p', { id: `${prefix}-savewhy`, class: 'blocked muted' });
   play.setAttribute('aria-describedby', playWhy.id);
@@ -218,10 +335,11 @@ export function editorScreen(deps: EditorDeps): Screen {
     removeMarked.hidden = marked === 0;
     setBlocked(undo, ed.undoable === 0);
     const b = blockersOf(ed.draft, marks);
-    setBlocked(play, b.play.length > 0);
-    setBlocked(more, b.play.length > 0);
-    playWhy.textContent = b.play.join(' ');
-    playWhy.hidden = b.play.length === 0;
+    const playBlocks = unsaved() ? [...b.play, MESSAGES.saveToPlay] : b.play;
+    setBlocked(play, playBlocks.length > 0);
+    setBlocked(more, playBlocks.length > 0);
+    playWhy.textContent = playBlocks.join(' ');
+    playWhy.hidden = playBlocks.length === 0;
     setBlocked(save, b.save.length > 0);
     setBlocked(share, b.share.length > 0);
     const saveOnly = b.save.filter((r) => !b.play.includes(r));
@@ -233,8 +351,8 @@ export function editorScreen(deps: EditorDeps): Screen {
     'section',
     { class: 'editor' },
     el('h1', { tabindex: '-1' }, MESSAGES.editTitle),
-    deps.note ? el('p', { class: 'notice' }, deps.note) : null,
-    deps.drafts.memoryOnly ? el('p', { class: 'notice' }, MESSAGES.onlyInPage) : null,
+    deps.note ? el('p', { class: 'notice', role: 'status' }, deps.note) : null,
+    deps.drafts.memoryOnly && !deps.saved ? el('p', { class: 'notice' }, MESSAGES.onlyInPage) : null,
     title.wrap,
     topic.wrap,
     el('h2', {}, MESSAGES.cardsHeading),
@@ -258,6 +376,9 @@ export function editorScreen(deps: EditorDeps): Screen {
     el('div', { class: 'actions editor-actions' }, play, more, save, share),
     playWhy,
     saveWhy,
+    deps.actions ? changesNote : null,
+    outcome,
+    shareArea,
     el('p', {}, el('a', { href: '#/make' }, MESSAGES.makeDeck)),
     announcer,
   );
@@ -266,5 +387,16 @@ export function editorScreen(deps: EditorDeps): Screen {
   // box's own listener reads it.
   node.addEventListener('input', scrubInput, true);
   drawCards();
-  return { node, dispose: () => undefined };
+  drawShare(deps.saved?.shareCode ?? null);
+  if (deps.firstOutcome) show(deps.firstOutcome, ed.draft, true);
+  return {
+    node,
+    mounted() {
+      const b = deps.resume === 'share' ? share : deps.resume === 'save' ? save : null;
+      if (!b) return;
+      if (b.getAttribute('aria-disabled')) deps.actions?.resumeDone?.();
+      else b.click();
+    },
+    dispose: () => undefined,
+  };
 }
