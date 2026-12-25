@@ -9,6 +9,7 @@ import { MESSAGES } from '../core/messages';
 import { AGE_BANDS, AGE_WORDS, COUNTS, KIND_WORDS, KINDS, LANGUAGES, TOPIC_MAX, type MakeOptions } from '../core/prompt';
 import type { DraftStore } from '../lib/draft-store';
 import { getByokKey, setByokKey, type Allowance } from '../lib/llm';
+import type { Track } from '../lib/analytics';
 import { allowanceLine, capSentence, isAppOff, makeDeck, type MakeMode, type MakerCalls, type Offer, type Timers } from '../lib/maker';
 import { button, el, ignoreHeldKey, scrubInput, type Screen } from './dom';
 import { fieldId, select } from './setup';
@@ -28,6 +29,8 @@ export interface MakeDeps extends Timers {
   /** Leaves a note for the editor's next draw. */
   note: (text: string | null) => void;
   now?: () => Date;
+  /** The app events (AC-75): `deck_made` with the way it was made. */
+  track?: Track;
 }
 
 type Gate = { kind: 'none' } | { kind: 'checking' } | { kind: 'open'; line: string | null } | { kind: 'off' } | { kind: 'capped'; sentence: string } | { kind: 'unknown' };
@@ -134,6 +137,7 @@ export function makeScreen(deps: MakeDeps): Screen {
     status.textContent = '';
     makeButton.removeAttribute('aria-disabled');
     if (r.kind === 'deck') {
+      deps.track?.('deck_made', { source: m });
       deps.drafts.set({ title: r.title, topic: '', cards: r.cards, source: 'generated' });
       deps.note(MESSAGES.madeFrom(r.cards.length));
       deps.go('#/edit/new');

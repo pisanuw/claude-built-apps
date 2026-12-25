@@ -11,6 +11,7 @@
  */
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { PgRest } from '../test/pglite-rest';
+import { FIXTURE_DECKS, FIXTURE_HIDDEN, FIXTURE_OWNER, FIXTURE_REPORTERS } from '../src/core/fixtures';
 
 export interface Person {
   id: string;
@@ -73,6 +74,13 @@ export interface World {
   add(p: Person, adult?: boolean): Promise<Person>;
   /** Inserts a deck owned by `p` (as the owner would, through the guard) and returns its id. */
   deck(p: Person, title: string, cards: { t: string; h?: string }[], extra?: { topic?: string; source?: string }): Promise<string>;
+  /** Shares deck `id` with `share_deck` as its owner would, and returns the code. */
+  share(p: Person, id: string): Promise<string>;
+  /**
+   * The two fixture decks of section 4 (src/core/fixtures.ts), owned by the fake person of the Playwright runs, who is
+   * returned: the shared `ember777cake`, and `zebra2345gem`, hidden by three reports through `report_deck` (D-126).
+   */
+  fixtures(): Promise<Person>;
 }
 
 export async function world(): Promise<World> {
@@ -91,6 +99,24 @@ export async function world(): Promise<World> {
     async deck(p, title, cards, extra = {}) {
       const rows = await rest.su<{ id: string }>(`insert into app_share_a_deck.decks (user_id, title, topic, cards, source) values ($1, $2, $3, $4, $5) returning id`, [p.id, title, extra.topic ?? null, JSON.stringify(cards), extra.source ?? 'typed']);
       return rows[0].id;
+    },
+    async share(p, id) {
+      const r = await rest.db.transaction(async (tx) => {
+        await tx.exec('set local role authenticated');
+        await tx.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: p.id, role: 'authenticated' })]);
+        return (await tx.query<{ r: { share_code: string } }>('select app_share_a_deck.share_deck($1) as r', [id])).rows[0].r;
+      });
+      return r.share_code;
+    },
+    async fixtures() {
+      const owner: Person = { id: FIXTURE_OWNER, email: 'fixtures@example.com', name: 'Fixtures' };
+      await w.add(owner, true);
+      for (const f of FIXTURE_DECKS) {
+        const id = await w.deck(owner, f.title, f.cards, { topic: f.topic || undefined });
+        await rest.su(`update app_share_a_deck.decks set share_code = $2, shared_at = now() where id = $1`, [id, f.code]);
+      }
+      for (const r of FIXTURE_REPORTERS) await rest.su(`select app_share_a_deck.report_deck($1, $2, 'unsafe', null)`, [FIXTURE_HIDDEN, r]);
+      return owner;
     },
   };
   return w;

@@ -1,0 +1,6 @@
+# Netlify headers for every path (RC-2, D-132). Only rules that cannot block what the page loads: no other site may
+# frame the app, no plug-in content, no <base> from elsewhere, and no guessing of file types. Scripts, styles and
+# connections are not restricted here; a full content security policy is milestone 6's (AC-80's resilience pass).
+/*
+  X-Content-Type-Options: nosniff
+  Content-Security-Policy: frame-ancestors 'none'; object-src 'none'; base-uri 'self'

@@ -27,10 +27,12 @@ see the word, and guess it from their clues before the time runs out. Free, and 
   older, and press **Save**. **My decks** lists them with **Play**, **Edit**, **Duplicate**, **Share** or **Stop
   sharing**, and **Delete deck**. A deck you started before signing in is saved as soon as you are back.
 - **My data**: download every deck you saved as one file, or delete them all.
+- Share a deck with one link: anyone who opens it plays the deck on a phone, on the classroom screen, as the imposter
+  game or on printed cards, without signing in. **Make my own copy** puts a private copy in your decks to change as
+  you like. **Report this deck** tells HintWise's admins about a deck that is not right for children; after reports
+  from three different devices the deck is hidden until an admin looks at it.
+- **My decks** shows how often a shared deck was played (counted per round, and approximate).
 - A light and a dark look, with the switch at the top of the page.
-
-Coming in the next update: the page a shared link opens, where anyone plays the deck without signing in, a way to
-report a deck, and the HintWise admin's page.
 
 ## What is stored and where
 
@@ -42,10 +44,18 @@ A deck you paste, type or make stays in this browser tab, and is gone when you c
 HintWise until you save it. A saved deck (its title, topic note, cards and clues, where it came from, whether it is
 shared, its play count, and when it was made and last changed) is kept in that database until you delete it, delete
 all your decks in **My data**, or delete your account. Once you share a deck, anyone with its link can see its title,
-topic note, cards, clues and play count, and nothing about you; **Stop sharing** ends the link. To make a deck from a topic, the topic and the choices beside it go to the model provider, Anthropic:
-through HintWise’s gateway when you are signed in, which records who made a deck, when, and its size in tokens for the daily
-allowance but not the topic, or straight from your browser with your own key. If you save your own key, it stays in
-this browser only, is sent only to Anthropic, and stays after you sign out until you press **Forget my key**.
+topic note, cards, clues and play count, and nothing about you; **Stop sharing** ends the link. A round played from a
+link adds one to the deck's play count and sets the time of its last play, and records nothing about the player. A
+report keeps its reason, its note and its time with the deck, and a code made from a random number that this browser
+keeps for reports (`share-a-deck.reporter`, until you clear the site's data) and the deck, so one device reports a
+deck once; it holds no name or address. Report notes are deleted when an admin dismisses the reports or restores the
+deck, and reports go with the deck when it is deleted. HintWise's admins see the email and name of each person who
+signed in, when they first and last used the app, and how many decks they saved and share, whether their sharing is
+blocked, and a reported deck's cards, reports and owner's email. To make a deck from a topic, the topic and the
+choices beside it go to the model provider, Anthropic: through HintWise’s gateway when you are signed in, which
+records who made a deck, when, and its size in tokens for the daily allowance but not the topic, or straight from
+your browser with your own key. If you save your own key, it stays in this browser only, is sent only to Anthropic,
+and stays after you sign out until you press **Forget my key**.
 
 ## Delete your data
 

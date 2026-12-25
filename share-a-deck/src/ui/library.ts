@@ -37,7 +37,8 @@ export function libraryScreen(deps: LibraryDeps): Screen {
   const body = el('div', { class: 'library-body' });
   const said = el('div', { class: 'library-status', role: 'status' });
   const node = el('section', { class: 'library' }, el('h1', { tabindex: '-1' }, MESSAGES.mineHeading), said, body);
-  if (deps.repo) node.append(el('p', {}, el('a', { href: '#/data' }, MESSAGES.myData)));
+  // AC-63: before a deck is shared, the page says what anyone with the link will see.
+  if (deps.repo) node.append(el('p', { class: 'muted small share-what' }, MESSAGES.shareWhat), el('p', {}, el('a', { href: '#/data' }, MESSAGES.myData)));
   let live = true;
   const repo = deps.repo;
 
@@ -142,6 +143,8 @@ export function libraryScreen(deps: LibraryDeps): Screen {
       el('h2', { class: 'deck-title' }, el('a', { href: `#/mine/${d.id}`, dir: 'auto' }, title)),
       el('p', { class: 'deck-meta' }, `${cardCount(d.cards.length)} · ${SOURCE_WORDS[d.source]} · ${state}`),
       d.hiddenReason ? el('p', { class: 'hidden-reason' }, HIDDEN_WORDS[d.hiddenReason]) : null,
+      // AC-69: plays are counted only from the link, so a deck that was never shared shows none.
+      d.shareCode || d.plays > 0 ? el('p', { class: 'plays muted small' }, `${MESSAGES.playedTimes(d.plays)} ${MESSAGES.playedNote}`) : null,
       el('p', { class: 'muted small' }, MESSAGES.lastChanged(when(d.updatedAt))),
       actions,
       shareArea,

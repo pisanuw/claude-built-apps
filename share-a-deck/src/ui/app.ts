@@ -15,12 +15,16 @@ import { browserFullscreen, classroomScreen, type Fullscreen } from './classroom
 import { deckScreen, loadingScreen, notFoundScreen, tooFewScreen } from './deck';
 import { dataScreen, libraryScreen } from './library';
 import { makeSaver, type ClipboardLike, type Outcome } from './saving';
-import { button, el, type Screen } from './dom';
+import { button, el, type RoundEvents, type Screen } from './dom';
 import type { Overflows } from './fit';
 import { homeScreen } from './home';
 import { editorScreen, type DeckActions } from './editor';
 import { makeScreen } from './make';
-import { DraftStore, type DraftStorage } from '../lib/draft-store';
+import { DraftStore, PendingCopy, type DraftStorage } from '../lib/draft-store';
+import { ReporterId, type ReporterStorage } from '../lib/reporter';
+import type { AdminApi, PublicDecks } from '../lib/sharing';
+import { adminScreen } from './admin';
+import { sharedGoneScreen, sharedScreen, type CopyOutcome } from './shared';
 import { memoryStorage } from '../lib/llm';
 import { llmCalls, type MakerCalls } from '../lib/maker';
 import { imposterScreen } from './imposter';
@@ -96,6 +100,12 @@ export interface AppDeps {
   fullscreen?: () => Fullscreen | null;
   /** How a fitted text's overflow is measured (the print sheet, the classroom screen); the browser's by default. */
   overflows?: Overflows;
+  /** What anyone with a link may do (`shared_deck`, `report_deck`, `count_play`), on a client that carries no person. */
+  publicDecks?: PublicDecks | null;
+  /** The signed-in person's admin calls (milestone 5b); the database decides who is an admin. */
+  adminFor?: (p: Person) => AdminApi | null;
+  /** Where the device's reporter id is kept (AC-66): localStorage by default. */
+  reporterStorage?: () => ReporterStorage | null;
 }
 
 /**
@@ -150,6 +160,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     if ((e.target as Element | null)?.closest?.('.hw-signin-signout')) signOutPressed = true;
   }, true);
   const drafts = new DraftStore(deps.draftStorage ?? (() => win.sessionStorage), () => person?.id ?? null);
+  // AC-68: "Make my own copy" pressed while signed out waits in the tab for the sign-in, as a Save does (AC-61).
+  const pendingCopy = new PendingCopy(deps.draftStorage ?? (() => win.sessionStorage));
+  const reporter = new ReporterId(deps.reporterStorage ?? (() => win.localStorage));
+  /** The shared decks reported from this page: a second report from it sends nothing (AC-66). */
+  const reported = new Set<string>();
 
   deps.onPerson((p) => {
     const first = !personKnown;
@@ -165,6 +180,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       const dropped = (now === null && signOutPressed) || (now !== null && by !== null && by !== now);
       if (dropped) drafts.clear();
       else if (now !== null && by === null && drafts.get()) drafts.setOwner(now);
+      // A copy asked for before signing in goes with "Sign out" (AC-62); it is anybody's who signs in next (AC-68).
+      if (now === null && signOutPressed) pendingCopy.set(null);
       if (now === null) signOutPressed = false;
       // R5a.2-1: what was handed over for somebody else is not shown to this person.
       if (handOver && handOver.person !== now) handOver = null;
@@ -231,11 +248,55 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     };
   }
 
+  /**
+   * "Make my own copy" (AC-68): signed out, the copy waits in the tab for the sign-in and the page comes back to the
+   * deck; signed in, the adult question once, then `copy_shared_deck`, and the copy opens in the editor. An answer that
+   * comes after a change of person is dropped (AC-62).
+   */
+  async function copyShared(code: string, at: { host: HTMLElement; opener?: HTMLElement | null }): Promise<CopyOutcome> {
+    const who = person?.id ?? null;
+    const repo = decks;
+    if (!who) {
+      pendingCopy.set(code);
+      focusSignIn();
+      return { kind: 'signIn' };
+    }
+    pendingCopy.set(null);
+    if (!repo) return { kind: 'failed' };
+    try {
+      const ok = await saver.adult(at);
+      if (ok === 'stale') return { kind: 'stale' };
+      if (!ok) return { kind: 'cancelled' };
+      const id = await repo.copyShared(code);
+      if ((person?.id ?? null) !== who) return { kind: 'stale' };
+      handOver = { hash: `#/edit/${id}`, person: who, note: MESSAGES.copyMade };
+      go(`#/edit/${id}`);
+      return { kind: 'done' };
+    } catch (e) {
+      if ((person?.id ?? null) !== who) return { kind: 'stale' };
+      return e instanceof DeckRefusal ? { kind: 'refused', refusal: e } : { kind: 'failed' };
+    }
+  }
+
+  /** A round's start and end in a mode (AC-69, AC-75): the event, and for a shared deck one play counted. */
+  const roundEvents = (ref: DeckRef, mode: 'phone' | 'screen' | 'imposter'): RoundEvents => ({
+    started() {
+      track('deck_started', { mode });
+      if (ref.kind === 'd' && deps.publicDecks) void deps.publicDecks.countPlay(ref.id).catch(() => undefined);
+    },
+    finished() {
+      track('round_finished');
+    },
+  });
+
   let screen: Screen | null = null;
   let current: Route = { name: 'home' };
   const go = (hash: string) => {
     win.location.hash = hash;
   };
+
+  /** A shared deck's view, as the modes play it. */
+  const playShared = (v: { title: string; topic: string; cards: PlayDeck['cards'] }): PlayDeck => ({ title: v.title, topic: v.topic, cards: v.cards });
 
   /** A saved deck of the signed-in person, as the modes play it. */
   const playOf = (d: SavedDeck): PlayDeck => ({ title: d.title, topic: d.topic, cards: d.cards });
@@ -270,16 +331,16 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       return printScreen(deck, {
         doc,
         print: deps.print ?? (() => win.print()),
-        track: deps.track ?? pageTrack(win),
+        track,
         locale: deps.locale ?? (() => win.navigator.languages?.[0] ?? win.navigator.language),
         backHash,
         overflows: deps.overflows,
       });
     }
     if (mode === 'screen') {
-      return classroomScreen(deck, { ...timers, doc, storage, audio, fullscreen: deps.fullscreen ? deps.fullscreen() : browserFullscreen(doc), backHash, overflows: deps.overflows });
+      return classroomScreen(deck, { ...timers, doc, storage, audio, fullscreen: deps.fullscreen ? deps.fullscreen() : browserFullscreen(doc), backHash, overflows: deps.overflows, events: roundEvents(ref, 'screen') });
     }
-    if (mode === 'imposter') return imposterScreen(deck, { ...timers, doc, storage, audio, nav: deps.nav ?? (win.navigator as unknown as NavigatorLike), backHash });
+    if (mode === 'imposter') return imposterScreen(deck, { ...timers, doc, storage, audio, nav: deps.nav ?? (win.navigator as unknown as NavigatorLike), backHash, events: roundEvents(ref, 'imposter') });
     return roundScreen(
       deck.title,
       deck.cards.map((c) => c.t),
@@ -301,13 +362,17 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
           doc,
         },
         screenAngle: deps.screenAngle ?? (() => screenAngleOf(win)),
+        events: roundEvents(ref, 'phone'),
       },
     );
   }
 
-  /** The screens that show a signed-in person's decks: until the library has answered, they say they are checking. */
+  /**
+   * The screens that show a signed-in person's decks, and the admin page: until the library has answered, they say they
+   * are checking, so a signed-in reload never flashes the signed-out sentence (R5a.1-6) or calls nothing for an admin.
+   */
   function personOnly(r: Route): boolean {
-    return r.name === 'mine' || r.name === 'data' || (r.name === 'edit' && r.id !== 'new') || ((r.name === 'deck' || r.name === 'mode') && r.deck.kind === 'mine');
+    return r.name === 'mine' || r.name === 'data' || r.name === 'admin' || (r.name === 'edit' && r.id !== 'new') || ((r.name === 'deck' || r.name === 'mode') && r.deck.kind === 'mine');
   }
 
   /**
@@ -317,9 +382,12 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
    */
   function personChanged(was: string | null, dropped: boolean): void {
     if (!drawn) return;
-    if ((current.name === 'deck' || current.name === 'mode') && current.deck.kind === 'starter') return;
+    if ((current.name === 'deck' || current.name === 'mode') && current.deck.kind === 'starter' && !pendingCopy.get()) return;
     // A Save asked for before signing in: back to the editor, which presses it again (AC-61).
     if (person && drafts.pending() && win.location.hash !== '#/edit/new') return go('#/edit/new');
+    // A copy asked for before signing in: back to the shared deck, which presses it again (AC-68).
+    const copyOf = person ? pendingCopy.get() : null;
+    if (copyOf && win.location.hash !== `#/d/${copyOf}`) return go(`#/d/${copyOf}`);
     if (was === null && !dropped && (current.name === 'make' || ((current.name === 'deck' || current.name === 'mode') && current.deck.kind === 'draft'))) return;
     draw(false);
   }
@@ -358,7 +426,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     };
     const clipboard = () => deps.clipboard?.() ?? win.navigator.clipboard ?? null;
     const r = current;
-    if (!personKnown && personOnly(r)) node = el('section', {}, el('h1', { tabindex: '-1' }, r.name === 'data' ? MESSAGES.dataHeading : MESSAGES.myDecks), el('p', { role: 'status' }, MESSAGES.checkingSignIn));
+    if (!personKnown && personOnly(r)) node = el('section', {}, el('h1', { tabindex: '-1' }, r.name === 'data' ? MESSAGES.dataHeading : r.name === 'admin' ? MESSAGES.adminHeading : MESSAGES.myDecks), el('p', { role: 'status' }, MESSAGES.checkingSignIn));
     else if (r.name === 'home') node = homeScreen(go, signInFailed);
     else if (r.name === 'make') {
       screen = makeScreen({
@@ -377,6 +445,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
         setTimeout: deps.setTimeout ?? ((fn: () => void, ms: number) => win.setTimeout(fn, ms)),
         clearTimeout: deps.clearTimeout ?? ((h: unknown) => win.clearTimeout(h as number)),
         now: deps.date,
+        track,
       });
       node = screen.node;
     } else if (r.name === 'mine') {
@@ -414,6 +483,36 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     } else if ((r.name === 'deck' || r.name === 'mode') && r.deck.kind === 'mine') {
       const ref = r.deck;
       node = !decks ? signedOutMine() : loaded(MESSAGES.openingDeck, () => mine(ref.id).then((d) => (r.name === 'deck' ? deckScreen(ref, playOf(d), go) : modeScreen(ref, r.mode, playOf(d))), notMine));
+    } else if ((r.name === 'deck' || r.name === 'mode') && r.deck.kind === 'd') {
+      const ref = r.deck;
+      const pub = deps.publicDecks ?? null;
+      // AC-64: one `shared_deck` call opens the page; AC-67: a hidden deck and a missing one each say so.
+      if (!pub) current = { name: 'notFound' };
+      node = !pub
+        ? notFoundScreen()
+        : loaded(MESSAGES.openingDeck, () =>
+            pub.shared(ref.id).then((v) => {
+              if (v.status !== 'ok') return sharedGoneScreen(v.status);
+              if (r.name === 'mode') return modeScreen(ref, r.mode, playShared(v));
+              const resumeCopy = !!person && pendingCopy.get() === ref.id;
+              return sharedScreen(v, {
+                code: ref.id,
+                go,
+                copy: (at) => copyShared(ref.id, at),
+                report: async (reason, note) => {
+                  const answer = await pub.report(ref.id, reporter.get(), reason, note);
+                  if (answer === 'sent') track('report_sent');
+                  return answer;
+                },
+                reported,
+                resumeCopy,
+              });
+            }),
+          );
+    } else if (r.name === 'admin') {
+      // AC-71: signed out, nothing is called; signed in, the panel's first call decides.
+      screen = adminScreen({ api: person ? (deps.adminFor?.(person) ?? null) : null, when: deps.when });
+      node = screen.node;
     } else if (r.name === 'deck' || r.name === 'mode') {
       const deck = deckOf(r.deck);
       if (!deck) {
@@ -436,6 +535,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   // Back from Google's sign-in (`/?code=...`, without the route) with a Save waiting: the editor (AC-61).
   if (drafts.pending() && new URLSearchParams(win.location.search).has('code') && builtRoute(parseRoute(win.location.hash)).name === 'home') {
     win.history.replaceState(win.history.state, '', '#/edit/new');
+  } else if (pendingCopy.get() && new URLSearchParams(win.location.search).has('code') && builtRoute(parseRoute(win.location.hash)).name === 'home') {
+    // Back from Google's sign-in with a copy waiting: the shared deck, which makes it (AC-68).
+    win.history.replaceState(win.history.state, '', `#/d/${pendingCopy.get()}`);
   }
   const onHash = () => draw();
   win.addEventListener('hashchange', onHash);

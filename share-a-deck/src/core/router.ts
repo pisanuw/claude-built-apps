@@ -95,12 +95,12 @@ export function routeHash(r: Route): string {
  * The routes drawn so far; every other route shows "That page is not here" until its milestone. Milestone 3 added the
  * classroom screen, the imposter game and the print sheet; milestone 4 "Make a deck" (`#/make`), the editor of the
  * unsaved deck (`#/edit/new`) and the draft's routes in every build; milestone 5a "My decks" (`#/mine`), a saved deck
- * (`#/mine/<id>` and its modes), its editor (`#/edit/<id>`) and "My data" (`#/data`). The shared deck (`#/d/<code>`)
- * and the admin page are milestone 5b's.
+ * (`#/mine/<id>` and its modes), its editor (`#/edit/<id>`) and "My data" (`#/data`); milestone 5b the shared deck
+ * (`#/d/<code>` and its modes) and the admin page (`#/admin`). The privacy page is milestone 6's.
  */
 export const BUILT: { names: readonly Route['name'][]; kinds: readonly DeckKind[]; modes: readonly DeckMode[] } = {
-  names: ['home', 'deck', 'mode', 'make', 'edit', 'mine', 'data', 'notFound'],
-  kinds: ['starter', 'draft', 'mine'],
+  names: ['home', 'deck', 'mode', 'make', 'edit', 'mine', 'data', 'admin', 'notFound'],
+  kinds: ['starter', 'draft', 'mine', 'd'],
   modes: ['phone', 'screen', 'imposter', 'print'],
 };
 

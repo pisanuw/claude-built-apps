@@ -123,3 +123,37 @@ export class DraftStore {
     }
   }
 }
+
+/** "Make my own copy" pressed while signed out (AC-68): the shared deck's code, kept in the tab until the sign-in. */
+export const PENDING_COPY_KEY = 'share-a-deck.pending-copy';
+const COPY_CODE = /^[23456789abcdefghjkmnpqrstuvwxyz]{12}$/;
+
+export class PendingCopy {
+  private memory: string | null = null;
+
+  constructor(private readonly storage: () => DraftStorage | null) {}
+
+  /** The code waiting for a sign-in, or null. */
+  get(): string | null {
+    let v = this.memory;
+    try {
+      const s = this.storage();
+      if (s) v = s.getItem(PENDING_COPY_KEY) ?? this.memory;
+    } catch {
+      // the page's copy
+    }
+    return v && COPY_CODE.test(v) ? v : null;
+  }
+
+  set(code: string | null): void {
+    this.memory = code;
+    try {
+      const s = this.storage();
+      if (!s) return;
+      if (code === null) s.removeItem(PENDING_COPY_KEY);
+      else s.setItem(PENDING_COPY_KEY, code);
+    } catch {
+      // kept in page memory only
+    }
+  }
+}
