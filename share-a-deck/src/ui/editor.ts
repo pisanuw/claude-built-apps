@@ -39,6 +39,8 @@ export interface EditorDeps {
   /** Press Save or Share as soon as the editor is drawn: the action asked for before signing in (AC-61). */
   resume?: 'save' | 'share' | null;
   clipboard?: ClipboardLike | null;
+  /** A sentence with a link, shown at the top: a copy asked for before signing in that was not made (R5b.1-1, D-135). */
+  notice?: { text: string; href: string; label: string } | null;
   /** An outcome to show at once: a Share of a new deck that saved it and was then refused or lost (R5a.1-1). */
   firstOutcome?: Outcome | null;
 }
@@ -293,8 +295,10 @@ export function editorScreen(deps: EditorDeps): Screen {
   function drawShare(code: string | null): void {
     if (hidden && saved?.hiddenReason) {
       changesNote.hidden = true;
-      return void shareArea.replaceChildren(el('p', { class: 'hidden-reason' }, HIDDEN_WORDS[saved.hiddenReason]), el('p', {}, REFUSAL_WORDS.deck_hidden));
+      // Manager's note on 5a: the sentence names Duplicate, which is on My decks; the link takes the owner there.
+      return void shareArea.replaceChildren(el('p', { class: 'hidden-reason' }, HIDDEN_WORDS[saved.hiddenReason]), el('p', {}, REFUSAL_WORDS.deck_hidden), el('p', {}, el('a', { href: '#/mine' }, MESSAGES.backToMine)));
     }
+    shareWhat.hidden = !!code;
     if (!code || !deps.actions) return void shareArea.replaceChildren();
     shareArea.replaceChildren(
       sharePanel({
@@ -306,6 +310,7 @@ export function editorScreen(deps: EditorDeps): Screen {
           if (o) return show(o, ed.draft);
           shareArea.replaceChildren(el('p', { role: 'status' }, MESSAGES.stopped));
           changesNote.hidden = true;
+          shareWhat.hidden = false;
         },
       }),
     );
@@ -313,12 +318,14 @@ export function editorScreen(deps: EditorDeps): Screen {
   }
   // AC-59: an edit of a shared deck shows on its link at once, and the editor says so.
   const changesNote = el('p', { class: 'muted changes-note', hidden: !deps.saved?.shareCode || hidden }, MESSAGES.changesShow);
+  // AC-63: before the deck is shared, the Share step says what anyone with the link will see.
+  const shareWhat = el('p', { id: `${prefix}-sharewhat`, class: 'muted small share-what' }, MESSAGES.shareWhat);
   const playWhy = el('p', { id: `${prefix}-playwhy`, class: 'blocked muted' });
   const saveWhy = el('p', { id: `${prefix}-savewhy`, class: 'blocked muted' });
   play.setAttribute('aria-describedby', playWhy.id);
   more.setAttribute('aria-describedby', playWhy.id);
   save?.setAttribute('aria-describedby', saveWhy.id);
-  share?.setAttribute('aria-describedby', saveWhy.id);
+  share?.setAttribute('aria-describedby', `${saveWhy.id} ${shareWhat.id}`);
 
   const setBlocked = (b: HTMLButtonElement | null, blocked: boolean) => {
     if (!b) return;
@@ -352,6 +359,7 @@ export function editorScreen(deps: EditorDeps): Screen {
     { class: 'editor' },
     el('h1', { tabindex: '-1' }, MESSAGES.editTitle),
     deps.note ? el('p', { class: 'notice', role: 'status' }, deps.note) : null,
+    deps.notice ? el('p', { class: 'notice copy-notice', role: 'status' }, `${deps.notice.text} `, el('a', { href: deps.notice.href }, deps.notice.label)) : null,
     deps.drafts.memoryOnly && !deps.saved ? el('p', { class: 'notice' }, MESSAGES.onlyInPage) : null,
     title.wrap,
     topic.wrap,
@@ -377,6 +385,7 @@ export function editorScreen(deps: EditorDeps): Screen {
     playWhy,
     saveWhy,
     deps.actions ? changesNote : null,
+    share ? shareWhat : null,
     outcome,
     shareArea,
     el('p', {}, el('a', { href: '#/make' }, MESSAGES.makeDeck)),

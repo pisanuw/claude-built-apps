@@ -5,7 +5,7 @@
  * over one table of the app's schema for the live site.
  */
 import { SOURCES, type Source } from '../core/deck';
-import { checkDeck, drawable, type CardIn, type Flag, type FlagCategory } from '../core/kidsafe';
+import { checkDeck, drawable, listTerms, type CardIn, type Flag, type FlagCategory, type Term } from '../core/kidsafe';
 import { DECK_LIMIT_SENTENCE, LIMITS } from '../core/limits';
 import type { AppClient } from './supabase';
 
@@ -157,6 +157,7 @@ export type RefusalCode =
   | 'sharing_blocked'
   | 'deck_hidden'
   | 'too_few_cards'
+  | 'not_found'
   | 'failed';
 
 /**
@@ -198,6 +199,8 @@ export interface DeckRepository {
   unshare(id: string): Promise<void>;
   /** `shared_deck(code)`: what a link shows. */
   shared(code: string): Promise<SharedView>;
+  /** `copy_shared_deck(code)`: "Make my own copy" (AC-68); the new deck's id. */
+  copyShared(code: string): Promise<string>;
   /** `export_my_data()`: the person's row and every deck, as one object. */
   exportData(): Promise<Record<string, unknown>>;
   /** `delete_my_data()`: how many decks were deleted. */
@@ -267,7 +270,7 @@ export function flagsOf(v: unknown): Flag[] {
     .map((f) => ({ field: f.field, category: f.category }));
 }
 
-const KNOWN: readonly RefusalCode[] = ['not_signed_in', 'adult_not_confirmed', 'not_kid_safe', 'bad_card', 'bad_deck', 'no_such_deck', 'sharing_blocked', 'deck_hidden', 'too_few_cards'];
+const KNOWN: readonly RefusalCode[] = ['not_signed_in', 'adult_not_confirmed', 'not_kid_safe', 'bad_card', 'bad_deck', 'no_such_deck', 'sharing_blocked', 'deck_hidden', 'too_few_cards', 'not_found'];
 
 /** A Data API error (PostgREST's `{ message, details, hint, code }`) as a refusal, or a plain Error. */
 export function refusalOf(e: { message?: string; details?: string | null; hint?: string | null } | null | undefined): Error {
@@ -278,7 +281,7 @@ export function refusalOf(e: { message?: string; details?: string | null; hint?:
 }
 
 /** A function's `{ ok: false, code, fields?, message? }` answer as a refusal. */
-function refusalFrom(o: Record<string, unknown>): DeckRefusal {
+export function refusalFrom(o: Record<string, unknown>): DeckRefusal {
   const code = str(o.code);
   if (code === 'deck_limit') return new DeckRefusal('deck_limit', str(o.message) || DECK_LIMIT_SENTENCE);
   return new DeckRefusal((KNOWN as readonly string[]).includes(code) ? (code as RefusalCode) : 'failed', code || 'failed', flagsOf(o.fields));
@@ -362,6 +365,12 @@ export class SupabaseDeckRepository implements DeckRepository {
     return sharedFrom(data);
   }
 
+  async copyShared(code: string): Promise<string> {
+    const o = await this.call('copy_shared_deck', { code });
+    if (typeof o.deck_id !== 'string') throw new Error('copy_shared_deck: no deck');
+    return o.deck_id;
+  }
+
   async exportData(): Promise<Record<string, unknown>> {
     const rest: Record<string, unknown> = { ...(await this.call('export_my_data')) };
     delete rest.ok;
@@ -381,14 +390,27 @@ function rowOf(d: DeckInput): Record<string, unknown> {
 
 // ---- The in-memory stand-in -------------------------------------------------------------------------------------
 
-interface MemoryPerson {
+export interface MemoryPerson {
   adultConfirmedAt: string | null;
   shareBlockedAt: string | null;
   firstSeen: string;
+  lastSeen?: string;
+  email?: string;
+  name?: string;
 }
 
-interface MemoryDeck extends SavedDeck {
+export interface MemoryDeck extends SavedDeck {
   owner: string;
+}
+
+/** A report as `reports` holds it (section 5): the reporter as a hash of the device's id and the deck's. */
+export interface MemoryReport {
+  deckId: string;
+  reporter: string;
+  reason: string;
+  note: string | null;
+  createdAt: string;
+  dismissedAt: string | null;
 }
 
 /**
@@ -400,8 +422,15 @@ interface MemoryDeck extends SavedDeck {
 export class MemoryWorld {
   readonly people = new Map<string, MemoryPerson>();
   readonly decks = new Map<string, MemoryDeck>();
+  readonly reports: MemoryReport[] = [];
+  /** `platform.admins`. */
+  readonly admins = new Set<string>();
+  /** The terms an admin added (`admin_add_blocked_term`), which the browser's frozen list does not hold. */
+  readonly terms: Term[] = [];
   /** Every call, as "person fn", for tests that count what the page asked. */
   readonly calls: string[] = [];
+  /** A hook to hold a call until its promise settles (a call in flight across a change of person). */
+  hold?: (fn: string) => Promise<void> | void;
   private last = 0;
 
   constructor(
@@ -423,6 +452,29 @@ export class MemoryWorld {
 
   repository(person: string): InMemoryDeckRepository {
     return new InMemoryDeckRepository(this, person);
+  }
+
+  /** Deletes a deck and, as `on delete cascade` does, its reports. */
+  dropDeck(id: string): void {
+    this.decks.delete(id);
+    for (let i = this.reports.length - 1; i >= 0; i--) if (this.reports[i].deckId === id) this.reports.splice(i, 1);
+  }
+
+  /** The browser's list and the terms an admin added: the database's list. */
+  allTerms(): Term[] {
+    return [...listTerms(), ...this.terms];
+  }
+
+  /** The shared deck with this code, or undefined. */
+  byCode(code: string): MemoryDeck | undefined {
+    return [...this.decks.values()].find((x) => x.shareCode === code);
+  }
+
+  /** A share code no deck has. */
+  freshCode(): string {
+    let code = this.randomCode();
+    while (this.byCode(code)) code = this.randomCode();
+    return code;
   }
 }
 
@@ -452,13 +504,13 @@ function shapeError(d: DeckInput): DeckRefusal | null {
 }
 
 /** The kid-safe refusal for a deck's texts, or null: `not_kid_safe`, or `bad_card` when only links fail. */
-function kidSafeError(d: Pick<DeckInput, 'title' | 'topic' | 'cards'>): DeckRefusal | null {
-  const r = checkDeck(d.title, d.topic, d.cards);
+export function kidSafeError(d: Pick<DeckInput, 'title' | 'topic' | 'cards'>, terms?: readonly Term[]): DeckRefusal | null {
+  const r = checkDeck(d.title, d.topic, d.cards, terms);
   if (r.ok) return null;
   return new DeckRefusal(r.flags.some((f) => f.category !== 'link') ? 'not_kid_safe' : 'bad_card', 'not_kid_safe', r.flags);
 }
 
-const copyCards = (cards: readonly CardIn[]) => cards.map((c) => (c.h ? { t: c.t, h: c.h } : { t: c.t }));
+export const copyCards = (cards: readonly CardIn[]) => cards.map((c) => (c.h ? { t: c.t, h: c.h } : { t: c.t }));
 /** The owner's view of a stored deck, read as the live repository reads a row (`drawable` on every text). */
 const view = (d: MemoryDeck): SavedDeck => {
   const rest: Partial<MemoryDeck> = { ...d };
@@ -542,7 +594,7 @@ export class InMemoryDeckRepository implements DeckRepository {
     if (bad) throw bad;
     const changed = d.title !== input.title || d.topic !== input.topic || JSON.stringify(d.cards) !== JSON.stringify(copyCards(input.cards));
     if (changed && d.shareCode) {
-      const unsafe = kidSafeError(input);
+      const unsafe = kidSafeError(input, this.world.allTerms());
       if (unsafe) throw unsafe;
     }
     const moved = changed || d.source !== input.source;
@@ -553,7 +605,7 @@ export class InMemoryDeckRepository implements DeckRepository {
 
   async remove(id: string): Promise<void> {
     this.note('remove');
-    if (this.own(id)) this.world.decks.delete(id);
+    if (this.own(id)) this.world.dropDeck(id);
   }
 
   async share(id: string): Promise<string> {
@@ -565,13 +617,11 @@ export class InMemoryDeckRepository implements DeckRepository {
     if (p.shareBlockedAt) throw new DeckRefusal('sharing_blocked');
     if (d.status === 'hidden') throw new DeckRefusal('deck_hidden');
     if (d.cards.length < LIMITS.minCardsToPlay) throw new DeckRefusal('too_few_cards');
-    const unsafe = kidSafeError(d);
+    const unsafe = kidSafeError(d, this.world.allTerms());
     if (unsafe) throw unsafe;
     if (!d.shareCode) {
-      let code = this.world.randomCode();
-      while ([...this.world.decks.values()].some((x) => x.shareCode === code)) code = this.world.randomCode();
-      d.shareCode = code;
-      d.sharedAt = new Date().toISOString();
+      d.shareCode = this.world.freshCode();
+      d.sharedAt = this.world.stamp();
     }
     return d.shareCode;
   }
@@ -586,10 +636,36 @@ export class InMemoryDeckRepository implements DeckRepository {
 
   async shared(code: string): Promise<SharedView> {
     this.note('shared_deck');
-    const d = [...this.world.decks.values()].find((x) => x.shareCode === code);
-    if (!d) return { status: 'not_found' };
-    if (d.status === 'hidden') return { status: 'hidden' };
-    return { status: 'ok', title: d.title, topic: d.topic, cards: copyCards(d.cards), plays: d.plays };
+    return sharedOf(this.world, code);
+  }
+
+  async copyShared(code: string): Promise<string> {
+    this.note('copy_shared_deck');
+    await this.world.hold?.('copy_shared_deck');
+    const d = this.world.byCode(code);
+    if (!d) throw new DeckRefusal('not_found');
+    if (d.status === 'hidden') throw new DeckRefusal('deck_hidden');
+    if (!this.world.people.get(this.person)?.adultConfirmedAt) throw new DeckRefusal('adult_not_confirmed');
+    if ([...this.world.decks.values()].filter((x) => x.owner === this.person).length >= LIMITS.decksPerPerson) throw new DeckRefusal('deck_limit', DECK_LIMIT_SENTENCE);
+    const at = this.world.stamp();
+    const copy: MemoryDeck = {
+      id: newId(),
+      owner: this.person,
+      title: Array.from(`Copy of ${d.title}`).slice(0, LIMITS.deckTitle).join(''),
+      topic: d.topic,
+      cards: copyCards(d.cards),
+      source: 'copied',
+      status: 'ok',
+      hiddenReason: null,
+      shareCode: null,
+      sharedAt: null,
+      plays: 0,
+      lastPlayedAt: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    this.world.decks.set(copy.id, copy);
+    return copy.id;
   }
 
   async exportData(): Promise<Record<string, unknown>> {
@@ -627,10 +703,18 @@ export class InMemoryDeckRepository implements DeckRepository {
     let n = 0;
     for (const [id, d] of this.world.decks) {
       if (d.owner === this.person) {
-        this.world.decks.delete(id);
+        this.world.dropDeck(id);
         n++;
       }
     }
     return n;
   }
+}
+
+/** What `shared_deck(code)` answers from the in-memory world. */
+export function sharedOf(world: MemoryWorld, code: string): SharedView {
+  const d = world.byCode(code);
+  if (!d) return { status: 'not_found' };
+  if (d.status === 'hidden') return { status: 'hidden' };
+  return { status: 'ok', title: drawable(d.title), topic: drawable(d.topic), cards: cardsOf(d.cards), plays: d.plays };
 }

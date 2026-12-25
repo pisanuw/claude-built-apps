@@ -34,8 +34,13 @@
 # in 0001). Keeping decks: the adult confirmation before the first save or share, Save and Share in the editor, "My
 # decks" (#/mine: Play, Edit, Duplicate, Share or Stop sharing, Delete deck), a saved deck's page, modes and editor
 # (#/mine/<id>, #/edit/<id>), a signed-out Save completed after sign-in, the clean-up at a change of person, and "My
-# data" (#/data: download and delete all). The page a share link opens (#/d/<code>), reports and the admin page are
-# milestone 5b's. This edit is what makes the Deploy workflow ship it.
+# data" (#/data: download and delete all). Released together with milestone 5b in one deploy (PManager, 2026-12-24).
+#
+# Milestone 5b (2026-12-25): the same release as 5a, no migration (every function it calls is in 0001). The page a
+# share link opens (#/d/<code>) and every mode from it without signing in, plays counted per round, "Report this
+# deck", "Make my own copy", hidden and missing links in words, the HintWise admin's page (#/admin: summary, people,
+# reported and hidden decks with their actions, blocked terms), and public/_headers. The 5a edit above, with this
+# comment, is what makes the Deploy workflow ship both.
 #
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so a milestone's release edits it.
 

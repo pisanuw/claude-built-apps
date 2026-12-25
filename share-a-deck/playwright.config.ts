@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test';
 // never a server another run left behind: two runs on one port would test each other's build.
 // - "preview" (milestones 1 to 4): built without Supabase env, so the app uses its preview sign-in client and nothing
 //   reaches the network.
-// - "stand-in" (milestone 5): built with the production values of deploy/target.yml; every request to
+// - "stand-in" (milestones 5a and 5b, e2e/m5.spec.ts and e2e/m5b.spec.ts): built with the production values of deploy/target.yml; every request to
 //   auth.hintwise.org is answered in the test process (e2e/stand-in.ts): the Data API by test/pglite-rest.ts, a real
 //   Postgres holding migration 0001, each request as the person its token names, and sign-in by stubs (it cannot
 //   finish off hintwise.org). Chromium resolves the live hosts to a closed port, so a request the stand-in misses fails
@@ -19,8 +19,8 @@ export default defineConfig({
   testDir: 'e2e',
   timeout: 30_000,
   projects: [
-    { name: 'preview', testIgnore: /m5\.spec\.ts/, use: { baseURL: `http://localhost:${PORT}` } },
-    { name: 'stand-in', testMatch: /m5\.spec\.ts/, use: { baseURL: `http://localhost:${LIVE_PORT}`, launchOptions: { args: [`--host-resolver-rules=${CLOSED}`] } } },
+    { name: 'preview', testIgnore: /m5b?\.spec\.ts/, use: { baseURL: `http://localhost:${PORT}` } },
+    { name: 'stand-in', testMatch: /m5b?\.spec\.ts/, use: { baseURL: `http://localhost:${LIVE_PORT}`, launchOptions: { args: [`--host-resolver-rules=${CLOSED}`] } } },
   ],
   webServer: [
     {

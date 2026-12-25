@@ -13,7 +13,7 @@ import type { Rng } from '../core/random';
 import { readSettings, writeSettings, type StorageLike } from '../core/settings';
 import { createWakeLock, type NavigatorLike } from '../lib/device';
 import { createSound, type AudioContextCtor } from '../lib/sound';
-import { button, el, ignoreHeldKey, type Child, type Screen } from './dom';
+import { button, el, ignoreHeldKey, type Child, type RoundEvents, type Screen } from './dom';
 import { nameInput } from './name-input';
 import { checkbox, fieldId, select } from './setup';
 
@@ -31,6 +31,8 @@ export interface ImposterDeps {
   nav: NavigatorLike;
   /** The deck page's hash, for "Back to the deck". */
   backHash: string;
+  /** Each game's start (the deal) and end (the reveal) (AC-69, AC-75). */
+  events?: RoundEvents;
 }
 
 type Phase = 'setup' | 'pass' | 'word' | 'hidden' | 'talk' | 'reveal';
@@ -164,6 +166,7 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
       return;
     }
     audio.unlock();
+    deps.events?.started();
     players = n;
     dealer ??= new Dealer(deck.cards.length, deps.rng());
     deal = dealer.deal(n, k);
@@ -331,6 +334,7 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
     phase = 'reveal';
     stopTick();
     wake.release();
+    deps.events?.finished();
     const word = deck.cards[deal.card].t;
     const who = deal.imposters.map((i) => nameOf(i));
     show(

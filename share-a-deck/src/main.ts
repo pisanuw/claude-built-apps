@@ -9,14 +9,25 @@ import './styles.css';
 import { mountSignIn, onAuth } from './lib/auth';
 import { previewAuthClient, previewSendLink } from './lib/preview';
 import { deleteAccountControl } from './lib/account';
-import { SupabaseDeckRepository, SupabasePersonStore } from './lib/repository';
-import { getSupabase, hasSupabase } from './lib/supabase';
+import { MemoryWorld, SupabaseDeckRepository, SupabasePersonStore } from './lib/repository';
+import { InMemoryPublicDecks, seedFixtures, SupabaseAdmin, SupabasePublicDecks } from './lib/sharing';
+import { getPublicSupabase, getSupabase, hasSupabase } from './lib/supabase';
 import { mountApp } from './ui/app';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('index.html needs <div id="app">');
 
 const live = hasSupabase();
+/**
+ * A build without Supabase env (`vite preview`, the Playwright runs) has the two fixture decks of section 4, seeded on
+ * every load into page memory, so a fresh load of `#/d/ember777cake` or `#/d/zebra2345gem` finds them; a build with
+ * env has none.
+ */
+function previewLinks() {
+  const world = new MemoryWorld();
+  seedFixtures(world);
+  return new InMemoryPublicDecks(world);
+}
 mountApp(root, {
   mountSignIn: live
     ? (el) => void mountSignIn(el)
@@ -29,4 +40,7 @@ mountApp(root, {
   accountControl: live ? (onDone) => deleteAccountControl({ client: getSupabase(), onDone }) : null,
   // The editor's draft lives in the tab (AC-57) in every build since milestone 4, so the `#/draft` routes play it.
   draftStorage: () => window.sessionStorage,
+  // Milestone 5b: the shared deck's calls on a client that carries no person, and the admin's with the session.
+  publicDecks: live ? new SupabasePublicDecks(getPublicSupabase()) : previewLinks(),
+  adminFor: live ? () => new SupabaseAdmin(getSupabase()) : undefined,
 });

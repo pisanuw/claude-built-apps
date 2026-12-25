@@ -16,7 +16,7 @@ import { TiltMachine, uprightRotation, type QuarterTurn, type TiltSample } from 
 import { createHaptics, createWakeLock, type NavigatorLike } from '../lib/device';
 import { createSound, type AudioContextCtor } from '../lib/sound';
 import { createTiltSource, type TiltEnv, type TiltStatus } from '../lib/tilt-source';
-import { button, el, ignoreHeldKey, type Child, type Screen } from './dom';
+import { button, el, ignoreHeldKey, type Child, type RoundEvents, type Screen } from './dom';
 import { fitText } from './fit';
 import { correctIcon, passIcon } from './icons';
 import { scoreboard } from './scoreboard';
@@ -39,6 +39,8 @@ export interface RoundDeps {
   tilt: Omit<TiltEnv, 'now'>;
   /** `screen.orientation.angle`: 0 with the rotation lock on. */
   screenAngle: () => number;
+  /** Each round's start and end (AC-69, AC-75). */
+  events?: RoundEvents;
 }
 
 export type { Screen } from './dom';
@@ -208,6 +210,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
     // Called only from a click: the sound may start here (AC-28), and the wake lock is asked for (AC-29).
     sound.unlock();
     wake.request();
+    deps.events?.started();
     round = newRound(cards, deps.rng(), { passCost: settings.passCost });
     passLimit = settings.passLimit;
     timer = new RoundTimer(settings.time * 1000, deps.now);
@@ -453,6 +456,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
     haptics.end();
     say(SAY.end(round.ended === 'deck' ? 'deck' : 'time', round.correct.length, round.passed.length));
     lastRound = round;
+    deps.events?.finished();
     if (game) {
       game = recordRound(game, score(round));
       if (result(game)) drawFinal();
