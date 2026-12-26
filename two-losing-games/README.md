@@ -12,15 +12,19 @@ It is free, it uses play chips only, and there is no money or betting of any kin
 2. Now mix them. Type a pattern of A and B (up to 20 letters), such as the one the page suggests, and press **Run**.
    The pattern repeats from its first letter for all 1,000 turns.
 3. Each run shows its verdict (Climbs, Sinks or Barely moves), its **exact drift**, worked out from the rules and
-   never from the run, and the average of the simulated players. Once a pattern climbs, **Why does that work?**
-   explains the trick.
+   never from the run, and the average of the simulated players. **New luck** runs the same pattern with another
+   seed (the address shows it), and **Show 5 single players** draws five of the players, to show how much wider one
+   player's luck is than the effect. Once a pattern climbs, **Why does that work?** explains the trick: toss turn by
+   turn and watch the dial, and compare a fixed pattern with a player who can see the dial.
 4. Then work through the six **goals**. Every pattern you run goes into **Patterns you tried**, best first; a
    rotation or a repeat of a pattern counts as the same strategy. A run's address (`#/p/ABB`) opens that run again.
 
 ## Showing it in class
 
 Press A, then B, then the suggested mix, with the class watching the chart: two losing games, mixed, win. Then open
-**Why does that work?** and the chart's numbers table (**Show the numbers**). The exact drift is the same every time;
+**Why does that work?**: toss a few turns by hand with **Next turn** and watch game B land on its bad coin less
+often, then press **Run that player** to put the player who sees the dial on the chart. The chart's numbers table is
+under **Show the numbers**. The exact drift is the same every time;
 the simulated average changes only with the luck of the run.
 
 ## What is stored
