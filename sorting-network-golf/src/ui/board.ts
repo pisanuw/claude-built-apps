@@ -34,8 +34,10 @@ export function wireAtY(y: number, n: number): number {
 export interface BoardModel {
   readonly n: number;
   readonly network: Network;
-  /** The traced input's journey, or null (a sorted hole). */
+  /** The traced input's journey (0s and 1s, or the real numbers of a sorted hole), or null. */
   readonly trace: Trace | null;
+  /** The trace carries real numbers (AC-19), not 0s and 1s. */
+  readonly numbers?: boolean;
   readonly solved: boolean;
   readonly chosen: number | null;
   /** The wire under the mouse, for the preview of the next comparator. */
@@ -64,16 +66,19 @@ export function drawBoard(svg: SVGSVGElement, m: BoardModel): void {
     if (!trace) continue;
     for (let c = 0; c < xs.length - 1; c++) {
       const v = trace.columns[c][i];
-      // A 1 is drawn thicker than a 0 (AC-13), as well as in its own colour.
+      // A 1 is drawn thicker than a 0 (AC-13), as well as in its own colour; real numbers all alike.
+      const kind = m.numbers ? 'number' : v ? 'one' : 'zero';
       svg.append(
         s('line', {
-          class: `trace ${v ? 'one' : 'zero'}`,
+          class: `trace ${kind}`,
           x1: xs[c],
           y1: y,
           x2: xs[c + 1],
           y2: y,
-          'stroke-width': v ? 7 : 3,
+          'stroke-width': kind === 'one' ? 7 : 3,
           'stroke-linecap': 'round',
+          pathLength: 1,
+          'data-col': c,
         }),
       );
     }
@@ -83,14 +88,22 @@ export function drawBoard(svg: SVGSVGElement, m: BoardModel): void {
   network.forEach(([a, b], j) => {
     const x = colX(j);
     const swapped = trace?.swaps[j] ?? false;
-    const g = s('g', { class: swapped ? 'comparator swapped' : 'comparator', 'data-comparator': `${a + 1}-${b + 1}` });
+    const g = s('g', { class: swapped ? 'comparator swapped' : 'comparator', 'data-comparator': `${a + 1}-${b + 1}`, 'data-index': j });
     g.append(s('title', {}, `Comparator ${a + 1}-${b + 1}${swapped ? ', swapped' : ''}`));
     // A swap is marked by an outline around the comparator, not by colour alone.
-    if (swapped) g.append(s('rect', { class: 'swap-mark', x: x - 12, y: wireY(a) - 14, width: 24, height: wireY(b) - wireY(a) + 28, rx: 12, 'stroke-width': 2 }));
+    if (swapped)
+      g.append(s('rect', { class: 'swap-mark', x: x - 12, y: wireY(a) - 14, width: 24, height: wireY(b) - wireY(a) + 28, rx: 12, 'stroke-width': 2, 'data-step': j }));
     g.append(s('line', { class: 'comp', x1: x, y1: wireY(a), x2: x, y2: wireY(b), 'stroke-width': swapped ? 4 : 2.5 }));
     g.append(s('circle', { class: 'comp-dot', cx: x, cy: wireY(a), r: 5.5 }));
     g.append(s('circle', { class: 'comp-dot', cx: x, cy: wireY(b), r: 5.5 }));
     svg.append(g);
+    // Real numbers: the two values a swap leaves, written just after it.
+    if (m.numbers && trace && swapped) {
+      const lx = x + COLW / 2;
+      for (const w of [a, b]) {
+        svg.append(s('text', { class: 'number-label', x: lx, y: wireY(w) - 9, 'text-anchor': 'middle', 'data-step': j }, String(trace.columns[j + 1][w])));
+      }
+    }
   });
 
   if (trace) {
@@ -101,10 +114,10 @@ export function drawBoard(svg: SVGSVGElement, m: BoardModel): void {
       const ox = outX + 18;
       const wrong = out[i] !== inOrder[i];
       if (wrong) {
-        svg.append(s('circle', { class: 'misplaced', cx: ox, cy: y, r: 13, 'stroke-width': 2.5 }));
-        svg.append(s('text', { class: 'unsorted-label', x: ox + 18, y: y + 5 }, 'unsorted'));
+        svg.append(s('circle', { class: 'misplaced', cx: ox, cy: y, r: 13, 'stroke-width': 2.5, 'data-out': '' }));
+        svg.append(s('text', { class: 'unsorted-label', x: ox + 18, y: y + 5, 'data-out': '' }, 'unsorted'));
       }
-      svg.append(s('text', { class: 'digit output-digit', x: ox, y: y + 6, 'text-anchor': 'middle', 'data-output': i + 1 }, String(out[i])));
+      svg.append(s('text', { class: 'digit output-digit', x: ox, y: y + 6, 'text-anchor': 'middle', 'data-output': i + 1, 'data-out': '' }, String(out[i])));
     }
   }
 

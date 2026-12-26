@@ -11,6 +11,7 @@ A puzzle for anyone who likes one: no coding and no maths background needed. Eac
 - Click one wire, then another, to join them with a comparator. You can also drag from one wire to another, tap two wires on a phone, or use the keyboard: Tab to a wire's button and press Enter, or, with the board focused, type two wire numbers.
 - The line above the board counts the inputs of 0s and 1s that still come out wrong, and the board follows one of them through your network: a 1 is drawn thicker than a 0, a comparator that swapped is outlined, and each output in the wrong place is circled.
 - "Undo" (or Ctrl+Z) takes back the last change, "Clear" empties the hole, and "Undo" right after "Clear" puts it back.
-- When every input comes out sorted, the hole is solved and you see your score against par: Par, Bogey (+1), Double bogey (+2) and so on.
+- When every input comes out sorted, the hole is solved and you see your score against par: Par, Bogey (+1), Double bogey (+2) and so on. A list of real numbers then runs through your network and comes out in order; "Another list" runs a new one, and "Replay" plays the trace again.
+- "How it works", at the top of the page, explains the rules, what a comparator does, why checking only 0s and 1s proves a network sorts every list, and where the pars come from.
 
-This is the first part of the game. Saved scores, a card to share and a page on why 0s and 1s are enough come in later releases.
+Saved scores and a card to share come in later releases.

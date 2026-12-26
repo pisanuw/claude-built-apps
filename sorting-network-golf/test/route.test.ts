@@ -10,8 +10,12 @@ describe('routes (AC-10)', () => {
     for (let h = 1; h <= 7; h++) expect(parseRoute(holeHash(h))).toEqual({ kind: 'play', hole: h });
   });
 
+  it('#/how opens "How it works" (AC-21)', () => {
+    expect(parseRoute('#/how')).toEqual({ kind: 'how' });
+  });
+
   it('#/hole/9, #/hole/0, #/hole/04 and any unknown route are not found', () => {
-    for (const hash of ['#/hole/9', '#/hole/8', '#/hole/0', '#/hole/04', '#/hole/', '#/hole/3/', '#/nope', '#hole/3', '#/HOLE/3']) {
+    for (const hash of ['#/hole/9', '#/hole/8', '#/hole/0', '#/hole/04', '#/hole/', '#/hole/3/', '#/nope', '#/how/', '#/HOW', '#hole/3', '#/HOLE/3']) {
       expect(parseRoute(hash), hash).toEqual({ kind: 'not-found' });
     }
   });

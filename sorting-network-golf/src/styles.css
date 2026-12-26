@@ -171,3 +171,26 @@ main .wire-button[aria-pressed="true"] { border-color: var(--choose); box-shadow
 
 .not-found { padding: 2rem 0; }
 .not-found h1 { font-size: 1.4rem; }
+
+/* Milestone 2 */
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.how-link { margin-left: auto; color: var(--accent); white-space: nowrap; }
+.how-link[aria-current="page"] { font-weight: 700; text-decoration: none; }
+.status .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.status button { padding: 0 1rem; }
+.status p { flex-basis: 100%; }
+.board-drawing .trace.number { stroke: var(--solved-comp); }
+.board-drawing .number-label { fill: var(--label); font: 600 13px ui-monospace, Menlo, Consolas, monospace; }
+main .wire-button { -webkit-tap-highlight-color: transparent; }
+.how { max-width: 44rem; padding-bottom: 1rem; }
+.how h1 { font-size: 1.5rem; margin: 0.5rem 0; }
+.how h2 { font-size: 1.15rem; margin: 1.25rem 0 0.4rem; }
+.how li { margin: 0.25rem 0; }
+.pars { border-collapse: collapse; margin: 0.5rem 0; }
+.pars th, .pars td { border: 1px solid var(--control-border); padding: 0.3rem 0.6rem; text-align: left; }
+@media (max-width: 420px) {
+  .brand { font-size: 1rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-drawing * { animation: none !important; transition: none !important; }
+}

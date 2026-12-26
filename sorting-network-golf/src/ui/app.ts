@@ -1,10 +1,25 @@
-// The page: the play screen and "not found" (SPEC.md, section 4; M1).
+// The page: the play screen, "How it works" and "not found" (SPEC.md, section 4).
 import { HOLES } from '../core/course';
 import { Game, type PressOutcome } from '../core/game';
+import type { Random } from '../core/numbers';
 import { countFailing, maskToBits, trace } from '../core/network';
-import { INSTRUCTION, chosenHint, failingLine, solvedMessage, sortedLine, traceMessage } from '../core/words';
+import {
+  INSTRUCTION,
+  announcement,
+  chosenHint,
+  failingLine,
+  numbersMessage,
+  parMessage,
+  proofMessage,
+  solvedMessage,
+  sortedLine,
+  traceMessage,
+  type NetworkChange,
+} from '../core/words';
 import { boardHeight, contentWidth, drawBoard, wireAtY, wireY } from './board';
 import { h, s } from './dom';
+import { renderHow } from './how';
+import { addPlan, animateBoard, replayPlan, type MotionPlan } from './motion';
 import { attachPress, createPressHandler } from './press';
 import { holeHash, parseRoute } from './route';
 
@@ -13,6 +28,8 @@ export interface AppOptions {
   readonly root: HTMLElement;
   /** The page's window; tests pass jsdom's. */
   readonly win?: Window;
+  /** The source of the real numbers (AC-19); tests pass a seeded one. */
+  readonly random?: Random;
 }
 
 interface PlayView {
@@ -21,6 +38,7 @@ interface PlayView {
   readonly title: HTMLHeadingElement;
   readonly undo: HTMLButtonElement;
   readonly clear: HTMLButtonElement;
+  readonly replay: HTMLButtonElement;
   readonly strokes: HTMLElement;
   readonly par: HTMLElement;
   readonly failing: HTMLElement;
@@ -30,7 +48,11 @@ interface PlayView {
   readonly hint: HTMLParagraphElement;
   readonly notice: HTMLParagraphElement;
   readonly status: HTMLDivElement;
+  /** The one polite live region (AC-22). It is in the page from the first draw, empty until a change. */
+  readonly live: HTMLDivElement;
   wires: number;
+  /** The hole and network length the box was last scrolled for (R1.1-1). */
+  scrolledFor: string;
 }
 
 export interface App {
@@ -39,31 +61,70 @@ export interface App {
   render(): void;
 }
 
-export function mountApp({ root, win = window }: AppOptions): App {
+export function mountApp({ root, win = window, random = Math.random }: AppOptions): App {
   const doc = root.ownerDocument;
-  const game = new Game();
+  const game = new Game(random);
   let view: PlayView | null = null;
   let hover: number | null = null;
+  let lastSaid = '';
 
   const go = (hash: string) => {
     if (win.location.hash === hash) render();
     else win.location.hash = hash;
   };
 
-  // ---- actions ----
+  const reducedMotion = () => win.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+  /** Says text in the live region, once; the same words twice in a row are told apart by a trailing space. */
+  const say = (text: string) => {
+    if (!view) return;
+    const next = text === lastSaid.trimEnd() && !lastSaid.endsWith('\u00a0') ? `${text}\u00a0` : text;
+    lastSaid = next;
+    view.live.textContent = next;
+  };
+
+  const sayChange = (change: NetworkChange) => {
+    const hole = game.hole;
+    const n = hole.wires;
+    say(announcement(change, { failing: countFailing(game.network, n), total: 1 << n, strokes: game.network.length, par: hole.par }));
+  };
+
+  // ---- actions: each one draws, then says what changed, then starts any movement ----
   const afterPress = (o: PressOutcome) => {
     render();
-    if (o.kind === 'added' && view) view.board.scrollLeft = view.board.scrollWidth;
+    if (o.kind === 'added') {
+      sayChange({ kind: 'added', a: o.comparator[0], b: o.comparator[1] });
+      // An add that sorts the hole runs its real numbers (AC-19); any other add moves only its step (AC-18).
+      animate(o.solved ? replayPlan(game.network.length) : addPlan(game.network.length));
+    } else if (o.kind === 'blocked' && game.notice) {
+      say(game.notice);
+    }
   };
   const pressWire = (wire: number) => afterPress(game.press(wire));
   const undo = () => {
-    game.undo();
+    const undone = game.undo();
     render();
+    if (undone) sayChange({ kind: undone.kind === 'add' ? 'removed' : 'restored' });
   };
   const clear = () => {
-    game.clear();
+    const cleared = game.clear();
     render();
+    if (cleared) sayChange({ kind: 'cleared' });
   };
+  const replay = () => {
+    drawCurrentBoard();
+    animate(replayPlan(game.network.length));
+  };
+  const anotherList = () => {
+    game.anotherList();
+    render();
+    animate(replayPlan(game.network.length));
+  };
+
+  function animate(plan: MotionPlan): void {
+    if (!view || reducedMotion()) return;
+    animateBoard(view.svg, plan);
+  }
 
   // ---- the play screen, built once and updated on each render ----
   function buildPlay(): PlayView {
@@ -81,8 +142,10 @@ export function mountApp({ root, win = window }: AppOptions): App {
     const title = h('h1', { class: 'hole-title', tabindex: '-1' });
     const undoBtn = h('button', { type: 'button', class: 'tool', title: 'Undo (Ctrl+Z)' }, 'Undo');
     const clearBtn = h('button', { type: 'button', class: 'tool' }, 'Clear');
+    const replayBtn = h('button', { type: 'button', class: 'tool', title: 'Play the trace again' }, 'Replay');
     undoBtn.addEventListener('click', undo);
     clearBtn.addEventListener('click', clear);
+    replayBtn.addEventListener('click', replay);
     const strokes = h('span', { class: 'strokes' });
     const par = h('span', { class: 'par' });
     const failing = h('span', { class: 'failing' });
@@ -90,19 +153,22 @@ export function mountApp({ root, win = window }: AppOptions): App {
     const svg = s('svg', { class: 'board-drawing', 'aria-hidden': 'true', focusable: 'false' });
     const board = h('div', { class: 'board', tabindex: '0', role: 'group' }, h('div', { class: 'board-inner' }, wireButtons, svg));
     const hint = h('p', { class: 'hint' });
-    const notice = h('p', { class: 'notice', role: 'status' });
+    // The notice is shown here and said by the live region below (R1.1-2).
+    const notice = h('p', { class: 'notice' });
     const status = h('div', { class: 'status' });
+    const live = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
 
     const el = h(
       'section',
       { class: 'play' },
       h('nav', { class: 'holes', 'aria-label': 'Holes' }, ...holeButtons),
-      h('div', { class: 'title-row' }, title, h('div', { class: 'tools' }, undoBtn, clearBtn)),
+      h('div', { class: 'title-row' }, title, h('div', { class: 'tools' }, undoBtn, clearBtn, replayBtn)),
       h('p', { class: 'score' }, strokes, par, failing),
       board,
       hint,
       notice,
       status,
+      live,
     );
 
     // Digits choose wires while the focus is on the board or one of its wire buttons (AC-5).
@@ -127,13 +193,34 @@ export function mountApp({ root, win = window }: AppOptions): App {
         chosen: () => game.chosen,
         hover: (wire) => {
           if (wire === hover) return;
+          const shown = game.chosen !== null && (hover !== null || wire !== null);
           hover = wire;
-          drawCurrentBoard();
+          // Only a chosen wire draws a preview, so only then does a move redraw (and stop a movement).
+          if (shown) drawCurrentBoard();
         },
       }),
     );
 
-    return { el, holeButtons, title, undo: undoBtn, clear: clearBtn, strokes, par, failing, board, wireButtons, svg, hint, notice, status, wires: 0 };
+    return {
+      el,
+      holeButtons,
+      title,
+      undo: undoBtn,
+      clear: clearBtn,
+      replay: replayBtn,
+      strokes,
+      par,
+      failing,
+      board,
+      wireButtons,
+      svg,
+      hint,
+      notice,
+      status,
+      live,
+      wires: 0,
+      scrolledFor: '',
+    };
   }
 
   function buildWireButtons(v: PlayView, n: number): void {
@@ -154,12 +241,14 @@ export function mountApp({ root, win = window }: AppOptions): App {
     const n = game.hole.wires;
     const net = game.network;
     const traced = game.traced;
+    const numbers = game.numbers;
     // Fill the box when the network is short; the wire buttons' column takes its own width.
     const room = view.board.clientWidth - view.wireButtons.offsetWidth;
     drawBoard(view.svg, {
       n,
       network: net,
-      trace: traced === null ? null : trace(net, maskToBits(traced, n)),
+      trace: traced !== null ? trace(net, maskToBits(traced, n)) : numbers ? trace(net, numbers) : null,
+      numbers: traced === null && numbers !== null,
       solved: game.solved,
       chosen: game.chosen,
       hover,
@@ -169,7 +258,8 @@ export function mountApp({ root, win = window }: AppOptions): App {
 
   function renderPlay(): void {
     if (!view) view = buildPlay();
-    if (root.firstElementChild !== view.el) root.replaceChildren(view.el);
+    const attached = root.firstElementChild === view.el;
+    if (!attached) root.replaceChildren(view.el);
     const v = view;
     const hole = game.hole;
     const n = hole.wires;
@@ -197,20 +287,40 @@ export function mountApp({ root, win = window }: AppOptions): App {
     v.board.classList.toggle('solved', game.solved);
     [...v.wireButtons.children].forEach((b, i) => b.setAttribute('aria-pressed', String(game.chosen === i)));
     drawCurrentBoard();
+    // Keep the newest comparator and the outputs in view whenever the hole or its network's length
+    // changes, or the screen comes back: after an add, Undo, Clear, Undo after Clear, a change of hole (R1.1-1).
+    const key = `${hole.number}:${net.length}`;
+    if (key !== v.scrolledFor || !attached) {
+      v.scrolledFor = key;
+      v.board.scrollLeft = v.board.scrollWidth;
+    }
 
     v.hint.textContent = game.chosen !== null ? chosenHint(game.chosen) : net.length === 0 ? INSTRUCTION : '';
     v.notice.textContent = game.notice ?? '';
 
     if (game.solved) {
       const parts: Node[] = [h('p', { class: 'solved-message' }, solvedMessage(net.length, hole.par))];
+      const numbers = game.numbers;
+      if (numbers) {
+        const out = trace(net, numbers).output;
+        parts.push(h('p', { class: 'numbers-message' }, numbersMessage(numbers, out)));
+      }
+      parts.push(
+        h('p', { class: 'proof-message' }, proofMessage(n)),
+        h('p', { class: 'par-message' }, parMessage(hole.par), ' ', h('a', { href: '#/how' }, 'Why 0s and 1s are enough')),
+      );
+      const another = h('button', { type: 'button' }, 'Another list');
+      another.addEventListener('click', anotherList);
+      const actions = h('div', { class: 'actions' }, another);
       if (hole.number < HOLES.length) {
         const next = h('button', { type: 'button', class: 'primary' }, 'Next hole');
         next.addEventListener('click', () => {
           go(holeHash(hole.number + 1));
           view?.board.focus();
         });
-        parts.push(next);
+        actions.append(next);
       }
+      parts.push(actions);
       v.status.className = 'status good';
       v.status.replaceChildren(...parts);
     } else {
@@ -222,18 +332,28 @@ export function mountApp({ root, win = window }: AppOptions): App {
     }
   }
 
-  function renderNotFound(): void {
-    view = null;
+  function leavePlay(): void {
     hover = null;
-    root.replaceChildren(
-      h('section', { class: 'not-found' }, h('h1', {}, 'There is no such page.'), h('p', {}, h('a', { href: '#/' }, 'Go to the course'))),
-    );
+    lastSaid = '';
+    if (view) view.live.textContent = '';
   }
 
   function render(): void {
     const route = parseRoute(win.location.hash);
+    doc.querySelectorAll<HTMLAnchorElement>('a.how-link').forEach((a) => {
+      if (route.kind === 'how') a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
     if (route.kind === 'not-found') {
-      renderNotFound();
+      leavePlay();
+      root.replaceChildren(
+        h('section', { class: 'not-found' }, h('h1', {}, 'There is no such page.'), h('p', {}, h('a', { href: '#/' }, 'Go to the course'))),
+      );
+      return;
+    }
+    if (route.kind === 'how') {
+      leavePlay();
+      root.replaceChildren(renderHow());
       return;
     }
     if (route.hole !== null && route.hole !== game.hole.number) {

@@ -245,7 +245,7 @@ describe('solving hole 3 (AC-7, AC-8)', () => {
     addAll(p, '12');
     p.wireButton(1).click();
     expect(p.text('.notice')).toBe('This hole sorts. Undo or Clear to keep playing.');
-    expect(p.$('.notice').getAttribute('role')).toBe('status');
+    expect(p.live()).toBe('This hole sorts. Undo or Clear to keep playing.');
     p.wireButton(2).click();
     p.key(p.$('.board'), '1');
     expect(p.strokes()).toBe(1);
@@ -342,10 +342,11 @@ describe('the traced input on the board (AC-11, AC-13)', () => {
     }
   });
 
-  it('a sorted hole draws no trace and no circle', async () => {
+  it('a sorted hole draws no 0-1 trace and no circle (its real numbers instead, AC-19)', async () => {
     const p = await openPage('#/hole/1');
     addAll(p, '12');
-    expect(p.$$('.trace, .misplaced, [data-input]')).toHaveLength(0);
+    expect(p.$$('.trace.one, .trace.zero, .misplaced, .unsorted-label')).toHaveLength(0);
+    expect(p.$$('.trace.number').length).toBeGreaterThan(0);
   });
 });
 
