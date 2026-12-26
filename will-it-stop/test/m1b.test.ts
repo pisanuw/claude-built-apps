@@ -11,6 +11,8 @@ import type { Puzzle } from '../src/core/bank';
 import { rightBonus, bonusesFor, BONUS_WORDS } from '../src/core/bonus';
 import { DAY_ONE } from '../src/core/day';
 import { numberWords } from '../src/core/numbers';
+import { run } from '../src/core/interpret';
+import { JARS } from '../src/core/program';
 import { judge } from '../src/core/referee';
 import { DAY_KEY, settleOpen, type DayRecord, type KV } from '../src/lib/day-store';
 import { mountApp, type AppOptions } from '../src/ui/app';
@@ -301,6 +303,74 @@ describe('AC-10 the run', () => {
     expect(text('.result h3')).toBe('You were right');
     expect(document.activeElement).toBe($('.result h3'));
     expect(t.timer.pending()).toBe(0);
+  });
+
+  describe('R1b.1-1: a skipped run ends on its last frame, so the jars beside the result are the run\'s end', () => {
+    /** The jars at `turn` of `p`, as the page writes them (all values here are short). */
+    const jarsAt = (p: (typeof F)[keyof typeof F], turn: number) =>
+      run(p, turn).positions[turn].map((v, k) => `${JARS[k]} ${numberWords(v).text}`).join(' ');
+    /** Plays programs before `i` by skipping their runs. */
+    const skipTo = (i: number) => {
+      for (let k = 0; k < i; k++) {
+        press('It stops');
+        press('Just run it');
+        press('Skip to the result');
+        press('Next program');
+      }
+    };
+
+    it('F1, skip after one frame: red 0 (the stop), not red 9 (turn 1)', () => {
+      const t = start();
+      press('It stops');
+      press('Just run it');
+      t.timer.tick();
+      expect(text('.jars')).toBe('red 9');
+      press('Skip to the result');
+      expect(text('.proof')).toContain('It stopped after 4 turns.');
+      expect(text('.jars')).toBe('red 0');
+      expect($('.jars')!.getAttribute('aria-label')).toBe('The jars after the run');
+    });
+
+    it('F1, skip before any frame: the last frame too, not the start', () => {
+      start();
+      press('It stops');
+      press('Just run it');
+      press('Skip to the result');
+      expect(text('.jars')).toBe('red 0');
+      expect($('.jars')!.getAttribute('aria-label')).toBe('The jars after the run');
+    });
+
+    it('F3 (circle 0/5), skip after one frame: the jars at turn J = 5 (here the start\'s), not turn 1\'s', () => {
+      const t = start();
+      skipTo(1);
+      press('It never stops');
+      press('Just run it');
+      t.timer.tick();
+      expect(text('.jars')).toBe(jarsAt(F.F3, 1));
+      expect(jarsAt(F.F3, 1)).not.toBe(jarsAt(F.F3, 5));
+      press('Skip to the result');
+      expect(text('.jars')).toBe(jarsAt(F.F3, 5));
+    });
+
+    it('F4 (grows), skip after two frames: the jars at turn 40, where the run ends', () => {
+      const t = start();
+      skipTo(2);
+      press('It never stops');
+      press('Just run it');
+      t.timer.tick();
+      t.timer.tick();
+      expect(text('.run-turn')).toBe('Turn 2');
+      press('Skip to the result');
+      expect(text('.jars')).toBe(jarsAt(F.F4, 40));
+    });
+
+    it('nearest case: a run left to end shows the same jars as a skipped one (F1 red 0)', () => {
+      const t = start();
+      press('It stops');
+      press('Just run it');
+      t.timer.run();
+      expect(text('.jars')).toBe('red 0');
+    });
   });
 
   it('with reduced motion there is no run: the result shows at once and no timer is set', () => {

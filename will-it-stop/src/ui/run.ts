@@ -85,7 +85,13 @@ export function playRun(
   };
   cancelTimer = schedule(tick, ms);
   return {
-    skip: finish,
+    // A skipped run still ends on its last frame, so the jars beside the result are the run's end (R1b.1-1).
+    skip: () => {
+      if (finished) return;
+      const t = shown[shown.length - 1];
+      if (t !== undefined && k < shown.length) onFrame(t, r.positions[t], r.lines[t - 1]);
+      finish();
+    },
     cancel: () => {
       finished = true;
       cancelTimer?.();
