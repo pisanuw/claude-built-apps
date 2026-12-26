@@ -1,0 +1,103 @@
+/**
+ * The day record in the browser (SPEC section 5, "In the browser"): `localStorage`, key prefix `wis.`, kept by
+ * person. Until sign-in arrives (milestone 5) the only person is the guest, and the record carries that owner.
+ * Each bet is stored as it is placed, so the day card and a reload read what was played. A blocked or failing store
+ * keeps the record in memory for the open page, and nothing throws.
+ */
+
+export interface KV {
+  get(key: string): string | null;
+  set(key: string, value: string): void;
+}
+
+/** `localStorage` behind try/catch, falling back to a map for the open page when it is blocked or full. */
+export function browserStore(get: () => Storage = () => window.localStorage): KV {
+  const memory = new Map<string, string>();
+  return {
+    get(key) {
+      try {
+        const v = get().getItem(key);
+        if (v !== null) return v;
+      } catch {
+        /* blocked: the memory copy below */
+      }
+      return memory.get(key) ?? null;
+    },
+    set(key, value) {
+      memory.set(key, value);
+      try {
+        get().setItem(key, value);
+      } catch {
+        /* blocked or full: the memory copy holds it */
+      }
+    },
+  };
+}
+
+export type Side = 'stops' | 'forever';
+
+export interface Bet {
+  /** The puzzle's id. */
+  id: number;
+  side: Side;
+  stake: number;
+  correct: boolean;
+  /** The bonus guess and whether it was right (milestone 1b); null when there was none. */
+  bonus: null;
+  bonusCorrect: null;
+  chipsDelta: number;
+  /** When it was placed (ISO 8601, UTC). */
+  at: string;
+}
+
+export interface DayRecord {
+  v: 1;
+  owner: 'guest';
+  /** The day number (SPEC section 4). */
+  day: number;
+  /** The five puzzle ids of the day, tier 1 first, fixed when the day begins. */
+  ids: number[];
+  /** The bets placed, in set order (bets[i] is on ids[i]). */
+  bets: Bet[];
+  /** Which of the five the player is on (0 to 4), or 5 for the day card. */
+  at: number;
+}
+
+export const DAY_KEY = 'wis.day.guest';
+
+const isBet = (b: unknown, id: number): b is Bet => {
+  if (!b || typeof b !== 'object') return false;
+  const x = b as Record<string, unknown>;
+  return (
+    x.id === id &&
+    (x.side === 'stops' || x.side === 'forever') &&
+    typeof x.stake === 'number' &&
+    typeof x.correct === 'boolean' &&
+    typeof x.chipsDelta === 'number' &&
+    typeof x.at === 'string'
+  );
+};
+
+/** The stored record if it is a well-formed record of `day`, else null (a record of another day, or unreadable). */
+export function readDay(store: KV, day: number): DayRecord | null {
+  const text = store.get(DAY_KEY);
+  if (!text) return null;
+  let r: Record<string, unknown>;
+  try {
+    r = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!r || r.v !== 1 || r.owner !== 'guest' || r.day !== day) return null;
+  const ids = r.ids;
+  const bets = r.bets;
+  if (!Array.isArray(ids) || ids.length !== 5 || !ids.every((i) => Number.isInteger(i))) return null;
+  if (!Array.isArray(bets) || bets.length > 5 || !bets.every((b, i) => isBet(b, ids[i]))) return null;
+  const at = r.at;
+  if (typeof at !== 'number' || !Number.isInteger(at) || at > 5 || at > bets.length || at < bets.length - 1) return null;
+  return r as unknown as DayRecord;
+}
+
+export const writeDay = (store: KV, r: DayRecord): void => store.set(DAY_KEY, JSON.stringify(r));
+
+export const freshDay = (day: number, ids: number[]): DayRecord => ({ v: 1, owner: 'guest', day, ids, bets: [], at: 0 });

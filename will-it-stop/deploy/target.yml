@@ -1,0 +1,39 @@
+# Deploy control file for Will It Stop? (Netlify, static site with a Supabase schema).
+# The deploy workflow auto-discovers `*/deploy/target.yml`.
+#
+# Milestone 1a (2026-12-26): the first deploy. Bet on five: today's five hand-written programs, a stake, "It stops"
+# or "It never stops", the referee's verdict and its proof, the chips and the day card; the light and dark switch.
+# The page makes no request and mounts no sign-in until later milestones (the crowd counts in milestone 2, sign-in
+# in milestone 5). `supabase: true` makes the Deploy workflow apply supabase/migrations/0001_init.sql, which holds
+# the whole schema of SPEC section 5 (people, results with its bound of five daily rows a day and one "more" row per
+# program, tallies; record_bet, puzzle_tally, touch_person and the three admin functions) and touches only
+# app_will_it_stop (standing authorization 3), expose the schema through PostgREST and run check-schema; no later
+# release should carry a migration. Expected check-schema warnings, not failures: tallies has row level security
+# with no policy, and security definer functions are executable by anon and authenticated (SPEC section 6).
+# `env` holds the build's public client values from platform/supabase.json (public by design: the anon key reaches
+# only record_bet and puzzle_tally here); the service-role key never appears here. No serverless functions.
+# package-lock.json is force-added (the root .gitignore excludes lockfiles) because `npm ci` needs it.
+#
+# Code-only pushes do not trigger a deploy: the workflow watches this file, so
+# touch it (or run the workflow manually) to ship UI changes.
+
+provider: netlify
+projectName: will-it-stop
+directory: will-it-stop
+build: npm ci && npm run build
+publish: dist
+
+supabase: true
+env:
+  VITE_SUPABASE_URL: https://auth.hintwise.org
+  VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE
+
+envPassthrough: []
+
+netlify:
+  # No serverless functions: the game and its referee run in the browser.
+  functionsDir: ''
+  siteName: will-it-stop
+  # Primary domain; the runner swaps in APP_DOMAIN (hintwise.org) and creates the Cloudflare CNAME (DNS only).
+  customDomain: will-it-stop.pisan.me
+  accountSlug: yusuf-pisan

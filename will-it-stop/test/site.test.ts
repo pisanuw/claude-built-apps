@@ -1,0 +1,127 @@
+/**
+ * AC-22 (the deploy files and the shared lists, read from the branch) and the platform's layout rules on a real
+ * `vite build` made without Supabase env: no footer of the app's own, `body` never a row flexbox, the title and the
+ * favicon, and no request, sign-in or model code in the milestone 1a page.
+ */
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+const read = (p: string) => fs.readFileSync(p, 'utf8');
+const walk = (dir: string): string[] =>
+  fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+
+let dist = '';
+beforeAll(() => {
+  dist = fs.mkdtempSync(path.join(os.tmpdir(), 'wis-dist-'));
+  execFileSync('npx', ['vite', 'build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'error'], {
+    env: { ...process.env, VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '' },
+    stdio: 'pipe',
+  });
+}, 120_000);
+
+describe('the platform layout rules on the built page', () => {
+  it('neither dist/ nor src/ holds a footer: the deploy adds it', () => {
+    const files = [...walk(dist), ...walk('src'), 'index.html'].filter((f) => !f.endsWith('.map'));
+    expect(files.length).toBeGreaterThan(10);
+    for (const f of files) {
+      const text = read(f);
+      expect(text.includes('data-site-footer'), f).toBe(false);
+      expect(text.includes('Want something like this'), f).toBe(false);
+    }
+  });
+
+  it('has the title, a favicon, and the header and the line in the served HTML', () => {
+    const html = read(path.join(dist, 'index.html'));
+    expect(html).toMatch(/<title>Will It Stop\?<\/title>/);
+    expect(html).toMatch(/<link rel="icon" href="data:image\/svg\+xml,/);
+    expect(html).toContain('<header class="top-bar"><h1>Will it stop?</h1>');
+    expect(html).toContain('<p class="intro">Read the little program. Bet whether it ever stops.</p>');
+    expect(html).toMatch(/<link rel="stylesheet"[^>]*assets\/index-[^>]+\.css">/);
+  });
+
+  it('body is never a row flexbox', () => {
+    const html = read(path.join(dist, 'index.html'));
+    const css = [html.match(/<style>([\s\S]*?)<\/style>/)![1], ...walk(dist).filter((f) => f.endsWith('.css')).map(read)].join('\n');
+    const bodies = [...css.matchAll(/(?:^|[}\s,])body\s*\{([^}]*)\}/g)];
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const [, body] of bodies) expect(body).not.toMatch(/display:\s*(inline-)?flex/);
+  });
+
+  it('the milestone 1a page carries no sign-in, no Data API call and no model SDK', () => {
+    const js = walk(dist)
+      .filter((f) => f.endsWith('.js'))
+      .map(read)
+      .join('\n');
+    expect(js).not.toMatch(/auth\.hintwise\.org|supabase|signInWith|anthropic|XMLHttpRequest|WebSocket/i);
+    // No address but the SVG namespace (Vite's module preload helper holds the only fetch, for its own chunks).
+    expect([...js.matchAll(/https?:\/\/[^\s"'`)]+/g)].map((m) => m[0])).toEqual(['http://www.w3.org/2000/svg']);
+    expect(fs.existsSync('src/lib/llm.ts')).toBe(false);
+    expect(read('package.json')).not.toMatch(/anthropic/);
+  });
+});
+
+describe('AC-22 ready to deploy', () => {
+  const target = read('deploy/target.yml');
+  const supa = JSON.parse(read('../platform/supabase.json')) as { url: string; anonKey: string };
+
+  it('deploy/target.yml: netlify, supabase, the two public values, the pisan.me name the runner swaps, no functions', () => {
+    expect(target).toMatch(/^provider: netlify$/m);
+    expect(target).toMatch(/^supabase: true$/m);
+    expect(target).toMatch(/^directory: will-it-stop$/m);
+    expect(target).toMatch(/^ {2}customDomain: will-it-stop\.pisan\.me$/m);
+    expect(target).toMatch(/^ {2}functionsDir: ''$/m);
+    expect(target).toMatch(/^ {2}siteName: will-it-stop$/m);
+    expect(target).toMatch(/^ {2}accountSlug: yusuf-pisan$/m);
+    expect(target).toContain(`  VITE_SUPABASE_URL: ${supa.url}\n`);
+    expect(target).toContain(`  VITE_SUPABASE_ANON_KEY: ${supa.anonKey}\n`);
+    expect(target).toMatch(/^envPassthrough: \[\]$/m);
+    expect(target).not.toMatch(/service_role|SERVICE_ROLE|REPLACE_WITH/);
+    expect(target).not.toMatch(/^(footer|analytics|sitemap): false/m);
+    expect(fs.existsSync('netlify')).toBe(false);
+  });
+
+  it('.env.example and the one migration exist', () => {
+    expect(read('.env.example')).toMatch(/^VITE_SUPABASE_URL=$/m);
+    expect(read('.env.example')).toMatch(/^VITE_SUPABASE_ANON_KEY=$/m);
+    expect(fs.readdirSync('supabase/migrations')).toEqual(['0001_init.sql']);
+  });
+
+  it('npm run app-hosts in platform/ changes nothing: the label is in app-hosts.ts', () => {
+    expect(read('../platform/src/signin/app-hosts.ts')).toMatch(/^ {2}'will-it-stop',$/m);
+    expect(execFileSync('node', ['app-hosts.mjs', '--check'], { cwd: '../platform', encoding: 'utf8' })).toMatch(/is current/);
+  });
+
+  it('the CI workflow has a job for the app: lint, typecheck, coverage with the database tests and their Postgres, build, the walkthrough', () => {
+    const ci = read('../.github/workflows/ci.yml');
+    const start = ci.indexOf('\n  will-it-stop:\n');
+    expect(start).toBeGreaterThan(0);
+    const end = ci.indexOf('\n  platform:\n', start);
+    const job = ci.slice(start, end);
+    expect(job).toMatch(/working-directory: will-it-stop/);
+    for (const step of ['npm ci', 'npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'npm run e2e']) expect(job, step).toContain(`run: ${step}`);
+    expect(job).toMatch(/services:\n\s+postgres:\n\s+image: [^\n]*postgres:17/);
+    expect(job).toMatch(/- 55437:5432/);
+    expect(job).toMatch(/WIS_PG_URL: postgres:\/\/postgres:race@127\.0\.0\.1:55437\/postgres/);
+    expect(ci.match(/- 55437:5432/g)).toHaveLength(1);
+    expect(read('test/schema-race.test.ts')).toMatch(/it\.runIf\(IN_CI\)\('WIS_PG_URL is set/);
+  });
+
+  it('the coverage thresholds are 85%', () => {
+    expect(read('vitest.config.ts')).toMatch(/thresholds: \{ statements: 85, branches: 85, functions: 85, lines: 85 \}/);
+  });
+
+  it('the commit-scope line of CLAUDE.md lists will-it-stop', () => {
+    const line = read('../CLAUDE.md').split('\n').find((l) => l.startsWith('Scope is the affected package:'))!;
+    expect(line).toContain('`will-it-stop`');
+  });
+
+  it('the root README\'s "Games and toys" table has a row for the app at its hintwise.org address', () => {
+    const readme = read('../README.md');
+    const start = readme.indexOf('### Games and toys');
+    const table = readme.slice(start, readme.indexOf('\n## ', start));
+    expect(table).toMatch(/^\| \[Will It Stop\?\]\(https:\/\/will-it-stop\.hintwise\.org\/\) \(\[code\]\(\.\/will-it-stop\)\) \| .+ \|$/m);
+  });
+});
