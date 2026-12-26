@@ -1,0 +1,279 @@
+/*
+ * Worst Case Workshop's styles. Colours are tokens: light on :root, dark twice with the same values, for the switch
+ * and for the device setting (platform/src/theme/README.md); both dark blocks are for screens only, so print uses the
+ * light set. test/theme.test.ts checks the contrast of each pair in both themes.
+ */
+:root {
+  color-scheme: light;
+  --bg: #f6f4ee;
+  --surface: #ffffff;
+  --text: #1b1a26;
+  --muted: #4a4858;
+  --field-border: #6b6979;
+  --accent: #3a2f98;
+  --on-accent: #ffffff;
+  --card-bg: #ffffff;
+  --card-border: #6b6979;
+  --card-text: #1b1a26;
+  --bar: #3a2f98;
+  --picked: #b3361b;
+  --focus: #3a2f98;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #13121b;
+    --surface: #1d1c28;
+    --text: #edebf5;
+    --muted: #b7b5c7;
+    --field-border: #8c89a4;
+    --accent: #b3acff;
+    --on-accent: #13121b;
+    --card-bg: #1d1c28;
+    --card-border: #8c89a4;
+    --card-text: #edebf5;
+    --bar: #b3acff;
+    --picked: #ff9f80;
+    --focus: #b3acff;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #13121b;
+    --surface: #1d1c28;
+    --text: #edebf5;
+    --muted: #b7b5c7;
+    --field-border: #8c89a4;
+    --accent: #b3acff;
+    --on-accent: #13121b;
+    --card-bg: #1d1c28;
+    --card-border: #8c89a4;
+    --card-text: #edebf5;
+    --bar: #b3acff;
+    --picked: #ff9f80;
+    --focus: #b3acff;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+a {
+  color: var(--accent);
+}
+
+.top-bar .brand {
+  color: var(--text);
+  text-decoration: none;
+}
+.top-bar .brand:hover,
+.top-bar .brand:focus-visible {
+  text-decoration: underline;
+}
+
+main {
+  display: block;
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
+  box-sizing: border-box;
+}
+main:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- The workshop ---------------------------------------------------------------------------------------- */
+
+.lede {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+.score {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+}
+.count {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.count-number {
+  font-size: 2rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.change {
+  margin: 0;
+  min-height: 1.5em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.targets {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.best {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.25rem 0 0.5rem;
+}
+.best-value {
+  font-weight: 600;
+}
+
+main button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--field-border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+main button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+main button:disabled {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.75;
+}
+main button.small {
+  padding: 0.25rem 0.75rem;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0.25rem 0 0.75rem;
+  /* A drag on the cards moves a card, not the page; pinch zoom still works. */
+  touch-action: pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+main button.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  height: calc(1.5rem + 3px * 20 + 14px);
+  min-width: 44px;
+  padding: 4px 4px 6px;
+  border: 2px solid var(--card-border);
+  border-radius: 0.5rem;
+  background: var(--card-bg);
+  color: var(--card-text);
+  font-variant-numeric: tabular-nums;
+  touch-action: pinch-zoom;
+}
+.card-number {
+  font-weight: 700;
+  line-height: 1.5rem;
+}
+.card-bar {
+  display: block;
+  width: 60%;
+  height: calc(var(--v, 1) * 3px);
+  border-radius: 2px 2px 0 0;
+  background: var(--bar);
+}
+/* The picked card: a thick border in its own colour, a mark above the number and a lift, so colour is not the only sign. */
+main button.card[aria-pressed='true'] {
+  border-width: 4px;
+  border-color: var(--picked);
+  transform: translateY(-4px);
+}
+main button.card[aria-pressed='true'] .card-number::before {
+  content: '\25BC';
+  display: block;
+  font-size: 0.6rem;
+  line-height: 0.6rem;
+  color: var(--picked);
+}
+main button.card.dragging {
+  border-style: dashed;
+  opacity: 0.7;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.more {
+  margin-top: 1rem;
+}
+.more a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+/* ---- About -------------------------------------------------------------------------------------------------- */
+
+.stored-row h4 {
+  margin: 1rem 0 0.25rem;
+}
+.stored-row ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+/* ---- Narrow screens: five cards a row, shorter bars ----------------------------------------------------------- */
+
+@media (max-width: 639.98px) {
+  .cards {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  main button.card {
+    height: calc(1.5rem + 2px * 20 + 14px);
+  }
+  .card-bar {
+    height: calc(var(--v, 1) * 2px);
+  }
+  .lede {
+    font-size: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  main button.card[aria-pressed='true'] {
+    transform: none;
+  }
+}
+
+@media print {
+  hw-theme-toggle { display: none !important; }
+}
