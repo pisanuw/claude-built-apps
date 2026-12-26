@@ -860,3 +860,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 
 2026-12-26 [decision] Full speed on builds (owner, 26 Dec): no day limit, parallel projects, restart at usage-limit resets; BUILD_ROUTINE.md note, details in hintwise-workflow build-day.md
 2026-12-26 [code] sorting-network-golf day 1: milestone 1 (AC-1 to AC-17), "Play the seven holes": holes of 2 to 8 wires with proven pars, comparators by mouse, touch or keyboard, the failing count and one traced failing input, the solved state against par, light and dark, phone layout; first-deploy files (PR #124)
+2026-12-26 [code] sorting-network-golf day 1: milestone 2 (AC-18 to AC-22), "Why green means proven": the movement, real numbers through a solved hole, the proof sentences, "How it works", the screen-reader live region; m1 review findings fixed; CR-2, a first visit opens the four-wire hole (PR #129, stacked on #124)
