@@ -1,18 +1,31 @@
 // The page: the play screen, "How it works" and "not found" (SPEC.md, section 4).
-import { HOLES } from '../core/course';
-import { Game, type PressOutcome } from '../core/game';
+import { HOLES, OPENING_HOLE } from '../core/course';
+import { Game, type Change, type PressOutcome } from '../core/game';
 import type { Random } from '../core/numbers';
-import { countFailing, maskToBits, trace } from '../core/network';
+import { countFailing, idleComparators, maskToBits, trace } from '../core/network';
+import { ProgressStore, type StorageLike } from '../core/progress';
+import { scorecard } from '../core/scorecard';
 import {
+  IDLE_NOTE,
   INSTRUCTION,
+  LIST_EMPTY,
+  LIST_HEADING,
+  NO_HOLE_SOLVED,
+  RESET_BUTTON,
+  RESET_QUESTION,
+  STORAGE_BLOCKED,
+  STORAGE_UNREADABLE,
   announcement,
   chosenHint,
+  comparatorRow,
   failingLine,
   numbersMessage,
   parMessage,
   proofMessage,
+  removeLabel,
   solvedMessage,
   sortedLine,
+  totalsLine,
   traceMessage,
   type NetworkChange,
 } from '../core/words';
@@ -30,10 +43,27 @@ export interface AppOptions {
   readonly win?: Window;
   /** The source of the real numbers (AC-19); tests pass a seeded one. */
   readonly random?: Random;
+  /** Where progress is kept (AC-26); read at each access, since reading `localStorage` itself can throw (AC-27). */
+  readonly storage?: () => StorageLike;
+}
+
+/** One row of the comparator list (AC-23), kept and reused by its position. */
+interface ListRow {
+  readonly li: HTMLLIElement;
+  readonly text: HTMLSpanElement;
+  readonly note: HTMLSpanElement;
+  readonly remove: HTMLButtonElement;
+}
+
+/** One row of the scorecard (AC-25). */
+interface ScoreCells {
+  readonly best: HTMLTableCellElement;
+  readonly over: HTMLTableCellElement;
 }
 
 interface PlayView {
   readonly el: HTMLElement;
+  readonly storageNote: HTMLParagraphElement;
   readonly holeButtons: HTMLButtonElement[];
   readonly title: HTMLHeadingElement;
   readonly undo: HTMLButtonElement;
@@ -47,23 +77,58 @@ interface PlayView {
   readonly svg: SVGSVGElement;
   readonly hint: HTMLParagraphElement;
   readonly notice: HTMLParagraphElement;
+  /** The status panel. Its parts are built once, so a focused "Another list" or "Next hole" survives a draw (R2.1-1). */
   readonly status: HTMLDivElement;
+  readonly traceMsg: HTMLParagraphElement;
+  readonly solvedParts: readonly HTMLElement[];
+  readonly solvedMsg: HTMLParagraphElement;
+  readonly numbersMsg: HTMLParagraphElement;
+  readonly proofMsg: HTMLParagraphElement;
+  readonly parText: Text;
+  readonly actions: HTMLDivElement;
+  readonly next: HTMLButtonElement;
   /** The one polite live region (AC-22). It is in the page from the first draw, empty until a change. */
   readonly live: HTMLDivElement;
+  /** The comparator list (AC-23, AC-24). */
+  readonly listHeading: HTMLHeadingElement;
+  readonly listEmpty: HTMLParagraphElement;
+  readonly list: HTMLOListElement;
+  readonly rows: ListRow[];
+  /** The scorecard (AC-25) and "Reset all progress" (AC-28). */
+  readonly scoreCells: readonly ScoreCells[];
+  readonly totals: HTMLParagraphElement;
+  readonly resetButton: HTMLButtonElement;
+  readonly question: HTMLDivElement;
+  readonly questionText: HTMLParagraphElement;
   wires: number;
   /** The hole and network length the box was last scrolled for (R1.1-1). */
   scrolledFor: string;
+  /** Which part the status panel shows. */
+  statusMode: 'trace' | 'solved' | '';
+  /** The box's width when the board was last drawn: a resize that keeps it draws nothing (R2.1-2). */
+  drawnWidth: number;
+  /** Whether the box sat at its end when last drawn or scrolled (R2.1-2). */
+  atEnd: boolean;
 }
 
 export interface App {
   readonly game: Game;
   /** Draws the screen for the current address. */
   render(): void;
+  /** Stops listening to the window and the document (tests mount many pages in one window). */
+  destroy(): void;
 }
 
-export function mountApp({ root, win = window, random = Math.random }: AppOptions): App {
+const isAtEnd = (b: HTMLElement) => b.scrollLeft + b.clientWidth >= b.scrollWidth - 1;
+
+export function mountApp({ root, win = window, random = Math.random, storage = () => win.localStorage }: AppOptions): App {
   const doc = root.ownerDocument;
   const game = new Game(random);
+  const store = new ProgressStore(storage);
+  // AC-26, AC-27: put saved progress back, or start fresh and say why.
+  const loaded = store.load();
+  let unreadable = loaded.kind === 'unreadable';
+  if (loaded.kind === 'ok') game.restore(loaded.progress);
   let view: PlayView | null = null;
   let hover: number | null = null;
   let lastSaid = '';
@@ -74,6 +139,9 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
   };
 
   const reducedMotion = () => win.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+  /** Keeps the progress after each change (AC-26); a store that throws is caught and said (AC-27). */
+  const persist = () => store.save(game.snapshot());
 
   /** Says text in the live region, once; the same words twice in a row are told apart by a trailing space. */
   const say = (text: string) => {
@@ -89,8 +157,12 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
     say(announcement(change, { failing: countFailing(game.network, n), total: 1 << n, strokes: game.network.length, par: hole.par }));
   };
 
-  // ---- actions: each one draws, then says what changed, then starts any movement ----
+  const undoneChange = (c: Change): NetworkChange =>
+    c.kind === 'add' ? { kind: 'removed' } : c.kind === 'clear' ? { kind: 'restored' } : { kind: 'put-back', a: c.comparator[0], b: c.comparator[1] };
+
+  // ---- actions: each one changes the game, saves, draws, then says what changed, then starts any movement ----
   const afterPress = (o: PressOutcome) => {
+    if (o.kind === 'added') persist();
     render();
     if (o.kind === 'added') {
       sayChange({ kind: 'added', a: o.comparator[0], b: o.comparator[1] });
@@ -103,13 +175,23 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
   const pressWire = (wire: number) => afterPress(game.press(wire));
   const undo = () => {
     const undone = game.undo();
+    if (undone) persist();
     render();
-    if (undone) sayChange({ kind: undone.kind === 'add' ? 'removed' : 'restored' });
+    if (undone) sayChange(undoneChange(undone));
   };
   const clear = () => {
     const cleared = game.clear();
+    if (cleared) persist();
     render();
     if (cleared) sayChange({ kind: 'cleared' });
+  };
+  /** AC-23: "Remove" re-checks at once; the focus goes to the list's heading, never to another "Remove" or to "Undo". */
+  const removeAt = (index: number) => {
+    const removed = game.remove(index);
+    if (removed) persist();
+    render();
+    if (removed) sayChange({ kind: 'removed' });
+    view?.listHeading.focus();
   };
   const replay = () => {
     drawCurrentBoard();
@@ -119,6 +201,22 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
     game.anotherList();
     render();
     animate(replayPlan(game.network.length));
+  };
+  /** AC-28: "Reset" removes the stored value, empties every hole and the card, and opens the opening hole. */
+  const resetAll = () => {
+    if (!view) return;
+    view.question.hidden = true;
+    game.reset();
+    store.remove();
+    unreadable = false;
+    hover = null;
+    // Draw the opening hole now; the address follows. Nothing is saved until the next change,
+    // so the stored value stays removed (the hole is already the current one when the address changes).
+    renderPlay();
+    say('All progress reset.');
+    const target = holeHash(OPENING_HOLE);
+    if (win.location.hash !== target) win.location.hash = target;
+    view.title.focus();
   };
 
   function animate(plan: MotionPlan): void {
@@ -139,6 +237,7 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
       b.addEventListener('click', () => go(holeHash(hole.number)));
       return b;
     });
+    const storageNote = h('p', { class: 'storage-note' });
     const title = h('h1', { class: 'hole-title', tabindex: '-1' });
     const undoBtn = h('button', { type: 'button', class: 'tool', title: 'Undo (Ctrl+Z)' }, 'Undo');
     const clearBtn = h('button', { type: 'button', class: 'tool' }, 'Clear');
@@ -155,13 +254,78 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
     const hint = h('p', { class: 'hint' });
     // The notice is shown here and said by the live region below (R1.1-2).
     const notice = h('p', { class: 'notice' });
+
+    // The status panel's parts, built once (R2.1-1).
+    const traceMsg = h('p', { class: 'trace-message' });
+    const solvedMsg = h('p', { class: 'solved-message' });
+    const numbersMsg = h('p', { class: 'numbers-message' });
+    const proofMsg = h('p', { class: 'proof-message' });
+    const parText = doc.createTextNode('');
+    const parMsg = h('p', { class: 'par-message' }, parText, ' ', h('a', { href: '#/how' }, 'Why 0s and 1s are enough'));
+    const another = h('button', { type: 'button' }, 'Another list');
+    another.addEventListener('click', anotherList);
+    const next = h('button', { type: 'button', class: 'primary' }, 'Next hole');
+    next.addEventListener('click', () => {
+      go(holeHash(game.hole.number + 1));
+      view?.board.focus();
+    });
+    const actions = h('div', { class: 'actions' }, another, next);
     const status = h('div', { class: 'status' });
     const live = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
+
+    // The comparator list (AC-23). Its heading stays when the list is empty (S3-3 (b)).
+    const listHeading = h('h2', { id: 'comparators-heading', tabindex: '-1' }, LIST_HEADING);
+    const listEmpty = h('p', { class: 'list-empty' }, LIST_EMPTY);
+    const list = h('ol', { class: 'comparator-list' });
+    const comparators = h('section', { class: 'comparators', 'aria-labelledby': 'comparators-heading' }, listHeading, listEmpty, list);
+
+    // The scorecard (AC-25) and "Reset all progress" (AC-28).
+    const scoreCells: ScoreCells[] = [];
+    const tbody = h('tbody');
+    for (const hole of HOLES) {
+      const best = h('td', {});
+      const over = h('td', {});
+      scoreCells.push({ best, over });
+      tbody.append(h('tr', {}, h('th', { scope: 'row' }, String(hole.number)), h('td', {}, String(hole.wires)), h('td', {}, String(hole.par)), best, over));
+    }
+    const table = h(
+      'table',
+      { class: 'score-table' },
+      h('thead', {}, h('tr', {}, ...['Hole', 'Wires', 'Par', 'Your best', 'Over par'].map((t) => h('th', { scope: 'col' }, t)))),
+      tbody,
+    );
+    const totals = h('p', { class: 'totals' });
+    const resetButton = h('button', { type: 'button', class: 'reset-all' }, RESET_BUTTON);
+    const questionText = h('p', { id: 'reset-question-text', tabindex: '-1' }, RESET_QUESTION);
+    const yes = h('button', { type: 'button', class: 'danger' }, 'Reset');
+    const keep = h('button', { type: 'button' }, 'Keep');
+    const question = h('div', { class: 'reset-question', role: 'group', 'aria-labelledby': 'reset-question-text' }, questionText, h('div', { class: 'actions' }, yes, keep));
+    question.hidden = true;
+    // The question takes the focus, not one of its buttons, so a held Enter cannot answer it.
+    resetButton.addEventListener('click', () => {
+      question.hidden = false;
+      questionText.focus();
+    });
+    keep.addEventListener('click', () => {
+      question.hidden = true;
+      resetButton.focus();
+    });
+    yes.addEventListener('click', resetAll);
+    const card = h(
+      'section',
+      { class: 'scorecard', 'aria-labelledby': 'scorecard-heading' },
+      h('h2', { id: 'scorecard-heading' }, 'Scorecard'),
+      h('div', { class: 'table-box' }, table),
+      totals,
+      h('p', { class: 'reset-row' }, resetButton),
+      question,
+    );
 
     const el = h(
       'section',
       { class: 'play' },
       h('nav', { class: 'holes', 'aria-label': 'Holes' }, ...holeButtons),
+      storageNote,
       h('div', { class: 'title-row' }, title, h('div', { class: 'tools' }, undoBtn, clearBtn, replayBtn)),
       h('p', { class: 'score' }, strokes, par, failing),
       board,
@@ -169,6 +333,8 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
       notice,
       status,
       live,
+      comparators,
+      card,
     );
 
     // Digits choose wires while the focus is on the board or one of its wire buttons (AC-5).
@@ -179,6 +345,10 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
       if (wire >= game.hole.wires) return;
       e.preventDefault();
       pressWire(wire);
+    });
+    // Whether the player's box sits at its end, for a later resize (R2.1-2).
+    board.addEventListener('scroll', () => {
+      if (view) view.atEnd = isAtEnd(board);
     });
 
     attachPress(
@@ -203,6 +373,7 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
 
     return {
       el,
+      storageNote,
       holeButtons,
       title,
       undo: undoBtn,
@@ -217,9 +388,29 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
       hint,
       notice,
       status,
+      traceMsg,
+      solvedParts: [solvedMsg, numbersMsg, proofMsg, parMsg, actions],
+      solvedMsg,
+      numbersMsg,
+      proofMsg,
+      parText,
+      actions,
+      next,
       live,
+      listHeading,
+      listEmpty,
+      list,
+      rows: [],
+      scoreCells,
+      totals,
+      resetButton,
+      question,
+      questionText,
       wires: 0,
       scrolledFor: '',
+      statusMode: '',
+      drawnWidth: -1,
+      atEnd: true,
     };
   }
 
@@ -243,7 +434,8 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
     const traced = game.traced;
     const numbers = game.numbers;
     // Fill the box when the network is short; the wire buttons' column takes its own width.
-    const room = view.board.clientWidth - view.wireButtons.offsetWidth;
+    view.drawnWidth = view.board.clientWidth;
+    const room = view.drawnWidth - view.wireButtons.offsetWidth;
     drawBoard(view.svg, {
       n,
       network: net,
@@ -253,7 +445,72 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
       chosen: game.chosen,
       hover,
       width: Math.max(contentWidth(net.length), room),
+      idle: idleComparators(net, n),
     });
+  }
+
+  /** The list under the board (AC-23, AC-24): one row per comparator, reused by position. */
+  function renderList(v: PlayView): void {
+    const net = game.network;
+    const idle = idleComparators(net, game.hole.wires);
+    while (v.rows.length < net.length) {
+      const index = v.rows.length;
+      const text = h('span', { class: 'row-text' });
+      const note = h('span', { class: 'idle-note' });
+      const remove = h('button', { type: 'button', class: 'remove' }, 'Remove');
+      remove.addEventListener('click', () => removeAt(index));
+      const li = h('li', { class: 'comparator-row' }, text, note, remove);
+      v.rows.push({ li, text, note, remove });
+    }
+    v.rows.forEach((row, i) => {
+      if (i >= net.length) {
+        row.li.remove();
+        return;
+      }
+      const [a, b] = net[i];
+      row.text.textContent = comparatorRow(i, a, b);
+      row.note.textContent = idle[i] ? IDLE_NOTE : '';
+      row.li.classList.toggle('idle', idle[i]);
+      row.remove.setAttribute('aria-label', removeLabel(i, a, b));
+      if (row.li.parentNode !== v.list) v.list.append(row.li);
+    });
+    v.listEmpty.hidden = net.length > 0;
+  }
+
+  /** The scorecard (AC-25): each hole's best, and the totals. */
+  function renderScorecard(v: PlayView): void {
+    const card = scorecard((hole) => game.best(hole));
+    card.rows.forEach((r, i) => {
+      v.scoreCells[i].best.textContent = r.best === null ? '-' : String(r.best);
+      v.scoreCells[i].over.textContent = r.over === null ? '-' : String(r.over);
+    });
+    v.totals.textContent = card.solved === 0 ? NO_HOLE_SOLVED : totalsLine(card.solved, HOLES.length, card.over);
+  }
+
+  function renderStatus(v: PlayView): void {
+    const hole = game.hole;
+    const n = hole.wires;
+    const net = game.network;
+    const mode = game.solved ? 'solved' : 'trace';
+    // Parts are swapped only when the mode changes, so a focused button is never taken out and put back.
+    if (v.statusMode !== mode) {
+      v.statusMode = mode;
+      v.status.className = mode === 'solved' ? 'status good' : 'status bad';
+      v.status.replaceChildren(...(mode === 'solved' ? v.solvedParts : [v.traceMsg]));
+    }
+    if (game.solved) {
+      v.solvedMsg.textContent = solvedMessage(net.length, hole.par);
+      const numbers = game.numbers ?? [];
+      v.numbersMsg.textContent = numbersMessage(numbers, trace(net, numbers).output);
+      v.proofMsg.textContent = proofMessage(n);
+      v.parText.textContent = parMessage(hole.par);
+      const wantNext = hole.number < HOLES.length;
+      if (wantNext && !v.next.isConnected) v.actions.append(v.next);
+      else if (!wantNext && v.next.isConnected) v.next.remove();
+    } else {
+      const input = maskToBits(game.traced as number, n);
+      v.traceMsg.textContent = traceMessage(input, trace(net, input).output);
+    }
   }
 
   function renderPlay(): void {
@@ -266,9 +523,13 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
     const net = game.network;
     const total = 1 << n;
 
+    const note = store.failing ? STORAGE_BLOCKED : unreadable ? STORAGE_UNREADABLE : '';
+    v.storageNote.textContent = note;
+    v.storageNote.hidden = note === '';
     v.holeButtons.forEach((b, i) => {
       const number = i + 1;
-      const solved = game.isSolved(number);
+      // The tick follows the best (AC-25), so a solved hole stays marked after Clear.
+      const solved = game.best(number) !== null;
       b.setAttribute('aria-label', `Hole ${number}, ${HOLES[i].wires} wires${solved ? ', solved' : ''}`);
       b.classList.toggle('solved', solved);
       (b.querySelector('.hole-tick') as HTMLElement).textContent = solved ? '\u2713' : '';
@@ -288,57 +549,41 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
     [...v.wireButtons.children].forEach((b, i) => b.setAttribute('aria-pressed', String(game.chosen === i)));
     drawCurrentBoard();
     // Keep the newest comparator and the outputs in view whenever the hole or its network's length
-    // changes, or the screen comes back: after an add, Undo, Clear, Undo after Clear, a change of hole (R1.1-1).
+    // changes, or the screen comes back: after an add, Remove, Undo, Clear, Undo after Clear, a change of hole (R1.1-1).
     const key = `${hole.number}:${net.length}`;
     if (key !== v.scrolledFor || !attached) {
       v.scrolledFor = key;
       v.board.scrollLeft = v.board.scrollWidth;
     }
+    v.atEnd = isAtEnd(v.board);
 
     v.hint.textContent = game.chosen !== null ? chosenHint(game.chosen) : net.length === 0 ? INSTRUCTION : '';
     v.notice.textContent = game.notice ?? '';
-
-    if (game.solved) {
-      const parts: Node[] = [h('p', { class: 'solved-message' }, solvedMessage(net.length, hole.par))];
-      const numbers = game.numbers;
-      if (numbers) {
-        const out = trace(net, numbers).output;
-        parts.push(h('p', { class: 'numbers-message' }, numbersMessage(numbers, out)));
-      }
-      parts.push(
-        h('p', { class: 'proof-message' }, proofMessage(n)),
-        h('p', { class: 'par-message' }, parMessage(hole.par), ' ', h('a', { href: '#/how' }, 'Why 0s and 1s are enough')),
-      );
-      const another = h('button', { type: 'button' }, 'Another list');
-      another.addEventListener('click', anotherList);
-      const actions = h('div', { class: 'actions' }, another);
-      if (hole.number < HOLES.length) {
-        const next = h('button', { type: 'button', class: 'primary' }, 'Next hole');
-        next.addEventListener('click', () => {
-          go(holeHash(hole.number + 1));
-          view?.board.focus();
-        });
-        actions.append(next);
-      }
-      parts.push(actions);
-      v.status.className = 'status good';
-      v.status.replaceChildren(...parts);
-    } else {
-      const traced = game.traced as number;
-      const input = maskToBits(traced, n);
-      const out = trace(net, input).output;
-      v.status.className = 'status bad';
-      v.status.replaceChildren(h('p', { class: 'trace-message' }, traceMessage(input, out)));
-    }
+    renderStatus(v);
+    renderList(v);
+    renderScorecard(v);
   }
 
   function leavePlay(): void {
     hover = null;
     lastSaid = '';
-    if (view) view.live.textContent = '';
+    if (view) {
+      view.live.textContent = '';
+      view.question.hidden = true;
+    }
   }
 
   function render(): void {
+    // A focused control that a draw takes out of the page hands the focus on, never to <body>:
+    // to the list's heading from the list, else to the board.
+    const active = doc.activeElement;
+    const fromList = view !== null && active !== null && view.list.contains(active);
+    const fromPlay = view !== null && active !== null && view.el.contains(active) && root.firstElementChild === view.el;
+    drawRoute();
+    if (view && fromPlay && active && !active.isConnected && root.firstElementChild === view.el) (fromList ? view.listHeading : view.board).focus();
+  }
+
+  function drawRoute(): void {
     const route = parseRoute(win.location.hash);
     doc.querySelectorAll<HTMLAnchorElement>('a.how-link').forEach((a) => {
       if (route.kind === 'how') a.setAttribute('aria-current', 'page');
@@ -356,16 +601,31 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
       root.replaceChildren(renderHow());
       return;
     }
-    if (route.hole !== null && route.hole !== game.hole.number) {
+    if (route.hole === null) {
+      // `#/` shows the hole last played; the address is made to name it, without a new history entry,
+      // so that Back from the next hole returns to this one (D-10).
+      win.history.replaceState(win.history.state, '', holeHash(game.hole.number));
+    } else if (route.hole !== game.hole.number) {
       game.setHole(route.hole);
       hover = null;
+      // The hole last played is part of the progress (AC-26).
+      persist();
     }
     renderPlay();
   }
 
-  win.addEventListener('hashchange', render);
-  win.addEventListener('resize', () => drawCurrentBoard());
-  doc.addEventListener('keydown', (e) => {
+  /** R2.1-2: a resize that changes the box's width draws the board again, and keeps the box at its end if it was there. */
+  const onResize = () => {
+    if (!view || root.firstElementChild !== view.el) return;
+    const b = view.board;
+    // A resize that keeps the width (a phone's address bar showing or hiding) draws nothing, so a movement runs on.
+    if (b.clientWidth === view.drawnWidth) return;
+    const wasAtEnd = view.atEnd;
+    drawCurrentBoard();
+    if (wasAtEnd) b.scrollLeft = b.scrollWidth;
+    view.atEnd = isAtEnd(b);
+  };
+  const onKey = (e: KeyboardEvent) => {
     if (!view || root.firstElementChild !== view.el) return;
     const target = (e.composedPath?.()[0] ?? e.target) as Element | null;
     if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
@@ -377,8 +637,19 @@ export function mountApp({ root, win = window, random = Math.random }: AppOption
       e.preventDefault();
       undo();
     }
-  });
+  };
+  win.addEventListener('hashchange', render);
+  win.addEventListener('resize', onResize);
+  doc.addEventListener('keydown', onKey);
 
   render();
-  return { game, render };
+  return {
+    game,
+    render,
+    destroy: () => {
+      win.removeEventListener('hashchange', render);
+      win.removeEventListener('resize', onResize);
+      doc.removeEventListener('keydown', onKey);
+    },
+  };
 }

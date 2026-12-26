@@ -13,5 +13,9 @@ A puzzle for anyone who likes one: no coding and no maths background needed. Eac
 - "Undo" (or Ctrl+Z) takes back the last change, "Clear" empties the hole, and "Undo" right after "Clear" puts it back.
 - When every input comes out sorted, the hole is solved and you see your score against par: Par, Bogey (+1), Double bogey (+2) and so on. A list of real numbers then runs through your network and comes out in order; "Another list" runs a new one, and "Replay" plays the trace again.
 - "How it works", at the top of the page, explains the rules, what a comparator does, why checking only 0s and 1s proves a network sorts every list, and where the pars come from.
+- Under the board, the list shows your comparators in order. "Remove" takes out any one of them, and "Undo" puts it back in its place. A comparator that never swaps anything is drawn dashed and its row says "Does nothing: remove it".
+- The scorecard shows your best on each hole (the fewest strokes with which you have sorted it) and how far over par it is.
 
-Saved scores and a card to share come in later releases.
+Your progress (each hole's network, your best on each hole and the hole you last played) is kept in this browser, on this device. "Reset all progress", under the scorecard, deletes it; so does clearing this site's data in your browser.
+
+A card to share comes in a later release.

@@ -47,7 +47,9 @@ export type NetworkChange =
   | { readonly kind: 'added'; readonly a: number; readonly b: number }
   | { readonly kind: 'removed' }
   | { readonly kind: 'cleared' }
-  | { readonly kind: 'restored' };
+  | { readonly kind: 'restored' }
+  /** Undo of a "Remove": the comparator returns to its place (S3-3 (d)). */
+  | { readonly kind: 'put-back'; readonly a: number; readonly b: number };
 
 export interface HoleResult {
   readonly failing: number;
@@ -69,6 +71,8 @@ export function announcement(change: NetworkChange, r: HoleResult): string {
       return `All comparators cleared. ${r.failing} of ${r.total} inputs ${r.failing === 1 ? 'comes' : 'come'} out wrong.`;
     case 'restored':
       return `Network put back. ${tail}`;
+    case 'put-back':
+      return `Comparator ${change.a + 1}-${change.b + 1} put back. ${tail}`;
   }
 }
 
@@ -86,3 +90,39 @@ export function proofMessage(n: number): string {
 export function parMessage(par: number): string {
   return `Par ${par} cannot be beaten: it is a proven minimum.`;
 }
+
+// ---- Milestone 3: the comparator list, the scorecard and saved progress ----
+
+/** The heading of the list under the board (AC-23). */
+export const LIST_HEADING = 'Comparators';
+/** The list with no comparator: its heading stays (S3-3 (b)). */
+export const LIST_EMPTY = 'No comparator on this hole yet.';
+
+/** "1. wires 1 and 3" (AC-23); index and wires 0-based. */
+export function comparatorRow(index: number, a: number, b: number): string {
+  return `${index + 1}. wires ${a + 1} and ${b + 1}`;
+}
+
+/** The accessible name of a row's "Remove" button: it starts with the visible word. */
+export function removeLabel(index: number, a: number, b: number): string {
+  return `Remove comparator ${index + 1}, wires ${a + 1} and ${b + 1}`;
+}
+
+/** AC-24: the row of a comparator that swaps on no input. */
+export const IDLE_NOTE = 'Does nothing: remove it';
+
+/** AC-25. */
+export const NO_HOLE_SOLVED = 'No hole solved yet.';
+
+/** AC-25's totals: "2 of 7 holes, 3 over par", or "..., at par" (as AC-30's card text says it). */
+export function totalsLine(solved: number, holes: number, over: number): string {
+  return `${solved} of ${holes} holes, ${over === 0 ? 'at par' : `${over} over par`}`;
+}
+
+/** AC-27. */
+export const STORAGE_BLOCKED = 'Progress is not being saved in this browser.';
+export const STORAGE_UNREADABLE = 'Saved progress could not be read, so you start fresh.';
+
+/** AC-28: the in-page question. */
+export const RESET_BUTTON = 'Reset all progress';
+export const RESET_QUESTION = 'Reset all progress? Every hole is emptied and your scorecard starts again. This cannot be undone.';

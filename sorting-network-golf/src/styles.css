@@ -194,3 +194,34 @@ main .wire-button { -webkit-tap-highlight-color: transparent; }
 @media (prefers-reduced-motion: reduce) {
   .board-drawing * { animation: none !important; transition: none !important; }
 }
+
+/* Milestone 3 */
+/* A class rule that sets display must not undo the hidden attribute. */
+main [hidden] { display: none !important; }
+.storage-note { margin: 0.25rem 0 0.5rem; padding: 0.4rem 0.75rem; border: 1px solid var(--control-border); border-left: 4px solid var(--bad); border-radius: 8px; background: var(--surface); font-weight: 600; }
+.board-drawing .comparator.idle .comp-dot { fill: var(--board-bg); stroke: var(--comp); stroke-width: 2; }
+.board-drawing.solved .comparator.idle .comp-dot { fill: var(--solved-bg); stroke: var(--solved-comp); }
+.comparators h2, .scorecard h2 { font-size: 1.1rem; margin: 1.25rem 0 0.4rem; }
+.comparators h2:focus { outline: none; }
+.comparators h2:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.list-empty { margin: 0; color: var(--muted); }
+.comparator-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
+.comparator-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; padding: 0.15rem 0; border-bottom: 1px solid var(--control-border); font-variant-numeric: tabular-nums; }
+.comparator-row .row-text { min-width: 9.5rem; }
+.comparator-row .idle-note { font-weight: 600; }
+.comparator-row .idle-note:empty { display: none; }
+.comparator-row .remove { margin-left: auto; padding: 0 0.85rem; }
+.comparator-row.idle .row-text { text-decoration: line-through; text-decoration-style: dashed; }
+.table-box { overflow-x: auto; }
+.score-table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.score-table th, .score-table td { border: 1px solid var(--control-border); padding: 0.25rem 0.6rem; text-align: center; }
+.totals { margin: 0.5rem 0; font-weight: 600; }
+.reset-row { margin: 0.5rem 0; }
+.reset-all { padding: 0 1rem; }
+.reset-question { margin: 0.5rem 0; padding: 0.6rem 0.9rem; border: 1px solid var(--control-border); border-left: 4px solid var(--bad); border-radius: 8px; background: var(--surface); }
+.reset-question p { margin: 0 0 0.5rem; font-weight: 600; }
+.reset-question p:focus { outline: none; }
+.reset-question p:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.reset-question .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.reset-question button { padding: 0 1rem; }
+main button.danger { border: 2px solid var(--bad); font-weight: 600; }

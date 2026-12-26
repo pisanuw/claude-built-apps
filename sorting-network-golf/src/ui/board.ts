@@ -44,6 +44,8 @@ export interface BoardModel {
   readonly hover: number | null;
   /** At least contentWidth(network.length); more to fill the box. */
   readonly width: number;
+  /** AC-24: for each comparator, whether it does nothing; such a comparator is drawn dashed. */
+  readonly idle?: readonly boolean[];
 }
 
 /** Replaces the drawing inside svg. */
@@ -88,12 +90,17 @@ export function drawBoard(svg: SVGSVGElement, m: BoardModel): void {
   network.forEach(([a, b], j) => {
     const x = colX(j);
     const swapped = trace?.swaps[j] ?? false;
-    const g = s('g', { class: swapped ? 'comparator swapped' : 'comparator', 'data-comparator': `${a + 1}-${b + 1}`, 'data-index': j });
-    g.append(s('title', {}, `Comparator ${a + 1}-${b + 1}${swapped ? ', swapped' : ''}`));
+    const idle = m.idle?.[j] ?? false;
+    const cls = `comparator${swapped ? ' swapped' : ''}${idle ? ' idle' : ''}`;
+    const g = s('g', { class: cls, 'data-comparator': `${a + 1}-${b + 1}`, 'data-index': j });
+    g.append(s('title', {}, `Comparator ${a + 1}-${b + 1}${swapped ? ', swapped' : ''}${idle ? ', does nothing' : ''}`));
     // A swap is marked by an outline around the comparator, not by colour alone.
     if (swapped)
       g.append(s('rect', { class: 'swap-mark', x: x - 12, y: wireY(a) - 14, width: 24, height: wireY(b) - wireY(a) + 28, rx: 12, 'stroke-width': 2, 'data-step': j }));
-    g.append(s('line', { class: 'comp', x1: x, y1: wireY(a), x2: x, y2: wireY(b), 'stroke-width': swapped ? 4 : 2.5 }));
+    // A comparator that does nothing is dashed (AC-24): a shape, not a colour.
+    g.append(
+      s('line', { class: 'comp', x1: x, y1: wireY(a), x2: x, y2: wireY(b), 'stroke-width': swapped ? 4 : 2.5, 'stroke-dasharray': idle ? '6 5' : undefined }),
+    );
     g.append(s('circle', { class: 'comp-dot', cx: x, cy: wireY(a), r: 5.5 }));
     g.append(s('circle', { class: 'comp-dot', cx: x, cy: wireY(b), r: 5.5 }));
     svg.append(g);
