@@ -51,6 +51,8 @@ export interface Screen {
   dispose(): void;
   /** True while the screen holds something a person is writing that a change of screen would lose (R5b.F1-1). */
   busy?(): boolean;
+  /** A Save waits for the editor while this busy screen stays (Manager's note on D-157): the screen says so. */
+  saveWaiting?(): void;
 }
 
 /**

@@ -1891,6 +1891,60 @@ describe('review of milestone 6 (R6.1-2, R6.1-4)', () => {
     }
   });
 
+  it('Manager’s note on D-157: a Save kept waiting by a report says so on the page, and its link finishes it; a change of person clears it', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    await saveWaitingOn(d.shareCode!);
+    expect(text()).not.toContain('Your deck is not saved yet');
+    writeReport('A note');
+    signIn(B);
+    await flush();
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+    const status = main().querySelector('.save-status')!;
+    expect(status.getAttribute('role')).toBe('status');
+    expect(status.textContent).toContain('You are signed in. Your deck is not saved yet: when you have finished here, open it to save it.');
+    const link = [...status.querySelectorAll('a')].find((x) => x.textContent === 'Open my deck to save it')!;
+    expect(link.getAttribute('href')).toBe('#/edit/new');
+    personCb!(null);
+    await flush();
+    expect(main().querySelector('.save-status')!.textContent).toBe('');
+    signIn(B);
+    await flush();
+    visit('#/edit/new');
+    await flush();
+    await flush();
+    expect(decksOf(B).map((x) => x.title)).toEqual(['My own deck']);
+  });
+
+  it('R6.F1-2 (S5, S6): a note with no reason, cancelled, and a reason with no note whose send failed, each keep the page', async () => {
+    for (const form of ['note only, cancelled', 'reason only, send failed'] as const) {
+      app?.dispose();
+      session.clear();
+      world = new MemoryWorld();
+      const d = sharedDeck(ADMIN, { title: 'Weather' });
+      world.addPerson(B, true);
+      ownDeck();
+      const links = new InMemoryPublicDecks(world);
+      start({ publicDecks: { shared: (c) => links.shared(c), countPlay: (c) => links.countPlay(c), report: () => Promise.reject(new Error('offline')) } });
+      await saveWaitingOn(d.shareCode!);
+      press('Report this deck');
+      if (form === 'note only, cancelled') {
+        main().querySelector('textarea')!.value = 'Only a note';
+        press('Cancel');
+      } else {
+        main().querySelector<HTMLInputElement>('input[type="radio"]')!.checked = true;
+        press('Send report');
+      }
+      await flush();
+      signIn(B);
+      await flush();
+      expect(location.hash, form).toBe(`#/d/${d.shareCode}`);
+      expect(session.get(PENDING_KEY), form).toBe('save');
+    }
+  });
+
   it('R6.1-4 (Q8): a second press of "Report this deck" while its dialog is open opens no second dialog', async () => {
     const d = sharedDeck(ADMIN, { title: 'Weather' });
     start();

@@ -134,6 +134,8 @@ describe('AC-46 (CR-4) a second column is the card’s clue', () => {
     // No card with a clue after its markers: an indented or numbered list, whose blank columns are still skipped.
     expect(parseRaw('\tcat\tA pet\n\tdog\n1.\t\tbird')).toEqual({ cards: [{ t: 'cat', h: 'A pet' }, { t: 'dog' }, { t: 'bird' }], dropped: { ...one, empty: 0 } });
     expect(parseRaw('1.\tbird\n2.\tfish').cards).toEqual([{ t: 'bird' }, { t: 'fish' }]);
+    // R6.F1-2 (P3): a numbered line without a clue is no sheet row, so it makes no card column: fish is indented.
+    expect(parseRaw('1.\tbird\n•\t\tfish')).toEqual({ cards: [{ t: 'bird' }, { t: 'fish' }], dropped: { ...one, empty: 0 } });
   });
 
   it('a repeated card with another clue is still a repeat; a text of one line keeps reading tabs as separators', () => {

@@ -155,3 +155,42 @@ describe('m6 acceptance, observation 2: "Try again" after a mode chunk failed', 
   }
 });
 
+
+describe('R6.F1-1: a "Try again" answer that comes after the person moved on is dropped', () => {
+  for (const late of ['fails', 'loads'] as const) {
+    it(`the retry ${late} late, after a phone round has started: no reload, the round goes on`, async () => {
+      const real = (await import('../src/ui/print')) as Modes['print'];
+      let calls = 0;
+      let settle: (ok: boolean) => void = () => undefined;
+      const modeImports: ModeImports = {
+        admin: () => import('../src/ui/admin'),
+        classroom: () => import('../src/ui/classroom'),
+        imposter: () => import('../src/ui/imposter'),
+        print: () =>
+          ++calls === 1
+            ? Promise.reject(new Error('chunk'))
+            : new Promise<Modes['print']>((ok, no) => {
+                settle = (yes) => (yes ? ok(real) : no(new Error('chunk')));
+              }),
+      };
+      let reloads = 0;
+      start({ modeImports, reload: () => void reloads++, online: () => true });
+      visit('#/starter/animals/print');
+      await flush();
+      main().querySelector<HTMLButtonElement>('.try-again')!.click();
+      // While the retry waits, the page says so, as at the first try.
+      expect(main().textContent).toBe('Opening the deck...');
+      visit('#/starter/animals/phone');
+      await flush();
+      main().querySelector<HTMLButtonElement>('main .actions .primary')!.click();
+      await flush();
+      const round = main().innerHTML;
+      expect(main().querySelector('.countdown')).not.toBeNull();
+      settle(late === 'loads');
+      await flush();
+      expect(reloads).toBe(0);
+      expect(location.hash).toBe('#/starter/animals/phone');
+      expect(main().innerHTML).toBe(round);
+    });
+  }
+});

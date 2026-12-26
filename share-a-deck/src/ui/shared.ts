@@ -73,6 +73,8 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
   // so a report that could not be sent is not typed again.
   const n = ++forms;
   const reportStatus = el('div', { class: 'report-status', role: 'status' });
+  /** A Save waiting for the editor while this page holds a report (Manager's note on D-157). */
+  const saveStatus = el('div', { class: 'save-status', role: 'status' });
   const radios = REPORT_REASONS.map((r) => {
     const id = `report${n}-${r}`;
     const input = el('input', { type: 'radio', name: `report${n}`, id, value: r });
@@ -143,6 +145,7 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
     el('div', { class: 'actions shared-actions' }, copyButton, reportButton),
     copyStatus,
     reportStatus,
+    saveStatus,
     el('p', { class: 'muted small adults-line' }, MESSAGES.adultsOnly),
     el('p', { class: 'link-row' }, el('a', { href: '#/' }, MESSAGES.backToDecks)),
   );
@@ -150,7 +153,10 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
   node.addEventListener('input', scrubInput, true);
   // R5b.2-3: what the copy answered was for the person who pressed it (a refusal names their deck count), so a change
   // of person clears it. A copy still under way is answered `stale`, and its page is drawn again.
-  const stop = deps.onPersonChange?.(() => copyStatus.replaceChildren());
+  const stop = deps.onPersonChange?.(() => {
+    copyStatus.replaceChildren();
+    saveStatus.replaceChildren();
+  });
   return {
     node,
     mounted() {
@@ -160,6 +166,7 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
       live = false;
       stop?.();
     },
+    saveWaiting: () => saveStatus.replaceChildren(el('p', { class: 'notice' }, MESSAGES.saveWaitsHere), el('p', { class: 'link-row' }, el('a', { href: '#/edit/new', class: 'button' }, MESSAGES.openDeckToSave))),
     // R5b.F1-1, R6.1-2: the page holds a report being written or sent, or one written and not answered (cancelled, or
     // its send failed), which the form keeps so that it is not typed again.
     busy: () => reportOpen || sending || (!answered && (!!chosen() || note.value.trim() !== '')),

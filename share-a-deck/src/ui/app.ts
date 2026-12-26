@@ -395,21 +395,25 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   function lazy<K extends ModeName>(name: K, build: (m: Modes[K]) => Screen): Screen {
     const m = loadedMode(name);
     if (m) return build(m);
-    return loadingScreen(name === 'admin' ? MESSAGES.adminLoading : MESSAGES.openingDeck, () => loadMode(name, deps.modeImports).then(build), () => void retryMode(name), focusAfterLoad);
+    const at = draws;
+    const retried = retrying?.name === name && retrying.draw === at;
+    const load = () =>
+      loadMode(name, deps.modeImports).then(build, (e: unknown) => {
+        // Observation 2 of m6's acceptance: a chunk that fails again at "Try again" with the browser online is gone (a tab
+        // opened before a later deploy asks for an old name), so the page loads again and gets the new names. Offline,
+        // the sentence stays. R6.F1-1: only while this screen is still the one drawn; a person who moved on keeps theirs.
+        if (retried && draws === at && (deps.online ?? (() => win.navigator.onLine !== false))()) (deps.reload ?? (() => win.location.reload()))();
+        throw e;
+      });
+    // "Try again" draws the screen again ("Opening the deck..." while it waits; a late answer is dropped when the person
+    // has moved on, as for the first try), marked as a retry for that one draw.
+    return loadingScreen(name === 'admin' ? MESSAGES.adminLoading : MESSAGES.openingDeck, load, () => {
+      retrying = { name, draw: draws + 1 };
+      draw();
+    }, focusAfterLoad);
   }
-  /**
-   * "Try again" after a mode's chunk failed (observation 2 of m6's acceptance): the chunk is asked for again, which
-   * cures a dropped connection. When it fails again with the browser online, the chunk is gone (a tab opened before a
-   * later deploy asks for an old name), so the page loads again and gets the new names. Offline, the error stays.
-   */
-  async function retryMode(name: ModeName): Promise<void> {
-    try {
-      await loadMode(name, deps.modeImports);
-    } catch {
-      if ((deps.online ?? (() => win.navigator.onLine !== false))()) return void (deps.reload ?? (() => win.location.reload()))();
-    }
-    draw();
-  }
+  /** The mode whose "Try again" was pressed, and the draw it makes (observation 2 of m6's acceptance, R6.F1-1). */
+  let retrying: { name: ModeName; draw: number } | null = null;
   /** The screen being drawn takes the focus (not the first load, not a redraw at a change of person). */
   let focusAfterLoad = false;
 
@@ -437,6 +441,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     if (kind === 'starter' && !copyOf && !saveWaits) return;
     // R5b.1-3: a shared deck holds nothing of a person, so its page and its rounds go on as a starter deck's do. Its page
     // is drawn again only for the copy waiting for it (pressed again below) or a copy under way (its answer is dropped).
+    // Manager's note on D-157: a Save kept waiting by a busy page is said on that page, with the way to finish it.
+    if (person && drafts.pending() && current.name === 'deck' && screen?.busy?.()) screen.saveWaiting?.();
     if (kind === 'd' && !copyOf && !saveWaits && !(current.name === 'deck' && copyingDraw === draws)) return;
     if (person && drafts.pending()) {
       // A Save asked for before signing in: back to the editor, which presses it again (AC-61); nothing else takes over.
