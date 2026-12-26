@@ -89,6 +89,9 @@ test('AC-22 a link loads its cards without keeping them; the first swap keeps th
   // Another screen and back keeps the cards on screen.
   await page.getByRole('link', { name: 'How it works' }).click();
   await page.getByRole('link', { name: 'Back to the workshop' }).click();
+  // The hashchange draws the workshop after the click returns: wait for it before reading the cards.
+  await expect(page.locator('#note')).toHaveText('Opened from a link: 118 comparisons. Can you beat it?');
+  await expect(page.locator('.card')).toHaveCount(20);
   expect(await values(page)).toEqual(ADVERSARY);
   await page.goto(`/#/c/${ADVERSARY.join('.')}`);
   await card(page, 1).click();
