@@ -1,17 +1,19 @@
-# Deploy control file for line-break (Netlify, static site with a Supabase schema).
-# Rename to target.yml when the app first deploys; the deploy workflow
-# auto-discovers `*/deploy/target.yml`.
+# Deploy control file for Line Break (Netlify, with one function and a Supabase schema).
+# The deploy workflow auto-discovers `*/deploy/target.yml`.
 #
-# `supabase: true` makes the Deploy workflow run supabase/migrations/*.sql
-# (node platform/supabase-admin.mjs migrate line-break) and expose schema app_line_break
-# through PostgREST before the Netlify deploy. `env` carries the public client
-# values from platform/supabase.json (public by design; the service-role key
-# never appears here).
-# package-lock.json is force-added (the root .gitignore excludes lockfiles)
-# because `npm ci` below needs it.
+# Milestone 1a (2026-12-26): the first deploy. World 1's eight levels with no sign-up: the paragraph editor (tap,
+# drag, keyboard), each line's cost, Undo, Clear, the moves, "Set it" and the reveal beside the best setting; the home
+# screen with marks; About; the theme switch. `supabase: true` makes the Deploy workflow apply
+# supabase/migrations/0001_init.sql, which holds every table, function, trigger, grant, policy and ceiling of SPEC
+# section 5 for every milestone and touches only app_line_break (standing authorization 3), expose the schema through
+# PostgREST and run check-schema (expected warnings: "RLS is on but has no policy" for answers, counters,
+# class_members and class_answers, and the advisor's note that some security definer functions are executable by
+# anon: SPEC section 6). `env` holds the build's public client values from platform/supabase.json (public by design:
+# the anon key reaches only the functions section 5 grants to anon); the service-role key never appears here.
+# The function `api` (netlify/functions/api.ts) answers /api/health in this milestone; /api/answers comes in 1b.
+# package-lock.json is force-added (the root .gitignore excludes lockfiles) because `npm ci` needs it.
 #
-# Code-only pushes do not trigger a deploy: the workflow watches this file, so
-# touch it (or run the workflow manually) to ship UI changes.
+# Code-only pushes do not trigger a deploy: the workflow watches this file, so a milestone's release edits it.
 
 provider: netlify
 projectName: line-break
@@ -21,14 +23,14 @@ publish: dist
 
 supabase: true
 env:
-  VITE_SUPABASE_URL: https://REPLACE_WITH_REF.supabase.co
-  VITE_SUPABASE_ANON_KEY: REPLACE_WITH_ANON_KEY
+  VITE_SUPABASE_URL: https://auth.hintwise.org
+  VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE
 
 envPassthrough: []
 
 netlify:
-  # No serverless functions; the browser talks to Supabase and the gateway.
-  functionsDir: ''
+  # One function, api: the runner bundles it with esbuild and rewrites /api/* to it, then checks /api/health.
+  functionsDir: netlify/functions
   siteName: line-break
   # Primary domain; the runner swaps in APP_DOMAIN (hintwise.org) and creates the Cloudflare CNAME (DNS only).
   customDomain: line-break.pisan.me

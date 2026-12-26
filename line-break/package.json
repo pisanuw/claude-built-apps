@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "line-break: one line for the business owner, replaced when the template is copied.",
+  "description": "Line Break: a typesetting puzzle. Break a paragraph into lines by hand and compare with the best setting there is.",
   "license": "MIT",
   "engines": {
     "node": ">=20"
@@ -15,7 +15,7 @@
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint src test e2e",
+    "lint": "eslint src test e2e netlify",
     "e2e": "playwright test"
   },
   "dependencies": {

@@ -1,0 +1,438 @@
+/**
+ * A level (AC-2 to AC-9, AC-13, AC-14, AC-36): the instruction, the paragraph editor with each line's cost, "Undo",
+ * "Clear", "Move left", "Move right", the move counter and "Set it"; after "Set it", the reveal in the same screen.
+ *
+ * The editor is one tab stop: Left and Right move a cursor from word to word, Up and Down from row to row, Enter or
+ * Space ends a line after the word. A tap on a word ends a line after it (or removes that break); a tap elsewhere in a
+ * row takes the nearest word. A set line's end marker can be dragged to another word, and stops before the next break.
+ */
+import { clampMove, clear, moveBreak, newEditor, readiness, rowsOf, toggle, undo, wordInNextRow, type EditorState, type Row } from '../core/editor';
+import { endPosition, linesOf, markOf, MARK_TEXT, score, type Line, type Mark } from '../core/mono';
+import { openState, withLevelState, withSetting } from '../core/progress';
+import { nextLevel, solutionOf, WORLDS, type Level } from '../levels';
+import type { Ctx } from './app';
+import { h } from './dom';
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** A line's state in words (AC-9): "3 characters short, cost 9", "2 characters over". */
+export function stateWords(line: Line): string {
+  switch (line.state) {
+    case 'short':
+      return `${plural(line.slack, 'character')} short, cost ${line.cost}`;
+    case 'exact':
+      return 'exactly full, cost 0';
+    case 'over':
+      return `${plural(-line.slack, 'character')} over`;
+    default:
+      return 'the last line, free';
+  }
+}
+
+/** The margin beside a line: two short lines of text. */
+function costCell(row: Row): HTMLElement {
+  const cell = h('div', { class: 'cost', 'aria-hidden': 'true' });
+  const line = row.line;
+  if (!line) {
+    cell.append(h('span', { class: 'c1' }, ''));
+    return cell;
+  }
+  if (line.state === 'over') cell.append(h('span', { class: 'c1 over' }, h('span', { class: 'over-icon' }, '✕'), ` ${-line.slack} over`), h('span', { class: 'c2' }, 'not allowed'));
+  else if (line.state === 'last') cell.append(h('span', { class: 'c1' }, 'last line'), h('span', { class: 'c2' }, 'free'));
+  else if (line.state === 'exact') cell.append(h('span', { class: 'c1' }, 'full'), h('span', { class: 'c2 n' }, '0'));
+  else cell.append(h('span', { class: 'c1' }, `${line.slack} short`), h('span', { class: 'c2 n' }, String(line.cost)));
+  return cell;
+}
+
+/** One drawn row: the words (each a span with its index), the end marker of a set line, and the margin. */
+function rowEl(level: Level, row: Row, opts: { handles: boolean; diff?: boolean }): HTMLElement {
+  const over = row.line?.state === 'over';
+  const el = h('div', { class: `row row-${row.kind}${over ? ' row-over' : ''}${opts.diff ? ' row-diff' : ''}` });
+  const natural = row.line ? row.line.natural : row.words.reduce((s, w) => s + level.scoring.lengths[w], 0) + row.words.length - 1;
+  const txt = h('div', { class: 'txt' });
+  txt.style.setProperty('--n', String(natural));
+  row.words.forEach((w, i) => {
+    if (i > 0) txt.append(' ');
+    txt.append(h('span', { class: 'w', 'data-i': String(w) }, level.scoring.words[w]));
+  });
+  if (opts.handles && row.kind === 'set' && row.line) txt.append(h('span', { class: 'end', 'data-k': String(row.line.to), title: 'Drag to move this line break' }));
+  if (opts.diff) el.append(h('span', { class: 'diff-mark', 'aria-hidden': 'true' }, '≠'));
+  el.append(txt, costCell(row));
+  return el;
+}
+
+export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): () => void {
+  const scoring = level.scoring;
+  const n = endPosition(scoring);
+  const world = WORLDS.find((w) => w.number === level.world);
+  const stored = ctx.progress().levels[level.id];
+  const firstOpen = !stored;
+  const open = openState(level, stored);
+  let ed: EditorState = newEditor(open.breaks, open.moves, open.history);
+  let cursor = 0;
+  let selected: number | null = null;
+  let confirming = false;
+  let revealed = false;
+  let drag: { from: number; to: number; pointer: number; moved: boolean } | null = null;
+
+  const persist = () => ctx.save(withLevelState(ctx.progress(), level, ed));
+  if (firstOpen) persist();
+  ctx.trackOnce(`level_start:${level.id}`, 'level_start', { level: level.id });
+
+  // ---- the skeleton ------------------------------------------------------------------------------------------
+  const howto = h('div', { class: 'howto', id: 'howto', role: 'note', 'aria-label': 'How to play' },
+    h('p', {}, h('strong', {}, 'Tap the word that should end a line'), ' (tap again to undo it). A line costs the square of its empty space: 3 characters short costs 9. The last line is free. Lowest total wins.'),
+    h('p', { class: 'keys' }, 'Keys: Tab to the paragraph, arrows to move, Enter to end a line.'),
+  );
+  const closeHowto = h('button', { type: 'button', class: 'button small' }, 'Got it');
+  howto.append(closeHowto);
+  const howtoBtn = h('button', { type: 'button', class: 'button small ghost', 'aria-controls': 'howto', 'aria-expanded': 'false' }, 'How to play');
+
+  const head = h('header', { class: 'level-head' },
+    h('p', { class: 'crumb' }, h('a', { href: '#/' }, 'Levels'), ` · World ${level.world} · Level ${level.number} of ${world?.levels.length ?? 0}`),
+    h('h1', { id: 'level-title', tabindex: '-1' }, level.title),
+    h('p', { class: 'source' }, `${level.source.author}, `, h('cite', {}, level.source.work), ` (${level.source.published})`),
+    howtoBtn,
+  );
+
+  const editor = h('div', {
+    class: 'editor',
+    tabindex: '0',
+    role: 'application',
+    'aria-label': `Paragraph editor, column ${scoring.width} characters wide. Left and Right move between words, Up and Down between lines, Enter or Space ends a line after the word.`,
+    'aria-describedby': 'lb-lines',
+  });
+  editor.style.setProperty('--w', String(scoring.width));
+  const page = h('div', { class: 'page' });
+  page.style.setProperty('--w', String(scoring.width));
+  page.append(editor);
+  const linesList = h('ol', { class: 'sr-only', id: 'lb-lines', 'aria-label': 'Lines' });
+  const plain = h('p', { class: 'sr-only' }, `The paragraph: ${level.text}`);
+  const live = h('p', { class: 'sr-only', 'aria-live': 'polite', id: 'lb-live' });
+
+  const total = h('span', { class: 'total' });
+  const moves = h('span', { class: 'moves' });
+  const undoBtn = h('button', { type: 'button', class: 'button' }, 'Undo');
+  const clearBtn = h('button', { type: 'button', class: 'button' }, 'Clear');
+  const leftBtn = h('button', { type: 'button', class: 'button nudge', 'aria-label': 'Move left: the selected break, one word left' }, '◀ Move left');
+  const rightBtn = h('button', { type: 'button', class: 'button nudge', 'aria-label': 'Move right: the selected break, one word right' }, 'Move right ▶');
+  const setBtn = h('button', { type: 'button', class: 'button primary', 'aria-describedby': 'lb-reason' }, 'Set it');
+  const reason = h('p', { class: 'reason', id: 'lb-reason' });
+  const confirmBox = h('div', { class: 'confirm', role: 'group', 'aria-label': 'Clear every break?' });
+  const yesClear = h('button', { type: 'button', class: 'button danger' }, 'Yes, clear');
+  const noClear = h('button', { type: 'button', class: 'button' }, 'Cancel');
+  confirmBox.append(h('span', {}, 'Clear every break? '), yesClear, noClear);
+
+  const tools = h('div', { class: 'tools' },
+    h('p', { class: 'tally' }, total, ' ', moves),
+    h('div', { class: 'buttons' }, undoBtn, clearBtn, leftBtn, rightBtn),
+    confirmBox,
+    h('div', { class: 'set-row' }, setBtn, reason),
+  );
+  const play = h('div', { class: 'play' }, page, linesList, plain, tools);
+  const reveal = h('section', { class: 'reveal', 'aria-labelledby': 'reveal-title' });
+  const screen = h('section', { class: 'screen level', 'aria-labelledby': 'level-title' }, head, howto, play, reveal, live);
+  main.append(screen);
+
+  let howtoOpen = firstOpen;
+
+  // ---- drawing ------------------------------------------------------------------------------------------------
+  const rows = () => rowsOf(scoring, ed.breaks);
+  const runningTotal = () => linesOf(scoring, ed.breaks).filter((l) => l.state !== 'over').reduce((s, l) => s + l.cost, 0);
+  const anyOver = () => linesOf(scoring, ed.breaks).slice(0, -1).some((l) => l.state === 'over');
+
+  function drawEditor() {
+    const rs = rows();
+    editor.replaceChildren(...rs.map((r) => rowEl(level, r, { handles: true })));
+    for (const span of editor.querySelectorAll<HTMLElement>('.w')) {
+      const i = Number(span.dataset.i);
+      if (i === cursor) span.classList.add('cursor');
+      if (ed.breaks.includes(i + 1)) span.classList.add('ends');
+      if (selected !== null && i + 1 === selected) span.classList.add('selected');
+      if (drag && drag.to === i + 1 && drag.moved) span.classList.add('drop');
+    }
+    linesList.replaceChildren(
+      ...rs.map((r, i) =>
+        r.line
+          ? h('li', {}, `Line ${i + 1}: ${r.line.words.join(' ')} (${stateWords(r.line)})`)
+          : h('li', {}, `Not yet set: ${r.words.map((w) => scoring.words[w]).join(' ')}`),
+      ),
+    );
+  }
+
+  function drawTools() {
+    total.textContent = `Total so far: ${runningTotal()}${anyOver() ? ' (a line is over the edge)' : ''}`;
+    moves.textContent = `Moves: ${ed.moves}`;
+    undoBtn.disabled = !ed.history.length;
+    clearBtn.disabled = !ed.breaks.length;
+    leftBtn.disabled = selected === null || clampMove(ed.breaks, n, selected, selected - 1) === selected;
+    rightBtn.disabled = selected === null || clampMove(ed.breaks, n, selected, selected + 1) === selected;
+    const ready = readiness(scoring, ed.breaks);
+    setBtn.setAttribute('aria-disabled', String(!ready.ok));
+    reason.textContent = ready.ok ? 'Every line fits. Set it to see the best setting.' : ready.reason;
+    confirmBox.hidden = !confirming;
+    howto.hidden = !howtoOpen || revealed;
+    howtoBtn.setAttribute('aria-expanded', String(howtoOpen));
+  }
+
+  function draw() {
+    play.hidden = revealed;
+    reveal.hidden = !revealed;
+    howto.hidden = !howtoOpen || revealed;
+    howtoBtn.hidden = revealed;
+    if (!revealed) {
+      drawEditor();
+      drawTools();
+    }
+  }
+
+  const say = (msg: string) => {
+    live.textContent = msg;
+  };
+  const word = (k: number) => `“${scoring.words[k - 1]}”`;
+  const lineEndingAt = (k: number) => linesOf(scoring, ed.breaks).find((l) => l.to === k);
+  const totalWords = () => `Total so far ${runningTotal()}${anyOver() ? ', with a line over the edge' : ''}.`;
+
+  function commit(next: EditorState, message: () => string) {
+    if (next === ed) return false;
+    ed = next;
+    persist();
+    draw();
+    say(message());
+    return true;
+  }
+
+  function toggleAt(k: number) {
+    if (k >= n) {
+      say('That is the end of the paragraph: the last line ends there anyway.');
+      return;
+    }
+    const removing = ed.breaks.includes(k);
+    selected = removing ? null : k;
+    commit(toggle(ed, scoring, k), () => {
+      if (removing) return `Break after ${word(k)} removed. ${totalWords()}`;
+      const line = lineEndingAt(k);
+      return `Line ${(line?.index ?? 0) + 1} now ends with ${word(k)}: ${line ? stateWords(line) : ''}. ${totalWords()}`;
+    });
+  }
+
+  function moveTo(from: number, to: number) {
+    const before = ed;
+    const next = moveBreak(ed, scoring, from, to);
+    if (next === before) {
+      say(`The break after ${word(from)} cannot move further that way.`);
+      return;
+    }
+    const at = next.breaks.find((b) => !before.breaks.includes(b)) ?? from;
+    selected = at;
+    cursor = at - 1;
+    commit(next, () => {
+      const line = lineEndingAt(at);
+      return `Line ${(line?.index ?? 0) + 1} now ends with ${word(at)}: ${line ? stateWords(line) : ''}. ${totalWords()}`;
+    });
+  }
+
+  // ---- pointer: taps on words and rows, drags of end markers -------------------------------------------------
+  const wordSpans = () => [...editor.querySelectorAll<HTMLElement>('.w')];
+  function nearestWord(x: number, y: number, within?: HTMLElement): number | null {
+    let best: number | null = null;
+    let bestD = Infinity;
+    for (const s of within ? [...within.querySelectorAll<HTMLElement>('.w')] : wordSpans()) {
+      const r = s.getBoundingClientRect();
+      const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+      const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      const d = dx + dy * 4;
+      if (d < bestD) {
+        bestD = d;
+        best = Number(s.dataset.i);
+      }
+    }
+    return best;
+  }
+
+  editor.addEventListener('click', (e) => {
+    // A drag's own click lands on the editor (the common ancestor of the marker and the captured pointer) or on the
+    // marker, and does nothing here.
+    const target = e.target as HTMLElement;
+    if (target.closest('.end')) return;
+    const span = target.closest<HTMLElement>('.w');
+    let i: number | null = span ? Number(span.dataset.i) : null;
+    if (i === null) {
+      const row = target.closest<HTMLElement>('.row');
+      if (!row) return;
+      i = nearestWord(e.clientX, e.clientY, row);
+    }
+    if (i === null) return;
+    cursor = i;
+    toggleAt(i + 1);
+  });
+
+  editor.addEventListener('pointerdown', (e) => {
+    const handle = (e.target as HTMLElement).closest<HTMLElement>('.end');
+    if (!handle) return;
+    e.preventDefault();
+    const k = Number(handle.dataset.k);
+    drag = { from: k, to: k, pointer: e.pointerId, moved: false };
+    try {
+      editor.setPointerCapture(e.pointerId);
+    } catch {
+      // jsdom and old browsers: the drag still works while the pointer stays over the editor
+    }
+  });
+  editor.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    const i = nearestWord(e.clientX, e.clientY);
+    if (i === null) return;
+    const to = clampMove(ed.breaks, n, drag.from, i + 1);
+    if (to !== drag.to || !drag.moved) {
+      drag = { ...drag, to, moved: drag.moved || to !== drag.from };
+      drawEditor();
+    }
+  });
+  const endDrag = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    const { from, to, moved } = drag;
+    drag = null;
+    if (moved && to !== from) moveTo(from, to);
+    else {
+      selected = from;
+      cursor = from - 1;
+      draw();
+      say(`Selected the break after ${word(from)}. Use Move left or Move right.`);
+    }
+  };
+  editor.addEventListener('pointerup', endDrag);
+  editor.addEventListener('pointercancel', (e) => {
+    if (drag && e.pointerId === drag.pointer) {
+      drag = null;
+      draw();
+    }
+  });
+
+  // ---- keyboard ------------------------------------------------------------------------------------------------
+  editor.addEventListener('keydown', (e) => {
+    let to = cursor;
+    if (e.key === 'ArrowLeft') to = Math.max(0, cursor - 1);
+    else if (e.key === 'ArrowRight') to = Math.min(n - 1, cursor + 1);
+    else if (e.key === 'ArrowUp') to = wordInNextRow(scoring, rows(), cursor, -1);
+    else if (e.key === 'ArrowDown') to = wordInNextRow(scoring, rows(), cursor, 1);
+    else if (e.key === 'Home') to = 0;
+    else if (e.key === 'End') to = n - 1;
+    else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggleAt(cursor + 1);
+      return;
+    } else return;
+    e.preventDefault();
+    cursor = to;
+    drawEditor();
+    const r = rows().findIndex((row) => row.words.includes(cursor));
+    say(`${scoring.words[cursor]}, line ${r + 1}${ed.breaks.includes(cursor + 1) ? ', ends the line' : ''}`);
+  });
+
+  // ---- buttons ---------------------------------------------------------------------------------------------------
+  undoBtn.addEventListener('click', () => {
+    selected = null;
+    commit(undo(ed), () => `Undone. ${plural(ed.breaks.length, 'break')} placed. ${totalWords()}`);
+  });
+  clearBtn.addEventListener('click', () => {
+    confirming = true;
+    drawTools();
+    yesClear.focus();
+  });
+  noClear.addEventListener('click', () => {
+    confirming = false;
+    drawTools();
+    clearBtn.focus();
+  });
+  yesClear.addEventListener('click', () => {
+    confirming = false;
+    selected = null;
+    commit(clear(ed), () => 'Every break cleared.');
+    drawTools();
+    editor.focus();
+  });
+  leftBtn.addEventListener('click', () => selected !== null && moveTo(selected, selected - 1));
+  rightBtn.addEventListener('click', () => selected !== null && moveTo(selected, selected + 1));
+  closeHowto.addEventListener('click', () => {
+    howtoOpen = false;
+    drawTools();
+    howtoBtn.focus();
+  });
+  howtoBtn.addEventListener('click', () => {
+    howtoOpen = !howtoOpen;
+    drawTools();
+    if (howtoOpen) closeHowto.focus();
+  });
+
+  setBtn.addEventListener('click', () => {
+    if (!readiness(scoring, ed.breaks).ok) {
+      say(reason.textContent ?? '');
+      return;
+    }
+    const s = score(scoring, ed.breaks);
+    if (!s.ok) return;
+    const wasSolved = !!ctx.progress().levels[level.id]?.best;
+    ctx.save(withSetting(ctx.progress(), level, ed.breaks, s.total));
+    const sol = solutionOf(level);
+    const mark = markOf(s.total, sol.optimum.total, sol.greedyTotal);
+    ctx.trackOnce(`level_solved:${level.id}`, 'level_solved', { level: level.id, optimal: mark === 'optimal' });
+    if (!wasSolved) ctx.afterSolve(level.id);
+    revealed = true;
+    drawReveal(s.lines, s.total, mark);
+    draw();
+    (reveal.querySelector('h2') as HTMLElement | null)?.focus();
+  });
+
+  // ---- the reveal (AC-13, AC-14) -------------------------------------------------------------------------------
+  function drawReveal(mine: readonly Line[], myTotal: number, mark: Mark) {
+    const sol = solutionOf(level);
+    const best = linesOf(scoring, sol.optimum.answer);
+    const keyOf = (l: Line) => `${l.from}-${l.to}`;
+    const mineKeys = new Set(mine.map(keyOf));
+    const bestKeys = new Set(best.map(keyOf));
+    const setting = (title: string, lines: readonly Line[], other: Set<string>, sum: number) => {
+      const rowsEls = lines.map((l) => {
+        const row: Row = { kind: l.to === n ? 'last' : 'set', words: Array.from({ length: l.to - l.from }, (_, i) => l.from + i), line: l };
+        return rowEl(level, row, { handles: false, diff: !other.has(keyOf(l)) });
+      });
+      const sr = h('ol', { class: 'sr-only' },
+        ...lines.map((l, i) => h('li', {}, `Line ${i + 1}: ${l.words.join(' ')} (${stateWords(l)})${other.has(keyOf(l)) ? '' : ', differs from the other setting'}`)));
+      const fig = h('figure', { class: 'setting' },
+        h('figcaption', {}, h('span', {}, title), h('span', { class: 'sum' }, `Total ${sum}`)),
+        h('div', { class: 'page small-page', 'aria-hidden': 'true' }, h('div', { class: 'editor static' }, ...rowsEls)),
+        sr,
+      );
+      (fig.querySelector('.page') as HTMLElement).style.setProperty('--w', String(scoring.width));
+      return fig;
+    };
+    const differ = mine.some((l) => !bestKeys.has(keyOf(l)));
+    const next = nextLevel(level);
+    const tryAgain = h('button', { type: 'button', class: 'button' }, 'Try again');
+    const nextBtn = h('a', { class: 'button primary', href: next ? `#/level/${next.id}` : '#/' }, 'Next level');
+    tryAgain.addEventListener('click', () => {
+      revealed = false;
+      draw();
+      editor.focus();
+    });
+    const icon = mark === 'optimal' ? '★' : mark === 'better' ? '▲' : '●';
+    const verdict =
+      mark === 'optimal'
+        ? `You found the best setting: ${myTotal}. Greedy filling scores ${sol.greedyTotal}.`
+        : mark === 'better'
+          ? `Your total is ${myTotal}. The best possible is ${sol.optimum.total}, and greedy filling scores ${sol.greedyTotal}.`
+          : `Your total is ${myTotal}, no better than greedy filling (${sol.greedyTotal}). The best possible is ${sol.optimum.total}.`;
+    reveal.replaceChildren(
+      h('h2', { id: 'reveal-title', tabindex: '-1' }, h('span', { class: `mark mark-${mark} big-mark` }, h('span', { class: 'mark-icon', 'aria-hidden': 'true' }, icon), ` ${MARK_TEXT[mark]}`)),
+      h('p', { class: 'verdict' }, verdict, ' ', h('span', { class: 'greedy' }, `Greedy: ${sol.greedyTotal}`)),
+      h('div', { class: 'compare' }, setting('Your setting', mine, bestKeys, myTotal), setting('The best setting', best, mineKeys, sol.optimum.total)),
+      differ ? h('p', { class: 'legend' }, h('span', { class: 'diff-mark', 'aria-hidden': 'true' }, '≠'), ' marks the lines where the two settings differ.') : h('p', { class: 'legend' }, 'Your lines are the best lines.'),
+      h('div', { class: 'buttons' }, tryAgain, nextBtn),
+    );
+  }
+
+  draw();
+  return () => {
+    drag = null;
+  };
+}

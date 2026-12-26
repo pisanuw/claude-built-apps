@@ -1,0 +1,53 @@
+/**
+ * `#/about` (AC-34, AC-35): how the scoring works, the credits (each level's source and the font with its licence)
+ * and what is stored. The personal-data sentences follow SPEC section 5's table for what milestone 1a keeps: visits,
+ * counted without cookies, and progress in this browser. HANDOFF.md lists each claim with the code that bears it out.
+ */
+import { LEVELS } from '../levels';
+import { h } from './dom';
+
+/** The fonts the app serves (test/fonts.test.ts pins each file). */
+export const FONTS = [
+  { name: 'IBM Plex Mono', files: ['IBMPlexMono-Regular-Latin1.woff2', 'IBMPlexMono-SemiBold-Latin1.woff2'], licence: 'SIL Open Font License, version 1.1', licenceFile: 'licences/IBM-Plex-Mono-OFL.txt', by: 'IBM Corp.' },
+] as const;
+
+export const STORED = {
+  visits:
+    'Visits are counted by HintWise’s own analytics, without cookies: which page was opened and for how long, the sites of links followed, script errors, and three events of the game (a level started, a level solved and whether the setting was optimal, a world finished). They hold the level’s number, never anything you type. Nothing is sent when your browser asks for Global Privacy Control or Do Not Track. The visitor count is a hash with a salt that is thrown away each day, so two days cannot be linked, and your IP address is not stored.',
+  visitsKept:
+    'The counts are kept in HintWise’s database with no set end date; nothing in the game deletes them, and none of them can be traced back to you. Only HintWise’s administrators see them, as totals.',
+  browser:
+    'Your progress stays in this browser: the breaks you place, your move counts, your undo steps and your best setting for each level, kept in its local storage. It is never sent anywhere. It is kept until you clear it: clearing this site’s data in your browser deletes it. Anyone who uses this browser can see it.',
+  processors:
+    'Who handles data: Netlify serves the pages, so it receives every visitor’s IP address, as any web host does; Cloudflare runs the address’s DNS; Supabase (US East) holds the visit counts.',
+} as const;
+
+export function renderAbout(): HTMLElement {
+  const sources = h('ol', { class: 'sources' },
+    ...LEVELS.map((l) =>
+      h('li', {},
+        h('strong', {}, l.title), ` (${l.id}): ${l.source.author}, `, h('cite', {}, l.source.work), `, first published ${l.source.published}`,
+        l.source.translator ? `, translated by ${l.source.translator}` : '',
+        l.source.excerpt ? `; ${l.source.excerpt}` : '', '.'),
+    ),
+  );
+  return h('section', { class: 'screen about', 'aria-labelledby': 'about-title' },
+    h('h1', { id: 'about-title', tabindex: '-1' }, 'About Line Break'),
+    h('h2', {}, 'How the scoring works'),
+    h('p', {}, 'In World 1 every letter is as wide as every other, and the column is a number of characters wide. You choose where each line ends. A line’s empty space is the column’s width minus its letters and the spaces between its words; its cost is that number squared, so one line 4 short (16) costs more than two lines 2 short (4 and 4). The last line is free. A line may not cross the ruled edge.'),
+    h('p', {}, 'The greedy setting fills each line as full as it can before starting the next, the way most word processors do. It often leaves one line very short, and squares punish that. The best setting is found by dynamic programming, the idea behind Knuth and Plass’s line breaking in TeX: for every place a line could end, it keeps the cheapest way to set the words before it, then follows the cheapest choices back from the end.'),
+    h('p', {}, '“Optimal” means your total equals the best possible; “Better than greedy” means it is lower than greedy’s; “Set” means it is greedy’s or higher.'),
+    h('h2', {}, 'The paragraphs'),
+    h('p', {}, 'Every paragraph was first published in 1930 or earlier, by a writer who died in 1955 or earlier, so it is in the public domain in the United States and where copyright lasts the author’s life plus 70 years.'),
+    sources,
+    h('h2', {}, 'The typeface'),
+    ...FONTS.map((f) => h('p', {}, `${f.name}, by ${f.by}, under the ${f.licence}: `, h('a', { href: f.licenceFile }, 'the licence'), '. The fonts are served by this site; no font or script comes from another site.')),
+    h('h2', {}, 'What is stored'),
+    h('p', {}, STORED.visits),
+    h('p', {}, STORED.visitsKept),
+    h('p', {}, STORED.browser),
+    h('p', {}, STORED.processors),
+    h('p', {}, 'There is no sign-in, no cookie notice and no email address to give.'),
+    h('p', {}, h('a', { href: '#/', class: 'button' }, 'Back to the levels')),
+  );
+}

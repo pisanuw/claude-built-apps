@@ -1,21 +1,27 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <!-- Light and dark mode: sets data-theme before the first paint (platform/src/theme/README.md; test/theme.test.ts pins it) -->
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>line-break</title>
+    <title>Line Break</title>
+    <meta name="description" content="A typesetting puzzle: break a paragraph into lines by hand, see each line's cost, then the best setting there is. Free, no sign-up." />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%2064%2064'%3E%3Crect%20width%3D'64'%20height%3D'64'%20rx%3D'14'%20fill%3D'%231d2433'%2F%3E%3Crect%20x%3D'12'%20y%3D'16'%20width%3D'34'%20height%3D'5'%20rx%3D'2'%20fill%3D'%23f4efe3'%2F%3E%3Crect%20x%3D'12'%20y%3D'27'%20width%3D'38'%20height%3D'5'%20rx%3D'2'%20fill%3D'%23f4efe3'%2F%3E%3Crect%20x%3D'12'%20y%3D'38'%20width%3D'30'%20height%3D'5'%20rx%3D'2'%20fill%3D'%23f4efe3'%2F%3E%3Crect%20x%3D'12'%20y%3D'49'%20width%3D'16'%20height%3D'5'%20rx%3D'2'%20fill%3D'%23f4efe3'%2F%3E%3Crect%20x%3D'52'%20y%3D'11'%20width%3D'2.5'%20height%3D'45'%20fill%3D'%23e0533d'%2F%3E%3C%2Fsvg%3E" />
+    <link rel="preload" href="/fonts/IBMPlexMono-Regular-Latin1.woff2" as="font" type="font/woff2" crossorigin />
     <style>
-      /* Keep body a column (or a plain block): the deploy adds a footer after #app. */
-      body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1a1a1a; background: #fff; }
-      #app { max-width: 48rem; margin: 0 auto; padding: 1.5rem 1rem; }
-      /* The top bar: the app's name at the left, sign-in at the right (it stays at the right when it wraps). */
-      .top-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
-      .top-bar h1 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-      /* The sign-in panel adds its own styles: src/lib/signin-styles.ts. */
+      /* The first screen, written here so the page does not move when the script draws it (AC-32).
+         Keep body a block: the deploy adds the footer after #app. */
+      body { margin: 0; }
+      #app { min-height: 100vh; display: flex; flex-direction: column; box-sizing: border-box; }
+      .top-bar { display: flex; align-items: center; gap: 0.5rem; min-height: 3.5rem; padding: 0.375rem 1rem; box-sizing: border-box; }
+      .top-bar .brand { margin-right: auto; }
+      hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: 44px; height: 44px; }
     </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app"><header class="top-bar"><a class="brand" href="#/"><span class="brand-mark" aria-hidden="true"></span>Line Break</a><a class="top-link" href="#/about">About</a><hw-theme-toggle></hw-theme-toggle></header><main id="main"><section class="screen home" aria-labelledby="home-title"><div class="hero"><h1 id="home-title" tabindex="-1">Line Break</h1><p class="tagline">Set a paragraph into lines by hand, then see how close you came to the best setting there is.</p><p><a class="button primary big" href="#/level/w1-01">Play level 1</a></p></div></section><noscript><p>Line Break needs JavaScript to play.</p></noscript></main></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
