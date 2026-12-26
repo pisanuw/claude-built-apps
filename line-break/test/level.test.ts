@@ -162,6 +162,25 @@ describe('AC-5: an overfull line, and when "Set it" is enabled', () => {
     expect(live()).toBe('Line 2 is 7 over the edge.');
   });
 
+  it('marks each word of an overfull line that ends past the edge, and keeps its end marker after its last word (R1a.1-2)', () => {
+    [4, 8, 14].forEach(clickWord);
+    clickWord(4); // line 1 is now "Mrs. Dalloway said she would buy the flowers herself.", 53 at 30
+    const row = rowsOfPage()[0];
+    expect(row.classList.contains('row-over')).toBe(true);
+    expect(all('.w.past', row).map((w) => w.textContent)).toEqual(['buy', 'the', 'flowers', 'herself.']);
+    const tail = row.querySelector('.tail') as HTMLElement;
+    expect([...tail.children].map((c) => c.className)).toEqual(['w past ends', 'end']);
+    expect((tail.querySelector('.end') as HTMLElement).dataset.k).toBe('9');
+    // the nearest case: a line one character over marks only the word that crosses the edge; a fitting line marks none
+    page.app.destroy();
+    page = mount('#/level/w1-01', new FakeStorage());
+    clickWord(4);
+    clickWord(4 + 7); // line 2 "buy the flowers herself. For Lucy had" is 37: "Lucy" ends at 33, "For" at 28
+    expect(all('.w.past', rowsOfPage()[1]).map((w) => w.textContent)).toEqual(['Lucy', 'had']);
+    expect(all('.w.past', rowsOfPage()[0])).toHaveLength(0);
+    expect(all('.w.past', rowsOfPage()[2])).toHaveLength(0); // unset rows are never over
+  });
+
   it('enables "Set it" exactly when readiness says so, on 200 seeded random break sets', () => {
     const rnd = seeded(5);
     const n = L1.scoring.words.length;

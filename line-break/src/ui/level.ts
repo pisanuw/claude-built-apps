@@ -44,18 +44,26 @@ function costCell(row: Row): HTMLElement {
   return cell;
 }
 
-/** One drawn row: the words (each a span with its index), the end marker of a set line, and the margin. */
+/**
+ * One drawn row: the words (each a span with its index), the end marker of a set line, and the margin. An overfull
+ * line wraps at the column's width rather than being cut, so every word and its end marker stay on the page
+ * (R1a.1-2); each word that ends past the edge is marked `past` and hatched.
+ */
 function rowEl(level: Level, row: Row, opts: { handles: boolean; diff?: boolean }): HTMLElement {
   const over = row.line?.state === 'over';
   const el = h('div', { class: `row row-${row.kind}${over ? ' row-over' : ''}${opts.diff ? ' row-diff' : ''}` });
-  const natural = row.line ? row.line.natural : row.words.reduce((s, w) => s + level.scoring.lengths[w], 0) + row.words.length - 1;
   const txt = h('div', { class: 'txt' });
-  txt.style.setProperty('--n', String(natural));
+  const handle = opts.handles && row.kind === 'set' && row.line;
+  let end = 0;
   row.words.forEach((w, i) => {
     if (i > 0) txt.append(' ');
-    txt.append(h('span', { class: 'w', 'data-i': String(w) }, level.scoring.words[w]));
+    end += (i > 0 ? 1 : 0) + level.scoring.lengths[w];
+    const span = h('span', { class: `w${over && end > level.scoring.width ? ' past' : ''}`, 'data-i': String(w) }, level.scoring.words[w]);
+    // The marker follows the line's last word with no break between them, so it never wraps away from it.
+    if (handle && i === row.words.length - 1)
+      txt.append(h('span', { class: 'tail' }, span, h('span', { class: 'end', 'data-k': String(row.line?.to), title: 'Drag to move this line break' })));
+    else txt.append(span);
   });
-  if (opts.handles && row.kind === 'set' && row.line) txt.append(h('span', { class: 'end', 'data-k': String(row.line.to), title: 'Drag to move this line break' }));
   if (opts.diff) el.append(h('span', { class: 'diff-mark', 'aria-hidden': 'true' }, '≠'));
   el.append(txt, costCell(row));
   return el;

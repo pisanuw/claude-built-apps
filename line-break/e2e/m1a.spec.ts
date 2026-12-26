@@ -233,3 +233,46 @@ test('R1a.1-1 (AC-7, AC-14, AC-36): two tabs of one browser keep each other\'s p
   ]);
   errors.expectNone();
 });
+
+test('R1a.1-2 (AC-4, AC-5, AC-30): a line 23 characters over shows every word and its end marker, which drags back', async ({ page }, info) => {
+  const touch = isPhone(info.project.name);
+  await page.goto('/#/level/w1-01');
+  for (const i of [4, 8, 14]) await tapWord(page, i, touch);
+  await tapWord(page, 4, touch); // line 1: "Mrs. Dalloway said she would buy the flowers herself.", 53 at 30
+  const row = page.locator('.play .editor .row').first();
+  await expect(row.locator('.cost')).toContainText('23 over');
+  const pageBox = await page.locator('.play .page').boundingBox();
+  if (!pageBox) throw new Error('no page');
+  const vw = page.viewportSize()?.width ?? 0;
+  const words = await row.locator('.w').all();
+  expect(words).toHaveLength(9);
+  for (const w of words) {
+    const b = await w.boundingBox();
+    expect(b).not.toBeNull();
+    expect(b!.x).toBeGreaterThanOrEqual(pageBox.x);
+    expect(b!.x + b!.width).toBeLessThanOrEqual(Math.min(pageBox.x + pageBox.width, vw));
+    // the word is drawn, not clipped: the point at its centre is the word itself
+    const hit = await page.evaluate(([x, y]) => (document.elementFromPoint(x, y) as HTMLElement | null)?.closest('.w')?.textContent ?? null, [b!.x + b!.width / 2, b!.y + b!.height / 2]);
+    expect(hit).toBe(await w.textContent());
+  }
+  await expect(row.locator('.w.past')).toHaveText(['buy', 'the', 'flowers', 'herself.']);
+  const end = row.locator('.end');
+  const e = await end.boundingBox();
+  if (!e) throw new Error('no marker');
+  expect(e.x + e.width).toBeLessThanOrEqual(vw);
+  const atMarker = await page.evaluate(([x, y]) => !!(document.elementFromPoint(x, y) as HTMLElement | null)?.closest('.end'), [e.x + e.width / 2, e.y + e.height / 2]);
+  expect(atMarker).toBe(true);
+  expect(await noSidewaysScroll(page)).toBe(true);
+  // drag the marker back onto "would": line 1 fits again
+  const target = row.locator('.w[data-i="4"]');
+  const t = await target.boundingBox();
+  if (!t) throw new Error('no word');
+  await page.mouse.move(e.x + e.width / 2, e.y + e.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator('#lb-live')).toHaveText(/^Line 1 now ends with “would”/);
+  await expect(page.locator('.play .editor .row').first()).not.toHaveClass(/row-over/);
+  await expect(page.locator('.play .editor .row').first().locator('.cost')).toContainText('2 short');
+  expect(await noSidewaysScroll(page)).toBe(true);
+});
