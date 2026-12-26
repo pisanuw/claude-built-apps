@@ -11,24 +11,23 @@ import { LIMITS } from '../core/limits';
 import { builtRoute, parseRoute, routeHash, type DeckRef, type Route } from '../core/router';
 import { starterById } from '../core/starters';
 import { pageTrack, type Track } from '../lib/analytics';
-import { browserFullscreen, classroomScreen, type Fullscreen } from './classroom';
+import type { Fullscreen } from './classroom';
+import { loadedMode, loadMode, type ModeName, type Modes } from './lazy';
 import { deckScreen, loadingScreen, notFoundScreen, tooFewScreen } from './deck';
 import { dataScreen, libraryScreen } from './library';
 import { makeSaver, type ClipboardLike, type Outcome } from './saving';
 import { button, el, type RoundEvents, type Screen } from './dom';
 import type { Overflows } from './fit';
 import { homeScreen } from './home';
+import { privacyScreen } from './privacy';
 import { editorScreen, type DeckActions } from './editor';
 import { makeScreen } from './make';
 import { DraftStore, PendingCopy, type DraftStorage } from '../lib/draft-store';
 import { ReporterId, type ReporterStorage } from '../lib/reporter';
 import type { AdminApi, PublicDecks } from '../lib/sharing';
-import { adminScreen } from './admin';
 import { sharedGoneScreen, sharedScreen, type CopyOutcome } from './shared';
 import { memoryStorage } from '../lib/llm';
 import { llmCalls, type MakerCalls } from '../lib/maker';
-import { imposterScreen } from './imposter';
-import { printScreen } from './print';
 import { roundScreen } from './round';
 import type { StorageLike } from '../core/settings';
 import type { NavigatorLike } from '../lib/device';
@@ -344,19 +343,19 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     const editHash = ref.kind === 'draft' ? '#/edit/new' : ref.kind === 'mine' ? `#/edit/${ref.id}` : null;
     if ((mode !== 'phone' || ref.kind !== 'starter') && deck.cards.length < LIMITS.minCardsToPlay) return { node: tooFewScreen(deck.title, editHash), dispose: () => undefined };
     if (mode === 'print') {
-      return printScreen(deck, {
+      return lazy('print', (m) => m.printScreen(deck, {
         doc,
         print: deps.print ?? (() => win.print()),
         track,
         locale: deps.locale ?? (() => win.navigator.languages?.[0] ?? win.navigator.language),
         backHash,
         overflows: deps.overflows,
-      });
+      }));
     }
     if (mode === 'screen') {
-      return classroomScreen(deck, { ...timers, doc, storage, audio, fullscreen: deps.fullscreen ? deps.fullscreen() : browserFullscreen(doc), backHash, overflows: deps.overflows, events: roundEvents(ref, 'screen') });
+      return lazy('classroom', (m) => m.classroomScreen(deck, { ...timers, doc, storage, audio, fullscreen: deps.fullscreen ? deps.fullscreen() : m.browserFullscreen(doc), backHash, overflows: deps.overflows, events: roundEvents(ref, 'screen') }));
     }
-    if (mode === 'imposter') return imposterScreen(deck, { ...timers, doc, storage, audio, nav: deps.nav ?? (win.navigator as unknown as NavigatorLike), backHash, events: roundEvents(ref, 'imposter') });
+    if (mode === 'imposter') return lazy('imposter', (m) => m.imposterScreen(deck, { ...timers, doc, storage, audio, nav: deps.nav ?? (win.navigator as unknown as NavigatorLike), backHash, events: roundEvents(ref, 'imposter') }));
     return roundScreen(
       deck.title,
       deck.cards.map((c) => c.t),
@@ -382,6 +381,18 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       },
     );
   }
+
+  /**
+   * A screen whose code is a chunk of its own (AC-79): drawn at once when the chunk is loaded, else after "Opening..."
+   * while it loads, with "Try again" if it cannot be loaded (AC-78).
+   */
+  function lazy<K extends ModeName>(name: K, build: (m: Modes[K]) => Screen): Screen {
+    const m = loadedMode(name);
+    if (m) return build(m);
+    return loadingScreen(name === 'admin' ? MESSAGES.adminLoading : MESSAGES.openingDeck, () => loadMode(name).then(build), () => draw(), focusAfterLoad);
+  }
+  /** The screen being drawn takes the focus (not the first load, not a redraw at a change of person). */
+  let focusAfterLoad = false;
 
   /**
    * The screens that show a signed-in person's decks, and the admin page: until the library has answered, they say they
@@ -437,6 +448,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       win.history.replaceState(win.history.state, '', url.toString());
     }
     current = builtRoute(parseRoute(win.location.hash));
+    focusAfterLoad = drawn && focus;
     const here = win.location.hash;
     // R5a.2-1: a hand-over is for its own route only; any other screen drops it.
     if (handOver && handOver.hash !== here) handOver = null;
@@ -460,7 +472,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     // Manager's observation 3: a saved deck's routes, signed out, offer the same Sign in button as My decks.
     const signedOutMine = () => el('section', {}, el('h1', { tabindex: '-1' }, MESSAGES.myDecks), el('p', { class: 'notice' }, MESSAGES.mineSignedOut), el('div', { class: 'actions' }, button(MESSAGES.signIn, focusSignIn, { class: 'primary' })), el('p', { class: 'muted small' }, MESSAGES.adultsOnly));
     const notMine = (e: unknown) => {
-      if (e instanceof DeckRefusal) return el('section', {}, el('h1', { tabindex: '-1' }, MESSAGES.deckNotYours), el('p', {}, el('a', { href: '#/mine', class: 'button' }, MESSAGES.backToMine)));
+      if (e instanceof DeckRefusal) return el('section', {}, el('h1', { tabindex: '-1' }, MESSAGES.deckNotYours), el('p', { class: 'link-row' }, el('a', { href: '#/mine', class: 'button' }, MESSAGES.backToMine)));
       throw e;
     };
     const clipboard = () => deps.clipboard?.() ?? win.navigator.clipboard ?? null;
@@ -557,9 +569,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
               });
             }),
           );
-    } else if (r.name === 'admin') {
+    } else if (r.name === 'privacy') node = privacyScreen();
+    else if (r.name === 'admin') {
       // AC-71: signed out, nothing is called; signed in, the panel's first call decides.
-      screen = adminScreen({ api: person ? (deps.adminFor?.(person) ?? null) : null, when: deps.when });
+      const api = person ? (deps.adminFor?.(person) ?? null) : null;
+      screen = lazy('admin', (m) => m.adminScreen({ api, when: deps.when }));
       node = screen.node;
     } else if (r.name === 'deck' || r.name === 'mode') {
       const deck = deckOf(r.deck);

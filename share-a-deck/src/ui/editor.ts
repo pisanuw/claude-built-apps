@@ -296,7 +296,7 @@ export function editorScreen(deps: EditorDeps): Screen {
     if (hidden && saved?.hiddenReason) {
       changesNote.hidden = true;
       // Manager's note on 5a: the sentence names Duplicate, which is on My decks; the link takes the owner there.
-      return void shareArea.replaceChildren(el('p', { class: 'hidden-reason' }, HIDDEN_WORDS[saved.hiddenReason]), el('p', {}, REFUSAL_WORDS.deck_hidden), el('p', {}, el('a', { href: '#/mine' }, MESSAGES.backToMine)));
+      return void shareArea.replaceChildren(el('p', { class: 'hidden-reason' }, HIDDEN_WORDS[saved.hiddenReason]), el('p', {}, REFUSAL_WORDS.deck_hidden), el('p', { class: 'link-row' }, el('a', { href: '#/mine' }, MESSAGES.backToMine)));
     }
     shareWhat.hidden = !!code;
     if (!code || !deps.actions) return void shareArea.replaceChildren();
@@ -338,7 +338,7 @@ export function editorScreen(deps: EditorDeps): Screen {
     undoNote.textContent = '';
     const marks = marksOf(ed.draft);
     const marked = marks.cards.filter((m) => m.t.length).length;
-    count.textContent = countLine(ed.draft.cards.length, marked);
+    count.textContent = ed.draft.cards.length ? countLine(ed.draft.cards.length, marked) : MESSAGES.editorEmpty;
     removeMarked.hidden = marked === 0;
     setBlocked(undo, ed.undoable === 0);
     const b = blockersOf(ed.draft, marks);
@@ -388,7 +388,7 @@ export function editorScreen(deps: EditorDeps): Screen {
     share ? shareWhat : null,
     outcome,
     shareArea,
-    el('p', {}, el('a', { href: '#/make' }, MESSAGES.makeDeck)),
+    el('p', { class: 'link-row' }, el('a', { href: '#/make' }, MESSAGES.makeDeck)),
     announcer,
   );
   node.addEventListener('keydown', ignoreHeldKey, true);

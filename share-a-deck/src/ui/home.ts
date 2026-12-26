@@ -1,5 +1,5 @@
 /** The home screen (AC-1): the name, one sentence, and the starter decks as buttons with their title and card count. */
-import { cardCount, MESSAGES } from '../core/messages';
+import { cardCount, MESSAGES, PRIVACY } from '../core/messages';
 import { routeHash } from '../core/router';
 import { STARTERS } from '../core/starters';
 import { el } from './dom';
@@ -22,5 +22,6 @@ export function homeScreen(go: (hash: string) => void, signInFailed = false): HT
     el('p', { class: 'muted small adults-line' }, MESSAGES.adultsOnly),
     el('h2', {}, MESSAGES.starterHeading),
     list,
+    el('p', { class: 'link-row' }, el('a', { href: '#/privacy' }, PRIVACY.link)),
   );
 }

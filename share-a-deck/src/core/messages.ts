@@ -197,7 +197,14 @@ export const MESSAGES = {
   typeDeleteFirst: 'Type DELETE in capitals to confirm.',
   deletedCount: (n: number) => (n === 1 ? '1 deck deleted.' : `${n} decks deleted.`),
   dataFailed: 'We could not reach your data. Check your connection and try again.',
+  // AC-78: My data's empty and loading states, and the editor's empty one.
+  dataLoading: 'Getting your decks...',
+  dataEmpty: 'You have no saved decks yet, so the file holds none.',
+  editorEmpty: 'No cards yet. Type a card below and press Add card.',
   // Milestone 5b: the shared page, report, Make my own copy, plays counted, the admin panel.
+  // AC-87: Share is a public action, so it asks first, and says what anyone with the link will see (AC-63).
+  shareAsk: 'Share this deck?',
+  shareConfirm: 'Share deck',
   shareWhat: 'Sharing makes a link. Anyone with the link sees the title, the topic note, and the cards with their clues, and nothing about you.',
   sharedHidden: 'This deck is under review and cannot be played right now',
   sharedNotHere: 'This deck is not here. The link may be wrong, or the owner may have removed it',
@@ -353,3 +360,71 @@ export const clockLine = (seconds: number) => `${Math.floor(seconds / 60)}:${Str
 
 /** "40 cards", "1 card". */
 export const cardCount = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`;
+
+/**
+ * The privacy page (`#/privacy`, AC-81), in plain words. Each sentence is borne out by the code named beside it in
+ * HANDOFF.md ("Builder notes, milestone 6", personal data); test/m6-privacy.test.ts reads it.
+ */
+export const PRIVACY = {
+  heading: 'Privacy',
+  intro: 'Share-a-Deck is free, and nobody needs an account to play. This page says what stays on your device, what HintWise keeps, who can see it, and how to delete it.',
+  sections: [
+    {
+      heading: 'What stays private',
+      lines: [
+        'What players do stays on the device: the words of a round, the scores, and team and player names are not sent anywhere.',
+        'A deck you paste, type or make and do not save stays in this page until you close the tab.',
+        'The topic you type into the deck maker is sent to the model provider, Anthropic, to write the cards: through HintWise’s gateway when you are signed in, or with your own key straight from your browser to Anthropic. HintWise does not keep the topic, except as far as you keep it yourself: the deck maker puts it in the deck’s title, which you can change, and you may write it in the topic note. Once a deck is shared, anyone with its link sees both.',
+        'If you save your own Anthropic key, it stays in this browser, is sent only to Anthropic, and stays until you press Forget my key.',
+      ],
+    },
+    {
+      heading: 'What is public',
+      lines: [
+        'Once you share a deck, its title, topic note, cards and clues, and its play count, are public to anyone with the link. Nothing about you is shown with it. Stop sharing ends the link.',
+      ],
+    },
+    {
+      heading: 'What HintWise keeps',
+      lines: [
+        'Accounts are for adults who save and share decks. Children should not sign in: they play without an account.',
+        'For a person who signs in (with Google or an emailed code): the dates they first and last used the app, the date they confirmed they are 18 or older, and the decks they save, until they delete them. This is kept in HintWise’s database (Supabase, US East).',
+        'Plays of a shared deck, counted per round (a number and the time of the last play, nothing about the player).',
+        'A report a visitor chooses to send: its reason, its note and its time, and a code made from a random number that the browser keeps for reports (hashed with the deck, so it holds no name or address). The note is cleared when an admin dismisses the reports or restores the deck.',
+        'When a signed-in person makes a deck from a topic through HintWise’s gateway, the gateway records who made it, when, and its size in tokens for the daily allowance, and the first and last time it saw that person; not the topic.',
+        'Visits are counted without cookies: the page’s address without any code, how long it was shown, and a few actions such as "a round started on a phone". Nothing is counted when the browser asks not to be tracked (Global Privacy Control or Do Not Track).',
+        'HintWise’s admins see the email and name of each person who signed in, when they first and last used the app, how many decks they saved and share, and a reported or hidden deck’s cards, reports and owner’s email.',
+      ],
+    },
+    {
+      heading: 'How to delete',
+      lines: [
+        'My decks deletes one deck. My data downloads every deck you saved as one file, or deletes them all after you type DELETE; their links stop working.',
+        'Delete my account (open your name at the top right, or go to My data) deletes your account and your data in every HintWise app.',
+      ],
+    },
+    {
+      heading: 'One honest limit',
+      lines: [
+        'The kid-safe check is a word list (English and the most common Spanish and French terms; text in other scripts is not checked by it) and a model’s care, not a promise that every deck is perfect. Anyone can report a shared deck with Report this deck.',
+      ],
+    },
+  ],
+  link: 'Privacy',
+} as const;
+
+/**
+ * AC-78: each screen that reads data, with its empty, loading and error sentence from MESSAGES (section 4's table).
+ * Home reads nothing it can lose: its starter decks are bundled, so it is never empty and never loads, and its one
+ * failure, a sign-in that did not finish, has its sentence (`null` marks a state the screen cannot be in).
+ */
+export const SCREEN_STATES: Record<string, { empty: string | null; loading: string | null; error: string }> = {
+  home: { empty: null, loading: null, error: MESSAGES.signInUnfinished },
+  deckPage: { empty: MESSAGES.tooFewCards, loading: MESSAGES.openingDeck, error: MESSAGES.deckFailed },
+  makeDeck: { empty: MESSAGES.topicEmpty, loading: MESSAGES.making, error: MESSAGES.networkFailed },
+  editor: { empty: MESSAGES.editorEmpty, loading: MESSAGES.loadingDeck, error: MESSAGES.deckFailed },
+  myDecks: { empty: MESSAGES.mineEmpty, loading: MESSAGES.mineLoading, error: MESSAGES.mineFailed },
+  sharedDeck: { empty: MESSAGES.tooFewCards, loading: MESSAGES.openingDeck, error: MESSAGES.deckFailed },
+  myData: { empty: MESSAGES.dataEmpty, loading: MESSAGES.dataLoading, error: MESSAGES.dataFailed },
+  admin: { empty: MESSAGES.adminNoReports, loading: MESSAGES.adminLoading, error: MESSAGES.adminFailed },
+};

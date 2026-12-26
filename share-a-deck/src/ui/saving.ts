@@ -115,6 +115,10 @@ export function makeSaver(deps: SaverDeps): Saver {
     save: (d, id, at) => asPerson(at, async (repo) => ({ kind: 'saved', deck: await write(repo, d, id), created: !id })),
     share: (d, id, at) =>
       asPerson(at, async (repo) => {
+        // AC-87: a public action asks first, in a dialog that says what anyone with the link will see (AC-63). Nothing
+        // is saved or shared on Cancel or Escape.
+        const yes = await ask({ host: at.host, opener: at.opener, title: MESSAGES.shareAsk, body: [el('p', {}, MESSAGES.shareWhat)], confirm: MESSAGES.shareConfirm });
+        if (!yes) return { kind: 'cancelled' };
         const deck = d ? await write(repo, d, id) : await repo.get(id ?? '');
         if (!deck) throw new DeckRefusal('no_such_deck');
         // R5a.1-1: from here the deck is saved, whatever the share answers; the outcome says so, so a second press

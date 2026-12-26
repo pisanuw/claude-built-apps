@@ -67,8 +67,8 @@ describe('AC-6 the router', () => {
     for (const h of ['#starter', '#=x', '#/error=x', '#1error=x']) expect(parseRoute(h), h).toEqual({ name: 'notFound' });
   });
 
-  it('milestone 5b draws home, a deck and its four modes (starter, draft, mine and shared), "Make a deck", both editors, My decks, My data and the admin page, and "not here" for the rest', () => {
-    expect(BUILT).toEqual({ names: ['home', 'deck', 'mode', 'make', 'edit', 'mine', 'data', 'admin', 'notFound'], kinds: ['starter', 'draft', 'mine', 'd'], modes: ['phone', 'screen', 'imposter', 'print'] });
+  it('milestone 6 draws every route of section 4: home, a deck and its four modes (starter, draft, mine and shared), "Make a deck", both editors, My decks, My data, the admin page and the privacy page, and "not here" for the rest', () => {
+    expect(BUILT).toEqual({ names: ['home', 'deck', 'mode', 'make', 'edit', 'mine', 'data', 'admin', 'privacy', 'notFound'], kinds: ['starter', 'draft', 'mine', 'd'], modes: ['phone', 'screen', 'imposter', 'print'] });
     expect(builtRoute(parseRoute('#/admin'))).toEqual({ name: 'admin' });
     expect(builtRoute(parseRoute('#/d/ember777cake'))).toEqual({ name: 'deck', deck: { kind: 'd', id: 'ember777cake' } });
     for (const m of ['phone', 'screen', 'imposter', 'print']) expect(builtRoute(parseRoute(`#/d/ember777cake/${m}`))).toEqual({ name: 'mode', deck: { kind: 'd', id: 'ember777cake' }, mode: m });
@@ -86,7 +86,8 @@ describe('AC-6 the router', () => {
     }
     expect(builtRoute(parseRoute('#/starter/animals')).name).toBe('deck');
     expect(builtRoute(parseRoute('#/draft')).name).toBe('deck');
-    for (const h of ['#/privacy', '#/d/ember777cak', '#/admin/x']) {
+    expect(builtRoute(parseRoute('#/privacy'))).toEqual({ name: 'privacy' });
+    for (const h of ['#/d/ember777cak', '#/admin/x']) {
       expect(builtRoute(parseRoute(h)), h).toEqual({ name: 'notFound' });
     }
   });

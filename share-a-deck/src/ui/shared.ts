@@ -10,6 +10,7 @@ import { routeHash, type DeckMode, type DeckRef } from '../core/router';
 import type { DeckRefusal, SharedView } from '../lib/repository';
 import { REPORT_REASONS, type ReportAnswer, type ReportReason } from '../lib/sharing';
 import { button, el, ignoreHeldKey, scrubInput, type Screen } from './dom';
+import { ask } from './dialog';
 import { refusalNode, type Asker } from './saving';
 
 /** What "Make my own copy" answered (AC-68). */
@@ -36,7 +37,7 @@ export function sharedGoneScreen(status: 'hidden' | 'not_found'): HTMLElement {
     'section',
     { class: 'shared-gone' },
     el('h1', { tabindex: '-1' }, status === 'hidden' ? MESSAGES.sharedHidden : MESSAGES.sharedNotHere),
-    el('p', {}, el('a', { href: '#/', class: 'button' }, MESSAGES.backToDecks)),
+    el('p', { class: 'link-row' }, el('a', { href: '#/', class: 'button' }, MESSAGES.backToDecks)),
   );
 }
 
@@ -67,9 +68,11 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
   });
 
   // ---- Report this deck ----
+  // AC-87: a report is a public action, so it is written and confirmed in a dialog with a labelled name; Cancel or
+  // Escape closes it and gives the focus back to "Report this deck". The reason and the note are kept between openings,
+  // so a report that could not be sent is not typed again.
   const n = ++forms;
   const reportStatus = el('div', { class: 'report-status', role: 'status' });
-  const why = el('p', { class: 'field-error', role: 'alert', hidden: true });
   const radios = REPORT_REASONS.map((r) => {
     const id = `report${n}-${r}`;
     const input = el('input', { type: 'radio', name: `report${n}`, id, value: r });
@@ -77,52 +80,39 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
   });
   const noteId = `report${n}-note`;
   const note = el('textarea', { id: noteId, maxlength: String(LIMITS.reportNote), rows: '3', 'aria-describedby': `${noteId}-hint` });
-  const send = button(MESSAGES.sendReport, () => void sendReport(), { class: 'primary' });
   const form = el(
     'div',
-    { class: 'report-form', hidden: true },
+    { class: 'report-form' },
     el('p', {}, MESSAGES.reportHelp),
     el('fieldset', {}, el('legend', {}, MESSAGES.reportReason), ...radios.map((x) => x.row)),
     el('label', { for: noteId }, MESSAGES.reportNote),
     note,
     el('p', { id: `${noteId}-hint`, class: 'muted small' }, MESSAGES.reportNoNames),
-    why,
-    el('div', { class: 'actions' }, send),
   );
-  const reportButton: HTMLButtonElement = button(
-    MESSAGES.reportDeck,
-    () => {
-      if (deps.reported.has(deps.code)) {
-        form.hidden = true;
-        reportButton.setAttribute('aria-expanded', 'false');
-        return void reportStatus.replaceChildren(el('p', {}, MESSAGES.reportAlready));
-      }
-      form.hidden = !form.hidden;
-      reportButton.setAttribute('aria-expanded', String(!form.hidden));
-      if (!form.hidden) radios[0].input.focus();
-    },
-    { 'aria-expanded': 'false', class: 'report-button' },
-  );
+  const chosen = () => radios.find((x) => x.input.checked)?.input.value as ReportReason | undefined;
+  /** The report's dialog is open (R5b.F1-1: a waiting Save does not take the page away from it). */
+  let reportOpen = false;
   let sending = false;
+  const reportButton: HTMLButtonElement = button(MESSAGES.reportDeck, () => void openReport(), { 'aria-haspopup': 'dialog', class: 'report-button' });
+  async function openReport(): Promise<void> {
+    if (reportOpen || sending) return;
+    if (deps.reported.has(deps.code)) return void reportStatus.replaceChildren(el('p', {}, MESSAGES.reportAlready));
+    reportOpen = true;
+    const yes = await ask({ host: node, opener: reportButton, title: MESSAGES.reportDeck, body: [form], confirm: MESSAGES.sendReport, check: () => (chosen() ? null : MESSAGES.reportChoose) });
+    reportOpen = false;
+    if (yes && live) await sendReport();
+  }
   async function sendReport(): Promise<void> {
     if (sending) return;
-    if (deps.reported.has(deps.code)) {
-      form.hidden = true;
-      return void reportStatus.replaceChildren(el('p', {}, MESSAGES.reportAlready));
-    }
-    const chosen = radios.find((x) => x.input.checked)?.input.value as ReportReason | undefined;
-    if (!chosen) {
-      why.textContent = MESSAGES.reportChoose;
-      why.hidden = false;
-      return void radios[0].input.focus();
-    }
-    why.hidden = true;
+    if (deps.reported.has(deps.code)) return void reportStatus.replaceChildren(el('p', {}, MESSAGES.reportAlready));
+    const reason = chosen();
+    if (!reason) return;
     const text = Array.from(note.value.trim()).slice(0, LIMITS.reportNote).join('');
     sending = true;
     reportStatus.replaceChildren(el('p', {}, MESSAGES.reportSending));
     let answer: ReportAnswer | null = null;
     try {
-      answer = await deps.report(chosen, text || null);
+      answer = await deps.report(reason, text || null);
     } catch {
       answer = null;
     }
@@ -130,8 +120,6 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
     if (!live) return;
     if (answer === null) return void reportStatus.replaceChildren(el('p', { role: 'alert' }, MESSAGES.reportFailed));
     if (answer === 'sent' || answer === 'already_reported') deps.reported.add(deps.code);
-    form.hidden = true;
-    reportButton.setAttribute('aria-expanded', 'false');
     const words = answer === 'sent' ? MESSAGES.reportThanks : answer === 'already_reported' ? MESSAGES.reportAlready : answer === 'under_review' ? MESSAGES.reportUnderReview : MESSAGES.sharedNotHere;
     reportStatus.replaceChildren(el('p', {}, words));
     reportButton.focus();
@@ -150,10 +138,9 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
       : el('p', { class: 'notice' }, MESSAGES.tooFewCards),
     el('div', { class: 'actions shared-actions' }, copyButton, reportButton),
     copyStatus,
-    form,
     reportStatus,
     el('p', { class: 'muted small adults-line' }, MESSAGES.adultsOnly),
-    el('p', {}, el('a', { href: '#/' }, MESSAGES.backToDecks)),
+    el('p', { class: 'link-row' }, el('a', { href: '#/' }, MESSAGES.backToDecks)),
   );
   node.addEventListener('keydown', ignoreHeldKey, true);
   node.addEventListener('input', scrubInput, true);
@@ -169,7 +156,7 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
       live = false;
       stop?.();
     },
-    // R5b.F1-1: an open report form holds a reason or a note being written.
-    busy: () => !form.hidden,
+    // R5b.F1-1: an open report dialog holds a reason or a note being written.
+    busy: () => reportOpen,
   };
 }

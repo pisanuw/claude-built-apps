@@ -89,6 +89,13 @@ describe('the share panel', () => {
   });
 });
 
+/** Answers yes to the share question that `p` raises in `h` (AC-87), and returns its outcome. */
+async function yes<T>(p: Promise<T>, h: HTMLElement): Promise<T> {
+  await flush();
+  [...h.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === 'Share deck')?.click();
+  return p;
+}
+
 describe('the saver', () => {
   const world = new MemoryWorld();
   const A = 'a';
@@ -120,10 +127,39 @@ describe('the saver', () => {
     expect(await saver.unshare('x')).toEqual({ kind: 'failed' });
     // A lost share_deck after the insert: the outcome carries the deck that was saved (R5a.1-1).
     repo = Object.assign(Object.create(real), { share: () => Promise.reject(new Error('offline')) });
-    expect(await saver.share(deck, null, at)).toMatchObject({ kind: 'failed', deck: { title: 'T' } });
+    expect(await yes(saver.share(deck, null, at), at.host)).toMatchObject({ kind: 'failed', deck: { title: 'T' } });
     // A save that never happened carries none.
     repo = Object.assign(Object.create(real), { create: () => Promise.reject(new Error('offline')) });
-    expect(await saver.share(deck, null, at)).toEqual({ kind: 'failed' });
+    expect(await yes(saver.share(deck, null, at), at.host)).toEqual({ kind: 'failed' });
+  });
+
+  it('AC-87: Share asks first in a labelled dialog that says what anyone with the link sees; Cancel and Escape save and share nothing, and the focus goes back', async () => {
+    const w = new MemoryWorld();
+    w.addPerson(A, true);
+    const saver = makeSaver({ person: () => A, repo: () => w.repository(A), track: () => undefined });
+    const h = host();
+    const opener = h.appendChild(document.createElement('button'));
+    opener.focus();
+    for (const how of ['cancel', 'escape'] as const) {
+      const answer = saver.share(deck, null, { host: h, opener });
+      await flush();
+      const d = h.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(d.getAttribute('aria-modal')).toBe('true');
+      expect(document.getElementById(d.getAttribute('aria-labelledby')!)!.textContent).toBe('Share this deck?');
+      expect(d.textContent).toContain('Anyone with the link sees the title, the topic note, and the cards with their clues, and nothing about you.');
+      expect(d.contains(document.activeElement)).toBe(true);
+      if (how === 'cancel') [...d.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click();
+      else d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(await answer).toEqual({ kind: 'cancelled' });
+      expect(document.activeElement).toBe(opener);
+      expect([...w.decks.values()]).toHaveLength(0);
+    }
+    // The nearest case: confirmed, the deck is saved and shared once.
+    const answer = saver.share(deck, null, { host: h, opener });
+    await flush();
+    [...h.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === 'Share deck')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(await answer).toMatchObject({ kind: 'shared' });
+    expect([...w.decks.values()].map((d) => !!d.shareCode)).toEqual([true]);
   });
 
   it('asks the adult question again only for a person who has not confirmed, and a change during the question drops it', async () => {

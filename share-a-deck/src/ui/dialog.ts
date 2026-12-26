@@ -60,7 +60,7 @@ export function ask(opts: AskOptions): Promise<boolean> {
         return;
       }
       if (e.key !== 'Tab') return;
-      const focusable = [...box.querySelectorAll<HTMLElement>('button, input, a[href]')].filter((x) => !x.hidden);
+      const focusable = [...box.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href]')].filter((x) => !x.hidden && !x.closest('[hidden]'));
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       if (e.shiftKey && doc.activeElement === first) {

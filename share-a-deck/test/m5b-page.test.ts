@@ -109,6 +109,19 @@ const press = (name: string) => {
   if (!b) throw new Error(`no button "${name}" in: ${text()}`);
   b.click();
 };
+/** Presses a Share button and confirms the share question when it is on show (AC-87: Share asks first). */
+const pressShare = async (name = 'Share') => {
+  press(name);
+  await flush();
+  await shareYes();
+};
+/** Confirms the share question if it is on show. */
+async function shareYes() {
+  const d = main().querySelector<HTMLElement>('[role="dialog"]');
+  if (d?.querySelector('h2')?.textContent !== 'Share this deck?') return;
+  [...d.querySelectorAll('button')].find((x) => x.textContent === 'Share deck')!.click();
+  await flush();
+}
 const visit = (hash: string) => {
   history.replaceState(null, '', hash);
   window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -400,6 +413,37 @@ describe('AC-66 report this deck', () => {
     expect(text()).toContain('This deck is already under review.');
   });
 
+  it('AC-87: the report is a labelled dialog; the focus goes into it, back to "Report this deck" on Escape or Cancel; what was typed is kept', async () => {
+    const d = sharedDeck(A);
+    start();
+    await openForm(d.shareCode!);
+    const opener = buttonNamed('Report this deck')!;
+    for (const how of ['escape', 'cancel'] as const) {
+      const dlg = main().querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dlg.getAttribute('aria-modal')).toBe('true');
+      expect(document.getElementById(dlg.getAttribute('aria-labelledby')!)!.textContent).toBe('Report this deck');
+      expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(document.activeElement).toBe(dlg.querySelector('input[type="radio"]'));
+      expect(dlg.querySelector('.report-form textarea')).not.toBeNull();
+      choose('Personal information');
+      dlg.querySelector('textarea')!.value = 'A child’s name';
+      if (how === 'escape') dlg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      else press('Cancel');
+      await flush();
+      expect(main().querySelector('[role="dialog"]')).toBeNull();
+      expect(document.activeElement).toBe(opener);
+      expect(world.reports).toHaveLength(0);
+      press('Report this deck');
+      expect(main().querySelector<HTMLInputElement>('input[value="personal_info"]')!.checked).toBe(true);
+      expect(main().querySelector('textarea')!.value).toBe('A child’s name');
+    }
+    // The nearest case: Send report sends it, and the focus comes back to the button.
+    press('Send report');
+    await flush();
+    expect(world.reports).toHaveLength(1);
+    expect(document.activeElement).toBe(opener);
+  });
+
   it('keeps the id in page memory when the storage is blocked, and says so when the report cannot be sent', async () => {
     const d = sharedDeck(A);
     const links = new InMemoryPublicDecks(world);
@@ -416,6 +460,9 @@ describe('AC-66 report this deck', () => {
     await flush();
     expect(text()).toContain('We could not send the report. Check your connection and try again.');
     fail = false;
+    // AC-87: opened again, the dialog still holds the reason chosen.
+    press('Report this deck');
+    expect(main().querySelector<HTMLInputElement>('input[value="spam"]')!.checked).toBe(true);
     press('Send report');
     await flush();
     expect(text()).toContain('Thank you. The deck will be checked.');
@@ -440,8 +487,7 @@ describe('AC-67 hidden, unknown and removed decks, and the fixtures', () => {
     const made = await world.repository(FIXTURE_OWNER).create({ title: 'Short-lived', topic: '', cards: words(6), source: 'typed' });
     visit('#/mine');
     await flush();
-    press('Share: Short-lived');
-    await flush();
+    await pressShare('Share: Short-lived');
     const code = (main().querySelector<HTMLInputElement>('.share-link')!.value).slice(-12);
     press('Delete deck: Short-lived');
     await flush();
@@ -961,8 +1007,7 @@ describe('AC-63 the Share step says what anyone with the link will see', () => {
     expect(line().textContent).toBe(what);
     expect(line().hidden).toBe(false);
     expect(buttonNamed('Share')!.getAttribute('aria-describedby')).toContain(line().id);
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(line().hidden).toBe(true);
     press('Stop sharing');
     await flush();
@@ -1395,7 +1440,7 @@ describe('round 1 fixes (review-m5b-r1.md)', () => {
     expect(sent).toHaveLength(2);
     press('Report this deck');
     await flush();
-    expect(main().querySelector<HTMLElement>('.report-form')!.hidden).toBe(true);
+    expect(main().querySelector('.report-form')).toBeNull();
     expect(text()).toContain('You already reported this deck.');
     expect(sent).toHaveLength(2);
   });
@@ -1774,8 +1819,8 @@ describe('findings carried to milestone 6 (R5b.2-2, R5b.2-3, R5b.F1-1, R5b.F1-2)
     visit(`#/d/${d.shareCode}`);
     await flush();
     press('Report this deck');
-    press('Report this deck');
-    expect(main().querySelector<HTMLElement>('.report-form')!.hidden).toBe(true);
+    press('Cancel');
+    expect(main().querySelector('.report-form')).toBeNull();
     const reads = callsOf('shared_deck');
     const node = main().querySelector('.shared-page');
     dropSession();
@@ -1867,8 +1912,7 @@ describe('AC-75 the events', () => {
     visit('#/edit/new');
     press('Save');
     await flush();
-    press('Share');
-    await flush();
+    await pressShare('Share');
     const code = decksOf(A)[0].shareCode!;
     visit(`#/d/${code}`);
     await flush();

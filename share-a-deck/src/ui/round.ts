@@ -55,6 +55,8 @@ const FIXED_TURN: Record<Settings['direction'], QuarterTurn> = { auto: 0, uprigh
 export const SHORT_CARD = 12;
 /** The smallest size a turned word is fitted down to (R2.1-7). */
 export const TURNED_MIN_PX = 16;
+/** The class on `<html>` while a round's countdown, play or pause is on show (AC-90). */
+export const ROUND_CLASS = 'sad-round';
 
 export function roundScreen(title: string, cards: readonly string[], onChooseAnother: () => void, deps: RoundDeps): Screen {
   const node = el('section', { class: 'round' });
@@ -71,6 +73,15 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
   let lastRound: Round | null = null;
 
   let phase: Phase = 'setup';
+  /**
+   * AC-90 (CR-3): while the countdown, the play screen or the pause is on show, the page is marked, so that a phone
+   * turned to landscape (a short window) draws the round alone, the card beside its controls, with no bar or footer.
+   */
+  const setPhase = (p: Phase) => {
+    phase = p;
+    node.dataset.phase = p;
+    deps.doc.documentElement.classList.toggle(ROUND_CLASS, p === 'countdown' || p === 'playing' || p === 'paused');
+  };
   let pausedFrom: 'countdown' | 'playing' = 'playing';
   let round: Round = newRound([], () => 0);
   let passLimit: Settings['passLimit'] = 'unlimited';
@@ -173,7 +184,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
 
   let firstSetup = true;
   function drawSetup(): void {
-    phase = 'setup';
+    setPhase('setup');
     game = null;
     lastRound = null;
     const view = setupView(title, {
@@ -234,7 +245,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
     // The heading keeps the focus during the countdown, so it does not fall to the page (Manager's note on M1).
     show(heading(true), game ? el('p', { class: 'team-turn' }, playingLine(game.teams[upNext(game) ?? 0].name)) : null, el('div', { class: 'word-card', 'data-card': settings.theme }, count));
     countEl = count;
-    phase = 'countdown';
+    setPhase('countdown');
   }
 
   function beginPlay(): void {
@@ -279,7 +290,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
     correctButton = correct;
     passButton = pass;
     tiltSlot = slot;
-    phase = 'playing';
+    setPhase('playing');
     drawPlayTilt();
     updatePlaying();
   }
@@ -427,7 +438,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
     stopTicking();
     wake.release();
     show(heading(), el('p', { class: 'paused' }, MESSAGES.paused), el('div', { class: 'actions' }, button(MESSAGES.resume, resume, { class: 'primary', 'data-autofocus': true })));
-    phase = 'paused';
+    setPhase('paused');
     say(SAY.paused);
   }
 
@@ -486,7 +497,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
       ...roundSummary(round, true),
       el('div', { class: 'actions' }, button(MESSAGES.playAgain, startCountdown, { class: 'primary' }), button(MESSAGES.chooseAnother, onChooseAnother)),
     );
-    phase = 'results';
+    setPhase('results');
   }
 
   function drawBetween(): void {
@@ -499,7 +510,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
       scoreboard(game),
       el('div', { class: 'actions' }, button(MESSAGES.startRound, startCountdown, { class: 'primary' }), button(MESSAGES.newGame, drawSetup)),
     );
-    phase = 'between';
+    setPhase('between');
   }
 
   function drawFinal(): void {
@@ -541,7 +552,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
       ),
       ...(lastRound ? roundSummary(lastRound, false) : []),
     );
-    phase = 'final';
+    setPhase('final');
   }
 
   // A held key repeats its keydown; on every button of this screen only the first press acts (S3-4, R1.1-3).
@@ -567,6 +578,7 @@ export function roundScreen(title: string, cards: readonly string[], onChooseAno
       sound.close();
       wake.release();
       deps.doc.removeEventListener('visibilitychange', onVisibility);
+      deps.doc.documentElement.classList.remove(ROUND_CLASS);
     },
   };
 }
