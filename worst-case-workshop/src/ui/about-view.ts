@@ -1,14 +1,42 @@
 /**
- * About (`#/about`; SPEC section 4, screen 4). Milestone 1 has "What is stored" with the milestone 1 rows of
- * section 5's "Personal data" table, word for word (AC-16); "How it counts" and the spoiler come in milestone 2.
+ * About (`#/about`; SPEC section 4, screen 4): "How it counts" and the closed spoiler (AC-23, milestone 2), then
+ * "What is stored" with the milestone 1 rows of section 5's "Personal data" table, word for word (AC-16).
  */
 import { el } from './dom';
 import { PRIVACY_M1, type PrivacyRow } from './privacy';
-import { ABOUT_TITLE, BACK_TO_WORKSHOP, WHAT_IS_STORED } from './states';
+import { ABOUT_TITLE, BACK_TO_WORKSHOP, HOW_IT_COUNTS, SPOILER, WHAT_IS_STORED } from './states';
 
-export function mountAbout(main: HTMLElement, rows: PrivacyRow[] = PRIVACY_M1): void {
+export interface AboutOptions {
+  /** "Show an arrangement that does it": loads the organ pipe into the workshop and goes there. */
+  showMax(): void;
+  rows?: PrivacyRow[];
+}
+
+export function mountAbout(main: HTMLElement, options: AboutOptions): void {
+  const rows = options.rows ?? PRIVACY_M1;
+  const show = el('button', { type: 'button' }, SPOILER.button);
+  show.addEventListener('click', () => options.showMax());
   main.replaceChildren(
     el('h2', {}, ABOUT_TITLE),
+    el(
+      'section',
+      { class: 'counts', 'aria-labelledby': 'how-it-counts' },
+      el('h3', { id: 'how-it-counts' }, HOW_IT_COUNTS.title),
+      el('p', {}, HOW_IT_COUNTS.intro),
+      el('ol', {}, ...HOW_IT_COUNTS.steps.map((step) => el('li', {}, step))),
+      el('p', {}, HOW_IT_COUNTS.comparison),
+      el('p', {}, HOW_IT_COUNTS.textbooks),
+      el('p', {}, HOW_IT_COUNTS.citation),
+      el(
+        'details',
+        { class: 'spoiler', id: 'spoiler' },
+        el('summary', {}, SPOILER.title),
+        ...SPOILER.argument.map((p) => el('p', {}, p)),
+        el('p', { class: 'sum' }, SPOILER.sum),
+        el('p', {}, SPOILER.check),
+        el('p', {}, show),
+      ),
+    ),
     el(
       'section',
       { class: 'stored', 'aria-labelledby': 'what-is-stored' },

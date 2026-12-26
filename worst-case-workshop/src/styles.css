@@ -241,6 +241,94 @@ main button.card.dragging {
   min-height: 44px;
 }
 
+/* ---- Milestone 2: the rung, a link's note, Copy link, the workings ------------------------------------------- */
+
+.note {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+}
+.rung {
+  margin: 0 0 0.25rem;
+  min-height: 1.5em;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.copy-status {
+  margin: 0.5rem 0 0;
+}
+.copy-status:empty {
+  display: none;
+}
+.copy-box label {
+  display: block;
+  font-weight: 600;
+}
+main .copy-field {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 40rem;
+  min-height: 44px;
+  padding: 0.5rem;
+  border: 1px solid var(--field-border);
+  border-radius: 0.375rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+details.workings,
+details.spoiler {
+  margin-top: 1rem;
+}
+details.workings > summary,
+details.spoiler > summary {
+  display: list-item;
+  min-height: 44px;
+  padding: 0.6rem 0;
+  box-sizing: border-box;
+  font-weight: 600;
+  cursor: pointer;
+}
+.calls,
+.calls ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.calls {
+  padding-left: 0;
+  list-style: none;
+}
+.calls ul {
+  list-style: none;
+  border-left: 2px solid var(--card-border);
+}
+.call {
+  margin: 0.25rem 0;
+  font-variant-numeric: tabular-nums;
+}
+.call-cards {
+  display: inline;
+}
+/* Candidates are underlined with dots and the pivot is boxed: told apart by shape, and named in words beside them. */
+.call-card.candidate {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.call-card.pivot {
+  padding: 0 0.2em;
+  border: 2px solid var(--text);
+  border-radius: 0.25rem;
+  font-weight: 700;
+}
+.call-pivot,
+.call-cost {
+  color: var(--muted);
+}
+.sum {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
 /* ---- About -------------------------------------------------------------------------------------------------- */
 
 .stored-row h4 {
@@ -265,6 +353,9 @@ main button.card.dragging {
   }
   .lede {
     font-size: 1rem;
+  }
+  .calls ul {
+    padding-left: 0.5rem;
   }
 }
 

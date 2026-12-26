@@ -8,34 +8,58 @@
  * - Drag one card onto another with a mouse or a finger: the two swap (AC-5). A drag released outside any card, or on
  *   the card it started from, changes nothing.
  * - The cards are one tab stop with arrow keys inside (AC-7).
+ * - Milestone 2: the rung the best has reached (AC-19), "Copy link" (AC-21), the line a link leaves (AC-22) and the
+ *   workings panel, "Where the comparisons go" (AC-18), redrawn with every change.
  */
 import type { Random } from '../core/arrangements';
+import { linkHash } from '../core/link';
+import { workings } from '../core/sort';
 import { canUndo, pressReversed, pressShuffle, pressSorted, showBest, swap, undo, type WorkshopState } from '../core/workshop';
 import { el } from './dom';
 import {
   BUTTONS,
+  COPY,
   CARDS_GROUP,
   CARDS_KEYS,
   COUNT_UNIT,
   HOW_IT_WORKS,
   LEDE,
   SAID,
-  TARGETS,
+  WORKINGS,
   bestText,
   cardName,
   changeText,
   changedSaid,
+  costText,
+  pivotWords,
+  rungText,
+  sidesText,
   swappedSaid,
+  targetsText,
 } from './states';
+
+/** The part of the Clipboard API "Copy link" uses. */
+export interface Clipboard {
+  writeText(text: string): Promise<void>;
+}
 
 export interface WorkshopHost {
   get(): WorkshopState;
   /** Takes the new state (the host keeps it in storage). */
   set(state: WorkshopState): void;
+  /** The state with any higher best another tab stored (before "Show it" reads the best). */
+  refresh(): WorkshopState;
+  /** The line a link leaves under the count, or ''. */
+  note(): string;
   random: Random;
   /** Cards in one row of the current layout: 10, or 5 below 640 px. */
   columns(): number;
+  /** Where "Copy link" writes; null when there is none. */
+  clipboard: Clipboard | null;
 }
+
+/** The address of a link to `cards` (AC-21): `<origin>/#/c/` and the numbers joined by dots. */
+export const linkTo = (cards: readonly number[]): string => `${location.origin}/${linkHash(cards)}`;
 
 /** How far a pointer must move before a press becomes a drag, in CSS pixels. */
 export const DRAG_START = 8;
@@ -77,15 +101,35 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
   const shuffleBtn = el('button', { type: 'button' }, BUTTONS.shuffle);
   const undoBtn = el('button', { type: 'button' }, BUTTONS.undo);
   const said = el('p', { class: 'visually-hidden', 'aria-live': 'polite', id: 'said' });
+  const noteLine = el('p', { class: 'note', id: 'note' });
+  const targets = el('p', { class: 'targets', id: 'targets' });
+  const rung = el('p', { class: 'rung', id: 'rung' });
+  const copyBtn = el('button', { type: 'button' }, COPY.button);
+  const copyStatus = el('p', { class: 'copy-status', role: 'status', id: 'copy-status' });
+  const copyField = el('input', { type: 'text', readonly: true, id: 'copy-field', class: 'copy-field' });
+  const copyBox = el('p', { class: 'copy-box', hidden: true }, el('label', { for: 'copy-field' }, COPY.fieldLabel), ' ', copyField);
+  const callList = el('ul', { class: 'calls', 'aria-label': WORKINGS.listName });
+  const panel = el(
+    'details',
+    { class: 'workings', id: 'workings' },
+    el('summary', {}, WORKINGS.title),
+    el('p', {}, WORKINGS.lede),
+    callList,
+  );
 
   main.replaceChildren(
     el('p', { class: 'lede' }, LEDE),
     el('div', { class: 'score' }, countLine, change),
-    el('p', { class: 'targets' }, TARGETS),
+    noteLine,
+    targets,
     el('p', { class: 'best' }, bestValue, ' ', showIt),
+    rung,
     group,
     el('p', { class: 'visually-hidden', id: 'cards-keys' }, CARDS_KEYS),
-    el('div', { class: 'actions' }, sortedBtn, reversedBtn, shuffleBtn, undoBtn),
+    el('div', { class: 'actions' }, sortedBtn, reversedBtn, shuffleBtn, undoBtn, copyBtn),
+    copyStatus,
+    copyBox,
+    panel,
     said,
     el('nav', { class: 'more', 'aria-label': 'More' }, el('a', { href: '#/about' }, HOW_IT_WORKS)),
   );
@@ -94,7 +138,11 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     const s = host.get();
     count.textContent = String(s.count);
     change.textContent = changeLine;
+    noteLine.textContent = host.note();
+    noteLine.hidden = noteLine.textContent === '';
+    targets.textContent = targetsText(s.best.count);
     bestValue.textContent = bestText(s.best.count);
+    rung.textContent = rungText(s.best.count);
     s.cards.forEach((v, place) => {
       const b = cards[place];
       b.setAttribute('aria-label', cardName(v, place + 1, s.cards.length));
@@ -107,14 +155,64 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     undoBtn.disabled = !canUndo(s);
     // A disabled button drops the focus to the page; keep it in the workshop (AC-39 asks it of milestone 6).
     if (undoHadFocus && undoBtn.disabled) cards[focusPlace].focus();
+    drawWorkings(s.cards);
+  }
+
+  /** AC-18: every call on two or more cards, nested by depth (`ul` inside `li`), in the order the sort makes them. */
+  function drawWorkings(arrangement: number[]): void {
+    const lists: HTMLUListElement[] = [callList];
+    const items: HTMLLIElement[] = [];
+    callList.replaceChildren();
+    for (const call of workings(arrangement)) {
+      // Close the lists of calls deeper than this one, and open one under the call that split this one.
+      lists.length = call.depth + 1;
+      items.length = call.depth;
+      if (!lists[call.depth]) {
+        const ul = el('ul');
+        items[call.depth - 1].append(ul);
+        lists[call.depth] = ul;
+      }
+      const candidates = call.candidates.map((i) => call.items[i]);
+      const cardsLine = el(
+        'span',
+        { class: 'call-cards' },
+        ...call.items.flatMap((v, i) => [
+          i > 0 ? ' ' : '',
+          el('span', { class: i === call.pivot ? 'call-card pivot' : call.candidates.includes(i) ? 'call-card candidate' : 'call-card' }, String(v)),
+        ]),
+      );
+      const li = el(
+        'li',
+        {},
+        el(
+          'p',
+          { class: 'call' },
+          cardsLine,
+          ': ',
+          el('span', { class: 'call-pivot' }, pivotWords(call.items[call.pivot], candidates)),
+          '; ',
+          el('span', { class: 'call-cost' }, costText(call.choosing, call.splitting)),
+          '; ',
+          el('span', { class: 'call-sides' }, sidesText(call.smaller, call.larger)),
+        ),
+      );
+      lists[call.depth].append(li);
+      items[call.depth] = li;
+    }
   }
 
   function apply(next: WorkshopState, say: (before: number, after: number) => string): void {
     const before = host.get();
     if (next === before) return;
     host.set(next);
-    changeLine = changeText(before.count, next.count);
-    said.textContent = say(before.count, next.count);
+    const after = host.get();
+    changeLine = changeText(before.count, after.count);
+    // A new rung is said with the change that reached it (D-21).
+    const reached = rungText(after.best.count);
+    said.textContent = [say(before.count, after.count), reached !== rungText(before.best.count) ? reached : ''].filter(Boolean).join(' ');
+    // A link copied for the cards before no longer fits them.
+    copyStatus.textContent = '';
+    copyBox.hidden = true;
     draw();
   }
 
@@ -158,6 +256,11 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
   group.addEventListener('pointerdown', (e) => {
     const card = (e.target as Element).closest('.card');
     if (!card || e.button !== 0) return;
+    // A second finger while one drags is not a drag of its own: it cancels the drag in progress (R1.2-2, D-20).
+    if (drag) {
+      endDrag();
+      return;
+    }
     swallowClick = false;
     drag = { id: e.pointerId, from: Number(card.getAttribute('data-place')), x: e.clientX, y: e.clientY, moved: false };
   });
@@ -179,8 +282,11 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     setTimeout(() => (swallowClick = false), 0);
     const to = cardAt(e.clientX, e.clientY);
     if (to === null || to === from) return;
+    // The focus and the roving tab stop go to the card dropped on, when the focus is among the cards (R1.2-1, D-19).
+    const hadFocus = group.contains(document.activeElement);
     focusPlace = to;
     swapPlaces(from, to);
+    if (hadFocus) cards[to].focus();
   };
   const onCancel = (e: PointerEvent) => {
     if (drag && e.pointerId === drag.id) endDrag();
@@ -239,7 +345,35 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
   button(reversedBtn, pressReversed, SAID.reversed);
   button(shuffleBtn, (s) => pressShuffle(s, host.random), SAID.shuffled);
   button(undoBtn, undo, SAID.undone);
-  button(showIt, showBest, SAID.best);
+  button(showIt, () => showBest(host.refresh()), SAID.best);
+
+  // ---- Copy link (AC-21) ---------------------------------------------------------------------------------------
+
+  copyBtn.addEventListener('click', () => {
+    const link = linkTo(host.get().cards);
+    const refused = () => {
+      copyStatus.textContent = COPY.refused;
+      copyField.value = link;
+      copyBox.hidden = false;
+      copyField.focus();
+      copyField.select();
+    };
+    copyStatus.textContent = '';
+    copyBox.hidden = true;
+    if (!host.clipboard) return refused();
+    let write: Promise<void>;
+    try {
+      write = host.clipboard.writeText(link);
+    } catch {
+      return refused();
+    }
+    write.then(
+      () => {
+        copyStatus.textContent = COPY.copied;
+      },
+      refused,
+    );
+  });
 
   draw();
 

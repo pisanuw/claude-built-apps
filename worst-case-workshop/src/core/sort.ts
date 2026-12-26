@@ -25,36 +25,81 @@ export function pivotIndex<T>(list: readonly T[], less: Less<T>): number {
   return less(b, c) ? ic : ib;
 }
 
-/** Sorts `items` with `less` and returns the sorted list; `items` is not changed. */
-export function quicksort<T>(items: readonly T[], less: Less<T>): T[] {
+/** One call of the sort on two or more items, as the workings panel shows it (AC-18). */
+export interface SortCall<T> {
+  /** 0 for the first call; a call on "smaller" or "larger" is one deeper than the call that split them. */
+  depth: number;
+  /** The call's items, in the order the call got them. */
+  items: T[];
+  /** Indexes into `items` of the three candidates (first, middle, last); empty for two items. */
+  candidates: number[];
+  /** Index into `items` of the pivot. */
+  pivot: number;
+  /** Comparisons spent choosing the pivot (0 for two items, 2 or 3 otherwise). */
+  choosing: number;
+  /** Comparisons spent splitting: one per item other than the pivot. */
+  splitting: number;
+  smaller: number;
+  larger: number;
+}
+
+/**
+ * Sorts `items` with `less` and returns the sorted list; `items` is not changed. `onCall`, when given, hears each
+ * call on two or more items, in the order the sort makes them, after the call has split its items.
+ */
+export function quicksort<T>(items: readonly T[], less: Less<T>, onCall?: (call: SortCall<T>) => void): T[] {
   const out: T[] = [];
+  let n = 0;
+  const counted: Less<T> = (a, b) => {
+    n++;
+    return less(a, b);
+  };
   // Each frame is either a list still to sort or a pivot to emit, in the order the output takes them.
-  const stack: ({ list: readonly T[] } | { pivot: T })[] = [{ list: items }];
+  const stack: ({ list: readonly T[]; depth: number } | { pivot: T })[] = [{ list: items, depth: 0 }];
   while (stack.length > 0) {
     const frame = stack.pop()!;
     if ('pivot' in frame) {
       out.push(frame.pivot);
       continue;
     }
-    const { list } = frame;
+    const { list, depth } = frame;
     if (list.length < 2) {
       out.push(...list);
       continue;
     }
-    const p = pivotIndex(list, less);
+    const start = n;
+    const p = pivotIndex(list, counted);
+    const choosing = n - start;
     const pivot = list[p];
     const smaller: T[] = [];
     const larger: T[] = [];
     for (let i = 0; i < list.length; i++) {
       if (i === p) continue;
       const x = list[i];
-      if (less(x, pivot)) smaller.push(x);
+      if (counted(x, pivot)) smaller.push(x);
       else larger.push(x);
     }
+    onCall?.({
+      depth,
+      items: [...list],
+      candidates: list.length === 2 ? [] : [0, Math.floor((list.length - 1) / 2), list.length - 1],
+      pivot: p,
+      choosing,
+      splitting: n - start - choosing,
+      smaller: smaller.length,
+      larger: larger.length,
+    });
     // Popped in reverse: smaller first, then the pivot, then larger.
-    stack.push({ list: larger }, { pivot }, { list: smaller });
+    stack.push({ list: larger, depth: depth + 1 }, { pivot }, { list: smaller, depth: depth + 1 });
   }
   return out;
+}
+
+/** Every call of the plain sort of `arrangement` on two or more cards, in order (AC-18). */
+export function workings(arrangement: readonly number[]): SortCall<number>[] {
+  const calls: SortCall<number>[] = [];
+  quicksort(arrangement, (a, b) => a < b, (c) => calls.push(c));
+  return calls;
 }
 
 /** The count of an arrangement: every comparison of one sort of it, pivot choice included. */

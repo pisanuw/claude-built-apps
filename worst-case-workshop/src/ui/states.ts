@@ -60,3 +60,76 @@ export const HOW_IT_WORKS = 'How it works';
 export const ABOUT_TITLE = 'About';
 export const WHAT_IS_STORED = 'What is stored';
 export const BACK_TO_WORKSHOP = 'Back to the workshop';
+
+// ---- Milestone 2 ------------------------------------------------------------------------------------------------
+
+/** AC-19: the target line, which adds the most possible once the best reaches par. */
+export const MOST_POSSIBLE = 'The most possible: 127';
+export const targetsText = (best: number): string => (best >= 118 ? `${TARGETS} · ${MOST_POSSIBLE}` : TARGETS);
+
+/** AC-19: the sentence for the highest rung the best has reached; none below 81. */
+export function rungText(best: number): string {
+  if (best >= 127) return '127: the most this sort can do with 20 cards. Nobody can beat it.';
+  if (best >= 119) return 'You beat the adversary.';
+  if (best === 118) return 'Par. You matched the adversary.';
+  if (best >= 95) return 'Only about 1 shuffle in 100 does this well.';
+  if (best >= 81) return 'Better than an average shuffle.';
+  return '';
+}
+
+/** AC-18: the workings panel. */
+export const WORKINGS = {
+  title: 'Where the comparisons go',
+  lede: 'A call costs most later on when one side gets nearly everything.',
+  listName: 'Calls of the sort, in order',
+} as const;
+export const costText = (choosing: number, splitting: number): string =>
+  `choosing the pivot ${choosing} + splitting ${splitting} = ${choosing + splitting}`;
+export const sidesText = (smaller: number, larger: number): string => `${smaller} smaller, ${larger} larger`;
+/** The pivot in words, so it is not told by colour alone. */
+export const pivotWords = (pivot: number, candidates: number[]): string =>
+  candidates.length === 3
+    ? `pivot ${pivot}, the median of ${candidates[0]}, ${candidates[1]} and ${candidates[2]}`
+    : `pivot ${pivot}, the second card`;
+
+/** AC-21: Copy link. */
+export const COPY = {
+  button: 'Copy link',
+  copied: 'Link copied',
+  fieldLabel: 'Link to these cards',
+  refused: 'Copying was not allowed here. The link is selected below: copy it from there.',
+} as const;
+
+/** AC-22: a link opened. */
+export const linkOpened = (count: number): string => `Opened from a link: ${count} comparisons. Can you beat it?`;
+export const BAD_LINK = 'That link does not hold an arrangement of the 20 cards.';
+
+/** AC-23: About's "How it counts" and the spoiler. */
+export const HOW_IT_COUNTS = {
+  title: 'How it counts',
+  intro: 'The page sorts the cards with quicksort, written this way:',
+  steps: [
+    'A list of fewer than two cards is already sorted, with no comparisons.',
+    'Choose a pivot. With two cards it is the second card. With three or more it is the median of the first, the middle and the last card, which takes two or three comparisons.',
+    'Go through the other cards in order. Each card smaller than the pivot goes to the left side and every other card to the right side, and each side keeps the order its cards had. That is one comparison for each card.',
+    'Sort the left side, then the right side, in the same way. The pivot goes between them.',
+  ],
+  comparison:
+    'A comparison is one question: is this card smaller than that one? The count is every comparison of one sort, the ones that choose the pivots included.',
+  textbooks:
+    'Textbooks also print versions of quicksort that rearrange the cards in place. They choose and split differently, so they count differently: the numbers here are for this version only.',
+  citation:
+    'The adversary comes from M. Douglas McIlroy, "A Killer Adversary for Quicksort", Software: Practice and Experience 29(4), 1999.',
+} as const;
+
+export const SPOILER = {
+  title: 'Spoiler: the most possible',
+  argument: [
+    'With three or more cards the pivot is the median of three cards, so it is never the smallest or the largest: each side gets at most all the cards but two.',
+    'Choosing the pivot costs at most 3 comparisons and splitting costs one less than the number of cards, so a call on n cards costs at most n + 2.',
+    'The most for n cards is therefore n + 2 plus the most for the n - 2 cards on the big side, when the other side holds just one card. For 20 cards, with the last call on two cards costing 1:',
+  ],
+  sum: '22 + 20 + 18 + 16 + 14 + 12 + 10 + 8 + 6 + 1 = 127',
+  check: 'A test tries every split for every size up to 1,000.',
+  button: 'Show an arrangement that does it',
+} as const;

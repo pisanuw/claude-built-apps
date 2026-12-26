@@ -586,7 +586,7 @@ describe('AC-16 About: "What is stored"', () => {
     location.hash = '#/about';
     app!.draw();
     const rows = [...main().querySelectorAll('.stored-row')];
-    expect(main().querySelector('h3')!.textContent).toBe('What is stored');
+    expect(main().querySelector('#what-is-stored')!.textContent).toBe('What is stored');
     expect(rows.map((r) => r.querySelector('h4')!.textContent)).toEqual(['Your cards and best in this browser', 'Visit counts']);
     expect(rows.map((r) => [...r.querySelectorAll('li')].map((li) => li.textContent))).toEqual([
       [

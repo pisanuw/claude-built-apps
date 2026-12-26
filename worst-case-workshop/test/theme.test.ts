@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
  * AC-11: the light and dark switch, copied unchanged from platform/src/theme/ (its README's "The test an app copies",
- * adapted), with the contrast of text, card borders and field borders in both themes. Milestone 1 has no text field
- * (the first is milestone 2's link field, AC-21), so the README's "every text field takes its border from
- * --field-border" check joins then (D-12); the token's contrast is checked here. e2e/m1.spec.ts checks the switch in
+ * adapted), with the contrast of text, card borders and field borders in both themes, and (since milestone 2, whose
+ * link field is the page's first text field; D-12) the README's check that every text field takes its border from
+ * --field-border. e2e/m1.spec.ts checks the switch in
  * Chromium: the whole page at once, the reload, and a first visit that follows the device.
  */
 import { createHash } from 'node:crypto';
@@ -181,6 +181,31 @@ describe('AC-11 the light and dark mode switch', () => {
       expect(button.getAttribute('aria-label')).toBe(after === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
       button.click();
       expect(document.documentElement.dataset.theme).toBe(before);
+    });
+
+    it('every text field takes its border from --field-border', () => {
+      const borders = [...css.replace(/@[a-z-]+[^;{}]*;/g, '').matchAll(/([^{}@]+)\{([^{}]*)\}/g)].flatMap(([, selector, body]) =>
+        [...body.matchAll(/(?:^|;)\s*border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?\s*:([^;]+)/g)].map((d) => ({
+          selector: selector.trim(),
+          value: d[1].trim(),
+        })),
+      );
+      const matches = (el: Element, selector: string) => {
+        try {
+          return el.matches(selector);
+        } catch {
+          return false;
+        }
+      };
+      const fields = document.querySelectorAll(
+        'textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"])',
+      );
+      expect(fields.length).toBeGreaterThan(0);
+      for (const field of fields) {
+        const own = borders.filter((b) => matches(field, b.selector));
+        expect(own.length, field.outerHTML).toBeGreaterThan(0);
+        for (const b of own) expect(b.value, `${b.selector} on ${field.outerHTML}`).toContain('var(--field-border)');
+      }
     });
   });
 });
