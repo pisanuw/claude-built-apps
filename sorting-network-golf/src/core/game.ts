@@ -1,0 +1,172 @@
+// The game's state: each hole's network and its history, the chosen wire and
+// the current hole. No drawing here; src/ui draws it.
+import { HOLES, MAX_COMPARATORS, holeByNumber, type Hole } from './course';
+import { sorts, type Comparator, type Network } from './network';
+import { chooseTraced } from './trace';
+
+/**
+ * One change to a hole's network, kept so that "Undo" can reverse it.
+ * "Clear" is one change that "Undo" puts back whole (S3-1; D-3).
+ */
+export type Change = { readonly kind: 'add' } | { readonly kind: 'clear'; readonly removed: Network };
+
+interface HoleState {
+  network: Comparator[];
+  history: Change[];
+  traced: number | null;
+  solved: boolean;
+}
+
+export type PressOutcome =
+  | { readonly kind: 'chosen'; readonly wire: number }
+  | { readonly kind: 'cleared' }
+  | { readonly kind: 'added'; readonly comparator: Comparator; readonly solved: boolean }
+  | { readonly kind: 'blocked'; readonly reason: 'solved' | 'limit' }
+  | { readonly kind: 'ignored' };
+
+export const NOTICE_SOLVED = 'This hole sorts. Undo or Clear to keep playing.';
+export const NOTICE_LIMIT = `${MAX_COMPARATORS} comparators is the limit on a hole. Undo or Clear.`;
+
+export class Game {
+  private readonly holes: HoleState[];
+  private current = 1;
+  /** The chosen wire (0-based), waiting for its partner. */
+  chosen: number | null = null;
+  /** A message about the last press that added nothing (AC-8, AC-9). */
+  notice: string | null = null;
+
+  constructor() {
+    this.holes = HOLES.map((h) => {
+      const s: HoleState = { network: [], history: [], traced: null, solved: false };
+      this.refresh(s, h);
+      return s;
+    });
+  }
+
+  get hole(): Hole {
+    return HOLES[this.current - 1];
+  }
+
+  get network(): Network {
+    return this.state().network;
+  }
+
+  /** The traced 0-1 input (AC-12), or null when the hole sorts. */
+  get traced(): number | null {
+    return this.state().traced;
+  }
+
+  get solved(): boolean {
+    return this.state().solved;
+  }
+
+  isSolved(hole: number): boolean {
+    return this.holes[hole - 1]?.solved ?? false;
+  }
+
+  get canUndo(): boolean {
+    return this.state().history.length > 0;
+  }
+
+  get canClear(): boolean {
+    return this.state().network.length > 0;
+  }
+
+  /** Opens another hole; each keeps its own network and history (AC-10). */
+  setHole(hole: number): boolean {
+    if (!holeByNumber(hole)) return false;
+    this.current = hole;
+    this.chosen = null;
+    this.notice = null;
+    return true;
+  }
+
+  /**
+   * A press on a wire: by a click or tap on its row, its button, or its digit.
+   * The first press chooses it; the chosen wire again clears the choice; any
+   * other wire adds the comparator between the two (AC-4, AC-5).
+   */
+  press(wire: number): PressOutcome {
+    if (!Number.isInteger(wire) || wire < 0 || wire >= this.hole.wires) return { kind: 'ignored' };
+    const blocked = this.blocked();
+    if (blocked) return blocked;
+    this.notice = null;
+    if (this.chosen === null) {
+      this.chosen = wire;
+      return { kind: 'chosen', wire };
+    }
+    if (this.chosen === wire) {
+      this.chosen = null;
+      return { kind: 'cleared' };
+    }
+    return this.add(this.chosen, wire);
+  }
+
+  /** Adds comparator a-b to the right of all others (a drag, or the second press). */
+  add(a: number, b: number): PressOutcome {
+    const n = this.hole.wires;
+    if (a === b || ![a, b].every((w) => Number.isInteger(w) && w >= 0 && w < n)) return { kind: 'ignored' };
+    const blocked = this.blocked();
+    if (blocked) return blocked;
+    const s = this.state();
+    const comparator: Comparator = [Math.min(a, b), Math.max(a, b)];
+    s.network.push(comparator);
+    s.history.push({ kind: 'add' });
+    this.chosen = null;
+    this.notice = null;
+    this.refresh(s, this.hole);
+    return { kind: 'added', comparator, solved: s.solved };
+  }
+
+  /** Reverses the last change: an added comparator goes, a cleared network comes back (AC-6, S3-1). */
+  undo(): boolean {
+    const s = this.state();
+    const last = s.history.pop();
+    this.chosen = null;
+    this.notice = null;
+    if (!last) return false;
+    if (last.kind === 'add') s.network.pop();
+    else s.network = last.removed.slice();
+    this.refresh(s, this.hole);
+    return true;
+  }
+
+  /** Removes every comparator, as one change that "Undo" puts back. */
+  clear(): boolean {
+    const s = this.state();
+    this.chosen = null;
+    this.notice = null;
+    if (s.network.length === 0) return false;
+    s.history.push({ kind: 'clear', removed: s.network });
+    s.network = [];
+    this.refresh(s, this.hole);
+    return true;
+  }
+
+  /** Escape: forgets the chosen wire. */
+  cancelChoice(): boolean {
+    const had = this.chosen !== null;
+    this.chosen = null;
+    return had;
+  }
+
+  private blocked(): PressOutcome | null {
+    const s = this.state();
+    let reason: 'solved' | 'limit' | null = null;
+    if (s.solved) reason = 'solved';
+    else if (s.network.length >= MAX_COMPARATORS) reason = 'limit';
+    if (!reason) return null;
+    this.chosen = null;
+    this.notice = reason === 'solved' ? NOTICE_SOLVED : NOTICE_LIMIT;
+    return { kind: 'blocked', reason };
+  }
+
+  private state(): HoleState {
+    return this.holes[this.current - 1];
+  }
+
+  private refresh(s: HoleState, hole: Hole): void {
+    s.solved = sorts(s.network, hole.wires);
+    s.traced = s.solved ? null : chooseTraced(s.network, hole.wires, s.traced);
+  }
+}

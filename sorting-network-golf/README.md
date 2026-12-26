@@ -1,0 +1,16 @@
+# Sorting Network Golf
+
+Play it at https://sorting-network-golf.hintwise.org. It is free.
+
+## What it is
+
+A puzzle for anyone who likes one: no coding and no maths background needed. Each hole is a set of wires, from 2 to 8. Join two wires with a comparator and it puts the smaller of their two values on the upper wire. Add comparators until every input comes out sorted, in as few strokes as you can. Par is the proven fewest comparators that sort that many wires.
+
+## How to play
+
+- Click one wire, then another, to join them with a comparator. You can also drag from one wire to another, tap two wires on a phone, or use the keyboard: Tab to a wire's button and press Enter, or, with the board focused, type two wire numbers.
+- The line above the board counts the inputs of 0s and 1s that still come out wrong, and the board follows one of them through your network: a 1 is drawn thicker than a 0, a comparator that swapped is outlined, and each output in the wrong place is circled.
+- "Undo" (or Ctrl+Z) takes back the last change, "Clear" empties the hole, and "Undo" right after "Clear" puts it back.
+- When every input comes out sorted, the hole is solved and you see your score against par: Par, Bogey (+1), Double bogey (+2) and so on.
+
+This is the first part of the game. Saved scores, a card to share and a page on why 0s and 1s are enough come in later releases.
