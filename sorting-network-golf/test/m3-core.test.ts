@@ -155,6 +155,16 @@ describe('bests (AC-25)', () => {
     expect(g.best(9)).toBeNull();
   });
 
+  it('a later solve with as many strokes keeps the first best network (the one M4\'s card will show)', () => {
+    const g = new Game();
+    g.setHole(3);
+    play(g, FIXTURES[4]);
+    g.clear();
+    play(g, '34 12 24 13 23');
+    expect(g.solved).toBe(true);
+    expect(show(g.best(3)!)).toBe('12 34 13 24 23');
+  });
+
   it('removing an idle comparator from a sorted network makes a new best', () => {
     const g = new Game();
     g.setHole(3);
@@ -270,6 +280,8 @@ describe('saved progress (AC-26)', () => {
       '{"version":1,"holes":{"3":{"network":[1,2]}}}',
       '{"version":1,"holes":{"3":{"network":"12","best":5}}}',
       ' '.repeat(MAX_STORED_LENGTH + 1),
+      // A readable value one character over the cap is not parsed.
+      JSON.stringify({ version: 1, last: 3, holes: {} }).padEnd(MAX_STORED_LENGTH + 1, ' '),
     ]) {
       expect(decodeProgress(text), text.slice(0, 40)).toEqual({ kind: 'unreadable' });
     }
