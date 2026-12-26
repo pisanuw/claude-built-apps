@@ -37,10 +37,17 @@ export function draw(main: HTMLElement, route: Route): HTMLElement {
   }
 }
 
-/** Draws the current route, and each new one; a route opened after the first takes the focus to its heading. */
+/**
+ * Draws the current route, and each new one. A route opened after the first opens at the top of the page, with the
+ * top bar and the "Case N" label in view, and takes the focus to its heading (D-13; AC-47).
+ */
 export function startApp(main: HTMLElement, win: Window = window): () => void {
   draw(main, parseRoute(win.location.hash));
-  const onHash = () => draw(main, parseRoute(win.location.hash)).focus();
+  const onHash = () => {
+    const heading = draw(main, parseRoute(win.location.hash));
+    win.scrollTo(0, 0);
+    heading.focus({ preventScroll: true });
+  };
   win.addEventListener('hashchange', onHash);
   return () => win.removeEventListener('hashchange', onHash);
 }

@@ -141,10 +141,31 @@ describe('the light and dark mode switch', () => {
       const bar = document.querySelector('header.top-bar')!;
       expect(bar.lastElementChild!.tagName).toBe('HW-THEME-TOGGLE');
     });
-    it('milestone 1 has no text field; the bordered line buttons take their border from --field-border', () => {
-      const fields = document.querySelectorAll('textarea, select, input');
-      expect(fields).toHaveLength(0);
-      expect(document.querySelectorAll('button.line').length).toBeGreaterThan(0);
+    it('every text field takes its border from --field-border (the memory control, milestone 2), and so do the line buttons', () => {
+      // Open a solved case, so the memory control's <select> is in the page.
+      (document.querySelector('button.line[data-line="2"]') as HTMLButtonElement).click();
+      [...document.querySelectorAll('button')].find((b) => b.textContent === 'Retrain')!.click();
+      const borders = [...css.replace(/@[a-z-]+[^;{}]*;/g, '').matchAll(/([^{}@]+)\{([^{}]*)\}/g)].flatMap(([, selector, body]) =>
+        [...body.matchAll(/(?:^|;)\s*border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?\s*:([^;]+)/g)].map(
+          (d) => ({ selector: selector.trim(), value: d[1].trim() }),
+        ),
+      );
+      const matches = (el: Element, selector: string) => {
+        try {
+          return el.matches(selector);
+        } catch {
+          return false;
+        }
+      };
+      const fields = document.querySelectorAll(
+        'textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"])',
+      );
+      expect(fields.length).toBeGreaterThan(0);
+      for (const field of fields) {
+        const own = borders.filter((b) => matches(field, b.selector));
+        expect(own.length, field.outerHTML).toBeGreaterThan(0);
+        for (const b of own) expect(b.value, `${b.selector} on ${field.outerHTML}`).toContain('var(--field-border)');
+      }
       const rule = css.match(/(?:^|\})\s*\.line\s*\{([^}]*)\}/)![1];
       expect(rule).toMatch(/border:\s*1px solid var\(--field-border\)/);
     });

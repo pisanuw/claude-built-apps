@@ -148,10 +148,14 @@ describe('AC-7 the message after "Retrain"', () => {
     expect(result().hidden).toBe(true);
   });
 
-  it('the sentence and the message are in one polite live region', () => {
-    const region = main().querySelector('[aria-live="polite"]')!;
-    expect(region.contains(main().querySelector('[data-testid="sentence"]'))).toBe(true);
-    expect(region.contains(main().querySelector('[data-testid="message"]'))).toBe(true);
+  it('the new sentence and its message are read by one polite live region (milestone 2: a copy beside the word buttons)', () => {
+    const region = main().querySelector('[data-testid="announce"]')!;
+    expect(region.getAttribute('aria-live')).toBe('polite');
+    expect(region.getAttribute('aria-atomic')).toBe('true');
+    press(2);
+    retrain().click();
+    expect(region.textContent).toContain('Penguins are birds that swim.');
+    expect(region.textContent).toContain('Fixed. Now it says only what line 1 says.');
   });
 });
 
@@ -161,7 +165,7 @@ describe('AC-8 the result of a solved case', () => {
     press(3);
     retrain().click();
     expect(result().hidden).toBe(false);
-    expect(result().querySelector('[data-testid="result-line"]')!.textContent).toBe('You crossed out 1. Best possible: 1.');
+    expect(result().querySelector('[data-testid="result-line"]')!.textContent).toBe('You crossed out 1. Best possible: 1. Tries: 1. Perfect.');
     expect(result().querySelector('[data-testid="why"]')!.textContent).toBe('Penguins cannot fly.');
     const next = [...result().querySelectorAll('a')].find((a) => a.textContent === 'Next case')!;
     expect(next.getAttribute('href')).toBe('#/case/07');
@@ -172,7 +176,7 @@ describe('AC-8 the result of a solved case', () => {
     press(2, 3, 4);
     retrain().click();
     expect(message()).toBe('Fixed. Now it says only what line 1 says.');
-    expect(result().querySelector('[data-testid="result-line"]')!.textContent).toBe('You crossed out 3. Best possible: 2.');
+    expect(result().querySelector('[data-testid="result-line"]')!.textContent).toBe('You crossed out 3. Best possible: 2. Tries: 1.');
   });
 
   it('"Next case" goes 01, 07, 13 and back to 01, each solved in turn', async () => {

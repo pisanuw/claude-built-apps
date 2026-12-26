@@ -28,8 +28,50 @@ export const RETRAIN_MESSAGES = {
   other: 'A new one. Nobody said that either.',
 } as const;
 
-/** AC-8's result, before milestone 2 adds the tries. */
-export const resultLine = (crossed: number, best: number) => `You crossed out ${crossed}. Best possible: ${best}.`;
+/** The tries a player has made, as shown: above 999, "999+" (AC-15, AC-23). */
+export const triesShown = (tries: number) => (tries > 999 ? '999+' : String(tries));
+
+/** The tries kept for a record: the count stops at 999 (AC-15; `solves.tries` is at most 999). */
+export const triesKept = (tries: number) => Math.min(tries, 999);
+
+/** "Tries: N" (AC-15). */
+export const triesLine = (tries: number) => `Tries: ${triesShown(tries)}`;
+
+/** AC-15's result: "You crossed out K. Best possible: P. Tries: N.", and "Perfect." when K equals P. */
+export const resultLine = (crossed: number, best: number, tries: number) =>
+  `You crossed out ${crossed}. Best possible: ${best}. Tries: ${triesShown(tries)}.${crossed === best ? ' Perfect.' : ''}`;
+
+/** The words of the sentence and the word panel (AC-14). */
+export const WORD_TEXT = {
+  hint: 'Press a word to see why the AI chose it.',
+  why: (word: string) => `Why "${word}"?`,
+  whyStop: 'Why does it stop here?',
+  after: (context: string) => `After "${context}", it counted:`,
+  atStart: 'At the start of a line, it counted:',
+  endOfSentence: 'end of sentence',
+  times: (n: number) => (n === 1 ? '1 time' : `${n} times`),
+  chosen: 'chosen',
+  tie: 'A tie: the line higher up wins.',
+  stopped: 'It stopped after 20 words.',
+  panelLabel: 'Why the AI chose it',
+  close: 'Close',
+} as const;
+
+/** The receipt of a solved case (AC-16). */
+export const RECEIPT_TEXT = {
+  heading: 'Every piece of it came from a true line',
+  intro: 'What it said at first:',
+  item: (word: string, context: string, lines: number[]) =>
+    `"${word}" after "${context}": ${lines.length === 1 ? 'line' : 'lines'} ${lines.join(', ')}`,
+} as const;
+
+/** The memory control of a solved case (AC-17). */
+export const MEMORY_TEXT = {
+  summary: 'What if it remembered more?',
+  label: 'How many words it remembers',
+  option: (m: number) => (m === 1 ? '1 word' : `${m} words`),
+  said: (m: number) => `From the whole notebook, remembering ${m === 1 ? '1 word' : `${m} words`}, it says:`,
+} as const;
 
 /** The case's label above the heading ("Case 1": no leading zero). */
 export const caseLabel = (id: string) => `Case ${Number(id)}`;
