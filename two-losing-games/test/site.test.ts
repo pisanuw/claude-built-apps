@@ -51,12 +51,14 @@ describe('the platform layout rules on the built page', () => {
     for (const [, body] of css.matchAll(/(?:^|[}\s,])body\s*\{([^}]*)\}/g)) expect(body).not.toMatch(/display:\s*(inline-)?flex/);
   });
 
-  it('the milestone 1 page carries no sign-in, no Data API call and no model SDK', () => {
+  it('the page carries no sign-in, no Data API call and no model SDK until milestone 4', () => {
     const js = walk(dist)
       .filter((f) => f.endsWith('.js'))
       .map(read)
       .join('\n');
-    expect(js).not.toMatch(/auth\.hintwise\.org|supabase|signInWith|anthropic/i);
+    // About names Supabase in words (where visits are counted); the client library and its calls are absent.
+    expect(js).not.toMatch(/auth\.hintwise\.org|supabase\.co|@supabase|createClient|\/rest\/v1|signInWith|anthropic/i);
+    expect(js).toContain("visits are counted without cookies in HintWise's database at Supabase.");
     expect(fs.existsSync('src/lib/llm.ts')).toBe(false);
   });
 });

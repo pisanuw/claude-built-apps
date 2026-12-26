@@ -14,6 +14,8 @@ It is free, it uses play chips only, and there is no money or betting of any kin
 3. Each run shows its verdict (Climbs, Sinks or Barely moves), its **exact drift**, worked out from the rules and
    never from the run, and the average of the simulated players. Once a pattern climbs, **Why does that work?**
    explains the trick.
+4. Then work through the six **goals**. Every pattern you run goes into **Patterns you tried**, best first; a
+   rotation or a repeat of a pattern counts as the same strategy. A run's address (`#/p/ABB`) opens that run again.
 
 ## Showing it in class
 
@@ -23,10 +25,15 @@ the simulated average changes only with the luck of the run.
 
 ## What is stored
 
-In this first version, nothing about you: the page keeps only your light or dark choice in this browser. Visits are
-counted without cookies in HintWise's own database at Supabase (US East): the page, the site you came from, the kind
-of device, time on the page, script errors and the name of a site you leave for by a link; never a pattern, a name or
-an email. Signing in to keep your patterns comes in a later version, with its own privacy note.
+- **The patterns you tried**, when you are not signed in: in this browser only (`localStorage`), until you remove them
+  with "Remove" in the list or clear the browser's data. Anyone who uses this browser can see them.
+- **Your light or dark choice**: in this browser, until you clear its data.
+- **Visit counts**, without cookies, in HintWise's own database at Supabase (US East): the page, the site you came
+  from, the kind of device, time on the page, script errors and the name of a site you leave for by a link; never a
+  pattern, a name or an email. They are not tied to you, and the code that marks a visitor changes every day.
+
+The page's **About** link says the same. Signing in to keep your patterns comes in a later version, with its own
+privacy note.
 
 ## One honest limit
 

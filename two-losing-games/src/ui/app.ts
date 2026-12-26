@@ -1,6 +1,8 @@
 /**
- * The home screen of milestone 1 (SPEC section 5): the goal sentence, "Play game A" and "Play game B", the result
- * and the chart, the pattern box, "Now mix them. Try ABB." and, after a climb, "Why does that work?".
+ * The page (SPEC section 5). Home: the goal sentence, "Play game A" and "Play game B", the result and the chart, the
+ * pattern box, "Now mix them. Try ABB.", the goals, "Why does that work?" after a climb, and "Patterns you tried".
+ * About (`#/about`). A run's address is `#/p/<pattern>[/<seed>]` (AC-16). Milestone 2 keeps the list of patterns tried
+ * on the device (AC-21) and judges the goals on it (AC-23).
  *
  * Layout (AC-6, AC-7, AC-11, S2-2): the result, the nudge and the chart sit right under the two game buttons, so a
  * press of either leaves the buttons, the verdict and the whole chart in one screen at 375 x 667. After every run the
@@ -8,17 +10,25 @@
  * and from the pattern box below the chart the block's top comes to the top of the screen, at once.
  */
 import { exactForPattern } from '../core/drift';
+import { solvedBy } from '../core/goals';
+import { addPattern, FULL_MESSAGE, removeForm } from '../core/list';
 import { checkPattern, isMixed, onlyGame } from '../core/pattern';
+import { BAD_LINK, parseRoute, patternHash } from '../core/route';
 import { DEFAULT_SEED } from '../core/rules';
 import { finalAverage, simulate, type Run } from '../core/run';
 import { formatDrift, LUCK_SENTENCE, luckHides, verdictOf, type Verdict } from '../core/verdict';
+import { deviceListStore, NOT_KEPT_LINE } from '../lib/device-list';
+import { createAbout } from './about';
 import { createChart } from './chart';
 import { el } from './dom';
+import { createGoals } from './goals';
+import { createList } from './list';
 import { createReveal, type Reveal } from './reveal';
 
 export const GOAL_SENTENCE = 'Two games. Each one loses chips. Mix them so your chips climb.';
 export const NO_MONEY = 'Play chips only. No money.';
 export const NUDGE = 'Now mix them. Try ABB.';
+export const WHY = 'Why does that work?';
 
 export interface Result {
   pattern: string;
@@ -36,12 +46,16 @@ export interface AppOptions {
   yieldToPaint?: () => Promise<void>;
   /** Computes a run (a test may make it smaller). */
   simulate?: (pattern: string, seed: number) => Run;
+  /** Where the signed-out list is kept (AC-21); `window.localStorage` by default, which may itself throw. */
+  storage?: () => Storage | null;
 }
 
 export interface App {
   /** Runs a pattern as the buttons do; resolves once the result is shown. */
-  run(pattern: string): Promise<void>;
+  run(pattern: string, seed?: number): Promise<void>;
   results: ReadonlyMap<string, Result>;
+  /** Shows the screen of the address's hash (the page calls it on load and on every hash change). */
+  route(hash: string): Promise<void>;
 }
 
 const defaultYield = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -49,6 +63,7 @@ const defaultYield = () => new Promise<void>((resolve) => setTimeout(resolve, 0)
 export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   const yieldToPaint = options.yieldToPaint ?? defaultYield;
   const sim = options.simulate ?? ((p: string, s: number) => simulate(p, s));
+  const store = deviceListStore(options.storage ?? (() => window.localStorage));
   let main = root.querySelector('main');
   if (!main) {
     main = el('main', { id: 'main' });
@@ -106,11 +121,30 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     form,
   );
 
-  main.replaceChildren(
+  // ---- Goals, patterns tried, the links, the bad-link message, About ----
+  const goals = createGoals();
+  const tried = createList({
+    run: (form) => {
+      input.value = form;
+      setMessage('');
+      void run(form);
+    },
+    remove: (form) => removePattern(form),
+  });
+  const linkMessage = el('p', { class: 'link-message message', role: 'alert' });
+  const home = el(
+    'div',
+    { class: 'home' },
     el('section', { class: 'intro', 'aria-label': 'The puzzle' }, el('p', { class: 'goal' }, GOAL_SENTENCE), el('p', { class: 'no-money' }, NO_MONEY), games),
+    linkMessage,
     outcome,
     box,
+    goals.root,
+    tried.root,
+    el('nav', { class: 'links', 'aria-label': 'More' }, el('a', { href: '#/about' }, 'About')),
   );
+  const about = createAbout();
+  main.replaceChildren(home, about);
 
   // ---- State of this visit ----
   const results = new Map<string, Result>();
@@ -121,6 +155,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   let ranMixed = false;
   let reveal: Reveal | null = null;
   let token = 0;
+  let list = store.load();
 
   const compute = (pattern: string, seed: number): Result => {
     const k = `${pattern}/${seed}`;
@@ -141,14 +176,26 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     return r;
   };
 
-  const showResult = (r: Result) => {
+  const whyButton = el('button', { type: 'button', class: 'secondary why-button' }, WHY);
+  whyButton.addEventListener('click', () => {
+    if (!reveal) return;
+    // Instant in every browser and under reduced motion (no smooth behaviour), then the focus (AC-54).
+    reveal.heading.scrollIntoView?.({ block: 'start' });
+    reveal.heading.focus({ preventScroll: true });
+  });
+
+  const showResult = (r: Result, notes: { same: string | null; full: boolean }) => {
     const verdictClass = r.verdict === 'Climbs' ? 'climbs' : r.verdict === 'Sinks' ? 'sinks' : 'flat';
     const parts: Node[] = [
       el('p', { class: 'result-head' }, el('span', { class: 'result-pattern' }, r.pattern), ' ', el('strong', { class: `verdict ${verdictClass}` }, r.verdict)),
+      // AC-53: under the verdict of every climb, inside the status region, so it is announced with the result.
+      ...(r.verdict === 'Climbs' ? [el('p', { class: 'result-why' }, whyButton)] : []),
       el('p', { class: 'result-drift' }, 'Drift: ', el('strong', {}, formatDrift(r.drift)), ' chips ', el('span', { class: 'label' }, '(exact, per 1,000 turns)')),
       el('p', { class: 'result-average' }, `Average of 1,000 players after 1,000 turns: ${r.averageShown} chips `, el('span', { class: 'label' }, '(a simulation of 1,000 players)')),
     ];
     if (luckHides(r.verdict, r.averageShown)) parts.push(el('p', { class: 'result-luck' }, LUCK_SENTENCE));
+    if (notes.same) parts.push(el('p', { class: 'result-same' }, `Same strategy as ${notes.same}`));
+    if (notes.full) parts.push(el('p', { class: 'result-full' }, FULL_MESSAGE));
     result.replaceChildren(...parts);
   };
 
@@ -156,7 +203,11 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
 
   const update = () => {
     const nudgeHadFocus = nudge.contains(document.activeElement);
-    nudge.hidden = !(ranA && ranB && !ranMixed);
+    // This visit's runs and, from milestone 2, the kept list (AC-11).
+    const hasA = ranA || list.includes('A');
+    const hasB = ranB || list.includes('B');
+    const hasMixed = ranMixed || list.some(isMixed);
+    nudge.hidden = !(hasA && hasB && !hasMixed);
     // "Run ABB" hides itself once the mix has run: give the focus to the result, which does nothing on Enter, instead of
     // letting it fall to the page (R1.1-4).
     if (nudge.hidden && nudgeHadFocus) outcome.focus({ preventScroll: true });
@@ -164,23 +215,28 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       chart.root.hidden = false;
       chart.draw({ A: latestOf('A')?.run, B: latestOf('B')?.run, current: current.run, previous: previous?.run });
     }
-    const climbers = [...results.values()].filter((r) => r.verdict === 'Climbs');
+    // Climbers of this visit and of the kept list (AC-12): the reveal opens on a load whose list holds one.
+    const climbers: { pattern: string; drift: number; badShare: number | null }[] = [
+      ...[...results.values()].filter((r) => r.verdict === 'Climbs'),
+      ...list.map((f) => ({ pattern: f, ...exactForPattern(f) })).filter((c) => verdictOf(c.drift) === 'Climbs'),
+    ];
     if (climbers.length > 0) {
       if (!reveal) {
         reveal = createReveal();
-        box.after(reveal.root);
+        goals.root.after(reveal.root);
       }
-      const about = current && isMixed(current.pattern) ? current : climbers.reduce((best, r) => (r.drift > best.drift ? r : best));
-      reveal.show(about.pattern, about.badShare as number);
+      const shown = current && isMixed(current.pattern) ? current : climbers.reduce((best, r) => (r.drift > best.drift ? r : best));
+      reveal.show(shown.pattern, shown.badShare as number);
     }
   };
 
-  const run = async (pattern: string) => {
+  const run = async (pattern: string, seed: number = DEFAULT_SEED) => {
     const mine = ++token;
     result.replaceChildren(el('p', { class: 'running' }, 'Running...'));
+    linkMessage.replaceChildren();
     await yieldToPaint();
     if (mine !== token) return;
-    const r = compute(pattern, DEFAULT_SEED);
+    const r = compute(pattern, seed);
     if (!current || current.pattern !== r.pattern) {
       previous = current;
     }
@@ -189,12 +245,63 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     if (only === 'A') ranA = true;
     else if (only === 'B') ranB = true;
     else ranMixed = true;
-    showResult(r);
+    // The list keeps the strategy form (AC-20); a full list refuses a new one, which then solves nothing.
+    const added = addPattern(list, pattern);
+    if (added.outcome === 'added') {
+      list = added.list;
+      store.save(list);
+      refreshList(true);
+    }
+    showResult(r, { same: added.form !== pattern ? added.form : null, full: added.outcome === 'full' });
     update();
+    // The address follows each run (AC-16), without a new history entry.
+    history.replaceState(history.state, '', patternHash(pattern, seed));
     // A block taller than the screen (the numbers open, a long pattern) is lined up by its top, so the verdict stays in
     // view; otherwise `nearest`, which moves nothing when the block already fits (R1.1-2, D-7).
     const tall = outcome.getBoundingClientRect().height > window.innerHeight;
     outcome.scrollIntoView?.({ block: tall ? 'start' : 'nearest', inline: 'nearest' });
+  };
+
+  const refreshList = (announce: boolean) => {
+    tried.render(list);
+    tried.notKept(store.persistent ? null : NOT_KEPT_LINE);
+    goals.update(solvedBy(list), announce);
+  };
+
+  const removePattern = (form: string) => {
+    const was = solvedBy(list);
+    list = removeForm(list, form);
+    store.save(list);
+    refreshList(false);
+    const now = solvedBy(list);
+    const reopened = [...was.keys()].filter((g) => !now.has(g)).length;
+    // S2-8: the focus goes to the heading, and one status line names what was removed.
+    tried.focusHeading();
+    tried.say(`Removed ${form}.${reopened > 0 ? ` ${reopened === 1 ? 'One goal is' : `${reopened} goals are`} open again.` : ''}`);
+    update();
+  };
+
+  const route = async (hash: string) => {
+    const r = parseRoute(hash);
+    const toAbout = r.kind === 'about';
+    const wasAbout = !about.hidden;
+    about.hidden = !toAbout;
+    home.hidden = toAbout;
+    if (toAbout) {
+      (about.querySelector('h2') as HTMLElement).focus({ preventScroll: true });
+      window.scrollTo?.(0, 0);
+      return;
+    }
+    if (wasAbout) window.scrollTo?.(0, 0);
+    if (r.kind === 'bad-link') {
+      linkMessage.replaceChildren(document.createTextNode(BAD_LINK));
+      return;
+    }
+    if (r.kind === 'pattern') {
+      input.value = r.pattern;
+      setMessage('');
+      await run(r.pattern, r.seed);
+    }
   };
 
   const setMessage = (text: string) => {
@@ -239,5 +346,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     void run(check.pattern);
   });
 
-  return { run, results };
+  refreshList(false);
+  update();
+
+  return { run, results, route };
 }
