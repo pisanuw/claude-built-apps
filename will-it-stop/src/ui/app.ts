@@ -113,6 +113,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   /** The program whose first turn is shown (AC-9), and the one whose "Check it yourself" is open (AC-12). */
   let firstTurnOf: number | null = null;
   let checkOf: number | null = null;
+  /** The jars at the last turn the run showed, kept beside that program's result in this page. */
+  let ranTo: { i: number; pos: Position } | null = null;
 
   const save = () => writeDay(store, record);
 
@@ -283,7 +285,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     );
     if (notice && bet) section.append(el('p', { class: 'notice', role: 'status' }, notice));
     if (!bet && r.loaned[i]) section.append(el('p', { class: 'loan', role: 'status' }, MSG.loan));
-    section.append(programCard(p), jars(startOf(p.program), phase === 'run' ? 'The jars' : 'The jars at the start'));
+    const after = showsResult && ranTo?.i === i ? ranTo.pos : null;
+    section.append(programCard(p), after ? jars(after, 'The jars after the run') : jars(startOf(p.program), phase === 'run' ? 'The jars' : 'The jars at the start'));
     if (!bet) section.append(...stakeAndSides(i, balance));
     else if (!showsResult) section.append(phase === 'bonus' ? bonusStep(bet) : runPanel(bet));
     else section.append(resultBlock(i, i < SET_SIZE - 1));
@@ -404,8 +407,10 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const bet = record.bets[i];
     if (phase !== 'bonus' || !bet?.open) return;
     if (adopt('write')) {
+      // Another tab settled this bet (or moved the day on): show the stored result, and write nothing.
       notice = MSG.otherTab;
       phase = null;
+      if (record.at > i && i < SET_SIZE - 1) shown = i;
       justFinished = record.at === SET_SIZE && i === SET_SIZE - 1;
       focusAfter = 'result';
       draw();
@@ -437,6 +442,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         main.querySelector('.run-turn')!.textContent = runTurnWords(turn);
         main.querySelector('.run-line')!.textContent = ranWords(line, p.lines.length);
         main.querySelector('.jars')!.replaceWith(jars(pos, 'The jars'));
+        ranTo = { i, pos };
       },
       () => {
         player = null;
