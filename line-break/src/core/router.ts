@@ -1,4 +1,4 @@
-/** Hash routes (SPEC section 4). Pure: a hash in, a route out. Each later milestone adds its routes here and to test/router.test.ts. */
+/** Hash routes (SPEC section 4). Pure: a hash in, a route out. Each later milestone adds its routes here and to test/screens.test.ts (AC-29). */
 import { levelById } from '../levels';
 
 export type Route = { name: 'home' } | { name: 'level'; id: string } | { name: 'about' } | { name: 'notfound' };

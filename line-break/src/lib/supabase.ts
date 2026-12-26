@@ -1,7 +1,7 @@
 /**
  * The Supabase client for this app (docs/platform.md, section 1).
  *
- * Replace line-break when copying the template: APP_SLUG is the app folder name
+ * Replace SLUG when copying the template: APP_SLUG is the app folder name
  * (also the row in platform.llm_apps when the gateway is used); APP_SCHEMA is
  * `app_` plus the slug with dashes turned into underscores, created by
  * supabase/migrations/0001_init.sql.

@@ -16,6 +16,6 @@ export default tseslint.config(
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
     },
   },
-  // The theme switch is a byte-for-byte copy of platform/src/theme/hw-theme.js (test/theme.test.ts pins it): not linted.
+  // The theme switch is a byte-for-byte copy of platform/src/theme/hw-theme.js (test/site.test.ts pins it): not linted.
   { ignores: ['src/lib/hw-theme.js', 'dist/**', 'coverage/**', 'node_modules/**', 'playwright-report/**', 'test-results/**'] },
 );
