@@ -34,6 +34,8 @@ export function browserStore(get: () => Storage = () => window.localStorage): KV
   };
 }
 
+import { BONUSES, type Bonus } from '../core/bonus';
+
 export type Side = 'stops' | 'forever';
 
 export interface Bet {
@@ -42,10 +44,15 @@ export interface Bet {
   side: Side;
   stake: number;
   correct: boolean;
-  /** The bonus guess and whether it was right (milestone 1b); null when there was none. */
-  bonus: null;
-  bonusCorrect: null;
+  /** The bonus guess and whether it matched the verdict; both null for "Just run it" (or while `open`). */
+  bonus: Bonus | null;
+  bonusCorrect: boolean | null;
   chipsDelta: number;
+  /**
+   * True from the side tap until the bonus is chosen or skipped (SPEC AC-8, AC-40: a bet is settled then). Only the
+   * last bet can be open; a page that loads with one settles it as "Just run it" (AC-13).
+   */
+  open?: true;
   /** When it was placed (ISO 8601, UTC). */
   at: string;
 }
@@ -74,7 +81,11 @@ const isBet = (b: unknown, id: number): b is Bet => {
     typeof x.stake === 'number' &&
     typeof x.correct === 'boolean' &&
     typeof x.chipsDelta === 'number' &&
-    typeof x.at === 'string'
+    typeof x.at === 'string' &&
+    (x.bonus === null || BONUSES.includes(x.bonus as Bonus)) &&
+    (x.bonusCorrect === null || typeof x.bonusCorrect === 'boolean') &&
+    (x.bonus === null) === (x.bonusCorrect === null) &&
+    (x.open === undefined || (x.open === true && x.bonus === null))
   );
 };
 
@@ -95,9 +106,24 @@ export function readDay(store: KV, day: number): DayRecord | null {
   if (!Array.isArray(bets) || bets.length > 5 || !bets.every((b, i) => isBet(b, ids[i]))) return null;
   const at = r.at;
   if (typeof at !== 'number' || !Number.isInteger(at) || at < 0 || at > 5 || at > bets.length || at < bets.length - 1) return null;
+  // Only the last bet can be open, and only while the player is on it.
+  if (bets.some((b, i) => b.open && (i !== bets.length - 1 || at !== i))) return null;
+  // Five bets with the place still on the fifth (R1a.2-1): the page never writes it (the fifth settled bet moves the
+  // place to the day card), so it is read as the day card, the one way on.
+  if (bets.length === 5 && at === 4 && !bets[4].open) return { ...(r as unknown as DayRecord), at: 5 };
   return r as unknown as DayRecord;
 }
 
 export const writeDay = (store: KV, r: DayRecord): void => store.set(DAY_KEY, JSON.stringify(r));
 
 export const freshDay = (day: number, ids: number[]): DayRecord => ({ v: 1, owner: 'guest', day, ids, bets: [], at: 0 });
+
+/** The record with its open bet, if any, settled as "Just run it" (SPEC AC-13: a reload at the bonus step). */
+export function settleOpen(r: DayRecord): DayRecord {
+  const last = r.bets[r.bets.length - 1];
+  if (!last?.open) return r;
+  const settled: Bet = { ...last };
+  delete settled.open;
+  const at = r.bets.length === 5 ? 5 : r.at;
+  return { ...r, bets: [...r.bets.slice(0, -1), settled], at };
+}

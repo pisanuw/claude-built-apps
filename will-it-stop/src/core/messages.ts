@@ -22,6 +22,11 @@ export const MSG = {
   menuToday: 'Today',
   backToDay: 'Back to the day card',
   otherTab: 'This program was already bet in another tab of this page.',
+  firstTurn: 'Show the first turn',
+  bonusQuestion: 'Bonus guess, for 10 more chips if you are right:',
+  justRun: 'Just run it',
+  skip: 'Skip to the result',
+  check: 'Check it yourself',
 } as const;
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -102,3 +107,45 @@ export const rightWords = (right: number, of: number): string => `${right} of ${
 
 /** "2 of 5". */
 export const placeWords = (i: number, of: number): string => `${i} of ${of}`;
+
+/** "You bet 25 chips that it stops." */
+export const lockedWords = (side: 'stops' | 'forever', stake: number): string =>
+  `You bet ${stake} chips that it ${side === 'stops' ? 'stops' : 'never stops'}.`;
+
+/** Which line ran in a turn: "Line 2 ran." or "The Otherwise line ran." */
+export const ranWords = (line: number, lines: number): string => (line < lines ? `Line ${line + 1} ran.` : 'The Otherwise line ran.');
+
+/** The first turn, shown before the bet (AC-9): which line ran. */
+export const firstTurnWords = (line: number, lines: number): string =>
+  line < lines ? `Turn 1: line ${line + 1} ran.` : 'Turn 1: the Otherwise line ran.';
+
+/** The run's turn line (AC-10). */
+export const runTurnWords = (turn: number): string => `Turn ${turn.toLocaleString('en-US')}`;
+
+/** "The bonus guess was right: 10 more chips." and its other forms (AC-8). */
+export function bonusResultWords(bonus: string | null, bonusCorrect: boolean | null, correct: boolean): string | null {
+  if (bonus === null) return null;
+  if (!correct) return `Your bonus guess, "${bonus}", adds nothing on a wrong call.`;
+  return bonusCorrect ? `Your bonus guess, "${bonus}", was right: 10 more chips.` : `Your bonus guess, "${bonus}", was wrong.`;
+}
+
+/** The words of "Check it yourself" (AC-12). */
+export const CHECK = {
+  title: 'Check it yourself',
+  back: 'Back',
+  forward: 'Forward',
+  go: 'Go',
+  turnLabel: 'Turn number',
+  start: 'The start',
+  turn: (t: number) => `After turn ${t.toLocaleString('en-US')}`,
+  jump: (t: number) => `Go to turn ${t.toLocaleString('en-US')}`,
+  range: (top: number) => `Enter a turn from 0 to ${top.toLocaleString('en-US')}.`,
+  sameLater: (j: number) => `The jars are the same again after turn ${j.toLocaleString('en-US')}.`,
+  sameEarlier: (i: number) => (i === 0 ? 'The jars are the same as at the start.' : `The jars are the same as after turn ${i.toLocaleString('en-US')}.`),
+  stopsHere: 'The stop rule holds: it stops here.',
+  next: (line: string) => `Next turn: ${line}`,
+  holds: 'The invariant holds here.',
+  fails: 'The invariant does not hold here.',
+  total: 'Weighted total: ',
+  lastTurn: 'This is the last turn you can check here.',
+} as const;

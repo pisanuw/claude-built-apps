@@ -1,18 +1,26 @@
 /**
- * Today (`#/`, SPEC section 4) at milestone 1a: today's five, one at a time. Read the program, choose a stake, bet
- * "It stops" or "It never stops"; the result says right or wrong, the chips won or lost and the referee's proof;
- * "Next program"; after the fifth, the day card. The bonus guess, "Show the first turn", the animated run and
- * "Check it yourself" are milestone 1b's. Every route opens Today (the others arrive in later milestones).
+ * Today (`#/`, SPEC section 4): today's five, one at a time. Read the program, optionally "Show the first turn",
+ * choose a stake, bet "It stops" or "It never stops"; then the bonus guess or "Just run it"; the run (or "Skip to the
+ * result"); the result with the chips and the referee's proof, and "Check it yourself"; "Next program"; after the
+ * fifth, the day card. Every route opens Today (the others arrive in later milestones).
+ *
+ * The day record in storage is the truth: a bet is written as it is placed (open) and again when its bonus is chosen
+ * or skipped (settled); a reload settles an open bet as "Just run it" (AC-13). Two tabs follow each other (D-17).
  */
 import { loadBank, type Puzzle } from '../core/bank';
+import { BONUS_WORDS, bonusesFor, rightBonus, type Bonus } from '../core/bonus';
 import { allowedStakes, chipsDelta, replay, STAKES } from '../core/chips';
 import { dayNumber, todaysFive } from '../core/day';
-import { MSG, chipsWords, placeWords, proofSentences, rightWords } from '../core/messages';
+import { MSG, bonusResultWords, chipsWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
+import { numberWords } from '../core/numbers';
 import { JARS } from '../core/program';
+import { holdsBig, startOf, step, type Position } from '../core/interpret';
 import { judge, neverStops, type Verdict } from '../core/referee';
-import { CARD_NOTE, WORDS_TITLE, WORD_RULES, programSentences } from '../core/render';
-import { browserStore, DAY_KEY, freshDay, readDay, writeDay, type DayRecord, type KV, type Side } from '../lib/day-store';
+import { CARD_NOTE, WORDS_TITLE, WORD_RULES, lineWords, otherwiseWords, programSentences } from '../core/render';
+import { browserStore, DAY_KEY, freshDay, readDay, settleOpen, writeDay, type Bet, type DayRecord, type KV, type Side } from '../lib/day-store';
+import { checkPanel, lastCheckTurn } from './check';
 import { el, clear } from './dom';
+import { defaultSchedule, playRun, type RunPlayer, type Schedule } from './run';
 
 export interface AppOptions {
   /** The puzzles to draw today's five from (the bank by default). */
@@ -20,6 +28,10 @@ export interface AppOptions {
   /** The clock (milliseconds since 1970, UTC). */
   now?: () => number;
   store?: KV;
+  /** The run's timer (setTimeout by default). */
+  schedule?: Schedule;
+  /** Whether the visitor asks for reduced motion (the media query by default). */
+  reducedMotion?: () => boolean;
 }
 
 export interface App {
@@ -31,10 +43,15 @@ export interface App {
 
 const SET_SIZE = 5;
 
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const main = root.querySelector<HTMLElement>('#main') ?? root.appendChild(el('main', { id: 'main' }));
   const store = opts.store ?? browserStore();
   const now = opts.now ?? Date.now;
+  const schedule = opts.schedule ?? defaultSchedule;
+  const reducedMotion =
+    opts.reducedMotion ?? (() => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   const showError = () => {
     clear(main);
@@ -54,11 +71,13 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const day = dayNumber(now());
     const stored = readDay(store, day);
     // A day already begun keeps its five ids. If one is no longer in the bank, the day starts again from the bank
-    // (D-8): an error a reload cannot clear would leave the player stuck until 00:00 UTC.
+    // (D-8, D-18): an error a reload cannot clear would leave the player stuck until 00:00 UTC.
     const kept = stored && puzzlesOf(stored.ids);
     if (stored && kept) {
       set = kept;
-      record = stored;
+      // A bet left at the bonus step (a reload, or the tab closed) counts as "Just run it" (AC-13).
+      record = settleOpen(stored);
+      if (record !== stored) writeDay(store, record);
     } else {
       set = todaysFive(bank, day);
       record = freshDay(day, set.map((p) => p.id));
@@ -79,8 +98,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   let stake = 10;
   /** The puzzle whose result is reopened from the day card, or null. */
   let reopened: number | null = null;
-  let focusAfter: 'program' | 'result' | 'day' | null = null;
-  /** True from the fifth bet until the page draws something else: the fifth result shows above the day card. */
+  let focusAfter: 'program' | 'result' | 'day' | 'bonus' | 'run' | null = null;
+  /** True from the fifth settled bet until the page draws something else: the fifth result shows above the day card. */
   let justFinished = false;
   /**
    * A program this tab tried to bet on after another tab had already bet it and moved on: its result shows (with
@@ -88,24 +107,40 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    */
   let shown: number | null = null;
   let notice: string | null = null;
+  /** This tab's step on the current program after the side tap: the bonus guess, then the run. */
+  let phase: 'bonus' | 'run' | null = null;
+  let player: RunPlayer | null = null;
+  /** The program whose first turn is shown (AC-9), and the one whose "Check it yourself" is open (AC-12). */
+  let firstTurnOf: number | null = null;
+  let checkOf: number | null = null;
+
+  const save = () => writeDay(store, record);
 
   /**
-   * Takes the stored record when another tab has moved this day further, and says whether it did. Bets in a day only
-   * append, so the record with more bets (or, with as many, the later place) is the newer one; a tab whose own bet is
-   * the newest keeps it and writes it.
+   * Takes the stored record when another tab has moved this day further, and says whether it did. Before a write
+   * (`write`), the newer record has more bets, or as many and a later place, or settles the bet this tab has open.
+   * On a storage event (`event`), the stored record is the newest write by another tab, so any record of this day
+   * that differs and has at least as many bets is taken: two tabs betting in the same second end on one bet (D-19).
    */
-  function adopt(): boolean {
+  function adopt(mode: 'write' | 'event'): boolean {
     const stored = readDay(store, record.day);
-    if (!stored) return false;
-    const newer = stored.bets.length > record.bets.length || (stored.bets.length === record.bets.length && stored.at > record.at);
+    if (!stored || sameJson(stored, record)) return false;
+    const mine = record.bets[record.bets.length - 1];
+    const theirs = stored.bets[stored.bets.length - 1];
+    const newer =
+      mode === 'event'
+        ? stored.bets.length >= record.bets.length
+        : stored.bets.length > record.bets.length ||
+          (stored.bets.length === record.bets.length && (stored.at > record.at || (mine?.open === true && theirs?.open !== true)));
     const puzzles = newer ? puzzlesOf(stored.ids) : null;
     if (!puzzles) return false;
+    const i = record.at;
+    // This tab's own bet on the program it shows was replaced: say so.
+    if (record.bets[i] && !sameJson({ ...record.bets[i], open: undefined }, { ...stored.bets[i], open: undefined })) notice = MSG.otherTab;
     set = puzzles;
     record = stored;
     return true;
   }
-
-  const save = () => writeDay(store, record);
 
   function programCard(p: Puzzle): HTMLElement {
     return el(
@@ -122,26 +157,111 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     );
   }
 
-  function jars(p: Puzzle): HTMLElement {
+  function jarValue(v: bigint): HTMLElement {
+    const w = numberWords(v);
+    if (w.text === w.label) return el('b', { class: 'jar-value' }, w.text);
+    return el('b', { class: 'jar-value' }, el('span', { 'aria-hidden': 'true' }, w.text), el('span', { class: 'visually-hidden' }, w.label));
+  }
+
+  function jars(pos: Position, label = 'The jars at the start'): HTMLElement {
     return el(
       'ul',
-      { class: 'jars', 'aria-label': 'The jars at the start' },
-      ...p.program.start.map((v, i) => el('li', { class: `jar jar-${JARS[i]}` }, el('span', { class: 'swatch', 'aria-hidden': 'true' }), `${JARS[i]} `, el('b', {}, String(v)))),
+      { class: 'jars', 'aria-label': label },
+      ...pos.map((v, i) => el('li', { class: `jar jar-${JARS[i]}` }, el('span', { class: 'swatch', 'aria-hidden': 'true' }), `${JARS[i]} `, jarValue(v))),
+    );
+  }
+
+  /** "Show the first turn" (AC-9): the line that ran and the jars after turn 1, nothing later. */
+  function firstTurn(p: Puzzle): HTMLElement {
+    const start = startOf(p.program);
+    if (holdsBig(p.program.stop, start)) return el('p', { class: 'first-turn' }, 'It has stopped before the first turn.');
+    const s = step(p.program, start);
+    const words = s.line < p.program.lines.length ? lineWords(p.program.lines[s.line], s.line + 1) : otherwiseWords(p.program);
+    return el(
+      'div',
+      { class: 'first-turn', role: 'status' },
+      el('p', {}, firstTurnWords(s.line, p.program.lines.length), ' ', el('span', { class: 'first-line' }, words)),
+      jars(s.next, 'The jars after turn 1'),
     );
   }
 
   function resultBlock(i: number, withNext: boolean): HTMLElement {
     const p = set[i];
     const bet = record.bets[i];
+    const v = verdictOf(p);
     const box = el(
       'section',
       { class: `result ${bet.correct ? 'is-right' : 'is-wrong'}`, 'aria-labelledby': `result-${i}` },
       el('h3', { id: `result-${i}`, class: 'result-heading', tabindex: '-1' }, bet.correct ? MSG.right : MSG.wrong),
       el('p', { class: 'chips-won' }, chipsWords(bet.chipsDelta)),
-      el('div', { class: 'proof' }, ...proofSentences(p.program, verdictOf(p)).map((s) => el('p', {}, s))),
     );
+    const bonus = bonusResultWords(bet.bonus ? BONUS_WORDS[bet.bonus] : null, bet.bonusCorrect, bet.correct);
+    if (bonus) box.append(el('p', { class: 'bonus-result' }, bonus));
+    box.append(el('div', { class: 'proof' }, ...proofSentences(p.program, v).map((s) => el('p', {}, s))));
+    if (lastCheckTurn(v) !== null) {
+      const open = checkOf === i;
+      box.append(
+        el('button', { type: 'button', class: 'check-toggle', 'aria-expanded': open ? 'true' : 'false', onclick: () => toggleCheck(i) }, MSG.check),
+      );
+      if (open) box.append(checkPanel(p.program, v, `check-${i}`));
+    }
     if (withNext) box.append(el('button', { type: 'button', class: 'next', onclick: next }, MSG.next));
     return box;
+  }
+
+  function stakeAndSides(i: number, balance: number): HTMLElement[] {
+    const allowed = allowedStakes(balance);
+    if (!allowed.includes(stake as never)) stake = allowed[0];
+    return [
+      el(
+        'fieldset',
+        { class: 'stake' },
+        el('legend', {}, MSG.stake),
+        ...STAKES.map((s) =>
+          el(
+            'label',
+            { class: 'stake-option' },
+            el('input', { type: 'radio', name: 'stake', value: String(s), checked: s === stake, disabled: !allowed.includes(s), onchange: () => (stake = s) }),
+            ` ${s}`,
+          ),
+        ),
+      ),
+      el(
+        'div',
+        { class: 'sides' },
+        el('button', { type: 'button', class: 'side', 'data-side': 'stops', onclick: () => place('stops') }, MSG.stops),
+        el('button', { type: 'button', class: 'side', 'data-side': 'forever', onclick: () => place('forever') }, MSG.never),
+      ),
+      firstTurnOf === i
+        ? firstTurn(set[i])
+        : el('button', { type: 'button', class: 'first-turn-button', onclick: () => ((firstTurnOf = i), draw()) }, MSG.firstTurn),
+    ];
+  }
+
+  function bonusStep(bet: Bet): HTMLElement {
+    return el(
+      'section',
+      { class: 'bonus', 'aria-labelledby': 'bonus-heading' },
+      el('h3', { id: 'bonus-heading', tabindex: '-1' }, lockedWords(bet.side, bet.stake)),
+      el('p', { class: 'bonus-question' }, MSG.bonusQuestion),
+      el(
+        'div',
+        { class: 'bonus-options' },
+        ...bonusesFor(bet.side).map((b) => el('button', { type: 'button', class: 'bonus-option', 'data-bonus': b, onclick: () => settle(b) }, BONUS_WORDS[b])),
+        el('button', { type: 'button', class: 'just-run', onclick: () => settle(null) }, MSG.justRun),
+      ),
+    );
+  }
+
+  function runPanel(bet: Bet): HTMLElement {
+    return el(
+      'section',
+      { class: 'run', 'aria-labelledby': 'run-heading' },
+      el('h3', { id: 'run-heading', class: 'locked', tabindex: '-1' }, lockedWords(bet.side, bet.stake)),
+      el('p', { class: 'run-turn' }, runTurnWords(0)),
+      el('p', { class: 'run-line' }),
+      el('button', { type: 'button', class: 'skip', onclick: () => player?.skip() }, MSG.skip),
+    );
   }
 
   function playScreen(i: number): HTMLElement {
@@ -149,6 +269,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const r = replay(record.bets);
     const balance = r.before[i];
     const bet = record.bets[i];
+    // A bet left open by another tab shows as "Just run it" here until that tab settles it.
+    const showsResult = bet && !(phase === 'bonus' && bet.open) && !(phase === 'run' && i === record.bets.length - 1);
     const section = el(
       'section',
       { class: 'play', 'aria-labelledby': 'program-heading' },
@@ -156,46 +278,15 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         'div',
         { class: 'status' },
         el('h2', { id: 'program-heading', tabindex: '-1' }, `Program ${placeWords(i + 1, SET_SIZE)}`),
-        el('p', { class: 'chips' }, `${MSG.chips}: `, el('strong', { class: 'balance' }, String(bet ? r.afterEach[i] : balance))),
+        el('p', { class: 'chips' }, `${MSG.chips}: `, el('strong', { class: 'balance' }, String(showsResult ? r.afterEach[i] : balance))),
       ),
     );
     if (notice && bet) section.append(el('p', { class: 'notice', role: 'status' }, notice));
     if (!bet && r.loaned[i]) section.append(el('p', { class: 'loan', role: 'status' }, MSG.loan));
-    section.append(programCard(p), jars(p));
-    if (!bet) {
-      const allowed = allowedStakes(balance);
-      if (!allowed.includes(stake as never)) stake = allowed[0];
-      section.append(
-        el(
-          'fieldset',
-          { class: 'stake' },
-          el('legend', {}, MSG.stake),
-          ...STAKES.map((s) =>
-            el(
-              'label',
-              { class: 'stake-option' },
-              el('input', {
-                type: 'radio',
-                name: 'stake',
-                value: String(s),
-                checked: s === stake,
-                disabled: !allowed.includes(s),
-                onchange: () => (stake = s),
-              }),
-              ` ${s}`,
-            ),
-          ),
-        ),
-        el(
-          'div',
-          { class: 'sides' },
-          el('button', { type: 'button', class: 'side', 'data-side': 'stops', onclick: () => place('stops') }, MSG.stops),
-          el('button', { type: 'button', class: 'side', 'data-side': 'forever', onclick: () => place('forever') }, MSG.never),
-        ),
-      );
-    } else {
-      section.append(resultBlock(i, i < SET_SIZE - 1));
-    }
+    section.append(programCard(p), jars(startOf(p.program), phase === 'run' ? 'The jars' : 'The jars at the start'));
+    if (!bet) section.append(...stakeAndSides(i, balance));
+    else if (!showsResult) section.append(phase === 'bonus' ? bonusStep(bet) : runPanel(bet));
+    else section.append(resultBlock(i, i < SET_SIZE - 1));
     return section;
   }
 
@@ -235,13 +326,16 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       { class: 'play review', 'aria-labelledby': 'program-heading' },
       el('div', { class: 'status' }, el('h2', { id: 'program-heading', tabindex: '-1' }, `Program ${placeWords(i + 1, SET_SIZE)}`)),
       programCard(p),
-      jars(p),
+      jars(startOf(p.program)),
       resultBlock(i, false),
       el('button', { type: 'button', class: 'back', onclick: () => reopen(null) }, MSG.backToDay),
     );
   }
 
   function draw() {
+    // A bonus step whose bet was settled elsewhere (another tab, or its reload) has nothing left to ask.
+    const current = record.bets[Math.min(record.at, record.bets.length - 1)];
+    if (phase === 'bonus' && !current?.open) phase = null;
     try {
       clear(main);
       main.append(el('p', { class: 'intro' }, MSG.intro));
@@ -249,9 +343,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       else if (shown !== null) main.append(playScreen(shown));
       else if (record.at < SET_SIZE) main.append(playScreen(record.at));
       else {
-        // Right after the fifth bet its result stays above the day card.
-        if (justFinished) main.append(playScreen(SET_SIZE - 1));
-        main.append(dayCard());
+        // Right after the fifth bet its run and result stay above the day card, which waits for the run.
+        if (justFinished || phase === 'run') main.append(playScreen(SET_SIZE - 1));
+        if (phase !== 'run') main.append(dayCard());
       }
     } catch {
       // Nothing the page draws is left half drawn: the read error instead of an empty page.
@@ -260,22 +354,28 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     } finally {
       notice = null;
     }
-    const target =
-      focusAfter === 'program'
-        ? main.querySelector<HTMLElement>('#program-heading')
-        : focusAfter === 'result'
-          ? main.querySelector<HTMLElement>('.result-heading')
-          : focusAfter === 'day'
-            ? main.querySelector<HTMLElement>('#day-heading')
-            : null;
+    const target = {
+      program: '#program-heading',
+      result: '.result-heading',
+      day: '#day-heading',
+      bonus: '#bonus-heading',
+      run: '#run-heading',
+    } as const;
+    const el_ = focusAfter ? main.querySelector<HTMLElement>(target[focusAfter]) : null;
     focusAfter = null;
-    target?.focus();
+    el_?.focus();
+  }
+
+  function stopRun() {
+    player?.cancel();
+    player = null;
+    if (phase === 'run') phase = null;
   }
 
   function place(side: Side) {
     const i = record.at;
     if (record.bets.length !== i || i >= SET_SIZE) return;
-    if (adopt()) {
+    if (adopt('write')) {
       // Another tab has bet this program already: show its result, and take no second bet on it.
       notice = MSG.otherTab;
       if (record.at > i && i < SET_SIZE - 1) shown = i;
@@ -284,23 +384,72 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       draw();
       return;
     }
-    const r = replay(record.bets);
-    const balance = r.before[i];
+    const balance = replay(record.bets).before[i];
     const s = allowedStakes(balance).includes(stake as never) ? stake : 10;
     const v = verdictOf(set[i]);
     const correct = side === 'stops' ? v.kind === 'stops' : neverStops(v);
-    const delta = chipsDelta({ stake: s, correct });
-    const bets = [...record.bets, { id: set[i].id, side, stake: s, correct, bonus: null, bonusCorrect: null, chipsDelta: delta, at: new Date(now()).toISOString() }];
-    // The fifth bet ends the set: the day card shows at once, under its result.
-    justFinished = i === SET_SIZE - 1;
-    record = { ...record, bets, at: justFinished ? SET_SIZE : i };
+    // The side and the stake are locked now, and stored at once (open until the bonus is chosen or skipped).
+    const bet: Bet = { id: set[i].id, side, stake: s, correct, bonus: null, bonusCorrect: null, chipsDelta: chipsDelta({ stake: s, correct }), at: new Date(now()).toISOString(), open: true };
+    record = { ...record, bets: [...record.bets, bet], at: i };
     save();
-    focusAfter = 'result';
+    phase = 'bonus';
+    firstTurnOf = null;
+    focusAfter = 'bonus';
     draw();
   }
 
+  /** The bonus guess, or "Just run it" (null): the bet is settled and stored with its result (AC-8, AC-40). */
+  function settle(bonus: Bonus | null) {
+    const i = record.bets.length - 1;
+    const bet = record.bets[i];
+    if (phase !== 'bonus' || !bet?.open) return;
+    if (adopt('write')) {
+      notice = MSG.otherTab;
+      phase = null;
+      justFinished = record.at === SET_SIZE && i === SET_SIZE - 1;
+      focusAfter = 'result';
+      draw();
+      return;
+    }
+    const v = verdictOf(set[i]);
+    const bonusCorrect = bonus === null ? null : bonus === rightBonus(v);
+    const settled: Bet = { ...bet, bonus, bonusCorrect, chipsDelta: chipsDelta({ stake: bet.stake, correct: bet.correct, bonusCorrect }) };
+    delete settled.open;
+    // The fifth settled bet ends the set: the day card follows its result.
+    justFinished = i === SET_SIZE - 1;
+    record = { ...record, bets: [...record.bets.slice(0, -1), settled], at: justFinished ? SET_SIZE : i };
+    save();
+    if (reducedMotion()) {
+      phase = null;
+      focusAfter = 'result';
+      draw();
+      return;
+    }
+    phase = 'run';
+    focusAfter = 'run';
+    draw();
+    const p = set[i].program;
+    player = playRun(
+      p,
+      v,
+      schedule,
+      (turn, pos, line) => {
+        main.querySelector('.run-turn')!.textContent = runTurnWords(turn);
+        main.querySelector('.run-line')!.textContent = ranWords(line, p.lines.length);
+        main.querySelector('.jars')!.replaceWith(jars(pos, 'The jars'));
+      },
+      () => {
+        player = null;
+        phase = null;
+        focusAfter = 'result';
+        draw();
+      },
+    );
+  }
+
   function next() {
-    if (shown !== null || adopt()) {
+    stopRun();
+    if (shown !== null || adopt('write')) {
       // This tab was behind: go to where the day is, without writing.
       shown = null;
       justFinished = false;
@@ -310,8 +459,11 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       return;
     }
     if (record.bets.length <= record.at) return;
-    record = { ...record, at: record.at + 1 };
+    // A bet another tab left open is settled here as "Just run it" before the day moves on.
+    record = settleOpen(record);
+    record = { ...record, at: Math.min(SET_SIZE, record.at + 1) };
     stake = 10;
+    checkOf = null;
     save();
     focusAfter = record.at < SET_SIZE ? 'program' : 'day';
     draw();
@@ -320,8 +472,15 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   function reopen(i: number | null) {
     reopened = i;
     justFinished = false;
+    checkOf = null;
     focusAfter = i === null ? 'day' : 'result';
     draw();
+  }
+
+  function toggleCheck(i: number) {
+    checkOf = checkOf === i ? null : i;
+    draw();
+    main.querySelector<HTMLElement>('.check-toggle')?.focus();
   }
 
   // Another tab of the page wrote the day record: follow it at once (a page restored from the back-forward cache too).
@@ -329,10 +488,15 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     if (e instanceof StorageEvent && e.key !== null && e.key !== DAY_KEY) return;
     if (e.type === 'pageshow' && !(e as PageTransitionEvent).persisted) return;
     const before = record;
-    if (!adopt()) return;
+    if (!adopt('event')) return;
+    stopRun();
     shown = null;
     justFinished = false;
-    if (record.at !== before.at) stake = 10;
+    if (record.at !== before.at) {
+      stake = 10;
+      firstTurnOf = null;
+      checkOf = null;
+    }
     if (document.hasFocus()) focusAfter = record.at !== before.at ? (record.at < SET_SIZE ? 'program' : 'day') : 'result';
     draw();
   };
@@ -343,6 +507,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   return {
     record: () => record,
     stop: () => {
+      stopRun();
       window.removeEventListener('storage', follow);
       window.removeEventListener('pageshow', follow);
     },
