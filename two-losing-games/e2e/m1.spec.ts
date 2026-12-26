@@ -110,8 +110,9 @@ for (const size of SIZES) {
       await expect(page.locator('.result-pattern')).toHaveText('ABB');
       await expect(page.locator('section.outcome')).toBeFocused();
       await inView(page, verdict(page), "ABB's verdict after the keyboard press");
+      // Milestone 2 puts "Why does that work?" under a climb's verdict (AC-53): the next Tab reaches it.
       await page.keyboard.press('Tab');
-      await expect(page.getByRole('button', { name: 'Show the numbers' })).toBeFocused();
+      await expect(page.getByRole('button', { name: 'Why does that work?' })).toBeFocused();
     });
 
     test('AC-7 typed "a b b" and Enter, then the on-screen keys and Run: ABB climbs by +57.4 with its chart in view', async ({ page }) => {
@@ -196,7 +197,8 @@ test('AC-9 the result: labels, the luck sentence, a status region, and shown wit
       }),
   );
   expect(ms).toBeLessThan(2000);
-  const result = page.getByRole('status');
+  const result = page.locator('.result');
+  await expect(result).toHaveAttribute('role', 'status');
   await expect(result).toContainText('AABBB');
   await expect(result.locator('.verdict')).toHaveText('Climbs');
   await expect(result.locator('.result-drift')).toHaveText('Drift: +1.0 chips (exact, per 1,000 turns)');

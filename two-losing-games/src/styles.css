@@ -387,3 +387,111 @@ main input:focus-visible {
 .casino {
   font-weight: 600;
 }
+
+/* Milestone 2: the "Why does that work?" button, the goals, the list of patterns tried, About. */
+.result-why {
+  margin: 0.25rem 0;
+}
+.result-same,
+.result-full {
+  font-weight: 600;
+}
+.link-message:empty {
+  display: none;
+}
+.goals,
+.tried {
+  margin-top: 1rem;
+}
+.goal-count {
+  font-weight: 600;
+}
+.goal-list,
+.tried-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.goal {
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--border);
+}
+.goal-words {
+  margin: 0 0 0.25rem;
+}
+.goal-state {
+  color: var(--muted);
+}
+.goal.solved .goal-state {
+  color: var(--climb);
+  font-weight: 600;
+}
+.hint {
+  margin: 0.25rem 0 0;
+  font-style: italic;
+}
+.hint-button[hidden],
+.hint[hidden] {
+  display: none;
+}
+.goal-status:empty,
+.list-status:empty {
+  display: none;
+}
+.tried-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0.25rem 0;
+  border-top: 1px solid var(--border);
+}
+main button.tried-run {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  text-align: left;
+}
+.tried-drift {
+  font-variant-numeric: tabular-nums;
+}
+.tried-verdict {
+  color: var(--muted);
+}
+main button.tried-remove {
+  margin-left: auto;
+}
+.not-kept {
+  font-weight: 600;
+}
+.links {
+  margin-top: 1.5rem;
+}
+.links a,
+.about a {
+  color: var(--accent);
+}
+.about h3 {
+  font-size: 1.05rem;
+  margin: 1.25rem 0 0.25rem;
+}
+.about .stored {
+  padding-left: 1.25rem;
+}
+.about[hidden],
+.home[hidden] {
+  display: none;
+}
+#why-heading,
+#list-heading,
+#goals-heading,
+#about-heading {
+  scroll-margin-top: 0.75rem;
+}
+#goals-heading:focus-visible,
+#list-heading:focus-visible,
+#why-heading:focus-visible,
+#about-heading:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}

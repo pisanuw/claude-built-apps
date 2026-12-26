@@ -47,16 +47,19 @@ export function dial(at: 0 | 1 | 2): SVGSVGElement {
 
 export interface Reveal {
   root: HTMLElement;
+  /** The section's heading, which AC-54's button moves to and focuses. */
+  heading: HTMLElement;
   /** Shows the section with the share sentence about `pattern`. */
   show(pattern: string, badShare: number): void;
 }
 
 export function createReveal(): Reveal {
   const share = el('p', { class: 'share' });
+  const heading = el('h2', { id: 'why-heading', tabindex: -1 }, 'Why does that work?');
   const root = el(
     'section',
     { class: 'reveal', 'aria-labelledby': 'why-heading', hidden: true },
-    el('h2', { id: 'why-heading' }, 'Why does that work?'),
+    heading,
     el('p', {}, `Game A is one coin that wins ${pct(P_A)} of the time.`),
     el(
       'p',
@@ -90,6 +93,7 @@ export function createReveal(): Reveal {
   );
   return {
     root,
+    heading,
     show(pattern, badShare) {
       share.textContent = shareSentence(pattern, badShare);
       root.hidden = false;

@@ -43,6 +43,8 @@ function readable(): string {
 }
 
 beforeEach(() => {
+  localStorage.clear();
+  history.replaceState(null, '', '/');
   document.body.innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('<script type="module"'));
   held = false;
   app = mountApp(document.getElementById('app')!, {
@@ -426,8 +428,8 @@ describe('AC-12 the reveal', () => {
       '1: game B tosses its good coin (74.5%).',
       '2: game B tosses its good coin (74.5%).',
     ]);
-    // After the pattern box, so the result and the chart keep their place.
-    expect($('.box').nextElementSibling).toBe(reveal);
+    // After the pattern box and the goals, so the result and the chart keep their place.
+    expect($('.goals').nextElementSibling).toBe(reveal);
   });
 
   it('the share sentence follows the current pattern when it has both letters, else the best climber', async () => {
