@@ -162,10 +162,10 @@ test('hole 3 from empty to par, the trace on the way, and the next hole (AC-7, A
   }
   expect(counts.slice(0, 5)).toEqual([11, 10, 9, 7, 4].map((k) => `${k} of 16 inputs of 0s and 1s come out wrong`));
   await expect(page.locator('.board')).toHaveClass(/solved/);
-  await expect(page.getByText('Sorted in 5 strokes. Par.', { exact: true })).toBeVisible();
+  await expect(page.locator('.solved-message')).toHaveText('Sorted in 5 strokes. Par.');
 
   await wire(page, 1).click();
-  await expect(page.getByText('This hole sorts. Undo or Clear to keep playing.', { exact: true })).toBeVisible();
+  await expect(page.locator('.notice')).toHaveText('This hole sorts. Undo or Clear to keep playing.');
   await expect(strokes(page)).toHaveText('5');
   await page.getByRole('button', { name: 'Next hole' }).click();
   await expect(page).toHaveURL(/#\/hole\/4$/);
@@ -301,6 +301,8 @@ test('every request while a hole is played goes to the app itself (AC-17)', asyn
   await clickRow(page, 3);
   await page.getByRole('button', { name: 'Undo' }).click();
   await page.getByRole('button', { name: /^Switch to (dark|light) mode$/ }).click();
+  await page.getByRole('link', { name: 'How it works', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('How it works');
   await page.goto('/#/hole/9');
   await page.reload();
   const origin = new URL(baseURL!).origin;

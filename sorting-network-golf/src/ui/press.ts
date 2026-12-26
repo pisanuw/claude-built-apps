@@ -37,8 +37,8 @@ interface Pending {
   readonly x: number;
   readonly y: number;
   readonly wire: number;
-  /** Touch: still a tap. Mouse: a drag from this wire may still add a comparator. */
-  live: boolean;
+  /** Touch only: still a tap (no move past 10 px). */
+  tap: boolean;
 }
 
 export interface PressHandler {
@@ -61,16 +61,16 @@ export function createPressHandler(target: PressTarget): PressHandler {
       const wire = target.wireAt(e.clientX, e.clientY);
       if (wire === null) return;
       if (isTouch(e)) {
-        pending = { id: e.pointerId, touch: true, x: e.clientX, y: e.clientY, wire, live: true };
+        pending = { id: e.pointerId, touch: true, x: e.clientX, y: e.clientY, wire, tap: true };
         return;
       }
       target.press(wire);
-      // Only a press that chose this wire can start a drag.
-      pending = { id: e.pointerId, touch: false, x: e.clientX, y: e.clientY, wire, live: target.chosen() === wire };
+      // A drag from here adds a comparator on release only while this wire is still the chosen one (see up).
+      pending = { id: e.pointerId, touch: false, x: e.clientX, y: e.clientY, wire, tap: false };
     },
     move(e) {
       if (pending && pending.id === e.pointerId) {
-        if (pending.touch && far(pending, e)) pending.live = false;
+        if (pending.touch && far(pending, e)) pending.tap = false;
       }
       if (!isTouch(e)) target.hover(target.wireAt(e.clientX, e.clientY));
     },
@@ -79,11 +79,12 @@ export function createPressHandler(target: PressTarget): PressHandler {
       if (!p || p.id !== e.pointerId) return;
       pending = null;
       if (p.touch) {
-        if (p.live && !far(p, e)) target.press(p.wire);
+        if (p.tap && !far(p, e)) target.press(p.wire);
         return;
       }
       const wire = target.wireAt(e.clientX, e.clientY);
-      if (p.live && wire !== null && wire !== p.wire && target.chosen() === p.wire) target.press(wire);
+      // The press chose this wire only if it is still chosen: a press that cleared or added drags nothing.
+      if (wire !== null && wire !== p.wire && target.chosen() === p.wire) target.press(wire);
     },
     cancel(e) {
       if (pending && pending.id === e.pointerId) pending = null;
