@@ -4,7 +4,6 @@
  * a repository (Supabase live, in memory in preview), and the LLM mode.
  */
 import { mountSignIn } from './lib/auth';
-import { getMode } from './lib/llm';
 import { InMemoryRepository, newId, SupabaseRepository, type Entity, type Repository } from './lib/repository';
 import { APP_SLUG, getSupabase, hasSupabase } from './lib/supabase';
 
@@ -22,7 +21,6 @@ root.innerHTML = `
     <div id="signin" role="region" aria-label="Account"></div>
   </header>
   <p>Template placeholder. Replace <code>src/main.ts</code> with the app.</p>
-  <p id="mode"></p>
   <ul id="notes" aria-label="Notes"></ul>
 `;
 
@@ -34,8 +32,6 @@ const repo: Repository<Note> = live
 const signin = document.getElementById('signin') as HTMLElement;
 if (live) mountSignIn(signin);
 else signin.textContent = 'Sign-in appears once VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are set.';
-
-(document.getElementById('mode') as HTMLElement).textContent = `Model features: ${getMode()}.`;
 
 void repo.list().then((notes) => {
   const ul = document.getElementById('notes') as HTMLElement;
