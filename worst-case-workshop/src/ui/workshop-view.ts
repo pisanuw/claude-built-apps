@@ -10,6 +10,7 @@
  * - The cards are one tab stop with arrow keys inside (AC-7).
  * - Milestone 2: the rung the best has reached (AC-19), "Copy link" (AC-21), the line a link leaves (AC-22) and the
  *   workings panel, "Where the comparisons go" (AC-18), redrawn with every change.
+ * - Milestone 3: the link "Watch the adversary" (AC-24).
  */
 import type { Random } from '../core/arrangements';
 import { linkHash } from '../core/link';
@@ -17,6 +18,7 @@ import { workings } from '../core/sort';
 import { canUndo, pressReversed, pressShuffle, pressSorted, showBest, swap, undo, type WorkshopState } from '../core/workshop';
 import { el } from './dom';
 import {
+  ADVERSARY,
   BUTTONS,
   COPY,
   CARDS_GROUP,
@@ -79,6 +81,11 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
   let selected: number | null = null;
   let focusPlace = 0;
   let changeLine = '';
+  /**
+   * Counts the changes of the cards (and the view's end), so a clipboard answer that comes after one is dropped: the
+   * link it carried no longer fits the cards on screen (R2.1-2).
+   */
+  let copyTurn = 0;
 
   const count = el('strong', { class: 'count-number' });
   const countLine = el('p', { class: 'count', id: 'count' }, count, ' ', el('span', { class: 'count-unit' }, COUNT_UNIT));
@@ -131,7 +138,7 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     copyBox,
     panel,
     said,
-    el('nav', { class: 'more', 'aria-label': 'More' }, el('a', { href: '#/about' }, HOW_IT_WORKS)),
+    el('nav', { class: 'more', 'aria-label': 'More' }, el('a', { href: '#/adversary' }, ADVERSARY.link), el('a', { href: '#/about' }, HOW_IT_WORKS)),
   );
 
   function draw(): void {
@@ -210,7 +217,8 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     // A new rung is said with the change that reached it (D-21).
     const reached = rungText(after.best.count);
     said.textContent = [say(before.count, after.count), reached !== rungText(before.best.count) ? reached : ''].filter(Boolean).join(' ');
-    // A link copied for the cards before no longer fits them.
+    // A link copied for the cards before no longer fits them, and an answer still on its way is for those cards.
+    copyTurn++;
     copyStatus.textContent = '';
     copyBox.hidden = true;
     draw();
@@ -351,7 +359,10 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
 
   copyBtn.addEventListener('click', () => {
     const link = linkTo(host.get().cards);
+    const turn = ++copyTurn;
+    const current = () => turn === copyTurn;
     const refused = () => {
+      if (!current()) return;
       copyStatus.textContent = COPY.refused;
       copyField.value = link;
       copyBox.hidden = false;
@@ -369,7 +380,7 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     }
     write.then(
       () => {
-        copyStatus.textContent = COPY.copied;
+        if (current()) copyStatus.textContent = COPY.copied;
       },
       refused,
     );
@@ -380,6 +391,7 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
   return {
     redraw: draw,
     destroy: () => {
+      copyTurn++;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);

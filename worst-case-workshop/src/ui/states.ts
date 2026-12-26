@@ -133,3 +133,45 @@ export const SPOILER = {
   check: 'A test tries every split for every size up to 1,000.',
   button: 'Show an arrangement that does it',
 } as const;
+
+// ---- Milestone 3 ------------------------------------------------------------------------------------------------
+
+/** AC-24 to AC-27: the adversary's page, and the line its cards leave in the workshop. */
+export const ADVERSARY = {
+  link: 'Watch the adversary',
+  title: 'The adversary',
+  intro: 'The sort below runs on 20 blank cards. Each time it compares two cards, the adversary answers, and it picks numbers only when it has to.',
+  start: 'The adversary has not picked any numbers yet. It gives a card a number only when the sort compares two blank cards.',
+  cardsName: 'Places',
+  next: 'Next comparison',
+  play: 'Play',
+  pause: 'Pause',
+  skip: 'Skip to the end',
+  again: 'Start again',
+  use: 'Use these cards',
+  wrote: 'That is the input it wrote. Sort it again and you get the same 118.',
+  note: "This is the adversary's arrangement. One swap can beat it.",
+} as const;
+
+/** One comparison of the adversary's run (AC-25), from the two places, what they held before and the answer. */
+export function stepSaid(step: { a: number; b: number; before: [number, number]; given: { place: number; number: number } | null; smaller: number }): string {
+  const asked = `Place ${step.a} or place ${step.b}?`;
+  if (step.given) return `${asked} Both blank: place ${step.given.place} gets ${step.given.number}, so place ${step.given.place} is smaller.`;
+  const [x, y] = step.before;
+  if (x === 0 || y === 0) return `${asked} Place ${x === 0 ? step.a : step.b} is blank, so it counts as larger: place ${step.smaller} is smaller.`;
+  return `${asked} ${x} and ${y}: place ${step.smaller} is smaller.`;
+}
+
+/** AC-26: a place still blank when the sort ends; `last` is the number of cards. */
+export const neverGiven = (number: number, last: number): string =>
+  number === last
+    ? `Never given a number during the sort: it gets the last number, ${number}.`
+    : `Never given a number during the sort: it gets the next number, ${number}.`;
+
+/** What a card of the adversary's page says to a screen reader (its "?" and number are drawn, not read). */
+export const placeName = (place: number, value: number, compared: boolean): string =>
+  `Place ${place}: ${value === 0 ? 'blank' : value}${compared ? ', just compared' : ''}`;
+
+/** Said when Play is paused, and at the end (AC-26: during Play the live region speaks only then). */
+export const pausedSaid = (count: number, last: string): string => `Paused after ${count} comparisons. ${last}`;
+export const endSaid = (count: number, never: string[]): string => [`The sort is done: ${count} comparisons.`, ...never, ADVERSARY.wrote].join(' ');

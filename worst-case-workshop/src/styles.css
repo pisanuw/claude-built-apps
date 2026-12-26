@@ -233,6 +233,9 @@ main button.card.dragging {
 }
 
 .more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
   margin-top: 1rem;
 }
 .more a {
@@ -329,6 +332,77 @@ details.spoiler > summary {
   font-weight: 600;
 }
 
+/* ---- Milestone 3: the adversary --------------------------------------------------------------------------- */
+
+.adv-step {
+  margin: 0.25rem 0 0.5rem;
+  min-height: 3em;
+}
+.adv-cards {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0.25rem 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+.adv-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  box-sizing: border-box;
+  height: calc(2.5rem + 3px * 20 + 14px);
+  min-width: 44px;
+  padding: 4px 4px 4px;
+  border: 2px solid var(--card-border);
+  border-radius: 0.5rem;
+  background: var(--card-bg);
+  color: var(--card-text);
+  font-variant-numeric: tabular-nums;
+  transition: transform 150ms ease-out;
+}
+.adv-value {
+  font-weight: 700;
+  line-height: 1.5rem;
+}
+.adv-card.blank .adv-value {
+  color: var(--muted);
+}
+.adv-place {
+  font-size: 0.8rem;
+  line-height: 1rem;
+  color: var(--muted);
+}
+/* The two places just compared: a thick border, a mark above the number and a lift, so colour is not the only sign;
+   their names also say "just compared". */
+.adv-card.compared {
+  border-width: 4px;
+  border-color: var(--picked);
+  transform: translateY(-4px);
+}
+.adv-card.compared .adv-value::before {
+  content: '\25BC';
+  display: block;
+  font-size: 0.6rem;
+  line-height: 0.6rem;
+  color: var(--picked);
+}
+/* A place never given a number during the sort: a dashed border and a star, explained in words below the places. */
+.adv-card.late {
+  border-style: dashed;
+}
+.adv-card.late .adv-value::after {
+  content: '*';
+}
+.adv-end p {
+  margin: 0.5rem 0;
+}
+.adv-never::before {
+  content: '* ';
+}
+
 /* ---- About -------------------------------------------------------------------------------------------------- */
 
 .stored-row h4 {
@@ -351,6 +425,12 @@ details.spoiler > summary {
   .card-bar {
     height: calc(var(--v, 1) * 2px);
   }
+  .adv-cards {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .adv-card {
+    height: calc(2.5rem + 2px * 20 + 14px);
+  }
   .lede {
     font-size: 1rem;
   }
@@ -362,6 +442,12 @@ details.spoiler > summary {
 @media (prefers-reduced-motion: reduce) {
   main button.card[aria-pressed='true'] {
     transform: none;
+  }
+  /* AC-26: nothing animates between the adversary's steps. */
+  .adv-card,
+  .adv-card.compared {
+    transform: none;
+    transition: none;
   }
 }
 
