@@ -31,6 +31,8 @@ async function open(hash = '') {
 }
 
 beforeEach(async () => {
+  // jsdom has no scrolling; a route opened after the first scrolls to the top (AC-47).
+  window.scrollTo = (() => {}) as typeof window.scrollTo;
   await import('../src/lib/hw-theme.js');
   await open();
 });

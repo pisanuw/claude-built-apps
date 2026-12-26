@@ -130,7 +130,7 @@ test('AC-6 to AC-9: case 01 by keyboard, cross out, retrain, start over and solv
   await expect(sentence(page)).toHaveText('Penguins are birds that swim.');
   await expect(message(page)).toHaveText('Fixed. Now it says only what line 1 says.');
   await expect(result(page)).toBeVisible();
-  await expect(result(page).getByTestId('result-line')).toHaveText('You crossed out 1. Best possible: 1.');
+  await expect(result(page).getByTestId('result-line')).toHaveText('You crossed out 1. Best possible: 1. Tries: 3. Perfect.');
   await expect(result(page).getByTestId('why')).toHaveText('Penguins cannot fly.');
   await expect(result(page).getByRole('link', { name: 'Next case', exact: true })).toHaveAttribute('href', '#/case/07');
   // A press on the unavailable "Retrain" changes nothing.

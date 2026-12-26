@@ -349,6 +349,10 @@ p {
   align-self: center;
   color: var(--muted);
 }
+.result-head {
+  /* Brought into view after a solve on a phone (AC-46), with a little room below "Next case". */
+  scroll-margin-bottom: 1rem;
+}
 .result-head p {
   margin: 0 0 0.5rem;
 }
