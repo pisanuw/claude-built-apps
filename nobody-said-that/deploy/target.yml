@@ -1,0 +1,37 @@
+# Deploy control file for Nobody Said That (Netlify, static site with a Supabase schema).
+# The deploy workflow auto-discovers `*/deploy/target.yml`.
+#
+# Milestone 1 (2026-12-26): the first deploy. The home page opens on case 01: the tiny word-counting AI's false
+# sentence, the four true lines as toggle buttons, "Retrain", "Start over", the five messages and the result with
+# "Next case"; cases 01, 07 and 13; the light and dark switch. No sign-in yet (milestone 5), and the page makes no
+# call to the database. `supabase: true` makes the Deploy workflow apply supabase/migrations/0001_init.sql, which
+# holds the app's whole schema (people, solves, touch_person, record_solve, admin_users; SPEC section 5) and
+# creates, alters and grants only in app_nobody_said_that (standing authorization 3, the first deploy), expose the
+# schema through PostgREST and run check-schema; check-schema is expected to warn, not fail, about the security
+# advisor's security-definer findings for touch_person() and admin_users(). `env` holds the build's public client
+# values from platform/supabase.json (public by design; the anon key reaches nothing in this schema); the
+# service-role key never appears here. No serverless functions, no model calls.
+# package-lock.json is force-added (the root .gitignore excludes lockfiles) because `npm ci` needs it.
+#
+# Code-only pushes do not trigger a deploy: the workflow watches this file, so a milestone's release edits it.
+
+provider: netlify
+projectName: nobody-said-that
+directory: nobody-said-that
+build: npm ci && npm run build
+publish: dist
+
+supabase: true
+env:
+  VITE_SUPABASE_URL: https://auth.hintwise.org
+  VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE
+
+envPassthrough: []
+
+netlify:
+  # No serverless functions: the whole game runs in the browser.
+  functionsDir: ''
+  siteName: nobody-said-that
+  # Primary domain; the runner swaps in APP_DOMAIN (hintwise.org) and creates the Cloudflare CNAME (DNS only).
+  customDomain: nobody-said-that.pisan.me
+  accountSlug: yusuf-pisan
