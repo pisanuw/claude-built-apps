@@ -232,10 +232,27 @@ test.describe('AC-47 a route opened after the first opens at the top', () => {
       await page.goForward();
       await atTop('Case 13');
     }
+    // From another history state: 13 to 01 by "Next case", then Back twice and Forward twice, each from a scroll.
+    for (const n of SOLVE['13']) await line(page, n).click();
+    await retrain(page).click();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await main(page).getByRole('link', { name: 'Next case', exact: true }).click();
+    await atTop('Case 1');
+    for (const [go, label] of [
+      ['back', 'Case 13'],
+      ['back', 'Case 7'],
+      ['forward', 'Case 13'],
+      ['forward', 'Case 1'],
+    ] as const) {
+      await page.evaluate(() => window.scrollTo(0, 400));
+      if (go === 'back') await page.goBack();
+      else await page.goForward();
+      await atTop(label);
+    }
     // A reload opens at the top too.
     await page.evaluate(() => window.scrollTo(0, 300));
     await page.reload();
-    await expect(main(page).locator('.case-label')).toHaveText('Case 13');
+    await expect(main(page).locator('.case-label')).toHaveText('Case 1');
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 
@@ -262,13 +279,29 @@ test.describe('AC-47 a route opened after the first opens at the top', () => {
   });
 });
 
-test('R2.1-4: the accessibility tree gives the sentence as text, then its word buttons', async ({ page }) => {
+test('R2.1-4 and CR-2: reading the AI\'s section gives its current sentence once as one text, in three states', async ({ page }) => {
   await page.goto('/');
-  const snap = await main(page).locator('section.ai').ariaSnapshot();
-  const textAt = snap.indexOf('Penguins are birds that fly at night.');
-  expect(textAt).toBeGreaterThanOrEqual(0);
-  expect(snap.indexOf('button "Why \\"birds\\"?"')).toBeGreaterThan(textAt);
-  // The copy is not seen.
-  const box = await main(page).getByTestId('sentence-text').boundingBox();
+  const ai = main(page).locator('section.ai');
+  const count = (snap: string, text: string) => snap.split(text).length - 1;
+  const check = async (said: string, absent: RegExp | null) => {
+    const snap = await ai.ariaSnapshot();
+    expect(count(snap, said), snap).toBe(1);
+    // The sentence as text comes before the word buttons, which keep AC-14's names.
+    expect(snap.indexOf(said)).toBeLessThan(snap.indexOf('button "Why'));
+    if (absent) expect(snap).not.toMatch(absent);
+  };
+  // The first screen.
+  await check('Penguins are birds that fly at night.', null);
+  // After a retrain.
+  await line(page, 2).click();
+  await retrain(page).click();
+  await expect(sentence(page)).toHaveText('Penguins are birds that swim.');
+  await check('Penguins are birds that swim.', null);
+  // After "Start over": nothing of the retrain is left.
+  await main(page).getByRole('button', { name: 'Start over', exact: true }).click();
+  await expect(sentence(page)).toHaveText('Penguins are birds that fly at night.');
+  await check('Penguins are birds that fly at night.', /swim|Fixed|Tries/);
+  // The region takes no visible space.
+  const box = await main(page).getByTestId('announce').boundingBox();
   expect(box!.width * box!.height).toBeLessThanOrEqual(1);
 });

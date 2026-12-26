@@ -285,7 +285,8 @@ describe('AC-17 "What if it remembered more?"', () => {
 describe('AC-18 and R1.1-4 the polite region, and the focus after "Retrain"', () => {
   it('announces each retrain, also a second one with the same sentence and message (case 07)', () => {
     open('#/case/07');
-    expect(announce()).toBe('');
+    // From the first draw it holds the AI's sentence (CR-2 (a)); a region's first content is not announced.
+    expect(announce()).toBe('Whales are animals that breathe through gills.');
     train(2);
     const once = announce();
     expect(once).toBe('Whales are animals that breathe through gills. It still says that. Tries: 1.');
@@ -382,19 +383,22 @@ describe('R2.1-3 "Start over" is read by the polite region', () => {
   });
 });
 
-describe('R2.1-4 the sentence as text, before its word buttons', () => {
-  it('a hidden copy of the whole sentence comes first, and follows every retrain and "Start over"', () => {
-    const copy = () => q('[data-testid="sentence-text"]');
-    expect(copy().classList.contains('visually-hidden')).toBe(true);
-    expect(copy().textContent).toBe(PENGUINS.first);
-    expect(copy().compareDocumentPosition(sentence()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+describe('R2.1-4 and CR-2 the sentence as one text, before its word buttons, in every state', () => {
+  it('the polite region holds the current sentence from the first draw, after each retrain and after "Start over"', () => {
+    const region = q('[data-testid="announce"]');
+    expect(region.classList.contains('visually-hidden')).toBe(true);
+    expect(region.compareDocumentPosition(sentence()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(announce()).toBe(PENGUINS.first);
     // The visible sentence is unchanged: its text is still the sentence alone.
     expect(sentence().textContent).toBe(PENGUINS.first);
     train(2);
-    expect(copy().textContent).toBe('Penguins are birds that swim.');
+    expect(announce()).toBe('Penguins are birds that swim. Fixed. Now it says only what line 1 says. Tries: 1.');
     button('Start over').click();
+    // Nothing of the last retrain is left: no sentence or message the page no longer shows (CR-2 (b)).
+    expect(announce()).not.toMatch(/swim|Fixed|Tries/);
+    expect(announce()).toContain(PENGUINS.first);
     train(1);
-    expect(copy().textContent).toBe("I don't know anything about that.");
+    expect(announce()).toBe("I don't know anything about that. It still has to answer. Put a line back. Tries: 2.");
   });
 });
 

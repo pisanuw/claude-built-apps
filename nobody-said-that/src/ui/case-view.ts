@@ -36,15 +36,18 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
 
   const heading = el('h1', { id: 'case-heading', tabindex: '-1' }, CASE_TEXT.heading);
   const sentence = el('p', { class: 'sentence', 'data-testid': 'sentence' });
-  // The whole sentence as text, read before its word buttons, whose names replace the words (R2.1-4).
-  const sentenceText = el('p', { class: 'visually-hidden', 'data-testid': 'sentence-text' });
   const hint = el('p', { class: 'hint', 'data-testid': 'hint' }, WORD_TEXT.hint);
   const panel = el('div', { class: 'panel', id: `${id}-panel`, role: 'region', 'aria-label': WORD_TEXT.panelLabel, tabindex: '-1', hidden: true });
   const message = el('p', { class: 'message', 'data-testid': 'message' });
-  // The polite region is read after each "Retrain": the sentence, the message and the tries, which change on every
-  // press, so a retrain with the same outcome is read again (R1.1-4, D-27). The visible sentence is outside it,
-  // since its words are buttons whose names ("Why "fly"?") would be read in place of the words.
-  const announce = el('div', { class: 'visually-hidden', 'aria-live': 'polite', 'aria-atomic': 'true', 'data-testid': 'announce' });
+  // The polite region holds the AI's current sentence as one text from the first draw, just before the visible
+  // sentence, whose words are buttons named "Why "fly"?" (R2.1-4, CR-2 (a)). After each "Retrain" it holds the
+  // sentence, the message and the tries, which change on every press, so a retrain with the same outcome is read
+  // again (R1.1-4, D-27); after "Start over", the first sentence again (R2.1-3, CR-2 (b)).
+  const announce = el(
+    'div',
+    { class: 'visually-hidden', 'aria-live': 'polite', 'aria-atomic': 'true', 'data-testid': 'announce' },
+    firstTrace.completion.text,
+  );
   const lineButtons = c.lines.map((text, i) =>
     el(
       'button',
@@ -98,7 +101,6 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
   const drawSentence = () => {
     closePanel(false);
     const { completion, steps } = current;
-    sentenceText.textContent = completion.text;
     if (completion.ending === 'unknown') {
       // S3-7 (b): the AI counted nothing, so its words are plain text and there is nothing to press.
       sentence.replaceChildren(completion.text);
@@ -131,12 +133,11 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
     'section',
     { class: 'ai', 'aria-label': 'What the AI said' },
     el('p', { class: 'prompt' }, `${CASE_TEXT.startWords} `, el('strong', { class: 'start', 'data-testid': 'start' }, c.start), `, ${CASE_TEXT.itSaid}`),
-    sentenceText,
+    announce,
     sentence,
     hint,
     panel,
     message,
-    announce,
   );
   // Escape closes the panel wherever the focus is in this part of the page, and gives the focus back to the word.
   sectionAi.addEventListener('keydown', (e) => {
