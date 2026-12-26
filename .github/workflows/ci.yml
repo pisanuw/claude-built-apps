@@ -2411,6 +2411,44 @@ jobs:
       - name: Playwright walkthrough
         run: npm run e2e
 
+  nobody-said-that:
+    name: nobody-said-that
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: nobody-said-that
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: nobody-said-that/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # The unit tests, the page under jsdom, and migration 0001's Postgres tests in PGlite (test/schema.test.ts).
+      - name: Test with coverage
+        run: npm run coverage
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Playwright's Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright walkthrough
+        run: npm run e2e
+
   platform:
     name: platform
     runs-on: ubuntu-latest

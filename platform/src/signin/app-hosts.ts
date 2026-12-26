@@ -42,6 +42,7 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'modulo-bias-microscope',
   'mult-streak',
   'net-units',
+  'nobody-said-that',
   'outguess-me',
   'pathfinding-playground',
   'pluck-lab',

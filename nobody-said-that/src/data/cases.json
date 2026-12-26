@@ -1,0 +1,49 @@
+{
+  "chapters": [
+    { "number": 1, "title": "One bad vote" },
+    { "number": 2, "title": "Outvoted" },
+    { "number": 3, "title": "One lie hides another" },
+    { "number": 4, "title": "Big notebooks" }
+  ],
+  "cases": [
+    {
+      "id": "01",
+      "chapter": 1,
+      "start": "Penguins are",
+      "lines": [
+        "Penguins are birds that swim.",
+        "Owls are birds that fly at night.",
+        "Swifts are birds that fly for months.",
+        "Penguins lay eggs."
+      ],
+      "best": 1,
+      "why": "Penguins cannot fly."
+    },
+    {
+      "id": "07",
+      "chapter": 2,
+      "start": "Whales are",
+      "lines": [
+        "Whales are animals that breathe air.",
+        "Sharks are animals that breathe through gills.",
+        "Trout are animals that breathe through gills.",
+        "Tuna are animals that breathe through gills."
+      ],
+      "best": 2,
+      "why": "Whales have lungs, not gills: they come up to breathe air."
+    },
+    {
+      "id": "13",
+      "chapter": 3,
+      "start": "The Moon",
+      "lines": [
+        "The Sun is a star that gives us light.",
+        "The Moon is a rock that orbits the Earth.",
+        "The Earth is a planet that orbits the Sun.",
+        "Mars is a planet that orbits the Sun."
+      ],
+      "best": 2,
+      "why": "The Moon is not a planet, and it orbits the Earth."
+    }
+  ]
+}
