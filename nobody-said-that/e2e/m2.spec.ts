@@ -30,9 +30,9 @@ async function focusRing(page: Page) {
 }
 
 /** Presses Tab until `target` has the focus, checking at every stop that the focus is visible. */
-async function tabTo(page: Page, target: Locator, max = 40) {
+async function tabTo(page: Page, target: Locator, back = false, max = 40) {
   for (let i = 0; i < max; i++) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(back ? 'Shift+Tab' : 'Tab');
     const ring = await focusRing(page);
     expect(ring.ring, `focus ring on ${ring.tag}`).toBe(true);
     if (await target.evaluate((el) => el === document.activeElement)) return;
@@ -105,7 +105,7 @@ test('AC-18: a case solved with the keyboard only, focus always visible, Escape 
   await expect(region).toHaveText('Penguins are birds that swim. Fixed. Now it says only what line 1 says. Tries: 1.');
   // The panel of the new sentence, by keyboard: Shift+Tab back to "swim", open, Escape.
   const swim = word(page, 'Why "swim"?');
-  await swim.focus();
+  await tabTo(page, swim, true);
   await page.keyboard.press('Enter');
   await expect(panel(page).getByTestId('candidates').locator('li')).toHaveText(['swim 1 time (chosen)', 'fly 1 time']);
   await expect(panel(page).getByTestId('panel-note')).toHaveText('A tie: the line higher up wins.');
@@ -144,6 +144,35 @@ test.describe('AC-46 on a phone with touch, the solved result comes into view', 
   }
 });
 
+// R2.1-2: other common phones, also with the page scrolled a little before the tap. The whole head of the result,
+// "Why it was false" and "Next case" included, ends in view.
+for (const vp of [
+  { width: 390, height: 844, scrolled: 0 },
+  { width: 390, height: 844, scrolled: 60 },
+  { width: 412, height: 915, scrolled: 0 },
+  { width: 375, height: 812, scrolled: 40 },
+  { width: 360, height: 640, scrolled: 0 },
+]) {
+  test.describe(`R2.1-2 at ${vp.width} by ${vp.height}, scrolled ${vp.scrolled} px first`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true });
+
+    test('cases 01, 07 and 13: after a solving tap, the result line, "Why it was false" and "Next case" are in view', async ({ page }) => {
+      for (const [id, lines] of Object.entries(SOLVE)) {
+        await page.goto(`/#/case/${id}`);
+        await expect(sentence(page)).toBeVisible();
+        for (const n of lines) await line(page, n).tap();
+        await page.evaluate((y) => window.scrollTo(0, y), vp.scrolled);
+        await retrain(page).tap();
+        await expect(resultLine(page)).toBeVisible();
+        await inViewport(page, resultLine(page));
+        await inViewport(page, main(page).locator('.result-head .why'));
+        await inViewport(page, main(page).getByRole('link', { name: 'Next case', exact: true }));
+        await expect(retrain(page)).toBeFocused();
+      }
+    });
+  });
+}
+
 test('AC-46 at 1280 by 800: the result is already in view, and the page does not scroll', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   for (const [id, lines] of Object.entries(SOLVE)) {
@@ -178,6 +207,38 @@ test.describe('AC-47 a route opened after the first opens at the top', () => {
     await expect(main(page).locator('.case-label')).toHaveText('Case 13');
   });
 
+  test('R2.1-1: Back and Forward also open at the top, focus on the heading', async ({ page }) => {
+    await page.goto('/#/case/07');
+    for (const n of SOLVE['07']) await line(page, n).click();
+    await retrain(page).click();
+    await expect(resultLine(page)).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await main(page).getByRole('link', { name: 'Next case', exact: true }).click();
+    await expect(main(page).locator('.case-label')).toHaveText('Case 13');
+    await expect(main(page).getByRole('heading', { level: 1 })).toBeFocused();
+    const atTop = async (label: string) => {
+      await expect(main(page).locator('.case-label')).toHaveText(label);
+      await expect(main(page).getByRole('heading', { level: 1 })).toBeFocused();
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await inViewport(page, page.locator('header.top-bar'));
+      await inViewport(page, main(page).locator('.case-label'));
+    };
+    for (const y of [500, 2000]) {
+      await page.evaluate((to) => window.scrollTo(0, to), y);
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+      await page.goBack();
+      await atTop('Case 7');
+      await page.evaluate((to) => window.scrollTo(0, to), y - 200);
+      await page.goForward();
+      await atTop('Case 13');
+    }
+    // A reload opens at the top too.
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await page.reload();
+    await expect(main(page).locator('.case-label')).toHaveText('Case 13');
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
   test('the same for every route opened after the first: case 13 to "Next case", then a route that does not exist', async ({ page }) => {
     await page.goto('/#/case/13');
     for (const n of SOLVE['13']) await line(page, n).click();
@@ -199,4 +260,15 @@ test.describe('AC-47 a route opened after the first opens at the top', () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await inViewport(page, page.locator('header.top-bar'));
   });
+});
+
+test('R2.1-4: the accessibility tree gives the sentence as text, then its word buttons', async ({ page }) => {
+  await page.goto('/');
+  const snap = await main(page).locator('section.ai').ariaSnapshot();
+  const textAt = snap.indexOf('Penguins are birds that fly at night.');
+  expect(textAt).toBeGreaterThanOrEqual(0);
+  expect(snap.indexOf('button "Why \\"birds\\"?"')).toBeGreaterThan(textAt);
+  // The copy is not seen.
+  const box = await main(page).getByTestId('sentence-text').boundingBox();
+  expect(box!.width * box!.height).toBeLessThanOrEqual(1);
 });
