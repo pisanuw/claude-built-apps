@@ -1,0 +1,370 @@
+/* Two Losing Games. Colours are tokens: light on :root, dark twice with the same values (the switch, and the device
+   setting before or without scripts), both for screens only, so print uses the light set (platform/src/theme/README.md).
+   test/theme.test.ts checks the contrast of each pair in both themes. */
+
+:root {
+  color-scheme: light;
+  --bg: #f7f7fb;
+  --surface: #ffffff;
+  --text: #1b1b2f;
+  --muted: #4a4a63;
+  --accent: #3730a3;
+  --on-accent: #ffffff;
+  --accent-soft: #e8e7fb;
+  --field-border: #6b6b85;
+  --focus: #3730a3;
+  --border: #d9d9e6;
+  --grid: #d9d9e6;
+  --line-a: #b45309;
+  --line-b: #0f766e;
+  --line-current: #3730a3;
+  --line-previous: #be185d;
+  --climb: #15803d;
+  --sink: #b91c1c;
+  --dial-bad: #b91c1c;
+  --dial-good: #15803d;
+  --on-dial: #ffffff;
+}
+
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #10121c;
+    --surface: #181b29;
+    --text: #e8e8f0;
+    --muted: #a9abc0;
+    --accent: #a5b4fc;
+    --on-accent: #10121c;
+    --accent-soft: #262a45;
+    --field-border: #8a8ca3;
+    --focus: #a5b4fc;
+    --border: #33364a;
+    --grid: #33364a;
+    --line-a: #fbbf24;
+    --line-b: #2dd4bf;
+    --line-current: #a5b4fc;
+    --line-previous: #f472b6;
+    --climb: #4ade80;
+    --sink: #f87171;
+    --dial-bad: #f87171;
+    --dial-good: #4ade80;
+    --on-dial: #10121c;
+  }
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #10121c;
+    --surface: #181b29;
+    --text: #e8e8f0;
+    --muted: #a9abc0;
+    --accent: #a5b4fc;
+    --on-accent: #10121c;
+    --accent-soft: #262a45;
+    --field-border: #8a8ca3;
+    --focus: #a5b4fc;
+    --border: #33364a;
+    --grid: #33364a;
+    --line-a: #fbbf24;
+    --line-b: #2dd4bf;
+    --line-current: #a5b4fc;
+    --line-previous: #f472b6;
+    --climb: #4ade80;
+    --sink: #f87171;
+    --dial-bad: #f87171;
+    --dial-good: #4ade80;
+    --on-dial: #10121c;
+  }
+}
+
+@media print {
+  hw-theme-toggle { display: none !important; }
+  .chart-tools, .keys, .pattern-row button { display: none; }
+}
+
+body {
+  margin: 0;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+main {
+  display: block;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
+  box-sizing: border-box;
+}
+
+h2 {
+  font-size: 1.25rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+p {
+  margin: 0 0 0.5rem;
+}
+
+/* Buttons and fields in the game only: the header's switch keeps its own look. */
+main button {
+  font: inherit;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.4rem 1rem;
+  border-radius: 0.5rem;
+  border: 2px solid var(--accent);
+  cursor: pointer;
+}
+main button.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+main button.secondary,
+main button.key {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+}
+main button:focus-visible,
+main input:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.intro .goal {
+  font-size: 1.125rem;
+  font-weight: 600;
+  margin: 0.25rem 0 0.25rem;
+}
+.intro .no-money {
+  color: var(--muted);
+  margin-bottom: 0.75rem;
+}
+
+.games {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+.game button {
+  width: 100%;
+}
+.game-note {
+  font-size: 0.875rem;
+  color: var(--muted);
+  margin: 0.25rem 0 0;
+}
+
+.outcome {
+  margin-top: 0.75rem;
+}
+.result p {
+  margin: 0;
+}
+.result-head {
+  font-size: 1.25rem;
+}
+.result-pattern {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.verdict.climbs {
+  color: var(--climb);
+}
+.verdict.sinks {
+  color: var(--sink);
+}
+.label {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.result-luck {
+  font-style: italic;
+}
+
+.nudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-top: 0.5rem;
+  padding: 0.25rem 0.75rem;
+  background: var(--accent-soft);
+  border-radius: 0.5rem;
+}
+.nudge[hidden] {
+  display: none;
+}
+.nudge p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.chart {
+  margin: 0.5rem 0 0;
+  max-width: 560px;
+}
+.chart[hidden] {
+  display: none;
+}
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+.chart .grid-line {
+  stroke: var(--grid);
+  stroke-width: 1;
+}
+.chart .grid-start {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.chart .tick,
+.chart .axis-label {
+  fill: var(--muted);
+  font-size: 13px;
+}
+.line {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: butt;
+}
+.line-a {
+  stroke: var(--line-a);
+}
+.line-b {
+  stroke: var(--line-b);
+}
+.line-current {
+  stroke: var(--line-current);
+}
+.line-previous {
+  stroke: var(--line-previous);
+}
+.legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  font-size: 0.875rem;
+}
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+.chart-tools {
+  margin-top: 0.4rem;
+}
+.chart-table {
+  border-collapse: collapse;
+  margin-top: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.chart-table caption {
+  text-align: left;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.chart-table th,
+.chart-table td {
+  border: 1px solid var(--border);
+  padding: 0.25rem 0.5rem;
+  text-align: right;
+}
+
+.box .rules,
+.box .help {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.pattern-form label {
+  display: block;
+  font-weight: 600;
+}
+.pattern-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.pattern-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  font: inherit;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  letter-spacing: 0.05em;
+  padding: 0.4rem 0.6rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 2px solid var(--field-border);
+  border-radius: 0.5rem;
+}
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.message {
+  min-height: 1.5rem;
+  margin-top: 0.25rem;
+  color: var(--sink);
+  font-weight: 600;
+}
+
+.reveal[hidden] {
+  display: none;
+}
+.dial-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin: 0.5rem 0 0.75rem;
+}
+.dial-row > div {
+  flex: 1 1 14rem;
+}
+.dial-key {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.dial-bad path {
+  fill: var(--dial-bad);
+}
+.dial-good path {
+  fill: var(--dial-good);
+}
+.dial-part path {
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.dial-digit {
+  fill: var(--on-dial);
+  font-size: 18px;
+  font-weight: 700;
+}
+.dial-pointer {
+  stroke: var(--on-dial);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.dial-hub {
+  fill: var(--on-dial);
+}
+.casino {
+  font-weight: 600;
+}
