@@ -8,7 +8,7 @@ import { B_ALONE_BAD_SHARE, exact, exactForPattern, expectedChips, patternStrate
 import { checkPattern, isMixed, MESSAGES, normalize, onlyGame } from '../src/core/pattern';
 import { seeded } from '../src/core/random';
 import { coinFor, mod3, P_A, P_B_BAD, P_B_GOOD, toss, winProbability } from '../src/core/rules';
-import { finalAverage, simulate } from '../src/core/run';
+import { finalAverage, SEEING, simulate, simulateSeeing, SINGLES } from '../src/core/run';
 import { formatDrift, formatPercent, formatWhole, luckHides, verdictOf } from '../src/core/verdict';
 
 /** Section 3's reference table: drift per 1,000, expected chips after 1,000 turns, B's bad-coin share in per cent. */
@@ -221,6 +221,12 @@ describe('the chart arithmetic (AC-10)', () => {
     expect(roles({ current: line('ABB', 157), previous: line('ABB', 157) })).toEqual(['current:ABB']);
   });
 
+  it('draws the player who sees the dial last, while it is on, and alone with no run (AC-14, S2-5)', () => {
+    const roles = (r: Parameters<typeof chartLines>[0]) => chartLines(r).map((l) => `${l.role}:${l.pattern}`);
+    expect(roles({ A: line('A', 90), current: line('ABB', 157), seeing: line('seeing', 414) })).toEqual(['A:A', 'current:ABB', 'seeing:seeing']);
+    expect(roles({ seeing: line('seeing', 414) })).toEqual(['seeing:seeing']);
+  });
+
   it('the range runs from 10 below the lowest point (or 100) to 10 above the highest (or 100)', () => {
     expect(verticalRange([[100, 95, 90]])).toEqual({ low: 80, high: 110 });
     expect(verticalRange([[100, 130, 157], [100, 92]])).toEqual({ low: 82, high: 167 });
@@ -234,5 +240,45 @@ describe('the chart arithmetic (AC-10)', () => {
     expect(ticks(99, 101)).toEqual([99, 100, 101]);
     expect([...TABLE_TURNS]).toEqual([0, 250, 500, 750, 1000]);
     expect(tableValue([100, 99.25], 1)).toBe('99.3');
+  });
+});
+
+describe('milestone 3: the single players and the player who sees the dial (AC-14, AC-18)', () => {
+  it('a run keeps its first five players whole, from the same draws as the average', () => {
+    const five = simulate('ABB', 3, { players: SINGLES, turns: 200 });
+    expect(five.singles).toHaveLength(5);
+    for (const one of five.singles) {
+      expect(one).toHaveLength(201);
+      expect(one[0]).toBe(100);
+      // Each turn moves one chip.
+      for (let t = 1; t <= 200; t++) expect(Math.abs(one[t] - one[t - 1])).toBe(1);
+    }
+    // With five players the average is exactly their mean, turn by turn.
+    for (let t = 0; t <= 200; t++) expect(five.average[t]).toBeCloseTo(five.singles.reduce((s, one) => s + one[t], 0) / 5, 10);
+    // A bigger run starts with the same five players: the draws are taken player by player.
+    expect(simulate('ABB', 3, { players: 50, turns: 200 }).singles).toEqual(five.singles);
+    // Fewer than five players keep them all.
+    expect(simulate('ABB', 3, { players: 2, turns: 10 }).singles).toHaveLength(2);
+  });
+
+  it('the full run of ABB with seed 1 keeps five players of 1,001 points, spread wider than the average', () => {
+    const r = simulate('ABB', 1);
+    expect(r.singles.map((one) => one.length)).toEqual([1001, 1001, 1001, 1001, 1001]);
+    const spread = Math.max(...r.singles.map((one) => one[1000])) - Math.min(...r.singles.map((one) => one[1000]));
+    expect(spread).toBeGreaterThan(20);
+    expect(simulate('ABB', 1)).toEqual(r);
+  });
+
+  it('the player who sees the dial: A on a multiple of 3, B otherwise; its average after 1,000 turns is above 350 and near the exact 414.7', () => {
+    const r = simulateSeeing(1);
+    expect(r.pattern).toBe(SEEING);
+    expect(r.seed).toBe(1);
+    expect(finalAverage(r)).toBeGreaterThan(350);
+    expect(Math.abs(finalAverage(r) - expectedChips(SEEING_PLAYER))).toBeLessThan(5);
+    expect(simulateSeeing(1)).toEqual(r);
+    // The rule: B's good coin on 1 and 2, A's coin on a multiple of 3, never B's bad coin.
+    expect([0, 1, 2].map((rem) => SEEING_PLAYER.choose(0, rem as 0 | 1 | 2))).toEqual(['A', 'B', 'B']);
+    // A fake coin that always wins: one chip a turn.
+    expect(finalAverage(simulateSeeing(1, { players: 3, turns: 30, random: () => 0 }))).toBe(130);
   });
 });

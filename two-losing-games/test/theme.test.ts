@@ -95,6 +95,8 @@ describe('AC-40 the light and dark mode switch', () => {
           ['--line-b', '--surface', 3],
           ['--line-current', '--surface', 3],
           ['--line-previous', '--surface', 3],
+          ['--line-seeing', '--surface', 3],
+          ['--line-single', '--surface', 3],
           ['--muted', '--surface', 4.5],
           ['--on-dial', '--dial-bad', 4.5],
           ['--on-dial', '--dial-good', 4.5],

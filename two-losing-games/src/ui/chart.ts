@@ -3,7 +3,7 @@
  * legend, and a table of the same lines at turns 0, 250, 500, 750 and 1,000, shown on request. Colours are CSS custom
  * properties, so the chart follows the theme without being drawn again (AC-40).
  */
-import { chartLines, TABLE_TURNS, tableValue, ticks, verticalRange, type ChartLine, type LineRole, type LineSource } from '../core/chart';
+import { chartLines, TABLE_TURNS, tableValue, ticks, verticalRange, type ChartLine, type ChartRuns, type LineRole } from '../core/chart';
 import { el, svg } from './dom';
 
 export const W = 420;
@@ -15,7 +15,13 @@ export const LINE_STYLE: Record<LineRole, { cls: string; dash: string | null; wi
   B: { cls: 'line-b', dash: '2 4', width: 2.5 },
   previous: { cls: 'line-previous', dash: '12 4 3 4', width: 2.5 },
   current: { cls: 'line-current', dash: null, width: 3.5 },
+  seeing: { cls: 'line-seeing', dash: '1 3 7 3', width: 3 },
 };
+
+/** A line's short name, for the table's header and the chart's name. */
+export function lineName(line: ChartLine): string {
+  return line.role === 'seeing' ? 'Sees the dial' : line.pattern;
+}
 
 /** The legend's words for a line. */
 export function lineLabel(line: ChartLine): string {
@@ -26,6 +32,8 @@ export function lineLabel(line: ChartLine): string {
       return 'B: game B alone';
     case 'current':
       return `${line.pattern}: this run`;
+    case 'seeing':
+      return 'Sees the dial: A on a multiple of 3, B otherwise';
     default:
       return `${line.pattern}: the run before`;
   }
@@ -33,8 +41,10 @@ export function lineLabel(line: ChartLine): string {
 
 export interface Chart {
   root: HTMLElement;
-  /** Draws the lines; the table keeps its open or closed state. */
-  draw(runs: { A?: LineSource; B?: LineSource; current?: LineSource; previous?: LineSource }): ChartLine[];
+  /** The row of buttons under the chart, where the page adds its own. */
+  tools: HTMLElement;
+  /** Draws the lines, and the single players' thin lines when given (AC-18); the table keeps its open or closed state. */
+  draw(runs: ChartRuns, singles?: number[][]): ChartLine[];
 }
 
 export function createChart(): Chart {
@@ -52,11 +62,13 @@ export function createChart(): Chart {
     toggle.setAttribute('aria-expanded', String(open));
     toggle.textContent = open ? 'Hide the numbers' : 'Show the numbers';
   });
-  const root = el('figure', { class: 'chart' }, plot, legend, el('div', { class: 'chart-tools' }, toggle), tableWrap);
+  const tools = el('div', { class: 'chart-tools' }, toggle);
+  const root = el('figure', { class: 'chart' }, plot, legend, tools, tableWrap);
 
-  const draw: Chart['draw'] = (runs) => {
+  const draw: Chart['draw'] = (runs, singles = []) => {
     const lines = chartLines(runs);
-    const { low, high } = verticalRange(lines.map((l) => l.average));
+    // The thin lines widen the range to hold them (AC-18).
+    const { low, high } = verticalRange([...lines.map((l) => l.average), ...singles]);
     const turns = Math.max(...lines.map((l) => l.average.length - 1));
     const x = (t: number) => M.left + ((W - M.left - M.right) * t) / turns;
     const y = (v: number) => M.top + ((H - M.top - M.bottom) * (high - v)) / (high - low);
@@ -78,6 +90,14 @@ export function createChart(): Chart {
     grid.append(svg('text', { x: 12, y: midY, 'text-anchor': 'middle', transform: `rotate(-90 12 ${midY})`, class: 'axis-label' }, 'Chips'));
     plot.append(grid);
 
+    // The single players first, under the average lines: thin, plain, unlabelled (AC-18's sentence names them).
+    for (const one of singles) {
+      const pts: string[] = [];
+      for (let t = 0; t <= turns; t += 4) pts.push(`${x(t).toFixed(1)},${y(one[t]).toFixed(1)}`);
+      if (turns % 4 !== 0) pts.push(`${x(turns).toFixed(1)},${y(one[turns]).toFixed(1)}`);
+      plot.append(svg('polyline', { points: pts.join(' '), class: 'line line-single', 'stroke-width': 1, fill: 'none', 'data-role': 'single' }));
+    }
+
     for (const line of lines) {
       const pts: string[] = [];
       for (let t = 0; t <= turns; t += 4) pts.push(`${x(t).toFixed(1)},${y(line.average[t]).toFixed(1)}`);
@@ -96,7 +116,10 @@ export function createChart(): Chart {
       );
     }
     const end = (l: ChartLine) => l.average[l.average.length - 1].toFixed(1);
-    plot.setAttribute('aria-label', `Average chips over ${turns.toLocaleString('en-US')} turns, all starting at 100: ${lines.map((l) => `${l.pattern} ends at ${end(l)}`).join('; ')}.`);
+    plot.setAttribute(
+      'aria-label',
+      `Average chips over ${turns.toLocaleString('en-US')} turns, all starting at 100: ${lines.map((l) => `${lineName(l)} ends at ${end(l)}`).join('; ')}.${singles.length > 0 ? ` With ${singles.length} single players.` : ''}`,
+    );
 
     legend.replaceChildren(
       ...lines.map((l) => {
@@ -112,7 +135,7 @@ export function createChart(): Chart {
 
     table.replaceChildren(
       el('caption', {}, 'Average chips of each line at five turns'),
-      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Turn'), ...lines.map((l) => el('th', { scope: 'col' }, l.pattern)))),
+      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Turn'), ...lines.map((l) => el('th', { scope: 'col' }, lineName(l))))),
       el(
         'tbody',
         {},
@@ -124,5 +147,5 @@ export function createChart(): Chart {
     return lines;
   };
 
-  return { root, draw };
+  return { root, tools, draw };
 }

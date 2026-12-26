@@ -139,7 +139,7 @@ describe('AC-6 and AC-9 the result of a run', () => {
       yieldToPaint: () => Promise.resolve(),
       simulate: (pattern, seed) => {
         calls++;
-        return { pattern, seed, players: 1, turns: 4, average: [100, 99, 98, 97, 96] };
+        return { pattern, seed, players: 1, turns: 4, average: [100, 99, 98, 97, 96], singles: [] };
       },
     });
     await small.run('A');

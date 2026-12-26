@@ -5,7 +5,7 @@
 import { START_CHIPS } from './rules';
 
 /** The four kinds of pattern line, each with its own colour, dash and label. */
-export type LineRole = 'A' | 'B' | 'current' | 'previous';
+export type LineRole = 'A' | 'B' | 'current' | 'previous' | 'seeing';
 
 export interface LineSource {
   pattern: string;
@@ -16,18 +16,28 @@ export interface ChartLine extends LineSource {
   role: LineRole;
 }
 
+export interface ChartRuns {
+  A?: LineSource;
+  B?: LineSource;
+  current?: LineSource;
+  previous?: LineSource;
+  /** The player who sees the dial (AC-14), while it is switched on. */
+  seeing?: LineSource;
+}
+
 /**
  * The lines to draw: game A's run and game B's run when they have been run, the current pattern and the pattern run
- * before it, each pattern once (so at most four). A current or previous pattern that is A or B is drawn as that game's
- * line.
+ * before it, each pattern once (so at most four), and last the player who sees the dial while it is on. A current or
+ * previous pattern that is A or B is drawn as that game's line.
  */
-export function chartLines(runs: { A?: LineSource; B?: LineSource; current?: LineSource; previous?: LineSource }): ChartLine[] {
+export function chartLines(runs: ChartRuns): ChartLine[] {
   const lines: ChartLine[] = [];
   if (runs.A) lines.push({ ...runs.A, role: 'A' });
   if (runs.B) lines.push({ ...runs.B, role: 'B' });
   const taken = (p: string) => lines.some((l) => l.pattern === p);
   if (runs.previous && !taken(runs.previous.pattern) && runs.previous.pattern !== runs.current?.pattern) lines.push({ ...runs.previous, role: 'previous' });
   if (runs.current && !taken(runs.current.pattern)) lines.push({ ...runs.current, role: 'current' });
+  if (runs.seeing) lines.push({ ...runs.seeing, role: 'seeing' });
   return lines;
 }
 

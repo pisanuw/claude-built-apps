@@ -11,11 +11,11 @@
  */
 import { exactForPattern } from '../core/drift';
 import { solvedBy } from '../core/goals';
-import { addPattern, FULL_MESSAGE, removeForm, type AddResult } from '../core/list';
+import { addPattern, FULL_MESSAGE, MAX_LIST, removeForm, type AddResult } from '../core/list';
 import { checkPattern, isMixed, onlyGame } from '../core/pattern';
 import { BAD_LINK, parseRoute, patternHash } from '../core/route';
-import { DEFAULT_SEED } from '../core/rules';
-import { finalAverage, simulate, type Run } from '../core/run';
+import { DEFAULT_SEED, type RandomSource } from '../core/rules';
+import { finalAverage, simulate, simulateSeeing, type Run } from '../core/run';
 import { strategyForm } from '../core/strategy';
 import { formatDrift, LUCK_SENTENCE, luckHides, verdictOf, type Verdict } from '../core/verdict';
 import { deviceListStore, LIST_KEY, NOT_KEPT_LINE } from '../lib/device-list';
@@ -50,6 +50,19 @@ export interface AppOptions {
   simulate?: (pattern: string, seed: number) => Run;
   /** Where the signed-out list is kept (AC-21); `window.localStorage` by default, which may itself throw. */
   storage?: () => Storage | null;
+  /** The step-by-step player's coin (AC-13); `Math.random` by default. */
+  random?: RandomSource;
+  /** A new seed for "New luck" (AC-17), 1 to 999999; a random one by default. */
+  newSeed?: () => number;
+}
+
+export const SINGLES_SENTENCE = "One player's luck is wider than the effect. The average shows the drift.";
+
+/** A seed from 1 to 999999 from the browser's random source. */
+export function randomSeed(): number {
+  const a = new Uint32Array(1);
+  crypto.getRandomValues(a);
+  return (a[0] % 999999) + 1;
 }
 
 export interface App {
@@ -88,6 +101,12 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   const nudge = el('div', { class: 'nudge', hidden: true }, el('p', {}, NUDGE), nudgeButton);
   const chart = createChart();
   chart.root.hidden = true;
+  // "New luck" and the single players (AC-17, AC-18), beside "Show the numbers".
+  const newLuck = el('button', { type: 'button', class: 'secondary' }, 'New luck');
+  const singlesToggle = el('button', { type: 'button', class: 'secondary', 'aria-pressed': 'false' }, 'Show 5 single players');
+  const singlesNote = el('p', { class: 'singles-note', hidden: true }, SINGLES_SENTENCE);
+  chart.tools.append(newLuck, singlesToggle);
+  chart.tools.after(singlesNote);
   const outcome = el('section', { class: 'outcome', 'aria-label': 'Result', tabindex: -1 }, result, nudge, chart.root);
 
   // ---- The pattern box ----
@@ -204,6 +223,12 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
 
   const latestOf = (pattern: string) => [...results.values()].reverse().find((r) => r.pattern === pattern);
 
+  let seeingOn = false;
+  let seeingCache: Run | null = null;
+  /** The seeing player's run, seed 1, computed once (AC-14). */
+  const seeingRun = () => (seeingCache ??= simulateSeeing(DEFAULT_SEED));
+  let singlesOn = false;
+
   const update = () => {
     const nudgeHadFocus = nudge.contains(document.activeElement);
     // This visit's runs and, from milestone 2, the kept list (AC-11).
@@ -214,9 +239,20 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     // "Run ABB" hides itself once the mix has run: give the focus to the result, which does nothing on Enter, instead of
     // letting it fall to the page (R1.1-4).
     if (nudge.hidden && nudgeHadFocus) outcome.focus({ preventScroll: true });
-    if (current) {
+    // The chart shows once there is a run, or the seeing player's line alone (S2-5).
+    if (current || seeingOn) {
       chart.root.hidden = false;
-      chart.draw({ A: latestOf('A')?.run, B: latestOf('B')?.run, current: current.run, previous: previous?.run });
+      newLuck.hidden = !current;
+      singlesToggle.hidden = !current;
+      const singles = singlesOn && current ? current.run.singles : [];
+      singlesNote.hidden = singles.length === 0;
+      chart.draw(
+        { A: latestOf('A')?.run, B: latestOf('B')?.run, current: current?.run, previous: previous?.run, seeing: seeingOn ? seeingRun() : undefined },
+        singles,
+      );
+    } else {
+      // The seeing player's line switched off with no run of this visit: no chart until a run (section 5).
+      chart.root.hidden = true;
     }
     // Climbers of this visit and of the kept list (AC-12): the reveal opens on a load whose list holds one.
     const climbers: { pattern: string; drift: number; badShare: number | null }[] = [
@@ -225,7 +261,14 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     ];
     if (climbers.length > 0) {
       if (!reveal) {
-        reveal = createReveal();
+        reveal = createReveal({
+          random: options.random,
+          onSeeing: (on) => {
+            seeingOn = on;
+            reveal!.seeingShown(on ? finalAverage(seeingRun()) : null);
+            update();
+          },
+        });
         goals.root.after(reveal.root);
       }
       const shown = current && isMixed(current.pattern) ? current : climbers.reduce((best, r) => (r.drift > best.drift ? r : best));
@@ -266,7 +309,12 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       store.save(list);
       refreshList(true);
     }
-    showResult(r, { same: added.form !== pattern ? added.form : null, full: added.outcome === 'full', notListed: added.outcome === 'skipped' });
+    showResult(r, {
+      same: added.form !== pattern ? added.form : null,
+      // An entry whose run the full list refused, reopened, still gets the full-list message, not "Press Run" (R2.3-1).
+      full: added.outcome === 'full' || (added.outcome === 'skipped' && list.length >= MAX_LIST),
+      notListed: added.outcome === 'skipped' && list.length < MAX_LIST,
+    });
     update();
     // The address follows each run (AC-16), without a new history entry, and the entry remembers that it ran this
     // strategy, which a reload, Back and Forward and a restored tab all bring back with it (D-31).
@@ -346,6 +394,25 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     if (text) input.setAttribute('aria-invalid', 'true');
     else input.removeAttribute('aria-invalid');
   };
+
+  newLuck.addEventListener('click', () => {
+    if (!current) return;
+    const seeds = options.newSeed ?? randomSeed;
+    let seed = seeds();
+    // A different seed from the one shown, so the luck is new.
+    for (let i = 0; i < 5 && seed === current.seed; i++) seed = seeds();
+    if (seed === current.seed) seed = (current.seed % 999999) + 1;
+    input.value = current.pattern;
+    setMessage('');
+    void run(current.pattern, seed);
+  });
+  singlesToggle.addEventListener('click', () => {
+    singlesOn = !singlesOn;
+    singlesToggle.setAttribute('aria-pressed', String(singlesOn));
+    update();
+    // The sentence appears under the switch: bring it into view at once, moving nothing when it already is (AC-18).
+    if (singlesOn) singlesNote.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  });
 
   playA.addEventListener('click', () => void run('A'));
   playB.addEventListener('click', () => void run('B'));

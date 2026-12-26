@@ -19,6 +19,8 @@
   --line-b: #0f766e;
   --line-current: #3730a3;
   --line-previous: #be185d;
+  --line-seeing: #7e22ce;
+  --line-single: #6b6b85;
   --climb: #15803d;
   --sink: #b91c1c;
   --dial-bad: #b91c1c;
@@ -44,6 +46,8 @@
     --line-b: #2dd4bf;
     --line-current: #a5b4fc;
     --line-previous: #f472b6;
+    --line-seeing: #d8b4fe;
+    --line-single: #8a8ca3;
     --climb: #4ade80;
     --sink: #f87171;
     --dial-bad: #f87171;
@@ -70,6 +74,8 @@
     --line-b: #2dd4bf;
     --line-current: #a5b4fc;
     --line-previous: #f472b6;
+    --line-seeing: #d8b4fe;
+    --line-single: #8a8ca3;
     --climb: #4ade80;
     --sink: #f87171;
     --dial-bad: #f87171;
@@ -80,7 +86,7 @@
 
 @media print {
   hw-theme-toggle { display: none !important; }
-  .chart-tools, .keys, .pattern-row button { display: none; }
+  .chart-tools, .keys, .pattern-row button, .step-buttons, .seeing button { display: none; }
 }
 
 body {
@@ -250,6 +256,13 @@ main input:focus-visible {
 .line-previous {
   stroke: var(--line-previous);
 }
+.line-seeing {
+  stroke: var(--line-seeing);
+}
+.line-single {
+  stroke: var(--line-single);
+  stroke-opacity: 0.75;
+}
 .legend {
   list-style: none;
   display: flex;
@@ -266,7 +279,18 @@ main input:focus-visible {
   overflow-wrap: anywhere;
 }
 .chart-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   margin-top: 0.4rem;
+}
+.chart-tools button[hidden],
+.singles-note[hidden] {
+  display: none;
+}
+.singles-note {
+  margin: 0.4rem 0 0;
+  font-weight: 600;
 }
 .table-wrap {
   max-width: 100%;
@@ -494,4 +518,49 @@ main button.tried-remove {
 #about-heading:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* Milestone 3: the step-by-step player, the player who sees the dial, New luck and the single players. */
+.dial-caption {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.step,
+.seeing {
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+.step h3,
+.seeing h3 {
+  font-size: 1.05rem;
+  margin: 0.25rem 0;
+}
+.following {
+  margin: 0.25rem 0;
+}
+.step-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+.step-status {
+  min-height: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.step-status p {
+  margin: 0.15rem 0;
+}
+.step-counts {
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin: 0.25rem 0 0;
+}
+.looks-first {
+  font-weight: 600;
+}
+.seeing-status:empty {
+  display: none;
 }

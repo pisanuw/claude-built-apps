@@ -3,8 +3,14 @@
  * by turn. The players draw from one seeded stream in turn (player 1's 1,000 tosses, then player 2's, ...), so a
  * pattern and a seed always give the same numbers.
  */
+import { patternStrategy, SEEING_PLAYER, type Strategy } from './drift';
 import { seeded } from './random';
-import { PLAYERS, START_CHIPS, TURNS, winProbability, type Game, type RandomSource } from './rules';
+import { PLAYERS, START_CHIPS, TURNS, winProbability, type RandomSource } from './rules';
+
+/** How many single players a run keeps whole, for AC-18's thin lines: the first five of the run. */
+export const SINGLES = 5;
+/** The name a run of the player who sees the dial carries in place of a pattern. */
+export const SEEING = 'seeing';
 
 export interface RunOptions {
   players?: number;
@@ -20,31 +26,41 @@ export interface Run {
   turns: number;
   /** The players' average chips after each turn, from turn 0 (100) to the last. */
   average: number[];
-}
-
-/** The win probability of each game at each remainder, read from the rules once. */
-function oddsTable(): Record<Game, [number, number, number]> {
-  const row = (g: Game): [number, number, number] => [winProbability(g, 0), winProbability(g, 1), winProbability(g, 2)];
-  return { A: row('A'), B: row('B') };
+  /** The chips of the run's first five players after each turn (AC-18), from the same draws as the average. */
+  singles: number[][];
 }
 
 export function simulate(pattern: string, seed: number, options: RunOptions = {}): Run {
   if (!/^[AB]{1,20}$/.test(pattern)) throw new Error(`not a pattern: ${pattern}`);
+  return simulateStrategy(patternStrategy(pattern), pattern, seed, options);
+}
+
+/** A run of the player who sees the dial (AC-14): A on a multiple of 3, B otherwise. */
+export function simulateSeeing(seed: number, options: RunOptions = {}): Run {
+  return simulateStrategy(SEEING_PLAYER, SEEING, seed, options);
+}
+
+/**
+ * A run of any strategy. The odds of each place and remainder are read from the rules once, into a table, so the loop
+ * cannot disagree with `winProbability` (AC-4).
+ */
+export function simulateStrategy(strategy: Strategy, name: string, seed: number, options: RunOptions = {}): Run {
   const players = options.players ?? PLAYERS;
   const turns = options.turns ?? TURNS;
   const random = options.random ?? seeded(seed);
-  const odds = oddsTable();
-  const games = [...pattern].map((g) => odds[g as Game]);
-  const len = games.length;
+  const len = strategy.period;
+  const odds = Array.from({ length: len }, (_, place) => ([0, 1, 2] as const).map((r) => winProbability(strategy.choose(place, r), r)));
   const sums = new Float64Array(turns + 1);
+  const singles: number[][] = [];
   const r0 = START_CHIPS % 3;
   for (let p = 0; p < players; p++) {
     let chips = START_CHIPS;
     let r = r0;
     let place = 0;
+    const keep = p < SINGLES ? [chips] : null;
     sums[0] += chips;
     for (let t = 1; t <= turns; t++) {
-      if (random() < games[place][r]) {
+      if (random() < odds[place][r]) {
         chips++;
         r = r === 2 ? 0 : r + 1;
       } else {
@@ -52,11 +68,13 @@ export function simulate(pattern: string, seed: number, options: RunOptions = {}
         r = r === 0 ? 2 : r - 1;
       }
       sums[t] += chips;
+      if (keep) keep.push(chips);
       place = place + 1 === len ? 0 : place + 1;
     }
+    if (keep) singles.push(keep);
   }
   const average = Array.from(sums, (s) => s / players);
-  return { pattern, seed, players, turns, average };
+  return { pattern: name, seed, players, turns, average, singles };
 }
 
 /** The run's average after its last turn. */
