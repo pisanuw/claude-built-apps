@@ -12,6 +12,7 @@ import { getByokKey, setByokKey, type Allowance } from '../lib/llm';
 import type { Track } from '../lib/analytics';
 import { allowanceLine, capSentence, isAppOff, makeDeck, type MakeMode, type MakerCalls, type Offer, type Timers } from '../lib/maker';
 import { button, el, ignoreHeldKey, scrubInput, type Screen } from './dom';
+import { ask } from './dialog';
 import { fieldId, select } from './setup';
 
 export interface MakeDeps extends Timers {
@@ -163,6 +164,9 @@ export function makeScreen(deps: MakeDeps): Screen {
   // --- Your own key ---------------------------------------------------------------------------------------------
   const keySection = el('section', { class: 'own-key', 'aria-labelledby': 'own-key-h' });
   const keyId = fieldId('key');
+  /** "Forget your key?" is on show; the screen is still drawn. */
+  let asking = false;
+  let live = true;
   function openKey(): void {
     keyOpen = true;
     drawKey();
@@ -173,7 +177,14 @@ export function makeScreen(deps: MakeDeps): Screen {
     keySection.hidden = !saved && !keyOpen;
     const head = el('h2', { id: 'own-key-h' }, MESSAGES.ownKeyTitle);
     if (saved) {
-      const forget = button(MESSAGES.forgetKey, () => {
+      // Observation 4 of m6's acceptance: Anthropic shows a key only once, so forgetting it asks first (AC-87's dialog).
+      const forget: HTMLButtonElement = button(MESSAGES.forgetKey, () => void forgetKey(), { 'aria-haspopup': 'dialog' });
+      const forgetKey = async () => {
+        if (asking) return;
+        asking = true;
+        const yes = await ask({ host: node, opener: forget, title: MESSAGES.forgetKeyAsk, body: [el('p', {}, MESSAGES.forgetKeyWhat)], confirm: MESSAGES.forgetKey, safe: true });
+        asking = false;
+        if (!yes || !live || !getByokKey(deps.keys)) return;
         setByokKey(null, deps.keys);
         // The panel stays open, with its confirmation and an empty key box to take the focus (R4.1-5).
         keyOpen = true;
@@ -182,7 +193,7 @@ export function makeScreen(deps: MakeDeps): Screen {
         drawHow();
         void check();
         (keySection.querySelector<HTMLElement>('input') ?? makeButton).focus();
-      });
+      };
       keySection.replaceChildren(head, el('p', { class: 'key-saved' }, MESSAGES.keySaved(saved.slice(-4))), el('div', { class: 'actions key-actions' }, forget, el('p', { class: 'muted small key-belongs' }, MESSAGES.keyBelongs)), keyMsg);
       return;
     }
@@ -265,6 +276,7 @@ export function makeScreen(deps: MakeDeps): Screen {
   return {
     node,
     dispose() {
+      live = false;
       off();
       checkCtl?.abort();
       makeCtl?.abort();

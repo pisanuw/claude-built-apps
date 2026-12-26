@@ -395,10 +395,11 @@ html.sad-stage main { max-width: none; padding: 0; }
 .timer-fill { height: 100%; background: var(--accent); width: 100%; }
 .stage-info { display: flex; align-items: baseline; gap: 1.5rem; flex-wrap: wrap; }
 .timer-num { font-size: min(9vh, 6vw); line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
-.stage-team { font-size: min(4.5vh, 3vw); font-weight: 700; overflow-wrap: anywhere; }
-.stage-paused { font-size: min(4.5vh, 3vw); font-weight: 700; color: var(--pass); }
+.stage-team { font-size: max(1rem, min(4.5vh, 3vw)); font-weight: 700; overflow-wrap: anywhere; }
+.stage-paused { font-size: max(1rem, min(4.5vh, 3vw)); font-weight: 700; color: var(--pass); }
 .stage-paused[hidden] { display: none; }
-.stage-score { display: flex; gap: 1.5rem; flex-wrap: wrap; font-size: min(3.5vh, 2.4vw); font-weight: 600; }
+/* Observation 1 of m6's acceptance: on a phone the screen's own sizes fall below 16 px, so each has a 1rem floor. */
+.stage-score { display: flex; gap: 1.5rem; flex-wrap: wrap; font-size: max(1rem, min(3.5vh, 2.4vw)); font-weight: 600; }
 .stage-teams { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; list-style: none; margin: 0; padding: 0; }
 .stage-teams li { overflow-wrap: anywhere; }
 .stage-teams li.active { text-decoration: underline; text-decoration-thickness: 0.15em; text-underline-offset: 0.2em; }
@@ -424,13 +425,16 @@ html.sad-stage main { max-width: none; padding: 0; }
 .stage-word.break { overflow-wrap: anywhere; }
 .stage-word[hidden], .stage-hint[hidden], .stage-hidden[hidden] { display: none; }
 .stage-hint.no-clue { font-style: italic; }
-.stage-hint { font-size: min(5vh, 3vw); line-height: 1.2; max-width: 100%; overflow-wrap: anywhere; }
-.stage-hidden { font-size: min(6vh, 4vw); font-weight: 700; }
+.stage-hint { font-size: max(1rem, min(5vh, 3vw)); line-height: 1.2; max-width: 100%; overflow-wrap: anywhere; }
+.stage-hidden { font-size: max(1rem, min(6vh, 4vw)); font-weight: 700; }
 .stage-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
 main .stage-controls button, main .stage-controls .button { flex-direction: column; gap: 0; padding: 0.25rem 0.75rem; line-height: 1.2; }
 main .stage-controls .stage-correct { background: var(--correct); color: var(--on-correct); border-color: var(--correct); }
 main .stage-controls .stage-pass { background: var(--pass); color: var(--on-pass); border-color: var(--pass); }
 .stage-controls kbd { font: inherit; font-size: 0.8rem; font-weight: 600; opacity: 0.9; white-space: pre; }
+@media (max-width: 640px) {
+  .stage-controls kbd { font-size: 1rem; }
+}
 .key-list {
   position: fixed;
   right: 1rem;

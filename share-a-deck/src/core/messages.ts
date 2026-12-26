@@ -106,6 +106,8 @@ export const MESSAGES = {
   keyLabel: 'Anthropic API key',
   saveKey: 'Save key',
   forgetKey: 'Forget my key',
+  forgetKeyAsk: 'Forget your key?',
+  forgetKeyWhat: 'Anthropic shows a key only once. If you have no copy of it, you will need to make a new key to use this again.',
   keyEmpty: 'Paste a key first.',
   keySaved: (last4: string) => `Your key ending in ${last4} is saved.`,
   keyBelongs: 'This key belongs to this device: it is kept in this browser only, is sent only to Anthropic, and stays here after you sign out.',
@@ -151,6 +153,8 @@ export const MESSAGES = {
   adultConfirm: 'Confirm and save',
   adultTick: 'Tick "I am 18 or older" to go on, or press Cancel.',
   signInToSave: 'Sign in to save your deck. It stays in this tab while you sign in, and is saved when you are back.',
+  /** Observation 3 of m6's acceptance: a waiting Share asks "Share this deck?" after the sign-in, so it promises no save. */
+  signInToShare: 'Sign in to share your deck. It stays in this tab while you sign in, and you are asked whether to share it when you are back.',
   saving: 'Saving...',
   saved: 'Saved to My decks.',
   savedChanges: 'Your changes are saved.',

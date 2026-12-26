@@ -90,6 +90,12 @@ test.describe('AC-76 and S3-5 every route on a phone', () => {
       }
       await page.getByRole('button', { name: 'Reveal' }).click();
       await check('the imposter reveal question');
+      // Observation 1 of m6's acceptance: the classroom screen during a round (its counters were 7.7 to 9 px on a phone).
+      await open(page, '#/starter/animals/screen');
+      await page.getByRole('button', { name: 'Start round' }).click();
+      await expect(page.locator('.stage-score')).toBeVisible();
+      await expect(page.locator('.stage-word')).toBeVisible();
+      await check('the classroom screen during a round');
       // S3-5: print what the helper let through as running text.
       test.info().annotations.push({ type: 'excused links', description: excused.join('\n') || 'none' });
       console.log(`AC-76 ${size.width}: links excused as running text: ${excused.length ? `\n${excused.join('\n')}` : 'none'}`);

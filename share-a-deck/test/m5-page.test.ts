@@ -538,6 +538,9 @@ describe('AC-61 a signed-out Save waits for the sign-in', () => {
     visit('#/edit/new');
     await pressShare('Share');
     expect(session.get(PENDING_KEY)).toBe('share');
+    // m6 acceptance, observation 3: a waiting Share asks "Share this deck?" after the sign-in, so it promises no save.
+    expect(text()).toContain('Sign in to share your deck. It stays in this tab while you sign in, and you are asked whether to share it when you are back.');
+    expect(text()).not.toContain('is saved when you are back');
     // Google's sign-in leaves the page and comes back to the address without the route.
     app!.dispose();
     history.replaceState(null, '', '/?code=fake');

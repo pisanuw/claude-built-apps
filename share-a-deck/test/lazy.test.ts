@@ -8,8 +8,8 @@
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seeded } from '../src/core/random';
-import { forgetModes, loadedMode, loadMode, preloadModes, type ModeName, type Modes } from '../src/ui/lazy';
-import { mountApp, type App } from '../src/ui/app';
+import { forgetModes, loadedMode, loadMode, preloadModes, type ModeImports, type ModeName, type Modes } from '../src/ui/lazy';
+import { mountApp, type App, type AppDeps } from '../src/ui/app';
 
 const HTML = fs.readFileSync('index.html', 'utf8');
 const BODY = HTML.slice(HTML.indexOf('<body>') + 6, HTML.indexOf('<script type="module"'));
@@ -18,7 +18,7 @@ let app: App | null = null;
 const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
 };
-function start(): App {
+function start(over: Partial<AppDeps> = {}): App {
   document.body.innerHTML = BODY;
   app = mountApp(document.getElementById('app')!, {
     mountSignIn: null,
@@ -37,6 +37,7 @@ function start(): App {
     locale: () => 'en-US',
     fullscreen: () => null,
     overflows: () => false,
+    ...over,
   });
   return app;
 }
@@ -114,3 +115,43 @@ describe('AC-79 the four modes are loaded when first drawn', () => {
     expect(calls).toBe(2);
   });
 });
+
+describe('m6 acceptance, observation 2: "Try again" after a mode chunk failed', () => {
+  /** The print chunk fails `fails` times, then loads; the others load. */
+  async function imports(fails: number): Promise<{ imports: ModeImports; calls: () => number }> {
+    const real = (await import('../src/ui/print')) as Modes['print'];
+    let calls = 0;
+    return {
+      calls: () => calls,
+      imports: {
+        admin: () => import('../src/ui/admin'),
+        classroom: () => import('../src/ui/classroom'),
+        imposter: () => import('../src/ui/imposter'),
+        print: () => (++calls <= fails ? Promise.reject(new Error('chunk')) : Promise.resolve(real)),
+      },
+    };
+  }
+  const tryAgain = () => main().querySelector<HTMLButtonElement>('.try-again')!;
+
+  for (const c of [
+    { name: 'a dropped connection: the chunk loads at the second try and the screen draws, no reload', fails: 1, online: true, reloads: 0, drawn: true },
+    { name: 'a chunk gone after a deploy (it fails again, online): the page loads again', fails: 99, online: true, reloads: 1, drawn: false },
+    { name: 'offline: no reload (it would show the browser’s error page); the sentence and "Try again" stay', fails: 99, online: false, reloads: 0, drawn: false },
+  ]) {
+    it(c.name, async () => {
+      const { imports: modeImports, calls } = await imports(c.fails);
+      let reloads = 0;
+      start({ modeImports, reload: () => void reloads++, online: () => c.online });
+      visit('#/starter/animals/print');
+      await flush();
+      expect(main().querySelector('h1')!.textContent).toBe('We could not open the deck');
+      tryAgain().click();
+      await flush();
+      expect(calls()).toBeGreaterThanOrEqual(2);
+      expect(reloads).toBe(c.reloads);
+      if (c.drawn) expect(main().querySelector('.print-view, h1')!.textContent).toMatch(/Animals/);
+      else expect(tryAgain()).not.toBeNull();
+    });
+  }
+});
+

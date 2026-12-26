@@ -16,7 +16,10 @@ export interface Modes {
 }
 export type ModeName = keyof Modes;
 
-const IMPORTS: { [K in ModeName]: () => Promise<Modes[K]> } = {
+/** How each mode's chunk is fetched. */
+export type ModeImports = { [K in ModeName]: () => Promise<Modes[K]> };
+
+const IMPORTS: ModeImports = {
   admin: () => import('./admin'),
   classroom: () => import('./classroom'),
   imposter: () => import('./imposter'),
@@ -31,7 +34,7 @@ export function loadedMode<K extends ModeName>(name: K): Modes[K] | undefined {
 }
 
 /** Loads the module (once) and keeps it. A failed load is not kept, so "Try again" loads it again. */
-export async function loadMode<K extends ModeName>(name: K, imports: { [N in ModeName]: () => Promise<Modes[N]> } = IMPORTS): Promise<Modes[K]> {
+export async function loadMode<K extends ModeName>(name: K, imports: ModeImports = IMPORTS): Promise<Modes[K]> {
   const have = loaded[name] as Modes[K] | undefined;
   if (have) return have;
   const m = await imports[name]();

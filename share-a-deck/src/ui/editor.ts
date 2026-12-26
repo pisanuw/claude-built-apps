@@ -240,7 +240,7 @@ export function editorScreen(deps: EditorDeps): Screen {
     outcome.replaceChildren(el('p', { role: 'status' }, MESSAGES.saving));
     void answer.then((o) => {
       busy = false;
-      show(o, snapshot);
+      show(o, snapshot, false, which);
     });
   };
   const save = deps.actions ? button(MESSAGES.save, () => act('save', save!)) : null;
@@ -263,10 +263,10 @@ export function editorScreen(deps: EditorDeps): Screen {
   };
 
   /** `first`: the outcome a new deck's editor is opened with, whose save the editor's note has already told. */
-  function show(o: Outcome, snapshot: Draft, first = false): void {
+  function show(o: Outcome, snapshot: Draft, first = false, which: 'save' | 'share' = 'save'): void {
     if (o.kind === 'stale') return;
     if (o.kind === 'cancelled') return void outcome.replaceChildren();
-    if (o.kind === 'signIn') return void outcome.replaceChildren(el('p', { class: 'notice', role: 'status' }, MESSAGES.signInToSave), el('p', { class: 'muted small' }, MESSAGES.adultsOnly));
+    if (o.kind === 'signIn') return void outcome.replaceChildren(el('p', { class: 'notice', role: 'status' }, which === 'share' ? MESSAGES.signInToShare : MESSAGES.signInToSave), el('p', { class: 'muted small' }, MESSAGES.adultsOnly));
     // R5a.2-2: a saved deck's Share updates the deck before it shares it, so once the deck came back the changes are
     // saved, whatever the share answered: Play plays them, and a refusal says they are saved.
     const keptChanges = !!saved && (o.kind === 'shared' || ((o.kind === 'refused' || o.kind === 'failed') && !!o.deck));

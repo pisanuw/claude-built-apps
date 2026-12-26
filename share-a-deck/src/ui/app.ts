@@ -12,7 +12,7 @@ import { builtRoute, parseRoute, routeHash, type DeckRef, type Route } from '../
 import { starterById } from '../core/starters';
 import { pageTrack, type Track } from '../lib/analytics';
 import type { Fullscreen } from './classroom';
-import { loadedMode, loadMode, type ModeName, type Modes } from './lazy';
+import { loadedMode, loadMode, type ModeImports, type ModeName, type Modes } from './lazy';
 import { deckScreen, loadingScreen, notFoundScreen, tooFewScreen } from './deck';
 import { dataScreen, libraryScreen } from './library';
 import { makeSaver, type ClipboardLike, type Outcome } from './saving';
@@ -105,6 +105,12 @@ export interface AppDeps {
   adminFor?: (p: Person) => AdminApi | null;
   /** Where the device's reporter id is kept (AC-66): localStorage by default. */
   reporterStorage?: () => ReporterStorage | null;
+  /** How the mode chunks are fetched (tests of a failed chunk); the dynamic imports by default. */
+  modeImports?: ModeImports;
+  /** Loads the page again (a mode's chunk gone after a deploy): `location.reload` by default. */
+  reload?: () => void;
+  /** Whether the browser has a connection: `navigator.onLine` by default. */
+  online?: () => boolean;
 }
 
 /**
@@ -389,7 +395,20 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   function lazy<K extends ModeName>(name: K, build: (m: Modes[K]) => Screen): Screen {
     const m = loadedMode(name);
     if (m) return build(m);
-    return loadingScreen(name === 'admin' ? MESSAGES.adminLoading : MESSAGES.openingDeck, () => loadMode(name).then(build), () => draw(), focusAfterLoad);
+    return loadingScreen(name === 'admin' ? MESSAGES.adminLoading : MESSAGES.openingDeck, () => loadMode(name, deps.modeImports).then(build), () => void retryMode(name), focusAfterLoad);
+  }
+  /**
+   * "Try again" after a mode's chunk failed (observation 2 of m6's acceptance): the chunk is asked for again, which
+   * cures a dropped connection. When it fails again with the browser online, the chunk is gone (a tab opened before a
+   * later deploy asks for an old name), so the page loads again and gets the new names. Offline, the error stays.
+   */
+  async function retryMode(name: ModeName): Promise<void> {
+    try {
+      await loadMode(name, deps.modeImports);
+    } catch {
+      if ((deps.online ?? (() => win.navigator.onLine !== false))()) return void (deps.reload ?? (() => win.location.reload()))();
+    }
+    draw();
   }
   /** The screen being drawn takes the focus (not the first load, not a redraw at a change of person). */
   let focusAfterLoad = false;

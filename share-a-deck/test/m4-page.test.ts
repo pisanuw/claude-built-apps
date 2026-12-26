@@ -112,6 +112,15 @@ const signIn = (id = 'person-a') => personCb!({ id, email: `${id}@example.com` }
 const main = () => document.querySelector('main')!;
 const text = () => main().textContent ?? '';
 const buttonNamed = (name: string) => [...main().querySelectorAll('button')].find((b) => !b.hidden && !b.closest('[hidden]') && (b.getAttribute('aria-label') ?? b.textContent)?.trim() === name);
+/** "Forget my key" asks first (m6 acceptance, observation 4): presses it and confirms. */
+async function forgetKey() {
+  press('Forget my key');
+  await flush();
+  const d = main().querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(d.querySelector('h2')?.textContent).toBe('Forget your key?');
+  [...d.querySelectorAll('button')].find((x) => x.textContent === 'Forget my key')!.click();
+  await flush();
+}
 const press = (name: string) => {
   const b = buttonNamed(name);
   if (!b) throw new Error(`no button "${name}" in: ${text()}`);
@@ -396,8 +405,7 @@ describe('AC-53 the person’s own key', () => {
     visit('#/make');
     await flush();
     expect(maker.checks).toBe(1);
-    press('Forget my key');
-    await flush();
+    await forgetKey();
     expect(keys.getItem(BYOK_KEY)).toBeNull();
     expect(text()).toContain('Your key is forgotten on this device.');
     expect(maker.checks).toBe(2);
@@ -899,6 +907,35 @@ describe('round 1 fixes on the page (R4.1-2, -5, -6, -7, -8, -10, CR-4)', () => 
     expect(maker.asks[0].req.messages[0].content).toContain('<topic>Farm animals</topic>');
   });
 
+  it('m6 acceptance, observation 4: "Forget my key" asks first; Cancel and Escape keep the key and give the focus back', async () => {
+    keys.setItem(BYOK_KEY, 'sk-ant-old-ABCD');
+    start({ maker: fakeMaker() });
+    visit('#/make');
+    await flush();
+    for (const how of ['Cancel', 'Escape'] as const) {
+      const opener = buttonNamed('Forget my key')!;
+      expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+      opener.focus();
+      opener.click();
+      await flush();
+      const d = main().querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(d.getAttribute('aria-labelledby') && document.getElementById(d.getAttribute('aria-labelledby')!)?.textContent).toBe('Forget your key?');
+      expect(d.textContent).toContain('Anthropic shows a key only once.');
+      // A destructive question: the focus starts on Cancel.
+      expect(document.activeElement?.textContent).toBe('Cancel');
+      opener.click();
+      await flush();
+      expect(main().querySelectorAll('[role="dialog"]')).toHaveLength(1);
+      if (how === 'Cancel') [...d.querySelectorAll('button')].find((x) => x.textContent === 'Cancel')!.click();
+      else document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flush();
+      expect(main().querySelector('[role="dialog"]')).toBeNull();
+      expect(keys.getItem(BYOK_KEY)).toBe('sk-ant-old-ABCD');
+      expect(text()).toContain('Your key ending in ABCD is saved.');
+      expect(document.activeElement).toBe(buttonNamed('Forget my key'));
+    }
+  });
+
   it('R4.1-5 (D-94): "Forget my key" on a later visit keeps the panel open, shows its sentence and puts the focus in the empty key box', async () => {
     keys.setItem(BYOK_KEY, 'sk-ant-old-ABCD');
     const maker = fakeMaker();
@@ -906,8 +943,7 @@ describe('round 1 fixes on the page (R4.1-2, -5, -6, -7, -8, -10, CR-4)', () => 
     visit('#/make');
     await flush();
     expect(text()).toContain('Your key ending in ABCD is saved.');
-    press('Forget my key');
-    await flush();
+    await forgetKey();
     const panel = main().querySelector<HTMLElement>('.own-key')!;
     expect(panel.hidden).toBe(false);
     expect(panel.querySelector('.key-msg')?.textContent).toBe('Your key is forgotten on this device.');
