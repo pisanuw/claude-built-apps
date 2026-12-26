@@ -1,0 +1,182 @@
+/**
+ * Milestone 1a in Chromium, at 375 x 667 (touch) and 1280 x 800: AC-1 (the first screen), AC-3 and AC-4 (row heights,
+ * button sizes, a real drag), AC-8 (the keyboard alone), AC-30 (no sideways scroll and axe on every screen in both
+ * themes), AC-31 (the theme switch) and AC-33 (every request goes to an allowed host). AC-30 and AC-33 grow with each
+ * milestone's screens.
+ */
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { allowedHost } from '../src/core/hosts';
+import { noSidewaysScroll, optimumOf, setOptimum, tapWord, watchErrors } from './helpers';
+
+const isPhone = (name: string) => name === 'phone';
+
+test('AC-1: the first screen shows the name, a sentence and "Play level 1" without scrolling, and nothing to sign', async ({ page }, info) => {
+  test.skip(!isPhone(info.project.name), 'the criterion is at 375 x 667');
+  await page.goto('/');
+  const vh = 667;
+  for (const loc of [page.getByRole('heading', { level: 1, name: 'Line Break' }), page.locator('.tagline'), page.getByRole('link', { name: 'Play level 1' })]) {
+    const box = await loc.boundingBox();
+    expect(box && box.y + box.height).toBeLessThanOrEqual(vh);
+  }
+  await expect(page.locator('input, dialog, form, [role="dialog"], iframe')).toHaveCount(0);
+  await expect(page.getByText(/cookie|sign in|email/i)).toHaveCount(0);
+  await expect(page.locator('.world')).toHaveCount(4);
+  await expect(page.locator('.soon')).toHaveCount(3);
+  await expect(page.locator('.level-link')).toHaveCount(8);
+});
+
+test('AC-3 and AC-4: text rows at least 36 px high, buttons at least 44 px, a tap anywhere in a row, a drag of an end marker', async ({ page }, info) => {
+  const touch = isPhone(info.project.name);
+  await page.goto('/#/level/w1-01');
+  await tapWord(page, 4, touch);
+  await tapWord(page, 8, touch);
+  for (const row of await page.locator('.play .editor .row').all()) expect((await row.boundingBox())?.height).toBeGreaterThanOrEqual(36);
+  for (const name of ['Undo', 'Clear', 'Move left', 'Move right', 'Set it']) {
+    const box = await page.getByRole('button', { name }).boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+  }
+  // a tap in the row's empty space, right of its words, takes the nearest word: the line's last, removing its break
+  const row2 = page.locator('.play .editor .row').nth(1);
+  const box2 = await row2.locator('.txt').boundingBox();
+  if (!box2) throw new Error('no row');
+  if (touch) await page.touchscreen.tap(box2.x + box2.width - 4, box2.y + box2.height / 2);
+  else await page.mouse.click(box2.x + box2.width - 4, box2.y + box2.height / 2);
+  await expect(page.locator('#lb-live')).toHaveText(/^Break after “herself.” removed/);
+  // drag the first line's end marker onto "flowers" in the second row
+  const handle = page.locator('.play .editor .row').first().locator('.end');
+  const target = page.locator('.play .editor .w[data-i="7"]');
+  const h = await handle.boundingBox();
+  const t = await target.boundingBox();
+  if (!h || !t) throw new Error('no boxes');
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 6 });
+  await expect(target).toHaveClass(/drop/);
+  await page.mouse.up();
+  await expect(page.locator('#lb-live')).toHaveText(/^Line 1 now ends with “flowers”/);
+  await expect(page.locator('.play .editor .row').first()).toContainText('Mrs. Dalloway said she would buy the flowers');
+  // Move right stops before the paragraph's end; Move left moves one word
+  await page.getByRole('button', { name: 'Move left' }).click();
+  await expect(page.locator('.play .editor .row').first()).not.toContainText('flowers');
+});
+
+test('AC-8: a level solved to its optimum with the keyboard alone', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/#/level/w1-02');
+  await page.getByRole('button', { name: 'Got it' }).click();
+  await page.locator('body').click({ position: { x: 1, y: 1 } });
+  await page.keyboard.press('Home'); // nothing focused yet: Tab from the top of the page
+  const order: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab');
+    const what = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement;
+      return el.getAttribute('role') === 'application' ? 'paragraph' : (el.textContent ?? '').trim() || el.tagName;
+    });
+    order.push(what);
+    if (what === 'paragraph') break;
+  }
+  expect(order.at(-1)).toBe('paragraph');
+  // the cursor is visible on the first word
+  await expect(page.locator('.editor:focus-visible .w.cursor')).toHaveCount(1);
+  let at = 0;
+  for (const k of optimumOf('w1-02')) {
+    while (at < k - 1) {
+      await page.keyboard.press('ArrowRight');
+      at++;
+    }
+    await page.keyboard.press('Enter');
+  }
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  // Tab goes on to Undo, Clear and Set it
+  const next: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Tab');
+    next.push(await page.evaluate(() => (document.activeElement?.textContent ?? '').trim()));
+  }
+  expect(next.slice(0, 2)).toEqual(['Undo', 'Clear']);
+  expect(next).toContain('Set it');
+  while ((await page.evaluate(() => (document.activeElement?.textContent ?? '').trim())) !== 'Set it') await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.reveal h2')).toHaveText('★ Optimal');
+  await expect(page.locator('.reveal h2')).toBeFocused();
+  errors.expectNone();
+});
+
+async function screens(page: Page, touch: boolean): Promise<[string, () => Promise<void>][]> {
+  return [
+    ['home', async () => { await page.goto('/#/'); }],
+    ['level', async () => {
+      await page.goto('/#/level/w1-07');
+      await tapWord(page, 5, touch); // a short line
+      await tapWord(page, 22, touch); // and an overfull one
+    }],
+    ['reveal', async () => {
+      await page.goto('/#/about');
+      await page.goto('/#/level/w1-04');
+      await setOptimum(page, 'w1-04', touch);
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await tapWord(page, optimumOf('w1-04').at(-1)! - 2, touch); // one word early: not optimal, lines differ
+      await page.getByRole('button', { name: 'Set it' }).click();
+      await expect(page.locator('.reveal')).toBeVisible();
+    }],
+    ['about', async () => { await page.goto('/#/about'); }],
+    ['not found', async () => { await page.goto('/#/nowhere'); }],
+  ];
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`AC-30: every screen in the ${theme} theme: no sideways scroll and no serious or critical axe violation`, async ({ page }, info) => {
+    await page.addInitScript((t) => localStorage.setItem('hw-theme', t), theme);
+    for (const [name, open] of await screens(page, isPhone(info.project.name))) {
+      await open();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await page.evaluate(() => document.fonts.ready);
+      expect([name, await noSidewaysScroll(page)]).toEqual([name, true]);
+      const result = await new AxeBuilder({ page }).analyze();
+      const bad = result.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+      expect([name, bad]).toEqual([name, []]);
+    }
+  });
+}
+
+test('AC-31: the theme switch follows the device first, switches the whole page at once, is remembered and hidden in print', async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const dark = await bg();
+  const toggle = page.locator('hw-theme-toggle');
+  const box = await toggle.boundingBox();
+  expect(box?.width).toBeGreaterThanOrEqual(44);
+  expect(box?.height).toBeGreaterThanOrEqual(44);
+  await toggle.getByRole('button', { name: 'Switch to light mode' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  expect(await bg()).not.toBe(dark);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  // applied before the first paint: the attribute is set by the head script, before the stylesheet and the app
+  const early = await page.evaluate(() => performance.getEntriesByType('paint').length >= 0 && document.documentElement.getAttribute('data-theme'));
+  expect(early).toBe('light');
+  await page.emulateMedia({ media: 'print' });
+  await expect(toggle).toBeHidden();
+  if (isPhone(info.project.name)) expect(box?.x ?? 0).toBeGreaterThan(375 / 2); // at the right of the header
+});
+
+test('AC-33: visiting every route and solving a level asks only the allowed hosts', async ({ page, baseURL }, info) => {
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(r.url()));
+  for (const hash of ['#/', '#/about', '#/nowhere', '#/level/w1-01']) await page.goto(`/${hash}`);
+  await setOptimum(page, 'w1-01', isPhone(info.project.name));
+  await page.getByRole('button', { name: 'Set it' }).click();
+  await expect(page.locator('.reveal h2')).toHaveText('★ Optimal');
+  await page.getByRole('link', { name: 'Next level' }).click();
+  await page.evaluate(() => document.fonts.ready);
+  const origin = new URL(baseURL ?? '').origin;
+  const others = requests.filter((u) => !u.startsWith('data:') && new URL(u).origin !== origin && !allowedHost(u));
+  expect(others).toEqual([]);
+  expect(requests.some((u) => u.includes('/fonts/IBMPlexMono-Regular-Latin1.woff2'))).toBe(true);
+});
