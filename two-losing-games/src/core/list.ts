@@ -8,7 +8,8 @@ import { strategyForm } from './strategy';
 export const MAX_LIST = 500;
 export const FULL_MESSAGE = 'Your list is full. Remove some to save more.';
 
-export type AddResult = { list: string[]; outcome: 'added' | 'known' | 'full'; form: string };
+/** `skipped`: the page chose not to add (a run of an address that already ran in this history entry, D-31). */
+export type AddResult = { list: string[]; outcome: 'added' | 'known' | 'full' | 'skipped'; form: string };
 
 /** Adds the strategy form of `pattern`: a form already there changes nothing, and a 501st form is refused. */
 export function addPattern(list: readonly string[], pattern: string): AddResult {

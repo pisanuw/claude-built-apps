@@ -257,3 +257,102 @@ test("R2.1-2 two tabs: Manager's case, and a Remove in one tab is not undone by 
   expect((await stored()).sort()).toEqual(['A', 'AABB', 'ABABB', 'ABB', 'B']);
   await expect(one.locator('.tried-list li')).toHaveCount(5);
 });
+
+test('R2.1-1 round 2: (d) another tab reloads its address, (e) Back and Forward to older entries: a removed pattern stays removed', async ({ context }) => {
+  const stored = (p: Page) => p.evaluate(() => JSON.parse(localStorage.getItem('two-losing-games.patterns') ?? '[]') as string[]);
+  const runIn = async (p: Page, pattern: string) => {
+    await p.getByLabel('Your pattern').fill(pattern);
+    await p.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(p.locator('.result-pattern')).toHaveText(pattern);
+  };
+  // (d) tab 1 runs A, B, ABB; tab 2 runs AAB and removes ABB; tab 1 reloads.
+  const one = await context.newPage();
+  const two = await context.newPage();
+  await one.goto('/');
+  await two.goto('/');
+  for (const p of ['A', 'B', 'ABB']) await runIn(one, p);
+  await runIn(two, 'AAB');
+  await two.getByRole('button', { name: 'Remove ABB' }).click();
+  await expect(one.locator('.tried-list li')).toHaveCount(3);
+  await one.reload();
+  await expect(one.getByRole('button', { name: 'Play game A' })).toBeVisible();
+  expect((await stored(one)).sort()).toEqual(['A', 'AAB', 'B']);
+  // The nearest case: the address opened fresh (a new entry, as a link) adds it, as D-23 says.
+  await one.goto('/#/p/ABB');
+  await expect(one.locator('.result-pattern')).toHaveText('ABB');
+  expect((await stored(one)).sort()).toEqual(['A', 'AAB', 'ABB', 'B']); // a fresh address counts as a try (D-23)
+  await one.getByRole('button', { name: 'Remove ABB' }).click();
+  await one.reload();
+  expect((await stored(one)).sort()).toEqual(['A', 'AAB', 'B']);
+
+  // (e) About, Back to the game, Remove, then Back twice and Forward.
+  await runIn(two, 'ABB');
+  await two.getByRole('link', { name: 'About' }).click();
+  await two.getByRole('link', { name: 'Back to the game' }).click();
+  await two.getByRole('button', { name: 'Remove ABB' }).click();
+  await two.goBack();
+  await expect(two).toHaveURL(/#\/about$/);
+  await two.goBack();
+  await expect(two).toHaveURL(/#\/p\/ABB$/);
+  await expect(two.locator('.result-pattern')).toHaveText('ABB');
+  await expect(two.locator('.result-not-listed')).toHaveText('This run is not in your list. Press Run to add it.');
+  expect((await stored(two)).sort()).toEqual(['A', 'AAB', 'B']);
+  await two.goForward();
+  await two.goForward();
+  await two.goBack();
+  await two.goBack();
+  await expect(two).toHaveURL(/#\/p\/ABB$/);
+  expect((await stored(two)).sort()).toEqual(['A', 'AAB', 'B']);
+  // A reload of that old entry keeps its mark.
+  await two.reload();
+  await expect(two.locator('.result-pattern')).toHaveText('ABB');
+  expect((await stored(two)).sort()).toEqual(['A', 'AAB', 'B']);
+  // Tab 1 follows: A, AAB, B solve G1 and G2 with AAB.
+  await expect(one.locator('.goal-count')).toHaveText('2 of 6 solved');
+});
+
+test('R2.2-1 the row with the focus removed by another tab: the focus goes to the list heading', async ({ context }) => {
+  const one = await context.newPage();
+  const two = await context.newPage();
+  await one.goto('/');
+  await one.getByLabel('Your pattern').fill('AAB');
+  await one.getByRole('button', { name: 'Run', exact: true }).click();
+  await two.goto('/');
+  await two.getByRole('button', { name: 'Run AAB' }).focus();
+  await one.getByRole('button', { name: 'Remove AAB' }).click();
+  await expect(two.locator('.tried .empty')).toBeVisible();
+  await expect(two.locator('#list-heading')).toBeFocused();
+});
+
+test('R2.1-1 round 2: a tab frozen while the other tab removes its pattern gets no event, and its reload still does not add it', async ({ context }) => {
+  const one = await context.newPage();
+  const two = await context.newPage();
+  await one.goto('/');
+  await one.getByLabel('Your pattern').fill('ABB');
+  await one.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(one).toHaveURL(/#\/p\/ABB$/);
+  const cdp = await context.newCDPSession(one);
+  await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+  await two.goto('/');
+  await two.getByRole('button', { name: 'Remove ABB' }).click();
+  expect(await two.evaluate(() => localStorage.getItem('two-losing-games.patterns'))).toBeNull();
+  await cdp.send('Page.setWebLifecycleState', { state: 'active' });
+  // A storage event held back while frozen may arrive on thawing and clear the address; either way the reload must add
+  // nothing: the entry's mark covers the case where no event arrives.
+  await one.reload();
+  await expect(one.getByRole('button', { name: 'Play game A' })).toBeVisible();
+  await expect(one.locator('.tried .empty')).toBeVisible();
+  expect(await one.evaluate(() => localStorage.getItem('two-losing-games.patterns'))).toBeNull();
+  // The same with no event at all: the page is reloaded while frozen, so it never runs the listener first.
+  await one.getByLabel('Your pattern').fill('ABB');
+  await one.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(one).toHaveURL(/#\/p\/ABB$/);
+  await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+  await two.reload();
+  await two.getByRole('button', { name: 'Remove ABB' }).click();
+  await one.evaluate(() => 0).catch(() => undefined);
+  await cdp.send('Page.setWebLifecycleState', { state: 'active' });
+  await one.reload();
+  await expect(one.getByRole('button', { name: 'Play game A' })).toBeVisible();
+  expect(await one.evaluate(() => localStorage.getItem('two-losing-games.patterns'))).toBeNull();
+});

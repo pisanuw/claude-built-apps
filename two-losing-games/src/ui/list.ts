@@ -50,7 +50,11 @@ export function createList(on: { run(form: string): void; remove(form: string): 
         ),
       );
     }
-    if (keep) (body.querySelector(`button[data-form="${keep.form}"][data-act="${keep.act}"]`) as HTMLElement | null)?.focus({ preventScroll: true });
+    if (keep) {
+      const again = body.querySelector(`button[data-form="${keep.form}"][data-act="${keep.act}"]`) as HTMLElement | null;
+      // Its row is gone (another tab removed it): the heading, as after a Remove here (R2.2-1).
+      (again ?? heading).focus({ preventScroll: true });
+    }
   };
 
   return {

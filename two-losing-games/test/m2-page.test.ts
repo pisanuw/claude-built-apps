@@ -422,6 +422,8 @@ describe('R2.1-1 a removed pattern stays removed', () => {
     expect(location.hash).toBe('#/p/BAB');
     byName('Remove ABB').click();
     expect(location.hash).toBe('');
+    // A typed address is a new history entry, with no state of its own.
+    history.pushState(null, '', '#/p/abbabb/7');
     await app.route('#/p/abbabb/7');
     expect(location.hash).toBe('#/p/ABBABB/7');
     byName('Remove ABB').click();
@@ -545,5 +547,143 @@ describe('R2.1-3 the bad-link message goes with the bad address', () => {
     expect($('.link-message').textContent).toBe("That link's pattern is not valid.");
     await app.route('#/p/AB');
     expect($('.link-message').textContent).toBe('');
+  });
+});
+
+describe('R2.1-1 round 2: an address the page already ran never puts a removed strategy back (D-31)', () => {
+  /** Back to the previous history entry, and the page's own route for it, as the hashchange listener does. */
+  const back = async () => {
+    const popped = new Promise<void>((resolve) => window.addEventListener('popstate', () => resolve(), { once: true }));
+    history.back();
+    await popped;
+    await app.route(location.hash);
+  };
+
+  it('each run marks its history entry with the strategy it ran', async () => {
+    await app.run('BAB', 7);
+    expect(history.state).toEqual({ ran: 'ABB' });
+    expect(location.hash).toBe('#/p/BAB/7');
+    await app.run('AAB');
+    expect(history.state).toEqual({ ran: 'AAB' });
+  });
+
+  it('(e) Back to an older entry that ran ABB, after ABB was removed: the run shows, the list stays without it', async () => {
+    for (const p of ['A', 'B', 'ABB']) await app.run(p);
+    history.pushState(null, '', '#/about');
+    await app.route('#/about');
+    history.pushState(null, '', '#/');
+    await app.route('#/');
+    byName('Remove ABB').click();
+    expect(stored()).toEqual(['A', 'B']);
+    await back(); // #/about
+    await back(); // #/p/ABB
+    expect(location.hash).toBe('#/p/ABB');
+    expect($('.result-pattern').textContent).toBe('ABB');
+    expect(stored()).toEqual(['A', 'B']);
+    expect(entries()).toEqual(['B', 'A']);
+    expect($('.goal-count').textContent).toBe('0 of 6 solved');
+    expect($('.result-not-listed').textContent).toBe('This run is not in your list. Press Run to add it.');
+    // Run puts it back, as a deliberate run should.
+    byName('Run').click();
+    await settle();
+    expect(stored()).toEqual(['A', 'B', 'ABB']);
+    expect($('.result-not-listed')).toBeNull();
+  });
+
+  it('(e2) typed addresses: #/p/ABB, then #/p/AAB, Remove ABB, Back: ABB stays removed', async () => {
+    history.pushState(null, '', '#/p/ABB');
+    await app.route('#/p/ABB');
+    history.pushState(null, '', '#/p/AAB');
+    await app.route('#/p/AAB');
+    expect(stored()).toEqual(['ABB', 'AAB']);
+    byName('Remove ABB').click();
+    expect(location.hash).toBe('#/p/AAB');
+    await back();
+    expect(location.hash).toBe('#/p/ABB');
+    expect(stored()).toEqual(['AAB']);
+  });
+
+  it('(d) and the restored tab: an entry that ran the strategy, loaded again after another tab removed it, does not add it', async () => {
+    history.replaceState({ ran: 'ABB' }, '', '#/p/ABB');
+    localStorage.setItem(LIST_KEY, '["A","B"]');
+    mount();
+    await app.route(location.hash);
+    expect($('.result-pattern').textContent).toBe('ABB');
+    expect(stored()).toEqual(['A', 'B']);
+    // Another form of it on the same entry: a rotation with a seed.
+    history.replaceState({ ran: 'ABB' }, '', '#/p/bab/9');
+    mount();
+    await app.route(location.hash);
+    expect(stored()).toEqual(['A', 'B']);
+  });
+
+  it('the nearest cases: a fresh link (no state) adds, as D-23 says; an entry that ran another strategy adds; a form still listed stays', async () => {
+    history.replaceState(null, '', '#/p/ABB');
+    await app.route(location.hash);
+    expect(stored()).toEqual(['ABB']);
+    expect($('.result-not-listed')).toBeNull();
+    history.replaceState({ ran: 'AAB' }, '', '#/p/ABABB');
+    await app.route(location.hash);
+    expect(stored()).toEqual(['ABB', 'ABABB']);
+    history.replaceState({ ran: 'ABB' }, '', '#/p/ABB');
+    mount();
+    await app.route(location.hash);
+    expect(stored()).toEqual(['ABB', 'ABABB']);
+    expect($('.result-not-listed')).toBeNull();
+    // A state that is not the page's own is read as none.
+    history.replaceState('something else', '', '#/p/AAB');
+    await app.route(location.hash);
+    expect(stored()).toEqual(['ABB', 'ABABB', 'AAB']);
+  });
+
+  it('runs on the page itself (the box, the game buttons, a list entry, the nudge) always add, whatever the entry ran', async () => {
+    history.replaceState({ ran: 'ABB' }, '', '#/p/ABB');
+    $<HTMLInputElement>('#pattern').value = 'ABB';
+    $<HTMLFormElement>('form').requestSubmit();
+    await settle();
+    expect(stored()).toEqual(['ABB']);
+    history.replaceState({ ran: 'A' }, '', '#/p/A');
+    byName('Play game A').click();
+    await settle();
+    expect(stored()).toEqual(['ABB', 'A']);
+  });
+
+  it('(d) live: another tab removes the strategy this tab\'s address names, and the address loses it; another removal keeps it', async () => {
+    localStorage.setItem(LIST_KEY, '["ABB","AAB","A"]');
+    mount();
+    await app.run('ABB');
+    expect(location.hash).toBe('#/p/ABB');
+    localStorage.setItem(LIST_KEY, '["ABB","A"]');
+    window.dispatchEvent(new StorageEvent('storage', { key: LIST_KEY }));
+    expect(location.hash).toBe('#/p/ABB');
+    localStorage.setItem(LIST_KEY, '["A"]');
+    window.dispatchEvent(new StorageEvent('storage', { key: LIST_KEY }));
+    expect(location.hash).toBe('');
+    expect(entries()).toEqual(['A']);
+    // A storage event that changes nothing leaves everything as it is.
+    history.replaceState(history.state, '', '#/p/A');
+    window.dispatchEvent(new StorageEvent('storage', { key: LIST_KEY }));
+    expect(location.hash).toBe('#/p/A');
+  });
+});
+
+describe('R2.2-1 the focused row removed by another tab', () => {
+  it('the focus goes to the list heading, not to the page', async () => {
+    localStorage.setItem(LIST_KEY, '["AAB","A"]');
+    mount();
+    byName('Run AAB').focus();
+    localStorage.setItem(LIST_KEY, '["A"]');
+    window.dispatchEvent(new StorageEvent('storage', { key: LIST_KEY }));
+    expect(entries()).toEqual(['A']);
+    expect(document.activeElement).toBe($('#list-heading'));
+  });
+
+  it('the nearest case: focus outside the list stays where it is', async () => {
+    localStorage.setItem(LIST_KEY, '["AAB","A"]');
+    mount();
+    byName('Play game A').focus();
+    localStorage.setItem(LIST_KEY, '["A"]');
+    window.dispatchEvent(new StorageEvent('storage', { key: LIST_KEY }));
+    expect(document.activeElement).toBe(byName('Play game A'));
   });
 });

@@ -11,7 +11,7 @@
  */
 import { exactForPattern } from '../core/drift';
 import { solvedBy } from '../core/goals';
-import { addPattern, FULL_MESSAGE, removeForm } from '../core/list';
+import { addPattern, FULL_MESSAGE, removeForm, type AddResult } from '../core/list';
 import { checkPattern, isMixed, onlyGame } from '../core/pattern';
 import { BAD_LINK, parseRoute, patternHash } from '../core/route';
 import { DEFAULT_SEED } from '../core/rules';
@@ -30,6 +30,7 @@ export const GOAL_SENTENCE = 'Two games. Each one loses chips. Mix them so your 
 export const NO_MONEY = 'Play chips only. No money.';
 export const NUDGE = 'Now mix them. Try ABB.';
 export const WHY = 'Why does that work?';
+export const NOT_LISTED = 'This run is not in your list. Press Run to add it.';
 
 export interface Result {
   pattern: string;
@@ -185,7 +186,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     reveal.heading.focus({ preventScroll: true });
   });
 
-  const showResult = (r: Result, notes: { same: string | null; full: boolean }) => {
+  const showResult = (r: Result, notes: { same: string | null; full: boolean; notListed: boolean }) => {
     const verdictClass = r.verdict === 'Climbs' ? 'climbs' : r.verdict === 'Sinks' ? 'sinks' : 'flat';
     const parts: Node[] = [
       el('p', { class: 'result-head' }, el('span', { class: 'result-pattern' }, r.pattern), ' ', el('strong', { class: `verdict ${verdictClass}` }, r.verdict)),
@@ -197,6 +198,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     if (luckHides(r.verdict, r.averageShown)) parts.push(el('p', { class: 'result-luck' }, LUCK_SENTENCE));
     if (notes.same) parts.push(el('p', { class: 'result-same' }, `Same strategy as ${notes.same}`));
     if (notes.full) parts.push(el('p', { class: 'result-full' }, FULL_MESSAGE));
+    if (notes.notListed) parts.push(el('p', { class: 'result-not-listed' }, NOT_LISTED));
     result.replaceChildren(...parts);
   };
 
@@ -231,7 +233,13 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     }
   };
 
-  const run = async (pattern: string, seed: number = DEFAULT_SEED) => {
+  /**
+   * `fromAddress`: the run comes from opening an address (a load, a reload, Back or Forward, a restored tab, a typed or
+   * followed link). Such a run adds to the list only when this history entry has not already run that strategy
+   * (D-31): a fresh link counts as trying the pattern (D-23), but an entry the page ran before, and which may have
+   * been removed since, never puts it back.
+   */
+  const run = async (pattern: string, seed: number = DEFAULT_SEED, fromAddress = false) => {
     const mine = ++token;
     result.replaceChildren(el('p', { class: 'running' }, 'Running...'));
     linkMessage.replaceChildren();
@@ -250,21 +258,27 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     // read again first, so the full-list check, "Same strategy as X", the goals' message and the write all work on
     // what is stored now, which another tab may have changed (R2.1-2).
     syncFromStore();
-    const added = addPattern(list, pattern);
+    const form = strategyForm(pattern);
+    const ranHere = fromAddress && ranInThisEntry() === form;
+    const added: AddResult = ranHere ? { list, outcome: list.includes(form) ? 'known' : 'skipped', form } : addPattern(list, pattern);
     if (added.outcome === 'added') {
       list = added.list;
       store.save(list);
       refreshList(true);
     }
-    showResult(r, { same: added.form !== pattern ? added.form : null, full: added.outcome === 'full' });
+    showResult(r, { same: added.form !== pattern ? added.form : null, full: added.outcome === 'full', notListed: added.outcome === 'skipped' });
     update();
-    // The address follows each run (AC-16), without a new history entry.
-    history.replaceState(history.state, '', patternHash(pattern, seed));
+    // The address follows each run (AC-16), without a new history entry, and the entry remembers that it ran this
+    // strategy, which a reload, Back and Forward and a restored tab all bring back with it (D-31).
+    history.replaceState({ ...historyState(), ran: form }, '', patternHash(pattern, seed));
     // A block taller than the screen (the numbers open, a long pattern) is lined up by its top, so the verdict stays in
     // view; otherwise `nearest`, which moves nothing when the block already fits (R1.1-2, D-7).
     const tall = outcome.getBoundingClientRect().height > window.innerHeight;
     outcome.scrollIntoView?.({ block: tall ? 'start' : 'nearest', inline: 'nearest' });
   };
+
+  const historyState = (): Record<string, unknown> => (history.state && typeof history.state === 'object' ? (history.state as Record<string, unknown>) : {});
+  const ranInThisEntry = (): unknown => historyState().ran;
 
   const refreshList = (announce: boolean) => {
     tried.render(list);
@@ -323,7 +337,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     if (r.kind === 'pattern') {
       input.value = r.pattern;
       setMessage('');
-      await run(r.pattern, r.seed);
+      await run(r.pattern, r.seed, true);
     }
   };
 
@@ -374,7 +388,15 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   // Another tab changed the stored list: show it here too, without announcing (R2.1-2).
   window.addEventListener('storage', (e) => {
     if (e.key !== null && e.key !== LIST_KEY) return;
-    if (syncFromStore()) update();
+    const before = list;
+    if (!syncFromStore()) return;
+    // Another tab removed the strategy this tab's address names: the address loses it too, as in removePattern.
+    const shown = parseRoute(window.location.hash);
+    if (shown.kind === 'pattern') {
+      const form = strategyForm(shown.pattern);
+      if (before.includes(form) && !list.includes(form)) history.replaceState(history.state, '', window.location.pathname + window.location.search);
+    }
+    update();
   });
 
   return { run, results, route };
