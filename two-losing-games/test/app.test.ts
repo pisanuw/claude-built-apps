@@ -148,6 +148,21 @@ describe('AC-6 and AC-9 the result of a run', () => {
 });
 
 describe('AC-7 the pattern box', () => {
+  it('R1.1-2: after a run the block is scrolled "nearest" when it fits the screen, and by its top when it is taller', async () => {
+    const outcome = $('.outcome');
+    const calls: ScrollIntoViewOptions[] = [];
+    outcome.scrollIntoView = (o?: boolean | ScrollIntoViewOptions) => void calls.push(o as ScrollIntoViewOptions);
+    let height = 400;
+    outcome.getBoundingClientRect = () => ({ height }) as DOMRect;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 667 });
+    await app.run('A');
+    height = 668;
+    await app.run('B');
+    height = 667;
+    await app.run('AB');
+    expect(calls.map((c) => c.block)).toEqual(['nearest', 'start', 'nearest']);
+  });
+
   it('typed "a b b" then Enter runs ABB, which climbs by +57.4 with an average between 152 and 162', async () => {
     input().value = 'a b b';
     submit();
@@ -231,6 +246,11 @@ describe('AC-8 the box messages', () => {
 });
 
 describe('AC-10 the chart', () => {
+  it('names both axes: "Turns" and "Chips"', async () => {
+    await app.run('A');
+    expect([...document.querySelectorAll('.chart .axis-label')].map((t) => t.textContent)).toEqual(['Turns', 'Chips']);
+  });
+
   it('draws one labelled, dashed line each for A, B and ABB, all from 100, and a range 10 beyond the lines', async () => {
     await app.run('A');
     await app.run('B');
@@ -246,7 +266,7 @@ describe('AC-10 the chart', () => {
     expect(new Set(lines.map((l) => l.getAttribute('class'))).size).toBe(3);
     for (const l of lines) {
       const first = l.getAttribute('points')!.split(' ')[0].split(',').map(Number);
-      expect(first[0]).toBe(40);
+      expect(first[0]).toBe(50);
       // The y of 100: the same for every line.
       expect(first[1]).toBe(Number(lines[0].getAttribute('points')!.split(' ')[0].split(',')[1]));
     }
@@ -276,12 +296,18 @@ describe('AC-10 the chart', () => {
     await app.run('A');
     await app.run('ABB');
     const table = $<HTMLTableElement>('.chart table');
+    const wrap = $('#chart-table');
     const toggle = button('Show the numbers');
-    expect(table.hidden).toBe(true);
+    expect(table.closest('[hidden]')).toBe(wrap);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(toggle.getAttribute('aria-controls')).toBe(table.id);
+    expect(toggle.getAttribute('aria-controls')).toBe(wrap.id);
+    // R1.1-3: the table scrolls inside its own named, focusable region, never the page.
+    expect(wrap.className).toBe('table-wrap');
+    expect(wrap.getAttribute('role')).toBe('region');
+    expect(wrap.getAttribute('aria-label')).toBe('The numbers of the chart');
+    expect(wrap.tabIndex).toBe(0);
     toggle.click();
-    expect(table.hidden).toBe(false);
+    expect(table.closest('[hidden]')).toBeNull();
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(toggle.textContent).toBe('Hide the numbers');
     const rows = [...table.querySelectorAll('tr')].map((r) => [...r.children].map((c) => c.textContent));
@@ -293,15 +319,47 @@ describe('AC-10 the chart', () => {
     expect(rows[5][2]).toBe(app.results.get('ABB/1')!.run.average[1000].toFixed(1));
     // Drawing again keeps the table open.
     await app.run('B');
-    expect(table.hidden).toBe(false);
+    expect(table.closest('[hidden]')).toBeNull();
     toggle.click();
-    expect(table.hidden).toBe(true);
+    expect(wrap.hidden).toBe(true);
     expect(toggle.textContent).toBe('Show the numbers');
   });
 });
 
 describe('AC-11 "Now mix them. Try ABB."', () => {
   const nudge = () => $('.nudge');
+
+  it('R1.1-4: "Run ABB" pressed from the keyboard hides itself and hands the focus to the result, not the page', async () => {
+    await app.run('A');
+    await app.run('B');
+    const runABB = button('Run ABB');
+    runABB.focus();
+    expect(document.activeElement).toBe(runABB);
+    runABB.click();
+    await settle();
+    expect(nudge().hidden).toBe(true);
+    const outcome = $('.outcome');
+    expect(document.activeElement).toBe(outcome);
+    expect(outcome.tabIndex).toBe(-1);
+    expect(outcome.getAttribute('aria-label')).toBe('Result');
+  });
+
+  it('R1.1-4, the nearest case: a press elsewhere keeps its focus, also when it ends the nudge', async () => {
+    await app.run('A');
+    const playB = button('Play game B');
+    playB.focus();
+    playB.click();
+    await settle();
+    expect(document.activeElement).toBe(playB);
+    // The nudge ends by a run from the box: the focus stays on Run.
+    const run = button('Run');
+    input().value = 'AB';
+    run.focus();
+    run.click();
+    await settle();
+    expect(nudge().hidden).toBe(true);
+    expect(document.activeElement).toBe(run);
+  });
 
   it('appears once A and B have each run, runs ABB, and goes once a mixed pattern has run', async () => {
     expect(nudge().hidden).toBe(true);

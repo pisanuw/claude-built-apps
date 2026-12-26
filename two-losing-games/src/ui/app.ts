@@ -71,7 +71,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   const nudge = el('div', { class: 'nudge', hidden: true }, el('p', {}, NUDGE), nudgeButton);
   const chart = createChart();
   chart.root.hidden = true;
-  const outcome = el('section', { class: 'outcome', 'aria-label': 'Result' }, result, nudge, chart.root);
+  const outcome = el('section', { class: 'outcome', 'aria-label': 'Result', tabindex: -1 }, result, nudge, chart.root);
 
   // ---- The pattern box ----
   const input = el('input', {
@@ -155,7 +155,11 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   const latestOf = (pattern: string) => [...results.values()].reverse().find((r) => r.pattern === pattern);
 
   const update = () => {
+    const nudgeHadFocus = nudge.contains(document.activeElement);
     nudge.hidden = !(ranA && ranB && !ranMixed);
+    // "Run ABB" hides itself once the mix has run: give the focus to the result, which does nothing on Enter, instead of
+    // letting it fall to the page (R1.1-4).
+    if (nudge.hidden && nudgeHadFocus) outcome.focus({ preventScroll: true });
     if (current) {
       chart.root.hidden = false;
       chart.draw({ A: latestOf('A')?.run, B: latestOf('B')?.run, current: current.run, previous: previous?.run });
@@ -187,7 +191,10 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     else ranMixed = true;
     showResult(r);
     update();
-    outcome.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    // A block taller than the screen (the numbers open, a long pattern) is lined up by its top, so the verdict stays in
+    // view; otherwise `nearest`, which moves nothing when the block already fits (R1.1-2, D-7).
+    const tall = outcome.getBoundingClientRect().height > window.innerHeight;
+    outcome.scrollIntoView?.({ block: tall ? 'start' : 'nearest', inline: 'nearest' });
   };
 
   const setMessage = (text: string) => {

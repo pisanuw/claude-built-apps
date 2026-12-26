@@ -76,6 +76,44 @@ for (const size of SIZES) {
       await expect(page.getByText('Now mix them. Try ABB.')).toBeHidden();
     });
 
+    test('R1.1-2, R1.1-3: with the numbers open, runs from the box keep the verdict and chart in view, and the page never scrolls sideways', async ({ page }) => {
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Play game A' }).click();
+      await page.getByRole('button', { name: 'Play game B' }).click();
+      await expect(page.locator('.result-pattern')).toHaveText('B');
+      await page.getByRole('button', { name: 'Show the numbers' }).click();
+      await expect(page.locator('.chart table')).toBeVisible();
+      const box = page.getByLabel('Your pattern');
+      const run = page.getByRole('button', { name: 'Run', exact: true });
+      for (const p of ['AAB', 'AABBAB', 'ABABBABABBABABBABBAB', 'AABBABAABBABAABBABAB']) {
+        await run.scrollIntoViewIfNeeded();
+        await inView(page, run, `Run before ${p}`);
+        await box.fill(p);
+        await run.click();
+        await expect(page.locator('.result-pattern')).toHaveText(p);
+        await inView(page, verdict(page), `the verdict of ${p} with the numbers open`);
+        await inView(page, chart(page), `the chart of ${p} with the numbers open`);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), `sideways scroll after ${p}`).toBeLessThanOrEqual(size.width);
+      }
+      // The table scrolls inside its own region when it is wider than the screen, and it holds every line.
+      await expect(page.locator('.chart table thead th')).toHaveCount(5);
+      await expect(page.getByRole('region', { name: 'The numbers of the chart' })).toBeVisible();
+    });
+
+    test('R1.1-4: "Run ABB" pressed with the keyboard hands the focus to the result', async ({ page }) => {
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Play game A' }).click();
+      await page.getByRole('button', { name: 'Play game B' }).click();
+      const runABB = page.getByRole('button', { name: 'Run ABB' });
+      await runABB.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.result-pattern')).toHaveText('ABB');
+      await expect(page.locator('section.outcome')).toBeFocused();
+      await inView(page, verdict(page), "ABB's verdict after the keyboard press");
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('button', { name: 'Show the numbers' })).toBeFocused();
+    });
+
     test('AC-7 typed "a b b" and Enter, then the on-screen keys and Run: ABB climbs by +57.4 with its chart in view', async ({ page }) => {
       await page.goto('/');
       await page.getByRole('button', { name: 'Play game A' }).click();

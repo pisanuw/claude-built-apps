@@ -268,9 +268,24 @@ main input:focus-visible {
 .chart-tools {
   margin-top: 0.4rem;
 }
+.table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-top: 0.5rem;
+}
+.table-wrap[hidden] {
+  display: none;
+}
+.table-wrap:focus-visible,
+.outcome:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.outcome:focus:not(:focus-visible) {
+  outline: none;
+}
 .chart-table {
   border-collapse: collapse;
-  margin-top: 0.5rem;
   font-variant-numeric: tabular-nums;
 }
 .chart-table caption {
@@ -283,6 +298,10 @@ main input:focus-visible {
   border: 1px solid var(--border);
   padding: 0.25rem 0.5rem;
   text-align: right;
+}
+.chart-table thead th {
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 
 .box .rules,

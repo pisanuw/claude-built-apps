@@ -9,10 +9,10 @@
 -- What decides what:
 --   * `patterns` holds a signed-in person's strategy forms: they read, add and delete their own rows (row level
 --     security and the grants); there is no update. `patterns_limit`, a plain trigger function (it runs as the caller,
---     so it sees only the caller's rows), refuses a person's 501st different pattern with P0001 `pattern limit`, and
---     lets a repeat of a saved pattern through first, so that `insert ... on conflict do nothing` stays a no-op at the
---     cap (S2-7: a BEFORE INSERT trigger runs before `on conflict` decides). It holds a per-person advisory lock, so
---     two inserts at once cannot both pass the count.
+--     so it sees only the caller's rows), refuses a person's 501st different pattern with P0001 `pattern limit`. It
+--     takes a per-person advisory lock first, so two inserts at once cannot both pass the count, then lets a repeat of
+--     a saved pattern through, so that `insert ... on conflict do nothing` stays a no-op at the cap (S2-7: a BEFORE
+--     INSERT trigger runs before `on conflict` decides), then counts.
 --   * `visits` holds when a person first and last used the app signed in. They read their own row; only
 --     touch_visit() and delete_my_data() write it (security definer, search_path empty).
 --   * `anon` has nothing here; `authenticated` has exactly the grants of section 6.
@@ -68,15 +68,13 @@ create policy visits_select_own on app_two_losing_games.visits for select to aut
 -- ---------------------------------------------------------------------------------------------------------------
 
 -- Runs as the caller (not security definer), so the counts see only rows the caller may read: their own, or every
--- row for the database owner. A repeat of a saved pattern returns at once, before the lock and the count, and again
--- after the lock (another insert of the same pattern may have committed while this one waited), so that `on conflict
--- do nothing` decides it.
+-- row for the database owner. It takes the person's lock first, then lets a repeat of a saved pattern through to the
+-- primary key (so that `on conflict do nothing` decides it and a repeat at the cap is never refused), then counts.
+-- Every insert of the person, a repeat included, holds the lock until it commits: a repeat that waits on a delete
+-- still in progress therefore cannot let a new pattern past the count (review R1.1-1).
 create or replace function app_two_losing_games.patterns_limit() returns trigger
 language plpgsql set search_path = '' as $$
 begin
-  if exists (select 1 from app_two_losing_games.patterns p where p.user_id = new.user_id and p.pattern = new.pattern) then
-    return new;
-  end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('app_two_losing_games.patterns:' || new.user_id::text, 0));
   if exists (select 1 from app_two_losing_games.patterns p where p.user_id = new.user_id and p.pattern = new.pattern) then
     return new;

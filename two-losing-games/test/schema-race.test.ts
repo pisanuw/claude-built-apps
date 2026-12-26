@@ -1,7 +1,8 @@
 /**
  * The 500 limit with two inserts at once, on a real Postgres with separate connections (PGlite has one): section 6's
- * per-person lock means two new patterns sent together at 499 cannot both pass the count, and a repeat sent while the
- * same pattern's first insert waits is still let through (S2-7). It needs a throwaway server, for example:
+ * per-person lock means two new patterns sent together at 499 cannot both pass the count, a repeat sent while the
+ * same pattern's first insert waits is still let through (S2-7), and a pattern re-saved while its delete is open
+ * cannot open a gap for a new one (review R1.1-1: the lock comes before the repeat check). It needs a throwaway server, for example:
  *   docker run -d --rm --name tlg-pg -e POSTGRES_PASSWORD=race -p 127.0.0.1:55434:5432 postgres:17.6
  *   TLG_PG_URL=postgres://postgres:race@127.0.0.1:55434/postgres npx vitest run test/schema-race.test.ts
  * The app's CI job runs it on every push with a Postgres service, and there a missing TLG_PG_URL fails the run
@@ -29,7 +30,9 @@ describe.skipIf(!URL_)('the 500 limit with two inserts at once on a real Postgre
   let setup: pg.Client;
   let c1: pg.Client;
   let c2: pg.Client;
+  let c3: pg.Client;
   let pid2 = 0;
+  let pid3 = 0;
   let next = 0x100;
 
   const connect = async () => {
@@ -95,10 +98,12 @@ describe.skipIf(!URL_)('the 500 limit with two inserts at once on a real Postgre
     c1 = await connect();
     c2 = await connect();
     pid2 = (await c2.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+    c3 = await connect();
+    pid3 = (await c3.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
   }, 60_000);
 
   afterAll(async () => {
-    for (const c of [c1, c2, setup]) await c?.end().catch(() => undefined);
+    for (const c of [c1, c2, c3, setup]) await c?.end().catch(() => undefined);
     if (admin) {
       await admin.query(`drop database if exists ${dbName} with (force)`).catch(() => undefined);
       await admin.end();
@@ -131,17 +136,31 @@ describe.skipIf(!URL_)('the 500 limit with two inserts at once on a real Postgre
     expect(await count(who)).toBe(500);
   });
 
-  it('a repeat of a saved pattern does not wait for another insert\'s lock (it returns before the lock)', async () => {
+  it('R1.1-1: a pattern re-saved while its delete is still open cannot let a new pattern past 500', async () => {
     const who = await almostFull();
+    await begin(setup, who);
+    await setup.query(`insert into ${S}.patterns (pattern) values ($1)`, [nthPattern(499)]);
+    await setup.query('commit');
+    expect(await count(who)).toBe(500);
+    // 1. A delete of one pattern, left open.
     await begin(c1, who);
-    expect((await save(c1, nthPattern(990))).rowCount).toBe(1);
+    expect((await c1.query(`delete from ${S}.patterns where pattern = $1`, [nthPattern(3)])).rowCount).toBe(1);
+    // 2. The same pattern saved again: it waits for the delete.
     await begin(c2, who);
-    const repeat = settled(save(c2, nthPattern(3)));
-    const waited = await waitsBefore(pid2, repeat);
+    const resave = settled(save(c2, nthPattern(3)));
+    await waitsOnLock(pid2);
+    // 3. The delete commits; the re-save goes in and stays open.
     await c1.query('commit');
-    expect(waited).toBe(false);
-    expect(await repeat).toBe('ok 0');
+    expect(await resave).toBe('ok 1');
+    // 4. A new pattern now: it must wait for the re-save's lock, then meet 500.
+    await begin(c3, who);
+    const fresh = settled(save(c3, nthPattern(990)));
+    const waited = await waitsBefore(pid3, fresh);
     await c2.query('commit');
+    const answer = await fresh;
+    await c3.query(answer.startsWith('ok') ? 'commit' : 'rollback');
+    expect(waited).toBe(true);
+    expect(answer).toBe('P0001 pattern limit');
     expect(await count(who)).toBe(500);
   });
 

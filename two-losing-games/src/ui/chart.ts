@@ -8,7 +8,7 @@ import { el, svg } from './dom';
 
 export const W = 420;
 export const H = 250;
-const M = { left: 40, right: 12, top: 10, bottom: 38 };
+const M = { left: 50, right: 12, top: 10, bottom: 38 };
 
 export const LINE_STYLE: Record<LineRole, { cls: string; dash: string | null; width: number }> = {
   A: { cls: 'line-a', dash: '9 5', width: 2.5 },
@@ -42,14 +42,17 @@ export function createChart(): Chart {
   const legend = el('ul', { class: 'legend', 'aria-label': 'Lines on the chart' });
   const tableId = 'chart-table';
   const toggle = el('button', { type: 'button', class: 'secondary', 'aria-expanded': 'false', 'aria-controls': tableId }, 'Show the numbers');
-  const table = el('table', { id: tableId, class: 'chart-table', hidden: true });
+  const table = el('table', { class: 'chart-table' });
+  // A wrapper that scrolls sideways on its own, so long patterns never widen the page (R1.1-3); focusable and named, so
+  // the keyboard can scroll it.
+  const tableWrap = el('div', { id: tableId, class: 'table-wrap', role: 'region', 'aria-label': 'The numbers of the chart', tabindex: 0, hidden: true }, table);
   toggle.addEventListener('click', () => {
-    const open = table.hidden;
-    table.hidden = !open;
+    const open = tableWrap.hidden;
+    tableWrap.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     toggle.textContent = open ? 'Hide the numbers' : 'Show the numbers';
   });
-  const root = el('figure', { class: 'chart' }, plot, legend, el('div', { class: 'chart-tools' }, toggle), table);
+  const root = el('figure', { class: 'chart' }, plot, legend, el('div', { class: 'chart-tools' }, toggle), tableWrap);
 
   const draw: Chart['draw'] = (runs) => {
     const lines = chartLines(runs);
@@ -71,6 +74,8 @@ export function createChart(): Chart {
       grid.append(svg('text', { x: tx.toFixed(1), y: H - M.bottom + 16, 'text-anchor': t === 0 ? 'start' : t === 1000 ? 'end' : 'middle', class: 'tick' }, t.toLocaleString('en-US')));
     }
     grid.append(svg('text', { x: (M.left + W - M.right) / 2, y: H - 4, 'text-anchor': 'middle', class: 'axis-label' }, 'Turns'));
+    const midY = (M.top + H - M.bottom) / 2;
+    grid.append(svg('text', { x: 12, y: midY, 'text-anchor': 'middle', transform: `rotate(-90 12 ${midY})`, class: 'axis-label' }, 'Chips'));
     plot.append(grid);
 
     for (const line of lines) {
