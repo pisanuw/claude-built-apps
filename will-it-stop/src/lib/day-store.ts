@@ -94,7 +94,7 @@ export function readDay(store: KV, day: number): DayRecord | null {
   if (!Array.isArray(ids) || ids.length !== 5 || !ids.every((i) => Number.isInteger(i))) return null;
   if (!Array.isArray(bets) || bets.length > 5 || !bets.every((b, i) => isBet(b, ids[i]))) return null;
   const at = r.at;
-  if (typeof at !== 'number' || !Number.isInteger(at) || at > 5 || at > bets.length || at < bets.length - 1) return null;
+  if (typeof at !== 'number' || !Number.isInteger(at) || at < 0 || at > 5 || at > bets.length || at < bets.length - 1) return null;
   return r as unknown as DayRecord;
 }
 

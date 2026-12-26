@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "will-it-stop: one line for the business owner, replaced when the template is copied.",
+  "description": "Will It Stop?: read a program of a few lines, bet whether it ever stops, then see a reason you can check yourself.",
   "license": "MIT",
   "engines": {
     "node": ">=20"

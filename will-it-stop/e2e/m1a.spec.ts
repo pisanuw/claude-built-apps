@@ -67,6 +67,10 @@ test('AC-7, AC-11, AC-14: a whole day of five, with the chips, a proof, the day 
   // 2 (puzzle 4) never stops; bet 50 that it stops: 0, then the house lends 10.
   await page.locator('input[name="stake"][value="50"]').check();
   await page.getByRole('button', { name: 'It stops', exact: true }).click();
+  // R1a.1-1: the result shows what the bet left (0), and the loan waits for the next program.
+  await expect(page.locator('.chips-won')).toHaveText('You lost 50 chips.');
+  await expect(page.locator('.balance')).toHaveText('0');
+  await expect(page.locator('.loan')).toHaveCount(0);
   await expect(page.locator('.proof p').first()).toHaveText('Red always leaves 2 or 3 when divided by 4.');
   await expect(page.locator('.proof p').last()).toHaveText('Every turn, red gets bigger, so it never comes back to an old position.');
   await page.getByRole('button', { name: 'Next program' }).click();
@@ -138,4 +142,43 @@ test('the light device setting gives the light page', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await open(page);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});
+
+test('R1a.1-2: two tabs on one day record, the late one following the other', async ({ context }) => {
+  const a = await context.newPage();
+  const b = await context.newPage();
+  await open(a);
+  await open(b);
+  for (let i = 0; i < 3; i++) {
+    await a.getByRole('button', { name: 'It stops', exact: true }).click();
+    await a.getByRole('button', { name: 'Next program' }).click();
+  }
+  // Tab B follows tab A through the storage event: it offers program 4, not program 1.
+  await expect(b.locator('#program-heading')).toHaveText('Program 4 of 5');
+  await expect(b.locator('.balance')).toHaveText('110');
+  await b.getByRole('button', { name: 'It never stops' }).click();
+  // Both tabs now show program 4's result, and the record holds the four bets.
+  await expect(a.locator('.result h3')).toHaveText('You were right');
+  const record = await a.evaluate(() => JSON.parse(localStorage.getItem('wis.day.guest')!));
+  expect(record.bets.map((x: { id: number }) => x.id)).toEqual([1, 4, 7, 10]);
+  await a.reload();
+  await expect(a.locator('#program-heading')).toHaveText('Program 4 of 5');
+  await expect(a.locator('.balance')).toHaveText('120');
+});
+
+test('R1a.1-1: five losses down to 0: each result shows what its bet left, and the fifth agrees with the day card', async ({ page }) => {
+  await open(page);
+  // Day 1's verdicts: stops, never, stops, never, stops; each bet below is the wrong side.
+  const wrong = ['It never stops', 'It stops', 'It never stops', 'It stops', 'It never stops'];
+  const stakes = [50, 50, 10, 10, 10];
+  const shown = ['50', '0', '0', '0', '0'];
+  for (let i = 0; i < 5; i++) {
+    if (i >= 2) await expect(page.locator('.loan')).toHaveText('The house lends you 10 chips.');
+    await page.locator(`input[name="stake"][value="${stakes[i]}"]`).check();
+    await page.getByRole('button', { name: wrong[i], exact: true }).click();
+    await expect(page.locator('.balance')).toHaveText(shown[i]);
+    await expect(page.locator('.loan')).toHaveCount(0);
+    if (i < 4) await page.getByRole('button', { name: 'Next program' }).click();
+  }
+  await expect(page.locator('.day-chips')).toHaveText('Chips: 0');
 });

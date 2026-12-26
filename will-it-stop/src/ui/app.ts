@@ -11,7 +11,7 @@ import { MSG, chipsWords, placeWords, proofSentences, rightWords } from '../core
 import { JARS } from '../core/program';
 import { judge, neverStops, type Verdict } from '../core/referee';
 import { CARD_NOTE, WORDS_TITLE, WORD_RULES, programSentences } from '../core/render';
-import { browserStore, freshDay, readDay, writeDay, type DayRecord, type KV, type Side } from '../lib/day-store';
+import { browserStore, DAY_KEY, freshDay, readDay, writeDay, type DayRecord, type KV, type Side } from '../lib/day-store';
 import { el, clear } from './dom';
 
 export interface AppOptions {
@@ -25,6 +25,8 @@ export interface AppOptions {
 export interface App {
   /** The day record as it stands (for tests). */
   record(): DayRecord | null;
+  /** Removes the page's window listeners (for tests). */
+  stop(): void;
 }
 
 const SET_SIZE = 5;
@@ -34,19 +36,28 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const store = opts.store ?? browserStore();
   const now = opts.now ?? Date.now;
 
+  const showError = () => {
+    clear(main);
+    main.append(el('p', { class: 'intro' }, MSG.intro), el('p', { class: 'error', role: 'alert' }, MSG.readError));
+  };
+
+  let bank: Puzzle[];
   let set: Puzzle[];
   let record: DayRecord;
+  /** The puzzles of `ids`, or null when one is not in the bank. */
+  const puzzlesOf = (ids: number[]): Puzzle[] | null => {
+    const out = ids.map((id) => bank.find((b) => b.id === id));
+    return out.every((p) => p !== undefined) ? (out as Puzzle[]) : null;
+  };
   try {
-    const bank = loadBank(opts.bank);
+    bank = loadBank(opts.bank);
     const day = dayNumber(now());
     const stored = readDay(store, day);
-    if (stored) {
-      // A day already begun keeps its five ids; each must still be in the bank.
-      set = stored.ids.map((id) => {
-        const p = bank.find((b) => b.id === id);
-        if (!p) throw new Error(`puzzle ${id} is not in the bank`);
-        return p;
-      });
+    // A day already begun keeps its five ids. If one is no longer in the bank, the day starts again from the bank
+    // (D-8): an error a reload cannot clear would leave the player stuck until 00:00 UTC.
+    const kept = stored && puzzlesOf(stored.ids);
+    if (stored && kept) {
+      set = kept;
       record = stored;
     } else {
       set = todaysFive(bank, day);
@@ -54,9 +65,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       writeDay(store, record);
     }
   } catch {
-    clear(main);
-    main.append(el('p', { class: 'intro' }, MSG.intro), el('p', { class: 'error', role: 'alert' }, MSG.readError));
-    return { record: () => null };
+    showError();
+    return { record: () => null, stop: () => undefined };
   }
 
   const verdicts = new Map<number, Verdict>();
@@ -72,6 +82,28 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   let focusAfter: 'program' | 'result' | 'day' | null = null;
   /** True from the fifth bet until the page draws something else: the fifth result shows above the day card. */
   let justFinished = false;
+  /**
+   * A program this tab tried to bet on after another tab had already bet it and moved on: its result shows (with
+   * `notice`) until "Next program" takes this tab to where the day is.
+   */
+  let shown: number | null = null;
+  let notice: string | null = null;
+
+  /**
+   * Takes the stored record when another tab has moved this day further, and says whether it did. Bets in a day only
+   * append, so the record with more bets (or, with as many, the later place) is the newer one; a tab whose own bet is
+   * the newest keeps it and writes it.
+   */
+  function adopt(): boolean {
+    const stored = readDay(store, record.day);
+    if (!stored) return false;
+    const newer = stored.bets.length > record.bets.length || (stored.bets.length === record.bets.length && stored.at > record.at);
+    const puzzles = newer ? puzzlesOf(stored.ids) : null;
+    if (!puzzles) return false;
+    set = puzzles;
+    record = stored;
+    return true;
+  }
 
   const save = () => writeDay(store, record);
 
@@ -124,9 +156,10 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         'div',
         { class: 'status' },
         el('h2', { id: 'program-heading', tabindex: '-1' }, `Program ${placeWords(i + 1, SET_SIZE)}`),
-        el('p', { class: 'chips' }, `${MSG.chips}: `, el('strong', { class: 'balance' }, String(bet ? r.before[i + 1] : balance))),
+        el('p', { class: 'chips' }, `${MSG.chips}: `, el('strong', { class: 'balance' }, String(bet ? r.afterEach[i] : balance))),
       ),
     );
+    if (notice && bet) section.append(el('p', { class: 'notice', role: 'status' }, notice));
     if (!bet && r.loaned[i]) section.append(el('p', { class: 'loan', role: 'status' }, MSG.loan));
     section.append(programCard(p), jars(p));
     if (!bet) {
@@ -209,14 +242,23 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   }
 
   function draw() {
-    clear(main);
-    main.append(el('p', { class: 'intro' }, MSG.intro));
-    if (reopened !== null) main.append(reviewScreen(reopened));
-    else if (record.at < SET_SIZE) main.append(playScreen(record.at));
-    else {
-      // Right after the fifth bet its result stays above the day card.
-      if (justFinished) main.append(playScreen(SET_SIZE - 1));
-      main.append(dayCard());
+    try {
+      clear(main);
+      main.append(el('p', { class: 'intro' }, MSG.intro));
+      if (reopened !== null) main.append(reviewScreen(reopened));
+      else if (shown !== null) main.append(playScreen(shown));
+      else if (record.at < SET_SIZE) main.append(playScreen(record.at));
+      else {
+        // Right after the fifth bet its result stays above the day card.
+        if (justFinished) main.append(playScreen(SET_SIZE - 1));
+        main.append(dayCard());
+      }
+    } catch {
+      // Nothing the page draws is left half drawn: the read error instead of an empty page.
+      showError();
+      return;
+    } finally {
+      notice = null;
     }
     const target =
       focusAfter === 'program'
@@ -233,6 +275,15 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   function place(side: Side) {
     const i = record.at;
     if (record.bets.length !== i || i >= SET_SIZE) return;
+    if (adopt()) {
+      // Another tab has bet this program already: show its result, and take no second bet on it.
+      notice = MSG.otherTab;
+      if (record.at > i && i < SET_SIZE - 1) shown = i;
+      else justFinished = record.at === SET_SIZE && i === SET_SIZE - 1;
+      focusAfter = 'result';
+      draw();
+      return;
+    }
     const r = replay(record.bets);
     const balance = r.before[i];
     const s = allowedStakes(balance).includes(stake as never) ? stake : 10;
@@ -249,6 +300,15 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   }
 
   function next() {
+    if (shown !== null || adopt()) {
+      // This tab was behind: go to where the day is, without writing.
+      shown = null;
+      justFinished = false;
+      stake = 10;
+      focusAfter = record.at < SET_SIZE ? 'program' : 'day';
+      draw();
+      return;
+    }
     if (record.bets.length <= record.at) return;
     record = { ...record, at: record.at + 1 };
     stake = 10;
@@ -264,6 +324,27 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     draw();
   }
 
+  // Another tab of the page wrote the day record: follow it at once (a page restored from the back-forward cache too).
+  const follow = (e: Event) => {
+    if (e instanceof StorageEvent && e.key !== null && e.key !== DAY_KEY) return;
+    if (e.type === 'pageshow' && !(e as PageTransitionEvent).persisted) return;
+    const before = record;
+    if (!adopt()) return;
+    shown = null;
+    justFinished = false;
+    if (record.at !== before.at) stake = 10;
+    if (document.hasFocus()) focusAfter = record.at !== before.at ? (record.at < SET_SIZE ? 'program' : 'day') : 'result';
+    draw();
+  };
+  window.addEventListener('storage', follow);
+  window.addEventListener('pageshow', follow);
+
   draw();
-  return { record: () => record };
+  return {
+    record: () => record,
+    stop: () => {
+      window.removeEventListener('storage', follow);
+      window.removeEventListener('pageshow', follow);
+    },
+  };
 }

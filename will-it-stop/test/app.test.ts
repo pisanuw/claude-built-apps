@@ -10,6 +10,7 @@ import type { Puzzle } from '../src/core/bank';
 import { DAY_ONE } from '../src/core/day';
 import { browserStore, DAY_KEY, type KV } from '../src/lib/day-store';
 import { mountApp, type AppOptions } from '../src/ui/app';
+import { CHIP_CASES } from './chip-cases';
 import { F } from './fixtures';
 
 const html = readFileSync('index.html', 'utf8');
@@ -96,6 +97,10 @@ describe('AC-7 chips', () => {
     button('Next program').click();
     expect($<HTMLInputElement>('input[value="50"]').disabled).toBe(false);
     bet('It stops', 50); // F3: wrong, 0
+    // R1a.1-1: the result shows what the bet left, 0, and no loan yet.
+    expect(text('.chips-won')).toBe('You lost 50 chips.');
+    expect(text('.balance')).toBe('0');
+    expect(document.querySelector('.loan')).toBeNull();
     button('Next program').click();
     expect(text('.balance')).toBe('10');
     expect(text('.loan')).toBe('The house lends you 10 chips.');
@@ -108,6 +113,31 @@ describe('AC-7 chips', () => {
     button('Next program').click();
     expect($<HTMLInputElement>('input[value="25"]').disabled).toBe(true);
     expect(document.querySelector('.loan')).toBeNull();
+  });
+
+  /** The fixture bank's verdicts in set order: F1 stops, F3 circle, F4 grows, F5 grows, F6 stops. */
+  const STOPS = [true, false, false, false, true];
+  const sideFor = (i: number, right: boolean) => ((STOPS[i] === right ? 'It stops' : 'It never stops') as 'It stops' | 'It never stops');
+
+  it.each(CHIP_CASES.map((c) => [c.name, c] as const))('R1a.1-6, the chips table on the page: %s', (_, c) => {
+    start({ bank: FIXTURE_BANK });
+    c.bets.forEach(([stake, right], i) => {
+      expect(text('.balance'), `before bet ${i + 1}`).toBe(String(c.before[i]));
+      expect(document.querySelector('.loan') !== null, `loan before bet ${i + 1}`).toBe(c.loaned[i]);
+      bet(sideFor(i, right), stake);
+      expect(text('.result h3')).toBe(right ? 'You were right' : 'You were wrong');
+      expect(text('.balance'), `with result ${i + 1}`).toBe(String(c.afterEach[i]));
+      expect(document.querySelector('.loan'), `no loan with result ${i + 1}`).toBeNull();
+      if (i < 4) button('Next program').click();
+    });
+    if (c.bets.length === 5) {
+      // The fifth result and the day card under it give the same balance.
+      expect(text('.day-chips')).toBe(`Chips: ${c.after}`);
+      expect(text('.balance')).toBe(String(c.after));
+    } else {
+      expect(text('.balance')).toBe(String(c.before[c.bets.length]));
+      expect(document.querySelector('.loan') !== null).toBe(c.loaned[c.bets.length]);
+    }
   });
 
   it('a stake chosen and then made too big by a loss falls back to 10', () => {
@@ -262,6 +292,12 @@ describe('the day record in the browser', () => {
     ['a place past the bets', JSON.stringify({ v: 1, owner: 'guest', day: 1, ids: [1, 4, 7, 10, 13], bets: [], at: 2 })],
     ['four ids', JSON.stringify({ v: 1, owner: 'guest', day: 1, ids: [1, 4, 7, 10], bets: [], at: 0 })],
     ['a side that does not exist', JSON.stringify({ v: 1, owner: 'guest', day: 1, ids: [1, 4, 7, 10, 13], bets: [{ id: 1, side: 'maybe', stake: 10, correct: true, chipsDelta: 10, at: '' }], at: 1 })],
+    // R1a.1-3: a place before the first program, and other forms of a bad place.
+    ['a place of -1 with no bets', JSON.stringify({ v: 1, owner: 'guest', day: 1, ids: [1, 4, 7, 10, 13], bets: [], at: -1 })],
+    ['a place of 1.5', JSON.stringify({ v: 1, owner: 'guest', day: 1, ids: [1, 4, 7, 10, 13], bets: [{ id: 1, side: 'stops', stake: 10, correct: true, chipsDelta: 10, at: '' }], at: 1.5 })],
+    ['a place of "0"', JSON.stringify({ v: 1, owner: 'guest', day: 1, ids: [1, 4, 7, 10, 13], bets: [], at: '0' })],
+    ['no place', JSON.stringify({ v: 1, owner: 'guest', day: 1, ids: [1, 4, 7, 10, 13], bets: [] })],
+    ['a place two behind the bets', JSON.stringify({ v: 1, owner: 'guest', day: 1, ids: [1, 4, 7, 10, 13], bets: [{ id: 1, side: 'stops', stake: 10, correct: true, chipsDelta: 10, at: '' }, { id: 4, side: 'stops', stake: 10, correct: false, chipsDelta: -10, at: '' }], at: 0 })],
   ])('an unreadable stored record (%s) is replaced by a fresh day', (_, value) => {
     const store = memory();
     store.map.set(DAY_KEY, value);
@@ -301,6 +337,16 @@ describe('the day record in the browser', () => {
 });
 
 describe("the error state: today's programs could not be read", () => {
+  it('a stored place of 0 and of 1 with one bet are both read (the nearest good records)', () => {
+    for (const at of [0, 1]) {
+      const store = memory();
+      store.map.set(DAY_KEY, JSON.stringify({ v: 1, owner: 'guest', day: 1, ids: [1, 4, 7, 10, 13], bets: [{ id: 1, side: 'stops', stake: 25, correct: true, chipsDelta: 25, at: '' }], at }));
+      start({ store });
+      expect(text('#program-heading')).toBe(`Program ${at + 1} of 5`);
+      expect(text('.balance')).toBe('125');
+    }
+  });
+
   it.each([
     ['a bank that is not well formed', { bank: [{ id: 1 }] }],
     ['a bank missing a tier', { bank: FIXTURE_BANK.slice(0, 4) }],
@@ -311,10 +357,31 @@ describe("the error state: today's programs could not be read", () => {
     expect(app.record()).toBeNull();
   });
 
-  it('a day already begun whose puzzle is no longer in the bank', () => {
+  it('R1a.1-3: a day already begun whose puzzle is no longer in the bank starts again from the bank (D-8)', () => {
     const store = memory();
     store.map.set(DAY_KEY, JSON.stringify({ v: 1, owner: 'guest', day: 1, ids: [1, 4, 7, 10, 999], bets: [], at: 0 }));
     start({ store });
+    expect(document.querySelector('.error')).toBeNull();
+    expect(text('#program-heading')).toBe('Program 1 of 5');
+    expect(JSON.parse(store.map.get(DAY_KEY)!)).toMatchObject({ day: 1, ids: [1, 4, 7, 10, 13], bets: [] });
+    // A reload now opens the day as usual.
+    start({ store });
+    expect($$('.sides button')).toHaveLength(2);
+  });
+
+  it('R1a.1-3: anything the page fails to draw shows the read error, not an empty page', () => {
+    let armed = false;
+    const bank = FIXTURE_BANK.map((p) => ({ ...p }));
+    Object.defineProperty(bank[1], 'program', {
+      get() {
+        if (armed) throw new Error('broken');
+        return F.F3;
+      },
+    });
+    start({ bank });
+    bet('It stops');
+    armed = true;
+    button('Next program').click();
     expect(text('.error')).toBe("Today's programs could not be read. Reload the page.");
   });
 
@@ -322,5 +389,134 @@ describe("the error state: today's programs could not be read", () => {
     document.body.innerHTML = '<div id="app"></div>';
     mountApp(document.getElementById('app')!, { now: () => NOON, store: memory() });
     expect(document.querySelector('#app > main#main .sides')).not.toBeNull();
+  });
+});
+
+describe('R1a.1-2 two tabs on one day record', () => {
+  /** Two tabs of the page: two roots in one document, two apps on one shared store, as two tabs share localStorage. */
+  function twoTabs(store = memory()) {
+    document.body.innerHTML = '<div id="tab-a"><main id="main"></main></div><div id="tab-b"><main id="main"></main></div>';
+    const roots = { a: document.getElementById('tab-a')!, b: document.getElementById('tab-b')! };
+    const apps = { a: mountApp(roots.a, { now: () => NOON, store, bank: FIXTURE_BANK }), b: mountApp(roots.b, { now: () => NOON, store, bank: FIXTURE_BANK }) };
+    const tab = (k: 'a' | 'b') => ({
+      text: (sel: string) => roots[k].querySelector(sel)?.textContent?.replace(/\s+/g, ' ').trim() ?? null,
+      button: (name: string) => [...roots[k].querySelectorAll('button')].find((b) => b.textContent === name),
+      stake: (v: number) => {
+        const r = roots[k].querySelector<HTMLInputElement>(`input[name="stake"][value="${v}"]`)!;
+        r.checked = true;
+        r.dispatchEvent(new Event('change'));
+      },
+    });
+    return { store, apps, a: tab('a'), b: tab('b'), stop: () => (apps.a.stop(), apps.b.stop()) };
+  }
+  const stored = (store: ReturnType<typeof memory>) => JSON.parse(store.map.get(DAY_KEY)!);
+
+  it("a tab that fell behind takes no second bet on a program, keeps the other tab's bets, and shows that program's result", () => {
+    const t = twoTabs();
+    // Tab A plays three programs (no storage event reaches B: the case where it was missed).
+    for (let i = 0; i < 3; i++) {
+      t.a.button('It stops')!.click();
+      t.a.button('Next program')!.click();
+    }
+    expect(stored(t.store).bets).toHaveLength(3);
+    // Tab B still shows program 1 and bets the other side.
+    expect(t.b.text('#program-heading')).toBe('Program 1 of 5');
+    t.b.button('It never stops')!.click();
+    const after = stored(t.store);
+    expect(after.bets.map((b: { side: string }) => b.side)).toEqual(['stops', 'stops', 'stops']);
+    expect(after.at).toBe(3);
+    expect(t.b.text('#program-heading')).toBe('Program 1 of 5');
+    expect(t.b.text('.result h3')).toBe('You were right');
+    expect(t.b.text('.notice')).toBe('This program was already bet in another tab of this page.');
+    expect(t.b.button('It stops')).toBeUndefined();
+    // "Next program" takes B to where the day is, without writing.
+    t.b.button('Next program')!.click();
+    expect(t.b.text('#program-heading')).toBe('Program 4 of 5');
+    expect(t.b.text('.notice')).toBeNull();
+    expect(stored(t.store)).toEqual(after);
+    // B then bets program 4: its own bet is the newest, so it is written after A's three.
+    t.b.button('It never stops')!.click();
+    expect(stored(t.store).bets.map((b: { id: number }) => b.id)).toEqual([101, 103, 104, 105]);
+    t.stop();
+  });
+
+  it('a tab whose own bet is the newest still writes it, and the other tab follows (the nearest case the old code got right)', () => {
+    const t = twoTabs();
+    t.a.button('It stops')!.click();
+    expect(stored(t.store).bets).toHaveLength(1);
+    // B has not seen it; B's "Next program" is not offered (no bet in B), and a bet in B is refused as above.
+    t.b.button('It stops')!.click();
+    expect(stored(t.store).bets).toHaveLength(1);
+    expect(t.b.text('.result h3')).toBe('You were right');
+    // B is on program 1 with its result (A has not moved on); "Next program" in B moves the day and is written.
+    t.b.button('Next program')!.click();
+    expect(stored(t.store).at).toBe(1);
+    expect(t.b.text('#program-heading')).toBe('Program 2 of 5');
+    t.stop();
+  });
+
+  it('a "Next program" in a tab that fell behind goes to where the day is, without writing', () => {
+    const t = twoTabs();
+    t.a.button('It stops')!.click();
+    t.b.button('It stops')!.click(); // B adopts A's bet on program 1
+    t.a.button('Next program')!.click();
+    t.a.button('It never stops')!.click(); // A bets program 2
+    const before = stored(t.store);
+    t.b.button('Next program')!.click();
+    expect(stored(t.store)).toEqual(before);
+    expect(t.b.text('#program-heading')).toBe('Program 2 of 5');
+    expect(t.b.text('.result h3')).toBe('You were right');
+    t.stop();
+  });
+
+  it('a storage event for the day record redraws the other tab at once; another key changes nothing', () => {
+    const t = twoTabs();
+    t.a.button('It stops')!.click();
+    t.a.button('Next program')!.click();
+    window.dispatchEvent(new StorageEvent('storage', { key: 'hw-theme' }));
+    expect(t.b.text('#program-heading')).toBe('Program 1 of 5');
+    expect(t.b.button('It stops')).toBeDefined();
+    window.dispatchEvent(new StorageEvent('storage', { key: DAY_KEY }));
+    expect(t.b.text('#program-heading')).toBe('Program 2 of 5');
+    expect(t.b.text('.balance')).toBe('110');
+    // A cleared storage (key null) with nothing newer stored changes nothing either.
+    window.dispatchEvent(new StorageEvent('storage', { key: null }));
+    expect(t.b.text('#program-heading')).toBe('Program 2 of 5');
+    // A page restored from the back-forward cache reads the record again; a fresh page show does not need to.
+    t.a.button('It stops')!.click();
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }));
+    expect(t.b.text('.result h3')).toBeNull();
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    expect(t.b.text('.result h3')).toBe('You were wrong');
+    t.stop();
+  });
+
+  it('the fifth program bet in another tab: the late tab shows that result and the day card under it', () => {
+    const t = twoTabs();
+    for (let i = 0; i < 4; i++) {
+      t.a.button('It stops')!.click();
+      t.a.button('Next program')!.click();
+    }
+    window.dispatchEvent(new StorageEvent('storage', { key: DAY_KEY }));
+    expect(t.b.text('#program-heading')).toBe('Program 5 of 5');
+    t.a.button('It stops')!.click(); // A's fifth bet, which B misses
+    t.b.button('It never stops')!.click();
+    expect(stored(t.store).bets).toHaveLength(5);
+    expect(stored(t.store).bets[4].side).toBe('stops');
+    expect(t.b.text('.notice')).toBe('This program was already bet in another tab of this page.');
+    expect(t.b.text('.day-right')).toBe(t.a.text('.day-right'));
+    t.stop();
+  });
+
+  it('with storage blocked, each tab keeps its own day in memory', () => {
+    const blocked = () => browserStore(() => {
+      throw new Error('SecurityError');
+    });
+    document.body.innerHTML = '<div id="tab-a"><main id="main"></main></div>';
+    const a = mountApp(document.getElementById('tab-a')!, { now: () => NOON, store: blocked(), bank: FIXTURE_BANK });
+    button('It stops').click();
+    window.dispatchEvent(new StorageEvent('storage', { key: DAY_KEY }));
+    expect(a.record()!.bets).toHaveLength(1);
+    a.stop();
   });
 });

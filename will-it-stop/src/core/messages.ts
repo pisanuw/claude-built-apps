@@ -21,7 +21,7 @@ export const MSG = {
   readError: "Today's programs could not be read. Reload the page.",
   menuToday: 'Today',
   backToDay: 'Back to the day card',
-  why: 'Why',
+  otherTab: 'This program was already bet in another tab of this page.',
 } as const;
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

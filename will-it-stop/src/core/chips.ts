@@ -27,6 +27,8 @@ export interface Replay {
   before: number[];
   /** Whether the house lent chips before each bet (and before the next one). */
   loaned: boolean[];
+  /** The balance right after each bet, before any loan for the next one: what a result shows. */
+  afterEach: number[];
   /** The balance after the last bet. */
   after: number;
 }
@@ -35,6 +37,7 @@ export interface Replay {
 export function replay(bets: readonly Settled[]): Replay {
   const before: number[] = [];
   const loaned: boolean[] = [];
+  const afterEach: number[] = [];
   let balance = START_CHIPS;
   for (let i = 0; i <= bets.length; i++) {
     const lend = balance < LOAN_TO;
@@ -42,6 +45,7 @@ export function replay(bets: readonly Settled[]): Replay {
     before.push(lend ? LOAN_TO : balance);
     if (i === bets.length) break;
     balance = Math.max(0, before[i] + chipsDelta(bets[i]));
+    afterEach.push(balance);
   }
-  return { before, loaned, after: balance };
+  return { before, loaned, afterEach, after: balance };
 }
