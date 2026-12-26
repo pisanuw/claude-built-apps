@@ -57,6 +57,7 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'schema-storyteller',
   'share-a-deck',
   'shortcut-sprint',
+  'sorting-network-golf',
   'sound-sketchpad',
   'sql-replay',
   'state-space-atlas',
