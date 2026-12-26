@@ -53,6 +53,12 @@ describe('AC-88 the finish files', () => {
     expect(readme).not.toMatch(/pisan\.me|netlify\.app|onrender\.com/);
   });
 
+  it('R6.1-3: the README says a signed-in person makes decks from a topic with the allowance, which is on (since 2026-12-24)', () => {
+    const readme = read('README.md').replace(/\s+/g, ' ');
+    expect(readme).not.toMatch(/switch(es)? on|not switched on|once HintWise/i);
+    expect(readme).toContain("Making a deck from a topic needs you to be signed in (HintWise's daily allowance: 10 decks a day and 30 a week) or your own Anthropic key; a pasted list always works.");
+  });
+
   it('the app has its own licence and CI workflow for the mirror', () => {
     expect(read('LICENSE')).toMatch(/^MIT License/);
     const ci = read('.github/workflows/ci.yml');

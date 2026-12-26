@@ -22,8 +22,8 @@ see the word, and guess it from their clues before the time runs out. Free, and 
 1. Open Share-a-Deck and press **Make a deck**.
 2. Type a topic (for example "farm animals" or "this week's spelling words") and press **Make a deck**, or paste
    your list: one word a line, words separated by commas, or two columns copied from a spreadsheet (the second
-   column becomes each card's clue). Making a deck from a topic needs your own Anthropic key, or signing in once
-   HintWise switches on its daily allowance for it; a pasted list always works.
+   column becomes each card's clue). Making a deck from a topic needs you to be signed in (HintWise's daily
+   allowance: 10 decks a day and 30 a week) or your own Anthropic key; a pasted list always works.
 3. Look over the cards, then press **Play** to try a round straight away.
 4. To keep the deck, sign in (accounts are for adults; children play without one), confirm once that you are 18 or
    older, and press **Save**. **My decks** lists your decks with **Play**, **Edit**, **Duplicate**, **Share** or

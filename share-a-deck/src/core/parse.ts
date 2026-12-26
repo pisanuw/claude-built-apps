@@ -83,15 +83,32 @@ function endsWithSeparator(line: string): boolean {
   return i >= 0 && (line[i] === ',' || line[i] === ';');
 }
 
+/** The index of a tab line's first column after its lone bullets or numbers (a non-blank cell that cleans to ''). */
+function afterMarkers(cols: string[]): number {
+  let i = 0;
+  while (i < cols.length - 1 && cleanItem(cols[i]) === '' && cols[i].trim() !== '') i++;
+  return i;
+}
+
 /**
- * The columns of a line with tabs: a bullet or number alone before the card is skipped (CR-4). A blank column before
- * the card is skipped only when `skipBlank` says the paste is indented (R4.2-1, D-100); in a sheet whose other rows
- * have a card in the first column, a blank card cell stays an empty item, so its clue never becomes a card (R4.F1-1).
+ * The column a tab line's card is in when the line is a sheet row (a card with another column after it, once its
+ * bullets or numbers are passed), or -1 (R6.1-1).
  */
-function columns(line: string, skipBlank: boolean): RawItem {
+function sheetCardColumn(line: string): number {
+  const cols = line.split('\t');
+  const i = afterMarkers(cols);
+  return i + 1 < cols.length && cleanItem(cols[i]) !== '' ? i : -1;
+}
+
+/**
+ * The columns of a line with tabs: a bullet or number alone before the card is always skipped (CR-4). A blank column
+ * is skipped too (an indented line, R4.2-1, D-100), unless the paste's sheet rows hold their cards in that column: there
+ * a blank cell is an empty card, so its clue never becomes a card (R4.F1-1, R6.1-1, with or without row numbers).
+ */
+function columns(line: string, cardColumns: ReadonlySet<number>): RawItem {
   const cols = line.split('\t');
   let i = 0;
-  while (i < cols.length - 1 && cleanItem(cols[i]) === '' && (skipBlank || cols[i].trim() !== '')) i++;
+  while (i < cols.length - 1 && cleanItem(cols[i]) === '' && (cols[i].trim() !== '' || !cardColumns.has(i))) i++;
   return cols[i + 1] === undefined ? { t: cols[i] } : { t: cols[i], h: cols[i + 1] };
 }
 
@@ -108,9 +125,9 @@ export function splitItems(text: string): RawItem[] {
   // Several lines: a line with a tab is a card and its clue (commas and semicolons stay in them); the other lines split
   // on semicolons, and on commas too when one of them ends with a comma (D-80).
   const commas = lines.some((l) => !l.includes('\t') && endsWithSeparator(l));
-  // Decided over the whole paste (R4.F1-1): blank first columns are skipped only when no line with a tab has a card there.
-  const skipBlank = lines.every((l) => !l.includes('\t') || cleanItem(l.slice(0, l.indexOf('\t'))) === '');
-  return lines.flatMap((l) => (l.includes('\t') ? [columns(l, skipBlank)] : pieces(l, commas ? /[,;]/ : /;/)));
+  // Decided over the whole paste (R4.F1-1, R6.1-1): the columns in which the sheet rows hold their cards.
+  const cardColumns = new Set(lines.filter((l) => l.includes('\t')).map(sheetCardColumn).filter((c) => c >= 0));
+  return lines.flatMap((l) => (l.includes('\t') ? [columns(l, cardColumns)] : pieces(l, commas ? /[,;]/ : /;/)));
 }
 
 export function parseList(text: string): Parsed {

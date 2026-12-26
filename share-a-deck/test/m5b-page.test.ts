@@ -22,6 +22,7 @@ import { REPORTER_KEY } from '../src/lib/reporter';
 import { FIXTURE_HIDDEN, FIXTURE_OWNER, FIXTURE_SHARED, InMemoryAdmin, InMemoryPublicDecks, seedFixtures, type AdminApi, type PublicDecks } from '../src/lib/sharing';
 import type { AppEvent, EventProps } from '../src/lib/analytics';
 import { mountApp, type App, type AppDeps, type Person } from '../src/ui/app';
+import { sharedScreen } from '../src/ui/shared';
 
 const HTML = fs.readFileSync('index.html', 'utf8');
 const BODY = HTML.slice(HTML.indexOf('<body>') + 6, HTML.indexOf('<script type="module"'));
@@ -1820,6 +1821,8 @@ describe('findings carried to milestone 6 (R5b.2-2, R5b.2-3, R5b.F1-1, R5b.F1-2)
     await flush();
     press('Report this deck');
     press('Cancel');
+    // R6.1-4 (a): the Cancel settles before the session drops, so the page is not busy and only `!!person` keeps it.
+    await flush();
     expect(main().querySelector('.report-form')).toBeNull();
     const reads = callsOf('shared_deck');
     const node = main().querySelector('.shared-page');
@@ -1828,6 +1831,151 @@ describe('findings carried to milestone 6 (R5b.2-2, R5b.2-3, R5b.F1-1, R5b.F1-2)
     expect(callsOf('shared_deck')).toBe(reads);
     expect(main().querySelector('.shared-page')).toBe(node);
     expect(location.hash).toBe(`#/d/${d.shareCode}`);
+  });
+});
+
+describe('review of milestone 6 (R6.1-2, R6.1-4)', () => {
+  const ownDeck = () => session.set(DRAFT_KEY, JSON.stringify({ title: 'My own deck', topic: '', cards: words(6), source: 'pasted' }));
+  const writeReport = (note: string) => {
+    press('Report this deck');
+    main().querySelector<HTMLInputElement>('input[type="radio"]')!.checked = true;
+    main().querySelector('textarea')!.value = note;
+  };
+  /** A Save asked for signed out, then the shared deck's page. */
+  async function saveWaitingOn(code: string) {
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    visit(`#/d/${code}`);
+    await flush();
+  }
+
+  it('R6.1-2: a report that could not be sent keeps its note; a sign-in with a Save waiting keeps the page', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    ownDeck();
+    const links = new InMemoryPublicDecks(world);
+    start({ publicDecks: { shared: (c) => links.shared(c), countPlay: (c) => links.countPlay(c), report: () => Promise.reject(new Error('offline')) } });
+    await saveWaitingOn(d.shareCode!);
+    writeReport('The third card names a real pupil');
+    press('Send report');
+    await flush();
+    expect(text()).toContain('We could not send the report. Check your connection and try again.');
+    signIn(B);
+    await flush();
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+    expect(session.get(PENDING_KEY)).toBe('save');
+    press('Report this deck');
+    expect(main().querySelector('textarea')!.value).toBe('The third card names a real pupil');
+  });
+
+  it('R6.1-2, the nearest cases: a note written and cancelled keeps the page; a report sent does not hold it', async () => {
+    for (const sent of [false, true]) {
+      app?.dispose();
+      session.clear();
+      world = new MemoryWorld();
+      const d = sharedDeck(ADMIN, { title: 'Weather' });
+      world.addPerson(B, true);
+      ownDeck();
+      start();
+      await saveWaitingOn(d.shareCode!);
+      writeReport('A note');
+      press(sent ? 'Send report' : 'Cancel');
+      await flush();
+      if (sent) expect(text()).toContain('Thank you.');
+      signIn(B);
+      await flush();
+      if (sent) expect(location.hash).toMatch(/^#\/edit\/[0-9a-f-]{36}$/);
+      else expect(location.hash).toBe(`#/d/${d.shareCode}`);
+    }
+  });
+
+  it('R6.1-4 (Q8): a second press of "Report this deck" while its dialog is open opens no second dialog', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    start();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Report this deck');
+    main().querySelector<HTMLButtonElement>('.report-button')!.click();
+    await flush();
+    expect(main().querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(main().querySelectorAll('.report-form')).toHaveLength(1);
+  });
+
+  it('R6.1-4 (Q6): leaving a shared page removes its listener for a change of person', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    const added: (() => void)[] = [];
+    const removed: (() => void)[] = [];
+    const view = await new InMemoryPublicDecks(world).shared(d.shareCode!);
+    if (view.status !== 'ok') throw new Error('no deck');
+    const s = sharedScreen(view, {
+      code: d.shareCode!,
+      go: () => undefined,
+      copy: () => new Promise(() => undefined),
+      report: () => new Promise(() => undefined),
+      reported: new Set(),
+      onPersonChange: (fn) => {
+        added.push(fn);
+        return () => void removed.push(fn);
+      },
+    });
+    expect(added).toHaveLength(1);
+    expect(removed).toHaveLength(0);
+    s.dispose();
+    expect(removed).toEqual(added);
+  });
+
+  it('R6.1-4 (Q9): an older copy that ends late leaves the newer copy under way, so a change of person draws its page again', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    const answers: ((v: unknown) => void)[] = [];
+    const fails: ((e: unknown) => void)[] = [];
+    start({
+      decksFor: (p) =>
+        ({
+          ...world.repository(p.id),
+          adultConfirmed: async () => true,
+          copyShared: () =>
+            new Promise((ok, no) => {
+              answers.push(ok);
+              fails.push(no);
+            }),
+        }) as never,
+    });
+    signIn(B);
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    visit('#/');
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(fails).toHaveLength(2);
+    fails[0](new Error('offline'));
+    await flush();
+    const node = main().querySelector('.shared-page');
+    expect(text()).toContain('Making your copy...');
+    personCb!(null);
+    await flush();
+    expect(main().querySelector('.shared-page')).not.toBe(node);
+    expect(text()).not.toContain('Making your copy...');
+  });
+
+  it('R6.1-4 (Q1): leaving a round mid-play takes the round’s class off the page', async () => {
+    start();
+    visit('#/starter/animals/phone');
+    await flush();
+    press('Start round');
+    await flush();
+    expect(document.documentElement.classList.contains('sad-round')).toBe(true);
+    run(3_000);
+    expect(document.documentElement.classList.contains('sad-round')).toBe(true);
+    visit('#/starter/animals');
+    await flush();
+    expect(document.documentElement.classList.contains('sad-round')).toBe(false);
   });
 });
 

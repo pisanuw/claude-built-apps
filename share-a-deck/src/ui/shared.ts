@@ -93,11 +93,14 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
   /** The report's dialog is open (R5b.F1-1: a waiting Save does not take the page away from it). */
   let reportOpen = false;
   let sending = false;
+  /** The database answered the report written last (sent, already reported, under review or gone): nothing to keep. */
+  let answered = false;
   const reportButton: HTMLButtonElement = button(MESSAGES.reportDeck, () => void openReport(), { 'aria-haspopup': 'dialog', class: 'report-button' });
   async function openReport(): Promise<void> {
     if (reportOpen || sending) return;
     if (deps.reported.has(deps.code)) return void reportStatus.replaceChildren(el('p', {}, MESSAGES.reportAlready));
     reportOpen = true;
+    answered = false;
     const yes = await ask({ host: node, opener: reportButton, title: MESSAGES.reportDeck, body: [form], confirm: MESSAGES.sendReport, check: () => (chosen() ? null : MESSAGES.reportChoose) });
     reportOpen = false;
     if (yes && live) await sendReport();
@@ -119,6 +122,7 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
     sending = false;
     if (!live) return;
     if (answer === null) return void reportStatus.replaceChildren(el('p', { role: 'alert' }, MESSAGES.reportFailed));
+    answered = true;
     if (answer === 'sent' || answer === 'already_reported') deps.reported.add(deps.code);
     const words = answer === 'sent' ? MESSAGES.reportThanks : answer === 'already_reported' ? MESSAGES.reportAlready : answer === 'under_review' ? MESSAGES.reportUnderReview : MESSAGES.sharedNotHere;
     reportStatus.replaceChildren(el('p', {}, words));
@@ -156,7 +160,8 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
       live = false;
       stop?.();
     },
-    // R5b.F1-1: an open report dialog holds a reason or a note being written.
-    busy: () => reportOpen,
+    // R5b.F1-1, R6.1-2: the page holds a report being written or sent, or one written and not answered (cancelled, or
+    // its send failed), which the form keeps so that it is not typed again.
+    busy: () => reportOpen || sending || (!answered && (!!chosen() || note.value.trim() !== '')),
   };
 }

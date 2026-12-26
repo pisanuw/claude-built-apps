@@ -79,12 +79,15 @@ describe('AC-79 the four modes are loaded when first drawn', () => {
     }
   });
 
-  it('the admin page says it is loading the panel until its chunk is in, then the gate sentence for a visitor', async () => {
+  it('the admin page says it is loading the panel until its chunk is in, then the gate sentence for a visitor, its heading focused', async () => {
     start();
     visit('#/admin');
     expect(main().textContent).toBe('Loading the admin panel...');
     await flush();
     expect(main().querySelector('h1')!.textContent).toBe('This page is for HintWise admins');
+    // R6.1-4 (Q3): the admin page has no control marked to take the focus, so only the heading branch moves it.
+    expect(main().querySelector('[data-autofocus]')).toBeNull();
+    expect(document.activeElement).toBe(main().querySelector('h1'));
   });
 
   it('a first load of the page on a mode keeps the focus where the page put it (no heading focus at load)', async () => {
