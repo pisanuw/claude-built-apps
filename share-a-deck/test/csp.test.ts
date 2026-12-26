@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SIGN_IN_CSS } from '../src/lib/signin-styles';
-import { FOOTER_STYLE_CSP, contentSecurityPolicy, hash, headersFile, inlineScriptHashes, svgStyleHashes, type CspInputs } from '../scripts/csp';
+import { FOOTER_STYLE_CSP, contentSecurityPolicy, hash, headersFile, inlineScriptHashes, inlineStyleHashes, svgStyleHashes, type CspInputs } from '../scripts/csp';
 
 const inputs: CspInputs = {
   indexHtml: fs.readFileSync('index.html', 'utf8'),
@@ -34,12 +34,13 @@ describe('public/_headers (RC-2, the full policy)', () => {
     expect(headers['Content-Security-Policy']).toBe(contentSecurityPolicy(inputs));
   });
 
-  it('allows the theme snippet, the sign-in style, the G’s two style attributes and the footer style by hash, and nothing inline otherwise', () => {
+  it('allows the theme snippet, the first-paint style, the sign-in style, the G’s two style attributes and the footer style by hash, and nothing inline otherwise', () => {
     const d = directives(contentSecurityPolicy(inputs));
     expect(inlineScriptHashes(inputs.indexHtml)).toHaveLength(1);
     expect(d['script-src']).toEqual(["'self'", ...inlineScriptHashes(inputs.indexHtml), 'https://challenges.cloudflare.com', 'https://*.challenges.cloudflare.com']);
     expect(svgStyleHashes(inputs.googleG)).toHaveLength(2);
-    expect(d['style-src']).toEqual(["'self'", "'unsafe-hashes'", FOOTER_STYLE_CSP, hash(SIGN_IN_CSS), ...svgStyleHashes(inputs.googleG)]);
+    expect(inlineStyleHashes(inputs.indexHtml)).toHaveLength(1);
+    expect(d['style-src']).toEqual(["'self'", "'unsafe-hashes'", ...inlineStyleHashes(inputs.indexHtml), FOOTER_STYLE_CSP, hash(SIGN_IN_CSS), ...svgStyleHashes(inputs.googleG)]);
     const all = Object.values(d).flat();
     for (const bad of ["'unsafe-inline'", "'unsafe-eval'", "'wasm-unsafe-eval'", '*', 'http:', 'https:']) expect(all).not.toContain(bad);
   });

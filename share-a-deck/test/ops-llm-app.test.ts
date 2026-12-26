@@ -11,7 +11,9 @@ import { describe, expect, it } from 'vitest';
 import { MAKER_MAX_TOKENS, MAKER_MODEL } from '../src/core/prompt';
 
 const FILE = '../platform/supabase/ops/share-a-deck-llm-app.sql';
-const SQL = fs.readFileSync(FILE, 'utf8');
+// R1.1-4: the ops file lives in the monorepo's platform/ folder, which the app's mirror does not have.
+const MONOREPO = fs.existsSync(FILE);
+const SQL = MONOREPO ? fs.readFileSync(FILE, 'utf8') : '';
 const CODE = SQL.replace(/--[^\n]*/g, '');
 const statements = CODE.split(';').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
 
@@ -37,7 +39,7 @@ create table platform.llm_apps (
 insert into platform.llm_apps (slug, cap_day_usd, cap_app_user_day_calls) values ('photo2pgn', 1, 3);
 `;
 
-describe('AC-51 the gateway row is an ops file, not in 0001', () => {
+describe.runIf(MONOREPO)('AC-51 the gateway row is an ops file, not in 0001', () => {
   it('as text: one upsert of platform.llm_apps for share-a-deck and one select of that row, nothing else', () => {
     expect(statements).toHaveLength(2);
     expect(statements[0]).toMatch(/^insert into platform\.llm_apps \(/i);

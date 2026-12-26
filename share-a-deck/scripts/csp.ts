@@ -3,7 +3,7 @@
  * cannot drift from them. `public/_headers` holds it (Vite copies it to `dist/`, and Netlify serves it on every path);
  * test/csp.test.ts fails when the file and this function disagree, and `UPDATE_HEADERS=1 npx vitest run test/csp.test.ts`
  * writes the file again. It allows:
- * - the theme's inline head script in index.html, by hash;
+ * - the theme's inline head script and the first-paint layout's inline <style> in index.html, by hash;
  * - the deploy's footer style (FOOTER_STYLE_CSP of the monorepo's scripts/site-footer.mjs, kept here as a constant so
  *   the app's mirror can build and test without the monorepo; the test compares them inside it);
  * - the sign-in panel's one <style> block (src/lib/signin-styles.ts) and the style attributes inside Google's G
@@ -27,6 +27,11 @@ export function inlineScriptHashes(html: string): string[] {
   return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => hash(m[1]));
 }
 
+/** The inline <style> blocks of index.html (one: the first-paint layout, AC-9), each as a hash source. */
+export function inlineStyleHashes(html: string): string[] {
+  return [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => hash(m[1]));
+}
+
 /** The style attributes in Google's G, as hash sources ('unsafe-hashes'). */
 export function svgStyleHashes(svg: string): string[] {
   return [...new Set([...svg.matchAll(/ style="([^"]*)"/g)].map((m) => hash(m[1])))];
@@ -42,7 +47,7 @@ export function contentSecurityPolicy(i: CspInputs): string {
   const directives: [string, string[]][] = [
     ['default-src', ["'self'"]],
     ['script-src', ["'self'", ...inlineScriptHashes(i.indexHtml), ...TURNSTILE_HOSTS]],
-    ['style-src', ["'self'", "'unsafe-hashes'", FOOTER_STYLE_CSP, hash(i.signInCss), ...svgStyleHashes(i.googleG)]],
+    ['style-src', ["'self'", "'unsafe-hashes'", ...inlineStyleHashes(i.indexHtml), FOOTER_STYLE_CSP, hash(i.signInCss), ...svgStyleHashes(i.googleG)]],
     ['img-src', ["'self'", 'data:']],
     ['font-src', ["'self'"]],
     ['connect-src', ["'self'", AUTH_ORIGIN, ANTHROPIC_ORIGIN, ...TURNSTILE_HOSTS]],

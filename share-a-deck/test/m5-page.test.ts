@@ -790,6 +790,48 @@ describe('AC-70 My data', () => {
     expect(text()).not.toContain('boom');
     expect(downloads).toHaveLength(0);
   });
+
+  it('AC-78: "Getting your decks..." while the file is read; a failure offers "Try again", which reads again; a file with no decks says so; a failed delete asks again', async () => {
+    world.addPerson(A, true);
+    const real = world.repository(A);
+    let failing = true;
+    let release: () => void = () => undefined;
+    const repo: DeckRepository = Object.assign(Object.create(real), {
+      exportData: () => (failing ? Promise.reject(new Error('boom')) : new Promise((r) => (release = () => r(real.exportData())))),
+      deleteAll: () => Promise.reject(new Error('boom')),
+    });
+    start({ decksFor: () => repo });
+    signIn(A);
+    visit('#/data');
+    press('Download my decks');
+    expect(text()).toContain('Getting your decks...');
+    await flush();
+    expect(text()).toContain('We could not reach your data. Check your connection and try again.');
+    failing = false;
+    press('Try again');
+    expect(text()).toContain('Getting your decks...');
+    release();
+    await flush();
+    expect(downloads).toHaveLength(1);
+    expect(text()).toContain('Your decks are downloaded as share-a-deck-decks.json.');
+    expect(text()).toContain('You have no saved decks yet, so the file holds none.');
+    // The nearest case: with a deck, the empty sentence is not shown.
+    await real.create(input({ title: 'Planets', topic: '', cards: words(6), source: 'typed' }));
+    press('Download my decks');
+    release();
+    await flush();
+    expect(downloads).toHaveLength(2);
+    expect(text()).not.toContain('the file holds none');
+    // A failed "Delete all my decks": "Try again" asks the DELETE question again, never deletes without it.
+    press('Delete all my decks');
+    main().querySelector<HTMLInputElement>('#delete-all-word')!.value = 'DELETE';
+    dialog()!.querySelector<HTMLButtonElement>('button.primary')!.click();
+    await flush();
+    expect(text()).toContain('We could not reach your data.');
+    press('Try again');
+    expect(dialog()!.textContent).toContain('Type DELETE to confirm');
+    expect(main().querySelector<HTMLInputElement>('#delete-all-word')!.value).toBe('');
+  });
 });
 
 describe('My decks: refusals and failures in words', () => {

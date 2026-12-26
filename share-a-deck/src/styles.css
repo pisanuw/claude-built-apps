@@ -29,6 +29,16 @@
   /* The print sheet is black on white in every theme (AC-43); these two are not redefined for dark. */
   --print-ink: #000000;
   --print-paper: #ffffff;
+  /* AC-80: the sign-in buttons' colours, Google's light values here and its dark values in the dark blocks. */
+  --signin-bg: #FFFFFF;
+  --signin-hover: #F8F9FA;
+  --signin-stroke: #747775;
+  --signin-text: #1F1F1F;
+  --signin-glyph: #64748B;
+  --signin-focus: #0B57D0;
+  --signin-hint: #444746;
+  --signin-error: #B3261E;
+  --signin-link: #0B57D0;
 }
 @media screen {
   :root[data-theme="dark"] {
@@ -54,6 +64,15 @@
     --card-midnight: #0b0e22;
     --on-card-midnight: #f4f1ff;
     --focus: #b4adff;
+    --signin-bg: #131314;
+    --signin-hover: #1F1F21;
+    --signin-stroke: #8E918F;
+    --signin-text: #E3E3E3;
+    --signin-glyph: #C4C7C5;
+    --signin-focus: #A8C7FA;
+    --signin-hint: #C4C7C5;
+    --signin-error: #F2B8B5;
+    --signin-link: #A8C7FA;
   }
 }
 @media screen and (prefers-color-scheme: dark) {
@@ -80,6 +99,15 @@
     --card-midnight: #0b0e22;
     --on-card-midnight: #f4f1ff;
     --focus: #b4adff;
+    --signin-bg: #131314;
+    --signin-hover: #1F1F21;
+    --signin-stroke: #8E918F;
+    --signin-text: #E3E3E3;
+    --signin-glyph: #C4C7C5;
+    --signin-focus: #A8C7FA;
+    --signin-hint: #C4C7C5;
+    --signin-error: #F2B8B5;
+    --signin-link: #A8C7FA;
   }
 }
 @media print {
@@ -546,7 +574,8 @@ main button[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
 @media (min-width: 640px) { .dialog { inset: 20vh 1rem auto 1rem; } }
 .dialog h2 { margin-top: 0; font-size: 1.15rem; }
 .dialog input[type='text'] { width: 100%; box-sizing: border-box; font-size: 1rem; min-height: 44px; }
-.check-row { display: flex; align-items: center; gap: 0.5rem; }
+.check-row { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+.check-row label { flex: 1 1 auto; }
 .check-row input { width: 24px; height: 24px; }
 .saved-decks { list-style: none; padding: 0; display: grid; gap: 1rem; }
 .saved-deck { padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow-wrap: anywhere; }
@@ -631,3 +660,29 @@ main button.link-button { min-height: 44px; margin-left: 0.5rem; }
   html.sad-round .paused { margin: 0.25rem 0; }
   html.sad-round .round[data-phase="paused"] .actions { margin: 0.5rem 0; }
 }
+
+/*
+ * AC-80: the sign-in buttons and panel take Google's values from the tokens: light (the template's own values) on a
+ * light page, dark (fill #131314, 1px stroke #8E918F, text #E3E3E3; the multicolour G is the same asset) on a dark one.
+ */
+.hw-signin-button { background: var(--signin-bg); border-color: var(--signin-stroke); color: var(--signin-text); }
+.hw-signin-button:hover { background: var(--signin-hover); }
+.hw-signin-button:focus-visible { outline-color: var(--signin-focus); }
+.hw-signin-glyph { color: var(--signin-glyph); }
+.hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--border); }
+.hw-signin-panel input { background: var(--signin-bg); color: var(--signin-text); border-color: var(--signin-stroke); }
+.hw-signin-hint { color: var(--signin-hint); }
+.hw-signin-error { color: var(--signin-error); }
+.hw-signin-text { color: var(--signin-link); }
+/* AC-76: the sign-in panel's boxes are 44 px targets too (the template draws them at 40). */
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { height: 44px; border-radius: 22px; }
+/* AC-76: the panel's own buttons ("Email me a sign-in code", ...) are the app's, at 16 px and 44 px; only the bar's two
+   sign-in buttons keep Google's 14 px label. */
+.hw-signin-panel .hw-signin-button { font-size: 16px; line-height: 20px; height: 44px; border-radius: 22px; }
+/* AC-77: every control the keyboard reaches shows the same focus ring as the buttons (a link's default ring is 1 px). */
+main a:focus-visible, main input:focus-visible, main select:focus-visible, main textarea:focus-visible, main [tabindex="0"]:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+/* AC-76: a deck's title on My decks is a link to its page, a 44 px target. */
+.saved-deck h2 a { display: inline-flex; align-items: center; min-height: 44px; }
+/* AC-76: "Delete my account" (the sign-in panel's control, shown on My data) has 44 px targets too. */
+.hw-account-delete summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+.hw-account-delete input { font: inherit; min-height: 44px; box-sizing: border-box; padding: 0.25rem 0.5rem; border: 1px solid var(--field-border); border-radius: 0.5rem; background: var(--surface); color: var(--text); max-width: 100%; }

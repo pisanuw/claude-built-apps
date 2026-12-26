@@ -148,6 +148,18 @@ for (const size of SIZES) {
       await orient(page, 90);
       await toLongest(page);
       await fits(page, '(c) play, tilt on', [...PLAY, '.tilt-toggle']);
+      // The covers hide the word, so they need no particular card; a fresh round has two cards left for them whatever
+      // the shuffle (the longest word can be the deck's last card).
+      await page.goto('/#/');
+      await page.goto('/#/starter/animals/phone');
+      // The page remembers that tilt was on last time; it is turned on again by its button, inside a press (AC-23).
+      await page.getByRole('button', { name: 'Turn on tilt' }).click();
+      await expect(page.locator('.tilt-words')).toHaveText('Tilt is on. Hold the phone to your forehead.');
+      await orient(page, 90);
+      await page.getByRole('button', { name: 'Start round' }).click();
+      await page.clock.runFor(3000);
+      await orient(page, 90);
+      await expect(page.locator('.word')).toBeVisible();
       for (const [beta, words] of [
         [140, 'Correct'],
         [40, 'Pass'],
