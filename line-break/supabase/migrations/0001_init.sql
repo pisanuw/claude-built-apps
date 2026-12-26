@@ -27,12 +27,15 @@
 --   moves from 0 to 10,000 for a level key and null for a set key; steps from 0 to 1,000,000,000 for a set key and
 --     null for a level key (S3-5 b);
 --   answers: 20 different answers of one hash on one key; 20,000 rows on one level key (measured on a local Postgres:
---     build/DECISIONS.md), 5,000 on a set key; 1,000,000 rows in all;
+--     build/DECISIONS.md), 5,000 on a set key; 1,000,000 rows and 100,000,000 bytes of answers in all (R1a.1-3: the
+--     rows alone let the largest answers fill 6.5 GB);
 --   class_answers: 20 different answers of one member on one key; 200 rows a member; across one person's classes,
 --     30,000 rows and 5,000,000 bytes of answers (S3-1: lowered from 40,000 rows, and the bytes added, so that
 --     class_results and export_my_data stay under 10 MB at the ceilings; build/DECISIONS.md), both counted from the rows;
---     200,000 rows in all;
---   both tables together: 600 rows a minute and 100,000 a UTC day;
+--     200,000 rows and 100,000,000 bytes of answers in all;
+--   both tables together: 600 rows a minute, 100,000 rows and 20,000,000 bytes of answers a UTC day;
+--   the public reads (level_answers, set_answers, class_level_answers) list at most 5,000,000 bytes of answers and count
+--     the rest in `omitted` (R1a.1-4);
 --   classes: 20 a person, 200 members a class; progress: 200 rows a person, 4 KB an answer; rules: 20,000 characters.
 
 create schema if not exists app_line_break;
@@ -48,6 +51,8 @@ create table if not exists app_line_break.answers (
   player_hash text not null constraint answers_player_hash_check check (player_hash ~ '^[0123456789abcdef]{64}$'),
   answer jsonb not null,
   answer_md5 text not null constraint answers_answer_md5_check check (answer_md5 ~ '^[0123456789abcdef]{32}$'),
+  -- The answer's size as text, for the byte ceilings (R1a.1-3) and the public reads' byte bound (R1a.1-4).
+  answer_bytes integer generated always as (octet_length(answer::text)) stored,
   moves integer constraint answers_moves_check check (moves between 0 and 10000),
   steps bigint constraint answers_steps_check check (steps between 0 and 1000000000),
   created_at timestamptz not null default now(),
@@ -61,7 +66,7 @@ create table if not exists app_line_break.counters (
   period text not null default '',
   n bigint not null default 0 constraint counters_n_check check (n >= 0)
 );
-comment on table app_line_break.counters is 'Running counts for the ceilings: ''minute'' and ''day'' (with the period they count), ''answers'' and ''class_answers'' (rows in all), and one row per level key (its rows). Written by the record functions and the delete triggers.';
+comment on table app_line_break.counters is 'Running counts for the ceilings: ''minute'', ''day'' and ''day_bytes'' (with the period they count), ''answers'' and ''class_answers'' (rows in all), ''answers_bytes'' and ''class_answers_bytes'' (bytes of answers in all), and one row per level key (its rows). Written by the record functions and the delete triggers.';
 
 create table if not exists app_line_break.progress (
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
@@ -259,19 +264,25 @@ language sql stable security definer set search_path = '' as $$
   select coalesce((
     select case
       when c.scope = 'minute' and c.period <> app_line_break.minute_now() then 0
-      when c.scope = 'day' and c.period <> app_line_break.day_now() then 0
+      when c.scope in ('day', 'day_bytes') and c.period <> app_line_break.day_now() then 0
       else c.n end
     from app_line_break.counters c where c.scope = scope_), 0)
 $$;
 
--- Adds one to a counter; 'minute' and 'day' start again from 1 in a new period.
-create or replace function app_line_break.bump(scope_ text) returns void
+-- Adds `by_` to a counter; 'minute', 'day' and 'day_bytes' start again from `by_` in a new period.
+create or replace function app_line_break.add_count(scope_ text, by_ bigint) returns void
 language sql volatile security definer set search_path = '' as $$
   insert into app_line_break.counters as c (scope, period, n)
-  values (scope_, case scope_ when 'minute' then app_line_break.minute_now() when 'day' then app_line_break.day_now() else '' end, 1)
+  values (scope_, case when scope_ = 'minute' then app_line_break.minute_now() when scope_ in ('day', 'day_bytes') then app_line_break.day_now() else '' end, by_)
   on conflict (scope) do update
-    set n = case when c.period = excluded.period then c.n + 1 else 1 end,
+    set n = case when c.period = excluded.period then c.n + by_ else by_ end,
         period = excluded.period
+$$;
+
+-- Adds one to a counter.
+create or replace function app_line_break.bump(scope_ text) returns void
+language sql volatile security definer set search_path = '' as $$
+  select app_line_break.add_count(scope_, 1)
 $$;
 
 -- The one advisory lock both record functions take before they read any count, so that two calls at the same moment
@@ -367,7 +378,8 @@ language plpgsql security definer set search_path = '' as $$
 begin
   update app_line_break.counters c set n = greatest(0, c.n - d.k)
   from (select o.level_key as scope, count(*) as k from gone o group by o.level_key
-        union all select 'answers', count(*) from gone) d
+        union all select 'answers', count(*) from gone
+        union all select 'answers_bytes', coalesce(sum(o.answer_bytes), 0) from gone o) d
   where c.scope = d.scope;
   return null;
 end $$;
@@ -376,6 +388,7 @@ create or replace function app_line_break.class_answers_deleted() returns trigge
 language plpgsql security definer set search_path = '' as $$
 begin
   update app_line_break.counters c set n = greatest(0, c.n - (select count(*) from gone)) where c.scope = 'class_answers';
+  update app_line_break.counters c set n = greatest(0, c.n - (select coalesce(sum(o.answer_bytes), 0) from gone o)) where c.scope = 'class_answers_bytes';
   return null;
 end $$;
 
@@ -431,12 +444,14 @@ declare
   key_ text := record_answer.level_key;
   hash_ text := record_answer.player_hash;
   md5_ text;
+  bytes_ integer;
   cap bigint;
 begin
   if not app_line_break.valid_hash(hash_) or not app_line_break.valid_answer(key_, record_answer.answer, record_answer.moves, record_answer.steps) then
     return jsonb_build_object('ok', false, 'error', 'bad_input');
   end if;
   md5_ := md5(record_answer.answer::text);
+  bytes_ := octet_length(record_answer.answer::text);
   perform app_line_break.lock_records();
   if exists (select 1 from app_line_break.answers a where a.level_key = key_ and a.player_hash = hash_ and a.answer_md5 = md5_) then
     return jsonb_build_object('ok', true, 'added', false);
@@ -445,10 +460,12 @@ begin
     return jsonb_build_object('ok', false, 'error', 'limit');
   end if;
   cap := case app_line_break.key_kind(key_) when 'set' then 5000 else 20000 end;
-  if app_line_break.counter(key_) >= cap or app_line_break.counter('answers') >= 1000000 then
+  if app_line_break.counter(key_) >= cap or app_line_break.counter('answers') >= 1000000
+    or app_line_break.counter('answers_bytes') + bytes_ > 100000000 then
     return jsonb_build_object('ok', false, 'error', 'full');
   end if;
-  if app_line_break.counter('minute') >= 600 or app_line_break.counter('day') >= 100000 then
+  if app_line_break.counter('minute') >= 600 or app_line_break.counter('day') >= 100000
+    or app_line_break.counter('day_bytes') + bytes_ > 20000000 then
     return jsonb_build_object('ok', false, 'error', 'busy');
   end if;
   insert into app_line_break.answers (level_key, player_hash, answer, answer_md5, moves, steps)
@@ -457,12 +474,15 @@ begin
   perform app_line_break.bump('day');
   perform app_line_break.bump('answers');
   perform app_line_break.bump(key_);
+  perform app_line_break.add_count('answers_bytes', bytes_);
+  perform app_line_break.add_count('day_bytes', bytes_);
   return jsonb_build_object('ok', true, 'added', true);
 end $$;
 
 -- The earliest answer of each hash on a level key: how many there are (total), the distinct answers most frequent
--- first (at most max_entries, never more than the key's cap, which null or a larger number also means), every move
--- count, and how many of the counted answers the list leaves out (omitted). No hash and no time.
+-- first (at most max_entries, never more than the key's cap, which null or a larger number also means, and stopping
+-- before the listed answers' text would pass 5,000,000 bytes), every move count, and how many of the counted answers
+-- the list leaves out (omitted). No hash and no time.
 create or replace function app_line_break.level_answers(level_key text, max_entries integer) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -475,13 +495,15 @@ begin
   end if;
   lim := least(greatest(coalesce(max_entries, 20000), 0), 20000);
   with firsts as (
-    select distinct on (a.player_hash) a.answer, a.answer_md5, a.moves
+    select distinct on (a.player_hash) a.answer, a.answer_md5, a.answer_bytes, a.moves
     from app_line_break.answers a where a.level_key = key_
     order by a.player_hash, a.created_at, a.answer_md5
   ), grouped as (
-    select min(f.answer::text)::jsonb as answer, count(*) as cnt, f.answer_md5 from firsts f group by f.answer_md5
+    select min(f.answer::text)::jsonb as answer, count(*) as cnt, f.answer_md5, min(f.answer_bytes) as bytes from firsts f group by f.answer_md5
   ), listed as (
-    select g.* from grouped g order by g.cnt desc, g.answer_md5 limit lim
+    select r.* from (
+      select g.*, sum(g.bytes) over (order by g.cnt desc, g.answer_md5 rows unbounded preceding) as run from grouped g
+    ) r where r.run <= 5000000 order by r.cnt desc, r.answer_md5 limit lim
   )
   select jsonb_build_object('ok', true,
     'total', (select count(*) from firsts),
@@ -494,8 +516,9 @@ begin
 end $$;
 
 -- Each hash's 3 newest rows on a set key, newest first, at most max_rows of them and never more than 5,000 (which null
--- or a larger number also means); `player` is a number that is stable within the one result, never the hash; omitted
--- counts the rows of those 3-a-hash that the list leaves out.
+-- or a larger number also means), stopping before the listed answers' text would pass 5,000,000 bytes; `player` is a
+-- number that is stable within the one result, never the hash; omitted counts the rows of those 3-a-hash that the list
+-- leaves out.
 create or replace function app_line_break.set_answers(set_key text, max_rows integer) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -508,7 +531,7 @@ begin
   end if;
   lim := least(greatest(coalesce(max_rows, 5000), 0), 5000);
   with ranked as (
-    select a.player_hash, a.answer, a.steps, a.created_at, a.answer_md5,
+    select a.player_hash, a.answer, a.steps, a.created_at, a.answer_md5, a.answer_bytes,
       row_number() over (partition by a.player_hash order by a.created_at desc, a.answer_md5) as rn
     from app_line_break.answers a where a.level_key = key_
   ), kept as (
@@ -517,8 +540,10 @@ begin
     select k.player_hash, row_number() over (order by max(k.created_at) desc, k.player_hash) as player
     from kept k group by k.player_hash
   ), listed as (
-    select k.*, p.player from kept k join players p on p.player_hash = k.player_hash
-    order by k.created_at desc, p.player, k.answer_md5 limit lim
+    select r.* from (
+      select k.*, p.player, sum(k.answer_bytes) over (order by k.created_at desc, p.player, k.answer_md5 rows unbounded preceding) as run
+      from kept k join players p on p.player_hash = k.player_hash
+    ) r where r.run <= 5000000 order by r.created_at desc, r.player, r.answer_md5 limit lim
   )
   select jsonb_build_object('ok', true,
     'omitted', (select count(*) from kept) - (select count(*) from listed),
@@ -579,12 +604,14 @@ declare
   owner_ uuid;
   person_rows bigint;
   person_bytes bigint;
+  bytes_ integer;
 begin
   if not app_line_break.valid_hash(record_class_answer.member_hash)
     or not app_line_break.valid_answer(key_, record_class_answer.answer, record_class_answer.moves, record_class_answer.steps) then
     return jsonb_build_object('ok', false, 'error', 'bad_input');
   end if;
   md5_ := md5(record_class_answer.answer::text);
+  bytes_ := octet_length(record_class_answer.answer::text);
   perform app_line_break.lock_records();
   select x.id, c.user_id into mem, owner_
   from app_line_break.class_members x join app_line_break.classes c on c.id = x.class_id
@@ -606,11 +633,13 @@ begin
   where c.user_id = owner_;
   if (select count(*) from app_line_break.class_answers a where a.member_id = mem) >= 200
     or person_rows >= 30000
-    or person_bytes + octet_length(record_class_answer.answer::text) > 5000000
-    or app_line_break.counter('class_answers') >= 200000 then
+    or person_bytes + bytes_ > 5000000
+    or app_line_break.counter('class_answers') >= 200000
+    or app_line_break.counter('class_answers_bytes') + bytes_ > 100000000 then
     return jsonb_build_object('ok', false, 'error', 'full');
   end if;
-  if app_line_break.counter('minute') >= 600 or app_line_break.counter('day') >= 100000 then
+  if app_line_break.counter('minute') >= 600 or app_line_break.counter('day') >= 100000
+    or app_line_break.counter('day_bytes') + bytes_ > 20000000 then
     return jsonb_build_object('ok', false, 'error', 'busy');
   end if;
   insert into app_line_break.class_answers (member_id, level_key, answer, answer_md5, moves, steps)
@@ -618,6 +647,8 @@ begin
   perform app_line_break.bump('minute');
   perform app_line_break.bump('day');
   perform app_line_break.bump('class_answers');
+  perform app_line_break.add_count('class_answers_bytes', bytes_);
+  perform app_line_break.add_count('day_bytes', bytes_);
   return jsonb_build_object('ok', true, 'added', true);
 end $$;
 
@@ -643,14 +674,16 @@ begin
   if kind = 'level' then
     lim := least(greatest(coalesce(max_entries, 20000), 0), 20000);
     with firsts as (
-      select distinct on (a.member_id) a.answer, a.answer_md5, a.moves
+      select distinct on (a.member_id) a.answer, a.answer_md5, a.answer_bytes, a.moves
       from app_line_break.class_answers a join app_line_break.class_members x on x.id = a.member_id
       where x.class_id = cls and a.level_key = key_
       order by a.member_id, a.created_at, a.answer_md5
     ), grouped as (
-      select min(f.answer::text)::jsonb as answer, count(*) as cnt, f.answer_md5 from firsts f group by f.answer_md5
+      select min(f.answer::text)::jsonb as answer, count(*) as cnt, f.answer_md5, min(f.answer_bytes) as bytes from firsts f group by f.answer_md5
     ), listed as (
-      select g.* from grouped g order by g.cnt desc, g.answer_md5 limit lim
+      select r.* from (
+        select g.*, sum(g.bytes) over (order by g.cnt desc, g.answer_md5 rows unbounded preceding) as run from grouped g
+      ) r where r.run <= 5000000 order by r.cnt desc, r.answer_md5 limit lim
     )
     select jsonb_build_object('ok', true,
       'total', (select count(*) from firsts),
@@ -662,7 +695,7 @@ begin
   else
     lim := least(greatest(coalesce(max_entries, 5000), 0), 5000);
     with ranked as (
-      select a.member_id, a.answer, a.steps, a.created_at, a.answer_md5,
+      select a.member_id, a.answer, a.steps, a.created_at, a.answer_md5, a.answer_bytes,
         row_number() over (partition by a.member_id order by a.created_at desc, a.answer_md5) as rn
       from app_line_break.class_answers a join app_line_break.class_members x on x.id = a.member_id
       where x.class_id = cls and a.level_key = key_
@@ -672,8 +705,10 @@ begin
       select k.member_id, row_number() over (order by max(k.created_at) desc, k.member_id) as player
       from kept k group by k.member_id
     ), listed as (
-      select k.*, p.player from kept k join players p on p.member_id = k.member_id
-      order by k.created_at desc, p.player, k.answer_md5 limit lim
+      select r.* from (
+        select k.*, p.player, sum(k.answer_bytes) over (order by k.created_at desc, p.player, k.answer_md5 rows unbounded preceding) as run
+        from kept k join players p on p.member_id = k.member_id
+      ) r where r.run <= 5000000 order by r.created_at desc, r.player, r.answer_md5 limit lim
     )
     select jsonb_build_object('ok', true,
       'omitted', (select count(*) from kept) - (select count(*) from listed),

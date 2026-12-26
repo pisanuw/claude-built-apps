@@ -23,7 +23,7 @@ async function clean() {
   await d.addUser(B, 'b@example.com');
 }
 const setCounter = (scope: string, n: number, period = '') =>
-  d.su(`insert into ${S}.counters (scope, period, n) values ($1, case $1 when 'minute' then ${S}.minute_now() when 'day' then ${S}.day_now() else $3 end, $2)
+  d.su(`insert into ${S}.counters (scope, period, n) values ($1, case when $1 = 'minute' then ${S}.minute_now() when $1 in ('day', 'day_bytes') then ${S}.day_now() else $3 end, $2)
         on conflict (scope) do update set n = excluded.n, period = excluded.period`, [scope, n, period]);
 const rows = async (sql: string, params: unknown[] = []) => Number((await d.su<{ n: number }>(sql, params))[0].n);
 
@@ -61,7 +61,7 @@ describe('AC-22: the file, its tables, grants and functions', () => {
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1 order by 1`, [S]);
     const both = ['class_info', 'class_level_answers', 'join_class', 'leave_class', 'level_answers', 'record_answer', 'record_class_answer', 'set_answers'];
     const signedIn = ['admin_stats', 'admin_users', 'class_results', 'create_class', 'delete_my_data', 'export_my_data', 'remove_member', 'touch_person'];
-    const none = ['answers_deleted', 'bump', 'class_answers_deleted', 'code_bytes', 'counter', 'day_now', 'is_admin', 'key_kind', 'lock_records', 'members_json',
+    const none = ['add_count', 'answers_deleted', 'bump', 'class_answers_deleted', 'code_bytes', 'counter', 'day_now', 'is_admin', 'key_kind', 'lock_records', 'members_json',
       'minute_now', 'new_class_code', 'progress_cap', 'refuse_truncate', 'valid_answer', 'valid_breaks', 'valid_hash'];
     expect(fns.map((f) => f.name).sort()).toEqual([...both, ...signedIn, ...none].sort());
     for (const f of fns) {
@@ -219,6 +219,43 @@ describe('AC-23: record_answer', () => {
     expect(await rows(`select count(*) as n from ${S}.answers`)).toBe(3);
   });
 
+  const textBytes = async (answer: unknown) => rows(`select octet_length($1::jsonb::text) as n`, [JSON.stringify(answer)]);
+
+  it('stores each answer\'s size and answers full when the answers would pass 100,000,000 bytes in all (R1a.1-3)', async () => {
+    expect(await record(null, KEY, hash(1), [3, 7])).toEqual({ ok: true, added: true }); // '[3, 7]': 6 bytes
+    expect(await rows(`select answer_bytes as n from ${S}.answers`)).toBe(6);
+    expect(await rows(`select n from ${S}.counters where scope = 'answers_bytes'`)).toBe(6);
+    expect(await rows(`select n from ${S}.counters where scope = 'day_bytes'`)).toBe(6);
+    // 3 bytes left: a 6-byte answer is refused, a 3-byte one ends exactly at the ceiling and is taken
+    await setCounter('answers_bytes', 100_000_000 - 3);
+    expect(await record(null, KEY, hash(2), [3, 7])).toEqual({ ok: false, error: 'full' });
+    expect(await record(null, KEY, hash(2), [3])).toEqual({ ok: true, added: true });
+    expect(await rows(`select n from ${S}.counters where scope = 'answers_bytes'`)).toBe(100_000_000);
+    expect(await record(null, KEY, hash(3), [3])).toEqual({ ok: false, error: 'full' });
+    expect(await record(null, KEY, hash(2), [3])).toEqual({ ok: true, added: false }); // a repeat still answers
+    // the same ceiling for a set answer, another form of the input
+    const run = setAnswer();
+    const size = await textBytes(run);
+    await setCounter('answers_bytes', 100_000_000 - size + 1);
+    expect(await bad(run, { key: SET, h: hash(4), moves: null, steps: 1 })).toEqual({ ok: false, error: 'full' });
+    await setCounter('answers_bytes', 100_000_000 - size);
+    expect(await bad(run, { key: SET, h: hash(4), moves: null, steps: 1 })).toEqual({ ok: true, added: true });
+    expect(await rows(`select count(*) as n from ${S}.answers`)).toBe(3);
+    expect(await rows(`select sum(answer_bytes) as n from ${S}.answers`)).toBe(6 + 3 + size);
+  });
+
+  it('answers busy when a UTC day\'s answers would pass 20,000,000 bytes, and starts again on a new day (R1a.1-3)', async () => {
+    await setCounter('day_bytes', 20_000_000 - 3);
+    expect(await record(null, KEY, hash(1), [3, 7])).toEqual({ ok: false, error: 'busy' });
+    expect(await record(null, KEY, hash(1), [3])).toEqual({ ok: true, added: true });
+    expect(await record(null, KEY, hash(2), [3])).toEqual({ ok: false, error: 'busy' });
+    expect(await rows(`select n from ${S}.counters where scope = 'day_bytes'`)).toBe(20_000_000);
+    await d.su(`update ${S}.counters set period = '2000-01-01' where scope = 'day_bytes'`); // a new day
+    expect(await record(null, KEY, hash(2), [3, 7])).toEqual({ ok: true, added: true });
+    expect(await rows(`select n from ${S}.counters where scope = 'day_bytes'`)).toBe(6);
+    expect(await rows(`select n from ${S}.counters where scope = 'answers_bytes'`)).toBe(9); // never reset by the day
+  });
+
   it('takes one transaction advisory lock before it reads a count', async () => {
     const locks = await d.db.transaction(async (tx) => {
       await tx.query(`select ${S}.record_answer($1, $2, '[3]', 1, null)`, [KEY, hash(1)]);
@@ -305,6 +342,70 @@ describe('AC-24: level_answers and set_answers', () => {
       const r = await d.rpc<{ omitted: number; rows: unknown[] }>(null, 'set_answers', [SET, max]);
       expect([r.rows.length, r.omitted]).toEqual([5000, 1]);
     }
+  });
+});
+
+describe('R1a.1-4: the public reads stop before 5,000,000 bytes of answers', () => {
+  // A JSON string's text is its length plus 2; the reads never check the answer's shape, so long strings make the sizes exact.
+  const str = (bytes: number, ch = 'x') => JSON.stringify(ch.repeat(bytes - 2));
+
+  it('level_answers lists the most frequent answers up to exactly 5,000,000 bytes and counts the rest in omitted', async () => {
+    const ins = (h: number, answer: string, minute: number) =>
+      d.su(`insert into ${S}.answers (level_key, player_hash, answer, answer_md5, moves, created_at) values ($1, $2, $3, md5($3::jsonb::text), 1, $4)`,
+        [KEY, hash(h), answer, `2026-01-01T00:${String(minute).padStart(2, '0')}:00Z`]);
+    const a1 = str(2_000_000, 'a');
+    const a2 = str(2_000_000, 'b');
+    const a3 = str(1_000_000, 'c');
+    for (const h of [1, 2, 3]) await ins(h, a1, h);
+    for (const h of [4, 5]) await ins(h, a2, h);
+    await ins(6, a3, 6);
+    const r = await d.rpc<{ total: number; omitted: number; answers: { count: number }[] }>(null, 'level_answers', [KEY, null]);
+    expect([r.total, r.omitted, r.answers.map((x) => x.count)]).toEqual([6, 0, [3, 2, 1]]); // exactly 5,000,000: all listed
+    await ins(7, '[3]', 7); // 3 bytes more: past the bound, so left out, and so is every answer after it
+    await ins(8, '[4]', 8);
+    const s2 = await d.rpc<{ total: number; omitted: number; answers: { count: number }[]; moves: unknown[] }>(null, 'level_answers', [KEY, null]);
+    expect([s2.total, s2.omitted, s2.answers.map((x) => x.count)]).toEqual([8, 2, [3, 2, 1]]);
+    expect(s2.moves).toEqual([{ moves: 1, count: 8 }]); // the move counts still count everyone
+    // the nearest case the old code got right: small answers are all listed
+    expect(await d.rpc(null, 'level_answers', ['w1-02.9b0a8ab9', null])).toMatchObject({ total: 0, omitted: 0 });
+  });
+
+  it('set_answers lists the newest rows up to exactly 5,000,000 bytes and counts the rest in omitted', async () => {
+    const ins = (h: number, answer: string, minute: number) =>
+      d.su(`insert into ${S}.answers (level_key, player_hash, answer, answer_md5, steps, created_at) values ($1, $2, $3, md5($3::jsonb::text), $4, $5)`,
+        [SET, hash(h), answer, minute, `2026-01-01T00:${String(minute).padStart(2, '0')}:00Z`]);
+    await ins(1, str(3), 1); // the oldest
+    await ins(2, str(2_500_000, 'a'), 2);
+    await ins(3, str(2_499_997, 'b'), 3);
+    await ins(3, str(3, 'c'), 4); // the newest, of the same hash
+    const r = await d.rpc<{ omitted: number; rows: { steps: number }[] }>(null, 'set_answers', [SET, null]);
+    expect([r.omitted, r.rows.map((x) => x.steps)]).toEqual([1, [4, 3, 2]]); // 3 + 2,499,997 + 2,500,000 = 5,000,000
+    expect((await d.rpc<{ omitted: number }>(null, 'set_answers', [SET, 2])).omitted).toBe(2);
+  });
+
+  it('class_level_answers keeps the same bound in its level branch and its set branch', async () => {
+    const c = await d.rpc<{ id: string; code: string }>(A, 'create_class', ['P']);
+    for (let m = 1; m <= 3; m++) await d.rpc(null, 'join_class', [c.code, hash(m), m, m]);
+    const ids = (await d.su<{ id: string }>(`select id from ${S}.class_members order by member_hash`)).map((x) => x.id);
+    const ins = (m: number, key: string, answer: string, minute: number, set: boolean) =>
+      d.su(`insert into ${S}.class_answers (member_id, level_key, answer, answer_md5, moves, steps, created_at) values ($1, $2, $3, md5($3::jsonb::text), $4, $5, $6)`,
+        [ids[m], key, answer, set ? null : 1, set ? minute : null, `2026-01-01T00:${String(minute).padStart(2, '0')}:00Z`]);
+    await ins(0, KEY, str(2_500_000, 'a'), 1, false);
+    await ins(1, KEY, str(2_499_997, 'b'), 2, false);
+    await ins(2, KEY, str(3), 3, false);
+    const lvl = await d.rpc<{ total: number; omitted: number; answers: unknown[] }>(null, 'class_level_answers', [c.code, KEY, null]);
+    expect([lvl.total, lvl.omitted, lvl.answers.length]).toEqual([3, 0, 3]); // exactly 5,000,000: all listed
+    await d.rpc(null, 'join_class', [c.code, hash(4), 4, 4]);
+    const fourth = (await d.su<{ id: string }>(`select id from ${S}.class_members where member_hash = $1`, [hash(4)]))[0].id;
+    await d.su(`insert into ${S}.class_answers (member_id, level_key, answer, answer_md5, moves) values ($1, $2, '[4]', md5('[4]'), 1)`, [fourth, KEY]);
+    const past = await d.rpc<{ total: number; omitted: number; answers: unknown[] }>(null, 'class_level_answers', [c.code, KEY, null]);
+    expect([past.total, past.omitted, past.answers.length]).toEqual([4, 1, 3]); // any three of the four fit, never all four
+    await ins(0, SET, str(3), 1, true); // the oldest
+    await ins(1, SET, str(2_500_000, 'a'), 2, true);
+    await ins(2, SET, str(2_499_997, 'b'), 3, true);
+    await ins(2, SET, str(3, 'c'), 4, true); // the newest
+    const set = await d.rpc<{ omitted: number; rows: { steps: number }[] }>(null, 'class_level_answers', [c.code, SET, null]);
+    expect([set.omitted, set.rows.map((x) => x.steps)]).toEqual([1, [4, 3, 2]]); // exactly 5,000,000 listed
   });
 });
 

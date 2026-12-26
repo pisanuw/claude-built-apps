@@ -15,7 +15,7 @@ const ALPHABET = /^[23456789abcdefghjkmnpqrstuvwxyz]{8}$/;
 let d: Db;
 const rows = async (sql: string, params: unknown[] = []) => Number((await d.su<{ n: number }>(sql, params))[0].n);
 const setCounter = (scope: string, n: number) =>
-  d.su(`insert into ${S}.counters (scope, period, n) values ($1, case $1 when 'minute' then ${S}.minute_now() when 'day' then ${S}.day_now() else '' end, $2)
+  d.su(`insert into ${S}.counters (scope, period, n) values ($1, case when $1 = 'minute' then ${S}.minute_now() when $1 in ('day', 'day_bytes') then ${S}.day_now() else '' end, $2)
         on conflict (scope) do update set n = excluded.n, period = excluded.period`, [scope, n]);
 const makeClass = async (who: string, name = 'Period 2') => d.rpc<{ ok: boolean; id: string; code: string }>(who, 'create_class', [name]);
 const join = (code: string, h: string, adj: number, noun: number) => d.rpc(null, 'join_class', [code, h, adj, noun]);
@@ -25,6 +25,11 @@ const tenAnswers = (shift = 0) => Array.from({ length: 10 }, (_, i) => [i + 1 + 
 const classTotalTrue = async () => {
   const counted = await rows(`select coalesce((select n from ${S}.counters where scope = 'class_answers'), 0) as n`);
   const real = await rows(`select count(*) as n from ${S}.class_answers`);
+  return [counted, real];
+};
+const classBytesTrue = async () => {
+  const counted = await rows(`select coalesce((select n from ${S}.counters where scope = 'class_answers_bytes'), 0) as n`);
+  const real = await rows(`select coalesce(sum(answer_bytes), 0) as n from ${S}.class_answers`);
   return [counted, real];
 };
 
@@ -226,6 +231,48 @@ describe('AC-26: record_class_answer and class_level_answers', () => {
     expect(await answer(c.code, hash(1), KEY, [3])).toEqual({ ok: true, added: true });
   });
 
+  it('takes an answer that brings one person to exactly 5,000,000 bytes, and refuses one byte over (R1a.1-5)', async () => {
+    const c = await makeClass(A);
+    await join(c.code, hash(1), 1, 1);
+    await join(c.code, hash(2), 2, 2);
+    const other = (await d.su<{ id: string }>(`select id from ${S}.class_members where member_hash = $1`, [hash(2)]))[0].id;
+    // 4,999,997 bytes in four rows of 1,000,000 and one of 999,997 (a JSON string's text is its length plus 2)
+    await d.su(`insert into ${S}.class_answers (member_id, level_key, answer, answer_md5, moves)
+      select $1, 'w2-0' || g || '.00000000', to_jsonb(repeat('x', case when g = 5 then 999995 else 999998 end)), md5(g::text), 1 from generate_series(1, 5) g`, [other]);
+    expect(await rows(`select sum(answer_bytes) as n from ${S}.class_answers`)).toBe(4_999_997);
+    expect(await answer(c.code, hash(1), KEY, [13])).toEqual({ ok: false, error: 'full' }); // 4 bytes: 5,000,001
+    expect(await answer(c.code, hash(1), KEY, [3])).toEqual({ ok: true, added: true }); // 3 bytes: exactly 5,000,000
+    expect(await rows(`select sum(answer_bytes) as n from ${S}.class_answers`)).toBe(5_000_000);
+    expect(await answer(c.code, hash(1), KEY, [4])).toEqual({ ok: false, error: 'full' });
+    expect(await answer(c.code, hash(1), KEY, [3])).toEqual({ ok: true, added: false }); // a repeat still answers
+  });
+
+  it('keeps 100,000,000 bytes of class answers in all, and counts them toward the day\'s 20,000,000 (R1a.1-3)', async () => {
+    const c = await makeClass(A);
+    await join(c.code, hash(1), 1, 1);
+    expect(await answer(c.code, hash(1), KEY, [3, 7])).toEqual({ ok: true, added: true });
+    expect(await rows(`select n from ${S}.counters where scope = 'class_answers_bytes'`)).toBe(6);
+    expect(await rows(`select n from ${S}.counters where scope = 'day_bytes'`)).toBe(6);
+    expect(await rows(`select coalesce((select n from ${S}.counters where scope = 'answers_bytes'), 0) as n`)).toBe(0);
+    await setCounter('class_answers_bytes', 100_000_000 - 3);
+    expect(await answer(c.code, hash(1), KEY, [13])).toEqual({ ok: false, error: 'full' });
+    expect(await answer(c.code, hash(1), KEY, [3])).toEqual({ ok: true, added: true });
+    expect(await answer(c.code, hash(1), KEY, [4])).toEqual({ ok: false, error: 'full' });
+    // a set answer, another form of the input
+    const run = tenAnswers();
+    const size = await rows(`select octet_length($1::jsonb::text) as n`, [JSON.stringify(run)]);
+    await setCounter('class_answers_bytes', 100_000_000 - size + 1);
+    expect(await answer(c.code, hash(1), SET, run, null, 1)).toEqual({ ok: false, error: 'full' });
+    await setCounter('class_answers_bytes', 0);
+    // the day's bytes are shared with record_answer
+    await setCounter('day_bytes', 20_000_000 - size + 1);
+    expect(await answer(c.code, hash(1), SET, run, null, 1)).toEqual({ ok: false, error: 'busy' });
+    await setCounter('day_bytes', 20_000_000 - size);
+    expect(await answer(c.code, hash(1), SET, run, null, 1)).toEqual({ ok: true, added: true });
+    expect(await d.rpc(null, 'record_answer', [KEY, hash(1), '[3]', 1, null])).toEqual({ ok: false, error: 'busy' });
+    expect(await rows(`select n from ${S}.counters where scope = 'day_bytes'`)).toBe(20_000_000);
+  });
+
   it('gives grouped answers for a level key and a set key, with no hash and no nickname', async () => {
     const c = await makeClass(A);
     await join(c.code, hash(1), 11, 22);
@@ -296,6 +343,31 @@ describe('AC-26: class_results, remove_member and the delete triggers', () => {
     expect(r.members[0].runs.map((x) => x.level_key)).toEqual(['w4-set.00000007', 'w4-set.00000006', 'w4-set.00000005', 'w4-set.00000004', 'w4-set.00000003']);
   });
 
+  it('returns the newest row of a set key, whatever its total, in class_results and the export (R1a.1-5)', async () => {
+    const c = await makeClass(A);
+    await join(c.code, hash(1), 1, 1);
+    const mem = (await d.su<{ id: string }>(`select id from ${S}.class_members`))[0].id;
+    // on one key the newer row has the lower total, on the other the higher, so neither order of steps passes
+    await d.su(`insert into ${S}.class_answers (member_id, level_key, answer, answer_md5, steps, created_at) values
+      ($1, 'w4-set.00000001', $2, 'ffffffffffffffffffffffffffffffff', 900, '2026-01-01T00:00:00Z'),
+      ($1, 'w4-set.00000001', $3, '00000000000000000000000000000000', 400, '2026-01-02T00:00:00Z'),
+      ($1, 'w4-set.00000002', $2, '00000000000000000000000000000000', 300, '2026-01-01T00:00:00Z'),
+      ($1, 'w4-set.00000002', $3, 'ffffffffffffffffffffffffffffffff', 700, '2026-01-03T00:00:00Z')`,
+    [mem, JSON.stringify(tenAnswers()), JSON.stringify(tenAnswers(1))]);
+    const want = [['w4-set.00000002', 700], ['w4-set.00000001', 400]];
+    const r = await d.rpc<{ members: { runs: { level_key: string; steps: number }[] }[] }>(A, 'class_results', [c.id]);
+    expect(r.members[0].runs.map((x) => [x.level_key, x.steps])).toEqual(want);
+    const e = await d.rpc<{ classes: { members: { runs: { level_key: string; steps: number }[] }[] }[] }>(A, 'export_my_data');
+    expect(e.classes[0].members[0].runs.map((x) => [x.level_key, x.steps])).toEqual(want);
+  });
+
+  it('holds its row locks in the definitions: the member row, the class row and the person (R1a.1-5)', async () => {
+    const def = async (fn: string) => (await d.su<{ t: string }>(`select pg_get_functiondef(p.oid) as t from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1 and p.proname = $2`, [S, fn]))[0].t;
+    expect(await def('record_class_answer')).toMatch(/for update of x\b/);
+    expect(await def('join_class')).toMatch(/\bfor update\b/);
+    expect(await def('create_class')).toContain("pg_advisory_xact_lock(hashtext('app_line_break.person'), hashtext(me::text))");
+  });
+
   it('remove_member is for the owner only', async () => {
     const c = await makeClass(A);
     await join(c.code, hash(1), 1, 1);
@@ -330,9 +402,13 @@ describe('AC-26: class_results, remove_member and the delete triggers', () => {
     await join(other.code, hash(9), 1, 1);
     await answer(other.code, hash(9), KEY, [1]);
     expect(await classTotalTrue()).toEqual([4, 4]);
+    expect(await classBytesTrue()).toEqual([12, 12]);
     await remove(c);
     const [counted, real] = await classTotalTrue();
     expect(counted).toBe(real);
+    const [bytesCounted, bytesReal] = await classBytesTrue();
+    expect(bytesCounted).toBe(bytesReal);
+    expect(bytesReal).toBe(real * 3); // every answer here is 3 bytes
     expect(real).toBeLessThan(4);
     // at the ceiling: count as if the table were full, then free the rows again
     await answer(other.code, hash(9), KEY, [2]);
@@ -352,7 +428,15 @@ describe('AC-26: class_results, remove_member and the delete triggers', () => {
     expect(await rows(`select n from ${S}.counters where scope = $1`, [KEY])).toBe(1);
     expect(await rows(`select n from ${S}.counters where scope = $1`, [KEY2])).toBe(1);
     expect(await rows(`select n from ${S}.counters where scope = 'answers'`)).toBe(2);
+    expect(await rows(`select n from ${S}.counters where scope = 'answers_bytes'`)).toBe(6); // two rows of '[3]'
     expect(await rows(`select n from ${S}.counters where scope = 'minute'`)).toBe(4); // never lowered
+    expect(await rows(`select n from ${S}.counters where scope = 'day_bytes'`)).toBe(12); // never lowered
+    // at the byte ceiling, a delete frees room again
+    await setCounter('answers_bytes', 100_000_000);
+    expect(await d.rpc(null, 'record_answer', [KEY2, hash(7), '[3]', 1, null])).toEqual({ ok: false, error: 'full' });
+    await d.su(`delete from ${S}.answers where level_key = $1`, [KEY2]);
+    expect(await rows(`select n from ${S}.counters where scope = 'answers_bytes'`)).toBe(100_000_000 - 3);
+    expect(await d.rpc(null, 'record_answer', [KEY2, hash(7), '[3]', 1, null])).toEqual({ ok: true, added: true });
     // a key at its cap records again once a row is deleted
     await setCounter(KEY, 20_000);
     expect(await d.rpc(null, 'record_answer', [KEY, hash(5), '[3]', 1, null])).toEqual({ ok: false, error: 'full' });
