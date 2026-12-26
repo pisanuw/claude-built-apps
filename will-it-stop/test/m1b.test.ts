@@ -361,6 +361,8 @@ describe('AC-12 "Check it yourself"', () => {
     open();
     expect($('.check-toggle')!.getAttribute('aria-expanded')).toBe('true');
     expect($('label[for="check-0-turn"]')!.textContent).toBe('Turn number');
+    // The browser's own range check is off, so an out-of-range turn reaches the panel's message (e2e/m1b.spec.ts).
+    expect($<HTMLFormElement>('.check-go')!.noValidate).toBe(true);
     expect(text('.check-heading')).toBe('The start');
     expect(text('.check-jars')).toBe('Jars: red 12.');
     expect(text('.check-next')).toBe('Next turn: Otherwise: take 3 from red.');
@@ -658,6 +660,38 @@ describe('two tabs (R1a.2-3, and the same second)', () => {
     expect(t.a.text('.notice')).toBe('This program was already bet in another tab of this page.');
     expect(t.b.text('.result h3')).toBe('You were wrong');
     expect(t.b.text('.balance')).toBe('90');
+    t.stop();
+  });
+
+  it('the same second, in a real order: one storage event for B\'s open bet, one for its settled bet; the notice stays in A until A leaves the program', () => {
+    const shared = memory();
+    let stale: string | null | undefined;
+    const storeB: KV = {
+      get: (k) => (stale !== undefined ? ((v) => ((stale = undefined), v))(stale) : shared.get(k)),
+      set: (k, v) => shared.set(k, v),
+    };
+    const t = twoTabs(shared, storeB);
+    stale = shared.get(DAY_KEY);
+    t.a.press('It stops');
+    t.a.press('Just run it');
+    t.b.press('It never stops');
+    t.event(); // B's open bet
+    expect(t.a.text('.notice')).toBe('This program was already bet in another tab of this page.');
+    expect(t.a.text('.result h3')).toBe('You were wrong');
+    t.b.press('Just run it');
+    t.event(); // B's settled bet: the same bet, settled; A's notice must not go (it did when it lived for one drawing)
+    expect(t.a.text('.notice')).toBe('This program was already bet in another tab of this page.');
+    expect(t.a.text('.balance')).toBe('90');
+    // Nearest cases: a redraw in A keeps it; "Next program" leaves the program, and the notice with it.
+    t.a.press('Check it yourself');
+    expect(t.a.text('.notice')).toBe('This program was already bet in another tab of this page.');
+    t.a.press('Next program');
+    expect(t.a.text('#program-heading')).toBe('Program 2 of 5');
+    expect(t.a.text('.notice')).toBeNull();
+    // B follows A to program 2; B never saw its bet replaced, so B shows no notice there or after.
+    t.event();
+    expect(t.b.text('#program-heading')).toBe('Program 2 of 5');
+    expect(t.b.text('.notice')).toBeNull();
     t.stop();
   });
 

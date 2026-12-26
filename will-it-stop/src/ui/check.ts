@@ -53,7 +53,8 @@ export function checkPanel(p: Program, v: Verdict, idPrefix: string): HTMLElemen
   const problem = el('p', { class: 'check-problem', role: 'alert' });
   const form = el(
     'form',
-    { class: 'check-go', onsubmit: (e: Event) => (e.preventDefault(), goTyped()) },
+    // novalidate: the browser's own range check would block the submit, and the panel's message would never show.
+    { class: 'check-go', novalidate: true, onsubmit: (e: Event) => (e.preventDefault(), goTyped()) },
     el('label', { for: `${idPrefix}-turn` }, CHECK.turnLabel),
     box,
     el('button', { type: 'submit' }, CHECK.go),

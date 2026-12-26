@@ -103,10 +103,14 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   let justFinished = false;
   /**
    * A program this tab tried to bet on after another tab had already bet it and moved on: its result shows (with
-   * `notice`) until "Next program" takes this tab to where the day is.
+   * the notice) until "Next program" takes this tab to where the day is.
    */
   let shown: number | null = null;
-  let notice: string | null = null;
+  /**
+   * The program whose bet another tab made or replaced (D-17, D-19): its screen says so until this tab leaves it.
+   * Tied to the program, not to one drawing, since one bet in another tab sends two storage events (open, then settled).
+   */
+  let noticeOn: number | null = null;
   /** This tab's step on the current program after the side tap: the bonus guess, then the run. */
   let phase: 'bonus' | 'run' | null = null;
   let player: RunPlayer | null = null;
@@ -138,7 +142,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     if (!puzzles) return false;
     const i = record.at;
     // This tab's own bet on the program it shows was replaced: say so.
-    if (record.bets[i] && !sameJson({ ...record.bets[i], open: undefined }, { ...stored.bets[i], open: undefined })) notice = MSG.otherTab;
+    if (record.bets[i] && !sameJson({ ...record.bets[i], open: undefined }, { ...stored.bets[i], open: undefined })) noticeOn = i;
     set = puzzles;
     record = stored;
     return true;
@@ -283,7 +287,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         el('p', { class: 'chips' }, `${MSG.chips}: `, el('strong', { class: 'balance' }, String(showsResult ? r.afterEach[i] : balance))),
       ),
     );
-    if (notice && bet) section.append(el('p', { class: 'notice', role: 'status' }, notice));
+    if (noticeOn === i && bet) section.append(el('p', { class: 'notice', role: 'status' }, MSG.otherTab));
     if (!bet && r.loaned[i]) section.append(el('p', { class: 'loan', role: 'status' }, MSG.loan));
     const after = showsResult && ranTo?.i === i ? ranTo.pos : null;
     section.append(programCard(p), after ? jars(after, 'The jars after the run') : jars(startOf(p.program), phase === 'run' ? 'The jars' : 'The jars at the start'));
@@ -354,8 +358,6 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       // Nothing the page draws is left half drawn: the read error instead of an empty page.
       showError();
       return;
-    } finally {
-      notice = null;
     }
     const target = {
       program: '#program-heading',
@@ -380,7 +382,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     if (record.bets.length !== i || i >= SET_SIZE) return;
     if (adopt('write')) {
       // Another tab has bet this program already: show its result, and take no second bet on it.
-      notice = MSG.otherTab;
+      noticeOn = i;
       if (record.at > i && i < SET_SIZE - 1) shown = i;
       else justFinished = record.at === SET_SIZE && i === SET_SIZE - 1;
       focusAfter = 'result';
@@ -408,7 +410,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     if (phase !== 'bonus' || !bet?.open) return;
     if (adopt('write')) {
       // Another tab settled this bet (or moved the day on): show the stored result, and write nothing.
-      notice = MSG.otherTab;
+      noticeOn = i;
       phase = null;
       if (record.at > i && i < SET_SIZE - 1) shown = i;
       justFinished = record.at === SET_SIZE && i === SET_SIZE - 1;
@@ -458,6 +460,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     if (shown !== null || adopt('write')) {
       // This tab was behind: go to where the day is, without writing.
       shown = null;
+      noticeOn = null;
       justFinished = false;
       stake = 10;
       focusAfter = record.at < SET_SIZE ? 'program' : 'day';
@@ -468,6 +471,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     // A bet another tab left open is settled here as "Just run it" before the day moves on.
     record = settleOpen(record);
     record = { ...record, at: Math.min(SET_SIZE, record.at + 1) };
+    noticeOn = null;
     stake = 10;
     checkOf = null;
     save();
@@ -478,6 +482,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   function reopen(i: number | null) {
     reopened = i;
     justFinished = false;
+    noticeOn = null;
     checkOf = null;
     focusAfter = i === null ? 'day' : 'result';
     draw();
@@ -499,6 +504,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     shown = null;
     justFinished = false;
     if (record.at !== before.at) {
+      noticeOn = null;
       stake = 10;
       firstTurnOf = null;
       checkOf = null;

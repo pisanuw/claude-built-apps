@@ -8,7 +8,16 @@ import { expect, test, type Page } from '@playwright/test';
 
 const DAY_1 = new Date('2026-12-26T12:00:00Z');
 
+/** A side tap, then "Just run it" when the bonus step shows (milestone 1b's steps have their own spec). */
+async function bet(page: Page, side: string) {
+  await page.getByRole('button', { name: side, exact: true }).click();
+  const run = page.getByRole('button', { name: 'Just run it' });
+  if (await run.count()) await run.click();
+}
+
 async function open(page: Page) {
+  // Reduced motion: the result shows at once, without the run (e2e/m1b.spec.ts plays the run on the page clock).
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.clock.setFixedTime(DAY_1);
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'It stops', exact: true })).toBeVisible();
@@ -48,7 +57,7 @@ test('AC-7, AC-11, AC-14: a whole day of five, with the chips, a proof, the day 
 
   // 1: "Start: red 13. Stop when red is even. Otherwise: take 4 from red." stops after 4 turns.
   await page.locator('input[name="stake"][value="50"]').check();
-  await page.getByRole('button', { name: 'It never stops' }).click();
+  await bet(page, 'It never stops');
   await expect(page.locator('.result h3')).toHaveText('You were wrong');
   await expect(page.locator('.result h3')).toBeFocused();
   await expect(page.locator('.chips-won')).toHaveText('You lost 50 chips.');
@@ -66,7 +75,7 @@ test('AC-7, AC-11, AC-14: a whole day of five, with the chips, a proof, the day 
   await expect(page.locator('#program-heading')).toBeFocused();
   // 2 (puzzle 4) never stops; bet 50 that it stops: 0, then the house lends 10.
   await page.locator('input[name="stake"][value="50"]').check();
-  await page.getByRole('button', { name: 'It stops', exact: true }).click();
+  await bet(page, 'It stops');
   // R1a.1-1: the result shows what the bet left (0), and the loan waits for the next program.
   await expect(page.locator('.chips-won')).toHaveText('You lost 50 chips.');
   await expect(page.locator('.balance')).toHaveText('0');
@@ -80,13 +89,13 @@ test('AC-7, AC-11, AC-14: a whole day of five, with the chips, a proof, the day 
   await expect(page.locator('input[name="stake"][value="25"]')).toBeDisabled();
   await expect(page.locator('input[name="stake"][value="50"]')).toBeDisabled();
   // 3 (puzzle 7) stops after 8 turns: right, 20.
-  await page.getByRole('button', { name: 'It stops', exact: true }).click();
+  await bet(page, 'It stops');
   await expect(page.locator('.proof p')).toHaveText(['It stopped after 8 turns.']);
   await expect(page.locator('.balance')).toHaveText('20');
   await page.getByRole('button', { name: 'Next program' }).click();
   // 4 (puzzle 10) goes round: right, 30.
   await expect(page.locator('#program-heading')).toHaveText('Program 4 of 5');
-  await page.getByRole('button', { name: 'It never stops' }).click();
+  await bet(page, 'It never stops');
   await expect(page.locator('.proof p')).toHaveText([
     'After turn 5 the jars are exactly as they were after turn 1. The same jars always lead to the same next turn, so it goes round for ever.',
   ]);
@@ -94,7 +103,7 @@ test('AC-7, AC-11, AC-14: a whole day of five, with the chips, a proof, the day 
   // 5 (puzzle 13) stops after 157 turns: right, 40.
   await expect(page.locator('#program-heading')).toHaveText('Program 5 of 5');
   await expect(page.locator('.jars')).toHaveText(/red\s*20\s*blue\s*0\s*gold\s*0/);
-  await page.getByRole('button', { name: 'It stops', exact: true }).click();
+  await bet(page, 'It stops');
   await expect(page.locator('.proof p')).toHaveText(['It stopped after 157 turns.']);
 
   // The day card, under the fifth result.
@@ -150,13 +159,13 @@ test('R1a.1-2: two tabs on one day record, the late one following the other', as
   await open(a);
   await open(b);
   for (let i = 0; i < 3; i++) {
-    await a.getByRole('button', { name: 'It stops', exact: true }).click();
+    await bet(a, 'It stops');
     await a.getByRole('button', { name: 'Next program' }).click();
   }
   // Tab B follows tab A through the storage event: it offers program 4, not program 1.
   await expect(b.locator('#program-heading')).toHaveText('Program 4 of 5');
   await expect(b.locator('.balance')).toHaveText('110');
-  await b.getByRole('button', { name: 'It never stops' }).click();
+  await bet(b, 'It never stops');
   // Both tabs now show program 4's result, and the record holds the four bets.
   await expect(a.locator('.result h3')).toHaveText('You were right');
   const record = await a.evaluate(() => JSON.parse(localStorage.getItem('wis.day.guest')!));
@@ -175,7 +184,7 @@ test('R1a.1-1: five losses down to 0: each result shows what its bet left, and t
   for (let i = 0; i < 5; i++) {
     if (i >= 2) await expect(page.locator('.loan')).toHaveText('The house lends you 10 chips.');
     await page.locator(`input[name="stake"][value="${stakes[i]}"]`).check();
-    await page.getByRole('button', { name: wrong[i], exact: true }).click();
+    await bet(page, wrong[i]);
     await expect(page.locator('.balance')).toHaveText(shown[i]);
     await expect(page.locator('.loan')).toHaveCount(0);
     if (i < 4) await page.getByRole('button', { name: 'Next program' }).click();
