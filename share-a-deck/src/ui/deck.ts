@@ -34,9 +34,9 @@ export function tooFewScreen(title: string, editHash: string | null = null): HTM
 }
 
 /** A screen that reads its data first: "Opening the deck..." (or its own words), then the screen, or a failure. */
-export function loadingScreen(text: string, load: () => Promise<{ node: HTMLElement; mounted?(): void; dispose(): void } | HTMLElement>, retry: () => void): { node: HTMLElement; dispose(): void } {
+export function loadingScreen(text: string, load: () => Promise<{ node: HTMLElement; mounted?(): void; dispose(): void; busy?(): boolean } | HTMLElement>, retry: () => void): { node: HTMLElement; dispose(): void; busy(): boolean } {
   const node = el('section', { class: 'loading-screen' }, el('p', { role: 'status' }, text));
-  let inner: { dispose(): void } | null = null;
+  let inner: { dispose(): void; busy?(): boolean } | null = null;
   let live = true;
   load().then(
     (got) => {
@@ -59,5 +59,6 @@ export function loadingScreen(text: string, load: () => Promise<{ node: HTMLElem
       live = false;
       inner?.dispose();
     },
+    busy: () => inner?.busy?.() ?? false,
   };
 }

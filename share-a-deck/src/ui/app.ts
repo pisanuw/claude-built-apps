@@ -257,8 +257,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   let copyNotice: { person: string; code: string } | null = null;
   const noticeHere = () =>
     copyNotice && copyNotice.person === (person?.id ?? null) ? { text: MESSAGES.copyNotMade, href: `#/d/${copyNotice.code}`, label: MESSAGES.openSharedDeck } : null;
-  /** Copies under way (signed in): a change of person draws their deck page again, so "Making your copy..." goes. */
-  let copying = 0;
+  /**
+   * The draw whose copy is under way (signed in): a change of person draws that deck page again, so "Making your
+   * copy..." goes. It is for the screen that started it only (R5b.2-2): an adult question left open by leaving the page
+   * never settles, and a later screen is not mistaken for it.
+   */
+  let copyingDraw: number | null = null;
+  /** Counts the draws: each screen is told apart by the number of the draw that made it. */
+  let draws = 0;
   async function copyShared(code: string, at: { host: HTMLElement; opener?: HTMLElement | null }): Promise<CopyOutcome> {
     const who = person?.id ?? null;
     const repo = decks;
@@ -269,7 +275,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     }
     pendingCopy.set(null);
     if (!repo) return { kind: 'failed' };
-    copying++;
+    const mine = draws;
+    copyingDraw = mine;
     try {
       const ok = await saver.adult(at);
       if (ok === 'stale') return { kind: 'stale' };
@@ -283,7 +290,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       if ((person?.id ?? null) !== who) return { kind: 'stale' };
       return e instanceof DeckRefusal ? { kind: 'refused', refusal: e } : { kind: 'failed' };
     } finally {
-      copying--;
+      if (copyingDraw === mine) copyingDraw = null;
     }
   }
 
@@ -393,13 +400,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     if (!drawn) return;
     const copyOf = person ? pendingCopy.get() : null;
     const kind = current.name === 'deck' || current.name === 'mode' ? current.deck.kind : null;
-    // R5b.2-4 (D-144): a deck's page holds nothing to lose, so a Save waiting for this sign-in takes the page to its editor
-    // from there too (AC-61); only the rounds (mode routes) of starter and shared decks are left to go on.
-    const saveWaits = !!person && !!drafts.pending() && current.name === 'deck';
+    // R5b.2-4 (D-144): a Save waiting for this sign-in takes a deck's page to the editor too (AC-61). The rounds (mode
+    // routes) of starter and shared decks go on, and so does a shared deck's page whose report form is open (R5b.F1-1):
+    // the Save then waits there, as on a round, until the editor is opened.
+    const saveWaits = !!person && !!drafts.pending() && current.name === 'deck' && !screen?.busy?.();
     if (kind === 'starter' && !copyOf && !saveWaits) return;
     // R5b.1-3: a shared deck holds nothing of a person, so its page and its rounds go on as a starter deck's do. Its page
     // is drawn again only for the copy waiting for it (pressed again below) or a copy under way (its answer is dropped).
-    if (kind === 'd' && !copyOf && !saveWaits && !(current.name === 'deck' && copying > 0)) return;
+    if (kind === 'd' && !copyOf && !saveWaits && !(current.name === 'deck' && copyingDraw === draws)) return;
     if (person && drafts.pending()) {
       // A Save asked for before signing in: back to the editor, which presses it again (AC-61); nothing else takes over.
       // R5b.1-1 (D-135): a copy asked for too is not made; the editors say so, with a link back to its deck.
@@ -419,6 +427,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   function draw(focus = true): void {
     screen?.dispose();
     screen = null;
+    draws++;
     let signInFailed = false;
     if (AUTH_ERROR_FRAGMENT.test(win.location.hash)) {
       signInFailed = true;
@@ -540,6 +549,11 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
                 },
                 reported,
                 resumeCopy,
+                // R5b.2-3: the copy's answer was for the person who pressed it; a change of person clears it.
+                onPersonChange: (fn) => {
+                  personListeners.add(fn);
+                  return () => personListeners.delete(fn);
+                },
               });
             }),
           );

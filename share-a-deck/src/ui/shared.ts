@@ -26,6 +26,8 @@ export interface SharedDeps {
   reported: Set<string>;
   /** Press "Make my own copy" once drawn: the copy asked for before signing in (AC-68, AC-61's path). */
   resumeCopy?: boolean;
+  /** Calls `fn` at every change of person; returns the call that stops it. */
+  onPersonChange?: (fn: () => void) => () => void;
 }
 
 /** "This deck is under review..." or "This deck is not here...", with the link to the decks (AC-67). */
@@ -155,11 +157,19 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
   );
   node.addEventListener('keydown', ignoreHeldKey, true);
   node.addEventListener('input', scrubInput, true);
+  // R5b.2-3: what the copy answered was for the person who pressed it (a refusal names their deck count), so a change
+  // of person clears it. A copy still under way is answered `stale`, and its page is drawn again.
+  const stop = deps.onPersonChange?.(() => copyStatus.replaceChildren());
   return {
     node,
     mounted() {
       if (deps.resumeCopy) copyButton.click();
     },
-    dispose: () => void (live = false),
+    dispose: () => {
+      live = false;
+      stop?.();
+    },
+    // R5b.F1-1: an open report form holds a reason or a note being written.
+    busy: () => !form.hidden,
   };
 }

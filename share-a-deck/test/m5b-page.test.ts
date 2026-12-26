@@ -1567,6 +1567,225 @@ describe('fix after round 2 (review-m5b-r2.md)', () => {
   });
 });
 
+describe('findings carried to milestone 6 (R5b.2-2, R5b.2-3, R5b.F1-1, R5b.F1-2)', () => {
+  const ownDeck = () => session.set(DRAFT_KEY, JSON.stringify({ title: 'My own deck', topic: '', cards: words(6), source: 'pasted' }));
+  /** A person whose session drops and comes back (another tab, a failed refresh): no "Sign out" press. */
+  const dropSession = () => personCb!(null);
+  const writeReport = (note: string) => {
+    press('Report this deck');
+    main().querySelector<HTMLInputElement>('input[type="radio"]')!.checked = true;
+    main().querySelector('textarea')!.value = note;
+  };
+  const reportKept = (note: string) => {
+    expect(main().querySelector<HTMLElement>('.report-form')!.hidden).toBe(false);
+    expect(main().querySelector('textarea')!.value).toBe(note);
+  };
+
+  it('R5b.2-2: an adult question left open by leaving the page does not make a later shared page draw again at a change of person', async () => {
+    const first = sharedDeck(ADMIN, { title: 'Kimplanet' });
+    const second = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(A, false);
+    start();
+    signIn(A);
+    visit(`#/d/${first.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(dialog()!.textContent).toContain('Accounts are for adults. Are you 18 or older?');
+    // The site's name instead of an answer: the question never settles.
+    visit('#/');
+    await flush();
+    visit(`#/d/${second.shareCode}`);
+    await flush();
+    writeReport('Half a note');
+    const reads = callsOf('shared_deck');
+    pressSignOut();
+    await flush();
+    reportKept('Half a note');
+    expect(callsOf('shared_deck')).toBe(reads);
+  });
+
+  it('R5b.2-2, the nearest case: a copy under way on this page still draws it again at a change of person', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Kimplanet' });
+    world.addPerson(A, false);
+    start();
+    signIn(A);
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(dialog()).not.toBeNull();
+    const reads = callsOf('shared_deck');
+    pressSignOut();
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(callsOf('shared_deck')).toBe(reads + 1);
+  });
+
+  it('R5b.2-3: A’s copy refusal goes when A signs out and B signs in; it stays while A stays; a dropped session clears it too', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(A, true);
+    world.addPerson(B, true);
+    for (let i = 0; i < 50; i++) await world.repository(A).create({ title: `D${i}`, topic: '', cards: words(5), source: 'typed' });
+    start();
+    signIn(A);
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(text()).toContain('50 saved decks');
+    // The nearest case: A stays, the sentence stays.
+    run(10_000);
+    await flush();
+    expect(text()).toContain('50 saved decks');
+    pressSignOut();
+    await flush();
+    signIn(B);
+    await flush();
+    expect(text()).not.toContain('50 saved decks');
+    expect(main().querySelector('.copy-status')!.textContent).toBe('');
+    // Another form: the refusal again, then a session that drops without "Sign out".
+    signIn(A);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(text()).toContain('50 saved decks');
+    dropSession();
+    await flush();
+    expect(text()).not.toContain('50 saved decks');
+    expect(callsOf('shared_deck')).toBe(1);
+  });
+
+  it('R5b.F1-1 (F1e): a Save waiting while an emailed code is typed on a shared page with a report half written keeps the note; the Save waits for the editor', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    writeReport('Half a note');
+    signIn(B);
+    await flush();
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+    reportKept('Half a note');
+    expect(decksOf(B)).toHaveLength(0);
+    expect(session.get(PENDING_KEY)).toBe('save');
+    // The editor, opened later, completes the Save (AC-61).
+    visit('#/edit/new');
+    await flush();
+    expect(decksOf(B).map((x) => x.title)).toEqual(['My own deck']);
+  });
+
+  it('R5b.F1-1 (F1f): a session that drops and comes back on a shared page with a report open keeps the note', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather', cards: words(8, 'Cow') });
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    // Signed in during the shared deck's round: the Save keeps waiting (R5b.2-4).
+    visit(`#/d/${d.shareCode}/phone`);
+    await flush();
+    signIn(B);
+    await flush();
+    expect(session.get(PENDING_KEY)).toBe('save');
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    writeReport('Half a note');
+    const reads = callsOf('shared_deck');
+    dropSession();
+    await flush();
+    signIn(B);
+    await flush();
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+    reportKept('Half a note');
+    expect(callsOf('shared_deck')).toBe(reads);
+  });
+
+  it('R5b.F1-1, the nearest case and another form: with the form closed the page still goes to the editor; open with nothing typed it stays', async () => {
+    for (const open of [false, true]) {
+      app?.dispose();
+      session.clear();
+      world = new MemoryWorld();
+      const d = sharedDeck(ADMIN, { title: 'Weather' });
+      world.addPerson(B, true);
+      ownDeck();
+      start();
+      visit('#/edit/new');
+      await flush();
+      press('Save');
+      await flush();
+      visit(`#/d/${d.shareCode}`);
+      await flush();
+      if (open) press('Report this deck');
+      signIn(B);
+      await flush();
+      if (open) {
+        expect(location.hash).toBe(`#/d/${d.shareCode}`);
+        expect(main().querySelector<HTMLElement>('.report-form')!.hidden).toBe(false);
+      } else {
+        expect(location.hash).toMatch(/^#\/edit\/[0-9a-f-]{36}$/);
+        expect(decksOf(B).map((x) => x.title)).toEqual(['My own deck']);
+      }
+    }
+  });
+
+  it('R5b.F1-2 (X3): a starter round goes on at a sign-in with a Save waiting', async () => {
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    visit('#/starter/animals/phone');
+    await flush();
+    press('Start round');
+    await flush();
+    run(3_000);
+    const word = main().querySelector('.word')?.textContent;
+    expect(word).toBeTruthy();
+    signIn(B);
+    await flush();
+    expect(location.hash).toBe('#/starter/animals/phone');
+    expect(main().querySelector('.word')?.textContent).toBe(word);
+    expect(session.get(PENDING_KEY)).toBe('save');
+  });
+
+  it('R5b.F1-2 (X7): a person with a Save waiting whose session drops on a shared page (form closed) keeps the page, with no second read', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather', cards: words(8, 'Cow') });
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    visit(`#/d/${d.shareCode}/phone`);
+    await flush();
+    signIn(B);
+    await flush();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Report this deck');
+    press('Report this deck');
+    expect(main().querySelector<HTMLElement>('.report-form')!.hidden).toBe(true);
+    const reads = callsOf('shared_deck');
+    const node = main().querySelector('.shared-page');
+    dropSession();
+    await flush();
+    expect(callsOf('shared_deck')).toBe(reads);
+    expect(main().querySelector('.shared-page')).toBe(node);
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+  });
+});
+
 describe('AC-74 text from other people is text, never markup', () => {
   const XSS = '<img src=x onerror="window.__pwned=1">';
 

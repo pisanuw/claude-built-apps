@@ -84,13 +84,14 @@ function endsWithSeparator(line: string): boolean {
 }
 
 /**
- * The columns of a line with tabs: a column before the card that is blank, or a bullet or number alone, is skipped, so
- * an indented line keeps its card (CR-4; R4.2-1, D-100).
+ * The columns of a line with tabs: a bullet or number alone before the card is skipped (CR-4). A blank column before
+ * the card is skipped only when `skipBlank` says the paste is indented (R4.2-1, D-100); in a sheet whose other rows
+ * have a card in the first column, a blank card cell stays an empty item, so its clue never becomes a card (R4.F1-1).
  */
-function columns(line: string): RawItem {
+function columns(line: string, skipBlank: boolean): RawItem {
   const cols = line.split('\t');
   let i = 0;
-  while (i < cols.length - 1 && cleanItem(cols[i]) === '') i++;
+  while (i < cols.length - 1 && cleanItem(cols[i]) === '' && (skipBlank || cols[i].trim() !== '')) i++;
   return cols[i + 1] === undefined ? { t: cols[i] } : { t: cols[i], h: cols[i + 1] };
 }
 
@@ -107,7 +108,9 @@ export function splitItems(text: string): RawItem[] {
   // Several lines: a line with a tab is a card and its clue (commas and semicolons stay in them); the other lines split
   // on semicolons, and on commas too when one of them ends with a comma (D-80).
   const commas = lines.some((l) => !l.includes('\t') && endsWithSeparator(l));
-  return lines.flatMap((l) => (l.includes('\t') ? [columns(l)] : pieces(l, commas ? /[,;]/ : /;/)));
+  // Decided over the whole paste (R4.F1-1): blank first columns are skipped only when no line with a tab has a card there.
+  const skipBlank = lines.every((l) => !l.includes('\t') || cleanItem(l.slice(0, l.indexOf('\t'))) === '');
+  return lines.flatMap((l) => (l.includes('\t') ? [columns(l, skipBlank)] : pieces(l, commas ? /[,;]/ : /;/)));
 }
 
 export function parseList(text: string): Parsed {
