@@ -1,0 +1,120 @@
+/**
+ * Progress on this device (AC-7, AC-14, AC-36): for each level, the breaks in progress, the moves, the undo history and
+ * the best answer with the key it was set on; and which events were already tracked. Pure: it reads and returns plain
+ * objects; src/lib/store.ts keeps them in localStorage.
+ */
+import { isWellFormed, markOf, score, type Mark } from './mono';
+import { HISTORY_LIMIT } from './editor';
+import { solutionOf, type Level, type World } from '../levels';
+
+export interface Best {
+  readonly key: string;
+  readonly answer: readonly number[];
+  readonly total: number;
+}
+
+export interface LevelProgress {
+  readonly key: string;
+  readonly breaks: readonly number[];
+  readonly moves: number;
+  readonly history: readonly (readonly number[])[];
+  readonly best?: Best;
+}
+
+export interface Progress {
+  readonly v: 1;
+  readonly levels: Readonly<Record<string, LevelProgress>>;
+  /** Event names already sent, as "level_start:w1-01", "level_solved:w1-01", "world_done:1". */
+  readonly tracked: readonly string[];
+}
+
+export const emptyProgress = (): Progress => ({ v: 1, levels: {}, tracked: [] });
+
+const isIntArray = (x: unknown): x is number[] => Array.isArray(x) && x.every((n) => Number.isInteger(n));
+
+/** Reads stored text. Anything unreadable gives a fresh start and says so (section 4, Home's error state). */
+export function parseProgress(text: string | null): { progress: Progress; unreadable: boolean } {
+  if (text === null) return { progress: emptyProgress(), unreadable: false };
+  try {
+    const raw = JSON.parse(text) as Partial<Progress>;
+    if (!raw || raw.v !== 1 || typeof raw.levels !== 'object' || raw.levels === null || !Array.isArray(raw.tracked)) throw new Error('shape');
+    const levels: Record<string, LevelProgress> = {};
+    for (const [id, p] of Object.entries(raw.levels)) {
+      if (!p || typeof p.key !== 'string' || !isIntArray(p.breaks) || !Number.isInteger(p.moves) || p.moves < 0) continue;
+      const history = Array.isArray(p.history) ? p.history.filter(isIntArray).slice(-HISTORY_LIMIT) : [];
+      const best = p.best && typeof p.best.key === 'string' && isIntArray(p.best.answer) && Number.isFinite(p.best.total) ? p.best : undefined;
+      levels[id] = { key: p.key, breaks: p.breaks, moves: p.moves, history, ...(best ? { best } : {}) };
+    }
+    return { progress: { v: 1, levels, tracked: raw.tracked.filter((t): t is string => typeof t === 'string') }, unreadable: false };
+  } catch {
+    return { progress: emptyProgress(), unreadable: true };
+  }
+}
+
+/**
+ * The state a level opens in: its stored breaks if they still fit the level (an old key's breaks are kept only when
+ * they are still well formed there), else none. Moves count from the level's first opening on this device.
+ */
+export function openState(level: Level, p: LevelProgress | undefined): { breaks: number[]; moves: number; history: number[][] } {
+  if (!p) return { breaks: [], moves: 0, history: [] };
+  const fits = (b: readonly number[]) => isWellFormed(level.scoring, b);
+  const same = p.key === level.key;
+  return {
+    breaks: fits(p.breaks) ? [...p.breaks] : [],
+    moves: p.moves,
+    history: same ? p.history.filter(fits).map((h) => [...h]) : [],
+  };
+}
+
+export type Standing =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'changed' }
+  | { readonly kind: 'solved'; readonly total: number; readonly mark: Mark };
+
+/**
+ * AC-14: a level's best on the home screen. A best saved under the level's key shows its mark and score; one saved
+ * under an old key is scored again on the current level if its answer is still allowed there, and otherwise the level
+ * "has changed" and shows no mark.
+ */
+export function standingOf(level: Level, p: LevelProgress | undefined): Standing {
+  if (!p?.best) return { kind: 'none' };
+  const s = score(level.scoring, p.best.answer);
+  if (!s.ok) return { kind: 'changed' };
+  const sol = solutionOf(level);
+  return { kind: 'solved', total: s.total, mark: markOf(s.total, sol.optimum.total, sol.greedyTotal) };
+}
+
+/** The first level not yet solved, in the order of the worlds, or null when every built level is solved. */
+export function firstUnsolved(worlds: readonly World[], progress: Progress): Level | null {
+  for (const w of worlds) for (const l of w.levels) if (standingOf(l, progress.levels[l.id]).kind !== 'solved') return l;
+  return null;
+}
+
+/** The progress after a level's state changed (breaks, moves, history), under the level's current key. */
+export function withLevelState(progress: Progress, level: Level, state: { breaks: readonly number[]; moves: number; history: readonly (readonly number[])[] }): Progress {
+  const old = progress.levels[level.id];
+  const entry: LevelProgress = {
+    key: level.key,
+    breaks: [...state.breaks],
+    moves: state.moves,
+    history: state.history.slice(-HISTORY_LIMIT).map((h) => [...h]),
+    ...(old?.best ? { best: old.best } : {}),
+  };
+  return { ...progress, levels: { ...progress.levels, [level.id]: entry } };
+}
+
+/** The progress after "Set it" with an allowed answer: the best is kept unless this one is lower, or the old one is stale. */
+export function withSetting(progress: Progress, level: Level, answer: readonly number[], total: number): Progress {
+  const old = progress.levels[level.id];
+  const standing = standingOf(level, old);
+  const keep = old?.best && standing.kind === 'solved' && standing.total <= total;
+  const best: Best = keep && old?.best ? old.best : { key: level.key, answer: [...answer], total };
+  const base: LevelProgress = old ?? { key: level.key, breaks: [...answer], moves: 0, history: [] };
+  return { ...progress, levels: { ...progress.levels, [level.id]: { ...base, best } } };
+}
+
+/** Marks an event as tracked; returns null when it was already. */
+export function markTracked(progress: Progress, event: string): Progress | null {
+  if (progress.tracked.includes(event)) return null;
+  return { ...progress, tracked: [...progress.tracked, event] };
+}

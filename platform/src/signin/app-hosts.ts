@@ -36,6 +36,7 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'leap-second-lab',
   'letter-ledger',
   'lewis-alt-text',
+  'line-break',
   'lockstep-lab',
   'migration-diff-narrator',
   'misrepresentation-preflight',
