@@ -68,6 +68,7 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'term-puzzle-season',
   'tetromino-arcade',
   'tiny-brains-league',
+  'two-losing-games',
   'type-witness',
   'ui-diff-lens',
   'us-duty-price-sheet',
