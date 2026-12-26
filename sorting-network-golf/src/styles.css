@@ -211,7 +211,6 @@ main [hidden] { display: none !important; }
 .comparator-row .idle-note { font-weight: 600; }
 .comparator-row .idle-note:empty { display: none; }
 .comparator-row .remove { margin-left: auto; padding: 0 0.85rem; }
-.comparator-row.idle .row-text { text-decoration: line-through; text-decoration-style: dashed; }
 .table-box { overflow-x: auto; }
 .score-table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .score-table th, .score-table td { border: 1px solid var(--control-border); padding: 0.25rem 0.6rem; text-align: center; }
