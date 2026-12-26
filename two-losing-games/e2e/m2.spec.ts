@@ -186,3 +186,74 @@ test('AC-41 and S2-6: About says what is stored and what is exact, keeps B\'s se
   await expect(page.getByRole('button', { name: 'Play game A' })).toBeVisible();
   await expect(page.locator('.result-pattern')).toHaveText('A');
 });
+
+test('R2.1-1 a removed pattern stays removed after a reload, after About and Back, and in a reopened tab', async ({ page, context }) => {
+  await page.goto('/');
+  const box = page.getByLabel('Your pattern');
+  const run = page.getByRole('button', { name: 'Run', exact: true });
+  const stored = () => page.evaluate(() => localStorage.getItem('two-losing-games.patterns'));
+  for (const p of ['A', 'B', 'ABB']) {
+    await box.fill(p);
+    await run.click();
+    await expect(page.locator('.result-pattern')).toHaveText(p);
+  }
+  await expect(page).toHaveURL(/#\/p\/ABB$/);
+  await page.getByRole('button', { name: 'Remove ABB' }).click();
+  await expect(page).not.toHaveURL(/#/);
+  // (a) a reload
+  await page.reload();
+  await expect(page.locator('.tried-list li')).toHaveCount(2);
+  expect(await stored()).toBe('["A","B"]');
+  await expect(page.locator('.goal-count')).toHaveText('0 of 6 solved');
+  // (b) About, then Back
+  await box.fill('BAB');
+  await run.click();
+  await expect(page).toHaveURL(/#\/p\/BAB$/);
+  await page.getByRole('button', { name: 'Remove ABB' }).click();
+  await page.getByRole('link', { name: 'About' }).click();
+  await expect(page).toHaveURL(/#\/about$/);
+  await page.goBack();
+  await expect(page.getByRole('button', { name: 'Play game A' })).toBeVisible();
+  expect(await stored()).toBe('["A","B"]');
+  await expect(page.locator('.goal-count')).toHaveText('0 of 6 solved');
+  // (c) the tab closed and its address opened again
+  const address = page.url();
+  await page.close();
+  const again = await context.newPage();
+  await again.goto(address);
+  await expect(again.locator('.tried-list li')).toHaveCount(2);
+  expect(await again.evaluate(() => localStorage.getItem('two-losing-games.patterns'))).toBe('["A","B"]');
+  // The nearest case: removing another pattern keeps the address, and a reload shows that run.
+  await again.getByLabel('Your pattern').fill('AAB');
+  await again.getByRole('button', { name: 'Run', exact: true }).click();
+  await again.getByRole('button', { name: 'Remove A', exact: true }).click();
+  await expect(again).toHaveURL(/#\/p\/AAB$/);
+  await again.reload();
+  await expect(again.locator('.result-pattern')).toHaveText('AAB');
+});
+
+test("R2.1-2 two tabs: Manager's case, and a Remove in one tab is not undone by the other", async ({ context }) => {
+  const one = await context.newPage();
+  const two = await context.newPage();
+  await one.goto('/');
+  await two.goto('/');
+  const runIn = async (page: typeof one, p: string) => {
+    await page.getByLabel('Your pattern').fill(p);
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(page.locator('.result-pattern')).toHaveText(p);
+  };
+  for (const p of ['A', 'B', 'ABB']) await runIn(one, p);
+  await two.goto('/#/p/ABABB');
+  await expect(two.locator('.result-pattern')).toHaveText('ABABB');
+  await runIn(one, 'AAB');
+  const stored = () => one.evaluate(() => JSON.parse(localStorage.getItem('two-losing-games.patterns') ?? '[]') as string[]);
+  expect((await stored()).sort()).toEqual(['A', 'AAB', 'ABABB', 'ABB', 'B']);
+  // The other tab follows by the storage event.
+  await expect(two.locator('.tried-list li')).toHaveCount(5);
+  await expect(two.locator('.goal-count')).toHaveText('4 of 6 solved');
+  await one.getByRole('button', { name: 'Remove AAB' }).click();
+  await expect(two.locator('.tried-list li')).toHaveCount(4);
+  await runIn(two, 'AABB');
+  expect((await stored()).sort()).toEqual(['A', 'AABB', 'ABABB', 'ABB', 'B']);
+  await expect(one.locator('.tried-list li')).toHaveCount(5);
+});

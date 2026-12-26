@@ -16,8 +16,9 @@ import { checkPattern, isMixed, onlyGame } from '../core/pattern';
 import { BAD_LINK, parseRoute, patternHash } from '../core/route';
 import { DEFAULT_SEED } from '../core/rules';
 import { finalAverage, simulate, type Run } from '../core/run';
+import { strategyForm } from '../core/strategy';
 import { formatDrift, LUCK_SENTENCE, luckHides, verdictOf, type Verdict } from '../core/verdict';
-import { deviceListStore, NOT_KEPT_LINE } from '../lib/device-list';
+import { deviceListStore, LIST_KEY, NOT_KEPT_LINE } from '../lib/device-list';
 import { createAbout } from './about';
 import { createChart } from './chart';
 import { el } from './dom';
@@ -245,7 +246,10 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     if (only === 'A') ranA = true;
     else if (only === 'B') ranB = true;
     else ranMixed = true;
-    // The list keeps the strategy form (AC-20); a full list refuses a new one, which then solves nothing.
+    // The list keeps the strategy form (AC-20); a full list refuses a new one, which then solves nothing. The list is
+    // read again first, so the full-list check, "Same strategy as X", the goals' message and the write all work on
+    // what is stored now, which another tab may have changed (R2.1-2).
+    syncFromStore();
     const added = addPattern(list, pattern);
     if (added.outcome === 'added') {
       list = added.list;
@@ -268,9 +272,26 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     goals.update(solvedBy(list), announce);
   };
 
+  /** Takes the stored list as this tab's, drawing it (without announcing) when another tab changed it. */
+  const syncFromStore = () => {
+    const fresh = store.load();
+    if (fresh.length === list.length && fresh.every((f, i) => f === list[i])) return false;
+    list = fresh;
+    refreshList(false);
+    return true;
+  };
+
   const removePattern = (form: string) => {
+    // Read again first, so the write removes one form from what is stored now, not from this tab's old copy (R2.1-2).
+    syncFromStore();
     const was = solvedBy(list);
     list = removeForm(list, form);
+    // An address that names the removed strategy would run it again on a reload, on Back, or when the tab is reopened,
+    // and put it back in the list: the address loses its pattern (R2.1-1).
+    const shown = parseRoute(window.location.hash);
+    if (shown.kind === 'pattern' && strategyForm(shown.pattern) === form) {
+      history.replaceState(history.state, '', window.location.pathname + window.location.search);
+    }
     store.save(list);
     refreshList(false);
     const now = solvedBy(list);
@@ -283,6 +304,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
 
   const route = async (hash: string) => {
     const r = parseRoute(hash);
+    // The bad-link message belongs to a bad address only (R2.1-3).
+    if (r.kind !== 'bad-link') linkMessage.replaceChildren();
     const toAbout = r.kind === 'about';
     const wasAbout = !about.hidden;
     about.hidden = !toAbout;
@@ -348,6 +371,11 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
 
   refreshList(false);
   update();
+  // Another tab changed the stored list: show it here too, without announcing (R2.1-2).
+  window.addEventListener('storage', (e) => {
+    if (e.key !== null && e.key !== LIST_KEY) return;
+    if (syncFromStore()) update();
+  });
 
   return { run, results, route };
 }

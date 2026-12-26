@@ -396,3 +396,154 @@ describe('AC-53 and AC-54 "Why does that work?"', () => {
     expect(app.results.size).toBe(runs);
   });
 });
+
+describe('R2.1-1 a removed pattern stays removed', () => {
+  /** A reload: the page mounted again on the same storage, then routed to the address it has. */
+  const reload = async () => {
+    mount();
+    await app.route(location.hash);
+  };
+
+  it('Remove of the pattern on the address takes the pattern out of the address, so a reload does not run it again', async () => {
+    for (const p of ['A', 'B', 'ABB']) await app.run(p);
+    expect(location.hash).toBe('#/p/ABB');
+    byName('Remove ABB').click();
+    expect(location.hash).toBe('');
+    expect(location.pathname).toBe('/');
+    await reload();
+    expect(stored()).toEqual(['A', 'B']);
+    expect(entries()).toEqual(['B', 'A']);
+    expect($('.goal-count').textContent).toBe('0 of 6 solved');
+    expect(app.results.size).toBe(0);
+  });
+
+  it('another form of the same strategy on the address (a rotation, a seed) is taken out too', async () => {
+    await app.run('BAB');
+    expect(location.hash).toBe('#/p/BAB');
+    byName('Remove ABB').click();
+    expect(location.hash).toBe('');
+    await app.route('#/p/abbabb/7');
+    expect(location.hash).toBe('#/p/ABBABB/7');
+    byName('Remove ABB').click();
+    expect(location.hash).toBe('');
+    await reload();
+    expect(stored()).toBeNull();
+  });
+
+  it('the nearest case: Remove of another pattern leaves the address, and a reload runs only that one', async () => {
+    await app.run('ABB');
+    await app.run('AAB');
+    expect(location.hash).toBe('#/p/AAB');
+    byName('Remove ABB').click();
+    expect(location.hash).toBe('#/p/AAB');
+    await reload();
+    expect($('.result-pattern').textContent).toBe('AAB');
+    expect(stored()).toEqual(['AAB']);
+  });
+});
+
+describe('R2.1-2 two tabs on one storage', () => {
+  /** Two pages on one localStorage, each in its own container. */
+  const two = () => {
+    document.body.innerHTML = '<div id="t1"></div><div id="t2"></div>';
+    const opts = { yieldToPaint: () => Promise.resolve() };
+    const t1 = mountApp(document.getElementById('t1')!, opts);
+    const t2 = mountApp(document.getElementById('t2')!, opts);
+    const inTab = (id: string) => ({
+      entries: () => [...document.querySelectorAll<HTMLElement>(`#${id} .tried-list li`)].map((li) => li.dataset.form),
+      button: (name: string) => document.querySelector<HTMLButtonElement>(`#${id} button[aria-label="${name}"]`)!,
+      q: (sel: string) => document.querySelector<HTMLElement>(`#${id} ${sel}`)!,
+    });
+    return { t1, t2, d1: inTab('t1'), d2: inTab('t2') };
+  };
+
+  it("Manager's case: tab 1 runs A, B, ABB; tab 2 opens a link to ABABB; tab 1 runs AAB: nothing is lost", async () => {
+    const { t1, t2, d1, d2 } = two();
+    for (const p of ['A', 'B', 'ABB']) await t1.run(p);
+    await t2.route('#/p/ABABB');
+    expect(stored()).toEqual(['A', 'B', 'ABB', 'ABABB']);
+    await t1.run('AAB');
+    expect(stored()).toEqual(['A', 'B', 'ABB', 'ABABB', 'AAB']);
+    expect(d1.entries()).toEqual(['ABABB', 'ABB', 'AAB', 'B', 'A']);
+    // The goals' message names only what AAB solved; ABABB's goals came from the other tab, silently.
+    expect(d1.q('.goal-status').textContent).toBe('Goal solved: Use more A than B, and still climb.');
+    expect(d1.q('.goal-count').textContent).toBe('4 of 6 solved');
+    expect(d1.q('.goal[data-goal="G1"] .goal-state').textContent).toBe('Solved with ABB.');
+    // Tab 2 read the stored list when it ran ABABB; AAB reaches it with a storage event or its next change.
+    expect(d2.entries()).toEqual(['ABABB', 'ABB', 'B', 'A']);
+  });
+
+  it('a stale tab\'s run adds one form to what is stored (the reviewer\'s case a)', async () => {
+    const { t1, t2 } = two();
+    await t1.run('ABB');
+    await t1.run('ABABB');
+    await t2.run('AAB');
+    expect(stored()).toEqual(['ABB', 'ABABB', 'AAB']);
+    await t1.run('ABABB');
+    expect(stored()).toEqual(['ABB', 'ABABB', 'AAB']);
+  });
+
+  it('a stale tab does not bring back what the other removed (the reviewer\'s case b), and its Remove removes one form', async () => {
+    localStorage.setItem(LIST_KEY, '["AAB","ABABB","AABB"]');
+    const { t2, d1, d2 } = two();
+    d1.button('Remove AABB').click();
+    expect(stored()).toEqual(['AAB', 'ABABB']);
+    await t2.run('AABBB');
+    expect(stored()).toEqual(['AAB', 'ABABB', 'AABBB']);
+    expect(d2.entries()).not.toContain('AABB');
+    // Tab 1 still shows AABBB's absence; its Remove of AAB keeps AABBB.
+    d1.button('Remove AAB').click();
+    expect(stored()).toEqual(['ABABB', 'AABBB']);
+    expect(d1.entries()).toEqual(['ABABB', 'AABBB']);
+    expect(d1.q('.list-status').textContent).toBe('Removed AAB. One goal is open again.');
+  });
+
+  it('the full-list check uses the stored list: at 499, the second tab\'s new form is refused', async () => {
+    localStorage.setItem(LIST_KEY, JSON.stringify(allStrategyForms(12).filter((f) => f.length >= 9).slice(0, 499)));
+    const { t1, t2, d2 } = two();
+    await t1.run('ABB');
+    await t2.run('AAB');
+    expect(stored()).toHaveLength(500);
+    expect(stored()).toContain('ABB');
+    expect(stored()).not.toContain('AAB');
+    expect(d2.q('.result-full').textContent).toBe('Your list is full. Remove some to save more.');
+    expect(d2.entries()).toContain('ABB');
+  });
+
+  it('a storage event from another tab redraws the list and the goals, keeps the focus on the same button, and says nothing (R2.1-4)', async () => {
+    localStorage.setItem(LIST_KEY, '["A"]');
+    const { t1, d2 } = two();
+    const runA = d2.button('Run A');
+    runA.focus();
+    await t1.run('ABB');
+    window.dispatchEvent(new StorageEvent('storage', { key: LIST_KEY }));
+    expect(d2.entries()).toEqual(['ABB', 'A']);
+    expect(d2.q('.goal-count').textContent).toBe('1 of 6 solved');
+    expect(d2.q('.goal-status').textContent).toBe('');
+    expect(document.activeElement).toBe(d2.button('Run A'));
+    expect(document.activeElement).not.toBe(runA);
+    // The reveal opens in the second tab too, since its list now holds a climber.
+    expect(d2.q('.reveal').hidden).toBe(false);
+    // Another key's event changes nothing.
+    localStorage.setItem(LIST_KEY, '[]');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'hw-theme' }));
+    expect(d2.entries()).toEqual(['ABB', 'A']);
+  });
+});
+
+describe('R2.1-3 the bad-link message goes with the bad address', () => {
+  it('a good address after a bad one clears it: home, About, a pattern', async () => {
+    await app.route('#/p/ABC');
+    expect($('.link-message').textContent).toBe("That link's pattern is not valid.");
+    await app.route('#/');
+    expect($('.link-message').textContent).toBe('');
+    await app.route('#/p/ABB/0');
+    await app.route('#/about');
+    await app.route('#/');
+    expect($('.link-message').textContent).toBe('');
+    await app.route('#/p/abc');
+    expect($('.link-message').textContent).toBe("That link's pattern is not valid.");
+    await app.route('#/p/AB');
+    expect($('.link-message').textContent).toBe('');
+  });
+});
