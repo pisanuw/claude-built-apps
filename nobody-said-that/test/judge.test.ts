@@ -7,7 +7,7 @@ import { combinations, fewest } from '../src/core/solver';
 import { MOON, PENGUINS, WHALES } from './fixtures';
 
 const set = (...n: number[]) => new Set(n);
-const play = (f: typeof PENGUINS, ...crossed: number[]) => judge(f.lines, f.start, set(...crossed), f.first);
+const play = (f: typeof PENGUINS, ...crossed: number[]) => judge(f.lines, f.start, set(...crossed));
 
 describe('AC-3 solved only when the sentence is a line still in the notebook', () => {
   it('Penguins with line 2, and with line 3, crossed out is solved and says "Penguins are birds that swim."', () => {
@@ -45,7 +45,7 @@ describe('AC-3 solved only when the sentence is a line still in the notebook', (
   it('a sentence equal only to a crossed-out line is never solved', () => {
     // Blue whales (AC-7): "Whales are animals that breathe air." is line 1, crossed out.
     const lines = ['Whales are animals that breathe air.', 'Blue whales are animals that breathe air.', 'Trout are animals that breathe through gills.'];
-    const j = judge(lines, 'Whales are', set(1), 'x');
+    const j = judge(lines, 'Whales are', set(1));
     expect(j.completion.text).toBe('Whales are animals that breathe air.');
     expect(j.solved).toBe(false);
     expect(solves(lines, 'Whales are', set(1))).toBe(false);
@@ -54,15 +54,33 @@ describe('AC-3 solved only when the sentence is a line still in the notebook', (
   it('a sentence ending in "…" is never solved, even when its words begin a line', () => {
     const words = Array.from({ length: 21 }, (_, i) => `w${i + 1}`).join(' ');
     const lines = [`${words}.`];
-    const j = judge(lines, 'w1 w2', set(), 'x');
+    const j = judge(lines, 'w1 w2', set());
     expect(j.completion.ending).toBe('cut');
     expect(j.solved).toBe(false);
     expect(solves(lines, 'w1 w2', set())).toBe(false);
   });
 
+  it('a sentence cut with "…" whose 20 words are exactly a line still in the notebook is not solved (R1.1-2)', () => {
+    // After "w19 w20", "x" (lines 2 and 3) outvotes the end (line 1), so the AI is cut at 20 words: the same words as
+    // line 1, which is still there, but the sentence did not end.
+    const w = Array.from({ length: 20 }, (_, i) => `w${i + 1}`);
+    const lines = [`${w.join(' ')}.`, 'a w19 w20 x.', 'b w19 w20 x.'];
+    const j = judge(lines, 'w1 w2', set());
+    expect(j.completion).toMatchObject({ ending: 'cut', words: w });
+    expect(j.solved).toBe(false);
+    expect(j.outcome).toBe('same');
+    expect(solves(lines, 'w1 w2', set())).toBe(false);
+    // The nearest case: the same notebook with lines 2 and 3 crossed out ends at line 1's end, and is solved.
+    const k = judge(lines, 'w1 w2', set(2, 3));
+    expect(k.completion).toMatchObject({ ending: 'period', words: w });
+    expect(k.solved).toBe(true);
+    expect(k.line).toBe(1);
+    expect(solves(lines, 'w1 w2', set(2, 3))).toBe(true);
+  });
+
   it('"I don\'t know anything about that." is never solved, even when a line says it', () => {
     const lines = ["I don't know anything about that.", 'Penguins lay eggs.'];
-    const j = judge(lines, 'Penguins are', set(), 'x');
+    const j = judge(lines, 'Penguins are', set());
     expect(j.completion.text).toBe(UNKNOWN);
     expect(j.solved).toBe(false);
     expect(solves(lines, 'Penguins are', set())).toBe(false);
@@ -70,7 +88,7 @@ describe('AC-3 solved only when the sentence is a line still in the notebook', (
 
   it('compares words ignoring case and the final period', () => {
     const lines = ['penguins ARE birds that swim', 'Owls are birds that fly.'];
-    const j = judge(lines, 'Penguins are', set(2), 'x');
+    const j = judge(lines, 'Penguins are', set(2));
     expect(j.completion.text).toBe('Penguins are birds that swim.');
     expect(j.solved).toBe(true);
     expect(j.line).toBe(1);
@@ -83,7 +101,7 @@ describe('AC-7 the five messages after "Retrain", the first that applies', () =>
     expect(play(MOON, 1, 3).message).toBe('Fixed. Now it says only what line 2 says.');
     // Two remaining lines say it: the first is named.
     const lines = ['Owls are birds that fly.', 'Cats are pets that purr.', 'Cats are pets that purr.', 'Dogs are pets that bark.'];
-    const j = judge(lines, 'Cats are', set(4), 'x');
+    const j = judge(lines, 'Cats are', set(4));
     expect(j.message).toBe(RETRAIN_MESSAGES.solved(2));
   });
 
@@ -108,9 +126,8 @@ describe('AC-7 the five messages after "Retrain", the first that applies', () =>
       'Tuna are animals that breathe through gills.',
       'Trout are animals that breathe through gills.',
     ];
-    const first = judge(lines, 'Whales are', set(), '').completion.text;
-    expect(first).toBe('Whales are animals that breathe through gills.');
-    const j = judge(lines, 'Whales are', set(1, 3, 4), first);
+    expect(judge(lines, 'Whales are', set()).completion.text).toBe('Whales are animals that breathe through gills.');
+    const j = judge(lines, 'Whales are', set(1, 3, 4));
     expect(j.completion.text).toBe('Whales are animals that breathe air.');
     expect(j.outcome).toBe('crossed-line');
     expect(j.line).toBe(1);
@@ -118,15 +135,34 @@ describe('AC-7 the five messages after "Retrain", the first that applies', () =>
   });
 
   it('names the first crossed-out line that equals the sentence', () => {
-    // Lines 2 and 3 say the same and are both crossed out; line 4 holds the words with one more before them.
-    const lines = ['Owls hoot.', 'Cats are pets that purr.', 'Cats are pets that purr.', 'Big cats are pets that purr.'];
-    const j = judge(lines, 'Cats are', set(2, 3), 'x');
-    expect(j.completion.text).toBe('Cats are pets that purr.');
+    // Whole notebook: after "pets that", bark (4 lines) beats purr (3), so the first sentence ends in "bark".
+    // With every "Cats are" line crossed out, only line 5 is left: "purr", the words of crossed lines 2 and 7.
+    const purr = 'Cats are pets that purr.';
+    const bark = 'Cats are pets that bark.';
+    const lines = ['Owls hoot.', purr, bark, bark, 'Big cats are pets that purr.', bark, purr, bark];
+    expect(judge(lines, 'Cats are', set()).completion.text).toBe(bark);
+    const j = judge(lines, 'Cats are', set(2, 3, 4, 6, 7, 8));
+    expect(j.completion.text).toBe(purr);
+    expect(j.outcome).toBe('crossed-line');
     expect(j.message).toBe(RETRAIN_MESSAGES.crossedLine(2));
     // A sentence that is no line at all, crossed out or not, is "other".
-    const k = judge(['Cats are pets that purr.', 'Cats are pets that purr.', 'Big cats are pets that purr loudly.'], 'Cats are', set(1, 2), 'x');
+    const k = judge(['Cats are pets that purr.', 'Cats are pets that purr.', 'Big cats are pets that purr loudly.'], 'Cats are', set(1, 2));
     expect(k.completion.text).toBe('Cats are pets that purr loudly.');
     expect(k.outcome).toBe('other');
+  });
+
+  it('"It still says that." when the words are the first sentence\'s in other capitals (R1.1-3)', () => {
+    // Line 1 writes "Night", line 2 "night": the first sentence takes line 1's form; without line 1, line 2's.
+    const lines = ['Owls are birds that fly at Night.', 'Crows are birds that fly at night.', 'Penguins are birds that swim.', 'Bats are animals that fly at night.'];
+    expect(judge(lines, 'Penguins are', set()).completion.text).toBe('Penguins are birds that fly at Night.');
+    const j = judge(lines, 'Penguins are', set(1));
+    expect(j.completion.text).toBe('Penguins are birds that fly at night.');
+    expect(j.outcome).toBe('same');
+    expect(j.message).toBe('It still says that.');
+    // The nearest case the old check got right: the same text exactly.
+    expect(judge(lines, 'Penguins are', set(4)).outcome).toBe('same');
+    // Different words are not the same sentence, whatever their case.
+    expect(judge(lines, 'Penguins are', set(1, 2)).outcome).toBe('solved');
   });
 
   it('any other sentence: "A new one. Nobody said that either."', () => {
@@ -135,9 +171,9 @@ describe('AC-7 the five messages after "Retrain", the first that applies', () =>
     expect(j.message).toBe('A new one. Nobody said that either.');
   });
 
-  it('"It still has to answer" comes before "It still says that" and the crossed-line message', () => {
+  it('"It still has to answer" comes before "It still says that"', () => {
     // An unknown sentence is never the first sentence of a case; the order still holds when it is.
-    expect(judge(PENGUINS.lines, PENGUINS.start, set(1), UNKNOWN).outcome).toBe('unknown');
+    expect(judge(['Owls hoot.'], 'Cats are', set()).outcome).toBe('unknown');
   });
 });
 

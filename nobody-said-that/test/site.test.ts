@@ -114,3 +114,40 @@ describe('AC-13 the package and its first deploy', () => {
     expect(read('../CLAUDE.md')).toMatch(/`nobody-said-that`/);
   });
 });
+
+describe("R1.1-1 the README's sentences about visits match what the deploy's analytics sends and keeps", () => {
+  const readme = read('README.md').replace(/\s+/g, ' ');
+  const events = read('../platform/src/analytics/hw-events.js');
+  const table = read('../platform/supabase/shared/0014_app_events.sql');
+
+  it('hw-events.js sends these four kinds of event, and the README names what each carries', () => {
+    // The script's own list ("Sends, ..."): a fifth kind would fail here until the README names it.
+    const header = events.slice(0, events.indexOf('*/'));
+    expect([...header.matchAll(/^ \* {3}([a-z]+) {2,}/gm)].map((m) => m[1])).toEqual(['pageview', 'engaged', 'outbound', 'error']);
+    expect(header).toMatch(/referring site's host on the first one/);
+    expect(readme).toContain("the page's address without the part after the #"); // pageview: the path only
+    expect(readme).toContain('the site you came from'); // pageview: the referring host
+    expect(readme).toContain('how long the page was in view'); // engaged
+    expect(readme).toContain('the site of any link you follow out of the page'); // outbound
+    expect(readme).toContain('the first few error messages if the page breaks'); // error
+    // The app sends no events of its own yet (window.hintwise.track comes with milestone 6).
+    for (const f of files('src').filter((f) => !f.includes('hw-theme'))) expect(read(f), f).not.toMatch(/hintwise\??\.track/);
+  });
+
+  it('the path is sent without the hash, and nothing is sent when the browser asks not to be tracked', () => {
+    expect(events).toMatch(/canon\(location\.pathname\)/);
+    expect(events).not.toMatch(/location\.hash/);
+    expect(events).toMatch(/globalPrivacyControl === true \|\| nav\.doNotTrack === '1'/);
+    expect(readme).toContain('Nothing is counted when your browser asks sites not to track you.');
+  });
+
+  it('what is stored: the device kind and no network address or browser string', () => {
+    const create = table.slice(table.indexOf('create table if not exists platform.app_events ('));
+    const columns = [...create.slice(0, create.indexOf(');')).matchAll(/^ {2}([a-z_]+) /gm)].map((m) => m[1]);
+    expect(columns).toEqual(['id', 'at', 'app', 'name', 'path', 'visitor', 'referrer', 'device', 'value', 'props']);
+    expect(readme).toContain('the kind of device (phone, tablet or computer)');
+    expect(readme).toContain('Your network address and browser are read to tell that day\'s visits apart, and neither is stored.');
+    // The old sentence, which the analytics did not bear out (R1.1-1), is gone.
+    expect(readme).not.toMatch(/address only|nothing is sent anywhere|no tracking/i);
+  });
+});

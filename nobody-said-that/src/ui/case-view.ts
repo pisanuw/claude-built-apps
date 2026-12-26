@@ -64,7 +64,7 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
 
   retrain.addEventListener('click', () => {
     if (retrain.getAttribute('aria-disabled') === 'true') return;
-    const j = judge(c.lines, c.start, crossed, first);
+    const j = judge(c.lines, c.start, crossed);
     trained = new Set(crossed);
     sentence.textContent = j.completion.text;
     message.textContent = j.message;

@@ -214,6 +214,10 @@ test("AC-10: with the deploy's footer injected, it sits below the app, not besid
   }
 });
 
+// README.md, "What is stored": "The game runs in your browser, and the lines you cross out stay there. Your browser
+// remembers one thing between visits, your choice of light or dark mode." The sentences about the deploy's visit
+// counting are checked against platform/src/analytics in test/site.test.ts (R1.1-1); `vite preview` has no
+// analytics script, and hw-events.js sends nothing to an automated browser.
 test("README's privacy sentences: play sends nothing off the page's origin and stores only the theme", async ({ page }) => {
   const requests: string[] = [];
   page.on('request', (r) => requests.push(r.url()));

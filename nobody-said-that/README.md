@@ -25,9 +25,16 @@ notebook, and takes the most common one. It runs in your browser. No chatbot or 
 ## What is stored
 
 You play without an account. The game runs in your browser, and the lines you cross out stay there. Your browser
-remembers one thing between visits, your choice of light or dark mode. Visits are counted without cookies, by the page's
-address only, so never which lines you crossed out. Signing in to keep your progress comes in a later version, and
-this section will then say what is kept and how to delete it.
+remembers one thing between visits, your choice of light or dark mode.
+
+Visits are counted by HintWise's own analytics, without cookies. For each visit it records the page's address
+without the part after the #, the site you came from, how long the page was in view, the kind of device (phone,
+tablet or computer), the site of any link you follow out of the page, and the first few error messages if the page
+breaks. Your network address and browser are read to tell that day's visits apart, and neither is stored. Which
+lines you cross out is never part of it. Nothing is counted when your browser asks sites not to track you.
+
+Signing in to keep your progress comes in a later version, and this section will then say what is kept and how to
+delete it.
 
 ## One honest limit
 
