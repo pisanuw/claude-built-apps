@@ -213,3 +213,21 @@ test("AC-10: with the deploy's footer injected, it sits below the app, not besid
     await noSidewaysScroll(page);
   }
 });
+
+test("README's privacy sentences: play sends nothing off the page's origin and stores only the theme", async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(r.url()));
+  await page.goto('/');
+  await line(page, 2).click();
+  await retrain(page).click();
+  await expect(result(page)).toBeVisible();
+  await result(page).getByRole('link', { name: 'Next case', exact: true }).click();
+  await line(page, 3).click();
+  await retrain(page).click();
+  await expect(message(page)).toHaveText('It still says that.');
+  await page.getByRole('button', { name: /^Switch to (dark|light) mode$/ }).click();
+  const origin = new URL(page.url()).origin;
+  expect(requests.filter((u) => !u.startsWith(origin) && !u.startsWith('data:'))).toEqual([]);
+  const stored = await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage), cookie: document.cookie }));
+  expect(stored).toEqual({ local: ['hw-theme'], session: [], cookie: '' });
+});
