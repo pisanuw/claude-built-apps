@@ -72,4 +72,5 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'ui-diff-lens',
   'us-duty-price-sheet',
   'where-does-it-say',
+  'will-it-stop',
 ];

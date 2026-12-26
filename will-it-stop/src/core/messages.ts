@@ -1,0 +1,104 @@
+/**
+ * Every sentence the page says (SPEC section 2, "Proof sentences on the page", and the screens of section 4). The
+ * proof sentences are built from a verdict's certificate, word for word as the spec gives them.
+ */
+import { conditionWords } from './render';
+import { JARS, jarIndex, type Jar, type Program } from './program';
+import type { Clause, Invariant, Verdict } from './referee';
+
+export const MSG = {
+  title: 'Will it stop?',
+  intro: 'Read the little program. Bet whether it ever stops.',
+  stops: 'It stops',
+  never: 'It never stops',
+  stake: 'Stake',
+  chips: 'Chips',
+  loan: 'The house lends you 10 chips.',
+  right: 'You were right',
+  wrong: 'You were wrong',
+  next: 'Next program',
+  dayTitle: "Today's five",
+  readError: "Today's programs could not be read. Reload the page.",
+  menuToday: 'Today',
+  backToDay: 'Back to the day card',
+  why: 'Why',
+} as const;
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const n = (v: number) => v.toLocaleString('en-US');
+
+/** "a", "a or b", "a, b or c". */
+export function orList(items: (string | number)[]): string {
+  const s = items.map(String);
+  return s.length === 1 ? s[0] : `${s.slice(0, -1).join(', ')} or ${s[s.length - 1]}`;
+}
+
+/** "a", "a and b", "a, b and c". */
+export function andList(items: string[]): string {
+  return items.length === 1 ? items[0] : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+export const turnsWords = (t: number): string => (t === 1 ? '1 turn' : `${n(t)} turns`);
+
+/** What a clause says is true, as one sentence. */
+export function clauseSentence(c: Clause): string {
+  if (c.kind === 'atLeast') return `${cap(c.jar)} is never less than ${c.n}.`;
+  const subject = c.jars.length === 1 ? cap(c.jars[0]) : `${cap(c.jars[0])} and ${c.jars[1]} together`;
+  if (c.m === 2) return `${subject} ${c.jars.length === 1 ? 'is' : 'are'} always ${c.rems[0] === 0 ? 'even' : 'odd'}.`;
+  return `${subject} always ${c.jars.length === 1 ? 'leaves' : 'leave'} ${orList(c.rems)} when divided by ${c.m}.`;
+}
+
+const invariantJars = (inv: Invariant): Jar[] => {
+  const used = new Set(inv.flatMap((c) => (c.kind === 'atLeast' ? [c.jar] : c.jars)));
+  return JARS.filter((j) => used.has(j));
+};
+
+/** The three sentences of an invariant (SPEC section 2): what is true, why, and what follows. */
+export function invariantSentences(p: Program, inv: Invariant): string[] {
+  const starts = invariantJars(inv)
+    .map((j) => `${j} is ${p.start[jarIndex(j)]}`)
+    .join(', ');
+  const why =
+    inv.length === 1
+      ? `It is true at the start (${starts}), and whichever line runs keeps it true: check each one. A line runs only when no line above it fits.`
+      : `They are true at the start (${starts}), and whichever line runs keeps them true: check each one. A line runs only when no line above it fits.`;
+  return [...inv.map(clauseSentence), why, `It stops only when ${conditionWords(p.stop)}, so it can never stop.`];
+}
+
+/** The growth sentence of a `grows` verdict. */
+export function growthSentence(p: Program, weights: number[]): string {
+  const end = 'so it never comes back to an old position.';
+  const jars = JARS.slice(0, p.start.length);
+  if (jars.length === 1) return `Every turn, ${jars[0]} gets bigger, ${end}`;
+  if (weights.every((w) => w === weights[0])) return `${cap(andList([...jars]))} together get bigger every turn, ${end}`;
+  return `Count ${andList(jars.map((j, i) => `each ${j} as ${weights[i]}`))}: that total gets bigger every turn, ${end}`;
+}
+
+/** The proof sentences of a verdict, word for word as SPEC section 2 gives them. */
+export function proofSentences(p: Program, v: Verdict): string[] {
+  switch (v.kind) {
+    case 'stops':
+      return [`It stopped after ${turnsWords(v.turns)}.`];
+    case 'circle': {
+      const then = v.first === 0 ? 'at the start' : `after turn ${n(v.first)}`;
+      return [
+        `After turn ${n(v.second)} the jars are exactly as they were ${then}. The same jars always lead to the same next turn, so it goes round for ever.`,
+      ];
+    }
+    case 'grows':
+      return [...invariantSentences(p, v.invariant), growthSentence(p, v.weights)];
+    case 'trapped':
+      return invariantSentences(p, v.invariant);
+    case 'unknown':
+      return [];
+  }
+}
+
+/** "You won 25 chips." or "You lost 25 chips." */
+export const chipsWords = (delta: number): string => (delta >= 0 ? `You won ${delta} chips.` : `You lost ${-delta} chips.`);
+
+/** "3 of 5 right". */
+export const rightWords = (right: number, of: number): string => `${right} of ${of} right`;
+
+/** "2 of 5". */
+export const placeWords = (i: number, of: number): string => `${i} of ${of}`;

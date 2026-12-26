@@ -1,0 +1,25 @@
+/**
+ * Today's five (SPEC section 4): day number N is the whole days since 2026-12-26 00:00 UTC, plus 1 (never under 1);
+ * the set is, for tiers 1 to 5 in order, the puzzle at position (N - 1) mod (the tier's size) in that tier's list
+ * sorted by id.
+ */
+import type { Puzzle } from './bank';
+
+export const DAY_ONE = Date.UTC(2026, 11, 26);
+const DAY_MS = 86_400_000;
+
+export const dayNumber = (now: number): number => Math.max(1, Math.floor((now - DAY_ONE) / DAY_MS) + 1);
+
+/** The UTC date of day N, as YYYY-MM-DD (the `day` column of `results`). */
+export const dayDate = (n: number): string => new Date(DAY_ONE + (n - 1) * DAY_MS).toISOString().slice(0, 10);
+
+/** The five puzzles of day N, tier 1 first. Throws when a tier has no puzzle. */
+export function todaysFive(bank: readonly Puzzle[], n: number): Puzzle[] {
+  const set: Puzzle[] = [];
+  for (let tier = 1; tier <= 5; tier++) {
+    const list = bank.filter((p) => p.tier === tier).sort((a, b) => a.id - b.id);
+    if (list.length === 0) throw new Error(`the bank has no puzzle of tier ${tier}`);
+    set.push(list[(n - 1) % list.length]);
+  }
+  return set;
+}

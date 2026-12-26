@@ -1,0 +1,355 @@
+/* Will It Stop? Colours are tokens: light on :root, dark twice with the same values (the switch, and the device
+   setting before or without scripts), both for screens only, so print uses the light set (platform/src/theme/README.md).
+   test/theme.test.ts checks the contrast of each pair in both themes. Button rules are scoped to main, so they never
+   reach the header's switch (knowledge, 2026-12-11). */
+
+:root {
+  color-scheme: light;
+  --bg: #f6f6f9;
+  --surface: #ffffff;
+  --text: #1c1c2b;
+  --muted: #4b4b60;
+  --border: #d6d6e2;
+  --field-border: #6c6c82;
+  --accent: #3730a3;
+  --on-accent: #ffffff;
+  --accent-soft: #e9e8fb;
+  --focus: #3730a3;
+  --right: #166534;
+  --wrong: #b91c1c;
+  --jar-red: #c2410c;
+  --jar-blue: #1d4ed8;
+  --jar-gold: #a16207;
+}
+
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #11131c;
+    --surface: #191c29;
+    --text: #e9e9f1;
+    --muted: #aaacc0;
+    --border: #34374b;
+    --field-border: #8b8da4;
+    --accent: #a5b4fc;
+    --on-accent: #11131c;
+    --accent-soft: #272b46;
+    --focus: #a5b4fc;
+    --right: #4ade80;
+    --wrong: #fca5a5;
+    --jar-red: #fb923c;
+    --jar-blue: #93c5fd;
+    --jar-gold: #fcd34d;
+  }
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #11131c;
+    --surface: #191c29;
+    --text: #e9e9f1;
+    --muted: #aaacc0;
+    --border: #34374b;
+    --field-border: #8b8da4;
+    --accent: #a5b4fc;
+    --on-accent: #11131c;
+    --accent-soft: #272b46;
+    --focus: #a5b4fc;
+    --right: #4ade80;
+    --wrong: #fca5a5;
+    --jar-red: #fb923c;
+    --jar-blue: #93c5fd;
+    --jar-gold: #fcd34d;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+.menu a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  padding: 0.5rem 0.25rem;
+}
+
+.menu a[aria-current='page'] {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+main {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
+  box-sizing: border-box;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.intro {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 1rem;
+}
+
+.status h2,
+.day-card h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.chips {
+  margin: 0;
+}
+
+.loan {
+  margin: 0.25rem 0;
+  font-weight: 600;
+}
+
+.card {
+  margin: 0.5rem 0;
+  padding: 0.625rem 0.875rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.program {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 1.0625rem;
+}
+
+.program li {
+  margin: 0.125rem 0;
+}
+
+.note {
+  margin: 0.375rem 0 0;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.words summary {
+  margin-top: 0.25rem;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 0.9375rem;
+}
+
+.words dl {
+  margin: 0.25rem 0 0;
+  font-size: 0.9375rem;
+}
+
+.words dt {
+  font-weight: 600;
+}
+
+.words dd {
+  margin: 0 0 0.25rem 1rem;
+}
+
+.jars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+}
+
+.jar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.jar b {
+  font-variant-numeric: tabular-nums;
+}
+
+.swatch {
+  display: inline-block;
+  width: 0.875rem;
+  height: 1rem;
+  border-radius: 0 0 4px 4px;
+  border: 2px solid var(--text);
+  border-top-width: 0;
+}
+
+.jar-red .swatch {
+  background: var(--jar-red);
+}
+
+.jar-blue .swatch {
+  background: var(--jar-blue);
+}
+
+.jar-gold .swatch {
+  background: var(--jar-gold);
+}
+
+.stake {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  border: 0;
+}
+
+.stake legend {
+  float: left;
+  margin-right: 0.5rem;
+  font-weight: 600;
+}
+
+.stake-option {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.25rem;
+}
+
+.stake-option input {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0 0.25rem 0 0;
+  accent-color: var(--accent);
+}
+
+.stake-option:has(input:disabled) {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+main button {
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  border: 2px solid var(--accent);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+main button.side {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 1.0625rem;
+}
+
+.result {
+  margin-top: 0.5rem;
+  padding: 0.625rem 0.875rem;
+  border-left: 4px solid var(--right);
+  background: var(--surface);
+  border-radius: 0 10px 10px 0;
+}
+
+.result.is-wrong {
+  border-left-color: var(--wrong);
+}
+
+.result h3 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.is-right h3 {
+  color: var(--right);
+}
+
+.is-wrong h3 {
+  color: var(--wrong);
+}
+
+.result p {
+  margin: 0.375rem 0;
+}
+
+.chips-won {
+  font-weight: 600;
+}
+
+.result .next {
+  margin-top: 0.25rem;
+}
+
+.day-card {
+  margin-top: 1rem;
+  padding: 0.75rem 0.875rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.day-card p {
+  margin: 0.25rem 0;
+}
+
+.marks {
+  font-size: 1.75rem;
+  letter-spacing: 0.25rem;
+  line-height: 1.2;
+}
+
+.day-lines {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.day-lines li {
+  margin: 0.25rem 0;
+}
+
+main button.reopen {
+  width: 100%;
+  text-align: left;
+  font-weight: 500;
+  border-width: 1px;
+}
+
+.review .back {
+  margin-top: 0.75rem;
+}
+
+.error {
+  color: var(--wrong);
+  font-weight: 600;
+}
+
+@media print {
+  hw-theme-toggle {
+    display: none !important;
+  }
+}

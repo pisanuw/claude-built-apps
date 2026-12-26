@@ -2411,6 +2411,61 @@ jobs:
       - name: Playwright walkthrough
         run: npm run e2e
 
+  will-it-stop:
+    name: will-it-stop
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: will-it-stop
+    # A throwaway Postgres for test/schema-race.test.ts (20 record_bet calls at once, and the five-a-day bound under
+    # two inserts at once: separate connections; PGlite has one). In CI a missing WIS_PG_URL fails that test instead
+    # of skipping it.
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:17.6  # Docker Hub refused anonymous pulls from runners on 16 Dec 2026; same official image via ECR Public
+        env:
+          POSTGRES_PASSWORD: race
+        ports:
+          - 55437:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: will-it-stop/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # The referee, bank and page tests, migration 0001's database tests in PGlite, and the races on the service above.
+      - name: Test with coverage
+        run: npm run coverage
+        env:
+          WIS_PG_URL: postgres://postgres:race@127.0.0.1:55437/postgres
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Playwright's Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright walkthrough
+        run: npm run e2e
+
   platform:
     name: platform
     runs-on: ubuntu-latest
