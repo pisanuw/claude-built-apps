@@ -61,7 +61,13 @@ function rowEl(level: Level, row: Row, opts: { handles: boolean; diff?: boolean 
   return el;
 }
 
-export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): () => void {
+/** An open level: `sync` takes the level's state as stored now (another tab changed it); `destroy` ends a drag. */
+export interface LevelScreen {
+  readonly sync: () => void;
+  readonly destroy: () => void;
+}
+
+export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScreen {
   const scoring = level.scoring;
   const n = endPosition(scoring);
   const world = WORLDS.find((w) => w.number === level.world);
@@ -75,7 +81,8 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): () => voi
   let revealed = false;
   let drag: { from: number; to: number; pointer: number; moved: boolean } | null = null;
 
-  const persist = () => ctx.save(withLevelState(ctx.progress(), level, ed));
+  // Each write changes only this level, in the progress as stored now (R1a.1-1); the best stored is kept.
+  const persist = () => ctx.update((p) => withLevelState(p, level, ed));
   if (firstOpen) persist();
   ctx.trackOnce(`level_start:${level.id}`, 'level_start', { level: level.id });
 
@@ -372,12 +379,13 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): () => voi
     }
     const s = score(scoring, ed.breaks);
     if (!s.ok) return;
-    const wasSolved = !!ctx.progress().levels[level.id]?.best;
-    ctx.save(withSetting(ctx.progress(), level, ed.breaks, s.total));
+    ctx.update((p) => withSetting(p, level, ed.breaks, s.total));
     const sol = solutionOf(level);
     const mark = markOf(s.total, sol.optimum.total, sol.greedyTotal);
     ctx.trackOnce(`level_solved:${level.id}`, 'level_solved', { level: level.id, optimal: mark === 'optimal' });
-    if (!wasSolved) ctx.afterSolve(level.id);
+    // After every allowed setting, not only the first: a best under an old key that is no longer allowed is not a
+    // solve (R1a.1-6). world_done is still sent once, by trackOnce.
+    ctx.afterSolve(level.id);
     revealed = true;
     drawReveal(s.lines, s.total, mark);
     draw();
@@ -432,7 +440,23 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): () => voi
   }
 
   draw();
-  return () => {
-    drag = null;
+  return {
+    sync: () => {
+      const now = openState(level, ctx.progress().levels[level.id]);
+      if (sameState(now, ed)) return;
+      ed = newEditor(now.breaks, now.moves, now.history);
+      drag = null;
+      confirming = false;
+      if (selected !== null && !ed.breaks.includes(selected)) selected = null;
+      cursor = Math.min(cursor, n - 1);
+      draw();
+    },
+    destroy: () => {
+      drag = null;
+    },
   };
 }
+
+const sameList = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+const sameState = (a: { breaks: readonly number[]; moves: number; history: readonly (readonly number[])[] }, b: EditorState) =>
+  a.moves === b.moves && sameList(a.breaks, b.breaks) && a.history.length === b.history.length && a.history.every((h, i) => sameList(h, b.history[i]));

@@ -10,6 +10,7 @@ import { allowedHost } from '../src/core/hosts';
 import { noSidewaysScroll, optimumOf, setOptimum, tapWord, watchErrors } from './helpers';
 
 const isPhone = (name: string) => name === 'phone';
+const OPT_LAST = optimumOf('w1-01').at(-1)!;
 
 test('AC-1: the first screen shows the name, a sentence and "Play level 1" without scrolling, and nothing to sign', async ({ page }, info) => {
   test.skip(!isPhone(info.project.name), 'the criterion is at 375 x 667');
@@ -179,4 +180,56 @@ test('AC-33: visiting every route and solving a level asks only the allowed host
   const others = requests.filter((u) => !u.startsWith('data:') && new URL(u).origin !== origin && !allowedHost(u));
   expect(others).toEqual([]);
   expect(requests.some((u) => u.includes('/fonts/IBMPlexMono-Regular-Latin1.woff2'))).toBe(true);
+});
+
+test('R1a.1-1 (AC-7, AC-14, AC-36): two tabs of one browser keep each other\'s progress and send each event once', async ({ context, page }, info) => {
+  const touch = isPhone(info.project.name);
+  const errors = watchErrors(page);
+  // count the game's events in both tabs, as the deploy's window.hintwise.track would send them
+  await context.addInitScript(() => {
+    (window as unknown as { hintwise: unknown }).hintwise = {
+      track: (name: string, props: Record<string, unknown>) => {
+        const sent = JSON.parse(localStorage.getItem('e2e:events') ?? '[]') as unknown[];
+        sent.push([name, props]);
+        localStorage.setItem('e2e:events', JSON.stringify(sent));
+      },
+    };
+  });
+  const tabA = page;
+  await tabA.goto('/#/');
+  const tabB = await context.newPage();
+  await tabB.goto('/#/level/w1-01');
+  await setOptimum(tabB, 'w1-01', touch);
+  await tabB.getByRole('button', { name: 'Set it' }).click();
+  await expect(tabB.locator('.reveal h2')).toHaveText('★ Optimal');
+  // tab A heard the change: its home list shows level 1 solved, without a reload
+  await expect(tabA.locator('.level-link').first()).toContainText('Optimal · best 85');
+  // tab A opens level 2 from its list and places a break; tab B's best and events stay
+  await tabA.locator('.level-link').nth(1).click();
+  await tapWord(tabA, 3, touch);
+  const stored = await tabA.evaluate(() => JSON.parse(localStorage.getItem('line-break:progress') ?? 'null'));
+  expect(stored.levels['w1-01'].best).toEqual({ key: 'w1-01.a0c831bc', answer: [5, 9, 15, 21, 26], total: 85 });
+  expect(stored.levels['w1-02'].breaks).toEqual([4]);
+  expect([...stored.tracked].sort()).toEqual(['level_solved:w1-01', 'level_start:w1-01', 'level_start:w1-02']);
+  // both tabs on level 1: a break placed in tab A reaches tab B's open level
+  await tabB.getByRole('button', { name: 'Try again' }).click();
+  await tabA.goto('/#/level/w1-01');
+  await tapWord(tabA, OPT_LAST - 1, touch); // removes the last break
+  await expect(tabB.locator('.play .editor .w.ends')).toHaveCount(4);
+  // a reload of each tab keeps it all
+  for (const tab of [tabA, tabB]) {
+    await tab.goto('/#/');
+    await tab.reload();
+    await expect(tab.locator('.level-link').first()).toContainText('Optimal · best 85');
+    await expect(tab.locator('.level-link').nth(1)).toContainText('Not set yet');
+  }
+  await tabB.goto('/#/level/w1-02');
+  await expect(tabB.locator('.play .editor .w.ends')).toHaveCount(1);
+  const events = await tabA.evaluate(() => JSON.parse(localStorage.getItem('e2e:events') ?? '[]'));
+  expect(events).toEqual([
+    ['level_start', { level: 'w1-01' }],
+    ['level_solved', { level: 'w1-01', optimal: true }],
+    ['level_start', { level: 'w1-02' }],
+  ]);
+  errors.expectNone();
 });

@@ -94,6 +94,20 @@ describe('localStore (AC-7)', () => {
     expect(localStore(() => s).load().progress).toEqual(p);
   });
 
+  it('update applies a change to what is stored now, not to an earlier copy, and null writes nothing (R1a.1-1)', () => {
+    const s = fake();
+    const one = localStore(() => s);
+    const two = localStore(() => s);
+    one.load(); // loaded before two writes
+    two.update((p) => withLevelState(p, L1, { breaks: [5], moves: 1, history: [] }));
+    const after = one.update((p) => ({ ...p, tracked: [...p.tracked, 'level_start:w1-01'] }));
+    expect(after.levels['w1-01'].breaks).toEqual([5]);
+    expect(two.load().progress).toEqual(after);
+    const before = s.getItem(STORAGE_KEY);
+    expect(one.update(() => null)).toEqual(after);
+    expect(s.getItem(STORAGE_KEY)).toBe(before);
+  });
+
   it('keeps playing in memory when storage throws or is missing', () => {
     const throwing = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } } as unknown as Storage;
     const store = localStore(() => throwing);
