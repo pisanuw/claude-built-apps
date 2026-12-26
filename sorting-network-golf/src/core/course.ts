@@ -21,6 +21,12 @@ export const HOLES: readonly Hole[] = [
   { number: 7, wires: 8, par: 19 },
 ];
 
+/**
+ * The hole a first visit opens (AC-3; CR-2): the four-wire hole, where the
+ * puzzle starts, not the two-wire hole that the only possible click solves.
+ */
+export const OPENING_HOLE = 3;
+
 /** AC-9: the most comparators a hole takes. */
 export const MAX_COMPARATORS = 40;
 

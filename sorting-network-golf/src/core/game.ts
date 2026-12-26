@@ -1,6 +1,6 @@
 // The game's state: each hole's network and its history, the chosen wire and
 // the current hole. No drawing here; src/ui draws it.
-import { HOLES, MAX_COMPARATORS, holeByNumber, type Hole } from './course';
+import { HOLES, MAX_COMPARATORS, OPENING_HOLE, holeByNumber, type Hole } from './course';
 import { sorts, type Comparator, type Network } from './network';
 import { randomList, type Random } from './numbers';
 import { chooseTraced } from './trace';
@@ -32,7 +32,8 @@ export const NOTICE_LIMIT = `${MAX_COMPARATORS} comparators is the limit on a ho
 
 export class Game {
   private readonly holes: HoleState[];
-  private current = 1;
+  /** The hole shown at `#/`: the one last played, else the opening hole (CR-2). */
+  private current = OPENING_HOLE;
   /** The chosen wire (0-based), waiting for its partner. */
   chosen: number | null = null;
   /** A message about the last press that added nothing (AC-8, AC-9). */

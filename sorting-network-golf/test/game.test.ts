@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { OPENING_HOLE } from '../src/core/course';
 import { Game, NOTICE_LIMIT, NOTICE_SOLVED } from '../src/core/game';
 import { countFailing } from '../src/core/network';
 import { FIXTURES, pairs, seeded } from './helpers';
@@ -208,8 +209,16 @@ describe('holes (AC-10)', () => {
     expect(g.hole.number).toBe(4);
   });
 
-  it('opens on hole 1 with 2 wires and par 1', () => {
+  it('opens on hole 3 with 4 wires and par 5 (AC-3, CR-2)', () => {
     const g = new Game();
+    expect(OPENING_HOLE).toBe(3);
+    expect(g.hole).toEqual({ number: 3, wires: 4, par: 5 });
+    expect(g.traced).toBe(0b0010);
+  });
+
+  it('hole 1 is still the two-wire hole, opened when asked for', () => {
+    const g = new Game();
+    expect(g.setHole(1)).toBe(true);
     expect(g.hole).toEqual({ number: 1, wires: 2, par: 1 });
     expect(g.traced).toBe(0b10);
   });

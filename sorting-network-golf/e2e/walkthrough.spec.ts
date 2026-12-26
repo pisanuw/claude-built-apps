@@ -30,12 +30,13 @@ async function boxOf(l: Locator) {
   return (await l.boundingBox())!;
 }
 
-test('a first visit opens hole 1 with its instruction and seven open holes (AC-3)', async ({ page }) => {
+test('a first visit opens hole 3 with its instruction and seven open holes (AC-3, CR-2)', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hole 1: 2 wires');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hole 3: 4 wires');
   await expect(page.locator('.strokes')).toHaveText('Strokes 0');
-  await expect(page.locator('.par')).toHaveText('Par 1');
-  await expect(page.getByText('1 of 4 inputs of 0s and 1s comes out wrong', { exact: true })).toBeVisible();
+  await expect(page.locator('.par')).toHaveText('Par 5');
+  await expect(page.getByText('11 of 16 inputs of 0s and 1s come out wrong', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Hole 3, 4 wires', exact: true })).toHaveAttribute('aria-current', 'true');
   await expect(page.getByText('Click one wire, then another, to join them with a comparator.', { exact: true })).toBeVisible();
   const holes = page.getByRole('navigation', { name: 'Holes' }).getByRole('button');
   await expect(holes).toHaveCount(7);
@@ -47,6 +48,13 @@ test('a first visit opens hole 1 with its instruction and seven open holes (AC-3
   }
   // Nothing static is left from before the script ran.
   await expect(page.getByText('Loading the course...')).toHaveCount(0);
+});
+
+test('an explicit #/hole/1 still opens the two-wire hole (CR-2)', async ({ page }) => {
+  await page.goto('/#/hole/1');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hole 1: 2 wires');
+  await expect(page.locator('.par')).toHaveText('Par 1');
+  await expect(page.getByText('1 of 4 inputs of 0s and 1s comes out wrong', { exact: true })).toBeVisible();
 });
 
 test('mouse: clicks along the rows, a drag, and pressing the chosen wire again (AC-4)', async ({ page }) => {
@@ -293,10 +301,13 @@ test('every request while a hole is played goes to the app itself (AC-17)', asyn
   const requests: string[] = [];
   page.on('request', (r) => requests.push(r.url()));
   await page.goto('/');
-  await wire(page, 1).click();
-  await wire(page, 2).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hole 3: 4 wires');
+  for (const [a, b] of FIXTURE_4) {
+    await wire(page, a).click();
+    await wire(page, b).click();
+  }
   await page.getByRole('button', { name: 'Next hole' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hole 2: 3 wires');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hole 4: 5 wires');
   await clickRow(page, 1);
   await clickRow(page, 3);
   await page.getByRole('button', { name: 'Undo' }).click();

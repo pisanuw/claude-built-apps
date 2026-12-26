@@ -3,7 +3,7 @@ import { holeByNumber } from '../core/course';
 
 export type Route = { readonly kind: 'play'; readonly hole: number | null } | { readonly kind: 'how' } | { readonly kind: 'not-found' };
 
-/** `#/` (or nothing) plays the hole last played; `#/hole/<h>` plays hole h; `#/how` explains; anything else is not found. */
+/** `#/` (or nothing) plays the hole last played, else the opening hole (hole 3); `#/hole/<h>` plays hole h; `#/how` explains; anything else is not found. */
 export function parseRoute(hash: string): Route {
   if (hash === '' || hash === '#' || hash === '#/') return { kind: 'play', hole: null };
   if (hash === '#/how') return { kind: 'how' };
