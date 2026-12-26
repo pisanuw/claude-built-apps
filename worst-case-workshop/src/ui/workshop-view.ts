@@ -45,7 +45,13 @@ export const NARROW_QUERY = '(max-width: 639.98px)';
 /** Cards in a row, from the same width the stylesheet uses. */
 export const layoutColumns = (): number => (typeof window.matchMedia === 'function' && window.matchMedia(NARROW_QUERY).matches ? 5 : 10);
 
-export function mountWorkshop(main: HTMLElement, host: WorkshopHost): () => void {
+export interface WorkshopView {
+  /** Draws the state the host holds now (another tab raised the best). */
+  redraw(): void;
+  destroy(): void;
+}
+
+export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopView {
   let selected: number | null = null;
   let focusPlace = 0;
   let changeLine = '';
@@ -237,9 +243,12 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): () => void
 
   draw();
 
-  return () => {
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-    window.removeEventListener('pointercancel', onCancel);
+  return {
+    redraw: draw,
+    destroy: () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    },
   };
 }

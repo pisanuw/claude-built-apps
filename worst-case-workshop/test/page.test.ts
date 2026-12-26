@@ -456,6 +456,130 @@ describe('AC-9 the targets, the best and the browser', () => {
   });
 });
 
+describe('AC-9 the best is the device\'s, across tabs (review m1 r1, R1.1-1) and across a refused write (R1.1-2)', () => {
+  /** Two tabs: two pages over one store, each in its own <main>. */
+  const twoTabs = (store: Store, random: () => number = () => 0) => {
+    document.body.innerHTML = '<main id="tab-a"></main><main id="tab-b"></main>';
+    const mount = (id: string) => mountApp(document.getElementById(id)!, { store, random, columns: () => 10 });
+    const a = mount('tab-a');
+    const b = mount('tab-b');
+    const inTab = (id: string) => ({
+      press: (name: string) => [...document.querySelectorAll(`#${id} button`)].find((x) => x.textContent === name)!.dispatchEvent(new MouseEvent('click', { bubbles: true })),
+      card: (place: number) => document.querySelector<HTMLButtonElement>(`#${id} .card[data-place="${place}"]`)!,
+      best: () => document.querySelector(`#${id} .best-value`)!.textContent,
+    });
+    return { a, b, A: inTab('tab-a'), B: inTab('tab-b') };
+  };
+  const others: App[] = [];
+  afterEach(() => {
+    while (others.length) others.pop()!.destroy();
+  });
+  const storageEvent = (key: string | null) => window.dispatchEvent(new StorageEvent('storage', { key }));
+
+  it('a tab opened earlier does not lower the best another tab raised: its next change keeps the higher one', () => {
+    const store = new MemoryStore();
+    const { a, b, A, B } = twoTabs(store);
+    others.push(a, b);
+    A.press('Reversed');
+    expect(A.best()).toBe('Your best: 75');
+    expect(B.best()).toBe('Your best: 68');
+    B.card(0).click();
+    B.card(1).click();
+    expect(JSON.parse(store.getItem(KEYS.best)!)).toEqual(reversedCards());
+    expect(B.best()).toBe('Your best: 75');
+    expect(b.state().best).toEqual({ count: 75, cards: reversedCards() });
+    // The cards are each tab's own: B's are stored, as the last writer's.
+    expect(JSON.parse(store.getItem(KEYS.cards)!)).toEqual(b.state().cards);
+    // A reload shows the device's best.
+    document.body.insertAdjacentHTML('beforeend', '<main id="tab-c"></main>');
+    const c = mountApp(document.getElementById('tab-c')!, { store, random: () => 0 });
+    others.push(c);
+    expect(c.state().best.count).toBe(75);
+  });
+
+  it('a tab whose own best counts more still writes it over a lower stored one', () => {
+    const store = new MemoryStore();
+    const { a, b, A, B } = twoTabs(store);
+    others.push(a, b);
+    A.press('Reversed');
+    B.press('Shuffle'); // 2, 3, ..., 20, 1: 82
+    expect(B.best()).toBe('Your best: 82');
+    expect(JSON.parse(store.getItem(KEYS.best)!)).toEqual([...sortedCards().slice(1), 1]);
+    A.card(0).click();
+    A.card(1).click();
+    expect(A.best()).toBe('Your best: 82');
+    expect(JSON.parse(store.getItem(KEYS.best)!)).toEqual([...sortedCards().slice(1), 1]);
+  });
+
+  it('a storage event for the best brings a higher one into the other tab at once, and "Show it" shows it', () => {
+    const store = new MemoryStore();
+    const { a, b, A, B } = twoTabs(store);
+    others.push(a, b);
+    A.press('Reversed');
+    storageEvent(KEYS.best);
+    expect(B.best()).toBe('Your best: 75');
+    B.press('Show it');
+    expect(b.state().cards).toEqual(reversedCards());
+  });
+
+  it('a storage event for the cards, a cleared store, a lower or a bad stored best changes nothing', () => {
+    const store = new MemoryStore();
+    const { a, b, A, B } = twoTabs(store);
+    others.push(a, b);
+    A.press('Reversed');
+    storageEvent(KEYS.cards);
+    storageEvent(null);
+    expect(B.best()).toBe('Your best: 68');
+    storageEvent(KEYS.best);
+    expect(B.best()).toBe('Your best: 75');
+    store.setItem(KEYS.best, JSON.stringify(sortedCards()));
+    storageEvent(KEYS.best);
+    expect(B.best()).toBe('Your best: 75');
+    store.setItem(KEYS.best, '[1,2,3]');
+    storageEvent(KEYS.best);
+    expect(B.best()).toBe('Your best: 75');
+    expect(b.state().best.cards).toEqual(reversedCards());
+  });
+
+  it('with no store, a storage event does nothing', () => {
+    start({ store: null });
+    storageEvent(KEYS.best);
+    expect(text('.best-value')).toBe('Your best: 68');
+  });
+
+  class FailingStore extends MemoryStore {
+    constructor(private failing: string) {
+      super();
+    }
+    override setItem(k: string, v: string) {
+      if (k === this.failing) throw new DOMException('full', 'QuotaExceededError');
+      super.setItem(k, v);
+    }
+  }
+
+  it('R1.1-2: when the best cannot be written, the cards are not written ahead of it', () => {
+    const store = new FailingStore(KEYS.best);
+    start({ store });
+    button('Reversed').click();
+    expect(store.getItem(KEYS.cards)).toBeNull();
+    app!.destroy();
+    start({ store });
+    expect(text('#count')).toBe('68 comparisons');
+    expect(text('.best-value')).toBe('Your best: 68');
+  });
+
+  it('when only the cards cannot be written, the best is kept and the reload is still consistent', () => {
+    const store = new FailingStore(KEYS.cards);
+    start({ store });
+    button('Reversed').click();
+    expect(JSON.parse(store.getItem(KEYS.best)!)).toEqual(reversedCards());
+    app!.destroy();
+    start({ store });
+    expect(values()).toEqual(sortedCards());
+    expect(text('.best-value')).toBe('Your best: 75');
+  });
+});
+
 describe('AC-16 About: "What is stored"', () => {
   it('shows each milestone 1 row of section 5 under its name, word for word', () => {
     start();

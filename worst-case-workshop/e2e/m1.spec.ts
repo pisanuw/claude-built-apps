@@ -247,3 +247,21 @@ test('AC-16 the main flow requests nothing outside its own origin, and About sho
   expect(requests.length).toBeGreaterThan(2);
   expect(outside).toEqual([]);
 });
+
+test('AC-9 two tabs on one device: an earlier tab keeps the higher best and shows it at once (R1.1-1)', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto('/');
+  await expect(other.locator('.best-value')).toHaveText('Your best: 68');
+  await page.getByRole('button', { name: 'Reversed' }).click();
+  await expect(page.locator('.best-value')).toHaveText('Your best: 75');
+  // The storage event reaches the other tab without a change there.
+  await expect(other.locator('.best-value')).toHaveText('Your best: 75');
+  await card(other, 1).click();
+  await card(other, 2).click();
+  await expect(other.locator('.best-value')).toHaveText('Your best: 75');
+  await page.reload();
+  await expect(page.locator('.best-value')).toHaveText('Your best: 75');
+  await page.getByRole('button', { name: 'Show it' }).click();
+  await expect(count(page)).toHaveText('75 comparisons');
+  await other.close();
+});

@@ -176,6 +176,44 @@ describe('AC-13 who may do what', () => {
     expect(await d.as(A, `delete from ${S}.arrangements where id = $1 returning id`, [a2])).toEqual([{ id: a2 }]);
   });
 
+  it("B's delete with no filter removes nothing of A's, in either table; A's removes A's own only (R1.1-3)", async () => {
+    // A filter or `returning` brings in the select policy too; a bare delete tests the delete policy alone.
+    const X = await person();
+    const Y = await person();
+    await d.save(X, organPipe(20));
+    await d.save(Y, organPipe(20));
+    await d.rpc(X, 'touch_visit');
+    await d.rpc(Y, 'touch_visit');
+    const owned = async (who: string) => ({
+      arrangements: (await d.su<{ n: number }>(`select count(*)::int as n from ${S}.arrangements where user_id = $1`, [who]))[0].n,
+      visits: (await d.su<{ n: number }>(`select count(*)::int as n from ${S}.visits where user_id = $1`, [who]))[0].n,
+    });
+    const before = await owned(X);
+    expect(before.arrangements).toBeGreaterThan(0);
+    await d.as(Y, `delete from ${S}.arrangements`);
+    await d.as(Y, `delete from ${S}.visits`);
+    expect(await owned(X)).toEqual(before);
+    expect(await owned(Y)).toEqual({ arrangements: 0, visits: 0 });
+    await d.as(X, `delete from ${S}.arrangements`);
+    expect((await owned(X)).arrangements).toBe(0);
+    expect((await owned(A)).arrangements).toBeGreaterThan(0);
+  });
+
+  it('the policies are exactly those of section 5 (pg_policies)', async () => {
+    const policies = await d.su<{ t: string; name: string; cmd: string; roles: string[]; qual: string | null; check: string | null }>(
+      `select tablename as t, policyname as name, cmd, roles, qual, with_check as check from pg_policies where schemaname = $1 order by tablename, policyname`,
+      [S],
+    );
+    const own = '(user_id = auth.uid())';
+    expect(policies.map((p) => `${p.t} ${p.name} ${p.cmd} ${p.roles} using ${p.qual} check ${p.check}`)).toEqual([
+      `arrangements arrangements_delete_own DELETE authenticated using ${own} check null`,
+      `arrangements arrangements_insert_own INSERT authenticated using null check ${own}`,
+      `arrangements arrangements_select_own SELECT authenticated using ${own} check null`,
+      `visits visits_delete_own DELETE authenticated using ${own} check null`,
+      `visits visits_select_own SELECT authenticated using ${own} check null`,
+    ]);
+  });
+
   it("an insert with another person's user_id is refused", async () => {
     expect(await failure(d.as(A, `insert into ${S}.arrangements (user_id, cards) values ($1, $2::smallint[])`, [B, pgArray(organPipe(20))]))).toMatch(
       /^42501 new row violates row-level security policy/,
@@ -305,6 +343,29 @@ describe("AC-13 what admin_users() answers (section 5's value)", () => {
     expect(answer.users.some((u) => u.email === 'admin@example.com')).toBe(false);
     await big.db.close();
   }, 60_000);
+
+  it('at the cap, a person without a visit is the one left out: they come last, after the oldest visit (R1.1-4)', async () => {
+    const big = await startDb();
+    await big.makeAdmin(uid(1), 'admin@example.com');
+    await big.db.exec(
+      `insert into auth.users (id, email) select ('00000000-0000-4000-8000-' || lpad(to_hex(1000 + i), 12, '0'))::uuid, 'u' || i || '@example.com' from generate_series(1, 1999) i;
+       insert into ${S}.visits (user_id, first_seen, last_seen)
+         select ('00000000-0000-4000-8000-' || lpad(to_hex(1000 + i), 12, '0'))::uuid, timestamptz '2026-12-01' + i * interval '1 minute', timestamptz '2026-12-25'
+         from generate_series(1, 1999) i;`,
+    );
+    await big.rpc(uid(1), 'touch_visit');
+    await big.su(`update ${S}.visits set first_seen = '2026-11-01', last_seen = '2026-12-26' where user_id = $1`, [uid(1)]);
+    // An arrangement-only person, whose email sorts first: only the order "without a visit last" cuts them.
+    await big.addUser(uid(2), 'aaa-saved-only@example.com');
+    await big.save(uid(2), sortedCards());
+    const answer = await big.rpc<{ users: Entry[] }>(uid(1), 'admin_users');
+    expect(answer.users).toHaveLength(2000);
+    expect(answer.users[0].email).toBe('u1999@example.com');
+    expect(answer.users[1999].email).toBe('admin@example.com');
+    expect(answer.users.some((u) => u.email === 'aaa-saved-only@example.com')).toBe(false);
+    expect(answer.users.every((u) => u.first_seen !== null)).toBe(true);
+    await big.db.close();
+  }, 60_000);
 });
 
 describe('AC-14 the constraints of 0001', () => {
@@ -358,7 +419,9 @@ describe('AC-14 the constraints of 0001', () => {
   });
 
   it('the trigger takes pg_advisory_xact_lock on the user id before it looks for a repeat and before it counts', async () => {
-    const body = (await d.su<{ src: string }>(`select prosrc as src from pg_proc where proname = 'arrangements_limit' and pronamespace = $1::regnamespace`, [S]))[0].src;
+    const source = (await d.su<{ src: string }>(`select prosrc as src from pg_proc where proname = 'arrangements_limit' and pronamespace = $1::regnamespace`, [S]))[0].src;
+    // Comments out: a commented-out lock must not count (R1.1-4).
+    const body = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n]*/g, '');
     const lock = body.search(/pg_advisory_xact_lock\([^;]*new\.user_id/);
     const repeat = body.search(/if exists \(select 1 from app_worst_case_workshop\.arrangements a where a\.user_id = new\.user_id and a\.cards = new\.cards\)/);
     const count = body.search(/select count\(\*\) into n/);
@@ -368,6 +431,25 @@ describe('AC-14 the constraints of 0001', () => {
     expect(body.indexOf('return new', repeat)).toBeLessThan(count);
     const trig = await d.su<{ def: string }>(`select pg_get_triggerdef(oid) as def from pg_trigger where tgrelid = '${S}.arrangements'::regclass and not tgisinternal`);
     expect(trig.map((t) => t.def)).toEqual([`CREATE TRIGGER arrangements_limit BEFORE INSERT ON ${S}.arrangements FOR EACH ROW EXECUTE FUNCTION ${S}.arrangements_limit()`]);
+  });
+
+  it('an insert holds an advisory lock until its transaction ends; a select takes none (R1.1-4)', async () => {
+    const L = await person();
+    const advisory = (tx: { query: <R>(q: string) => Promise<{ rows: R[] }> }) =>
+      tx.query<{ n: number }>(`select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()`).then((r) => r.rows[0].n);
+    const inTx = (fn: (tx: Parameters<Parameters<typeof d.db.transaction>[0]>[0]) => Promise<number>) =>
+      d.db.transaction(async (tx) => {
+        await tx.exec('set local role authenticated');
+        await tx.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: L, role: 'authenticated' })]);
+        return fn(tx);
+      });
+    expect(await inTx(async (tx) => (await tx.query(`select 1 from ${S}.arrangements`), advisory(tx)))).toBe(0);
+    expect(await inTx(async (tx) => (await tx.query(`insert into ${S}.arrangements (cards) values ($1::smallint[])`, [pgArray(organPipe(20))]), advisory(tx)))).toBe(1);
+    // A repeat takes it too: the lock comes before the repeat check.
+    expect(
+      await inTx(async (tx) => (await tx.query(`insert into ${S}.arrangements (cards) values ($1::smallint[]) on conflict do nothing`, [pgArray(organPipe(20))]), advisory(tx))),
+    ).toBe(1);
+    expect(await d.su<{ n: number }>(`select count(*)::int as n from pg_locks where locktype = 'advisory'`)).toEqual([{ n: 0 }]);
   });
 
   it("deleting the auth.users row removes that user's rows in both tables", async () => {

@@ -1,13 +1,16 @@
 /**
  * The page: the workshop's state (kept in this browser, AC-9) and the routes after `#` (SPEC section 4, "Screens").
  * Milestone 1 has the workshop (`#/`) and About (`#/about`); any other address shows the workshop.
+ *
+ * The best belongs to the device, not the tab (R1.1-1): each change first takes a higher best another tab stored, and
+ * a `storage` event for the best brings it into this tab's state and its "Your best" line at once.
  */
 import type { Random } from '../core/arrangements';
 import type { WorkshopState } from '../core/workshop';
 import { mountAbout } from './about-view';
 import { cryptoRandom } from './random';
-import { browserStore, loadWorkshop, saveWorkshop, type Store } from './storage';
-import { layoutColumns, mountWorkshop } from './workshop-view';
+import { browserStore, KEYS, loadWorkshop, saveWorkshop, withStoredBest, type Store } from './storage';
+import { layoutColumns, mountWorkshop, type WorkshopView } from './workshop-view';
 
 export interface AppOptions {
   store?: Store | null;
@@ -33,12 +36,12 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
   const columns = options.columns ?? layoutColumns;
   let state = loadWorkshop(store);
   let current: Route | null = null;
-  let unmount: (() => void) | null = null;
+  let view: WorkshopView | null = null;
 
   const host = {
     get: () => state,
     set: (next: WorkshopState) => {
-      state = next;
+      state = withStoredBest(store, next);
       saveWorkshop(store, state);
     },
     random,
@@ -47,10 +50,10 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
 
   function draw(): void {
     const route = routeOf(location.hash);
-    unmount?.();
-    unmount = null;
+    view?.destroy();
+    view = null;
     if (route === 'about') mountAbout(main);
-    else unmount = mountWorkshop(main, host);
+    else view = mountWorkshop(main, host);
     // A move between screens starts at the top of the new one; the first draw leaves the focus where it is.
     if (current !== null && current !== route) {
       window.scrollTo?.(0, 0);
@@ -60,7 +63,16 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
   }
 
   const onHash = () => draw();
+  // Another tab wrote the best: take it when it counts more. A cleared store (key null) lowers nothing.
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== KEYS.best) return;
+    const next = withStoredBest(store, state);
+    if (next === state) return;
+    state = next;
+    view?.redraw();
+  };
   window.addEventListener('hashchange', onHash);
+  window.addEventListener('storage', onStorage);
   draw();
 
   return {
@@ -69,7 +81,8 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
     draw,
     destroy: () => {
       window.removeEventListener('hashchange', onHash);
-      unmount?.();
+      window.removeEventListener('storage', onStorage);
+      view?.destroy();
     },
   };
 }

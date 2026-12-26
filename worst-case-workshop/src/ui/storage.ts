@@ -2,9 +2,13 @@
  * The workshop in this browser (AC-9): the current cards and the best's arrangement, under `wcw.` keys in
  * localStorage. The best's count is computed from its arrangement, never stored. A blocked store, an unreadable value
  * or one that is not an arrangement of 1 to 20 is read as nothing, and the page works in memory; nothing here throws.
+ *
+ * The best is the device's (AC-9; review m1 r1, R1.1-1): every tab of the app shares the two keys, so before a tab
+ * writes its best it reads the stored one and keeps whichever counts more. The cards are each tab's own: the last
+ * writer wins.
  */
 import { isArrangement, sortedCards } from '../core/arrangements';
-import { bestOf, initialState, type WorkshopState } from '../core/workshop';
+import { bestOf, initialState, type Best, type WorkshopState } from '../core/workshop';
 
 export const KEYS = { cards: 'wcw.cards', best: 'wcw.best' } as const;
 
@@ -39,12 +43,30 @@ export function loadWorkshop(store: Store | null): WorkshopState {
   return initialState(cards, bestOf(best));
 }
 
-/** Keeps the cards and the best's arrangement; a refused write is ignored (the page goes on in memory). */
+/** The best another tab stored, when it counts more than `state`'s; otherwise null. */
+export function higherStoredBest(store: Store | null, state: WorkshopState): Best | null {
+  const stored = readCards(store, KEYS.best);
+  if (!stored) return null;
+  const best = bestOf(stored);
+  return best.count > state.best.count ? best : null;
+}
+
+/** `state` with the stored best when that counts more (another tab raised it); the same object otherwise. */
+export function withStoredBest(store: Store | null, state: WorkshopState): WorkshopState {
+  const best = higherStoredBest(store, state);
+  return best ? { ...state, best } : state;
+}
+
+/**
+ * Keeps the cards and the best's arrangement; a refused write is ignored (the page goes on in memory). The best goes
+ * first, so a write refused part way never leaves the stored cards ahead of the stored best (R1.1-2). Pass a state
+ * that has already taken the stored best (`withStoredBest`), so a lower best never replaces a higher one.
+ */
 export function saveWorkshop(store: Store | null, state: WorkshopState): void {
   if (!store) return;
   try {
-    store.setItem(KEYS.cards, JSON.stringify(state.cards));
     store.setItem(KEYS.best, JSON.stringify(state.best.cards));
+    store.setItem(KEYS.cards, JSON.stringify(state.cards));
   } catch {
     // Storage full or blocked: the workshop still works for this page.
   }
