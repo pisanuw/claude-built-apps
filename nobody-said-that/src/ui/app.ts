@@ -42,6 +42,8 @@ export function draw(main: HTMLElement, route: Route): HTMLElement {
  * top bar and the "Case N" label in view, and takes the focus to its heading (D-13; AC-47).
  */
 export function startApp(main: HTMLElement, win: Window = window): () => void {
+  // Back and Forward would otherwise put back the old scroll position after the route is drawn (R2.1-1).
+  win.history.scrollRestoration = 'manual';
   draw(main, parseRoute(win.location.hash));
   const onHash = () => {
     const heading = draw(main, parseRoute(win.location.hash));

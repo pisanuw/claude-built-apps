@@ -36,6 +36,8 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
 
   const heading = el('h1', { id: 'case-heading', tabindex: '-1' }, CASE_TEXT.heading);
   const sentence = el('p', { class: 'sentence', 'data-testid': 'sentence' });
+  // The whole sentence as text, read before its word buttons, whose names replace the words (R2.1-4).
+  const sentenceText = el('p', { class: 'visually-hidden', 'data-testid': 'sentence-text' });
   const hint = el('p', { class: 'hint', 'data-testid': 'hint' }, WORD_TEXT.hint);
   const panel = el('div', { class: 'panel', id: `${id}-panel`, role: 'region', 'aria-label': WORD_TEXT.panelLabel, tabindex: '-1', hidden: true });
   const message = el('p', { class: 'message', 'data-testid': 'message' });
@@ -96,6 +98,7 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
   const drawSentence = () => {
     closePanel(false);
     const { completion, steps } = current;
+    sentenceText.textContent = completion.text;
     if (completion.ending === 'unknown') {
       // S3-7 (b): the AI counted nothing, so its words are plain text and there is nothing to press.
       sentence.replaceChildren(completion.text);
@@ -128,6 +131,7 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
     'section',
     { class: 'ai', 'aria-label': 'What the AI said' },
     el('p', { class: 'prompt' }, `${CASE_TEXT.startWords} `, el('strong', { class: 'start', 'data-testid': 'start' }, c.start), `, ${CASE_TEXT.itSaid}`),
+    sentenceText,
     sentence,
     hint,
     panel,
@@ -174,7 +178,7 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
     result.hidden = !j.solved;
     if (j.solved) {
       resultText.textContent = resultLine(crossed.size, c.best, tries);
-      bringIntoView(resultText, resultHead, win);
+      bringIntoView(resultHead, win);
     }
     drawRetrain();
   });
@@ -186,6 +190,7 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
     lineButtons.forEach((button, i) => drawLine(button, i + 1));
     drawSentence();
     message.textContent = '';
+    announce.textContent = WORD_TEXT.startedOver(firstTrace.completion.text);
     result.hidden = true;
     drawRetrain();
   });
@@ -209,7 +214,8 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
  * chosen one marked, and the tie or the cut. It names no line number (AC-14).
  */
 function panelContent(step: Step, title: string): HTMLElement[] {
-  const lookedAt = step.context.length > 0 ? WORD_TEXT.after(step.context.join(' ')) : WORD_TEXT.atStart;
+  // Every case and link has two start words, so the AI always looked at one word or more.
+  const lookedAt = WORD_TEXT.after(step.context.join(' '));
   // At a cut, the top candidate was not written, so nothing is marked chosen.
   const isChosen = (cand: Candidate) => !step.cut && cand === step.chosen;
   const list = el(
@@ -269,13 +275,14 @@ function memoryControl(c: Case, id: string): HTMLElement {
 }
 
 /**
- * AC-46: when the result's first line is not wholly in view after "Retrain" (a phone), scroll the least that shows
- * the result's head (its line, why it was false, "Next case"); the focus stays on "Retrain". When it is in view
- * already, nothing moves.
+ * AC-46: when the result's head (its first line, why it was false, "Next case") is not wholly in view after
+ * "Retrain" (a phone), scroll the least that shows it; the focus stays on "Retrain". When it is in view already,
+ * nothing moves.
  */
-function bringIntoView(line: HTMLElement, head: HTMLElement, win: Window | null): void {
+function bringIntoView(head: HTMLElement, win: Window | null): void {
   if (!win) return;
-  const r = line.getBoundingClientRect();
+  // The whole head, not only its first line: "Why it was false:" and "Next case" must show too (R2.1-2).
+  const r = head.getBoundingClientRect();
   if (r.top >= 0 && r.bottom <= win.innerHeight) return;
   head.scrollIntoView({ block: 'nearest' });
 }

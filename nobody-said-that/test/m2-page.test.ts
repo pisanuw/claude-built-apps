@@ -311,32 +311,44 @@ describe('AC-18 and R1.1-4 the polite region, and the focus after "Retrain"', ()
   });
 });
 
-describe('AC-46 the solved result is brought into view only when it is not', () => {
-  it('scrolls the result\'s head into view (nearest) when its first line is below the screen, and not otherwise', () => {
+describe('AC-46 and R2.1-2 the solved result\'s head is brought into view only when it is not wholly there', () => {
+  /** Runs `fn` with the result head's box placed at `head` (the other boxes at 0) and returns the scrolled elements. */
+  function withBoxes(head: { top: number; bottom: number }, fn: () => void): Element[] {
     const calls: Element[] = [];
     const original = HTMLElement.prototype.scrollIntoView;
+    const rect = HTMLElement.prototype.getBoundingClientRect;
     HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
       calls.push(this);
     };
-    const rect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return (this.classList.contains('result-head') ? head : { top: 0, bottom: 0 }) as DOMRect;
+    };
     try {
-      // jsdom lays nothing out: every box is at 0, inside the window. Nothing moves.
-      train(2);
-      expect(calls).toEqual([]);
-      button('Start over').click();
-      HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
-        return (this.classList.contains('result-line') ? { top: window.innerHeight + 30, bottom: window.innerHeight + 54 } : { top: 0, bottom: 0 }) as DOMRect;
-      };
-      train(3);
-      expect(calls).toEqual([q('.result-head')]);
-      // Not solved: nothing to bring into view.
-      button('Start over').click();
-      train(4);
-      expect(calls).toHaveLength(1);
+      fn();
     } finally {
       HTMLElement.prototype.scrollIntoView = original;
       HTMLElement.prototype.getBoundingClientRect = rect;
     }
+    return calls;
+  }
+  const h = () => window.innerHeight;
+
+  it('the head below the screen (a 375 by 667 phone): scrolled into view, nearest', () => {
+    expect(withBoxes({ top: h() + 30, bottom: h() + 180 }, () => train(3))).toEqual([q('.result-head')]);
+  });
+
+  it('the named case: the first line in view, "Why it was false" and "Next case" below (390 by 844): scrolled', () => {
+    expect(withBoxes({ top: h() - 60, bottom: h() + 90 }, () => train(2))).toEqual([q('.result-head')]);
+  });
+
+  it('the nearest case the old code got right: the whole head in view (1280 by 800): nothing moves', () => {
+    expect(withBoxes({ top: h() - 200, bottom: h() - 40 }, () => train(2))).toEqual([]);
+  });
+
+  it('above the screen: scrolled; and nothing at all for a retrain that does not solve', () => {
+    expect(withBoxes({ top: -120, bottom: 20 }, () => train(3))).toEqual([q('.result-head')]);
+    button('Start over').click();
+    expect(withBoxes({ top: h() + 30, bottom: h() + 180 }, () => train(4))).toEqual([]);
   });
 });
 
@@ -344,6 +356,8 @@ describe('AC-47 a route opened after the first opens at the top, focus on its he
   it('scrolls to the top and focuses the heading on "Next case" and on every later route, not on the first load', () => {
     const scrollTo = window.scrollTo as unknown as ReturnType<typeof vi.fn>;
     expect(scrollTo).not.toHaveBeenCalled();
+    // R2.1-1: Back and Forward must not put back an old scroll position after the route is drawn.
+    expect(history.scrollRestoration).toBe('manual');
     train(2);
     history.replaceState(null, '', '#/case/07');
     window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -353,5 +367,41 @@ describe('AC-47 a route opened after the first opens at the top, focus on its he
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     expect(scrollTo).toHaveBeenCalledTimes(2);
     expect(document.activeElement!.textContent).toBe('Nothing here.');
+  });
+});
+
+describe('R2.1-3 "Start over" is read by the polite region', () => {
+  it('says that every line is back and what the AI says again', () => {
+    train(2);
+    expect(announce()).toBe('Penguins are birds that swim. Fixed. Now it says only what line 1 says. Tries: 1.');
+    button('Start over').click();
+    expect(announce()).toBe('Started over. Every line is back. It says: Penguins are birds that fly at night.');
+    // The nearest case: a retrain after it is read as before.
+    train(4);
+    expect(announce()).toBe('Penguins are birds that fly at night. It still says that. Tries: 2.');
+  });
+});
+
+describe('R2.1-4 the sentence as text, before its word buttons', () => {
+  it('a hidden copy of the whole sentence comes first, and follows every retrain and "Start over"', () => {
+    const copy = () => q('[data-testid="sentence-text"]');
+    expect(copy().classList.contains('visually-hidden')).toBe(true);
+    expect(copy().textContent).toBe(PENGUINS.first);
+    expect(copy().compareDocumentPosition(sentence()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The visible sentence is unchanged: its text is still the sentence alone.
+    expect(sentence().textContent).toBe(PENGUINS.first);
+    train(2);
+    expect(copy().textContent).toBe('Penguins are birds that swim.');
+    button('Start over').click();
+    train(1);
+    expect(copy().textContent).toBe("I don't know anything about that.");
+  });
+});
+
+describe('R2.1-5 the tries kept for a record', () => {
+  it('triesKept stops at 999; triesShown reads "999+" above it', async () => {
+    const { triesKept, triesShown } = await import('../src/core/messages');
+    expect([1, 998, 999, 1000, 5000].map(triesKept)).toEqual([1, 998, 999, 999, 999]);
+    expect([1, 999, 1000].map(triesShown)).toEqual(['1', '999', '999+']);
   });
 });

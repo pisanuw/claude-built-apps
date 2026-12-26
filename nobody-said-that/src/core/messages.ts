@@ -47,7 +47,6 @@ export const WORD_TEXT = {
   why: (word: string) => `Why "${word}"?`,
   whyStop: 'Why does it stop here?',
   after: (context: string) => `After "${context}", it counted:`,
-  atStart: 'At the start of a line, it counted:',
   endOfSentence: 'end of sentence',
   times: (n: number) => (n === 1 ? '1 time' : `${n} times`),
   chosen: 'chosen',
@@ -55,6 +54,8 @@ export const WORD_TEXT = {
   stopped: 'It stopped after 20 words.',
   panelLabel: 'Why the AI chose it',
   close: 'Close',
+  /** Read by the polite region after "Start over" (R2.1-3). */
+  startedOver: (sentence: string) => `Started over. Every line is back. It says: ${sentence}`,
 } as const;
 
 /** The receipt of a solved case (AC-16). */
