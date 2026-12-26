@@ -74,6 +74,7 @@ test('AC-59: the 51st deck, a shared deck’s edit on its link, and a refusal on
   // Share the class deck from its editor: the link, then an edit that shows on it at once.
   await hash(page, `#/edit/${shared}`);
   await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Share this deck?' }).getByRole('button', { name: 'Share deck' }).click();
   const link = page.locator('.share-link');
   await expect(link).toHaveValue(/^https:\/\/share-a-deck\.hintwise\.org\/#\/d\/[23456789a-z]{12}$/);
   const code = (await link.inputValue()).slice(-12);
@@ -230,6 +231,7 @@ test('R5a.1-1 (M5a-D1): a Share refused after the save keeps one deck, also afte
   await setDraft(page, { title: 'Planets', cards: words(6, 'Planet') });
   await hash(page, '#/edit/new');
   await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Share this deck?' }).getByRole('button', { name: 'Share deck' }).click();
   await expect(page).toHaveURL(/#\/edit\/[0-9a-f-]{36}$/);
   await expect(page.locator('.save-outcome')).toContainText('A HintWise admin has turned off sharing for your account');
   await expect(page.getByText('Saved to My decks.')).toBeVisible();
@@ -237,6 +239,7 @@ test('R5a.1-1 (M5a-D1): a Share refused after the save keeps one deck, also afte
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Your changes are saved.')).toBeVisible();
   await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Share this deck?' }).getByRole('button', { name: 'Share deck' }).click();
   await expect(page.locator('.save-outcome')).toContainText('turned off sharing');
   expect(await decksOf(a.id)).toHaveLength(1);
 });
@@ -298,6 +301,7 @@ test('R5a.2-1: a Share whose next read is lost hands nothing to another deck’s
   await setDraft(page, { title: 'Planets', cards: words(6, 'Planet') });
   await hash(page, '#/edit/new');
   await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Share this deck?' }).getByRole('button', { name: 'Share deck' }).click();
   await expect(page.getByText('We could not open the deck')).toBeVisible({ timeout: 20_000 });
   const [planets] = (await decksOf(a.id)).filter((d) => d.title === 'Planets');
   expect(planets.share_code).toMatch(/^[23456789a-z]{12}$/);
@@ -313,6 +317,7 @@ test('R5a.2-1: a Share whose next read is lost hands nothing to another deck’s
   await setDraft(page, { title: 'Moons', cards: words(6, 'Moon') });
   await hash(page, '#/edit/new');
   await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Share this deck?' }).getByRole('button', { name: 'Share deck' }).click();
   await expect(page.getByText('We could not open the deck')).toBeVisible({ timeout: 20_000 });
   losing = false;
   await page.getByRole('button', { name: 'Try again' }).click();
@@ -330,6 +335,7 @@ test('R5a.2-2 (M5a-D4): Share in a saved deck’s editor saves the change, and P
   await page.getByRole('textbox', { name: 'Card 1', exact: true }).fill('Mercury');
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toHaveAttribute('aria-disabled', 'true');
   await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Share this deck?' }).getByRole('button', { name: 'Share deck' }).click();
   await expect(page.getByText('Shared. Anyone with the link', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Play', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByText('Save your changes to play them.')).toBeHidden();

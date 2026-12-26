@@ -86,6 +86,19 @@ const press = (name: string) => {
   if (!b) throw new Error(`no button "${name}" in: ${text()}`);
   b.click();
 };
+/** Presses a Share button and confirms the share question when it is on show (AC-87: Share asks first). */
+const pressShare = async (name = 'Share') => {
+  press(name);
+  await flush();
+  await shareYes();
+};
+/** Confirms the share question if it is on show. */
+async function shareYes() {
+  const d = main().querySelector<HTMLElement>('[role="dialog"]');
+  if (d?.querySelector('h2')?.textContent !== 'Share this deck?') return;
+  [...d.querySelectorAll('button')].find((x) => x.textContent === 'Share deck')!.click();
+  await flush();
+}
 const visit = (hash: string) => {
   history.replaceState(null, '', hash);
   window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -168,8 +181,7 @@ describe('AC-58 the adult confirmation', () => {
     pasted(words(7));
     visit('#/mine');
     visit('#/edit/new');
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(dialog()).toBeNull();
     expect(callsOf('confirm_adult')).toBe(1);
     expect(decksOf(A)).toHaveLength(2);
@@ -181,8 +193,7 @@ describe('AC-58 the adult confirmation', () => {
     start();
     signIn(B);
     visit('#/edit/new');
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(dialog()!.textContent).toContain('Accounts are for adults. Are you 18 or older?');
     press('Cancel');
     await flush();
@@ -441,8 +452,7 @@ describe('AC-60 My decks', () => {
     expect(copy.title).toHaveLength(60);
     expect(text()).toContain(`Made Copy of ${'L'.repeat(52)}.`);
     // The copy can be shared again, and gets a new link.
-    press(`Share: ${copy.title}`);
-    await flush();
+    await pressShare(`Share: ${copy.title}`);
     expect(world.decks.get(copy.id)!.shareCode).toMatch(/^[23456789a-z]{12}$/);
     expect(world.decks.get(copy.id)!.shareCode).not.toBe(world.decks.get(d.id)!.shareCode);
     expect(main().querySelector<HTMLInputElement>('.share-link')!.value).toContain('#/d/');
@@ -526,8 +536,7 @@ describe('AC-61 a signed-out Save waits for the sign-in', () => {
     pasted(words(6), { title: 'Google deck' });
     start();
     visit('#/edit/new');
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(session.get(PENDING_KEY)).toBe('share');
     // Google's sign-in leaves the page and comes back to the address without the route.
     app!.dispose();
@@ -548,6 +557,7 @@ describe('AC-61 a signed-out Save waits for the sign-in', () => {
     signIn(A);
     await flush();
     await confirmAdult();
+    await shareYes();
     expect(decksOf(A)).toHaveLength(1);
     expect(decksOf(A)[0].shareCode).toMatch(/^[23456789a-z]{12}$/);
     await flush();
@@ -780,6 +790,48 @@ describe('AC-70 My data', () => {
     expect(text()).not.toContain('boom');
     expect(downloads).toHaveLength(0);
   });
+
+  it('AC-78: "Getting your decks..." while the file is read; a failure offers "Try again", which reads again; a file with no decks says so; a failed delete asks again', async () => {
+    world.addPerson(A, true);
+    const real = world.repository(A);
+    let failing = true;
+    let release: () => void = () => undefined;
+    const repo: DeckRepository = Object.assign(Object.create(real), {
+      exportData: () => (failing ? Promise.reject(new Error('boom')) : new Promise((r) => (release = () => r(real.exportData())))),
+      deleteAll: () => Promise.reject(new Error('boom')),
+    });
+    start({ decksFor: () => repo });
+    signIn(A);
+    visit('#/data');
+    press('Download my decks');
+    expect(text()).toContain('Getting your decks...');
+    await flush();
+    expect(text()).toContain('We could not reach your data. Check your connection and try again.');
+    failing = false;
+    press('Try again');
+    expect(text()).toContain('Getting your decks...');
+    release();
+    await flush();
+    expect(downloads).toHaveLength(1);
+    expect(text()).toContain('Your decks are downloaded as share-a-deck-decks.json.');
+    expect(text()).toContain('You have no saved decks yet, so the file holds none.');
+    // The nearest case: with a deck, the empty sentence is not shown.
+    await real.create(input({ title: 'Planets', topic: '', cards: words(6), source: 'typed' }));
+    press('Download my decks');
+    release();
+    await flush();
+    expect(downloads).toHaveLength(2);
+    expect(text()).not.toContain('the file holds none');
+    // A failed "Delete all my decks": "Try again" asks the DELETE question again, never deletes without it.
+    press('Delete all my decks');
+    main().querySelector<HTMLInputElement>('#delete-all-word')!.value = 'DELETE';
+    dialog()!.querySelector<HTMLButtonElement>('button.primary')!.click();
+    await flush();
+    expect(text()).toContain('We could not reach your data.');
+    press('Try again');
+    expect(dialog()!.textContent).toContain('Type DELETE to confirm');
+    expect(main().querySelector<HTMLInputElement>('#delete-all-word')!.value).toBe('');
+  });
 });
 
 describe('My decks: refusals and failures in words', () => {
@@ -797,8 +849,7 @@ describe('My decks: refusals and failures in words', () => {
     press('Duplicate: Short');
     await flush();
     expect(main().querySelector('.library-status')!.textContent).toBe(DECK_LIMIT_SENTENCE);
-    press('Share: Short');
-    await flush();
+    await pressShare('Share: Short');
     expect(main().querySelector('.library-status')!.textContent).toBe('A deck needs at least 5 cards to be shared.');
     press('Delete deck: Short');
     press('Delete deck');
@@ -882,8 +933,7 @@ describe('round 1 fixes: a Share of a new deck that saved it (R5a.1-1, M5a-D1)',
       start({ decksFor: () => repo });
       signIn(A);
       visit('#/edit/new');
-      press('Share');
-      await flush();
+      await pressShare('Share');
       expect(decksOf(A)).toHaveLength(1);
       const id = decksOf(A)[0].id;
       expect(location.hash).toBe(`#/edit/${id}`);
@@ -898,8 +948,7 @@ describe('round 1 fixes: a Share of a new deck that saved it (R5a.1-1, M5a-D1)',
       await flush();
       expect(decksOf(A)).toHaveLength(1);
       failing = false;
-      press('Share');
-      await flush();
+      await pressShare('Share');
       expect(decksOf(A)).toHaveLength(1);
       expect(decksOf(A)[0].shareCode).toMatch(/^[23456789a-z]{12}$/);
     });
@@ -1001,6 +1050,9 @@ describe('round 1 fixes: the smaller ones', () => {
     share.click();
     share.click();
     await flush();
+    // One question, however many presses: the second press is held while the first is under way.
+    expect(main().querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    await shareYes();
     expect(callsOf('share_deck')).toBe(1);
     // The focus goes to the new link, not to the page's body (Manager's observation 1).
     expect(document.activeElement).toBe(main().querySelector('.share-link'));
@@ -1183,8 +1235,7 @@ describe('round 2 fixes: what a Save or Share hands over is for its own route an
       start({ decksFor: () => repo });
       signIn(A);
       visit('#/edit/new');
-      press('Share');
-      await flush();
+      await pressShare('Share');
       const planets = decksOf(A).find((d) => d.title === 'Planets')!;
       expect(location.hash).toBe(`#/edit/${planets.id}`);
       expect(text()).toContain('We could not open the deck');
@@ -1213,8 +1264,7 @@ describe('round 2 fixes: what a Save or Share hands over is for its own route an
       start({ decksFor: () => losingRepo(A, [], lost, share) });
       signIn(A);
       visit('#/edit/new');
-      press('Share');
-      await flush();
+      await pressShare('Share');
       expect(text()).toContain('We could not open the deck');
       press('Try again');
       await flush();
@@ -1239,8 +1289,7 @@ describe('round 2 fixes: what a Save or Share hands over is for its own route an
       start({ decksFor: (p) => (p.id === A ? repoA : world.repository(p.id)) });
       signIn(A);
       visit('#/edit/new');
-      press('Share');
-      await flush();
+      await pressShare('Share');
       const planets = decksOf(A)[0];
       expect(text()).toContain('We could not open the deck');
       pressSignOut();
@@ -1263,8 +1312,7 @@ describe('round 2 fixes: what a Save or Share hands over is for its own route an
     start({ decksFor: () => losingRepo(A, [], lost, () => Promise.reject(new DeckRefusal('sharing_blocked'))) });
     signIn(A);
     visit('#/edit/new');
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(text()).toContain('We could not open the deck');
     // The library loses the session and finds it again: the route is the same, the person changed twice.
     whoNow = null;
@@ -1295,8 +1343,7 @@ describe('round 2 fixes: a hand-over is used once, by the read of its own deck (
     visit(`#/edit/${slow.id}`);
     await flush();
     visit('#/edit/new');
-    press('Share');
-    await flush();
+    await pressShare('Share');
     const planets = decksOf(A).find((d) => d.title === 'Planets')!;
     expect(location.hash).toBe(`#/edit/${planets.id}`);
     gates.get(slow.id)!();
@@ -1338,8 +1385,7 @@ describe('round 2 fixes: a saved deck’s Share saves its changes (R5a.2-2, M5a-
     await flush();
     typeInto(main().querySelectorAll<HTMLInputElement>('.card-text')[0], 'Mercury');
     expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBe('true');
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(world.decks.get(d.id)!.cards[0].t).toBe('Mercury');
     expect(text()).toContain('Shared. Anyone with the link');
     expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBeNull();
@@ -1363,8 +1409,7 @@ describe('round 2 fixes: a saved deck’s Share saves its changes (R5a.2-2, M5a-
       visit(`#/edit/${d.id}`);
       await flush();
       typeInto(main().querySelectorAll<HTMLInputElement>('.card-text')[0], 'Mercury');
-      press('Share');
-      await flush();
+      await pressShare('Share');
       expect(world.decks.get(d.id)!.cards[0].t).toBe('Mercury');
       const out = main().querySelector('.save-outcome')!;
       expect(out.textContent).toContain('Your changes are saved.');
@@ -1386,8 +1431,7 @@ describe('round 2 fixes: a saved deck’s Share saves its changes (R5a.2-2, M5a-
     visit(`#/edit/${d.id}`);
     await flush();
     typeInto(main().querySelectorAll<HTMLInputElement>('.card-text')[0], 'Mercury');
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(text()).toContain('A HintWise admin has turned off sharing');
     expect(text()).not.toContain('Your changes are saved.');
     expect(buttonNamed('Play')!.getAttribute('aria-disabled')).toBe('true');
@@ -1399,8 +1443,7 @@ describe('round 2 fixes: a saved deck’s Share saves its changes (R5a.2-2, M5a-
     start({ decksFor: () => losingRepo(A, [], { on: false }, () => Promise.reject(new DeckRefusal('sharing_blocked'))) });
     signIn(A);
     visit('#/edit/new');
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(text()).toContain('Saved to My decks.');
     expect(text()).toContain('A HintWise admin has turned off sharing');
     expect(text()).not.toContain('Your changes are saved.');
@@ -1537,15 +1580,12 @@ describe('round 2 fixes: the smaller ones (R5a.2-3 to R5a.2-5)', () => {
     start({ track: (name) => void events.push(name), decksFor: () => Object.assign(Object.create(real), { share: (id: string) => (refuse ? Promise.reject(new DeckRefusal('sharing_blocked')) : real.share(id)) }) });
     signIn(A);
     visit('#/edit/new');
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(events.filter((e) => e === 'deck_shared')).toHaveLength(1);
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(events.filter((e) => e === 'deck_shared')).toHaveLength(2);
     refuse = true;
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(text()).toContain('A HintWise admin has turned off sharing');
     expect(events.filter((e) => e === 'deck_shared')).toHaveLength(2);
     expect(events.filter((e) => e === 'deck_saved')).toHaveLength(1);

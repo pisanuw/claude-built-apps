@@ -16,15 +16,15 @@ export function deckScreen(ref: DeckRef, deck: PlayDeck, go: (hash: string) => v
     el('p', { class: 'deck-count muted' }, cardCount(deck.cards.length)),
     deck.topic ? el('p', { class: 'topic', dir: 'auto' }, deck.topic) : null,
     el('div', { class: 'actions mode-buttons' }, mode('phone', MESSAGES.playOnPhone, true), mode('screen', MESSAGES.playOnScreen), mode('imposter', MESSAGES.playImposter), mode('print', MESSAGES.printCards)),
-    ref.kind === 'draft' ? el('p', {}, el('a', { href: '#/edit/new' }, MESSAGES.backToEditor)) : null,
-    ref.kind === 'mine' ? el('p', {}, el('a', { href: `#/edit/${ref.id}` }, MESSAGES.edit)) : null,
-    ref.kind === 'mine' ? el('p', {}, el('a', { href: '#/mine' }, MESSAGES.backToMine)) : null,
-    el('p', {}, el('a', { href: '#/' }, MESSAGES.backToDecks)),
+    ref.kind === 'draft' ? el('p', { class: 'link-row' }, el('a', { href: '#/edit/new' }, MESSAGES.backToEditor)) : null,
+    ref.kind === 'mine' ? el('p', { class: 'link-row' }, el('a', { href: `#/edit/${ref.id}` }, MESSAGES.edit)) : null,
+    ref.kind === 'mine' ? el('p', { class: 'link-row' }, el('a', { href: '#/mine' }, MESSAGES.backToMine)) : null,
+    el('p', { class: 'link-row' }, el('a', { href: '#/' }, MESSAGES.backToDecks)),
   );
 }
 
 export function notFoundScreen(): HTMLElement {
-  return el('section', { class: 'not-found' }, el('h1', { tabindex: '-1' }, MESSAGES.notFoundTitle), el('p', {}, el('a', { href: '#/', class: 'button' }, MESSAGES.backToDecks)));
+  return el('section', { class: 'not-found' }, el('h1', { tabindex: '-1' }, MESSAGES.notFoundTitle), el('p', { class: 'link-row' }, el('a', { href: '#/', class: 'button' }, MESSAGES.backToDecks)));
 }
 
 /** Section 4: a mode of a deck with fewer than 5 cards, with a link to the deck's editor where it has one. */
@@ -34,9 +34,13 @@ export function tooFewScreen(title: string, editHash: string | null = null): HTM
 }
 
 /** A screen that reads its data first: "Opening the deck..." (or its own words), then the screen, or a failure. */
-export function loadingScreen(text: string, load: () => Promise<{ node: HTMLElement; mounted?(): void; dispose(): void } | HTMLElement>, retry: () => void): { node: HTMLElement; dispose(): void } {
+/**
+ * `focusHeading`: once drawn, the screen's heading takes the focus when nothing on it asks for the focus, as a screen
+ * drawn at once would have (a mode whose chunk loads first, AC-79).
+ */
+export function loadingScreen(text: string, load: () => Promise<{ node: HTMLElement; mounted?(): void; dispose(): void; busy?(): boolean } | HTMLElement>, retry: () => void, focusHeading = false): { node: HTMLElement; dispose(): void; busy(): boolean } {
   const node = el('section', { class: 'loading-screen' }, el('p', { role: 'status' }, text));
-  let inner: { dispose(): void } | null = null;
+  let inner: { dispose(): void; busy?(): boolean } | null = null;
   let live = true;
   load().then(
     (got) => {
@@ -45,7 +49,7 @@ export function loadingScreen(text: string, load: () => Promise<{ node: HTMLElem
       inner = s;
       node.replaceChildren(s.node);
       (s as { mounted?(): void }).mounted?.();
-      node.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+      (node.querySelector<HTMLElement>('[data-autofocus]') ?? (focusHeading ? node.querySelector<HTMLElement>('h1') : null))?.focus();
     },
     () => {
       if (!live) return;
@@ -59,5 +63,6 @@ export function loadingScreen(text: string, load: () => Promise<{ node: HTMLElem
       live = false;
       inner?.dispose();
     },
+    busy: () => inner?.busy?.() ?? false,
   };
 }

@@ -145,6 +145,7 @@ test('AC-67: the hidden fixture, an unknown code and a deck shared then deleted;
   await w.deck(owner, 'Short-lived', words(6));
   await hash(page, '#/mine');
   await page.getByRole('button', { name: 'Share: Short-lived' }).click();
+  await page.getByRole('dialog', { name: 'Share this deck?' }).getByRole('button', { name: 'Share deck' }).click();
   const link = await page.locator('.share-link').inputValue();
   await page.getByRole('button', { name: 'Delete deck: Short-lived' }).click();
   await ask(page).getByRole('button', { name: 'Delete deck' }).click();
@@ -375,6 +376,7 @@ test('AC-75: made, saved, shared, played in each mode, printed and reported: onl
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Saved to My decks.')).toBeVisible();
   await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Share this deck?' }).getByRole('button', { name: 'Share deck' }).click();
   const code = (await page.locator('.share-link').inputValue()).slice(-12);
   await hash(page, `#/d/${code}/phone`);
   await page.getByRole('button', { name: 'Start round' }).click();

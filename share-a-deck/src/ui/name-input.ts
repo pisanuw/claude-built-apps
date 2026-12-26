@@ -27,9 +27,13 @@ export function limitEdit(prev: string, next: string, max: number, caretAfter = 
   let start = 0;
   const startLimit = known >= 0 ? Math.min(a.length, b.length) - known : Math.min(a.length, b.length);
   while (start < startLimit && a[start] === b[start]) start++;
-  // With the caret known, `start` stops where the untouched end begins, so this loop finds exactly that end.
-  let end = 0;
-  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  // With the caret known, the untouched end is exactly what follows it (R3.2-4: searching for it could run into a
+  // pasted text that ends as the replaced selection did). Without it, the longest common end after `start`.
+  let end = known;
+  if (end < 0) {
+    end = 0;
+    while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  }
   const head = b.slice(0, start);
   const tail = b.slice(b.length - end);
   const inserted = b.slice(start, b.length - end);

@@ -361,12 +361,10 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
   node.addEventListener('keydown', onActivity);
   node.addEventListener('pointerdown', onActivity);
   // A phone put to sleep with a word on show hides it; the talk's timer pauses as a round does (AC-4).
+  // Shown again, a paused talk waits for "Resume", which asks for the lock again (R3.2-3: the page is never shown with
+  // the timer still running, because hiding it paused the talk).
   const onVisibility = () => {
-    if (deps.doc.visibilityState !== 'hidden') {
-      // Shown again: a lock the browser let go while hidden is asked for again while the talk still counts down.
-      if (phase === 'talk' && minutes && !talkPaused && !talk.ended) wake.request();
-      return;
-    }
+    if (deps.doc.visibilityState !== 'hidden') return;
     if (phase === 'word') drawHidden(MESSAGES.wordHidden);
     else if (phase === 'talk') pauseTalk();
   };

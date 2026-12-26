@@ -194,7 +194,7 @@ describe('AC-54 signed out with no key', () => {
     press('Start with an empty deck');
     expect(location.hash).toBe('#/edit/new');
     visit('#/edit/new');
-    expect(text()).toContain('0 cards');
+    expect(text()).toContain('No cards yet. Type a card below and press Add card.');
     expect(storedDraft()?.source).toBe('typed');
   });
 });

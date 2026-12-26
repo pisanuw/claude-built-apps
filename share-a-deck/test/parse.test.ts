@@ -116,6 +116,26 @@ describe('AC-46 (CR-4) a second column is the card’s clue', () => {
     expect(parseRaw('Elephant\tbig grey animal\n').cards).toEqual([{ t: 'Elephant' }, { t: 'big grey animal' }]);
   });
 
+  it('R4.F1-1: in a sheet whose rows have a card in the first column, a blank card cell is empty and its clue is no card', () => {
+    const one = { repeated: 0, empty: 1, tooLong: 0, cluesTooLong: 0, beyondLimit: 0 };
+    expect(parseRaw('Word\tClue\nCat\tA pet that purrs\n\tBarks at the postman')).toEqual({ cards: [{ t: 'Word', h: 'Clue' }, { t: 'Cat', h: 'A pet that purrs' }], dropped: one });
+    expect(parseRaw('Cat\tA pet\n\tA pet that barks\tx')).toEqual({ cards: [{ t: 'Cat', h: 'A pet' }], dropped: one });
+    // The nearest case: a paste whose every tab line starts blank or with a marker is indented, and keeps its cards.
+    expect(parseRaw('\tcat\n\tdog\n1.\tbird').cards).toEqual([{ t: 'cat' }, { t: 'dog' }, { t: 'bird' }]);
+    // Another form: a marker before the card is still skipped in a sheet with cards in the first column; CRLF lines.
+    expect(parseRaw('Cat\tA pet\r\n•\tCow\tMoos\r\n \tGhost clue\r\n')).toEqual({ cards: [{ t: 'Cat', h: 'A pet' }, { t: 'Cow', h: 'Moos' }], dropped: one });
+  });
+
+  it('R6.1-1: a numbered or bulleted sheet is a sheet: its blank card cell is empty and its clue is no card', () => {
+    const one = { repeated: 0, empty: 1, tooLong: 0, cluesTooLong: 0, beyondLimit: 0 };
+    expect(parseRaw('1.\tCat\tA pet that purrs\n2.\t\tBarks at the postman\n3.\tCow\tMoos')).toEqual({ cards: [{ t: 'Cat', h: 'A pet that purrs' }, { t: 'Cow', h: 'Moos' }], dropped: one });
+    expect(parseRaw('•\tCat\tA pet that purrs\n•\t\tBarks at the postman\n•\tCow\tMoos')).toEqual({ cards: [{ t: 'Cat', h: 'A pet that purrs' }, { t: 'Cow', h: 'Moos' }], dropped: one });
+    expect(parseRaw('1)\tCat\tA pet\n2)\t\tBarks')).toEqual({ cards: [{ t: 'Cat', h: 'A pet' }], dropped: one });
+    // No card with a clue after its markers: an indented or numbered list, whose blank columns are still skipped.
+    expect(parseRaw('\tcat\tA pet\n\tdog\n1.\t\tbird')).toEqual({ cards: [{ t: 'cat', h: 'A pet' }, { t: 'dog' }, { t: 'bird' }], dropped: { ...one, empty: 0 } });
+    expect(parseRaw('1.\tbird\n2.\tfish').cards).toEqual([{ t: 'bird' }, { t: 'fish' }]);
+  });
+
   it('a repeated card with another clue is still a repeat; a text of one line keeps reading tabs as separators', () => {
     expect(parseRaw('Cat\tPurrs\ncat\tMeows').cards).toEqual([{ t: 'Cat', h: 'Purrs' }]);
     expect(parseRaw('red\tgreen').cards).toEqual([{ t: 'red' }, { t: 'green' }]);

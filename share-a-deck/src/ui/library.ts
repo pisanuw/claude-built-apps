@@ -38,7 +38,7 @@ export function libraryScreen(deps: LibraryDeps): Screen {
   const said = el('div', { class: 'library-status', role: 'status' });
   const node = el('section', { class: 'library' }, el('h1', { tabindex: '-1' }, MESSAGES.mineHeading), said, body);
   // AC-63: before a deck is shared, the page says what anyone with the link will see.
-  if (deps.repo) node.append(el('p', { class: 'muted small share-what' }, MESSAGES.shareWhat), el('p', {}, el('a', { href: '#/data' }, MESSAGES.myData)));
+  if (deps.repo) node.append(el('p', { class: 'muted small share-what' }, MESSAGES.shareWhat), el('p', { class: 'link-row' }, el('a', { href: '#/data' }, MESSAGES.myData)));
   let live = true;
   const repo = deps.repo;
 
@@ -204,14 +204,18 @@ export function dataScreen(deps: DataDeps): Screen {
     node.append(...signedOut(MESSAGES.dataSignedOut, deps.signIn));
     return { node, dispose: () => undefined };
   }
-  const fail = () => live && said.replaceChildren(el('p', { role: 'alert' }, MESSAGES.dataFailed));
-  const download = button(MESSAGES.downloadDecks, () => {
+  // AC-78: a failure says so in words, with "Try again", which repeats what failed.
+  const fail = (again: () => void) => live && said.replaceChildren(el('p', { role: 'alert' }, MESSAGES.dataFailed), el('div', { class: 'actions' }, button(MESSAGES.tryAgain, again)));
+  const runDownload = () => {
+    said.replaceChildren(el('p', {}, MESSAGES.dataLoading));
     void repo.exportData().then((data) => {
       if (!live) return;
       deps.download(EXPORT_FILE, JSON.stringify(data, null, 2));
-      said.replaceChildren(el('p', {}, MESSAGES.downloaded));
-    }, fail);
-  }, { class: 'primary' });
+      const none = Array.isArray(data.decks) && data.decks.length === 0;
+      said.replaceChildren(el('p', {}, MESSAGES.downloaded), ...(none ? [el('p', {}, MESSAGES.dataEmpty)] : []));
+    }, () => fail(runDownload));
+  };
+  const download = button(MESSAGES.downloadDecks, runDownload, { class: 'primary' });
   const typed = el('input', { type: 'text', id: 'delete-all-word', autocomplete: 'off', spellcheck: 'false' });
   const deleteAll = button(MESSAGES.deleteAll, () => {
     typed.value = '';
@@ -227,9 +231,10 @@ export function dataScreen(deps: DataDeps): Screen {
       if (!yes) return;
       try {
         const n = await repo.deleteAll();
-        if (live) said.replaceChildren(el('p', {}, MESSAGES.deletedCount(n)), el('p', {}, el('a', { href: '#/mine' }, MESSAGES.myDecks)));
+        if (live) said.replaceChildren(el('p', {}, MESSAGES.deletedCount(n)), el('p', { class: 'link-row' }, el('a', { href: '#/mine' }, MESSAGES.myDecks)));
       } catch {
-        fail();
+        // "Try again" asks again: deleting every deck is never done without the typed DELETE.
+        fail(() => deleteAll.click());
       }
     });
   });

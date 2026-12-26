@@ -42,6 +42,13 @@
 # reported and hidden decks with their actions, blocked terms), and public/_headers. The 5a edit above, with this
 # comment, is what makes the Deploy workflow ship both.
 #
+# Milestones 6 and 7 (2026-12-26): a page release after 5a and 5b, no migration (nothing under supabase/ changed).
+# Polish: the classroom screen, imposter, print and admin load as chunks of their own; public/_headers carries the full
+# content security policy (scripts/csp.ts), so check after the deploy that the footer, the analytics, Google's and the
+# emailed-code sign-in and Turnstile still work; the privacy page (#/privacy); the round on a phone turned to
+# landscape; 44 px targets; Share and Report ask in dialogs; empty, loading and error states with "Try again". Finish:
+# the README, screenshots and demo. This edit is what makes the Deploy workflow ship them.
+#
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so a milestone's release edits it.
 
 provider: netlify

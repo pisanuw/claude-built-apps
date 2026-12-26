@@ -11,24 +11,23 @@ import { LIMITS } from '../core/limits';
 import { builtRoute, parseRoute, routeHash, type DeckRef, type Route } from '../core/router';
 import { starterById } from '../core/starters';
 import { pageTrack, type Track } from '../lib/analytics';
-import { browserFullscreen, classroomScreen, type Fullscreen } from './classroom';
+import type { Fullscreen } from './classroom';
+import { loadedMode, loadMode, type ModeName, type Modes } from './lazy';
 import { deckScreen, loadingScreen, notFoundScreen, tooFewScreen } from './deck';
 import { dataScreen, libraryScreen } from './library';
 import { makeSaver, type ClipboardLike, type Outcome } from './saving';
 import { button, el, type RoundEvents, type Screen } from './dom';
 import type { Overflows } from './fit';
 import { homeScreen } from './home';
+import { privacyScreen } from './privacy';
 import { editorScreen, type DeckActions } from './editor';
 import { makeScreen } from './make';
 import { DraftStore, PendingCopy, type DraftStorage } from '../lib/draft-store';
 import { ReporterId, type ReporterStorage } from '../lib/reporter';
 import type { AdminApi, PublicDecks } from '../lib/sharing';
-import { adminScreen } from './admin';
 import { sharedGoneScreen, sharedScreen, type CopyOutcome } from './shared';
 import { memoryStorage } from '../lib/llm';
 import { llmCalls, type MakerCalls } from '../lib/maker';
-import { imposterScreen } from './imposter';
-import { printScreen } from './print';
 import { roundScreen } from './round';
 import type { StorageLike } from '../core/settings';
 import type { NavigatorLike } from '../lib/device';
@@ -257,8 +256,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   let copyNotice: { person: string; code: string } | null = null;
   const noticeHere = () =>
     copyNotice && copyNotice.person === (person?.id ?? null) ? { text: MESSAGES.copyNotMade, href: `#/d/${copyNotice.code}`, label: MESSAGES.openSharedDeck } : null;
-  /** Copies under way (signed in): a change of person draws their deck page again, so "Making your copy..." goes. */
-  let copying = 0;
+  /**
+   * The draw whose copy is under way (signed in): a change of person draws that deck page again, so "Making your
+   * copy..." goes. It is for the screen that started it only (R5b.2-2): an adult question left open by leaving the page
+   * never settles, and a later screen is not mistaken for it.
+   */
+  let copyingDraw: number | null = null;
+  /** Counts the draws: each screen is told apart by the number of the draw that made it. */
+  let draws = 0;
   async function copyShared(code: string, at: { host: HTMLElement; opener?: HTMLElement | null }): Promise<CopyOutcome> {
     const who = person?.id ?? null;
     const repo = decks;
@@ -269,7 +274,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     }
     pendingCopy.set(null);
     if (!repo) return { kind: 'failed' };
-    copying++;
+    const mine = draws;
+    copyingDraw = mine;
     try {
       const ok = await saver.adult(at);
       if (ok === 'stale') return { kind: 'stale' };
@@ -283,7 +289,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       if ((person?.id ?? null) !== who) return { kind: 'stale' };
       return e instanceof DeckRefusal ? { kind: 'refused', refusal: e } : { kind: 'failed' };
     } finally {
-      copying--;
+      if (copyingDraw === mine) copyingDraw = null;
     }
   }
 
@@ -337,19 +343,19 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     const editHash = ref.kind === 'draft' ? '#/edit/new' : ref.kind === 'mine' ? `#/edit/${ref.id}` : null;
     if ((mode !== 'phone' || ref.kind !== 'starter') && deck.cards.length < LIMITS.minCardsToPlay) return { node: tooFewScreen(deck.title, editHash), dispose: () => undefined };
     if (mode === 'print') {
-      return printScreen(deck, {
+      return lazy('print', (m) => m.printScreen(deck, {
         doc,
         print: deps.print ?? (() => win.print()),
         track,
         locale: deps.locale ?? (() => win.navigator.languages?.[0] ?? win.navigator.language),
         backHash,
         overflows: deps.overflows,
-      });
+      }));
     }
     if (mode === 'screen') {
-      return classroomScreen(deck, { ...timers, doc, storage, audio, fullscreen: deps.fullscreen ? deps.fullscreen() : browserFullscreen(doc), backHash, overflows: deps.overflows, events: roundEvents(ref, 'screen') });
+      return lazy('classroom', (m) => m.classroomScreen(deck, { ...timers, doc, storage, audio, fullscreen: deps.fullscreen ? deps.fullscreen() : m.browserFullscreen(doc), backHash, overflows: deps.overflows, events: roundEvents(ref, 'screen') }));
     }
-    if (mode === 'imposter') return imposterScreen(deck, { ...timers, doc, storage, audio, nav: deps.nav ?? (win.navigator as unknown as NavigatorLike), backHash, events: roundEvents(ref, 'imposter') });
+    if (mode === 'imposter') return lazy('imposter', (m) => m.imposterScreen(deck, { ...timers, doc, storage, audio, nav: deps.nav ?? (win.navigator as unknown as NavigatorLike), backHash, events: roundEvents(ref, 'imposter') }));
     return roundScreen(
       deck.title,
       deck.cards.map((c) => c.t),
@@ -377,6 +383,18 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   }
 
   /**
+   * A screen whose code is a chunk of its own (AC-79): drawn at once when the chunk is loaded, else after "Opening..."
+   * while it loads, with "Try again" if it cannot be loaded (AC-78).
+   */
+  function lazy<K extends ModeName>(name: K, build: (m: Modes[K]) => Screen): Screen {
+    const m = loadedMode(name);
+    if (m) return build(m);
+    return loadingScreen(name === 'admin' ? MESSAGES.adminLoading : MESSAGES.openingDeck, () => loadMode(name).then(build), () => draw(), focusAfterLoad);
+  }
+  /** The screen being drawn takes the focus (not the first load, not a redraw at a change of person). */
+  let focusAfterLoad = false;
+
+  /**
    * The screens that show a signed-in person's decks, and the admin page: until the library has answered, they say they
    * are checking, so a signed-in reload never flashes the signed-out sentence (R5a.1-6) or calls nothing for an admin.
    */
@@ -393,13 +411,14 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     if (!drawn) return;
     const copyOf = person ? pendingCopy.get() : null;
     const kind = current.name === 'deck' || current.name === 'mode' ? current.deck.kind : null;
-    // R5b.2-4 (D-144): a deck's page holds nothing to lose, so a Save waiting for this sign-in takes the page to its editor
-    // from there too (AC-61); only the rounds (mode routes) of starter and shared decks are left to go on.
-    const saveWaits = !!person && !!drafts.pending() && current.name === 'deck';
+    // R5b.2-4 (D-144): a Save waiting for this sign-in takes a deck's page to the editor too (AC-61). The rounds (mode
+    // routes) of starter and shared decks go on, and so does a shared deck's page whose report form is open (R5b.F1-1):
+    // the Save then waits there, as on a round, until the editor is opened.
+    const saveWaits = !!person && !!drafts.pending() && current.name === 'deck' && !screen?.busy?.();
     if (kind === 'starter' && !copyOf && !saveWaits) return;
     // R5b.1-3: a shared deck holds nothing of a person, so its page and its rounds go on as a starter deck's do. Its page
     // is drawn again only for the copy waiting for it (pressed again below) or a copy under way (its answer is dropped).
-    if (kind === 'd' && !copyOf && !saveWaits && !(current.name === 'deck' && copying > 0)) return;
+    if (kind === 'd' && !copyOf && !saveWaits && !(current.name === 'deck' && copyingDraw === draws)) return;
     if (person && drafts.pending()) {
       // A Save asked for before signing in: back to the editor, which presses it again (AC-61); nothing else takes over.
       // R5b.1-1 (D-135): a copy asked for too is not made; the editors say so, with a link back to its deck.
@@ -419,6 +438,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   function draw(focus = true): void {
     screen?.dispose();
     screen = null;
+    draws++;
     let signInFailed = false;
     if (AUTH_ERROR_FRAGMENT.test(win.location.hash)) {
       signInFailed = true;
@@ -428,6 +448,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       win.history.replaceState(win.history.state, '', url.toString());
     }
     current = builtRoute(parseRoute(win.location.hash));
+    focusAfterLoad = drawn && focus;
     const here = win.location.hash;
     // R5a.2-1: a hand-over is for its own route only; any other screen drops it.
     if (handOver && handOver.hash !== here) handOver = null;
@@ -451,7 +472,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     // Manager's observation 3: a saved deck's routes, signed out, offer the same Sign in button as My decks.
     const signedOutMine = () => el('section', {}, el('h1', { tabindex: '-1' }, MESSAGES.myDecks), el('p', { class: 'notice' }, MESSAGES.mineSignedOut), el('div', { class: 'actions' }, button(MESSAGES.signIn, focusSignIn, { class: 'primary' })), el('p', { class: 'muted small' }, MESSAGES.adultsOnly));
     const notMine = (e: unknown) => {
-      if (e instanceof DeckRefusal) return el('section', {}, el('h1', { tabindex: '-1' }, MESSAGES.deckNotYours), el('p', {}, el('a', { href: '#/mine', class: 'button' }, MESSAGES.backToMine)));
+      if (e instanceof DeckRefusal) return el('section', {}, el('h1', { tabindex: '-1' }, MESSAGES.deckNotYours), el('p', { class: 'link-row' }, el('a', { href: '#/mine', class: 'button' }, MESSAGES.backToMine)));
       throw e;
     };
     const clipboard = () => deps.clipboard?.() ?? win.navigator.clipboard ?? null;
@@ -540,12 +561,19 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
                 },
                 reported,
                 resumeCopy,
+                // R5b.2-3: the copy's answer was for the person who pressed it; a change of person clears it.
+                onPersonChange: (fn) => {
+                  personListeners.add(fn);
+                  return () => personListeners.delete(fn);
+                },
               });
             }),
           );
-    } else if (r.name === 'admin') {
+    } else if (r.name === 'privacy') node = privacyScreen();
+    else if (r.name === 'admin') {
       // AC-71: signed out, nothing is called; signed in, the panel's first call decides.
-      screen = adminScreen({ api: person ? (deps.adminFor?.(person) ?? null) : null, when: deps.when });
+      const api = person ? (deps.adminFor?.(person) ?? null) : null;
+      screen = lazy('admin', (m) => m.adminScreen({ api, when: deps.when }));
       node = screen.node;
     } else if (r.name === 'deck' || r.name === 'mode') {
       const deck = deckOf(r.deck);

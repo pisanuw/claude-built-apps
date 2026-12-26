@@ -310,7 +310,11 @@ describe('AC-6 the screens of the router', () => {
     }
     visit('#/admin');
     expect(main().querySelector('h1')?.textContent).toBe('This page is for HintWise admins');
-    for (const hash of ['#/nowhere', '#/starter/none', '#/starter/none/phone', '#/starter/none/print', '#/d/!!', '#/d/ember777cake', '#/d/ember777cake/imposter', '#/privacy']) {
+    // Milestone 6: the privacy page.
+    visit('#/privacy');
+    expect(main().querySelector('h1')?.textContent).toBe('Privacy');
+    expect(app!.route()).toEqual({ name: 'privacy' });
+    for (const hash of ['#/nowhere', '#/starter/none', '#/starter/none/phone', '#/starter/none/print', '#/d/!!', '#/d/ember777cake', '#/d/ember777cake/imposter']) {
       visit(hash);
       expect(main().querySelector('h1')?.textContent, hash).toBe('That page is not here');
       const back = main().querySelector<HTMLAnchorElement>('a')!;

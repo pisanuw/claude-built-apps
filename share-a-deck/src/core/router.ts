@@ -96,10 +96,11 @@ export function routeHash(r: Route): string {
  * classroom screen, the imposter game and the print sheet; milestone 4 "Make a deck" (`#/make`), the editor of the
  * unsaved deck (`#/edit/new`) and the draft's routes in every build; milestone 5a "My decks" (`#/mine`), a saved deck
  * (`#/mine/<id>` and its modes), its editor (`#/edit/<id>`) and "My data" (`#/data`); milestone 5b the shared deck
- * (`#/d/<code>` and its modes) and the admin page (`#/admin`). The privacy page is milestone 6's.
+ * (`#/d/<code>` and its modes) and the admin page (`#/admin`); milestone 6 the privacy page (`#/privacy`). Every route
+ * of section 4 is built.
  */
 export const BUILT: { names: readonly Route['name'][]; kinds: readonly DeckKind[]; modes: readonly DeckMode[] } = {
-  names: ['home', 'deck', 'mode', 'make', 'edit', 'mine', 'data', 'admin', 'notFound'],
+  names: ['home', 'deck', 'mode', 'make', 'edit', 'mine', 'data', 'admin', 'privacy', 'notFound'],
   kinds: ['starter', 'draft', 'mine', 'd'],
   modes: ['phone', 'screen', 'imposter', 'print'],
 };

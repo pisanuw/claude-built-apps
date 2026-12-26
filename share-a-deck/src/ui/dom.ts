@@ -49,6 +49,8 @@ export interface Screen {
   node: HTMLElement;
   mounted?(): void;
   dispose(): void;
+  /** True while the screen holds something a person is writing that a change of screen would lose (R5b.F1-1). */
+  busy?(): boolean;
 }
 
 /**

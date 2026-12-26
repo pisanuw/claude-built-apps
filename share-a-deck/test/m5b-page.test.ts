@@ -22,6 +22,7 @@ import { REPORTER_KEY } from '../src/lib/reporter';
 import { FIXTURE_HIDDEN, FIXTURE_OWNER, FIXTURE_SHARED, InMemoryAdmin, InMemoryPublicDecks, seedFixtures, type AdminApi, type PublicDecks } from '../src/lib/sharing';
 import type { AppEvent, EventProps } from '../src/lib/analytics';
 import { mountApp, type App, type AppDeps, type Person } from '../src/ui/app';
+import { sharedScreen } from '../src/ui/shared';
 
 const HTML = fs.readFileSync('index.html', 'utf8');
 const BODY = HTML.slice(HTML.indexOf('<body>') + 6, HTML.indexOf('<script type="module"'));
@@ -109,6 +110,19 @@ const press = (name: string) => {
   if (!b) throw new Error(`no button "${name}" in: ${text()}`);
   b.click();
 };
+/** Presses a Share button and confirms the share question when it is on show (AC-87: Share asks first). */
+const pressShare = async (name = 'Share') => {
+  press(name);
+  await flush();
+  await shareYes();
+};
+/** Confirms the share question if it is on show. */
+async function shareYes() {
+  const d = main().querySelector<HTMLElement>('[role="dialog"]');
+  if (d?.querySelector('h2')?.textContent !== 'Share this deck?') return;
+  [...d.querySelectorAll('button')].find((x) => x.textContent === 'Share deck')!.click();
+  await flush();
+}
 const visit = (hash: string) => {
   history.replaceState(null, '', hash);
   window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -400,6 +414,37 @@ describe('AC-66 report this deck', () => {
     expect(text()).toContain('This deck is already under review.');
   });
 
+  it('AC-87: the report is a labelled dialog; the focus goes into it, back to "Report this deck" on Escape or Cancel; what was typed is kept', async () => {
+    const d = sharedDeck(A);
+    start();
+    await openForm(d.shareCode!);
+    const opener = buttonNamed('Report this deck')!;
+    for (const how of ['escape', 'cancel'] as const) {
+      const dlg = main().querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dlg.getAttribute('aria-modal')).toBe('true');
+      expect(document.getElementById(dlg.getAttribute('aria-labelledby')!)!.textContent).toBe('Report this deck');
+      expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(document.activeElement).toBe(dlg.querySelector('input[type="radio"]'));
+      expect(dlg.querySelector('.report-form textarea')).not.toBeNull();
+      choose('Personal information');
+      dlg.querySelector('textarea')!.value = 'A child’s name';
+      if (how === 'escape') dlg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      else press('Cancel');
+      await flush();
+      expect(main().querySelector('[role="dialog"]')).toBeNull();
+      expect(document.activeElement).toBe(opener);
+      expect(world.reports).toHaveLength(0);
+      press('Report this deck');
+      expect(main().querySelector<HTMLInputElement>('input[value="personal_info"]')!.checked).toBe(true);
+      expect(main().querySelector('textarea')!.value).toBe('A child’s name');
+    }
+    // The nearest case: Send report sends it, and the focus comes back to the button.
+    press('Send report');
+    await flush();
+    expect(world.reports).toHaveLength(1);
+    expect(document.activeElement).toBe(opener);
+  });
+
   it('keeps the id in page memory when the storage is blocked, and says so when the report cannot be sent', async () => {
     const d = sharedDeck(A);
     const links = new InMemoryPublicDecks(world);
@@ -416,6 +461,9 @@ describe('AC-66 report this deck', () => {
     await flush();
     expect(text()).toContain('We could not send the report. Check your connection and try again.');
     fail = false;
+    // AC-87: opened again, the dialog still holds the reason chosen.
+    press('Report this deck');
+    expect(main().querySelector<HTMLInputElement>('input[value="spam"]')!.checked).toBe(true);
     press('Send report');
     await flush();
     expect(text()).toContain('Thank you. The deck will be checked.');
@@ -440,8 +488,7 @@ describe('AC-67 hidden, unknown and removed decks, and the fixtures', () => {
     const made = await world.repository(FIXTURE_OWNER).create({ title: 'Short-lived', topic: '', cards: words(6), source: 'typed' });
     visit('#/mine');
     await flush();
-    press('Share: Short-lived');
-    await flush();
+    await pressShare('Share: Short-lived');
     const code = (main().querySelector<HTMLInputElement>('.share-link')!.value).slice(-12);
     press('Delete deck: Short-lived');
     await flush();
@@ -961,8 +1008,7 @@ describe('AC-63 the Share step says what anyone with the link will see', () => {
     expect(line().textContent).toBe(what);
     expect(line().hidden).toBe(false);
     expect(buttonNamed('Share')!.getAttribute('aria-describedby')).toContain(line().id);
-    press('Share');
-    await flush();
+    await pressShare('Share');
     expect(line().hidden).toBe(true);
     press('Stop sharing');
     await flush();
@@ -1395,7 +1441,7 @@ describe('round 1 fixes (review-m5b-r1.md)', () => {
     expect(sent).toHaveLength(2);
     press('Report this deck');
     await flush();
-    expect(main().querySelector<HTMLElement>('.report-form')!.hidden).toBe(true);
+    expect(main().querySelector('.report-form')).toBeNull();
     expect(text()).toContain('You already reported this deck.');
     expect(sent).toHaveLength(2);
   });
@@ -1567,6 +1613,372 @@ describe('fix after round 2 (review-m5b-r2.md)', () => {
   });
 });
 
+describe('findings carried to milestone 6 (R5b.2-2, R5b.2-3, R5b.F1-1, R5b.F1-2)', () => {
+  const ownDeck = () => session.set(DRAFT_KEY, JSON.stringify({ title: 'My own deck', topic: '', cards: words(6), source: 'pasted' }));
+  /** A person whose session drops and comes back (another tab, a failed refresh): no "Sign out" press. */
+  const dropSession = () => personCb!(null);
+  const writeReport = (note: string) => {
+    press('Report this deck');
+    main().querySelector<HTMLInputElement>('input[type="radio"]')!.checked = true;
+    main().querySelector('textarea')!.value = note;
+  };
+  const reportKept = (note: string) => {
+    expect(main().querySelector<HTMLElement>('.report-form')!.hidden).toBe(false);
+    expect(main().querySelector('textarea')!.value).toBe(note);
+  };
+
+  it('R5b.2-2: an adult question left open by leaving the page does not make a later shared page draw again at a change of person', async () => {
+    const first = sharedDeck(ADMIN, { title: 'Kimplanet' });
+    const second = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(A, false);
+    start();
+    signIn(A);
+    visit(`#/d/${first.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(dialog()!.textContent).toContain('Accounts are for adults. Are you 18 or older?');
+    // The site's name instead of an answer: the question never settles.
+    visit('#/');
+    await flush();
+    visit(`#/d/${second.shareCode}`);
+    await flush();
+    writeReport('Half a note');
+    const reads = callsOf('shared_deck');
+    pressSignOut();
+    await flush();
+    reportKept('Half a note');
+    expect(callsOf('shared_deck')).toBe(reads);
+  });
+
+  it('R5b.2-2, the nearest case: a copy under way on this page still draws it again at a change of person', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Kimplanet' });
+    world.addPerson(A, false);
+    start();
+    signIn(A);
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(dialog()).not.toBeNull();
+    const reads = callsOf('shared_deck');
+    pressSignOut();
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(callsOf('shared_deck')).toBe(reads + 1);
+  });
+
+  it('R5b.2-3: A’s copy refusal goes when A signs out and B signs in; it stays while A stays; a dropped session clears it too', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(A, true);
+    world.addPerson(B, true);
+    for (let i = 0; i < 50; i++) await world.repository(A).create({ title: `D${i}`, topic: '', cards: words(5), source: 'typed' });
+    start();
+    signIn(A);
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(text()).toContain('50 saved decks');
+    // The nearest case: A stays, the sentence stays.
+    run(10_000);
+    await flush();
+    expect(text()).toContain('50 saved decks');
+    pressSignOut();
+    await flush();
+    signIn(B);
+    await flush();
+    expect(text()).not.toContain('50 saved decks');
+    expect(main().querySelector('.copy-status')!.textContent).toBe('');
+    // Another form: the refusal again, then a session that drops without "Sign out".
+    signIn(A);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(text()).toContain('50 saved decks');
+    dropSession();
+    await flush();
+    expect(text()).not.toContain('50 saved decks');
+    expect(callsOf('shared_deck')).toBe(1);
+  });
+
+  it('R5b.F1-1 (F1e): a Save waiting while an emailed code is typed on a shared page with a report half written keeps the note; the Save waits for the editor', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    writeReport('Half a note');
+    signIn(B);
+    await flush();
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+    reportKept('Half a note');
+    expect(decksOf(B)).toHaveLength(0);
+    expect(session.get(PENDING_KEY)).toBe('save');
+    // The editor, opened later, completes the Save (AC-61).
+    visit('#/edit/new');
+    await flush();
+    expect(decksOf(B).map((x) => x.title)).toEqual(['My own deck']);
+  });
+
+  it('R5b.F1-1 (F1f): a session that drops and comes back on a shared page with a report open keeps the note', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather', cards: words(8, 'Cow') });
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    // Signed in during the shared deck's round: the Save keeps waiting (R5b.2-4).
+    visit(`#/d/${d.shareCode}/phone`);
+    await flush();
+    signIn(B);
+    await flush();
+    expect(session.get(PENDING_KEY)).toBe('save');
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    writeReport('Half a note');
+    const reads = callsOf('shared_deck');
+    dropSession();
+    await flush();
+    signIn(B);
+    await flush();
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+    reportKept('Half a note');
+    expect(callsOf('shared_deck')).toBe(reads);
+  });
+
+  it('R5b.F1-1, the nearest case and another form: with the form closed the page still goes to the editor; open with nothing typed it stays', async () => {
+    for (const open of [false, true]) {
+      app?.dispose();
+      session.clear();
+      world = new MemoryWorld();
+      const d = sharedDeck(ADMIN, { title: 'Weather' });
+      world.addPerson(B, true);
+      ownDeck();
+      start();
+      visit('#/edit/new');
+      await flush();
+      press('Save');
+      await flush();
+      visit(`#/d/${d.shareCode}`);
+      await flush();
+      if (open) press('Report this deck');
+      signIn(B);
+      await flush();
+      if (open) {
+        expect(location.hash).toBe(`#/d/${d.shareCode}`);
+        expect(main().querySelector<HTMLElement>('.report-form')!.hidden).toBe(false);
+      } else {
+        expect(location.hash).toMatch(/^#\/edit\/[0-9a-f-]{36}$/);
+        expect(decksOf(B).map((x) => x.title)).toEqual(['My own deck']);
+      }
+    }
+  });
+
+  it('R5b.F1-2 (X3): a starter round goes on at a sign-in with a Save waiting', async () => {
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    visit('#/starter/animals/phone');
+    await flush();
+    press('Start round');
+    await flush();
+    run(3_000);
+    const word = main().querySelector('.word')?.textContent;
+    expect(word).toBeTruthy();
+    signIn(B);
+    await flush();
+    expect(location.hash).toBe('#/starter/animals/phone');
+    expect(main().querySelector('.word')?.textContent).toBe(word);
+    expect(session.get(PENDING_KEY)).toBe('save');
+  });
+
+  it('R5b.F1-2 (X7): a person with a Save waiting whose session drops on a shared page (form closed) keeps the page, with no second read', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather', cards: words(8, 'Cow') });
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    visit(`#/d/${d.shareCode}/phone`);
+    await flush();
+    signIn(B);
+    await flush();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Report this deck');
+    press('Cancel');
+    // R6.1-4 (a): the Cancel settles before the session drops, so the page is not busy and only `!!person` keeps it.
+    await flush();
+    expect(main().querySelector('.report-form')).toBeNull();
+    const reads = callsOf('shared_deck');
+    const node = main().querySelector('.shared-page');
+    dropSession();
+    await flush();
+    expect(callsOf('shared_deck')).toBe(reads);
+    expect(main().querySelector('.shared-page')).toBe(node);
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+  });
+});
+
+describe('review of milestone 6 (R6.1-2, R6.1-4)', () => {
+  const ownDeck = () => session.set(DRAFT_KEY, JSON.stringify({ title: 'My own deck', topic: '', cards: words(6), source: 'pasted' }));
+  const writeReport = (note: string) => {
+    press('Report this deck');
+    main().querySelector<HTMLInputElement>('input[type="radio"]')!.checked = true;
+    main().querySelector('textarea')!.value = note;
+  };
+  /** A Save asked for signed out, then the shared deck's page. */
+  async function saveWaitingOn(code: string) {
+    visit('#/edit/new');
+    await flush();
+    press('Save');
+    await flush();
+    visit(`#/d/${code}`);
+    await flush();
+  }
+
+  it('R6.1-2: a report that could not be sent keeps its note; a sign-in with a Save waiting keeps the page', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    ownDeck();
+    const links = new InMemoryPublicDecks(world);
+    start({ publicDecks: { shared: (c) => links.shared(c), countPlay: (c) => links.countPlay(c), report: () => Promise.reject(new Error('offline')) } });
+    await saveWaitingOn(d.shareCode!);
+    writeReport('The third card names a real pupil');
+    press('Send report');
+    await flush();
+    expect(text()).toContain('We could not send the report. Check your connection and try again.');
+    signIn(B);
+    await flush();
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+    expect(session.get(PENDING_KEY)).toBe('save');
+    press('Report this deck');
+    expect(main().querySelector('textarea')!.value).toBe('The third card names a real pupil');
+  });
+
+  it('R6.1-2, the nearest cases: a note written and cancelled keeps the page; a report sent does not hold it', async () => {
+    for (const sent of [false, true]) {
+      app?.dispose();
+      session.clear();
+      world = new MemoryWorld();
+      const d = sharedDeck(ADMIN, { title: 'Weather' });
+      world.addPerson(B, true);
+      ownDeck();
+      start();
+      await saveWaitingOn(d.shareCode!);
+      writeReport('A note');
+      press(sent ? 'Send report' : 'Cancel');
+      await flush();
+      if (sent) expect(text()).toContain('Thank you.');
+      signIn(B);
+      await flush();
+      if (sent) expect(location.hash).toMatch(/^#\/edit\/[0-9a-f-]{36}$/);
+      else expect(location.hash).toBe(`#/d/${d.shareCode}`);
+    }
+  });
+
+  it('R6.1-4 (Q8): a second press of "Report this deck" while its dialog is open opens no second dialog', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    start();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Report this deck');
+    main().querySelector<HTMLButtonElement>('.report-button')!.click();
+    await flush();
+    expect(main().querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(main().querySelectorAll('.report-form')).toHaveLength(1);
+  });
+
+  it('R6.1-4 (Q6): leaving a shared page removes its listener for a change of person', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    const added: (() => void)[] = [];
+    const removed: (() => void)[] = [];
+    const view = await new InMemoryPublicDecks(world).shared(d.shareCode!);
+    if (view.status !== 'ok') throw new Error('no deck');
+    const s = sharedScreen(view, {
+      code: d.shareCode!,
+      go: () => undefined,
+      copy: () => new Promise(() => undefined),
+      report: () => new Promise(() => undefined),
+      reported: new Set(),
+      onPersonChange: (fn) => {
+        added.push(fn);
+        return () => void removed.push(fn);
+      },
+    });
+    expect(added).toHaveLength(1);
+    expect(removed).toHaveLength(0);
+    s.dispose();
+    expect(removed).toEqual(added);
+  });
+
+  it('R6.1-4 (Q9): an older copy that ends late leaves the newer copy under way, so a change of person draws its page again', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    const answers: ((v: unknown) => void)[] = [];
+    const fails: ((e: unknown) => void)[] = [];
+    start({
+      decksFor: (p) =>
+        ({
+          ...world.repository(p.id),
+          adultConfirmed: async () => true,
+          copyShared: () =>
+            new Promise((ok, no) => {
+              answers.push(ok);
+              fails.push(no);
+            }),
+        }) as never,
+    });
+    signIn(B);
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    visit('#/');
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    press('Make my own copy');
+    await flush();
+    expect(fails).toHaveLength(2);
+    fails[0](new Error('offline'));
+    await flush();
+    const node = main().querySelector('.shared-page');
+    expect(text()).toContain('Making your copy...');
+    personCb!(null);
+    await flush();
+    expect(main().querySelector('.shared-page')).not.toBe(node);
+    expect(text()).not.toContain('Making your copy...');
+  });
+
+  it('R6.1-4 (Q1): leaving a round mid-play takes the round’s class off the page', async () => {
+    start();
+    visit('#/starter/animals/phone');
+    await flush();
+    press('Start round');
+    await flush();
+    expect(document.documentElement.classList.contains('sad-round')).toBe(true);
+    run(3_000);
+    expect(document.documentElement.classList.contains('sad-round')).toBe(true);
+    visit('#/starter/animals');
+    await flush();
+    expect(document.documentElement.classList.contains('sad-round')).toBe(false);
+  });
+});
+
 describe('AC-74 text from other people is text, never markup', () => {
   const XSS = '<img src=x onerror="window.__pwned=1">';
 
@@ -1648,8 +2060,7 @@ describe('AC-75 the events', () => {
     visit('#/edit/new');
     press('Save');
     await flush();
-    press('Share');
-    await flush();
+    await pressShare('Share');
     const code = decksOf(A)[0].shareCode!;
     visit(`#/d/${code}`);
     await flush();

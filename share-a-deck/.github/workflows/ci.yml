@@ -1,0 +1,30 @@
+# CI for the standalone mirror of this app in the pisan-labs org.
+# GitHub ignores this file inside the monorepo (only the root .github runs
+# there); it becomes active when the mirror workflow puts this folder at the
+# root of pisan-labs/<app>. Adapted from term-puzzle-season's, with this app's
+# scripts. The tests that read the monorepo's own files (platform/, the deploy
+# scripts, the root CI workflow and CLAUDE.md) check pinned copies here and
+# skip the rest; the race test of the database needs a Postgres in SAD_PG_URL
+# and skips without it. The Playwright steps run in the monorepo's CI, where
+# the deploy's footer and analytics scripts are at hand.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run coverage
+      - run: npm run build

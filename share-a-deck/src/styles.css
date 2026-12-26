@@ -29,6 +29,16 @@
   /* The print sheet is black on white in every theme (AC-43); these two are not redefined for dark. */
   --print-ink: #000000;
   --print-paper: #ffffff;
+  /* AC-80: the sign-in buttons' colours, Google's light values here and its dark values in the dark blocks. */
+  --signin-bg: #FFFFFF;
+  --signin-hover: #F8F9FA;
+  --signin-stroke: #747775;
+  --signin-text: #1F1F1F;
+  --signin-glyph: #64748B;
+  --signin-focus: #0B57D0;
+  --signin-hint: #444746;
+  --signin-error: #B3261E;
+  --signin-link: #0B57D0;
 }
 @media screen {
   :root[data-theme="dark"] {
@@ -54,6 +64,15 @@
     --card-midnight: #0b0e22;
     --on-card-midnight: #f4f1ff;
     --focus: #b4adff;
+    --signin-bg: #131314;
+    --signin-hover: #1F1F21;
+    --signin-stroke: #8E918F;
+    --signin-text: #E3E3E3;
+    --signin-glyph: #C4C7C5;
+    --signin-focus: #A8C7FA;
+    --signin-hint: #C4C7C5;
+    --signin-error: #F2B8B5;
+    --signin-link: #A8C7FA;
   }
 }
 @media screen and (prefers-color-scheme: dark) {
@@ -80,6 +99,15 @@
     --card-midnight: #0b0e22;
     --on-card-midnight: #f4f1ff;
     --focus: #b4adff;
+    --signin-bg: #131314;
+    --signin-hover: #1F1F21;
+    --signin-stroke: #8E918F;
+    --signin-text: #E3E3E3;
+    --signin-glyph: #C4C7C5;
+    --signin-focus: #A8C7FA;
+    --signin-hint: #C4C7C5;
+    --signin-error: #F2B8B5;
+    --signin-link: #A8C7FA;
   }
 }
 @media print {
@@ -488,7 +516,7 @@ html.sad-print-route main { max-width: 64rem; }
 
 /* ---- Milestone 4 ---- */
 .home-actions { margin: 0.75rem 0 0.25rem; }
-.small { font-size: 0.95rem; }
+.small { font-size: 1rem; }
 main textarea, main input[type="password"] {
   font: inherit;
   width: 100%;
@@ -546,7 +574,8 @@ main button[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
 @media (min-width: 640px) { .dialog { inset: 20vh 1rem auto 1rem; } }
 .dialog h2 { margin-top: 0; font-size: 1.15rem; }
 .dialog input[type='text'] { width: 100%; box-sizing: border-box; font-size: 1rem; min-height: 44px; }
-.check-row { display: flex; align-items: center; gap: 0.5rem; }
+.check-row { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+.check-row label { flex: 1 1 auto; }
 .check-row input { width: 24px; height: 24px; }
 .saved-decks { list-style: none; padding: 0; display: grid; gap: 1rem; }
 .saved-deck { padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow-wrap: anywhere; }
@@ -582,3 +611,78 @@ main button.link-button { min-height: 44px; margin-left: 0.5rem; }
 .badge { font-weight: 600; }
 .admin-terms .field input, .admin-terms .field select { flex: 0 1 16rem; }
 .table-wrap:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* ---- Milestone 6 ---- */
+/* AC-76: a link that stands alone on its line (not a link inside a sentence) is a 44 px target, as buttons are. */
+.link-row a, .draft-note > a { display: inline-flex; align-items: center; min-height: 44px; }
+/* AC-76: below 640 px the two sign-in buttons are round icons of 44 x 44 px (the template draws them at 40). */
+@media (max-width: 639.98px) {
+  .top-bar .hw-signin-button { height: 44px; border-radius: 22px; }
+  .top-bar .hw-signin-icon { width: 44px; padding: 0 11px; }
+}
+
+/*
+ * AC-90 (CR-3): a phone turned to landscape (a window no taller than 500 px) draws the round's countdown, play screen
+ * and pause alone: no top bar and no footer while they are on show (as the classroom screen does, D-62), the card on
+ * the left at the window's full height, and the heading, the time and score, Correct, Pass and "Turn off tilt" in a
+ * column on the right. A portrait window is unchanged.
+ */
+@media (orientation: landscape) and (max-height: 500px) {
+  html.sad-round .top-bar,
+  html.sad-round body > :not(#app) { display: none !important; }
+  html.sad-round #app { min-height: 0; }
+  html.sad-round main { max-width: none; padding: 0.5rem 1rem; }
+  html.sad-round .round { gap: 0; }
+  html.sad-round .round[data-phase="countdown"] .round-body,
+  html.sad-round .round[data-phase="playing"] .round-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(9.5rem, 34%);
+    grid-template-rows: repeat(4, auto) minmax(0, 1fr);
+    grid-auto-flow: row dense;
+    column-gap: 0.75rem;
+    row-gap: 0.4rem;
+    height: calc(100vh - 1rem);
+    height: calc(100dvh - 1rem);
+    box-sizing: border-box;
+  }
+  html.sad-round .round-body > * { grid-column: 2; margin: 0; min-width: 0; }
+  html.sad-round .round-body > .word-card { grid-column: 1; grid-row: 1 / -1; min-height: 0; padding: 0.5rem; }
+  html.sad-round .round-title { font-size: 1.05rem; line-height: 1.2; }
+  html.sad-round .team-turn { font-size: 1rem; }
+  html.sad-round .round-status { flex-direction: column; gap: 0.1rem; font-size: 1.05rem; }
+  html.sad-round .answer-buttons { grid-template-columns: 1fr; gap: 0.4rem; }
+  html.sad-round main .answer-buttons button { min-height: 44px; height: auto; font-size: 1.15rem; padding: 0.25rem 0.5rem; }
+  html.sad-round main .tilt-slot button { min-height: 44px; width: 100%; padding: 0.25rem 0.5rem; }
+  html.sad-round .countdown { font-size: min(6rem, 45vh); line-height: 1; }
+  html.sad-round .word.size-large { --word-size: min(3rem, 15vh); }
+  html.sad-round .word.size-huge { --word-size: min(4.5rem, 20vh); }
+  html.sad-round .word-card.fb-full .feedback { font-size: min(3rem, 14vh); }
+  html.sad-round .paused { margin: 0.25rem 0; }
+  html.sad-round .round[data-phase="paused"] .actions { margin: 0.5rem 0; }
+}
+
+/*
+ * AC-80: the sign-in buttons and panel take Google's values from the tokens: light (the template's own values) on a
+ * light page, dark (fill #131314, 1px stroke #8E918F, text #E3E3E3; the multicolour G is the same asset) on a dark one.
+ */
+.hw-signin-button { background: var(--signin-bg); border-color: var(--signin-stroke); color: var(--signin-text); }
+.hw-signin-button:hover { background: var(--signin-hover); }
+.hw-signin-button:focus-visible { outline-color: var(--signin-focus); }
+.hw-signin-glyph { color: var(--signin-glyph); }
+.hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--border); }
+.hw-signin-panel input { background: var(--signin-bg); color: var(--signin-text); border-color: var(--signin-stroke); }
+.hw-signin-hint { color: var(--signin-hint); }
+.hw-signin-error { color: var(--signin-error); }
+.hw-signin-text { color: var(--signin-link); }
+/* AC-76: the sign-in panel's boxes are 44 px targets too (the template draws them at 40). */
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { height: 44px; border-radius: 22px; }
+/* AC-76: the panel's own buttons ("Email me a sign-in code", ...) are the app's, at 16 px and 44 px; only the bar's two
+   sign-in buttons keep Google's 14 px label. */
+.hw-signin-panel .hw-signin-button { font-size: 16px; line-height: 20px; height: 44px; border-radius: 22px; }
+/* AC-77: every control the keyboard reaches shows the same focus ring as the buttons (a link's default ring is 1 px). */
+main a:focus-visible, main input:focus-visible, main select:focus-visible, main textarea:focus-visible, main [tabindex="0"]:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+/* AC-76: a deck's title on My decks is a link to its page, a 44 px target. */
+.saved-deck h2 a { display: inline-flex; align-items: center; min-height: 44px; }
+/* AC-76: "Delete my account" (the sign-in panel's control, shown on My data) has 44 px targets too. */
+.hw-account-delete summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+.hw-account-delete input { font: inherit; min-height: 44px; box-sizing: border-box; padding: 0.25rem 0.5rem; border: 1px solid var(--field-border); border-radius: 0.5rem; background: var(--surface); color: var(--text); max-width: 100%; }

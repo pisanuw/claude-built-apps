@@ -1,4 +1,4 @@
-# 79 apps built by Claude
+# 80 apps built by Claude
 
 Free tools for small businesses, teachers, students and the curious. Every
 one is live: click a name below and it opens in your browser. Most need no
@@ -176,6 +176,7 @@ addresses for now.
 | [Emoji Lingua](https://emoji-lingua.hintwise.org/) ([code](./emoji-lingua)) | English to emoji and back. |
 | [Mult Streak](https://mult-streak.hintwise.org/) ([code](./mult-streak)) | Ten multiplications in a row wins a 24-hour crown. |
 | [Brick by Constraint](https://brick-by-constraint.hintwise.org/) ([code](./brick-by-constraint)) | Turn a shape made of cubes (a MagicaVoxel file, a picture or a drawing) into standard bricks you can buy, checked stud by stud for bricks that float or hang, with numbered build steps, a parts list, an LDraw file and a link to share. |
+| [Share-a-Deck](https://share-a-deck.hintwise.org/) ([code](./share-a-deck)) | Kid-safe guessing-game decks: type a topic or paste a word list, then play on a phone (hold it to your forehead), on the classroom projector, as the imposter word game or on printed cards, and share the deck with one link that a whole class plays without signing in. |
 | [Tetromino Arcade](https://tetromino-arcade.hintwise.org/) ([code](./tetromino-arcade)) | A falling-block puzzle game with modern rules, seven modes, a computer opponent, replays and a daily challenge. |
 | [MyChessMaster](https://mychessmaster.net/) | A chess coach for tournament players: Stockfish finds where each game went wrong and the mistakes become prep sheets. |
 | [Photo to PGN](https://photo2pgn.hintwise.org/) | Photograph a handwritten chess scoresheet and get a PGN file, every move checked, doubtful ones flagged for you to fix on a board. |

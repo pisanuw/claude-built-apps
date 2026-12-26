@@ -1582,3 +1582,43 @@ the question. Not affiliated with or endorsed by Anthropic. Claude is a
 trademark of Anthropic, PBC.
 Live: [letmeclaudethat.hintwise.org](https://letmeclaudethat.hintwise.org/).
 Code: [pisan-labs/let-me-claude-that-for-you](https://github.com/pisan-labs/let-me-claude-that-for-you).
+
+### [`share-a-deck/`](./share-a-deck)
+
+Share-a-Deck: kid-safe guessing-game decks on any topic, for K-12 and language
+teachers, parents and hosts of game nights. A teacher types a topic (with the
+cards' language, the players' age and the kind of card) or pastes a word list,
+two columns from a spreadsheet giving each card a clue, and gets a deck in an
+editor with Undo, where every card, clue, title and note goes through a
+kid-safe check written twice: once in the browser and once as a SQL function
+that the database runs at sharing and at every write of a shared deck, both
+generated from one word list (English and the most common Spanish and French
+terms, with whole-phrase exceptions such as "chink in the armour") and held to
+the same answers on 383 fixtures in four fields. Decks from a topic come from
+the smallest Claude model through the HintWise LLM gateway, behind its daily
+and weekly caps, for signed-in adults, or straight from the browser with the
+person's own key; typed, pasted and starter decks need no model. A deck plays
+four ways: a round on one phone held to the forehead (buttons, or tilt read
+from `deviceorientation` with the word turned upright whatever the rotation
+lock says, a pause when the page is hidden, sound from an oscillator, the wake
+lock, 1 to 6 teams), a classroom screen driven by a presentation remote's keys,
+the imposter word game passed round one phone (a seeded, fair deal; the word in
+no text, attribute or live region before "Show my word"), and a print sheet of
+twelve cards a page fitted to A4 or Letter. A signed-in adult saves decks and
+shares one link; anyone plays it without signing in, through `security
+definer` functions called with the anon key on a client that carries no
+person, and can make their own copy or report it (three reports from distinct
+browsers hide it until an admin looks). The whole schema, with row level
+security and a trigger that tells the owner's writes from the functions', is
+one migration tested in PGlite inside vitest, with a race test on real
+Postgres. HintWise admins have a panel for people, reports, hidden decks and
+blocked terms that the database checks from then on. The modes and the admin
+page are chunks of their own, the page carries a full content security policy
+built from the files it allows, and it is checked with axe in both themes, by
+keyboard alone, at 375 and 320 px, on a phone turned to landscape and with
+Lighthouse's mobile preset. The honest limitation: the kid-safe check is a word
+list and a model's care, not a promise that every deck is fit for children;
+text in other scripts is not checked by the list, and a shared deck relies on
+reports and the admins after that.
+Live: [share-a-deck.hintwise.org](https://share-a-deck.hintwise.org).
+See its [README](./share-a-deck/README.md).

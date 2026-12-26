@@ -5,40 +5,55 @@
 Kid-safe guessing-game decks for a classroom, a family or a party. Pick a deck, hold the phone up so the others can
 see the word, and guess it from their clues before the time runs out. Free, and nobody needs to sign in to play.
 
+![A round of Share-a-Deck on a phone: the deck maker, a round, the classroom screen and the printed sheet](docs/screens/demo.gif)
+
 ## What it is
 
 - Ten starter decks: animals, food, around the house, jobs, sports and games, weather and nature, school, things
   that go, space, and actions to act out.
-- A round on one phone: a 3-2-1 countdown, a 60-second timer, and big **Correct** and **Pass** buttons. The round
-  pauses when the phone switches to another app, and the results list the words you got and the ones you passed.
-- Tilt the phone down for Correct and up for Pass, or keep to the buttons; set the time, the passes, the text size,
-  the card colours and the sounds, and play in 1 to 6 teams that take turns and keep score.
-- The classroom screen: one big word on the projector, a timer bar, the teams' scores, and buttons with keys written
-  on them, so a presentation clicker works too (Page Down for Correct, Page Up to go back).
-- The imposter word game on one phone: everyone but the imposters gets the same secret word; pass the phone round,
-  talk, vote, and reveal.
-- Printed cards: twelve to a page on Letter or A4, with dotted cut lines, or the words as a numbered list.
-- Make your own deck: paste or type a word list (one word a line, or words separated by commas; two or more rows of
-  two columns copied from a spreadsheet give each card its clue), or type a topic and let the deck maker write the
-  cards. Then change, add or remove cards, with **Undo**. A card the kid-safe check does not pass is marked and left
-  out of play and of saving. Making a deck from a topic needs your own Anthropic key, or signing in once HintWise
-  switches on its daily allowance for it.
-- Save your decks: sign in (accounts are for adults; children play without one), confirm once that you are 18 or
-  older, and press **Save**. **My decks** lists them with **Play**, **Edit**, **Duplicate**, **Share** or **Stop
-  sharing**, and **Delete deck**. A deck you started before signing in is saved as soon as you are back.
-- **My data**: download every deck you saved as one file, or delete them all.
-- Share a deck with one link: anyone who opens it plays the deck on a phone, on the classroom screen, as the imposter
-  game or on printed cards, without signing in. **Make my own copy** puts a private copy in your decks to change as
-  you like. **Report this deck** tells HintWise's admins about a deck that is not right for children; after three
-  reports from different browsers (a private window counts as another) the deck is hidden until an admin looks at it.
-- **My decks** shows how often a shared deck was played (counted per round, and approximate).
-- A light and a dark look, with the switch at the top of the page.
+- Your own decks: type a topic and the deck maker writes the cards, or paste a word list you already have. Change,
+  add or remove cards before you play; a card the kid-safe check does not pass is marked and left out.
+- One link for a whole class or family: share a deck, and anyone who opens the link plays it without signing in.
+- Four ways to play every deck: on one phone, on the classroom projector, as the imposter word game, or on printed
+  cards.
+
+## Make a deck and play in five steps
+
+1. Open Share-a-Deck and press **Make a deck**.
+2. Type a topic (for example "farm animals" or "this week's spelling words") and press **Make a deck**, or paste
+   your list: one word a line, words separated by commas, or two columns copied from a spreadsheet (the second
+   column becomes each card's clue). Making a deck from a topic needs you to be signed in (HintWise's daily
+   allowance: 10 decks a day and 30 a week) or your own Anthropic key; a pasted list always works.
+3. Look over the cards, then press **Play** to try a round straight away.
+4. To keep the deck, sign in (accounts are for adults; children play without one), confirm once that you are 18 or
+   older, and press **Save**. **My decks** lists your decks with **Play**, **Edit**, **Duplicate**, **Share** or
+   **Stop sharing**, and **Delete deck**.
+5. Press **Share** and send the link. Whoever opens it can play on a phone, a projector or paper, make their own copy
+   to change, or report a deck that is not right for children.
+
+## Play on a phone, a projector or paper
+
+- **On a phone:** a 3-2-1 countdown, a timer, and big **Correct** and **Pass** buttons. Tilt the phone down for
+  Correct and up for Pass, or keep to the buttons. Set the time, the passes, the text size, the card colours and the
+  sounds, and play in 1 to 6 teams that take turns and keep score. The round pauses when the phone switches to
+  another app, and works with the phone held either way up.
+- **On the classroom screen:** one big word on the projector, a timer bar, the teams' scores, and buttons with their
+  keys written on them, so a presentation clicker works too (Page Down for Correct, Page Up to go back).
+- **The imposter game:** everyone but the imposters gets the same secret word; pass the phone round, talk, vote, and
+  reveal.
+- **On paper:** twelve cards to a page on Letter or A4, with dotted cut lines and the clues if you like, or the
+  words as a numbered list.
+
+![The home page](docs/screens/home.png) ![A round on a phone](docs/screens/phone-round.png)
+
+![The classroom screen](docs/screens/classroom.png) ![A printed sheet of cards](docs/screens/print-sheet.png)
 
 ## What is stored and where
 
-Playing stores nothing about the players. If an adult signs in (with Google or an emailed code), Share-a-Deck keeps
-the dates they first and last used it, in HintWise's database (Supabase, US East), and the date they confirmed they
-are 18 or older. Accounts are for adults.
+Playing stores nothing about the players: the words of a round, the scores and team names stay on the device. Visits
+are counted without cookies. If an adult signs in (with Google or an emailed code), Share-a-Deck keeps the dates
+they first and last used it, in HintWise's database (Supabase, US East), and the date they confirmed they are 18 or
+older. Accounts are for adults.
 
 A deck you paste, type or make stays in this browser tab, and is gone when you close the tab; it is not sent to
 HintWise until you save it. A saved deck (its title, topic note, cards and clues, where it came from, whether it is
@@ -47,15 +62,18 @@ all your decks in **My data**, or delete your account. Once you share a deck, an
 topic note, cards, clues and play count, and nothing about you; **Stop sharing** ends the link. A round played from a
 link adds one to the deck's play count and sets the time of its last play, and records nothing about the player. A
 report keeps its reason, its note and its time with the deck, and a code made from a random number that this browser
-keeps for reports (`share-a-deck.reporter`, until you clear the site's data) and the deck, so one browser reports a
-deck once; it holds no name or address. Report notes are deleted when an admin dismisses the reports or restores the
-deck, and reports go with the deck when it is deleted. HintWise's admins see the email and name of each person who
-signed in, when they first and last used the app, and how many decks they saved and share, whether their sharing is
-blocked, and a reported or hidden deck's cards, reports and owner's email. To make a deck from a topic, the topic and
-the choices beside it go to the model provider, Anthropic: through HintWise’s gateway when you are signed in, which
-records who made a deck, when, and its size in tokens for the daily allowance but not the topic, or straight from
-your browser with your own key. If you save your own key, it stays in this browser only, is sent only to Anthropic,
-and stays after you sign out until you press **Forget my key**.
+keeps for reports (until you clear the site's data) and the deck, so one browser reports a deck once; it holds no
+name or address. Report notes are deleted when an admin dismisses the reports or restores the deck, and reports go
+with the deck when it is deleted. HintWise's admins see the email and name of each person who signed in, when they
+first and last used the app, how many decks they saved and share, whether their sharing is blocked, and a reported or
+hidden deck's cards, reports and owner's email.
+
+To make a deck from a topic, the topic and the choices beside it go to the model provider, Anthropic: through
+HintWise's gateway when you are signed in, which records who made a deck, when, and its size in tokens for the daily
+allowance, and the first and last time it saw you, but not the topic; or straight from your browser with your own
+key. HintWise does not keep the topic, except in the deck's title, which the deck maker fills from it and you can
+change. If you save your own key, it stays in this browser only, is sent only to Anthropic, and stays after you sign
+out until you press **Forget my key**. The app's **Privacy** page says the same in short.
 
 ## Delete your data
 
@@ -66,4 +84,6 @@ choose **Delete my account**: your account and your data in every HintWise app a
 ## One honest limit
 
 The kid-safe check on shared decks is a word list (English and the most common Spanish and French terms) and a
-model's care, not a promise that every deck is perfect. Text in other alphabets is not checked by the list.
+model's care, not a promise that every deck is perfect. Text in other scripts is not checked by the list. A shared
+deck can be reported with **Report this deck**: after reports from three different browsers (a private window counts
+as another) the deck is hidden until an admin looks at it.
