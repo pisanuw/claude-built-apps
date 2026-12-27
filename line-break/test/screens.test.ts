@@ -173,7 +173,7 @@ describe('AC-34 and AC-35: About', () => {
     expect(STORED.processors).toMatch(/Netlify/);
     expect(STORED.processors).toMatch(/Cloudflare/);
     expect(STORED.processors).toMatch(/Supabase \(US East\)/);
-    // milestone 1a keeps no device id (S3-5 d: that sentence comes with AC-15 in 1b)
-    expect(text).not.toMatch(/device id/i);
+    // the device id's sentence came with AC-15 in milestone 1b (S3-5 d); test/reveal.test.ts reads it
+    expect(STORED.device).toMatch(/device id/);
   });
 });

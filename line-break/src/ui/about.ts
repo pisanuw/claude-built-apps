@@ -1,7 +1,8 @@
 /**
  * `#/about` (AC-34, AC-35): how the scoring works, the credits (each level's source and the font with its licence)
- * and what is stored. The personal-data sentences follow SPEC section 5's table for what milestone 1a keeps: visits,
- * counted without cookies, and progress in this browser. HANDOFF.md lists each claim with the code that bears it out.
+ * and what is stored. The personal-data sentences follow SPEC section 5's table: visits, counted without cookies;
+ * progress in this browser; and, from milestone 1b (AC-15), the anonymous first answers and the device id their hash
+ * is made from. HANDOFF.md lists each claim with the code that bears it out.
  */
 import { LEVELS } from '../levels';
 import { h } from './dom';
@@ -17,9 +18,13 @@ export const STORED = {
   visitsKept:
     'The counts are kept in HintWise’s database with no set end date; nothing in the game deletes them, and none of them can be traced back to you. Only HintWise’s administrators see them, as totals.',
   browser:
-    'Your progress stays in this browser: the breaks you place, your move counts, your undo steps and your best setting for each level, kept in its local storage. It is never sent anywhere. It is kept until you clear it: clearing this site’s data in your browser deletes it. Anyone who uses this browser can see it.',
+    'Your progress stays in this browser: the breaks you place, your move counts, your undo steps and your best setting for each level, kept in its local storage. Apart from your first answer to each level (below), it is never sent anywhere. It is kept until you clear it: clearing this site’s data in your browser deletes it. Anyone who uses this browser can see it.',
+  answers:
+    'Your first answer to each level is sent, with no name and no account, so that every player can see where they land: its break positions, its move count, and a code made from this browser’s device id and the level by a one-way hash. The server scores it again and keeps it in HintWise’s database with no end date, within fixed limits on how many are kept; nothing in the game deletes it. Anyone sees them grouped, as each level’s histogram, with no code and no time; whoever administers the database can see each stored row. An answer holds nothing that points to you, so it cannot be picked out to delete.',
+  device:
+    'This browser keeps the device id that code is made from: 32 random characters in its local storage, never sent anywhere. Clearing this site’s data deletes it; your next answer then gets a new code.',
   processors:
-    'Who handles data: Netlify serves the pages, so it receives every visitor’s IP address, as any web host does; Cloudflare runs the address’s DNS; Supabase (US East) holds the visit counts.',
+    'Who handles data: Netlify serves the pages and runs the function that checks answers, so it receives every visitor’s IP address, as any web host does; Cloudflare runs the address’s DNS; Supabase (US East) holds the visit counts and the anonymous answers.',
 } as const;
 
 export function renderAbout(): HTMLElement {
@@ -46,6 +51,8 @@ export function renderAbout(): HTMLElement {
     h('p', {}, STORED.visits),
     h('p', {}, STORED.visitsKept),
     h('p', {}, STORED.browser),
+    h('p', {}, STORED.answers),
+    h('p', {}, STORED.device),
     h('p', {}, STORED.processors),
     h('p', {}, 'There is no sign-in, no cookie notice and no email address to give.'),
     h('p', {}, h('a', { href: '#/', class: 'button' }, 'Back to the levels')),

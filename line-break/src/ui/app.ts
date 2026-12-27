@@ -7,6 +7,8 @@ import { levelById, WORLDS } from '../levels';
 import { markTracked, standingOf, type Progress } from '../core/progress';
 import { track } from '../lib/analytics';
 import { STORAGE_KEY, type Store } from '../lib/store';
+import { httpAnswersApi, type AnswersApi } from '../lib/answers-api';
+import { localDevice, type Device } from '../lib/device';
 import { h } from './dom';
 import { renderHome } from './home';
 import { mountLevel, type LevelScreen } from './level';
@@ -23,11 +25,17 @@ export interface Ctx {
   readonly trackOnce: (event: string, name: 'level_start' | 'level_solved' | 'world_done', props: Record<string, string | number | boolean>) => void;
   /** After a level is solved: world_done when it was the world's last unsolved level. */
   readonly afterSolve: (levelId: string) => void;
+  /** `/api/answers` (AC-15, AC-17). */
+  readonly api: AnswersApi;
+  /** The device id and the player hash made from it (AC-15). */
+  readonly device: Device;
 }
 
-export function makeCtx(store: Store): Ctx {
+export function makeCtx(store: Store, deps: { api?: AnswersApi; device?: Device } = {}): Ctx {
   const loaded = store.load();
   const ctx: Ctx = {
+    api: deps.api ?? httpAnswersApi(),
+    device: deps.device ?? localDevice(),
     progress: () => store.load().progress,
     update: (change) => store.update(change),
     unreadable: loaded.unreadable,

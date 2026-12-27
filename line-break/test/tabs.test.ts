@@ -11,7 +11,7 @@ import { LEVELS, solutionOf, type Level } from '../src/levels';
 import { makeCtx, type Ctx } from '../src/ui/app';
 import { mountLevel, type LevelScreen } from '../src/ui/level';
 import { localStore, STORAGE_KEY } from '../src/lib/store';
-import { all, control, FakeStorage, go, mount, pointer, stubLayout, type Page } from './helpers/page';
+import { all, control, FakeApi, FakeStorage, go, mount, pointer, stubLayout, type Page } from './helpers/page';
 
 const [L1, L2] = LEVELS;
 const OPT1 = solutionOf(L1).optimum.answer; // [5, 9, 15, 21, 26], total 85
@@ -45,7 +45,7 @@ afterEach(() => {
 function newTab(): Tab {
   const main = document.createElement('main');
   document.body.append(main);
-  const tab: Tab = { ctx: makeCtx(localStore(() => storage as unknown as Storage)), main, screen: null };
+  const tab: Tab = { ctx: makeCtx(localStore(() => storage as unknown as Storage), { api: new FakeApi() }), main, screen: null };
   tabs.push(tab);
   return tab;
 }

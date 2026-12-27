@@ -13,12 +13,27 @@ export interface Best {
   readonly total: number;
 }
 
+/**
+ * The first answer set on this device for a level key (AC-15): the one posted to `/api/answers`, kept `pending`
+ * until the server records it (`recorded`) or refuses it for good (`refused`, with 400, 409, `full` or `limit`).
+ * Answers after the first are never posted.
+ */
+export interface FirstAnswer {
+  readonly key: string;
+  readonly answer: readonly number[];
+  readonly moves: number;
+  readonly state: 'pending' | 'recorded' | 'refused';
+  /** Why it was refused: 'bad', 'changed', 'full' or 'limit'. */
+  readonly code?: string;
+}
+
 export interface LevelProgress {
   readonly key: string;
   readonly breaks: readonly number[];
   readonly moves: number;
   readonly history: readonly (readonly number[])[];
   readonly best?: Best;
+  readonly first?: FirstAnswer;
 }
 
 export interface Progress {
@@ -43,7 +58,12 @@ export function parseProgress(text: string | null): { progress: Progress; unread
       if (!p || typeof p.key !== 'string' || !isIntArray(p.breaks) || !Number.isInteger(p.moves) || p.moves < 0) continue;
       const history = Array.isArray(p.history) ? p.history.filter(isIntArray).slice(-HISTORY_LIMIT) : [];
       const best = p.best && typeof p.best.key === 'string' && isIntArray(p.best.answer) && Number.isFinite(p.best.total) ? p.best : undefined;
-      levels[id] = { key: p.key, breaks: p.breaks, moves: p.moves, history, ...(best ? { best } : {}) };
+      const f = p.first;
+      const first =
+        f && typeof f.key === 'string' && isIntArray(f.answer) && Number.isInteger(f.moves) && ['pending', 'recorded', 'refused'].includes(f.state)
+          ? { key: f.key, answer: f.answer, moves: f.moves, state: f.state, ...(typeof f.code === 'string' ? { code: f.code } : {}) }
+          : undefined;
+      levels[id] = { key: p.key, breaks: p.breaks, moves: p.moves, history, ...(best ? { best } : {}), ...(first ? { first } : {}) };
     }
     return { progress: { v: 1, levels, tracked: raw.tracked.filter((t): t is string => typeof t === 'string') }, unreadable: false };
   } catch {
@@ -99,6 +119,7 @@ export function withLevelState(progress: Progress, level: Level, state: { breaks
     moves: state.moves,
     history: state.history.slice(-HISTORY_LIMIT).map((h) => [...h]),
     ...(old?.best ? { best: old.best } : {}),
+    ...(old?.first ? { first: old.first } : {}),
   };
   return { ...progress, levels: { ...progress.levels, [level.id]: entry } };
 }
@@ -117,4 +138,23 @@ export function withSetting(progress: Progress, level: Level, answer: readonly n
 export function markTracked(progress: Progress, event: string): Progress | null {
   if (progress.tracked.includes(event)) return null;
   return { ...progress, tracked: [...progress.tracked, event] };
+}
+
+/** The first answer of the level's current key on this device, if one was set (one under an old key does not count). */
+export function firstOf(level: Level, p: LevelProgress | undefined): FirstAnswer | undefined {
+  return p?.first?.key === level.key ? p.first : undefined;
+}
+
+/**
+ * The progress with a first answer for the level's current key: a new one only when there is none yet (another tab's
+ * first stays first), or the state of the one stored when `update` names the same answer.
+ */
+export function withFirst(progress: Progress, level: Level, first: FirstAnswer): Progress {
+  const old = progress.levels[level.id];
+  const have = firstOf(level, old);
+  if (have && (have.answer.length !== first.answer.length || have.answer.some((x, i) => x !== first.answer[i]) || have.moves !== first.moves)) return progress;
+  if (have && have.state !== 'pending' && first.state === 'pending') return progress;
+  const base: LevelProgress = old ?? { key: level.key, breaks: [...first.answer], moves: first.moves, history: [] };
+  const entry: FirstAnswer = { key: level.key, answer: [...first.answer], moves: first.moves, state: first.state, ...(first.code ? { code: first.code } : {}) };
+  return { ...progress, levels: { ...progress.levels, [level.id]: { ...base, first: entry } } };
 }

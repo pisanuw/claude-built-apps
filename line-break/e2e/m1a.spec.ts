@@ -7,9 +7,14 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { allowedHost } from '../src/core/hosts';
-import { noSidewaysScroll, optimumOf, setOptimum, tapWord, watchErrors } from './helpers';
+import { fakeAnswers, noSidewaysScroll, optimumOf, setOptimum, tapWord, watchErrors } from './helpers';
 
 const isPhone = (name: string) => name === 'phone';
+
+// Every "Set it" posts to /api/answers, which `vite preview` does not serve: a seeded fake answers (milestone 1b).
+test.beforeEach(async ({ context }) => {
+  await fakeAnswers(context);
+});
 const OPT_LAST = optimumOf('w1-01').at(-1)!;
 
 test('AC-1: the first screen shows the name, a sentence and "Play level 1" without scrolling, and nothing to sign', async ({ page }, info) => {
@@ -123,6 +128,8 @@ async function screens(page: Page, touch: boolean): Promise<[string, () => Promi
       await tapWord(page, optimumOf('w1-04').at(-1)! - 2, touch); // one word early: not optimal, lines differ
       await page.getByRole('button', { name: 'Set it' }).click();
       await expect(page.locator('.reveal')).toBeVisible();
+      await expect(page.locator('.score-bars li')).toHaveCount(10); // the histogram, milestone 1b
+      await page.locator('.hist-table summary').click();
     }],
     ['about', async () => { await page.goto('/#/about'); }],
     ['not found', async () => { await page.goto('/#/nowhere'); }],

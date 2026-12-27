@@ -1,6 +1,43 @@
 /** Helpers for the jsdom page tests: mount the app on a fake storage, change the route, find controls by their text. */
 import { makeCtx, mountApp, type App, type Ctx } from '../../src/ui/app';
 import { localStore, STORAGE_KEY } from '../../src/lib/store';
+import type { AnswersApi, ApiResult, FirstAnswerBody, Histogram, PostAnswer } from '../../src/lib/answers-api';
+import { localDevice, type Device } from '../../src/lib/device';
+
+/**
+ * A fake `/api/answers` for the page tests: each call is kept with a promise the test settles (`answer`), or settled
+ * at once by `auto` when set.
+ */
+export class FakeApi implements AnswersApi {
+  posts: FirstAnswerBody[] = [];
+  gets: string[] = [];
+  auto: { post?: ApiResult<PostAnswer>; get?: ApiResult<Histogram> } | null = { post: { kind: 'unavailable' }, get: { kind: 'unavailable' } };
+  private waiting: ((r: ApiResult<never>) => void)[] = [];
+  post(body: FirstAnswerBody): Promise<ApiResult<PostAnswer>> {
+    this.posts.push(body);
+    return this.next(this.auto?.post);
+  }
+  get(key: string): Promise<ApiResult<Histogram>> {
+    this.gets.push(key);
+    return this.next(this.auto?.get);
+  }
+  private next<T>(auto: ApiResult<T> | undefined): Promise<ApiResult<T>> {
+    if (auto) return Promise.resolve(auto);
+    return new Promise((resolve) => this.waiting.push(resolve as (r: ApiResult<never>) => void));
+  }
+  /** Settles the oldest call still waiting. */
+  answer(r: ApiResult<PostAnswer> | ApiResult<Histogram>): void {
+    const next = this.waiting.shift();
+    if (!next) throw new Error('no call is waiting');
+    next(r as ApiResult<never>);
+  }
+  get pending(): number {
+    return this.waiting.length;
+  }
+}
+
+/** Lets the page's promises run (a fake answer settles in a microtask). */
+export const flush = () => new Promise((r) => setTimeout(r, 0));
 
 export class FakeStorage {
   map = new Map<string, string>();
@@ -29,6 +66,7 @@ export interface Page {
   ctx: Ctx;
   main: HTMLElement;
   storage: FakeStorage;
+  api: FakeApi;
 }
 
 /** Changes the route the way the browser does, once (jsdom's own hashchange for location.hash would come later). */
@@ -37,13 +75,13 @@ export function go(hash: string): void {
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
-export function mount(hash = '#/', storage = new FakeStorage()): Page {
+export function mount(hash = '#/', storage = new FakeStorage(), api = new FakeApi(), device?: Device): Page {
   document.body.innerHTML = '<main id="main"></main>';
   history.replaceState(null, '', hash);
   const main = document.getElementById('main') as HTMLElement;
-  const ctx = makeCtx(localStore(() => storage as unknown as Storage));
+  const ctx = makeCtx(localStore(() => storage as unknown as Storage), { api, device: device ?? localDevice(() => storage as unknown as Storage, () => 'd'.repeat(32)) });
   const app = mountApp(main, ctx, window);
-  return { app, ctx, main, storage };
+  return { app, ctx, main, storage, api };
 }
 
 export const all = (sel: string, root: ParentNode = document) => [...root.querySelectorAll<HTMLElement>(sel)];

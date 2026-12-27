@@ -8,7 +8,10 @@
  */
 import { clampMove, clear, moveBreak, newEditor, readiness, rowsOf, toggle, undo, wordInNextRow, type EditorState, type Row } from '../core/editor';
 import { endPosition, linesOf, markOf, MARK_TEXT, score, type Line, type Mark } from '../core/mono';
-import { openState, withLevelState, withSetting } from '../core/progress';
+import { firstOf, openState, withFirst, withLevelState, withSetting, type FirstAnswer } from '../core/progress';
+import { betterThan } from '../core/histogram';
+import type { ApiResult, PostAnswer } from '../lib/answers-api';
+import { renderHistogram, TEXT as HIST, type HistogramView } from './histogram';
 import { nextLevel, solutionOf, WORLDS, type Level } from '../levels';
 import type { Ctx } from './app';
 import { h } from './dom';
@@ -416,6 +419,8 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     const s = score(scoring, ed.breaks);
     if (!s.ok) return;
     ctx.update((p) => withSetting(p, level, ed.breaks, s.total));
+    // The first answer for this key on this device, kept pending until the server records or refuses it (AC-15).
+    ctx.update((p) => withFirst(p, level, { key: level.key, answer: ed.breaks, moves: ed.moves, state: 'pending' }));
     const sol = solutionOf(level);
     const mark = markOf(s.total, sol.optimum.total, sol.greedyTotal);
     ctx.trackOnce(`level_solved:${level.id}`, 'level_solved', { level: level.id, optimal: mark === 'optimal' });
@@ -426,7 +431,58 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     drawReveal(s.lines, s.total, mark);
     draw();
     (reveal.querySelector('h2') as HTMLElement | null)?.focus();
+    void loadHistogram();
   });
+
+  // ---- the first answer and the histogram (AC-15, AC-17, AC-18) ------------------------------------------------
+  const histSlot = h('div', { class: 'hist-slot' });
+  let histToken = 0;
+  let closed = false;
+  const showHist = (token: number, view: HistogramView) => {
+    if (token === histToken && !closed) histSlot.replaceChildren(renderHistogram(view));
+  };
+  const setFirst = (first: FirstAnswer, state: FirstAnswer['state'], code?: string) =>
+    ctx.update((p) => withFirst(p, level, { ...first, state, ...(code ? { code } : {}) }));
+  const currentFirst = () => firstOf(level, ctx.progress().levels[level.id]);
+
+  /** Posts the pending first answer and keeps what the server said: recorded, refused for good, or still pending. */
+  async function sendFirst(first: FirstAnswer): Promise<ApiResult<PostAnswer>> {
+    const r = await ctx.api.post({ key: level.key, answer: first.answer, moves: first.moves, hash: ctx.device.hashFor(level.key) });
+    if (r.kind === 'ok') {
+      if (r.body.recorded) setFirst(first, 'recorded');
+      else if (r.body.code === 'full' || r.body.code === 'limit') setFirst(first, 'refused', r.body.code);
+    } else if (r.kind === 'changed') setFirst(first, 'refused', 'changed');
+    else if (r.kind === 'refused') setFirst(first, 'refused', 'bad');
+    return r;
+  }
+
+  /** The histogram's part of the reveal: a pending first answer is sent (again), otherwise the histogram is read. */
+  async function loadHistogram(): Promise<void> {
+    const token = ++histToken;
+    showHist(token, { kind: 'loading' });
+    const retry = () => void loadHistogram();
+    const first = currentFirst();
+    if (first?.state === 'pending') {
+      const r = await sendFirst(first);
+      if (r.kind === 'ok') {
+        const b = r.body;
+        const note = b.recorded ? null : b.code === 'busy' || b.code === 'full' || b.code === 'limit' ? b.code : null;
+        showHist(token, { kind: 'data', histogram: b, you: b.recorded ? b.score : null, betterThan: b.recorded ? b.betterThan : null, note });
+        return;
+      }
+      if (r.kind === 'changed') return showHist(token, { kind: 'changed' });
+      if (r.kind === 'unavailable') return showHist(token, { kind: 'unavailable', retry });
+      // refused for good (400): the histogram is still worth reading
+    }
+    const g = await ctx.api.get(level.key);
+    if (g.kind === 'ok') {
+      const mine = currentFirst();
+      const s = mine?.state === 'recorded' ? score(scoring, mine.answer) : null;
+      const you = s?.ok ? s.total : null;
+      showHist(token, { kind: 'data', histogram: g.body, you, betterThan: you === null ? null : betterThan(you, g.body.scores), note: null });
+    } else if (g.kind === 'changed') showHist(token, { kind: 'changed' });
+    else showHist(token, { kind: 'unavailable', retry });
+  }
 
   // ---- the reveal (AC-13, AC-14) -------------------------------------------------------------------------------
   function drawReveal(mine: readonly Line[], myTotal: number, mark: Mark) {
@@ -458,6 +514,9 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
       revealed = false;
       draw();
       editor.focus();
+      // A first answer still pending is sent again (AC-15).
+      const first = currentFirst();
+      if (first?.state === 'pending') void sendFirst(first);
     });
     const icon = mark === 'optimal' ? '★' : mark === 'better' ? '▲' : '●';
     const verdict =
@@ -471,6 +530,8 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
       h('p', { class: 'verdict' }, verdict, ' ', h('span', { class: 'greedy' }, `Greedy: ${sol.greedyTotal}`)),
       h('div', { class: 'compare' }, setting('Your setting', mine, bestKeys, myTotal), setting('The best setting', best, mineKeys, sol.optimum.total)),
       differ ? h('p', { class: 'legend' }, h('span', { class: 'diff-mark', 'aria-hidden': 'true' }, '≠'), ' marks the lines where the two settings differ.') : h('p', { class: 'legend' }, 'Your lines are the best lines.'),
+      histSlot,
+      h('p', { class: 'only-first' }, HIST.onlyFirst),
       h('div', { class: 'buttons' }, tryAgain, nextBtn),
     );
   }
@@ -482,6 +543,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     },
     destroy: () => {
       drag = null;
+      closed = true;
     },
   };
 }
