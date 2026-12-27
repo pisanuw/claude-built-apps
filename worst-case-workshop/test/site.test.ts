@@ -118,8 +118,24 @@ describe('AC-17 the footer and the layout are left to the deploy', () => {
     expect(html).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
   });
 
-  it('the build sends no Supabase or sign-in code to the page in milestone 1', () => {
+  it('a build without the Supabase values sends no Supabase or sign-in code to the page', () => {
     const js = walk(dist).filter((f) => f.endsWith('.js')).map(read).join('\n');
     expect(js).not.toMatch(/auth\.hintwise\.org|createClient|\/rest\/v1|\/auth\/v1|GoTrue/);
   });
+
+  it('with the values (milestone 5), the sign-in library is a module of its own, loaded after the page; the first script has none of it', () => {
+    const live = fs.mkdtempSync(path.join(os.tmpdir(), 'wcw-live-'));
+    execFileSync('npx', ['vite', 'build', '--outDir', live, '--emptyOutDir', '--logLevel', 'error'], {
+      env: { ...process.env, VITE_SUPABASE_URL: 'https://auth.hintwise.org', VITE_SUPABASE_ANON_KEY: 'anon-key' },
+      stdio: 'pipe',
+    });
+    const html = read(path.join(live, 'index.html'));
+    const entry = html.match(/<script type="module" crossorigin src="\.?\/assets\/([^"]+\.js)"/)![1];
+    const files = walk(path.join(live, 'assets')).filter((f) => f.endsWith('.js'));
+    const first = read(path.join(live, 'assets', entry));
+    expect(first).not.toMatch(/GoTrue|createClient\(/);
+    expect(first).toMatch(/account-boot-[\w-]+\.js/);
+    const boot = files.find((f) => /account-boot-/.test(f))!;
+    expect(read(boot)).toMatch(/GoTrue/);
+  }, 120_000);
 });

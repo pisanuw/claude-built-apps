@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthApiError, AuthRetryableFetchError, type Session, type User } from '@supabase/supabase-js';
 import asset from '../src/lib/google-g-light.svg?raw';
+import darkAsset from '../src/lib/google-g-dark.svg?raw';
 import { DELETED_MESSAGE, SIGN_IN_AGAIN } from '../src/lib/account';
 import { ensureSignInStyles, SIGN_IN_CSS as css, SIGN_IN_STYLE_ID } from '../src/lib/signin-styles';
 import {
@@ -1520,5 +1521,24 @@ describe('mountSignIn profiles', () => {
     const rpc = vi.fn().mockResolvedValue({ error: null });
     mountSignIn(document.createElement('div'), { client: { auth: f.auth } as unknown as AuthClient, redirectTo: 'https://x/', profileClient: { schema: () => ({ rpc }) } });
     await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("Worst Case Workshop's dark theme: Google's dark G (AC-10)", () => {
+  it('ships the dark asset of signin-assets.zip byte for byte (the file brick-by-constraint ships), and the button carries both, light first', async () => {
+    // sha256 of the dark G, the same file and hash as brick-by-constraint/test/auth.test.ts pins.
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(darkAsset));
+    expect([...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')).toBe('2f7ecc307b1db0f1738456269ee2c4433b3a73c35060ced67a9afcfc6821e786');
+    const dark = googleLogoSvg('dark');
+    expect(dark.startsWith('<svg width="20" height="20" viewBox="10 10 20 20" focusable="false" aria-hidden="true"')).toBe(true);
+    expect(dark.slice(dark.indexOf('>'))).toBe(darkAsset.slice(darkAsset.indexOf('>')));
+    expect(dark).not.toBe(googleLogoSvg());
+    const b = googleButton(() => undefined);
+    const spans = [...b.querySelectorAll('.hw-signin-google-logo > span')];
+    expect(spans.map((x) => x.className)).toEqual(['hw-g-light', 'hw-g-dark']);
+    // The page's own parse of each asset: the button holds exactly those two.
+    const parsed = (svg: string) => Object.assign(document.createElement('span'), { innerHTML: svg }).innerHTML;
+    expect(spans[0].innerHTML).toBe(parsed(googleLogoSvg()));
+    expect(spans[1].innerHTML).toBe(parsed(dark));
   });
 });

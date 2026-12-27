@@ -1,9 +1,10 @@
 /**
  * About (`#/about`; SPEC section 4, screen 4): "How it counts" and the closed spoiler (AC-23, milestone 2), then
- * "What is stored" with the milestone 1 rows of section 5's "Personal data" table, word for word (AC-16).
+ * "What is stored" with the rows of section 5's "Personal data" table, word for word (AC-16 the milestone 1 rows, AC-33
+ * the milestone 5 rows).
  */
 import { el } from './dom';
-import { PRIVACY_M1, type PrivacyRow } from './privacy';
+import { PRIVACY_M1, PRIVACY_M5, type PrivacyRow } from './privacy';
 import { ABOUT_TITLE, BACK_TO_WORKSHOP, HOW_IT_COUNTS, SPOILER, WHAT_IS_STORED } from './states';
 
 export interface AboutOptions {
@@ -13,7 +14,7 @@ export interface AboutOptions {
 }
 
 export function mountAbout(main: HTMLElement, options: AboutOptions): void {
-  const rows = options.rows ?? PRIVACY_M1;
+  const rows = options.rows ?? [...PRIVACY_M1, ...PRIVACY_M5];
   const show = el('button', { type: 'button' }, SPOILER.button);
   show.addEventListener('click', () => options.showMax());
   main.replaceChildren(

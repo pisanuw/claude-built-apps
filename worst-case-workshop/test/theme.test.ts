@@ -125,6 +125,15 @@ describe('AC-11 the light and dark mode switch', () => {
           ['--series-3', '--surface', 3],
           ['--series-4', '--bg', 3],
           ['--series-4', '--surface', 3],
+          // Milestone 5: the sign-in controls (the light values are the template's own).
+          ['--signin-text', '--signin-bg', 4.5],
+          ['--signin-border', '--signin-bg', 3],
+          ['--signin-border', '--bg', 3],
+          ['--signin-panel-text', '--signin-panel-bg', 4.5],
+          ['--signin-hint', '--signin-panel-bg', 4.5],
+          ['--signin-error', '--signin-panel-bg', 4.5],
+          ['--signin-link', '--signin-panel-bg', 4.5],
+          ['--signin-link', '--bg', 3],
         ];
         for (const [fg, bg, min] of pairs) {
           expect(t[fg], `${theme}: ${fg}`).toMatch(/^#[0-9a-f]{6}$/i);

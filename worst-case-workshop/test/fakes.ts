@@ -172,3 +172,18 @@ export function fakeAccount(world: World) {
 export const ANN: Person = { id: '00000000-0000-4000-8000-0000000000aa', email: 'ann@example.com' };
 export const BOB: Person = { id: '00000000-0000-4000-8000-0000000000bb', email: 'bob@example.com' };
 export const ADMIN: Person = { id: '00000000-0000-4000-8000-0000000000ad', email: 'admin@example.com' };
+
+/**
+ * n different arrangements, none of them sorted, reversed, the organ pipe, the adversary's or a shuffle the tests
+ * make: sorted cards with one pair of places swapped, a different pair each (190 pairs).
+ */
+export function distinctArrangements(n: number): number[][] {
+  const out: number[][] = [];
+  for (let i = 0; i < 20 && out.length < n; i++)
+    for (let j = i + 1; j < 20 && out.length < n; j++) {
+      const c = Array.from({ length: 20 }, (_, k) => k + 1);
+      [c[i], c[j]] = [c[j], c[i]];
+      out.push(c);
+    }
+  return out;
+}

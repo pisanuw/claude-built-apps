@@ -587,8 +587,9 @@ describe('AC-16 About: "What is stored"', () => {
     app!.draw();
     const rows = [...main().querySelectorAll('.stored-row')];
     expect(main().querySelector('#what-is-stored')!.textContent).toBe('What is stored');
-    expect(rows.map((r) => r.querySelector('h4')!.textContent)).toEqual(['Your cards and best in this browser', 'Visit counts']);
-    expect(rows.map((r) => [...r.querySelectorAll('li')].map((li) => li.textContent))).toEqual([
+    // The milestone 1 rows come first; milestone 5's follow (test/m5-page.test.ts, AC-33).
+    expect(rows.slice(0, 2).map((r) => r.querySelector('h4')!.textContent)).toEqual(['Your cards and best in this browser', 'Visit counts']);
+    expect(rows.slice(0, 2).map((r) => [...r.querySelectorAll('li')].map((li) => li.textContent))).toEqual([
       [
         "They are kept in this browser until you clear this site's data.",
         "Clearing this site's data in your browser removes your cards, your best and your light or dark choice.",
