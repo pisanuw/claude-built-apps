@@ -249,9 +249,10 @@ export const PRIVACY: readonly [string, readonly string[]][] = [
     [
       'Your email address and your name come from your sign-in (Google, or the emailed code). HintWise\u2019s sign-in service keeps them while your account exists. You and HintWise\u2019s admins can see them. "Delete my account" deletes them.',
       'When you first and last used the app is kept while your account exists. You and the admins can see it.',
-      'Your bets (the program\u2019s number, the day, your side, your stake, and whether you were right) are kept in the HintWise database until you delete them with "Delete my history" or delete your account. The admins see only how many bets and days you have, not the bets.',
+      'Your bets (the program\u2019s number, the day, your side, your stake, any bonus guess, whether you were right, and the chips) are kept in the HintWise database until you delete them with "Delete my history" or delete your account. The admins see only how many bets and days you have, not the bets.',
       'Each browser where you were signed in keeps a copy of your bets, and shows it only to your signed-in account. "Delete my history" or "Delete my account" in that browser removes that copy, and so does clearing the browser. Deleting your account in one browser does not reach the copies in other browsers: clear those browsers to remove them.',
       '"Download my data" on My record gives you a file with your email, when you first and last used the app, and every bet saved in your record.',
+      'While you are signed in, this browser also keeps your sign-in (your email and the key that shows it is you) until you sign out.',
     ],
   ],
   [

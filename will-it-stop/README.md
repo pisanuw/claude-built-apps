@@ -26,6 +26,12 @@ the referee to prove what it does, and copy a challenge link for a friend:
 nothing else; your friend's browser judges it again before showing the
 answer.
 
+Every part of the game plays without signing in. Signing in (with Google, or
+a 6-digit code sent to your email) keeps your history across devices: "My
+record" shows the days you played, your streak of full days, your best day's
+chips and how often you are right, with "Download my data" and "Delete my
+history". The "Privacy" page says what is kept and who sees it.
+
 ## How it decides
 
 A referee written for this game runs each program and gives a verdict you can
@@ -37,20 +43,36 @@ are sent, in a background worker, given at most 10 seconds).
 
 ## What is stored
 
-This release keeps your bets in your browser (`localStorage`): today's, the
-earlier days' (so "More programs" skips what you have played, and a link to
-one of them shows your result), and your "More programs" bets. A reload does
-not lose them. The browser also keeps the list of programs it has already
-added to the crowd counts, and the last counts the database sent back for a
-few of them (so a second tab can show them without asking again). The crowd counts are two numbers per program, how many
-bets said it stops and how many said it never stops, kept in the HintWise
-database: when you bet, one is added to the side you chose, with nothing about
-who you are. A challenge bet is not counted or kept anywhere. Nothing else
-about your bets leaves your browser, and there is no sign-in yet. Visits to
-the page are counted without cookies, with three game events: a bet (its
-level from 1 to 5, the side and whether it was right), a finished day (its
-chips) and a copied challenge link (nothing more). No program, link or number
-you chose is in them.
+Without signing in, your bets stay in your browser (`localStorage`): today's,
+the earlier days' (so "More programs" skips what you have played, and a link
+to one of them shows your result), and your "More programs" bets. A reload
+does not lose them, and "Delete my history" on My record removes them.
+
+Signed in, each settled bet is also saved in the HintWise database as one row
+of your record (the program's number, the day, your side, your stake, any
+bonus guess, whether you were right, and the chips), with when you first and
+last used the app. Only you can read, add or delete your rows; the admin page
+shows HintWise's admins how many bets and days each person has, not the bets.
+Your browser keeps its copy under your account, and shows it only while you
+are signed in; a save that could not be sent waits there and is sent the next
+time you are signed in. "Download my data" gives you a file with your email,
+those two times and every saved bet; "Delete my history" deletes the saved
+bets and this browser's copy; "Delete my account" (in the sign-in panel)
+deletes the account and everything with it, and this browser's copy. A copy in
+another browser where you were signed in stays until you delete it there or
+clear that browser. Bets you played before signing in join your account only
+if you say yes when asked.
+
+The browser also keeps the list of programs it has already added to the crowd
+counts, and the last counts the database sent back for a few of them (so a
+second tab can show them without asking again). The crowd counts are two
+numbers per program, how many bets said it stops and how many said it never
+stops, kept in the HintWise database: when you bet, one is added to the side
+you chose, with nothing about who you are. A challenge bet is not counted or
+kept anywhere. Visits to the page are counted without cookies, with three
+game events: a bet (its level from 1 to 5, the side and whether it was
+right), a finished day (its chips) and a copied challenge link (nothing
+more). No program, link or number you chose is in them.
 
 ## One honest limit
 

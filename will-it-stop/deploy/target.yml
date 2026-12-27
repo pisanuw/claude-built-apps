@@ -25,6 +25,12 @@
 # Milestones 3 and 4 (2026-12-27), deployed together by this change: "More programs", a program's link, "Why?" and
 # "The one nobody knows" (3); "Make your own", the referee in a Web Worker, challenge links and the analytics events
 # bet, day_done and challenge_made (4). No migration and no new setting; nothing else here changes.
+#
+# Milestone 5 (2026-12-27), deployed by this change: "My record": the template's sign-in (Google and the emailed
+# code, loaded as its own chunk), history saved across devices (results, touch_person), My record with "Download my
+# data" and "Delete my history", the privacy note and #/admin (admin_users, admin_stats, admin_tallies). A signed-in
+# page reaches only the person's own rows and the functions 0001_init.sql already grants. No migration and no new
+# setting; nothing else here changes. Before release: sign-in-link and delete-account redeployed (SPEC section 6).
 
 provider: netlify
 projectName: will-it-stop

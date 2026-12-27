@@ -33,7 +33,7 @@ import { EXAMPLE } from '../core/make';
 import type { Cloud } from '../lib/cloud';
 import { betOfRow, dequeue, enqueue, queueKeyOf, readQueue, rowKey, rowOfDaily, rowOfMore, type ResultRow } from '../lib/saves';
 import { privacyScreen, recordScreens } from './record';
-import { historyRows } from '../lib/history';
+import { ASKED_KEY, historyRows } from '../lib/history';
 
 export interface AppOptions {
   /** The puzzles to draw today's five from (the bank by default). */
@@ -1629,6 +1629,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     drop(store, pastKeyOf(owner));
     drop(store, moreKeyOf(owner));
     if (person) drop(store, queueKeyOf(person.id));
+    // The guest's results answered "No" at a sign-in were kept as the guest's; the list of them goes with them.
+    else drop(store, ASKED_KEY);
   }
 
   /** "Delete my history" (AC-43): the browser's copy goes, and the person's records start afresh on this page. */

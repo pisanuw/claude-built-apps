@@ -1046,6 +1046,32 @@ describe('AC-43 "Delete my history"', () => {
     expect(t.db.calls('delete')).toEqual([]);
   });
 
+  it('signed out, the list of guest results answered "No" goes too; signed in, it stays (it is the guest\'s)', async () => {
+    const t = boot();
+    betToday();
+    t.signIn(A);
+    await settle();
+    press(MSG.no);
+    betToday();
+    await settle();
+    go('#/stats');
+    await settle();
+    press(MSG.deleteHistory);
+    ($('.delete-confirm') as HTMLButtonElement).click();
+    await settle();
+    expect(t.store.get(ASKED_KEY)).not.toBeNull();
+    t.signIn(null);
+    await settle();
+    go('#/');
+    go('#/stats');
+    await settle();
+    press(MSG.deleteHistory);
+    ($('.delete-confirm') as HTMLButtonElement).click();
+    await settle();
+    expect(t.store.get(ASKED_KEY)).toBeNull();
+    expect(text('.record-empty')).toBe(MSG.noBets);
+  });
+
   it('a delete the database refuses says so, and the confirm stays', async () => {
     const t = boot({ person: A });
     await settle();
@@ -1088,7 +1114,7 @@ describe('AC-44 the privacy note', () => {
       /You and HintWise’s admins can see them/,
       /"Delete my account" deletes them/,
       /When you first and last used the app/,
-      /program’s number, the day, your side, your stake, and whether you were right/,
+      /program’s number, the day, your side, your stake, any bonus guess, whether you were right, and the chips/,
       /until you delete them with "Delete my history" or delete your account/,
       /admins see only how many bets and days you have/,
       // The copies in each browser.
@@ -1101,6 +1127,8 @@ describe('AC-44 the privacy note', () => {
       // The crowd counts hold no person; visits without cookies.
       /They hold nothing about who bet/,
       /counted without cookies/,
+      // The sign-in kept in the browser (supabase-js's session) until sign-out.
+      /this browser also keeps your sign-in .* until you sign out/,
       // The processors.
       /Supabase \(the database and sign-in, in the US East region\), Netlify \(hosting\), Resend \(the email with your sign-in code\), Google \(if you sign in with Google\) and Cloudflare \(DNS and the sign-in check\)/,
     ];
