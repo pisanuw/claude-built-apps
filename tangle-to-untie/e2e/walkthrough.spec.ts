@@ -7,6 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const WAY = 'tr.2-sq-sk-pk-sk-so-u13-tm.1-sm-si-pi-sd-pd-s9-p9-ud-p5-u0';
 /** AC-10's T, in ms: the slowest measure plus half, not above 300 (build/DECISIONS.md, D-14). */
+// D-14 (DEVIATION): T stays 42 ms; CI's first run measured a slowest of 7.2 ms (formula: about 11 ms).
 export const T = 42;
 
 function watchErrors(page: Page): string[] {

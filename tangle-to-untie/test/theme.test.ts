@@ -72,6 +72,8 @@ describe('the light and dark mode switch', () => {
           for (const bg of ['--board-bg', '--tint']) expect(ratio(rgb(t[fg]), rgb(t[bg])), `${theme}: ${fg} on ${bg}`).toBeGreaterThanOrEqual(3);
         }
         expect(ratio(rgb(t['--disc-text']), rgb(t['--disc-bg'])), `${theme}: disc`).toBeGreaterThanOrEqual(4.5);
+        // the lit tint is a visible step from the board (acceptance m1, note 3: it was 1.31 and 1.48)
+        expect(ratio(rgb(t['--tint']), rgb(t['--board-bg'])), `${theme}: tint on the board`).toBeGreaterThanOrEqual(1.5);
         // the twist pictures draw the strand on the picker's surface
         expect(ratio(rgb(t['--strand']), rgb(t['--surface'])), `${theme}: pictures`).toBeGreaterThanOrEqual(3);
       }
