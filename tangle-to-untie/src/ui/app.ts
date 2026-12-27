@@ -176,15 +176,15 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
       `<rect class="board-bg" width="${S}" height="${S}"/>`,
     ];
     for (const r of lit) {
-      out.push(`<path class="tint" data-region="${r.number}" data-token="${r.move.token}" d="${regionPathData(drawn, board, r.region)}"/>`);
+      out.push(
+        `<path class="tint" data-region="${r.number}" data-token="${r.move.token}" data-spot="${r.spot.map((v) => v.toFixed(1)).join(',')}" d="${regionPathData(drawn, board, r.region)}"/>`,
+      );
     }
     if (picker && drawn.layout) {
       const s = strands(drawn, board).find((x) => x.dart === picker?.dart);
       if (s) out.push(`<polyline class="highlight" data-strand="${s.dart}" points="${s.points.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ')}"/>`);
     }
     out.push(`<path class="strand" d="${strandPathData(drawn, board)}"/>`);
-    const outlined = focusChoice?.region ?? lit.find((r) => r.number === focusRegion)?.region;
-    if (outlined && drawn.layout) out.push(`<path class="outline" d="${regionPathData(drawn, board, outlined)}"/>`);
     for (let c = 0; c < n; c++) {
       const [x, y] = board.at[c];
       out.push(`<circle class="crossing" data-crossing="${c}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2"/>`);
@@ -194,6 +194,22 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
         out.push(`<circle class="strand-spot" data-strand-spot="${s.dart}" cx="${s.spot[0].toFixed(1)}" cy="${s.spot[1].toFixed(1)}" r="0"/>`);
       }
     }
+    // The outline and the numbers sit in a layer that takes no pointer events and is redrawn on its own: a focus
+    // or hover change never replaces the node a tap started on (M1-D1).
+    out.push('<g class="overlay" pointer-events="none"></g>');
+    out.push('</svg>');
+    boardEl.innerHTML = out.join('');
+    drawOverlay();
+  }
+
+  /** The focused region's outline and the number discs (AC-12, S3-1; D-8). Only this layer changes on focus. */
+  function drawOverlay() {
+    const layer = boardEl.querySelector('g.overlay');
+    if (!layer) return;
+    const drawn = shown();
+    const out: string[] = [];
+    const outlined = focusChoice?.region ?? lit.find((r) => r.number === focusRegion)?.region;
+    if (outlined && drawn.layout) out.push(`<path class="outline" d="${regionPathData(drawn, board, outlined)}"/>`);
     const font = discFont(board.unit);
     for (const r of lit) {
       const focused = r.number === focusRegion;
@@ -206,8 +222,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
           `<text x="${x.toFixed(1)}" y="${(y + size_ * 0.36).toFixed(1)}" font-size="${size_.toFixed(1)}" text-anchor="middle">${r.number}</text></g>`,
       );
     }
-    out.push('</svg>');
-    boardEl.innerHTML = out.join('');
+    layer.innerHTML = out.join('');
   }
 
   // ------------------------------------------------------------------------------------------- the side
@@ -531,14 +546,14 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
       const next = on ? n : focusRegion === n ? null : focusRegion;
       if (next !== focusRegion) {
         focusRegion = next;
-        drawBoard();
+        drawOverlay();
       }
     } else if (b.classList.contains('choice') && picker) {
       const c = picker.choices.find((x) => x.token === b.dataset.token) ?? null;
       const next = on ? c : focusChoice === c ? null : focusChoice;
       if (next !== focusChoice) {
         focusChoice = next;
-        drawBoard();
+        drawOverlay();
       }
     }
   };

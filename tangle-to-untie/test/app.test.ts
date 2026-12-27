@@ -133,6 +133,29 @@ describe('AC-12 lit regions, their buttons and focus', () => {
     expect($$('.outline')).toHaveLength(0);
   });
 
+  it('M1-D1: focus and pointer changes redraw only the overlay; the board nodes a tap starts on stay', () => {
+    start();
+    move('tr.2');
+    const svg = $('svg.board-svg');
+    const tint = $('.tint');
+    const strand = $('path.strand');
+    const second = $$('.move')[1];
+    second.focus();
+    second.blur();
+    second.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    second.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    expect($('svg.board-svg')).toBe(svg);
+    expect(svg.contains(tint) && svg.contains(strand)).toBe(true);
+    // the layer that changes takes no pointer events, and holds the outline and the numbers
+    expect($('g.overlay').getAttribute('pointer-events')).toBe('none');
+    expect($('g.overlay').querySelectorAll('.disc').length).toBe($$('.tint').length);
+    // a picker choice losing focus changes only the overlay too
+    tapStrand(27);
+    const withPicker = $('svg.board-svg');
+    ($('.choice') as HTMLButtonElement).blur();
+    expect($('svg.board-svg')).toBe(withPicker);
+  });
+
   it('on a nested drawing a number too small to read is left out until its button has focus (S3-1)', () => {
     const spiral = 'tr.2-sq-sk-pk-sk-so-u13-tm.1-sm-si-pi-sd-pd-s9-p9-ud-p5-t0.0-k1.4.2-k9.e.0-kh.m.0-kp.u.0-kx.12.0-k15.1a.0';
     start(`#r=1:${spiral}`);
