@@ -195,6 +195,8 @@ test('AC-40 end to end: signed in, a bet is saved with the account, through the 
   const stored = await page.evaluate((id) => ({ mine: JSON.parse(localStorage.getItem(`wis.day.${id}`) ?? 'null'), guest: JSON.parse(localStorage.getItem('wis.day.guest') ?? 'null') }), A.id);
   expect(stored.mine.bets).toHaveLength(1);
   expect(stored.guest?.bets ?? []).toEqual([]);
+  // The privacy note: the browser keeps the sign-in only until sign-out.
+  expect(await page.evaluate(() => localStorage.getItem('sb-crowd-auth-token'))).toBeNull();
 });
 
 test('AC-41, AC-42 and S3-1 end to end: 1,001 rows read in pages under a cap of 500; the download holds every row', async ({ page }) => {
