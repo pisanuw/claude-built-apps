@@ -126,3 +126,38 @@ export const STORAGE_UNREADABLE = 'Saved progress could not be read, so you star
 /** AC-28: the in-page question. */
 export const RESET_BUTTON = 'Reset all progress';
 export const RESET_QUESTION = 'Reset all progress? Every hole is emptied and your scorecard starts again. This cannot be undone.';
+
+// ---- Milestone 4: the card link and their card ----
+
+/** AC-30. */
+export const COPY_LINK = 'Copy link';
+export const SHARE_NEEDS_SOLVE = 'Solve a hole to share your card.';
+export const LINK_COPIED = 'Link copied.';
+/** The label of the read-only field shown when the clipboard refuses (AC-30). */
+export const COPY_BY_HAND = 'The browser would not copy it. Copy this text and link:';
+
+/** AC-30: "Sorting Network Golf: 2 of 7 holes, at par" (or "3 over par"); the link follows it. */
+export function shareText(solved: number, holes: number, over: number): string {
+  return `Sorting Network Golf: ${totalsLine(solved, holes, over)}`;
+}
+
+/** AC-31. */
+export const THEIR_CARD = 'Their card';
+export const THEIR_CARD_NOTE = 'A friend\'s scores on the course. This page checked every network in the link again: each one sorts every input, and the strokes are counted from it.';
+export const PLAY_THE_COURSE = 'Play the course';
+export const THEIR_NETWORKS = 'Their networks';
+
+/** AC-31: the button that shows one of their networks. */
+export function showNetworkLabel(hole: number): string {
+  return `Show their network (spoils hole ${hole})`;
+}
+
+/** AC-31: one of their networks, shown after the button: "Hole 3, 5 strokes: 1-2, 3-4, 1-3, 2-4, 2-3." */
+export function theirNetwork(hole: number, network: readonly (readonly [number, number])[]): string {
+  const strokes = `${network.length} ${network.length === 1 ? 'stroke' : 'strokes'}`;
+  return `Hole ${hole}, ${strokes}: ${network.map(([a, b]) => `${a + 1}-${b + 1}`).join(', ')}.`;
+}
+
+/** AC-32. */
+export const INVALID_CARD = 'This link is not a valid scorecard.';
+export const INVALID_CARD_NOTE = 'It may have been cut short or changed. The course is open to play.';

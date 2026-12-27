@@ -275,8 +275,16 @@ test.describe('R2.1-2: a resize keeps the newest comparator and the outputs in v
 
     // D-22's case: the player's own scroll is kept when it is not at the end.
     const box = page.locator('.board');
-    await box.evaluate((el) => (el.scrollLeft = 0));
-    await expect.poll(() => box.evaluate((el) => el.scrollLeft)).toBe(0);
+    // Wait for the scroll event, which the page hears first (its listener was added earlier): a resize
+    // that came before it would find the box still marked at its end (D-46).
+    await box.evaluate(
+      (el) =>
+        new Promise<void>((resolve) => {
+          el.addEventListener('scroll', () => resolve(), { once: true });
+          el.scrollLeft = 0;
+        }),
+    );
+    expect(await box.evaluate((el) => el.scrollLeft)).toBe(0);
     await page.setViewportSize({ width: 600, height: 800 });
     await expect.poll(() => page.evaluate(() => document.querySelector('.board')!.clientWidth)).toBeLessThan(600);
     expect(await box.evaluate((el) => el.scrollLeft)).toBe(0);

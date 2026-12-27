@@ -49,6 +49,8 @@ export interface OpenOptions {
   readonly keepStorage?: boolean;
   /** Another store, such as one that throws (AC-27). */
   readonly storage?: () => StorageLike;
+  /** Another DOMContentLoaded gate (AC-33). */
+  readonly afterLoad?: (work: () => void) => void;
 }
 
 let mounted: App | null = null;
@@ -68,7 +70,7 @@ export async function openPage(hash = '#/', random: () => number = seeded(1), op
     await changed;
   }
   if (!opts.keepStorage) localStorage.clear();
-  const app = mountApp({ root, random, ...(opts.storage ? { storage: opts.storage } : {}) });
+  const app = mountApp({ root, random, ...(opts.storage ? { storage: opts.storage } : {}), ...(opts.afterLoad ? { afterLoad: opts.afterLoad } : {}) });
   mounted = app;
   const $ = <T extends Element = HTMLElement>(sel: string) => root.querySelector(sel) as T;
   const $$ = <T extends Element = HTMLElement>(sel: string) => [...root.querySelectorAll(sel)] as T[];

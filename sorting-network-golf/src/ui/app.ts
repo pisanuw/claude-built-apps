@@ -1,20 +1,31 @@
 // The page: the play screen, "How it works" and "not found" (SPEC.md, section 4).
-import { HOLES, OPENING_HOLE } from '../core/course';
+import { cardLink, encodeCard, readCard, type Card } from '../core/card';
+import { HOLES, OPENING_HOLE, type Hole } from '../core/course';
 import { Game, type Change, type PressOutcome } from '../core/game';
 import type { Random } from '../core/numbers';
 import { countFailing, idleComparators, maskToBits, trace } from '../core/network';
-import { ProgressStore, STORAGE_KEY, decodeProgress, type StorageLike } from '../core/progress';
+import { ProgressStore, STORAGE_KEY, decodeProgress, type Progress, type StorageLike } from '../core/progress';
 import { scorecard } from '../core/scorecard';
 import {
+  COPY_BY_HAND,
+  COPY_LINK,
   IDLE_NOTE,
   INSTRUCTION,
+  INVALID_CARD,
+  INVALID_CARD_NOTE,
+  LINK_COPIED,
   LIST_EMPTY,
   LIST_HEADING,
   NO_HOLE_SOLVED,
+  PLAY_THE_COURSE,
   RESET_BUTTON,
   RESET_QUESTION,
+  SHARE_NEEDS_SOLVE,
   STORAGE_BLOCKED,
   STORAGE_UNREADABLE,
+  THEIR_CARD,
+  THEIR_CARD_NOTE,
+  THEIR_NETWORKS,
   announcement,
   chosenHint,
   comparatorRow,
@@ -23,14 +34,18 @@ import {
   parMessage,
   proofMessage,
   removeLabel,
+  shareText,
+  showNetworkLabel,
   solvedMessage,
   sortedLine,
+  theirNetwork,
   totalsLine,
   traceMessage,
   type NetworkChange,
 } from '../core/words';
 import { boardHeight, contentWidth, drawBoard, wireAtY, wireY } from './board';
 import { h, s } from './dom';
+import { afterContentLoaded, sendEvent } from './events';
 import { renderHow } from './how';
 import { addPlan, animateBoard, replayPlan, type MotionPlan } from './motion';
 import { attachPress, createPressHandler } from './press';
@@ -45,6 +60,8 @@ export interface AppOptions {
   readonly random?: Random;
   /** Where progress is kept (AC-26); read at each access, since reading `localStorage` itself can throw (AC-27). */
   readonly storage?: () => StorageLike;
+  /** Runs work after `DOMContentLoaded` (AC-33); tests pass their own gate. */
+  readonly afterLoad?: (work: () => void) => void;
 }
 
 /** One row of the comparator list (AC-23), kept and reused by its position. */
@@ -100,6 +117,14 @@ interface PlayView {
   readonly resetButton: HTMLButtonElement;
   readonly question: HTMLDivElement;
   readonly questionText: HTMLParagraphElement;
+  /** "Copy link" (AC-29, AC-30), its note with no solved hole, what it says, and the field shown when the clipboard refuses. */
+  readonly copyButton: HTMLButtonElement;
+  readonly shareNote: HTMLSpanElement;
+  readonly copyStatus: HTMLParagraphElement;
+  readonly copyFallback: HTMLDivElement;
+  readonly copyField: HTMLInputElement;
+  /** The card's data when "Copy link" was last pressed: a change of the bests takes away what it said. */
+  sharedData: string | null;
   wires: number;
   /** The hole and network length the box was last scrolled for (R1.1-1). */
   scrolledFor: string;
@@ -135,7 +160,7 @@ const newEpoch = () => `${Date.now().toString(36)}-${Math.floor(Math.random() * 
 /** What the live region says when another tab has reset all progress (R3.1-2). */
 export const RESET_ELSEWHERE = 'All progress was reset in another tab.';
 
-export function mountApp({ root, win = window, random = Math.random, storage = () => win.localStorage }: AppOptions): App {
+export function mountApp({ root, win = window, random = Math.random, storage = () => win.localStorage, afterLoad = afterContentLoaded }: AppOptions): App {
   const doc = root.ownerDocument;
   const game = new Game(random);
   const store = new ProgressStore(storage);
@@ -154,6 +179,10 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
   let view: PlayView | null = null;
   let hover: number | null = null;
   let lastSaid = '';
+  /** What another tab had stored, as the last save of this tab found it (null: nothing new); read for the events (D-48). */
+  let lastTheirs: Progress | null = null;
+  /** The card on the screen, and the data it was drawn from: a draw of the same card keeps it as it is (AC-31). */
+  let cardShown: { readonly data: string; readonly el: HTMLElement } | null = null;
   /** The row and the event time of the last "Remove" pressed by a pointer (R3.1-1, R3.2-1). */
   let lastPointerRemove = { index: -1, time: -Infinity };
 
@@ -185,6 +214,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     const theirs = other.kind === 'ok' ? other.progress : null;
     const resetSince = knownText !== null && (text === null || (theirs !== null && knownEpoch !== null && (theirs.epoch ?? null) !== knownEpoch));
     knownText = text;
+    lastTheirs = theirs;
     if (resetSince) {
       forgetAll();
       knownEpoch = null;
@@ -218,12 +248,37 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     return true;
   };
 
-  /** After a change to the current hole: save it, or, when a Reset in another tab dropped it, say so. */
-  const keep = (): boolean => {
-    if (persist(game.hole.number)) return true;
+  /**
+   * After a change to the current hole: save it, or, when a Reset in another tab dropped it, say so.
+   * `before` is the hole's best (its strokes) before the change, for the events (D-48).
+   */
+  const keep = (before: number | null): boolean => {
+    const hole = game.hole;
+    lastTheirs = null;
+    if (persist(hole.number)) {
+      reportBest(hole, before);
+      return true;
+    }
     drawQuietly();
     say(RESET_ELSEWHERE);
     return false;
+  };
+
+  const bestStrokes = (): number | null => game.best(game.hole.number)?.length ?? null;
+
+  /**
+   * S3-2, D-48: `hole_solved` the first time a hole has a best on this device, and `hole_par` the first time
+   * its best reaches par, however it got there (an add, a Remove, an Undo). Never at load, when a network
+   * returns to a best already kept, or a second time (until "Reset all progress"). A best another tab had
+   * stored counts as kept, even when this tab had not heard of it yet.
+   */
+  const reportBest = (hole: Hole, before: number | null) => {
+    const theirs = lastTheirs?.holes[hole.number - 1]?.best?.length ?? null;
+    const was = before === null ? theirs : theirs === null ? before : Math.min(before, theirs);
+    const now = game.best(hole.number)?.length ?? null;
+    if (now === null) return;
+    if (was === null) sendEvent(win, { name: 'hole_solved', props: { wires: hole.wires } });
+    if (now === hole.par && (was === null || was > hole.par)) sendEvent(win, { name: 'hole_par', props: { wires: hole.wires } });
   };
 
   /** Draws what another tab did; nothing is saved by that draw, so tabs never answer each other. */
@@ -254,8 +309,8 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     c.kind === 'add' ? { kind: 'removed' } : c.kind === 'clear' ? { kind: 'restored' } : { kind: 'put-back', a: c.comparator[0], b: c.comparator[1] };
 
   // ---- actions: each one changes the game, saves, draws, then says what changed, then starts any movement ----
-  const afterPress = (o: PressOutcome) => {
-    if (o.kind === 'added' && !keep()) return;
+  const afterPress = (o: PressOutcome, before: number | null) => {
+    if (o.kind === 'added' && !keep(before)) return;
     render();
     if (o.kind === 'added') {
       sayChange({ kind: 'added', a: o.comparator[0], b: o.comparator[1] });
@@ -265,16 +320,21 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       say(game.notice);
     }
   };
-  const pressWire = (wire: number) => afterPress(game.press(wire));
+  const pressWire = (wire: number) => {
+    const before = bestStrokes();
+    afterPress(game.press(wire), before);
+  };
   const undo = () => {
+    const before = bestStrokes();
     const undone = game.undo();
-    if (undone && !keep()) return;
+    if (undone && !keep(before)) return;
     render();
     if (undone) sayChange(undoneChange(undone));
   };
   const clear = () => {
+    const before = bestStrokes();
     const cleared = game.clear();
-    if (cleared && !keep()) return;
+    if (cleared && !keep(before)) return;
     render();
     if (cleared) sayChange({ kind: 'cleared' });
   };
@@ -283,12 +343,15 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
    * From a pointer the page does not jump to the heading (R3.1-5); from the keyboard it scrolls there, so the focus is seen.
    */
   const removeAt = (index: number, fromPointer: boolean) => {
+    // R3.1-5: the focus moves before the draw, so a draw that takes out the focused row (the last one)
+    // never hands the focus on itself, which would scroll the page to the heading after a pointer press.
+    view?.listHeading.focus({ preventScroll: fromPointer });
+    const before = bestStrokes();
     const removed = game.remove(index);
-    if (!removed || keep()) {
+    if (!removed || keep(before)) {
       render();
       if (removed) sayChange({ kind: 'removed' });
     }
-    view?.listHeading.focus({ preventScroll: fromPointer });
   };
   const pressRemove = (index: number, e: MouseEvent) => {
     // A keyboard press has detail 0; a mouse click or a tap, 1 or more.
@@ -328,6 +391,62 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     const target = holeHash(OPENING_HOLE);
     if (win.location.hash !== target) win.location.hash = target;
     view.title.focus();
+  };
+
+  /** The app's address, with no query and no hash: the start of a card link (AC-29). */
+  const appAddress = () => `${win.location.origin}${win.location.pathname}`;
+
+  /**
+   * AC-29, AC-30: "Copy link". The card is built from a fresh read of the store, not from this tab's memory,
+   * so a tab that missed a Reset (or a better best) in another tab shares what is kept (review-m3-r2.md).
+   */
+  const copyLink = () => {
+    if (!view) return;
+    const text = store.read();
+    if (!store.failing && text !== knownText) {
+      const kept = sync(null, text);
+      drawQuietly();
+      if (!kept) {
+        say(RESET_ELSEWHERE);
+        return;
+      }
+    }
+    const data = encodeCard((hole) => game.best(hole));
+    if (data === null) return;
+    const card = scorecard((hole) => game.best(hole));
+    const message = `${shareText(card.solved, HOLES.length, card.over)} ${cardLink(appAddress(), data)}`;
+    const v = view;
+    v.sharedData = data;
+    v.copyStatus.hidden = true;
+    v.copyFallback.hidden = true;
+    const copied = () => {
+      if (v.sharedData !== data) return;
+      v.copyStatus.textContent = LINK_COPIED;
+      v.copyStatus.hidden = false;
+      say(LINK_COPIED);
+      sendEvent(win, { name: 'card_copied', props: { holes: card.solved } });
+    };
+    // The clipboard refused (or there is none): the same text in a read-only field, selected, to copy by hand.
+    const byHand = () => {
+      if (v.sharedData !== data) return;
+      v.copyField.value = message;
+      v.copyFallback.hidden = false;
+      v.copyField.focus();
+      v.copyField.select();
+    };
+    const clipboard = win.navigator.clipboard as Clipboard | undefined;
+    if (typeof clipboard?.writeText !== 'function') {
+      byHand();
+      return;
+    }
+    let pending: Promise<void>;
+    try {
+      pending = clipboard.writeText(message);
+    } catch {
+      byHand();
+      return;
+    }
+    pending.then(copied, byHand);
   };
 
   function animate(plan: MotionPlan): void {
@@ -426,12 +545,35 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       resetButton.focus();
     });
     yes.addEventListener('click', resetAll);
+    // "Copy link" (AC-30): disabled, beside its reason, until a hole is solved.
+    const copyButton = h('button', { type: 'button', class: 'copy-link' }, COPY_LINK);
+    copyButton.addEventListener('click', copyLink);
+    const shareNote = h('span', { class: 'share-note' }, SHARE_NEEDS_SOLVE);
+    const copyStatus = h('p', { class: 'copy-status' });
+    copyStatus.hidden = true;
+    const copyField = h('input', { type: 'text', id: 'share-text', class: 'share-text', readonly: true, spellcheck: 'false' });
+    // Copied by hand from the field: the same event as the clipboard's, once for each text shown (AC-33).
+    copyField.addEventListener('copy', () => {
+      const v = view;
+      if (!v || v.sharedData === null || v.copyFallback.hidden) return;
+      const holes = v.sharedData.split('~').length;
+      sendEvent(win, { name: 'card_copied', props: { holes } });
+      v.copyFallback.hidden = true;
+      v.copyStatus.textContent = LINK_COPIED;
+      v.copyStatus.hidden = false;
+      copyButton.focus();
+    });
+    const copyFallback = h('div', { class: 'copy-fallback' }, h('label', { for: 'share-text' }, COPY_BY_HAND), copyField);
+    copyFallback.hidden = true;
     const card = h(
       'section',
       { class: 'scorecard', 'aria-labelledby': 'scorecard-heading' },
       h('h2', { id: 'scorecard-heading' }, 'Scorecard'),
       h('div', { class: 'table-box' }, table),
       totals,
+      h('p', { class: 'share-row' }, copyButton, shareNote),
+      copyStatus,
+      copyFallback,
       h('p', { class: 'reset-row' }, resetButton),
       question,
     );
@@ -521,6 +663,12 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       resetButton,
       question,
       questionText,
+      copyButton,
+      shareNote,
+      copyStatus,
+      copyFallback,
+      copyField,
+      sharedData: null,
       wires: 0,
       scrolledFor: '',
       statusMode: '',
@@ -608,6 +756,14 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       v.scoreCells[i].over.textContent = r.over === null ? '-' : String(r.over);
     });
     v.totals.textContent = card.solved === 0 ? NO_HOLE_SOLVED : totalsLine(card.solved, HOLES.length, card.over);
+    v.copyButton.disabled = card.solved === 0;
+    v.shareNote.hidden = card.solved > 0;
+    // What "Copy link" said belongs to the card it copied: a change of the bests takes it away.
+    if (v.sharedData !== null && v.sharedData !== encodeCard((hole) => game.best(hole))) {
+      v.sharedData = null;
+      v.copyStatus.hidden = true;
+      v.copyFallback.hidden = true;
+    }
   }
 
   function renderStatus(v: PlayView): void {
@@ -719,6 +875,22 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       root.replaceChildren(renderHow());
       return;
     }
+    if (route.kind === 'card') {
+      // A draw of the card already shown (another tab's save, heard here) keeps what was opened on it.
+      if (cardShown && cardShown.data === route.data && root.firstElementChild === cardShown.el) return;
+      leavePlay();
+      const result = readCard(route.data);
+      const el = result.kind === 'ok' ? renderCard(result.card) : renderInvalidCard();
+      root.replaceChildren(el);
+      cardShown = { data: route.data, el };
+      if (result.kind === 'ok') {
+        // AC-33: a card opened in a new tab is drawn while the module first runs, before the deploy's
+        // deferred hw-events.js has defined `track`; the event waits for DOMContentLoaded.
+        const holes = result.card.solved;
+        afterLoad(() => sendEvent(win, { name: 'card_opened', props: { holes } }));
+      }
+      return;
+    }
     if (route.hole === null) {
       // `#/` shows the hole last played; the address is made to name it, without a new history entry,
       // so that Back from the next hole returns to this one (D-10).
@@ -736,6 +908,73 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       }
     }
     renderPlay();
+  }
+
+  /** "Play the course" (AC-31, AC-32): the visitor's own course, at the hole they last played; Back returns to the card. */
+  const playTheCourse = () => {
+    win.history.pushState(null, '', '#/');
+    render();
+    view?.title.focus();
+  };
+
+  /**
+   * AC-31: their card. Every number on it comes from `readCard`, which checked each network again; nothing
+   * of the link's text is put into the page, and nothing is read from or written to this visitor's progress.
+   */
+  function renderCard(card: Card): HTMLElement {
+    const byHole = new Map(card.holes.map((x) => [x.hole.number, x]));
+    const rows = HOLES.map((hole) => {
+      const theirs = byHole.get(hole.number);
+      return h(
+        'tr',
+        {},
+        h('th', { scope: 'row' }, String(hole.number)),
+        h('td', {}, String(hole.wires)),
+        h('td', {}, String(hole.par)),
+        h('td', {}, theirs ? String(theirs.strokes) : '-'),
+        h('td', {}, theirs ? String(theirs.over) : '-'),
+      );
+    });
+    const table = h(
+      'table',
+      { class: 'score-table' },
+      h('thead', {}, h('tr', {}, ...['Hole', 'Wires', 'Par', 'Strokes', 'Over par'].map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, ...rows),
+    );
+    // Each network stays hidden until its button is pressed: it would give the hole away.
+    const networks = card.holes.map((x) => {
+      const item = h('li', { class: 'their-network' });
+      const show = h('button', { type: 'button' }, showNetworkLabel(x.hole.number));
+      show.addEventListener('click', () => {
+        const words = h('p', { tabindex: '-1' }, theirNetwork(x.hole.number, x.network));
+        const svg = s('svg', { class: 'board-drawing their-drawing', 'aria-hidden': 'true', focusable: 'false' });
+        drawBoard(svg, { n: x.hole.wires, network: x.network, trace: null, solved: true, chosen: null, hover: null, width: contentWidth(x.network.length) });
+        item.replaceChildren(words, h('div', { class: 'their-board' }, svg));
+        words.focus();
+      });
+      item.append(show);
+      return item;
+    });
+    const play = h('button', { type: 'button', class: 'primary' }, PLAY_THE_COURSE);
+    play.addEventListener('click', playTheCourse);
+    return h(
+      'section',
+      { class: 'their-card' },
+      h('h1', {}, THEIR_CARD),
+      h('p', {}, THEIR_CARD_NOTE),
+      h('div', { class: 'table-box' }, table),
+      h('p', { class: 'totals' }, totalsLine(card.solved, HOLES.length, card.over)),
+      h('p', {}, play),
+      h('h2', {}, THEIR_NETWORKS),
+      h('ul', { class: 'their-networks' }, ...networks),
+    );
+  }
+
+  /** AC-32: a link that is not a valid card shows no score and none of its text, and offers the course. */
+  function renderInvalidCard(): HTMLElement {
+    const play = h('button', { type: 'button', class: 'primary' }, PLAY_THE_COURSE);
+    play.addEventListener('click', playTheCourse);
+    return h('section', { class: 'their-card invalid-card' }, h('h1', {}, INVALID_CARD), h('p', {}, INVALID_CARD_NOTE), h('p', {}, play));
   }
 
   /** R2.1-2: a resize that changes the box's width draws the board again, and keeps the box at its end if it was there. */
@@ -766,10 +1005,14 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
    * R3.1-2: another tab of the game saved or reset. A reset there (the key removed, or the storage
    * cleared) resets this tab too, so its next action cannot write the progress back. A save there
    * brings its bests here, so this tab's next save keeps them; the board is never changed.
+   * R3.2-5: the event's `newValue` is the value as it was when the other tab wrote it, and this tab may
+   * have read and written a newer one since; so the store itself is read. Only when that read throws is
+   * the event's own value used.
    */
   const onStorage = (e: StorageEvent) => {
     if (e.key !== null && e.key !== STORAGE_KEY) return;
-    const text = e.key === null ? null : e.newValue;
+    const read = store.read();
+    const text = !store.failing ? read : e.key === null ? null : e.newValue;
     if (text === knownText) return;
     const onPlay = view !== null && root.firstElementChild === view.el;
     const kept = sync(null, text);
@@ -781,6 +1024,8 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
    * hole already shown, which D-37 then renames, so Back would seem to do nothing. It does nothing instead.
    */
   const onClick = (e: MouseEvent) => {
+    // R3.2-2: a click with a modifier (a new tab or window) or another button is the browser's to handle.
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     const link = (e.target as Element | null)?.closest?.('a[href="#/"]');
     if (!link || !view || root.firstElementChild !== view.el) return;
     if (win.location.hash === holeHash(game.hole.number)) e.preventDefault();
