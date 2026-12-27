@@ -214,6 +214,55 @@ describe('AC-17: the histogram', () => {
     expect(all('.score-bars li')).toHaveLength(10);
   });
 
+  it.each([
+    ['busy', posted({ recorded: false, code: 'busy', ...hist({ scores: [{ score: 179, count: 1 }] }) })],
+    ['full', posted({ recorded: false, code: 'full', ...hist({ scores: [{ score: 179, count: 1 }] }) })],
+    ['limit', posted({ recorded: false, code: 'limit', ...hist({ scores: [{ score: 179, count: 1 }] }) })],
+  ])('never says "You are the first" when the player’s answer is not counted (%s) and another is (R1b.1-1 a)', async (code, r) => {
+    setAnswer(OPT1);
+    page.api.answer(r);
+    await flush();
+    expect(histText()).not.toContain('You are the first');
+    expect(histText()).toContain(TEXT[code as 'busy' | 'full' | 'limit']);
+    expect(histText()).toContain('1 answer counted');
+  });
+
+  it('with nothing counted and the player’s answer not counted, says 0 answers counted; a 400 then reads the histogram', async () => {
+    setAnswer(OPT1);
+    page.api.answer(posted({ recorded: false, code: 'busy', ...hist({ scores: [] }) }));
+    await flush();
+    expect(histText()).toContain('0 answers counted');
+    expect(histText()).not.toContain('You are the first');
+    page.app.destroy();
+    setAnswer(OPT1);
+    page.api.answer({ kind: 'refused' });
+    await flush();
+    page.api.answer({ kind: 'ok', body: hist({ scores: [{ score: 179, count: 1 }] }) });
+    await flush();
+    expect(histText()).not.toContain('You are the first');
+    expect(histText()).toContain('1 answer counted');
+  });
+
+  it('adds the player’s recorded answer to a later reveal’s histogram that does not hold it (R1b.1-1 b)', async () => {
+    setAnswer(OPT1);
+    page.api.answer(posted());
+    await flush();
+    tryAgainLevel().click();
+    control('Set it').click();
+    page.api.answer({ kind: 'ok', body: hist({ scores: [{ score: 179, count: 1 }] }) }); // an older copy, without the player
+    await flush();
+    expect(histText()).not.toContain('You are the first');
+    expect(histText()).toContain('Better than 50% of players');
+    expect(histText()).toContain('2 answers counted');
+    expect(all('.score-bars li.you .count').map((c) => c.textContent)).toEqual(['1']);
+    // the nearest case: a copy that holds the player's score is drawn as it comes
+    tryAgainLevel().click();
+    control('Set it').click();
+    page.api.answer({ kind: 'ok', body: hist({ scores: [{ score: 85, count: 1 }] }) });
+    await flush();
+    expect(histText()).toContain('You are the first to set this paragraph.');
+  });
+
   it('buckets the moves: each count up to 8 of them, else 8 ranges', () => {
     expect(moveBuckets([{ moves: 9, count: 1 }, { moves: 5, count: 2 }])).toEqual([{ label: '5', count: 2 }, { label: '9', count: 1 }]);
     const many = Array.from({ length: 20 }, (_, i) => ({ moves: 5 + i * 3, count: 1 }));
@@ -232,7 +281,30 @@ describe('AC-18: the histogram’s states', () => {
     expect(all('.reveal .setting')).toHaveLength(2);
     expect(document.querySelector('.reveal .verdict')?.textContent).toContain('Greedy filling scores 179');
     expect(histText()).toContain("Loading other players' results");
-    expect(document.querySelector('.histogram')?.getAttribute('aria-busy')).toBe('true');
+    expect(document.querySelector('.hist-slot')?.getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('keeps one live region in the page for every state, so each is announced (R1b.1-5)', async () => {
+    setAnswer(OPT1);
+    const slot = document.querySelector('.hist-slot') as HTMLElement;
+    expect(slot.getAttribute('aria-live')).toBe('polite');
+    expect(slot.textContent).toContain("Loading other players' results");
+    page.api.answer({ kind: 'unavailable' });
+    await flush();
+    expect(document.querySelector('.hist-slot')).toBe(slot);
+    expect([slot.getAttribute('aria-live'), slot.getAttribute('aria-busy')]).toEqual(['polite', 'false']);
+    expect(slot.textContent).toContain(TEXT.unavailable);
+    expect(all('[aria-live]', slot)).toHaveLength(0); // no region inside the region
+    control("Try again: load other players' results").click();
+    expect(slot.getAttribute('aria-busy')).toBe('true');
+    page.api.answer(posted());
+    await flush();
+    expect(document.querySelector('.hist-slot')).toBe(slot);
+    expect(slot.textContent).toContain('Better than 80% of players');
+    // a new reveal of the level keeps the same region
+    tryAgainLevel().click();
+    control('Set it').click();
+    expect(document.querySelector('.hist-slot')).toBe(slot);
   });
 
   it('on failure says results are not available, with "Try again" that reads again; a 409 says the level changed', async () => {

@@ -155,3 +155,15 @@ test('AC-15 (CR-6, R1b.1-2): an answer to the first answer that arrives after an
   await page.locator('.level-link').first().click();
   await expect(page.locator('.tally')).toContainText('Moves: 0');
 });
+
+test('AC-17 (R1b.1-1): an answer not counted, with one other player counted, is never told it is the first', async ({ page }, info) => {
+  fake.store = new MemoryStore();
+  fake.store.seed('w1-03.20bb14bd', 'f'.repeat(64), [...optimumOf('w1-03')], 9);
+  fake.store.refuse = 'busy';
+  await page.goto('/#/level/w1-03');
+  await setOptimum(page, 'w1-03', isPhone(info.project.name));
+  await page.getByRole('button', { name: 'Set it' }).click();
+  await expect(page.locator('.histogram')).toContainText('Your setting is not counted yet; it will be sent again.');
+  await expect(page.locator('.histogram')).toContainText('1 answer counted');
+  await expect(page.locator('.histogram')).not.toContainText('You are the first');
+});

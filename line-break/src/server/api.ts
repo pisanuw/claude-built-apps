@@ -68,8 +68,10 @@ export async function handle(req: ApiRequest, store: () => AnswerStore): Promise
       out = { status: 503, body: { error: 'unavailable' } };
     }
     const res = json(out.status, out.body);
-    // A GET may be cached for 60 seconds (SPEC section 6); a POST's answer is the player's own.
-    if (method === 'GET' && out.status === 200) return { ...res, headers: { ...res.headers, 'cache-control': 'public, max-age=60' } };
+    // A GET may be cached for 60 seconds (SPEC section 6), but only by the browser (`private`): a shared cache on the
+    // way could hand a player, just after their first answer, a copy without it (R1b.1-1 b). A POST's answer is the
+    // player's own.
+    if (method === 'GET' && out.status === 200) return { ...res, headers: { ...res.headers, 'cache-control': 'private, max-age=60' } };
     return res;
   }
   return json(404, { error: 'not_found' }, method);

@@ -171,13 +171,13 @@ describe('AC-19: POST /api/answers with a fake store', () => {
 });
 
 describe('AC-19: GET /api/answers', () => {
-  it('returns the histogram alone, may be cached for 60 seconds, and refuses another field, an unknown id and an old key', async () => {
+  it('returns the histogram alone, may be cached for 60 seconds by the browser only, and refuses another field, an unknown id and an old key', async () => {
     const store = new MemoryStore();
     store.seed(L1.key, hash(8), [...OPT1], 9);
     store.seed(L1.key, hash(9), [...GREEDY1], 12);
     const r = await call({ method: 'GET', path: `/api/answers?level=${L1.key}` }, () => store);
     expect(r.status).toBe(200);
-    expect(r.headers['cache-control']).toBe('public, max-age=60');
+    expect(r.headers['cache-control']).toBe('private, max-age=60');
     const b = parse<Histogram>(r);
     expect(b).toMatchObject({ optimum: 85, greedy: 179, count: 2, omitted: 0, drawn: 2, scores: [{ score: 85, count: 1 }, { score: 179, count: 1 }] });
     expect('recorded' in b).toBe(false);

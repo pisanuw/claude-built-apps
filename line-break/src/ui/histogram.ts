@@ -80,10 +80,11 @@ function table(bins: readonly Bin[], youBin: number | null): HTMLElement {
 }
 
 export function renderHistogram(view: HistogramView): HTMLElement {
-  const box = h('section', { class: 'histogram', 'aria-labelledby': 'hist-title', 'aria-live': 'polite' },
+  // The live region is the reveal's slot that holds this section and stays in the page (src/ui/level.ts), so each
+  // new state is announced (R1b.1-5).
+  const box = h('section', { class: 'histogram', 'aria-labelledby': 'hist-title' },
     h('h3', { id: 'hist-title' }, 'Other players'));
   if (view.kind === 'loading') {
-    box.setAttribute('aria-busy', 'true');
     box.append(h('p', { class: 'hist-state' }, TEXT.loading));
     return box;
   }
@@ -100,7 +101,10 @@ export function renderHistogram(view: HistogramView): HTMLElement {
   const hist = view.histogram;
   if (view.note) box.append(h('p', { class: `hist-note note-${view.note}` }, TEXT[view.note]));
   if (hist.count < 2) {
-    box.append(h('p', { class: 'hist-state first' }, TEXT.first));
+    // "You are the first" only when the one counted answer is the player's own (R1b.1-1): with the player's answer not
+    // counted, the count is said as it is.
+    if (view.you !== null && hist.count === 1) box.append(h('p', { class: 'hist-state first' }, TEXT.first));
+    else box.append(h('p', { class: 'hist-facts' }, `${plural(hist.count, 'answer')} counted`));
     return box;
   }
   // The bins again from the scores, so the page never trusts a count it cannot add up (the same function as the server).

@@ -10,7 +10,7 @@ import { clampMove, clear, moveBreak, newEditor, readiness, rowsOf, toggle, undo
 import { endPosition, linesOf, markOf, MARK_TEXT, score, type Line, type Mark } from '../core/mono';
 import { firstOf, openState, withFirst, withLevelState, withSetting, type FirstAnswer } from '../core/progress';
 import { betterThan } from '../core/histogram';
-import type { ApiResult, PostAnswer } from '../lib/answers-api';
+import type { ApiResult, Histogram, PostAnswer } from '../lib/answers-api';
 import { renderHistogram, TEXT as HIST, type HistogramView } from './histogram';
 import { nextLevel, solutionOf, WORLDS, type Level } from '../levels';
 import type { Ctx } from './app';
@@ -435,11 +435,15 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   });
 
   // ---- the first answer and the histogram (AC-15, AC-17, AC-18) ------------------------------------------------
-  const histSlot = h('div', { class: 'hist-slot' });
+  // One live region for every state of the histogram, kept in the reveal, so a change inside it is announced
+  // (R1b.1-5); busy while loading.
+  const histSlot = h('div', { class: 'hist-slot', 'aria-live': 'polite' });
   let histToken = 0;
   let closed = false;
   const showHist = (token: number, view: HistogramView) => {
-    if (token === histToken && !closed) histSlot.replaceChildren(renderHistogram(view));
+    if (token !== histToken || closed) return;
+    histSlot.setAttribute('aria-busy', String(view.kind === 'loading'));
+    histSlot.replaceChildren(renderHistogram(view));
   };
   // The server's answer changes only the first answer still stored; it writes nothing when that is gone (R1b.1-2).
   const setFirst = (first: FirstAnswer, state: FirstAnswer['state'], code?: string) =>
@@ -483,7 +487,8 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
       const mine = currentFirst();
       const s = mine?.state === 'recorded' ? score(scoring, mine.answer) : null;
       const you = s?.ok ? s.total : null;
-      showHist(token, { kind: 'data', histogram: g.body, you, betterThan: you === null ? null : betterThan(you, g.body.scores), note: null });
+      const histogram = you === null ? g.body : withOwn(g.body, you);
+      showHist(token, { kind: 'data', histogram, you, betterThan: you === null ? null : betterThan(you, histogram.scores), note: null });
     } else if (g.kind === 'changed') showHist(token, { kind: 'changed' });
     else showHist(token, { kind: 'unavailable', retry });
   }
@@ -550,6 +555,17 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
       closed = true;
     },
   };
+}
+
+/**
+ * A histogram read at a later reveal that does not hold the player's recorded score (an older copy from a cache on the
+ * way) gets it added here, so "You" never sits on a bin that leaves the player out and "Better than" counts them
+ * (R1b.1-1 b).
+ */
+export function withOwn(hist: Histogram, you: number): Histogram {
+  if (hist.scores.some((s) => s.score === you)) return hist;
+  const scores = [...hist.scores, { score: you, count: 1 }].sort((a, b) => a.score - b.score);
+  return { ...hist, scores, count: hist.count + 1 };
 }
 
 const sameList = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
