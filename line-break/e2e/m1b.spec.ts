@@ -6,7 +6,7 @@
  */
 import { expect, test } from '@playwright/test';
 import { MemoryStore } from '../test/helpers/memory-store';
-import { fakeAnswers, optimumOf, setOptimum, tapWord, watchErrors, type FakeAnswers } from './helpers';
+import { fakeAnswers, LEVELS, optimumOf, setOptimum, tapWord, watchErrors, type FakeAnswers } from './helpers';
 
 const isPhone = (name: string) => name === 'phone';
 let fake: FakeAnswers;
@@ -166,4 +166,57 @@ test('AC-17 (R1b.1-1): an answer not counted, with one other player counted, is 
   await expect(page.locator('.histogram')).toContainText('Your setting is not counted yet; it will be sent again.');
   await expect(page.locator('.histogram')).toContainText('1 answer counted');
   await expect(page.locator('.histogram')).not.toContainText('You are the first');
+});
+
+test('AC-3 (Manager, milestone 1b): a tap on a one-letter word that ends a line removes the break; the marker is still dragged', async ({ page }, info) => {
+  const touch = isPhone(info.project.name);
+  const nat = (words: readonly string[], from: number, to: number) => words.slice(from, to).reduce((s, w) => s + [...w].length, 0) + (to - from - 1);
+  const cases: { id: string; k: number; pre: number[] }[] = [];
+  for (const level of LEVELS) {
+    const { words, width } = level.scoring;
+    for (let k = 1; k < words.length; k++) {
+      if ([...words[k - 1]].length !== 1) continue;
+      let j = 0;
+      while (j < k && nat(words, j, k) > width) j++;
+      cases.push({ id: level.id, k, pre: j > 0 ? [j] : [] }); // a line that fits, ending at the word
+      if (nat(words, 0, k) > width) cases.push({ id: level.id, k, pre: [] }); // and an overfull one
+    }
+  }
+  expect(cases.length).toBeGreaterThan(10);
+  const failed: string[] = [];
+  for (const c of cases) {
+    await page.goto('/#/');
+    await page.evaluate(() => localStorage.removeItem('line-break:progress'));
+    await page.goto(`/#/level/${c.id}`);
+    for (const x of [...c.pre, c.k]) await tapWord(page, x - 1, touch);
+    const w = page.locator(`.play .editor .w[data-i="${c.k - 1}"]`);
+    await expect(w).toHaveClass(/ends/);
+    const b = await w.boundingBox();
+    if (!b) throw new Error('no box');
+    for (const dx of [b.width / 2, b.width / 2 + 1]) {
+      const hit = await page.evaluate(([x, y]) => (document.elementFromPoint(x, y) as HTMLElement | null)?.closest('.w, .end')?.className ?? null, [b.x + dx, b.y + b.height / 2]);
+      if (!hit?.startsWith('w')) failed.push(`${c.id} word ${c.k} at +${dx}: ${hit}`);
+    }
+    if (touch) await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+    else await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    if (await w.evaluate((e) => e.classList.contains('ends'))) failed.push(`${c.id} word ${c.k}: not removed`);
+  }
+  expect(failed).toEqual([]);
+  // the nearest case: the marker itself, just past the word, still drags the break
+  await page.goto('/#/');
+  await page.evaluate(() => localStorage.removeItem('line-break:progress'));
+  await page.goto('/#/level/w1-01');
+  await tapWord(page, 4, touch);
+  const end = page.locator('.play .editor .row').first().locator('.end');
+  const e = await end.boundingBox();
+  const word = await page.locator('.play .editor .w[data-i="4"]').boundingBox();
+  if (!e || !word) throw new Error('no boxes');
+  expect(e.x).toBeGreaterThanOrEqual(word.x + word.width - 0.5); // the target starts at the word's end
+  const t = await page.locator('.play .editor .w[data-i="2"]').boundingBox();
+  if (!t) throw new Error('no word');
+  await page.mouse.move(e.x + e.width / 2, e.y + e.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator('#lb-live')).toHaveText(/^Line 1 now ends with “said”/);
 });
