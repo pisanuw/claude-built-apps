@@ -415,7 +415,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
 
   const refreshList = (announce: boolean) => {
     tried.render(list);
-    tried.notKept(store.persistent ? null : NOT_KEPT_LINE);
+    // Signed in, the account keeps the list, whatever this browser keeps.
+    tried.notKept(person || store.persistent ? null : NOT_KEPT_LINE);
     goals.update(solvedBy(list), announce);
   };
 

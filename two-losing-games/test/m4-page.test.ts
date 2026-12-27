@@ -154,6 +154,20 @@ describe('AC-29 the list follows the account', () => {
     expect(document.activeElement).toBe($('#list-heading'));
   });
 
+  it('with a browser that keeps nothing, the "not keeping your list" line shows signed out only: signed in, the account keeps it', async () => {
+    const throwing = () => {
+      throw new Error('blocked');
+    };
+    mount({ storage: throwing as never });
+    expect($('.not-kept').hidden).toBe(false);
+    acc.signIn(ANN);
+    await settle();
+    expect($('.not-kept').hidden).toBe(true);
+    acc.signIn(null);
+    await settle();
+    expect($('.not-kept').hidden).toBe(false);
+  });
+
   it('a repeat signed in sends no save; a rotation says "Same strategy as" and saves the form', async () => {
     acc.startAs(ANN);
     mount();
