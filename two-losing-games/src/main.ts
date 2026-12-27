@@ -37,8 +37,9 @@ if (withSignIn) {
   slot.className = 'signin-slot';
   const bar = root.querySelector('.top-bar');
   bar?.insertBefore(slot, bar.querySelector('hw-theme-toggle'));
-  void import('./signin').then(
-    ({ startSignIn }) => app.connect(startSignIn({ slot, shown: () => app.shown(), session })),
-    () => app.signInUnavailable(),
-  );
+  // A module that fails to load, or loads and then throws as it starts (a misconfigured build), counts as signed out,
+  // so runs that waited for sign-in's answer still reach the device (R4.F1-1).
+  void import('./signin')
+    .then(({ startSignIn }) => app.connect(startSignIn({ slot, shown: () => app.shown(), session })))
+    .catch(() => app.signInUnavailable());
 }

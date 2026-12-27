@@ -30,8 +30,12 @@ the simulated average changes only with the luck of the run.
 
 ## What is stored
 
-- **The patterns you tried**, when you are not signed in: in this browser only (`localStorage`), until you remove them
-  with "Remove" in the list or clear the browser's data. Anyone who uses this browser can see them.
+- **The patterns you tried**, when you are not signed in: in this browser (`localStorage`), until you remove them
+  with "Remove" in the list, clear them with "Clear the patterns on this device" on My data, or clear the browser's
+  data, or until they join your account. Anyone who uses this browser can see them. When you sign in, the page asks
+  before adding the patterns in this browser to your account. If you say yes, they join your account and leave the
+  browser; if they would pass 500, the ones with the highest drift go first, the rest are deleted from this browser,
+  and the page says how many did not fit.
 - **Your light or dark choice**: in this browser, until you clear its data.
 - **Visit counts**, without cookies, in HintWise's own database at Supabase (US East): the page, the site you came
   from, the kind of device, time on the page, script errors and the name of a site you leave for by a link; never a
@@ -42,9 +46,7 @@ If you sign in (with Google, or with a code sent to your email), also:
 - **Your email address and name**: your HintWise account, shared by every HintWise app, at Supabase (US East), until
   you delete your account. You and HintWise admins see them.
 - **The patterns you tried, when signed in**: at Supabase (US East), until you remove them ("Remove", "Delete my data
-  in this app" or "Delete my account"). HintWise admins see how many you have, not which. When you sign in, the
-  patterns kept in this browser join your account and leave the browser; if they would pass 500, the ones with the
-  highest drift go first and the page says how many did not fit.
+  in this app" or "Delete my account"). HintWise admins see how many you have, not which.
 - **When you first and last used the app signed in**: at Supabase (US East), until you delete them (they are recorded
   again if you come back signed in).
 - **On this device**: your session, a random id for the sign-in code and the time you asked for one, and the last
@@ -53,7 +55,8 @@ If you sign in (with Google, or with a code sent to your email), also:
 
 **My data** (`#/data`) downloads your patterns and visit dates (`two-losing-games-my-data.json`), deletes them
 ("Delete my data in this app", which leaves your HintWise account), or deletes your account ("Delete my account", also
-in the menu under your address at the top). Signed out, it clears the patterns kept in this browser. The page's
+in the menu under your address at the top). Neither touches the patterns kept in this browser while signed out (they
+may be someone else's); signed out, "Clear the patterns on this device" clears them. The page's
 **About** link says all of this.
 
 ## One honest limit

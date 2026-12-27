@@ -662,6 +662,29 @@ main button.tried-remove {
 .account-note {
   font-weight: 600;
 }
+/* One line per pattern or message (R4.2-3). */
+.account-note .note-line {
+  display: block;
+}
+.account-note .note-line + .note-line {
+  margin-top: 0.25rem;
+}
+/* The question about this browser's patterns (AC-55): its line is always there, empty when nothing is asked. */
+.browser-question {
+  font-weight: 600;
+}
+.browser-question:empty {
+  margin: 0;
+}
+.browser-question-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+.browser-question-actions[hidden] {
+  display: none;
+}
 .result-not-saved {
   font-weight: 600;
 }

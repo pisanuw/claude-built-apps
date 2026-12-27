@@ -38,6 +38,8 @@ export const LOADING_PATTERNS = 'Loading your patterns...';
 export const NOT_LOADED = 'Your patterns could not be loaded.';
 export const NOT_SAVED = 'That pattern was not saved.';
 export const NOT_REMOVED = 'That pattern was not removed.';
+/** AC-31's "not saved" message for the patterns of this browser that a yes did not add (AC-57). */
+export const NOT_ADDED = 'The patterns from this browser were not saved.';
 
 /** The words for device patterns that did not fit in the account's 500 at sign-in (S2-4). */
 export function didNotFit(n: number): string {
@@ -195,6 +197,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       void run(form);
     },
     remove: (form) => removePattern(form),
+    add: () => addFromBrowser(),
+    keep: () => keepInBrowser(),
   });
   const linkMessage = el('p', { class: 'link-message message', role: 'alert' });
   const home = el(
@@ -221,9 +225,10 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       }
     },
     onDeleted: () => {
-      // The device's patterns would join the account again at the next sign-in: they go too.
-      store.save([]);
+      // The browser's signed-out patterns stay (they may be another person's), and nothing of them is added without a
+      // new yes: a yes whose adding failed is forgotten, so the question is asked again (AC-57; corrects D-49).
       list = [];
+      if (browserAnswer === 'yes' && !addingFromBrowser) browserAnswer = 'none';
       afterEmptied();
     },
     deleteAccount: (onDone) => account?.deleteAccount?.(onDone) ?? null,
@@ -396,7 +401,12 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       : unknown
         ? { list, outcome: 'known', form }
         : addPattern(list, pattern);
-    if (unknown && !ranHere && !beforeSignIn.some((w) => w.form === form)) beforeSignIn.push({ form, r });
+    if (unknown && !ranHere) {
+      // A later run of a form already held takes its place, so the line its answer brings goes under the run shown (R4.F1-3).
+      const held = beforeSignIn.find((w) => w.form === form);
+      if (held) held.r = r;
+      else beforeSignIn.push({ form, r });
+    }
     if (added.outcome === 'added') {
       if (person && accountLoading) {
         // The account's list is not there yet: the save waits for it, so a pattern it already has is neither sent nor
@@ -421,7 +431,11 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     update();
     // The address follows each run (AC-16), without a new history entry, and the entry remembers that it ran this
     // strategy, which a reload, Back and Forward and a restored tab all bring back with it (D-31).
-    history.replaceState({ ...historyState(), ran: form }, '', patternHash(pattern, seed));
+    // A run that only waits for sign-in is marked `held`: a reload before the answer treats it as a fresh link again,
+    // so the pattern is not lost (R4.F1-2); the mark goes once sign-in has answered.
+    const { held: _held, ...rest } = historyState();
+    void _held;
+    history.replaceState({ ...rest, ran: form, ...(unknown && !ranHere ? { held: true } : {}) }, '', patternHash(pattern, seed));
     // A block taller than the screen (the numbers open, a long pattern) is lined up by its top, so the verdict stays in
     // view; otherwise `nearest`, which moves nothing when the block already fits (R1.1-2, D-7).
     const tall = outcome.getBoundingClientRect().height > window.innerHeight;
@@ -444,13 +458,15 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   };
 
   const historyState = (): Record<string, unknown> => (history.state && typeof history.state === 'object' ? (history.state as Record<string, unknown>) : {});
-  const ranInThisEntry = (): unknown => historyState().ran;
+  /** The strategy this history entry ran, unless that run was only held for sign-in's answer (R4.F1-2). */
+  const ranInThisEntry = (): unknown => (historyState().held === true ? undefined : historyState().ran);
 
   const refreshList = (announce: boolean) => {
     tried.render(list);
     // Signed in, the account keeps the list, whatever this browser keeps.
     tried.notKept(person || store.persistent ? null : NOT_KEPT_LINE);
     goals.update(solvedBy(list), announce);
+    ask();
   };
 
   /** Takes the stored list as this tab's, drawing it (without announcing) when another tab changed it. */
@@ -478,7 +494,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
           if (current === r) {
             if (!result.querySelector('.result-full')) result.append(el('p', { class: 'result-full' }, FULL_MESSAGE));
           } else {
-            tried.note(`${FULL_MESSAGE} ${form} was not saved.`);
+            tried.note(`full:${form}`, `${FULL_MESSAGE} ${form} was not saved.`);
           }
           return;
         }
@@ -495,7 +511,13 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
         again.addEventListener('click', () => {
           line.remove();
           saveNotes.delete(form);
-          saveToAccount(form, r);
+          // While the account's list loads, the retry waits for it like a new run, so the load's answer cannot drop a
+          // save that answered first (R4.2-4).
+          if (accountLoading) {
+            if (!waiting.some((w) => w.form === form)) waiting.push({ form, r });
+          } else {
+            saveToAccount(form, r);
+          }
         });
         saveNotes.get(form)?.remove();
         saveNotes.set(form, line);
@@ -503,7 +525,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
           result.querySelector('.result-not-saved')?.remove();
           result.append(line);
         } else {
-          tried.note(line);
+          tried.note(`save:${form}`, line);
         }
       },
     );
@@ -539,7 +561,9 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     if (removing.has(form)) return;
     removing.add(form);
     const mine = generation;
-    tried.note();
+    // Only this pattern's own line, and the full-list lines that a removal cures, go (R4.2-3).
+    tried.note(`remove:${form}`);
+    tried.clearNotes('full:');
     account!.api.remove(form).then(
       () => {
         removing.delete(form);
@@ -550,7 +574,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
         if (mine !== generation) return;
         const again = el('button', { type: 'button', class: 'secondary try-again' }, 'Try again');
         again.addEventListener('click', () => removeFromAccount(form));
-        tried.note(`${NOT_REMOVED} `, again);
+        tried.note(`remove:${form}`, `${NOT_REMOVED} `, again);
       },
     );
   };
@@ -579,7 +603,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     const shown = parseRoute(window.location.hash);
     // As after "Remove": an address that names a deleted pattern would put it back on a reload (R2.1-1).
     if (shown.kind === 'pattern') history.replaceState(history.state, '', window.location.pathname + window.location.search);
-    tried.note();
+    tried.clearNotes();
     refreshList(false);
     update();
   };
@@ -626,9 +650,20 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     removing.clear();
     saveNotes.clear();
     accountLoading = false;
+    listLoaded = false;
+    addingFromBrowser = false;
     waiting = [];
-    tried.note();
+    // A question or a yes belongs to the person it was put to: it goes at any change (AC-57).
+    browserAnswer = 'none';
+    tried.clearNotes();
+    tried.question(null);
     if (had) resetVisit();
+    // Sign-in has answered: the run this entry holds is no longer only held (R4.F1-2).
+    if (historyState().held === true) {
+      const { held: _held, ...rest } = historyState();
+      void _held;
+      history.replaceState(rest, '', window.location.href);
+    }
     if (person) {
       if (!touched.has(person.id)) {
         touched.add(person.id);
@@ -662,61 +697,152 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   };
 
   /**
-   * Loads the account's list, then adds the device's patterns to it (AC-29, S2-4): repeats ignored, the highest drift
-   * first up to 500, and every device pattern then leaves `localStorage`; the ones that did not fit are counted. A
-   * failure keeps the device's patterns where they are and offers "Try again" (AC-31).
+   * Loads the account's list (AC-29). The patterns kept in this browser are not added by themselves: once the list is
+   * there, the page asks (AC-55), and adds them only on that person's yes (AC-56). A failure offers "Try again"
+   * (AC-31). Saves that answer while it loads are kept beside what it reads (R4.2-4).
    */
   const loadAccount = () => {
     const api = account!.api;
     const mine = generation;
-    tried.note();
-    // Nothing of the device list is shown as the account's while it loads.
+    tried.note('load');
+    // Nothing of the device list is shown as the account's while it loads: nor its climbers in the reveal, unless a run
+    // of this visit opened it (AC-55).
     accountLoading = true;
+    listLoaded = false;
     list = [];
+    if (reveal && ![...results.values()].some((x) => x.verdict === 'Climbs')) {
+      reveal.root.remove();
+      reveal = null;
+      seeingOn = false;
+    }
     tried.loading(LOADING_PATTERNS);
     refreshList(false);
     update();
-    const failed = () => {
-      if (mine !== generation) return;
-      accountLoading = false;
-      tried.loading(null);
-      refreshList(false);
-      sendWaiting();
-      const again = el('button', { type: 'button', class: 'secondary try-again' }, 'Try again');
-      again.addEventListener('click', () => loadAccount());
-      tried.note(`${NOT_LOADED} `, again);
+    api.load().then(
+      (rows) => {
+        if (mine !== generation) return;
+        const saved = cleanList(rows);
+        accountLoading = false;
+        listLoaded = true;
+        tried.loading(null);
+        // A save that answered during the load (a "Try again" of an earlier save) is in the account too.
+        list = [...saved, ...list.filter((f) => !saved.includes(f))].slice(0, MAX_LIST);
+        refreshList(false);
+        update();
+        renote();
+        sendWaiting();
+      },
+      () => {
+        if (mine !== generation) return;
+        accountLoading = false;
+        tried.loading(null);
+        refreshList(false);
+        sendWaiting();
+        const again = el('button', { type: 'button', class: 'secondary try-again' }, 'Try again');
+        again.addEventListener('click', () => loadAccount());
+        tried.note('load', `${NOT_LOADED} `, again);
+      },
+    );
+  };
+
+  // ---- The patterns kept in this browser, at a sign-in (CR-2: AC-55 to AC-57) ----
+  /** True once the account's list has loaded for the person now. */
+  let listLoaded = false;
+  /** The person's answer on this page: none yet, "Keep them on this browser", or "Add them". */
+  let browserAnswer: 'none' | 'kept' | 'yes' = 'none';
+  let addingFromBrowser = false;
+  /**
+   * Forms that an add on its way takes from this browser (a yes given, its save not answered yet). They are left out
+   * of any question, so a yes counts only for the person who gave it, whoever signs in next (AC-57, R4.2-2).
+   */
+  const leaving = new Set<string>();
+  /** The browser's signed-out patterns that the account does not have, and that no yes is taking. */
+  const browserOnly = () => store.load().filter((f) => !list.includes(f) && !leaving.has(f));
+
+  /** Puts the question, or takes it away, for the person and list now (AC-55): N counts the ones the account lacks. */
+  function ask() {
+    if (!person || !listLoaded || browserAnswer !== 'none') {
+      tried.question(null);
+      return;
+    }
+    const n = browserOnly().length;
+    tried.question(n > 0 ? n : null);
+  }
+
+  /** "Keep them on this browser": nothing is added; asked again at a later sign-in or page load (AC-56). */
+  const keepInBrowser = () => {
+    if (!person) return;
+    browserAnswer = 'kept';
+    tried.question(null);
+    tried.focusHeading();
+  };
+
+  /** "Add them": as AC-29 says, with S2-4's rule past 500, on this person's yes (AC-56). */
+  const addFromBrowser = () => {
+    if (!person || !listLoaded || browserAnswer !== 'none') return;
+    browserAnswer = 'yes';
+    tried.question(null);
+    tried.focusHeading();
+    sendFromBrowser();
+  };
+
+  const sendFromBrowser = () => {
+    const api = account!.api;
+    const mine = generation;
+    tried.note('browser');
+    const reading = store.load().filter((f) => !leaving.has(f));
+    const extra = byDrift(reading.filter((f) => !list.includes(f)));
+    const take = extra.slice(0, Math.max(0, MAX_LIST - list.length));
+    for (const f of reading) leaving.add(f);
+    addingFromBrowser = true;
+    const settled = () => {
+      for (const f of reading) leaving.delete(f);
+      if (mine === generation) addingFromBrowser = false;
     };
-    api.load().then(async (rows) => {
-      if (mine !== generation) return;
-      const saved = cleanList(rows);
-      const device = store.load();
-      const extra = byDrift(device.filter((f) => !saved.includes(f)));
-      const take = extra.slice(0, Math.max(0, MAX_LIST - saved.length));
-      if (take.length > 0 && (await api.save(take)) === 'full') throw new Error('the account filled up meanwhile');
-      // The account has every pattern read from the device now (and S2-4 drops the rest): they leave the device even if the person changed while the
-      // save was on its way, so they are neither shown signed out nor merged into the next account (R4.1-4). The list
-      // is read again, so a pattern run on the device meanwhile stays.
-      if (device.length > 0) {
+    (take.length > 0 ? api.save(take) : Promise.resolve('saved' as const)).then(
+      (answer) => {
+        settled();
+        if (answer === 'full') {
+          // Another device filled the account meanwhile: nothing was added, and the patterns stay in this browser.
+          if (mine === generation) tried.note('browser', `${FULL_MESSAGE} ${NOT_ADDED}`);
+          ask();
+          return;
+        }
+        // The account has every pattern read from this browser now (S2-4 drops the rest): they leave it, even if the
+        // person changed while the save was on its way, so they are not shown signed out nor asked about for the next
+        // person (R4.1-4, R4.2-2). The list is read again, so a pattern run signed out meanwhile stays.
         const now = store.load();
-        const rest = now.filter((f) => !device.includes(f));
+        const rest = now.filter((f) => !reading.includes(f));
         if (rest.length !== now.length) store.save(rest);
         if (!person) {
           list = rest;
           refreshList(false);
           update();
         }
-      }
-      if (mine !== generation) return;
-      accountLoading = false;
-      tried.loading(null);
-      list = [...saved, ...take].slice(0, MAX_LIST);
-      refreshList(false);
-      update();
-      renote();
-      sendWaiting();
-      const left = extra.length - take.length;
-      if (left > 0) tried.note(`${FULL_MESSAGE} ${didNotFit(left)}`);
-    }).catch(failed);
+        if (mine !== generation) {
+          ask();
+          return;
+        }
+        list = [...list, ...take.filter((f) => !list.includes(f))].slice(0, MAX_LIST);
+        refreshList(true);
+        update();
+        renote();
+        const left = extra.length - take.length;
+        if (left > 0) tried.note('full:fit', `${FULL_MESSAGE} ${didNotFit(left)}`);
+      },
+      () => {
+        settled();
+        // At a change of person the yes is forgotten: the patterns stay, and whoever is signed in may be asked.
+        if (mine !== generation) {
+          ask();
+          return;
+        }
+        // AC-57: they stay in this browser, with "Try again", which adds them on the same yes.
+        const again = el('button', { type: 'button', class: 'secondary try-again' }, 'Try again');
+        again.addEventListener('click', () => sendFromBrowser());
+        tried.note('browser', `${NOT_ADDED} `, again);
+      },
+    );
   };
 
   const route = async (hash: string) => {
@@ -815,8 +941,12 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   // Another tab changed the stored list: show it here too, without announcing (R2.1-2).
   window.addEventListener('storage', (e) => {
     if (e.key !== null && e.key !== LIST_KEY) return;
-    // Signed in, the list is the account's: the device's signed-out list is not shown.
-    if (person) return;
+    // Signed in, the list is the account's: the device's signed-out list is not shown, but the question follows it
+    // (another tab's yes took them, for one).
+    if (person) {
+      ask();
+      return;
+    }
     const before = list;
     if (!syncFromStore()) return;
     // Another tab removed the strategy this tab's address names: the address loses it too, as in removePattern.

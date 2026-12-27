@@ -9,9 +9,13 @@ import { el } from './dom';
 export const SERVICES_1 = 'Netlify serves this page, Cloudflare handles its address, and visits are counted without cookies in HintWise\'s database at Supabase.';
 export const SERVICES_2 =
   'If you sign in, Supabase keeps your account and your patterns, Resend sends the sign-in code, Cloudflare may check that you are a person, and Google is involved only if you choose Google sign-in.';
-/** What signing in does to the patterns kept in this browser (R4.1-2; AC-29, S2-4, D-49), said on About and My data. */
-export const SIGNED_OUT_PATTERNS_AT_SIGN_IN =
-  'When you sign in, they join your account and leave this browser; if your list would pass 500, the ones with the highest drift are added first, the rest are deleted from this browser, and the page says how many did not fit. "Clear the patterns on this device" and "Delete my data in this app" on My data also delete them.';
+/** SPEC section 6's sign-in sentence (AC-58), word for word. */
+export const SIGN_IN_SENTENCE = 'When you sign in, the page asks before adding the patterns in this browser to your account.';
+/**
+ * What signing in does to the patterns kept in this browser, as section 6's row says it from milestone 5 (AC-58, AC-56,
+ * S2-4), said on About and My data. "Delete my data in this app" leaves them (AC-57), so it is not named here.
+ */
+export const SIGNED_OUT_PATTERNS_AT_SIGN_IN = `${SIGN_IN_SENTENCE} If you say yes, they join your account and leave this browser; if your list would pass 500, the ones with the highest drift are added first, the rest are deleted from this browser, and the page says how many did not fit. "Clear the patterns on this device" on My data also deletes them.`;
 export const PARADOX_URL = 'https://en.wikipedia.org/wiki/Parrondo%27s_paradox';
 
 /** Section 6's rows marked M4, in plain words (AC-52). */
@@ -76,7 +80,9 @@ export function createAbout(options: { signIn?: boolean } = {}): HTMLElement {
         'li',
         {},
         el('strong', {}, signIn ? 'The patterns you tried, when not signed in. ' : 'The patterns you tried. '),
-        'They are kept in this browser only, until you remove them with "Remove" in the list or clear the browser\'s data. Anyone who uses this browser can see them.',
+        signIn
+          ? 'They are kept in this browser until you remove them with "Remove" in the list or clear the browser\'s data, or until they join your account. Anyone who uses this browser can see them.'
+          : 'They are kept in this browser only, until you remove them with "Remove" in the list or clear the browser\'s data. Anyone who uses this browser can see them.',
         ...(signIn ? [` ${SIGNED_OUT_PATTERNS_AT_SIGN_IN}`] : []),
       ),
       el('li', {}, el('strong', {}, 'Your light or dark choice. '), 'It is kept in this browser until you clear the browser\'s data, and only this browser uses it.'),

@@ -12,7 +12,7 @@ import { FULL_MESSAGE } from '../src/core/list';
 import { allStrategyForms } from '../src/core/strategy';
 import { LIST_KEY } from '../src/lib/device-list';
 import { LAST_KEY } from '../src/lib/last-run';
-import { SERVICES_2, SIGNED_OUT_PATTERNS_AT_SIGN_IN } from '../src/ui/about';
+import { SERVICES_2, SIGN_IN_SENTENCE, SIGNED_OUT_PATTERNS_AT_SIGN_IN } from '../src/ui/about';
 import { DATA_FILE, DELETE_DATA_LINE } from '../src/ui/account-screens';
 import { didNotFit, mountApp, type App, type AppOptions } from '../src/ui/app';
 import { ANN, BOB, fakeAccount } from './m4-account';
@@ -30,6 +30,9 @@ const settle = async () => {
 const entries = () => $$('.tried-list li').map((li) => li.dataset.form);
 const stored = () => JSON.parse(localStorage.getItem(LIST_KEY) ?? 'null') as string[] | null;
 const note = () => $('.account-note').textContent;
+/** The question of AC-55, and its two answers (milestone 5: the browser's patterns join an account only on a yes). */
+const question = () => $('.browser-question').textContent;
+const addThem = () => byName('Add them').click();
 
 /** The storage listeners of the pages this file mounts, taken off after each test (as in test/m3-page.test.ts). */
 let listeners: EventListenerOrEventListenerObject[] = [];
@@ -113,12 +116,15 @@ describe('AC-28 and S2-1 the visit record', () => {
 });
 
 describe('AC-29 the list follows the account', () => {
-  it("at sign-in the device's patterns join the account (repeats ignored), leave localStorage, and the list and goals show the account's", async () => {
+  it("on the yes after sign-in the device's patterns join the account (repeats ignored), leave localStorage, and the list and goals show the account's", async () => {
     localStorage.setItem(LIST_KEY, '["ABB","AAB","A"]');
     acc.db.set(ANN.id, { patterns: new Map([['ABB', '2026-12-01T00:00:00Z'], ['B', '2026-12-01T00:00:01Z']]), visit: null });
     mount();
     expect(entries().sort()).toEqual(['A', 'AAB', 'ABB']);
     acc.signIn(ANN);
+    await settle();
+    expect(entries().sort()).toEqual(['ABB', 'B']);
+    addThem();
     await settle();
     expect(acc.saved(ANN)).toEqual(['A', 'AAB', 'ABB', 'B']);
     expect(localStorage.getItem(LIST_KEY)).toBeNull();
@@ -191,6 +197,8 @@ describe('AC-29 the list follows the account', () => {
     mount();
     acc.signIn(ANN);
     await settle();
+    addThem();
+    await settle();
     const fresh = device.filter((f) => !accountForms.includes(f));
     const best = [...fresh].sort((a, b) => exactForPattern(b).drift - exactForPattern(a).drift).slice(0, 5);
     expect(acc.saved(ANN).filter((f) => !accountForms.includes(f)).sort()).toEqual([...best].sort());
@@ -203,6 +211,8 @@ describe('AC-29 the list follows the account', () => {
     acc.db.set(BOB.id, { patterns: new Map(), visit: null });
     localStorage.setItem(LIST_KEY, JSON.stringify(device));
     acc.signIn(BOB);
+    await settle();
+    addThem();
     await settle();
     expect(note()).toBe('');
     expect(acc.saved(BOB)).toHaveLength(device.length);
@@ -352,7 +362,7 @@ describe('AC-30 a sign-out or another person', () => {
 });
 
 describe('AC-31 a failing Data API', () => {
-  it('a failed load says so with "Try again", keeps the device\'s patterns, and the game runs; "Try again" loads and merges', async () => {
+  it('a failed load says so with "Try again", keeps the device\'s patterns, and the game runs; "Try again" loads, then asks', async () => {
     localStorage.setItem(LIST_KEY, '["AAB"]');
     acc.failing.add('load');
     mount();
@@ -366,19 +376,32 @@ describe('AC-31 a failing Data API', () => {
     byName('Try again').click();
     await settle();
     expect(note()).toBe('');
+    expect(acc.saved(ANN)).toEqual(['ABB']);
+    expect(question()).toBe('This browser has patterns that are not in your account: 1. Add them to your account?');
+    addThem();
+    await settle();
     expect(acc.saved(ANN)).toEqual(['AAB', 'ABB']);
     expect(stored()).toBeNull();
   });
 
-  it("a failed merge leaves the device's patterns in place", async () => {
+  it("a failed merge (the yes's adding) leaves the device's patterns in place, with \"Try again\" on the same yes", async () => {
     localStorage.setItem(LIST_KEY, '["AAB","ABB"]');
     acc.failing.add('save');
     mount();
     acc.signIn(ANN);
     await settle();
-    expect(note()).toBe('Your patterns could not be loaded. Try again');
+    addThem();
+    await settle();
+    expect(note()).toBe('The patterns from this browser were not saved. Try again');
     expect(stored()).toEqual(['AAB', 'ABB']);
     expect(acc.saved(ANN)).toEqual([]);
+    expect(question()).toBe('');
+    acc.failing.clear();
+    byName('Try again').click();
+    await settle();
+    expect(note()).toBe('');
+    expect(acc.saved(ANN)).toEqual(['AAB', 'ABB']);
+    expect(stored()).toBeNull();
   });
 
   it('a failed save says "That pattern was not saved." with "Try again" under the result; the list is unchanged until it works', async () => {
@@ -482,12 +505,14 @@ describe('AC-33 My data', () => {
 
   it('"Delete my data in this app" asks first, calls delete_my_data, says how many and empties the list; Cancel does nothing', async () => {
     acc.db.set(ANN.id, { patterns: new Map([['ABB', '2026-12-01T00:00:00Z'], ['A', '2026-12-01T00:00:01Z']]), visit: { first_seen: '2026-12-01T00:00:00Z', last_seen: '2026-12-01T00:00:00Z' } });
-    // A device pattern whose merge failed is still waiting on the device: the delete takes it too, or the next load
-    // would put it back.
+    // A device pattern whose adding failed is still waiting on the device: the delete leaves it (it may be another
+    // person's), and nothing adds it afterwards without a new yes (AC-57, milestone 5; corrects D-49).
     localStorage.setItem(LIST_KEY, '["B"]');
     acc.failing.add('save');
     acc.startAs(ANN);
     mount();
+    await settle();
+    addThem();
     await settle();
     expect(stored()).toEqual(['B']);
     acc.failing.clear();
@@ -505,7 +530,8 @@ describe('AC-33 My data', () => {
     expect(acc.db.get(ANN.id)!.visit).toBeNull();
     expect(acc.saved(ANN)).toEqual([]);
     expect(entries()).toEqual([]);
-    expect(stored()).toBeNull();
+    expect(stored()).toEqual(['B']);
+    expect(acc.calls.filter((c) => c.startsWith('save'))).toHaveLength(1);
   });
 
   it('a failed delete says "Nothing was deleted. Try again." and leaves the list unchanged', async () => {
@@ -733,6 +759,8 @@ describe('R4.1-4 a change of person while the merge is saving', () => {
     mount();
     acc.signIn(ANN);
     await settle();
+    addThem();
+    await settle();
     expect(acc.heldCount()).toBe(1);
     acc.signIn(null);
     await settle();
@@ -752,6 +780,8 @@ describe('R4.1-4 a change of person while the merge is saving', () => {
     mount();
     acc.signIn(ANN);
     await settle();
+    addThem();
+    await settle();
     expect(stored()).toBeNull();
     expect(acc.saved(ANN)).toEqual(['ABB']);
     // Another form: Bob's device patterns, then a sign-out mid-save and a pattern run signed out meanwhile.
@@ -760,6 +790,8 @@ describe('R4.1-4 a change of person while the merge is saving', () => {
     localStorage.setItem(LIST_KEY, '["AAB"]');
     acc.holding.add('save');
     acc.signIn(BOB);
+    await settle();
+    addThem();
     await settle();
     acc.signIn(null);
     await settle();
@@ -1079,19 +1111,32 @@ describe('AC-30 path 2 (R4.2-1): the kept "Deleted N patterns" line belongs to t
   });
 });
 
-describe('R4.1-2 what signing in does to the patterns kept in this browser, said on About and My data', () => {
-  it("with sign-in: About's signed-out row and the signed-out My data say they join the account and leave the browser, the 500 rule, and what else takes them", async () => {
-    expect(SIGNED_OUT_PATTERNS_AT_SIGN_IN).toBe(
-      'When you sign in, they join your account and leave this browser; if your list would pass 500, the ones with the highest drift are added first, the rest are deleted from this browser, and the page says how many did not fit. "Clear the patterns on this device" and "Delete my data in this app" on My data also delete them.',
-    );
+describe('AC-58 (milestone 5) what signing in does to the patterns kept in this browser, said on About, My data and in the README', () => {
+  const ROW_START = 'The patterns you tried, when not signed in.';
+  it("with sign-in: About's signed-out row says the sign-in sentence, section 6's row from M5, and never that signing in adds them by itself or that \"Delete my data in this app\" removes them", async () => {
+    expect(SIGN_IN_SENTENCE).toBe('When you sign in, the page asks before adding the patterns in this browser to your account.');
     mount();
     await app.route('#/about');
-    const row = $$('.about .stored li').find((li) => li.textContent!.startsWith('The patterns you tried, when not signed in.'))!;
+    const row = $$('.about .stored li').find((li) => li.textContent!.startsWith(ROW_START))!;
     expect(row.textContent).toBe(
-      `The patterns you tried, when not signed in. They are kept in this browser only, until you remove them with "Remove" in the list or clear the browser's data. Anyone who uses this browser can see them. ${SIGNED_OUT_PATTERNS_AT_SIGN_IN}`,
+      `${ROW_START} They are kept in this browser until you remove them with "Remove" in the list or clear the browser's data, or until they join your account. Anyone who uses this browser can see them. When you sign in, the page asks before adding the patterns in this browser to your account. If you say yes, they join your account and leave this browser; if your list would pass 500, the ones with the highest drift are added first, the rest are deleted from this browser, and the page says how many did not fit. "Clear the patterns on this device" on My data also deletes them.`,
     );
+    // Neither the old M4 words nor "Delete my data in this app" are said of these patterns.
+    expect(row.textContent).not.toContain('Delete my data in this app');
+    expect(row.textContent).not.toMatch(/When you sign in, they join/);
     await app.route('#/data');
     expect($('.data-signed-out').textContent).toBe(`You are not signed in. The patterns you try are kept in this browser only. ${SIGNED_OUT_PATTERNS_AT_SIGN_IN}`);
+    expect($('.data-signed-out').textContent).not.toContain('Delete my data in this app');
+  });
+
+  it('the README says the sign-in sentence, never that signing in adds them by itself, and never that "Delete my data in this app" removes them', () => {
+    const readme = readFileSync('README.md', 'utf8').replace(/\s+/g, ' ');
+    expect(readme).toContain(SIGN_IN_SENTENCE);
+    expect(readme).not.toMatch(/When you sign in, the patterns kept in this browser join/);
+    expect(readme).toContain('Neither touches the patterns kept in this browser while signed out');
+    expect(readme).toContain('the rest are deleted from this browser');
+    // Every sentence that names "Delete my data in this app" is about the account's data only.
+    for (const sentence of readme.split(/(?<=\.) /).filter((x) => x.includes('Delete my data in this app'))) expect(sentence).not.toMatch(/browser/);
   });
 
   it('the nearest case: a build without sign-in says only that they are kept in this browser, as milestone 2 did', async () => {
@@ -1105,14 +1150,19 @@ describe('R4.1-2 what signing in does to the patterns kept in this browser, said
     expect($('.data-signed-out').textContent).toBe('You are not signed in. The patterns you try are kept in this browser only.');
   });
 
-  it('another form: connected after the page is drawn, the row gains the sentence, and the code does what it says (they leave the browser at sign-in)', async () => {
+  it('another form: connected after the page is drawn, the row gains the sentence, and the code does what it says (asks; on the yes they leave the browser)', async () => {
     localStorage.setItem(LIST_KEY, '["AAB"]');
     mount({ account: undefined });
     await app.route('#/about');
-    expect($('.about').textContent).not.toContain(SIGNED_OUT_PATTERNS_AT_SIGN_IN);
+    expect($('.about').textContent).not.toContain(SIGN_IN_SENTENCE);
     app.connect(acc.link);
-    expect($('.about').textContent).toContain(SIGNED_OUT_PATTERNS_AT_SIGN_IN);
+    expect($('.about').textContent).toContain(SIGN_IN_SENTENCE);
     acc.signIn(ANN);
+    await settle();
+    expect(stored()).toEqual(['AAB']);
+    expect(acc.saved(ANN)).toEqual([]);
+    expect(question()).toBe('This browser has patterns that are not in your account: 1. Add them to your account?');
+    addThem();
     await settle();
     expect(stored()).toBeNull();
     expect(acc.saved(ANN)).toEqual(['AAB']);

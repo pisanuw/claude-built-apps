@@ -93,7 +93,7 @@ for (const width of [320, 360, 375]) {
   }
 }
 
-test("AC-28, AC-29: a sign-in by the emailed code records the visit, adds the device's patterns to the account and empties the device", async ({ page }) => {
+test("AC-28, AC-29, AC-56: a sign-in by the emailed code records the visit; on the yes the device's patterns join the account and the device is emptied", async ({ page }) => {
   const served = await serve(page, rest);
   await rest.addUser(ANN.id, ANN.email);
   await rest.db.query(`insert into ${SCHEMA}.patterns (user_id, pattern) values ($1, 'ABB'), ($1, 'B')`, [ANN.id]);
@@ -105,6 +105,10 @@ test("AC-28, AC-29: a sign-in by the emailed code records the visit, adds the de
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect.poll(async () => JSON.parse((await deviceList(page)) ?? '[]').sort()).toEqual(['A', 'AAB', 'ABB']);
   await signInByCode(page, ANN.email);
+  // Milestone 5 (AC-55): nothing is added before the yes.
+  await expect(page.locator('.browser-question')).toHaveText('This browser has patterns that are not in your account: 2. Add them to your account?');
+  expect(await rows(ANN.id)).toEqual(['ABB', 'B']);
+  await page.getByRole('button', { name: 'Add them', exact: true }).click();
   await expect.poll(() => entries(page)).toEqual(['A', 'AAB', 'ABB', 'B']);
   expect(await rows(ANN.id)).toEqual(['A', 'AAB', 'ABB', 'B']);
   expect(await deviceList(page)).toBeNull();
@@ -181,6 +185,9 @@ test('AC-31: a failing Data API: the load says so with "Try again" and keeps the
   await expect(page.locator('.result .verdict')).toHaveText('Sinks');
   served.broken.clear();
   await page.locator('.account-note').getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(() => entries(page)).toEqual(['A']);
+  expect(await deviceList(page)).toBe('["AAB"]');
+  await page.getByRole('button', { name: 'Add them', exact: true }).click();
   await expect.poll(() => entries(page)).toEqual(['A', 'AAB']);
   expect(await deviceList(page)).toBeNull();
   served.broken.add('POST /rest/v1/patterns');
