@@ -6,7 +6,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { PgRest, SCHEMA } from '../test/pglite-rest';
-import { ANN, BOB, serve, signInByCode } from './stubs';
+import { ANN, BOB, serve, session, SESSION_KEY, signInByCode } from './stubs';
 
 let rest: PgRest;
 test.beforeAll(async () => {
@@ -112,4 +112,62 @@ test('AC-58: About on the live build says the sign-in sentence, and not that "De
   await expect(row).toContainText('When you sign in, the page asks before adding the patterns in this browser to your account.');
   await expect(row).toContainText('the rest are deleted from this browser');
   await expect(row).not.toContainText('Delete my data in this app');
+});
+
+test("AC-55, J1 (Manager's REJECT): Ann leaves ABABB on screen and Bob signs in with Google: the run comes back, nothing is saved, and Bob is asked about both", async ({ page }) => {
+  await serve(page, rest, BOB);
+  await guestRuns(page, 'AAB', 'ABABB');
+  await Promise.all([page.waitForURL(/\?code=fake/), bar(page).getByRole('button', { name: 'Sign in with Google', exact: true }).click()]);
+  await expect(bar(page).locator('.hw-signin-person')).toBeVisible();
+  await expect(question(page)).toHaveText(ask(2));
+  await expect(page.locator('.result-pattern')).toHaveText('ABABB');
+  expect(await page.evaluate(() => location.hash)).toBe('#/p/ABABB');
+  expect(await rows(BOB.id)).toEqual([]);
+  await expect(page.locator('.goal-count')).toHaveText(/^0 of 6/);
+  await expect(page.locator('.goal-status')).toHaveText('');
+  await page.getByRole('button', { name: 'Add them', exact: true }).click();
+  await expect.poll(() => rows(BOB.id)).toEqual(['AAB', 'ABABB']);
+});
+
+test("AC-55, K3 and R5.1-5: a load with Bob's session and Ann's patterns on the device: before sign-in answers nothing of hers shows, and a run of one waits for the question", async ({ page }) => {
+  await serve(page, rest);
+  await rest.addUser(BOB.id, BOB.email);
+  await guestRuns(page, 'AAB', 'ABABB');
+  await page.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, JSON.stringify(session(BOB))] as const);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route('**/assets/signin-*.js', async (r) => {
+    await gate;
+    await r.continue();
+  });
+  await page.goto('/#/');
+  await page.reload();
+  await expect(page.locator('.tried .loading')).toHaveText('Loading your patterns...');
+  expect(await entries(page)).toEqual([]);
+  await expect(page.locator('.goal-count')).toHaveText(/^0 of 6/);
+  await expect(page.locator('.reveal')).toHaveCount(0);
+  await page.getByLabel('Your pattern').fill('ABABB');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(page.locator('.result-pattern')).toHaveText('ABABB');
+  await page.getByLabel('Your pattern').fill('AABB');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(page.locator('.result-pattern')).toHaveText('AABB');
+  release();
+  await expect(bar(page).locator('.hw-signin-person')).toBeVisible();
+  await expect(question(page)).toHaveText(ask(2));
+  await expect.poll(() => rows(BOB.id)).toEqual(['AABB']);
+});
+
+test("R5.1-4, L1: Ann is asked; Bob's session lands in this tab's storage unheard; \"Add them\" is refused by the database, and Bob gets nothing", async ({ page }) => {
+  await serve(page, rest);
+  await rest.addUser(BOB.id, BOB.email);
+  await guestRuns(page, 'AAB', 'ABB');
+  await signInByCode(page, ANN.email);
+  await expect(question(page)).toHaveText(ask(2));
+  await page.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, JSON.stringify(session(BOB))] as const);
+  await page.getByRole('button', { name: 'Add them', exact: true }).click();
+  await expect(page.locator('.account-note')).toHaveText('The patterns from this browser were not saved. Try again');
+  expect(await rows(BOB.id)).toEqual([]);
+  expect(await rows(ANN.id)).toEqual([]);
+  expect(JSON.parse((await deviceList(page)) ?? '[]')).toEqual(['AAB', 'ABB']);
 });

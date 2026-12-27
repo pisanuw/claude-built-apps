@@ -324,6 +324,11 @@ test("AC-32: Google's round trip from a run comes back to the same pattern and s
   await expect(page.locator('.result-pattern')).toHaveText('AAB');
   expect(await page.evaluate(() => sessionStorage.getItem('two-losing-games.last'))).toBeNull();
   expect(page.url()).not.toContain('code=');
+  // Milestone 5 (AC-55, Manager's J1): the run comes back but is not saved by itself; AAB, kept in this browser
+  // signed out, is in the question and joins on "Add them".
+  await expect(page.locator('.browser-question')).toHaveText('This browser has patterns that are not in your account: 1. Add them to your account?');
+  expect(await entries(page)).toEqual([]);
+  await page.getByRole('button', { name: 'Add them', exact: true }).click();
   await expect.poll(() => entries(page)).toEqual(['AAB']);
 });
 
