@@ -128,7 +128,7 @@ describe('AC-40 the light and dark mode switch', () => {
 
     it('no rule hides an empty status region (R3.1-2), and a pressed switch is filled with --accent and --on-accent (R3.1-3)', () => {
       const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => ({ sel: sel.trim(), body }));
-      const statusClasses = ['result', 'goal-status', 'list-status', 'step-status', 'seeing-status', 'account-note', 'data-status', 'data-summary', 'admin-body'];
+      const statusClasses = ['result', 'goal-status', 'list-status', 'step-status', 'seeing-status', 'account-note', 'data-status', 'data-summary', 'admin-line'];
       // (An alert, such as the bad-link message, is announced when it appears with its words, so it may hide while empty.)
       const hiding = rules.filter((r) => /display:\s*none/.test(r.body) && statusClasses.some((c) => new RegExp(`\\.${c}(?![\\w-])(?!\\[hidden\\])`).test(r.sel)));
       expect(hiding.map((r) => r.sel)).toEqual([]);

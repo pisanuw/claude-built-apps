@@ -90,12 +90,15 @@ export function createDataScreen(o: DataScreenOptions): Screen {
   /** Each drawing's number: an answer for an older one is dropped. */
   let drawn = 0;
   let farewell = '';
+  /** The answer of a delete that came back after the screen was drawn again: said by the next drawing. */
+  let carried = '';
 
   const signedIn = (person: Person, api: AccountApi) => {
     const mine = drawn;
     const live = () => mine === drawn && o.person()?.id === person.id;
     const summary = el('p', { class: 'data-summary', role: 'status' });
-    const status = el('p', { class: 'data-status', role: 'status' });
+    const status = el('p', { class: 'data-status', role: 'status' }, carried);
+    carried = '';
     const read = (then: (d: MyData) => void, failed: () => void) => {
       summary.replaceChildren(DATA_LOADING);
       api.myData().then(
@@ -148,10 +151,19 @@ export function createDataScreen(o: DataScreenOptions): Screen {
       api.deleteMyData().then(
         (n) => {
           yes.disabled = false;
-          if (!live()) return;
+          // The page's list, the goals and the device follow the delete whenever it answers, for the same person
+          // (R4.1-5); only the screen's own lines need the drawing they were made in.
+          if (o.person()?.id !== person.id) return;
           o.onDeleted();
-          status.replaceChildren(`Deleted ${patternsWord(n)}. Your list is empty.`);
-          summary.replaceChildren(NO_PATTERNS);
+          const done = `Deleted ${patternsWord(n)}. Your list is empty.`;
+          if (mine === drawn && !root.hidden) {
+            status.replaceChildren(done);
+            summary.replaceChildren(NO_PATTERNS);
+          } else {
+            // Drawn again meanwhile, or hidden (each visit draws it anew): the next drawing says it.
+            carried = done;
+            if (!root.hidden) draw();
+          }
         },
         () => {
           yes.disabled = false;
@@ -240,7 +252,14 @@ export function adminOrder(rows: readonly AdminRow[]): AdminRow[] {
 
 export function createAdminScreen(o: AdminScreenOptions): Screen {
   const heading = el('h2', { id: 'admin-heading', tabindex: -1 }, 'People who signed in');
-  const body = el('div', { class: 'admin-body', role: 'status' });
+  // A short status line is announced; the table, up to 2,000 rows, sits outside it (R4.1-9).
+  const line = el('p', { class: 'admin-line', role: 'status' });
+  const box = el('div', { class: 'admin-box' });
+  const body = el('div', { class: 'admin-body' }, line, box);
+  const say = (...nodes: (Node | string)[]) => {
+    line.replaceChildren(...nodes);
+    box.replaceChildren();
+  };
   const root = el('section', { class: 'admin', 'aria-labelledby': 'admin-heading', hidden: true }, heading, body, el('p', {}, el('a', { href: '#/' }, 'Back to the game')));
   let drawn = 0;
 
@@ -266,23 +285,29 @@ export function createAdminScreen(o: AdminScreenOptions): Screen {
     const api = o.api();
     if (!person || !api) {
       // Signed out: no admin function is called.
-      body.replaceChildren(el('p', {}, ADMINS_ONLY));
+      say(ADMINS_ONLY);
       return;
     }
     const live = () => mine === drawn && o.person()?.id === person.id;
-    body.replaceChildren(el('p', {}, 'Loading...'));
+    say('Loading...');
     const failed = () => {
-      if (live()) body.replaceChildren(el('p', {}, ...withRetry(ADMIN_FAILED, draw)));
+      if (live()) say(...withRetry(ADMIN_FAILED, draw));
     };
     api.isAdmin().then((admin) => {
       if (!live()) return;
       if (!admin) {
-        body.replaceChildren(el('p', {}, ADMINS_ONLY));
+        say(ADMINS_ONLY);
         return;
       }
       api.adminUsers().then((rows) => {
         if (!live()) return;
-        body.replaceChildren(rows.length === 0 ? el('p', {}, NOBODY) : table(adminOrder(rows)));
+        if (rows.length === 0) {
+          say(NOBODY);
+          return;
+        }
+        const shown = adminOrder(rows);
+        say(`${shown.length.toLocaleString('en-US')} ${shown.length === 1 ? 'person has' : 'people have'} signed in.`);
+        box.replaceChildren(table(shown));
       }, failed);
     }, failed);
   };

@@ -866,6 +866,85 @@ describe('R4.1-6, R4.1-7 and R4.1-9 the account\'s lines when the run is no long
   });
 });
 
+describe('R4.1-5 a delete that answers after My data was drawn again', () => {
+  async function deleteHeld() {
+    acc.db.set(ANN.id, { patterns: new Map([['ABB', '2026-12-01T00:00:00Z'], ['AAB', '2026-12-01T00:00:01Z']]), visit: null });
+    acc.startAs(ANN);
+    mount();
+    await settle();
+    await app.route('#/data');
+    await settle();
+    acc.holding.add('deleteMyData');
+    byName('Delete my data in this app').click();
+    byName('Yes, delete').click();
+    await settle();
+  }
+
+  it('the named case: away to the game and back to My data, then the answer: the list, the goals and the screen follow it', async () => {
+    await deleteHeld();
+    await app.route('#/');
+    await app.route('#/data');
+    await settle();
+    acc.holding.clear();
+    acc.release();
+    await settle();
+    expect(acc.saved(ANN)).toEqual([]);
+    expect($('.data-status').textContent).toBe('Deleted 2 patterns. Your list is empty.');
+    expect($('.data-summary').textContent).toMatch(/^You have no saved patterns\./);
+    await app.route('#/');
+    expect(entries()).toEqual([]);
+    expect($('.goal-count').textContent).toMatch(/^0 of 6/);
+  });
+
+  it('the nearest case: on the same drawing, as before; another form: the answer comes while the game is shown, and My data says it next time', async () => {
+    await deleteHeld();
+    acc.holding.clear();
+    acc.release();
+    await settle();
+    expect($('.data-status').textContent).toBe('Deleted 2 patterns. Your list is empty.');
+    await deleteHeld();
+    await app.route('#/');
+    acc.holding.clear();
+    acc.release();
+    await settle();
+    expect(entries()).toEqual([]);
+    await app.route('#/data');
+    await settle();
+    expect($('.data-status').textContent).toBe('Deleted 2 patterns. Your list is empty.');
+    // And for another person the late answer changes nothing.
+    await deleteHeld();
+    acc.db.set(BOB.id, { patterns: new Map([['B', '2026-12-01T00:00:00Z']]), visit: null });
+    acc.signIn(BOB);
+    await settle();
+    acc.holding.clear();
+    acc.release();
+    await settle();
+    await app.route('#/');
+    expect(entries()).toEqual(['B']);
+  });
+});
+
+describe('R4.1-9 (b) the admin table is outside the status region', () => {
+  it('the status line is short ("Loading...", then how many); the table is not inside any role="status"', async () => {
+    acc.admins.add(ANN.id);
+    acc.startAs(ANN);
+    mount();
+    await settle();
+    await app.route('#/admin');
+    await settle();
+    expect($('.admin-line').getAttribute('role')).toBe('status');
+    expect($('.admin-line').textContent).toBe('1 person has signed in.');
+    expect($('.admin-table').closest('[role="status"]')).toBeNull();
+    // The nearest cases: the one-line answers stay in the status line.
+    acc.admins.clear();
+    await app.route('#/');
+    await app.route('#/admin');
+    await settle();
+    expect($('.admin-line').textContent).toBe('This page is for HintWise admins');
+    expect($('.admin-table')).toBeNull();
+  });
+});
+
 describe('R4.1-2 what signing in does to the patterns kept in this browser, said on About and My data', () => {
   it("with sign-in: About's signed-out row and the signed-out My data say they join the account and leave the browser, the 500 rule, and what else takes them", async () => {
     expect(SIGNED_OUT_PATTERNS_AT_SIGN_IN).toBe(

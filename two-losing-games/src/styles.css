@@ -644,6 +644,7 @@ main button.tried-remove {
   color: var(--accent);
 }
 .account-note:empty,
+.admin-line:empty,
 .data-status:empty,
 .data-summary:empty {
   margin: 0;
