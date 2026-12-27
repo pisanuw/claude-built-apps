@@ -261,8 +261,9 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       chart.root.hidden = true;
     }
     // Climbers of this visit and of the kept list (AC-12): the reveal opens on a load whose list holds one.
+    // This visit's climbers newest first (the order they were last shown, D-39), then the kept list's.
     const climbers: { pattern: string; drift: number; badShare: number | null }[] = [
-      ...[...results.values()].filter((r) => r.verdict === 'Climbs'),
+      ...[...results.values()].reverse().filter((r) => r.verdict === 'Climbs'),
       ...list.map((f) => ({ pattern: f, ...exactForPattern(f) })).filter((c) => verdictOf(c.drift) === 'Climbs'),
     ];
     if (climbers.length > 0) {
@@ -277,7 +278,10 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
         });
         goals.root.after(reveal.root);
       }
-      const shown = current && isMixed(current.pattern) ? current : climbers.reduce((best, r) => (r.drift > best.drift ? r : best));
+      // The highest drift as the page shows it, to the tenth; of equal ones the first, so the one shown last: a rotation
+      // of the same strategy (ABABB, BABAB) never takes over because of the order runs were kept in (R3.2-1).
+      const tenths = (d: number) => Math.round(d * 10);
+      const shown = current && isMixed(current.pattern) ? current : climbers.reduce((best, r) => (tenths(r.drift) > tenths(best.drift) ? r : best));
       reveal.show(shown.pattern, shown.badShare as number);
     }
   };
