@@ -203,6 +203,16 @@ describe('AC-9 "Show the first turn"', () => {
     start({ bank });
     press('Show the first turn');
     expect(text('.first-turn')).toBe('It has stopped before the first turn.');
+    expect($('.first-turn')!.getAttribute('role')).toBe('status');
+    expect(document.activeElement).toBe($('.first-turn'));
+  });
+
+  it('R1b.1-2: the focus goes into the box that replaces the pressed button, not to the page', () => {
+    start();
+    button('Show the first turn')!.focus();
+    press('Show the first turn');
+    expect(document.activeElement).toBe($('.first-turn'));
+    expect($('.first-turn')!.getAttribute('tabindex')).toBe('-1');
   });
 });
 
@@ -517,6 +527,40 @@ describe('AC-12 "Check it yourself"', () => {
     expect($('.check-total')).toBeNull();
     expect(lastCheckTurn(judge(F.F8))).toBe(1000);
     expect(lastCheckTurn(judge(F.F7))).toBeNull();
+  });
+
+  describe('R1b.1-2: a focused Back or Forward that turns itself off hands the focus to the turn\'s heading', () => {
+    const focusPress = (name: string) => {
+      button(name)!.focus();
+      press(name);
+    };
+
+    it('Forward up to the last turn (F1, turn 4): the heading, not the page', () => {
+      open();
+      for (let k = 0; k < 3; k++) focusPress('Forward');
+      // Nearest case: a Forward that stays on keeps the focus.
+      expect(document.activeElement).toBe(button('Forward'));
+      focusPress('Forward');
+      expect(text('.check-heading')).toBe('After turn 4');
+      expect(document.activeElement).toBe($('.check-heading'));
+      expect((button('Forward') as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it('Back down to turn 0: the heading, not the page', () => {
+      open();
+      focusPress('Forward');
+      focusPress('Back');
+      expect(text('.check-heading')).toBe('The start');
+      expect(document.activeElement).toBe($('.check-heading'));
+    });
+
+    it('a typed turn that reaches the end leaves the focus in the box', () => {
+      open();
+      const box = $<HTMLInputElement>('.check-box')!;
+      box.focus();
+      go('4');
+      expect(document.activeElement).toBe(box);
+    });
   });
 
   it('closes again, and is closed on the next program', () => {

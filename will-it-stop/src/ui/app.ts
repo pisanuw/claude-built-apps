@@ -98,7 +98,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   let stake = 10;
   /** The puzzle whose result is reopened from the day card, or null. */
   let reopened: number | null = null;
-  let focusAfter: 'program' | 'result' | 'day' | 'bonus' | 'run' | null = null;
+  let focusAfter: 'program' | 'result' | 'day' | 'bonus' | 'run' | 'firstTurn' | null = null;
   /** True from the fifth settled bet until the page draws something else: the fifth result shows above the day card. */
   let justFinished = false;
   /**
@@ -180,12 +180,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   /** "Show the first turn" (AC-9): the line that ran and the jars after turn 1, nothing later. */
   function firstTurn(p: Puzzle): HTMLElement {
     const start = startOf(p.program);
-    if (holdsBig(p.program.stop, start)) return el('p', { class: 'first-turn' }, 'It has stopped before the first turn.');
+    if (holdsBig(p.program.stop, start)) return el('p', { class: 'first-turn', role: 'status', tabindex: '-1' }, 'It has stopped before the first turn.');
     const s = step(p.program, start);
     const words = s.line < p.program.lines.length ? lineWords(p.program.lines[s.line], s.line + 1) : otherwiseWords(p.program);
     return el(
       'div',
-      { class: 'first-turn', role: 'status' },
+      { class: 'first-turn', role: 'status', tabindex: '-1' },
       el('p', {}, firstTurnWords(s.line, p.program.lines.length), ' ', el('span', { class: 'first-line' }, words)),
       jars(s.next, 'The jars after turn 1'),
     );
@@ -240,7 +240,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       ),
       firstTurnOf === i
         ? firstTurn(set[i])
-        : el('button', { type: 'button', class: 'first-turn-button', onclick: () => ((firstTurnOf = i), draw()) }, MSG.firstTurn),
+        : el('button', { type: 'button', class: 'first-turn-button', onclick: () => ((firstTurnOf = i), (focusAfter = 'firstTurn'), draw()) }, MSG.firstTurn),
     ];
   }
 
@@ -365,6 +365,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       day: '#day-heading',
       bonus: '#bonus-heading',
       run: '#run-heading',
+      // The box replaces the pressed button: the focus goes into it, not to the page (R1b.1-2).
+      firstTurn: '.first-turn',
     } as const;
     const el_ = focusAfter ? main.querySelector<HTMLElement>(target[focusAfter]) : null;
     focusAfter = null;

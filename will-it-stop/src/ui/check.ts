@@ -86,7 +86,8 @@ export function checkPanel(p: Program, v: Verdict, idPrefix: string): HTMLElemen
   function draw() {
     clear(view);
     const pos = positions[turn];
-    view.append(el('h4', { class: 'check-heading' }, turn === 0 ? CHECK.start : CHECK.turn(turn)), jarsLine(pos));
+    const heading = el('h4', { class: 'check-heading', tabindex: '-1' }, turn === 0 ? CHECK.start : CHECK.turn(turn));
+    view.append(heading, jarsLine(pos));
     if (v.kind === 'circle' && (turn === v.first || turn === v.second)) {
       view.classList.add('is-marked');
       view.append(el('p', { class: 'check-mark' }, turn === v.first ? CHECK.sameLater(v.second) : CHECK.sameEarlier(v.first)));
@@ -104,8 +105,13 @@ export function checkPanel(p: Program, v: Verdict, idPrefix: string): HTMLElemen
       view.append(el('p', { class: 'check-total' }, CHECK.total, bigNumber(total)));
     }
     if (turn === top) view.append(el('p', { class: 'check-last' }, CHECK.lastTurn));
+    // A focused Back or Forward that turns itself off would drop the focus to the page: it goes to the turn's heading
+    // instead (not to the other button, where a second Enter would step back the other way) (R1b.1-2).
+    const active = view.ownerDocument.activeElement;
+    const dropped = (active === back && turn === 0) || (active === forward && turn === top);
     (back as HTMLButtonElement).disabled = turn === 0;
     (forward as HTMLButtonElement).disabled = turn === top;
+    if (dropped) heading.focus();
   }
 
   draw();

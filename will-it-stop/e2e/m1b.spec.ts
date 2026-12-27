@@ -128,10 +128,10 @@ test('AC-13: a reload at the bonus step counts as "Just run it"; a reload in the
   await expect(page.locator('.run')).toHaveCount(0);
 });
 
-/** Presses Tab until `match` is true of the focused element (at most 30 presses), then returns. */
-async function tabTo(page: Page, what: string, match: () => boolean) {
+/** Presses Tab (or Shift+Tab) until `match` is true of the focused element (at most 30 presses), then returns. */
+async function tabTo(page: Page, what: string, match: () => boolean, key: 'Tab' | 'Shift+Tab' = 'Tab') {
   for (let i = 0; i < 30; i++) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(key);
     if (await page.evaluate(match)) return;
   }
   throw new Error(`Tab never reached ${what}`);
@@ -159,7 +159,15 @@ test('AC-15: all five puzzles with the keyboard only (side, stake, bonus, skip, 
       await expect(page.locator('input[name="stake"][value="25"]')).toBeChecked();
     }
     const s = sides[i];
-    await tabTo(page, `the side ${s}`, new Function(`return document.activeElement?.dataset?.side === '${s}'`) as () => boolean);
+    let back: 'Tab' | 'Shift+Tab' = 'Tab';
+    if (i === 1) {
+      // R1b.1-2: the first turn's box takes the focus from the button it replaces; the sides are above it.
+      await tabTo(page, '"Show the first turn"', () => document.activeElement?.textContent === 'Show the first turn');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.first-turn')).toBeFocused();
+      back = 'Shift+Tab';
+    }
+    await tabTo(page, `the side ${s}`, new Function(`return document.activeElement?.dataset?.side === '${s}'`) as () => boolean, back);
     expect(await focusVisible(page)).toBe(true);
     await page.keyboard.press(i % 2 ? 'Space' : 'Enter');
     await expect(page.locator('#bonus-heading')).toBeFocused();
@@ -184,10 +192,20 @@ test('AC-15: all five puzzles with the keyboard only (side, stake, bonus, skip, 
       await tabTo(page, 'Forward', () => document.activeElement?.textContent === 'Forward');
       await page.keyboard.press('Enter');
       await expect(page.locator('.check-heading')).toHaveText('After turn 1');
-      await tabTo(page, 'the turn box', () => document.activeElement?.classList.contains('check-box') ?? false);
-      await page.keyboard.type('8');
-      await page.keyboard.press('Enter');
+      await expect(page.getByRole('button', { name: 'Forward' })).toBeFocused();
+      // R1b.1-2: Forward on to the last turn (8) turns itself off; the focus goes to the turn's heading.
+      for (let k = 0; k < 7; k++) await page.keyboard.press('Enter');
+      await expect(page.locator('.check-heading')).toHaveText('After turn 8');
+      await expect(page.locator('.check-heading')).toBeFocused();
       await expect(page.locator('.check-next')).toHaveText('The stop rule holds: it stops here.');
+      await tabTo(page, 'the turn box', () => document.activeElement?.classList.contains('check-box') ?? false, 'Shift+Tab');
+      await page.keyboard.type('3');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.check-heading')).toHaveText('After turn 3');
+      await tabTo(page, 'Back', () => document.activeElement?.textContent === 'Back', 'Shift+Tab');
+      for (let k = 0; k < 3; k++) await page.keyboard.press('Enter');
+      await expect(page.locator('.check-heading')).toHaveText('The start');
+      await expect(page.locator('.check-heading')).toBeFocused();
     }
     if (i < 4) {
       await tabTo(page, '"Next program"', () => document.activeElement?.textContent === 'Next program');
