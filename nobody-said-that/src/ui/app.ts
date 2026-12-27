@@ -4,20 +4,32 @@
  * list, the page for a case number that does not exist and the not-found page.
  */
 import { CASES, caseById, type Case } from '../core/cases';
-import { allSolved, NO_CASE, NOT_FOUND } from '../core/messages';
+import { decodeNotebook } from '../core/link';
+import { allSolved, FRIEND_TEXT, MAKE_TEXT, NO_CASE, NOT_FOUND } from '../core/messages';
 import { firstUnsolved } from '../core/progress';
 import { renderCaseList } from './case-list';
 import { renderCase } from './case-view';
 import { el } from './dom';
+import { renderMake } from './make-view';
 import { browserStore, type ProgressStore } from './progress-store';
 
-export type Route = { name: 'home' } | { name: 'case'; id: string } | { name: 'cases' } | { name: 'no-case' } | { name: 'not-found' };
+export type Route =
+  | { name: 'home' }
+  | { name: 'case'; id: string }
+  | { name: 'cases' }
+  | { name: 'no-case' }
+  | { name: 'make' }
+  | { name: 'friend'; code: string }
+  | { name: 'not-found' };
 
 /** Reads a location hash. A case id must be two digits and a case that exists; any other `#/case/...` has no case. */
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, '');
   if (path === '' || path === '/') return { name: 'home' };
   if (path === '/cases') return { name: 'cases' };
+  if (path === '/make') return { name: 'make' };
+  // A friend's link: everything after #/p/ is the code, read only by decodeNotebook (AC-29).
+  if (path.startsWith('/p/')) return { name: 'friend', code: path.slice(3) };
   const m = /^\/case\/([^/]*)$/.exec(path);
   if (m) return /^\d{2}$/.test(m[1]) && caseById(m[1]) ? { name: 'case', id: m[1] } : { name: 'no-case' };
   return { name: 'not-found' };
@@ -33,6 +45,21 @@ function renderNotFound(main: HTMLElement): HTMLElement {
 function renderNoCase(main: HTMLElement): HTMLElement {
   const heading = el('h1', { tabindex: '-1' }, NO_CASE.heading);
   main.replaceChildren(heading, el('p', {}, el('a', { class: 'button-link', href: '#/cases' }, NO_CASE.toList)));
+  return heading;
+}
+
+/** AC-29: "This link is broken. Ask for a new one." with "Play case 1" and "Make your own". */
+function renderBroken(main: HTMLElement): HTMLElement {
+  const heading = el('h1', { tabindex: '-1' }, FRIEND_TEXT.broken);
+  main.replaceChildren(
+    heading,
+    el(
+      'p',
+      { class: 'result-actions' },
+      el('a', { class: 'button-link', href: `#/case/${CASES[0].id}` }, NOT_FOUND.playCaseOne),
+      el('a', { class: 'button-link secondary-link', href: '#/make' }, MAKE_TEXT.heading),
+    ),
+  );
   return heading;
 }
 
@@ -62,6 +89,13 @@ export function draw(main: HTMLElement, route: Route, store: ProgressStore = bro
       return renderCaseList(main, store);
     case 'no-case':
       return { heading: renderNoCase(main), stop: nothing };
+    case 'make':
+      return { heading: renderMake(main).heading, stop: nothing };
+    case 'friend': {
+      // A friend's notebook plays like a case; nothing of it is kept (section 5).
+      const made = decodeNotebook(route.code);
+      return { heading: made ? renderCase(main, made).heading : renderBroken(main), stop: nothing };
+    }
     default:
       return { heading: renderNotFound(main), stop: nothing };
   }

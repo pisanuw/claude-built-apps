@@ -417,6 +417,77 @@ textarea {
   resize: vertical;
 }
 
+/* A second link drawn as a button, beside a first one (a friend's result, a broken link). */
+.button-link.secondary-link {
+  color: var(--text);
+  background: transparent;
+  border-color: var(--field-border);
+}
+
+/* A friend's notebook (AC-28): who wrote it, before anything else. */
+.banner {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.75rem;
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-left-width: 4px;
+  border-radius: 8px;
+}
+
+/* Make your own (AC-24 to AC-27). */
+.box-field label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+.notebook-box {
+  min-height: 10rem;
+}
+.problems {
+  margin: 0 0 0.75rem;
+  padding-left: 1.25rem;
+  color: var(--lie);
+  font-weight: 600;
+}
+.problems[hidden],
+.untold[hidden],
+.chosen[hidden] {
+  display: none;
+}
+.untold-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+.untold-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 0.75rem;
+  font: inherit;
+  font-weight: 650;
+  text-align: left;
+  color: var(--lie);
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.untold-item[aria-pressed='true'] {
+  border: 2px solid var(--accent);
+}
+.untold-note {
+  color: var(--muted);
+}
+.chosen .fewest {
+  font-weight: 700;
+}
+.result-actions button[hidden] {
+  display: none;
+}
+
 /* The case list (AC-21). */
 .solved-count {
   font-weight: 600;
@@ -527,7 +598,8 @@ select {
     column-gap: 2rem;
     align-items: start;
   }
-  .case > .case-note {
+  .case > .case-note,
+  .case > .banner {
     grid-area: note;
   }
   .case > .case-label {

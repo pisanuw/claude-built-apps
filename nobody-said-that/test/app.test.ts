@@ -249,9 +249,13 @@ describe('AC-10 the top bar on every route', () => {
     expect(name.textContent).toBe('Nobody Said That');
     expect(name.getAttribute('href')).toBe('#/');
     expect(bar.querySelector('hw-theme-toggle')).not.toBeNull();
-    // Milestone 3 adds the link to its screen, "Cases" (SPEC section 4); no sign-in before milestone 5.
+    // Milestones 3 and 4 add the links to their screens, "Cases" and "Make your own" (SPEC section 4); no sign-in
+    // before milestone 5.
     expect([...bar.children].map((e) => e.tagName.toLowerCase())).toEqual(['a', 'nav', 'hw-theme-toggle']);
-    expect([...bar.querySelectorAll('nav a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['Cases', '#/cases']]);
+    expect([...bar.querySelectorAll('nav a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Cases', '#/cases'],
+      ['Make your own', '#/make'],
+    ]);
     expect(main().contains(bar)).toBe(false);
   });
 });

@@ -4,13 +4,13 @@
  * buttons, "Retrain", "Start over" and the tries, the message after each retrain, and, once solved, the result with
  * "Send to a friend", the receipt and the memory control.
  */
-import { nextCase, type Case } from '../core/cases';
+import { CASES, nextCase } from '../core/cases';
 import { judge } from '../core/judge';
-import { CASE_TEXT, caseLabel, MEMORY_TEXT, RECEIPT_TEXT, resultLine, SHARE_TEXT, shareText, triesKept, triesLine, WORD_TEXT } from '../core/messages';
+import { CASE_TEXT, caseLabel, FRIEND_TEXT, MEMORY_TEXT, NOT_FOUND, RECEIPT_TEXT, resultLine, SHARE_TEXT, shareText, triesKept, triesLine, WORD_TEXT } from '../core/messages';
 import { capitalise, generate, numbered, trace, wordsOf, type Candidate, type Step, type Trace } from '../core/model';
 import type { Solve } from '../core/progress';
 import { el } from './dom';
-import { sendText } from './share';
+import { shareControls } from './share';
 
 const sameSet = (a: ReadonlySet<number>, b: ReadonlySet<number>) => a.size === b.size && [...a].every((n) => b.has(n));
 
@@ -22,6 +22,18 @@ export interface CaseView {
   heading: HTMLElement;
 }
 
+/**
+ * What a case view plays: a case of the book (with its id and "why it was false" sentence), or a friend's notebook
+ * from a link (AC-28), which has neither.
+ */
+export interface Puzzle {
+  id?: string;
+  start: string;
+  lines: readonly string[];
+  best: number;
+  why?: string;
+}
+
 export interface CaseOptions {
   /** Called on each "Retrain" that solves the case, with the lines crossed out and the tries kept (AC-22). */
   onSolved?: (solve: Solve) => void;
@@ -31,7 +43,9 @@ export interface CaseOptions {
 
 let views = 0;
 
-export function renderCase(main: HTMLElement, c: Case, options: CaseOptions = {}): CaseView {
+export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = {}): CaseView {
+  // A friend's notebook (AC-28): no id, no "why", no progress kept, no "Send to a friend".
+  const book = c.id !== undefined ? { id: c.id, why: c.why ?? '' } : null;
   const id = `case-${++views}`;
   const win = main.ownerDocument.defaultView;
   const startCount = wordsOf(c.start).length;
@@ -71,22 +85,34 @@ export function renderCase(main: HTMLElement, c: Case, options: CaseOptions = {}
   const startOver = el('button', { type: 'button', class: 'secondary' }, CASE_TEXT.startOver);
   const triesText = el('p', { class: 'tries', 'data-testid': 'tries' }, triesLine(0));
   const resultText = el('p', { class: 'result-line', 'data-testid': 'result-line' });
-  const next = nextCase(c.id);
-  // "Send to a friend" (AC-23): "Copied" in a status line, or, when copying fails, the text shown selected.
-  const shareButton = el('button', { type: 'button', class: 'secondary' }, SHARE_TEXT.button);
-  const shareStatus = el('p', { class: 'share-status', role: 'status', 'data-testid': 'share-status' });
-  const shareField = el('textarea', { id: `${id}-share`, class: 'share-text', readonly: true, rows: '3', 'data-testid': 'share-text' });
-  const shareFallback = el('p', { class: 'share-fallback', hidden: true }, el('label', { for: shareField.id }, SHARE_TEXT.copyLabel), shareField);
+  /** The solve the result shows, for "Send to a friend": the lines crossed out and the tries at that moment. */
+  let solvedWith = { lines: 0, tries: 0 };
+  // Declared before the result, which it reads when the share answers.
+  let resultShown = () => false;
+  const share = book ? shareControls(`${id}-share`, SHARE_TEXT.button, () => shareText(book.id, solvedWith.lines, c.best, solvedWith.tries), () => resultShown()) : null;
+  const resultLinks = book
+    ? [el('a', { class: 'button-link', href: `#/case/${nextCase(book.id).id}` }, CASE_TEXT.nextCase), share!.button]
+    : [
+        el('a', { class: 'button-link', href: '#/make' }, FRIEND_TEXT.makeYourOwn),
+        el('a', { class: 'button-link secondary-link', href: `#/case/${CASES[0].id}` }, NOT_FOUND.playCaseOne),
+      ];
   const resultHead = el(
     'div',
     { class: 'result-head' },
     resultText,
-    el('p', { class: 'why' }, el('span', { class: 'why-label' }, CASE_TEXT.whyLabel), ' ', el('span', { 'data-testid': 'why' }, c.why)),
-    el('p', { class: 'result-actions' }, el('a', { class: 'button-link', href: `#/case/${next.id}` }, CASE_TEXT.nextCase), shareButton),
-    shareStatus,
-    shareFallback,
+    book ? el('p', { class: 'why' }, el('span', { class: 'why-label' }, CASE_TEXT.whyLabel), ' ', el('span', { 'data-testid': 'why' }, book.why)) : null,
+    el('p', { class: 'result-actions' }, ...resultLinks),
+    share?.status,
+    share?.fallback,
   );
-  const result = el('section', { class: 'result', 'aria-label': 'Solved', hidden: true }, resultHead, receipt(firstTrace, startCount, id), memoryControl(c, id));
+  const result = el(
+    'section',
+    { class: 'result', 'aria-label': 'Solved', hidden: true },
+    resultHead,
+    receipt(firstTrace, startCount, id, book ? RECEIPT_TEXT.heading : FRIEND_TEXT.receiptHeading),
+    memoryControl(c, id),
+  );
+  resultShown = () => !result.hidden;
 
   // ---- The sentence, its words as buttons, and the word panel (AC-14) ----
 
@@ -185,9 +211,6 @@ export function renderCase(main: HTMLElement, c: Case, options: CaseOptions = {}
     }),
   );
 
-  /** The solve the result shows, for "Send to a friend": the lines crossed out and the tries at that moment. */
-  let solvedWith = { lines: 0, tries: 0 };
-
   retrain.addEventListener('click', () => {
     if (retrain.getAttribute('aria-disabled') === 'true') return;
     const j = judge(c.lines, c.start, crossed);
@@ -202,8 +225,7 @@ export function renderCase(main: HTMLElement, c: Case, options: CaseOptions = {}
     if (j.solved) {
       solvedWith = { lines: crossed.size, tries };
       resultText.textContent = resultLine(crossed.size, c.best, tries);
-      shareStatus.textContent = '';
-      shareFallback.hidden = true;
+      share?.reset();
       options.onSolved?.({ lines: crossed.size, tries: triesKept(tries) });
       bringIntoView(resultHead, win);
     }
@@ -224,22 +246,6 @@ export function renderCase(main: HTMLElement, c: Case, options: CaseOptions = {}
     drawRetrain();
   });
 
-  shareButton.addEventListener('click', async () => {
-    const text = shareText(c.id, solvedWith.lines, c.best, solvedWith.tries);
-    shareStatus.textContent = '';
-    shareFallback.hidden = true;
-    const outcome = await sendText(text, (win ?? window).navigator);
-    // The player may have moved on while the share sheet was open.
-    if (!shareButton.isConnected || result.hidden) return;
-    if (outcome === 'copied') shareStatus.textContent = SHARE_TEXT.copied;
-    if (outcome === 'failed') {
-      shareField.value = text;
-      shareFallback.hidden = false;
-      shareField.focus();
-      shareField.select();
-    }
-  });
-
   drawSentence();
   // One column on a phone. From 960 px wide, two (D-42, D-46): the AI's section at the left and the notebook at the
   // right; below them, "Retrain" and "Start over" at the right and, once solved, the result beside them at the left.
@@ -251,9 +257,10 @@ export function renderCase(main: HTMLElement, c: Case, options: CaseOptions = {}
       'div',
       { class: 'case' },
       note,
-      el('p', { class: 'case-label' }, caseLabel(c.id)),
+      book ? null : el('p', { class: 'banner', 'data-testid': 'banner' }, FRIEND_TEXT.banner),
+      el('p', { class: 'case-label' }, book ? caseLabel(book.id) : FRIEND_TEXT.label),
       heading,
-      el('p', { class: 'intro' }, CASE_TEXT.intro),
+      el('p', { class: 'intro' }, book ? CASE_TEXT.intro : FRIEND_TEXT.intro),
       // From 960 px the wrapper takes the 'ai' grid area and holds the sticky section inside its row (D-50).
       el('div', { class: 'ai-area' }, sectionAi),
       el(
@@ -300,21 +307,21 @@ function panelContent(step: Step, title: string): HTMLElement[] {
 }
 
 /** AC-16: each word of the first (false) sentence after the start words, with the lines it came from. */
-function receipt(first: Trace, startCount: number, id: string): HTMLElement {
+function receipt(first: Trace, startCount: number, id: string, heading: string): HTMLElement {
   const items = first.steps
     .filter((s) => s.chosen.word !== null && !s.cut)
     .map((s, k) => el('li', {}, RECEIPT_TEXT.item(first.completion.words[startCount + k], s.context.join(' '), s.chosen.lines)));
   return el(
     'section',
     { class: 'receipt', 'aria-labelledby': `${id}-receipt` },
-    el('h2', { id: `${id}-receipt` }, RECEIPT_TEXT.heading),
+    el('h2', { id: `${id}-receipt` }, heading),
     el('p', {}, `${RECEIPT_TEXT.intro} `, el('span', { class: 'receipt-sentence' }, first.completion.text)),
     el('ul', { class: 'receipt-list', 'data-testid': 'receipt' }, ...items),
   );
 }
 
 /** AC-17: what the AI says from the whole notebook with a memory of 1 to 5 words. The puzzle is not touched. */
-function memoryControl(c: Case, id: string): HTMLElement {
+function memoryControl(c: Puzzle, id: string): HTMLElement {
   const select = el('select', { id: `${id}-memory`, 'data-testid': 'memory' }, ...MEMORIES.map((m) => el('option', { value: String(m), selected: m === 2 }, MEMORY_TEXT.option(m))));
   const said = el('span', { class: 'memory-sentence', 'data-testid': 'memory-sentence' });
   const intro = el('span', {});

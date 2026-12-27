@@ -49,7 +49,7 @@ describe('AC-10 and S3-6 index.html', () => {
   it('has the top bar with the app\'s name, the link to the case list and the switch before the page, and the page in <main id="app">', () => {
     const body = html.slice(html.indexOf('<body>'), html.indexOf('</body>'));
     expect(body).toMatch(
-      /<header class="top-bar">\s*<a class="app-name" href="#\/">Nobody Said That<\/a>\s*<nav class="top-links" aria-label="Main"><a href="#\/cases">Cases<\/a><\/nav>\s*<hw-theme-toggle><\/hw-theme-toggle>\s*<\/header>\s*<main id="app"><\/main>/,
+      /<header class="top-bar">\s*<a class="app-name" href="#\/">Nobody Said That<\/a>\s*<nav class="top-links" aria-label="Main"><a href="#\/cases">Cases<\/a> <a href="#\/make">Make your own<\/a><\/nav>\s*<hw-theme-toggle><\/hw-theme-toggle>\s*<\/header>\s*<main id="app"><\/main>/,
     );
   });
 });

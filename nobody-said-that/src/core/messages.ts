@@ -120,6 +120,36 @@ export const SHARE_TEXT = {
 export const shareText = (id: string, crossed: number, best: number, tries: number) =>
   `${APP_NAME}, case ${Number(id)}: crossed out ${crossed} (best ${best}), tries: ${triesShown(tries)}. ${APP_URL}/#/case/${id}`;
 
+/** `#/make` (AC-24 to AC-27). */
+export const MAKE_TEXT = {
+  /** Also the top bar's link, written in index.html (SPEC section 4). */
+  heading: 'Make your own',
+  instruction: 'Write true sentences that share some words.',
+  boxLabel: 'Your notebook, one sentence a line',
+  example: 'Show me an example',
+  lineProblem: (n: number, reason: string) => `Line ${n}: ${reason}`,
+  tooLong: 'it is longer than 80 characters.',
+  badCharacters: 'use only letters, digits, apostrophes, hyphens and spaces, with at most one period at the end.',
+  wordCount: (n: number) => `it has ${n} ${n === 1 ? 'word' : 'words'}; a line needs 2 to 12.`,
+  lineCount: (n: number) => `Write 3 to 16 sentences, one a line. This has ${n}.`,
+  untoldHeading: 'Things nobody said',
+  untoldNote: 'Nobody said these. Some may still be true: send one that is false.',
+  none: 'It only repeats your lines. Try two sentences that share two words in a row.',
+  fewest: (n: number) => `Fewest lines to cross out: ${n}.`,
+  tangled: 'Too tangled to share: it takes more than 4 lines.',
+  makeLink: 'Make a link',
+} as const;
+
+/** A friend's link, `#/p/<code>` (AC-28, AC-29). */
+export const FRIEND_TEXT = {
+  banner: 'Someone wrote these lines and sent them to you. HintWise did not write or check them.',
+  intro: 'This tiny AI has read only the lines below. What it just said is in none of them.',
+  receiptHeading: 'Every piece of it came from one of the lines',
+  label: "A friend's case",
+  makeYourOwn: 'Make your own',
+  broken: 'This link is broken. Ask for a new one.',
+} as const;
+
 /** Any other route (SPEC section 4). */
 export const NOT_FOUND = {
   heading: 'Nothing here.',
