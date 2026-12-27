@@ -123,7 +123,8 @@ test('AC-10 along the 18-move way each move is drawn within T ms; then the panel
   await page.goto('/#r=1:u0');
   await expect(page.locator('.damaged-text')).toHaveText('This replay link is damaged or too long.');
   await page.getByRole('button', { name: 'Play the puzzle' }).click();
-  await expect(page.locator('.count')).toHaveText('11');
+  // the game played on from step 4 is kept: a damaged link does not throw it away (AC-27, D-29)
+  await expect(page.locator('.count')).toHaveText('10');
   expect(errors).toEqual([]);
 });
 
