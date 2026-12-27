@@ -14,7 +14,7 @@ const PENGUINS = ['Penguins are birds that swim.', 'Owls are birds that fly at n
 
 const main = (page: Page) => page.locator('main#app');
 const box = (page: Page) => main(page).getByLabel('Your notebook, one sentence a line');
-const untold = (page: Page) => main(page).getByTestId('untold').getByRole('button');
+const untold = (page: Page) => main(page).getByTestId('untold').locator('button.untold-item');
 const line = (page: Page, n: number) => main(page).locator(`button.line[data-line="${n}"]`);
 const retrain = (page: Page) => main(page).getByRole('button', { name: 'Retrain', exact: true });
 const resultLine = (page: Page) => main(page).getByTestId('result-line');

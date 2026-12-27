@@ -59,6 +59,14 @@ describe('AC-24 the rules', () => {
     });
   });
 
+  it('names the wrong count of lines first, before the lines that break a rule (D-53; R4.1-1)', () => {
+    expect(checkNotebook('Owls hunt.\nOwls')).toEqual({
+      ok: false,
+      problems: ['Write 3 to 16 sentences, one a line. This has 2.', 'Line 2: it has 1 word; a line needs 2 to 12.'],
+      empty: false,
+    });
+  });
+
   it('a decomposed "é" and a double space pass once normalised, and come out normalised', () => {
     const check = checkNotebook('Cafe\u0301s  sell coffee.\nCafe\u0301s sell tea.\nShops sell coffee.');
     expect(check).toEqual({ ok: true, lines: ['Caf\u00e9s sell coffee.', 'Caf\u00e9s sell tea.', 'Shops sell coffee.'], empty: false });

@@ -91,6 +91,39 @@ describe('AC-29 a link plays only when everything checks', () => {
     expect(decodeNotebook(code)).toBeNull();
   });
 
+  // R4.1-1: inputs that only one guard refuses, each beside a near twin that plays, so the test fails without the guard.
+  it('refuses a code over 8,000 characters even when its JSON is good (the cap comes before decoding)', () => {
+    const padded = (n: number) => b64url(`{"v":1,"s":"Penguins are","l":${JSON.stringify(PENGUINS.lines)}${' '.repeat(n)}}`);
+    expect(padded(5000).length).toBeLessThan(MAX_CODE);
+    expect(decodeNotebook(padded(5000))).not.toBeNull();
+    expect(padded(6100).length).toBe(8348);
+    expect(decodeNotebook(padded(6100))).toBeNull();
+  });
+
+  it('refuses a code cut at every remainder, the one that leaves 1 over 4 included (no exception escapes)', () => {
+    const code = codeOf(good);
+    for (const cut of [1, 2, 3, 4]) {
+      const short = code.slice(0, -cut);
+      expect(() => decodeNotebook(short)).not.toThrow();
+      expect(decodeNotebook(short), `cut by ${cut}, length ${short.length % 4} over 4`).toBeNull();
+    }
+    expect([1, 2, 3, 4].map((cut) => (code.length - cut) % 4).sort()).toEqual([0, 1, 2, 3]);
+  });
+
+  it('refuses fewer than 3 and more than 16 lines when the notebook would otherwise play', () => {
+    const two = ['x b c e.', 'a b c d.'];
+    const filler = (n: number) => Array.from({ length: n }, (_, i) => `Spare words ${i + 1} here.`);
+    expect(decodeNotebook(codeOf({ v: 1, s: 'a b', l: two }))).toBeNull();
+    expect(decodeNotebook(codeOf({ v: 1, s: 'a b', l: [...two, ...filler(1)] }))).toEqual({ start: 'a b', lines: [...two, ...filler(1)], best: 1 });
+    expect(decodeNotebook(codeOf({ v: 1, s: 'a b', l: [...two, ...filler(14)] }))?.best).toBe(1);
+    expect(decodeNotebook(codeOf({ v: 1, s: 'a b', l: [...two, ...filler(15)] }))).toBeNull();
+  });
+
+  it('refuses a sentence cut at 20 words ("…") even when one crossing-out would solve it', () => {
+    const l = ['aa bb bb bb cc.', 'aa bb.', 'aa cc.', 'bb bb bb aa aa.'];
+    expect(decodeNotebook(codeOf({ v: 1, s: 'aa bb', l }))).toBeNull();
+  });
+
   it('refuses a code with stray bits in its last character (only the canonical spelling of the bytes is a link)', () => {
     const code = codeOf(good);
     const last = code.at(-1)!;

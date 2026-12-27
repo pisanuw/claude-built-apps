@@ -174,10 +174,14 @@ test.describe('AC-22 progress kept in this browser', () => {
     await expect(list.getByTestId('solved-count')).toHaveText('Solved 0 of 24');
     // R3.1-2: the list's player has the focus on a link further down.
     await list.locator('a.case-link[data-case="12"]').focus();
+    // R3.2-1: the player then scrolls the list away from the focused link; the redraw must not bring it back.
+    await list.evaluate(() => window.scrollTo(0, 0));
+    expect(await list.evaluate(() => window.scrollY)).toBe(0);
     await play.goto('/#/case/05');
     await solve(play, [2]);
     await expect(list.getByTestId('solved-count')).toHaveText('Solved 1 of 24');
     await expect(list.locator('a.case-link[data-case="12"]')).toBeFocused();
+    expect(await list.evaluate(() => window.scrollY)).toBe(0);
     await list.keyboard.press('Tab');
     await expect(list.locator('a.case-link[data-case="13"]')).toBeFocused();
     await expect(list.locator('a.case-link[data-case="05"]').getByTestId('mark')).toHaveText('Perfect');

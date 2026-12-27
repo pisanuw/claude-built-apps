@@ -138,6 +138,12 @@ export const MAKE_TEXT = {
   fewest: (n: number) => `Fewest lines to cross out: ${n}.`,
   tangled: 'Too tangled to share: it takes more than 4 lines.',
   makeLink: 'Make a link',
+  /** Read by the make page's polite region at each choice (AC-53): the sentence, then its fewest line. */
+  chosen: (sentence: string, fewestLine: string) => `Chosen: ${sentence} ${fewestLine}`,
+  /** "Show me an example" with lines in the box (AC-54). */
+  replaceAsk: 'Replace your lines with the example?',
+  keepLines: 'Keep my lines',
+  replaceLines: 'Replace them',
 } as const;
 
 /** A friend's link, `#/p/<code>` (AC-28, AC-29). */

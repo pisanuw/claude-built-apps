@@ -25,7 +25,7 @@ const type = (text: string) => {
   box().value = text;
   box().dispatchEvent(new Event('input', { bubbles: true }));
 };
-const untold = () => [...main().querySelectorAll<HTMLButtonElement>('[data-testid="untold"] button')];
+const untold = () => [...main().querySelectorAll<HTMLButtonElement>('[data-testid="untold"] button.untold-item')];
 const problems = () => [...main().querySelectorAll('[data-testid="problems"] li')].map((li) => li.textContent);
 const URL = 'https://nobody-said-that.hintwise.org/#/p/';
 
