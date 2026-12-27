@@ -205,6 +205,17 @@ describe('AC-30 "More programs"', () => {
     app.stop();
   });
 
+  it('a stopped page no longer follows the route or another tab\'s More bets', () => {
+    const { app, store } = start({}, '#/more');
+    app.stop();
+    go('#/why');
+    expect($('#why-heading')).toBeNull();
+    expect(text('#program-heading')).toBe('More programs');
+    store.set(MORE_KEY, JSON.stringify({ v: 1, owner: 'guest', played: [{ id: 72, side: 'stops', correct: true, at: 'x' }] }));
+    window.dispatchEvent(new StorageEvent('storage', { key: MORE_KEY }));
+    expect(text('.card li')).toBe(firstLine(72));
+  });
+
   it('with motion: the run ("You said it stops."), "Skip to the result", and the jars after the run', () => {
     const jobs: (() => void)[] = [];
     const { app } = start({ reducedMotion: () => false, schedule: (fn) => (jobs.push(fn), () => undefined) }, '#/more');
