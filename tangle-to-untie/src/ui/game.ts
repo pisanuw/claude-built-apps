@@ -181,12 +181,18 @@ export function readReplay(hash: string): Game | 'damaged' | null {
   } catch {
     return 'damaged';
   }
+  return readLine(text, MAX_MOVES) ?? 'damaged';
+}
+
+/** Plays a line of tokens joined by '-' from the start: the game, or null when a token cannot be played or there are
+ * more than maxMoves of them, or a move comes after the circle. */
+export function readLine(text: string, maxMoves: number): Game | null {
   const tokens = text === '' ? [] : text.split('-');
-  if (tokens.length > MAX_MOVES) return 'damaged';
+  if (tokens.length > maxMoves) return null;
   const game = new Game();
   for (const t of tokens) {
-    if (game.solved) return 'damaged';
-    if (!game.play(t).ok) return 'damaged';
+    if (game.solved) return null;
+    if (!game.play(t).ok) return null;
   }
   return game;
 }

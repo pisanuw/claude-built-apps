@@ -1,0 +1,42 @@
+/**
+ * The page before (or without) JavaScript (AC-28; SPEC section 5.4, last paragraph): the build writes the start
+ * drawing into index.html with the same drawing code as the page, in the same boxes, so the first paint is the start
+ * drawing and the footer the deploy adds does not jump; mount() then replaces it. Without JavaScript a note says what
+ * the puzzle is and that it needs JavaScript.
+ */
+import { litMoves, size } from '../engine/engine';
+import { litRegions, onBoard } from '../draw/board';
+import { boardSvg } from '../draw/svg';
+import { BOARD_FALLBACK, FIRST_MOVE, GOAL } from './app';
+import { startPosition } from './game';
+import { boardLabel, crossings } from './words';
+
+export const NEEDS_JS =
+  'Tangle to Untie is a puzzle: this loop looks knotted, but it is not. Untie it to 0 crossings with the true moves of knot theory; no move makes it smaller until you first make it bigger. The puzzle needs JavaScript: turn it on in your browser to play.';
+
+export function staticApp(): string {
+  const drawn = startPosition().drawn;
+  const board = onBoard(drawn, BOARD_FALLBACK);
+  const lit = litRegions(drawn, board, litMoves(drawn.diagram));
+  const n = size(drawn.diagram);
+  const svg = boardSvg({ drawn, board, lit, highlight: null, label: boardLabel(n, lit.length, null) });
+  return [
+    '<header class="top-bar"><h1>Tangle to Untie</h1></header>',
+    '<main class="puzzle">',
+    `<p class="goal">${GOAL}</p>`,
+    `<p class="goal-next">${FIRST_MOVE}</p>`,
+    `<noscript><p class="noscript">${NEEDS_JS}</p></noscript>`,
+    '<div class="play"><div class="board-col">',
+    `<div class="count-row"><p class="count-line" aria-label="${crossings(n)}"><span class="count" aria-hidden="true">${n}</span><span class="count-word"> crossings</span></p></div>`,
+    `<div class="board" data-board>${svg}</div>`,
+    '</div></div>',
+    '</main>',
+  ].join('');
+}
+
+/** Writes the static page into index.html's `<div id="app"></div>` (the Vite plugin in vite.config.ts). */
+export function withStaticApp(html: string): string {
+  const marker = '<div id="app"></div>';
+  if (html.split(marker).length !== 2) throw new Error('index.html needs exactly one empty <div id="app"></div>');
+  return html.replace(marker, `<div id="app">${staticApp()}</div>`);
+}
