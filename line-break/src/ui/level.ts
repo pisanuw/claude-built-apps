@@ -208,6 +208,28 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   const lineEndingAt = (k: number) => linesOf(scoring, ed.breaks).find((l) => l.to === k);
   const totalWords = () => `Total so far ${runningTotal()}${anyOver() ? ', with a line over the edge' : ''}.`;
 
+  /**
+   * Takes the level's state as stored now when it differs from the page's (another tab changed it, or the stored
+   * progress was removed, with or without a storage event: R1a.2-2, AC-15). Returns whether it did.
+   */
+  function refresh(): boolean {
+    const now = openState(level, ctx.progress().levels[level.id]);
+    if (sameState(now, ed)) return false;
+    ed = newEditor(now.breaks, now.moves, now.history);
+    drag = null;
+    confirming = false;
+    if (selected !== null && !ed.breaks.includes(selected)) selected = null;
+    cursor = Math.min(cursor, n - 1);
+    draw();
+    return true;
+  }
+  /** Before an action: a page that was behind the stored state shows it and does nothing else, so it never writes a stale state back. */
+  const stale = () => {
+    if (!refresh()) return false;
+    say('This level was changed in another tab or cleared. It now shows what is stored.');
+    return true;
+  };
+
   function commit(next: EditorState, message: () => string) {
     if (next === ed) return false;
     ed = next;
@@ -218,6 +240,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   }
 
   function toggleAt(k: number) {
+    if (stale()) return;
     if (k >= n) {
       say('That is the end of the paragraph: the last line ends there anyway.');
       return;
@@ -232,6 +255,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   }
 
   function moveTo(from: number, to: number) {
+    if (stale()) return;
     const before = ed;
     const next = moveBreak(ed, scoring, from, to);
     if (next === before) {
@@ -286,6 +310,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     const handle = (e.target as HTMLElement).closest<HTMLElement>('.end');
     if (!handle) return;
     e.preventDefault();
+    if (stale()) return;
     const k = Number(handle.dataset.k);
     drag = { from: k, to: k, pointer: e.pointerId, moved: false };
     try {
@@ -347,6 +372,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
 
   // ---- buttons ---------------------------------------------------------------------------------------------------
   undoBtn.addEventListener('click', () => {
+    if (stale()) return;
     selected = null;
     commit(undo(ed), () => `Undone. ${plural(ed.breaks.length, 'break')} placed. ${totalWords()}`);
   });
@@ -361,6 +387,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     clearBtn.focus();
   });
   yesClear.addEventListener('click', () => {
+    if (stale()) return;
     confirming = false;
     selected = null;
     commit(clear(ed), () => 'Every break cleared.');
@@ -381,6 +408,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   });
 
   setBtn.addEventListener('click', () => {
+    if (stale()) return;
     if (!readiness(scoring, ed.breaks).ok) {
       say(reason.textContent ?? '');
       return;
@@ -450,14 +478,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   draw();
   return {
     sync: () => {
-      const now = openState(level, ctx.progress().levels[level.id]);
-      if (sameState(now, ed)) return;
-      ed = newEditor(now.breaks, now.moves, now.history);
-      drag = null;
-      confirming = false;
-      if (selected !== null && !ed.breaks.includes(selected)) selected = null;
-      cursor = Math.min(cursor, n - 1);
-      draw();
+      refresh();
     },
     destroy: () => {
       drag = null;

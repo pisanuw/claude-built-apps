@@ -5,13 +5,19 @@ import { localStore, STORAGE_KEY } from '../../src/lib/store';
 export class FakeStorage {
   map = new Map<string, string>();
   throwing = false;
+  /** Readable but not writable: every write refused, as a full quota does (R1a.2-1). */
+  readOnly = false;
   getItem(k: string) {
     if (this.throwing) throw new Error('blocked');
     return this.map.get(k) ?? null;
   }
   setItem(k: string, v: string) {
     if (this.throwing) throw new Error('blocked');
+    if (this.readOnly) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
     this.map.set(k, v);
+  }
+  removeItem(k: string) {
+    this.map.delete(k);
   }
   progress() {
     return JSON.parse(this.map.get(STORAGE_KEY) ?? 'null');

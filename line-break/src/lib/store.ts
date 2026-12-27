@@ -4,6 +4,11 @@
  *
  * Several tabs share the one key (R1a.1-1), so a tab never writes a copy it read earlier: `update` reads what is stored
  * now, applies the tab's one change, and writes the result straight back.
+ *
+ * The page's own copy (`memory`) is read only while storage cannot be used (R1a.2-1, AC-15): when there is no storage,
+ * when reading throws, or since a write was refused (an item stored earlier can still be read, but it is older than
+ * this page's progress). Otherwise what is stored wins, and a removed key reads as no progress, never as this page's
+ * last copy (R1a.2-2): a tab's next write then holds only what changed after the removal.
  */
 import { parseProgress, type Progress } from '../core/progress';
 
@@ -18,11 +23,13 @@ export interface Store {
 
 export function localStore(storage: () => Storage | null = () => window.localStorage): Store {
   let memory: string | null = null;
+  let writeFailed = false;
   const store: Store = {
     load() {
       let text: string | null = memory;
       try {
-        text = storage()?.getItem(STORAGE_KEY) ?? memory;
+        const s = storage();
+        if (s && !writeFailed) text = s.getItem(STORAGE_KEY);
       } catch {
         text = memory;
       }
@@ -31,9 +38,13 @@ export function localStore(storage: () => Storage | null = () => window.localSto
     save(progress) {
       memory = JSON.stringify(progress);
       try {
-        storage()?.setItem(STORAGE_KEY, memory);
+        const s = storage();
+        if (!s) return;
+        s.setItem(STORAGE_KEY, memory);
+        writeFailed = false;
       } catch {
-        // Storage is blocked or full: the page keeps the progress in memory.
+        // Storage is blocked or full: the page keeps the progress in memory and reads it from there from now on.
+        writeFailed = true;
       }
     },
     update(change) {

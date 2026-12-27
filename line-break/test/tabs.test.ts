@@ -11,7 +11,7 @@ import { LEVELS, solutionOf, type Level } from '../src/levels';
 import { makeCtx, type Ctx } from '../src/ui/app';
 import { mountLevel, type LevelScreen } from '../src/ui/level';
 import { localStore, STORAGE_KEY } from '../src/lib/store';
-import { all, control, FakeStorage, go, mount, type Page } from './helpers/page';
+import { all, control, FakeStorage, go, mount, pointer, stubLayout, type Page } from './helpers/page';
 
 const [L1, L2] = LEVELS;
 const OPT1 = solutionOf(L1).optimum.answer; // [5, 9, 15, 21, 26], total 85
@@ -113,16 +113,20 @@ describe('R1a.1-1: two tabs on one device', () => {
     expect(stored().levels['w1-02'].breaks).toEqual([3, 6]);
   });
 
-  it('keeps the later breaks when two tabs write the same level, and the other tab takes them on the storage event', () => {
+  it('never writes a stale state of the same level: a tab behind the stored state first takes it, then changes it', () => {
     const a = open(newTab(), L1);
     const b = open(newTab(), L1);
     tap(a, 4);
+    tap(b, 8); // b is behind: it takes [5] and writes nothing
+    expect(stored().levels['w1-01']).toMatchObject({ breaks: [5], moves: 1 });
+    expect(breaksIn(b)).toEqual([5]);
+    expect(b.main.querySelector('#lb-live')?.textContent).toBe('This level was changed in another tab or cleared. It now shows what is stored.');
     tap(b, 8);
-    expect(stored().levels['w1-01']).toMatchObject({ breaks: [9], moves: 1 });
-    a.screen?.sync();
-    expect(breaksIn(a)).toEqual([9]);
+    expect(stored().levels['w1-01']).toMatchObject({ breaks: [5, 9], moves: 2 });
+    a.screen?.sync(); // the storage event
+    expect(breaksIn(a)).toEqual([5, 9]);
     tap(a, 14);
-    expect(stored().levels['w1-01']).toMatchObject({ breaks: [9, 15], moves: 2, history: [[], [9]] });
+    expect(stored().levels['w1-01']).toMatchObject({ breaks: [5, 9, 15], moves: 3, history: [[], [5], [5, 9]] });
     // a sync with nothing new changes nothing on the page
     const row = a.main.querySelector('.play .editor .row');
     a.screen?.sync();
@@ -133,12 +137,15 @@ describe('R1a.1-1: two tabs on one device', () => {
     const a = open(newTab(), L1);
     const b = open(newTab(), L1);
     setIt(a, OPT1);
+    control('Set it', b.main).click(); // b is behind: it takes a's breaks and sets nothing
+    expect(breaksIn(b)).toEqual([...OPT1]);
     setIt(b, GREEDY1);
     expect(stored().levels['w1-01'].best).toEqual({ key: L1.key, answer: OPT1, total: 85 });
     storage.map.clear();
     const c = open(newTab(), L1);
     const d = open(newTab(), L1);
     setIt(c, GREEDY1);
+    d.screen?.sync();
     setIt(d, OPT1);
     expect(stored().levels['w1-01'].best).toEqual({ key: L1.key, answer: OPT1, total: 85 });
   });
@@ -201,6 +208,7 @@ describe('R1a.1-1: the storage event', () => {
     const tabA = { ctx: page.ctx, main: page.main, screen: null } as Tab;
     tap(tabA, 4);
     tap(tabA, 8); // selects the break after word 9
+    expect(all('.w.selected', page.main).map((w) => w.dataset.i)).toEqual(['8']);
     control('Clear', page.main).click();
     expect((page.main.querySelector('.confirm') as HTMLElement).hidden).toBe(false);
     const b = open(newTab(), L1);
@@ -209,7 +217,122 @@ describe('R1a.1-1: the storage event', () => {
     expect(breaksIn(tabA)).toEqual([5]);
     expect((page.main.querySelector('.confirm') as HTMLElement).hidden).toBe(true);
     expect((control('Move left', page.main) as HTMLButtonElement).disabled).toBe(true); // nothing selected
+    expect(all('.w.selected', page.main)).toHaveLength(0); // R1a.2-4 a: no outline left on the word
     expect(page.main.textContent).toContain('Moves: 3');
+    // the nearest case: a selection whose break is still there stays
+    tap(tabA, 14);
+    tap(b, 20); // b, behind, first takes the stored state
+    tap(b, 20);
+    storageEvent();
+    expect(all('.w.selected', page.main).map((w) => w.dataset.i)).toEqual(['14']);
+  });
+
+  it('ends a drag when the level changes in another tab, so its release moves nothing (R1a.2-4 b)', () => {
+    const realRect = Element.prototype.getBoundingClientRect;
+    try {
+      stubLayout();
+      page = mount('#/level/w1-01', storage);
+      const tabA = { ctx: page.ctx, main: page.main, screen: null } as Tab;
+      tap(tabA, 4);
+      tap(tabA, 14);
+      const ed = page.main.querySelector('.play .editor') as HTMLElement;
+      pointer('pointerdown', page.main.querySelector('.play .editor .row .end') as HTMLElement, 300, 15);
+      pointer('pointermove', ed, 50, 55); // over "the": the drop target
+      expect(all('.w.drop', page.main)).toHaveLength(1);
+      const b = open(newTab(), L1);
+      tap(b, 20);
+      storageEvent();
+      expect(all('.w.drop', page.main)).toHaveLength(0);
+      pointer('pointerup', ed, 50, 55);
+      expect(stored().levels['w1-01'].breaks).toEqual([5, 15, 21]);
+      expect(breaksIn(tabA)).toEqual([5, 15, 21]);
+      // the nearest case: with nothing changed elsewhere, the same drag moves the break
+      pointer('pointerdown', page.main.querySelector('.play .editor .row .end') as HTMLElement, 300, 15);
+      pointer('pointermove', ed, 50, 55);
+      pointer('pointerup', ed, 50, 55);
+      expect(stored().levels['w1-01'].breaks).toEqual([7, 15, 21]);
+    } finally {
+      Element.prototype.getBoundingClientRect = realRect;
+    }
+  });
+});
+
+describe('AC-15 (CR-6), R1a.2-1: storage that can be read but not written', () => {
+  const setup = () => {
+    // an item stored earlier, then every write refused
+    storage.map.set(STORAGE_KEY, JSON.stringify({ v: 1, levels: { 'w1-02': { key: L2.key, breaks: [4], moves: 1, history: [[]] } }, tracked: ['level_start:w1-02'] }));
+    storage.readOnly = true;
+  };
+
+  it('keeps the progress made since on the open page, shows its marks and tracks each event once', () => {
+    setup();
+    page = mount('#/level/w1-01', storage);
+    const tab = { ctx: page.ctx, main: page.main, screen: null } as Tab;
+    setIt(tab, OPT1);
+    control('Try again', page.main).click();
+    control('Set it', page.main).click();
+    expect(page.ctx.progress().levels['w1-01'].best).toEqual({ key: L1.key, answer: OPT1, total: 85 });
+    expect(page.ctx.progress().levels['w1-02'].breaks).toEqual([4]); // the item stored earlier is kept too
+    go('#/');
+    expect(all('.level-link', page.main)[0].textContent).toContain('Optimal · best 85');
+    go('#/level/w1-01');
+    expect(page.main.textContent).toContain('Moves: 5');
+    go('#/level/w1-02');
+    go('#/level/w1-01');
+    expect(trackFn.mock.calls).toEqual([
+      ['level_start', { level: 'w1-01' }],
+      ['level_solved', { level: 'w1-01', optimal: true }],
+    ]);
+    expect(storage.map.get(STORAGE_KEY)).toContain('"w1-02"'); // nothing was written
+    expect(storage.map.get(STORAGE_KEY)).not.toContain('"w1-01"');
+  });
+
+  it('reads storage again once a write succeeds, and plays on with storage that throws on both (the nearest cases)', () => {
+    setup();
+    const t = open(newTab(), L1);
+    tap(t, 4);
+    expect(t.ctx.progress().levels['w1-01'].breaks).toEqual([5]);
+    storage.readOnly = false;
+    tap(t, 8); // this write succeeds: storage holds the page's progress again, and is read from now on
+    expect(stored().levels['w1-01'].breaks).toEqual([5, 9]);
+    storage.map.set(STORAGE_KEY, JSON.stringify({ v: 1, levels: {}, tracked: [] }));
+    expect(t.ctx.progress().levels).toEqual({});
+    storage.throwing = true;
+    const u = open(newTab(), L1);
+    tap(u, 4);
+    expect(u.ctx.progress().levels['w1-01'].breaks).toEqual([5]);
+  });
+});
+
+describe('AC-15 (CR-6), R1a.2-2: progress removed while a tab is open', () => {
+  it("writes only what changed after the removal, never the removed progress (another tab's removal, with the event)", () => {
+    page = mount('#/level/w1-01', storage);
+    setIt({ ctx: page.ctx, main: page.main, screen: null } as Tab, OPT1);
+    go('#/');
+    expect(all('.level-link', page.main)[0].textContent).toContain('Optimal · best 85');
+    storage.removeItem(STORAGE_KEY); // another tab, or "Clear it" later
+    storageEvent();
+    expect(all('.level-link', page.main)[0].textContent).toContain('Not set yet');
+    go('#/level/w1-02');
+    tap({ ctx: page.ctx, main: page.main, screen: null } as Tab, 3);
+    expect(stored()).toEqual({ v: 1, levels: { 'w1-02': { key: L2.key, breaks: [4], moves: 1, history: [[]] } }, tracked: ['level_start:w1-02'] });
+  });
+
+  it('writes nothing stale when the removal comes with no event (site data cleared), also from an open level', () => {
+    const t = open(newTab(), L1);
+    tap(t, 4);
+    tap(t, 8);
+    storage.map.clear(); // no storage event
+    tap(t, 14); // the page is behind: it shows the stored state (none) and writes nothing
+    expect(breaksIn(t)).toEqual([]);
+    expect(storage.map.get(STORAGE_KEY)).toBeUndefined();
+    tap(t, 14);
+    expect(stored().levels).toEqual({ 'w1-01': { key: L1.key, breaks: [15], moves: 1, history: [[]] } });
+    // a removal with the event while the level is open resets it at once
+    storage.removeItem(STORAGE_KEY);
+    t.screen?.sync();
+    expect(breaksIn(t)).toEqual([]);
+    expect(t.main.textContent).toContain('Moves: 0');
   });
 });
 
