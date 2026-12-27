@@ -385,7 +385,11 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     const ranHere = fromAddress && ranInThisEntry() === form;
     const added: AddResult = ranHere ? { list, outcome: list.includes(form) ? 'known' : 'skipped', form } : addPattern(list, pattern);
     if (added.outcome === 'added') {
-      if (person) {
+      if (person && accountLoading) {
+        // The account's list is not there yet: the save waits for it, so a pattern it already has is neither sent nor
+        // announced as new (R4.1-9).
+        if (!waiting.some((w) => w.form === form)) waiting.push({ form, r });
+      } else if (person) {
         // Into the list once the account has it (AC-29): a refused or failed save says so under the result (AC-31).
         saveToAccount(form, r);
       } else {
@@ -452,12 +456,19 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     api.save([form]).then(
       (answer) => {
         if (mine !== generation) return;
+        // A "not saved" line for this pattern, under the result or in the list's note, has had its answer (R4.1-6).
+        saveNotes.get(form)?.remove();
+        saveNotes.delete(form);
         if (answer === 'full') {
-          // Another device filled the list: AC-20's message, under this run's result while it is shown.
-          if (current === r && !result.querySelector('.result-full')) result.append(el('p', { class: 'result-full' }, FULL_MESSAGE));
+          // Another device filled the list: AC-20's message, under this run's result while it is shown, else in the
+          // list's note, naming the pattern (R4.1-7).
+          if (current === r) {
+            if (!result.querySelector('.result-full')) result.append(el('p', { class: 'result-full' }, FULL_MESSAGE));
+          } else {
+            tried.note(`${FULL_MESSAGE} ${form} was not saved.`);
+          }
           return;
         }
-        result.querySelector('.result-not-saved')?.remove();
         if (list.includes(form)) return;
         list = [...list, form];
         refreshList(true);
@@ -466,16 +477,34 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       () => {
         if (mine !== generation) return;
         const again = el('button', { type: 'button', class: 'secondary try-again' }, 'Try again');
-        const line = el('p', { class: 'result-not-saved' }, `${NOT_SAVED} `, again);
+        const shown = current === r;
+        const line = el(shown ? 'p' : 'span', { class: shown ? 'result-not-saved' : 'note-not-saved' }, shown ? `${NOT_SAVED} ` : `${form}: ${NOT_SAVED} `, again);
         again.addEventListener('click', () => {
           line.remove();
+          saveNotes.delete(form);
           saveToAccount(form, r);
         });
-        result.querySelector('.result-not-saved')?.remove();
-        if (current === r) result.append(line);
-        else tried.note(...line.childNodes);
+        saveNotes.get(form)?.remove();
+        saveNotes.set(form, line);
+        if (shown) {
+          result.querySelector('.result-not-saved')?.remove();
+          result.append(line);
+        } else {
+          tried.note(line);
+        }
       },
     );
+  };
+  /** Each pattern's "not saved" line, so its answer can take it away wherever it is. */
+  const saveNotes = new Map<string, HTMLElement>();
+  /** True while the account's list loads; runs meanwhile wait in `waiting` for it (R4.1-9). */
+  let accountLoading = false;
+  let waiting: { form: string; r: Result }[] = [];
+  /** Sends the saves that waited for the account's list: only of patterns it does not have. */
+  const sendWaiting = () => {
+    const due = waiting.filter((w) => !list.includes(w.form));
+    waiting = [];
+    for (const w of due) saveToAccount(w.form, w.r);
   };
 
   const removePattern = (form: string) => {
@@ -576,6 +605,9 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     person = p ? { id: p.id, email: p.email } : null;
     forgetLast(session());
     removing.clear();
+    saveNotes.clear();
+    accountLoading = false;
+    waiting = [];
     tried.note();
     if (had) resetVisit();
     if (person) {
@@ -606,14 +638,17 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     const mine = generation;
     tried.note();
     // Nothing of the device list is shown as the account's while it loads.
+    accountLoading = true;
     list = [];
     tried.loading(LOADING_PATTERNS);
     refreshList(false);
     update();
     const failed = () => {
       if (mine !== generation) return;
+      accountLoading = false;
       tried.loading(null);
       refreshList(false);
+      sendWaiting();
       const again = el('button', { type: 'button', class: 'secondary try-again' }, 'Try again');
       again.addEventListener('click', () => loadAccount());
       tried.note(`${NOT_LOADED} `, again);
@@ -625,14 +660,27 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       const extra = byDrift(device.filter((f) => !saved.includes(f)));
       const take = extra.slice(0, Math.max(0, MAX_LIST - saved.length));
       if (take.length > 0 && (await api.save(take)) === 'full') throw new Error('the account filled up meanwhile');
+      // The account has every pattern read from the device now (and S2-4 drops the rest): they leave the device even if the person changed while the
+      // save was on its way, so they are neither shown signed out nor merged into the next account (R4.1-4). The list
+      // is read again, so a pattern run on the device meanwhile stays.
+      if (device.length > 0) {
+        const now = store.load();
+        const rest = now.filter((f) => !device.includes(f));
+        if (rest.length !== now.length) store.save(rest);
+        if (!person) {
+          list = rest;
+          refreshList(false);
+          update();
+        }
+      }
       if (mine !== generation) return;
-      if (device.length > 0) store.save([]);
+      accountLoading = false;
       tried.loading(null);
-      // Patterns saved while it loaded stay beside what was read.
-      list = [...saved, ...take, ...list.filter((f) => !saved.includes(f) && !take.includes(f))].slice(0, MAX_LIST);
+      list = [...saved, ...take].slice(0, MAX_LIST);
       refreshList(false);
       update();
       renote();
+      sendWaiting();
       const left = extra.length - take.length;
       if (left > 0) tried.note(`${FULL_MESSAGE} ${didNotFit(left)}`);
     }).catch(failed);

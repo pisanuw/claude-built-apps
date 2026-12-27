@@ -726,6 +726,146 @@ describe('R4.1-1 a reload of a run\'s address, signed in: judged again once the 
   });
 });
 
+describe('R4.1-4 a change of person while the merge is saving', () => {
+  it("the named case: Ann signs out while the merge's save is on its way; once it lands in her account, the patterns leave the device, are not shown signed out, and Bob does not get them", async () => {
+    localStorage.setItem(LIST_KEY, '["ABB","AAB"]');
+    acc.holding.add('save');
+    mount();
+    acc.signIn(ANN);
+    await settle();
+    expect(acc.heldCount()).toBe(1);
+    acc.signIn(null);
+    await settle();
+    acc.holding.clear();
+    acc.release();
+    await settle();
+    expect(acc.saved(ANN)).toEqual(['AAB', 'ABB']);
+    expect(stored()).toBeNull();
+    expect(entries()).toEqual([]);
+    acc.signIn(BOB);
+    await settle();
+    expect(acc.saved(BOB)).toEqual([]);
+  });
+
+  it('the nearest case: with no change of person the merge empties the device as before; another form: a pattern the next player runs meanwhile stays', async () => {
+    localStorage.setItem(LIST_KEY, '["ABB"]');
+    mount();
+    acc.signIn(ANN);
+    await settle();
+    expect(stored()).toBeNull();
+    expect(acc.saved(ANN)).toEqual(['ABB']);
+    // Another form: Bob's device patterns, then a sign-out mid-save and a pattern run signed out meanwhile.
+    acc.signIn(null);
+    await settle();
+    localStorage.setItem(LIST_KEY, '["AAB"]');
+    acc.holding.add('save');
+    acc.signIn(BOB);
+    await settle();
+    acc.signIn(null);
+    await settle();
+    await app.run('AABB');
+    expect(stored()).toEqual(['AAB', 'AABB']);
+    acc.holding.clear();
+    acc.release();
+    await settle();
+    expect(acc.saved(BOB)).toEqual(['AAB']);
+    expect(stored()).toEqual(['AABB']);
+    expect(entries()).toEqual(['AABB']);
+  });
+});
+
+describe('R4.1-6, R4.1-7 and R4.1-9 the account\'s lines when the run is no longer shown, and goals while the list loads', () => {
+  it('R4.1-6: a "not saved" line moved to the list goes when its Try again works; the nearest case under the result goes too', async () => {
+    acc.startAs(ANN);
+    mount();
+    await settle();
+    acc.holding.add('save');
+    acc.failing.add('save');
+    await app.run('AB');
+    acc.holding.delete('save');
+    acc.failing.clear();
+    await app.run('ABB');
+    await settle();
+    acc.failing.add('save');
+    acc.release();
+    await settle();
+    expect(note()).toBe('AB: That pattern was not saved. Try again');
+    acc.failing.clear();
+    $('.account-note').querySelector('button')!.click();
+    await settle();
+    expect(note()).toBe('');
+    expect(entries().sort()).toEqual(['AB', 'ABB']);
+    expect(acc.calls.filter((c) => c.startsWith('save'))).toHaveLength(3);
+    // Under the result, as before.
+    acc.failing.add('save');
+    await app.run('AAB');
+    await settle();
+    expect($('.result-not-saved')).not.toBeNull();
+    acc.failing.clear();
+    $('.result-not-saved button')!.click();
+    await settle();
+    expect($('.result-not-saved')).toBeNull();
+    expect(entries()).toContain('AAB');
+  });
+
+  it("R4.1-7: a save the full account refuses after another run is shown says so in the list's note, naming the pattern; the nearest case under the result", async () => {
+    const forms = allStrategyForms(12).filter((f) => f.length >= 9).slice(0, 499);
+    acc.db.set(ANN.id, { patterns: new Map([...forms, 'ABB'].map((f) => [f, '2026-12-01T00:00:00Z'])), visit: null });
+    acc.startAs(ANN);
+    mount();
+    await settle();
+    // The local list holds 500: a new pattern is refused at once, with no request (AC-20).
+    await app.run('AABAB');
+    expect($('.result-full').textContent).toBe(FULL_MESSAGE);
+    // Another device removes one; this page still has 500 listed, so remove one here to let a save go, held.
+    acc.db.get(ANN.id)!.patterns.delete(forms[0]);
+    byName(`Remove ${forms[1]}`).click();
+    await settle();
+    acc.db.get(ANN.id)!.patterns.set('AB', '2026-12-02T00:00:00Z');
+    acc.db.get(ANN.id)!.patterns.set('B', '2026-12-02T00:00:00Z');
+    acc.holding.add('save');
+    await app.run('AABAB');
+    await app.run('ABB');
+    acc.holding.clear();
+    acc.release();
+    await settle();
+    expect(note()).toBe(`${FULL_MESSAGE} AABAB was not saved.`);
+    expect(entries()).not.toContain('AABAB');
+  });
+
+  it('R4.1-9 (a): a run during the load of a pattern the account has is not announced; a new one is, once the list is there', async () => {
+    acc.db.set(ANN.id, { patterns: new Map([['ABB', '2026-12-01T00:00:00Z']]), visit: null });
+    acc.holding.add('load');
+    mount();
+    acc.signIn(ANN);
+    await settle();
+    await app.run('ABB');
+    await settle();
+    expect($('.goal-status').textContent).toBe('');
+    acc.holding.clear();
+    acc.release();
+    await settle();
+    expect($('.goal-status').textContent).toBe('');
+    expect(entries()).toEqual(['ABB']);
+    // The account had it: no save was sent.
+    expect(acc.calls.filter((c) => c === `save ${ANN.id}`)).toEqual([]);
+    // Another form: a pattern the account lacks, run during the load, is announced when the list arrives.
+    acc.signIn(null);
+    acc.db.set(BOB.id, { patterns: new Map([['A', '2026-12-01T00:00:00Z']]), visit: null });
+    acc.holding.add('load');
+    acc.signIn(BOB);
+    await settle();
+    await app.run('ABABB');
+    await settle();
+    expect($('.goal-status').textContent).toBe('');
+    acc.holding.clear();
+    acc.release();
+    await settle();
+    expect($('.goal-status').textContent).not.toBe('');
+    expect(entries().sort()).toEqual(['A', 'ABABB']);
+  });
+});
+
 describe('R4.1-2 what signing in does to the patterns kept in this browser, said on About and My data', () => {
   it("with sign-in: About's signed-out row and the signed-out My data say they join the account and leave the browser, the 500 rule, and what else takes them", async () => {
     expect(SIGNED_OUT_PATTERNS_AT_SIGN_IN).toBe(
