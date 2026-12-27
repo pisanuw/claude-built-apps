@@ -16,6 +16,11 @@
 #
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so
 # touch it (or run the workflow manually) to ship UI changes.
+#
+# Milestones 1b and 2 (2026-12-27), deployed together by this change: the bonus guess, the first turn, the run and
+# "Check it yourself" (1b); the generated bank of 300, the day boundary, "Share my score" and the crowd counts (2).
+# No migration: the page now calls record_bet and puzzle_tally, which 0001_init.sql already has. Nothing else here
+# changes.
 
 provider: netlify
 projectName: will-it-stop

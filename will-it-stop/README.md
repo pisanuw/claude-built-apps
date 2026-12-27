@@ -7,9 +7,12 @@ can check yourself for why you were right or wrong. No programming background
 needed: a program is a few plain sentences about jars of counters ("Start: red
 13. Stop when red is even. Otherwise: take 4 from red.").
 
-Each day brings five programs, from gentle to tricky. You start the day with
-100 play chips, stake 10, 25 or 50 on each call, and finish with a score.
-Chips are only for fun: they cannot be bought, and they reset each day.
+Each day brings five new programs, from gentle to tricky, the same for
+everyone (a new set at 00:00 UTC; a program comes back only after 60 days).
+You start the day with 100 play chips, stake 10, 25 or 50 on each call, and
+finish with a score you can share. Chips are only for fun: they cannot be
+bought, and they reset each day. Under each result you see how everyone else
+called that program.
 
 ## How it decides
 
@@ -21,8 +24,12 @@ referee is plain code that runs in your browser.
 
 ## What is stored
 
-This release keeps today's bets in your browser only (`localStorage`), so a
-reload does not lose them. Your bets are not sent anywhere, and there is no
+This release keeps today's bets in your browser (`localStorage`), so a reload
+does not lose them, with the list of programs this browser has already added
+to the crowd counts. The crowd counts are two numbers per program, how many
+bets said it stops and how many said it never stops, kept in the HintWise
+database: when you bet, one is added to the side you chose, with nothing about
+who you are. Nothing else about your bets leaves your browser, and there is no
 sign-in yet. Visits to the page are counted without cookies.
 
 ## One honest limit
@@ -34,5 +41,8 @@ programs it cannot prove either answer, and those are never in the daily set.
 
 Vite and TypeScript, built from the HintWise app template. `npm run lint`,
 `npm run typecheck`, `npm run coverage`, `npm run build` and `npm run e2e`.
+The daily bank is `src/data/bank.json`, written by `npm run gen-bank` from a
+fixed seed; `node scripts/gen-bank.mjs --lock` adds a release's new ids to
+`src/data/bank.lock.json`, which a test holds every released id to.
 The database tests need nothing; the race tests run when `WIS_PG_URL` points
 at a throwaway Postgres (see `test/schema-race.test.ts`).
