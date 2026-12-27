@@ -89,9 +89,8 @@ export const allSolved = (total: number) => `You have solved all ${total}.`;
 
 /** The case list, `#/cases` (AC-21). */
 export const LIST_TEXT = {
+  /** Also the top bar's link to the list, written in index.html (SPEC section 4). */
   heading: 'Cases',
-  /** The top bar's link to the list (SPEC section 4). */
-  link: 'Cases',
   solvedCount: (solved: number, total: number) => `Solved ${solved} of ${total}`,
   chapter: (n: number, title: string) => `Chapter ${n}: ${title}`,
   unsolved: 'Not solved yet',
