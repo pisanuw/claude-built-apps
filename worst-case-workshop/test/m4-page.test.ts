@@ -182,6 +182,7 @@ describe('AC-29 the chart, the table of all sizes, and the dot plot', () => {
       // Across: one place after another, evenly. Up: the number, so a larger number is drawn higher (smaller y).
       for (let p = 1; p < n; p++) expect(cx[p] - cx[p - 1]).toBeCloseTo(cx[1] - cx[0], 6);
       const scale = (cy[arrangement.indexOf(1)] - cy[arrangement.indexOf(n)]) / (n - 1);
+      expect(scale, `${n}: the larger number is higher`).toBeGreaterThan(0);
       arrangement.forEach((v, p) => expect(cy[arrangement.indexOf(1)] - cy[p], `${n}: place ${p + 1}`).toBeCloseTo((v - 1) * scale, 6));
       expect(plot.getAttribute('role')).toBe('img');
       expect(plot.getAttribute('aria-label')).toContain(`${n === 1000 ? '1,000' : n} cards`);
