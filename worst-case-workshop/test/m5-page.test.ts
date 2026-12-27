@@ -318,6 +318,12 @@ describe('AC-31 the account\'s list, and the change of person', () => {
     expect(status()).toBe('That did not save. Try again.');
     expect(rowCards()).toEqual([reversedCards()]);
     world.failing.delete('add');
+    // Without the confirmation nothing is asked of the account.
+    confirmAnswer = false;
+    rowButton(0, 'Delete').click();
+    await flush();
+    expect(world.calls.filter((c) => c.endsWith('remove'))).toEqual([]);
+    confirmAnswer = true;
     world.failing.add('remove');
     rowButton(0, 'Delete').click();
     await flush();
@@ -402,8 +408,13 @@ describe('AC-31 the account\'s list, and the change of person', () => {
     const acct = signedIn(world);
     acct.set(ANN);
     await flush();
+    button('Save').click();
+    await flush();
+    expect(status()).toBe('Saved.');
     const release = world.hold('list');
     acct.set(BOB);
+    // A's message leaves with A's list.
+    expect(status()).toBe('');
     expect(rows()).toHaveLength(0);
     expect(text('.saved-loading')).toBe('Loading your saved arrangements...');
     release();
@@ -470,6 +481,8 @@ describe('AC-32 copy this browser\'s saves to the account', () => {
     expect(status()).toBe('Copied to your account: 2 added, 0 left out. The copies in this browser stay.');
     expect(rowCards().map((c) => c.join())).toEqual(expect.arrayContaining([organPipe(20).join(), reversedCards().join(), ADV.join()]));
     expect(world.rows.get(ANN.id)).toHaveLength(3);
+    // Only the two the account did not have were sent (one save already there, one add for it at the start).
+    expect(world.calls.filter((c) => c.endsWith(' add'))).toHaveLength(3);
     expect(savedIn(store)).toHaveLength(3);
     // The browser's dates are kept.
     expect(world.rows.get(ANN.id)!.find((r) => r.cards.join() === organPipe(20).join())!.created_at).toBe(new Date(Date.UTC(2026, 11, 20)).toISOString());
@@ -675,6 +688,23 @@ describe('AC-34 the admin page', () => {
       ['00bb@example.com', '', '', '', '1', '118'],
     ]);
     expect(main().querySelector('img, b')).toBeNull();
+  });
+
+  it('an admin\'s late "yes" after a change of person shows no link and no list', async () => {
+    const world = new World();
+    world.admins.add(ADMIN_P.id);
+    const acct = fakeAccount(world);
+    start({ account: acct.hooks });
+    goQuiet('#/admin');
+    const release = world.hold('isAdmin');
+    acct.set(ADMIN_P);
+    acct.set(BOB);
+    await flush();
+    release();
+    await flush();
+    expect(adminLink().hidden).toBe(true);
+    expect(text('h2')).toBe('Not found');
+    expect(world.calls.filter((c) => c.endsWith('adminUsers'))).toEqual([]);
   });
 
   it('when is_admin() cannot be reached, the page shows "Not found" and no link', async () => {
