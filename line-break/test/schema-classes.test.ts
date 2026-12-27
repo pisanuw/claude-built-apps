@@ -362,7 +362,9 @@ describe('AC-26: class_results, remove_member and the delete triggers', () => {
   });
 
   it('holds its row locks in the definitions: the member row, the class row and the person (R1a.1-5)', async () => {
-    const def = async (fn: string) => (await d.su<{ t: string }>(`select pg_get_functiondef(p.oid) as t from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1 and p.proname = $2`, [S, fn]))[0].t;
+    // comments are stripped first, so a clause kept only in a comment does not pass (R1a.2-4 e)
+    const def = async (fn: string) =>
+      (await d.su<{ t: string }>(`select pg_get_functiondef(p.oid) as t from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1 and p.proname = $2`, [S, fn]))[0].t.replace(/--[^\n]*/g, '');
     expect(await def('record_class_answer')).toMatch(/for update of x\b/);
     expect(await def('join_class')).toMatch(/\bfor update\b/);
     expect(await def('create_class')).toContain("pg_advisory_xact_lock(hashtext('app_line_break.person'), hashtext(me::text))");

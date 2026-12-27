@@ -406,6 +406,15 @@ describe('R1a.1-4: the public reads stop before 5,000,000 bytes of answers', () 
     await ins(2, SET, str(3, 'c'), 4, true); // the newest
     const set = await d.rpc<{ omitted: number; rows: { steps: number }[] }>(null, 'class_level_answers', [c.code, SET, null]);
     expect([set.omitted, set.rows.map((x) => x.steps)]).toEqual([1, [4, 3, 2]]); // exactly 5,000,000 listed
+    // the bound cuts in the list's own order, most frequent first (R1a.2-4 d): the answer two members chose is listed
+    // and the rarer one is left out, though the rarer one alone would fit
+    const KEY_B = 'w1-02.9b0a8ab9';
+    const common = str(3_000_000, 'p');
+    await ins(0, KEY_B, common, 5, false);
+    await ins(1, KEY_B, common, 6, false);
+    await ins(2, KEY_B, str(2_500_000, 'q'), 7, false);
+    const cut = await d.rpc<{ total: number; omitted: number; answers: { count: number }[] }>(null, 'class_level_answers', [c.code, KEY_B, null]);
+    expect([cut.total, cut.omitted, cut.answers.map((x) => x.count)]).toEqual([3, 1, [2]]);
   });
 });
 

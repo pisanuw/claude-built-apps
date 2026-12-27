@@ -181,6 +181,14 @@ describe('AC-5: an overfull line, and when "Set it" is enabled', () => {
     expect(all('.w.past', rowsOfPage()[2])).toHaveLength(0); // unset rows are never over
   });
 
+  it('does not mark a word that ends exactly at the edge of an overfull line (R1a.2-4 c)', () => {
+    clickWord(3);
+    clickWord(9); // line 2 "would buy the flowers herself. For" is 34: "herself." ends at 30, the edge
+    const row = rowsOfPage()[1];
+    expect(row.classList.contains('row-over')).toBe(true);
+    expect(all('.w.past', row).map((w) => w.textContent)).toEqual(['For']);
+  });
+
   it('enables "Set it" exactly when readiness says so, on 200 seeded random break sets', () => {
     const rnd = seeded(5);
     const n = L1.scoring.words.length;
