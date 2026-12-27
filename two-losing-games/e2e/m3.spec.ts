@@ -124,6 +124,79 @@ for (const size of SIZES) {
       await noSideways(page, size.width);
     });
 
+    test('R3.1-1: Play game A or B, "New luck", the same button: the chart\'s line is the run the result names', async ({ page }) => {
+      await page.goto('/');
+      for (const game of ['A', 'B']) {
+        const press = button(page, `Play game ${game}`);
+        const endOf = async () => Number((await page.locator('.chart-svg').getAttribute('aria-label'))!.match(new RegExp(`(?:: |; )${game} ends at (-?\\d+\\.\\d)`))![1]);
+        const shown = async () => Number((await page.locator('.result-average').textContent())!.match(/after 1,000 turns: (\d+) chips/)![1]);
+        await press.click();
+        await expect(page).toHaveURL(new RegExp(`#/p/${game}$`));
+        // The name gives a tenth and the result a whole number, both rounded from the same average.
+        const agree = async () => expect(Math.abs((await endOf()) - (await shown()))).toBeLessThanOrEqual(0.55);
+        const first = await endOf();
+        await agree();
+        await button(page, 'New luck').click();
+        await expect(page).toHaveURL(new RegExp(`#/p/${game}/\\d+$`));
+        await agree();
+        await press.click();
+        await expect(page).toHaveURL(new RegExp(`#/p/${game}$`));
+        expect(await endOf()).toBe(first);
+        await agree();
+      }
+    });
+
+    test('R3.1-2: the status regions are in the accessibility tree before their words come, and stay when they empty', async ({ page }) => {
+      await runABB(page);
+      const cdp = await page.context().newCDPSession(page);
+      const statuses = async () => {
+        const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as { nodes: { ignored: boolean; role?: { value: string } }[] };
+        return nodes.filter((n) => !n.ignored && n.role?.value === 'status').length;
+      };
+      // The result, the goals', the list's, the step player's and the seeing player's.
+      const before = await statuses();
+      expect(before).toBe(5);
+      await expect(page.locator('.seeing-status')).toHaveCSS('display', 'block');
+      await expect(page.locator('.seeing-status')).toBeEmpty();
+      const run = button(page, 'Run that player');
+      await run.scrollIntoViewIfNeeded();
+      await run.click();
+      await expect(page.locator('.seeing-status')).not.toBeEmpty();
+      expect(await statuses()).toBe(before);
+      await run.click();
+      await expect(page.locator('.seeing-status')).toBeEmpty();
+      expect(await statuses()).toBe(before);
+      // Empty, it takes no room.
+      expect((await page.locator('.seeing-status').boundingBox())!.height).toBe(0);
+    });
+
+    for (const scheme of ['light', 'dark'] as const) {
+      test(`R3.1-3 (${scheme}): each switch looks pressed while on, with its name unchanged, and plain again when off`, async ({ page }) => {
+        await page.emulateMedia({ colorScheme: scheme });
+        await runABB(page);
+        const bg = (loc: Locator) => loc.evaluate((b) => getComputedStyle(b).backgroundColor);
+        const mark = (loc: Locator) => loc.evaluate((b) => getComputedStyle(b, '::before').content);
+        const filled = await bg(button(page, 'Play game A'));
+        const plain = await bg(button(page, 'Show the numbers'));
+        expect(filled).not.toBe(plain);
+        for (const name of ['Show 5 single players', 'Run that player']) {
+          const sw = button(page, name);
+          await sw.scrollIntoViewIfNeeded();
+          expect(await bg(sw), `${name} off`).toBe(plain);
+          expect(await mark(sw)).toBe('none');
+          await sw.click();
+          await expect(sw).toHaveAttribute('aria-pressed', 'true');
+          expect(await bg(sw), `${name} on`).toBe(filled);
+          expect(await mark(sw)).toContain('\u2713');
+          // The check mark is not part of the name: the exact name still finds it.
+          await expect(button(page, name)).toHaveCount(1);
+          await sw.click();
+          expect(await bg(sw), `${name} off again`).toBe(plain);
+          expect(await mark(sw)).toBe('none');
+        }
+      });
+    }
+
     test('AC-18: five thin single players, and the sentence in view with its switch; off removes them', async ({ page }) => {
       await runABB(page);
       const toggle = button(page, 'Show 5 single players');

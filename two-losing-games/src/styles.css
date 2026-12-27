@@ -134,6 +134,15 @@ main button.key {
   color: var(--accent);
   font-weight: 600;
 }
+/* A switch that is on looks filled, with a check mark that is not read out: its state is seen as well as heard
+   (R3.1-3). The words stay, since AC-18 names the control. */
+main button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+main button[aria-pressed="true"]::before {
+  content: "\2713\00a0" / "";
+}
 main button:focus-visible,
 main input:focus-visible {
   outline: 3px solid var(--focus);
@@ -458,9 +467,11 @@ main input:focus-visible {
 .hint[hidden] {
   display: none;
 }
+/* A status region stays in the layout, and so in the accessibility tree, while empty: a live region that appears
+   already holding its words is often not announced (R3.1-2). Empty, it takes no room. */
 .goal-status:empty,
 .list-status:empty {
-  display: none;
+  margin: 0;
 }
 .tried-list li {
   display: flex;
@@ -562,5 +573,5 @@ main button.tried-remove {
   font-weight: 600;
 }
 .seeing-status:empty {
-  display: none;
+  margin: 0;
 }

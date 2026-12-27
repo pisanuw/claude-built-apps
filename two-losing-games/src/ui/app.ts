@@ -181,7 +181,13 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   const compute = (pattern: string, seed: number): Result => {
     const k = `${pattern}/${seed}`;
     const known = results.get(k);
-    if (known) return known;
+    if (known) {
+      // The map's order is the order of the last runs: a run met again moves to the end, so the chart's A and B lines
+      // (latestOf) are the run just shown, not one "New luck" or a link with a seed made since (R3.1-1).
+      results.delete(k);
+      results.set(k, known);
+      return known;
+    }
     const run = sim(pattern, seed);
     const ex = exactForPattern(pattern);
     const r: Result = {

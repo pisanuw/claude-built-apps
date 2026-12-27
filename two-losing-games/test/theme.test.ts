@@ -122,6 +122,19 @@ describe('AC-40 the light and dark mode switch', () => {
       for (const f of ['src/ui/chart.ts', 'src/ui/reveal.ts']) expect(readFileSync(f, 'utf8'), f).not.toMatch(/#[0-9a-f]{3,8}\b|(?:fill|stroke|color):\s*['"]?(?!none)[a-z]/i);
     });
 
+    it('no rule hides an empty status region (R3.1-2), and a pressed switch is filled with --accent and --on-accent (R3.1-3)', () => {
+      const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => ({ sel: sel.trim(), body }));
+      const statusClasses = ['result', 'goal-status', 'list-status', 'step-status', 'seeing-status'];
+      // (An alert, such as the bad-link message, is announced when it appears with its words, so it may hide while empty.)
+      const hiding = rules.filter((r) => /display:\s*none/.test(r.body) && statusClasses.some((c) => new RegExp(`\\.${c}(?![\\w-])(?!\\[hidden\\])`).test(r.sel)));
+      expect(hiding.map((r) => r.sel)).toEqual([]);
+      const pressed = rules.find((r) => r.sel === 'main button[aria-pressed="true"]');
+      expect(pressed?.body).toMatch(/background:\s*var\(--accent\)/);
+      expect(pressed?.body).toMatch(/(?<![-\w])color:\s*var\(--on-accent\)/);
+      // The check mark has empty alternative text, so the button's name stays as AC-18 gives it.
+      expect(rules.find((r) => r.sel === 'main button[aria-pressed="true"]::before')?.body).toMatch(/content:\s*"[^"]*"\s*\/\s*""/);
+    });
+
     it('prints with the light set and without the switch: both dark blocks are for screens only', () => {
       const screenAttr = /@media\s+screen\s*\{\s*:root\[data-theme="dark"\]\s*\{[^}]*\}\s*\}/;
       const screenDevice = /@media\s+screen\s+and\s+\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{[^}]*\}\s*\}/;

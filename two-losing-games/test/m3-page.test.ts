@@ -7,7 +7,8 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FULL_MESSAGE } from '../src/core/list';
-import { finalAverage } from '../src/core/run';
+import { tableValue } from '../src/core/chart';
+import { finalAverage, simulateSeeing } from '../src/core/run';
 import { allStrategyForms } from '../src/core/strategy';
 import { LIST_KEY } from '../src/lib/device-list';
 import { mountApp, NOT_LISTED, randomSeed, SINGLES_SENTENCE, type App, type AppOptions } from '../src/ui/app';
@@ -194,6 +195,98 @@ describe('AC-14 the player who sees the dial', () => {
     await settle();
     expect(location.hash).toBe('#/p/AABB/7');
     expect(lines('seeing')).toHaveLength(1);
+  });
+
+  it('D-33: "New luck" and a link with a seed leave the seeing player on seed 1', async () => {
+    const seedOne = tableValue(simulateSeeing(1).average, 1000);
+    mount({ newSeed: () => 7 });
+    await app.run('ABB');
+    byName('Run that player').click();
+    byName('Show the numbers').click();
+    expect(tableColumn('Sees the dial')![4]).toBe(seedOne);
+    const drawn = lines('seeing')[0].getAttribute('points');
+    byName('New luck').click();
+    await settle();
+    expect(location.hash).toBe('#/p/ABB/7');
+    expect(tableColumn('Sees the dial')![4]).toBe(seedOne);
+    expect($('.seeing-status').textContent).toContain(`${Math.round(Number(seedOne))} chips`);
+    // Another form: a typed link with a seed, the switch pressed after it.
+    mount();
+    await app.route('#/p/AABB/9');
+    byName('Run that player').click();
+    byName('Show the numbers').click();
+    expect(tableColumn('Sees the dial')![4]).toBe(seedOne);
+    expect(drawn).not.toBeNull();
+  });
+});
+
+describe('R3.1-1 the A and B lines are the run just shown', () => {
+  const end = (game: string) => Number($('.chart-svg').getAttribute('aria-label')!.match(new RegExp(`(?:^|: |; )${game} ends at (-?\\d+\\.\\d)`))![1]);
+  const column = (game: string) => tableColumn(game)![4];
+
+  for (const game of ['A', 'B'] as const) {
+    const press = `Play game ${game}`;
+    it(`${press}, "New luck", ${press}: the line, its name, the table and the single players are seed 1's again`, async () => {
+      mount({ newSeed: () => 7 });
+      byName(press).click();
+      await settle();
+      byName('Show the numbers').click();
+      byName('Show 5 single players').click();
+      const one = app.results.get(`${game}/1`)!;
+      const drawn = lines(game)[0].getAttribute('points');
+      const thin = lines('single').map((l) => l.getAttribute('points'));
+      expect(column(game)).toBe(tableValue(one.run.average, 1000));
+      // The nearest case, right before: after "New luck" the line is the new run.
+      byName('New luck').click();
+      await settle();
+      const seven = app.results.get(`${game}/7`)!;
+      expect(location.hash).toBe(`#/p/${game}/7`);
+      expect(column(game)).toBe(tableValue(seven.run.average, 1000));
+      expect(lines(game)[0].getAttribute('points')).not.toBe(drawn);
+      // The named case: the button again, a run met before.
+      byName(press).click();
+      await settle();
+      expect(location.hash).toBe(`#/p/${game}`);
+      expect($('.result-average').textContent).toContain(`after 1,000 turns: ${one.averageShown} chips`);
+      expect(column(game)).toBe(tableValue(one.run.average, 1000));
+      expect(end(game).toFixed(1)).toBe(tableValue(one.run.average, 1000));
+      expect(lines(game)[0].getAttribute('points')).toBe(drawn);
+      expect(lines('single').map((l) => l.getAttribute('points'))).toEqual(thin);
+    });
+  }
+
+  it('a typed link with a seed, then the button: the line is seed 1\'s; the link itself draws its own seed', async () => {
+    mount();
+    await app.run('A');
+    byName('Show the numbers').click();
+    const drawn = lines('A')[0].getAttribute('points');
+    await app.route('#/p/A/5');
+    expect(column('A')).toBe(tableValue(app.results.get('A/5')!.run.average, 1000));
+    byName('Play game A').click();
+    await settle();
+    expect(column('A')).toBe(tableValue(app.results.get('A/1')!.run.average, 1000));
+    expect(lines('A')[0].getAttribute('points')).toBe(drawn);
+    // Lower case with a seed, for B.
+    await app.run('B');
+    await app.route('#/p/b/5');
+    expect(location.hash).toBe('#/p/B/5');
+    expect(column('B')).toBe(tableValue(app.results.get('B/5')!.run.average, 1000));
+    await app.route('#/p/B');
+    expect(column('B')).toBe(tableValue(app.results.get('B/1')!.run.average, 1000));
+  });
+
+  it('with a mix shown, the A line is the A run pressed last, not the one made last', async () => {
+    mount({ newSeed: () => 7 });
+    await app.run('A');
+    byName('New luck').click();
+    await settle();
+    await app.run('ABB');
+    byName('Play game A').click();
+    await settle();
+    await app.run('ABB');
+    byName('Show the numbers').click();
+    expect($$('.legend li').map((li) => li.dataset.role)).toEqual(['A', 'current']);
+    expect(column('A')).toBe(tableValue(app.results.get('A/1')!.run.average, 1000));
   });
 });
 
