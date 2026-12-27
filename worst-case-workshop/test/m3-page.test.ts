@@ -282,7 +282,7 @@ describe('AC-26 Play, Pause, Skip to the end and Start again', () => {
     expect(advCount()).toBe('118 comparisons');
   });
 
-  it('at the end the focus goes from a disabled button to "Use these cards", never to the page', () => {
+  it('at the end the focus goes from a disabled button to the end\'s lines (not a button: R3.1-1), never to the page', () => {
     history.replaceState(null, '', '#/adversary');
     start();
     for (const name of ['Skip to the end', 'Next comparison']) {
@@ -290,7 +290,10 @@ describe('AC-26 Play, Pause, Skip to the end and Start again', () => {
       if (name === 'Next comparison') for (let k = 0; k < 117; k++) button(name).click();
       button(name).focus();
       button(name).click();
-      expect(document.activeElement, name).toBe(button('Use these cards'));
+      expect(document.activeElement, name).toBe(endBox());
+      expect(endBox().tabIndex, name).toBe(-1);
+      // The first thing Tab reaches after the lines is "Use these cards".
+      expect(endBox().querySelector('button, a, [tabindex="0"]'), name).toBe(button('Use these cards'));
     }
     // The nearest case: the focus elsewhere stays where it is.
     button('Start again').click();

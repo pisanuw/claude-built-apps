@@ -63,7 +63,9 @@ test('AC-25 each press of "Next comparison" makes one comparison, marks the two 
 });
 
 test('AC-26 Play makes 4 comparisons a second and speaks only at the pause; Skip, the end, and Start again', async ({ page }) => {
+  // The page's clock stands still between the step's own moves, so a slow runner adds no comparison (R3.1-3).
   await page.clock.install();
+  await page.clock.pauseAt(new Date('2027-01-01T00:00:00Z'));
   await page.goto('/#/adversary');
   await btn(page, 'Play').click();
   await expect(btn(page, 'Pause')).toBeVisible();
@@ -88,17 +90,17 @@ test('AC-26 Play makes 4 comparisons a second and speaks only at the pause; Skip
   expect(await place(page, 19).locator('.adv-value').evaluate((e) => getComputedStyle(e, '::after').content)).toBe('"*"');
   await expect(page.getByText(WROTE, { exact: true })).toBeVisible();
   await expect(said(page)).toHaveText(`The sort is done: 118 comparisons. ${NEVER} ${WROTE}`);
-  await expect(btn(page, 'Use these cards')).toBeFocused();
+  await expect(page.locator('#adv-end')).toBeFocused();
   await btn(page, 'Start again').click();
   await expect(advCount(page)).toHaveText('0 comparisons');
   expect(await shown(page)).toEqual(new Array(20).fill('?'));
   await expect(btn(page, 'Use these cards')).toBeHidden();
-  // Play to the end on the clock: it stops there, and the focus goes from Pause to "Use these cards".
+  // Play to the end on the clock: it stops there, and the focus goes from Pause to the end's lines.
   await btn(page, 'Play').click();
   await page.clock.runFor(250 * 118);
   await expect(advCount(page)).toHaveText('118 comparisons');
   await expect(btn(page, 'Play')).toBeDisabled();
-  await expect(btn(page, 'Use these cards')).toBeFocused();
+  await expect(page.locator('#adv-end')).toBeFocused();
   await expect(said(page)).toHaveText(`The sort is done: 118 comparisons. ${NEVER} ${WROTE}`);
 });
 
@@ -197,6 +199,46 @@ test('R2.1-2 Copy link, then a change, then the clipboard answers: nothing is re
   await btn(page, 'Copy link').click();
   await page.evaluate(() => (window as unknown as { settle: (ok: boolean) => void }).settle(true));
   await expect(page.locator('#copy-status')).toHaveText('Link copied');
+});
+
+test('R3.1-1 a held Enter at the end stays on the end; Tab then Enter uses the cards', async ({ page }) => {
+  const holdEnter = async (times: number) => {
+    for (let k = 0; k < times; k++) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+  };
+  const before = await page.evaluate(() => localStorage.getItem('wcw.cards'));
+  await page.goto('/#/adversary');
+  // The nearest case the old code got right: a held Enter on "Next comparison" in the run steps once a press.
+  await btn(page, 'Next comparison').focus();
+  await holdEnter(5);
+  await expect(advCount(page)).toHaveText('5 comparisons');
+  // The case named, from "Skip to the end".
+  await btn(page, 'Skip to the end').focus();
+  await holdEnter(4);
+  await expect(advCount(page)).toHaveText('118 comparisons');
+  expect(new URL(page.url()).hash).toBe('#/adversary');
+  await expect(page.getByText(WROTE, { exact: true })).toBeVisible();
+  await expect(page.locator('#adv-end')).toBeFocused();
+  expect(await page.evaluate(() => localStorage.getItem('wcw.cards'))).toBe(before);
+  // And from "Next comparison" at comparison 117.
+  await btn(page, 'Start again').click();
+  await page.evaluate(() => {
+    const next = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Next comparison')!;
+    for (let k = 0; k < 117; k++) next.click();
+  });
+  await expect(advCount(page)).toHaveText('117 comparisons');
+  await btn(page, 'Next comparison').focus();
+  await holdEnter(4);
+  await expect(advCount(page)).toHaveText('118 comparisons');
+  expect(new URL(page.url()).hash).toBe('#/adversary');
+  await expect(page.locator('#adv-end')).toBeFocused();
+  expect(await page.evaluate(() => localStorage.getItem('wcw.cards'))).toBe(before);
+  // The keyboard still reaches the button: Tab, then Enter.
+  await page.keyboard.press('Tab');
+  await expect(btn(page, 'Use these cards')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#count')).toHaveText('118 comparisons');
+  expect(new URL(page.url()).hash).toBe('#/');
 });
 
 test('the milestone 3 flow requests nothing outside its own origin', async ({ page, baseURL }) => {

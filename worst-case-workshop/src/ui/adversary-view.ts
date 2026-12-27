@@ -60,7 +60,7 @@ export function mountAdversary(main: HTMLElement, options: AdversaryOptions): Ad
   const againBtn = el('button', { type: 'button' }, ADVERSARY.again);
   const useBtn = el('button', { type: 'button' }, ADVERSARY.use);
   const lateLines = el('div', { class: 'adv-late' });
-  const end = el('div', { class: 'adv-end', id: 'adv-end', hidden: true }, lateLines, el('p', { class: 'adv-wrote' }, ADVERSARY.wrote), el('p', {}, useBtn));
+  const end = el('div', { class: 'adv-end', id: 'adv-end', tabindex: '-1', hidden: true }, lateLines, el('p', { class: 'adv-wrote' }, ADVERSARY.wrote), el('p', {}, useBtn));
   const said = el('p', { class: 'visually-hidden', 'aria-live': 'polite', id: 'adv-said' }, ADVERSARY.start);
 
   main.replaceChildren(
@@ -111,11 +111,12 @@ export function mountAdversary(main: HTMLElement, options: AdversaryOptions): Ad
     playBtn.textContent = timer ? ADVERSARY.pause : ADVERSARY.play;
     lateLines.replaceChildren(...(over ? lateSentences().map((s) => el('p', { class: 'adv-never' }, s)) : []));
     end.hidden = !over;
-    // At the end the buttons that step are disabled; one that had the focus hands it to "Use these cards", so the
-    // focus never falls to the top of the page.
+    // At the end the buttons that step are disabled; one that had the focus hands it to the end's lines, so the focus
+    // never falls to the top of the page. Not to "Use these cards": a held Enter would press it too and leave the end
+    // unseen (R3.1-1). Tab goes on from the lines to the button.
     const hadFocus = [nextBtn, playBtn, skipBtn].includes(document.activeElement as HTMLButtonElement);
     nextBtn.disabled = playBtn.disabled = skipBtn.disabled = over;
-    if (over && hadFocus) useBtn.focus();
+    if (over && hadFocus) end.focus();
   }
 
   const say = (text: string) => {
