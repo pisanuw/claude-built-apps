@@ -137,15 +137,23 @@ export interface StorageLike {
 
 /**
  * Reads and writes the progress. Any access that throws (storage blocked, or
- * full) is caught: the game plays on, and `failing` says so until an access
- * works again (AC-27).
+ * full) is caught: the game plays on, and `failing` says so (AC-27). A read
+ * and a write are kept apart (R4.2-1): a read that works says nothing about
+ * whether the progress is being kept, so it never clears a failed write.
  */
 export class ProgressStore {
-  /** The last access to storage threw. */
-  failing = false;
+  /** The last read threw: the text read cannot be trusted. */
+  readFailing = false;
+  /** The last write (a save or a removal) threw: nothing of the last change is kept. */
+  writeFailing = false;
 
   /** `storage` is called at each access: reading `window.localStorage` itself can throw. */
   constructor(private readonly storage: () => StorageLike) {}
+
+  /** What the page says (AC-27): the last read or the last write threw. */
+  get failing(): boolean {
+    return this.readFailing || this.writeFailing;
+  }
 
   load(): Loaded {
     return decodeProgress(this.read());
@@ -153,28 +161,31 @@ export class ProgressStore {
 
   /** The stored text as it is, or null when there is none or the store throws. */
   read(): string | null {
-    return this.attempt(() => this.storage().getItem(STORAGE_KEY));
+    const r = attempt(() => this.storage().getItem(STORAGE_KEY));
+    this.readFailing = !r.ok;
+    return r.ok ? r.value : null;
   }
 
   /** Writes the progress; returns the text written, or null when the store threw. */
   save(p: Progress): string | null {
     const text = encodeProgress(p);
-    return this.attempt(() => (this.storage().setItem(STORAGE_KEY, text), text));
+    const r = attempt(() => this.storage().setItem(STORAGE_KEY, text));
+    this.writeFailing = !r.ok;
+    return r.ok ? text : null;
   }
 
   /** "Reset": removes the stored value. */
   remove(): boolean {
-    return this.attempt(() => (this.storage().removeItem(STORAGE_KEY), true)) ?? false;
+    const r = attempt(() => this.storage().removeItem(STORAGE_KEY));
+    this.writeFailing = !r.ok;
+    return r.ok;
   }
+}
 
-  private attempt<T>(f: () => T): T | null {
-    try {
-      const r = f();
-      this.failing = false;
-      return r;
-    } catch {
-      this.failing = true;
-      return null;
-    }
+function attempt<T>(f: () => T): { ok: true; value: T } | { ok: false } {
+  try {
+    return { ok: true, value: f() };
+  } catch {
+    return { ok: false };
   }
 }

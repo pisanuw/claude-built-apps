@@ -421,18 +421,38 @@ describe('the store (AC-26, AC-27, AC-28)', () => {
 
     // Reading works, writing throws (a full store): failing from the first save.
     const { s } = memory();
+    let quota = true;
     const full = new ProgressStore(() => ({
       ...s,
-      setItem: () => {
-        throw new DOMException('full', 'QuotaExceededError');
+      setItem: (k: string, v: string) => {
+        if (quota) throw new DOMException('full', 'QuotaExceededError');
+        s.setItem(k, v);
       },
     }));
     expect(full.load()).toEqual({ kind: 'empty' });
     expect(full.failing).toBe(false);
     expect(full.save(new Game().snapshot())).toBeNull();
     expect(full.failing).toBe(true);
-    // An access that works again clears it.
+    // R4.2-1: a read that works says nothing about the writes, so it does not clear it.
     full.load();
+    expect([full.readFailing, full.writeFailing, full.failing]).toEqual([false, true, true]);
+    // A write that works again clears it.
+    quota = false;
+    expect(full.save(new Game().snapshot())).not.toBeNull();
     expect(full.failing).toBe(false);
+    // A removal is a write too: one that throws says so, one that works clears it.
+    let removable = false;
+    const stuck = new ProgressStore(() => ({
+      ...s,
+      removeItem: (k: string) => {
+        if (!removable) throw new DOMException('denied', 'SecurityError');
+        s.removeItem(k);
+      },
+    }));
+    expect(stuck.remove()).toBe(false);
+    expect([stuck.readFailing, stuck.writeFailing]).toEqual([false, true]);
+    removable = true;
+    expect(stuck.remove()).toBe(true);
+    expect(stuck.failing).toBe(false);
   });
 });

@@ -479,3 +479,35 @@ test('R3.2-5: a storage event that arrives after this tab\'s own newer save does
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   expect(JSON.parse((await stored(page))!).holes).toMatchObject({ '3': { network: '12' }, '5': { network: '12' } });
 });
+
+test.describe('R4.2-1: with storage that reads but cannot write, the AC-27 note stays after "Copy link"', () => {
+  test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+  test('a solve, "Copy link", then a wire, Escape, and "How it works" and back: the note is shown at each step', async ({ page }) => {
+    await page.addInitScript((k) => {
+      const real = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
+        if (key === k) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        return real.call(this, key, value);
+      };
+    }, KEY);
+    const note = page.locator('.storage-note');
+    await page.goto('/#/hole/1');
+    await expect(note).toBeHidden();
+    await addAll(page, '12');
+    await expect(note).toHaveText('Progress is not being saved in this browser.');
+    await copyButton(page).click();
+    await expect(page.locator('.copy-status')).toHaveText('Link copied.');
+    await expect(note).toBeVisible();
+    await wire(page, 1).click();
+    await expect(note).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(note).toBeVisible();
+    await page.getByRole('link', { name: 'How it works', exact: true }).click();
+    await expect(heading(page)).toHaveText('How it works');
+    await page.goBack();
+    await expect(heading(page)).toHaveText('Hole 1: 2 wires');
+    await expect(note).toHaveText('Progress is not being saved in this browser.');
+    await expect(note).toBeVisible();
+    expect(await stored(page)).toBeNull();
+  });
+});

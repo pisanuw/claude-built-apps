@@ -239,7 +239,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
    */
   const persist = (changed: number | null): boolean => {
     const text = store.read();
-    if (!store.failing && !sync(changed, text)) return false;
+    if (!store.readFailing && !sync(changed, text)) return false;
     if (quiet || (changed === null && !game.hasProgress)) return true;
     const epoch = knownEpoch ?? newEpoch();
     const written = store.save({ ...game.snapshot(), epoch });
@@ -405,7 +405,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
   const copyLink = () => {
     if (!view) return;
     const text = store.read();
-    if (!store.failing && text !== knownText) {
+    if (!store.readFailing && text !== knownText) {
       const kept = sync(null, text);
       drawQuietly();
       if (!kept) {
@@ -1018,7 +1018,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
   const onStorage = (e: StorageEvent) => {
     if (e.key !== null && e.key !== STORAGE_KEY) return;
     const read = store.read();
-    const text = !store.failing ? read : e.key === null ? null : e.newValue;
+    const text = !store.readFailing ? read : e.key === null ? null : e.newValue;
     if (text === knownText) return;
     const onPlay = view !== null && root.firstElementChild === view.el;
     const kept = sync(null, text);
