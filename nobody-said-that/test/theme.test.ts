@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * AC-10: the light and dark switch, as platform/src/theme/README.md ("The test an app copies") gives it. Milestone 1
- * has no text field, so the field-border check checks that none is there yet and that the line buttons, the
- * controls with a border, take it from --field-border; milestone 4's notebook box will be the first field.
+ * AC-10: the light and dark switch, as platform/src/theme/README.md ("The test an app copies") gives it. The README's
+ * field check runs on a solved case (the memory control and the share fallback) and on "Make your own" (the notebook
+ * box, milestone 4); the line buttons, bordered controls, take their border from --field-border too (D-23).
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -144,10 +144,7 @@ describe('the light and dark mode switch', () => {
       const bar = document.querySelector('header.top-bar')!;
       expect(bar.lastElementChild!.tagName).toBe('HW-THEME-TOGGLE');
     });
-    it('every text field takes its border from --field-border (the memory control, milestone 2), and so do the line buttons', () => {
-      // Open a solved case, so the memory control's <select> is in the page.
-      (document.querySelector('button.line[data-line="2"]') as HTMLButtonElement).click();
-      [...document.querySelectorAll('button')].find((b) => b.textContent === 'Retrain')!.click();
+    const fieldsTakeTheToken = () => {
       const borders = [...css.replace(/@[a-z-]+[^;{}]*;/g, '').matchAll(/([^{}@]+)\{([^{}]*)\}/g)].flatMap(([, selector, body]) =>
         [...body.matchAll(/(?:^|;)\s*border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?\s*:([^;]+)/g)].map(
           (d) => ({ selector: selector.trim(), value: d[1].trim() }),
@@ -169,8 +166,20 @@ describe('the light and dark mode switch', () => {
         expect(own.length, field.outerHTML).toBeGreaterThan(0);
         for (const b of own) expect(b.value, `${b.selector} on ${field.outerHTML}`).toContain('var(--field-border)');
       }
+      return [...fields];
+    };
+    it('every text field takes its border from --field-border (the memory control, milestone 2), and so do the line buttons', () => {
+      // Open a solved case, so the memory control's <select> is in the page.
+      (document.querySelector('button.line[data-line="2"]') as HTMLButtonElement).click();
+      [...document.querySelectorAll('button')].find((b) => b.textContent === 'Retrain')!.click();
+      expect(fieldsTakeTheToken().map((f) => f.tagName)).toContain('SELECT');
       const rule = css.match(/(?:^|\})\s*\.line\s*\{([^}]*)\}/)![1];
       expect(rule).toMatch(/border:\s*1px solid var\(--field-border\)/);
+    });
+    it('so does the notebook box of "Make your own" (milestone 4)', () => {
+      history.replaceState(null, '', '#/make');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      expect(fieldsTakeTheToken().filter((f) => f.matches('.notebook-box'))).toHaveLength(1);
     });
   });
 });
