@@ -65,6 +65,8 @@ export interface DataScreenOptions {
   api(): AccountApi | null;
   /** How many patterns this device keeps for a signed-out player. */
   deviceCount(): number;
+  /** True while the page waits for sign-in to say who is there (a load that may be someone's): nothing is counted. */
+  pending?: () => boolean;
   /** Clears the device's patterns (the page clears its list too). */
   clearDevice(): void;
   /** After "Delete my data in this app": the page empties its list. */
@@ -236,6 +238,7 @@ export function createDataScreen(o: DataScreenOptions): Screen {
     const person = o.person();
     const api = o.api();
     if (person && api) signedIn(person, api);
+    else if (o.pending?.()) body.replaceChildren(el('p', { class: 'data-summary', role: 'status' }, DATA_LOADING));
     else signedOut();
   };
 

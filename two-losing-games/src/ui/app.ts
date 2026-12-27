@@ -261,6 +261,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       };
     },
     deviceCount: () => store.load().length,
+    // On a load that may be someone's, My data waits for sign-in's answer too (R5.F1-4).
+    pending: () => deviceHidden,
     clearDevice: () => {
       store.save([]);
       if (!person) {
@@ -521,10 +523,10 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   /** The strategy this history entry ran, unless that run was only held for sign-in's answer (R4.F1-2). */
   const ranInThisEntry = (): unknown => {
     const { held, ran } = historyState();
-    // A held mark of this page counts as a fresh link only while sign-in has not answered; once it has, the run was
-    // added (or found), and Back must not put a removed pattern back (R5.1-7). A mark of another page load (a reload,
-    // a restored tab) is a fresh link (R4.F1-2).
-    if (held !== undefined && (held !== PAGE_ID || signInPending())) return undefined;
+    // A held mark counts as a fresh link only while this page's sign-in has not answered: a reload of the entry before
+    // the answer keeps the pattern (R4.F1-2), and once this page knows who is there, a mark left on any entry, by this
+    // page or an earlier load, never puts a removed pattern back nor adds one for the next person (R5.1-7, R5.F1-1).
+    if (held !== undefined && signInPending()) return undefined;
     return ran;
   };
 
@@ -749,11 +751,21 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       // pattern this browser's signed-out list holds: that one may be another person's, so it is counted in the
       // question and joins only on "Add them" (AC-55, Manager's K3, D-69).
       const device = store.load();
-      for (const w of early) if (!device.includes(w.form) && !waiting.some((x) => x.form === w.form)) waiting.push(w);
+      for (const w of early) {
+        if (device.includes(w.form)) {
+          // Not saved: the run shown says so once the account's list is there, if the account lacks it (R5.F1-3).
+          if (current === w.r) shownAdd = { r: w.r, form: w.form, skipped: true };
+        } else if (!waiting.some((x) => x.form === w.form)) {
+          waiting.push(w);
+        }
+      }
     } else {
       tried.loading(null);
       list = store.load();
-      // Runs made before sign-in answered go to the device now, as they would have at once without sign-in.
+      // The browser's list first, drawn without a word: on a load that hid it, its goals were solved on an earlier
+      // visit and are not news (R5.F1-2). Then the runs made before sign-in answered go to the device, as they would
+      // have at once without sign-in, and only what they add is announced.
+      refreshList(false);
       let addedEarly = false;
       for (const w of early) {
         const a = addPattern(list, w.form);
