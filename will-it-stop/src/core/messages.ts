@@ -100,8 +100,12 @@ export function proofSentences(p: Program, v: Verdict): string[] {
   }
 }
 
-/** "You won 25 chips." or "You lost 25 chips." */
-export const chipsWords = (delta: number): string => (delta >= 0 ? `You won ${delta} chips.` : `You lost ${-delta} chips.`);
+/**
+ * "You won 25 chips." or "You lost 25 chips."; with a right bonus, "You won 20 chips: 10 for the call and 10 for the
+ * bonus.", so the bonus line beside it is not read as 10 more on top (Manager, acceptance/m1b.md, observation 1).
+ */
+export const chipsWords = (delta: number, bonus = 0): string =>
+  delta < 0 ? `You lost ${-delta} chips.` : bonus > 0 ? `You won ${delta} chips: ${delta - bonus} for the call and ${bonus} for the bonus.` : `You won ${delta} chips.`;
 
 /** "3 of 5 right". */
 export const rightWords = (right: number, of: number): string => `${right} of ${of} right`;
@@ -123,11 +127,14 @@ export const firstTurnWords = (line: number, lines: number): string =>
 /** The run's turn line (AC-10). */
 export const runTurnWords = (turn: number): string => `Turn ${turn.toLocaleString('en-US')}`;
 
-/** "The bonus guess was right: 10 more chips." and its other forms (AC-8). */
+/** Under the jars after the run of a program that never stops: the run was cut short, the program was not. */
+export const cutShortWords = (turn: number): string => `The run showed ${turn} turns. It would go on like this for ever.`;
+
+/** `Your bonus guess, "X", was right.` and its other forms (AC-8); the chips line counts the 10. */
 export function bonusResultWords(bonus: string | null, bonusCorrect: boolean | null, correct: boolean): string | null {
   if (bonus === null) return null;
   if (!correct) return `Your bonus guess, "${bonus}", adds nothing on a wrong call.`;
-  return bonusCorrect ? `Your bonus guess, "${bonus}", was right: 10 more chips.` : `Your bonus guess, "${bonus}", was wrong.`;
+  return bonusCorrect ? `Your bonus guess, "${bonus}", was right.` : `Your bonus guess, "${bonus}", was wrong.`;
 }
 
 /** The words of "Check it yourself" (AC-12). */

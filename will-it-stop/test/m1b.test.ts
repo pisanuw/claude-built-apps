@@ -130,14 +130,14 @@ describe('AC-8 the bonus guess', () => {
 
   it.each([
     // program index, side, bonus, chips line, bonus line, stored bonus, stored bonusCorrect
-    [0, 'It stops', 'Within 10 turns', 'You won 20 chips.', 'Your bonus guess, "Within 10 turns", was right: 10 more chips.', 'short', true],
+    [0, 'It stops', 'Within 10 turns', 'You won 20 chips: 10 for the call and 10 for the bonus.', 'Your bonus guess, "Within 10 turns", was right.', 'short', true],
     [0, 'It stops', '11 to 50 turns', 'You won 10 chips.', 'Your bonus guess, "11 to 50 turns", was wrong.', 'middle', false],
     [0, 'It stops', 'Just run it', 'You won 10 chips.', null, null, null],
     [0, 'It never stops', 'It goes round in circles', 'You lost 10 chips.', 'Your bonus guess, "It goes round in circles", adds nothing on a wrong call.', 'circle', false],
-    [1, 'It never stops', 'It goes round in circles', 'You won 20 chips.', 'Your bonus guess, "It goes round in circles", was right: 10 more chips.', 'circle', true],
+    [1, 'It never stops', 'It goes round in circles', 'You won 20 chips: 10 for the call and 10 for the bonus.', 'Your bonus guess, "It goes round in circles", was right.', 'circle', true],
     [1, 'It never stops', 'It never repeats', 'You won 10 chips.', 'Your bonus guess, "It never repeats", was wrong.', 'grows', false],
-    [2, 'It never stops', 'It never repeats', 'You won 20 chips.', 'Your bonus guess, "It never repeats", was right: 10 more chips.', 'grows', true],
-    [4, 'It stops', 'More than 50 turns', 'You won 20 chips.', 'Your bonus guess, "More than 50 turns", was right: 10 more chips.', 'long', true],
+    [2, 'It never stops', 'It never repeats', 'You won 20 chips: 10 for the call and 10 for the bonus.', 'Your bonus guess, "It never repeats", was right.', 'grows', true],
+    [4, 'It stops', 'More than 50 turns', 'You won 20 chips: 10 for the call and 10 for the bonus.', 'Your bonus guess, "More than 50 turns", was right.', 'long', true],
     [4, 'It stops', 'Within 10 turns', 'You won 10 chips.', 'Your bonus guess, "Within 10 turns", was wrong.', 'short', false],
   ] as const)('program %i, %s, "%s": %s', (i, side, bonus, chips, line, b, bc) => {
     const r = playTo(i, side, bonus);
@@ -380,6 +380,58 @@ describe('AC-10 the run', () => {
       press('Just run it');
       t.timer.run();
       expect(text('.jars')).toBe('red 0');
+    });
+  });
+
+  describe('a run cut short (Manager, acceptance/m1b.md, observation 2)', () => {
+    const toProgram = (i: number) => {
+      for (let k = 0; k < i; k++) {
+        press('It stops');
+        press('Just run it');
+        press('Skip to the result');
+        press('Next program');
+      }
+    };
+    const CUT = 'The run showed 40 turns. It would go on like this for ever.';
+
+    it('F4 (grows), the run left to end: says it showed 40 turns and would go on for ever', () => {
+      const t = start();
+      toProgram(2);
+      press('It never stops');
+      press('Just run it');
+      t.timer.run();
+      expect(text('.run-end')).toBe(CUT);
+    });
+
+    it('F5 (grows), skipped: the same line', () => {
+      start();
+      toProgram(3);
+      press('It never stops');
+      press('Just run it');
+      press('Skip to the result');
+      expect(text('.run-end')).toBe(CUT);
+    });
+
+    it('nearest cases: a run that stops (F1) or comes round (F3) ends where the program does, so no line; nor with no run', () => {
+      const t = start();
+      press('It stops');
+      press('Just run it');
+      t.timer.run();
+      expect($('.run-end')).toBeNull();
+      press('Next program');
+      press('It never stops');
+      press('Just run it');
+      t.timer.run();
+      expect($('.run-end')).toBeNull();
+      start({ reducedMotion: () => true });
+      for (let k = 0; k < 2; k++) {
+        press('It stops');
+        press('Just run it');
+        press('Next program');
+      }
+      press('It never stops');
+      press('Just run it');
+      expect($('.run-end')).toBeNull();
     });
   });
 
@@ -867,7 +919,7 @@ describe('two tabs (R1a.2-3, and the same second)', () => {
     const after = stored(t.store);
     t.b.press('Just run it');
     expect(stored(t.store)).toEqual(after);
-    expect(t.b.text('.bonus-result')).toBe('Your bonus guess, "Within 10 turns", was right: 10 more chips.');
+    expect(t.b.text('.bonus-result')).toBe('Your bonus guess, "Within 10 turns", was right.');
     t.stop();
   });
 

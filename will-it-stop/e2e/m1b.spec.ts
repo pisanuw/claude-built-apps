@@ -35,8 +35,8 @@ test('AC-8 and AC-10: the bonus step, then the run on the page clock, within 6 s
   await page.clock.runFor(6000);
   await expect(page.locator('.result h3')).toHaveText('You were right');
   await expect(page.locator('.result h3')).toBeFocused();
-  await expect(page.locator('.chips-won')).toHaveText('You won 35 chips.');
-  await expect(page.locator('.bonus-result')).toHaveText('Your bonus guess, "Within 10 turns", was right: 10 more chips.');
+  await expect(page.locator('.chips-won')).toHaveText('You won 35 chips: 25 for the call and 10 for the bonus.');
+  await expect(page.locator('.bonus-result')).toHaveText('Your bonus guess, "Within 10 turns", was right.');
   await press(page, 'Next program');
 
   // Program 2 (puzzle 4, never stops): the result within 6 seconds of page time.
@@ -48,7 +48,8 @@ test('AC-8 and AC-10: the bonus step, then the run on the page clock, within 6 s
   await expect(page.locator('.result')).toHaveCount(0);
   await page.clock.runFor(5000);
   await expect(page.locator('.result h3')).toHaveText('You were right');
-  await expect(page.locator('.chips-won')).toHaveText('You won 20 chips.');
+  await expect(page.locator('.chips-won')).toHaveText('You won 20 chips: 10 for the call and 10 for the bonus.');
+  await expect(page.locator('.run-end')).toHaveText('The run showed 40 turns. It would go on like this for ever.');
   await press(page, 'Next program');
 
   // Programs 3 and 4: "Skip to the result" shows it at once.

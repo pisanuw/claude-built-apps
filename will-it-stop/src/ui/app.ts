@@ -9,9 +9,9 @@
  */
 import { loadBank, type Puzzle } from '../core/bank';
 import { BONUS_WORDS, bonusesFor, rightBonus, type Bonus } from '../core/bonus';
-import { allowedStakes, chipsDelta, replay, STAKES } from '../core/chips';
+import { allowedStakes, BONUS_CHIPS, chipsDelta, replay, STAKES } from '../core/chips';
 import { dayNumber, todaysFive } from '../core/day';
-import { MSG, bonusResultWords, chipsWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
+import { MSG, bonusResultWords, chipsWords, cutShortWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
 import { numberWords } from '../core/numbers';
 import { JARS } from '../core/program';
 import { holdsBig, startOf, step, type Position } from '../core/interpret';
@@ -121,7 +121,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   let firstTurnOf: number | null = null;
   let checkOf: number | null = null;
   /** The jars at the last turn the run showed, kept beside that program's result in this page. */
-  let ranTo: { i: number; pos: Position } | null = null;
+  let ranTo: { i: number; turn: number; pos: Position } | null = null;
 
   const save = () => writeDay(store, record);
 
@@ -204,7 +204,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       'section',
       { class: `result ${bet.correct ? 'is-right' : 'is-wrong'}`, 'aria-labelledby': `result-${i}` },
       el('h3', { id: `result-${i}`, class: 'result-heading', tabindex: '-1' }, bet.correct ? MSG.right : MSG.wrong),
-      el('p', { class: 'chips-won' }, chipsWords(bet.chipsDelta)),
+      el('p', { class: 'chips-won' }, chipsWords(bet.chipsDelta, bet.correct && bet.bonusCorrect ? BONUS_CHIPS : 0)),
     );
     const bonus = bonusResultWords(bet.bonus ? BONUS_WORDS[bet.bonus] : null, bet.bonusCorrect, bet.correct);
     if (bonus) box.append(el('p', { class: 'bonus-result' }, bonus));
@@ -308,8 +308,11 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     );
     if (noticeOn === i && bet) section.append(el('p', { class: 'notice', role: 'status' }, MSG.otherTab));
     if (!bet && r.loaned[i]) section.append(el('p', { class: 'loan', role: 'status' }, MSG.loan));
-    const after = showsResult && ranTo?.i === i ? ranTo.pos : null;
-    section.append(programCard(p), after ? jars(after, 'The jars after the run') : jars(startOf(p.program), phase === 'run' ? 'The jars' : 'The jars at the start'));
+    const after = showsResult && ranTo?.i === i ? ranTo : null;
+    section.append(programCard(p), after ? jars(after.pos, 'The jars after the run') : jars(startOf(p.program), phase === 'run' ? 'The jars' : 'The jars at the start'));
+    // A run of a program that never stops ends at its last shown turn, not at a stop: say so (Manager, observation 2).
+    const kind = verdictOf(p).kind;
+    if (after && (kind === 'grows' || kind === 'trapped')) section.append(el('p', { class: 'run-end' }, cutShortWords(after.turn)));
     if (!bet) section.append(...stakeAndSides(i, balance));
     else if (!showsResult) section.append(!bet.open ? runPanel(bet) : phase === 'bonus' ? bonusStep(bet) : otherOpenStep(bet));
     else section.append(resultBlock(i, i < SET_SIZE - 1));
@@ -467,7 +470,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         main.querySelector('.run-turn')!.textContent = runTurnWords(turn);
         main.querySelector('.run-line')!.textContent = ranWords(line, p.lines.length);
         main.querySelector('.jars')!.replaceWith(jars(pos, 'The jars'));
-        ranTo = { i, pos };
+        ranTo = { i, turn, pos };
       },
       () => {
         player = null;
