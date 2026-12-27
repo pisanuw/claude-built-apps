@@ -4,7 +4,8 @@
  * the middle of the run) and AC-15 (all five puzzles with the keyboard only). Day 1 is puzzles 1, 4, 7, 10 and 13:
  * stops (4 turns), never (grows), stops (8), never (circle 1/5), stops (157).
  */
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 const DAY_1 = new Date('2026-12-26T12:00:00Z');
 

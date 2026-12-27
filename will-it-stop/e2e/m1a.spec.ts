@@ -4,7 +4,8 @@
  * proof), AC-21 (the theme: the device setting, the switch, a reload), and every request staying on the page's own
  * host. The clock is fixed to 2026-12-26 (day 1: puzzles 1, 4, 7, 10 and 13).
  */
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 const DAY_1 = new Date('2026-12-26T12:00:00Z');
 
@@ -123,8 +124,8 @@ test('AC-7, AC-11, AC-14: a whole day of five, with the chips, a proof, the day 
   await expect(page.locator('.day-right')).toHaveText('3 of 5 right');
   await expect(page.locator('.result')).toHaveCount(0);
 
-  // Every request went to the page's own host.
-  expect([...hosts]).toEqual([new URL(page.url()).host]);
+  // Every request went to the page's own host, or to the (fake) Data API for the crowd counts.
+  expect([...hosts].sort()).toEqual([new URL(page.url()).host, 'crowd.wis.test'].sort());
 });
 
 test('AC-21: the first visit follows the device; the switch changes the whole page at once; a reload keeps it', async ({ page }) => {
