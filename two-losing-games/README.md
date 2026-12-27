@@ -18,6 +18,7 @@ It is free, it uses play chips only, and there is no money or betting of any kin
    turn and watch the dial, and compare a fixed pattern with a player who can see the dial.
 4. Then work through the six **goals**. Every pattern you run goes into **Patterns you tried**, best first; a
    rotation or a repeat of a pattern counts as the same strategy. A run's address (`#/p/ABB`) opens that run again.
+   Sign in at the top to keep your list on every device; you never have to.
 
 ## Showing it in class
 
@@ -36,8 +37,24 @@ the simulated average changes only with the luck of the run.
   from, the kind of device, time on the page, script errors and the name of a site you leave for by a link; never a
   pattern, a name or an email. They are not tied to you, and the code that marks a visitor changes every day.
 
-The page's **About** link says the same. Signing in to keep your patterns comes in a later version, with its own
-privacy note.
+If you sign in (with Google, or with a code sent to your email), also:
+
+- **Your email address and name**: your HintWise account, shared by every HintWise app, at Supabase (US East), until
+  you delete your account. You and HintWise admins see them.
+- **The patterns you tried, when signed in**: at Supabase (US East), until you remove them ("Remove", "Delete my data
+  in this app" or "Delete my account"). HintWise admins see how many you have, not which. When you sign in, the
+  patterns kept in this browser join your account and leave the browser; if they would pass 500, the ones with the
+  highest drift go first and the page says how many did not fit.
+- **When you first and last used the app signed in**: at Supabase (US East), until you delete them (they are recorded
+  again if you come back signed in).
+- **On this device**: your session, a random id for the sign-in code and the time you asked for one, and the last
+  pattern you ran while a sign-in takes you away from the page (it goes when it is read, or when the tab closes).
+- **A record of each request for a sign-in code**, with the address and network scrambled, for 30 days.
+
+**My data** (`#/data`) downloads your patterns and visit dates (`two-losing-games-my-data.json`), deletes them
+("Delete my data in this app", which leaves your HintWise account), or deletes your account ("Delete my account", also
+in the menu under your address at the top). Signed out, it clears the patterns kept in this browser. The page's
+**About** link says all of this.
 
 ## One honest limit
 
@@ -48,6 +65,7 @@ to beat a casino.
 
 Vite and TypeScript, no server: the engine in `src/core/` computes the exact drift from the Markov chain on (chips
 mod 3, place in the pattern) and runs 1,000 seeded players in the browser. `supabase/migrations/0001_init.sql` holds
-the schema that sign-in will use. Gates, from this folder: `npm run lint`, `npm run typecheck`, `npm run coverage`,
-`npm run build`, and `npm run e2e` (Playwright). The database race test needs a Postgres: see
+the schema that sign-in uses (`src/lib/patterns-api.ts` calls it; the sign-in panel is `src/signin.ts`, loaded only by a build with the Supabase values). Gates, from this folder: `npm run lint`, `npm run typecheck`, `npm run coverage`,
+`npm run build`, and `npm run e2e` (Playwright: the build without Supabase values, and a build with the production
+URL whose sign-in and Data API are answered in the test, the database by a real Postgres with the migration). The database race test needs a Postgres: see
 `test/schema-race.test.ts`.
