@@ -122,9 +122,10 @@ export interface App {
 const isAtEnd = (b: HTMLElement) => b.scrollLeft + b.clientWidth >= b.scrollWidth - 1;
 
 /**
- * R3.1-1: a press of a pointer on a "Remove" this soon after the last one
- * (in event time) is the second half of a double-click or a double tap, and
- * takes nothing: the row under the pointer now holds the next comparator.
+ * R3.1-1, R3.2-1: a press of a pointer on the same row's "Remove" this soon
+ * (in event time) after a press that removed a comparator is the second half
+ * of a double-click or a double tap, and takes nothing: the row under the
+ * pointer now holds the next comparator. A press on another row is taken.
  */
 export const DOUBLE_PRESS_MS = 500;
 
@@ -153,8 +154,8 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
   let view: PlayView | null = null;
   let hover: number | null = null;
   let lastSaid = '';
-  /** The event time of the last "Remove" pressed by a pointer (R3.1-1). */
-  let lastPointerRemove = -Infinity;
+  /** The row and the event time of the last "Remove" pressed by a pointer (R3.1-1, R3.2-1). */
+  let lastPointerRemove = { index: -1, time: -Infinity };
 
   const go = (hash: string) => {
     if (win.location.hash === hash) render();
@@ -168,7 +169,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     game.reset();
     unreadable = false;
     hover = null;
-    lastPointerRemove = -Infinity;
+    lastPointerRemove = { index: -1, time: -Infinity };
     if (view) view.question.hidden = true;
   };
 
@@ -293,8 +294,14 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     // A keyboard press has detail 0; a mouse click or a tap, 1 or more.
     const fromPointer = e.detail > 0;
     if (fromPointer) {
-      if (e.timeStamp - lastPointerRemove < DOUBLE_PRESS_MS) return;
-      lastPointerRemove = e.timeStamp;
+      // Only a second press on the same row is held back: rows are reused by position, so a double
+      // press lands on the row that now holds the next comparator. A press on another row is a choice.
+      if (index === lastPointerRemove.index && e.timeStamp - lastPointerRemove.time < DOUBLE_PRESS_MS) {
+        // The press focused this "Remove"; the focus goes to the list's heading, as after any "Remove" (AC-23).
+        view?.listHeading.focus({ preventScroll: true });
+        return;
+      }
+      lastPointerRemove = { index, time: e.timeStamp };
     }
     removeAt(index, fromPointer);
   };

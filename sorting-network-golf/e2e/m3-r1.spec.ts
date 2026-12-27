@@ -354,3 +354,56 @@ test('re-check: Back after a Reset stores nothing (R3.1-7\'s class)', async ({ p
   await expect(heading(page)).toHaveText('Hole 5: 6 wires');
   expect(await stored(page)).toBeNull();
 });
+
+// ---- Manager's re-check at eaccd26 and R3.2-1: only a second press on the same row is held back ----
+
+test.describe('R3.2-1: presses on two different rows take both; a double press leaves the focus on the heading', () => {
+  test('mouse: the first row, then the last, at once; then a dblclick() and an Enter', async ({ page }) => {
+    await page.goto('/#/hole/3');
+    await addAll(page, FIXTURE_4);
+    await removeButton(page, 0).click();
+    await removeButton(page, 3).click();
+    await expect(page.locator('.comparator-row')).toHaveCount(3);
+    expect(await network(page)).toBe('3-4 1-3 2-4');
+    await expect(page.locator('#comparators-heading')).toBeFocused();
+    // A double-click on the middle row takes one, and the focus is on the heading, so an Enter takes nothing.
+    await removeButton(page, 1).dblclick();
+    expect(await network(page)).toBe('3-4 2-4');
+    await expect(page.locator('#comparators-heading')).toBeFocused();
+    await page.keyboard.press('Enter');
+    expect(await network(page)).toBe('3-4 2-4');
+  });
+
+  test.describe('touch', () => {
+    test.use({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true });
+    for (const gap of [120, 300]) {
+      test(`CDP taps ${gap} ms apart on two different rows take both; a double tap leaves the focus on the heading`, async ({ page }) => {
+        await page.goto('/#/hole/3');
+        await addAll(page, FIXTURE_4, true);
+        const cdp = await page.context().newCDPSession(page);
+        const tapOn = async (i: number) => {
+          const btn = removeButton(page, i);
+          await btn.scrollIntoViewIfNeeded();
+          const b = (await btn.boundingBox())!;
+          const p = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        };
+        await tapOn(3);
+        // The gap between the taps is the input under test (D-40).
+        await page.waitForTimeout(gap);
+        await tapOn(0);
+        await expect(page.locator('.comparator-row')).toHaveCount(3);
+        expect(await network(page)).toBe('3-4 1-3 2-3');
+        // A double tap on the middle row.
+        await page.waitForTimeout(600);
+        await tapOn(1);
+        await page.waitForTimeout(gap);
+        await tapOn(1);
+        await expect(page.locator('.comparator-row')).toHaveCount(2);
+        expect(await network(page)).toBe('3-4 2-3');
+        await expect(page.locator('#comparators-heading')).toBeFocused();
+      });
+    }
+  });
+});

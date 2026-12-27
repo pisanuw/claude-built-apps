@@ -377,3 +377,58 @@ describe('after a Reset in this tab', () => {
     expect(v.epoch).not.toBe(before);
   });
 });
+
+describe('R3.2-1 and Manager\'s re-check at eaccd26: only a second press on the same row is held back', () => {
+  it('the finding\'s case: quick pointer presses on two different rows take both', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[3], 1000);
+    pointerClick(removeButtons(p)[0], 1082);
+    expect(p.network()).toBe('3-4 1-3');
+    // Manager's walk: the first, then the last.
+    addAll(p, '12 24');
+    pointerClick(removeButtons(p)[0], 3000);
+    pointerClick(removeButtons(p)[2], 3001);
+    expect(p.network()).toBe('1-3 1-2');
+  });
+
+  it('the nearest case the code at eaccd26 got right: a double press on one row takes one, and a triple click too', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[1], 1000, 1);
+    pointerClick(removeButtons(p)[1], 1150, 2);
+    pointerClick(removeButtons(p)[1], 1300, 3);
+    expect(p.network()).toBe('1-2 1-3 2-4');
+  });
+
+  it('another form: another row, then a double press on that row: two taken, the repeat held back', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[0], 1000);
+    pointerClick(removeButtons(p)[1], 1100);
+    pointerClick(removeButtons(p)[1], 1200, 2);
+    expect(p.network()).toBe('3-4 2-4');
+  });
+
+  it('a held-back press does not start the window again: presses 400 ms apart on one row take the first and the third', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[1], 1000);
+    pointerClick(removeButtons(p)[1], 1400);
+    pointerClick(removeButtons(p)[1], 1800);
+    expect(p.network()).toBe('1-2 2-4');
+  });
+
+  it('after a held-back press the focus is on the list\'s heading, not on the "Remove" the press landed on', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    const row2 = removeButtons(p)[1];
+    row2.focus();
+    pointerClick(row2, 1000);
+    // The second press of the double press focuses the button first, as a browser does.
+    row2.focus();
+    pointerClick(row2, 1100, 2);
+    expect(document.activeElement).toBe(p.$('#comparators-heading'));
+    expect(p.network()).toBe('1-2 1-3 2-4');
+  });
+});
