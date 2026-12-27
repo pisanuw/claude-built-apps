@@ -39,6 +39,32 @@ const setStop = (i: number) => {
   slider().value = String(i);
   slider().dispatchEvent(new Event('input', { bubbles: true }));
 };
+/**
+ * The arrangement a dot-plot sentence describes, built only from the numbers the sentence writes (R4.1-1): place 1
+ * holds A; places B to C hold the even numbers D to E; place F holds G; places H to I hold J and the odd numbers to K;
+ * the last two places hold L and M.
+ */
+function arrangementFromSentence(sentence: string): number[] {
+  const m = sentence
+    .replace(/(\d),(\d)/g, '$1$2')
+    .match(
+      /^Place 1 holds (\d+), places 2 to (\d+) hold the even numbers (\d+) to (\d+), place (\d+) holds (\d+), places (\d+) to (\d+) hold (\d+) and the odd numbers to (\d+), and the last two places hold (\d+) and (\d+)\.$/,
+    );
+  if (!m) throw new Error(`not the dot plot's sentence: ${sentence}`);
+  const [first, evenTo, evenFrom, evenLast, mid, midValue, oddFrom, oddTo, oddFirst, oddLast, last1, last2] = m.slice(1).map(Number);
+  const out: number[] = [first];
+  for (let v = evenFrom; v <= evenLast; v += 2) out.push(v);
+  expect(out.length, 'places 2 to the even numbers\' end').toBe(evenTo);
+  expect(out.length + 1, 'the middle place').toBe(mid);
+  out.push(midValue);
+  expect(out.length + 1, 'the odd numbers start').toBe(oddFrom);
+  out.push(oddFirst);
+  for (let v = 5; v <= oddLast; v += 2) out.push(v);
+  expect(out.length, 'the odd numbers end').toBe(oddTo);
+  out.push(last1, last2);
+  return out;
+}
+
 const cells = (row: Element) => [...row.children].map((c) => c.textContent);
 const num = (s: string | null) => Number(s);
 
@@ -187,7 +213,10 @@ describe('AC-29 the chart, the table of all sizes, and the dot plot', () => {
       expect(plot.getAttribute('role')).toBe('img');
       expect(plot.getAttribute('aria-label')).toContain(`${n === 1000 ? '1,000' : n} cards`);
       expect(plot.getAttribute('aria-describedby')).toBe('dot-description');
-      expect(main().querySelector('#dot-description')!.textContent).toBe(dotDescription(n));
+      const shown = main().querySelector('#dot-description')!.textContent!;
+      expect(shown).toBe(dotDescription(n));
+      // The sentence the page shows, read back into the arrangement it describes, is the adversary's (R4.1-1).
+      expect(arrangementFromSentence(shown), `${n}: the sentence`).toEqual(arrangement);
     });
   });
 
