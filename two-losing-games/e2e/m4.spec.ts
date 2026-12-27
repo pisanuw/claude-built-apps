@@ -67,20 +67,31 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
-test('AC-25 at 375 px: round icon buttons with their full names, the top bar in one row, no sideways scroll; the game works beside them', async ({ page }) => {
-  await serve(page, rest);
-  await page.setViewportSize({ width: 375, height: 667 });
-  await page.goto('/');
-  const google = bar(page).getByRole('button', { name: 'Sign in with Google', exact: true });
-  await expect(google).toBeVisible();
-  const box = await google.boundingBox();
-  expect(Math.round(box!.width)).toBe(40);
-  const [h1, toggle] = await Promise.all([page.locator('.top-bar h1').boundingBox(), page.locator('hw-theme-toggle').boundingBox()]);
-  expect(Math.abs(h1!.y + h1!.height / 2 - (toggle!.y + toggle!.height / 2))).toBeLessThan(12);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-  await page.getByRole('button', { name: 'Play game A' }).click();
-  await expect(page.locator('.result .verdict')).toHaveText('Sinks');
-});
+for (const width of [320, 360, 375]) {
+  for (const wide of [false, true]) {
+    test(`AC-25 and R4.1-3 at ${width} px${wide ? ', with a wider font' : ''}: the top bar holds one row, round icon buttons with their full names, nothing past the edge`, async ({ page }) => {
+      await serve(page, rest);
+      await page.setViewportSize({ width, height: 667 });
+      await page.goto('/');
+      const google = bar(page).getByRole('button', { name: 'Sign in with Google', exact: true });
+      await expect(google).toBeVisible();
+      // A system font wider than this machine's (CI's wrapped the bar at 375 px): a wide face and more spacing.
+      if (wide) await page.addStyleTag({ content: '.top-bar, .top-bar button { font-family: "DejaVu Sans", Verdana, sans-serif !important; letter-spacing: 0.08em !important; }' });
+      const parts = [page.locator('.top-bar h1'), google, bar(page).getByRole('button', { name: 'Email code', exact: true }), page.locator('hw-theme-toggle')];
+      const boxes = await Promise.all(parts.map((p) => p.boundingBox()));
+      // One row: every part's box overlaps every other's vertically, whatever their widths.
+      const top = Math.max(...boxes.map((b) => b!.y));
+      const bottom = Math.min(...boxes.map((b) => b!.y + b!.height));
+      expect(top, `tops ${boxes.map((b) => b!.y)}`).toBeLessThan(bottom);
+      for (const b of boxes) expect(b!.x + b!.width).toBeLessThanOrEqual(width + 0.5);
+      expect(Math.round(boxes[1]!.width)).toBe(40);
+      expect(Math.round(boxes[2]!.width)).toBe(40);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.getByRole('button', { name: 'Play game A' }).click();
+      await expect(page.locator('.result .verdict')).toHaveText('Sinks');
+    });
+  }
+}
 
 test("AC-28, AC-29: a sign-in by the emailed code records the visit, adds the device's patterns to the account and empties the device", async ({ page }) => {
   const served = await serve(page, rest);

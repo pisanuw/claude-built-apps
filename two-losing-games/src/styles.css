@@ -643,11 +643,6 @@ main button.tried-remove {
 .hw-signin-text {
   color: var(--accent);
 }
-@media (max-width: 639.98px) {
-  .top-bar h1 {
-    font-size: 1.25rem;
-  }
-}
 .account-note:empty,
 .data-status:empty,
 .data-summary:empty {

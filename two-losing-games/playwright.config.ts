@@ -17,7 +17,12 @@ export default defineConfig({
   timeout: 30_000,
   projects: [
     { name: 'preview', testIgnore: LIVE_SPECS, use: { baseURL: `http://localhost:${PORT}` } },
-    { name: 'live-build', testMatch: LIVE_SPECS, use: { baseURL: `http://localhost:${LIVE}` } },
+    // Every host but localhost fails to resolve, so a request the stand-in missed fails here and reaches no real host.
+    {
+      name: 'live-build',
+      testMatch: LIVE_SPECS,
+      use: { baseURL: `http://localhost:${LIVE}`, launchOptions: { args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost'] } },
+    },
   ],
   webServer: [
     {
