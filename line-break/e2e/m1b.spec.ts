@@ -220,3 +220,97 @@ test('AC-3 (Manager, milestone 1b): a tap on a one-letter word that ends a line 
   await page.mouse.up();
   await expect(page.locator('#lb-live')).toHaveText(/^Line 1 now ends with “said”/);
 });
+
+/** Every end marker's box against every word's box in the editor: the pairs that overlap by any area. */
+const coveredWords = (page: import('@playwright/test').Page) =>
+  page.evaluate(() => {
+    const out: string[] = [];
+    const words = [...document.querySelectorAll<HTMLElement>('.play .editor .w')].map((w) => ({ i: w.dataset.i, r: w.getBoundingClientRect() }));
+    for (const end of document.querySelectorAll<HTMLElement>('.play .editor .end')) {
+      const e = end.getBoundingClientRect();
+      const own = Number(end.dataset.k) - 1; // the line's last word, which the marker follows
+      for (const { i, r } of words) {
+        if (Number(i) === own) continue;
+        const w = Math.min(e.right, r.right) - Math.max(e.left, r.left);
+        const h = Math.min(e.bottom, r.bottom) - Math.max(e.top, r.top);
+        if (w > 0 && h > 0) out.push(`marker ${end.dataset.k} over word ${i} (${w.toFixed(1)} x ${h.toFixed(1)})`);
+      }
+    }
+    return out;
+  });
+
+/** Opens a level with these breaks stored, as a reload would. */
+async function openWith(page: import('@playwright/test').Page, id: string, breaks: readonly number[]) {
+  const level = LEVELS.find((l) => l.id === id)!;
+  await page.goto('/#/about');
+  await page.evaluate(([lid, key, b]) => localStorage.setItem('line-break:progress', JSON.stringify({ v: 1, levels: { [lid as string]: { key, breaks: b, moves: (b as number[]).length, history: [] } }, tracked: [] })), [id, level.key, breaks] as const);
+  await page.goto(`/#/level/${id}`);
+  await page.locator('.play .editor .row').first().waitFor();
+}
+
+test('M1b-AC-3b: no end marker covers any other word, on every overfull first line that wraps and on 25 seeded settings a level', async ({ page }, info) => {
+  const nat = (words: readonly string[], from: number, to: number) => words.slice(from, to).reduce((s, w) => s + [...w].length, 0) + (to - from - 1);
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const settings: { id: string; breaks: number[] }[] = [];
+  for (const level of LEVELS) {
+    const { words, width } = level.scoring;
+    // the case: every overfull first line, up to three widths (wrapping onto 2 or 3 visual lines)
+    for (let k = 1; k < words.length; k++) if (nat(words, 0, k) > width && nat(words, 0, k) <= 3 * width) settings.push({ id: level.id, breaks: [k] });
+    // another form: overfull lines anywhere, between fitting ones, with markers above and below them
+    for (let t = 0; t < 25; t++) {
+      const breaks = Array.from({ length: words.length - 1 }, (_, i) => i + 1).filter(() => rnd() < 0.18);
+      settings.push({ id: level.id, breaks });
+    }
+    // the nearest case: the optimum, every line fitting
+    settings.push({ id: level.id, breaks: [...optimumOf(level.id)] });
+  }
+  const covered: string[] = [];
+  let wrapped = 0;
+  // the project's size, and on the phone project also a smaller phone and a tablet (the font follows the width)
+  const sizes = info.project.name === 'phone' ? [null, { width: 320, height: 568 }, { width: 768, height: 1024 }] : [null];
+  for (const size of sizes) {
+    if (size) await page.setViewportSize(size);
+    for (const s of settings) {
+      await openWith(page, s.id, s.breaks);
+      wrapped += await page.evaluate(() => [...document.querySelectorAll('.play .editor .row-over')].filter((r) => new Set([...r.querySelectorAll('.w')].map((w) => Math.round(w.getBoundingClientRect().top))).size > 1).length);
+      for (const c of await coveredWords(page)) covered.push(`${size?.width ?? 'project'} ${s.id} [${s.breaks.join(',')}]: ${c}`);
+    }
+  }
+  expect(wrapped).toBeGreaterThan(100); // the sweep did meet rows that wrap
+  expect(covered).toEqual([]);
+});
+
+test('M1b-AC-3b: after an overshoot, a tap anywhere on the word that ends the best first line places the break; the marker still drags', async ({ page }, info) => {
+  const touch = isPhone(info.project.name);
+  // Manager's cases: overshoot at word k, then tap word i (0-based) at its centre and 1 to 6 px below it
+  const cases: [string, number, number][] = [['w1-01', 9, 4], ['w1-02', 11, 5], ['w1-05', 11, 6], ['w1-06', 11, 4], ['w1-07', 11, optimumOf('w1-07')[0] - 1], ['w1-04', 9, 4], ['w1-03', 11, optimumOf('w1-03')[0] - 1]];
+  const missed: string[] = [];
+  for (const [id, k, i] of cases) {
+    for (const dy of [0, 2, 4, 6, -4]) {
+      await openWith(page, id, [k]);
+      const w = page.locator(`.play .editor .w[data-i="${i}"]`);
+      const b = await w.boundingBox();
+      if (!b) throw new Error('no box');
+      const y = b.y + b.height / 2 + dy;
+      if (touch) await page.touchscreen.tap(b.x + b.width / 2, y);
+      else await page.mouse.click(b.x + b.width / 2, y);
+      if (!(await w.evaluate((e) => e.classList.contains('ends')))) missed.push(`${id} word ${i} at ${dy} px: ${await page.locator('#lb-live').textContent()}`);
+    }
+  }
+  expect(missed).toEqual([]);
+  // the marker of a wrapped row is still hit at its centre and dragged back
+  await openWith(page, 'w1-05', [11]);
+  const end = page.locator('.play .editor .row').first().locator('.end');
+  const e = await end.boundingBox();
+  if (!e) throw new Error('no marker');
+  expect(e.height).toBeGreaterThanOrEqual(22);
+  expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.end'), [e.x + e.width / 2, e.y + e.height / 2])).toBe(true);
+  const t = await page.locator('.play .editor .w[data-i="6"]').boundingBox();
+  if (!t) throw new Error('no word');
+  await page.mouse.move(e.x + e.width / 2, e.y + e.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator('#lb-live')).toHaveText(/^Line 1 now ends with “I”/);
+});
