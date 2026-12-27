@@ -2411,13 +2411,13 @@ jobs:
       - name: Playwright walkthrough
         run: npm run e2e
 
-  tangle-to-untie:
-    name: tangle-to-untie
+  sorting-network-golf:
+    name: sorting-network-golf
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     defaults:
       run:
-        working-directory: tangle-to-untie
+        working-directory: sorting-network-golf
     steps:
       - uses: actions/checkout@v7
 
@@ -2425,7 +2425,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: tangle-to-untie/package-lock.json
+          cache-dependency-path: sorting-network-golf/package-lock.json
 
       - name: Install
         run: npm ci
@@ -2436,8 +2436,7 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      # The engine and drawing against their fixtures (made by scripts/make-fixtures.py; CI reads only the JSON),
-      # the page under jsdom, and migration 0001 in PGlite (AC-39).
+      # The checker, the pars of 2 to 6 wires searched (AC-2), the game and the page under jsdom.
       - name: Test with coverage
         run: npm run coverage
 
@@ -2447,7 +2446,6 @@ jobs:
       - name: Install Playwright's Chromium
         run: npx playwright install --with-deps chromium
 
-      # AC-10, AC-11 and AC-22 in Chromium; the walkthrough prints AC-10's measures.
       - name: Playwright walkthrough
         run: npm run e2e
 
@@ -2497,3 +2495,43 @@ jobs:
 
       - name: Test
         run: node --test scripts/site-footer.test.mjs scripts/readme-app-count.test.mjs scripts/footer-audit.test.mjs scripts/theme-audit.test.mjs scripts/site-analytics.test.mjs scripts/site-sitemap.test.mjs scripts/domains.test.mjs accessibility-lens/deploy/cloudflare-dns.test.mjs accessibility-lens/deploy/redirect-rule.test.mjs accessibility-lens/deploy/migrate-domains.test.mjs accessibility-lens/deploy/retire-netlify-site.test.mjs accessibility-lens/deploy/render-wait.test.mjs accessibility-lens/deploy/render-service.test.mjs
+
+  tangle-to-untie:
+    name: tangle-to-untie
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tangle-to-untie
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tangle-to-untie/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # The engine and drawing against their fixtures (made by scripts/make-fixtures.py; CI reads only the JSON),
+      # the page under jsdom, and migration 0001 in PGlite (AC-39).
+      - name: Test with coverage
+        run: npm run coverage
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Playwright's Chromium
+        run: npx playwright install --with-deps chromium
+
+      # AC-10, AC-11 and AC-22 in Chromium; the walkthrough prints AC-10's measures.
+      - name: Playwright walkthrough
+        run: npm run e2e
