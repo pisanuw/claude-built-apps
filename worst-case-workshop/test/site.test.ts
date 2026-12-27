@@ -22,9 +22,17 @@ beforeAll(() => {
   });
 }, 120_000);
 
+/**
+ * In claude-built-apps the files beside the app are read too (platform/, the root CI, CLAUDE.md, the catalog). The
+ * app's mirror in pisan-labs runs this folder alone (knowledge, 2026-12-18), so those checks run only where the
+ * monorepo is, and the public values come from deploy/target.yml.
+ */
+const MONOREPO = ['../platform/supabase.json', '../CLAUDE.md', '../.github/workflows/ci.yml', '../README.md'].every((f) => fs.existsSync(f));
+const targetValue = (key: string) => read('deploy/target.yml').match(new RegExp(`^ {2}${key}: (\\S+)$`, 'm'))![1];
+
 describe('AC-17 the deploy files', () => {
   const target = read('deploy/target.yml');
-  const supa = JSON.parse(read('../platform/supabase.json')) as { url: string; anonKey: string };
+  const supa = (MONOREPO ? JSON.parse(read('../platform/supabase.json')) : { url: targetValue('VITE_SUPABASE_URL'), anonKey: targetValue('VITE_SUPABASE_ANON_KEY') }) as { url: string; anonKey: string };
 
   it('deploy/target.yml: netlify, supabase: true, the public values, the site name and the pisan.me name the runner swaps', () => {
     expect(target).toMatch(/^provider: netlify$/m);
@@ -40,12 +48,12 @@ describe('AC-17 the deploy files', () => {
     expect(fs.existsSync('deploy/target.yml.example')).toBe(false);
   });
 
-  it('platform/src/signin/app-hosts.ts lists worst-case-workshop, and the stale check passes', () => {
+  it.skipIf(!MONOREPO)('platform/src/signin/app-hosts.ts lists worst-case-workshop, and the stale check passes', () => {
     expect(read('../platform/src/signin/app-hosts.ts')).toMatch(/^ {2}'worst-case-workshop',$/m);
     expect(execFileSync('node', ['app-hosts.mjs', '--check'], { cwd: '../platform', encoding: 'utf8' })).toMatch(/is current/);
   });
 
-  it('the CI workflow has a job for the app: lint, typecheck, coverage (thresholds 85), build and e2e', () => {
+  it.skipIf(!MONOREPO)('the CI workflow has a job for the app: lint, typecheck, coverage (thresholds 85), build and e2e', () => {
     const ci = read('../.github/workflows/ci.yml');
     const start = ci.indexOf('\n  worst-case-workshop:\n');
     expect(start).toBeGreaterThan(0);
@@ -65,7 +73,7 @@ describe('AC-17 the deploy files', () => {
     for (const k of ['statements', 'branches', 'functions', 'lines']) expect(thresholds).toMatch(new RegExp(`${k}: 85\\b`));
   });
 
-  it('package-lock.json is committed (force-added past the root .gitignore)', () => {
+  it.skipIf(!MONOREPO)('package-lock.json is committed (force-added past the root .gitignore)', () => {
     const tracked = execFileSync('git', ['ls-files', 'package-lock.json'], { encoding: 'utf8' }).trim();
     expect(tracked).toBe('package-lock.json');
     const lock = JSON.parse(read('package-lock.json')) as { name: string; packages: Record<string, unknown> };
@@ -74,6 +82,8 @@ describe('AC-17 the deploy files', () => {
 
   it('the migration is the only one, and the commit-scope line of CLAUDE.md lists worst-case-workshop', () => {
     expect(fs.readdirSync('supabase/migrations')).toEqual(['0001_init.sql']);
+    expect(fs.existsSync('package-lock.json')).toBe(true);
+    if (!MONOREPO) return;
     const line = read('../CLAUDE.md').split('\n').find((l) => l.startsWith('Scope is the affected package:'))!;
     expect(line).toContain('`worst-case-workshop`');
   });
@@ -138,4 +148,35 @@ describe('AC-17 the footer and the layout are left to the deploy', () => {
     const boot = files.find((f) => /account-boot-/.test(f))!;
     expect(read(boot)).toMatch(/GoTrue/);
   }, 120_000);
+});
+
+describe('AC-42 the finish files (BUILD_ROUTINE.md Step 5)', () => {
+  it('in the app: the LICENSE, the mirror\'s own CI with this app\'s gates and walkthrough, and the demo GIF', () => {
+    expect(read('LICENSE')).toBe(MONOREPO ? read('../LICENSE') : read('LICENSE'));
+    expect(read('LICENSE')).toMatch(/^MIT License/m);
+    const ci = read('.github/workflows/ci.yml');
+    let at = 0;
+    for (const step of ['npm ci', 'npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'npx playwright install --with-deps chromium', 'npm run e2e']) {
+      const i = ci.indexOf(`- run: ${step}\n`, at);
+      expect(i, step).toBeGreaterThanOrEqual(at);
+      at = i;
+    }
+    const gif = fs.readFileSync('demo.gif');
+    expect(gif.subarray(0, 6).toString('latin1')).toBe('GIF89a');
+    expect(gif.length).toBeLessThan(2_000_000);
+  });
+
+  it.skipIf(!MONOREPO)('in claude-built-apps: the mirror line, the pisan-labs row, the catalog row under its counted heading, and the PROJECTS.md section', () => {
+    expect(read('../.github/mirrors.txt').split('\n')).toContain('worst-case-workshop worst-case-workshop');
+    const row = read('../scripts/pisan-labs-repos.csv')
+      .split('\n')
+      .find((l) => l.startsWith('worst-case-workshop,'))!;
+    expect(row).toMatch(/^worst-case-workshop,worst-case-workshop,https:\/\/worst-case-workshop\.hintwise\.org,"[^"]+ Built with Claude Code\.",[a-z0-9 -]*\bclaude-code\b/);
+    const readme = read('../README.md');
+    expect(readme.slice(readme.indexOf('## The catalog'))).toContain('| [Worst Case Workshop](https://worst-case-workshop.hintwise.org/) ([code](./worst-case-workshop)) |');
+    expect(execFileSync('node', ['--test', 'scripts/readme-app-count.test.mjs'], { cwd: '..', encoding: 'utf8' })).toMatch(/# pass 1/);
+    const projects = read('../PROJECTS.md');
+    expect(projects).toContain('### [`worst-case-workshop/`](./worst-case-workshop)');
+    expect(projects).toContain('See its [README](./worst-case-workshop/README.md).');
+  });
 });

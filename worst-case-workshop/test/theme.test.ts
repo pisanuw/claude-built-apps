@@ -7,14 +7,17 @@
  * Chromium: the whole page at once, the reload, and a first visit that follows the device.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { mountApp } from '../src/ui/app';
 
 const sha = (s: string | Uint8Array, enc: 'hex' | 'base64') => createHash('sha256').update(s).digest(enc);
+// In claude-built-apps: compared with the platform's source, so a platform change fails here until the copy follows.
+// In the app's mirror (this folder alone, no platform/): the same values, as they were on 2026-12-27 (AC-42).
 const SOURCE = '../platform/src/theme/';
-const HW_THEME_SHA256 = sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex');
-const THEME_INIT_CSP = `'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'`;
+const MONOREPO = existsSync(`${SOURCE}hw-theme.js`);
+const HW_THEME_SHA256 = MONOREPO ? sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex') : '8e78682bb6c0f0a30c20687122363ec3a5bf020df14faaa5235a99d065d71d9c';
+const THEME_INIT_CSP = MONOREPO ? `'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'` : "'sha256-GhyjaPQKUCt6Zif2GMbTG7M6cUY6iW77/obk7CBvquk='";
 
 const html = readFileSync('index.html', 'utf8');
 const css = readFileSync('src/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -24,7 +27,7 @@ describe('AC-11 the light and dark mode switch', () => {
   it('hw-theme.js and its types are the platform copies, unchanged', () => {
     expect(sha(readFileSync('src/lib/hw-theme.js'), 'hex')).toBe(HW_THEME_SHA256);
     expect(HW_THEME_SHA256).toBe('8e78682bb6c0f0a30c20687122363ec3a5bf020df14faaa5235a99d065d71d9c');
-    expect(readFileSync('src/lib/hw-theme.d.ts', 'utf8')).toBe(readFileSync(`${SOURCE}hw-theme.d.ts`, 'utf8'));
+    if (MONOREPO) expect(readFileSync('src/lib/hw-theme.d.ts', 'utf8')).toBe(readFileSync(`${SOURCE}hw-theme.d.ts`, 'utf8'));
   });
 
   it('the head snippet runs before any stylesheet, unchanged', () => {
