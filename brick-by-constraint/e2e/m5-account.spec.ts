@@ -147,6 +147,23 @@ test("AC-58: a sign-out closes the saved model, and the next page view holds not
   await expect(page.locator('body')).not.toContainText('Ann secret');
 });
 
+test("a change of person in another tab that this page has not heard of: Ann's Save fails in words and nothing goes out as Bob", async ({ page }) => {
+  await serve(page);
+  await page.goto('/');
+  await page.evaluate((s) => localStorage.setItem('sb-auth-auth-token', s), sessionText(USER));
+  await page.reload();
+  await expect(myModels(page)).toBeVisible();
+  await pickSample(page, 'Arch');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.locator('#save-name').fill('Meant for Ann');
+  // The browser's stored session is Bob's now; no message tells this tab.
+  await page.evaluate((s) => localStorage.setItem('sb-auth-auth-token', s), sessionText(BOB));
+  await page.locator('#save-name').press('Enter');
+  await expect(page.locator('#save-status')).toHaveText('Could not save. Your model is still here. Try again.');
+  expect(await rows(BOB.id)).toEqual([]);
+  expect(await rows(USER.id)).toEqual([]);
+});
+
 test('AC-64: "Export my data" downloads brick-by-constraint-data.json with the saved rows; AC-66: the visit is counted', async ({ page }) => {
   await serve(page);
   await signIn(page);
