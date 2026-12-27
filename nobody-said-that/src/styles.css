@@ -392,3 +392,50 @@ select {
 .memory-sentence {
   font-weight: 650;
 }
+
+/*
+ * From 960 px wide: two columns (D-42). The AI's sentence and, once solved, the result at the left; the task, the
+ * notebook and its buttons at the right. The result then sits right under the sentence, whatever the notebook's
+ * length or the machine's fonts, so at 1280 by 800 it is in view and nothing scrolls (AC-46). The reading order is
+ * the page's order, unchanged.
+ */
+@media (min-width: 960px) {
+  .top-bar,
+  main {
+    max-width: 64rem;
+  }
+  .case {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto 1fr;
+    grid-template-areas:
+      'label label'
+      'heading heading'
+      'intro intro'
+      'ai notebook'
+      'result notebook';
+    column-gap: 2rem;
+    align-items: start;
+  }
+  .case > .case-label {
+    grid-area: label;
+  }
+  .case > h1 {
+    grid-area: heading;
+  }
+  .case > .intro {
+    grid-area: intro;
+  }
+  .case > .ai {
+    grid-area: ai;
+  }
+  .case > .notebook {
+    grid-area: notebook;
+  }
+  .case > .notebook > .task {
+    margin-top: 0;
+  }
+  .case > .result {
+    grid-area: result;
+  }
+}

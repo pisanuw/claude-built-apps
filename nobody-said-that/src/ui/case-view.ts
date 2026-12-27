@@ -197,15 +197,25 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
   });
 
   drawSentence();
+  // One column on a phone. From 960 px wide, two (D-42): the AI and the result at the left, the notebook and its
+  // buttons at the right, so the result's head is in view at 1280 by 800 whatever the fonts (AC-46).
   main.replaceChildren(
-    el('p', { class: 'case-label' }, caseLabel(c.id)),
-    heading,
-    el('p', { class: 'intro' }, CASE_TEXT.intro),
-    sectionAi,
-    el('p', { class: 'task' }, CASE_TEXT.task),
-    el('ol', { class: 'lines', 'aria-label': CASE_TEXT.linesLabel }, ...lineButtons.map((b) => el('li', {}, b))),
-    el('div', { class: 'actions' }, retrain, startOver, triesText),
-    result,
+    el(
+      'div',
+      { class: 'case' },
+      el('p', { class: 'case-label' }, caseLabel(c.id)),
+      heading,
+      el('p', { class: 'intro' }, CASE_TEXT.intro),
+      sectionAi,
+      el(
+        'div',
+        { class: 'notebook' },
+        el('p', { class: 'task' }, CASE_TEXT.task),
+        el('ol', { class: 'lines', 'aria-label': CASE_TEXT.linesLabel }, ...lineButtons.map((b) => el('li', {}, b))),
+        el('div', { class: 'actions' }, retrain, startOver, triesText),
+      ),
+      result,
+    ),
   );
   return { heading };
 }

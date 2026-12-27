@@ -173,20 +173,42 @@ for (const vp of [
   });
 }
 
-test('AC-46 at 1280 by 800: the result is already in view, and the page does not scroll', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  for (const [id, lines] of Object.entries(SOLVE)) {
-    await page.goto(`/#/case/${id}`);
-    await expect(sentence(page)).toBeVisible();
-    for (const n of lines) await line(page, n).click();
-    expect(await page.evaluate(() => window.scrollY)).toBe(0);
-    await retrain(page).click();
-    await expect(resultLine(page)).toBeVisible();
-    await inViewport(page, resultLine(page));
-    expect(await page.evaluate(() => window.scrollY)).toBe(0);
-    await expect(retrain(page)).toBeFocused();
+// The 1280 by 800 clause must not depend on the machine's fonts: CI's Ubuntu draws in DejaVu Sans, wider and taller
+// than the session's default, and a single-column page scrolled 40 px there (Manager's re-check at 7b9fb19). Each
+// font is forced on the whole page; a font the machine lacks falls back, so the step still runs. D-42.
+for (const font of ['', 'DejaVu Sans', 'Liberation Serif', 'DejaVu Sans Mono']) {
+  for (const vp of [
+    { width: 1280, height: 800 },
+    { width: 1024, height: 768 },
+  ]) {
+    test(`AC-46 at ${vp.width} by ${vp.height}, font ${font || 'the default'}: the result is in view with room to spare, and the page does not scroll`, async ({ page }) => {
+      await page.setViewportSize(vp);
+      if (font) {
+        await page.addInitScript((f) => {
+          document.addEventListener('DOMContentLoaded', () => {
+            const style = document.createElement('style');
+            style.textContent = `*{font-family:"${f}" !important}`;
+            document.head.append(style);
+          });
+        }, font);
+      }
+      for (const [id, lines] of Object.entries(SOLVE)) {
+        await page.goto(`/#/case/${id}`);
+        await expect(sentence(page)).toBeVisible();
+        if (font) expect(await sentence(page).evaluate((el) => getComputedStyle(el).fontFamily)).toContain(font);
+        for (const n of lines) await line(page, n).click();
+        expect(await page.evaluate(() => window.scrollY)).toBe(0);
+        await retrain(page).click();
+        await expect(resultLine(page)).toBeVisible();
+        expect(await page.evaluate(() => window.scrollY), `case ${id}`).toBe(0);
+        // The whole head ("Why it was false", "Next case") ends at least 120 px above the screen's bottom.
+        const head = (await main(page).locator('.result-head').boundingBox())!;
+        expect(head.y + head.height, `case ${id}`).toBeLessThanOrEqual(vp.height - 120);
+        await expect(retrain(page)).toBeFocused();
+      }
+    });
   }
-});
+}
 
 test.describe('AC-47 a route opened after the first opens at the top', () => {
   test.use({ viewport: { width: 375, height: 667 } });
