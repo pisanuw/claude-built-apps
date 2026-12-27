@@ -127,6 +127,7 @@ main button.primary { background: var(--accent); color: var(--on-accent); border
 .title-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; }
 .hole-title { margin: 0; font-size: 1.25rem; }
 .hole-title:focus { outline: none; }
+.hole-title:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .tools { display: flex; gap: 0.5rem; }
 .tool { padding: 0 0.85rem; }
 
@@ -138,7 +139,7 @@ main button.primary { background: var(--accent); color: var(--on-accent); border
 .board { overflow-x: auto; overflow-y: hidden; border: 2px solid var(--control-border); border-radius: 10px; background: var(--board-bg); touch-action: manipulation; }
 .board.solved { border-color: var(--solved-border); box-shadow: 0 0 0 2px var(--solved-border); background: var(--solved-bg); }
 .board-inner { display: flex; width: max-content; min-width: 100%; }
-.wire-buttons { position: sticky; left: 0; z-index: 1; flex: none; width: 52px; background: var(--board-bg); }
+.wire-buttons { position: sticky; left: 0; z-index: 1; flex: none; width: 80px; background: var(--board-bg); border-right: 1px solid var(--control-border); }
 .board.solved .wire-buttons { background: var(--solved-bg); }
 main .wire-button { position: absolute; left: 4px; width: 44px; height: 44px; padding: 0; border-radius: 50%; border: 2px solid var(--control-border); font-weight: 700; }
 main .wire-button[aria-pressed="true"] { border-color: var(--choose); box-shadow: 0 0 0 3px var(--choose); }
@@ -181,7 +182,8 @@ main .wire-button[aria-pressed="true"] { border-color: var(--choose); box-shadow
 .status p { flex-basis: 100%; }
 .board-drawing .trace.number { stroke: var(--solved-comp); }
 .board-drawing .number-label { fill: var(--label); font: 600 13px ui-monospace, Menlo, Consolas, monospace; }
-main .wire-button { -webkit-tap-highlight-color: transparent; }
+/* No tap highlight: a pressed or focused control has its own ring (D-25; milestone 5 for the rest). */
+main button, main a, .site-header a { -webkit-tap-highlight-color: transparent; }
 .how { max-width: 44rem; padding-bottom: 1rem; }
 .how h1 { font-size: 1.5rem; margin: 0.5rem 0; }
 .how h2 { font-size: 1.15rem; margin: 1.25rem 0 0.4rem; }
@@ -246,3 +248,20 @@ main button.danger { border: 2px solid var(--bad); font-weight: 600; }
 .their-network p:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .their-board { overflow-x: auto; border: 2px solid var(--solved-border); border-radius: 10px; background: var(--solved-bg); }
 .board-drawing.their-drawing { cursor: default; }
+
+/* Milestone 5 */
+/* The traced input's values, beside the wire buttons in the sticky column, so they stay in view when the box scrolls. */
+.wire-buttons .input-digit { position: absolute; left: 50px; width: 28px; text-align: center; line-height: 24px; color: var(--digit); font: 700 18px ui-monospace, Menlo, Consolas, monospace; pointer-events: none; }
+.failure { padding: 2rem 0; }
+.failure h1 { font-size: 1.4rem; }
+/* A phone: hole 7's whole board fits the first screen, with a storage note too (D-55). */
+@media (max-width: 420px) {
+  .site-header { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+  .holes { margin: 0.125rem 0 0.375rem; }
+  .title-row { flex-wrap: nowrap; gap: 0.5rem; }
+  .hole-title { font-size: 1.1rem; white-space: nowrap; }
+  .tools { gap: 0.375rem; }
+  .tool { padding: 0 0.5rem; }
+  .score { margin: 0.25rem 0; }
+  .storage-note { margin: 0 0 0.375rem; padding: 0.25rem 0.5rem; font-size: 0.875rem; line-height: 1.35; }
+}

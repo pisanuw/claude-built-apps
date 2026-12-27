@@ -161,3 +161,6 @@ export function theirNetwork(hole: number, network: readonly (readonly [number, 
 /** AC-32. */
 export const INVALID_CARD = 'This link is not a valid scorecard.';
 export const INVALID_CARD_NOTE = 'It may have been cut short or changed. The course is open to play.';
+
+/** AC-38: an error while the screen is drawn. */
+export const SOMETHING_WRONG = 'Something went wrong. Reload the page.';

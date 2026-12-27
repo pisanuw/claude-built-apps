@@ -392,12 +392,17 @@ describe('R2.1-1: "Another list" and "Next hole" keep the focus', () => {
     expect(p.strokes()).toBe(0);
     expect(btn.isConnected).toBe(false);
     expect(document.activeElement).toBe(p.$('.board'));
-    // Undo is focused and stays, a control that is never taken out.
+    // Undo is focused and stays while it still has a change to reverse; when it disables itself, the focus
+    // goes to the board (milestone 5, D-53; before, it stayed on the disabled button and the browser dropped it).
     const undo = p.button('Undo')!;
     addAll(p, '12');
+    p.button('Clear')!.click();
     undo.focus();
     undo.click();
     expect(document.activeElement).toBe(undo);
+    undo.click();
+    expect(undo.disabled).toBe(true);
+    expect(document.activeElement).toBe(p.$('.board'));
   });
 
   it('hole 7 solved has no "Next hole"; hole 6 solved has one', async () => {

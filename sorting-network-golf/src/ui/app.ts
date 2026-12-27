@@ -43,9 +43,10 @@ import {
   traceMessage,
   type NetworkChange,
 } from '../core/words';
-import { boardHeight, contentWidth, drawBoard, wireAtY, wireY } from './board';
+import { boardHeight, contentWidth, drawBoard, inputValues, wireAtY, wireY } from './board';
 import { h, s } from './dom';
 import { afterContentLoaded, sendEvent } from './events';
+import { report, showFailure } from './failure';
 import { renderHow } from './how';
 import { addPlan, animateBoard, replayPlan, type MotionPlan } from './motion';
 import { attachPress, createPressHandler } from './press';
@@ -91,6 +92,8 @@ interface PlayView {
   readonly failing: HTMLElement;
   readonly board: HTMLDivElement;
   readonly wireButtons: HTMLDivElement;
+  /** The traced input's value on each wire, beside its button in the sticky column (one per wire). */
+  inputDigits: HTMLSpanElement[];
   readonly svg: SVGSVGElement;
   readonly hint: HTMLParagraphElement;
   readonly notice: HTMLParagraphElement;
@@ -112,6 +115,7 @@ interface PlayView {
   readonly list: HTMLOListElement;
   readonly rows: ListRow[];
   /** The scorecard (AC-25) and "Reset all progress" (AC-28). */
+  readonly scorecard: HTMLElement;
   readonly scoreCells: readonly ScoreCells[];
   readonly totals: HTMLParagraphElement;
   readonly resetButton: HTMLButtonElement;
@@ -185,6 +189,11 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
   let lastTheirs: Progress | null = null;
   /** The card on the screen, and the data it was drawn from: a draw of the same card keeps it as it is (AC-31). */
   let cardShown: { readonly data: string; readonly el: HTMLElement } | null = null;
+  /**
+   * Whether this tab has just learnt of a Reset in another tab: the play screen's notice line says so until
+   * the next action, as the live region does once (acceptance/m3.md, suggestion 15; D-53).
+   */
+  let heardReset = false;
   /** The row and the event time of the last "Remove" pressed by a pointer (R3.1-1, R3.2-1). */
   let lastPointerRemove = { index: -1, time: -Infinity };
 
@@ -201,7 +210,13 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     unreadable = false;
     hover = null;
     lastPointerRemove = { index: -1, time: -Infinity };
-    if (view) view.question.hidden = true;
+    if (view) {
+      // R3.2-4: a Reset heard from another tab while this tab's question has the focus: the focus goes
+      // to the hole's title, as after "Reset" itself, never to the page.
+      const inQuestion = !view.question.hidden && view.question.contains(doc.activeElement);
+      view.question.hidden = true;
+      if (inQuestion) view.title.focus();
+    }
   };
 
   /**
@@ -261,8 +276,12 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       reportBest(hole, before);
       return true;
     }
+    heardReset = true;
     drawQuietly();
     say(RESET_ELSEWHERE);
+    // R3.2-4: the change was dropped and the hole emptied; the focus goes to the hole's title, which names
+    // the hole now shown (as after "Reset"), not to a control the draw disabled.
+    view?.title.focus();
     return false;
   };
 
@@ -323,10 +342,12 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     }
   };
   const pressWire = (wire: number) => {
+    heardReset = false;
     const before = bestStrokes();
     afterPress(game.press(wire), before);
   };
   const undo = () => {
+    heardReset = false;
     const before = bestStrokes();
     const undone = game.undo();
     if (undone && !keep(before)) return;
@@ -334,6 +355,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     if (undone) sayChange(undoneChange(undone));
   };
   const clear = () => {
+    heardReset = false;
     const before = bestStrokes();
     const cleared = game.clear();
     if (cleared && !keep(before)) return;
@@ -348,6 +370,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     // R3.1-5: the focus moves before the draw, so a draw that takes out the focused row (the last one)
     // never hands the focus on itself, which would scroll the page to the heading after a pointer press.
     view?.listHeading.focus({ preventScroll: fromPointer });
+    heardReset = false;
     const before = bestStrokes();
     const removed = game.remove(index);
     if (!removed || keep(before)) {
@@ -383,6 +406,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
   const resetAll = () => {
     if (!view) return;
     forgetAll();
+    heardReset = false;
     store.remove();
     knownText = null;
     knownEpoch = null;
@@ -407,6 +431,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     const text = store.read();
     if (!store.readFailing && text !== knownText) {
       const kept = sync(null, text);
+      if (!kept) heardReset = true;
       drawQuietly();
       if (!kept) {
         say(RESET_ELSEWHERE);
@@ -464,6 +489,9 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
         'button',
         { type: 'button', class: 'hole-button' },
         h('span', { class: 'hole-number' }, String(hole.number)),
+        // A space between the two lines, not drawn in the flex column, so the visible text reads "1 2 wires",
+        // which the name "Hole 1, 2 wires" contains (axe, label-content-name-mismatch; WCAG 2.5.3).
+        ' ',
         h('span', { class: 'hole-wires' }, `${hole.wires} wires`),
         h('span', { class: 'hole-tick', 'aria-hidden': 'true' }, ''),
       );
@@ -564,6 +592,8 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       if (copyField.selectionStart !== 0 || copyField.selectionEnd !== copyField.value.length) return;
       v.copyStatus.textContent = LINK_COPIED;
       v.copyStatus.hidden = false;
+      // R4.2-2: said in the live region too, as the clipboard's path does; the field, its selection and the focus stay.
+      say(LINK_COPIED);
       if (v.copiedByHand) return;
       v.copiedByHand = true;
       sendEvent(win, { name: 'card_copied', props: { holes: v.sharedData.split('~').length } });
@@ -646,6 +676,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       failing,
       board,
       wireButtons,
+      inputDigits: [],
       svg,
       hint,
       notice,
@@ -663,6 +694,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       listEmpty,
       list,
       rows: [],
+      scorecard: card,
       scoreCells,
       totals,
       resetButton,
@@ -686,14 +718,20 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
   function buildWireButtons(v: PlayView, n: number): void {
     v.wires = n;
     v.wireButtons.style.height = `${boardHeight(n)}px`;
-    v.wireButtons.replaceChildren(
-      ...Array.from({ length: n }, (_, i) => {
-        const b = h('button', { type: 'button', class: 'wire-button', 'aria-label': `Wire ${i + 1}`, 'aria-pressed': 'false' }, String(i + 1));
-        b.style.top = `${wireY(i) - 22}px`;
-        b.addEventListener('click', () => pressWire(i));
-        return b;
-      }),
-    );
+    const buttons = Array.from({ length: n }, (_, i) => {
+      const b = h('button', { type: 'button', class: 'wire-button', 'aria-label': `Wire ${i + 1}`, 'aria-pressed': 'false' }, String(i + 1));
+      b.style.top = `${wireY(i) - 22}px`;
+      b.addEventListener('click', () => pressWire(i));
+      return b;
+    });
+    // The input values sit after the buttons, in the same sticky column, so they stay in view when the box
+    // scrolls; the status says the same input in words, so they are hidden from screen readers like the drawing.
+    v.inputDigits = Array.from({ length: n }, (_, i) => {
+      const d = h('span', { class: 'digit input-digit', 'aria-hidden': 'true', 'data-input': String(i + 1) });
+      d.style.top = `${wireY(i) - 11}px`;
+      return d;
+    });
+    v.wireButtons.replaceChildren(...buttons, ...v.inputDigits);
   }
 
   function drawCurrentBoard(): void {
@@ -705,10 +743,13 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     // Fill the box when the network is short; the wire buttons' column takes its own width.
     view.drawnWidth = view.board.clientWidth;
     const room = view.drawnWidth - view.wireButtons.offsetWidth;
+    const traceShown = traced !== null ? trace(net, maskToBits(traced, n)) : numbers ? trace(net, numbers) : null;
+    const inputs = inputValues(traceShown);
+    view.inputDigits.forEach((d, i) => (d.textContent = inputs ? String(inputs[i]) : ''));
     drawBoard(view.svg, {
       n,
       network: net,
-      trace: traced !== null ? trace(net, maskToBits(traced, n)) : numbers ? trace(net, numbers) : null,
+      trace: traceShown,
       numbers: traced === null && numbers !== null,
       solved: game.solved,
       chosen: game.chosen,
@@ -826,7 +867,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     if (v.wires !== n) buildWireButtons(v, n);
     v.board.setAttribute('aria-label', `Board: hole ${hole.number}, ${n} wires`);
     v.board.classList.toggle('solved', game.solved);
-    [...v.wireButtons.children].forEach((b, i) => b.setAttribute('aria-pressed', String(game.chosen === i)));
+    [...v.wireButtons.querySelectorAll('button')].forEach((b, i) => b.setAttribute('aria-pressed', String(game.chosen === i)));
     drawCurrentBoard();
     // Keep the newest comparator and the outputs in view whenever the hole or its network's length
     // changes, or the screen comes back: after an add, Remove, Undo, Clear, Undo after Clear, a change of hole (R1.1-1).
@@ -838,7 +879,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     v.atEnd = isAtEnd(v.board);
 
     v.hint.textContent = game.chosen !== null ? chosenHint(game.chosen) : net.length === 0 ? INSTRUCTION : '';
-    v.notice.textContent = game.notice ?? '';
+    v.notice.textContent = game.notice ?? (heardReset ? RESET_ELSEWHERE : '');
     renderStatus(v);
     renderList(v);
     renderScorecard(v);
@@ -846,6 +887,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
 
   function leavePlay(): void {
     hover = null;
+    heardReset = false;
     lastSaid = '';
     if (view) {
       view.live.textContent = '';
@@ -853,14 +895,46 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     }
   }
 
+  /** Whether a focused element can no longer hold the focus: taken out of the page, disabled or hidden. */
+  const lostFocus = (el: Element) => !el.isConnected || (el as HTMLButtonElement).disabled === true || el.closest('[hidden]') !== null;
+
   function render(): void {
-    // A focused control that a draw takes out of the page hands the focus on, never to <body>:
-    // to the list's heading from the list, else to the board.
+    // A focused control that a draw takes out of the page, disables or hides hands the focus on, never to
+    // <body> (D-27; milestone 1's Observation 2, D-53): to the list's heading from the list, to the hole's title
+    // from the scorecard and its question, else to the board ("Undo" or "Clear" that disabled itself).
     const active = doc.activeElement;
-    const fromList = view !== null && active !== null && view.list.contains(active);
-    const fromPlay = view !== null && active !== null && view.el.contains(active) && root.firstElementChild === view.el;
-    drawRoute();
-    if (view && fromPlay && active && !active.isConnected && root.firstElementChild === view.el) (fromList ? view.listHeading : view.board).focus();
+    const screen = root.firstElementChild;
+    const inScreen = active !== null && screen !== null && screen.contains(active);
+    const fromPlay = view !== null && active !== null && view.el.contains(active) && screen === view.el;
+    const fromList = fromPlay && view !== null && view.list.contains(active);
+    const fromCard = fromPlay && view !== null && view.scorecard.contains(active);
+    try {
+      drawRoute();
+    } catch (error) {
+      failed(error);
+      return;
+    }
+    // AC-34: a link or button that opened another screen ("Back to the course", "Why 0s and 1s are enough")
+    // went with its screen; the focus goes to the new screen's heading, never to the page.
+    if (inScreen && active && root.firstElementChild !== screen && lostFocus(active)) {
+      const heading = root.querySelector('h1');
+      if (heading) {
+        if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
+        heading.focus();
+      }
+      return;
+    }
+    if (!view || !fromPlay || !active || root.firstElementChild !== view.el || !lostFocus(active)) return;
+    if (fromList) view.listHeading.focus();
+    else if (fromCard) view.title.focus();
+    else view.board.focus();
+  }
+
+  /** AC-38: an error while the screen is drawn shows one plain sentence, never a stack trace. */
+  function failed(error: unknown): void {
+    leavePlay();
+    showFailure(root);
+    report(win, error);
   }
 
   function drawRoute(): void {
@@ -904,10 +978,12 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     } else if (route.hole !== game.hole.number) {
       game.setHole(route.hole);
       hover = null;
+      heardReset = false;
       // The hole last played is part of the progress (AC-26), once there is progress to keep:
       // a first visit through a hole's link stores nothing (R3.1-7, D-33).
       if (!persist(null)) {
         game.setHole(route.hole);
+        heardReset = true;
         renderPlay();
         say(RESET_ELSEWHERE);
         return;
@@ -1022,6 +1098,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     if (text === knownText) return;
     const onPlay = view !== null && root.firstElementChild === view.el;
     const kept = sync(null, text);
+    if (!kept && onPlay) heardReset = true;
     drawQuietly();
     if (!kept && onPlay) say(RESET_ELSEWHERE);
   };
