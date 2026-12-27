@@ -3,7 +3,8 @@
 Two coin games that each lose chips, and a puzzle: find the pattern of switching between them that makes your chips
 climb. Play at **https://two-losing-games.hintwise.org**.
 
-It is free, it uses play chips only, and there is no money or betting of any kind.
+It is free, it uses play chips only, and there is no money or betting of any kind. Two losing games that win
+together are known as Parrondo's paradox, after the physicist Juan Parrondo; the page lets you find it for yourself.
 
 ## How to play
 
