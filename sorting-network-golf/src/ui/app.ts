@@ -3,7 +3,7 @@ import { HOLES, OPENING_HOLE } from '../core/course';
 import { Game, type Change, type PressOutcome } from '../core/game';
 import type { Random } from '../core/numbers';
 import { countFailing, idleComparators, maskToBits, trace } from '../core/network';
-import { ProgressStore, type StorageLike } from '../core/progress';
+import { ProgressStore, STORAGE_KEY, decodeProgress, type StorageLike } from '../core/progress';
 import { scorecard } from '../core/scorecard';
 import {
   IDLE_NOTE,
@@ -121,17 +121,40 @@ export interface App {
 
 const isAtEnd = (b: HTMLElement) => b.scrollLeft + b.clientWidth >= b.scrollWidth - 1;
 
+/**
+ * R3.1-1: a press of a pointer on a "Remove" this soon after the last one
+ * (in event time) is the second half of a double-click or a double tap, and
+ * takes nothing: the row under the pointer now holds the next comparator.
+ */
+export const DOUBLE_PRESS_MS = 500;
+
+/** A new epoch for the stored value (D-39): unique enough to tell one Reset from the next. */
+const newEpoch = () => `${Date.now().toString(36)}-${Math.floor(Math.random() * 2 ** 32).toString(36)}`;
+
+/** What the live region says when another tab has reset all progress (R3.1-2). */
+export const RESET_ELSEWHERE = 'All progress was reset in another tab.';
+
 export function mountApp({ root, win = window, random = Math.random, storage = () => win.localStorage }: AppOptions): App {
   const doc = root.ownerDocument;
   const game = new Game(random);
   const store = new ProgressStore(storage);
   // AC-26, AC-27: put saved progress back, or start fresh and say why.
-  const loaded = store.load();
+  const loadedText = store.read();
+  const loaded = decodeProgress(loadedText);
   let unreadable = loaded.kind === 'unreadable';
   if (loaded.kind === 'ok') game.restore(loaded.progress);
+  // R3.1-2: the stored text this tab last read or wrote, and the epoch of that value. Another text found
+  // in the store means another tab saved; no text, or another epoch, where this tab knew one means
+  // progress was reset in another tab since (D-39).
+  let knownText = loadedText;
+  let knownEpoch = loaded.kind === 'ok' ? (loaded.progress.epoch ?? null) : null;
+  /** True while this tab draws what another tab did: that draw saves nothing. */
+  let quiet = false;
   let view: PlayView | null = null;
   let hover: number | null = null;
   let lastSaid = '';
+  /** The event time of the last "Remove" pressed by a pointer (R3.1-1). */
+  let lastPointerRemove = -Infinity;
 
   const go = (hash: string) => {
     if (win.location.hash === hash) render();
@@ -140,8 +163,77 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
 
   const reducedMotion = () => win.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
-  /** Keeps the progress after each change (AC-26); a store that throws is caught and said (AC-27). */
-  const persist = () => store.save(game.snapshot());
+  /** Forgets all progress in this tab: "Reset", here or in another tab. */
+  const forgetAll = () => {
+    game.reset();
+    unreadable = false;
+    hover = null;
+    lastPointerRemove = -Infinity;
+    if (view) view.question.hidden = true;
+  };
+
+  /**
+   * R3.1-2: takes in what other tabs saved since this tab last read or wrote the store. Their bests are
+   * kept when shorter, and their networks are taken for every hole but `changed` (the hole this tab has
+   * just changed). Returns false when progress was reset in another tab since: this tab is then reset
+   * too, takes only what was saved after that Reset, and its own change is dropped.
+   */
+  const sync = (changed: number | null, text: string | null): boolean => {
+    if (text === knownText) return true;
+    const other = decodeProgress(text);
+    const theirs = other.kind === 'ok' ? other.progress : null;
+    const resetSince = knownText !== null && (text === null || (theirs !== null && knownEpoch !== null && (theirs.epoch ?? null) !== knownEpoch));
+    knownText = text;
+    if (resetSince) {
+      forgetAll();
+      knownEpoch = null;
+      changed = null;
+    }
+    if (theirs) {
+      game.adoptBests(theirs);
+      game.adoptNetworks(theirs, changed);
+      knownEpoch = theirs.epoch ?? knownEpoch;
+    }
+    return !resetSince;
+  };
+
+  /**
+   * Keeps the progress after a change (AC-26); a store that throws is caught and said (AC-27). The store
+   * is read first (R3.1-2), so a tab never writes away a best, a network or a Reset made in another tab.
+   * `changed` is the hole whose network this tab has just changed, or null for a change of hole alone,
+   * which is saved only once there is progress to keep (R3.1-7). Returns false when a Reset elsewhere
+   * dropped the change.
+   */
+  const persist = (changed: number | null): boolean => {
+    const text = store.read();
+    if (!store.failing && !sync(changed, text)) return false;
+    if (quiet || (changed === null && !game.hasProgress)) return true;
+    const epoch = knownEpoch ?? newEpoch();
+    const written = store.save({ ...game.snapshot(), epoch });
+    if (written !== null) {
+      knownText = written;
+      knownEpoch = epoch;
+    }
+    return true;
+  };
+
+  /** After a change to the current hole: save it, or, when a Reset in another tab dropped it, say so. */
+  const keep = (): boolean => {
+    if (persist(game.hole.number)) return true;
+    drawQuietly();
+    say(RESET_ELSEWHERE);
+    return false;
+  };
+
+  /** Draws what another tab did; nothing is saved by that draw, so tabs never answer each other. */
+  function drawQuietly(): void {
+    quiet = true;
+    try {
+      render();
+    } finally {
+      quiet = false;
+    }
+  }
 
   /** Says text in the live region, once; the same words twice in a row are told apart by a trailing space. */
   const say = (text: string) => {
@@ -162,7 +254,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
 
   // ---- actions: each one changes the game, saves, draws, then says what changed, then starts any movement ----
   const afterPress = (o: PressOutcome) => {
-    if (o.kind === 'added') persist();
+    if (o.kind === 'added' && !keep()) return;
     render();
     if (o.kind === 'added') {
       sayChange({ kind: 'added', a: o.comparator[0], b: o.comparator[1] });
@@ -175,23 +267,36 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
   const pressWire = (wire: number) => afterPress(game.press(wire));
   const undo = () => {
     const undone = game.undo();
-    if (undone) persist();
+    if (undone && !keep()) return;
     render();
     if (undone) sayChange(undoneChange(undone));
   };
   const clear = () => {
     const cleared = game.clear();
-    if (cleared) persist();
+    if (cleared && !keep()) return;
     render();
     if (cleared) sayChange({ kind: 'cleared' });
   };
-  /** AC-23: "Remove" re-checks at once; the focus goes to the list's heading, never to another "Remove" or to "Undo". */
-  const removeAt = (index: number) => {
+  /**
+   * AC-23: "Remove" re-checks at once; the focus goes to the list's heading, never to another "Remove" or to "Undo".
+   * From a pointer the page does not jump to the heading (R3.1-5); from the keyboard it scrolls there, so the focus is seen.
+   */
+  const removeAt = (index: number, fromPointer: boolean) => {
     const removed = game.remove(index);
-    if (removed) persist();
-    render();
-    if (removed) sayChange({ kind: 'removed' });
-    view?.listHeading.focus();
+    if (!removed || keep()) {
+      render();
+      if (removed) sayChange({ kind: 'removed' });
+    }
+    view?.listHeading.focus({ preventScroll: fromPointer });
+  };
+  const pressRemove = (index: number, e: MouseEvent) => {
+    // A keyboard press has detail 0; a mouse click or a tap, 1 or more.
+    const fromPointer = e.detail > 0;
+    if (fromPointer) {
+      if (e.timeStamp - lastPointerRemove < DOUBLE_PRESS_MS) return;
+      lastPointerRemove = e.timeStamp;
+    }
+    removeAt(index, fromPointer);
   };
   const replay = () => {
     drawCurrentBoard();
@@ -205,11 +310,10 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
   /** AC-28: "Reset" removes the stored value, empties every hole and the card, and opens the opening hole. */
   const resetAll = () => {
     if (!view) return;
-    view.question.hidden = true;
-    game.reset();
+    forgetAll();
     store.remove();
-    unreadable = false;
-    hover = null;
+    knownText = null;
+    knownEpoch = null;
     // Draw the opening hole now; the address follows. Nothing is saved until the next change,
     // so the stored value stays removed (the hole is already the current one when the address changes).
     renderPlay();
@@ -302,6 +406,10 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     const question = h('div', { class: 'reset-question', role: 'group', 'aria-labelledby': 'reset-question-text' }, questionText, h('div', { class: 'actions' }, yes, keep));
     question.hidden = true;
     // The question takes the focus, not one of its buttons, so a held Enter cannot answer it.
+    // "Keep" gives the focus back here; a held Enter's repeats must not open the question again (R3.1-4).
+    resetButton.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.repeat) e.preventDefault();
+    });
     resetButton.addEventListener('click', () => {
       question.hidden = false;
       questionText.focus();
@@ -458,7 +566,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       const text = h('span', { class: 'row-text' });
       const note = h('span', { class: 'idle-note' });
       const remove = h('button', { type: 'button', class: 'remove' }, 'Remove');
-      remove.addEventListener('click', () => removeAt(index));
+      remove.addEventListener('click', (e) => pressRemove(index, e));
       const li = h('li', { class: 'comparator-row' }, text, note, remove);
       v.rows.push({ li, text, note, remove });
     }
@@ -477,8 +585,16 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     v.listEmpty.hidden = net.length > 0;
   }
 
-  /** The scorecard (AC-25): each hole's best, and the totals. */
+  /** The scorecard (AC-25) and the hole buttons' ticks: everything that shows the bests. */
   function renderScorecard(v: PlayView): void {
+    v.holeButtons.forEach((b, i) => {
+      const number = i + 1;
+      // The tick follows the best (AC-25), so a solved hole stays marked after Clear.
+      const solved = game.best(number) !== null;
+      b.setAttribute('aria-label', `Hole ${number}, ${HOLES[i].wires} wires${solved ? ', solved' : ''}`);
+      b.classList.toggle('solved', solved);
+      (b.querySelector('.hole-tick') as HTMLElement).textContent = solved ? '\u2713' : '';
+    });
     const card = scorecard((hole) => game.best(hole));
     card.rows.forEach((r, i) => {
       v.scoreCells[i].best.textContent = r.best === null ? '-' : String(r.best);
@@ -528,11 +644,6 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     v.storageNote.hidden = note === '';
     v.holeButtons.forEach((b, i) => {
       const number = i + 1;
-      // The tick follows the best (AC-25), so a solved hole stays marked after Clear.
-      const solved = game.best(number) !== null;
-      b.setAttribute('aria-label', `Hole ${number}, ${HOLES[i].wires} wires${solved ? ', solved' : ''}`);
-      b.classList.toggle('solved', solved);
-      (b.querySelector('.hole-tick') as HTMLElement).textContent = solved ? '\u2713' : '';
       if (number === hole.number) b.setAttribute('aria-current', 'true');
       else b.removeAttribute('aria-current');
     });
@@ -608,8 +719,14 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     } else if (route.hole !== game.hole.number) {
       game.setHole(route.hole);
       hover = null;
-      // The hole last played is part of the progress (AC-26).
-      persist();
+      // The hole last played is part of the progress (AC-26), once there is progress to keep:
+      // a first visit through a hole's link stores nothing (R3.1-7, D-33).
+      if (!persist(null)) {
+        game.setHole(route.hole);
+        renderPlay();
+        say(RESET_ELSEWHERE);
+        return;
+      }
     }
     renderPlay();
   }
@@ -638,9 +755,34 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       undo();
     }
   };
+  /**
+   * R3.1-2: another tab of the game saved or reset. A reset there (the key removed, or the storage
+   * cleared) resets this tab too, so its next action cannot write the progress back. A save there
+   * brings its bests here, so this tab's next save keeps them; the board is never changed.
+   */
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== null && e.key !== STORAGE_KEY) return;
+    const text = e.key === null ? null : e.newValue;
+    if (text === knownText) return;
+    const onPlay = view !== null && root.firstElementChild === view.el;
+    const kept = sync(null, text);
+    drawQuietly();
+    if (!kept && onPlay) say(RESET_ELSEWHERE);
+  };
+  /**
+   * R3.1-6: a link to `#/` on the play screen (the header's name) would add a history entry for the
+   * hole already shown, which D-37 then renames, so Back would seem to do nothing. It does nothing instead.
+   */
+  const onClick = (e: MouseEvent) => {
+    const link = (e.target as Element | null)?.closest?.('a[href="#/"]');
+    if (!link || !view || root.firstElementChild !== view.el) return;
+    if (win.location.hash === holeHash(game.hole.number)) e.preventDefault();
+  };
   win.addEventListener('hashchange', render);
   win.addEventListener('resize', onResize);
+  win.addEventListener('storage', onStorage);
   doc.addEventListener('keydown', onKey);
+  doc.addEventListener('click', onClick);
 
   render();
   return {
@@ -649,7 +791,9 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     destroy: () => {
       win.removeEventListener('hashchange', render);
       win.removeEventListener('resize', onResize);
+      win.removeEventListener('storage', onStorage);
       doc.removeEventListener('keydown', onKey);
+      doc.removeEventListener('click', onClick);
     },
   };
 }

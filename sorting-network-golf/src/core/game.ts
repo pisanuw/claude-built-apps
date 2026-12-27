@@ -122,6 +122,53 @@ export class Game {
     return this.holes[hole - 1]?.solved ?? false;
   }
 
+  /**
+   * Takes the bests another tab has saved (R3.1-2): for each hole, a stored
+   * best with strictly fewer strokes replaces this tab's. Networks on the
+   * board are never changed. Returns whether any best changed.
+   */
+  adoptBests(p: Progress): boolean {
+    let changed = false;
+    HOLES.forEach((_, i) => {
+      const other = p.holes[i]?.best;
+      const s = this.holes[i];
+      if (other && other.length > 0 && (!s.best || other.length < s.best.length)) {
+        s.best = other.slice();
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
+  /**
+   * Takes the networks another tab has saved (R3.1-2), for every hole but
+   * `except` (the hole this tab has just changed, whose network it writes).
+   * A hole whose network differs starts again from the stored one, its
+   * comparators counted as added; the best is kept or improved. Returns
+   * whether any network changed.
+   */
+  adoptNetworks(p: Progress, except: number | null): boolean {
+    let changed = false;
+    HOLES.forEach((h, i) => {
+      if (h.number === except) return;
+      const net = (p.holes[i]?.network ?? []).slice(0, MAX_COMPARATORS);
+      const s = this.holes[i];
+      if (net.length === s.network.length && net.every(([a, b], j) => s.network[j][0] === a && s.network[j][1] === b)) return;
+      this.holes[i] = this.freshHole(h, net.slice(), s.best);
+      changed = true;
+      if (h.number === this.current) {
+        this.chosen = null;
+        this.notice = null;
+      }
+    });
+    return changed;
+  }
+
+  /** Whether any hole holds a comparator or a best: what makes progress worth saving (R3.1-7). */
+  get hasProgress(): boolean {
+    return this.holes.some((s) => s.network.length > 0 || s.best !== null);
+  }
+
   /** The best network of a hole (AC-25), or null when it has never sorted. */
   best(hole: number): Network | null {
     return this.holes[hole - 1]?.best ?? null;

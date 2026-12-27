@@ -16,6 +16,6 @@ A puzzle for anyone who likes one: no coding and no maths background needed. Eac
 - Under the board, the list shows your comparators in order. "Remove" takes out any one of them, and "Undo" puts it back in its place. A comparator that never swaps anything is drawn dashed and its row says "Does nothing: remove it".
 - The scorecard shows your best on each hole (the fewest strokes with which you have sorted it) and how far over par it is.
 
-Your progress (each hole's network, your best on each hole and the hole you last played) is kept in this browser, on this device. "Reset all progress", under the scorecard, deletes it; so does clearing this site's data in your browser.
+Your progress (each hole's network, your best on each hole and the hole you last played) is kept in this browser, on this device, and shared by the game's tabs in it. "Reset all progress", under the scorecard, deletes it, in every open tab of the game; so does clearing this site's data in your browser.
 
 A card to share comes in a later release.

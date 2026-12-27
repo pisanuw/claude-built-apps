@@ -1,0 +1,379 @@
+// @vitest-environment jsdom
+// Milestone 3, review round 1: R3.1-1 to R3.1-7. Each finding has its case, the nearest case
+// the old code got right, and another form of the same input.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { STORAGE_KEY } from '../src/core/progress';
+import { DOUBLE_PRESS_MS, RESET_ELSEWHERE } from '../src/ui/app';
+import { FIXTURES, pairs } from './helpers';
+import { openPage, type Page } from './app-helpers';
+
+function addAll(p: Page, text: string) {
+  for (const [a, b] of pairs(text)) {
+    p.wireButton(a + 1).click();
+    p.wireButton(b + 1).click();
+  }
+}
+const removeButtons = (p: Page) => p.$$<HTMLButtonElement>('.comparator-row button');
+const stored = () => localStorage.getItem(STORAGE_KEY);
+const cells = (p: Page) => p.$$('.score-table tbody tr').map((tr) => [...tr.children].map((c) => c.textContent));
+
+/** A click as a mouse or a finger makes it (detail 1 or more), at a given event time. */
+function pointerClick(el: Element, timeStamp: number, detail = 1) {
+  const e = new MouseEvent('click', { bubbles: true, cancelable: true, detail });
+  Object.defineProperty(e, 'timeStamp', { value: timeStamp });
+  el.dispatchEvent(e);
+}
+
+/** Another tab of the game saved (newValue) or reset (null); key null is a cleared storage. */
+function otherTab(newValue: string | null, key: string | null = STORAGE_KEY) {
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('R3.1-1: a double press on "Remove" takes one comparator', () => {
+  it('the finding\'s case: two pointer clicks on row 2 within the double-press time take only row 2', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[1], 1000, 1);
+    pointerClick(removeButtons(p)[1], 1000 + 150, 2);
+    expect(p.network()).toBe('1-2 1-3 2-4');
+  });
+
+  it('another form: a double tap (each tap with detail 1), and a triple click', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[1], 2000);
+    pointerClick(removeButtons(p)[1], 2000 + DOUBLE_PRESS_MS - 1);
+    expect(p.network()).toBe('1-2 1-3 2-4');
+    pointerClick(removeButtons(p)[0], 5000, 1);
+    pointerClick(removeButtons(p)[0], 5100, 2);
+    pointerClick(removeButtons(p)[0], 5200, 3);
+    expect(p.network()).toBe('1-3 2-4');
+  });
+
+  it('the nearest case the old code got right: a second press after the double-press time takes the next one, and a keyboard press is never held back', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[1], 3000);
+    pointerClick(removeButtons(p)[1], 3000 + DOUBLE_PRESS_MS);
+    expect(p.network()).toBe('1-2 2-4');
+    // A keyboard press (detail 0) just after a pointer press.
+    pointerClick(removeButtons(p)[0], 9000);
+    pointerClick(removeButtons(p)[0], 9001, 0);
+    expect(p.network()).toBe('');
+  });
+});
+
+describe('R3.1-2: two tabs', () => {
+  const otherBest = JSON.stringify({ version: 1, last: 3, holes: { '3': { network: '1234132423', best: '1234132423' } } });
+
+  it('(a) the finding\'s case: a best another tab saved is kept when this tab saves, and shown here', async () => {
+    const p = await openPage('#/hole/3');
+    // The other tab solved hole 3 at par; this tab has not heard of it (no event).
+    localStorage.setItem(STORAGE_KEY, otherBest);
+    addAll(p, '12');
+    const saved = JSON.parse(stored()!);
+    expect(saved.holes['3']).toEqual({ network: '12', best: '1234132423' });
+    expect(cells(p)[2]).toEqual(['3', '4', '5', '5', '0']);
+    expect(p.holeButton(3).getAttribute('aria-label')).toBe('Hole 3, 4 wires, solved');
+    // The board keeps this tab's network.
+    expect(p.network()).toBe('1-2');
+  });
+
+  it('(a) the nearest case: this tab\'s own better best replaces a worse stored one', async () => {
+    const p = await openPage('#/hole/3');
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, holes: { '3': { network: '', best: '121234132423' } } }));
+    addAll(p, FIXTURES[4]);
+    expect(JSON.parse(stored()!).holes['3'].best).toBe('1234132423');
+    expect(cells(p)[2][3]).toBe('5');
+  });
+
+  it('(a) another form: the other tab\'s save is heard at once: its best and its networks are shown here, and nothing is written back', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12');
+    await p.click(p.holeButton(5));
+    const before = stored();
+    localStorage.setItem(STORAGE_KEY, otherBest);
+    otherTab(otherBest);
+    expect(cells(p)[2][3]).toBe('5');
+    expect(p.text('.totals')).toBe('1 of 7 holes, at par');
+    // Hearing it writes nothing: the store holds what the other tab wrote.
+    expect(stored()).toBe(otherBest);
+    expect(stored()).not.toBe(before);
+    await p.click(p.holeButton(3));
+    expect(p.network()).toBe('1-2 3-4 1-3 2-4 2-3');
+    // An unreadable value from the other tab changes nothing here.
+    otherTab('{oops');
+    expect(cells(p)[2][3]).toBe('5');
+    expect(p.network()).toBe('1-2 3-4 1-3 2-4 2-3');
+  });
+
+  it('(b) the finding\'s case: a reset in the other tab resets this one, so its next action writes nothing back', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, FIXTURES[4]);
+    await p.go('#/hole/5');
+    addAll(p, '12');
+    localStorage.removeItem(STORAGE_KEY);
+    otherTab(null);
+    expect(p.text('.totals')).toBe('No hole solved yet.');
+    expect(p.network()).toBe('');
+    expect(p.live()).toBe(RESET_ELSEWHERE);
+    await p.click(p.holeButton(2));
+    expect(stored()).toBeNull();
+    await p.click(p.holeButton(3));
+    expect(p.network()).toBe('');
+    expect(stored()).toBeNull();
+  });
+
+  it('(b) another form: the other tab cleared the storage (key null)', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34');
+    localStorage.clear();
+    otherTab(null, null);
+    expect(p.network()).toBe('');
+    await p.click(p.holeButton(4));
+    expect(stored()).toBeNull();
+  });
+
+  it('(b) the nearest case: an event for another key changes nothing', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34');
+    otherTab(null, 'hw-theme');
+    expect(p.network()).toBe('1-2 3-4');
+    expect(p.live()).not.toBe(RESET_ELSEWHERE);
+  });
+
+  it('(b) a reset heard while "How it works" is shown empties the game too, and the course opens hole 3', async () => {
+    const p = await openPage('#/hole/5');
+    addAll(p, '12');
+    await p.go('#/how');
+    localStorage.removeItem(STORAGE_KEY);
+    otherTab(null);
+    await p.go('#/');
+    expect(p.text('h1')).toBe('Hole 3: 4 wires');
+    expect(stored()).toBeNull();
+  });
+});
+
+describe('R3.1-3: "Remove" is saved', () => {
+  it('after a reload the removed comparator stays gone (AC-23, AC-26)', async () => {
+    const p = await openPage('#/hole/3');
+    for (const w of [1, 2, 3, 4, 1, 3]) p.wireButton(w).click();
+    removeButtons(p)[1].click();
+    expect(p.network()).toBe('1-2 1-3');
+    const r = await openPage('#/hole/3', undefined, { keepStorage: true });
+    expect(r.network()).toBe('1-2 1-3');
+  });
+
+  it('another form: Undo of a removal is saved too', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13');
+    removeButtons(p)[1].click();
+    p.button('Undo')!.click();
+    const r = await openPage('#/hole/3', undefined, { keepStorage: true });
+    expect(r.network()).toBe('1-2 3-4 1-3');
+  });
+});
+
+describe('R3.1-4: a held Enter on "Keep" does not open the question again', () => {
+  it('a repeated Enter on "Reset all progress" is held back; the first Enter is not', async () => {
+    const p = await openPage('#/hole/3');
+    const btn = p.button('Reset all progress')!;
+    const held = p.key(btn, 'Enter', { repeat: true });
+    expect(held.defaultPrevented).toBe(true);
+    const first = p.key(btn, 'Enter');
+    expect(first.defaultPrevented).toBe(false);
+    // Another key held is left alone.
+    expect(p.key(btn, ' ', { repeat: true }).defaultPrevented).toBe(false);
+  });
+});
+
+describe('R3.1-5: no jump to the heading after a pointer "Remove"', () => {
+  it('a pointer press focuses the heading without scrolling; a keyboard press scrolls to it', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13');
+    const calls: (FocusOptions | undefined)[] = [];
+    const heading = p.$('#comparators-heading');
+    const focus = heading.focus.bind(heading);
+    heading.focus = (o?: FocusOptions) => {
+      calls.push(o);
+      focus(o);
+    };
+    pointerClick(removeButtons(p)[1], 1000);
+    removeButtons(p)[0].click();
+    expect(calls).toEqual([{ preventScroll: true }, { preventScroll: false }]);
+    expect(document.activeElement).toBe(heading);
+  });
+});
+
+describe('R3.1-6: a link to #/ on the play screen adds no history entry', () => {
+  function brand() {
+    const a = document.createElement('a');
+    a.className = 'brand';
+    a.href = '#/';
+    a.textContent = 'Sorting Network Golf';
+    document.body.prepend(a);
+    return a;
+  }
+
+  it('the finding\'s case: the name link on hole 5 does nothing', async () => {
+    const p = await openPage('#/hole/5');
+    const a = brand();
+    const e = new MouseEvent('click', { bubbles: true, cancelable: true });
+    a.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(window.location.hash).toBe('#/hole/5');
+    expect(p.text('h1')).toBe('Hole 5: 6 wires');
+  });
+
+  it('the nearest case: on "How it works" the link goes to the course', async () => {
+    const p = await openPage('#/hole/5');
+    await p.go('#/how');
+    const a = brand();
+    const e = new MouseEvent('click', { bubbles: true, cancelable: true });
+    a.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(false);
+  });
+
+  it('another form: a click on the link\'s text inside it', async () => {
+    await openPage('#/hole/2');
+    const a = brand();
+    const span = document.createElement('span');
+    span.textContent = 'Golf';
+    a.append(span);
+    const e = new MouseEvent('click', { bubbles: true, cancelable: true });
+    span.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+  });
+});
+
+describe('R3.1-7: a first visit stores nothing until something is played', () => {
+  it('the finding\'s case: a first visit to #/hole/5 stores nothing, nor do the hole buttons after it', async () => {
+    const p = await openPage('#/hole/5');
+    expect(stored()).toBeNull();
+    await p.click(p.holeButton(2));
+    await p.click(p.holeButton(6));
+    expect(stored()).toBeNull();
+  });
+
+  it('the nearest case: with a comparator played, a change of hole is saved as the hole last played', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12');
+    await p.click(p.holeButton(6));
+    expect(JSON.parse(stored()!).last).toBe(6);
+  });
+
+  it('another form: a best alone is progress too', async () => {
+    const p = await openPage('#/hole/1');
+    addAll(p, '12');
+    p.button('Clear')!.click();
+    await p.click(p.holeButton(4));
+    expect(JSON.parse(stored()!)).toEqual({ version: 1, epoch: expect.any(String), last: 4, holes: { '1': { network: '', best: '12' } } });
+  });
+});
+
+describe('Manager\'s re-check (acceptance/m3.md): a tab that never hears the other tabs', () => {
+  /** Another tab writes the store, and this tab hears nothing (no event): only the read before each write can tell. */
+  function silentlyWrite(change: (v: { version: 1; epoch?: string; last: number | null; holes: Record<string, { network?: string; best?: string }> }) => void) {
+    const v = JSON.parse(stored() ?? '{"version":1,"last":null,"holes":{}}');
+    change(v);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(v));
+  }
+
+  async function staleTab() {
+    // This tab played hole 3 and hole 5, and saved.
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34');
+    await p.go('#/hole/5');
+    addAll(p, '12');
+    // The other tab, opened later, changes hole 3 and solves hole 1 at par.
+    silentlyWrite((v) => {
+      v.holes['3'] = { network: '123413' };
+      v.holes['1'] = { network: '12', best: '12' };
+    });
+    return p;
+  }
+
+  const firstChanges: [string, (p: Page) => void | Promise<void>][] = [
+    ['an add', (p) => addAll(p, '34')],
+    ['a Remove', (p) => removeButtons(p)[0].click()],
+    ['an Undo', (p) => p.button('Undo')!.click()],
+    ['a Clear', (p) => p.button('Clear')!.click()],
+    ['a change of hole', (p) => p.click(p.holeButton(2))],
+  ];
+
+  for (const [name, act] of firstChanges) {
+    it(`the stale tab's first change is ${name}: the other tab's network and best stay`, async () => {
+      const p = await staleTab();
+      await act(p);
+      const v = JSON.parse(stored()!);
+      expect(v.holes['3'].network).toBe('123413');
+      expect(v.holes['1']).toEqual({ network: '12', best: '12' });
+      // This tab shows them too.
+      expect(p.text('.totals')).toBe('1 of 7 holes, at par');
+      await p.click(p.holeButton(3));
+      expect(p.network()).toBe('1-2 3-4 1-3');
+    });
+  }
+
+  it('the nearest case: the stale tab\'s own change to its own hole is written', async () => {
+    const p = await staleTab();
+    addAll(p, '34');
+    expect(JSON.parse(stored()!).holes['5'].network).toBe('1234');
+  });
+
+  for (const [name, act] of firstChanges) {
+    it(`after a Reset in the other tab, ${name} here brings nothing back and says why`, async () => {
+      const p = await staleTab();
+      localStorage.removeItem(STORAGE_KEY);
+      await act(p);
+      expect(stored()).toBeNull();
+      expect(p.text('.totals')).toBe('No hole solved yet.');
+      expect(p.live()).toBe(RESET_ELSEWHERE);
+      const r = await openPage('#/', undefined, { keepStorage: true });
+      expect(r.text('.totals')).toBe('No hole solved yet.');
+      expect(r.network()).toBe('');
+    });
+  }
+
+  it('after a Reset in the other tab and a new game there, a change here keeps only the new game', async () => {
+    const p = await staleTab();
+    // The other tab resets, then plays hole 2: a new value with a new epoch.
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, epoch: 'after-reset', last: 2, holes: { '2': { network: '12' } } }));
+    addAll(p, '34');
+    const v = JSON.parse(stored() ?? 'null');
+    expect(v).toEqual({ version: 1, epoch: 'after-reset', last: 2, holes: { '2': { network: '12' } } });
+    expect(p.text('.totals')).toBe('No hole solved yet.');
+    expect(p.live()).toBe(RESET_ELSEWHERE);
+    await p.click(p.holeButton(2));
+    expect(p.network()).toBe('1-2');
+  });
+
+  it('a best is never made longer or removed by a stale tab: its own longer best loses to the stored shorter one', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, `12 ${FIXTURES[4]}`);
+    expect(cells(p)[2][3]).toBe('6');
+    silentlyWrite((v) => (v.holes['3'] = { network: '1234132423', best: '1234132423' }));
+    await p.click(p.holeButton(4));
+    expect(JSON.parse(stored()!).holes['3'].best).toBe('1234132423');
+    expect(cells(p)[2][3]).toBe('5');
+  });
+});
+
+describe('after a Reset in this tab', () => {
+  it('the next change here is kept and saved, under a new epoch (not taken for a Reset elsewhere)', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, FIXTURES[4]);
+    const before = JSON.parse(stored()!).epoch;
+    p.button('Reset all progress')!.click();
+    p.button('Reset')!.click();
+    addAll(p, '12');
+    expect(p.network()).toBe('1-2');
+    expect(p.live()).not.toBe(RESET_ELSEWHERE);
+    const v = JSON.parse(stored()!);
+    expect(v.holes['3']).toEqual({ network: '12' });
+    expect(v.epoch).not.toBe(before);
+  });
+});

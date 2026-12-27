@@ -22,6 +22,13 @@ export interface HoleProgress {
 export interface Progress {
   /** The hole last played (1 to 7), or null. */
   readonly last: number | null;
+  /**
+   * An opaque id given to the stored value when it is first written into an
+   * empty store (a first save, or the first save after a Reset). A tab that
+   * finds another epoch than the one it knew learns that progress was reset
+   * in another tab since (R3.1-2). It says nothing about the player.
+   */
+  readonly epoch?: string | null;
   /** One entry for each hole, hole 1 first. */
   readonly holes: readonly HoleProgress[];
 }
@@ -69,7 +76,7 @@ export function encodeProgress(p: Progress): string {
     if (h.network.length === 0 && !h.best) return;
     holes[String(i + 1)] = h.best ? { network: encodePairs(h.network), best: encodePairs(h.best) } : { network: encodePairs(h.network) };
   });
-  return JSON.stringify({ version: 1, last: p.last, holes });
+  return JSON.stringify(p.epoch ? { version: 1, epoch: p.epoch, last: p.last, holes } : { version: 1, last: p.last, holes });
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -92,8 +99,9 @@ export function decodeProgress(text: string | null): Loaded {
     return { kind: 'unreadable' };
   }
   if (!isRecord(raw) || raw.version !== 1) return { kind: 'unreadable' };
-  const { last, holes } = raw;
+  const { last, holes, epoch } = raw;
   if (last !== undefined && last !== null && typeof last !== 'number') return { kind: 'unreadable' };
+  if (epoch !== undefined && epoch !== null && typeof epoch !== 'string') return { kind: 'unreadable' };
   if (holes !== undefined && !isRecord(holes)) return { kind: 'unreadable' };
   const out: HoleProgress[] = [];
   for (const hole of HOLES) {
@@ -116,7 +124,8 @@ export function decodeProgress(text: string | null): Loaded {
     out.push({ network: net, best: kept });
   }
   const lastHole = typeof last === 'number' && Number.isInteger(last) && last >= 1 && last <= HOLES.length ? last : null;
-  return { kind: 'ok', progress: { last: lastHole, holes: out } };
+  const progress: Progress = typeof epoch === 'string' ? { last: lastHole, holes: out, epoch } : { last: lastHole, holes: out };
+  return { kind: 'ok', progress };
 }
 
 /** The part of the Web Storage API the store uses. */
@@ -139,11 +148,18 @@ export class ProgressStore {
   constructor(private readonly storage: () => StorageLike) {}
 
   load(): Loaded {
-    return this.attempt(() => decodeProgress(this.storage().getItem(STORAGE_KEY))) ?? { kind: 'empty' };
+    return decodeProgress(this.read());
   }
 
-  save(p: Progress): boolean {
-    return this.attempt(() => (this.storage().setItem(STORAGE_KEY, encodeProgress(p)), true)) ?? false;
+  /** The stored text as it is, or null when there is none or the store throws. */
+  read(): string | null {
+    return this.attempt(() => this.storage().getItem(STORAGE_KEY));
+  }
+
+  /** Writes the progress; returns the text written, or null when the store threw. */
+  save(p: Progress): string | null {
+    const text = encodeProgress(p);
+    return this.attempt(() => (this.storage().setItem(STORAGE_KEY, text), text));
   }
 
   /** "Reset": removes the stored value. */

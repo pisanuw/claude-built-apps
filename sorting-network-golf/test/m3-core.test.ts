@@ -165,6 +165,23 @@ describe('bests (AC-25)', () => {
     expect(show(g.best(3)!)).toBe('12 34 13 24 23');
   });
 
+  it('adoptBests takes another tab\'s best only when it has strictly fewer strokes (R3.1-2)', () => {
+    const g = new Game();
+    g.setHole(3);
+    play(g, `12 ${FIXTURES[4]}`);
+    const other = (best: string | null): Progress => ({ last: 3, holes: HOLES.map((h) => ({ network: [], best: h.number === 3 && best ? pairs(best) : null })) });
+    expect(g.adoptBests(other(`12 12 ${FIXTURES[4]}`))).toBe(false);
+    expect(g.best(3)?.length).toBe(6);
+    expect(g.adoptBests(other(`34 ${FIXTURES[4]}`))).toBe(false);
+    expect(show(g.best(3)!)).toBe(`12 ${FIXTURES[4]}`);
+    expect(g.adoptBests(other(null))).toBe(false);
+    expect(g.best(3)?.length).toBe(6);
+    expect(g.adoptBests(other(FIXTURES[4]))).toBe(true);
+    expect(g.best(3)?.length).toBe(5);
+    // A hole with no best here takes the other's.
+    expect(g.best(1)).toBeNull();
+  });
+
   it('removing an idle comparator from a sorted network makes a new best', () => {
     const g = new Game();
     g.setHole(3);
@@ -279,6 +296,7 @@ describe('saved progress (AC-26)', () => {
       '{"version":1,"holes":{"3":"1234"}}',
       '{"version":1,"holes":{"3":{"network":[1,2]}}}',
       '{"version":1,"holes":{"3":{"network":"12","best":5}}}',
+      '{"version":1,"epoch":7,"holes":{}}',
       ' '.repeat(MAX_STORED_LENGTH + 1),
       // A readable value one character over the cap is not parsed.
       JSON.stringify({ version: 1, last: 3, holes: {} }).padEnd(MAX_STORED_LENGTH + 1, ' '),
@@ -379,7 +397,11 @@ describe('the store (AC-26, AC-27, AC-28)', () => {
     expect(store.load()).toEqual({ kind: 'empty' });
     const g = new Game();
     play(g, '12');
-    expect(store.save(g.snapshot())).toBe(true);
+    const written = store.save({ ...g.snapshot(), epoch: 'e1' });
+    expect(written).toBe(m.get(STORAGE_KEY));
+    expect(store.read()).toBe(written);
+    expect(JSON.parse(written!).epoch).toBe('e1');
+    expect(store.load()).toMatchObject({ kind: 'ok', progress: { epoch: 'e1' } });
     expect([...m.keys()]).toEqual([STORAGE_KEY]);
     expect(store.load().kind).toBe('ok');
     expect(store.remove()).toBe(true);
@@ -393,7 +415,8 @@ describe('the store (AC-26, AC-27, AC-28)', () => {
     });
     expect(blocked.load()).toEqual({ kind: 'empty' });
     expect(blocked.failing).toBe(true);
-    expect(blocked.save(new Game().snapshot())).toBe(false);
+    expect(blocked.save(new Game().snapshot())).toBeNull();
+    expect(blocked.read()).toBeNull();
     expect(blocked.remove()).toBe(false);
 
     // Reading works, writing throws (a full store): failing from the first save.
@@ -406,7 +429,7 @@ describe('the store (AC-26, AC-27, AC-28)', () => {
     }));
     expect(full.load()).toEqual({ kind: 'empty' });
     expect(full.failing).toBe(false);
-    expect(full.save(new Game().snapshot())).toBe(false);
+    expect(full.save(new Game().snapshot())).toBeNull();
     expect(full.failing).toBe(true);
     // An access that works again clears it.
     full.load();

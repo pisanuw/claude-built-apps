@@ -204,7 +204,7 @@ describe('saved progress (AC-26)', () => {
     addAll(p, '12 34');
     await p.go('#/hole/5');
     addAll(p, '16');
-    expect(JSON.parse(stored()!)).toEqual({ version: 1, last: 5, holes: { '3': { network: '1234', best: '1234132423' }, '5': { network: '16' } } });
+    expect(JSON.parse(stored()!)).toEqual({ version: 1, epoch: expect.any(String), last: 5, holes: { '3': { network: '1234', best: '1234132423' }, '5': { network: '16' } } });
 
     const r = await openPage('#/', undefined, { keepStorage: true });
     expect(r.text('h1')).toBe('Hole 5: 6 wires');
