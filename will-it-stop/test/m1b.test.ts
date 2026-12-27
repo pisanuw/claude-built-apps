@@ -392,7 +392,7 @@ describe('AC-10 the run', () => {
         press('Next program');
       }
     };
-    const CUT = 'The run showed 40 turns. It would go on like this for ever.';
+    const CUT = 'The run stops showing at turn 40. It would go on like this for ever.';
 
     it('F4 (grows), the run left to end: says it showed 40 turns and would go on for ever', () => {
       const t = start();

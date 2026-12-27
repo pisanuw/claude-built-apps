@@ -128,7 +128,7 @@ export const firstTurnWords = (line: number, lines: number): string =>
 export const runTurnWords = (turn: number): string => `Turn ${turn.toLocaleString('en-US')}`;
 
 /** Under the jars after the run of a program that never stops: the run was cut short, the program was not. */
-export const cutShortWords = (turn: number): string => `The run showed ${turn} turns. It would go on like this for ever.`;
+export const cutShortWords = (turn: number): string => `The run stops showing at turn ${turn}. It would go on like this for ever.`;
 
 /** `Your bonus guess, "X", was right.` and its other forms (AC-8); the chips line counts the 10. */
 export function bonusResultWords(bonus: string | null, bonusCorrect: boolean | null, correct: boolean): string | null {

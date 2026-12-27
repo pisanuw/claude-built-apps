@@ -363,8 +363,11 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
 
   function draw() {
     // A bonus step whose bet was settled elsewhere (another tab, or its reload) has nothing left to ask.
-    const current = record.bets[Math.min(record.at, record.bets.length - 1)];
-    if (phase === 'bonus' && !current?.open) phase = null;
+    // So is one whose open bet is not this tab's own: a tab that wakes to another tab's open bet on a later program
+    // shows it locked (D-26), never as its own bonus step (R1b.2-1).
+    const at = Math.min(record.at, record.bets.length - 1);
+    const current = record.bets[at];
+    if (phase === 'bonus' && (!current?.open || placed.get(at) !== betKey(current))) phase = null;
     try {
       clear(main);
       main.append(el('p', { class: 'intro' }, MSG.intro));
@@ -462,6 +465,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     focusAfter = 'run';
     draw();
     const p = set[i].program;
+    let lastFrame: typeof ranTo = null;
     player = playRun(
       p,
       v,
@@ -470,9 +474,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         main.querySelector('.run-turn')!.textContent = runTurnWords(turn);
         main.querySelector('.run-line')!.textContent = ranWords(line, p.lines.length);
         main.querySelector('.jars')!.replaceWith(jars(pos, 'The jars'));
-        ranTo = { i, turn, pos };
+        lastFrame = { i, turn, pos };
       },
       () => {
+        // Only a run that ended (or was skipped to its end) leaves its jars beside the result; a run another tab's
+        // write cancelled leaves nothing (R1b.2-3).
+        ranTo = lastFrame;
         player = null;
         phase = null;
         focusAfter = 'result';
@@ -487,6 +494,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     if (phase === 'bonus' || !record.bets[i]?.open) return;
     if (adopt('write')) {
       // That tab settled it (or moved the day on) first: show where the day is, and write nothing.
+      if (record.at > i) movedOn();
       focusAfter = record.at > i ? (record.at < SET_SIZE ? 'program' : 'day') : 'result';
       draw();
       return;
@@ -496,6 +504,14 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     save();
     focusAfter = 'result';
     draw();
+  }
+
+  /** This tab now shows a later program than before (another tab moved the day on): what was for the old one goes. */
+  function movedOn() {
+    noticeOn = null;
+    stake = 10;
+    firstTurnOf = null;
+    checkOf = null;
   }
 
   function next() {
@@ -546,12 +562,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     stopRun();
     shown = null;
     justFinished = false;
-    if (record.at !== before.at) {
-      noticeOn = null;
-      stake = 10;
-      firstTurnOf = null;
-      checkOf = null;
-    }
+    if (record.at !== before.at) movedOn();
     if (document.hasFocus()) focusAfter = record.at !== before.at ? (record.at < SET_SIZE ? 'program' : 'day') : 'result';
     draw();
   };

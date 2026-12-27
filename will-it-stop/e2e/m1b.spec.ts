@@ -49,7 +49,7 @@ test('AC-8 and AC-10: the bonus step, then the run on the page clock, within 6 s
   await page.clock.runFor(5000);
   await expect(page.locator('.result h3')).toHaveText('You were right');
   await expect(page.locator('.chips-won')).toHaveText('You won 20 chips: 10 for the call and 10 for the bonus.');
-  await expect(page.locator('.run-end')).toHaveText('The run showed 40 turns. It would go on like this for ever.');
+  await expect(page.locator('.run-end')).toHaveText('The run stops showing at turn 40. It would go on like this for ever.');
   await press(page, 'Next program');
 
   // Programs 3 and 4: "Skip to the result" shows it at once.
