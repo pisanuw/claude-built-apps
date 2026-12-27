@@ -3,7 +3,7 @@
  * widths in IBM Plex Serif's font units, measured from the font file the page draws with. Edit the sources in
  * scripts/levels/world2.json and run the compiler; never this data.
  */
-import compiled from './compiled/world2.json';
+import compiled from './compiled/world2.json' with { type: 'json' };
 import type { BadnessLevel, Glue } from '../core/badness';
 import type { LevelSource } from './types';
 

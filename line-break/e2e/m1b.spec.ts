@@ -253,7 +253,8 @@ test('M1b-AC-3b: no end marker covers any other word, on every overfull first li
   let seed = 11;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
   const settings: { id: string; breaks: number[] }[] = [];
-  for (const level of LEVELS) {
+  // World 1's levels, as at milestone 1b; World 2's are swept in e2e/m2.spec.ts
+  for (const level of LEVELS.filter((l) => l.world === 1)) {
     const { words, width } = level.scoring;
     // the case: every overfull first line, up to three widths (wrapping onto 2 or 3 visual lines)
     for (let k = 1; k < words.length; k++) if (nat(words, 0, k) > width && nat(words, 0, k) <= 3 * width) settings.push({ id: level.id, breaks: [k] });

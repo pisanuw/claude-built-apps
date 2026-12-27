@@ -28,8 +28,8 @@ test('AC-1: the first screen shows the name, a sentence and "Play level 1" witho
   await expect(page.locator('input, dialog, form, [role="dialog"], iframe')).toHaveCount(0);
   await expect(page.getByText(/cookie|sign in|email/i)).toHaveCount(0);
   await expect(page.locator('.world')).toHaveCount(4);
-  await expect(page.locator('.soon')).toHaveCount(3);
-  await expect(page.locator('.level-link')).toHaveCount(8);
+  await expect(page.locator('.soon')).toHaveCount(2); // World 2 is built from milestone 2
+  await expect(page.locator('.level-link')).toHaveCount(16);
 });
 
 test('AC-3 and AC-4: text rows at least 36 px high, buttons at least 44 px, a tap anywhere in a row, a drag of an end marker', async ({ page }, info) => {
@@ -131,6 +131,24 @@ async function screens(page: Page, touch: boolean): Promise<[string, () => Promi
       await expect(page.locator('.score-bars li')).toHaveCount(10); // the histogram, milestone 1b
       await page.locator('.hist-table summary').click();
     }],
+    // Milestone 2: a World 2 level with a set line, a too-loose one and an overfull one, and its reveal with the
+    // table of "Show how it was found" open and stepped.
+    ['world 2 level', async () => {
+      await page.goto('/#/level/w2-01');
+      await tapWord(page, optimumOf('w2-01')[0] - 1, touch);
+      await tapWord(page, optimumOf('w2-01')[0], touch); // one word alone: too loose
+      await tapWord(page, optimumOf('w2-01')[2] + 1, touch); // past the edge: overfull
+    }],
+    ['world 2 reveal and table', async () => {
+      await page.goto('/#/about');
+      await page.goto('/#/level/w2-04');
+      await setOptimum(page, 'w2-04', touch);
+      await page.getByRole('button', { name: 'Set it' }).click();
+      await expect(page.locator('.reveal')).toBeVisible();
+      await page.getByRole('button', { name: 'Show how it was found' }).click();
+      await page.getByRole('button', { name: 'Step ▶' }).click();
+      await page.getByRole('button', { name: 'Step ▶' }).click();
+    }],
     ['about', async () => { await page.goto('/#/about'); }],
     ['not found', async () => { await page.goto('/#/nowhere'); }],
   ];
@@ -177,7 +195,7 @@ test('AC-31: the theme switch follows the device first, switches the whole page 
 test('AC-33: visiting every route and solving a level asks only the allowed hosts', async ({ page, baseURL }, info) => {
   const requests: string[] = [];
   page.on('request', (r) => requests.push(r.url()));
-  for (const hash of ['#/', '#/about', '#/nowhere', '#/level/w1-01']) await page.goto(`/${hash}`);
+  for (const hash of ['#/', '#/about', '#/nowhere', '#/level/w2-01', '#/level/w1-01']) await page.goto(`/${hash}`);
   await setOptimum(page, 'w1-01', isPhone(info.project.name));
   await page.getByRole('button', { name: 'Set it' }).click();
   await expect(page.locator('.reveal h2')).toHaveText('★ Optimal');
@@ -187,6 +205,7 @@ test('AC-33: visiting every route and solving a level asks only the allowed host
   const others = requests.filter((u) => !u.startsWith('data:') && new URL(u).origin !== origin && !allowedHost(u));
   expect(others).toEqual([]);
   expect(requests.some((u) => u.includes('/fonts/IBMPlexMono-Regular-Latin1.woff2'))).toBe(true);
+  expect(requests.some((u) => u.includes('/fonts/IBMPlexSerif-Regular-Latin1.woff2'))).toBe(true);
 });
 
 test('R1a.1-1 (AC-7, AC-14, AC-36): two tabs of one browser keep each other\'s progress and send each event once', async ({ context, page }, info) => {
