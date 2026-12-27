@@ -1,0 +1,27 @@
+# Deploy control file for Sorting Network Golf (Netlify, static site).
+#
+# No backend, no sign-in, no database and no environment variables: the whole
+# game runs in the visitor's browser. The deploy workflow auto-discovers this
+# file via the `*/deploy/target.yml` glob, and adds the footer, the analytics
+# tag and the sitemap at deploy time.
+# package-lock.json is force-added (the root .gitignore excludes lockfiles)
+# because `npm ci` below needs it.
+#
+# Code-only pushes do not trigger a deploy: the workflow watches this file, so
+# touch it (or run the workflow manually) to ship UI changes.
+
+provider: netlify
+projectName: sorting-network-golf
+directory: sorting-network-golf
+build: npm ci && npm run build
+publish: dist
+
+envPassthrough: []
+
+netlify:
+  # No serverless functions; the whole app is static.
+  functionsDir: ''
+  siteName: sorting-network-golf
+  # Primary domain; the runner swaps in hintwise.org and creates its Cloudflare CNAME (DNS only).
+  customDomain: sorting-network-golf.pisan.me
+  accountSlug: yusuf-pisan
