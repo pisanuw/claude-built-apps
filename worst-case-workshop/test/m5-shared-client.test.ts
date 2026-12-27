@@ -165,8 +165,13 @@ describe('R5.1-1 a change of person over the page\'s one supabase-js client', ()
     expect(JSON.parse(store.getItem(SAVED_KEY)!)).toHaveLength(2);
   }, 20_000);
 
-  it('a save pressed for A after B\'s session reached the client, but before the page heard of B, is not sent with B\'s token', async () => {
+  it('Save, Delete and "Delete all my data" pressed for A after B\'s session reached the client, but before the page heard of B, send nothing and touch no one\'s rows', async () => {
+    const seed = (who: string) => createClient(URL_, 'anon-key', { db: { schema: SCHEMA }, global: { fetch: rest.fetch() }, accessToken: async () => tokenFor(who) });
+    expect((await seed(A).from('arrangements').insert({ cards: organPipe(20) })).error).toBeNull();
+    expect((await seed(B).from('arrangements').insert({ cards: reversedCards() })).error).toBeNull();
     const store = new MemoryStore();
+    const browserSave = [2, 1, ...sortedCards().slice(2)];
+    store.setItem(SAVED_KEY, JSON.stringify([{ cards: browserSave, saved_at: '2026-12-21T10:00:00.000Z' }]));
     // The page hears of each person only when the test lets it, as when another tab signs in first.
     let deliver: ((p: Person | null) => void) | null = null;
     const pending: (Person | null)[] = [];
@@ -181,27 +186,37 @@ describe('R5.1-1 a change of person over the page\'s one supabase-js client', ()
         }),
     }));
     await signIn(A);
-    await until(() => main().querySelector('.saved-empty') !== null);
+    await until(() => rowCards().length === 1);
     await until(() => s.sent.includes('POST /rest/v1/rpc/touch_visit as A'));
     gated = true;
     await signOut();
     await signIn(B);
-    // The page still shows A; Save is pressed for A.
+    const writes = () => s.sent.filter((x) => /^(POST|DELETE) \/rest\/v1\/(arrangements|visits)/.test(x));
+    // The page still shows A. Save is pressed for A.
     button('Sorted')!.click();
     button('Save')!.click();
     await until(() => status() !== '', 4000);
     expect(status()).toBe('That did not save. Try again.');
-    expect(s.sent.filter((x) => x.startsWith('POST /rest/v1/arrangements'))).toEqual([]);
-    expect(await rowsOf(B)).toEqual([]);
-    expect(await rowsOf(A)).toEqual([]);
+    // Delete on A's row.
+    [...main().querySelectorAll<HTMLButtonElement>('.saved-row button')].find((b) => b.textContent === 'Delete')!.click();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(status()).toBe('That did not save. Try again.');
+    expect(rowCards()).toEqual([organPipe(20)]);
+    // "Delete all my data".
+    button('Delete all my data')!.click();
+    await until(() => status() === 'Could not delete your saved data. Nothing in this browser was removed. Try again.', 4000);
+    expect(writes()).toEqual([]);
+    expect(await rowsOf(A)).toEqual([organPipe(20)]);
+    expect(await rowsOf(B)).toEqual([reversedCards()]);
+    expect(JSON.parse(store.getItem(SAVED_KEY)!)).toHaveLength(1);
     // Then the page hears of B, and B's own save is B's.
     gated = false;
     for (const p of pending) deliver!(p);
     await until(() => s.sent.includes('POST /rest/v1/rpc/touch_visit as B'));
-    await until(() => main().querySelector('.saved-empty') !== null);
+    await until(() => rowCards().length === 1 && rowCards()[0].join() === reversedCards().join());
     button('Save')!.click();
     await until(() => status() === 'Saved.');
-    expect(await rowsOf(B)).toEqual([sortedCards()]);
-    expect(await rowsOf(A)).toEqual([]);
+    expect(await rowsOf(B)).toEqual([reversedCards(), sortedCards()]);
+    expect(await rowsOf(A)).toEqual([organPipe(20)]);
   }, 20_000);
 });
