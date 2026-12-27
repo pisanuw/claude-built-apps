@@ -223,6 +223,43 @@ describe('AC-5 the TypeScript engine against engine.py (test/fixtures/engine.jso
     expect(total).toBeGreaterThan(5000);
   });
 
+  it('apply() of every listed token gives the listed result key (twists and pushes are made alone, R1.1-3)', () => {
+    for (const p of fixture.positions) {
+      const d: Diagram = { theta: p.theta, outer: p.outer };
+      for (const [token, k] of p.moves) {
+        const r = apply(d, token);
+        expect(r.ok, `${p.name} ${token}`).toBe(true);
+        if (r.ok) expect(keyHex(r.diagram), `${p.name} ${token}`).toBe(k);
+      }
+    }
+  });
+
+  it('apply() refuses twist and push tokens that no list holds', () => {
+    const listed = new Set(moves(START).map((m) => m.token));
+    const tries = ['t02.0', 't1c.0', 'tzz.0', 'k1.0.0', 'k0.0.0', 'kzz.1.0', 'k0.zz.0', 'k01.4.0', 'k0.4.2', 'k0.4.3'];
+    for (const t of tries) {
+      expect(listed.has(t), t).toBe(false);
+      const r = apply(START, t);
+      expect(r.ok, t).toBe(false);
+      expect(!r.ok && r.error.code, t).toBe('illegal');
+    }
+    // and every token a position lists is legal, every other well-formed one in a sample is not
+    for (const p of fixture.positions.slice(0, 20)) {
+      const d: Diagram = { theta: p.theta, outer: p.outer };
+      const ok = new Set(p.moves.map((m) => m[0]));
+      for (let x = 0; x < d.theta.length; x++) {
+        for (const v of [0, 1, 2, 3]) {
+          const t = `t${x.toString(36)}.${v}`;
+          if (size(d) < 14) expect(apply(d, t).ok, `${p.name} ${t}`).toBe(ok.has(t));
+          for (let y = 0; y < d.theta.length; y += 3) {
+            const k = `k${x.toString(36)}.${y.toString(36)}.${v}`;
+            if (size(d) < 13) expect(apply(d, k).ok, `${p.name} ${k}`).toBe(ok.has(k));
+          }
+        }
+      }
+    }
+  });
+
   it('after p2 on the example line the outer region has 1 corner and u2 is not legal', () => {
     const ex = run(fixture.example);
     const last = ex[ex.length - 1];

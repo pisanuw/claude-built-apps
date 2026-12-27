@@ -351,11 +351,33 @@ export type Applied = { ok: true; move: Move; diagram: Diagram } | { ok: false; 
 export function apply(d: Diagram, text: string, cap: number = CAP): Applied {
   if (typeof text !== 'string' || !TOKEN.test(text)) return { ok: false, error: new MoveError('malformed', String(text)) };
   const kind = text[0];
-  const candidates = kind === 't' || kind === 'k' ? increases(d, Math.max(cap, size(d) + 2)) : litMoves(d);
-  const move = candidates.find((m) => m.token === text);
+  const move = kind === 't' ? twistMove(d, text) : kind === 'k' ? pushMove(d, text) : litMoves(d).find((m) => m.token === text);
   if (!move) return { ok: false, error: new MoveError('illegal', text) };
   if (size(move.result) > cap) return { ok: false, error: new MoveError('too-many', text) };
   return { ok: true, move, diagram: move.result };
+}
+
+/** The twist a `t` token names, made alone (as increases() would list it), or null. */
+function twistMove(d: Diagram, text: string): Move | null {
+  const [a, v] = text.slice(1).split('.');
+  const x = parseInt(a, 36);
+  const { theta } = d;
+  if (!theta.length || x >= theta.length || !(x < theta[x]) || base36(x) !== a) return null;
+  const variant = Number(v);
+  return { kind: 'R1+', where: x, variant, token: text, result: kinks(d, x)[variant] };
+}
+
+/** The push a `k` token names, made alone (as increases() would list it), or null. */
+function pushMove(d: Diagram, text: string): Move | null {
+  const [a, b, v] = text.slice(1).split('.');
+  const [x, y] = [parseInt(a, 36), parseInt(b, 36)];
+  const { theta } = d;
+  if (!theta.length || x >= theta.length || y >= theta.length || base36(x) !== a || base36(y) !== b) return null;
+  const f = faces(theta).find((g) => g.includes(x)) as number[];
+  // x comes before y going round their region from its smallest dart
+  if (!(f.indexOf(y) > f.indexOf(x))) return null;
+  const found = pokes(d, x, y).find(([variant]) => variant === Number(v));
+  return found ? { kind: 'R2+', where: [x, y], variant: found[0], token: text, result: found[1] } : null;
 }
 
 // ------------------------------------------------------------------------------------------------- canonical key

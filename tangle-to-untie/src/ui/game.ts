@@ -10,12 +10,45 @@ export const MAX_MOVES = 600;
 /** The replay text's version (section 5.3). */
 export const VERSION = '1';
 
-export interface Position {
-  drawn: Drawn;
-  /** The move that led here (null at the start). */
-  move: Move | null;
-  /** The next stable id to give a new crossing. */
-  nextId: number;
+/**
+ * A position of the line. Its drawing is made the first time it is asked for, after the positions before it (each
+ * turns to follow the one before), so reading a long replay link does the engine's work only (R1.1-3).
+ */
+export class Position {
+  private laid: Drawn | null = null;
+
+  constructor(
+    readonly diagram: Diagram,
+    /** Stable crossing ids (section 5.1): survivors keep theirs. */
+    readonly ids: readonly number[],
+    /** The move that led here (null at the start). */
+    readonly move: Move | null,
+    /** The next stable id to give a new crossing. */
+    readonly nextId: number,
+    readonly before: Position | null,
+  ) {}
+
+  /** True once the drawing has been made. */
+  get isDrawn(): boolean {
+    return this.laid !== null;
+  }
+
+  get drawn(): Drawn {
+    if (!this.laid) {
+      const todo: Position[] = [this];
+      let p: Position | null = this.before;
+      while (p && !p.laid) {
+        todo.push(p);
+        p = p.before;
+      }
+      let previous = p ? p.laid : null;
+      for (let i = todo.length - 1; i >= 0; i--) {
+        todo[i].laid = place(todo[i].diagram, todo[i].ids, previous);
+        previous = todo[i].laid;
+      }
+    }
+    return this.laid as Drawn;
+  }
 }
 
 export const TWIST_OPENED = 'A new move lit up.';
@@ -25,21 +58,20 @@ export const TWIST_TIP =
 
 export function startPosition(d: Diagram = START): Position {
   const ids = Array.from({ length: size(d) }, (_, i) => i);
-  return { drawn: place(d, ids, null), move: null, nextId: ids.length };
+  return new Position(d, ids, null, ids.length, null);
 }
 
 /** The position after a move, its ids carried over: survivors keep theirs, new crossings get the next ones. */
 export function follow(from: Position, move: Move): Position {
-  const before = from.drawn.diagram;
-  const gone = removedCrossings(before, move);
-  let ids = from.drawn.ids.filter((_, c) => !gone.has(c));
+  const gone = removedCrossings(from.diagram, move);
+  let ids = from.ids.filter((_, c) => !gone.has(c));
   let nextId = from.nextId;
   const added = size(move.result) - ids.length;
   if (added > 0) {
     ids = [...ids];
     for (let i = 0; i < added; i++) ids.push(nextId++);
   }
-  return { drawn: place(move.result, ids, from.drawn), move, nextId };
+  return new Position(move.result, ids, move, nextId, from);
 }
 
 /** True when a twist lit a move other than untwisting its own new loop (AC-14). */
@@ -65,7 +97,7 @@ export class Game {
     return this.line[this.line.length - 1];
   }
   get diagram(): Diagram {
-    return this.current.drawn.diagram;
+    return this.current.diagram;
   }
   get moves(): number {
     return this.line.length - 1;
@@ -74,7 +106,7 @@ export class Game {
     return this.line.slice(1).map((p) => (p.move as Move).token);
   }
   get counts(): number[] {
-    return this.line.map((p) => size(p.drawn.diagram));
+    return this.line.map((p) => size(p.diagram));
   }
   get peak(): number {
     return Math.max(...this.counts);

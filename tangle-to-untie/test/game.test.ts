@@ -1,6 +1,6 @@
 /** The line of play: stable ids, the twist message, the replay text (AC-14, AC-19 to AC-21). */
 import { describe, expect, it } from 'vitest';
-import { apply, increases, size, START, WARM_UP, WAY } from '../src/engine/engine';
+import { apply, increases, litMoves, size, START, WARM_UP, WAY } from '../src/engine/engine';
 import { follow, Game, MAX_MOVES, readReplay, replayText, shareLink, startPosition, twistOpened } from '../src/ui/game';
 
 describe('stable crossing ids (section 5.1)', () => {
@@ -89,5 +89,46 @@ describe('replay text', () => {
     expect(readReplay('#w')).toBeNull();
     expect(readReplay('#r=1:tr%2E2')).not.toBe('damaged');
     expect(readReplay('#r=x:tr.2')).toBe('damaged');
+  });
+});
+
+describe('a long replay link does the engine work only (R1.1-3)', () => {
+  /** A legal line of `n` moves that climbs to 14 and stays between 12 and 14 with pushes and removals. */
+  function longLine(n: number): string[] {
+    const g = new Game();
+    let i = 0;
+    while (g.moves < n) {
+      const d = g.diagram;
+      const lit = litMoves(d);
+      const adds = increases(d, 14);
+      const pool = size(d) >= 13 && lit.length ? lit : adds.length ? adds : lit;
+      const m = pool[(i++ * 7919) % pool.length];
+      expect(g.play(m.token).ok).toBe(true);
+      if (g.solved) g.undo();
+    }
+    return g.tokens;
+  }
+
+  it('reading 600 moves lays out no position; showing step k lays out 0 to k only', () => {
+    const tokens = longLine(600);
+    expect(Math.max(...(readReplay(`#r=1:${tokens.join('-')}`) as Game).counts)).toBeGreaterThanOrEqual(13);
+    const g = readReplay(`#r=1:${tokens.join('-')}`) as Game;
+    expect(g.moves).toBe(600);
+    expect(g.line.filter((p) => p.isDrawn)).toHaveLength(0);
+    void g.line[3].drawn;
+    expect(g.line.map((p) => p.isDrawn).slice(0, 6)).toEqual([true, true, true, true, false, false]);
+    expect(g.line.filter((p) => p.isDrawn)).toHaveLength(4);
+  });
+
+  it('a lazily laid out position is drawn as it would have been step by step', () => {
+    const tokens = WAY.split('-');
+    const lazy = readReplay(`#r=1:${WAY}`) as Game;
+    const eager = new Game();
+    for (const t of tokens) {
+      eager.play(t);
+      void eager.current.drawn;
+    }
+    expect(lazy.line[17].drawn.frame).toEqual(eager.line[17].drawn.frame);
+    expect(lazy.line[9].drawn.layout?.points).toEqual(eager.line[9].drawn.layout?.points);
   });
 });

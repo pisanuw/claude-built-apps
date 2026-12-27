@@ -491,6 +491,14 @@ describe('AC-20 a replay link', () => {
     expect($('.sheet').hidden).toBe(true);
   });
 
+  it('opening a link lays out only the step shown (R1.1-3)', () => {
+    start(`#r=1:${WAY}`);
+    expect(app.game.line.map((p) => p.isDrawn)).toEqual([true, ...Array(18).fill(false)]);
+    button('Next').click();
+    button('Next').click();
+    expect(app.game.line.filter((p) => p.isDrawn)).toHaveLength(3);
+  });
+
   it('Play steps on by itself until the end, and Pause stops it', () => {
     vi.useFakeTimers();
     start(`#r=1:tr.2-sq-sk`);
