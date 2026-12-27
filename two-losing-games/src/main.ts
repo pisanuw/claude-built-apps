@@ -48,7 +48,8 @@ if (comingBack && last && parseRoute(window.location.hash).kind === 'home') {
   const state = history.state && typeof history.state === 'object' ? (history.state as Record<string, unknown>) : {};
   history.replaceState({ ...state, ran: strategyForm(last.pattern) }, '', `${window.location.pathname}${window.location.search}${patternHash(last.pattern, last.seed)}`);
 }
-void app.route(window.location.hash);
+// The first route runs an address's pattern before the first paint, so nothing drawn moves (R6.1-1).
+void app.route(window.location.hash, { first: true });
 window.addEventListener('hashchange', () => void app.route(window.location.hash));
 
 if (withSignIn) {

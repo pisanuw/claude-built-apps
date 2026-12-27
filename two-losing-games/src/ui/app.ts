@@ -109,7 +109,7 @@ export interface App {
   run(pattern: string, seed?: number): Promise<void>;
   results: ReadonlyMap<string, Result>;
   /** Shows the screen of the address's hash (the page calls it on load and on every hash change). */
-  route(hash: string): Promise<void>;
+  route(hash: string, opts?: { first?: boolean }): Promise<void>;
   /** The run shown, for the sign-in that leaves the page (AC-32). */
   shown(): LastRun | null;
   /** Sign-in has loaded: the page follows the person from now on. */
@@ -426,11 +426,14 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
    * (D-31): a fresh link counts as trying the pattern (D-23), but an entry the page ran before, and which may have
    * been removed since, never puts it back.
    */
-  const run = async (pattern: string, seed: number = DEFAULT_SEED, fromAddress = false) => {
+  const run = async (pattern: string, seed: number = DEFAULT_SEED, fromAddress = false, beforePaint = false) => {
     const mine = ++token;
     result.replaceChildren(el('p', { class: 'running' }, 'Running...'));
     linkMessage.replaceChildren();
-    await yieldToPaint();
+    // The page's first run, from the address it was opened at, is computed before the first paint: a "Running..." line
+    // painted first would be pushed down by the result and the chart, moving the pattern box and the goals off the
+    // screen on a slow phone (R6.1-1, AC-47). Every later run paints "Running..." first.
+    if (!beforePaint) await yieldToPaint();
     if (mine !== token) return;
     const r = compute(pattern, seed);
     // Counted with the pattern's length and verdict only, never the pattern or the seed (AC-39).
@@ -497,7 +500,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     // so the pattern is not lost (R4.F1-2); the mark goes once sign-in has answered.
     const { held: _held, ...rest } = historyState();
     void _held;
-    history.replaceState({ ...rest, ran: form, ...(unknown && !ranHere ? { held: PAGE_ID } : {}) }, '', patternHash(pattern, seed));
+    history.replaceState({ ...rest, ran: form, ...(unknown && !ranHere ? { held: PAGE_ID } : {}), ...answeredState() }, '', patternHash(pattern, seed));
     // A block taller than the screen (the numbers open, a long pattern) is lined up by its top, so the verdict stays in
     // view; otherwise `nearest`, which moves nothing when the block already fits (R1.1-2, D-7).
     const tall = outcome.getBoundingClientRect().height > window.innerHeight;
@@ -520,13 +523,33 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   };
 
   const historyState = (): Record<string, unknown> => (history.state && typeof history.state === 'object' ? (history.state as Record<string, unknown>) : {});
+  /**
+   * The page loads of this tab that heard sign-in's answer (R6.1-5), learned from the entries this load shows and carried
+   * in each of them (`answered` in the history state, at most 20 ids), so a reload knows them without any storage key.
+   */
+  const answeredLoads = new Set<string>();
+  const learnAnswered = () => {
+    const a = historyState().answered;
+    if (Array.isArray(a)) for (const id of a) if (typeof id === 'string') answeredLoads.add(id);
+  };
+  const answeredState = (): { answered?: string[] } => (answeredLoads.size > 0 ? { answered: [...answeredLoads].slice(-20) } : {});
+  const stampAnswered = () => {
+    if (answeredLoads.size === 0) return;
+    const now = historyState().answered;
+    const want = answeredState().answered!;
+    if (Array.isArray(now) && now.length === want.length && want.every((id, i) => now[i] === id)) return;
+    history.replaceState({ ...historyState(), ...answeredState() }, '', window.location.href);
+  };
+  learnAnswered();
   /** The strategy this history entry ran, unless that run was only held for sign-in's answer (R4.F1-2). */
   const ranInThisEntry = (): unknown => {
     const { held, ran } = historyState();
     // A held mark counts as a fresh link only while this page's sign-in has not answered: a reload of the entry before
     // the answer keeps the pattern (R4.F1-2), and once this page knows who is there, a mark left on any entry, by this
     // page or an earlier load, never puts a removed pattern back nor adds one for the next person (R5.1-7, R5.F1-1).
-    if (held !== undefined && signInPending()) return undefined;
+    // A mark written by a load that heard sign-in's answer is never a fresh link, even while this load's sign-in is
+    // still pending: Back on a reloaded page must not save a removed pattern for the next person (R6.1-5).
+    if (held !== undefined && signInPending() && !answeredLoads.has(String(held))) return undefined;
     return ran;
   };
 
@@ -719,6 +742,10 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     const early = known ? [] : beforeSignIn;
     beforeSignIn = [];
     known = true;
+    // This load has heard sign-in's answer: its held marks are no fresh links from now on, in this load or a later one
+    // of this tab (R6.1-5). The entry shown carries the list, and so does every entry this load shows from now on.
+    answeredLoads.add(PAGE_ID);
+    stampAnswered();
     deviceHidden = false;
     generation++;
     person = p ? { id: p.id, email: p.email } : null;
@@ -781,8 +808,12 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       update();
       renote();
     }
-    if (!dataScreen.root.hidden) dataScreen.show();
-    if (!adminScreen.root.hidden) adminScreen.show();
+    // A shown screen is drawn for the person now; a hidden one is emptied, so neither the last person's "Signed in as"
+    // nor the admin's list of people stays in the page (R6.1-4). It is drawn again when it is opened.
+    for (const screen of [dataScreen, adminScreen]) {
+      if (screen.root.hidden) screen.clear();
+      else screen.show();
+    }
   };
 
   /**
@@ -965,8 +996,10 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     };
   }
 
-  const route = async (hash: string) => {
+  const route = async (hash: string, opts: { first?: boolean } = {}) => {
     const r = parseRoute(hash);
+    learnAnswered();
+    stampAnswered();
     // The bad-link message belongs to a bad address only (R2.1-3).
     if (r.kind !== 'bad-link') linkMessage.replaceChildren();
     // One screen at a time: About, My data, the admin's list, or the game.
@@ -991,7 +1024,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     if (r.kind === 'pattern') {
       input.value = r.pattern;
       setMessage('');
-      await run(r.pattern, r.seed, true);
+      await run(r.pattern, r.seed, true, opts.first === true);
     }
   };
 

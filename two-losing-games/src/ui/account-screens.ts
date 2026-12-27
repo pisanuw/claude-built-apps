@@ -57,6 +57,8 @@ export interface Screen {
   heading: HTMLElement;
   /** Draws the screen for the person now, and reads what it needs. */
   show(): void;
+  /** Empties the screen and drops any answer on its way, so nothing of the last person stays in the page (R6.1-4). */
+  clear(): void;
 }
 
 export interface DataScreenOptions {
@@ -242,7 +244,15 @@ export function createDataScreen(o: DataScreenOptions): Screen {
     else signedOut();
   };
 
-  return { root, heading, show: draw };
+  return {
+    root,
+    heading,
+    show: draw,
+    clear: () => {
+      drawn++;
+      body.replaceChildren();
+    },
+  };
 }
 
 export interface AdminScreenOptions {
@@ -318,5 +328,15 @@ export function createAdminScreen(o: AdminScreenOptions): Screen {
     }, failed);
   };
 
-  return { root, heading, show: draw };
+  return {
+    root,
+    heading,
+    show: draw,
+    clear: () => {
+      drawn++;
+      // The status line and the table's box stay (the line is a live region); only what they hold goes.
+      line.replaceChildren();
+      box.replaceChildren();
+    },
+  };
 }

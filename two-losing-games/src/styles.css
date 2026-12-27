@@ -735,13 +735,19 @@ main button.tried-remove {
   margin-top: 1.5rem;
 }
 /* The platform's "Delete my account" control on My data: its summary, box and button at 44 px at least (AC-45). */
-.data .hw-account-delete summary {
-  display: flex;
-  align-items: center;
+/* The platform's "Delete my account" control, on My data and in the person's menu, and the sign-in panel's own boxes
+   and text buttons: 44 px at least at every width (AC-45, R6.1-2). Only the template's sign-in buttons
+   (.hw-signin-button) keep its 40 px below 640 px. The summary stays a list item, so it keeps its disclosure triangle
+   (R6.1-6), and reaches 44 px by its line height. */
+.hw-account-delete summary {
+  display: list-item;
   min-height: 44px;
+  line-height: 44px;
 }
-.data .hw-account-delete input,
-.data .hw-account-delete button {
+.hw-account-delete input,
+.hw-account-delete button,
+.hw-signin-panel input,
+.hw-signin-panel .hw-signin-text {
   box-sizing: border-box;
   min-height: 44px;
   min-width: 44px;
