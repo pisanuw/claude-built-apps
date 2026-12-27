@@ -45,7 +45,7 @@ export function mountAdmin(main: HTMLElement, access: AdminAccess): AdminView {
           el(
             'tr',
             {},
-            el('td', {}, u.email),
+            el('td', { class: 'email' }, u.email),
             el('td', {}, u.display_name ?? ''),
             el('td', {}, u.first_seen ? dateTimeText(u.first_seen) : ''),
             el('td', {}, u.last_seen ? dateTimeText(u.last_seen) : ''),
@@ -65,6 +65,8 @@ export function mountAdmin(main: HTMLElement, access: AdminAccess): AdminView {
         if (!live) return;
         status.textContent = users.length ? '' : ADMIN.empty;
         box.replaceChildren(...(users.length ? [table(users)] : []));
+        // The table may be wider than a phone: its box scrolls, and is a named region the keyboard can reach.
+        if (users.length) Object.entries({ role: 'region', 'aria-label': ADMIN.tableName, tabindex: '0' }).forEach(([k, v]) => box.setAttribute(k, v));
       },
       () => {
         if (!live) return;

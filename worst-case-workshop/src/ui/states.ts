@@ -249,9 +249,9 @@ export const copiedText = (added: number, leftOut: number): string =>
 
 /** A date on the page: "27 December 2026". */
 export const dateText = (iso: string): string => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(iso));
-/** A time on the admin page: "27 December 2026, 10:05". */
+/** A time on the admin page: "27 Dec 2026, 10:05". */
 export const dateTimeText = (iso: string): string =>
-  new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+  new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
 
 /** Said when "Load" puts a saved arrangement on the cards. */
 export const LOADED_SAVED = 'Saved arrangement loaded.';

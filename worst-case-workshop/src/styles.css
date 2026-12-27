@@ -601,6 +601,103 @@ main input[type='range'] {
 .hw-signin-text { color: var(--signin-link); }
 .hw-signin-text:focus-visible, .hw-signin-button:focus-visible { outline-color: var(--signin-link); }
 
+/* ---- Milestone 5: "Saved arrangements" and the admin page ------------------------------------------------------- */
+
+.saved {
+  margin-top: 1.5rem;
+}
+.saved h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.15rem;
+}
+.saved h2:focus {
+  outline: none;
+}
+.saved-where {
+  margin: 0;
+  color: var(--muted);
+}
+.saved-status:empty {
+  display: none;
+}
+.saved-rows {
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+.saved-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--card-border);
+}
+.saved-text {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+.saved-cards {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.saved-date {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.saved-buttons {
+  display: inline-flex;
+  gap: 0.5rem;
+}
+.saved-copy-box,
+.saved-account {
+  margin: 0.5rem 0;
+}
+.saved-copy-box[hidden],
+.saved-account[hidden] {
+  display: none;
+}
+main button[aria-disabled='true'] {
+  cursor: progress;
+  opacity: 0.75;
+}
+.admin-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.5rem;
+}
+.admin-link[hidden] {
+  display: none;
+}
+/* A list wider than a phone scrolls inside its own box, which the keyboard can reach and scroll. */
+.admin-list {
+  overflow-x: auto;
+}
+.admin-table {
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.admin-table th,
+.admin-table td {
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--card-border);
+  text-align: left;
+  vertical-align: top;
+}
+.admin-table th {
+  white-space: nowrap;
+}
+.admin-table .email {
+  overflow-wrap: anywhere;
+  min-width: 10rem;
+}
+.admin-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---- About -------------------------------------------------------------------------------------------------- */
 
 .stored-row h4 {

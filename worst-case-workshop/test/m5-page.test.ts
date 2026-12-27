@@ -688,6 +688,9 @@ describe('AC-34 the admin page', () => {
       ['00bb@example.com', '', '', '', '1', '118'],
     ]);
     expect(main().querySelector('img, b')).toBeNull();
+    // Wider than a phone, the table scrolls in a named region the keyboard reaches.
+    const region = main().querySelector('.admin-list')!;
+    expect([region.getAttribute('role'), region.getAttribute('aria-label'), region.getAttribute('tabindex')]).toEqual(['region', 'People who signed in, newest first', '0']);
   });
 
   it('an admin\'s late "yes" after a change of person shows no link and no list', async () => {

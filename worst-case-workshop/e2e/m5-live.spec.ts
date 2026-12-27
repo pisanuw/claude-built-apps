@@ -89,6 +89,28 @@ test("AC-10 Google's light values on the light page and its dark values on the d
   }
 });
 
+for (const size of [
+  { width: 375, height: 667 },
+  { width: 1280, height: 800 },
+]) {
+  test(`AC-1 still holds with the sign-in in the bar, at ${size.width} x ${size.height}: the sentence, the count and the 20 cards in the first viewport`, async ({ page }) => {
+    await serveAuth(page, rest);
+    await page.setViewportSize(size);
+    await page.goto('/');
+    await expect(signin(page).getByRole('button', { name: 'Email code', exact: true })).toBeVisible();
+    const inside = async (sel: string) => {
+      const box = (await page.locator(sel).boundingBox())!;
+      expect(box.y + box.height, sel).toBeLessThanOrEqual(size.height);
+      expect(box.x + box.width, sel).toBeLessThanOrEqual(size.width);
+    };
+    await inside('.lede');
+    await inside('#count');
+    await inside('.card[data-place="19"]');
+    const bar = (await page.locator('header.top-bar').boundingBox())!;
+    test.info().annotations.push({ type: 'measure', description: `${size.width}: the top bar is ${Math.round(bar.height)} px high; the last card ends at ${Math.round(((await page.locator('.card[data-place="19"]').boundingBox())!).y + 0)}` });
+  });
+}
+
 test.describe('below 640 px', () => {
   test.use({ viewport: { width: 375, height: 667 } });
   test('AC-10 each is a round icon button with its full accessible name; nothing scrolls sideways', async ({ page }) => {
