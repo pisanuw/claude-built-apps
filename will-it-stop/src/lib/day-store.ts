@@ -183,16 +183,26 @@ export function readPast(store: KV): PastRecord {
   return out;
 }
 
-/** Adds the settled bets of `r` to the past results under its day (a bet already there for that program stays). */
+/**
+ * Adds the settled bets of `r` to the past results under its day. A bet already there for that program stays, unless
+ * this is the same bet (same time and side) settled later by its own tab: a day change kept it as "Just run it", and
+ * the tab still on that day then chose a bonus (R3.2-3).
+ */
 export function keepPast(store: KV, r: DayRecord): void {
   const settled = r.bets.filter((b) => !b.open);
   if (settled.length === 0) return;
   const past = readPast(store);
-  const day = past.days.find((d) => d.day === r.day);
-  const add = settled.filter((b) => !day?.bets.some((k) => k.id === b.id));
-  if (add.length === 0) return;
-  if (day) day.bets.push(...add);
-  else past.days.push({ day: r.day, bets: add });
+  let day = past.days.find((d) => d.day === r.day);
+  if (!day) past.days.push((day = { day: r.day, bets: [] }));
+  let changed = false;
+  for (const b of settled) {
+    const i = day.bets.findIndex((k) => k.id === b.id);
+    if (i < 0) day.bets.push(b);
+    else if (day.bets[i].at === b.at && day.bets[i].side === b.side && JSON.stringify(day.bets[i]) !== JSON.stringify(b)) day.bets[i] = b;
+    else continue;
+    changed = true;
+  }
+  if (!changed) return;
   past.days.sort((a, b) => a.day - b.day);
   store.set(PAST_KEY, JSON.stringify(past));
 }

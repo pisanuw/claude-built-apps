@@ -195,13 +195,24 @@ describe('AC-30 "More programs"', () => {
     app.stop();
   });
 
-  it('another tab\'s bet redraws a More page that shows it', () => {
+  it('another tab\'s bet on the program shown: its result here, with the notice, until "Next program" (acceptance/m3.md, observation 2)', () => {
     const { app, store } = start({}, '#/more');
     store.set(MORE_KEY, JSON.stringify({ v: 1, owner: 'guest', played: [{ id: 72, side: 'stops', correct: true, at: 'x' }] }));
     window.dispatchEvent(new StorageEvent('storage', { key: MORE_KEY }));
-    expect(text('.card li')).toBe(firstLine(129));
+    expect(text('.card li')).toBe(firstLine(72));
+    expect(text('.more .notice')).toBe('This program was already bet in another tab of this page.');
+    expect(text('.result-heading')).toBe('You were right');
     expect(text('.streak')).toBe('Right calls in a row: 1');
     window.dispatchEvent(new StorageEvent('storage', { key: 'other' }));
+    press('Next program');
+    expect(text('.card li')).toBe(firstLine(129));
+    expect($('.more .notice')).toBeNull();
+    // Nearest case: another tab's bet on a program this tab does not show changes nothing here.
+    store.set(MORE_KEY, JSON.stringify({ v: 1, owner: 'guest', played: [{ id: 72, side: 'stops', correct: true, at: 'x' }, { id: 300, side: 'stops', correct: false, at: 'y' }] }));
+    window.dispatchEvent(new StorageEvent('storage', { key: MORE_KEY }));
+    expect(text('.card li')).toBe(firstLine(129));
+    expect($('.more .notice')).toBeNull();
+    expect(text('.streak')).toBe('Right calls in a row: 0');
     app.stop();
   });
 
@@ -339,6 +350,9 @@ describe('AC-31 "Send this program to a friend" and #/p/<id>', () => {
     go('#/more');
     store.set(MORE_KEY, JSON.stringify({ v: 1, owner: 'guest', played: [...storedMore(store).played, ...moreOrder(bank, 1).slice(0, 3).map((p) => ({ id: p.id, side: 'stops', correct: true, at: '' }))] }));
     window.dispatchEvent(new StorageEvent('storage', { key: MORE_KEY }));
+    // The program shown was among them: its result stays, with the notice; then the next unplayed one.
+    expect(text('.card li')).toBe(firstLine(moreOrder(bank, 1)[0].id));
+    press('Next program');
     expect(text('.card li')).toBe(firstLine(moreOrder(bank, 1)[3].id));
     app.stop();
   });

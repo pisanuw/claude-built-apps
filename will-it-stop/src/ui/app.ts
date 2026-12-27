@@ -18,7 +18,7 @@ import { JARS } from '../core/program';
 import { holdsBig, startOf, step, type Position } from '../core/interpret';
 import { judge, neverStops, type Verdict } from '../core/referee';
 import { CARD_NOTE, WORDS_TITLE, WORD_RULES, lineWords, otherwiseWords, programSentences } from '../core/render';
-import { browserStore, dailyBets, DAY_KEY, freshDay, readDay, settleOpen, writeDay, type Bet, type DayRecord, type KV, type Side } from '../lib/day-store';
+import { browserStore, dailyBets, DAY_KEY, freshDay, readDay, settleOpen, storedDay, writeDay, type Bet, type DayRecord, type KV, type Side } from '../lib/day-store';
 import { memoryCrowd, readCounted, readSaid, SAID_KEY, writeCounted, writeSaid, type Crowd } from '../lib/crowd';
 import { MORE_KEY, readMore, streakOf, writeMore, type MoreBet, type MoreRecord } from '../lib/more-store';
 import { checkPanel, lastCheckTurn } from './check';
@@ -147,7 +147,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       if (claim(p.id)) void ask(p.id, side, true);
       else {
         const said = readSaid(store).get(p.id);
-        if (said && 'pending' in said && now() - said.at < CROWD_MS) waitForAnswer(p.id, side, said.at);
+        // A call out for less than 5 s: never one stamped ahead of this clock (a clock that was ahead, R3.2-1).
+        const age = said ? now() - said.at : -1;
+        if (said && 'pending' in said && age >= 0 && age < CROWD_MS) waitForAnswer(p.id, side, said.at);
         else void ask(p.id, side, false);
       }
     }
@@ -164,7 +166,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const cancel = crowdTimer(() => {
       waiting.delete(id);
       void ask(id, side, false);
-    }, CROWD_MS - (now() - at));
+    }, Math.min(CROWD_MS, CROWD_MS - (now() - at)));
     waiting.set(id, { side, cancel });
   }
 
@@ -173,10 +175,11 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const all = readSaid(store);
     for (const [id, w] of [...waiting]) {
       const said = all.get(id);
-      if (said && 'pending' in said) continue;
+      // Still out, or its entry lost to two tabs rewriting the list at once: wait on, the timer ends it (R3.2-4 (b)).
+      if (!said || 'pending' in said) continue;
       w.cancel();
       waiting.delete(id);
-      if (said && 'stops' in said) show(id, crowdWords(said.stops, said.forever));
+      if ('stops' in said) show(id, crowdWords(said.stops, said.forever));
       else void ask(id, w.side, false);
     }
   };
@@ -235,6 +238,11 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         writeDay(store, record, now());
       }
     } else {
+      // An earlier day's bet left open goes to the past results as "Just run it" with this write (writeDay): it is
+      // settled now, so it is counted now, the mark first, as a reload on its own day would count it (R3.2-2).
+      const before = storedDay(store);
+      const last = before !== null && before < day ? readDay(store, before)?.bets.at(-1) : undefined;
+      if (last?.open) countSettled(last.id, last.side);
       set = todaysFive(bank, day);
       record = freshDay(day, set.map((p) => p.id));
       writeDay(store, record, now());
@@ -294,6 +302,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   /** "More programs" and shared-program bets (AC-30, AC-31); the program More shows with its result until "Next program". */
   let more: MoreRecord = readMore(store);
   let moreShown: number | null = null;
+  /** The program More last drew for a bet; and the one it shows because another tab bet it there (with the notice). */
+  let moreOffered: number | null = null;
+  let moreElsewhere: number | null = null;
   /** A "More programs" or shared program whose run is playing (its id). */
   let moreRunning: number | null = null;
 
@@ -671,6 +682,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       el('div', { class: 'status' }, el('h2', { id: 'program-heading', tabindex: '-1' }, MSG.more), el('p', { class: 'streak' }, streakWords(streakOf(more)))),
     );
     const p = moreShown !== null ? bank.find((b) => b.id === moreShown) : nextMore();
+    moreOffered = moreShown === null && p ? p.id : null;
+    if (p && moreElsewhere === p.id) section.append(el('p', { class: 'notice', role: 'status' }, MSG.otherTab));
     if (!p) {
       section.append(el('p', { class: 'more-done' }, MSG.moreDone), el('a', { href: '#/', class: 'button-link' }, MSG.toToday));
       return section;
@@ -797,6 +810,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
 
   function nextMoreProgram() {
     moreShown = null;
+    moreElsewhere = null;
     checkOf = null;
     firstTurnOf = null;
     focusAfter = 'program';
@@ -1081,6 +1095,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const onMore = (e: Event) => {
     if (!(e instanceof StorageEvent) || e.key !== MORE_KEY) return;
     more = readMore(store);
+    // The program this tab offered was bet in another tab: show that bet here, and say so, instead of moving on to
+    // another program without a word (acceptance/m3.md, observation 2).
+    if (route.name === 'more' && moreOffered !== null && more.played.some((b) => b.id === moreOffered)) {
+      moreShown = moreElsewhere = moreOffered;
+      firstTurnOf = null;
+    }
     if ((route.name === 'more' || route.name === 'p') && moreRunning === null) draw();
   };
   window.addEventListener('storage', onMore);
