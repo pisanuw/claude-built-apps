@@ -26,6 +26,11 @@
   --dial-bad: #b91c1c;
   --dial-good: #15803d;
   --on-dial: #ffffff;
+  /* Google's sign-in button, light theme (BUILD_ROUTINE.md, "Google sign-in button"). */
+  --g-fill: #ffffff;
+  --g-stroke: #747775;
+  --g-text: #1f1f1f;
+  --g-hover: #f8f9fa;
 }
 
 @media screen {
@@ -53,6 +58,11 @@
     --dial-bad: #f87171;
     --dial-good: #4ade80;
     --on-dial: #10121c;
+    /* Google's dark theme for the sign-in buttons on the dark page. */
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
   }
 }
 
@@ -81,6 +91,11 @@
     --dial-bad: #f87171;
     --dial-good: #4ade80;
     --on-dial: #10121c;
+    /* Google's dark theme for the sign-in buttons on the dark page. */
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
   }
 }
 
@@ -574,4 +589,134 @@ main button.tried-remove {
 }
 .seeing-status:empty {
   margin: 0;
+}
+
+/* Milestone 4: sign-in at the right of the top bar (the template's panel, in this page's theme, AC-25), the account's
+   lines in the list, My data and the admin's list. */
+.top-bar .signin-slot {
+  flex: none;
+  margin-left: auto;
+}
+.top-bar .signin-slot:empty {
+  display: none;
+}
+.hw-signin-button {
+  background: var(--g-fill);
+  border-color: var(--g-stroke);
+  color: var(--g-text);
+}
+.hw-signin-button:hover {
+  background: var(--g-hover);
+}
+.hw-signin-button:focus-visible,
+.hw-signin-text:focus-visible {
+  outline-color: var(--focus);
+}
+/* The dark G: the same unmodified G on the dark square, as in Google's dark asset. */
+.hw-signin-google-logo svg > path:first-of-type {
+  fill: var(--g-fill);
+}
+.hw-signin-google-logo svg > path:nth-of-type(2) {
+  stroke: var(--g-stroke);
+}
+.hw-signin-glyph {
+  color: var(--muted);
+}
+.hw-signin-panel {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+.hw-signin-panel input[type='email'],
+.hw-signin-panel input.hw-signin-code-input,
+.hw-account-delete input {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--field-border);
+}
+.hw-signin-hint {
+  color: var(--muted);
+}
+.hw-signin-error {
+  color: var(--sink);
+}
+.hw-signin-text {
+  color: var(--accent);
+}
+@media (max-width: 639.98px) {
+  .top-bar h1 {
+    font-size: 1.25rem;
+  }
+}
+.account-note:empty,
+.data-status:empty,
+.data-summary:empty {
+  margin: 0;
+}
+.account-note {
+  font-weight: 600;
+}
+.result-not-saved {
+  font-weight: 600;
+}
+.try-again {
+  margin-left: 0.25rem;
+}
+.data,
+.admin {
+  margin-top: 1rem;
+}
+.data[hidden],
+.admin[hidden] {
+  display: none;
+}
+.data-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+.confirm[hidden] {
+  display: none;
+}
+.confirm p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.data .hw-account-delete {
+  margin-top: 1.5rem;
+}
+.admin-table {
+  border-collapse: collapse;
+}
+.admin-table th,
+.admin-table td {
+  border: 1px solid var(--border);
+  padding: 0.25rem 0.5rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.admin-table caption {
+  text-align: left;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+#data-heading,
+#admin-heading {
+  scroll-margin-top: 0.75rem;
+}
+#data-heading:focus-visible,
+#admin-heading:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }

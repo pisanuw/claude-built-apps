@@ -100,6 +100,8 @@ export interface App {
   route(hash: string): Promise<void>;
   /** The run shown, for the sign-in that leaves the page (AC-32). */
   shown(): LastRun | null;
+  /** Sign-in has loaded: the page follows the person from now on. */
+  connect(link: AccountLink): void;
 }
 
 const defaultYield = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -108,7 +110,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   const yieldToPaint = options.yieldToPaint ?? defaultYield;
   const sim = options.simulate ?? ((p: string, s: number) => simulate(p, s));
   const store = deviceListStore(options.storage ?? (() => window.localStorage));
-  const account = options.account ?? null;
+  /** Sign-in, when the build has it; main.ts connects it once its module has loaded (App.connect). */
+  let account: AccountLink | null = null;
   const session = () => {
     try {
       return (options.session ?? (() => window.sessionStorage))();
@@ -201,10 +204,10 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     tried.root,
     el('nav', { class: 'links', 'aria-label': 'More' }, el('a', { href: '#/about' }, 'About'), el('a', { href: '#/data' }, 'My data')),
   );
-  const about = createAbout({ signIn: account !== null });
+  let about = createAbout();
   const dataScreen = createDataScreen({
     person: () => person,
-    api: account?.api ?? null,
+    api: () => account?.api ?? null,
     deviceCount: () => store.load().length,
     clearDevice: () => {
       store.save([]);
@@ -219,9 +222,9 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       list = [];
       afterEmptied();
     },
-    deleteAccount: account?.deleteAccount,
+    deleteAccount: (onDone) => account?.deleteAccount?.(onDone) ?? null,
   });
-  const adminScreen = createAdminScreen({ person: () => person, api: account?.api ?? null });
+  const adminScreen = createAdminScreen({ person: () => person, api: () => account?.api ?? null });
   main.replaceChildren(home, about, dataScreen.root, adminScreen.root);
 
   // ---- State of this visit ----
@@ -722,12 +725,23 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     update();
   });
 
-  if (account) account.subscribe((p) => setPerson(p));
+  const connect = (link: AccountLink) => {
+    if (account) return;
+    account = link;
+    // About now says the account's rows and the second services sentence (AC-52).
+    const next = createAbout({ signIn: true });
+    next.hidden = about.hidden;
+    about.replaceWith(next);
+    about = next;
+    link.subscribe((p) => setPerson(p));
+  };
+  if (options.account) connect(options.account);
 
   return {
     run,
     results,
     route,
+    connect,
     shown: () => (current ? { pattern: current.pattern, seed: current.seed } : null),
   };
 }

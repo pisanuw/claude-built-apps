@@ -1,14 +1,40 @@
 /**
  * The entry: the theme switch first (so <hw-theme-toggle> is defined before the page draws), the stylesheet as a
- * file (Vite links it in the head, after the theme snippet), then the page and its hash routes. No sign-in yet, and no
- * request (SPEC section 7: sign-in arrives with milestone 4).
+ * file (Vite links it in the head, after the theme snippet), then the page and its hash routes. Sign-in (milestone 4)
+ * is a separate module, loaded only by a build with the Supabase values, after the game is drawn (src/signin.ts).
  */
 import './lib/hw-theme.js';
 import './styles.css';
+import { isSignInReturn, takeLast } from './lib/last-run';
+import { patternHash, parseRoute } from './core/route';
 import { mountApp } from './ui/app';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('index.html needs <div id="app">');
-const app = mountApp(root);
+const session = (): Storage | null => {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+};
+// Read before the sign-in client takes the code or token out of the address.
+const comingBack = isSignInReturn(window.location.search);
+// The run kept when a sign-in left the page: shown again only on the way back from it, and removed once read (S2-3).
+const last = takeLast(session());
+const app = mountApp(root, { session });
+if (comingBack && last && parseRoute(window.location.hash).kind === 'home') {
+  history.replaceState(history.state, '', `${window.location.pathname}${window.location.search}${patternHash(last.pattern, last.seed)}`);
+}
 void app.route(window.location.hash);
 window.addEventListener('hashchange', () => void app.route(window.location.hash));
+
+// The same test as src/lib/supabase.ts's supabaseEnv, without importing the client library into this chunk.
+const env = import.meta.env;
+if (typeof env.VITE_SUPABASE_URL === 'string' && env.VITE_SUPABASE_URL && typeof env.VITE_SUPABASE_ANON_KEY === 'string' && env.VITE_SUPABASE_ANON_KEY) {
+  const slot = document.createElement('div');
+  slot.className = 'signin-slot';
+  const bar = root.querySelector('.top-bar');
+  bar?.insertBefore(slot, bar.querySelector('hw-theme-toggle'));
+  void import('./signin').then(({ startSignIn }) => app.connect(startSignIn({ slot, shown: () => app.shown(), session })));
+}

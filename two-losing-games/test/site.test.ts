@@ -51,7 +51,7 @@ describe('the platform layout rules on the built page', () => {
     for (const [, body] of css.matchAll(/(?:^|[}\s,])body\s*\{([^}]*)\}/g)) expect(body).not.toMatch(/display:\s*(inline-)?flex/);
   });
 
-  it('the page carries no sign-in, no Data API call and no model SDK until milestone 4', () => {
+  it('a build without the Supabase values carries no sign-in, no Data API call and no model SDK at all', () => {
     const js = walk(dist)
       .filter((f) => f.endsWith('.js'))
       .map(read)
@@ -61,6 +61,23 @@ describe('the platform layout rules on the built page', () => {
     expect(js).toContain("visits are counted without cookies in HintWise's database at Supabase.");
     expect(fs.existsSync('src/lib/llm.ts')).toBe(false);
   });
+
+  it('a build with them keeps sign-in in a module of its own, which the page loads after drawing the game (AC-25)', () => {
+    const live = fs.mkdtempSync(path.join(os.tmpdir(), 'tlg-live-'));
+    execFileSync('npx', ['vite', 'build', '--outDir', live, '--emptyOutDir', '--logLevel', 'error'], {
+      env: { ...process.env, VITE_SUPABASE_URL: 'https://auth.hintwise.org', VITE_SUPABASE_ANON_KEY: 'anon-key' },
+      stdio: 'pipe',
+    });
+    const files = walk(live).filter((f) => f.endsWith('.js'));
+    const entry = read(path.join(live, 'index.html')).match(/<script type="module"[^>]*src="\.?\/?(assets\/[^"]+\.js)"/)![1];
+    const main = read(path.join(live, entry));
+    expect(main).not.toMatch(/createClient|\/rest\/v1|signInWithOAuth/);
+    const signin = files.filter((f) => /signin-[\w-]+\.js$/.test(f));
+    expect(signin).toHaveLength(1);
+    expect(read(signin[0])).toMatch(/signInWithOAuth/);
+    expect(main).toContain(path.basename(signin[0]));
+    fs.rmSync(live, { recursive: true, force: true });
+  }, 120_000);
 });
 
 describe('AC-42 ready to deploy', () => {

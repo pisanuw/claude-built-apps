@@ -61,15 +61,16 @@ export interface Screen {
 
 export interface DataScreenOptions {
   person(): Person | null;
-  api: AccountApi | null;
+  /** The account's calls, once sign-in is there. */
+  api(): AccountApi | null;
   /** How many patterns this device keeps for a signed-out player. */
   deviceCount(): number;
   /** Clears the device's patterns (the page clears its list too). */
   clearDevice(): void;
   /** After "Delete my data in this app": the page empties its list. */
   onDeleted(): void;
-  /** The platform's "Delete my account" control; `onDone` gets its farewell. */
-  deleteAccount?: (onDone: (message: string) => void) => HTMLElement;
+  /** The platform's "Delete my account" control, once sign-in is there; `onDone` gets its farewell. */
+  deleteAccount?: (onDone: (message: string) => void) => HTMLElement | null;
   save?: (name: string, text: string) => void;
 }
 
@@ -170,14 +171,12 @@ export function createDataScreen(o: DataScreenOptions): Screen {
       confirmRow,
       status,
       // Its farewell is shown on the signed-out screen; the sign-out may have drawn that screen already.
-      ...(o.deleteAccount
-        ? [
-            o.deleteAccount((message) => {
-              farewell = message;
-              if (!o.person() && !root.hidden) draw();
-            }),
-          ]
-        : []),
+      ...[
+        o.deleteAccount?.((message) => {
+          farewell = message;
+          if (!o.person() && !root.hidden) draw();
+        }) ?? null,
+      ].filter((x): x is HTMLElement => x !== null),
     );
     look();
   };
@@ -218,7 +217,8 @@ export function createDataScreen(o: DataScreenOptions): Screen {
   const draw = () => {
     drawn++;
     const person = o.person();
-    if (person && o.api) signedIn(person, o.api);
+    const api = o.api();
+    if (person && api) signedIn(person, api);
     else signedOut();
   };
 
@@ -227,7 +227,7 @@ export function createDataScreen(o: DataScreenOptions): Screen {
 
 export interface AdminScreenOptions {
   person(): Person | null;
-  api: AccountApi | null;
+  api(): AccountApi | null;
 }
 
 /** Newest first by first seen, nobody's first seen last, at most 2,000 (the function's order, kept by the page too). */
@@ -261,12 +261,12 @@ export function createAdminScreen(o: AdminScreenOptions): Screen {
   const draw = () => {
     const mine = ++drawn;
     const person = o.person();
-    if (!person || !o.api) {
+    const api = o.api();
+    if (!person || !api) {
       // Signed out: no admin function is called.
       body.replaceChildren(el('p', {}, ADMINS_ONLY));
       return;
     }
-    const api = o.api;
     const live = () => mine === drawn && o.person()?.id === person.id;
     body.replaceChildren(el('p', {}, 'Loading...'));
     const failed = () => {

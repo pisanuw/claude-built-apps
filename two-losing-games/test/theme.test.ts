@@ -100,6 +100,10 @@ describe('AC-40 the light and dark mode switch', () => {
           ['--muted', '--surface', 4.5],
           ['--on-dial', '--dial-bad', 4.5],
           ['--on-dial', '--dial-good', 4.5],
+          // Google's sign-in button in each theme (AC-25): its text on its fill, its border against the page.
+          ['--g-text', '--g-fill', 4.5],
+          ['--g-text', '--g-hover', 4.5],
+          ['--g-stroke', '--bg', 3],
         ];
         for (const [fg, bg, min] of pairs) expect(ratio(rgb(t[fg]), rgb(t[bg])), `${theme}: ${fg} on ${bg}`).toBeGreaterThanOrEqual(min);
         const [text, bg] = [rgb(t['--text']), rgb(t['--bg'])];
@@ -124,7 +128,7 @@ describe('AC-40 the light and dark mode switch', () => {
 
     it('no rule hides an empty status region (R3.1-2), and a pressed switch is filled with --accent and --on-accent (R3.1-3)', () => {
       const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => ({ sel: sel.trim(), body }));
-      const statusClasses = ['result', 'goal-status', 'list-status', 'step-status', 'seeing-status'];
+      const statusClasses = ['result', 'goal-status', 'list-status', 'step-status', 'seeing-status', 'account-note', 'data-status', 'data-summary', 'admin-body'];
       // (An alert, such as the bad-link message, is announced when it appears with its words, so it may hide while empty.)
       const hiding = rules.filter((r) => /display:\s*none/.test(r.body) && statusClasses.some((c) => new RegExp(`\\.${c}(?![\\w-])(?!\\[hidden\\])`).test(r.sel)));
       expect(hiding.map((r) => r.sel)).toEqual([]);
