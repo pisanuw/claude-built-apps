@@ -22,19 +22,23 @@ const session = (): Storage | null => {
 const comingBack = isSignInReturn(window.location.search);
 // The run kept when a sign-in left the page: shown again only on the way back from it, and removed once read (S2-3).
 const last = takeLast(session());
-const app = mountApp(root, { session });
+const env = import.meta.env;
+// The same test as src/lib/supabase.ts's supabaseEnv, without importing the client library into this chunk.
+const withSignIn = typeof env.VITE_SUPABASE_URL === 'string' && env.VITE_SUPABASE_URL !== '' && typeof env.VITE_SUPABASE_ANON_KEY === 'string' && env.VITE_SUPABASE_ANON_KEY !== '';
+const app = mountApp(root, { session, signIn: withSignIn });
 if (comingBack && last && parseRoute(window.location.hash).kind === 'home') {
   history.replaceState(history.state, '', `${window.location.pathname}${window.location.search}${patternHash(last.pattern, last.seed)}`);
 }
 void app.route(window.location.hash);
 window.addEventListener('hashchange', () => void app.route(window.location.hash));
 
-// The same test as src/lib/supabase.ts's supabaseEnv, without importing the client library into this chunk.
-const env = import.meta.env;
-if (typeof env.VITE_SUPABASE_URL === 'string' && env.VITE_SUPABASE_URL && typeof env.VITE_SUPABASE_ANON_KEY === 'string' && env.VITE_SUPABASE_ANON_KEY) {
+if (withSignIn) {
   const slot = document.createElement('div');
   slot.className = 'signin-slot';
   const bar = root.querySelector('.top-bar');
   bar?.insertBefore(slot, bar.querySelector('hw-theme-toggle'));
-  void import('./signin').then(({ startSignIn }) => app.connect(startSignIn({ slot, shown: () => app.shown(), session })));
+  void import('./signin').then(
+    ({ startSignIn }) => app.connect(startSignIn({ slot, shown: () => app.shown(), session })),
+    () => app.signInUnavailable(),
+  );
 }

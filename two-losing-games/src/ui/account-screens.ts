@@ -89,15 +89,18 @@ export function createDataScreen(o: DataScreenOptions): Screen {
   /** Each drawing's number: an answer for an older one is dropped. */
   let drawn = 0;
   let farewell = '';
-  /** The answer of a delete that came back after the screen was drawn again: said by the next drawing. */
-  let carried = '';
+  /**
+   * The answer of a delete that came back after the screen was drawn again: said by the next drawing for the person
+   * who deleted, and by no one else (R4.2-1). Any other drawing drops it.
+   */
+  let carried: { text: string; id: string } | null = null;
 
   const signedIn = (person: Person, api: AccountApi) => {
     const mine = drawn;
     const live = () => mine === drawn && o.person()?.id === person.id;
     const summary = el('p', { class: 'data-summary', role: 'status' });
-    const status = el('p', { class: 'data-status', role: 'status' }, carried);
-    carried = '';
+    const status = el('p', { class: 'data-status', role: 'status' }, carried && carried.id === person.id ? carried.text : '');
+    carried = null;
     const read = (then: (d: MyData) => void, failed: () => void) => {
       summary.replaceChildren(DATA_LOADING);
       api.myData().then(
@@ -160,7 +163,7 @@ export function createDataScreen(o: DataScreenOptions): Screen {
             summary.replaceChildren(NO_PATTERNS);
           } else {
             // Drawn again meanwhile, or hidden (each visit draws it anew): the next drawing says it.
-            carried = done;
+            carried = { text: done, id: person.id };
             if (!root.hidden) draw();
           }
         },
@@ -196,6 +199,7 @@ export function createDataScreen(o: DataScreenOptions): Screen {
   const signedOut = () => {
     const status = el('p', { class: 'data-status', role: 'status' }, farewell);
     farewell = '';
+    carried = null;
     const n = o.deviceCount();
     // With sign-in, what signing in does to them (R4.1-2); a build without it keeps them in the browser only.
     const parts: Node[] = [el('p', { class: 'data-signed-out' }, 'You are not signed in. The patterns you try are kept in this browser only.', ...(o.api() ? [` ${SIGNED_OUT_PATTERNS_AT_SIGN_IN}`] : []))];

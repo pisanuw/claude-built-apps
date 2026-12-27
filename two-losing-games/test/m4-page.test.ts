@@ -945,6 +945,140 @@ describe('R4.1-9 (b) the admin table is outside the status region', () => {
   });
 });
 
+describe('AC-30 path 1 (D-59): in a build with sign-in, a run before sign-in answers waits to be added', () => {
+  /** As main.ts does in a build with sign-in: the page routes first, and sign-in connects when its module has loaded. */
+  async function open(hash: string) {
+    history.replaceState(null, '', hash);
+    mount({ account: undefined, signIn: true });
+    await app.route(hash);
+  }
+
+  it('the named case: Ann, signed in with ABB, opens a fresh #/p/ABB: nothing on the device, no goal announced, no save', async () => {
+    acc.db.set(ANN.id, { patterns: new Map([['ABB', '2026-12-01T00:00:00Z']]), visit: null });
+    acc.startAs(ANN);
+    await open('#/p/ABB');
+    expect(stored()).toBeNull();
+    expect($('.goal-status').textContent).toBe('');
+    app.connect(acc.link);
+    await settle();
+    expect(stored()).toBeNull();
+    expect($('.goal-status').textContent).toBe('');
+    expect(entries()).toEqual(['ABB']);
+    expect(acc.calls.filter((c) => c.startsWith('save'))).toEqual([]);
+    expect($('.result-not-listed')).toBeNull();
+  });
+
+  it('other forms: a lower-case link with a seed (#/p/aab/5) goes to the account and is announced; a run by a button before the answer too', async () => {
+    acc.startAs(ANN);
+    await open('#/p/aab/5');
+    byName('Play game A').click();
+    await settle();
+    expect(stored()).toBeNull();
+    app.connect(acc.link);
+    await settle();
+    expect(stored()).toBeNull();
+    expect(acc.saved(ANN)).toEqual(['A', 'AAB']);
+    expect(entries().sort()).toEqual(['A', 'AAB']);
+    expect($('.goal-status').textContent).not.toBe('');
+  });
+
+  it("another form: the account's list fails to load: the link never reaches the device; after Ann's sign-out the list is empty, and Bob gets nothing", async () => {
+    acc.startAs(ANN);
+    acc.failing.add('load');
+    await open('#/p/AAB');
+    app.connect(acc.link);
+    await settle();
+    expect(stored()).toBeNull();
+    expect(note()).toBe('Your patterns could not be loaded. Try again');
+    acc.signIn(null);
+    await settle();
+    expect(entries()).toEqual([]);
+    expect(stored()).toBeNull();
+    acc.failing.clear();
+    acc.signIn(BOB);
+    await settle();
+    expect(acc.saved(BOB)).toEqual([]);
+  });
+
+  it('the nearest cases: signed out, a fresh link still adds to the device (D-23) when sign-in answers nobody, or when sign-in cannot load', async () => {
+    acc.startAs(null);
+    await open('#/p/AAB');
+    expect(stored()).toBeNull();
+    app.connect(acc.link);
+    await settle();
+    expect(stored()).toEqual(['AAB']);
+    expect(entries()).toEqual(['AAB']);
+    localStorage.clear();
+    await open('#/p/ABB/7');
+    app.signInUnavailable();
+    expect(stored()).toEqual(['ABB']);
+    app.signInUnavailable();
+    expect(stored()).toEqual(['ABB']);
+    // A build without sign-in adds at once, as before.
+    localStorage.clear();
+    history.replaceState(null, '', '#/p/A');
+    mount({ account: undefined });
+    await app.route('#/p/A');
+    expect(stored()).toEqual(['A']);
+  });
+
+  it('signed out with a full device list, the waiting run gets the full-list line when sign-in answers nobody', async () => {
+    localStorage.setItem(LIST_KEY, JSON.stringify(allStrategyForms(12).filter((f) => f.length >= 9).slice(0, 500)));
+    acc.startAs(null);
+    await open('#/p/ABB');
+    expect($('.result-full')).toBeNull();
+    app.connect(acc.link);
+    await settle();
+    expect($('.result-full').textContent).toBe(FULL_MESSAGE);
+  });
+});
+
+describe('AC-30 path 2 (R4.2-1): the kept "Deleted N patterns" line belongs to the person who deleted', () => {
+  async function annDeletesAway() {
+    acc.db.set(ANN.id, { patterns: new Map([['ABB', '2026-12-01T00:00:00Z'], ['AAB', '2026-12-01T00:00:01Z']]), visit: null });
+    acc.db.set(BOB.id, { patterns: new Map([['A', 'x'], ['B', 'y'], ['AB', 'z']]), visit: null });
+    acc.startAs(ANN);
+    mount();
+    await settle();
+    await app.route('#/data');
+    await settle();
+    acc.holding.add('deleteMyData');
+    byName('Delete my data in this app').click();
+    byName('Yes, delete').click();
+    await app.route('#/');
+    acc.holding.clear();
+    acc.release();
+    await settle();
+  }
+
+  it("the named case: Ann's delete answers while My data is hidden; Bob signs in and opens My data: no line of Ann's", async () => {
+    await annDeletesAway();
+    acc.signIn(BOB);
+    await settle();
+    await app.route('#/data');
+    await settle();
+    expect($('.data-status').textContent).toBe('');
+    expect($('.data-summary').textContent).toMatch(/^You have 3 patterns saved\./);
+  });
+
+  it('the nearest case: Ann opens My data again herself and reads it; another form: a signed-out drawing in between uses it up', async () => {
+    await annDeletesAway();
+    await app.route('#/data');
+    await settle();
+    expect($('.data-status').textContent).toBe('Deleted 2 patterns. Your list is empty.');
+    await annDeletesAway();
+    acc.signIn(null);
+    await settle();
+    await app.route('#/data');
+    expect($('.data-status').textContent).toBe('');
+    acc.signIn(ANN);
+    await settle();
+    await app.route('#/data');
+    await settle();
+    expect($('.data-status').textContent).toBe('');
+  });
+});
+
 describe('R4.1-2 what signing in does to the patterns kept in this browser, said on About and My data', () => {
   it("with sign-in: About's signed-out row and the signed-out My data say they join the account and leave the browser, the 500 rule, and what else takes them", async () => {
     expect(SIGNED_OUT_PATTERNS_AT_SIGN_IN).toBe(

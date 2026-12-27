@@ -81,6 +81,8 @@ export interface AppOptions {
   account?: AccountLink;
   /** Where the last run waits for a sign-in to come back (AC-32); `window.sessionStorage` by default. */
   session?: () => Storage | null;
+  /** A build with sign-in: runs wait to be added until it has said who is there (D-59). main.ts sets it. */
+  signIn?: boolean;
 }
 
 export const SINGLES_SENTENCE = "One player's luck is wider than the effect. The average shows the drift.";
@@ -102,6 +104,8 @@ export interface App {
   shown(): LastRun | null;
   /** Sign-in has loaded: the page follows the person from now on. */
   connect(link: AccountLink): void;
+  /** Sign-in could not load: the page goes on signed out, and runs that waited go to the device. */
+  signInUnavailable(): void;
 }
 
 const defaultYield = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -380,10 +384,19 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     // read again first, so the full-list check, "Same strategy as X", the goals' message and the write all work on
     // what is stored now, which another tab may have changed (R2.1-2).
     // Signed in, the list is the account's, and the database is the judge of a save.
-    if (!person) syncFromStore();
+    // In a build with sign-in, until sign-in has said who is there the run is not added anywhere: it waits, and goes to
+    // the device (nobody) or the account (someone) when the answer comes, so a signed-in person's run never lands on
+    // the device and an already-solved goal is never announced (AC-30, Manager's re-check at 6a3540d, D-59).
+    const unknown = signInPending();
+    if (!person && !unknown) syncFromStore();
     const form = strategyForm(pattern);
     const ranHere = fromAddress && ranInThisEntry() === form;
-    const added: AddResult = ranHere ? { list, outcome: list.includes(form) ? 'known' : 'skipped', form } : addPattern(list, pattern);
+    const added: AddResult = ranHere
+      ? { list, outcome: list.includes(form) ? 'known' : 'skipped', form }
+      : unknown
+        ? { list, outcome: 'known', form }
+        : addPattern(list, pattern);
+    if (unknown && !ranHere && !beforeSignIn.some((w) => w.form === form)) beforeSignIn.push({ form, r });
     if (added.outcome === 'added') {
       if (person && accountLoading) {
         // The account's list is not there yet: the save waits for it, so a pattern it already has is neither sent nor
@@ -497,6 +510,10 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   };
   /** Each pattern's "not saved" line, so its answer can take it away wherever it is. */
   const saveNotes = new Map<string, HTMLElement>();
+  /** Runs made before sign-in answered (a build with sign-in), waiting to be added once it has (D-59). */
+  let beforeSignIn: { form: string; r: Result }[] = [];
+  /** True in a build with sign-in until its first answer, and while its module has not connected. */
+  const signInPending = () => !known && (options.signIn === true || account !== null);
   /** True while the account's list loads; runs meanwhile wait in `waiting` for it (R4.1-9). */
   let accountLoading = false;
   let waiting: { form: string; r: Result }[] = [];
@@ -600,6 +617,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     // The library says SIGNED_IN again whenever the tab is shown, and refreshes tokens: the same person changes nothing.
     if (known && id === (person?.id ?? null)) return;
     const had = person;
+    const early = known ? [] : beforeSignIn;
+    beforeSignIn = [];
     known = true;
     generation++;
     person = p ? { id: p.id, email: p.email } : null;
@@ -617,10 +636,24 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
         account!.api.touchVisit().catch(() => undefined);
       }
       loadAccount();
+      // Runs made before sign-in answered wait for the account's list like runs made while it loads (D-56).
+      for (const w of early) if (!waiting.some((x) => x.form === w.form)) waiting.push(w);
     } else {
       tried.loading(null);
       list = store.load();
-      refreshList(false);
+      // Runs made before sign-in answered go to the device now, as they would have at once without sign-in.
+      let addedEarly = false;
+      for (const w of early) {
+        const a = addPattern(list, w.form);
+        if (a.outcome === 'added') {
+          list = a.list;
+          addedEarly = true;
+        } else if (a.outcome === 'full' && current === w.r && !result.querySelector('.result-full')) {
+          result.append(el('p', { class: 'result-full' }, FULL_MESSAGE));
+        }
+      }
+      if (addedEarly) store.save(list);
+      refreshList(addedEarly);
       update();
       renote();
     }
@@ -812,6 +845,9 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     results,
     route,
     connect,
+    signInUnavailable: () => {
+      if (!known && !account) setPerson(null);
+    },
     shown: () => (current ? { pattern: current.pattern, seed: current.seed } : null),
   };
 }
