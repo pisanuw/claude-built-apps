@@ -12,14 +12,15 @@ smaller, or even keeps it the same size, until you first make it bigger. Untie i
   - *Untwist* a loop (one crossing on its edge),
   - *Pull apart* a region with two crossings where one strand is over at both ends,
   - *Slide* a strand across a region with three crossings.
-- **Undo** and **Start again** are always there. The chart shows your crossing count after every move.
+- **Add a twist** numbers the strands on the drawing and lists them as buttons, so you can also play with a keyboard alone (Tab, Enter, Escape) or a screen reader, which hears each move, the count and how many moves are lit.
+- **Undo** and **Start again** are always there. The chart shows your crossing count after every move. A reload brings your game back.
 - At 0 crossings the loop is a plain circle. **Copy link** shares your line of moves; whoever opens it can replay it step by step, or play on from any step.
 
 For teachers: every obvious move is blocked at the start; the way down needs a step up first. Without going above 12 crossings the shortest way is 18 moves.
 
 ## What is stored
 
-Your light or dark choice is kept in this browser. Nothing about you is sent to a server by the puzzle; visits are counted without cookies, with counts only. (Signing in to keep solves comes in a later version, and this file will say what it stores.)
+Your light or dark choice, and your current game (its moves and the hints taken), are kept in this browser until you press "Start again" or clear the site's data. Nothing about you is sent to a server by the puzzle; visits are counted without cookies, with counts only. (Signing in to keep solves comes in a later version, and this file will say what it stores.)
 
 ## One honest limitation
 
