@@ -346,6 +346,10 @@ test('AC-35: Google\'s round trip from a friend\'s link comes back to it; no req
   await expect(page.locator('.hw-signin-user')).toHaveText(`Signed in as ${g.email}`);
   await expect(page).toHaveURL(new RegExp(`#/p/${code}$`));
   await expect(main(page).getByTestId('sentence')).toHaveText(`${marker} are birds that fly at night.`);
+  // AC-32: a return from Google is a page load with a session: one touch_person.
+  await expect.poll(() => w.calls('touch_person')).toBe(1);
+  await page.waitForTimeout(300);
+  expect(w.calls('touch_person')).toBe(1);
   expect(await page.evaluate((k) => sessionStorage.getItem(k), RETURN)).toBeNull();
   const authorize = w.seen.filter((s) => s.path === '/auth/v1/authorize');
   expect(authorize).toHaveLength(1);
