@@ -536,6 +536,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     singlesOn = false;
     singlesToggle.setAttribute('aria-pressed', 'false');
     result.replaceChildren();
+    chart.root.hidden = true;
+    chart.clear();
     reveal?.root.remove();
     reveal = null;
     input.value = '';
