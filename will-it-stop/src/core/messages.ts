@@ -23,6 +23,9 @@ export const MSG = {
   backToDay: 'Back to the day card',
   newReady: 'New programs are ready',
   share: 'Share my score',
+  counting: 'Counting the other bets...',
+  crowdFailed: 'The crowd count could not be reached.',
+  crowdFirst: 'You are among the first to bet on this one.',
   copied: 'Copied',
   copyFailed: 'The score could not be copied. Here it is to copy yourself:',
   otherTab: 'This program was already bet in another tab of this page.',
@@ -113,6 +116,16 @@ export const chipsWords = (delta: number, bonus = 0): string =>
 
 /** "3 of 5 right". */
 export const rightWords = (right: number, of: number): string => `${right} of ${of} right`;
+
+/**
+ * The crowd line (AC-27): under 10 bets, "You are among the first to bet on this one."; from 10, "62% of 130 bets
+ * said it stops." (rounded; the counts already hold the player's own bet).
+ */
+export function crowdWords(stops: number, forever: number): string {
+  const total = stops + forever;
+  if (total < 10) return MSG.crowdFirst;
+  return `${Math.round((100 * stops) / total)}% of ${total.toLocaleString('en-US')} bets said it stops.`;
+}
 
 /** The app's address, as the share text gives it (SPEC section 1). */
 export const APP_URL = 'https://will-it-stop.hintwise.org';

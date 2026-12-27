@@ -11,13 +11,14 @@ import { loadBank, type Puzzle } from '../core/bank';
 import { BONUS_WORDS, bonusesFor, rightBonus, type Bonus } from '../core/bonus';
 import { allowedStakes, BONUS_CHIPS, chipsDelta, replay, STAKES } from '../core/chips';
 import { dayEnd, dayNumber, todaysFive } from '../core/day';
-import { MSG, bonusResultWords, shareText, chipsWords, countdownWords, cutShortWords, setWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
+import { MSG, bonusResultWords, crowdWords, shareText, chipsWords, countdownWords, cutShortWords, setWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
 import { numberWords } from '../core/numbers';
 import { JARS } from '../core/program';
 import { holdsBig, startOf, step, type Position } from '../core/interpret';
 import { judge, neverStops, type Verdict } from '../core/referee';
 import { CARD_NOTE, WORDS_TITLE, WORD_RULES, lineWords, otherwiseWords, programSentences } from '../core/render';
 import { browserStore, DAY_KEY, freshDay, readDay, settleOpen, writeDay, type Bet, type DayRecord, type KV, type Side } from '../lib/day-store';
+import { memoryCrowd, readCounted, writeCounted, type Crowd } from '../lib/crowd';
 import { checkPanel, lastCheckTurn } from './check';
 import { el, clear } from './dom';
 import { defaultSchedule, playRun, type RunPlayer, type Schedule } from './run';
@@ -36,7 +37,14 @@ export interface AppOptions {
   clock?: Schedule;
   /** The share sheet and the clipboard ("Share my score"; `navigator` by default). */
   nav?: ShareNav;
+  /** The crowd counts (AC-27; counts in memory by default: main.ts gives the Data API when the build has it). */
+  crowd?: Crowd;
+  /** The crowd call's time limit (setTimeout by default). */
+  crowdTimer?: Schedule;
 }
+
+/** How long the crowd line waits for an answer before it says the count could not be reached (AC-29). */
+export const CROWD_MS = 5000;
 
 /** The parts of `navigator` that "Share my score" uses (AC-26). */
 export interface ShareNav {
@@ -63,6 +71,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const schedule = opts.schedule ?? defaultSchedule;
   const clock = opts.clock ?? defaultSchedule;
   const nav: ShareNav = opts.nav ?? (typeof navigator === 'undefined' ? {} : (navigator as ShareNav));
+  const crowd = opts.crowd ?? memoryCrowd();
+  const crowdTimer = opts.crowdTimer ?? defaultSchedule;
   const reducedMotion =
     opts.reducedMotion ?? (() => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -137,6 +147,47 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   let ranTo: { i: number; turn: number; pos: Position } | null = null;
 
   const save = () => writeDay(store, record);
+  /** The crowd line of each program this page has asked about: its words once answered, or still counting. */
+  const crowdSaid = new Map<number, string | null>();
+
+  /**
+   * The crowd line under a result (AC-27 to AC-29). The first time this browser shows a program's result it adds
+   * the bet with `record_bet` (and marks the program counted first, so another tab showing the same result only
+   * reads the counts); every later view reads them with `puzzle_tally`. A call that fails, or gives no answer in
+   * CROWD_MS, says so and leaves the result, the chips and "Next program" as they are; a failed `record_bet`
+   * unmarks the program, so the next load counts it. One call per program and page.
+   */
+  function crowdLine(p: Puzzle, side: Side): HTMLElement {
+    const line = el('p', { class: 'crowd', role: 'status', 'data-puzzle': String(p.id) }, crowdSaid.get(p.id) ?? MSG.counting);
+    if (!crowdSaid.has(p.id)) void count(p.id, side);
+    return line;
+  }
+
+  async function count(id: number, side: Side) {
+    crowdSaid.set(id, null);
+    const counted = readCounted(store);
+    const first = !counted.has(id);
+    if (first) writeCounted(store, counted.add(id));
+    const ac = new AbortController();
+    const cancel = crowdTimer(() => ac.abort(), CROWD_MS);
+    let said: string;
+    try {
+      const t = await (first ? crowd.record(id, side, ac.signal) : crowd.tally(id, ac.signal));
+      if (ac.signal.aborted) throw new Error('too late');
+      said = crowdWords(t.stops, t.forever);
+    } catch {
+      if (first) {
+        const now = readCounted(store);
+        now.delete(id);
+        writeCounted(store, now);
+      }
+      said = MSG.crowdFailed;
+    }
+    cancel();
+    crowdSaid.set(id, said);
+    main.querySelector(`.crowd[data-puzzle="${id}"]`)?.replaceChildren(said);
+  }
+
   /** The day card's countdown, while one shows. */
   let cancelCountdown: (() => void) | null = null;
 
@@ -223,7 +274,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     );
     const bonus = bonusResultWords(bet.bonus ? BONUS_WORDS[bet.bonus] : null, bet.bonusCorrect, bet.correct);
     if (bonus) box.append(el('p', { class: 'bonus-result' }, bonus));
-    box.append(el('div', { class: 'proof' }, ...proofSentences(p.program, v).map((s) => el('p', {}, s))));
+    box.append(el('div', { class: 'proof' }, ...proofSentences(p.program, v).map((s) => el('p', {}, s))), crowdLine(p, bet.side));
     if (lastCheckTurn(v) !== null) {
       const open = checkOf === i;
       box.append(

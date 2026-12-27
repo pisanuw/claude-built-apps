@@ -7,10 +7,11 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadBank } from '../src/core/bank';
-import { countdownWords } from '../src/core/messages';
+import { countdownWords, crowdWords } from '../src/core/messages';
 import { dayEnd, dayNumber, todaysFive } from '../src/core/day';
 import { DAY_KEY, freshDay, storedDay, writeDay, type DayRecord, type KV } from '../src/lib/day-store';
-import { mountApp, type AppOptions } from '../src/ui/app';
+import { readCounted, type Crowd, type Tally } from '../src/lib/crowd';
+import { CROWD_MS, mountApp, type AppOptions } from '../src/ui/app';
 import type { Schedule } from '../src/ui/run';
 
 const html = readFileSync('index.html', 'utf8');
@@ -360,5 +361,194 @@ describe('AC-26 "Share my score"', () => {
     press('Share my score');
     await flush();
     expect(text('.share-status')).toBe('The score could not be copied. Here it is to copy yourself:');
+  });
+});
+
+describe('AC-27 to AC-29 the crowd line', () => {
+  /** A crowd that records each call and answers from `counts` (or as `mode` says). */
+  function fakeCrowd(counts: Record<number, Tally> = {}) {
+    const calls: string[] = [];
+    let mode: 'answer' | 'fail' | 'hang' = 'answer';
+    const answer = (id: number) => {
+      if (mode === 'fail') return Promise.reject(new Error('down'));
+      if (mode === 'hang') return new Promise<Tally>(() => undefined);
+      return Promise.resolve({ ...(counts[id] ?? { stops: 0, forever: 0 }) });
+    };
+    const crowd: Crowd = {
+      record: (id, side) => {
+        calls.push(`record_bet ${id} ${side}`);
+        if (mode === 'answer') counts[id] = { ...(counts[id] ?? { stops: 0, forever: 0 }), [side]: (counts[id]?.[side] ?? 0) + 1 };
+        return answer(id);
+      },
+      tally: (id) => {
+        calls.push(`puzzle_tally ${id}`);
+        return answer(id);
+      },
+    };
+    return { crowd, calls, setMode: (m: typeof mode) => (mode = m) };
+  }
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const noon = () => clockAt('2026-12-26T12:00:00Z');
+  /** A crowd timer the test fires by hand. */
+  function timer() {
+    const jobs: { fn: () => void; ms: number; live: boolean }[] = [];
+    const crowdTimer: Schedule = (fn, ms) => {
+      const job = { fn, ms, live: true };
+      jobs.push(job);
+      return () => (job.live = false);
+    };
+    return { crowdTimer, live: () => jobs.filter((j) => j.live), fire: () => jobs.filter((j) => j.live).forEach((j) => ((j.live = false), j.fn())) };
+  }
+
+  it('before the bet no count is shown or asked for; at the result, "Counting the other bets..." then the count', async () => {
+    const f = fakeCrowd();
+    start(noon(), { crowd: f.crowd });
+    expect($('.crowd')).toBeNull();
+    press('Show the first turn');
+    press('It stops');
+    expect(f.calls).toEqual([]);
+    expect($('.crowd')).toBeNull(); // the bonus step
+    press('Just run it');
+    expect(text('.crowd')).toBe('Counting the other bets...');
+    await flush();
+    expect(f.calls).toEqual(['record_bet 1 stops']);
+    expect(text('.crowd')).toBe('You are among the first to bet on this one.');
+  });
+
+  it.each([
+    [{ stops: 80, forever: 49 }, '62% of 130 bets said it stops.'],
+    [{ stops: 0, forever: 9 }, '10% of 10 bets said it stops.'],
+    [{ stops: 7, forever: 1 }, 'You are among the first to bet on this one.'],
+    [{ stops: 1999, forever: 0 }, '100% of 2,000 bets said it stops.'],
+  ])('with %j before this bet ("It stops"): "%s"', async (before, line) => {
+    const f = fakeCrowd({ 1: before });
+    start(noon(), { crowd: f.crowd });
+    press('It stops');
+    press('Just run it');
+    await flush();
+    expect(text('.crowd')).toBe(line);
+  });
+
+  it('crowdWords: rounded, the own bet included in the counts given, under 10 the first-bettors line', () => {
+    expect(crowdWords(81, 49)).toBe('62% of 130 bets said it stops.');
+    expect(crowdWords(5, 4)).toBe('You are among the first to bet on this one.');
+    expect(crowdWords(5, 5)).toBe('50% of 10 bets said it stops.');
+    expect(crowdWords(1, 199)).toBe('1% of 200 bets said it stops.');
+    expect(crowdWords(1, 299)).toBe('0% of 300 bets said it stops.');
+  });
+
+  it('AC-28: bet, reopened and reloaded, record_bet is called once for the program; later views call puzzle_tally', async () => {
+    const f = fakeCrowd();
+    const c = noon();
+    const { store } = start(c, { crowd: f.crowd });
+    play(5);
+    await flush();
+    expect(f.calls).toEqual(['record_bet 1 stops', 'record_bet 4 stops', 'record_bet 7 stops', 'record_bet 10 stops', 'record_bet 13 stops']);
+    press('Program 1: you said "It stops", right, +10');
+    await flush();
+    expect(f.calls.slice(5)).toEqual([]); // the same page has its answer
+    start(c, { store, crowd: f.crowd }); // a reload
+    press('Program 1: you said "It stops", right, +10');
+    await flush();
+    expect(f.calls.slice(5)).toEqual(['puzzle_tally 1']);
+    expect(text('.crowd')).toBe('You are among the first to bet on this one.');
+    expect(f.calls.filter((x) => x.startsWith('record_bet 1 '))).toHaveLength(1);
+  });
+
+  it('AC-28: another tab showing the same result only reads the counts', async () => {
+    const f = fakeCrowd();
+    const store = memory();
+    document.body.innerHTML = '<div id="tab-a"><main id="main"></main></div><div id="tab-b"><main id="main"></main></div>';
+    const o = { now: noon().now, store, crowd: f.crowd, reducedMotion: () => true };
+    const a = mountApp(document.getElementById('tab-a')!, o);
+    const b = mountApp(document.getElementById('tab-b')!, o);
+    const pressIn = (id: string, name: string) => [...document.querySelectorAll<HTMLButtonElement>(`#${id} button`)].find((x) => x.textContent === name)!.click();
+    pressIn('tab-a', 'It stops');
+    pressIn('tab-a', 'Just run it');
+    window.dispatchEvent(new StorageEvent('storage', { key: DAY_KEY }));
+    await flush();
+    expect(f.calls).toEqual(['record_bet 1 stops', 'puzzle_tally 1']);
+    a.stop();
+    b.stop();
+  });
+
+  it('AC-29: a call that fails says so, and the result, the chips and "Next program" work as normal; the next load counts it', async () => {
+    const f = fakeCrowd();
+    f.setMode('fail');
+    const c = noon();
+    const { store } = start(c, { crowd: f.crowd });
+    press('It stops');
+    press('Just run it');
+    expect(text('.crowd')).toBe('Counting the other bets...');
+    await flush();
+    expect(text('.crowd')).toBe('The crowd count could not be reached.');
+    expect(text('.result h3')).toBe('You were right');
+    expect(text('.balance')).toBe('110');
+    expect(readCounted(store).has(1)).toBe(false);
+    expect(document.activeElement).toBe($('.result h3'));
+    // The next load (still on program 1's result) tries again with record_bet: the failed one did not count.
+    f.setMode('answer');
+    start(c, { store, crowd: f.crowd });
+    await flush();
+    expect(f.calls).toEqual(['record_bet 1 stops', 'record_bet 1 stops']);
+    expect(text('.crowd')).toBe('You are among the first to bet on this one.');
+    expect(readCounted(store).has(1)).toBe(true);
+    press('Next program');
+    expect(text('#program-heading')).toBe('Program 2 of 5');
+  });
+
+  it('AC-29, the nearest case: a failed puzzle_tally leaves the program counted (its bet was added before)', async () => {
+    const f = fakeCrowd();
+    const c = noon();
+    const { store } = start(c, { crowd: f.crowd });
+    press('It stops');
+    press('Just run it');
+    await flush();
+    f.setMode('fail');
+    start(c, { store, crowd: f.crowd });
+    await flush();
+    expect(f.calls).toEqual(['record_bet 1 stops', 'puzzle_tally 1']);
+    expect(text('.crowd')).toBe('The crowd count could not be reached.');
+    expect(readCounted(store).has(1)).toBe(true);
+  });
+
+  it('AC-29: a call with no answer in 5 seconds says the count could not be reached, and a late answer changes nothing', async () => {
+    let late: (t: Tally) => void = () => undefined;
+    const t = timer();
+    const crowd: Crowd = { record: () => new Promise<Tally>((r) => (late = r)), tally: () => Promise.reject(new Error('unused')) };
+    const { store } = start(noon(), { crowd, crowdTimer: t.crowdTimer });
+    press('It stops');
+    press('Just run it');
+    expect(text('.crowd')).toBe('Counting the other bets...');
+    expect(t.live().map((j) => j.ms)).toEqual([CROWD_MS]);
+    expect(CROWD_MS).toBe(5000);
+    t.fire();
+    late({ stops: 50, forever: 50 });
+    await flush();
+    expect(text('.crowd')).toBe('The crowd count could not be reached.');
+    expect(readCounted(store).has(1)).toBe(false);
+    expect(text('.balance')).toBe('110');
+    expect(button('Next program')).toBeDefined();
+  });
+
+  it('a count that answers in time clears its time limit; a redraw keeps the line without asking again', async () => {
+    const f = fakeCrowd();
+    const t = timer();
+    start(noon(), { crowd: f.crowd, crowdTimer: t.crowdTimer });
+    press('It stops');
+    press('Just run it');
+    await flush();
+    expect(t.live()).toEqual([]);
+    press('Check it yourself');
+    expect(text('.crowd')).toBe('You are among the first to bet on this one.');
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it('the default crowd counts in memory, and the default timer is setTimeout', async () => {
+    start(noon());
+    press('It stops');
+    press('Just run it');
+    await flush();
+    expect(text('.crowd')).toBe('You are among the first to bet on this one.');
   });
 });
