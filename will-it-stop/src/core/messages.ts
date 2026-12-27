@@ -26,6 +26,13 @@ export const MSG = {
   counting: 'Counting the other bets...',
   crowdFailed: 'The crowd count could not be reached.',
   crowdFirst: 'You are among the first to bet on this one.',
+  more: 'More programs',
+  moreDone: 'You have played them all. A new five comes tomorrow.',
+  send: 'Send this program to a friend',
+  noSuch: 'No such program.',
+  toToday: "Today's programs",
+  nobody: 'The one nobody knows',
+  why: 'Why?',
   copied: 'Copied',
   copyFailed: 'The score could not be copied. Here it is to copy yourself:',
   otherTab: 'This program was already bet in another tab of this page.',
@@ -192,4 +199,45 @@ export const CHECK = {
   fails: 'The invariant does not hold here.',
   total: 'Weighted total: ',
   lastTurn: 'This is the last turn you can check here.',
+} as const;
+
+/** "More programs" (AC-30): the streak, the only score there. */
+export const streakWords = (n: number): string => `Right calls in a row: ${n}`;
+
+/** A shared link to one of today's five (AC-31). */
+export const inTodayWords = (k: number): string => `This one is number ${k} of today's five.`;
+
+/** The run's heading for a bet with no chips ("More programs", a shared program). */
+export const saidWords = (side: 'stops' | 'forever'): string => (side === 'stops' ? 'You said it stops.' : 'You said it never stops.');
+
+/** `#/why` (AC-32): Contrary, the referee's trap, and what follows from it. */
+export const WHY = {
+  title: "Why can't a computer just tell you?",
+  question: 'You are the referee. Contrary asks you: will I stop? Then it does the opposite.',
+  program: ['Ask the referee: will I stop?', 'If the referee says I will stop: go round for ever.', 'If the referee says I will never stop: stop at once.'],
+  programLabel: "Contrary's program",
+  stop: 'You will stop',
+  never: 'You will never stop',
+  saidStop: 'You said Contrary will stop. So Contrary goes round for ever: your answer was wrong.',
+  saidNever: 'You said Contrary will never stop. So Contrary stops at once: your answer was wrong.',
+  lesson: [
+    'Either answer is wrong. And it is not your fault: any program in the referee\'s place meets the same trick, because Contrary asks it about Contrary and then does the opposite of its answer.',
+    'So no program can answer "will it stop?" for every program. Alan Turing proved this in 1936.',
+    'This game\'s referee gets round it only by saying "I cannot prove it" sometimes. Those programs never come up in the daily set.',
+  ],
+} as const;
+
+/** `#/nobody` (AC-33): F2's rule, for any start. */
+export const NOBODY = {
+  title: 'The one nobody knows',
+  intro: 'Choose a start for red and run it. These two lines are a famous open question, the Collatz problem: nobody knows whether they stop for every start.',
+  label: 'Start red at',
+  run: 'Run',
+  badInput: 'Enter a whole number from 1 to 1,000,000.',
+  already: 'Red is already 1, so it has already stopped: 0 turns.',
+  stopped: (turns: number, highest: string): string => `It stopped after ${turns.toLocaleString('en-US')} ${turns === 1 ? 'turn' : 'turns'}. The highest value was ${highest}.`,
+  checkedBefore: 'Computers have checked every start below ',
+  checkedAfter: ' (more than 2,000 billion billion), and every one stopped. Nobody has proved that every start stops, so nobody knows.',
+  source: 'D. Barina, The Journal of Supercomputing, 2025',
+  sourceUrl: 'https://doi.org/10.1007/s11227-025-07337-0',
 } as const;

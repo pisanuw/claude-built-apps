@@ -62,9 +62,12 @@ describe('the platform layout rules on the built page', () => {
       .map(read)
       .join('\n');
     expect(js).not.toMatch(/auth\.hintwise\.org|supabase|signInWith|anthropic|XMLHttpRequest|WebSocket/i);
-    // No address but the SVG namespace and the app's own, in the share text (AC-26). Built without Supabase env, the
-    // crowd counts' address (AC-27) is not in the page at all.
-    expect(new Set([...js.matchAll(/https?:\/\/[^\s"'`)]+/g)].map((m) => m[0]))).toEqual(new Set(['http://www.w3.org/2000/svg', 'https://will-it-stop.hintwise.org']));
+    // No address but the SVG namespace, the app's own (the share text and a program's link, AC-26 and AC-31) and the
+    // source of the Collatz bound, a link the visitor may follow (AC-33). Built without Supabase env, the crowd
+    // counts' address (AC-27) is not in the page at all.
+    expect(new Set([...js.matchAll(/https?:\/\/[^\s"'`)]+/g)].map((m) => m[0]))).toEqual(
+      new Set(['http://www.w3.org/2000/svg', 'https://will-it-stop.hintwise.org', 'https://doi.org/10.1007/s11227-025-07337-0']),
+    );
     expect(fs.existsSync('src/lib/llm.ts')).toBe(false);
     expect(read('package.json')).not.toMatch(/anthropic/);
   });

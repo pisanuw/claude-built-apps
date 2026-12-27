@@ -2,7 +2,8 @@
  * Today (`#/`, SPEC section 4): today's five, one at a time. Read the program, optionally "Show the first turn",
  * choose a stake, bet "It stops" or "It never stops"; then the bonus guess or "Just run it"; the run (or "Skip to the
  * result"); the result with the chips and the referee's proof, and "Check it yourself"; "Next program"; after the
- * fifth, the day card. Every route opens Today (the others arrive in later milestones).
+ * fifth, the day card. Since milestone 3 the other routes: `#/more` (endless programs, AC-30), `#/p/<id>` (one shared
+ * program, AC-31), `#/why` (Contrary, AC-32) and `#/nobody` (the Collatz problem, AC-33); any other route opens Today.
  *
  * The day record in storage is the truth: a bet is written as it is placed (open) and again when its bonus is chosen
  * or skipped (settled); a reload settles an open bet as "Just run it" (AC-13). Two tabs follow each other (D-17).
@@ -10,8 +11,8 @@
 import { loadBank, type Puzzle } from '../core/bank';
 import { BONUS_WORDS, bonusesFor, rightBonus, type Bonus } from '../core/bonus';
 import { allowedStakes, BONUS_CHIPS, chipsDelta, replay, STAKES } from '../core/chips';
-import { dayEnd, dayNumber, todaysFive } from '../core/day';
-import { MSG, bonusResultWords, crowdWords, shareText, chipsWords, countdownWords, cutShortWords, setWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
+import { dayEnd, dayNumber, moreOrder, todaysFive } from '../core/day';
+import { APP_URL, MSG, bonusResultWords, crowdWords, inTodayWords, saidWords, shareText, streakWords, chipsWords, countdownWords, cutShortWords, setWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
 import { numberWords } from '../core/numbers';
 import { JARS } from '../core/program';
 import { holdsBig, startOf, step, type Position } from '../core/interpret';
@@ -19,9 +20,12 @@ import { judge, neverStops, type Verdict } from '../core/referee';
 import { CARD_NOTE, WORDS_TITLE, WORD_RULES, lineWords, otherwiseWords, programSentences } from '../core/render';
 import { browserStore, DAY_KEY, freshDay, readDay, settleOpen, writeDay, type Bet, type DayRecord, type KV, type Side } from '../lib/day-store';
 import { memoryCrowd, readCounted, readSaid, SAID_KEY, writeCounted, writeSaid, type Crowd } from '../lib/crowd';
+import { MORE_KEY, readMore, streakOf, writeMore, type MoreBet, type MoreRecord } from '../lib/more-store';
 import { checkPanel, lastCheckTurn } from './check';
 import { el, clear } from './dom';
+import { nobodyScreen } from './nobody';
 import { defaultSchedule, playRun, type RunPlayer, type Schedule } from './run';
+import { whyScreen } from './why';
 
 export interface AppOptions {
   /** The puzzles to draw today's five from (the bank by default). */
@@ -48,8 +52,8 @@ export const CROWD_MS = 5000;
 
 /** The parts of `navigator` that "Share my score" uses (AC-26). */
 export interface ShareNav {
-  share?: (data: { text: string }) => Promise<void>;
-  canShare?: (data: { text: string }) => boolean;
+  share?: (data: { text?: string; url?: string }) => Promise<void>;
+  canShare?: (data: { text?: string; url?: string }) => boolean;
   clipboard?: { writeText(text: string): Promise<void> };
 }
 
@@ -61,6 +65,19 @@ export interface App {
 }
 
 const SET_SIZE = 5;
+
+/** The page's routes (SPEC section 4): hash routes; an unknown one opens Today. */
+export type Route = { name: 'today' } | { name: 'more' } | { name: 'p'; id: string } | { name: 'why' } | { name: 'nobody' };
+
+export function routeOf(hash: string): Route {
+  const h = hash.replace(/^#/, '');
+  if (h === '/more') return { name: 'more' };
+  if (h === '/why') return { name: 'why' };
+  if (h === '/nobody') return { name: 'nobody' };
+  const m = /^\/p\/(.*)$/.exec(h);
+  if (m) return { name: 'p', id: m[1] };
+  return { name: 'today' };
+}
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -115,8 +132,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    * load): its program is counted now, not when its result is drawn, so a bet whose result this browser never
    * shows is counted too (R2.1-3). Call it before the write that stores the settled bet.
    */
-  function countSettled(bet: Bet) {
-    if (!crowdSaid.has(bet.id) && claim(bet.id)) void ask(bet.id, bet.side, true);
+  function countSettled(id: number, side: Side) {
+    if (!crowdSaid.has(id) && claim(id)) void ask(id, side, true);
   }
 
   /**
@@ -211,7 +228,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       set = kept;
       record = settleOwn ? settleOpen(stored) : stored;
       if (record !== stored) {
-        countSettled(record.bets[record.bets.length - 1]);
+        const last = record.bets[record.bets.length - 1];
+        countSettled(last.id, last.side);
         writeDay(store, record, now());
       }
     } else {
@@ -239,7 +257,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   let stake = 10;
   /** The puzzle whose result is reopened from the day card, or null. */
   let reopened: number | null = null;
-  let focusAfter: 'program' | 'result' | 'day' | 'bonus' | 'run' | 'firstTurn' | null = null;
+  let focusAfter: 'program' | 'result' | 'day' | 'bonus' | 'run' | 'firstTurn' | 'screen' | null = null;
   /** True from the fifth settled bet until the page draws something else: the fifth result shows above the day card. */
   let justFinished = false;
   /**
@@ -258,13 +276,28 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   /** This tab's step on the current program after the side tap: the bonus guess, then the run. */
   let phase: 'bonus' | 'run' | null = null;
   let player: RunPlayer | null = null;
-  /** The program whose first turn is shown (AC-9), and the one whose "Check it yourself" is open (AC-12). */
-  let firstTurnOf: number | null = null;
-  let checkOf: number | null = null;
-  /** The jars at the last turn the run showed, kept beside that program's result in this page. */
-  let ranTo: { i: number; turn: number; pos: Position } | null = null;
+  /**
+   * The program whose first turn is shown (AC-9), the one whose "Check it yourself" is open (AC-12), and the jars at
+   * the last turn the run showed, kept beside that program's result in this page. Each is keyed by `keyOf`: today's
+   * program by its place, a "More programs" or shared one by its id.
+   */
+  let firstTurnOf: string | null = null;
+  let checkOf: string | null = null;
+  let ranTo: { key: string; turn: number; pos: Position } | null = null;
+  /** The route shown (SPEC section 4). */
+  let route: Route = { name: 'today' };
+  /** A shared link to one of today's five brought the player here: "This one is number K of today's five." (AC-31). */
+  let linkNotice: number | null = null;
+  /** "More programs" and shared-program bets (AC-30, AC-31); the program More shows with its result until "Next program". */
+  let more: MoreRecord = readMore(store);
+  let moreShown: number | null = null;
+  /** A "More programs" or shared program whose run is playing (its id). */
+  let moreRunning: number | null = null;
 
   const save = () => writeDay(store, record, now());
+  /** The key of today's program at place `i`, and of a "More programs" or shared program (`firstTurnOf`, `checkOf`, `ranTo`). */
+  const todayKey = (i: number) => `t${i}`;
+  const moreKey = (id: number) => `m${id}`;
   /** The day card's countdown, while one shows. */
   let cancelCountdown: (() => void) | null = null;
 
@@ -352,13 +385,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const bonus = bonusResultWords(bet.bonus ? BONUS_WORDS[bet.bonus] : null, bet.bonusCorrect, bet.correct);
     if (bonus) box.append(el('p', { class: 'bonus-result' }, bonus));
     box.append(el('div', { class: 'proof' }, ...proofSentences(p.program, v).map((s) => el('p', {}, s))), crowdLine(p, bet.side));
-    if (lastCheckTurn(v) !== null) {
-      const open = checkOf === i;
-      box.append(
-        el('button', { type: 'button', class: 'check-toggle', 'aria-expanded': open ? 'true' : 'false', onclick: () => toggleCheck(i) }, MSG.check),
-      );
-      if (open) box.append(checkPanel(p.program, v, `check-${i}`));
-    }
+    box.append(...checkBlock(p, v, todayKey(i), `check-${i}`), sendBlock(p.id));
     if (withNext) box.append(el('button', { type: 'button', class: 'next', onclick: next }, MSG.next));
     return box;
   }
@@ -386,10 +413,23 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         el('button', { type: 'button', class: 'side', 'data-side': 'stops', onclick: () => place('stops') }, MSG.stops),
         el('button', { type: 'button', class: 'side', 'data-side': 'forever', onclick: () => place('forever') }, MSG.never),
       ),
-      firstTurnOf === i
-        ? firstTurn(set[i])
-        : el('button', { type: 'button', class: 'first-turn-button', onclick: () => ((firstTurnOf = i), (focusAfter = 'firstTurn'), draw()) }, MSG.firstTurn),
+      firstTurnBlock(set[i], todayKey(i)),
     ];
+  }
+
+  /** "Show the first turn", or the first turn once asked for (AC-9). */
+  function firstTurnBlock(p: Puzzle, key: string): HTMLElement {
+    return firstTurnOf === key
+      ? firstTurn(p)
+      : el('button', { type: 'button', class: 'first-turn-button', onclick: () => ((firstTurnOf = key), (focusAfter = 'firstTurn'), draw()) }, MSG.firstTurn);
+  }
+
+  /** "Check it yourself" and, when open, its panel (AC-12), for a verdict that has turns to check. */
+  function checkBlock(p: Puzzle, v: Verdict, key: string, idPrefix: string): HTMLElement[] {
+    if (lastCheckTurn(v) === null) return [];
+    const open = checkOf === key;
+    const toggle = el('button', { type: 'button', class: 'check-toggle', 'aria-expanded': open ? 'true' : 'false', onclick: () => toggleCheck(key) }, MSG.check);
+    return open ? [toggle, checkPanel(p.program, v, idPrefix)] : [toggle];
   }
 
   function bonusStep(bet: Bet): HTMLElement {
@@ -451,15 +491,22 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     );
     if (noticeOn === i && bet) section.append(el('p', { class: 'notice', role: 'status' }, MSG.otherTab));
     if (!bet && r.loaned[i]) section.append(el('p', { class: 'loan', role: 'status' }, MSG.loan));
-    const after = showsResult && ranTo?.i === i ? ranTo : null;
-    section.append(programCard(p), after ? jars(after.pos, 'The jars after the run') : jars(startOf(p.program), phase === 'run' ? 'The jars' : 'The jars at the start'));
-    // A run of a program that never stops ends at its last shown turn, not at a stop: say so (Manager, observation 2).
-    const kind = verdictOf(p).kind;
-    if (after && (kind === 'grows' || kind === 'trapped')) section.append(el('p', { class: 'run-end' }, cutShortWords(after.turn)));
+    section.append(programCard(p), ...jarsBeside(p, todayKey(i), Boolean(showsResult), phase === 'run'));
     if (!bet) section.append(...stakeAndSides(i, balance));
     else if (!showsResult) section.append(!bet.open ? runPanel(bet) : phase === 'bonus' ? bonusStep(bet) : otherOpenStep(bet));
     else section.append(resultBlock(i, i < SET_SIZE - 1));
     return section;
+  }
+
+  /**
+   * The jars under a program card: the run's last frame beside its result (D-22), with the line that says a run of a
+   * program that never stops was cut short (Manager's m1b observation 2); else the start (or "The jars" in a run).
+   */
+  function jarsBeside(p: Puzzle, key: string, showsResult: boolean, running: boolean): HTMLElement[] {
+    const after = showsResult && ranTo?.key === key ? ranTo : null;
+    if (!after) return [jars(startOf(p.program), running ? 'The jars' : 'The jars at the start')];
+    const kind = verdictOf(p).kind;
+    return kind === 'grows' || kind === 'trapped' ? [jars(after.pos, 'The jars after the run'), el('p', { class: 'run-end' }, cutShortWords(after.turn))] : [jars(after.pos, 'The jars after the run')];
   }
 
   function dayCard(): HTMLElement {
@@ -475,6 +522,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       el('p', { class: 'day-right' }, rightWords(right, SET_SIZE)),
       el('p', { class: 'marks', role: 'img', 'aria-label': record.bets.map((b) => (b.correct ? 'right' : 'wrong')).join(', ') }, marks),
       shareBlock(r.after),
+      el('p', { class: 'day-more' }, el('a', { href: '#/more', class: 'button-link' }, MSG.more), ' ', el('a', { href: '#/nobody', class: 'button-link' }, MSG.nobody)),
       el(
         'ol',
         { class: 'day-lines' },
@@ -501,14 +549,28 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    */
   function shareBlock(chips: number): HTMLElement {
     const text = shareText(record.day, record.bets.map((b) => b.correct), chips);
-    const status = el('p', { class: 'share-status', role: 'status' });
-    const box = el('div', { class: 'share' }, el('button', { type: 'button', class: 'share-button', onclick: () => void share() }, MSG.share), status);
+    return shareButton('share', MSG.share, { text }, text);
+  }
+
+  /** "Send this program to a friend" (AC-31): the link `#/p/<id>`, shared or copied as "Share my score" is. */
+  function sendBlock(id: number): HTMLElement {
+    const url = `${APP_URL}/#/p/${id}`;
+    return shareButton('send', MSG.send, { url }, url);
+  }
+
+  /**
+   * A button that gives `data` to the share sheet, or `copy` to the clipboard with "Copied" (classes `<kind>`,
+   * `<kind>-button`, `<kind>-status`, `<kind>-text`, so a result's send and the day card's share stay apart).
+   */
+  function shareButton(kind: string, label: string, data: { text?: string; url?: string }, copy: string): HTMLElement {
+    const status = el('p', { class: `${kind}-status`, role: 'status' });
+    const box = el('div', { class: kind }, el('button', { type: 'button', class: `${kind}-button`, onclick: () => void share() }, label), status);
     async function share() {
       status.textContent = '';
-      box.querySelector('.share-text')?.remove();
-      if (nav.share && (!nav.canShare || nav.canShare({ text }))) {
+      box.querySelector(`.${kind}-text`)?.remove();
+      if (nav.share && (!nav.canShare || nav.canShare(data))) {
         try {
-          await nav.share({ text });
+          await nav.share(data);
           return;
         } catch (e) {
           if ((e as { name?: string })?.name === 'AbortError') return;
@@ -516,11 +578,11 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       }
       try {
         if (!nav.clipboard) throw new Error('no clipboard');
-        await nav.clipboard.writeText(text);
+        await nav.clipboard.writeText(copy);
         status.textContent = MSG.copied;
       } catch {
         status.textContent = MSG.copyFailed;
-        box.append(el('pre', { class: 'share-text' }, text));
+        box.append(el('pre', { class: `${kind}-text` }, copy));
       }
     }
     return box;
@@ -570,6 +632,177 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     draw();
   }
 
+  const playedIds = () => new Set(more.played.map((b) => b.id));
+
+  /** The next program "More programs" offers (AC-30): not one of today's five, not already played, in moreOrder's order. */
+  function nextMore(): Puzzle | undefined {
+    const n = dayNumber(now());
+    const today = new Set([...record.ids, ...todaysFive(bank, n).map((p) => p.id)]);
+    const played = playedIds();
+    return moreOrder(bank, n).find((p) => !today.has(p.id) && !played.has(p.id));
+  }
+
+  /** `#/more` (AC-30): one program at a time, no chips and no bonus, and the streak of right calls. */
+  function moreScreen(): HTMLElement {
+    const section = el(
+      'section',
+      { class: 'play more', 'aria-labelledby': 'program-heading' },
+      el('div', { class: 'status' }, el('h2', { id: 'program-heading', tabindex: '-1' }, MSG.more), el('p', { class: 'streak' }, streakWords(streakOf(more)))),
+    );
+    const p = moreShown !== null ? bank.find((b) => b.id === moreShown) : nextMore();
+    if (!p) {
+      section.append(el('p', { class: 'more-done' }, MSG.moreDone), el('a', { href: '#/', class: 'button-link' }, MSG.toToday));
+      return section;
+    }
+    section.append(...oneProgram(p, true));
+    return section;
+  }
+
+  /**
+   * `#/p/<id>` (AC-31): one program sent by a friend, with the two buttons and no chips; its result if this browser
+   * has bet it. (A link to one of today's five opens Today instead: `applyRoute`.) An unknown id: "No such program."
+   */
+  function linkScreen(raw: string): HTMLElement {
+    const id = /^\d+$/.test(raw) ? Number(raw) : NaN;
+    const p = bank.find((b) => b.id === id);
+    if (!p)
+      return el(
+        'section',
+        { class: 'play missing', 'aria-labelledby': 'program-heading' },
+        el('h2', { id: 'program-heading', tabindex: '-1' }, MSG.noSuch),
+        el('a', { href: '#/', class: 'button-link' }, MSG.toToday),
+      );
+    return el(
+      'section',
+      { class: 'play shared', 'aria-labelledby': 'program-heading' },
+      el('div', { class: 'status' }, el('h2', { id: 'program-heading', tabindex: '-1' }, `Program ${p.id}`), el('p', { class: 'streak' }, streakWords(streakOf(more)))),
+      ...oneProgram(p, false),
+    );
+  }
+
+  /** A program with no chips: the card, the jars, then the sides and "Show the first turn", its run, or its result. */
+  function oneProgram(p: Puzzle, inMore: boolean): HTMLElement[] {
+    const bet = more.played.find((b) => b.id === p.id);
+    const running = moreRunning === p.id;
+    const out: HTMLElement[] = [programCard(p), ...jarsBeside(p, moreKey(p.id), Boolean(bet) && !running, running)];
+    if (running && bet) out.push(moreRunPanel(bet.side));
+    else if (bet) out.push(moreResult(p, bet, inMore));
+    else
+      out.push(
+        el(
+          'div',
+          { class: 'sides' },
+          el('button', { type: 'button', class: 'side', 'data-side': 'stops', onclick: () => betMore(p, 'stops') }, MSG.stops),
+          el('button', { type: 'button', class: 'side', 'data-side': 'forever', onclick: () => betMore(p, 'forever') }, MSG.never),
+        ),
+        firstTurnBlock(p, moreKey(p.id)),
+      );
+    return out;
+  }
+
+  function moreRunPanel(side: Side): HTMLElement {
+    return el(
+      'section',
+      { class: 'run', 'aria-labelledby': 'run-heading' },
+      el('h3', { id: 'run-heading', class: 'locked', tabindex: '-1' }, saidWords(side)),
+      el('p', { class: 'run-turn' }, runTurnWords(0)),
+      el('p', { class: 'run-line' }),
+      el('button', { type: 'button', class: 'skip', onclick: () => player?.skip() }, MSG.skip),
+    );
+  }
+
+  function moreResult(p: Puzzle, bet: MoreBet, inMore: boolean): HTMLElement {
+    const v = verdictOf(p);
+    const box = el(
+      'section',
+      { class: `result ${bet.correct ? 'is-right' : 'is-wrong'}`, 'aria-labelledby': `result-m${p.id}` },
+      el('h3', { id: `result-m${p.id}`, class: 'result-heading', tabindex: '-1' }, bet.correct ? MSG.right : MSG.wrong),
+      el('div', { class: 'proof' }, ...proofSentences(p.program, v).map((s) => el('p', {}, s))),
+      crowdLine(p, bet.side),
+      ...checkBlock(p, v, moreKey(p.id), `check-m${p.id}`),
+      sendBlock(p.id),
+    );
+    if (inMore) box.append(el('button', { type: 'button', class: 'next', onclick: nextMoreProgram }, MSG.next));
+    else box.append(el('p', { class: 'day-more' }, el('a', { href: '#/more', class: 'button-link' }, MSG.more), ' ', el('a', { href: '#/', class: 'button-link' }, MSG.toToday)));
+    return box;
+  }
+
+  /**
+   * A bet with no chips (AC-30, AC-31): settled at the side tap (there is no bonus step), stored with the others, and
+   * counted in the crowd (the mark first, D-30). The stored record is read again first: a program another tab has
+   * already bet shows that result, with no second bet.
+   */
+  function betMore(p: Puzzle, side: Side) {
+    more = readMore(store);
+    const v = verdictOf(p);
+    const again = more.played.some((b) => b.id === p.id);
+    if (!again) {
+      const correct = side === 'stops' ? v.kind === 'stops' : neverStops(v);
+      more = { ...more, played: [...more.played, { id: p.id, side, correct, at: new Date(now()).toISOString() }] };
+      countSettled(p.id, side);
+      writeMore(store, more);
+    }
+    if (route.name === 'more') moreShown = p.id;
+    firstTurnOf = null;
+    if (again || reducedMotion()) {
+      focusAfter = 'result';
+      draw();
+      return;
+    }
+    moreRunning = p.id;
+    focusAfter = 'run';
+    draw();
+    let lastFrame: typeof ranTo = null;
+    player = playRun(
+      p.program,
+      v,
+      schedule,
+      (turn, pos, line) => {
+        main.querySelector('.run-turn')!.textContent = runTurnWords(turn);
+        main.querySelector('.run-line')!.textContent = ranWords(line, p.program.lines.length);
+        main.querySelector('.jars')!.replaceWith(jars(pos, 'The jars'));
+        lastFrame = { key: moreKey(p.id), turn, pos };
+      },
+      () => {
+        ranTo = lastFrame;
+        player = null;
+        moreRunning = null;
+        focusAfter = 'result';
+        draw();
+      },
+    );
+  }
+
+  function nextMoreProgram() {
+    moreShown = null;
+    checkOf = null;
+    firstTurnOf = null;
+    focusAfter = 'program';
+    draw();
+  }
+
+  /**
+   * Takes a route. A shared link to one of today's five opens today's set where the player is, with "This one is
+   * number K of today's five." (the set is played in order, AC-31), and the address becomes `#/`.
+   */
+  function applyRoute(r: Route) {
+    linkNotice = null;
+    if (r.name === 'p' && /^\d+$/.test(r.id)) {
+      const k = record.ids.indexOf(Number(r.id));
+      if (k >= 0) {
+        linkNotice = k + 1;
+        r = { name: 'today' };
+        history.replaceState(null, '', '#/');
+      }
+    }
+    route = r;
+    root.querySelectorAll<HTMLAnchorElement>('.menu a').forEach((a) => {
+      const here = (a.getAttribute('href') === '#/' && r.name === 'today') || a.getAttribute('href') === `#/${r.name}`;
+      if (here) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+  }
+
   function reviewScreen(i: number): HTMLElement {
     const p = set[i];
     return el(
@@ -594,14 +827,13 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     cancelCountdown = null;
     try {
       clear(main);
-      main.append(el('p', { class: 'intro' }, MSG.intro));
-      if (reopened !== null) main.append(reviewScreen(reopened));
-      else if (shown !== null) main.append(playScreen(shown));
-      else if (record.at < SET_SIZE) main.append(playScreen(record.at));
+      if (route.name === 'why') main.append(whyScreen());
+      else if (route.name === 'nobody') main.append(nobodyScreen());
       else {
-        // Right after the fifth bet its run and result stay above the day card, which waits for the run.
-        if (justFinished || phase === 'run') main.append(playScreen(SET_SIZE - 1));
-        if (phase !== 'run') main.append(dayCard());
+        main.append(el('p', { class: 'intro' }, MSG.intro));
+        if (route.name === 'more') main.append(moreScreen());
+        else if (route.name === 'p') main.append(linkScreen(route.id));
+        else drawToday();
       }
     } catch {
       // Nothing the page draws is left half drawn: the read error instead of an empty page.
@@ -617,16 +849,32 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       run: '#run-heading',
       // The box replaces the pressed button: the focus goes into it, not to the page (R1b.1-2).
       firstTurn: '.first-turn',
+      // Another route: its heading.
+      screen: 'h2',
     } as const;
     const el_ = focusAfter ? main.querySelector<HTMLElement>(target[focusAfter]) : null;
     focusAfter = null;
     el_?.focus();
   }
 
+  /** Today: the program the player is on, a result reopened from the day card, or the day card. */
+  function drawToday() {
+    if (linkNotice !== null && reopened === null) main.append(el('p', { class: 'notice link-notice', role: 'status' }, inTodayWords(linkNotice)));
+    if (reopened !== null) main.append(reviewScreen(reopened));
+    else if (shown !== null) main.append(playScreen(shown));
+    else if (record.at < SET_SIZE) main.append(playScreen(record.at));
+    else {
+      // Right after the fifth bet its run and result stay above the day card, which waits for the run.
+      if (justFinished || phase === 'run') main.append(playScreen(SET_SIZE - 1));
+      if (phase !== 'run') main.append(dayCard());
+    }
+  }
+
   function stopRun() {
     player?.cancel();
     player = null;
     if (phase === 'run') phase = null;
+    moreRunning = null;
   }
 
   function place(side: Side) {
@@ -678,7 +926,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     // The fifth settled bet ends the set: the day card follows its result.
     justFinished = i === SET_SIZE - 1;
     record = { ...record, bets: [...record.bets.slice(0, -1), settled], at: justFinished ? SET_SIZE : i };
-    countSettled(settled);
+    countSettled(settled.id, settled.side);
     save();
     if (reducedMotion()) {
       phase = null;
@@ -699,7 +947,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         main.querySelector('.run-turn')!.textContent = runTurnWords(turn);
         main.querySelector('.run-line')!.textContent = ranWords(line, p.lines.length);
         main.querySelector('.jars')!.replaceWith(jars(pos, 'The jars'));
-        lastFrame = { i, turn, pos };
+        lastFrame = { key: todayKey(i), turn, pos };
       },
       () => {
         // Only a run that ended (or was skipped to its end) leaves its jars beside the result; a run another tab's
@@ -726,7 +974,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     }
     record = settleOpen(record);
     justFinished = record.at === SET_SIZE;
-    countSettled(record.bets[i]);
+    countSettled(record.bets[i].id, record.bets[i].side);
     save();
     focusAfter = 'result';
     draw();
@@ -773,8 +1021,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     draw();
   }
 
-  function toggleCheck(i: number) {
-    checkOf = checkOf === i ? null : i;
+  function toggleCheck(key: string) {
+    checkOf = checkOf === key ? null : key;
     draw();
     main.querySelector<HTMLElement>('.check-toggle')?.focus();
   }
@@ -796,6 +1044,25 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   window.addEventListener('pageshow', follow);
   window.addEventListener('storage', onSaid);
 
+  // Another tab bet a "More programs" or shared program: take its record (a program shown here may now be bet).
+  const onMore = (e: Event) => {
+    if (!(e instanceof StorageEvent) || e.key !== MORE_KEY) return;
+    more = readMore(store);
+    if ((route.name === 'more' || route.name === 'p') && moreRunning === null) draw();
+  };
+  window.addEventListener('storage', onMore);
+
+  // A menu link, a day card link, a shared link opened in this tab, or the browser's back and forward.
+  const onHash = () => {
+    stopRun();
+    reopened = null;
+    applyRoute(routeOf(window.location.hash));
+    focusAfter = route.name !== 'today' ? 'screen' : record.at < SET_SIZE ? 'program' : 'day';
+    draw();
+  };
+  window.addEventListener('hashchange', onHash);
+
+  applyRoute(routeOf(window.location.hash));
   draw();
   return {
     record: () => record,
@@ -805,6 +1072,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       window.removeEventListener('storage', follow);
       window.removeEventListener('pageshow', follow);
       window.removeEventListener('storage', onSaid);
+      window.removeEventListener('storage', onMore);
+      window.removeEventListener('hashchange', onHash);
       waiting.forEach((w) => w.cancel());
     },
   };

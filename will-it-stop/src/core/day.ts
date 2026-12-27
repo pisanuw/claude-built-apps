@@ -26,3 +26,20 @@ export function todaysFive(bank: readonly Puzzle[], n: number): Puzzle[] {
   }
   return set;
 }
+
+/**
+ * "More programs" (AC-30): every puzzle but today's five, in order of how long it is until it next comes up in a
+ * daily set, longest first, so that past days' programs come first and tomorrow's come last; on the same day, tier
+ * order. A puzzle at position k of a tier of size s comes up on day N when (N - 1) mod s = k.
+ */
+export function moreOrder(bank: readonly Puzzle[], n: number): Puzzle[] {
+  const out: { p: Puzzle; wait: number }[] = [];
+  for (let tier = 1; tier <= 5; tier++) {
+    const list = bank.filter((p) => p.tier === tier).sort((a, b) => a.id - b.id);
+    list.forEach((p, k) => out.push({ p, wait: (((k - (n - 1)) % list.length) + list.length) % list.length }));
+  }
+  return out
+    .filter((x) => x.wait !== 0)
+    .sort((a, b) => b.wait - a.wait || a.p.tier - b.p.tier || a.p.id - b.p.id)
+    .map((x) => x.p);
+}

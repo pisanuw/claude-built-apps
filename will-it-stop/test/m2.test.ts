@@ -316,7 +316,7 @@ describe('AC-26 "Share my score"', () => {
   it('the share sheet where the browser has one; no clipboard and no "Copied" then', async () => {
     const shared: string[] = [];
     const copied: string[] = [];
-    finished({ share: async (d) => void shared.push(d.text), canShare: () => true, clipboard: { writeText: async (t) => void copied.push(t) } });
+    finished({ share: async (d) => void shared.push(d.text!), canShare: () => true, clipboard: { writeText: async (t) => void copied.push(t) } });
     press('Share my score');
     await flush();
     expect(shared).toEqual([SCORE]);
