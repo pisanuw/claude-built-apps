@@ -6,14 +6,18 @@
 import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const session = { user: { id: 'u-1', email: 'ann@example.com' } };
+const session = { user: { id: 'u-1', email: 'ann@example.com' }, access_token: 'token-of-u-1' };
 const client = {
   auth: { getSession: vi.fn(async () => ({ data: { session } })) },
   rpc: vi.fn(async () => ({ data: null, error: null })),
   from: vi.fn(),
 };
 const calls: string[] = [];
-vi.mock('../src/lib/supabase', () => ({ getSupabase: () => client }));
+vi.mock('../src/lib/supabase', async (original) => ({
+  ...(await original<typeof import('../src/lib/supabase')>()),
+  getSupabase: () => client,
+  supabaseEnv: () => ({ url: 'https://auth.example.test', anonKey: 'anon-key' }),
+}));
 vi.mock('../src/lib/auth', () => ({
   onAuth: (cb: (u: unknown) => void, c: unknown) => {
     calls.push(`onAuth ${c === client}`);
@@ -41,9 +45,28 @@ describe('src/account-boot.ts', () => {
     expect(people).toEqual([{ id: 'u-1', email: 'ann@example.com' }, null]);
     const el = Object.assign(document.createElement('div'), { id: 'signin' });
     hooks.mountSignIn(el);
+    // The person's calls go to the Data API with the token of the session the app's client holds (R5.1-1).
+    const sent: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        sent.push(`${init?.method} ${String(input)} ${new Headers(init?.headers).get('authorization')}`);
+        return new Response(null, { status: 204 });
+      }),
+    );
     await hooks.dataFor('u-1').touchVisit();
-    expect(client.rpc).toHaveBeenCalledWith('touch_visit');
+    expect(sent).toEqual(['POST https://auth.example.test/rest/v1/rpc/touch_visit Bearer token-of-u-1']);
+    expect(client.rpc).not.toHaveBeenCalled();
+    // A call for someone whose session this client does not hold is not sent.
+    await expect(hooks.dataFor('u-2').touchVisit()).rejects.toThrow('session_moved');
+    expect(sent).toHaveLength(1);
     expect(calls).toEqual(['onAuth true', 'mountSignIn signin true']);
+    vi.unstubAllGlobals();
+  }, 10_000);
+
+  it('without the Supabase values it refuses to start', async () => {
+    const { accountHooks } = await import('../src/account-boot');
+    expect(() => accountHooks(client as never, null)).toThrow('Supabase is not configured.');
   });
 
   it('boot connects the page: the sign-in in the top bar', async () => {

@@ -8,7 +8,7 @@
  * person (sign-in, sign-out, another person) starts a new era: the last person's list, message and work in flight
  * leave the page at once, and any answer that comes back for an earlier era is dropped.
  */
-import type { AccountData, AccountRow } from '../lib/account-data';
+import type { AccountData, AccountRow, SaveRefusal } from '../lib/account-data';
 import { SaveError } from '../lib/account-data';
 import { countComparisons } from '../core/sort';
 import { sameCards } from '../core/arrangements';
@@ -219,22 +219,25 @@ export function createSaved(deps: SavedDeps): Saved {
       .filter((s) => !have.some((r) => sameCards(r.cards, s.cards)))
       .reverse();
     for (let i = 0; i < todo.length; i++) {
+      let refused: SaveRefusal | null = null;
       try {
         await h.data.add(todo[i].cards, todo[i].saved_at);
         added++;
       } catch (e) {
-        const kind = e instanceof SaveError ? e.kind : 'failed';
-        if (kind === 'duplicate') continue;
-        if (kind === 'limit') {
-          leftOut = todo.length - i;
-          break;
-        }
+        refused = e instanceof SaveError ? e.kind : 'failed';
+      }
+      // Whatever the answer, a change of person meanwhile ends the copy: nothing more is sent (R5.1-1).
+      if (mine !== era) return;
+      if (refused === 'duplicate') continue;
+      if (refused === 'limit') {
+        leftOut = todo.length - i;
+        break;
+      }
+      if (refused) {
         failed = true;
         break;
       }
-      if (mine !== era) return;
     }
-    if (mine !== era) return;
     busy = null;
     message = failed ? SAVED.writeError : copiedText(added, leftOut);
     loadList();
@@ -274,9 +277,10 @@ export function createSaved(deps: SavedDeps): Saved {
       return;
     }
     if (mine !== era) return;
-    clearSaved(deps.store);
+    const cleared = clearSaved(deps.store);
     busy = null;
-    message = SAVED.deletedAll;
+    // R5.1-2: the sentence says the browser's saves are gone only when the write that empties them succeeded.
+    message = cleared ? SAVED.deletedAll : SAVED.deletedAllBrowserKept;
     loadList();
   }
 

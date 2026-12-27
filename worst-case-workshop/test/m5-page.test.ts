@@ -777,3 +777,162 @@ describe('the workshop keeps its own state across all of this', () => {
     expect(text('.best-value')).toBe('Your best: 118');
   });
 });
+
+describe('R5.1-2 and R5.1-3: what the account\'s actions say, and nothing of A\'s after a change of person', () => {
+  const browserWith = (list: number[][]) => {
+    const store = new MemoryStore();
+    store.setItem(SAVED_KEY, JSON.stringify(list.map((cards, k) => ({ cards, saved_at: new Date(Date.UTC(2026, 11, 20 + k)).toISOString() }))));
+    return store;
+  };
+  const ready = async (world: World, store = new MemoryStore()) => {
+    const acct = fakeAccount(world);
+    start({ store, account: acct.hooks });
+    acct.set(ANN);
+    await flush();
+    return acct;
+  };
+
+  it('R5.1-2: when this browser\'s list cannot be emptied, "Delete all my data" says so; a second press finishes', async () => {
+    const world = new World();
+    await world.data(ANN.id).add(organPipe(20));
+    const store = browserWith([reversedCards()]);
+    let refuse = true;
+    const write = store.setItem.bind(store);
+    store.setItem = (k: string, v: string) => {
+      if (refuse && k === SAVED_KEY) throw new Error('QuotaExceededError');
+      write(k, v);
+    };
+    await ready(world, store);
+    button('Delete all my data').click();
+    await flush();
+    expect(world.rows.has(ANN.id)).toBe(false);
+    expect(savedIn(store)).toEqual([reversedCards()]);
+    expect(status()).toBe('Your saved arrangements and your visit record are deleted. The arrangements saved in this browser could not be removed. Try again.');
+    refuse = false;
+    button('Delete all my data').click();
+    await flush();
+    expect(savedIn(store)).toEqual([]);
+    expect(status()).toBe('Your saved arrangements and your visit record are deleted, and so are the arrangements saved in this browser.');
+  });
+
+  it('copy: an answer that comes back after A → B ends the copy; nothing more is sent for A and B sees no message', async () => {
+    for (const fail of [false, true]) {
+      const world = new World();
+      if (fail) world.failing.add('add');
+      const store = browserWith([organPipe(20), reversedCards(), ADV]);
+      const acct = await ready(world, store);
+      const release = world.hold('add');
+      button("Copy this browser's saved arrangements to my account").click();
+      await flush();
+      acct.set(null);
+      acct.set(BOB);
+      await flush();
+      release();
+      await flush();
+      expect(world.calls.filter((c) => c.endsWith(' add'))).toEqual([`${ANN.id} add`]);
+      expect(status()).toBe('');
+      expect(world.rows.get(BOB.id) ?? []).toEqual([]);
+      expect(savedIn(store)).toHaveLength(3);
+      app?.destroy();
+      app = null;
+    }
+  });
+
+  it('download: A\'s file (or A\'s failure), ready after A → B, is not handed over or said in B\'s session', async () => {
+    for (const fail of [false, true]) {
+      const world = new World();
+      if (fail) world.failing.add('exportData');
+      await world.data(ANN.id).add(organPipe(20));
+      const acct = await ready(world);
+      const release = world.hold('exportData');
+      button('Download my data').click();
+      await flush();
+      acct.set(BOB);
+      await flush();
+      release();
+      await flush();
+      expect(downloads).toEqual([]);
+      expect(status()).toBe('');
+      expect(button('Download my data').getAttribute('aria-disabled')).not.toBe('true');
+      app?.destroy();
+      app = null;
+    }
+  });
+
+  it('delete all: A\'s late success after A → B empties nothing in this browser and says nothing to B', async () => {
+    for (const fail of [false, true]) {
+      const world = new World();
+      if (fail) world.failing.add('deleteAll');
+      await world.data(ANN.id).add(organPipe(20));
+      const store = browserWith([reversedCards()]);
+      const acct = await ready(world, store);
+      const release = world.hold('deleteAll');
+      button('Delete all my data').click();
+      await flush();
+      acct.set(BOB);
+      await flush();
+      const lists = world.calls.filter((c) => c === `${BOB.id} list`).length;
+      release();
+      await flush();
+      expect(savedIn(store)).toEqual([reversedCards()]);
+      expect(status()).toBe('');
+      expect(world.calls.filter((c) => c === `${BOB.id} list`)).toHaveLength(lists);
+      app?.destroy();
+      app = null;
+    }
+  });
+
+  it('row delete: A\'s late answer (done or failed) after A → B says nothing to B and leaves B\'s list', async () => {
+    for (const fail of [false, true]) {
+      const world = new World();
+      if (fail) world.failing.add('remove');
+      await world.data(ANN.id).add(organPipe(20));
+      await world.data(BOB.id).add(reversedCards());
+      const acct = await ready(world);
+      const release = world.hold('remove');
+      rowButton(0, 'Delete').click();
+      await flush();
+      acct.set(BOB);
+      await flush();
+      release();
+      await flush();
+      expect(status()).toBe('');
+      expect(rowCards()).toEqual([reversedCards()]);
+      app?.destroy();
+      app = null;
+    }
+  });
+
+  it('the admin list: an answer that comes after the page left the list fills nothing, not even the list\'s old nodes', async () => {
+    for (const fail of [false, true]) {
+      const world = new World();
+      world.admins.add(ADMIN_P.id);
+      await world.data(ANN.id).touchVisit();
+      if (fail) world.failing.add('adminUsers');
+      const acct = fakeAccount(world);
+      start({ account: acct.hooks });
+      goQuiet('#/admin');
+      acct.set(ADMIN_P);
+      await flush();
+      const release = world.hold('adminUsers');
+      // "Try again" or a fresh load: either way the list is asked for again and held.
+      if (fail) button('Try again').click();
+      else {
+        goQuiet('#/');
+        goQuiet('#/admin');
+      }
+      const box = main().querySelector('.admin-list')!;
+      const said = main().querySelector('#admin-status')!;
+      expect(said.textContent).toBe('Loading people...');
+      acct.set(BOB);
+      await flush();
+      expect(main().querySelector('h2')!.textContent).toBe('Not found');
+      release();
+      await flush();
+      expect(box.childElementCount).toBe(0);
+      expect(said.textContent).toBe('Loading people...');
+      app?.destroy();
+      app = null;
+    }
+  });
+});

@@ -166,11 +166,21 @@ export class SupabaseAccountData implements AccountData {
   }
 }
 
+/** A call made for one person while this tab's session is someone else's (or nobody's): it is not sent (R5.1-1). */
+export class SessionMoved extends Error {
+  constructor() {
+    super('session_moved');
+    this.name = 'SessionMoved';
+  }
+}
+
 /**
  * Wraps a person's data so that every call first waits until this tab's client holds that person's session (brick-
  * by-constraint's waitForSession): another tab's sign-in can be heard before the client has the new session, and a
- * call made then would go out with the last person's token. After `tries` checks the call goes on (and the
- * database's row level security still decides).
+ * call made then would go out with the last person's token. The check runs before every call, not once per person,
+ * because the page's one client follows whoever is signed in now: a loop that started for A must not go on as B
+ * (R5.1-1). When the session is not the person's after `tries` checks, the call throws SessionMoved instead of going
+ * on. src/lib/person-client.ts then holds each request to the same person's token as it is sent.
  */
 export function waitForSession<T extends object>(
   data: T,
@@ -179,20 +189,19 @@ export function waitForSession<T extends object>(
   pause: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   tries = 20,
 ): T {
-  let ready: Promise<void> | null = null;
   const until = async (): Promise<void> => {
     for (let i = 0; i < tries; i += 1) {
       if ((await sessionUser().catch(() => null)) === personId) return;
       await pause(50);
     }
+    throw new SessionMoved();
   };
   return new Proxy(data, {
     get(target, k) {
       const f = (target as Record<string | symbol, unknown>)[k];
       if (typeof f !== 'function') return f;
       return async (...a: unknown[]) => {
-        ready ??= until();
-        await ready;
+        await until();
         return (f as (...x: unknown[]) => unknown).apply(target, a);
       };
     },

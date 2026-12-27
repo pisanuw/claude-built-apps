@@ -239,6 +239,8 @@ export const SAVED = {
     'Delete all your data? This removes the arrangements saved to your account and your visit record, then the arrangements saved in this browser. Your cards on screen and your best stay.',
   deleteAllError: 'Could not delete your saved data. Nothing in this browser was removed. Try again.',
   deletedAll: 'Your saved arrangements and your visit record are deleted, and so are the arrangements saved in this browser.',
+  /** R5.1-2: the account's data went, but the write that empties this browser's list failed. */
+  deletedAllBrowserKept: 'Your saved arrangements and your visit record are deleted. The arrangements saved in this browser could not be removed. Try again.',
   working: 'Working...',
   fileName: 'worst-case-workshop-my-data.json',
 } as const;

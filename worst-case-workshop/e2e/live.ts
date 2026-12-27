@@ -25,10 +25,15 @@ function jwt(u: StubUser, exp: number): string {
   return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: u.id, role: 'authenticated', aud: 'authenticated', exp, email: u.email })}.c2ln`;
 }
 
+/** `u`'s session as supabase-js stores it under `sb-auth-auth-token`. */
+export function sessionJson(u: StubUser): string {
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  return JSON.stringify({ access_token: jwt(u, exp), token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'refresh', user: userJson(u) });
+}
+
 /** Stores `u`'s session before the page loads (the client's key for auth.hintwise.org). */
 export async function signInAs(page: Page, u: StubUser): Promise<void> {
-  const exp = Math.floor(Date.now() / 1000) + 3600;
-  const session = JSON.stringify({ access_token: jwt(u, exp), token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'refresh', user: userJson(u) });
+  const session = sessionJson(u);
   await page.addInitScript((s) => {
     if (!sessionStorage.getItem('wcw-test-signed-in')) {
       sessionStorage.setItem('wcw-test-signed-in', '1');

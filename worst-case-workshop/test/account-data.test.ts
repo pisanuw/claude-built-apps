@@ -7,10 +7,11 @@
 import { createClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { organPipe, reversedCards, sortedCards } from '../src/core/arrangements';
-import { refusalOf, SaveError, SupabaseAccountData, waitForSession, type AccountData } from '../src/lib/account-data';
+import { refusalOf, SaveError, SessionMoved, SupabaseAccountData, waitForSession, type AccountData } from '../src/lib/account-data';
+import { pinnedClient, type SessionNow } from '../src/lib/person-client';
 import { uid } from './db';
 import { World } from './fakes';
-import { PgRest, SCHEMA, tokenFor } from './pglite-rest';
+import { PgRest, SCHEMA, subjectOf, tokenFor } from './pglite-rest';
 
 /** n different arrangements: sorted cards with one pair of places swapped, a different pair each. */
 const many = (n: number) => {
@@ -201,10 +202,87 @@ describe('waitForSession', () => {
     expect(pauses).toEqual([50]);
   });
 
-  it('goes on after its tries, and leaves non-functions alone', async () => {
-    const data = { list: async () => 'called', name: 'x' };
-    const wrapped = waitForSession(data, uid(2), async () => uid(1), async () => undefined, 3);
-    expect(await wrapped.list()).toBe('called');
+  it('after its tries it throws SessionMoved and makes no call; it leaves non-functions alone', async () => {
+    let called = 0;
+    const data = { list: async () => (called++, 'called'), name: 'x' };
+    const pauses: number[] = [];
+    const wrapped = waitForSession(data, uid(2), async () => uid(1), async (ms) => void pauses.push(ms), 3);
+    await expect(wrapped.list()).rejects.toBeInstanceOf(SessionMoved);
+    expect(called).toBe(0);
+    expect(pauses).toEqual([50, 50, 50]);
     expect(wrapped.name).toBe('x');
+    // A session that cannot be read counts as nobody's.
+    const failing = waitForSession(data, uid(2), () => Promise.reject(new Error('no')), async () => undefined, 2);
+    await expect(failing.list()).rejects.toBeInstanceOf(SessionMoved);
+    expect(called).toBe(0);
+  });
+
+  it('R5.1-1: checks before every call, not once per person: a call after the session moved to someone else is not made', async () => {
+    const seen: string[] = [];
+    let holder: string | null = uid(2);
+    const data = { add: async (c: string) => void seen.push(`${c} as ${holder}`) };
+    const wrapped = waitForSession(data, uid(2), async () => holder, async () => undefined, 3);
+    await wrapped.add('first');
+    holder = null;
+    holder = uid(3);
+    await expect(wrapped.add('second')).rejects.toBeInstanceOf(SessionMoved);
+    expect(seen).toEqual([`first as ${uid(2)}`]);
+  });
+});
+
+describe('R5.1-1 pinnedClient: each request carries the person\'s own token, or is not sent', () => {
+  let rest: PgRest;
+  beforeAll(async () => {
+    rest = await PgRest.start();
+  }, 30_000);
+  afterAll(async () => rest.db.close());
+
+  it('sends the session\'s token while the session is the person\'s; once it is another\'s, nothing is sent and the call fails', async () => {
+    const A = uid(0xa7);
+    const B = uid(0xb7);
+    let now: SessionNow | null = { userId: A, token: tokenFor(A) };
+    const sent: string[] = [];
+    const base = rest.fetch();
+    const spy = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(`${init?.method ?? 'GET'} ${subjectOf(new Headers(init?.headers).get('authorization') ?? undefined)}`);
+      return base(input, init);
+    }) as typeof fetch;
+    const a = new SupabaseAccountData(pinnedClient('https://auth.hintwise.org', 'anon-key', A, async () => now, spy), A);
+    await a.add(organPipe(20));
+    await a.touchVisit();
+    expect(sent).toEqual([`POST ${A}`, `POST ${A}`]);
+    // B signs in on the page's one client: A's data object sends nothing more, with B's token or any other.
+    now = { userId: B, token: tokenFor(B) };
+    const e = await a.add(reversedCards()).catch((x: unknown) => x);
+    expect((e as SaveError).kind).toBe('failed');
+    await expect(a.touchVisit()).rejects.toBeTruthy();
+    await expect(a.deleteAll()).rejects.toBeTruthy();
+    now = null;
+    await expect(a.remove(uid(1))).rejects.toBeTruthy();
+    expect(sent).toEqual([`POST ${A}`, `POST ${A}`]);
+    const bRows = await rest.db.query(`select cards from ${SCHEMA}.arrangements where user_id = $1`, [B]);
+    expect(bRows.rows).toEqual([]);
+    const aRows = await rest.db.query(`select cards from ${SCHEMA}.arrangements where user_id = $1`, [A]);
+    expect(aRows.rows).toHaveLength(1);
+    // Back to A: A's calls go again, with A's token.
+    now = { userId: A, token: tokenFor(A) };
+    expect((await a.list()).map((r) => r.cards)).toEqual([organPipe(20)]);
+    expect(sent.at(-1)).toBe(`GET ${A}`);
+  });
+
+  it('R5.1-3: deleteAll throws when the visit\'s delete fails, after the arrangements went', async () => {
+    const A = uid(0xa8);
+    const base = rest.fetch();
+    const failVisits = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (init?.method === 'DELETE' && url.includes('/rest/v1/visits')) return new Response(JSON.stringify({ code: 'PGRST000', message: 'down' }), { status: 500, headers: { 'content-type': 'application/json' } });
+      return base(input, init);
+    }) as typeof fetch;
+    const a = new SupabaseAccountData(pinnedClient('https://auth.hintwise.org', 'anon-key', A, async () => ({ userId: A, token: tokenFor(A) }), failVisits), A);
+    await a.add(organPipe(20));
+    await a.touchVisit();
+    await expect(a.deleteAll()).rejects.toBeTruthy();
+    expect(await a.list()).toEqual([]);
+    expect((await a.exportData()).visit).not.toBeNull();
   });
 });

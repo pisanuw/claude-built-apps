@@ -6,7 +6,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { PgRest } from '../test/pglite-rest';
-import { ADMIN, ANN, BOB, serveAuth, signInAs } from './live';
+import { ADMIN, ANN, BOB, serveAuth, sessionJson, signInAs } from './live';
 
 const HOSTS = ['auth.hintwise.org', 'challenges.cloudflare.com'];
 let rest: PgRest;
@@ -206,4 +206,67 @@ test('AC-34 the "Admin" link and the list for an admin; anyone else gets "Not fo
   await expect(page.getByRole('heading', { name: 'People who signed in' })).toBeVisible();
   const emails = page.locator('.admin-table tbody tr td:first-child');
   await expect(emails).toHaveText([ADMIN.email, BOB.email]);
+});
+
+test('R5.1-1 another tab signs A out and B in while A\'s copy waits for an answer: nothing more is sent, and B\'s account stays empty', async ({ page }) => {
+  const SORTED = Array.from({ length: 20 }, (_, i) => i + 1);
+  const REVERSED = [...SORTED].reverse();
+  await rest.addUser(ANN.id, ANN.email);
+  await rest.addUser(BOB.id, BOB.email);
+  await rest.db.query('insert into app_worst_case_workshop.arrangements (user_id, cards) values ($1, $2)', [ANN.id, SORTED]);
+  await serveAuth(page, rest);
+  // A's list and A's first add are answered only when the step says (both requests already sent).
+  const held: Record<string, () => void> = {};
+  const gates: Record<string, Promise<void>> = {};
+  for (const m of ['GET', 'POST']) gates[m] = new Promise((r) => (held[m] = r));
+  const once = new Set<string>();
+  const posts: string[] = [];
+  await page.route('https://auth.hintwise.org/rest/v1/arrangements*', async (route) => {
+    const m = route.request().method();
+    if (m === 'POST') posts.push(route.request().headers().authorization ?? '');
+    if ((m === 'GET' || m === 'POST') && !once.has(m)) {
+      once.add(m);
+      await gates[m];
+    }
+    await route.fallback();
+  });
+  await signInAs(page, ANN);
+  // This browser holds the sorted cards (older, already in A's account) and the reversed ones.
+  await page.addInitScript(
+    (saves) => {
+      if (!localStorage.getItem('wcw.saved')) localStorage.setItem('wcw.saved', saves);
+    },
+    JSON.stringify([
+      { cards: REVERSED, saved_at: '2026-12-21T10:00:00.000Z' },
+      { cards: SORTED, saved_at: '2026-12-20T10:00:00.000Z' },
+    ]),
+  );
+  await page.goto('/');
+  await expect(signin(page).locator('.hw-signin-person')).toContainText(ANN.email);
+  await btn(page, "Copy this browser's saved arrangements to my account").click();
+  await expect.poll(() => posts.length).toBe(1);
+  // Another tab of the same browser: A signs out and B signs in, as supabase-js tells its other tabs.
+  const other = await page.context().newPage();
+  await serveAuth(other, rest);
+  await other.goto(test.info().project.use.baseURL!);
+  await other.evaluate((bob) => {
+    const channel = new BroadcastChannel('sb-auth-auth-token');
+    localStorage.removeItem('sb-auth-auth-token');
+    channel.postMessage({ event: 'SIGNED_OUT', session: null });
+    localStorage.setItem('sb-auth-auth-token', bob);
+    channel.postMessage({ event: 'SIGNED_IN', session: JSON.parse(bob) });
+    channel.close();
+  }, sessionJson(BOB));
+  await expect(signin(page).locator('.hw-signin-person')).toContainText(BOB.email);
+  held.POST();
+  held.GET();
+  await page.waitForTimeout(1500);
+  expect(posts).toHaveLength(1);
+  const bob = await rest.db.query('select cards from app_worst_case_workshop.arrangements where user_id = $1', [BOB.id]);
+  expect(bob.rows).toEqual([]);
+  const ann = await rest.db.query<{ cards: number[] }>('select cards from app_worst_case_workshop.arrangements where user_id = $1', [ANN.id]);
+  expect(ann.rows.map((r) => r.cards)).toEqual([SORTED]);
+  await expect(page.locator('.saved-empty')).toBeVisible();
+  await expect(page.locator('#saved-status')).toHaveText('');
+  await other.close();
 });
