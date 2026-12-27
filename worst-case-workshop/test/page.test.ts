@@ -595,7 +595,7 @@ describe('AC-16 About: "What is stored"', () => {
         "Clearing this site's data in your browser removes your cards, your best and your light or dark choice.",
         'Only people who use this browser can see them.',
         'They stay in this browser, so no download from HintWise holds them.',
-        'Netlify serves the page and, like any web host, sees the address each request comes from; the cards on screen are not sent to it or to anyone.',
+        'Netlify serves the page and, like any web host, sees the address each request comes from; your cards are not sent to it, and they leave this browser only if you save them to your account or share a link to them.',
       ],
       [
         'They are kept with no set end date.',
