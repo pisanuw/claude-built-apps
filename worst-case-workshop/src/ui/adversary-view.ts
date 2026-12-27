@@ -16,7 +16,7 @@
 import { CARDS } from '../core/arrangements';
 import { adversarySteps } from '../core/adversary';
 import { el } from './dom';
-import { ADVERSARY, BACK_TO_WORKSHOP, COUNT_UNIT, endSaid, neverGiven, pausedSaid, placeName, stepSaid } from './states';
+import { ADVERSARY, BACK_TO_WORKSHOP, endSaid, neverGiven, pausedSaid, placeName, stepSaid, unitFor } from './states';
 
 /** Play's pace: 4 comparisons a second (AC-26). */
 export const PLAY_INTERVAL = 250;
@@ -39,7 +39,8 @@ export function mountAdversary(main: HTMLElement, options: AdversaryOptions): Ad
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const count = el('strong', { class: 'count-number' });
-  const countLine = el('p', { class: 'count', id: 'adv-count' }, count, ' ', el('span', { class: 'count-unit' }, COUNT_UNIT));
+  const unit = el('span', { class: 'count-unit' });
+  const countLine = el('p', { class: 'count', id: 'adv-count' }, count, ' ', unit);
   // Drawn for the eye; a screen reader hears the same sentence from the live region below, when it is said.
   const shown = el('p', { class: 'adv-step', id: 'adv-step', 'aria-hidden': 'true' });
   const places = Array.from({ length: CARDS }, (_, i) =>
@@ -93,6 +94,7 @@ export function mountAdversary(main: HTMLElement, options: AdversaryOptions): Ad
     const values = over ? run.arrangement : given;
     const last = done > 0 ? run.steps[done - 1] : null;
     count.textContent = String(done);
+    unit.textContent = unitFor(done);
     shown.textContent = lastSentence();
     places.forEach((li, i) => {
       const place = i + 1;

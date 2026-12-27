@@ -153,6 +153,9 @@ export const ADVERSARY = {
   note: "This is the adversary's arrangement. One swap can beat it.",
 } as const;
 
+/** The adversary's page counts from 0, so it also shows 1: "1 comparison". */
+export const unitFor = (n: number): string => (n === 1 ? 'comparison' : COUNT_UNIT);
+
 /** One comparison of the adversary's run (AC-25), from the two places, what they held before and the answer. */
 export function stepSaid(step: { a: number; b: number; before: [number, number]; given: { place: number; number: number } | null; smaller: number }): string {
   const asked = `Place ${step.a} or place ${step.b}?`;
@@ -173,5 +176,5 @@ export const placeName = (place: number, value: number, compared: boolean): stri
   `Place ${place}: ${value === 0 ? 'blank' : value}${compared ? ', just compared' : ''}`;
 
 /** Said when Play is paused, and at the end (AC-26: during Play the live region speaks only then). */
-export const pausedSaid = (count: number, last: string): string => `Paused after ${count} comparisons. ${last}`;
+export const pausedSaid = (count: number, last: string): string => `Paused after ${count} ${unitFor(count)}. ${last}`;
 export const endSaid = (count: number, never: string[]): string => [`The sort is done: ${count} comparisons.`, ...never, ADVERSARY.wrote].join(' ');

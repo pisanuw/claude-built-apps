@@ -115,7 +115,7 @@ describe('AC-25 "Next comparison" makes exactly one', () => {
     history.replaceState(null, '', '#/adversary');
     start();
     button('Next comparison').click();
-    expect(advCount()).toBe('1 comparisons');
+    expect(advCount()).toBe('1 comparison');
     expect(said()).toBe('Place 1 or place 10? Both blank: place 1 gets 1, so place 1 is smaller.');
     expect(text('#adv-step')).toBe(said());
     expect(compared()).toEqual([1, 10]);
@@ -135,7 +135,7 @@ describe('AC-25 "Next comparison" makes exactly one', () => {
     const given = new Array<number>(20).fill(0);
     RUN.steps.forEach((s, k) => {
       button('Next comparison').click();
-      expect(advCount()).toBe(`${k + 1} comparisons`);
+      expect(advCount()).toBe(k === 0 ? '1 comparison' : `${k + 1} comparisons`);
       expect(compared()).toEqual([s.a, s.b].sort((x, y) => x - y));
       if (s.given) given[s.given.place - 1] = s.given.number;
       if (k < RUN.steps.length - 1) {
@@ -182,7 +182,7 @@ describe('AC-26 Play, Pause, Skip to the end and Start again', () => {
     expect(button('Pause')).toBeTruthy();
     expect(advCount()).toBe('0 comparisons');
     vi.advanceTimersByTime(250);
-    expect(advCount()).toBe('1 comparisons');
+    expect(advCount()).toBe('1 comparison');
     vi.advanceTimersByTime(750);
     expect(advCount()).toBe('4 comparisons');
     // The page shows each comparison; the region is still silent.
@@ -191,9 +191,18 @@ describe('AC-26 Play, Pause, Skip to the end and Start again', () => {
     expect(said()).toBe(START);
     button('Pause').click();
     expect(said()).toBe(`Paused after 4 comparisons. ${stepSaid(RUN.steps[3])}`);
+    // One comparison is singular, on the count and when paused.
+    button('Start again').click();
+    button('Play').click();
+    vi.advanceTimersByTime(250);
+    button('Pause').click();
+    expect(advCount()).toBe('1 comparison');
+    expect(said()).toBe(`Paused after 1 comparison. ${stepSaid(RUN.steps[0])}`);
+    button('Next comparison').click();
+    expect(advCount()).toBe('2 comparisons');
     expect(button('Play')).toBeTruthy();
     vi.advanceTimersByTime(5000);
-    expect(advCount()).toBe('4 comparisons');
+    expect(advCount()).toBe('2 comparisons');
     expect(live.size).toBe(0);
   });
 

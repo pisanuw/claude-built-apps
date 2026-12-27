@@ -45,7 +45,7 @@ test('AC-24 "Watch the adversary" opens 20 blank places, "0 comparisons" and the
 test('AC-25 each press of "Next comparison" makes one comparison, marks the two places and says it', async ({ page }) => {
   await page.goto('/#/adversary');
   await btn(page, 'Next comparison').click();
-  await expect(advCount(page)).toHaveText('1 comparisons');
+  await expect(advCount(page)).toHaveText('1 comparison');
   await expect(said(page)).toHaveText('Place 1 or place 10? Both blank: place 1 gets 1, so place 1 is smaller.');
   await expect(said(page)).toHaveAttribute('aria-live', 'polite');
   await expect(page.locator('.adv-card.compared')).toHaveCount(2);
