@@ -69,12 +69,13 @@ describe('routes and the menu', () => {
     expect(routeOf('#/p/x')).toEqual({ name: 'p', id: 'x' });
   });
 
-  it('the menu lists Today, More programs, The one nobody knows and Why?, and marks the route shown', () => {
+  it('the menu lists Today, More programs, Make your own (milestone 4), The one nobody knows and Why?, and marks the route shown', () => {
     const { app } = start();
     const links = [...document.querySelectorAll<HTMLAnchorElement>('.menu a')];
     expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['Today', '#/'],
       ['More programs', '#/more'],
+      ['Make your own', '#/make'],
       ['The one nobody knows', '#/nobody'],
       ['Why?', '#/why'],
     ]);

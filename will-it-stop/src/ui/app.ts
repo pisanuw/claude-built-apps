@@ -14,7 +14,7 @@ import { allowedStakes, BONUS_CHIPS, chipsDelta, replay, STAKES } from '../core/
 import { dayEnd, dayNumber, moreOrder, todaysFive } from '../core/day';
 import { APP_URL, MSG, bonusResultWords, crowdWords, inTodayWords, pastSetWords, saidWords, shareText, streakWords, chipsWords, countdownWords, cutShortWords, setWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
 import { numberWords } from '../core/numbers';
-import { JARS } from '../core/program';
+import { JARS, type Program } from '../core/program';
 import { holdsBig, startOf, step, type Position } from '../core/interpret';
 import { judge, neverStops, type Verdict } from '../core/referee';
 import { CARD_NOTE, WORDS_TITLE, WORD_RULES, lineWords, otherwiseWords, programSentences } from '../core/render';
@@ -26,6 +26,10 @@ import { el, clear } from './dom';
 import { nobodyScreen } from './nobody';
 import { defaultSchedule, playRun, type RunPlayer, type Schedule } from './run';
 import { whyScreen } from './why';
+import { defaultJudge, type Judge, type Judged, type Judging } from './judge';
+import { makeForm } from './make';
+import { decodeProgram, encodeProgram } from '../core/challenge';
+import { EXAMPLE } from '../core/make';
 
 export interface AppOptions {
   /** The puzzles to draw today's five from (the bank by default). */
@@ -45,10 +49,19 @@ export interface AppOptions {
   crowd?: Crowd;
   /** The crowd call's time limit (setTimeout by default). */
   crowdTimer?: Schedule;
+  /** The referee for "Make your own" and a challenge (a Web Worker with the 10-second limit by default; AC-35). */
+  judge?: Judge;
+  /** The analytics call (`window.hintwise?.track` by default; AC-38). */
+  track?: Track;
 }
+
+/** An analytics event: a name and a few plain values, never a program, a code or a typed number (AC-38). */
+export type Track = (name: string, props?: Record<string, string | number | boolean>) => void;
 
 /** How long the crowd line waits for an answer before it says the count could not be reached (AC-29). */
 export const CROWD_MS = 5000;
+/** How far ahead of this page's clock another tab's "pending" may be stamped and still be waited for (R3.2-1). */
+export const CLOCK_SKEW_MS = 1000;
 
 /** The parts of `navigator` that "Share my score" uses (AC-26). */
 export interface ShareNav {
@@ -67,15 +80,18 @@ export interface App {
 const SET_SIZE = 5;
 
 /** The page's routes (SPEC section 4): hash routes; an unknown one opens Today. */
-export type Route = { name: 'today' } | { name: 'more' } | { name: 'p'; id: string } | { name: 'why' } | { name: 'nobody' };
+export type Route = { name: 'today' } | { name: 'more' } | { name: 'p'; id: string } | { name: 'why' } | { name: 'nobody' } | { name: 'make' } | { name: 'c'; code: string };
 
 export function routeOf(hash: string): Route {
   const h = hash.replace(/^#/, '');
   if (h === '/more') return { name: 'more' };
   if (h === '/why') return { name: 'why' };
   if (h === '/nobody') return { name: 'nobody' };
+  if (h === '/make') return { name: 'make' };
   const m = /^\/p\/(.*)$/.exec(h);
   if (m) return { name: 'p', id: m[1] };
+  const c = /^\/c\/(.*)$/.exec(h);
+  if (c) return { name: 'c', code: c[1] };
   return { name: 'today' };
 }
 
@@ -90,6 +106,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const nav: ShareNav = opts.nav ?? (typeof navigator === 'undefined' ? {} : (navigator as ShareNav));
   const crowd = opts.crowd ?? memoryCrowd();
   const crowdTimer = opts.crowdTimer ?? defaultSchedule;
+  let judgeWith: Judge | null = opts.judge ?? null;
+  /** The referee, made when first needed (a worker is started only for "Make your own" and a challenge). */
+  const judgeNow = (p: Program): Judging => (judgeWith ??= defaultJudge())(p);
+  const track: Track = opts.track ?? ((name, props) => window.hintwise?.track?.(name, props));
+  /** A bet on a bank program settled here (AC-38): its tier, side and whether it was right, nothing else. */
+  const trackBet = (p: Puzzle, side: Side, right: boolean) => track('bet', { tier: p.tier, side, right });
   /** Programs whose result shows here while another tab's `record_bet` for them is out: their line waits for it. */
   const waiting = new Map<number, { side: Side; cancel: () => void }>();
   /** Each write of an answer to storage, numbered so that every one is a change. */
@@ -147,9 +169,10 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       if (claim(p.id)) void ask(p.id, side, true);
       else {
         const said = readSaid(store).get(p.id);
-        // A call out for less than 5 s: never one stamped ahead of this clock (a clock that was ahead, R3.2-1).
-        const age = said ? now() - said.at : -1;
-        if (said && 'pending' in said && age >= 0 && age < CROWD_MS) waitForAnswer(p.id, side, said.at);
+        // A call out for less than 5 s. One stamped more than CLOCK_SKEW_MS ahead of this clock (a clock that was
+        // ahead, then corrected) is not waited for (R3.2-1); within it, two tabs' clocks may simply differ a little.
+        const age = said ? now() - said.at : -Infinity;
+        if (said && 'pending' in said && age >= -CLOCK_SKEW_MS && age < CROWD_MS) waitForAnswer(p.id, side, said.at);
         else void ask(p.id, side, false);
       }
     }
@@ -235,7 +258,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       if (record !== stored) {
         const last = record.bets[record.bets.length - 1];
         countSettled(last.id, last.side);
+        trackBet(set[record.bets.length - 1], last.side, last.correct);
         writeDay(store, record, now());
+        if (record.at === SET_SIZE) track('day_done', { chips: replay(record.bets).after });
       }
     } else {
       // An earlier day's bet left open goes to the past results as "Just run it" with this write (writeDay): it is
@@ -343,7 +368,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     return true;
   }
 
-  function programCard(p: Puzzle): HTMLElement {
+  /** A program's card (the bank's puzzles and a made or challenge program alike: only `program` is read). */
+  function programCard(p: { program: Program }): HTMLElement {
     return el(
       'div',
       { class: 'card' },
@@ -373,7 +399,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   }
 
   /** "Show the first turn" (AC-9): the line that ran and the jars after turn 1, nothing later. */
-  function firstTurn(p: Puzzle): HTMLElement {
+  function firstTurn(p: { program: Program }): HTMLElement {
     const start = startOf(p.program);
     if (holdsBig(p.program.stop, start)) return el('p', { class: 'first-turn', role: 'status', tabindex: '-1' }, 'It has stopped before the first turn.');
     const s = step(p.program, start);
@@ -432,14 +458,14 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   }
 
   /** "Show the first turn", or the first turn once asked for (AC-9). */
-  function firstTurnBlock(p: Puzzle, key: string): HTMLElement {
+  function firstTurnBlock(p: { program: Program }, key: string): HTMLElement {
     return firstTurnOf === key
       ? firstTurn(p)
       : el('button', { type: 'button', class: 'first-turn-button', onclick: () => ((firstTurnOf = key), (focusAfter = 'firstTurn'), draw()) }, MSG.firstTurn);
   }
 
   /** "Check it yourself" and, when open, its panel (AC-12), for a verdict that has turns to check. */
-  function checkBlock(p: Puzzle, v: Verdict, key: string, idPrefix: string): HTMLElement[] {
+  function checkBlock(p: { program: Program }, v: Verdict, key: string, idPrefix: string): HTMLElement[] {
     if (lastCheckTurn(v) === null) return [];
     const open = checkOf === key;
     const toggle = el('button', { type: 'button', class: 'check-toggle', 'aria-expanded': open ? 'true' : 'false', onclick: () => toggleCheck(key) }, MSG.check);
@@ -776,6 +802,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       more = { ...more, played: [...more.played, { id: p.id, side, correct, at: new Date(now()).toISOString() }] };
       countSettled(p.id, side);
       writeMore(store, more);
+      trackBet(p, side, correct);
     }
     if (route.name === 'more') moreShown = p.id;
     firstTurnOf = null;
@@ -817,6 +844,245 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     draw();
   }
 
+  /** "Make your own" (AC-34, AC-35): the program being built, and where its judging stands. */
+  let draft: Program = EXAMPLE;
+  let making: { state: 'idle' } | { state: 'checking'; job: Judging } | { state: 'started' } | { state: 'judged'; judged: Judged } = { state: 'idle' };
+  /** The control to focus after the next draw of "Make your own" (its id). */
+  let makeFocus: string | null = null;
+
+  /** True when the stop rule already holds at the start: no turn is ever taken (AC-35). */
+  const stoppedAtStart = (p: Program) => holdsBig(p.stop, startOf(p));
+
+  function makeChange(next: Program, focus: string) {
+    if (making.state === 'checking') making.job.cancel();
+    draft = next;
+    making = { state: 'idle' };
+    makeFocus = focus;
+    draw();
+  }
+
+  function askReferee() {
+    if (stoppedAtStart(draft)) {
+      making = { state: 'started' };
+      makeFocus = 'mk-said';
+      draw();
+      return;
+    }
+    const job = judgeNow(draft);
+    making = { state: 'checking', job };
+    makeFocus = 'mk-cancel';
+    draw();
+    void job.result.then((judged) => {
+      if (making.state !== 'checking' || making.job !== job || judged.kind === 'cancelled') return;
+      making = { state: 'judged', judged };
+      if (route.name !== 'make') return;
+      makeFocus = 'mk-said';
+      draw();
+    });
+  }
+
+  function cancelReferee() {
+    if (making.state === 'checking') making.job.cancel();
+    making = { state: 'idle' };
+    makeFocus = 'mk-ask';
+    draw();
+  }
+
+  /** A verdict the referee proved: one a challenge can be made of. */
+  const proven = (j: Judged | null): Verdict | null => (j?.kind === 'verdict' && j.verdict.kind !== 'unknown' ? j.verdict : null);
+
+  /** What the referee said of the program being built. */
+  function refereeBlock(): HTMLElement {
+    const box = el('div', { class: 'mk-referee' });
+    if (making.state === 'idle') box.append(el('button', { type: 'button', id: 'mk-ask', class: 'mk-ask', onclick: askReferee }, MSG.askReferee));
+    else if (making.state === 'checking')
+      box.append(el('p', { class: 'checking', role: 'status' }, MSG.checking), el('button', { type: 'button', id: 'mk-cancel', onclick: cancelReferee }, MSG.cancel));
+    else if (making.state === 'started') box.append(el('p', { id: 'mk-said', class: 'mk-problem', role: 'alert', tabindex: '-1' }, MSG.stoppedAtStart));
+    else {
+      const v = proven(making.judged);
+      if (!v) box.append(el('p', { id: 'mk-said', class: 'mk-problem', role: 'alert', tabindex: '-1' }, MSG.cannotChallenge));
+      else {
+        const url = `${APP_URL}/#/c/${encodeProgram(draft)}`;
+        box.append(
+          el('h3', { id: 'mk-said', class: 'mk-verdict', tabindex: '-1' }, v.kind === 'stops' ? MSG.refereeStops : MSG.refereeNever),
+          el('div', { class: 'proof' }, ...proofSentences(draft, v).map((t) => el('p', {}, t))),
+          copyButton(url),
+        );
+      }
+    }
+    return box;
+  }
+
+  /** "Copy the challenge link" (AC-36): to the clipboard, with "Copied"; else the link to copy by hand. */
+  function copyButton(url: string): HTMLElement {
+    const status = el('p', { class: 'challenge-status', role: 'status' });
+    const box = el(
+      'div',
+      { class: 'challenge' },
+      el('button', { type: 'button', class: 'challenge-button', onclick: () => void copy() }, MSG.copyChallenge),
+      status,
+    );
+    async function copy() {
+      track('challenge_made');
+      status.textContent = '';
+      box.querySelector('.challenge-text')?.remove();
+      try {
+        if (!nav.clipboard) throw new Error('no clipboard');
+        await nav.clipboard.writeText(url);
+        status.textContent = MSG.copied;
+      } catch {
+        status.textContent = MSG.linkCopyFailed;
+        box.append(el('pre', { class: 'challenge-text' }, url));
+      }
+    }
+    return box;
+  }
+
+  /** `#/make` (AC-34): the form, the program card beside it (the game's renderer), and the referee. */
+  function makeScreen(): HTMLElement {
+    return el(
+      'section',
+      { class: 'make', 'aria-labelledby': 'make-heading' },
+      el('h2', { id: 'make-heading', tabindex: '-1' }, MSG.make),
+      el('p', { class: 'mk-intro' }, MSG.makeIntro),
+      el('div', { class: 'mk-layout' }, makeForm(draft, makeChange), el('div', { class: 'mk-card' }, programCard({ program: draft }))),
+      refereeBlock(),
+    );
+  }
+
+  /** A friend's challenge (AC-37): the program from the link, judged here in the worker; its bet is stored nowhere. */
+  let challenge: { code: string; program: Program | null; job: Judging | null; judged: Judged | null; side: Side | null; running: boolean } | null = null;
+
+  function openChallenge(code: string) {
+    closeChallenge();
+    const program = decodeProgram(code);
+    // A program stopped at the start is never made (AC-35), so its link was not made here either: broken, not run.
+    const ok = program && !stoppedAtStart(program) ? program : null;
+    challenge = { code, program: ok, job: null, judged: null, side: null, running: false };
+    firstTurnOf = checkOf = null;
+    ranTo.delete('c');
+    if (!ok) return;
+    const job = judgeNow(ok);
+    const mine = challenge;
+    mine.job = job;
+    void job.result.then((judged) => {
+      if (challenge !== mine || judged.kind === 'cancelled') return;
+      mine.job = null;
+      mine.judged = judged;
+      if (mine.side && proven(judged)) return runChallenge();
+      focusAfter = mine.side ? 'result' : null;
+      if (route.name === 'c') draw();
+    });
+  }
+
+  function closeChallenge() {
+    challenge?.job?.cancel();
+    challenge = null;
+  }
+
+  function betChallenge(side: Side) {
+    const ch = challenge;
+    if (!ch?.program || ch.side) return;
+    ch.side = side;
+    firstTurnOf = null;
+    if (proven(ch.judged)) return runChallenge();
+    focusAfter = 'run';
+    draw();
+  }
+
+  function runChallenge() {
+    const ch = challenge!;
+    const p = ch.program!;
+    const v = proven(ch.judged)!;
+    if (reducedMotion()) {
+      focusAfter = 'result';
+      draw();
+      return;
+    }
+    ch.running = true;
+    focusAfter = 'run';
+    draw();
+    let lastFrame: { turn: number; pos: Position } | null = null;
+    player = playRun(
+      p,
+      v,
+      schedule,
+      (turn, pos, line) => {
+        main.querySelector('.run-turn')!.textContent = runTurnWords(turn);
+        main.querySelector('.run-line')!.textContent = ranWords(line, p.lines.length);
+        main.querySelector('.jars')!.replaceWith(jars(pos, 'The jars'));
+        lastFrame = { turn, pos };
+      },
+      () => {
+        if (lastFrame) ranTo.set('c', lastFrame);
+        player = null;
+        ch.running = false;
+        focusAfter = 'result';
+        draw();
+      },
+    );
+  }
+
+  /** `#/c/<code>`: "A friend bets you cannot call this one.", the program, the two buttons; then the run and the proof. */
+  function challengeScreen(): HTMLElement {
+    const ch = challenge!;
+    const p = ch.program;
+    if (!p)
+      return el(
+        'section',
+        { class: 'play missing', 'aria-labelledby': 'program-heading' },
+        el('h2', { id: 'program-heading', tabindex: '-1' }, MSG.brokenChallenge),
+        el('a', { href: '#/', class: 'button-link' }, MSG.toToday),
+      );
+    const v = proven(ch.judged);
+    const section = el('section', { class: 'play challenge-play', 'aria-labelledby': 'program-heading' }, el('div', { class: 'status' }, el('h2', { id: 'program-heading', tabindex: '-1' }, MSG.friendBets)));
+    const frame = !ch.running && v ? ranTo.get('c') : undefined;
+    section.append(programCard({ program: p }));
+    if (frame) {
+      section.append(jars(frame.pos, 'The jars after the run'));
+      if (v!.kind === 'grows' || v!.kind === 'trapped') section.append(el('p', { class: 'run-end' }, cutShortWords(frame.turn)));
+    } else section.append(jars(startOf(p), ch.running ? 'The jars' : 'The jars at the start'));
+    if (ch.judged && !v) {
+      section.append(el('p', { class: 'mk-problem', role: 'alert', tabindex: '-1', id: 'result-c' }, MSG.cannotProve), el('a', { href: '#/make', class: 'button-link' }, MSG.makeOwn));
+      return section;
+    }
+    if (!ch.side) {
+      if (!ch.judged) section.append(el('p', { class: 'checking', role: 'status' }, MSG.checking));
+      section.append(
+        el(
+          'div',
+          { class: 'sides' },
+          el('button', { type: 'button', class: 'side', 'data-side': 'stops', onclick: () => betChallenge('stops') }, MSG.stops),
+          el('button', { type: 'button', class: 'side', 'data-side': 'forever', onclick: () => betChallenge('forever') }, MSG.never),
+        ),
+        firstTurnBlock({ program: p }, 'c'),
+      );
+      return section;
+    }
+    if (!v || ch.running) {
+      const run = moreRunPanel(ch.side);
+      if (!v) {
+        run.querySelector('.run-turn')!.replaceWith(el('p', { class: 'checking', role: 'status' }, MSG.checking));
+        run.querySelector('.run-line')?.remove();
+        run.querySelector('.skip')?.remove();
+      }
+      section.append(run);
+      return section;
+    }
+    const right = ch.side === 'stops' ? v.kind === 'stops' : neverStops(v);
+    section.append(
+      el(
+        'section',
+        { class: `result ${right ? 'is-right' : 'is-wrong'}`, 'aria-labelledby': 'result-c' },
+        el('h3', { id: 'result-c', class: 'result-heading', tabindex: '-1' }, right ? MSG.right : MSG.wrong),
+        el('div', { class: 'proof' }, ...proofSentences(p, v).map((t) => el('p', {}, t))),
+        ...checkBlock({ program: p }, v, 'c', 'check-c'),
+        el('p', { class: 'day-more' }, el('a', { href: '#/make', class: 'button-link' }, MSG.makeOwn)),
+      ),
+    );
+    return section;
+  }
+
   /**
    * Takes a route. A shared link to one of today's five opens today's set where the player is, with "This one is
    * number K of today's five." (the set is played in order, AC-31), and the address becomes `#/`.
@@ -831,6 +1097,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         history.replaceState(null, '', '#/');
       }
     }
+    if (r.name === 'c' && challenge?.code !== r.code) openChallenge(r.code);
+    if (r.name !== 'c') closeChallenge();
     route = r;
     root.querySelectorAll<HTMLAnchorElement>('.menu a').forEach((a) => {
       const here = (a.getAttribute('href') === '#/' && r.name === 'today') || a.getAttribute('href') === `#/${r.name}`;
@@ -865,6 +1133,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       clear(main);
       if (route.name === 'why') main.append(whyScreen());
       else if (route.name === 'nobody') main.append(nobodyScreen());
+      else if (route.name === 'make') main.append(makeScreen());
+      else if (route.name === 'c') main.append(challengeScreen());
       else {
         main.append(el('p', { class: 'intro' }, MSG.intro));
         if (route.name === 'more') main.append(moreScreen());
@@ -879,7 +1149,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const target = {
       program: '#program-heading',
       // Following another tab can land on its open bet instead of a result.
-      result: '.result-heading, #other-open-heading',
+      result: '.result-heading, #other-open-heading, #result-c',
       day: '#day-heading',
       bonus: '#bonus-heading',
       run: '#run-heading',
@@ -888,8 +1158,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       // Another route: its heading.
       screen: 'h2',
     } as const;
-    const el_ = focusAfter ? main.querySelector<HTMLElement>(target[focusAfter]) : null;
+    const el_ = makeFocus ? main.querySelector<HTMLElement>(`#${makeFocus}`) : focusAfter ? main.querySelector<HTMLElement>(target[focusAfter]) : null;
     focusAfter = null;
+    makeFocus = null;
     el_?.focus();
   }
 
@@ -964,6 +1235,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     record = { ...record, bets: [...record.bets.slice(0, -1), settled], at: justFinished ? SET_SIZE : i };
     countSettled(settled.id, settled.side);
     save();
+    trackBet(set[i], settled.side, settled.correct);
+    if (justFinished) track('day_done', { chips: replay(record.bets).after });
     if (reducedMotion()) {
       phase = null;
       focusAfter = 'result';
@@ -1012,6 +1285,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     justFinished = record.at === SET_SIZE;
     countSettled(record.bets[i].id, record.bets[i].side);
     save();
+    trackBet(set[i], record.bets[i].side, record.bets[i].correct);
+    if (justFinished) track('day_done', { chips: replay(record.bets).after });
     focusAfter = 'result';
     draw();
   }
@@ -1128,6 +1403,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       window.removeEventListener('storage', onMore);
       window.removeEventListener('hashchange', onHash);
       waiting.forEach((w) => w.cancel());
+      if (making.state === 'checking') making.job.cancel();
+      closeChallenge();
     },
   };
 }

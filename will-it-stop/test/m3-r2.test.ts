@@ -58,14 +58,22 @@ describe('R3.2-1: a "pending" stamped ahead of the page clock is not waited for'
     app.stop();
   });
 
-  it('nearest cases: 1 ms ahead is not waited for either; written this very moment is waited for 5 s', () => {
-    let r = shownWith(NOW + 1);
-    expect(r.calls).toEqual(['puzzle_tally 1']);
-    r.app.stop();
-    r = shownWith(NOW);
-    expect(r.calls).toEqual([]);
-    expect(r.timers).toEqual([5000]);
-    r.app.stop();
+  it('nearest cases: within 1 s ahead (two tabs\' clocks differ a little) it is waited for, never more than 5 s; 1.001 s ahead is not; this very moment is', () => {
+    for (const [ahead, waited] of [
+      [1, 5000],
+      [1000, 5000],
+      [1001, null],
+      [0, 5000],
+      [-2000, 3000],
+    ] as const) {
+      const r = shownWith(NOW + ahead);
+      if (waited === null) expect(r.calls, String(ahead)).toEqual(['puzzle_tally 1']);
+      else {
+        expect(r.calls, String(ahead)).toEqual([]);
+        expect(r.timers, String(ahead)).toEqual([waited]);
+      }
+      r.app.stop();
+    }
   });
 });
 
