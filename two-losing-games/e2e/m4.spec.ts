@@ -239,6 +239,74 @@ test('R4.1-1: signed in, a reload of a saved run\'s address (and of a rotation w
   await expect(page.locator('.result-not-listed')).toHaveCount(0);
 });
 
+for (const width of [320, 360, 375]) {
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`AC-59 at ${width} px (${scheme}): the email panel, the code box and the person's menu lie inside the screen`, async ({ page }) => {
+      await serve(page, rest);
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height: 667 });
+      await page.goto('/');
+      const panel = page.locator('.hw-signin-panel');
+      const inside = async (what: string) => {
+        await expect(panel).toBeVisible();
+        const b = (await panel.boundingBox())!;
+        expect(b.x, `${what}: left ${b.x}`).toBeGreaterThanOrEqual(0);
+        expect(b.x + b.width, `${what}: right ${b.x + b.width} of ${width}`).toBeLessThanOrEqual(width);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      };
+      await bar(page).getByRole('button', { name: 'Email code', exact: true }).click();
+      await expect(bar(page).getByRole('textbox', { name: 'Email for a sign-in code', exact: true })).toBeVisible();
+      await inside('the email panel');
+      await bar(page).getByRole('textbox', { name: 'Email for a sign-in code', exact: true }).fill(ANN.email);
+      await bar(page).getByRole('button', { name: 'Email me a sign-in code', exact: true }).click();
+      await expect(bar(page).getByRole('textbox', { name: 'Sign-in code', exact: true })).toBeVisible();
+      await inside('the code box');
+      await bar(page).getByRole('textbox', { name: 'Sign-in code', exact: true }).fill('123456');
+      await bar(page).getByRole('button', { name: 'Sign in', exact: true }).click();
+      await bar(page).locator('.hw-signin-person').waitFor();
+      if (!(await panel.isVisible())) await bar(page).locator('.hw-signin-person').click();
+      await expect(panel.locator('.hw-account-delete summary')).toHaveText('Delete my account');
+      await inside("the person's menu");
+    });
+  }
+}
+
+test('AC-30 path 1 (D-59): a fresh pattern link opened while signed in never reaches the device, nor announces a solved goal; with the list failing, Bob gets nothing', async ({ page, context }) => {
+  const served = await serve(page, rest);
+  await signedIn(page, rest, ANN);
+  await page.getByLabel('Your pattern').fill('ABB');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect.poll(() => entries(page)).toEqual(['ABB']);
+  // A new tab on the same session opens the link to ABB, which Ann already has.
+  const tab = await context.newPage();
+  await serve(tab, rest);
+  await tab.goto('/#/p/ABB');
+  await expect(tab.locator('.result-pattern')).toHaveText('ABB');
+  await expect.poll(() => entries(tab)).toEqual(['ABB']);
+  expect(await deviceList(tab)).toBeNull();
+  await expect(tab.locator('.goal-status')).toHaveText('');
+  await tab.close();
+  // The account's list fails to load, and a link to AAB (with a seed, in lower case) is opened.
+  served.broken.add('GET /rest/v1/patterns');
+  await page.goto('about:blank');
+  await page.goto('/#/p/aab/3');
+  await expect(page.locator('.account-note')).toHaveText('Your patterns could not be loaded. Try again');
+  expect(await deviceList(page)).toBeNull();
+  await bar(page).locator('.hw-signin-person').click();
+  await bar(page).getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.locator('.tried .empty')).toBeVisible();
+  expect(await deviceList(page)).toBeNull();
+  served.broken.clear();
+  await signInByCode(page, BOB.email);
+  await expect(page.locator('.tried .empty')).toBeVisible();
+  expect(await rows(BOB.id)).toEqual([]);
+  // The nearest case: signed out, a fresh link still adds to the device (D-23).
+  await bar(page).locator('.hw-signin-person').click();
+  await bar(page).getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.goto('/#/p/AABB');
+  await expect.poll(() => deviceList(page)).toBe('["AABB"]');
+});
+
 test("AC-32: Google's round trip from a run comes back to the same pattern and seed, signed in, and the key is gone", async ({ page }) => {
   await serve(page, rest);
   await page.goto('/#/p/AAB/5');

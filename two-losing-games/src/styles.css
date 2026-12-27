@@ -593,9 +593,19 @@ main button.tried-remove {
 
 /* Milestone 4: sign-in at the right of the top bar (the template's panel, in this page's theme, AC-25), the account's
    lines in the list, My data and the admin's list. */
+/* The panel (the email form, the code box, the person's menu) hangs from the whole bar's right edge, not the slot's,
+   which sits left of the theme switch: so it lies inside the screen at every width (AC-59, CR-5). Its own max-width
+   (100vw - 32px) keeps it from the left edge. */
+.top-bar {
+  position: relative;
+}
 .top-bar .signin-slot {
+  position: static;
   flex: none;
   margin-left: auto;
+}
+.top-bar .hw-signin-panel {
+  right: 1rem;
 }
 .top-bar .signin-slot:empty {
   display: none;
