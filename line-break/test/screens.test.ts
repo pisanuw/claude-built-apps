@@ -161,6 +161,12 @@ describe('AC-34 and AC-35: About', () => {
     expect(text).toContain('SIL Open Font License, version 1.1');
     expect(control('the licence').getAttribute('href')).toBe(FONTS[0].licenceFile);
     expect(text).toContain('no font or script comes from another site');
+    // Milestone 2: World 2's typeface, its licence and its translated source; how badness is scored
+    expect(text).toContain('IBM Plex Serif, by IBM Corp., under the SIL Open Font License, version 1.1');
+    expect(all('a').filter((a) => a.textContent === 'the licence').map((a) => a.getAttribute('href'))).toEqual(FONTS.map((f) => f.licenceFile));
+    expect(text).toContain('translated by Constance Garnett');
+    expect(text).toContain('its badness is 100 × |r|³');
+    expect(text).toContain('(10 + badness)² demerits');
   });
 
   it('says what is stored about visits and in the browser, for how long, who sees it and which processors receive it', () => {

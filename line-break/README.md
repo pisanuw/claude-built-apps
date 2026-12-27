@@ -13,10 +13,12 @@ Play it at [line-break.hintwise.org](https://line-break.hintwise.org). No sign-u
 - Drag a line's end marker to another word, or select a break and use "Move left" and "Move right".
 - With a keyboard: Tab to the paragraph, move with the arrow keys, and press Enter or Space to end a line.
 - "Undo" goes back one step at a time; "Clear" removes every break.
-- "Set it" works once every line fits inside the ruled edge.
+- "Set it" works once every line fits inside the ruled edge (and, in World 2, no line is too loose or too tight).
+- After "Set it", "Show how it was found" steps through the dynamic program that found the best setting.
 
-World 1 has eight paragraphs in monospace, all in the public domain. Worlds 2 to 4 (stretchy spaces and badness,
-hyphens and penalties, and writing the rule that sets paragraphs on its own) are coming.
+World 1 has eight paragraphs in monospace. World 2 has eight in IBM Plex Serif, whose spaces stretch and shrink, scored
+by TeX's badness and demerits. All are in the public domain. Worlds 3 and 4 (hyphens and penalties, and writing the
+rule that sets paragraphs on its own) are coming.
 
 ## What is stored
 
@@ -33,6 +35,7 @@ The levels are fixed: once you have found the best setting of a paragraph, it st
 
 Vite and TypeScript, no framework. `npm install`, then `npm run dev`; the gates are `npm run lint`, `npm run
 typecheck`, `npm run coverage`, `npm run build` and `npm run e2e`. The scorer and its dynamic program are in
-`src/core/`, the levels in `src/levels/`, the database schema in `supabase/migrations/0001_init.sql` (tested in
+`src/core/`, the levels in `src/levels/` (World 2's are compiled from `scripts/levels/world2.json` and the font file by
+`node scripts/compile-levels.mjs`; CI fails if the compiled file differs), the database schema in `supabase/migrations/0001_init.sql` (tested in
 PGlite), and the function `api` in `netlify/functions/api.ts` (its logic in `src/server/`: `/api/health` and
 `/api/answers`, tested against PGlite through a stand-in for the Data API).
