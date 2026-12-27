@@ -189,11 +189,11 @@ test.describe('AC-27 to AC-29 the crowd line', () => {
       await press(a, 'Just run it');
       await expect(a.locator('.crowd')).not.toHaveText('Counting the other bets...');
       if (k < 4) {
-        // B follows A's write and shows the same result, with its crowd line answered by puzzle_tally.
+        // B follows A's write and shows the same result, with the line A's answer gave (R2.2-1): B sends nothing.
         await expect(b.locator('#program-heading')).toHaveText(`Program ${k + 1} of 5`);
         await expect(b.locator('.result h3')).toBeVisible();
-        await expect(b.locator('.crowd')).not.toHaveText('Counting the other bets...');
-        expect(crowd.calls.filter((c) => c.body.puzzle === id).map((c) => c.fn).sort()).toEqual(['puzzle_tally', 'record_bet']);
+        await expect(b.locator('.crowd')).toHaveText((await a.locator('.crowd').textContent())!);
+        expect(crowd.calls.filter((c) => c.body.puzzle === id).map((c) => c.fn)).toEqual(['record_bet']);
         await press(a, 'Next program');
       } else {
         // The fifth: B follows to its day card, which shows no result and asks nothing.
@@ -203,6 +203,30 @@ test.describe('AC-27 to AC-29 the crowd line', () => {
     }
     expect(crowd.calls.filter((c) => c.fn === 'record_bet')).toHaveLength(5);
     expect([...crowd.counts.values()].map((t) => t.stops + t.forever)).toEqual([1, 1, 1, 1, 1]);
+  });
+
+  test('R2.2-1: with a record_bet that takes 30 or 100 ms to count, the tab that follows still shows the bet in its line', async ({ context, crowd }) => {
+    const a = await context.newPage();
+    const b = await context.newPage();
+    for (const p of [a, b]) {
+      await p.emulateMedia({ reducedMotion: 'reduce' });
+      await p.clock.setFixedTime(new Date('2026-12-26T12:00:00Z'));
+      await p.goto('/');
+    }
+    crowd.counts.set(1, { stops: 80, forever: 49 });
+    crowd.counts.set(4, { stops: 30, forever: 69 });
+    crowd.recordDelay = 30;
+    await press(a, 'It stops');
+    await press(a, 'Just run it');
+    await expect(a.locator('.crowd')).toHaveText('62% of 130 bets said it stops.');
+    await expect(b.locator('.crowd')).toHaveText('62% of 130 bets said it stops.');
+    await press(a, 'Next program');
+    crowd.recordDelay = 100;
+    await press(a, 'It never stops');
+    await press(a, 'Just run it');
+    await expect(a.locator('.crowd')).toHaveText('30% of 100 bets said it stops.');
+    await expect(b.locator('.crowd')).toHaveText('30% of 100 bets said it stops.');
+    expect(crowd.calls.map((c) => c.fn)).toEqual(['record_bet', 'record_bet']);
   });
 
   test('AC-29: a failing count says so; the result, the chips and "Next program" work as normal', async ({ page, crowd }) => {

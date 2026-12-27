@@ -129,9 +129,13 @@ export function storedDay(store: KV): number | null {
  * Stores the record, unless the stored one is of a later day that has really begun: a tab still on yesterday's set
  * (AC-25 lets it finish there) never writes over the record of a tab that has begun today's (R1a.2-2). A stored
  * record of a day still to come by the clock `now` (a device clock that was ahead and was corrected), or one that is
- * not a readable record, is written over (R2.1-4). Says whether it wrote.
+ * not a readable record, is written over, and a record of such a day is never written (R2.1-4). Says whether it
+ * wrote.
  */
 export function writeDay(store: KV, r: DayRecord, now: number = Date.now()): boolean {
+  // A record of a day that has not begun by this clock is never written: the tab that began it while the device
+  // clock was ahead plays on in memory, as a tab on yesterday's set does (R2.1-4, its tab still open).
+  if (r.day > dayNumber(now)) return false;
   const day = storedDay(store);
   if (day !== null && day > r.day && day <= dayNumber(now) && readDay(store, day) !== null) return false;
   store.set(DAY_KEY, JSON.stringify(r));

@@ -69,7 +69,7 @@ function lagging() {
 }
 
 describe('AC-28: two tabs, reduced motion: one record_bet for one bet', () => {
-  it('B follows A\'s settled bet and only reads: the counted mark reaches B before the write that shows the result', async () => {
+  it('B follows A\'s settled bet and sends nothing: the counted mark reaches B before the write that shows the result, and A\'s answer after', async () => {
     const f = recordingCrowd();
     const s = lagging();
     const t = tabs();
@@ -81,12 +81,15 @@ describe('AC-28: two tabs, reduced motion: one record_bet for one bet', () => {
       t.press('a', 'It stops');
       t.press('a', 'Just run it');
       s.deliver();
-      await flush();
       expect(t.text('b', '.result h3')).not.toBeNull();
+      expect(t.text('b', '.crowd')).toBe('Counting the other bets...');
+      await flush();
+      s.deliver(); // A's answer
+      expect(t.text('b', '.crowd')).toBe(t.text('a', '.crowd'));
       t.press('a', 'Next program');
       s.deliver();
     }
-    expect(f.calls).toEqual(['record_bet 1 stops', 'puzzle_tally 1', 'record_bet 4 stops', 'puzzle_tally 4', 'record_bet 7 stops', 'puzzle_tally 7']);
+    expect(f.calls).toEqual(['record_bet 1 stops', 'record_bet 4 stops', 'record_bet 7 stops']);
     appA.stop();
     appB.stop();
   });
@@ -105,7 +108,7 @@ describe('AC-28: two tabs, reduced motion: one record_bet for one bet', () => {
     app.stop();
   });
 
-  it('the same for "Just run it" on another tab\'s open bet, and for "Next program" settling one', () => {
+  it('the same for "Just run it" on another tab\'s open bet, on program 1 and on program 2', () => {
     const writes: string[] = [];
     const base = memory();
     const store: KV = { get: base.get, set: (k, v) => (writes.push(k), base.set(k, v)) };

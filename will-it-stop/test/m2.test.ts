@@ -10,7 +10,7 @@ import { loadBank } from '../src/core/bank';
 import { countdownWords, crowdWords } from '../src/core/messages';
 import { dayEnd, dayNumber, todaysFive } from '../src/core/day';
 import { DAY_KEY, freshDay, storedDay, writeDay, type DayRecord, type KV } from '../src/lib/day-store';
-import { readCounted, type Crowd, type Tally } from '../src/lib/crowd';
+import { readCounted, SAID_KEY, type Crowd, type Tally } from '../src/lib/crowd';
 import { CROWD_MS, mountApp, type AppOptions } from '../src/ui/app';
 import type { Schedule } from '../src/ui/run';
 
@@ -270,18 +270,19 @@ describe('R1a.2-2 across 00:00 UTC, a tab on yesterday\'s set never writes over 
     t.stop();
   });
 
-  it('writeDay: refused only over a later day; storedDay reads any day, or null', () => {
+  it('writeDay: refused only over a later day; storedDay reads any day, or null (an explicit clock: day 3, R2.2-2)', () => {
     const store = memory();
+    const day3 = at('2026-12-28T12:00:00Z');
     expect(storedDay(store)).toBeNull();
-    expect(writeDay(store, freshDay(2, [1, 2, 3, 4, 5]))).toBe(true);
+    expect(writeDay(store, freshDay(2, [1, 2, 3, 4, 5]), day3)).toBe(true);
     expect(storedDay(store)).toBe(2);
-    expect(writeDay(store, freshDay(1, [1, 2, 3, 4, 5]))).toBe(false);
+    expect(writeDay(store, freshDay(1, [1, 2, 3, 4, 5]), day3)).toBe(false);
     expect(storedDay(store)).toBe(2);
-    expect(writeDay(store, { ...freshDay(2, [1, 2, 3, 4, 5]), at: 0 })).toBe(true);
-    expect(writeDay(store, freshDay(3, [1, 2, 3, 4, 5]))).toBe(true);
+    expect(writeDay(store, { ...freshDay(2, [1, 2, 3, 4, 5]), at: 0 }, day3)).toBe(true);
+    expect(writeDay(store, freshDay(3, [1, 2, 3, 4, 5]), day3)).toBe(true);
     store.set(DAY_KEY, '{not json');
     expect(storedDay(store)).toBeNull();
-    expect(writeDay(store, freshDay(1, [1, 2, 3, 4, 5]))).toBe(true);
+    expect(writeDay(store, freshDay(1, [1, 2, 3, 4, 5]), day3)).toBe(true);
     store.set(DAY_KEY, JSON.stringify({ v: 2, owner: 'guest', day: 9 }));
     expect(storedDay(store)).toBeNull();
   });
@@ -456,7 +457,7 @@ describe('AC-27 to AC-29 the crowd line', () => {
     expect(f.calls.filter((x) => x.startsWith('record_bet 1 '))).toHaveLength(1);
   });
 
-  it('AC-28: another tab showing the same result only reads the counts', async () => {
+  it('AC-28: another tab showing the same result sends nothing, and shows the answer the betting tab got (R2.2-1)', async () => {
     const f = fakeCrowd();
     const store = memory();
     document.body.innerHTML = '<div id="tab-a"><main id="main"></main></div><div id="tab-b"><main id="main"></main></div>';
@@ -467,8 +468,11 @@ describe('AC-27 to AC-29 the crowd line', () => {
     pressIn('tab-a', 'It stops');
     pressIn('tab-a', 'Just run it');
     window.dispatchEvent(new StorageEvent('storage', { key: DAY_KEY }));
+    expect(document.querySelector('#tab-b .crowd')!.textContent).toBe('Counting the other bets...');
     await flush();
-    expect(f.calls).toEqual(['record_bet 1 stops', 'puzzle_tally 1']);
+    window.dispatchEvent(new StorageEvent('storage', { key: SAID_KEY }));
+    expect(f.calls).toEqual(['record_bet 1 stops']);
+    expect(document.querySelector('#tab-b .crowd')!.textContent).toBe('You are among the first to bet on this one.');
     a.stop();
     b.stop();
   });

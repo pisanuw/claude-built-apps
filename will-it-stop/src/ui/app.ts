@@ -18,7 +18,7 @@ import { holdsBig, startOf, step, type Position } from '../core/interpret';
 import { judge, neverStops, type Verdict } from '../core/referee';
 import { CARD_NOTE, WORDS_TITLE, WORD_RULES, lineWords, otherwiseWords, programSentences } from '../core/render';
 import { browserStore, DAY_KEY, freshDay, readDay, settleOpen, writeDay, type Bet, type DayRecord, type KV, type Side } from '../lib/day-store';
-import { memoryCrowd, readCounted, writeCounted, type Crowd } from '../lib/crowd';
+import { memoryCrowd, readCounted, readSaid, SAID_KEY, writeCounted, writeSaid, type Crowd } from '../lib/crowd';
 import { checkPanel, lastCheckTurn } from './check';
 import { el, clear } from './dom';
 import { defaultSchedule, playRun, type RunPlayer, type Schedule } from './run';
@@ -73,6 +73,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const nav: ShareNav = opts.nav ?? (typeof navigator === 'undefined' ? {} : (navigator as ShareNav));
   const crowd = opts.crowd ?? memoryCrowd();
   const crowdTimer = opts.crowdTimer ?? defaultSchedule;
+  /** The programs this browser had counted when the page opened: a view of one of them only reads (`puzzle_tally`). */
+  const countedAtLoad = readCounted(store);
+  /** Programs whose result shows here while another tab's `record_bet` for them is out: their line waits for it. */
+  const waiting = new Map<number, { side: Side; cancel: () => void }>();
+  /** Each write of an answer to storage, numbered so that every one is a change. */
+  let saidCount = 0;
   const reducedMotion =
     opts.reducedMotion ?? (() => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -120,9 +126,45 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    * program and page.
    */
   function crowdLine(p: Puzzle, side: Side): HTMLElement {
-    const line = el('p', { class: 'crowd', role: 'status', 'data-puzzle': String(p.id) }, crowdSaid.get(p.id) ?? MSG.counting);
-    if (!crowdSaid.has(p.id)) void ask(p.id, side, claim(p.id));
-    return line;
+    if (!crowdSaid.has(p.id)) {
+      if (claim(p.id)) void ask(p.id, side, true);
+      else if (countedAtLoad.has(p.id)) void ask(p.id, side, false);
+      else waitForAnswer(p.id, side);
+    }
+    // After the asking: an answer already in storage is known now, before the line is in the page.
+    return el('p', { class: 'crowd', role: 'status', 'data-puzzle': String(p.id) }, crowdSaid.get(p.id) ?? MSG.counting);
+  }
+
+  /**
+   * A program another tab marked while this page was open: that tab's `record_bet` is out, or just answered. Its
+   * answer, with the bet in it, is shown here when it comes (R2.2-1); if the call failed, or nothing comes within
+   * CROWD_MS (that tab closed, say), this page asks `puzzle_tally` itself.
+   */
+  function waitForAnswer(id: number, side: Side) {
+    crowdSaid.set(id, null);
+    const said = readSaid(store);
+    if (said?.id === id && !('failed' in said)) return show(id, crowdWords(said.stops, said.forever));
+    const cancel = crowdTimer(() => {
+      waiting.delete(id);
+      void ask(id, side, false);
+    }, CROWD_MS);
+    waiting.set(id, { side, cancel });
+  }
+
+  const onSaid = (e: Event) => {
+    if (!(e instanceof StorageEvent) || e.key !== SAID_KEY) return;
+    const said = readSaid(store);
+    const w = said && waiting.get(said.id);
+    if (!said || !w) return;
+    w.cancel();
+    waiting.delete(said.id);
+    if ('failed' in said) void ask(said.id, w.side, false);
+    else show(said.id, crowdWords(said.stops, said.forever));
+  };
+
+  function show(id: number, said: string) {
+    crowdSaid.set(id, said);
+    main.querySelector(`.crowd[data-puzzle="${id}"]`)?.replaceChildren(said);
   }
 
   /**
@@ -140,17 +182,18 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       const t = await (first ? crowd.record(id, side, ac.signal) : crowd.tally(id, ac.signal));
       if (ac.signal.aborted) throw new Error('too late');
       said = crowdWords(t.stops, t.forever);
+      if (first) writeSaid(store, { id, n: ++saidCount + now(), stops: t.stops, forever: t.forever });
     } catch {
       if (first) {
         const counted = readCounted(store);
         counted.delete(id);
         writeCounted(store, counted);
+        writeSaid(store, { id, n: ++saidCount + now(), failed: true });
       }
       said = MSG.crowdFailed;
     }
     cancel();
-    crowdSaid.set(id, said);
-    main.querySelector(`.crowd[data-puzzle="${id}"]`)?.replaceChildren(said);
+    show(id, said);
   }
 
   /**
@@ -710,10 +753,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       return;
     }
     if (record.bets.length <= record.at) return;
-    // A bet another tab left open is settled here as "Just run it" before the day moves on.
-    const before = record;
-    record = settleOpen(record);
-    if (record !== before) countSettled(record.bets[record.bets.length - 1]);
+    // "Next program" shows only under a settled result: another tab's open bet shows locked, with "Just run it"
+    // (D-26), so there is nothing to settle here (R2.2-2).
     record = { ...record, at: Math.min(SET_SIZE, record.at + 1) };
     noticeOn = null;
     stake = 10;
@@ -753,6 +794,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   };
   window.addEventListener('storage', follow);
   window.addEventListener('pageshow', follow);
+  window.addEventListener('storage', onSaid);
 
   draw();
   return {
@@ -762,6 +804,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       cancelCountdown?.();
       window.removeEventListener('storage', follow);
       window.removeEventListener('pageshow', follow);
+      window.removeEventListener('storage', onSaid);
+      waiting.forEach((w) => w.cancel());
     },
   };
 }

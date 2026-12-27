@@ -94,3 +94,30 @@ export function readCounted(store: KV): Set<number> {
 export function writeCounted(store: KV, ids: Set<number>): void {
   store.set(COUNTED_KEY, JSON.stringify([...ids].sort((a, b) => a - b)));
 }
+
+export const SAID_KEY = 'wis.crowd.said';
+
+/**
+ * The answer to the last `record_bet` a tab of this browser sent: the counts with that bet in them, or that the call
+ * failed. A tab that follows the bet shows these counts instead of asking `puzzle_tally` a few milliseconds after
+ * the bet left, before the server may have counted it (R2.2-1). `n` makes each write a change, so every one wakes
+ * the other tabs.
+ */
+export type Said = { id: number; n: number } & ({ stops: number; forever: number } | { failed: true });
+
+export function writeSaid(store: KV, said: Said): void {
+  store.set(SAID_KEY, JSON.stringify(said));
+}
+
+/** The last answer written, or null when there is none or it cannot be read. */
+export function readSaid(store: KV): Said | null {
+  try {
+    const s = JSON.parse(store.get(SAID_KEY) ?? 'null');
+    if (!s || !Number.isInteger(s.id) || typeof s.n !== 'number') return null;
+    if (s.failed === true) return { id: s.id, n: s.n, failed: true };
+    const t = tallyOf(s);
+    return { id: s.id, n: s.n, ...t };
+  } catch {
+    return null;
+  }
+}
