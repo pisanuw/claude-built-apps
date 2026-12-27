@@ -773,12 +773,20 @@ describe('AC-34 the admin page', () => {
     expect(text('#admin-status')).toBe('Could not load the list.');
     button('Try again').click();
     expect(reload).toHaveBeenCalledTimes(1);
-    // A failure reported after the account connected changes nothing.
+    // A failure reported after the account connected changes nothing (R6.1-4 (b)): neither while the person is not
+    // known yet, nor once the admin's list is shown.
     goQuiet('#/admin');
     start({ accountPending: true });
-    app!.connect(fakeAccount(world).hooks);
+    const later = fakeAccount(world);
+    app!.connect(later.hooks);
     app!.accountFailed();
     expect(text('[role="status"]')).toBe('Loading people...');
+    later.set(ADMIN_P);
+    await flush();
+    expect(main().querySelector('.admin-table')).not.toBeNull();
+    app!.accountFailed();
+    expect(main().querySelector('.admin-table')).not.toBeNull();
+    expect(text('#admin-status')).not.toBe('Could not load the list.');
   });
 
   it('"Nobody has signed in yet." when the list is empty; "Could not load the list." with "Try again"', async () => {

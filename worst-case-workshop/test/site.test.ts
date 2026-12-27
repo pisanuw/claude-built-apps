@@ -3,7 +3,7 @@
  * footer left to the deploy and `body` not a row flexbox), with a real `vite build` made without Supabase env, and
  * the template pieces section 6 asks to delete (the model SDK). e2e/m1.spec.ts checks the layout in a browser.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -174,7 +174,10 @@ describe('AC-42 the finish files (BUILD_ROUTINE.md Step 5)', () => {
     expect(row).toMatch(/^worst-case-workshop,worst-case-workshop,https:\/\/worst-case-workshop\.hintwise\.org,"[^"]+ Built with Claude Code\.",[a-z0-9 -]*\bclaude-code\b/);
     const readme = read('../README.md');
     expect(readme.slice(readme.indexOf('## The catalog'))).toContain('| [Worst Case Workshop](https://worst-case-workshop.hintwise.org/) ([code](./worst-case-workshop)) |');
-    expect(execFileSync('node', ['--test', 'scripts/readme-app-count.test.mjs'], { cwd: '..', encoding: 'utf8' })).toMatch(/# pass 1/);
+    // The count test's own verdict is its exit status, whatever reporter the Node in use prints (TAP in Node 22 when not
+    // on a terminal, the spec reporter in Node 24: R6.1-1).
+    const count = spawnSync(process.execPath, ['--test', 'scripts/readme-app-count.test.mjs'], { cwd: '..', encoding: 'utf8' });
+    expect(count.status, `${count.stdout}${count.stderr}`).toBe(0);
     const projects = read('../PROJECTS.md');
     expect(projects).toContain('### [`worst-case-workshop/`](./worst-case-workshop)');
     expect(projects).toContain('See its [README](./worst-case-workshop/README.md).');
