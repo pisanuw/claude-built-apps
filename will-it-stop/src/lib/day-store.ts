@@ -137,9 +137,80 @@ export function writeDay(store: KV, r: DayRecord, now: number = Date.now()): boo
   // clock was ahead plays on in memory, as a tab on yesterday's set does (R2.1-4, its tab still open).
   if (r.day > dayNumber(now)) return false;
   const day = storedDay(store);
-  if (day !== null && day > r.day && day <= dayNumber(now) && readDay(store, day) !== null) return false;
+  const stored = day === null ? null : readDay(store, day);
+  if (day !== null && day > r.day && day <= dayNumber(now) && stored !== null) {
+    // A tab still on an older set: its record is not stored, but its settled bets go to the past results (R3.1-1).
+    keepPast(store, r);
+    return false;
+  }
+  // A record of another day that has begun leaves its bets in the past results before it is replaced; a bet left open
+  // there counts as "Just run it", as a reload would settle it (AC-13).
+  if (stored && day !== r.day && stored.day <= dayNumber(now)) keepPast(store, settleOpen(stored));
   store.set(DAY_KEY, JSON.stringify(r));
   return true;
+}
+
+/**
+ * Past results (SPEC section 5, "In the browser"): the settled daily bets of the guest's days before the stored one,
+ * by day, as the day record holds them. "More programs" skips their programs and a shared link shows their result
+ * (AC-30, AC-31, R3.1-1); milestone 5's saves and stats read them (AC-40, AC-41).
+ */
+export interface PastRecord {
+  v: 1;
+  owner: 'guest';
+  days: { day: number; bets: Bet[] }[];
+}
+
+export const PAST_KEY = 'wis.past.guest';
+
+/** The stored past results, leniently: a malformed day or bet is dropped, not the rest. */
+export function readPast(store: KV): PastRecord {
+  const out: PastRecord = { v: 1, owner: 'guest', days: [] };
+  let r: Record<string, unknown> | null;
+  try {
+    r = JSON.parse(store.get(PAST_KEY) ?? 'null');
+  } catch {
+    return out;
+  }
+  if (!r || r.v !== 1 || r.owner !== 'guest' || !Array.isArray(r.days)) return out;
+  for (const d of r.days as unknown[]) {
+    const x = d as { day?: unknown; bets?: unknown } | null;
+    if (!x || !Number.isInteger(x.day) || !Array.isArray(x.bets) || out.days.some((o) => o.day === x.day)) continue;
+    const bets = (x.bets as unknown[]).filter((b): b is Bet => isBet(b, (b as Bet)?.id) && Number.isInteger((b as Bet).id) && !(b as Bet).open);
+    const seen = new Set<number>();
+    out.days.push({ day: x.day as number, bets: bets.filter((b) => !seen.has(b.id) && Boolean(seen.add(b.id))) });
+  }
+  return out;
+}
+
+/** Adds the settled bets of `r` to the past results under its day (a bet already there for that program stays). */
+export function keepPast(store: KV, r: DayRecord): void {
+  const settled = r.bets.filter((b) => !b.open);
+  if (settled.length === 0) return;
+  const past = readPast(store);
+  const day = past.days.find((d) => d.day === r.day);
+  const add = settled.filter((b) => !day?.bets.some((k) => k.id === b.id));
+  if (add.length === 0) return;
+  if (day) day.bets.push(...add);
+  else past.days.push({ day: r.day, bets: add });
+  past.days.sort((a, b) => a.day - b.day);
+  store.set(PAST_KEY, JSON.stringify(past));
+}
+
+/**
+ * The latest settled daily bet on each program this browser's guest has played: the past results and the stored day
+ * record (of any day; a record not yet replaced has not reached the past results).
+ */
+export function dailyBets(store: KV): Map<number, Bet & { day: number }> {
+  const out = new Map<number, Bet & { day: number }>();
+  const add = (day: number, bets: Bet[]) => {
+    for (const b of bets) if (!b.open && (out.get(b.id)?.day ?? -Infinity) <= day) out.set(b.id, { ...b, day });
+  };
+  for (const d of readPast(store).days) add(d.day, d.bets);
+  const day = storedDay(store);
+  const stored = day === null ? null : readDay(store, day);
+  if (stored) add(stored.day, stored.bets);
+  return out;
 }
 
 export const freshDay = (day: number, ids: number[]): DayRecord => ({ v: 1, owner: 'guest', day, ids, bets: [], at: 0 });

@@ -94,8 +94,8 @@ describe('Q2 (R2.2-2) the write order at load', () => {
     document.body.innerHTML = '<div id="app"><main id="main"></main></div>';
     const app2 = mountApp(document.getElementById('app')!, { now, clock: noClock, store, crowd, reducedMotion: () => true });
     await flush();
-    // The mark, then the day record; the answer to record_bet comes after (R2.2-1).
-    expect(writes).toEqual([COUNTED_KEY, DAY_KEY, SAID_KEY]);
+    // The mark and the call marked as out (R3.1-3), then the day record; the answer to record_bet comes after (R2.2-1).
+    expect(writes).toEqual([COUNTED_KEY, SAID_KEY, DAY_KEY, SAID_KEY]);
     app2.stop();
   });
 });
@@ -193,25 +193,28 @@ describe('R2.2-1: the line in a tab that follows another tab\'s bet', () => {
     s.stop();
   });
 
-  it('an answer already stored for the program is shown at once; an answer for another program does not end the wait', async () => {
+  it('an answer already stored for the program: that call was counted, so this tab asks puzzle_tally at once (R3.1-3); another program\'s answer does not end a wait', async () => {
     const c = calls();
     const s = shared(c.crowd);
     s.t.press('a', 'It stops');
     s.t.press('a', 'Just run it');
     await flush(); // A's answer is written before B draws
     s.event(DAY_KEY);
-    expect(s.t.text('b', '.crowd')).toBe('62% of 130 bets said it stops.');
-    // Program 2: another program's answer (a stale one) leaves B waiting.
+    await flush();
+    expect(c.list).toEqual(['record_bet 1', 'puzzle_tally 1']);
+    expect(s.t.text('b', '.crowd')).toBe('62% of 129 bets said it stops.');
+    // Program 2: A's call is out (pending); another program's answer leaves B waiting.
     s.t.press('a', 'Next program');
     s.event(DAY_KEY);
-    writeSaid(s.store, { id: 99, n: 1, stops: 1, forever: 1 });
     c.set(() => new Promise<Tally>(() => undefined));
     s.t.press('a', 'It stops');
     s.t.press('a', 'Just run it');
     s.event(DAY_KEY);
+    writeSaid(s.store, 99, { at: now(), stops: 1, forever: 1 }, 1);
     s.event(SAID_KEY);
+    await flush();
     expect(s.t.text('b', '.crowd')).toBe('Counting the other bets...');
-    expect(c.list).toEqual(['record_bet 1', 'record_bet 4']);
+    expect(c.list).toEqual(['record_bet 1', 'puzzle_tally 1', 'record_bet 4']);
     s.stop();
   });
 
@@ -227,18 +230,30 @@ describe('R2.2-1: the line in a tab that follows another tab\'s bet', () => {
     app.stop();
   });
 
-  it('readSaid and writeSaid: counts, a failure, and anything unreadable as none', () => {
+  it('readSaid and writeSaid: by program, newest last, the newest 20 kept, and anything unreadable dropped', () => {
     const map = new Map<string, string>();
     const store: KV = { get: (k) => map.get(k) ?? null, set: (k, v) => void map.set(k, v) };
-    expect(readSaid(store)).toBeNull();
-    writeSaid(store, { id: 3, n: 7, stops: 2, forever: 1 });
-    expect(readSaid(store)).toEqual({ id: 3, n: 7, stops: 2, forever: 1 });
-    writeSaid(store, { id: 3, n: 8, failed: true });
-    expect(readSaid(store)).toEqual({ id: 3, n: 8, failed: true });
-    for (const bad of ['{x', '{"id":1}', '{"id":"1","n":1}', '{"id":1,"n":1,"stops":-1,"forever":0}', 'null']) {
+    expect(readSaid(store)).toEqual(new Map());
+    writeSaid(store, 3, { at: 1, pending: true }, 7);
+    writeSaid(store, 4, { at: 2, stops: 2, forever: 1 }, 8);
+    expect([...readSaid(store)]).toEqual([
+      [3, { at: 1, pending: true }],
+      [4, { at: 2, stops: 2, forever: 1 }],
+    ]);
+    writeSaid(store, 3, { at: 3, failed: true }, 9);
+    expect([...readSaid(store)]).toEqual([
+      [4, { at: 2, stops: 2, forever: 1 }],
+      [3, { at: 3, failed: true }],
+    ]);
+    expect(JSON.parse(map.get(SAID_KEY)!).n).toBe(9);
+    for (let id = 100; id < 125; id++) writeSaid(store, id, { at: id, pending: true }, id);
+    expect([...readSaid(store).keys()]).toEqual(Array.from({ length: 20 }, (_, k) => 105 + k));
+    for (const bad of ['{x', 'null', '{"list":1}', '{"n":1}']) {
       map.set(SAID_KEY, bad);
-      expect(readSaid(store), bad).toBeNull();
+      expect(readSaid(store), bad).toEqual(new Map());
     }
+    map.set(SAID_KEY, JSON.stringify({ n: 1, list: [[1, { at: 1, stops: -1, forever: 0 }], ['2', { at: 1, pending: true }], [3, { pending: true }], [4], 5, [6, { at: 1, failed: true }], [6, { at: 2, pending: true }]] }));
+    expect([...readSaid(store)]).toEqual([[6, { at: 2, pending: true }]]);
   });
 });
 

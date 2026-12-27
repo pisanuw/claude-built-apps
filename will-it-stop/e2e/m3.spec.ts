@@ -106,6 +106,36 @@ test('AC-31: a link to one of today\'s five opens today\'s set where the player 
   await expect(page.locator('#program-heading')).toHaveText('Program 1 of 5');
 });
 
+test('AC-30 and AC-31 (R3.1-1): a day played, then the next day: More skips its five, and a link to one shows its result', async ({ page }) => {
+  await open(page);
+  for (let k = 0; k < 5; k++) {
+    await press(page, 'It stops');
+    await press(page, 'Just run it');
+    if (k < 4) await press(page, 'Next program');
+  }
+  await expect(page.locator('.day-card')).toBeVisible();
+  const day1 = [1, 4, 7, 10, 13];
+  await page.clock.setFixedTime(new Date('2026-12-27T08:00:00Z'));
+  await page.goto('/#/more');
+  await page.reload();
+  const order = moreOrder(bank, 2).map((p) => p.id);
+  expect(order.slice(0, 5)).toEqual(day1);
+  const offered: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    const shown = await page.locator('.card li').first().textContent();
+    offered.push(order.find((id) => startLine(id) === shown)!);
+    await press(page, 'It stops');
+    await press(page, 'Next program');
+  }
+  expect(offered).toEqual(order.filter((id) => !day1.includes(id)).slice(0, 3));
+  // A link to day 1's third program (id 7, which stops): its result, not the buttons.
+  await page.goto('/#/p/7');
+  await expect(page.locator('#program-heading')).toHaveText('Program 7');
+  await expect(page.locator('.result h3')).toHaveText('You were right');
+  await expect(page.locator('.past-set')).toHaveText('You bet on this one in Set #1.');
+  await expect(page.getByRole('button', { name: 'It stops', exact: true })).toHaveCount(0);
+});
+
 test('AC-32: #/why: either answer is wrong, with what Contrary does, then why', async ({ page }) => {
   await open(page);
   await page.getByRole('link', { name: 'Why?' }).click();

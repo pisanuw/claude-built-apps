@@ -9,7 +9,7 @@
  * - R2.1-5: what "New programs are ready" resets.
  */
 import { describe, expect, it } from 'vitest';
-import { COUNTED_KEY, readCounted, type Crowd, type Tally } from '../src/lib/crowd';
+import { COUNTED_KEY, readCounted, SAID_KEY, type Crowd, type Tally } from '../src/lib/crowd';
 import { DAY_KEY, freshDay, writeDay, type DayRecord, type KV } from '../src/lib/day-store';
 import { mountApp } from '../src/ui/app';
 import type { Schedule } from '../src/ui/run';
@@ -104,7 +104,7 @@ describe('AC-28: two tabs, reduced motion: one record_bet for one bet', () => {
     press('It stops');
     writes.length = 0;
     press('Just run it');
-    expect(writes).toEqual([COUNTED_KEY, DAY_KEY]);
+    expect(writes).toEqual([COUNTED_KEY, SAID_KEY, DAY_KEY]);
     app.stop();
   });
 
@@ -120,7 +120,7 @@ describe('AC-28: two tabs, reduced motion: one record_bet for one bet', () => {
     t.event();
     writes.length = 0;
     t.press('b', 'Just run it');
-    expect(writes).toEqual([COUNTED_KEY, DAY_KEY]);
+    expect(writes).toEqual([COUNTED_KEY, SAID_KEY, DAY_KEY]);
     t.event();
     t.press('a', 'Next program');
     t.event();
@@ -129,7 +129,7 @@ describe('AC-28: two tabs, reduced motion: one record_bet for one bet', () => {
     writes.length = 0;
     // A shows B's open bet locked, with "Just run it", which settles it here.
     t.press('a', 'Just run it');
-    expect(writes).toEqual([COUNTED_KEY, DAY_KEY]);
+    expect(writes).toEqual([COUNTED_KEY, SAID_KEY, DAY_KEY]);
     appA.stop();
     appB.stop();
   });

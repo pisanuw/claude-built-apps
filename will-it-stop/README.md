@@ -30,10 +30,12 @@ referee is plain code that runs in your browser.
 
 ## What is stored
 
-This release keeps today's bets and your "More programs" bets in your browser
-(`localStorage`), so a reload does not lose them, with the list of programs
-this browser has already added to the crowd counts and the last count the
-database sent back (so a second tab can show it without asking again). The crowd counts are two numbers per program, how many
+This release keeps your bets in your browser (`localStorage`): today's, the
+earlier days' (so "More programs" skips what you have played, and a link to
+one of them shows your result), and your "More programs" bets. A reload does
+not lose them. The browser also keeps the list of programs it has already
+added to the crowd counts, and the last counts the database sent back for a
+few of them (so a second tab can show them without asking again). The crowd counts are two numbers per program, how many
 bets said it stops and how many said it never stops, kept in the HintWise
 database: when you bet, one is added to the side you chose, with nothing about
 who you are. Nothing else about your bets leaves your browser, and there is no

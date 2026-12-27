@@ -2,7 +2,7 @@
  * `#/nobody`, "The one nobody knows" (SPEC AC-33): F2's stop rule and two lines (the Collatz problem), run from any
  * start from 1 to 1,000,000 that the visitor types. Every such start stops within a few hundred turns, so the page
  * runs it at once with the game's own interpreter; nothing is stored. The bound on what computers have checked is the
- * newest published figure (build/DECISIONS.md, D-34).
+ * newest published figure (build/DECISIONS.md, D-37).
  */
 import { run } from '../core/interpret';
 import { NOBODY } from '../core/messages';

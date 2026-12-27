@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadBank, type Puzzle } from '../src/core/bank';
 import { moreOrder, todaysFive } from '../src/core/day';
-import type { Crowd } from '../src/lib/crowd';
+import { SAID_KEY, type Crowd } from '../src/lib/crowd';
 import type { KV } from '../src/lib/day-store';
 import { MORE_KEY, readMore, streakOf, type MoreRecord } from '../src/lib/more-store';
 import { mountApp, routeOf, type AppOptions } from '../src/ui/app';
@@ -249,7 +249,8 @@ describe('AC-30 "More programs"', () => {
     const { app } = start({ crowd, store }, '#/more');
     writes.length = 0;
     press('It never stops');
-    expect(writes).toEqual(['wis.counted', MORE_KEY]);
+    // The mark and the call marked as out (R3.1-3), then the bet.
+    expect(writes).toEqual(['wis.counted', SAID_KEY, MORE_KEY]);
     await flush();
     expect(calls).toEqual(['record_bet 72 forever']);
     expect(text('.crowd')).toBe('You are among the first to bet on this one.');
@@ -295,15 +296,30 @@ describe('AC-31 "Send this program to a friend" and #/p/<id>', () => {
     app.stop();
   });
 
-  it('a clipboard that fails shows the link to copy by hand, apart from the day card\'s share line', async () => {
-    const { app } = start({ nav: {} });
+  it('a clipboard that fails shows the link to copy by hand, saying the link could not be copied (R3.1-5 (a)); the score\'s sentence stays the score\'s', async () => {
+    const nav = { clipboard: { writeText: () => Promise.reject(new Error('denied')) } };
+    const { app } = start({ nav });
     press('It stops');
     press('Just run it');
     press('Send this program to a friend');
     await flush();
-    expect(text('.send-status')).toBe('The score could not be copied. Here it is to copy yourself:');
+    await flush();
+    expect(text('.send-status')).toBe('The link could not be copied. Here it is to copy yourself:');
     expect(text('.send-text')).toBe('https://will-it-stop.hintwise.org/#/p/1');
     app.stop();
+    // With no clipboard at all, the same; and the day card's "Share my score" still names the score.
+    const second = start({ nav: {} });
+    for (let k = 0; k < 5; k++) {
+      press('It stops');
+      press('Just run it');
+      if (button('Next program')) press('Next program');
+    }
+    press('Send this program to a friend');
+    press('Share my score');
+    await flush();
+    expect(text('.send-status')).toBe('The link could not be copied. Here it is to copy yourself:');
+    expect(text('.share-status')).toBe('The score could not be copied. Here it is to copy yourself:');
+    second.app.stop();
   });
 
   it('opening the link shows that program with the two buttons and no chips; a bet there counts as a "More programs" bet', () => {

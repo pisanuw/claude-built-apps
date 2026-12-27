@@ -35,6 +35,7 @@ export const MSG = {
   why: 'Why?',
   copied: 'Copied',
   copyFailed: 'The score could not be copied. Here it is to copy yourself:',
+  linkCopyFailed: 'The link could not be copied. Here it is to copy yourself:',
   otherTab: 'This program was already bet in another tab of this page.',
   firstTurn: 'Show the first turn',
   bonusQuestion: 'Bonus guess, for 10 more chips if you are right:',
@@ -206,6 +207,8 @@ export const streakWords = (n: number): string => `Right calls in a row: ${n}`;
 
 /** A shared link to one of today's five (AC-31). */
 export const inTodayWords = (k: number): string => `This one is number ${k} of today's five.`;
+/** Above the result of a program bet in a past day's set (AC-31, R3.1-1). */
+export const pastSetWords = (n: number): string => `You bet on this one in Set #${n}.`;
 
 /** The run's heading for a bet with no chips ("More programs", a shared program). */
 export const saidWords = (side: 'stops' | 'forever'): string => (side === 'stops' ? 'You said it stops.' : 'You said it never stops.');
