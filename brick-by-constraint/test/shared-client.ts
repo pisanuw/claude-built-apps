@@ -27,6 +27,15 @@ export function fieldsOf(i: number, name: string): ModelFields {
 
 let clients = 0;
 
+/** Waits for `cond` over at most `turns` turns of the event loop (a count, so a slow machine only takes longer). */
+export async function until(cond: () => boolean, turns = 5000): Promise<void> {
+  for (let i = 0; i < turns; i += 1) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  throw new Error(`not so after ${turns} turns: ${cond}`);
+}
+
 export async function sharedWorld() {
   const rest = await PgRest.start();
   await rest.addUser(A, 'aa@example.com');

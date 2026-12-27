@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SESSION_MOVED, SessionMoved } from '../src/lib/models';
 import { pinnedClient, type SessionNow } from '../src/lib/person-client';
-import { A, B, fieldsOf, sharedWorld, URL_, type SharedWorld } from './shared-client';
+import { A, B, fieldsOf, sharedWorld, until, URL_, type SharedWorld } from './shared-client';
 
 describe('the repositories of src/main.ts over one shared client', () => {
   let w: SharedWorld;
@@ -79,18 +79,18 @@ describe('the repositories of src/main.ts over one shared client', () => {
     expect(asB()).toEqual([]);
   }, 15_000);
 
-  it('the session changes between a call\'s two requests: the second is not sent, at once, and the call fails', async () => {
+  it('the session changes between a call\'s two requests: the second is not sent and not tried again, and the call fails', async () => {
     await w.signIn(A);
     const first = w.hold('GET models');
     const list = w.repos.repoFor(A).list();
     const refused = expect(list).rejects.toBeInstanceOf(SessionMoved);
     await first.reached;
     await w.changeTo(B);
-    const at = Date.now();
+    const reads = vi.spyOn(w.shared.auth, 'getSession');
     first.release();
     await refused;
-    // supabase-js would try a failed read again for seconds; a refusal is not tried again.
-    expect(Date.now() - at).toBeLessThan(900);
+    // supabase-js tries a failed read three more times, each asking for the session; a refusal asks once.
+    expect(reads).toHaveBeenCalledTimes(1);
     expect(w.sent).toEqual(['GET models as A']);
   }, 15_000);
 
@@ -115,8 +115,11 @@ describe('the repositories of src/main.ts over one shared client', () => {
     await w.signIn(A);
     await early;
     await w.signOut();
+    const reads = vi.spyOn(w.shared.auth, 'getSession');
     const again = repo.create(fieldsOf(0, 'Second'));
-    await new Promise((r) => setTimeout(r, 120));
+    again.catch(() => undefined);
+    // The later call has found nobody's session, and asks again.
+    await until(() => reads.mock.calls.length >= 2);
     await w.signIn(A);
     await again;
     expect(await w.names(A)).toEqual(['First', 'Second']);
@@ -127,6 +130,8 @@ describe('pinnedClient', () => {
   let now: SessionNow | null;
   let read: () => Promise<SessionNow | null>;
   let sent: (string | null)[];
+  /** How many times the client has asked for the session. */
+  let reads: number;
   const answer = (async (_: RequestInfo | URL, init?: RequestInit) => {
     sent.push(new Headers(init?.headers).get('authorization'));
     return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
@@ -135,17 +140,26 @@ describe('pinnedClient', () => {
     now = { userId: A, token: 'token-a' };
     read = async () => now;
     sent = [];
+    reads = 0;
   });
 
   it('sends the person\'s token as it is at each request, nothing while the session is not theirs, and again once it is', async () => {
-    const client = pinnedClient(URL_, 'anon-key', A, () => read(), answer);
+    const client = pinnedClient(URL_, 'anon-key', A, () => {
+      reads += 1;
+      return read();
+    }, answer);
     expect((await client.from('models').select('id')).error).toBeNull();
     now = { userId: A, token: 'token-a-2' };
     expect((await client.from('models').select('id')).error).toBeNull();
     expect(sent).toEqual(['Bearer token-a', 'Bearer token-a-2']);
     for (const other of [{ userId: B, token: 'token-b' }, null]) {
       now = other;
-      for (const r of [await client.from('models').select('id'), await client.from('models').select('id').maybeSingle(), await client.from('models').delete().eq('id', 'x'), await client.rpc('delete_my_data')]) {
+      const calls = [() => client.from('models').select('id'), () => client.from('models').select('id').maybeSingle(), () => client.from('models').delete().eq('id', 'x'), () => client.rpc('delete_my_data')];
+      for (const call of calls) {
+        reads = 0;
+        const r = await call();
+        // Asked once: a refusal is not tried again, as supabase-js tries other failed reads (four times in all).
+        expect(reads).toBe(1);
         expect(r.data).toBeNull();
         expect(r.error?.message).toContain(SESSION_MOVED);
       }
@@ -158,5 +172,5 @@ describe('pinnedClient', () => {
     now = { userId: A, token: 'token-a-3' };
     expect((await client.rpc('touch_visit')).error).toBeNull();
     expect(sent).toEqual(['Bearer token-a', 'Bearer token-a-2', 'Bearer token-a-3']);
-  });
+  }, 20_000);
 });

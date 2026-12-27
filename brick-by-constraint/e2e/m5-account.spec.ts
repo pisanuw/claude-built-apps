@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { PgRest, SCHEMA } from '../test/pglite-rest';
+import { PgRest, SCHEMA, subjectOf } from '../test/pglite-rest';
 import { authRoundTrip, BOB, CORS, sessionText, signIn, USER } from './stubs';
 import { pickSample } from './start-from';
 
@@ -15,12 +15,18 @@ import { pickSample } from './start-from';
  * row is unchanged. AC-58: a sign-out closes the opened model. AC-64: the export file.
  */
 let rest: PgRest;
+/** Every Data API request of the test, with the person its bearer token names (null: the anon key). */
+const sent: { request: string; who: string | null }[] = [];
+/** Answers held back, by request ("GET models"), after the request has been recorded. */
+const held = new Map<string, Promise<void>>();
 
 test.beforeAll(async () => {
   rest = await PgRest.start();
 });
 
 test.beforeEach(async () => {
+  sent.length = 0;
+  held.clear();
   await rest.db.exec(`delete from ${SCHEMA}.models; delete from ${SCHEMA}.visits;`);
 });
 
@@ -31,7 +37,11 @@ async function serve(page: Page, who: typeof USER = USER): Promise<void> {
     const u = new URL(req.url());
     if (u.pathname.startsWith('/rest/v1/')) {
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
-      const r = await rest.handle({ method: req.method(), url: req.url(), headers: await req.allHeaders(), body: req.postData() });
+      const headers = await req.allHeaders();
+      const request = `${req.method()} ${u.pathname.replace('/rest/v1/', '')}`;
+      sent.push({ request, who: subjectOf(headers.authorization) });
+      await held.get(request);
+      const r = await rest.handle({ method: req.method(), url: req.url(), headers, body: req.postData() });
       return route.fulfill({ status: r.status, headers: { ...CORS, ...r.headers }, body: r.body });
     }
     if (await authRoundTrip(route, who)) return;
@@ -147,7 +157,7 @@ test("AC-58: a sign-out closes the saved model, and the next page view holds not
   await expect(page.locator('body')).not.toContainText('Ann secret');
 });
 
-test("a change of person in another tab that this page has not heard of: Ann's Save fails in words and nothing goes out as Bob", async ({ page }) => {
+test("a change of person in another tab that this page has not heard of: Ann's Save fails in words, no request carries Bob's token and no row is saved", async ({ page }) => {
   await serve(page);
   await page.goto('/');
   await page.evaluate((s) => localStorage.setItem('sb-auth-auth-token', s), sessionText(USER));
@@ -160,8 +170,27 @@ test("a change of person in another tab that this page has not heard of: Ann's S
   await page.evaluate((s) => localStorage.setItem('sb-auth-auth-token', s), sessionText(BOB));
   await page.locator('#save-name').press('Enter');
   await expect(page.locator('#save-status')).toHaveText('Could not save. Your model is still here. Try again.');
+  expect(sent.filter((s) => s.who === BOB.id)).toEqual([]);
   expect(await rows(BOB.id)).toEqual([]);
   expect(await rows(USER.id)).toEqual([]);
+});
+
+test("the person changes in another tab between the two requests of Ann's list: the second is not sent, with Bob's token or any other, and the list fails in words", async ({ page }) => {
+  await serve(page);
+  await insertModel(USER.id, 'Ann arch', ARCH, '');
+  await page.goto('/#/models');
+  await page.evaluate((s) => localStorage.setItem('sb-auth-auth-token', s), sessionText(USER));
+  let release: () => void = () => undefined;
+  held.set('GET models', new Promise<void>((r) => (release = r)));
+  await page.reload();
+  await expect.poll(() => sent.filter((s) => s.request === 'GET models')).toEqual([{ request: 'GET models', who: USER.id }]);
+  // The list's first request is out as Ann. The browser's stored session is Bob's now; no message tells this tab.
+  await page.evaluate((s) => localStorage.setItem('sb-auth-auth-token', s), sessionText(BOB));
+  release();
+  await expect.soft(page.locator('#models-status')).toHaveText('Could not load your models. Try again.');
+  expect.soft(sent.filter((s) => s.who === BOB.id)).toEqual([]);
+  expect.soft(sent.filter((s) => s.request === 'GET shares')).toEqual([]);
+  await expect(page.locator('.model-row')).toHaveCount(0);
 });
 
 test('AC-64: "Export my data" downloads brick-by-constraint-data.json with the saved rows; AC-66: the visit is counted', async ({ page }) => {

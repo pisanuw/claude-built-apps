@@ -11,7 +11,7 @@ import { mountApp, SAVE, type AppHandle, type Person } from '../src/ui/app';
 import { DELETE_ALL, EXPORT } from '../src/ui/models-view';
 import { STATES } from '../src/ui/states';
 import { fakeCtx, FakeWorker, memoryStorage, settle } from './m5-fakes';
-import { A, B, fieldsOf, sharedWorld, type SharedWorld } from './shared-client';
+import { A, B, fieldsOf, sharedWorld, until, type SharedWorld } from './shared-client';
 
 let w: SharedWorld;
 const downloads: string[] = [];
@@ -68,10 +68,6 @@ function mount(): AppHandle {
       openEmailCode: () => undefined,
     },
   });
-}
-
-async function until(cond: () => boolean): Promise<void> {
-  await vi.waitFor(() => expect(cond()).toBe(true), { timeout: 5000, interval: 10 });
 }
 
 describe('another tab changes the person, and this page has not heard', () => {
