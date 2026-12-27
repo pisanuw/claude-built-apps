@@ -233,7 +233,7 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
 .bars .count { text-align: right; }
 .bars .you-label { font-weight: 700; color: var(--accent); }
 .move-bars li { grid-template-columns: 7.5rem 1fr 3rem 0; }
-.hist-table summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.hist-table summary { cursor: pointer; min-height: 44px; padding: 0.65rem 0; box-sizing: border-box; display: list-item; }
 .bins-table { border-collapse: collapse; font: 0.92rem var(--mono); }
 .bins-table caption { text-align: left; color: var(--muted); }
 .bins-table th, .bins-table td { padding: 0.2rem 0.75rem 0.2rem 0; text-align: right; border-bottom: 1px solid var(--line); }

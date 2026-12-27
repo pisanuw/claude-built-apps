@@ -336,6 +336,71 @@ describe('AC-15 (CR-6), R1a.2-2: progress removed while a tab is open', () => {
   });
 });
 
+describe('R1b.1-4: every action of an open level first takes the stored state (D-32), with no storage event', () => {
+  const removedThen = (act: (t: Tab) => void) => {
+    const t = open(newTab(), L1);
+    tap(t, 4);
+    tap(t, 8); // the break after word 9 is selected
+    tap(t, 14);
+    storage.map.clear(); // site data cleared: no event
+    act(t);
+    expect(storage.map.get(STORAGE_KEY)).toBeUndefined();
+    expect(breaksIn(t)).toEqual([]);
+    expect(t.main.querySelector('#lb-live')?.textContent).toBe('This level was changed in another tab or cleared. It now shows what is stored.');
+    return t;
+  };
+
+  it('Undo', () => {
+    removedThen((t) => control('Undo', t.main).click());
+  });
+
+  it('Move left and Move right', () => {
+    removedThen((t) => {
+      tap(t, 14); // removes the break after 15: the break after 9 stays, select it again
+      tap(t, 14);
+      storage.map.clear();
+      control('Move left', t.main).click();
+    });
+  });
+
+  it('"Yes, clear"', () => {
+    removedThen((t) => {
+      control('Clear', t.main).click();
+      control('Yes, clear', t.main).click();
+    });
+  });
+
+  it('a drag: its start shows the stored state, and its release moves nothing', () => {
+    const realRect = Element.prototype.getBoundingClientRect;
+    try {
+      stubLayout();
+      removedThen((t) => {
+        const ed = t.main.querySelector('.play .editor') as HTMLElement;
+        pointer('pointerdown', t.main.querySelector('.play .editor .row .end') as HTMLElement, 300, 15);
+        expect(breaksIn(t)).toEqual([]); // at once, at the drag's start
+        pointer('pointermove', ed, 50, 55);
+        expect(all('.w.drop', t.main)).toHaveLength(0); // no drag over the old setting
+        pointer('pointerup', ed, 50, 55);
+      });
+    } finally {
+      Element.prototype.getBoundingClientRect = realRect;
+    }
+  });
+
+  it('the nearest case: with nothing removed, each of them writes as before', () => {
+    const t = open(newTab(), L1);
+    tap(t, 4);
+    tap(t, 8);
+    control('Move left', t.main).click();
+    expect(stored().levels['w1-01'].breaks).toEqual([5, 8]);
+    control('Undo', t.main).click();
+    expect(stored().levels['w1-01'].breaks).toEqual([5, 9]);
+    control('Clear', t.main).click();
+    control('Yes, clear', t.main).click();
+    expect(stored().levels['w1-01'].breaks).toEqual([]);
+  });
+});
+
 describe('R1a.1-6: world_done after a best under an old key', () => {
   const sevenSolved = () => {
     const levels: Record<string, unknown> = {};
