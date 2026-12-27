@@ -4,7 +4,7 @@
  * and the 500 trigger answer as on the live service (SPEC section 6, "The contract of 0001").
  */
 import { createClient } from '@supabase/supabase-js';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AccountError, isPatternLimit, supabaseAccountApi, type AccountApi } from '../src/lib/patterns-api';
 import { S, uid } from './db';
 import { PgRest, tokenFor } from './pglite-rest';
@@ -114,6 +114,44 @@ describe('the admin (AC-34, AC-35)', () => {
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ email: 'ann@example.com', name: 'Ann <b>Example</b>', patterns: 2 });
     expect(Date.parse(list[0].first_seen!)).toBeGreaterThan(0);
+  });
+});
+
+describe('R4.1-8 reading in pages under the Data API row cap', () => {
+  afterEach(() => {
+    rest.maxRows = null;
+  });
+
+  it('the named case: with a cap of 3 rows, the admin list of 8 people comes whole, in the function\'s order, page after page', async () => {
+    await rest.addUser(ADMIN, 'admin@example.com');
+    await rest.db.query('insert into platform.admins (user_id) values ($1)', [ADMIN]);
+    const people = Array.from({ length: 8 }, (_, i) => uid(100 + i));
+    for (const [i, id] of people.entries()) {
+      await rest.addUser(id, `p${i}@example.com`);
+      await rest.db.query(`insert into ${S}.visits (user_id, first_seen, last_seen) values ($1, $2, $2)`, [id, new Date(Date.UTC(2026, 11, 1 + i)).toISOString()]);
+    }
+    const whole = await apiAs(ADMIN).adminUsers();
+    rest.maxRows = 3;
+    rest.seen.length = 0;
+    const paged = await apiAs(ADMIN).adminUsers();
+    expect(paged).toEqual(whole);
+    expect(paged.map((r) => r.email)).toEqual(people.map((_, i) => `p${7 - i}@example.com`));
+    // 3 + 3 + 2, then an empty page ends it.
+    expect(rest.seen.filter((x) => x === 'POST /rest/v1/rpc/admin_users')).toHaveLength(4);
+  });
+
+  it('the nearest case: with no cap, one page and an empty one; another form: 500 patterns under a cap of 7 load whole, and so does my data', async () => {
+    await rest.addUser(ADMIN, 'admin@example.com');
+    await rest.db.query('insert into platform.admins (user_id) values ($1) on conflict do nothing', [ADMIN]);
+    await apiAs(ANN).touchVisit();
+    rest.seen.length = 0;
+    expect(await apiAs(ADMIN).adminUsers()).toHaveLength(1);
+    expect(rest.seen.filter((x) => x === 'POST /rest/v1/rpc/admin_users')).toHaveLength(2);
+    const forms = Array.from({ length: 500 }, (_, i) => `B${i.toString(2).padStart(12, '0').replace(/0/g, 'A').replace(/1/g, 'B')}`);
+    await apiAs(ANN).save(forms);
+    rest.maxRows = 7;
+    expect((await apiAs(ANN).load()).sort()).toEqual([...forms].sort());
+    expect((await apiAs(ANN).myData()).patterns).toHaveLength(500);
   });
 });
 

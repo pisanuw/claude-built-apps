@@ -103,6 +103,9 @@ export class PgRest {
   /** Every request, as "METHOD path", for tests that check what the page asked. */
   readonly seen: string[] = [];
 
+  /** Like PostgREST's `max_rows`: no answer holds more rows than this (unset: no cap). Tests set it. */
+  maxRows: number | null = null;
+
   private constructor(db: PGlite) {
     this.db = db;
   }
@@ -112,6 +115,14 @@ export class PgRest {
     await db.exec(STAND_IN);
     await db.exec(MIGRATION);
     return new PgRest(db);
+  }
+
+  /** ` limit n offset m` from `limit` and `offset`, with the row cap. */
+  private page(p: URLSearchParams): string {
+    const asked = Number(p.get('limit'));
+    const cap = [Number.isInteger(asked) && asked > 0 ? asked : null, this.maxRows].filter((n): n is number => n !== null);
+    const offset = Number(p.get('offset'));
+    return `${cap.length ? ` limit ${Math.min(...cap)}` : ''}${Number.isInteger(offset) && offset > 0 ? ` offset ${offset}` : ''}`;
   }
 
   /** Adds a person to auth.users (sign-in is not part of the stand-in). */
@@ -153,16 +164,14 @@ export class PgRest {
           );
           const fi = info.rows[0];
           if (!fi) throw Object.assign(new Error(`Could not find the function ${m[2]}`), { code: 'PGRST202' });
-          if (fi.retset) return { kind: 'rows' as const, rows: (await tx.query(`select * from ${SCHEMA}.${fn}(${list.join(', ')})`, values)).rows };
+          if (fi.retset) return { kind: 'rows' as const, rows: (await tx.query(`select * from ${SCHEMA}.${fn}(${list.join(', ')})${this.page(u.searchParams)}`, values)).rows };
           const r = await tx.query<{ r: unknown }>(`select ${SCHEMA}.${fn}(${list.join(', ')}) as r`, values);
           return { kind: fi.rettype === 'void' ? ('void' as const) : ('scalar' as const), rows: [r.rows[0]?.r ?? null] };
         }
         const table = `${SCHEMA}.${ident(m[2])}`;
         const sel = columns(p.get('select'));
         if (req.method === 'GET' || req.method === 'HEAD') {
-          let sql = `select ${sel} from ${table}${filters(p, values)}${orderBy(p.get('order'))}`;
-          const limit = Number(p.get('limit'));
-          if (Number.isInteger(limit) && limit > 0) sql += ` limit ${limit}`;
+          const sql = `select ${sel} from ${table}${filters(p, values)}${orderBy(p.get('order'))}${this.page(p)}`;
           return { kind: 'rows' as const, rows: (await tx.query(sql, values)).rows };
         }
         const returning = p.has('select') ? ` returning ${sel}` : '';

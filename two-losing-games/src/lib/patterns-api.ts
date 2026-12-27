@@ -59,6 +59,31 @@ export function isPatternLimit(error: { code?: string | null; message?: string |
 }
 
 type PgError = { code?: string; message: string } | null;
+
+/** At most this many rows of the admin's list (AC-35, the function's own limit). */
+export const ADMIN_LIMIT = 2000;
+/** At most this many saved patterns (the 500 trigger). */
+const PATTERN_LIMIT = 500;
+/** Rows asked for per request. */
+const PAGE = 1000;
+
+/**
+ * Reads a list in pages, from offset 0, until a page comes back empty or `limit` rows are in (R4.1-8): the Data API's
+ * row cap (`max_rows`, unread on the shared project) may answer fewer rows than asked, so a short page proves
+ * nothing; only an empty one ends the list. `page(from, to)` must ask for rows `from` to `to` in a total order.
+ */
+async function readAll<T>(limit: number, page: (from: number, to: number) => PromiseLike<{ data: unknown; error: PgError }>, what: string): Promise<T[]> {
+  const out: T[] = [];
+  while (out.length < limit) {
+    const from = out.length;
+    const { data, error } = await page(from, Math.min(from + PAGE, limit) - 1);
+    if (error) fail(what, error);
+    const rows = (data ?? []) as T[];
+    if (rows.length === 0) break;
+    out.push(...rows.slice(0, limit - from));
+  }
+  return out;
+}
 type DataClient = Pick<SupabaseClient, 'from' | 'rpc'>;
 
 const fail = (what: string, error: NonNullable<PgError>): never => {
@@ -69,9 +94,12 @@ const fail = (what: string, error: NonNullable<PgError>): never => {
 export function supabaseAccountApi(client: DataClient): AccountApi {
   return {
     async load() {
-      const { data, error } = await client.from('patterns').select('pattern').order('created_at', { ascending: true }).order('pattern', { ascending: true });
-      if (error) fail('load', error);
-      return ((data ?? []) as { pattern: unknown }[]).map((r) => r.pattern).filter((p): p is string => typeof p === 'string');
+      const rows = await readAll<{ pattern: unknown }>(
+        PATTERN_LIMIT,
+        (from, to) => client.from('patterns').select('pattern').order('created_at', { ascending: true }).order('pattern', { ascending: true }).range(from, to),
+        'load',
+      );
+      return rows.map((r) => r.pattern).filter((p): p is string => typeof p === 'string');
     },
     async save(forms) {
       if (forms.length === 0) return 'saved';
@@ -92,15 +120,18 @@ export function supabaseAccountApi(client: DataClient): AccountApi {
       if (error) fail('touch_visit', error);
     },
     async myData() {
-      const [p, v] = await Promise.all([
-        client.from('patterns').select('pattern, created_at').order('created_at', { ascending: true }).order('pattern', { ascending: true }),
+      const [patterns, v] = await Promise.all([
+        readAll<{ pattern: string; created_at: string }>(
+          PATTERN_LIMIT,
+          (from, to) => client.from('patterns').select('pattern, created_at').order('created_at', { ascending: true }).order('pattern', { ascending: true }).range(from, to),
+          'patterns',
+        ),
         client.from('visits').select('first_seen, last_seen').maybeSingle(),
       ]);
-      if (p.error) fail('patterns', p.error);
       if (v.error) fail('visits', v.error);
       const visit = v.data as { first_seen: string; last_seen: string } | null;
       return {
-        patterns: ((p.data ?? []) as { pattern: string; created_at: string }[]).map((r) => ({ pattern: r.pattern, created_at: r.created_at })),
+        patterns: patterns.map((r) => ({ pattern: r.pattern, created_at: r.created_at })),
         first_seen: visit?.first_seen ?? null,
         last_seen: visit?.last_seen ?? null,
       };
@@ -118,9 +149,9 @@ export function supabaseAccountApi(client: DataClient): AccountApi {
       return data === true;
     },
     async adminUsers() {
-      const { data, error } = await client.rpc('admin_users');
-      if (error) fail('admin_users', error);
-      return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      // The function's order is total (first seen, email, id), so pages neither repeat nor skip a person.
+      const rows = await readAll<Record<string, unknown>>(ADMIN_LIMIT, (from, to) => client.rpc('admin_users').range(from, to), 'admin_users');
+      return rows.map((r) => ({
         email: r.email == null ? null : String(r.email),
         name: r.name == null ? null : String(r.name),
         first_seen: r.first_seen == null ? null : String(r.first_seen),

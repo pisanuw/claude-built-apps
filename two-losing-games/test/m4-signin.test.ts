@@ -115,7 +115,7 @@ function fakeClient(session: Session | null = null) {
   const listeners: ((event: string, s: Session | null) => void)[] = [];
   const send = (event: string, s: Session | null) => listeners.forEach((l) => l(event, s));
   const empty = { data: [], error: null };
-  const query = { select: () => query, order: () => query, eq: () => query, maybeSingle: async () => ({ data: null, error: null }), then: (ok: (v: unknown) => unknown) => Promise.resolve(empty).then(ok) };
+  const query = { select: () => query, order: () => query, eq: () => query, range: () => query, maybeSingle: async () => ({ data: null, error: null }), then: (ok: (v: unknown) => unknown) => Promise.resolve(empty).then(ok) };
   const client = {
     auth: {
       signInWithOAuth: vi.fn(async () => ({ data: { provider: 'google', url: 'https://accounts.google.com/o' }, error: null })),
@@ -187,6 +187,9 @@ describe('AC-25 the sign-in controls in the top bar', () => {
     expect(slot.querySelector('.hw-account-delete summary')!.textContent).toBe('Delete my account');
     expect(fake.client.rpc).toHaveBeenCalledWith('touch_visit');
     expect(fake.client.from).toHaveBeenCalledWith('patterns');
+    // The list loaded (empty), with no failure line.
+    await vi.waitFor(() => expect($('.tried .empty')).not.toBeNull());
+    expect($('.account-note').textContent).toBe('');
     // About now says the account's rows.
     location.hash = '#/about';
     await settle();

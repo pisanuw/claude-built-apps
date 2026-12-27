@@ -4,7 +4,7 @@
  * data...", "Loading..."), says a failure plainly with "Try again", and drops any answer that arrives after the person
  * changed or the screen was drawn again, so nothing of one person is shown to the next (AC-30).
  */
-import type { AccountApi, AdminRow, MyData } from '../lib/patterns-api';
+import { ADMIN_LIMIT, type AccountApi, type AdminRow, type MyData } from '../lib/patterns-api';
 import { SIGNED_OUT_PATTERNS_AT_SIGN_IN } from './about';
 import { el } from './dom';
 
@@ -23,7 +23,6 @@ export const NO_PATTERNS = 'You have no saved patterns.';
 export const ADMINS_ONLY = 'This page is for HintWise admins';
 export const NOBODY = 'Nobody has signed in yet.';
 export const ADMIN_FAILED = 'The list could not be loaded.';
-export const ADMIN_LIMIT = 2000;
 
 const patternsWord = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'pattern' : 'patterns'}`;
 
