@@ -1582,3 +1582,38 @@ the question. Not affiliated with or endorsed by Anthropic. Claude is a
 trademark of Anthropic, PBC.
 Live: [letmeclaudethat.hintwise.org](https://letmeclaudethat.hintwise.org/).
 Code: [pisan-labs/let-me-claude-that-for-you](https://github.com/pisan-labs/let-me-claude-that-for-you).
+
+### [`sorting-network-golf/`](./sorting-network-golf)
+
+Sorting Network Golf: a puzzle course for anyone who likes one, and a way for
+a teacher or a CS student to show the 0-1 principle. Seven holes of 2 to 8
+wires; the player joins two wires with a comparator by clicking, dragging,
+tapping or typing two digits, and adds comparators until the network sorts,
+in as few strokes as they can against par, the proven fewest (1, 3, 5, 9, 12,
+16, 19). A checker in `src/core/` runs every one of the 2^n inputs of 0s and
+1s through the network on each change, so the failing count is exact, and a
+pure rule picks one failing input to trace on the wires: the one traced
+before while it still fails (and shows a swap when any input can), else the
+first that makes some comparator swap, with the fewest 1s, then the lowest. The board draws that input moving
+through the network (a 1 thicker than a 0, each swap outlined, each misplaced
+output circled), only the new step after an add and the whole run for
+"Replay", with reduced motion honoured; a solved hole runs a list of real
+numbers through the same network and says why 2^n inputs prove it sorts
+every list. A comparator that swaps on no input is drawn dashed and can be
+removed from anywhere in the list, with Undo for every change. Progress is
+kept in the browser and shared by its tabs (each write reads the store first
+and merges, and a Reset in one tab reaches the others), with honest notes
+when storage is blocked or unreadable. "Copy link" puts the solved networks
+in the part of the address after `#`, and a friend's page checks every
+network again, so a card shows only what its networks earn and a changed link
+is refused. The pars of 2 to 6 wires are searched again in the tests (a
+breadth-first search over the sets of reachable outputs); 7 and 8 are cited.
+Four game events, numbers only, go to the platform's own analytics. There is
+no server, sign-in or database. The page is checked with axe in both themes,
+by keyboard alone, at 375 px, and with Lighthouse's mobile preset on a copy
+with the deploy's footer and analytics tag. The honest limitation: the pars
+for 7 and 8 wires are others' proofs, not proved here, and the best networks
+are published, so a card proves that its networks sort, not that the player
+found them.
+Live: [sorting-network-golf.hintwise.org](https://sorting-network-golf.hintwise.org).
+See its [README](./sorting-network-golf/README.md).

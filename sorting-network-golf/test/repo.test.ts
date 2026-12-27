@@ -93,3 +93,37 @@ describe.skipIf(!inRepo)('the shared files of claude-built-apps', () => {
     expect(read('../platform/src/signin/app-hosts.ts')).toMatch(/'sorting-network-golf'/);
   });
 });
+
+// AC-40: the finish files. The licence and the mirror's CI travel with the app's folder; the rest are
+// claude-built-apps' shared lists, read only in the monorepo.
+describe('the finish files (AC-40)', () => {
+  it('the app has the root licence, and the mirror\'s CI runs the gates and the walkthrough', () => {
+    expect(existsSync('LICENSE')).toBe(true);
+    expect(read('LICENSE')).toMatch(/^MIT License\n\nCopyright \(c\) 2026 Yusuf Pisan\n/);
+    if (existsSync('../LICENSE')) expect(read('LICENSE')).toBe(read('../LICENSE'));
+    const ci = read('.github/workflows/ci.yml');
+    const runs = [...ci.matchAll(/- run: (.+)/g)].map((m) => m[1].trim());
+    expect(runs).toEqual(['npm ci', 'npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'npx playwright install --with-deps chromium', 'npm run e2e']);
+  });
+
+  it.skipIf(!inRepo)('.github/mirrors.txt lists it, and scripts/pisan-labs-repos.csv has its row', () => {
+    expect(read('../.github/mirrors.txt').split('\n')).toContain('sorting-network-golf sorting-network-golf');
+    const row = read('../scripts/pisan-labs-repos.csv')
+      .split('\n')
+      .find((l) => l.startsWith('sorting-network-golf,')) as string;
+    expect(row).toMatch(/^sorting-network-golf,sorting-network-golf,https:\/\/sorting-network-golf\.hintwise\.org,"[^"]+ Built with Claude Code\.",/);
+    expect(row.slice(row.lastIndexOf('",') + 2).split(' ')).toContain('claude-code');
+  });
+
+  it.skipIf(!inRepo)('the root README has its row in "Games and toys", and PROJECTS.md ends with its write-up', () => {
+    const readme = read('../README.md');
+    const games = readme.slice(readme.indexOf('### Games and toys'), readme.indexOf('\n## ', readme.indexOf('### Games and toys')));
+    expect(games).toContain('| [Sorting Network Golf](https://sorting-network-golf.hintwise.org/) ([code](./sorting-network-golf)) |');
+    expect(readme.split('sorting-network-golf.hintwise.org').length - 1).toBe(1);
+    const projects = read('../PROJECTS.md');
+    const last = projects.slice(projects.lastIndexOf('\n### '));
+    expect(last).toMatch(/^\n### \[`sorting-network-golf\/`\]\(\.\/sorting-network-golf\)\n/);
+    expect(last).toContain('The honest limitation:');
+    expect(last).toMatch(/Live: \[sorting-network-golf\.hintwise\.org\]\(https:\/\/sorting-network-golf\.hintwise\.org\)\.\nSee its \[README\]\(\.\/sorting-network-golf\/README\.md\)\.\n$/);
+  });
+});
