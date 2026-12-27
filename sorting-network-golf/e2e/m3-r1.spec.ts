@@ -407,3 +407,39 @@ test.describe('R3.2-1: presses on two different rows take both; a double press l
     }
   });
 });
+
+// ---- R3.F1-1: a double press at one point takes one, even when the rows move under the pointer ----
+
+test.describe('R3.F1-1: a double press on the last row takes one when the page moves', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test('hole 3, 1-2 3-4 1-3 2-4, the page scrolled to its bottom: a dblclick() on the last "Remove" takes one', async ({ page }) => {
+    await page.goto('/#/hole/3');
+    await addAll(page, '12 34 13 24');
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const b = (await removeButton(page, 3).boundingBox())!;
+    await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
+    await expect(page.locator('.comparator-row')).toHaveCount(3);
+    expect(await network(page)).toBe('1-2 3-4 1-3');
+    await expect(page.locator('#comparators-heading')).toBeFocused();
+    // The nearest case the old code got right, beside it: the first, then the last, are both taken.
+    await removeButton(page, 0).click();
+    await removeButton(page, 1).click();
+    expect(await network(page)).toBe('3-4');
+  });
+
+  test('a long list, the last row 40 px above the window\'s bottom: a double press takes one', async ({ page }) => {
+    await page.goto('/#/hole/7');
+    for (let i = 0; i < 6; i++) await addAll(page, '12 23');
+    const last = removeButton(page, 11);
+    await last.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().bottom - (window.innerHeight - 40)));
+    const b = (await last.boundingBox())!;
+    const x = b.x + b.width / 2;
+    const y = b.y + b.height / 2;
+    await page.mouse.click(x, y);
+    await page.mouse.click(x, y, { clickCount: 2 });
+    await expect(page.locator('.comparator-row')).toHaveCount(11);
+    // The second press may land on no control once the page has moved; never on a "Remove".
+    expect(await page.evaluate(() => !!document.activeElement?.closest('.comparator-row'))).toBe(false);
+  });
+});

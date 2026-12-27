@@ -17,9 +17,15 @@ const removeButtons = (p: Page) => p.$$<HTMLButtonElement>('.comparator-row butt
 const stored = () => localStorage.getItem(STORAGE_KEY);
 const cells = (p: Page) => p.$$('.score-table tbody tr').map((tr) => [...tr.children].map((c) => c.textContent));
 
-/** A click as a mouse or a finger makes it (detail 1 or more), at a given event time. */
-function pointerClick(el: Element, timeStamp: number, detail = 1) {
-  const e = new MouseEvent('click', { bubbles: true, cancelable: true, detail });
+/**
+ * A click as a mouse or a finger makes it (detail 1 or more), at a given event time. By default it
+ * lands on the middle of the button's row of a page that does not move: rows 50 px apart. A point
+ * may be given instead, for a page that moved under the pointer (R3.F1-1).
+ */
+function pointerClick(el: Element, timeStamp: number, detail = 1, point?: { x: number; y: number }) {
+  const row = [...document.querySelectorAll('.comparator-row button')].indexOf(el);
+  const { x, y } = point ?? { x: 300, y: 400 + 50 * row };
+  const e = new MouseEvent('click', { bubbles: true, cancelable: true, detail, clientX: x, clientY: y });
   Object.defineProperty(e, 'timeStamp', { value: timeStamp });
   el.dispatchEvent(e);
 }
@@ -430,5 +436,67 @@ describe('R3.2-1 and Manager\'s re-check at eaccd26: only a second press on the 
     pointerClick(row2, 1100, 2);
     expect(document.activeElement).toBe(p.$('#comparators-heading'));
     expect(p.network()).toBe('1-2 1-3 2-4');
+  });
+});
+
+describe('R3.F1-1: a double press at one point takes one, whatever row the page moves under it', () => {
+  it('the finding\'s case: the last row, then the row the page moved under the same point, 150 ms apart, takes one', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    // Scrolled to the bottom: after the last row goes, the row above it lands where it was.
+    pointerClick(removeButtons(p)[3], 1000, 1, { x: 600, y: 700 });
+    pointerClick(removeButtons(p)[2], 1150, 2, { x: 600, y: 700 });
+    expect(p.network()).toBe('1-2 3-4 1-3');
+    expect(document.activeElement).toBe(p.$('#comparators-heading'));
+  });
+
+  it('another form: a long list whose page jumped, an early row under the point, a few px off', async () => {
+    const p = await openPage('#/hole/7');
+    for (let i = 0; i < 6; i++) addAll(p, '12 23');
+    pointerClick(removeButtons(p)[11], 1000, 1, { x: 600, y: 640 });
+    pointerClick(removeButtons(p)[2], 1120, 1, { x: 600 + 15, y: 640 - 18 });
+    expect(p.$$('.comparator-row')).toHaveLength(11);
+  });
+
+  it('the nearest case the old code got right: row 4, then row 1 three rows away, both taken; and the next row 21 px away', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[3], 1000, 1, { x: 600, y: 700 });
+    pointerClick(removeButtons(p)[0], 1150, 1, { x: 600, y: 700 - 3 * 50 });
+    expect(p.network()).toBe('3-4 1-3');
+    // Just over the distance, on the next row (half a row is 22 px): taken.
+    addAll(p, '12 24');
+    pointerClick(removeButtons(p)[3], 3000, 1, { x: 600, y: 700 });
+    pointerClick(removeButtons(p)[2], 3100, 1, { x: 600, y: 700 - 21 });
+    expect(p.network()).toBe('3-4 1-3');
+  });
+
+  it('another form of the nearest case: the same point after a scroll by the player (or a test runner) is taken', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[0], 1000, 1, { x: 600, y: 700 });
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 150 });
+    try {
+      pointerClick(removeButtons(p)[2], 1100, 1, { x: 600, y: 700 });
+    } finally {
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+    }
+    expect(p.network()).toBe('3-4 1-3');
+  });
+
+  it('a double tap that drifts along the same "Remove" (30 px across, past the point\'s 20 px) still takes one: the same row', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[1], 1000, 1, { x: 600, y: 450 });
+    pointerClick(removeButtons(p)[1], 1150, 1, { x: 630, y: 452 });
+    expect(p.network()).toBe('1-2 1-3 2-4');
+  });
+
+  it('the same point after the double-press time is taken (a deliberate press)', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[3], 1000, 1, { x: 600, y: 700 });
+    pointerClick(removeButtons(p)[2], 1500, 1, { x: 600, y: 700 });
+    expect(p.network()).toBe('1-2 3-4');
   });
 });

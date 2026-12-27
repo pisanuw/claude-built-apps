@@ -122,12 +122,21 @@ export interface App {
 const isAtEnd = (b: HTMLElement) => b.scrollLeft + b.clientWidth >= b.scrollWidth - 1;
 
 /**
- * R3.1-1, R3.2-1: a press of a pointer on the same row's "Remove" this soon
- * (in event time) after a press that removed a comparator is the second half
- * of a double-click or a double tap, and takes nothing: the row under the
- * pointer now holds the next comparator. A press on another row is taken.
+ * R3.1-1, R3.2-1, R3.F1-1: a press of a pointer on a "Remove" this soon (in
+ * event time) after a press that removed a comparator, on the same row or at
+ * the same point on the screen, is the second half of a double-click or a
+ * double tap, and takes nothing. A press on another row at another point is
+ * taken.
  */
 export const DOUBLE_PRESS_MS = 500;
+
+/**
+ * R3.F1-1: two pointer presses this close on the screen, in CSS px each way,
+ * with the page not scrolled between them except by the removal itself, are
+ * at the same point: under half the 44 px row, so a press on the next row is
+ * never taken for one.
+ */
+export const SAME_POINT_PX = 20;
 
 /** A new epoch for the stored value (D-39): unique enough to tell one Reset from the next. */
 const newEpoch = () => `${Date.now().toString(36)}-${Math.floor(Math.random() * 2 ** 32).toString(36)}`;
@@ -154,8 +163,8 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
   let view: PlayView | null = null;
   let hover: number | null = null;
   let lastSaid = '';
-  /** The row and the event time of the last "Remove" pressed by a pointer (R3.1-1, R3.2-1). */
-  let lastPointerRemove = { index: -1, time: -Infinity };
+  /** The row, the screen point and the event time of the last "Remove" a pointer pressed that was taken (R3.1-1, R3.2-1, R3.F1-1). */
+  let lastPointerRemove = { index: -1, x: NaN, y: NaN, scrollY: NaN, time: -Infinity };
 
   const go = (hash: string) => {
     if (win.location.hash === hash) render();
@@ -169,7 +178,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     game.reset();
     unreadable = false;
     hover = null;
-    lastPointerRemove = { index: -1, time: -Infinity };
+    lastPointerRemove = { index: -1, x: NaN, y: NaN, scrollY: NaN, time: -Infinity };
     if (view) view.question.hidden = true;
   };
 
@@ -294,16 +303,24 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     // A keyboard press has detail 0; a mouse click or a tap, 1 or more.
     const fromPointer = e.detail > 0;
     if (fromPointer) {
-      // Only a second press on the same row is held back: rows are reused by position, so a double
-      // press lands on the row that now holds the next comparator. A press on another row is a choice.
-      if (index === lastPointerRemove.index && e.timeStamp - lastPointerRemove.time < DOUBLE_PRESS_MS) {
+      // A double press lands at one point: on the same row, which rows reused by position fill with the
+      // next comparator, or on whichever row the removal moved under the pointer (the page clamped at its
+      // bottom, or moved to the heading), the page not scrolled since (R3.F1-1). A press on another row at
+      // another point, or after a scroll, is a choice, and is taken (R3.2-1).
+      const last = lastPointerRemove;
+      const samePoint =
+        Math.abs(e.clientX - last.x) <= SAME_POINT_PX && Math.abs(e.clientY - last.y) <= SAME_POINT_PX && win.scrollY === last.scrollY;
+      if (e.timeStamp - last.time < DOUBLE_PRESS_MS && (index === last.index || samePoint)) {
         // The press focused this "Remove"; the focus goes to the list's heading, as after any "Remove" (AC-23).
         view?.listHeading.focus({ preventScroll: true });
         return;
       }
-      lastPointerRemove = { index, time: e.timeStamp };
+      removeAt(index, true);
+      // Where the page settled after the removal (reading it lays the page out, so a clamp is counted).
+      lastPointerRemove = { index, x: e.clientX, y: e.clientY, scrollY: win.scrollY, time: e.timeStamp };
+      return;
     }
-    removeAt(index, fromPointer);
+    removeAt(index, false);
   };
   const replay = () => {
     drawCurrentBoard();
