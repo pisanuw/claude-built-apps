@@ -182,7 +182,14 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
       noteLine.style.minHeight = `${noteLine.getBoundingClientRect().height}px`;
       noteLine.textContent = '';
     } else noteLine.hidden = !noteLine.style.minHeight;
-    targets.replaceChildren(...linkWithin(targetsText(s.best.count), TARGETS_LINK, '#/adversary'));
+    // The line is made again only when its words change, and its link keeps the focus then (R6.1-3): a redraw from
+    // another tab's best must not drop the focus of a keyboard user on "the adversary".
+    const words = targetsText(s.best.count);
+    if (targets.textContent !== words) {
+      const hadFocus = targets.contains(document.activeElement);
+      targets.replaceChildren(...linkWithin(words, TARGETS_LINK, '#/adversary'));
+      if (hadFocus) targets.querySelector('a')?.focus();
+    }
     bestValue.textContent = bestText(s.best.count);
     rung.textContent = rungText(s.best.count);
     s.cards.forEach((v, place) => {

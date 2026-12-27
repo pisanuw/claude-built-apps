@@ -183,10 +183,25 @@ for (const width of [1280, 375]) {
       page.locator(sel).evaluateAll((els) =>
         els.map((e) => ({ v: Number(getComputedStyle(e).getPropertyValue('--v')), h: e.querySelector('.card-bar')!.getBoundingClientRect().height, marked: e.matches('.compared, [aria-pressed="true"]') })),
       );
+    // Every drawn part of a card inside its border, so the thick ring takes no room from the number (R6.1-4 (a)).
+    const outside = (sel: string) =>
+      page.locator(sel).evaluateAll((els) =>
+        els.flatMap((e) => {
+          const r = e.getBoundingClientRect();
+          const [l, t] = [r.left + e.clientLeft, r.top + e.clientTop];
+          const [rr, b] = [l + e.clientWidth, t + e.clientHeight];
+          return [...e.children]
+            .filter((c) => !c.classList.contains('visually-hidden'))
+            .map((c) => c.getBoundingClientRect())
+            .filter((c) => c.left < l - 0.5 || c.top < t - 0.5 || c.right > rr + 0.5 || c.bottom > b + 0.5)
+            .map((c) => `${(e as HTMLElement).dataset.place}: ${Math.round(c.top)} < ${Math.round(t)} or ${Math.round(c.bottom)} > ${Math.round(b)}`);
+        }),
+      );
     const check = async (sel: string, where: string) => {
       const all = await bars(sel);
       expect(all.some((b) => b.marked), where).toBe(true);
       for (const b of all) expect(Math.abs(b.h - b.v * unit), `${where}: ${JSON.stringify(b)}`).toBeLessThanOrEqual(1);
+      expect(await outside(sel), where).toEqual([]);
     };
     await page.goto('/#/adversary');
     await btn(page, 'Next comparison').click();

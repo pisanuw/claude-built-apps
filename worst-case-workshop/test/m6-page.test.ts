@@ -489,3 +489,31 @@ describe('the size slider is said once a move (acceptance/m4.md, observation 2)'
     expect([slider.getAttribute('aria-valuetext'), out.textContent]).toEqual(['50 cards', '50 cards']);
   });
 });
+
+describe('R6.1-3 the target line\'s link keeps the focus when another tab raises the best', () => {
+  it('a best raised below par keeps the same link; a best raised to par makes the line again and the new link has the focus', () => {
+    const store = new MemoryStore();
+    start({ store });
+    const link = () => main().querySelector<HTMLAnchorElement>('#targets a')!;
+    const first = link();
+    first.focus();
+    const raise = (cards: number[]) => {
+      store.setItem('wcw.best', JSON.stringify(cards));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'wcw.best' }));
+    };
+    // The nearest case: a best of 75, the same words: the very same link, still focused.
+    raise(reversedCards());
+    expect(text('.best-value')).toBe('Your best: 75');
+    expect(link()).toBe(first);
+    expect(document.activeElement).toBe(first);
+    // The case named, with the words changing: 127 adds "The most possible: 127".
+    raise(organPipe(20));
+    expect(text('#targets')).toBe('Average shuffle: about 80 · Par, the adversary: 118 · The most possible: 127');
+    expect(document.activeElement).toBe(link());
+    expect(link().textContent).toBe('the adversary');
+    // Without the focus there, a change of words does not take it.
+    button('Reversed').focus();
+    raise(organPipe(20).reverse());
+    expect(document.activeElement!.textContent).toBe('Reversed');
+  });
+});

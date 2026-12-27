@@ -52,6 +52,29 @@ const SCREENS: { name: string; who: typeof ANN | null; open: (page: Page) => Pro
     },
   },
   {
+    name: '"Delete my account" open in the person\'s panel, DELETE typed',
+    who: ANN,
+    open: async (page) => {
+      await page.goto('/');
+      await signin(page).locator('.hw-signin-person').click();
+      await signin(page).locator('summary', { hasText: 'Delete my account' }).click();
+      const field = page.getByRole('textbox', { name: /Type DELETE to confirm/ });
+      await expect(field).toBeVisible();
+      await field.fill('DELETE');
+      await expect(signin(page).locator('.hw-account-delete form').getByRole('button', { name: 'Delete my account', exact: true })).toBeEnabled();
+    },
+  },
+  {
+    name: '"Delete my account" open, the button still disabled',
+    who: ANN,
+    open: async (page) => {
+      await page.goto('/');
+      await signin(page).locator('.hw-signin-person').click();
+      await signin(page).locator('summary', { hasText: 'Delete my account' }).click();
+      await expect(signin(page).locator('.hw-account-delete form').getByRole('button', { name: 'Delete my account', exact: true })).toBeDisabled();
+    },
+  },
+  {
     name: '"Email code" panel, email step',
     who: null,
     open: async (page) => {
@@ -111,19 +134,20 @@ for (const theme of ['light', 'dark'] as const) {
   }
 }
 
-test('AC-37 at 375 px the sign-in bar, the panel at its email and code steps, the signed-in workshop and the admin page: nothing sideways, every control at least 44 by 44 px; the icons stay round', async ({ browser, baseURL }) => {
+test('AC-37 at 375 and 320 px the sign-in bar, the panel at its email and code steps, the person\'s panel with "Delete my account" open, the signed-in workshop and the admin page: nothing sideways, every control at least 44 by 44 px; the icons stay round', async ({ browser, baseURL }) => {
+  test.setTimeout(90_000);
   await people();
   const found: string[] = [];
-  for (const s of SCREENS) {
-    const ctx = await browser.newContext({ baseURL, viewport: { width: 375, height: 667 } });
+  for (const [s, width] of SCREENS.flatMap((x) => [375, 320].map((w) => [x, w] as const))) {
+    const ctx = await browser.newContext({ baseURL, viewport: { width, height: 667 } });
     const page = await ctx.newPage();
     await serveAuth(page, rest);
     await serveSignInLink(page);
     if (s.who) await signInAs(page, s.who);
     await s.open(page);
     const side = await sideways(page);
-    if (side > 0) found.push(`${s.name}: scrolls ${side} px sideways`);
-    for (const c of await smallControls(page)) found.push(`${s.name}: ${c}`);
+    if (side > 0) found.push(`${s.name} at ${width}: scrolls ${side} px sideways`);
+    for (const c of await smallControls(page)) found.push(`${s.name} at ${width}: ${c}`);
     if (!s.who && s.name.includes('email step')) {
       for (const name of ['Sign in with Google', 'Email code']) {
         const box = (await signin(page).getByRole('button', { name, exact: true }).boundingBox())!;
