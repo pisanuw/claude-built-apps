@@ -120,17 +120,22 @@ test('AC-38: bet, day_done and challenge_made reach window.hintwise.track, with 
   expect(JSON.stringify(events)).not.toMatch(/37|red|Start|#\/c\//);
 });
 
-test('375 px: the header in three rows at most, the first program\'s buttons in view, and no sideways scroll on the new pages', async ({ page }) => {
+test('375 px: the header in four rows at most (milestone 5: seven links and sign-in), the first program\'s buttons in view, and no sideways scroll on the new pages', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await open(page);
+  await expect(page.locator('#signin .hw-signin-button').first()).toBeVisible();
   const header = await page.locator('header.top-bar').boundingBox();
   const title = await page.locator('header h1').boundingBox();
   const toggle = await page.locator('header hw-theme-toggle').boundingBox();
+  const signin = await page.locator('header #signin').boundingBox();
   const links = await page.locator('.menu a').evaluateAll((as) => [...new Set(as.map((a) => Math.round(a.getBoundingClientRect().top)))]);
-  // The title and the switch share the first row; the five links take two rows below it.
-  expect(Math.abs(title!.y + title!.height / 2 - (toggle!.y + toggle!.height / 2))).toBeLessThan(12);
-  expect(links.length).toBeLessThanOrEqual(2);
-  expect(header!.height).toBeLessThan(150);
+  // The title, the switch and sign-in (at the right) share the first row; the seven links take three rows below it.
+  const middle = (b: { y: number; height: number }) => b.y + b.height / 2;
+  expect(Math.abs(middle(title!) - middle(toggle!))).toBeLessThan(12);
+  expect(Math.abs(middle(title!) - middle(signin!))).toBeLessThan(12);
+  expect(signin!.x + signin!.width).toBeGreaterThan(375 - 24);
+  expect(links.length).toBeLessThanOrEqual(3);
+  expect(header!.height).toBeLessThan(170);
   await expect(page.getByRole('button', { name: 'It never stops', exact: true })).toBeInViewport();
   for (const hash of ['#/make', `#/c/${new URL(F6_LINK).hash.slice(4)}`, '#/c/1.1.re0.oxr', '#/c/broken']) {
     await open(page, hash);

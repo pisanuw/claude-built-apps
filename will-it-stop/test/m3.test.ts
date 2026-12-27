@@ -60,7 +60,10 @@ describe('routes and the menu', () => {
     ['#/more', 'more'],
     ['#/why', 'why'],
     ['#/nobody', 'nobody'],
-    ['#/stats', 'today'],
+    ['#/stats', 'stats'],
+    ['#/privacy', 'privacy'],
+    ['#/admin', 'admin'],
+    ['#/statsx', 'today'],
     ['#/morex', 'today'],
   ])('%j is %s', (hash, name) => expect(routeOf(hash).name).toBe(name));
 
@@ -69,7 +72,7 @@ describe('routes and the menu', () => {
     expect(routeOf('#/p/x')).toEqual({ name: 'p', id: 'x' });
   });
 
-  it('the menu lists Today, More programs, Make your own (milestone 4), The one nobody knows and Why?, and marks the route shown', () => {
+  it('the menu lists Today, More programs, Make your own (milestone 4), The one nobody knows, Why?, My record and Privacy (milestone 5), and marks the route shown', () => {
     const { app } = start();
     const links = [...document.querySelectorAll<HTMLAnchorElement>('.menu a')];
     expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
@@ -78,6 +81,8 @@ describe('routes and the menu', () => {
       ['Make your own', '#/make'],
       ['The one nobody knows', '#/nobody'],
       ['Why?', '#/why'],
+      ['My record', '#/stats'],
+      ['Privacy', '#/privacy'],
     ]);
     const current = () => [...document.querySelectorAll('.menu a[aria-current="page"]')].map((a) => a.textContent);
     expect(current()).toEqual(['Today']);
@@ -87,6 +92,12 @@ describe('routes and the menu', () => {
     go('#/why');
     expect(current()).toEqual(['Why?']);
     expect(document.activeElement).toBe($('#why-heading'));
+    go('#/stats');
+    expect(current()).toEqual(['My record']);
+    go('#/privacy');
+    expect(current()).toEqual(['Privacy']);
+    go('#/admin');
+    expect(current()).toEqual([]);
     go('#/p/72');
     expect(current()).toEqual([]);
     go('#/');

@@ -1,7 +1,7 @@
 /**
  * AC-22 (the deploy files and the shared lists, read from the branch) and the platform's layout rules on a real
  * `vite build` made without Supabase env: no footer of the app's own, `body` never a row flexbox, the title and the
- * favicon, and no request, sign-in or model code in the milestone 1a page.
+ * favicon, and no request, sign-in or model code in the first page (sign-in is its own chunk, milestone 5).
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -56,18 +56,33 @@ describe('the platform layout rules on the built page', () => {
     for (const [, body] of bodies) expect(body).not.toMatch(/display:\s*(inline-)?flex/);
   });
 
-  it('the milestone 1a page carries no sign-in, no Data API call and no model SDK', () => {
-    const js = walk(dist)
-      .filter((f) => f.endsWith('.js'))
-      .map(read)
-      .join('\n');
-    expect(js).not.toMatch(/auth\.hintwise\.org|supabase|signInWith|anthropic|XMLHttpRequest|WebSocket/i);
+  it('the first page carries no sign-in, no Data API call and no model SDK: sign-in is a chunk loaded only with the public values (milestone 5)', () => {
+    const html = read(path.join(dist, 'index.html'));
+    const scripts = [...html.matchAll(/<script[^>]*src="\.\/([^"]+)"/g)].map((m) => m[1]);
+    expect(scripts).toHaveLength(1);
+    expect(html).not.toMatch(/modulepreload/);
+    const entry = read(path.join(dist, scripts[0]));
+    // Case-sensitive: the privacy note names "Supabase" and the empty VITE_SUPABASE_* values are inlined; the client
+    // library's package name, classes and calls are what must not be here.
+    expect(entry).not.toMatch(/supabase|GoTrueClient|PostgrestClient|createClient|signInWith|XMLHttpRequest|WebSocket/);
+    expect(entry).not.toMatch(/auth\.hintwise\.org|anthropic/i);
     // No address but the SVG namespace, the app's own (the share text and a program's link, AC-26 and AC-31) and the
     // source of the Collatz bound, a link the visitor may follow (AC-33). Built without Supabase env, the crowd
     // counts' address (AC-27) is not in the page at all.
-    expect(new Set([...js.matchAll(/https?:\/\/[^\s"'`)]+/g)].map((m) => m[0]))).toEqual(
+    expect(new Set([...entry.matchAll(/https?:\/\/[^\s"'`)]+/g)].map((m) => m[0]))).toEqual(
       new Set(['http://www.w3.org/2000/svg', 'https://will-it-stop.hintwise.org', 'https://doi.org/10.1007/s11227-025-07337-0']),
     );
+    // The sign-in chunk is reached only through the dynamic import in main.ts, behind supabaseEnv().
+    const chunks = walk(dist).filter((f) => f.endsWith('.js'));
+    const signin = chunks.filter((f) => /signin-boot/.test(path.basename(f)));
+    expect(signin).toHaveLength(1);
+    expect(read(signin[0])).toMatch(/supabase/);
+    expect(read('src/main.ts')).toMatch(/if \(supabaseEnv\(\)\) void import\('\.\/signin-boot'\)/);
+    // The app's own code asks for the email with sendMagicLink (the code and the link), never signInWithOtp.
+    for (const f of walk('src').filter((x) => x.endsWith('.ts'))) {
+      expect(read(f).replace(/^\s*(\*|\/\/).*$/gm, '')).not.toMatch(/\.signInWithOtp\(/);
+    }
+    for (const f of chunks) expect(read(f)).not.toMatch(/anthropic|auth\.hintwise\.org/i);
     expect(fs.existsSync('src/lib/llm.ts')).toBe(false);
     expect(read('package.json')).not.toMatch(/anthropic/);
   });

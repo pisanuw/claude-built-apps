@@ -16,6 +16,9 @@ export const dayEnd = (n: number): number => DAY_ONE + n * DAY_MS;
 /** The UTC date of day N, as YYYY-MM-DD (the `day` column of `results`). */
 export const dayDate = (n: number): string => new Date(DAY_ONE + (n - 1) * DAY_MS).toISOString().slice(0, 10);
 
+/** The day number of a UTC date written YYYY-MM-DD (the inverse of dayDate). */
+export const dayOfDate = (date: string): number => Math.round((Date.parse(`${date}T00:00:00Z`) - DAY_ONE) / DAY_MS) + 1;
+
 /** The five puzzles of day N, tier 1 first. Throws when a tier has no puzzle. */
 export function todaysFive(bank: readonly Puzzle[], n: number): Puzzle[] {
   const set: Puzzle[] = [];

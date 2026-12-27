@@ -50,6 +50,24 @@ export const MSG = {
   brokenChallenge: 'This challenge link is broken.',
   cannotProve: 'The referee cannot prove this one.',
   makeOwn: 'Make your own',
+  myRecord: 'My record',
+  privacy: 'Privacy',
+  checkingRecord: 'Checking your record...',
+  readingRecord: 'Reading your record...',
+  recordFailed: 'Your record could not be read.',
+  tryAgain: 'Try again',
+  noBets: 'No bets yet.',
+  downloadData: 'Download my data',
+  downloadFailed: 'Your data could not be read for the download.',
+  deleteHistory: 'Delete my history',
+  deleteConfirm: 'Delete every bet in your record? This cannot be undone.',
+  deleteFailed: 'Your history could not be deleted.',
+  adminsOnly: 'This page is for HintWise admins',
+  adminLoading: 'Reading the admin panel...',
+  adminFailed: 'The admin panel could not be read.',
+  admin: 'Admin',
+  yes: 'Yes',
+  no: 'No',
   otherTab: 'This program was already bet in another tab of this page.',
   firstTurn: 'Show the first turn',
   bonusQuestion: 'Bonus guess, for 10 more chips if you are right:',
@@ -258,3 +276,6 @@ export const NOBODY = {
   source: 'D. Barina, The Journal of Supercomputing, 2025',
   sourceUrl: 'https://doi.org/10.1007/s11227-025-07337-0',
 } as const;
+
+/** The question at a sign-in with guest bets not yet asked about (AC-40). */
+export const guestOfferWords = (n: number): string => `Add the ${n} ${n === 1 ? 'bet' : 'bets'} played in this browser before you signed in to your record?`;

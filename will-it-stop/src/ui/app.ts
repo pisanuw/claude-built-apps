@@ -11,16 +11,16 @@
 import { loadBank, type Puzzle } from '../core/bank';
 import { BONUS_WORDS, bonusesFor, rightBonus, type Bonus } from '../core/bonus';
 import { allowedStakes, BONUS_CHIPS, chipsDelta, replay, STAKES } from '../core/chips';
-import { dayEnd, dayNumber, moreOrder, todaysFive } from '../core/day';
+import { dayDate, dayEnd, dayNumber, dayOfDate, moreOrder, todaysFive } from '../core/day';
 import { APP_URL, MSG, bonusResultWords, crowdWords, inTodayWords, pastSetWords, saidWords, shareText, streakWords, chipsWords, countdownWords, cutShortWords, setWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
 import { numberWords } from '../core/numbers';
 import { JARS, type Program } from '../core/program';
 import { holdsBig, startOf, step, type Position } from '../core/interpret';
 import { judge, neverStops, type Verdict } from '../core/referee';
 import { CARD_NOTE, WORDS_TITLE, WORD_RULES, lineWords, otherwiseWords, programSentences } from '../core/render';
-import { browserStore, dailyBets, DAY_KEY, freshDay, readDay, readPast, settleOpen, storedDay, writeDay, type Bet, type DayRecord, type KV, type Side } from '../lib/day-store';
+import { browserStore, dailyBets, dayKeyOf, drop, freshDay, pastKeyOf, putPastBet, readDay, readPast, settleOpen, storedDay, writeDay, type Bet, type DayRecord, type KV, type Owner, type Side } from '../lib/day-store';
 import { memoryCrowd, readCounted, readSaid, SAID_KEY, writeCounted, writeSaid, type Crowd } from '../lib/crowd';
-import { MORE_KEY, readMore, streakOf, writeMore, type MoreBet, type MoreRecord } from '../lib/more-store';
+import { moreKeyOf, readMore, streakOf, writeMore, type MoreBet, type MoreRecord } from '../lib/more-store';
 import { checkPanel, lastCheckTurn } from './check';
 import { el, clear } from './dom';
 import { nobodyScreen } from './nobody';
@@ -30,6 +30,10 @@ import { defaultJudge, type Judge, type Judged, type Judging } from './judge';
 import { makeForm } from './make';
 import { decodeProgram, encodeProgram } from '../core/challenge';
 import { EXAMPLE } from '../core/make';
+import type { Cloud } from '../lib/cloud';
+import { betOfRow, dequeue, enqueue, queueKeyOf, readQueue, rowOfDaily, rowOfMore, type ResultRow } from '../lib/saves';
+import { privacyScreen, recordScreens } from './record';
+import { historyRows } from '../lib/history';
 
 export interface AppOptions {
   /** The puzzles to draw today's five from (the bank by default). */
@@ -53,10 +57,27 @@ export interface AppOptions {
   judge?: Judge;
   /** The analytics call (`window.hintwise?.track` by default; AC-38). */
   track?: Track;
+  /** The signed-in person, or null for the guest (the default): whose records the page plays and shows (AC-40). */
+  person?: Person | null;
+  /** The signed-in person's history in the database (AC-40 to AC-43, AC-45, AC-46); none for the guest. */
+  cloud?: Cloud | null;
+  /** The timer of the 3-second wait for the person's record (setTimeout by default; AC-40). */
+  recordWait?: Schedule;
+  /** Saves a file the person downloads (a link to a blob by default; AC-42). */
+  download?: (name: string, text: string) => void;
+}
+
+/** A signed-in person: their account id and email. */
+export interface Person {
+  id: string;
+  email: string | null;
 }
 
 /** An analytics event: a name and a few plain values, never a program, a code or a typed number (AC-38). */
 export type Track = (name: string, props?: Record<string, string | number | boolean>) => void;
+
+/** How long Today's side buttons wait for the person's record of the day (AC-40, "Another device"). */
+export const RECORD_MS = 3000;
 
 /** How long the crowd line waits for an answer before it says the count could not be reached (AC-29). */
 export const CROWD_MS = 5000;
@@ -73,14 +94,31 @@ export interface ShareNav {
 export interface App {
   /** The day record as it stands (for tests). */
   record(): DayRecord | null;
-  /** Removes the page's window listeners (for tests). */
+  /**
+   * The person is changing (AC-40, "Whose records"): a side this page locked and has not settled is settled for its
+   * owner as "Just run it" (queued if it cannot be sent). Call `stop` next.
+   */
+  leave(): void;
+  /** "Delete my account" answered that the account is gone: this browser drops its records and writes no more (AC-43). */
+  forget(): void;
+  /** Ends the page: its listeners, timers and runs; nothing it started draws again. */
   stop(): void;
 }
 
 const SET_SIZE = 5;
 
 /** The page's routes (SPEC section 4): hash routes; an unknown one opens Today. */
-export type Route = { name: 'today' } | { name: 'more' } | { name: 'p'; id: string } | { name: 'why' } | { name: 'nobody' } | { name: 'make' } | { name: 'c'; code: string };
+export type Route =
+  | { name: 'today' }
+  | { name: 'more' }
+  | { name: 'p'; id: string }
+  | { name: 'why' }
+  | { name: 'nobody' }
+  | { name: 'make' }
+  | { name: 'c'; code: string }
+  | { name: 'stats' }
+  | { name: 'privacy' }
+  | { name: 'admin' };
 
 export function routeOf(hash: string): Route {
   const h = hash.replace(/^#/, '');
@@ -88,6 +126,9 @@ export function routeOf(hash: string): Route {
   if (h === '/why') return { name: 'why' };
   if (h === '/nobody') return { name: 'nobody' };
   if (h === '/make') return { name: 'make' };
+  if (h === '/stats') return { name: 'stats' };
+  if (h === '/privacy') return { name: 'privacy' };
+  if (h === '/admin') return { name: 'admin' };
   const m = /^\/p\/(.*)$/.exec(h);
   if (m) return { name: 'p', id: m[1] };
   const c = /^\/c\/(.*)$/.exec(h);
@@ -100,6 +141,9 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
 export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const main = root.querySelector<HTMLElement>('#main') ?? root.appendChild(el('main', { id: 'main' }));
   const store = opts.store ?? browserStore();
+  /** Whose records this page plays and shows: the guest, or the signed-in account (AC-40, "Whose records"). */
+  const person = opts.person ?? null;
+  const owner: Owner = person?.id ?? 'guest';
   const now = opts.now ?? Date.now;
   const schedule = opts.schedule ?? defaultSchedule;
   const clock = opts.clock ?? defaultSchedule;
@@ -112,6 +156,152 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const track: Track = opts.track ?? ((name, props) => window.hintwise?.track?.(name, props));
   /** A bet on a bank program settled here (AC-38): its tier, side and whether it was right, nothing else. */
   const trackBet = (p: Puzzle, side: Side, right: boolean) => track('bet', { tier: p.tier, side, right });
+  const cloud = person ? (opts.cloud ?? null) : null;
+  const recordWait = opts.recordWait ?? defaultSchedule;
+  /** True while Today waits, at most RECORD_MS, for the person's daily rows of the set's day (AC-40, "Another device"). */
+  let checkingRecord = false;
+  /** The person's saved rows, once read: "More programs" skips their programs, and a link shows their result. */
+  let savedRows: ResultRow[] = [];
+  /** True once "Delete my account" removed this person here: nothing more is written for them (AC-43). */
+  let forgotten = false;
+  /** True once the page has ended (stop): nothing it started draws again. */
+  let stopped = false;
+  let flushing = false;
+
+  /** A settled bet of the signed-in person: queued in this browser for that account, then sent (AC-40, "Saving"). */
+  function saveRow(row: ResultRow) {
+    if (!person || forgotten) return;
+    enqueue(store, person.id, row);
+    void flush();
+  }
+
+  /**
+   * Sends the account's queued saves, oldest first, while this person is signed in here. Saved, a duplicate (23505:
+   * the database's copy then replaces the browser's) and the daily bound (`daily_limit`) each count as saved and leave
+   * the queue; a failure leaves it and the rest for the next load or sign-in.
+   */
+  async function flush() {
+    if (!cloud || !person || flushing || forgotten) return;
+    flushing = true;
+    try {
+      for (let next = readQueue(store, person.id)[0]; next && !forgotten; next = readQueue(store, person.id)[0]) {
+        const answer = await cloud.save(next);
+        if (forgotten || answer.kind === 'failed') break;
+        // The queue may have been emptied meanwhile ("Delete my history"): only a row still there leaves it.
+        dequeue(store, person.id, next);
+        if (answer.kind === 'duplicate' && answer.row) applySaved(answer.row);
+      }
+    } finally {
+      flushing = false;
+    }
+  }
+
+  /** The database's copy of a bet replaces this browser's (AC-40: a save refused as a duplicate). */
+  function applySaved(row: ResultRow) {
+    if (row.mode === 'more') {
+      more = readMore(store, owner);
+      const i = more.played.findIndex((b) => b.id === row.puzzle_id);
+      if (i < 0 || (more.played[i].side === row.side && more.played[i].correct === row.correct)) return;
+      more = { ...more, played: more.played.map((b, k) => (k === i ? { ...b, side: row.side, correct: row.correct } : b)) };
+      writeMore(store, more);
+    } else {
+      const n = dayOfDate(row.day);
+      const i = record.ids.indexOf(row.puzzle_id);
+      const own = n === record.day ? record.bets[i] : undefined;
+      if (!own) {
+        const past = readPast(store, owner).days.find((d) => d.day === n)?.bets.find((b) => b.id === row.puzzle_id);
+        if (past) putPastBet(store, owner, n, { ...betOfRow(row, past.at), at: past.at });
+        return;
+      }
+      const bet = { ...betOfRow(row, own.at), at: own.at };
+      if (own.open || sameJson(bet, own)) return;
+      record = { ...record, bets: record.bets.map((b, k) => (k === i ? bet : b)) };
+      save();
+    }
+    if (!player) draw();
+  }
+
+  /**
+   * The person's daily rows of the set's day, read at load and at sign-in (each is a new page for the person): a
+   * program with a row shows as bet, with the database's copy; the next program is the first without a bet. Says
+   * whether the record changed (AC-40, "Another device").
+   */
+  function applyDaily(rows: ResultRow[]): boolean {
+    if (forgotten) return false;
+    const date = dayDate(record.day);
+    const mine = new Map(rows.filter((r) => r.mode === 'daily' && r.day === date).map((r) => [r.puzzle_id, r]));
+    if (mine.size === 0) return false;
+    // Their crowd counts were sent where they were bet: no record_bet for them here.
+    markCounted([...mine.keys()]);
+    const bets: Bet[] = [];
+    for (let i = 0; i < SET_SIZE; i++) {
+      const row = mine.get(record.ids[i]);
+      const own = record.bets[i];
+      if (row) {
+        const theirs = betOfRow(row, own?.at ?? new Date(now()).toISOString());
+        bets.push(own && !own.open && sameJson({ ...theirs, at: own.at }, own) ? own : theirs);
+      } else if (own) bets.push(own);
+      else break;
+    }
+    if (sameJson(bets, record.bets)) return false;
+    const at = bets.at(-1)?.open ? bets.length - 1 : Math.min(SET_SIZE, Math.max(record.at, bets.length));
+    record = { ...record, bets, at };
+    save();
+    return true;
+  }
+
+  /**
+   * At load and at sign-in, for a signed-in person: `touch_person()`, the queued saves, and the person's daily rows of
+   * the set's day, while Today's side buttons wait, at most RECORD_MS, under "Checking your record..."; a later answer
+   * is applied when it comes. Then every saved row, for "More programs" and shared links (S3-1's paged reader).
+   */
+  function startRecordCheck() {
+    if (!cloud) return;
+    void cloud.touch().catch(() => undefined);
+    void flush();
+    checkingRecord = true;
+    const redraw = () => {
+      if (player || forgotten) return;
+      if (main.contains(document.activeElement)) focusAfter = route.name === 'today' ? (record.at < SET_SIZE ? 'program' : 'day') : 'screen';
+      draw();
+    };
+    const stopWait = recordWait(() => {
+      if (!checkingRecord) return;
+      checkingRecord = false;
+      redraw();
+    }, RECORD_MS);
+    void cloud.daily(dayDate(record.day)).then(
+      (rows) => {
+        stopWait();
+        const waited = checkingRecord;
+        checkingRecord = false;
+        if (applyDaily(rows) || waited) redraw();
+      },
+      () => {
+        stopWait();
+        if (!checkingRecord) return;
+        checkingRecord = false;
+        redraw();
+      },
+    );
+    void cloud.all().then(
+      (rows) => {
+        if (forgotten) return;
+        savedRows = rows;
+        markCounted(rows.map((r) => r.puzzle_id));
+        if (route.name === 'more' || route.name === 'p') redraw();
+      },
+      () => undefined,
+    );
+  }
+
+  /** Marks programs counted in the crowd without a call: their bets were counted where they were made. */
+  function markCounted(ids: number[]) {
+    const counted = readCounted(store);
+    const before = counted.size;
+    ids.forEach((id) => counted.add(id));
+    if (counted.size !== before) writeCounted(store, counted);
+  }
   /** Programs whose result shows here while another tab's `record_bet` for them is out: their line waits for it. */
   const waiting = new Map<number, { side: Side; cancel: () => void }>();
   /** Each write of an answer to storage, numbered so that every one is a change. */
@@ -209,6 +399,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
 
   function show(id: number, said: string) {
     crowdSaid.set(id, said);
+    if (stopped) return;
     main.querySelector(`.crowd[data-puzzle="${id}"]`)?.replaceChildren(said);
   }
 
@@ -248,7 +439,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    * open there (R2.1-1).
    */
   function openDay(day: number, settleOwn: boolean) {
-    const stored = readDay(store, day);
+    const stored = readDay(store, day, owner);
     // A day already begun keeps its five ids. If one is no longer in the bank, the day starts again from the bank
     // (D-8, D-18): an error a reload cannot clear would leave the player stuck until 00:00 UTC.
     const kept = stored && puzzlesOf(stored.ids);
@@ -260,16 +451,22 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         countSettled(last.id, last.side);
         trackBet(set[record.bets.length - 1], last.side, last.correct);
         writeDay(store, record, now());
+        saveRow(rowOfDaily(last, record.day));
         if (record.at === SET_SIZE) track('day_done', { chips: replay(record.bets).after });
       }
     } else {
       // An earlier day's bet left open goes to the past results as "Just run it" with this write (writeDay): it is
       // settled now, so it is counted now, the mark first, as a reload on its own day would count it (R3.2-2).
-      const before = storedDay(store);
-      const last = before !== null && before < day ? readDay(store, before)?.bets.at(-1) : undefined;
-      if (last?.open) countSettled(last.id, last.side);
+      const before = storedDay(store, owner);
+      const last = before !== null && before < day ? readDay(store, before, owner)?.bets.at(-1) : undefined;
+      if (last?.open) {
+        countSettled(last.id, last.side);
+        const settled: Bet = { ...last };
+        delete settled.open;
+        saveRow(rowOfDaily(settled, before!));
+      }
       set = todaysFive(bank, day);
-      record = freshDay(day, set.map((p) => p.id));
+      record = freshDay(day, set.map((p) => p.id), owner);
       writeDay(store, record, now());
     }
   }
@@ -279,7 +476,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     openDay(dayNumber(now()), true);
   } catch {
     showError();
-    return { record: () => null, stop: () => undefined };
+    return { record: () => null, leave: () => undefined, forget: () => undefined, stop: () => undefined };
   }
 
   const verdicts = new Map<number, Verdict>();
@@ -325,7 +522,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   /** A shared link to one of today's five brought the player here: "This one is number K of today's five." (AC-31). */
   let linkNotice: number | null = null;
   /** "More programs" and shared-program bets (AC-30, AC-31); the program More shows with its result until "Next program". */
-  let more: MoreRecord = readMore(store);
+  let more: MoreRecord = readMore(store, owner);
   let moreShown: number | null = null;
   /** The program More last drew for a bet; and the one it shows because another tab bet it there (with the notice). */
   let moreOffered: number | null = null;
@@ -347,7 +544,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    * that differs and has at least as many bets is taken: two tabs betting in the same second end on one bet (D-19).
    */
   function adopt(mode: 'write' | 'event'): boolean {
-    const stored = readDay(store, record.day);
+    const stored = readDay(store, record.day, owner);
     if (!stored || sameJson(stored, record)) return false;
     const mine = record.bets[record.bets.length - 1];
     const theirs = stored.bets[stored.bets.length - 1];
@@ -431,6 +628,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   }
 
   function stakeAndSides(i: number, balance: number): HTMLElement[] {
+    if (checkingRecord) return [el('p', { class: 'checking-record', role: 'status' }, MSG.checkingRecord), firstTurnBlock(set[i], todayKey(i))];
     const allowed = allowedStakes(balance);
     if (!allowed.includes(stake as never)) stake = allowed[0];
     return [
@@ -679,7 +877,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    * The programs already played (AC-30): "More programs" and shared-link bets, and the guest's daily bets of past
    * days, which the past results keep (R3.1-1).
    */
-  const playedIds = () => new Set([...more.played.map((b) => b.id), ...dailyBets(store).keys()]);
+  const playedIds = () => new Set([...more.played.map((b) => b.id), ...dailyBets(store, owner).keys(), ...savedRows.map((r) => r.puzzle_id)]);
 
   /**
    * This browser's bet on a program outside today's set: a "More programs" or shared-link bet, else the latest daily
@@ -688,8 +886,15 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   function betOn(id: number): (MoreBet & { day?: number }) | undefined {
     const m = more.played.find((b) => b.id === id);
     if (m) return m;
-    const d = dailyBets(store).get(id);
-    return d && d.day !== record.day ? { id, side: d.side, correct: d.correct, at: d.at, day: d.day } : undefined;
+    const d = dailyBets(store, owner).get(id);
+    if (d && d.day !== record.day) return { id, side: d.side, correct: d.correct, at: d.at, day: d.day };
+    // A bet the signed-in person made on another device (AC-40): a "more" row first, else the latest past day's.
+    const today = dayDate(record.day);
+    const rows = savedRows.filter((r) => r.puzzle_id === id && !(r.mode === 'daily' && r.day === today));
+    const row = rows.find((r) => r.mode === 'more') ?? rows.filter((r) => r.mode === 'daily').sort((a, b) => (a.day < b.day ? 1 : -1))[0];
+    if (!row) return undefined;
+    const bet = { id, side: row.side, correct: row.correct, at: row.created_at ?? row.day };
+    return row.mode === 'more' ? bet : { ...bet, day: dayOfDate(row.day) };
   }
 
   /** The next program "More programs" offers (AC-30): not one of today's five, not already played, in moreOrder's order. */
@@ -794,14 +999,16 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    * already bet shows that result, with no second bet.
    */
   function betMore(p: Puzzle, side: Side) {
-    more = readMore(store);
+    more = readMore(store, owner);
     const v = verdictOf(p);
     const again = betOn(p.id) !== undefined;
     if (!again) {
       const correct = side === 'stops' ? v.kind === 'stops' : neverStops(v);
-      more = { ...more, played: [...more.played, { id: p.id, side, correct, at: new Date(now()).toISOString() }] };
+      const bet: MoreBet = { id: p.id, side, correct, at: new Date(now()).toISOString() };
+      more = { ...more, played: [...more.played, bet] };
       countSettled(p.id, side);
       writeMore(store, more);
+      saveRow(rowOfMore(bet));
       trackBet(p, side, correct);
     }
     if (route.name === 'more') moreShown = p.id;
@@ -1098,6 +1305,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       }
     }
     if (r.name === 'c' && challenge?.code !== r.code) openChallenge(r.code);
+    if (r.name === 'stats' || r.name === 'admin') records.enter(r.name);
     if (r.name !== 'c') closeChallenge();
     route = r;
     root.querySelectorAll<HTMLAnchorElement>('.menu a').forEach((a) => {
@@ -1121,6 +1329,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   }
 
   function draw() {
+    if (stopped) return;
     // A bonus step whose bet was settled elsewhere (another tab, or its reload) has nothing left to ask.
     // So is one whose open bet is not this tab's own: a tab that wakes to another tab's open bet on a later program
     // shows it locked (D-26), never as its own bonus step (R1b.2-1).
@@ -1135,6 +1344,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       else if (route.name === 'nobody') main.append(nobodyScreen());
       else if (route.name === 'make') main.append(makeScreen());
       else if (route.name === 'c') main.append(challengeScreen());
+      else if (route.name === 'stats') main.append(records.stats());
+      else if (route.name === 'privacy') main.append(privacyScreen());
+      else if (route.name === 'admin') main.append(records.admin());
       else {
         main.append(el('p', { class: 'intro' }, MSG.intro));
         if (route.name === 'more') main.append(moreScreen());
@@ -1235,6 +1447,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     record = { ...record, bets: [...record.bets.slice(0, -1), settled], at: justFinished ? SET_SIZE : i };
     countSettled(settled.id, settled.side);
     save();
+    saveRow(rowOfDaily(settled, record.day));
     trackBet(set[i], settled.side, settled.correct);
     if (justFinished) track('day_done', { chips: replay(record.bets).after });
     if (reducedMotion()) {
@@ -1286,9 +1499,10 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const mine = record.bets[i];
     // A day change may already have kept this bet in the past results (another tab settled it there): then this
     // tab's write is refused, and the bet is not this tab's to report again (R4.1-1).
-    const kept = readPast(store).days.some((d) => d.day === record.day && d.bets.some((b) => b.id === mine.id && b.at === mine.at));
+    const kept = readPast(store, owner).days.some((d) => d.day === record.day && d.bets.some((b) => b.id === mine.id && b.at === mine.at));
     countSettled(mine.id, mine.side);
     const wrote = save();
+    saveRow(rowOfDaily(mine, record.day));
     if (wrote || !kept) {
       trackBet(set[i], mine.side, mine.correct);
       if (justFinished) track('day_done', { chips: replay(record.bets).after });
@@ -1348,7 +1562,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
 
   // Another tab of the page wrote the day record: follow it at once (a page restored from the back-forward cache too).
   const follow = (e: Event) => {
-    if (e instanceof StorageEvent && e.key !== null && e.key !== DAY_KEY) return;
+    if (e instanceof StorageEvent && e.key !== null && e.key !== dayKeyOf(owner)) return;
     if (e.type === 'pageshow' && !(e as PageTransitionEvent).persisted) return;
     const before = record;
     if (!adopt('event')) return;
@@ -1374,8 +1588,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
 
   // Another tab bet a "More programs" or shared program: take its record (a program shown here may now be bet).
   const onMore = (e: Event) => {
-    if (!(e instanceof StorageEvent) || e.key !== MORE_KEY) return;
-    more = readMore(store);
+    if (!(e instanceof StorageEvent) || e.key !== moreKeyOf(owner)) return;
+    more = readMore(store, owner);
     // The program this tab offered was bet in another tab: show that bet here, and say so, instead of moving on to
     // another program without a word (acceptance/m3.md, observation 2).
     if (route.name === 'more' && moreOffered !== null && more.played.some((b) => b.id === moreOffered)) {
@@ -1396,11 +1610,84 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   };
   window.addEventListener('hashchange', onHash);
 
+  /** This person's history in this browser (the guest's), or the account's saves still to send. */
+  const localRows = (): ResultRow[] => (person ? readQueue(store, person.id) : historyRows(store, owner));
+
+  /** Drops this person's records from this browser: day record, past results, "More programs" bets, saves to send. */
+  function dropRecords() {
+    stopRun();
+    drop(store, dayKeyOf(owner));
+    drop(store, pastKeyOf(owner));
+    drop(store, moreKeyOf(owner));
+    if (person) drop(store, queueKeyOf(person.id));
+  }
+
+  /** "Delete my history" (AC-43): the browser's copy goes, and the person's records start afresh on this page. */
+  function clearLocal() {
+    dropRecords();
+    phase = null;
+    placed.clear();
+    shown = reopened = noticeOn = moreShown = null;
+    justFinished = false;
+    savedRows = [];
+    more = readMore(store, owner);
+    openDay(dayNumber(now()), false);
+  }
+
+  const download =
+    opts.download ??
+    ((name: string, text: string) => {
+      const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      const a = el('a', { href: url, download: name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
+  const records = recordScreens({
+    person,
+    cloud,
+    bank,
+    today: () => dayNumber(now()),
+    localRows,
+    clearLocal,
+    redraw: (focus) => {
+      draw();
+      if (focus) main.querySelector<HTMLElement>(focus)?.focus();
+    },
+    download,
+    now,
+  });
+
   applyRoute(routeOf(window.location.hash));
+  startRecordCheck();
   draw();
   return {
     record: () => record,
+    leave: () => {
+      if (forgotten || stopped) return;
+      const i = record.bets.length - 1;
+      const bet = record.bets[i];
+      // This page's own bonus step: its locked side is settled now, for its owner (AC-40).
+      if (phase === 'bonus' && bet?.open && placed.get(i) === betKey(bet)) {
+        record = settleOpen(record);
+        const settled = record.bets[i];
+        countSettled(settled.id, settled.side);
+        save();
+        saveRow(rowOfDaily(settled, record.day));
+        trackBet(set[i], settled.side, settled.correct);
+        if (record.at === SET_SIZE) track('day_done', { chips: replay(record.bets).after });
+      }
+      phase = null;
+      stopRun();
+    },
+    forget: () => {
+      forgotten = true;
+      dropRecords();
+    },
     stop: () => {
+      stopped = true;
       stopRun();
       cancelCountdown?.();
       window.removeEventListener('storage', follow);

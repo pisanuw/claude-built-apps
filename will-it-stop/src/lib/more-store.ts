@@ -3,7 +3,7 @@
  * until sign-in), under `wis.more.guest`. A bet made from a shared link (`#/p/<id>`) counts as one of these. There
  * are no chips and no bonus: each bet is its side and whether it was right, and the streak is read from them.
  */
-import type { KV, Side } from './day-store';
+import type { KV, Owner, Side } from './day-store';
 
 export interface MoreBet {
   id: number;
@@ -15,12 +15,14 @@ export interface MoreBet {
 
 export interface MoreRecord {
   v: 1;
-  owner: 'guest';
+  owner: Owner;
   /** In the order they were placed; one per program. */
   played: MoreBet[];
 }
 
-export const MORE_KEY = 'wis.more.guest';
+/** A person's "More programs" bets: `wis.more.guest`, or `wis.more.<account id>`. */
+export const moreKeyOf = (owner: Owner): string => `wis.more.${owner}`;
+export const MORE_KEY = moreKeyOf('guest');
 
 const isMoreBet = (b: unknown): b is MoreBet => {
   if (!b || typeof b !== 'object') return false;
@@ -29,21 +31,21 @@ const isMoreBet = (b: unknown): b is MoreBet => {
 };
 
 /** The stored record, or an empty one when there is none or it cannot be read; a malformed bet, or a second bet on one program, is dropped. */
-export function readMore(store: KV): MoreRecord {
-  const empty: MoreRecord = { v: 1, owner: 'guest', played: [] };
+export function readMore(store: KV, owner: Owner = 'guest'): MoreRecord {
+  const empty: MoreRecord = { v: 1, owner, played: [] };
   let r: Record<string, unknown>;
   try {
-    r = JSON.parse(store.get(MORE_KEY) ?? 'null');
+    r = JSON.parse(store.get(moreKeyOf(owner)) ?? 'null');
   } catch {
     return empty;
   }
-  if (!r || r.v !== 1 || r.owner !== 'guest' || !Array.isArray(r.played)) return empty;
+  if (!r || r.v !== 1 || r.owner !== owner || !Array.isArray(r.played)) return empty;
   const seen = new Set<number>();
   const played = (r.played as unknown[]).filter((b): b is MoreBet => isMoreBet(b) && !seen.has(b.id) && Boolean(seen.add(b.id)));
-  return { v: 1, owner: 'guest', played };
+  return { v: 1, owner, played };
 }
 
-export const writeMore = (store: KV, r: MoreRecord): void => store.set(MORE_KEY, JSON.stringify(r));
+export const writeMore = (store: KV, r: MoreRecord): void => store.set(moreKeyOf(r.owner), JSON.stringify(r));
 
 /** "Right calls in a row": the right calls since the last wrong one. */
 export function streakOf(r: MoreRecord): number {

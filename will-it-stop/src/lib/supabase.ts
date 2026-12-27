@@ -16,17 +16,9 @@ import { createClient } from '@supabase/supabase-js';
 export const APP_SLUG = 'will-it-stop';
 export const APP_SCHEMA = 'app_will_it_stop';
 
-export interface SupabaseEnv {
-  url: string;
-  anonKey: string;
-}
+import { supabaseEnv } from './supabase-env';
 
-/** The public client values, or null when the build has none. */
-export function supabaseEnv(env: Record<string, unknown> = import.meta.env): SupabaseEnv | null {
-  const url = env.VITE_SUPABASE_URL;
-  const anonKey = env.VITE_SUPABASE_ANON_KEY;
-  return typeof url === 'string' && url && typeof anonKey === 'string' && anonKey ? { url, anonKey } : null;
-}
+export { supabaseEnv, type SupabaseEnv } from './supabase-env';
 
 export function hasSupabase(): boolean {
   return supabaseEnv() !== null;

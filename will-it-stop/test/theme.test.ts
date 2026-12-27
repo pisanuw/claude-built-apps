@@ -106,12 +106,14 @@ describe('AC-21 the light and dark mode switch', () => {
       mountApp(document.getElementById('app')!, { now: () => DAY_ONE, store: { get: () => null, set: () => undefined } });
     });
 
-    it('the header has the name, the menu and then the button; a click switches the page and is remembered', () => {
+    it('the header has the name, the menu, then the button and the sign-in controls; a click switches the page and is remembered', () => {
       const header = document.querySelector('header')!;
       const toggle = header.querySelector('hw-theme-toggle')!;
       expect(header.firstElementChild?.tagName).toBe('H1');
       expect(toggle.previousElementSibling?.tagName).toBe('NAV');
-      expect(header.lastElementChild).toBe(toggle);
+      // Since milestone 5 the sign-in controls follow the switch, at the right of the bar (AC-39).
+      expect(toggle.nextElementSibling?.id).toBe('signin');
+      expect(header.lastElementChild?.id).toBe('signin');
       const button = toggle.shadowRoot!.querySelector('button')!;
       const before = document.documentElement.dataset.theme;
       button.click();

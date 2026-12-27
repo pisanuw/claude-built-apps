@@ -8,7 +8,12 @@
 export interface KV {
   get(key: string): string | null;
   set(key: string, value: string): void;
+  /** Removes a key (a store without it is given an empty value, which every reader takes as nothing). */
+  remove?(key: string): void;
 }
+
+/** Removes `key` from the store. */
+export const drop = (store: KV, key: string): void => (store.remove ? store.remove(key) : store.set(key, ''));
 
 /** `localStorage` behind try/catch, falling back to a map for the open page when it is blocked or full. */
 export function browserStore(get: () => Storage = () => window.localStorage): KV {
@@ -29,6 +34,14 @@ export function browserStore(get: () => Storage = () => window.localStorage): KV
         get().setItem(key, value);
       } catch {
         /* blocked or full: the memory copy holds it */
+      }
+    },
+    remove(key) {
+      memory.delete(key);
+      try {
+        get().removeItem(key);
+      } catch {
+        /* blocked: nothing stored there */
       }
     },
   };
@@ -58,9 +71,15 @@ export interface Bet {
   at: string;
 }
 
+/**
+ * Whose records (SPEC section 5, "In the browser"; AC-40, "Whose records"): the guest, or one account by its id.
+ * Each person's day record, past results and "More programs" bets are kept under keys of their own.
+ */
+export type Owner = 'guest' | (string & {});
+
 export interface DayRecord {
   v: 1;
-  owner: 'guest';
+  owner: Owner;
   /** The day number (SPEC section 4). */
   day: number;
   /** The five puzzle ids of the day, tier 1 first, fixed when the day begins. */
@@ -71,7 +90,9 @@ export interface DayRecord {
   at: number;
 }
 
-export const DAY_KEY = 'wis.day.guest';
+/** The key of a person's day record: `wis.day.guest`, or `wis.day.<account id>`. */
+export const dayKeyOf = (owner: Owner): string => `wis.day.${owner}`;
+export const DAY_KEY = dayKeyOf('guest');
 
 const isBet = (b: unknown, id: number): b is Bet => {
   if (!b || typeof b !== 'object') return false;
@@ -91,8 +112,8 @@ const isBet = (b: unknown, id: number): b is Bet => {
 };
 
 /** The stored record if it is a well-formed record of `day`, else null (a record of another day, or unreadable). */
-export function readDay(store: KV, day: number): DayRecord | null {
-  const text = store.get(DAY_KEY);
+export function readDay(store: KV, day: number, owner: Owner = 'guest'): DayRecord | null {
+  const text = store.get(dayKeyOf(owner));
   if (!text) return null;
   let r: Record<string, unknown>;
   try {
@@ -100,7 +121,7 @@ export function readDay(store: KV, day: number): DayRecord | null {
   } catch {
     return null;
   }
-  if (!r || r.v !== 1 || r.owner !== 'guest' || r.day !== day) return null;
+  if (!r || r.v !== 1 || r.owner !== owner || r.day !== day) return null;
   const ids = r.ids;
   const bets = r.bets;
   if (!Array.isArray(ids) || ids.length !== 5 || !ids.every((i) => Number.isInteger(i))) return null;
@@ -116,10 +137,10 @@ export function readDay(store: KV, day: number): DayRecord | null {
 }
 
 /** The day number of the stored record, whatever its day, or null when there is none or it cannot be read. */
-export function storedDay(store: KV): number | null {
+export function storedDay(store: KV, owner: Owner = 'guest'): number | null {
   try {
-    const r = JSON.parse(store.get(DAY_KEY) ?? 'null');
-    return r && r.v === 1 && r.owner === 'guest' && Number.isInteger(r.day) ? r.day : null;
+    const r = JSON.parse(store.get(dayKeyOf(owner)) ?? 'null');
+    return r && r.v === 1 && r.owner === owner && Number.isInteger(r.day) ? r.day : null;
   } catch {
     return null;
   }
@@ -136,8 +157,8 @@ export function writeDay(store: KV, r: DayRecord, now: number = Date.now()): boo
   // A record of a day that has not begun by this clock is never written: the tab that began it while the device
   // clock was ahead plays on in memory, as a tab on yesterday's set does (R2.1-4, its tab still open).
   if (r.day > dayNumber(now)) return false;
-  const day = storedDay(store);
-  const stored = day === null ? null : readDay(store, day);
+  const day = storedDay(store, r.owner);
+  const stored = day === null ? null : readDay(store, day, r.owner);
   if (day !== null && day > r.day && day <= dayNumber(now) && stored !== null) {
     // A tab still on an older set: its record is not stored, but its settled bets go to the past results (R3.1-1).
     keepPast(store, r);
@@ -146,7 +167,7 @@ export function writeDay(store: KV, r: DayRecord, now: number = Date.now()): boo
   // A record of another day that has begun leaves its bets in the past results before it is replaced; a bet left open
   // there counts as "Just run it", as a reload would settle it (AC-13).
   if (stored && day !== r.day && stored.day <= dayNumber(now)) keepPast(store, settleOpen(stored));
-  store.set(DAY_KEY, JSON.stringify(r));
+  store.set(dayKeyOf(r.owner), JSON.stringify(r));
   return true;
 }
 
@@ -157,22 +178,23 @@ export function writeDay(store: KV, r: DayRecord, now: number = Date.now()): boo
  */
 export interface PastRecord {
   v: 1;
-  owner: 'guest';
+  owner: Owner;
   days: { day: number; bets: Bet[] }[];
 }
 
-export const PAST_KEY = 'wis.past.guest';
+export const pastKeyOf = (owner: Owner): string => `wis.past.${owner}`;
+export const PAST_KEY = pastKeyOf('guest');
 
 /** The stored past results, leniently: a malformed day or bet is dropped, not the rest. */
-export function readPast(store: KV): PastRecord {
-  const out: PastRecord = { v: 1, owner: 'guest', days: [] };
+export function readPast(store: KV, owner: Owner = 'guest'): PastRecord {
+  const out: PastRecord = { v: 1, owner, days: [] };
   let r: Record<string, unknown> | null;
   try {
-    r = JSON.parse(store.get(PAST_KEY) ?? 'null');
+    r = JSON.parse(store.get(pastKeyOf(owner)) ?? 'null');
   } catch {
     return out;
   }
-  if (!r || r.v !== 1 || r.owner !== 'guest' || !Array.isArray(r.days)) return out;
+  if (!r || r.v !== 1 || r.owner !== owner || !Array.isArray(r.days)) return out;
   for (const d of r.days as unknown[]) {
     const x = d as { day?: unknown; bets?: unknown } | null;
     if (!x || !Number.isInteger(x.day) || !Array.isArray(x.bets) || out.days.some((o) => o.day === x.day)) continue;
@@ -192,7 +214,7 @@ export function readPast(store: KV): PastRecord {
 export function keepPast(store: KV, r: DayRecord): void {
   const settled = r.bets.filter((b) => !b.open);
   if (settled.length === 0) return;
-  const past = readPast(store);
+  const past = readPast(store, r.owner);
   let day = past.days.find((d) => d.day === r.day);
   if (!day) past.days.push((day = { day: r.day, bets: [] }));
   let changed = false;
@@ -206,26 +228,36 @@ export function keepPast(store: KV, r: DayRecord): void {
   }
   if (!changed) return;
   past.days.sort((a, b) => a.day - b.day);
-  store.set(PAST_KEY, JSON.stringify(past));
+  store.set(pastKeyOf(r.owner), JSON.stringify(past));
+}
+
+/** Puts the database's copy of a past bet in place of the browser's (AC-40: a duplicate's row wins). */
+export function putPastBet(store: KV, owner: Owner, day: number, bet: Bet): void {
+  const past = readPast(store, owner);
+  const d = past.days.find((x) => x.day === day);
+  const i = d ? d.bets.findIndex((b) => b.id === bet.id) : -1;
+  if (!d || i < 0 || JSON.stringify(d.bets[i]) === JSON.stringify(bet)) return;
+  d.bets[i] = bet;
+  store.set(pastKeyOf(owner), JSON.stringify(past));
 }
 
 /**
  * The latest settled daily bet on each program this browser's guest has played: the past results and the stored day
  * record (of any day; a record not yet replaced has not reached the past results).
  */
-export function dailyBets(store: KV): Map<number, Bet & { day: number }> {
+export function dailyBets(store: KV, owner: Owner = 'guest'): Map<number, Bet & { day: number }> {
   const out = new Map<number, Bet & { day: number }>();
   const add = (day: number, bets: Bet[]) => {
     for (const b of bets) if (!b.open && (out.get(b.id)?.day ?? -Infinity) <= day) out.set(b.id, { ...b, day });
   };
-  for (const d of readPast(store).days) add(d.day, d.bets);
-  const day = storedDay(store);
-  const stored = day === null ? null : readDay(store, day);
+  for (const d of readPast(store, owner).days) add(d.day, d.bets);
+  const day = storedDay(store, owner);
+  const stored = day === null ? null : readDay(store, day, owner);
   if (stored) add(stored.day, stored.bets);
   return out;
 }
 
-export const freshDay = (day: number, ids: number[]): DayRecord => ({ v: 1, owner: 'guest', day, ids, bets: [], at: 0 });
+export const freshDay = (day: number, ids: number[], owner: Owner = 'guest'): DayRecord => ({ v: 1, owner, day, ids, bets: [], at: 0 });
 
 /** The record with its open bet, if any, settled as "Just run it" (SPEC AC-13: a reload at the bonus step). */
 export function settleOpen(r: DayRecord): DayRecord {
