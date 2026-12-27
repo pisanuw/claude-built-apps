@@ -392,7 +392,7 @@ describe('AC-18 winning', () => {
     expect($('.win-facts').textContent).toBe('18 moves, peak 12 crossings, 0 hints used.');
     expect($('.win-shortest').textContent).toBe(SHORTEST);
     expect(SHORTEST).toBe('Without going above 12 crossings, no way here is shorter than 18 moves.');
-    expect([...win.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Copy replay link', 'Start again']);
+    expect([...win.querySelectorAll('button')].filter((b) => !b.hidden).map((b) => b.textContent)).toEqual(['Copy replay link', 'Start again']);
     expect($('.moves').hidden).toBe(true);
     // the board takes no taps now
     app.tap([171, 171]);

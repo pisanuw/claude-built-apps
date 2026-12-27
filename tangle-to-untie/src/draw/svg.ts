@@ -12,8 +12,8 @@ export interface BoardView {
   drawn: Drawn;
   board: Board;
   lit: readonly LitRegion[];
-  /** The tapped strand's dart, highlighted while the picker is open. */
-  highlight: number | null;
+  /** The strands highlighted (by dart): the tapped strand while the twist picker is open, a push's strands (AC-29). */
+  highlight: readonly number[];
   /** The board's text description (AC-25). */
   label: string;
 }
@@ -34,8 +34,8 @@ export function boardSvg({ drawn, board, lit, highlight, label }: BoardView): st
   }
   out.push('<g class="under" pointer-events="none"></g>');
   const all = drawn.layout ? strands(drawn, board) : [];
-  if (highlight !== null) {
-    const s = all.find((x) => x.dart === highlight);
+  for (const dart of highlight) {
+    const s = all.find((x) => x.dart === dart);
     if (s) out.push(`<polyline class="highlight" data-strand="${s.dart}" points="${s.points.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ')}"/>`);
   }
   out.push(`<path class="strand" d="${strandPathData(drawn, board)}"/>`);

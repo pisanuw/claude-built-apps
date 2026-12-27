@@ -200,12 +200,12 @@ export function readReplay(hash: string): Game | 'damaged' | null {
   return readLine(text, MAX_MOVES) ?? 'damaged';
 }
 
-/** Plays a line of tokens joined by '-' from the start: the game, or null when a token cannot be played or there are
+/** Plays a line of tokens joined by '-' from a start (Goeritz's loop by default): the game, or null when a token cannot be played or there are
  * more than maxMoves of them, or a move comes after the circle. */
-export function readLine(text: string, maxMoves: number): Game | null {
+export function readLine(text: string, maxMoves: number, start: Diagram = START): Game | null {
   const tokens = text === '' ? [] : text.split('-');
   if (tokens.length > maxMoves) return null;
-  const game = new Game();
+  const game = new Game(start);
   for (const t of tokens) {
     if (game.solved) return null;
     if (!game.play(t).ok) return null;

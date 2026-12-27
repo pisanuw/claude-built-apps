@@ -9,7 +9,7 @@ import { litRegions, onBoard } from '../draw/board';
 import { boardSvg } from '../draw/svg';
 import { BOARD_FALLBACK, FIRST_MOVE, GOAL } from './app';
 import { startPosition } from './game';
-import { boardLabel, crossings } from './words';
+import { boardLabel } from './words';
 
 export const NEEDS_JS =
   'Tangle to Untie is a puzzle: this loop looks knotted, but it is not. Untie it to 0 crossings with the true moves of knot theory; no move makes it smaller until you first make it bigger. The puzzle needs JavaScript: turn it on in your browser to play.';
@@ -19,15 +19,15 @@ export function staticApp(): string {
   const board = onBoard(drawn, BOARD_FALLBACK);
   const lit = litRegions(drawn, board, litMoves(drawn.diagram));
   const n = size(drawn.diagram);
-  const svg = boardSvg({ drawn, board, lit, highlight: null, label: boardLabel(n, lit.length, null) });
+  const svg = boardSvg({ drawn, board, lit, highlight: [], label: boardLabel(n, lit.length, null) });
   return [
-    '<header class="top-bar"><h1>Tangle to Untie</h1></header>',
+    '<header class="top-bar"><h1>Tangle to Untie</h1><div class="top-links"><a class="top-link" href="about.html">How it works</a></div></header>',
     '<main class="puzzle">',
     `<p class="goal">${GOAL}</p>`,
     `<p class="goal-next">${FIRST_MOVE}</p>`,
     `<noscript><p class="noscript">${NEEDS_JS}</p></noscript>`,
     '<div class="play"><div class="board-col">',
-    `<div class="count-row"><p class="count-line" aria-label="${crossings(n)}"><span class="count" aria-hidden="true">${n}</span><span class="count-word"> crossings</span></p></div>`,
+    `<div class="count-row"><p class="count-line"><span class="count">${n}</span><span class="count-word"> crossings</span></p></div>`,
     `<div class="board" data-board>${svg}</div>`,
     '</div></div>',
     '</main>',

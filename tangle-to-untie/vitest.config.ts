@@ -11,8 +11,8 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text'],
       include: ['src/**/*.ts'],
-      // main.ts only mounts the app; the UI is tested under jsdom in test/.
-      exclude: ['src/main.ts'],
+      // main.ts only mounts the app, and hint.worker.ts only hands a request to answer() (both tested in test/).
+      exclude: ['src/main.ts', 'src/ui/hint.worker.ts'],
       thresholds: { statements: 85, branches: 85, functions: 85, lines: 85 },
     },
   },
