@@ -10,8 +10,8 @@
 import { loadBank, type Puzzle } from '../core/bank';
 import { BONUS_WORDS, bonusesFor, rightBonus, type Bonus } from '../core/bonus';
 import { allowedStakes, BONUS_CHIPS, chipsDelta, replay, STAKES } from '../core/chips';
-import { dayNumber, todaysFive } from '../core/day';
-import { MSG, bonusResultWords, chipsWords, cutShortWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
+import { dayEnd, dayNumber, todaysFive } from '../core/day';
+import { MSG, bonusResultWords, chipsWords, countdownWords, cutShortWords, setWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
 import { numberWords } from '../core/numbers';
 import { JARS } from '../core/program';
 import { holdsBig, startOf, step, type Position } from '../core/interpret';
@@ -32,6 +32,8 @@ export interface AppOptions {
   schedule?: Schedule;
   /** Whether the visitor asks for reduced motion (the media query by default). */
   reducedMotion?: () => boolean;
+  /** The day card's countdown timer (setTimeout by default). */
+  clock?: Schedule;
 }
 
 export interface App {
@@ -50,6 +52,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const store = opts.store ?? browserStore();
   const now = opts.now ?? Date.now;
   const schedule = opts.schedule ?? defaultSchedule;
+  const clock = opts.clock ?? defaultSchedule;
   const reducedMotion =
     opts.reducedMotion ?? (() => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -124,6 +127,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   let ranTo: { i: number; turn: number; pos: Position } | null = null;
 
   const save = () => writeDay(store, record);
+  /** The day card's countdown, while one shows. */
+  let cancelCountdown: (() => void) | null = null;
 
   /**
    * Takes the stored record when another tab has moved this day further, and says whether it did. Before a write
@@ -328,6 +333,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       { class: 'day-card', 'aria-labelledby': 'day-heading' },
       el('h2', { id: 'day-heading', tabindex: '-1' }, MSG.dayTitle),
       el('p', { class: 'day-chips' }, `${MSG.chips}: `, el('strong', {}, String(r.after))),
+      el('p', { class: 'day-number' }, setWords(record.day)),
       el('p', { class: 'day-right' }, rightWords(right, SET_SIZE)),
       el('p', { class: 'marks', role: 'img', 'aria-label': record.bets.map((b) => (b.correct ? 'right' : 'wrong')).join(', ') }, marks),
       el(
@@ -345,7 +351,52 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
           ),
         ),
       ),
+      newPrograms(),
     );
+  }
+
+  /**
+   * What comes after this set (AC-25): "New programs in H h M min" until 00:00 UTC, kept up to date each minute
+   * without redrawing (the focus stays where it is), then "New programs are ready". A set begun before 00:00 UTC
+   * stays this tab's set until that button or the next load.
+   */
+  function newPrograms(): HTMLElement {
+    const ready = () => el('button', { type: 'button', class: 'new-day', onclick: newDay }, MSG.newReady);
+    if (dayNumber(now()) > record.day) return ready();
+    const line = el('p', { class: 'countdown' }, countdownWords(dayEnd(record.day) - now()));
+    const tick = () => {
+      const left = dayEnd(record.day) - now();
+      if (left <= 0) {
+        cancelCountdown = null;
+        line.replaceWith(ready());
+        return;
+      }
+      line.textContent = countdownWords(left);
+      // The next change of the minutes shown, or 00:00 UTC.
+      cancelCountdown = clock(tick, left - (Math.ceil(left / 60_000) - 1) * 60_000);
+    };
+    tick();
+    return line;
+  }
+
+  /** "New programs are ready": today's set from the bank, as a fresh day (written: it is the newest day). */
+  function newDay() {
+    const day = dayNumber(now());
+    set = todaysFive(bank, day);
+    record = freshDay(day, set.map((p) => p.id));
+    save();
+    stopRun();
+    stake = 10;
+    reopened = null;
+    shown = null;
+    justFinished = false;
+    noticeOn = null;
+    placed.clear();
+    firstTurnOf = null;
+    checkOf = null;
+    ranTo = null;
+    focusAfter = 'program';
+    draw();
   }
 
   function reviewScreen(i: number): HTMLElement {
@@ -368,6 +419,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const at = Math.min(record.at, record.bets.length - 1);
     const current = record.bets[at];
     if (phase === 'bonus' && (!current?.open || placed.get(at) !== betKey(current))) phase = null;
+    cancelCountdown?.();
+    cancelCountdown = null;
     try {
       clear(main);
       main.append(el('p', { class: 'intro' }, MSG.intro));
@@ -574,6 +627,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     record: () => record,
     stop: () => {
       stopRun();
+      cancelCountdown?.();
       window.removeEventListener('storage', follow);
       window.removeEventListener('pageshow', follow);
     },

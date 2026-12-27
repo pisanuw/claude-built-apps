@@ -21,6 +21,7 @@ export const MSG = {
   readError: "Today's programs could not be read. Reload the page.",
   menuToday: 'Today',
   backToDay: 'Back to the day card',
+  newReady: 'New programs are ready',
   otherTab: 'This program was already bet in another tab of this page.',
   firstTurn: 'Show the first turn',
   bonusQuestion: 'Bonus guess, for 10 more chips if you are right:',
@@ -109,6 +110,15 @@ export const chipsWords = (delta: number, bonus = 0): string =>
 
 /** "3 of 5 right". */
 export const rightWords = (right: number, of: number): string => `${right} of ${of} right`;
+
+/** The day card's set number (AC-25, AC-26): "Set #2". */
+export const setWords = (n: number): string => `Set #${n}`;
+
+/** "New programs in 3 h 5 min" (AC-25): whole minutes, rounded up, until 00:00 UTC. */
+export const countdownWords = (ms: number): string => {
+  const minutes = Math.ceil(ms / 60_000);
+  return `New programs in ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+};
 
 /** "2 of 5". */
 export const placeWords = (i: number, of: number): string => `${i} of ${of}`;

@@ -114,7 +114,26 @@ export function readDay(store: KV, day: number): DayRecord | null {
   return r as unknown as DayRecord;
 }
 
-export const writeDay = (store: KV, r: DayRecord): void => store.set(DAY_KEY, JSON.stringify(r));
+/** The day number of the stored record, whatever its day, or null when there is none or it cannot be read. */
+export function storedDay(store: KV): number | null {
+  try {
+    const r = JSON.parse(store.get(DAY_KEY) ?? 'null');
+    return r && r.v === 1 && r.owner === 'guest' && Number.isInteger(r.day) ? r.day : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Stores the record, unless the stored one is of a later day: a tab still on yesterday's set (AC-25 lets it finish
+ * there) never writes over the record of a tab that has begun today's (R1a.2-2). Says whether it wrote.
+ */
+export function writeDay(store: KV, r: DayRecord): boolean {
+  const day = storedDay(store);
+  if (day !== null && day > r.day) return false;
+  store.set(DAY_KEY, JSON.stringify(r));
+  return true;
+}
 
 export const freshDay = (day: number, ids: number[]): DayRecord => ({ v: 1, owner: 'guest', day, ids, bets: [], at: 0 });
 

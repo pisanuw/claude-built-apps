@@ -10,6 +10,9 @@ const DAY_MS = 86_400_000;
 
 export const dayNumber = (now: number): number => Math.max(1, Math.floor((now - DAY_ONE) / DAY_MS) + 1);
 
+/** When day N ends: the next 00:00 UTC (milliseconds since 1970). */
+export const dayEnd = (n: number): number => DAY_ONE + n * DAY_MS;
+
 /** The UTC date of day N, as YYYY-MM-DD (the `day` column of `results`). */
 export const dayDate = (n: number): string => new Date(DAY_ONE + (n - 1) * DAY_MS).toISOString().slice(0, 10);
 
