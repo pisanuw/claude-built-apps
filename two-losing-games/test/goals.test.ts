@@ -248,6 +248,9 @@ describe('AC-16 the routes', () => {
     expect(parseRoute('')).toEqual({ kind: 'home' });
     expect(parseRoute('#/')).toEqual({ kind: 'home' });
     expect(parseRoute('#/about')).toEqual({ kind: 'about' });
+    expect(parseRoute('#/data')).toEqual({ kind: 'data' });
+    expect(parseRoute('#/admin')).toEqual({ kind: 'admin' });
+    expect(parseRoute('#/data/x')).toEqual({ kind: 'home' });
     expect(parseRoute('#/nowhere')).toEqual({ kind: 'home' });
     expect(parseRoute('#/p/ABB')).toEqual({ kind: 'pattern', pattern: 'ABB', seed: 1 });
     expect(parseRoute('#/p/abb')).toEqual({ kind: 'pattern', pattern: 'ABB', seed: 1 });

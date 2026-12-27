@@ -11,7 +11,7 @@
  */
 import { exactForPattern } from '../core/drift';
 import { solvedBy } from '../core/goals';
-import { addPattern, FULL_MESSAGE, MAX_LIST, removeForm, type AddResult } from '../core/list';
+import { addPattern, byDrift, cleanList, FULL_MESSAGE, MAX_LIST, removeForm, type AddResult } from '../core/list';
 import { checkPattern, isMixed, onlyGame } from '../core/pattern';
 import { BAD_LINK, parseRoute, patternHash } from '../core/route';
 import { DEFAULT_SEED, type RandomSource } from '../core/rules';
@@ -19,7 +19,10 @@ import { finalAverage, simulate, simulateSeeing, type Run } from '../core/run';
 import { strategyForm } from '../core/strategy';
 import { formatDrift, LUCK_SENTENCE, luckHides, verdictOf, type Verdict } from '../core/verdict';
 import { deviceListStore, LIST_KEY, NOT_KEPT_LINE } from '../lib/device-list';
+import { forgetLast, type LastRun } from '../lib/last-run';
+import type { AccountApi } from '../lib/patterns-api';
 import { createAbout } from './about';
+import { createAdminScreen, createDataScreen, type Person } from './account-screens';
 import { createChart } from './chart';
 import { el } from './dom';
 import { createGoals } from './goals';
@@ -31,6 +34,26 @@ export const NO_MONEY = 'Play chips only. No money.';
 export const NUDGE = 'Now mix them. Try ABB.';
 export const WHY = 'Why does that work?';
 export const NOT_LISTED = 'This run is not in your list. Press Run to add it.';
+export const LOADING_PATTERNS = 'Loading your patterns...';
+export const NOT_LOADED = 'Your patterns could not be loaded.';
+export const NOT_SAVED = 'That pattern was not saved.';
+export const NOT_REMOVED = 'That pattern was not removed.';
+
+/** The words for device patterns that did not fit in the account's 500 at sign-in (S2-4). */
+export function didNotFit(n: number): string {
+  return `${n.toLocaleString('en-US')} ${n === 1 ? 'pattern' : 'patterns'} from this device did not fit in your list of 500. Remove some and run them again to keep them.`;
+}
+
+export type { Person };
+
+/** The signed-in side of the page (milestone 4): the person, and their data through the Data API. */
+export interface AccountLink {
+  api: AccountApi;
+  /** Calls back with the person now and on every change (the sign-in library's events); returns the unsubscribe. */
+  subscribe(cb: (person: Person | null) => void): () => void;
+  /** The platform's "Delete my account" control, for `#/data`. */
+  deleteAccount?: (onDone: (message: string) => void) => HTMLElement;
+}
 
 export interface Result {
   pattern: string;
@@ -54,6 +77,10 @@ export interface AppOptions {
   random?: RandomSource;
   /** A new seed for "New luck" (AC-17), 1 to 999999; a random one by default. */
   newSeed?: () => number;
+  /** Sign-in (a build with the Supabase values): the person and their data. Without it the page is signed out. */
+  account?: AccountLink;
+  /** Where the last run waits for a sign-in to come back (AC-32); `window.sessionStorage` by default. */
+  session?: () => Storage | null;
 }
 
 export const SINGLES_SENTENCE = "One player's luck is wider than the effect. The average shows the drift.";
@@ -71,6 +98,8 @@ export interface App {
   results: ReadonlyMap<string, Result>;
   /** Shows the screen of the address's hash (the page calls it on load and on every hash change). */
   route(hash: string): Promise<void>;
+  /** The run shown, for the sign-in that leaves the page (AC-32). */
+  shown(): LastRun | null;
 }
 
 const defaultYield = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -79,6 +108,14 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   const yieldToPaint = options.yieldToPaint ?? defaultYield;
   const sim = options.simulate ?? ((p: string, s: number) => simulate(p, s));
   const store = deviceListStore(options.storage ?? (() => window.localStorage));
+  const account = options.account ?? null;
+  const session = () => {
+    try {
+      return (options.session ?? (() => window.sessionStorage))();
+    } catch {
+      return null;
+    }
+  };
   let main = root.querySelector('main');
   if (!main) {
     main = el('main', { id: 'main' });
@@ -162,10 +199,30 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     box,
     goals.root,
     tried.root,
-    el('nav', { class: 'links', 'aria-label': 'More' }, el('a', { href: '#/about' }, 'About')),
+    el('nav', { class: 'links', 'aria-label': 'More' }, el('a', { href: '#/about' }, 'About'), el('a', { href: '#/data' }, 'My data')),
   );
-  const about = createAbout();
-  main.replaceChildren(home, about);
+  const about = createAbout({ signIn: account !== null });
+  const dataScreen = createDataScreen({
+    person: () => person,
+    api: account?.api ?? null,
+    deviceCount: () => store.load().length,
+    clearDevice: () => {
+      store.save([]);
+      if (!person) {
+        list = [];
+        afterEmptied();
+      }
+    },
+    onDeleted: () => {
+      // The device's patterns would join the account again at the next sign-in: they go too.
+      store.save([]);
+      list = [];
+      afterEmptied();
+    },
+    deleteAccount: account?.deleteAccount,
+  });
+  const adminScreen = createAdminScreen({ person: () => person, api: account?.api ?? null });
+  main.replaceChildren(home, about, dataScreen.root, adminScreen.root);
 
   // ---- State of this visit ----
   const results = new Map<string, Result>();
@@ -177,6 +234,15 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   let reveal: Reveal | null = null;
   let token = 0;
   let list = store.load();
+  // ---- The person (milestone 4) ----
+  /** The signed-in person, or null; `known` once the sign-in library has said who it is. */
+  let person: Person | null = null;
+  let known = false;
+  /** Raised at every change of person: an answer that comes back for an older one is dropped (AC-30). */
+  let generation = 0;
+  /** The people whose visit this page recorded (S2-1): once per person per page. */
+  const touched = new Set<string>();
+  const removing = new Set<string>();
 
   const compute = (pattern: string, seed: number): Result => {
     const k = `${pattern}/${seed}`;
@@ -310,14 +376,20 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     // The list keeps the strategy form (AC-20); a full list refuses a new one, which then solves nothing. The list is
     // read again first, so the full-list check, "Same strategy as X", the goals' message and the write all work on
     // what is stored now, which another tab may have changed (R2.1-2).
-    syncFromStore();
+    // Signed in, the list is the account's, and the database is the judge of a save.
+    if (!person) syncFromStore();
     const form = strategyForm(pattern);
     const ranHere = fromAddress && ranInThisEntry() === form;
     const added: AddResult = ranHere ? { list, outcome: list.includes(form) ? 'known' : 'skipped', form } : addPattern(list, pattern);
     if (added.outcome === 'added') {
-      list = added.list;
-      store.save(list);
-      refreshList(true);
+      if (person) {
+        // Into the list once the account has it (AC-29): a refused or failed save says so under the result (AC-31).
+        saveToAccount(form, r);
+      } else {
+        list = added.list;
+        store.save(list);
+        refreshList(true);
+      }
     }
     showResult(r, {
       same: added.form !== pattern ? added.form : null,
@@ -353,9 +425,71 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     return true;
   };
 
+  /** Saves a form to the account; on success it joins the list and the goals (announced). */
+  const saveToAccount = (form: string, r: Result) => {
+    const api = account!.api;
+    const mine = generation;
+    api.save([form]).then(
+      (answer) => {
+        if (mine !== generation) return;
+        if (answer === 'full') {
+          // Another device filled the list: AC-20's message, under this run's result while it is shown.
+          if (current === r && !result.querySelector('.result-full')) result.append(el('p', { class: 'result-full' }, FULL_MESSAGE));
+          return;
+        }
+        result.querySelector('.result-not-saved')?.remove();
+        if (list.includes(form)) return;
+        list = [...list, form];
+        refreshList(true);
+        update();
+      },
+      () => {
+        if (mine !== generation) return;
+        const again = el('button', { type: 'button', class: 'secondary try-again' }, 'Try again');
+        const line = el('p', { class: 'result-not-saved' }, `${NOT_SAVED} `, again);
+        again.addEventListener('click', () => {
+          line.remove();
+          saveToAccount(form, r);
+        });
+        result.querySelector('.result-not-saved')?.remove();
+        if (current === r) result.append(line);
+        else tried.note(...line.childNodes);
+      },
+    );
+  };
+
   const removePattern = (form: string) => {
+    if (person) {
+      removeFromAccount(form);
+      return;
+    }
     // Read again first, so the write removes one form from what is stored now, not from this tab's old copy (R2.1-2).
     syncFromStore();
+    applyRemoval(form);
+  };
+
+  /** Signed in: the account deletes it first; then the list shows it gone (AC-29), or says it was not (AC-31). */
+  const removeFromAccount = (form: string) => {
+    if (removing.has(form)) return;
+    removing.add(form);
+    const mine = generation;
+    tried.note();
+    account!.api.remove(form).then(
+      () => {
+        removing.delete(form);
+        if (mine === generation && list.includes(form)) applyRemoval(form);
+      },
+      () => {
+        removing.delete(form);
+        if (mine !== generation) return;
+        const again = el('button', { type: 'button', class: 'secondary try-again' }, 'Try again');
+        again.addEventListener('click', () => removeFromAccount(form));
+        tried.note(`${NOT_REMOVED} `, again);
+      },
+    );
+  };
+
+  const applyRemoval = (form: string) => {
     const was = solvedBy(list);
     list = removeForm(list, form);
     // An address that names the removed strategy would run it again on a reload, on Back, or when the tab is reopened,
@@ -364,7 +498,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     if (shown.kind === 'pattern' && strategyForm(shown.pattern) === form) {
       history.replaceState(history.state, '', window.location.pathname + window.location.search);
     }
-    store.save(list);
+    if (!person) store.save(list);
     refreshList(false);
     const now = solvedBy(list);
     const reopened = [...was.keys()].filter((g) => !now.has(g)).length;
@@ -374,20 +508,130 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     update();
   };
 
+  /** After the list was emptied by "Delete my data" or "Clear the patterns on this device". */
+  const afterEmptied = () => {
+    const shown = parseRoute(window.location.hash);
+    // As after "Remove": an address that names a deleted pattern would put it back on a reload (R2.1-1).
+    if (shown.kind === 'pattern') history.replaceState(history.state, '', window.location.pathname + window.location.search);
+    tried.note();
+    refreshList(false);
+    update();
+  };
+
+  /**
+   * Everything this visit showed, cleared at a sign-out or a change of person (AC-30): the runs, the chart, the
+   * result's notes, the reveal, the box, the address, the messages. Nothing of the last person stays on screen, and a
+   * run in progress is dropped.
+   */
+  const resetVisit = () => {
+    token++;
+    results.clear();
+    current = null;
+    previous = null;
+    ranA = ranB = ranMixed = false;
+    seeingOn = false;
+    singlesOn = false;
+    singlesToggle.setAttribute('aria-pressed', 'false');
+    result.replaceChildren();
+    reveal?.root.remove();
+    reveal = null;
+    input.value = '';
+    setMessage('');
+    linkMessage.replaceChildren();
+    tried.say('');
+    if (parseRoute(window.location.hash).kind === 'pattern') history.replaceState(null, '', window.location.pathname + window.location.search);
+  };
+
+  /** The sign-in library's person, now and at every change (AC-28, AC-29, AC-30, S2-1). */
+  const setPerson = (p: Person | null) => {
+    const id = p?.id ?? null;
+    // The library says SIGNED_IN again whenever the tab is shown, and refreshes tokens: the same person changes nothing.
+    if (known && id === (person?.id ?? null)) return;
+    const had = person;
+    known = true;
+    generation++;
+    person = p ? { id: p.id, email: p.email } : null;
+    forgetLast(session());
+    removing.clear();
+    tried.note();
+    if (had) resetVisit();
+    if (person) {
+      if (!touched.has(person.id)) {
+        touched.add(person.id);
+        // A failure is silent: the game works without it (S2-1).
+        account!.api.touchVisit().catch(() => undefined);
+      }
+      loadAccount();
+    } else {
+      tried.loading(null);
+      list = store.load();
+      refreshList(false);
+      update();
+    }
+    if (!dataScreen.root.hidden) dataScreen.show();
+    if (!adminScreen.root.hidden) adminScreen.show();
+  };
+
+  /**
+   * Loads the account's list, then adds the device's patterns to it (AC-29, S2-4): repeats ignored, the highest drift
+   * first up to 500, and every device pattern then leaves `localStorage`; the ones that did not fit are counted. A
+   * failure keeps the device's patterns where they are and offers "Try again" (AC-31).
+   */
+  const loadAccount = () => {
+    const api = account!.api;
+    const mine = generation;
+    tried.note();
+    // Nothing of the device list is shown as the account's while it loads.
+    list = [];
+    tried.loading(LOADING_PATTERNS);
+    refreshList(false);
+    update();
+    const failed = () => {
+      if (mine !== generation) return;
+      tried.loading(null);
+      refreshList(false);
+      const again = el('button', { type: 'button', class: 'secondary try-again' }, 'Try again');
+      again.addEventListener('click', () => loadAccount());
+      tried.note(`${NOT_LOADED} `, again);
+    };
+    api.load().then(async (rows) => {
+      if (mine !== generation) return;
+      const saved = cleanList(rows);
+      const device = store.load();
+      const extra = byDrift(device.filter((f) => !saved.includes(f)));
+      const take = extra.slice(0, Math.max(0, MAX_LIST - saved.length));
+      if (take.length > 0 && (await api.save(take)) === 'full') throw new Error('the account filled up meanwhile');
+      if (mine !== generation) return;
+      if (device.length > 0) store.save([]);
+      tried.loading(null);
+      // Patterns saved while it loaded stay beside what was read.
+      list = [...saved, ...take, ...list.filter((f) => !saved.includes(f) && !take.includes(f))].slice(0, MAX_LIST);
+      refreshList(false);
+      update();
+      const left = extra.length - take.length;
+      if (left > 0) tried.note(`${FULL_MESSAGE} ${didNotFit(left)}`);
+    }).catch(failed);
+  };
+
   const route = async (hash: string) => {
     const r = parseRoute(hash);
     // The bad-link message belongs to a bad address only (R2.1-3).
     if (r.kind !== 'bad-link') linkMessage.replaceChildren();
-    const toAbout = r.kind === 'about';
-    const wasAbout = !about.hidden;
-    about.hidden = !toAbout;
-    home.hidden = toAbout;
-    if (toAbout) {
-      (about.querySelector('h2') as HTMLElement).focus({ preventScroll: true });
+    // One screen at a time: About, My data, the admin's list, or the game.
+    const screens = { about, data: dataScreen.root, admin: adminScreen.root } as const;
+    const wasAway = Object.values(screens).some((x) => !x.hidden);
+    const away = r.kind === 'about' || r.kind === 'data' || r.kind === 'admin' ? r.kind : null;
+    for (const [k, x] of Object.entries(screens)) x.hidden = k !== away;
+    home.hidden = away !== null;
+    if (away) {
+      if (away === 'data') dataScreen.show();
+      if (away === 'admin') adminScreen.show();
+      const heading = away === 'about' ? (about.querySelector('h2') as HTMLElement) : away === 'data' ? dataScreen.heading : adminScreen.heading;
+      heading.focus({ preventScroll: true });
       window.scrollTo?.(0, 0);
       return;
     }
-    if (wasAbout) window.scrollTo?.(0, 0);
+    if (wasAway) window.scrollTo?.(0, 0);
     if (r.kind === 'bad-link') {
       linkMessage.replaceChildren(document.createTextNode(BAD_LINK));
       return;
@@ -465,6 +709,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   // Another tab changed the stored list: show it here too, without announcing (R2.1-2).
   window.addEventListener('storage', (e) => {
     if (e.key !== null && e.key !== LIST_KEY) return;
+    // Signed in, the list is the account's: the device's signed-out list is not shown.
+    if (person) return;
     const before = list;
     if (!syncFromStore()) return;
     // Another tab removed the strategy this tab's address names: the address loses it too, as in removePattern.
@@ -476,5 +722,12 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     update();
   });
 
-  return { run, results, route };
+  if (account) account.subscribe((p) => setPerson(p));
+
+  return {
+    run,
+    results,
+    route,
+    shown: () => (current ? { pattern: current.pattern, seed: current.seed } : null),
+  };
 }
