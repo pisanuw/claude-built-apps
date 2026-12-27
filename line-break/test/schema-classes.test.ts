@@ -156,6 +156,8 @@ describe('AC-26: record_class_answer and class_level_answers', () => {
   });
 
   it('locks the member row and takes the advisory lock before it judges', async () => {
+    // This path inserts a row, whose foreign-key check also takes a row lock on class_members: the member row's own
+    // lock is shown apart from it by the R1a.2-4 e test below.
     const c = await makeClass(A);
     await join(c.code, hash(1), 1, 1);
     const locks = await d.db.transaction(async (tx) => {
@@ -368,6 +370,51 @@ describe('AC-26: class_results, remove_member and the delete triggers', () => {
     expect(await def('record_class_answer')).toMatch(/for update of x\b/);
     expect(await def('join_class')).toMatch(/\bfor update\b/);
     expect(await def('create_class')).toContain("pg_advisory_xact_lock(hashtext('app_line_break.person'), hashtext(me::text))");
+  });
+
+  /**
+   * R1a.2-4 e: the locks checked by their effect, not by the text of the definitions (a clause kept in a nested
+   * comment or a string literal passed the text pins). Each function runs in a transaction on a path that takes its
+   * lock and then returns without writing, so no foreign-key check can take a row lock of its own; this backend's
+   * locks are read from pg_locks, and the transaction is rolled back.
+   */
+  it('takes its row locks and the person lock, as pg_locks shows: the member row, the class row and the person (R1a.2-4 e)', async () => {
+    const ROLLBACK = new Error('rollback');
+    const locksAfter = async (who: string | null, call: string, params: unknown[]) => {
+      let seen: { rel: string[]; person: number; advisory: number } | null = null;
+      await d.db
+        .transaction(async (tx) => {
+          if (who) {
+            await tx.exec('set local role authenticated');
+            await tx.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: who, role: 'authenticated' })]);
+          }
+          await tx.query(call, params);
+          await tx.exec('reset role');
+          const rel = (await tx.query<{ r: string }>(`select c.relname as r from pg_locks l join pg_class c on c.oid = l.relation
+            where l.pid = pg_backend_pid() and l.mode = 'RowShareLock' and c.relkind = 'r' order by 1`)).rows.map((x) => x.r);
+          const person = (await tx.query<{ n: number }>(`select count(*)::int as n from pg_locks where pid = pg_backend_pid() and locktype = 'advisory'
+            and objsubid = 2 and classid::bigint = (hashtext('app_line_break.person')::bigint & 4294967295) and objid::bigint = (hashtext($1)::bigint & 4294967295)`, [who ?? ''])).rows[0].n;
+          const advisory = (await tx.query<{ n: number }>(`select count(*)::int as n from pg_locks where pid = pg_backend_pid() and locktype = 'advisory'`)).rows[0].n;
+          seen = { rel, person, advisory };
+          throw ROLLBACK;
+        })
+        .catch((e) => {
+          if (e !== ROLLBACK) throw e;
+        });
+      return seen;
+    };
+    const c = await makeClass(A);
+    await join(c.code, hash(1), 1, 1);
+    expect(await answer(c.code, hash(1), KEY, [3])).toEqual({ ok: true, added: true });
+    // record_class_answer: an answer already stored returns after the lock, before any write. It locks the member row
+    // (`for update of x`) and not the class row, and takes the records' advisory lock.
+    expect(await locksAfter(null, `select ${S}.record_class_answer($1, $2, $3, '[3]', 1, null)`, [c.code, hash(1), KEY])).toEqual({ rel: ['class_members'], person: 0, advisory: 1 });
+    // join_class: a repeat by the same hash returns the stored pair after locking the class row, before any write.
+    expect(await locksAfter(null, `select ${S}.join_class($1, $2, 1, 1)`, [c.code, hash(1)])).toEqual({ rel: ['classes'], person: 0, advisory: 0 });
+    // create_class: at the 20-class limit it returns after taking the person's lock, before any write.
+    for (let i = 1; i < 20; i++) await makeClass(A, `Class ${i}`);
+    expect(await locksAfter(A, `select ${S}.create_class('One more')`, [])).toEqual({ rel: [], person: 1, advisory: 1 });
+    expect(await rows(`select count(*) as n from ${S}.classes where user_id = $1`, [A])).toBe(20);
   });
 
   it('remove_member is for the owner only', async () => {
