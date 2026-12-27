@@ -68,11 +68,26 @@ export interface Served {
   google: StubUser;
   /** Data API answers to break: a path ("/rest/v1/patterns") and method, answered 500. */
   broken: Set<string>;
+  /** Data API calls to hold ("METHOD path") until `release()` lets them go, in order. */
+  holding: Set<string>;
+  release(): void;
+  /** How many calls are held now. */
+  held(): number;
 }
 
 /** Answers auth.hintwise.org (and an empty Turnstile script) for `page`. */
 export async function serve(page: Page, rest: PgRest, google: StubUser = ANN): Promise<Served> {
-  const served: Served = { seen: [], google, broken: new Set() };
+  const waiting: (() => void)[] = [];
+  const served: Served = {
+    seen: [],
+    google,
+    broken: new Set(),
+    holding: new Set(),
+    release: () => {
+      for (const go of waiting.splice(0)) go();
+    },
+    held: () => waiting.length,
+  };
   /** The address the last code was asked for: the code signs that person in. */
   let asked: StubUser | null = null;
   await page.route('https://challenges.cloudflare.com/**', (r) => r.fulfill({ status: 200, body: '', contentType: 'text/javascript' }));
@@ -81,6 +96,7 @@ export async function serve(page: Page, rest: PgRest, google: StubUser = ANN): P
     const u = new URL(req.url());
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     served.seen.push(`${req.method()} ${u.pathname}`);
+    if (served.holding.has(`${req.method()} ${u.pathname}`)) await new Promise<void>((go) => waiting.push(go));
     if (served.broken.has(`${req.method()} ${u.pathname}`)) return route.fulfill({ status: 500, headers: CORS, json: { code: 'PGRST000', message: 'down' } });
     if (u.pathname.startsWith('/rest/v1/')) {
       const r = await rest.handle({ method: req.method(), url: req.url(), headers: await req.allHeaders(), body: req.postData() });

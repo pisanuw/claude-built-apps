@@ -9,7 +9,7 @@ import { defineConfig } from '@playwright/test';
 //   migration 0001), and sign-in by e2e/stubs.ts (it cannot finish off hintwise.org).
 const PORT = Number(process.env.TLG_PORT ?? 4293);
 const LIVE = Number(process.env.TLG_LIVE_PORT ?? 4294);
-const LIVE_SPECS = /(^|[\\/])m4\.spec\.ts$/;
+const LIVE_SPECS = /(^|[\\/])(m4|m5-live)\.spec\.ts$/;
 const LIVE_DIR = 'node_modules/.tlg-live';
 
 export default defineConfig({

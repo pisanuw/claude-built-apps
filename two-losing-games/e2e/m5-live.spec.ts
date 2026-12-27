@@ -1,0 +1,115 @@
+/**
+ * Milestone 5 on the build with the production URL (the "live-build" project), with e2e/stubs.ts and the real
+ * Postgres of test/pglite-rest.ts: the page asks before this browser's signed-out patterns join an account (AC-55,
+ * AC-56), a yes counts only for the person who gave it, across a sign-out and Bob's sign-in (AC-57, R4.2-2), "Delete
+ * my data in this app" leaves the browser's patterns (AC-57), and About says the sign-in sentence (AC-58).
+ */
+import { expect, test, type Page } from '@playwright/test';
+import { PgRest, SCHEMA } from '../test/pglite-rest';
+import { ANN, BOB, serve, signInByCode } from './stubs';
+
+let rest: PgRest;
+test.beforeAll(async () => {
+  rest = await PgRest.start();
+});
+test.beforeEach(async () => {
+  await rest.db.exec(`delete from ${SCHEMA}.patterns; delete from ${SCHEMA}.visits; delete from platform.admins;`);
+});
+
+const rows = async (who: string) => (await rest.db.query<{ pattern: string }>(`select pattern from ${SCHEMA}.patterns where user_id = $1 order by pattern`, [who])).rows.map((r) => r.pattern);
+const entries = (page: Page) => page.locator('.tried-list li').evaluateAll((lis) => lis.map((li) => (li as HTMLElement).dataset.form).sort());
+const bar = (page: Page) => page.locator('.signin-slot');
+const deviceList = (page: Page) => page.evaluate(() => localStorage.getItem('two-losing-games.patterns'));
+const question = (page: Page) => page.locator('.browser-question');
+const ask = (n: number) => `This browser has patterns that are not in your account: ${n}. Add them to your account?`;
+
+async function guestRuns(page: Page, ...patterns: string[]) {
+  await page.goto('/');
+  for (const p of patterns) {
+    await page.getByLabel('Your pattern').fill(p);
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(page.locator('.result-pattern')).toHaveText(p);
+  }
+}
+
+async function signOut(page: Page) {
+  await bar(page).locator('.hw-signin-person').click();
+  await bar(page).getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(bar(page).getByRole('button', { name: 'Sign in with Google', exact: true })).toBeVisible();
+}
+
+test('AC-55, AC-56: after a sign-in the page asks, adds nothing until "Add them", then the patterns join the account and leave the browser', async ({ page }) => {
+  await serve(page, rest);
+  await rest.addUser(ANN.id, ANN.email);
+  await rest.db.query(`insert into ${SCHEMA}.patterns (user_id, pattern) values ($1, 'ABB')`, [ANN.id]);
+  await guestRuns(page, 'AAB', 'BAB', 'AABB');
+  await signInByCode(page, ANN.email);
+  await expect(question(page)).toHaveText(ask(2));
+  await expect(question(page)).toHaveAttribute('role', 'status');
+  expect(await rows(ANN.id)).toEqual(['ABB']);
+  expect(JSON.parse((await deviceList(page)) ?? '[]')).toEqual(['AAB', 'ABB', 'AABB']);
+  await expect.poll(() => entries(page)).toEqual(['ABB']);
+  await page.getByRole('button', { name: 'Add them', exact: true }).click();
+  await expect(page.locator('#list-heading')).toBeFocused();
+  await expect.poll(() => entries(page)).toEqual(['AAB', 'AABB', 'ABB']);
+  expect(await rows(ANN.id)).toEqual(['AAB', 'AABB', 'ABB']);
+  expect(await deviceList(page)).toBeNull();
+  await expect(question(page)).toHaveText('');
+});
+
+test("AC-57 and R4.2-2: Ann's yes is on its way when she signs out and Bob signs in: Bob is not asked about them and gets none; they land in Ann's account and leave the browser", async ({ page }) => {
+  const served = await serve(page, rest);
+  await guestRuns(page, 'AAB', 'ABB');
+  await signInByCode(page, ANN.email);
+  await expect(question(page)).toHaveText(ask(2));
+  served.holding.add('POST /rest/v1/patterns');
+  await page.getByRole('button', { name: 'Add them', exact: true }).click();
+  await expect.poll(() => served.held()).toBe(1);
+  await signOut(page);
+  await signInByCode(page, BOB.email);
+  // Bob's list has loaded: nothing is asked of him about Ann's yes.
+  await expect(page.locator('.tried .empty')).toBeVisible();
+  await expect(question(page)).toHaveText('');
+  await expect(page.getByRole('button', { name: 'Add them', exact: true })).toBeHidden();
+  served.holding.clear();
+  served.release();
+  await expect.poll(() => rows(ANN.id)).toEqual(['AAB', 'ABB']);
+  await expect.poll(() => deviceList(page)).toBeNull();
+  expect(await rows(BOB.id)).toEqual([]);
+  await expect(question(page)).toHaveText('');
+});
+
+test('AC-56, AC-57: "Keep them on this browser" adds nothing and is asked again after a reload; "Delete my data in this app" leaves them, and nothing joins without a new yes', async ({ page }) => {
+  const served = await serve(page, rest);
+  await guestRuns(page, 'AAB');
+  await signInByCode(page, ANN.email);
+  await expect(question(page)).toHaveText(ask(1));
+  await page.getByRole('button', { name: 'Keep them on this browser', exact: true }).click();
+  await expect(question(page)).toHaveText('');
+  await page.reload();
+  await expect(question(page)).toHaveText(ask(1));
+  await page.getByLabel('Your pattern').fill('ABB');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect.poll(() => rows(ANN.id)).toEqual(['ABB']);
+  await page.goto('/#/data');
+  await page.getByRole('button', { name: 'Delete my data in this app', exact: true }).click();
+  await page.getByRole('button', { name: 'Yes, delete', exact: true }).click();
+  await expect(page.locator('.data-status')).toHaveText('Deleted 1 pattern. Your list is empty.');
+  expect(await deviceList(page)).toBe('["AAB"]');
+  await page.goto('/#/');
+  await expect(question(page)).toHaveText(ask(1));
+  expect(await rows(ANN.id)).toEqual([]);
+  expect(served.seen.filter((s) => s === 'POST /rest/v1/patterns')).toHaveLength(1);
+  // Signed out, they are this browser's list again.
+  await signOut(page);
+  await expect.poll(() => entries(page)).toEqual(['AAB']);
+});
+
+test('AC-58: About on the live build says the sign-in sentence, and not that "Delete my data in this app" deletes the browser\'s patterns', async ({ page }) => {
+  await serve(page, rest);
+  await page.goto('/#/about');
+  const row = page.locator('.about .stored li').filter({ hasText: 'The patterns you tried, when not signed in.' });
+  await expect(row).toContainText('When you sign in, the page asks before adding the patterns in this browser to your account.');
+  await expect(row).toContainText('the rest are deleted from this browser');
+  await expect(row).not.toContainText('Delete my data in this app');
+});
