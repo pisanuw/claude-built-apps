@@ -18,7 +18,7 @@ import { JARS, type Program } from '../core/program';
 import { holdsBig, startOf, step, type Position } from '../core/interpret';
 import { judge, neverStops, type Verdict } from '../core/referee';
 import { CARD_NOTE, WORDS_TITLE, WORD_RULES, lineWords, otherwiseWords, programSentences } from '../core/render';
-import { browserStore, dailyBets, DAY_KEY, freshDay, readDay, settleOpen, storedDay, writeDay, type Bet, type DayRecord, type KV, type Side } from '../lib/day-store';
+import { browserStore, dailyBets, DAY_KEY, freshDay, readDay, readPast, settleOpen, storedDay, writeDay, type Bet, type DayRecord, type KV, type Side } from '../lib/day-store';
 import { memoryCrowd, readCounted, readSaid, SAID_KEY, writeCounted, writeSaid, type Crowd } from '../lib/crowd';
 import { MORE_KEY, readMore, streakOf, writeMore, type MoreBet, type MoreRecord } from '../lib/more-store';
 import { checkPanel, lastCheckTurn } from './check';
@@ -1283,10 +1283,16 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     }
     record = settleOpen(record);
     justFinished = record.at === SET_SIZE;
-    countSettled(record.bets[i].id, record.bets[i].side);
-    save();
-    trackBet(set[i], record.bets[i].side, record.bets[i].correct);
-    if (justFinished) track('day_done', { chips: replay(record.bets).after });
+    const mine = record.bets[i];
+    // A day change may already have kept this bet in the past results (another tab settled it there): then this
+    // tab's write is refused, and the bet is not this tab's to report again (R4.1-1).
+    const kept = readPast(store).days.some((d) => d.day === record.day && d.bets.some((b) => b.id === mine.id && b.at === mine.at));
+    countSettled(mine.id, mine.side);
+    const wrote = save();
+    if (wrote || !kept) {
+      trackBet(set[i], mine.side, mine.correct);
+      if (justFinished) track('day_done', { chips: replay(record.bets).after });
+    }
     focusAfter = 'result';
     draw();
   }

@@ -88,12 +88,24 @@ function readActions(s: string): Action[] | null {
   return out.every((a) => a !== null) ? (out as Action[]) : null;
 }
 
+/** `raw` with each escape of an unreserved character (`%7E` for `~`, either case) read as that character. */
+export const unescapeUnreserved = (raw: string): string =>
+  raw.replace(/%([0-9A-Fa-f]{2})/g, (m, hex: string) => {
+    const c = String.fromCharCode(parseInt(hex, 16));
+    return /^[A-Za-z0-9._~-]$/.test(c) ? c : m;
+  });
+
 /**
  * The program of a code, or null when the code is malformed, longer than CODE_MAX, of another version, outside any
  * range or rule of the language (checkProgram), or not the one spelling of its program.
  */
-export function decodeProgram(code: string): Program | null {
-  if (typeof code !== 'string' || code.length > CODE_MAX) return null;
+export function decodeProgram(raw: string): Program | null {
+  // A tool on the way may have percent-encoded characters that need no encoding (`~` as %7E is the usual one): those
+  // escapes are read as their characters, as RFC 3986 says they mean the same; any other escape stays, and fails
+  // the grammar (R4.1-3).
+  if (typeof raw !== 'string' || raw.length > 3 * CODE_MAX) return null;
+  const code = unescapeUnreserved(raw);
+  if (code.length > CODE_MAX) return null;
   const parts = code.split('.');
   if (parts.length < 4 || parts.length > 7 || parts[0] !== CODE_VERSION) return null;
   if (!/^\d{1,2}(?:-\d{1,2}){0,2}$/.test(parts[1])) return null;

@@ -516,7 +516,7 @@ describe('AC-36 the challenge link', () => {
     ['1.5-0.re0.rv_ar1.rv_ar1.rv_ar1.rv_ar1.otr1', 'four lines'],
     ['1.5-0.re0.otr1~ab2.s17', 'a verdict added'],
     ['1.5-0.re0.otr1~ab2.v', 'something after Otherwise'],
-    ['1.5-0.re0.otr1%7Eab2', 'escaped'],
+    ['1.5-0.re0.otr1%7Cab2', 'an escaped character the grammar does not have'],
     ['1.5.re0.rv_.otr1', 'a line with no action'],
     ['1.5.re0.rv_ar1_ar2.otr1', 'two "_"'],
   ])('%j (%s): "This challenge link is broken." with a button to today\'s set, and nothing is run', (code) => {

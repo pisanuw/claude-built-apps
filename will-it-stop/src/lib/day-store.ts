@@ -185,8 +185,9 @@ export function readPast(store: KV): PastRecord {
 
 /**
  * Adds the settled bets of `r` to the past results under its day. A bet already there for that program stays, unless
- * this is the same bet (same time and side) settled later by its own tab: a day change kept it as "Just run it", and
- * the tab still on that day then chose a bonus (R3.2-3).
+ * this is the same bet (same time and side) settled later by its own tab with a bonus: a day change kept it as "Just
+ * run it", and the tab still on that day then chose a bonus (R3.2-3). A copy without a bonus never replaces one with
+ * it, whichever tab writes last (R4.1-1).
  */
 export function keepPast(store: KV, r: DayRecord): void {
   const settled = r.bets.filter((b) => !b.open);
@@ -198,7 +199,8 @@ export function keepPast(store: KV, r: DayRecord): void {
   for (const b of settled) {
     const i = day.bets.findIndex((k) => k.id === b.id);
     if (i < 0) day.bets.push(b);
-    else if (day.bets[i].at === b.at && day.bets[i].side === b.side && JSON.stringify(day.bets[i]) !== JSON.stringify(b)) day.bets[i] = b;
+    // Only a copy with the bonus the betting tab chose replaces one without: never the other way (R4.1-1).
+    else if (day.bets[i].at === b.at && day.bets[i].side === b.side && day.bets[i].bonus === null && b.bonus !== null) day.bets[i] = b;
     else continue;
     changed = true;
   }
