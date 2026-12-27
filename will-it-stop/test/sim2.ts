@@ -2,7 +2,9 @@
  * The second simulator of SPEC AC-4, written apart from src/core/interpret.ts: jars are a record by name, a turn is
  * computed by matching on the words, and nothing is shared with the referee but the program's JSON shape.
  */
+import { BIG, LIMIT_TURNS } from '../src/core/interpret';
 import type { Program } from '../src/core/program';
+import { invariantHolds, type Invariant } from '../src/core/referee';
 
 export type Jars = Record<string, bigint>;
 
@@ -43,3 +45,33 @@ export function turn(p: Program, j: Jars): { jars: Jars; line: number } {
 }
 
 export const values = (p: Program, j: Jars): bigint[] => NAMES.slice(0, p.start.length).map((n) => j[n]);
+
+/** The simulator's run: the positions after each turn, up to the limit, the stop or a jar past 10^30. */
+export function simulate(p: Program): { positions: bigint[][]; stoppedAt: number | null } {
+  let jars = startJars(p);
+  const positions = [values(p, jars)];
+  for (let t = 0; t < LIMIT_TURNS; t++) {
+    if (stopped(p, jars)) return { positions, stoppedAt: t };
+    if (positions[t].some((v) => v > BIG)) break;
+    jars = turn(p, jars).jars;
+    positions.push(values(p, jars));
+  }
+  return { positions, stoppedAt: stopped(p, jars) ? positions.length - 1 : null };
+}
+
+/** The invariant checked "the way verify checks its box", on each jar 0 to 400, 80 or 48 (by jar count). */
+export function holdsOnLargeBox(p: Program, inv: Invariant): boolean {
+  const top = [0, 400, 80, 48][p.start.length];
+  const pos = p.start.map(() => 0);
+  for (;;) {
+    if (invariantHolds(inv, pos)) {
+      const jars = startJars({ ...p, start: pos });
+      if (stopped(p, jars)) return false;
+      if (!invariantHolds(inv, values(p, turn(p, jars).jars).map(Number))) return false;
+    }
+    let i = 0;
+    while (i < pos.length && pos[i] === top) pos[i++] = 0;
+    if (i === pos.length) return true;
+    pos[i]++;
+  }
+}

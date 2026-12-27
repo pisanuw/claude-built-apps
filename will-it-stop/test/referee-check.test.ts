@@ -4,42 +4,11 @@
  * and false certificates refused by `verify`.
  */
 import { describe, expect, it } from 'vitest';
-import { BIG, LIMIT_TURNS } from '../src/core/interpret';
-import { judge, verify, invariantHoldsBig, invariantHolds, type Invariant, type Verdict } from '../src/core/referee';
+import { judge, verify, invariantHoldsBig, type Invariant, type Verdict } from '../src/core/referee';
 import type { Program } from '../src/core/program';
 import { F } from './fixtures';
 import { randomProgram, seeded } from './gen';
-import { startJars, stopped, turn, values } from './sim2';
-
-/** The simulator's run: the positions after each turn, up to the limit, the stop or a jar past 10^30. */
-function simulate(p: Program): { positions: bigint[][]; stoppedAt: number | null } {
-  let jars = startJars(p);
-  const positions = [values(p, jars)];
-  for (let t = 0; t < LIMIT_TURNS; t++) {
-    if (stopped(p, jars)) return { positions, stoppedAt: t };
-    if (positions[t].some((v) => v > BIG)) break;
-    jars = turn(p, jars).jars;
-    positions.push(values(p, jars));
-  }
-  return { positions, stoppedAt: stopped(p, jars) ? positions.length - 1 : null };
-}
-
-/** The invariant checked "the way verify checks its box", on each jar 0 to 400, 80 or 48 (by jar count). */
-function holdsOnLargeBox(p: Program, inv: Invariant): boolean {
-  const top = [0, 400, 80, 48][p.start.length];
-  const pos = p.start.map(() => 0);
-  for (;;) {
-    if (invariantHolds(inv, pos)) {
-      const jars = startJars({ ...p, start: pos });
-      if (stopped(p, jars)) return false;
-      if (!invariantHolds(inv, values(p, turn(p, jars).jars).map(Number))) return false;
-    }
-    let i = 0;
-    while (i < pos.length && pos[i] === top) pos[i++] = 0;
-    if (i === pos.length) return true;
-    pos[i]++;
-  }
-}
+import { holdsOnLargeBox, simulate } from './sim2';
 
 const weighted = (w: number[], pos: bigint[]) => pos.reduce((s, v, i) => s + v * BigInt(w[i]), 0n);
 const same = (a: bigint[], b: bigint[]) => a.length === b.length && a.every((v, i) => v === b[i]);
