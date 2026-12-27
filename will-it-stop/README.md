@@ -14,6 +14,12 @@ finish with a score you can share. Chips are only for fun: they cannot be
 bought, and they reset each day. Under each result you see how everyone else
 called that program.
 
+After the day's five, "More programs" offers the rest of the bank, one at a
+time with no chips, and counts your right calls in a row. "Send this program
+to a friend" copies a link that opens one program. "Why?" shows why no
+computer can always tell, and "The one nobody knows" lets you run a famous
+program (the Collatz problem) that nobody has proved always stops.
+
 ## How it decides
 
 A referee written for this game runs each program and gives a verdict you can
@@ -24,9 +30,10 @@ referee is plain code that runs in your browser.
 
 ## What is stored
 
-This release keeps today's bets in your browser (`localStorage`), so a reload
-does not lose them, with the list of programs this browser has already added
-to the crowd counts. The crowd counts are two numbers per program, how many
+This release keeps today's bets and your "More programs" bets in your browser
+(`localStorage`), so a reload does not lose them, with the list of programs
+this browser has already added to the crowd counts and the last count the
+database sent back (so a second tab can show it without asking again). The crowd counts are two numbers per program, how many
 bets said it stops and how many said it never stops, kept in the HintWise
 database: when you bet, one is added to the side you chose, with nothing about
 who you are. Nothing else about your bets leaves your browser, and there is no
