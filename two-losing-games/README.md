@@ -30,6 +30,12 @@ often, then press **Run that player** to put the player who sees the dial on the
 under **Show the numbers**. The exact drift is the same every time;
 the simulated average changes only with the luck of the run.
 
+To set the class a task, open a run's address (`https://two-losing-games.hintwise.org/#/p/ABB`) on the
+projector, or press **Copy link to this pattern** and share it; a link to a pattern that climbs opens with the
+explanation ready. **Challenge a friend** copies a line with your best drift and no pattern, for the class to beat.
+Nobody needs an account, and a shared classroom computer keeps the patterns tried in that browser only: signing in
+asks before adding them to anyone's account.
+
 ## What is stored
 
 - **The patterns you tried**, when you are not signed in: in this browser (`localStorage`), until you remove them
@@ -55,6 +61,8 @@ If you sign in (with Google, or with a code sent to your email), also:
 - **On this device**: your session, a random id for the sign-in code and the time you asked for one, and the last
   pattern you ran while a sign-in takes you away from the page (it goes when it is read, or when the tab closes).
 - **A record of each request for a sign-in code**, with the address and network scrambled, for 30 days.
+
+## How to delete it
 
 **My data** (`#/data`) downloads your patterns and visit dates (`two-losing-games-my-data.json`), deletes them
 ("Delete my data in this app", which leaves your HintWise account), or deletes your account ("Delete my account", also
