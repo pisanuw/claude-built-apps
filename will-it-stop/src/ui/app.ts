@@ -89,23 +89,98 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const out = ids.map((id) => bank.find((b) => b.id === id));
     return out.every((p) => p !== undefined) ? (out as Puzzle[]) : null;
   };
-  try {
-    bank = loadBank(opts.bank);
-    const day = dayNumber(now());
+  /** The crowd line of each program this page has asked about: its words once answered, or null while counting. */
+  const crowdSaid = new Map<number, string | null>();
+
+  /**
+   * Marks a program counted in this browser, unless it already is, and says whether this page marked it (and so
+   * must send `record_bet`). The mark is written before the day record that shows the bet's result to other tabs,
+   * so a tab that follows that write finds the program counted and only reads (AC-28; acceptance/m2.md).
+   */
+  function claim(id: number): boolean {
+    const counted = readCounted(store);
+    if (counted.has(id)) return false;
+    writeCounted(store, counted.add(id));
+    return true;
+  }
+
+  /**
+   * A bet just settled in this page (the bonus, "Just run it", another tab's open bet run here, or one settled at
+   * load): its program is counted now, not when its result is drawn, so a bet whose result this browser never
+   * shows is counted too (R2.1-3). Call it before the write that stores the settled bet.
+   */
+  function countSettled(bet: Bet) {
+    if (!crowdSaid.has(bet.id) && claim(bet.id)) void ask(bet.id, bet.side, true);
+  }
+
+  /**
+   * The crowd line under a result (AC-27 to AC-29): "Counting the other bets..." until the call this page made for
+   * the program answers, else a `puzzle_tally` for a program already counted (a later view, or another tab's bet),
+   * or `record_bet` for one that is not (a bet from before milestone 2, or one whose call failed). One call per
+   * program and page.
+   */
+  function crowdLine(p: Puzzle, side: Side): HTMLElement {
+    const line = el('p', { class: 'crowd', role: 'status', 'data-puzzle': String(p.id) }, crowdSaid.get(p.id) ?? MSG.counting);
+    if (!crowdSaid.has(p.id)) void ask(p.id, side, claim(p.id));
+    return line;
+  }
+
+  /**
+   * One call: `record_bet` when this page marked the program, else `puzzle_tally`. A failure, or no answer within
+   * CROWD_MS (the request is aborted, and a late answer ignored), says "The crowd count could not be reached." and a
+   * failed `record_bet` unmarks the program, so the next view after a reload sends it again (AC-28, AC-29 as CR-3
+   * words them).
+   */
+  async function ask(id: number, side: Side, first: boolean) {
+    crowdSaid.set(id, null);
+    const ac = new AbortController();
+    const cancel = crowdTimer(() => ac.abort(), CROWD_MS);
+    let said: string;
+    try {
+      const t = await (first ? crowd.record(id, side, ac.signal) : crowd.tally(id, ac.signal));
+      if (ac.signal.aborted) throw new Error('too late');
+      said = crowdWords(t.stops, t.forever);
+    } catch {
+      if (first) {
+        const counted = readCounted(store);
+        counted.delete(id);
+        writeCounted(store, counted);
+      }
+      said = MSG.crowdFailed;
+    }
+    cancel();
+    crowdSaid.set(id, said);
+    main.querySelector(`.crowd[data-puzzle="${id}"]`)?.replaceChildren(said);
+  }
+
+  /**
+   * Opens day `day`: a record of it already in storage, with its five ids, if they are all in the bank; else a fresh
+   * record of today's five, written. At load (`settleOwn`) a bet left open is this page's own, from before the
+   * reload, and counts as "Just run it" (AC-13); from "New programs are ready" an open bet is another tab's, and stays
+   * open there (R2.1-1).
+   */
+  function openDay(day: number, settleOwn: boolean) {
     const stored = readDay(store, day);
     // A day already begun keeps its five ids. If one is no longer in the bank, the day starts again from the bank
     // (D-8, D-18): an error a reload cannot clear would leave the player stuck until 00:00 UTC.
     const kept = stored && puzzlesOf(stored.ids);
     if (stored && kept) {
       set = kept;
-      // A bet left at the bonus step (a reload, or the tab closed) counts as "Just run it" (AC-13).
-      record = settleOpen(stored);
-      if (record !== stored) writeDay(store, record);
+      record = settleOwn ? settleOpen(stored) : stored;
+      if (record !== stored) {
+        countSettled(record.bets[record.bets.length - 1]);
+        writeDay(store, record, now());
+      }
     } else {
       set = todaysFive(bank, day);
       record = freshDay(day, set.map((p) => p.id));
-      writeDay(store, record);
+      writeDay(store, record, now());
     }
+  }
+
+  try {
+    bank = loadBank(opts.bank);
+    openDay(dayNumber(now()), true);
   } catch {
     showError();
     return { record: () => null, stop: () => undefined };
@@ -146,48 +221,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   /** The jars at the last turn the run showed, kept beside that program's result in this page. */
   let ranTo: { i: number; turn: number; pos: Position } | null = null;
 
-  const save = () => writeDay(store, record);
-  /** The crowd line of each program this page has asked about: its words once answered, or still counting. */
-  const crowdSaid = new Map<number, string | null>();
-
-  /**
-   * The crowd line under a result (AC-27 to AC-29). The first time this browser shows a program's result it adds
-   * the bet with `record_bet` (and marks the program counted first, so another tab showing the same result only
-   * reads the counts); every later view reads them with `puzzle_tally`. A call that fails, or gives no answer in
-   * CROWD_MS, says so and leaves the result, the chips and "Next program" as they are; a failed `record_bet`
-   * unmarks the program, so the next load counts it. One call per program and page.
-   */
-  function crowdLine(p: Puzzle, side: Side): HTMLElement {
-    const line = el('p', { class: 'crowd', role: 'status', 'data-puzzle': String(p.id) }, crowdSaid.get(p.id) ?? MSG.counting);
-    if (!crowdSaid.has(p.id)) void count(p.id, side);
-    return line;
-  }
-
-  async function count(id: number, side: Side) {
-    crowdSaid.set(id, null);
-    const counted = readCounted(store);
-    const first = !counted.has(id);
-    if (first) writeCounted(store, counted.add(id));
-    const ac = new AbortController();
-    const cancel = crowdTimer(() => ac.abort(), CROWD_MS);
-    let said: string;
-    try {
-      const t = await (first ? crowd.record(id, side, ac.signal) : crowd.tally(id, ac.signal));
-      if (ac.signal.aborted) throw new Error('too late');
-      said = crowdWords(t.stops, t.forever);
-    } catch {
-      if (first) {
-        const now = readCounted(store);
-        now.delete(id);
-        writeCounted(store, now);
-      }
-      said = MSG.crowdFailed;
-    }
-    cancel();
-    crowdSaid.set(id, said);
-    main.querySelector(`.crowd[data-puzzle="${id}"]`)?.replaceChildren(said);
-  }
-
+  const save = () => writeDay(store, record, now());
   /** The day card's countdown, while one shows. */
   let cancelCountdown: (() => void) | null = null;
 
@@ -473,12 +507,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     return line;
   }
 
-  /** "New programs are ready": today's set from the bank, as a fresh day (written: it is the newest day). */
+  /**
+   * "New programs are ready": today's set. If another tab has begun it, this tab joins that record as it stands
+   * (R2.1-1); else a fresh day, written.
+   */
   function newDay() {
-    const day = dayNumber(now());
-    set = todaysFive(bank, day);
-    record = freshDay(day, set.map((p) => p.id));
-    save();
+    openDay(dayNumber(now()), false);
     stopRun();
     stake = 10;
     reopened = null;
@@ -489,7 +523,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     firstTurnOf = null;
     checkOf = null;
     ranTo = null;
-    focusAfter = 'program';
+    focusAfter = record.at < SET_SIZE ? 'program' : 'day';
     draw();
   }
 
@@ -601,6 +635,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     // The fifth settled bet ends the set: the day card follows its result.
     justFinished = i === SET_SIZE - 1;
     record = { ...record, bets: [...record.bets.slice(0, -1), settled], at: justFinished ? SET_SIZE : i };
+    countSettled(settled);
     save();
     if (reducedMotion()) {
       phase = null;
@@ -648,6 +683,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     }
     record = settleOpen(record);
     justFinished = record.at === SET_SIZE;
+    countSettled(record.bets[i]);
     save();
     focusAfter = 'result';
     draw();
@@ -675,7 +711,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     }
     if (record.bets.length <= record.at) return;
     // A bet another tab left open is settled here as "Just run it" before the day moves on.
+    const before = record;
     record = settleOpen(record);
+    if (record !== before) countSettled(record.bets[record.bets.length - 1]);
     record = { ...record, at: Math.min(SET_SIZE, record.at + 1) };
     noticeOn = null;
     stake = 10;

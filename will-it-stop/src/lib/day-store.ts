@@ -35,6 +35,7 @@ export function browserStore(get: () => Storage = () => window.localStorage): KV
 }
 
 import { BONUSES, type Bonus } from '../core/bonus';
+import { dayNumber } from '../core/day';
 
 export type Side = 'stops' | 'forever';
 
@@ -125,12 +126,14 @@ export function storedDay(store: KV): number | null {
 }
 
 /**
- * Stores the record, unless the stored one is of a later day: a tab still on yesterday's set (AC-25 lets it finish
- * there) never writes over the record of a tab that has begun today's (R1a.2-2). Says whether it wrote.
+ * Stores the record, unless the stored one is of a later day that has really begun: a tab still on yesterday's set
+ * (AC-25 lets it finish there) never writes over the record of a tab that has begun today's (R1a.2-2). A stored
+ * record of a day still to come by the clock `now` (a device clock that was ahead and was corrected), or one that is
+ * not a readable record, is written over (R2.1-4). Says whether it wrote.
  */
-export function writeDay(store: KV, r: DayRecord): boolean {
+export function writeDay(store: KV, r: DayRecord, now: number = Date.now()): boolean {
   const day = storedDay(store);
-  if (day !== null && day > r.day) return false;
+  if (day !== null && day > r.day && day <= dayNumber(now) && readDay(store, day) !== null) return false;
   store.set(DAY_KEY, JSON.stringify(r));
   return true;
 }

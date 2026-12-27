@@ -249,9 +249,10 @@ describe('R1a.2-2 across 00:00 UTC, a tab on yesterday\'s set never writes over 
     expect(textIn(roots.b, '#program-heading')).toBe('Program 1 of 5');
     expect(textIn(roots.b, '.result h3')).toBe('You were right'); // puzzle 2 goes round in circles
     expect([...roots.b.querySelectorAll('button')].some((x) => x.textContent === 'It stops')).toBe(false);
-    // A's "New programs are ready" joins day 2 where B is.
+    // A's "New programs are ready" joins day 2 where B is, keeping B's bet (R2.1-1).
     pressIn(roots.a, 'New programs are ready');
-    expect(stored(store)).toMatchObject({ day: 2 });
+    expect(stored(store)).toEqual(today);
+    expect(textIn(roots.a, '.result h3')).toBe('You were right');
     appA.stop();
     appB2.stop();
   });

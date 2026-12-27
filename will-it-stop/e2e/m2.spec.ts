@@ -175,6 +175,36 @@ test.describe('AC-27 to AC-29 the crowd line', () => {
     }
   });
 
+  test('AC-28, two pages of one browser with reduced motion: the tab that follows a bet only reads (acceptance/m2.md)', async ({ context, crowd }) => {
+    const a = await context.newPage();
+    const b = await context.newPage();
+    for (const p of [a, b]) {
+      await p.emulateMedia({ reducedMotion: 'reduce' });
+      await p.clock.install({ time: new Date('2026-12-26T12:00:00Z') });
+      await p.goto('/');
+      await expect(p.locator('#program-heading')).toHaveText('Program 1 of 5');
+    }
+    for (const [k, id] of [1, 4, 7, 10, 13].entries()) {
+      await press(a, 'It stops');
+      await press(a, 'Just run it');
+      await expect(a.locator('.crowd')).not.toHaveText('Counting the other bets...');
+      if (k < 4) {
+        // B follows A's write and shows the same result, with its crowd line answered by puzzle_tally.
+        await expect(b.locator('#program-heading')).toHaveText(`Program ${k + 1} of 5`);
+        await expect(b.locator('.result h3')).toBeVisible();
+        await expect(b.locator('.crowd')).not.toHaveText('Counting the other bets...');
+        expect(crowd.calls.filter((c) => c.body.puzzle === id).map((c) => c.fn).sort()).toEqual(['puzzle_tally', 'record_bet']);
+        await press(a, 'Next program');
+      } else {
+        // The fifth: B follows to its day card, which shows no result and asks nothing.
+        await expect(b.locator('.day-card')).toBeVisible();
+        expect(crowd.calls.filter((c) => c.body.puzzle === id).map((c) => c.fn)).toEqual(['record_bet']);
+      }
+    }
+    expect(crowd.calls.filter((c) => c.fn === 'record_bet')).toHaveLength(5);
+    expect([...crowd.counts.values()].map((t) => t.stops + t.forever)).toEqual([1, 1, 1, 1, 1]);
+  });
+
   test('AC-29: a failing count says so; the result, the chips and "Next program" work as normal', async ({ page, crowd }) => {
     crowd.mode = 'fail';
     await openAt(page, '2026-12-26T12:00:00Z');
