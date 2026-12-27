@@ -48,8 +48,10 @@ export function fakeAccount() {
 
   const api: AccountApi = {
     load: () => call('load', (who) => [...row(who).patterns.keys()]),
-    save: (forms) =>
+    save: (forms, owner) =>
       call('save', (who) => {
+        // As 0001's insert policy: a row naming another person than the session's is refused.
+        if (owner !== undefined && owner !== who) throw new Error('42501 new row violates row-level security policy');
         const r = row(who);
         const fresh = [...new Set(forms)].filter((f) => !r.patterns.has(f));
         if (r.patterns.size + fresh.length > MAX_LIST) return 'full' as const;

@@ -53,6 +53,24 @@ describe('patterns: load, save, remove (AC-29)', () => {
     expect(rest.seen).toContain('POST /rest/v1/patterns');
   });
 
+  it("R5.1-4: rows that name their person: Ann's token saves rows naming Ann; rows naming Ann sent with Bob's token are refused, and nobody gets them", async () => {
+    // The nearest case: the owner is the session's person, and repeats are still ignored.
+    expect(await apiAs(ANN).save(['ABB', 'AAB'], ANN)).toBe('saved');
+    expect(await apiAs(ANN).save(['ABB'], ANN)).toBe('saved');
+    expect(await rows(ANN)).toEqual(['AAB', 'ABB']);
+    // The named case: the session has become Bob's, the rows still name Ann (the person the page asked).
+    const refused = await apiAs(BOB).save(['AABB', 'ABABB'], ANN).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(refused).toBeInstanceOf(AccountError);
+    expect((refused as AccountError).code).toBe('42501');
+    expect(await rows(BOB)).toEqual([]);
+    expect(await rows(ANN)).toEqual(['AAB', 'ABB']);
+    // Another form: no token at all (anon) with an owner is refused too.
+    await expect(apiAs(null).save(['A'], ANN)).rejects.toBeInstanceOf(AccountError);
+  });
+
   it("the 500th pattern saves, a 501st answers 'full' and saves nothing of its batch, and a repeat at 500 still answers 'saved'", async () => {
     const ann = apiAs(ANN);
     const forms = Array.from({ length: 500 }, (_, i) => `B${i.toString(2).padStart(12, '0').replace(/0/g, 'A').replace(/1/g, 'B')}`);

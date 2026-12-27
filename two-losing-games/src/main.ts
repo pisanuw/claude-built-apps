@@ -7,6 +7,7 @@ import './lib/hw-theme.js';
 import './styles.css';
 import { isSignInReturn, takeLast } from './lib/last-run';
 import { patternHash, parseRoute } from './core/route';
+import { strategyForm } from './core/strategy';
 import { mountApp } from './ui/app';
 
 const root = document.getElementById('app');
@@ -25,9 +26,23 @@ const last = takeLast(session());
 const env = import.meta.env;
 // The same test as src/lib/supabase.ts's supabaseEnv, without importing the client library into this chunk.
 const withSignIn = typeof env.VITE_SUPABASE_URL === 'string' && env.VITE_SUPABASE_URL !== '' && typeof env.VITE_SUPABASE_ANON_KEY === 'string' && env.VITE_SUPABASE_ANON_KEY !== '';
-const app = mountApp(root, { session, signIn: withSignIn });
+/** A session the sign-in library keeps (`sb-<project>-auth-token`): someone may be signed in, not yet known. */
+const sessionStored = (): boolean => {
+  try {
+    for (let i = 0; i < localStorage.length; i++) if (/^sb-.+-auth-token$/.test(localStorage.key(i) ?? '')) return true;
+  } catch {
+    /* a browser that keeps nothing keeps no session either */
+  }
+  return false;
+};
+// Until sign-in answers, a load that may be someone's (a stored session, or a sign-in coming back) shows nothing of
+// this browser's signed-out patterns (R5.1-5).
+const app = mountApp(root, { session, signIn: withSignIn, mayBeSignedIn: withSignIn && (comingBack || sessionStored()) });
 if (comingBack && last && parseRoute(window.location.hash).kind === 'home') {
-  history.replaceState(history.state, '', `${window.location.pathname}${window.location.search}${patternHash(last.pattern, last.seed)}`);
+  // The run is shown again (AC-32) but not added by itself: its entry is marked as having run it (D-31), so whoever
+  // signs in is asked about it with the rest of this browser's patterns, and it joins only on "Add them" (AC-55, D-69).
+  const state = history.state && typeof history.state === 'object' ? (history.state as Record<string, unknown>) : {};
+  history.replaceState({ ...state, ran: strategyForm(last.pattern) }, '', `${window.location.pathname}${window.location.search}${patternHash(last.pattern, last.seed)}`);
 }
 void app.route(window.location.hash);
 window.addEventListener('hashchange', () => void app.route(window.location.hash));

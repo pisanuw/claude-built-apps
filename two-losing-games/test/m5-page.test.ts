@@ -546,7 +546,7 @@ describe('R4.F1-2 a reload before sign-in answers keeps a fresh link\'s pattern'
 
   it('the named case: #/p/AAB opened, reloaded before the answer: signed out it reaches the device; signed in, the account', async () => {
     await open('#/p/AAB');
-    expect((history.state as { held?: boolean }).held).toBe(true);
+    expect(typeof (history.state as { held?: unknown }).held).toBe('string');
     // The reload: the same entry, its state kept.
     await open('#/p/AAB', history.state);
     app.connect(acc.link);

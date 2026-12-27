@@ -28,8 +28,12 @@ export interface AdminRow {
 export interface AccountApi {
   /** The person's saved patterns, oldest first. */
   load(): Promise<string[]>;
-  /** Saves strategy forms; a repeat changes nothing. `full` when the 500 trigger refused them (none is saved then). */
-  save(forms: readonly string[]): Promise<'saved' | 'full'>;
+  /**
+   * Saves strategy forms; a repeat changes nothing. `full` when the 500 trigger refused them (none is saved then).
+   * With `owner`, each row names that person, so a session that has meanwhile become another person's is refused by
+   * the row level security of `0001` (`with check (user_id = auth.uid())`) instead of saving to them (R5.1-4).
+   */
+  save(forms: readonly string[], owner?: string): Promise<'saved' | 'full'>;
   /** Deletes one saved pattern; one already gone counts as deleted. */
   remove(form: string): Promise<void>;
   /** Records this visit (first seen once, last seen at most once an hour). */
@@ -101,10 +105,10 @@ export function supabaseAccountApi(client: DataClient): AccountApi {
       );
       return rows.map((r) => r.pattern).filter((p): p is string => typeof p === 'string');
     },
-    async save(forms) {
+    async save(forms, owner) {
       if (forms.length === 0) return 'saved';
       const { error } = await client.from('patterns').upsert(
-        forms.map((pattern) => ({ pattern })),
+        forms.map((pattern) => (owner ? { pattern, user_id: owner } : { pattern })),
         { onConflict: 'user_id,pattern', ignoreDuplicates: true },
       );
       if (isPatternLimit(error)) return 'full';

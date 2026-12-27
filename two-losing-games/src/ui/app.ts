@@ -88,6 +88,11 @@ export interface AppOptions {
   session?: () => Storage | null;
   /** A build with sign-in: runs wait to be added until it has said who is there (D-59). main.ts sets it. */
   signIn?: boolean;
+  /**
+   * With `signIn`: a session is stored, or a sign-in is coming back, so the visitor may be someone. Until sign-in
+   * answers, this browser's signed-out list is not drawn, counted or revealed (R5.1-5).
+   */
+  mayBeSignedIn?: boolean;
 }
 
 export const SINGLES_SENTENCE = "One player's luck is wider than the effect. The average shows the drift.";
@@ -115,10 +120,14 @@ export interface App {
 
 const defaultYield = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/** This page load's id, for the `held` mark of a history entry (R5.1-7). */
+const pageId = () => Math.random().toString(36).slice(2, 10);
+
 export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   const yieldToPaint = options.yieldToPaint ?? defaultYield;
   const sim = options.simulate ?? ((p: string, s: number) => simulate(p, s));
   const store = deviceListStore(options.storage ?? (() => window.localStorage));
+  const PAGE_ID = pageId();
   /** Sign-in, when the build has it; main.ts connects it once its module has loaded (App.connect). */
   let account: AccountLink | null = null;
   const session = () => {
@@ -236,7 +245,21 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   let about = createAbout();
   const dataScreen = createDataScreen({
     person: () => person,
-    api: () => account?.api ?? null,
+    // "Delete my data in this app" waits for a yes on its way to answer, so the deletion comes after it and nothing
+    // comes back afterwards; if the person changed meanwhile, nothing is deleted (R5.1-1).
+    api: () => {
+      if (!account) return null;
+      const api = account.api;
+      return {
+        ...api,
+        deleteMyData: async () => {
+          const who = person?.id;
+          await addingDone;
+          if (person?.id !== who) throw new Error('the person changed');
+          return api.deleteMyData();
+        },
+      };
+    },
     deviceCount: () => store.load().length,
     clearDevice: () => {
       store.save([]);
@@ -267,7 +290,11 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   let ranMixed = false;
   let reveal: Reveal | null = null;
   let token = 0;
-  let list = store.load();
+  /** True until sign-in answers on a load that may be someone's (R5.1-5): the device's list stays out of sight. */
+  let deviceHidden = options.signIn === true && options.mayBeSignedIn === true;
+  let list = deviceHidden ? [] : store.load();
+  /** The people (by id, '' for nobody) for whom this page sent `why_shown`: once each (R5.1-5). */
+  const whySent = new Set<string>();
   // ---- The person (milestone 4) ----
   /** The signed-in person, or null; `known` once the sign-in library has said who it is. */
   let person: Person | null = null;
@@ -377,7 +404,11 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
           },
         });
         goals.root.after(reveal.root);
-        track({ name: 'why_shown' });
+        const who = person?.id ?? '';
+        if (!whySent.has(who)) {
+          whySent.add(who);
+          track({ name: 'why_shown' });
+        }
       }
       // The highest drift as the page shows it, to the tenth; of equal ones the first, so the one shown last: a rotation
       // of the same strategy (ABABB, BABAB) never takes over because of the order runs were kept in (R3.2-1).
@@ -448,7 +479,9 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
         refreshList(true);
       }
     }
-    shownAdd = { r, form, skipped: added.outcome === 'skipped' };
+    // A run from its address that was not added is judged again when the list it belongs to arrives (R4.1-1), even
+    // when the list on screen held it then (the device's, before the account's).
+    shownAdd = { r, form, skipped: added.outcome === 'skipped' || ranHere };
     showResult(r, {
       same: added.form !== pattern ? added.form : null,
       // An entry whose run the full list refused, reopened, still gets the full-list message, not "Press Run" (R2.3-1).
@@ -462,7 +495,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     // so the pattern is not lost (R4.F1-2); the mark goes once sign-in has answered.
     const { held: _held, ...rest } = historyState();
     void _held;
-    history.replaceState({ ...rest, ran: form, ...(unknown && !ranHere ? { held: true } : {}) }, '', patternHash(pattern, seed));
+    history.replaceState({ ...rest, ran: form, ...(unknown && !ranHere ? { held: PAGE_ID } : {}) }, '', patternHash(pattern, seed));
     // A block taller than the screen (the numbers open, a long pattern) is lined up by its top, so the verdict stays in
     // view; otherwise `nearest`, which moves nothing when the block already fits (R1.1-2, D-7).
     const tall = outcome.getBoundingClientRect().height > window.innerHeight;
@@ -486,7 +519,14 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
 
   const historyState = (): Record<string, unknown> => (history.state && typeof history.state === 'object' ? (history.state as Record<string, unknown>) : {});
   /** The strategy this history entry ran, unless that run was only held for sign-in's answer (R4.F1-2). */
-  const ranInThisEntry = (): unknown => (historyState().held === true ? undefined : historyState().ran);
+  const ranInThisEntry = (): unknown => {
+    const { held, ran } = historyState();
+    // A held mark of this page counts as a fresh link only while sign-in has not answered; once it has, the run was
+    // added (or found), and Back must not put a removed pattern back (R5.1-7). A mark of another page load (a reload,
+    // a restored tab) is a fresh link (R4.F1-2).
+    if (held !== undefined && (held !== PAGE_ID || signInPending())) return undefined;
+    return ran;
+  };
 
   const refreshList = (announce: boolean) => {
     tried.render(list);
@@ -512,7 +552,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   const saveToAccount = (form: string, r: Result) => {
     const api = account!.api;
     const mine = generation;
-    api.save([form]).then(
+    // The row names the person it is saved for (R5.1-4).
+    api.save([form], person?.id).then(
       (answer) => {
         if (mine !== generation) return;
         // A "not saved" line for this pattern, under the result or in the list's note, has had its answer (R4.1-6).
@@ -676,6 +717,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     const early = known ? [] : beforeSignIn;
     beforeSignIn = [];
     known = true;
+    deviceHidden = false;
     generation++;
     person = p ? { id: p.id, email: p.email } : null;
     forgetLast(session());
@@ -691,7 +733,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     tried.question(null);
     if (had) resetVisit();
     // Sign-in has answered: the run this entry holds is no longer only held (R4.F1-2).
-    if (historyState().held === true) {
+    if (historyState().held !== undefined) {
       const { held: _held, ...rest } = historyState();
       void _held;
       history.replaceState(rest, '', window.location.href);
@@ -703,8 +745,11 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
         account!.api.touchVisit().catch(() => undefined);
       }
       loadAccount();
-      // Runs made before sign-in answered wait for the account's list like runs made while it loads (D-56).
-      for (const w of early) if (!waiting.some((x) => x.form === w.form)) waiting.push(w);
+      // Runs made before sign-in answered wait for the account's list like runs made while it loads (D-56), except a
+      // pattern this browser's signed-out list holds: that one may be another person's, so it is counted in the
+      // question and joins only on "Add them" (AC-55, Manager's K3, D-69).
+      const device = store.load();
+      for (const w of early) if (!device.includes(w.form) && !waiting.some((x) => x.form === w.form)) waiting.push(w);
     } else {
       tried.loading(null);
       list = store.load();
@@ -789,7 +834,11 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
    */
   const leaving = new Set<string>();
   /** The browser's signed-out patterns that the account does not have, and that no yes is taking. */
-  const browserOnly = () => store.load().filter((f) => !list.includes(f) && !leaving.has(f));
+  const takenElsewhere = (f: string) => {
+    const at = leavingElsewhere.get(f);
+    return at !== undefined && Date.now() - at < 60_000;
+  };
+  const browserOnly = () => store.load().filter((f) => !list.includes(f) && !leaving.has(f) && !takenElsewhere(f));
 
   /** Puts the question, or takes it away, for the person and list now (AC-55): N counts the ones the account lacks. */
   function ask() {
@@ -822,21 +871,31 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     const api = account!.api;
     const mine = generation;
     tried.note('browser');
-    const reading = store.load().filter((f) => !leaving.has(f));
+    const reading = store.load().filter((f) => !leaving.has(f) && !takenElsewhere(f));
     const extra = byDrift(reading.filter((f) => !list.includes(f)));
     const take = extra.slice(0, Math.max(0, MAX_LIST - list.length));
     for (const f of reading) leaving.add(f);
+    // Other tabs of this browser leave them out of their question too, until this answers (R5.1-3).
+    tabs?.postMessage({ leaving: reading });
     addingFromBrowser = true;
     const settled = () => {
       for (const f of reading) leaving.delete(f);
+      tabs?.postMessage({ settled: reading });
       if (mine === generation) addingFromBrowser = false;
     };
-    (take.length > 0 ? api.save(take) : Promise.resolve('saved' as const)).then(
+    const again = () => {
+      const b = el('button', { type: 'button', class: 'secondary try-again' }, 'Try again');
+      b.addEventListener('click', () => sendFromBrowser());
+      return b;
+    };
+    const owner = person!.id;
+    const sent = (take.length > 0 ? api.save(take, owner) : Promise.resolve('saved' as const)).then(
       (answer) => {
         settled();
         if (answer === 'full') {
-          // Another device filled the account meanwhile: nothing was added, and the patterns stay in this browser.
-          if (mine === generation) tried.note('browser', `${FULL_MESSAGE} ${NOT_ADDED}`);
+          // Another device filled the account meanwhile: nothing was added, and the patterns stay in this browser,
+          // with "Try again" on the same yes once there is room (R5.1-2).
+          if (mine === generation) tried.note('browser', `${FULL_MESSAGE} ${NOT_ADDED} `, again());
           ask();
           return;
         }
@@ -870,12 +929,29 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
           return;
         }
         // AC-57: they stay in this browser, with "Try again", which adds them on the same yes.
-        const again = el('button', { type: 'button', class: 'secondary try-again' }, 'Try again');
-        again.addEventListener('click', () => sendFromBrowser());
-        tried.note('browser', `${NOT_ADDED} `, again);
+        tried.note('browser', `${NOT_ADDED} `, again());
       },
     );
+    addingDone = sent;
   };
+  /** The last yes's save and its answer, which "Delete my data in this app" waits for (R5.1-1). */
+  let addingDone: Promise<unknown> = Promise.resolve();
+  /**
+   * The other tabs of this browser (R5.1-3): a yes on its way here takes its patterns out of their question too, and
+   * gives them back when it answers. Nothing is stored; a tab opened meanwhile does not hear it.
+   */
+  const tabs: BroadcastChannel | null = typeof BroadcastChannel === 'function' ? new BroadcastChannel('two-losing-games') : null;
+  /** Forms another tab's yes is taking, with when each was heard; forgotten after a minute if no answer is heard. */
+  const leavingElsewhere = new Map<string, number>();
+  if (tabs) {
+    tabs.onmessage = (e: MessageEvent) => {
+      const data = e.data as { leaving?: unknown; settled?: unknown } | null;
+      const forms = (v: unknown) => (Array.isArray(v) ? v.filter((f): f is string => typeof f === 'string') : []);
+      for (const f of forms(data?.leaving)) leavingElsewhere.set(f, Date.now());
+      for (const f of forms(data?.settled)) leavingElsewhere.delete(f);
+      ask();
+    };
+  }
 
   const route = async (hash: string) => {
     const r = parseRoute(hash);
@@ -968,17 +1044,19 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     void run(check.pattern);
   });
 
+  if (deviceHidden) tried.loading(LOADING_PATTERNS);
   refreshList(false);
   update();
   // Another tab changed the stored list: show it here too, without announcing (R2.1-2).
   window.addEventListener('storage', (e) => {
     if (e.key !== null && e.key !== LIST_KEY) return;
     // Signed in, the list is the account's: the device's signed-out list is not shown, but the question follows it
-    // (another tab's yes took them, for one).
+    // (another tab's yes took them, for one). Before sign-in answers on a load that may be someone's, nothing.
     if (person) {
       ask();
       return;
     }
+    if (deviceHidden) return;
     const before = list;
     if (!syncFromStore()) return;
     // Another tab removed the strategy this tab's address names: the address loses it too, as in removePattern.
