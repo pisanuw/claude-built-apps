@@ -42,6 +42,12 @@ describe('the platform layout rules on the built page', () => {
     expect(html).toMatch(/<link rel="stylesheet"[^>]*assets\/index-[^>]+\.css">/);
   });
 
+  it('the meta description promises a new five each day, as milestone 2 makes true (R1a.2-4)', () => {
+    const html = read(path.join(dist, 'index.html'));
+    const description = html.match(/<meta name="description" content="([^"]*)"/)![1];
+    expect(description).toContain('Five new programs to call each day, the same for everyone.');
+  });
+
   it('body is never a row flexbox', () => {
     const html = read(path.join(dist, 'index.html'));
     const css = [html.match(/<style>([\s\S]*?)<\/style>/)![1], ...walk(dist).filter((f) => f.endsWith('.css')).map(read)].join('\n');
@@ -56,8 +62,9 @@ describe('the platform layout rules on the built page', () => {
       .map(read)
       .join('\n');
     expect(js).not.toMatch(/auth\.hintwise\.org|supabase|signInWith|anthropic|XMLHttpRequest|WebSocket/i);
-    // No address but the SVG namespace (Vite's module preload helper holds the only fetch, for its own chunks).
-    expect([...js.matchAll(/https?:\/\/[^\s"'`)]+/g)].map((m) => m[0])).toEqual(['http://www.w3.org/2000/svg']);
+    // No address but the SVG namespace and the app's own, in the share text (AC-26). Built without Supabase env, the
+    // crowd counts' address (AC-27) is not in the page at all.
+    expect(new Set([...js.matchAll(/https?:\/\/[^\s"'`)]+/g)].map((m) => m[0]))).toEqual(new Set(['http://www.w3.org/2000/svg', 'https://will-it-stop.hintwise.org']));
     expect(fs.existsSync('src/lib/llm.ts')).toBe(false);
     expect(read('package.json')).not.toMatch(/anthropic/);
   });

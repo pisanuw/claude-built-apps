@@ -284,3 +284,81 @@ describe('R1a.2-2 across 00:00 UTC, a tab on yesterday\'s set never writes over 
     expect(storedDay(store)).toBeNull();
   });
 });
+
+describe('AC-26 "Share my score"', () => {
+  const SCORE = 'Will It Stop? #1\n\u25A0\u25A1\u25A0\u25A1\u25A0 110 chips\nhttps://will-it-stop.hintwise.org';
+  /** Day 1 played "It stops" five times: puzzles 1, 7 and 13 stop (right), 4 and 10 never do (wrong). */
+  function finished(nav: AppOptions['nav']) {
+    const c = clockAt('2026-12-26T12:00:00Z');
+    start(c, { nav });
+    play(5);
+    expect(text('.day-chips')).toBe('Chips: 110');
+  }
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('the clipboard gets exactly three lines, and the page says "Copied"', async () => {
+    const copied: string[] = [];
+    finished({ clipboard: { writeText: async (t) => void copied.push(t) } });
+    press('Share my score');
+    await flush();
+    expect(copied).toEqual([SCORE]);
+    expect(SCORE.split('\n')).toHaveLength(3);
+    expect(text('.share-status')).toBe('Copied');
+  });
+
+  it('no side or verdict is in it', () => {
+    expect(SCORE.toLowerCase()).not.toMatch(/stops|never|circle|repeat|right|wrong|forever/);
+  });
+
+  it('the share sheet where the browser has one; no clipboard and no "Copied" then', async () => {
+    const shared: string[] = [];
+    const copied: string[] = [];
+    finished({ share: async (d) => void shared.push(d.text), canShare: () => true, clipboard: { writeText: async (t) => void copied.push(t) } });
+    press('Share my score');
+    await flush();
+    expect(shared).toEqual([SCORE]);
+    expect(copied).toEqual([]);
+    expect(text('.share-status')).toBe('');
+  });
+
+  it('a sheet the player closes ends it; a sheet that fails, or one that cannot take text, falls back to the clipboard', async () => {
+    const copied: string[] = [];
+    const clipboard = { writeText: async (t: string) => void copied.push(t) };
+    finished({ share: async () => Promise.reject(Object.assign(new Error('closed'), { name: 'AbortError' })), clipboard });
+    press('Share my score');
+    await flush();
+    expect(copied).toEqual([]);
+    expect(text('.share-status')).toBe('');
+    finished({ share: async () => Promise.reject(new Error('not allowed')), clipboard });
+    press('Share my score');
+    await flush();
+    expect(copied).toEqual([SCORE]);
+    expect(text('.share-status')).toBe('Copied');
+    finished({ share: async () => undefined, canShare: () => false, clipboard });
+    press('Share my score');
+    await flush();
+    expect(copied).toEqual([SCORE, SCORE]);
+  });
+
+  it('a clipboard that fails, or none, shows the three lines to copy by hand; pressing again clears the old ones', async () => {
+    finished({ clipboard: { writeText: async () => Promise.reject(new Error('denied')) } });
+    press('Share my score');
+    await flush();
+    expect(text('.share-status')).toBe('The score could not be copied. Here it is to copy yourself:');
+    expect($('.share-text')!.textContent).toBe(SCORE);
+    press('Share my score');
+    await flush();
+    expect(document.querySelectorAll('.share-text')).toHaveLength(1);
+    finished({});
+    press('Share my score');
+    await flush();
+    expect($('.share-text')!.textContent).toBe(SCORE);
+  });
+
+  it('by default it uses the browser\'s navigator (jsdom has neither sheet nor clipboard)', async () => {
+    finished(undefined);
+    press('Share my score');
+    await flush();
+    expect(text('.share-status')).toBe('The score could not be copied. Here it is to copy yourself:');
+  });
+});

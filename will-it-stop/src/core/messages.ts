@@ -22,6 +22,9 @@ export const MSG = {
   menuToday: 'Today',
   backToDay: 'Back to the day card',
   newReady: 'New programs are ready',
+  share: 'Share my score',
+  copied: 'Copied',
+  copyFailed: 'The score could not be copied. Here it is to copy yourself:',
   otherTab: 'This program was already bet in another tab of this page.',
   firstTurn: 'Show the first turn',
   bonusQuestion: 'Bonus guess, for 10 more chips if you are right:',
@@ -110,6 +113,16 @@ export const chipsWords = (delta: number, bonus = 0): string =>
 
 /** "3 of 5 right". */
 export const rightWords = (right: number, of: number): string => `${right} of ${of} right`;
+
+/** The app's address, as the share text gives it (SPEC section 1). */
+export const APP_URL = 'https://will-it-stop.hintwise.org';
+
+/**
+ * "Share my score" (AC-26): exactly three lines, the set, the five marks (U+25A0 right, U+25A1 wrong) with the
+ * chips, and the address. No side and no verdict, so it gives nothing away to a friend who has not played.
+ */
+export const shareText = (day: number, right: readonly boolean[], chips: number): string =>
+  `Will It Stop? #${day}\n${right.map((r) => (r ? '\u25A0' : '\u25A1')).join('')} ${chips} chips\n${APP_URL}`;
 
 /** The day card's set number (AC-25, AC-26): "Set #2". */
 export const setWords = (n: number): string => `Set #${n}`;

@@ -11,7 +11,7 @@ import { loadBank, type Puzzle } from '../core/bank';
 import { BONUS_WORDS, bonusesFor, rightBonus, type Bonus } from '../core/bonus';
 import { allowedStakes, BONUS_CHIPS, chipsDelta, replay, STAKES } from '../core/chips';
 import { dayEnd, dayNumber, todaysFive } from '../core/day';
-import { MSG, bonusResultWords, chipsWords, countdownWords, cutShortWords, setWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
+import { MSG, bonusResultWords, shareText, chipsWords, countdownWords, cutShortWords, setWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
 import { numberWords } from '../core/numbers';
 import { JARS } from '../core/program';
 import { holdsBig, startOf, step, type Position } from '../core/interpret';
@@ -34,6 +34,15 @@ export interface AppOptions {
   reducedMotion?: () => boolean;
   /** The day card's countdown timer (setTimeout by default). */
   clock?: Schedule;
+  /** The share sheet and the clipboard ("Share my score"; `navigator` by default). */
+  nav?: ShareNav;
+}
+
+/** The parts of `navigator` that "Share my score" uses (AC-26). */
+export interface ShareNav {
+  share?: (data: { text: string }) => Promise<void>;
+  canShare?: (data: { text: string }) => boolean;
+  clipboard?: { writeText(text: string): Promise<void> };
 }
 
 export interface App {
@@ -53,6 +62,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const now = opts.now ?? Date.now;
   const schedule = opts.schedule ?? defaultSchedule;
   const clock = opts.clock ?? defaultSchedule;
+  const nav: ShareNav = opts.nav ?? (typeof navigator === 'undefined' ? {} : (navigator as ShareNav));
   const reducedMotion =
     opts.reducedMotion ?? (() => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -336,6 +346,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       el('p', { class: 'day-number' }, setWords(record.day)),
       el('p', { class: 'day-right' }, rightWords(right, SET_SIZE)),
       el('p', { class: 'marks', role: 'img', 'aria-label': record.bets.map((b) => (b.correct ? 'right' : 'wrong')).join(', ') }, marks),
+      shareBlock(r.after),
       el(
         'ol',
         { class: 'day-lines' },
@@ -353,6 +364,38 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       ),
       newPrograms(),
     );
+  }
+
+  /**
+   * "Share my score" (AC-26): the share sheet where the browser has one, else the clipboard, with "Copied". A sheet
+   * closed by the player is the end of it; a sheet that fails falls back to the clipboard; a clipboard that fails
+   * shows the three lines to copy by hand.
+   */
+  function shareBlock(chips: number): HTMLElement {
+    const text = shareText(record.day, record.bets.map((b) => b.correct), chips);
+    const status = el('p', { class: 'share-status', role: 'status' });
+    const box = el('div', { class: 'share' }, el('button', { type: 'button', class: 'share-button', onclick: () => void share() }, MSG.share), status);
+    async function share() {
+      status.textContent = '';
+      box.querySelector('.share-text')?.remove();
+      if (nav.share && (!nav.canShare || nav.canShare({ text }))) {
+        try {
+          await nav.share({ text });
+          return;
+        } catch (e) {
+          if ((e as { name?: string })?.name === 'AbortError') return;
+        }
+      }
+      try {
+        if (!nav.clipboard) throw new Error('no clipboard');
+        await nav.clipboard.writeText(text);
+        status.textContent = MSG.copied;
+      } catch {
+        status.textContent = MSG.copyFailed;
+        box.append(el('pre', { class: 'share-text' }, text));
+      }
+    }
+    return box;
   }
 
   /**

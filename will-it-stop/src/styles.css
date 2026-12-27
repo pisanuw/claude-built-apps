@@ -343,6 +343,34 @@ main button.reopen {
   margin-top: 0.75rem;
 }
 
+/* Milestone 2: share, the countdown and the new set (AC-25, AC-26). */
+.share {
+  margin: 0.5rem 0;
+}
+
+.share-status:empty {
+  display: none;
+}
+
+.share-text {
+  margin: 0.25rem 0 0;
+  padding: 0.5rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.countdown {
+  color: var(--muted);
+}
+
+main button.new-day {
+  margin-top: 0.5rem;
+}
+
 .error {
   color: var(--wrong);
   font-weight: 600;
