@@ -444,13 +444,13 @@ describe('R2.1-3 and the phone\'s first screen', () => {
     goQuiet(`#/${linkHash(organPipe(20)).slice(2)}`);
     const note = () => main().querySelector<HTMLElement>('#note')!;
     expect(note().hidden).toBe(false);
-    Object.defineProperty(note(), 'offsetHeight', { configurable: true, value: 48 });
+    note().getBoundingClientRect = () => ({ height: 48.03 }) as DOMRect;
     swapPlaces(1, 2);
     expect(note().textContent).toBe('');
     expect(note().hidden).toBe(false);
-    expect(note().style.minHeight).toBe('48px');
+    expect(note().style.minHeight).toBe('48.03px');
     swapPlaces(1, 2);
-    expect(note().style.minHeight).toBe('48px');
+    expect(note().style.minHeight).toBe('48.03px');
     goQuiet('#/about');
     goQuiet('#/');
     expect(note().hidden).toBe(true);
@@ -473,5 +473,19 @@ describe('R2.1-3 and the phone\'s first screen', () => {
     button('Reversed').click();
     expect(values()).toEqual(reversedCards());
     expect(sortedCards()).toHaveLength(20);
+  });
+});
+
+describe('the size slider is said once a move (acceptance/m4.md, observation 2)', () => {
+  it('the visible "N cards" is not a live region and does not describe the slider, whose value text says it', () => {
+    start();
+    goQuiet('#/scale');
+    const slider = main().querySelector<HTMLInputElement>('input[type="range"]')!;
+    const out = main().querySelector('#size-value')!;
+    expect(out.getAttribute('aria-live')).toBe('off');
+    expect(slider.hasAttribute('aria-describedby')).toBe(false);
+    slider.value = '1';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    expect([slider.getAttribute('aria-valuetext'), out.textContent]).toEqual(['50 cards', '50 cards']);
   });
 });

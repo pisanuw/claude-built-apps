@@ -179,7 +179,7 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     } else if (noteLine.textContent) {
       // The line goes at the first change: its room stays until the next screen is drawn, so the cards below do not
       // move under the finger or pointer that made the change (R2.1-3).
-      noteLine.style.minHeight = `${noteLine.offsetHeight}px`;
+      noteLine.style.minHeight = `${noteLine.getBoundingClientRect().height}px`;
       noteLine.textContent = '';
     } else noteLine.hidden = !noteLine.style.minHeight;
     targets.replaceChildren(...linkWithin(targetsText(s.best.count), TARGETS_LINK, '#/adversary'));

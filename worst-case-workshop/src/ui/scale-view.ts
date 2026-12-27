@@ -36,9 +36,10 @@ export function mountScale(main: HTMLElement): void {
     max: String(SIZES.length - 1),
     step: '1',
     value: '0',
-    'aria-describedby': 'size-value',
   });
-  const value = el('output', { id: 'size-value', for: 'size' });
+  // The slider's value text already says "N cards" at each move; the visible copy is not a second live region
+  // (an `output` is one by default), so a move is said once (acceptance/m4.md, observation 2).
+  const value = el('output', { id: 'size-value', for: 'size', 'aria-live': 'off' });
   const body = el('tbody');
   const table = el('table', { class: 'size-table', id: 'size-table' }, el('caption', { class: 'visually-hidden' }, SCALE.tableName), tableHead(), body);
   const ratio = el('p', { class: 'ratio', id: 'ratio' });
