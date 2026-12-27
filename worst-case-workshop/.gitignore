@@ -1,3 +1,4 @@
 dist-e2e/
+dist-e2e-live/
 test-results/
 playwright-report/
