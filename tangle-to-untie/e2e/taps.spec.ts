@@ -93,3 +93,80 @@ for (const [name, width, height, how] of [
     });
   });
 }
+
+/**
+ * M1-D2 (acceptance/m1.md, Re-check): at 1 crossing the grid unit is 160 px (375) or 228 px (1280). Right after the
+ * move that leaves it, a tap on the drawn strand at a bend's middle opens the picker, and a tap inside a loop's tint
+ * 30 px from the curve (between 12 px and a quarter unit, the band that took nothing) takes the loop's move.
+ */
+const SIXTEEN = WAY.split('-').slice(0, 16).join('-');
+
+/** A page point for a board point. */
+async function toPage(page: Page, x: number, y: number): Promise<[number, number]> {
+  return page.locator('svg.board-svg').evaluate(
+    (svg, [bx, by]) => {
+      const r = svg.getBoundingClientRect();
+      const s = (svg as SVGSVGElement).viewBox.baseVal.width;
+      return [r.left + (bx * r.width) / s, r.top + (by * r.height) / s] as [number, number];
+    },
+    [x, y],
+  );
+}
+
+for (const [name, width, height, how] of [
+  ['mouse at 375 x 667', 375, 667, 'mouse'],
+  ['mouse at 1280 x 720', 1280, 720, 'mouse'],
+  ['touch at 375 x 667', 375, 667, 'touch'],
+  ['touch at 1280 x 720', 1280, 720, 'touch'],
+] as const) {
+  test.describe(`M1-D2, ${name}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: how === 'touch' });
+    const tap = how === 'touch' ? touch : mouse;
+
+    test('at 1 crossing, right after a move: a tap at a bend opens the picker; a tap 30 px inside a loop takes it', async ({ page }) => {
+      await page.goto(`/#r=1:${SIXTEEN}`);
+      for (let k = 0; k < 16; k++) await page.getByRole('button', { name: 'Next' }).click();
+      await page.getByRole('button', { name: 'Play from here' }).click();
+      await expect(page.locator('.count')).toHaveText('3');
+      // the 17th move by a real tap on its region
+      await tapOnBoard(page, tap, '.tint[data-token="p5"]', 'spot');
+      await expect(page.locator('.count')).toHaveText('1');
+      await expect(page.locator('.move').first()).toBeFocused();
+
+      // a bend's middle: the drawn quadratic "L s Q p e" at t = 1/2
+      const bend = await page.locator('path.strand').evaluate((el) => {
+        const t = (el.getAttribute('d') as string).trim().split(/\s+/);
+        const i = t.indexOf('Q');
+        const [sx, sy, px, py, ex, ey] = [t[i - 2], t[i - 1], t[i + 1], t[i + 2], t[i + 3], t[i + 4]].map(Number);
+        return [0.25 * sx + 0.5 * px + 0.25 * ex, 0.25 * sy + 0.5 * py + 0.25 * ey];
+      });
+      await page.locator('svg.board-svg').scrollIntoViewIfNeeded();
+      const [bx, by] = await toPage(page, bend[0], bend[1]);
+      await tap(page, bx, by);
+      await expect(page.locator('.sheet')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.sheet')).toBeHidden();
+      await page.locator('.move').first().focus();
+
+      // 30 px from the curve inside the first loop, on the way from its number to the nearest point of the curve
+      const inBand = await page.locator('.tint').first().evaluate((tint) => {
+        const strand = document.querySelector('path.strand') as SVGPathElement;
+        const [sx, sy] = (tint.getAttribute('data-spot') as string).split(',').map(Number);
+        const total = strand.getTotalLength();
+        let best = { x: 0, y: 0, d: Infinity };
+        for (let l = 0; l <= total; l += 0.5) {
+          const q = strand.getPointAtLength(l);
+          const d = Math.hypot(q.x - sx, q.y - sy);
+          if (d < best.d) best = { x: q.x, y: q.y, d };
+        }
+        const f = 30 / best.d;
+        return { x: best.x + (sx - best.x) * f, y: best.y + (sy - best.y) * f, token: tint.getAttribute('data-token'), spot: best.d };
+      });
+      expect(inBand.spot).toBeGreaterThan(40);
+      const [ix, iy] = await toPage(page, inBand.x, inBand.y);
+      await tap(page, ix, iy);
+      await expect(page.locator('.count')).toHaveText('0');
+      await expect(page.locator('.win')).toBeVisible();
+    });
+  });
+}

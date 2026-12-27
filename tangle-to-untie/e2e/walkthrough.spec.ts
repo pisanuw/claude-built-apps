@@ -6,8 +6,11 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const WAY = 'tr.2-sq-sk-pk-sk-so-u13-tm.1-sm-si-pi-sd-pd-s9-p9-ud-p5-u0';
-/** AC-10's T, in ms: the slowest measure plus half, not above 300 (build/DECISIONS.md, D-14). */
-// D-14 (DEVIATION): T stays 42 ms; CI's first run measured a slowest of 7.2 ms (formula: about 11 ms).
+/**
+ * AC-10's T, in ms. DEVIATION D-21 (accepted by Reviewer and Manager): 42 ms, the slowest of a 4x-throttled run plus
+ * half, not the spec's "slowest on CI plus half" (CI's slowest: 7.2 ms on 8eb60bf, 4.4 and 4.6 ms on 3b1b02c). D-14
+ * describes the measure.
+ */
 export const T = 42;
 
 function watchErrors(page: Page): string[] {

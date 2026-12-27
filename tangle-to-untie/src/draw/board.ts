@@ -312,19 +312,100 @@ export function nearest(all: readonly Strand[], p: Point): { dart: number; segme
   return best;
 }
 
-/** What a tap at p takes (AC-13): a tinted region's move, more than a quarter unit from the curve; else a strand
- * within 12 px of the curve; else nothing. */
-export function tapAt(drawn: Drawn, b: Board, lit: readonly LitRegion[], p: Point): Tap {
-  const near = nearest(strands(drawn, b), p);
-  if (!near) return { kind: 'none' };
-  if (near.distance > b.unit / 4) {
-    for (const r of lit) {
-      const polygon = regionCorners(drawn, r.region).map((v) => b.at[v]);
-      if (inside(p, polygon)) return { kind: 'region', lit: r };
-    }
+/** How many straight pieces a rounded bend is cut into for taps: about one per 1.5 px of its length, 16 to 96. */
+export function bendPieces(unit: number): number {
+  return Math.min(96, Math.max(16, Math.ceil((0.4 * unit * Math.PI) / 2 / 1.5)));
+}
+
+/** A strand takes taps within 12 px of the drawn curve (AC-13); 0.05 px more absorbs the straight pieces' error. */
+export const REACH = 12;
+const SLACK = 0.05;
+
+/** A bend as `corner` draws it: the quadratic from 0.4 of a unit before p to 0.4 after, with p as its control. */
+export function bendPoints(p: Point, a: Point, q: Point, unit: number): Point[] {
+  const s = towards(p, a, 0.4 * unit);
+  const e = towards(p, q, 0.4 * unit);
+  const out: Point[] = [];
+  const pieces = bendPieces(unit);
+  for (let k = 0; k <= pieces; k++) {
+    const t = k / pieces;
+    const [u, v, w] = [(1 - t) ** 2, 2 * t * (1 - t), t * t];
+    out.push([u * s[0] + v * p[0] + w * e[0], u * s[1] + v * p[1] + w * e[1]]);
   }
-  if (near.distance <= 12) return { kind: 'strand', dart: near.dart, segment: near.segment };
-  return { kind: 'none' };
+  return out;
+}
+
+/** A short straight piece of the drawn curve: its strand, and the straight segment of the layout it belongs to. */
+export interface Piece {
+  a: Point;
+  b: Point;
+  dart: number;
+  segment: number;
+}
+
+/** The strands as drawn (straight runs and rounded bends), cut into pieces for measuring taps (M1-D2). */
+export function drawnPieces(drawn: Drawn, b: Board): Piece[] {
+  if (!drawn.layout) return [];
+  const out: Piece[] = [];
+  for (const [dart, chain] of drawn.layout.chains) {
+    const pts = chain.map((v) => b.at[v]);
+    const path: [Point, number][] = [[pts[0], 0]];
+    for (let i = 1; i + 1 < pts.length; i++) {
+      const half = bendPieces(b.unit) / 2;
+      bendPoints(pts[i], pts[i - 1], pts[i + 1], b.unit).forEach((q, k) => path.push([q, k <= half ? i - 1 : i]));
+    }
+    path.push([pts[pts.length - 1], pts.length - 2]);
+    for (let j = 0; j + 1 < path.length; j++) out.push({ a: path[j][0], b: path[j + 1][0], dart, segment: path[j + 1][1] });
+  }
+  return out;
+}
+
+/** A region's edge as drawn (the tint's outline): crossings as corners, bends rounded. */
+export function tintPolygon(drawn: Drawn, b: Board, region: readonly number[]): Point[] {
+  const n = size(drawn.diagram);
+  const pts = regionCorners(drawn, region);
+  const len = pts.length;
+  const at = (i: number) => b.at[pts[((i % len) + len) % len]];
+  const out: Point[] = [];
+  pts.forEach((v, i) => {
+    if (v < n) out.push(at(i));
+    else out.push(...bendPoints(at(i), at(i - 1), at(i + 1), b.unit));
+  });
+  return out;
+}
+
+/**
+ * What taps take on one drawing (AC-12, AC-13; M1-D2, D-24). Distances are to the curve as drawn, rounded bends
+ * included. A tap inside a lit region's drawn tint takes its move when it is more than min(a quarter unit, 12 px)
+ * from the curve; any other tap within 12 px of the curve takes the nearest strand; anything else takes nothing. So
+ * no band of a tint, and no point within 12 px of the line, takes nothing, however large the grid unit grows.
+ */
+export function tapper(drawn: Drawn, b: Board, lit: readonly LitRegion[]): (p: Point) => Tap {
+  const pieces = drawnPieces(drawn, b);
+  const tints = lit.map((r) => [r, tintPolygon(drawn, b, r.region)] as const);
+  const band = Math.min(b.unit / 4, REACH);
+  return (p) => {
+    let best: Piece | null = null;
+    let distance = Infinity;
+    for (const piece of pieces) {
+      const d = segmentDistance(p, piece.a, piece.b);
+      if (d < distance) {
+        distance = d;
+        best = piece;
+      }
+    }
+    if (!best) return { kind: 'none' };
+    if (distance > band) {
+      for (const [r, polygon] of tints) if (inside(p, polygon)) return { kind: 'region', lit: r };
+    }
+    if (distance <= REACH + SLACK) return { kind: 'strand', dart: best.dart, segment: best.segment };
+    return { kind: 'none' };
+  };
+}
+
+/** What a tap at p takes: tapper() for one point. */
+export function tapAt(drawn: Drawn, b: Board, lit: readonly LitRegion[], p: Point): Tap {
+  return tapper(drawn, b, lit)(p);
 }
 
 // ------------------------------------------------------------------------------------------------- the twist picker
