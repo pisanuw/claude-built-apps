@@ -50,6 +50,23 @@ const STATES: { name: string; reach: (page: Page) => Promise<void> }[] = [
     },
   },
   {
+    name: "the person's menu with \"Delete my account\" open",
+    reach: async (page) => {
+      await signedIn(page, rest, ANN);
+      await bar(page).locator('.hw-signin-person').click();
+      await bar(page).locator('.hw-account-delete summary').click();
+      await expect(bar(page).locator('.hw-account-delete input')).toBeVisible();
+    },
+  },
+  {
+    name: 'My data signed in, "Delete my account" open',
+    reach: async (page) => {
+      await signedIn(page, rest, ANN, '/#/data');
+      await page.locator('.data .hw-account-delete summary').click();
+      await expect(page.locator('.data .hw-account-delete input')).toBeVisible();
+    },
+  },
+  {
     name: 'My data signed in',
     reach: async (page) => {
       await signedIn(page, rest, ANN, '/#/data');
@@ -128,4 +145,56 @@ test('AC-48: every request of a game played signed out, then signed in by code, 
   const allowed = (h: string) => h === own || h === 'auth.hintwise.org' || h === 'challenges.cloudflare.com' || h.endsWith('.challenges.cloudflare.com');
   expect([...hosts].filter((h) => !allowed(h))).toEqual([]);
   expect(hosts).toContain('auth.hintwise.org');
+});
+
+/** Sums every layout shift of the page from its first paint, and notes the pattern box's first and last top. */
+const SHIFTS = () => {
+  const w = window as unknown as { __cls: number; __boxTops: number[] };
+  w.__cls = 0;
+  w.__boxTops = [];
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries() as unknown as { value: number; hadRecentInput: boolean }[]) if (!e.hadRecentInput) w.__cls += e.value;
+  }).observe({ type: 'layout-shift', buffered: true });
+  const watch = () => {
+    const box = document.querySelector('section.box');
+    if (box) w.__boxTops.push(Math.round(box.getBoundingClientRect().top + window.scrollY));
+    if (w.__boxTops.length < 400) requestAnimationFrame(watch);
+  };
+  requestAnimationFrame(watch);
+};
+
+for (const address of ['/#/p/ABB', '/#/p/aab/7', '/#/p/ABABBABABBABABBABABB']) {
+  test(`R6.1-1 and AC-47 (${address}): with the processor slowed six times, opening a run's address moves nothing already drawn`, async ({ page }) => {
+    await serve(page, rest);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.addInitScript(SHIFTS);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+    await page.goto(address);
+    await expect(page.locator('.result .verdict')).toBeVisible();
+    await page.waitForTimeout(1500);
+    const { cls, tops } = await page.evaluate(() => {
+      const w = window as unknown as { __cls: number; __boxTops: number[] };
+      return { cls: w.__cls, tops: w.__boxTops };
+    });
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    expect(cls).toBeLessThanOrEqual(0.01);
+    // The pattern box is drawn once, where it stays.
+    expect(tops.length).toBeGreaterThan(0);
+    expect(new Set(tops).size).toBe(1);
+  });
+}
+
+
+test('R6.1-6: both copies of "Delete my account" keep their disclosure triangle (a list item) and are 44 px high, on My data and in the person\'s menu', async ({ page }) => {
+  await serve(page, rest);
+  await page.setViewportSize({ width: 375, height: 667 });
+  await signedIn(page, rest, ANN, '/#/data');
+  await bar(page).locator('.hw-signin-person').click();
+  for (const sel of ['.data .hw-account-delete summary', '.signin-slot .hw-account-delete summary']) {
+    const s = page.locator(sel);
+    await expect(s).toBeVisible();
+    expect(await s.evaluate((e) => getComputedStyle(e).display), sel).toBe('list-item');
+    expect((await s.boundingBox())!.height, sel).toBeGreaterThanOrEqual(44);
+  }
 });

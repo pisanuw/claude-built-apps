@@ -19,7 +19,11 @@ export async function axeIssues(page: Page): Promise<string[]> {
   return violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.targets.join(' ')}`);
 }
 
-/** Every visible button and input smaller than 44 x 44 px (the sign-in panel's own buttons excepted below 640 px). */
+/**
+ * Every visible button, input, textarea and summary smaller than 44 x 44 px. Below 640 px only the template's sign-in
+ * buttons (`.hw-signin-button`: Google, Email code, the person, Email me a sign-in code, Sign in, Sign out) keep the
+ * template's 40 px (AC-45, D-72 as corrected for R6.1-2); every other control of the sign-in slot is measured.
+ */
 export async function smallTargets(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const narrow = window.innerWidth < 640;
@@ -28,7 +32,7 @@ export async function smallTargets(page: Page): Promise<string[]> {
       if (e.closest('[hidden]') || e.getAttribute('type') === 'hidden') continue;
       const r = e.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) continue;
-      if (narrow && e.closest('.signin-slot')) continue;
+      if (narrow && e.closest('.hw-signin-button')) continue;
       if (r.width < 44 - 0.5 || r.height < 44 - 0.5) out.push(`${e.tagName.toLowerCase()} "${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().slice(0, 40)}" ${Math.round(r.width)}x${Math.round(r.height)}`);
     }
     return out;
