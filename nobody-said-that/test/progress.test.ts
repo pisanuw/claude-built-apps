@@ -3,7 +3,7 @@
  * the marks of AC-21, the first unsolved case, and the browser store over a shared `localStorage` (two tabs), a
  * damaged key and a blocked one.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CASES } from '../src/core/cases';
 import { better, firstUnsolved, markOf, mergeProgress, parseProgress, PROGRESS_KEY, serialiseProgress, validSolve, withSolve } from '../src/core/progress';
 import { browserStore } from '../src/ui/progress-store';
@@ -136,11 +136,16 @@ describe('AC-22 the browser store', () => {
 
   it('keeps the better record, and does not write when nothing is better', () => {
     const shared = memoryStorage();
+    const writes = vi.spyOn(shared, 'setItem');
     const store = browserStore(fakeWindow(shared));
     store.record('07', { lines: 3, tries: 2 });
     store.record('07', { lines: 2, tries: 9 });
+    expect(writes).toHaveBeenCalledTimes(2);
+    // Not better: no write, so other tabs get no storage event for nothing.
     store.record('07', { lines: 2, tries: 12 });
     store.record('07', { lines: 4, tries: 1 });
+    store.record('07', { lines: 2, tries: 9 });
+    expect(writes).toHaveBeenCalledTimes(2);
     expect(store.read()).toEqual({ '07': { lines: 2, tries: 9 } });
     // A damaged key: nothing is written over it until there is something to keep.
     shared.setItem(PROGRESS_KEY, 'broken');
