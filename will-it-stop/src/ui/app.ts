@@ -994,6 +994,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       // This tab was behind: go to where the day is, without writing.
       shown = null;
       noticeOn = null;
+      linkNotice = null;
       justFinished = false;
       stake = 10;
       focusAfter = record.at < SET_SIZE ? 'program' : 'day';
@@ -1001,6 +1002,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       return;
     }
     if (record.bets.length <= record.at) return;
+    linkNotice = null;
     // "Next program" shows only under a settled result: another tab's open bet shows locked, with "Just run it"
     // (D-26), so there is nothing to settle here (R2.2-2).
     record = { ...record, at: Math.min(SET_SIZE, record.at + 1) };
