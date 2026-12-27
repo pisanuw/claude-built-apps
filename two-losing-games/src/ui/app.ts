@@ -394,6 +394,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
         refreshList(true);
       }
     }
+    shownAdd = { r, form, skipped: added.outcome === 'skipped' };
     showResult(r, {
       same: added.form !== pattern ? added.form : null,
       // An entry whose run the full list refused, reopened, still gets the full-list message, not "Press Run" (R2.3-1).
@@ -408,6 +409,21 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     // view; otherwise `nearest`, which moves nothing when the block already fits (R1.1-2, D-7).
     const tall = outcome.getBoundingClientRect().height > window.innerHeight;
     outcome.scrollIntoView?.({ block: tall ? 'start' : 'nearest', inline: 'nearest' });
+  };
+
+  /** The shown run's list judgement: a run from its address that did not add (D-31) is judged again when the list changes. */
+  let shownAdd: { r: Result; form: string; skipped: boolean } | null = null;
+  /**
+   * Says again whether the shown run is in the list, once the list is the one it belongs to (R4.1-1): a reload of a
+   * run's address is judged before sign-in has said who is there, against the device's list, and the account's list
+   * arrives later. Only the "not in your list" and full-list lines of such a run change.
+   */
+  const renote = () => {
+    if (!shownAdd || !shownAdd.skipped || current !== shownAdd.r) return;
+    result.querySelector('.result-not-listed')?.remove();
+    result.querySelector('.result-full')?.remove();
+    if (list.includes(shownAdd.form)) return;
+    result.append(list.length >= MAX_LIST ? el('p', { class: 'result-full' }, FULL_MESSAGE) : el('p', { class: 'result-not-listed' }, NOT_LISTED));
   };
 
   const historyState = (): Record<string, unknown> => (history.state && typeof history.state === 'object' ? (history.state as Record<string, unknown>) : {});
@@ -532,6 +548,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     results.clear();
     current = null;
     previous = null;
+    shownAdd = null;
     ranA = ranB = ranMixed = false;
     seeingOn = false;
     singlesOn = false;
@@ -573,6 +590,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       list = store.load();
       refreshList(false);
       update();
+      renote();
     }
     if (!dataScreen.root.hidden) dataScreen.show();
     if (!adminScreen.root.hidden) adminScreen.show();
@@ -614,6 +632,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       list = [...saved, ...take, ...list.filter((f) => !saved.includes(f) && !take.includes(f))].slice(0, MAX_LIST);
       refreshList(false);
       update();
+      renote();
       const left = extra.length - take.length;
       if (left > 0) tried.note(`${FULL_MESSAGE} ${didNotFit(left)}`);
     }).catch(failed);

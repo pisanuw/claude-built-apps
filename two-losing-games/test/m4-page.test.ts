@@ -657,3 +657,71 @@ describe('AC-52 About once sign-in is there', () => {
     expect($$('.about')).toHaveLength(1);
   });
 });
+
+describe('R4.1-1 a reload of a run\'s address, signed in: judged again once the account\'s list is there', () => {
+  /** As main.ts does: the page routes first, and sign-in connects when its module has loaded. */
+  async function reload(hash: string, mark: string) {
+    history.replaceState({ ran: mark }, '', hash);
+    mount({ account: undefined });
+    await app.route(hash);
+    const before = $('.result-not-listed') !== null;
+    app.connect(acc.link);
+    await settle();
+    return before;
+  }
+
+  it('the named case: ABB saved in the account, a reload of #/p/ABB says no "not in your list" once the list loads', async () => {
+    acc.db.set(ANN.id, { patterns: new Map([['ABB', '2026-12-01T00:00:00Z']]), visit: null });
+    acc.startAs(ANN);
+    // Judged against the empty device list before sign-in has said who is there.
+    expect(await reload('#/p/ABB', 'ABB')).toBe(true);
+    expect(entries()).toEqual(['ABB']);
+    expect($('.result-pattern').textContent).toBe('ABB');
+    expect($('.result-not-listed')).toBeNull();
+    expect($('.result-full')).toBeNull();
+    // Nothing was saved for it: it was already there.
+    expect(acc.calls.filter((c) => c.startsWith('save'))).toEqual([]);
+  });
+
+  it('the nearest cases the old code got right: signed out, a listed pattern is not "not in your list"; a removed one still is, signed in too', async () => {
+    localStorage.setItem(LIST_KEY, '["ABB"]');
+    history.replaceState({ ran: 'ABB' }, '', '#/p/ABB');
+    mount({ account: undefined });
+    await app.route('#/p/ABB');
+    expect($('.result-not-listed')).toBeNull();
+    // Removed from the account: the reload of its entry still says it is not in the list (D-31).
+    localStorage.clear();
+    acc.db.set(ANN.id, { patterns: new Map([['AAB', '2026-12-01T00:00:00Z']]), visit: null });
+    acc.startAs(ANN);
+    await reload('#/p/ABB', 'ABB');
+    expect(entries()).toEqual(['AAB']);
+    expect($('.result-not-listed').textContent).toBe('This run is not in your list. Press Run to add it.');
+  });
+
+  it('other forms: a rotation with a seed (#/p/bab/9), a full account (the full-list line instead), and a run judged while the list loads', async () => {
+    acc.db.set(ANN.id, { patterns: new Map([['ABB', '2026-12-01T00:00:00Z']]), visit: null });
+    acc.startAs(ANN);
+    await reload('#/p/bab/9', 'ABB');
+    expect(location.hash).toBe('#/p/BAB/9');
+    expect($('.result-not-listed')).toBeNull();
+    // A full account without ABABB: the full-list line, not "Press Run".
+    const forms = allStrategyForms(12).filter((f) => f.length >= 9).slice(0, 500);
+    acc.db.set(ANN.id, { patterns: new Map(forms.map((f) => [f, '2026-12-01T00:00:00Z'])), visit: null });
+    await reload('#/p/ABABB', 'ABABB');
+    expect($('.result-full').textContent).toBe(FULL_MESSAGE);
+    expect($('.result-not-listed')).toBeNull();
+    // Signed in already, the list still loading: judged again when it arrives.
+    acc.db.set(ANN.id, { patterns: new Map([['AABB', '2026-12-01T00:00:00Z']]), visit: null });
+    acc.holding.add('load');
+    mount();
+    await settle();
+    history.replaceState({ ran: 'AABB' }, '', '#/p/AABB');
+    await app.route('#/p/AABB');
+    expect($('.result-not-listed')).not.toBeNull();
+    acc.holding.clear();
+    acc.release();
+    await settle();
+    expect($('.result-not-listed')).toBeNull();
+    expect(entries()).toEqual(['AABB']);
+  });
+});

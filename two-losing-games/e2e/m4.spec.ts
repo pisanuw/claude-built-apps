@@ -211,6 +211,34 @@ test("AC-31: while the account's list loads, the list says \"Loading your patter
   await expect(page.locator('.tried .empty')).toBeVisible();
 });
 
+test('R4.1-1: signed in, a reload of a saved run\'s address (and of a rotation with a seed) says nothing about the list; signed out it never did', async ({ page }) => {
+  await serve(page, rest);
+  await signedIn(page, rest, ANN);
+  await page.getByLabel('Your pattern').fill('ABB');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect.poll(() => entries(page)).toEqual(['ABB']);
+  for (const hash of ['#/p/ABB', '#/p/BAB/9']) {
+    if (hash !== '#/p/ABB') {
+      await page.getByLabel('Your pattern').fill('BAB');
+      await page.getByRole('button', { name: 'Run', exact: true }).click();
+      await page.evaluate((h) => history.replaceState(history.state, '', h), hash);
+    }
+    await page.reload();
+    await expect.poll(() => entries(page)).toEqual(['ABB']);
+    await expect(page.locator('.result-pattern')).toHaveText(hash === '#/p/ABB' ? 'ABB' : 'BAB');
+    await expect(page.locator('.result-not-listed')).toHaveCount(0);
+  }
+  // Signed out on a fresh browser, a listed pattern's reload: no line either.
+  await bar(page).locator('.hw-signin-person').click();
+  await bar(page).getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByLabel('Your pattern').fill('AAB');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(page.locator('.result-pattern')).toHaveText('AAB');
+  await page.reload();
+  await expect(page.locator('.result-pattern')).toHaveText('AAB');
+  await expect(page.locator('.result-not-listed')).toHaveCount(0);
+});
+
 test("AC-32: Google's round trip from a run comes back to the same pattern and seed, signed in, and the key is gone", async ({ page }) => {
   await serve(page, rest);
   await page.goto('/#/p/AAB/5');
