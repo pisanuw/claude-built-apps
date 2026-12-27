@@ -1,6 +1,6 @@
 /**
  * The current game in this browser (AC-27; SPEC section 5.6): `localStorage` key `tangle.current.v1` holds the puzzle,
- * the replay text of the line and the hints taken. Every access is guarded: with storage blocked (a getter that
+ * the replay text of the line and the hints taken, and the quarter turn of the drawing shown (D-30). Every access is guarded: with storage blocked (a getter that
  * throws, a full or refused store) the game works and starts fresh, and a stored value that cannot be read is dropped.
  */
 import { readLine, type Game } from './game';
@@ -30,7 +30,11 @@ export function save(store: Store | null, game: Game, hints: number): void {
   if (!store) return;
   try {
     if (game.moves === 0 && hints === 0) store.removeItem(KEY);
-    else if (game.moves <= KEEP_MOVES) store.setItem(KEY, JSON.stringify({ puzzle: 'goeritz', replay: game.tokens.join('-'), hints }));
+    else if (game.moves <= KEEP_MOVES) {
+      // the quarter turn of the drawing shown, so that a reload draws it as it was without laying out the line (D-30)
+      const turn = game.current.isDrawn ? game.current.drawn.frame.turn : 0;
+      store.setItem(KEY, JSON.stringify({ puzzle: 'goeritz', replay: game.tokens.join('-'), hints, turn }));
+    }
     else store.removeItem(KEY);
   } catch {
     // blocked or full: the game goes on, and a reload starts fresh
@@ -67,8 +71,11 @@ function parse(text: string): Kept | null {
     return null;
   }
   if (!v || typeof v !== 'object') return null;
-  const { puzzle, replay, hints } = v as Record<string, unknown>;
+  const { puzzle, replay, hints, turn = 0 } = v as Record<string, unknown>;
   if (puzzle !== 'goeritz' || typeof replay !== 'string' || !Number.isSafeInteger(hints) || (hints as number) < 0) return null;
+  if (turn !== 0 && turn !== 1 && turn !== 2 && turn !== 3) return null;
   const game = readLine(replay, KEEP_MOVES);
-  return game ? { game, hints: hints as number } : null;
+  if (!game) return null;
+  game.current.pin(turn, game.line);
+  return { game, hints: hints as number };
 }

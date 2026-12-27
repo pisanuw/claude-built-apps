@@ -16,6 +16,10 @@ export const VERSION = '1';
  */
 export class Position {
   private laid: Drawn | null = null;
+  /** For a line brought back after a reload (AC-27): the quarter turn its last drawing had. */
+  private pinned: number | null = null;
+  /** For a line brought back after a reload: the position after this one, which this one's drawing follows. */
+  private next: Position | null = null;
 
   constructor(
     readonly diagram: Diagram,
@@ -33,21 +37,33 @@ export class Position {
     return this.laid !== null;
   }
 
+  /**
+   * The drawing. In play each position turns to follow the one before, and drawing one lays out any earlier ones not
+   * yet laid out (a loop, not recursion). In a line brought back after a reload the last position is drawn by its
+   * kept turn and each earlier one, when Undo reaches it, follows the one after it: one layout a step (AC-27, D-30).
+   */
   get drawn(): Drawn {
-    if (!this.laid) {
-      const todo: Position[] = [this];
-      let p: Position | null = this.before;
-      while (p && !p.laid) {
-        todo.push(p);
-        p = p.before;
-      }
-      let previous = p ? p.laid : null;
-      for (let i = todo.length - 1; i >= 0; i--) {
-        todo[i].laid = place(todo[i].diagram, todo[i].ids, previous);
-        previous = todo[i].laid;
-      }
+    if (this.laid) return this.laid;
+    if (this.pinned !== null) return (this.laid = place(this.diagram, this.ids, null, this.pinned));
+    if (this.next?.laid) return (this.laid = place(this.diagram, this.ids, this.next.laid));
+    const todo: Position[] = [this];
+    let p: Position | null = this.before;
+    while (p && !p.laid) {
+      todo.push(p);
+      p = p.before;
     }
-    return this.laid as Drawn;
+    let previous = p ? p.laid : null;
+    for (let i = todo.length - 1; i >= 0; i--) {
+      todo[i].laid = place(todo[i].diagram, todo[i].ids, previous);
+      previous = todo[i].laid;
+    }
+    return previous as Drawn; // todo[0], this position
+  }
+
+  /** Marks this position as the last of a line brought back, drawn by the turn it had (AC-27). */
+  pin(turn: number, line: readonly Position[]): void {
+    this.pinned = turn;
+    for (let i = 0; i + 1 < line.length; i++) line[i].next = line[i + 1];
   }
 }
 

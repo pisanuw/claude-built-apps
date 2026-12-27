@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAP, faces, increases, litMoves, moves as allMoves, size, START, WAY, type Diagram } from '../src/engine/engine';
-import { numberedStrands, onBoard, strands, twistChoices } from '../src/draw/board';
+import { chooseTurn, numberedStrands, onBoard, strands, twistChoices } from '../src/draw/board';
 import { moveMark } from '../src/draw/marks';
 import { BOARD_FALLBACK, FADE_MS, FULL, MARK_MS, mount, PICK_STRAND, type App, type Deps } from '../src/ui/app';
 import { follow, Game, startPosition, type Position } from '../src/ui/game';
@@ -461,7 +461,8 @@ describe('AC-27 a game in progress survives a reload', () => {
     const line = 'tr.2-sq-sk-pk';
     line.split('-').forEach(keyMove);
     const drawn = still();
-    expect(JSON.parse(localStorage.getItem(KEY) as string)).toEqual({ puzzle: 'goeritz', replay: line, hints: 0 });
+    const turn = app.game.current.drawn.frame.turn;
+    expect(JSON.parse(localStorage.getItem(KEY) as string)).toEqual({ puzzle: 'goeritz', replay: line, hints: 0, turn });
     start(); // the reload
     expect(app.game.tokens.join('-')).toBe(line);
     expect(still()).toBe(drawn);
@@ -471,6 +472,37 @@ describe('AC-27 a game in progress survives a reload', () => {
     btn('.count-row [data-action="undo"]').click();
     expect(count()).toBe(12);
     expect(JSON.parse(localStorage.getItem(KEY) as string).replay).toBe('tr.2-sq-sk');
+  });
+
+  it('a reload lays out only the position shown, by its kept turn; each Undo lays out one more, following the drawing after it (D-30)', () => {
+    const g = new Game();
+    for (let i = 0; g.moves < 2000; i++) {
+      const options = allMoves(g.diagram).filter((m) => size(m.result) >= 10);
+      g.play(options[(i * 7919) % options.length].token);
+    }
+    const mem = new Map<string, string>();
+    const store: Store = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => void mem.set(k, v), removeItem: (k) => void mem.delete(k) };
+    // the turn of the drawing shown is kept: here it is whatever the whole line gives (laid out once, in play)
+    const turnInPlay = g.current.drawn.frame.turn;
+    const pointsInPlay = [...g.current.drawn.byId.entries()];
+    save(store, g, 0);
+    const kept = load(store)!;
+    start('', { storage: store, reducedMotion: true });
+    expect(app.game.moves).toBe(2000);
+    expect(app.game.line.filter((p) => p.isDrawn)).toHaveLength(1);
+    expect(app.game.current.drawn.frame.turn).toBe(turnInPlay);
+    expect([...app.game.current.drawn.byId.entries()]).toEqual(pointsInPlay);
+    expect(kept.game.line.filter((p) => p.isDrawn)).toHaveLength(0);
+    const last = app.game.current;
+    btn('.count-row [data-action="undo"]').click();
+    expect(app.game.line.filter((p) => p.isDrawn)).toHaveLength(1);
+    // the drawing after Undo turns to stay nearest the one just shown (AC-9)
+    const now = app.game.current;
+    expect(now.drawn.frame.turn).toBe(chooseTurn(last.drawn.byId, now.drawn.layout!.points, now.ids, last.drawn.frame.turn));
+    btn('.count-row [data-action="undo"]').click();
+    // the line is one shorter, and again only the position shown has been laid out
+    expect(app.game.line.filter((p) => p.isDrawn)).toEqual([app.game.current]);
+    expect(app.game.moves).toBe(1998);
   });
 
   it('a finished game comes back finished; Start again forgets it', () => {
@@ -563,6 +595,8 @@ describe('AC-27 a game in progress survives a reload', () => {
       JSON.stringify({ puzzle: 'goeritz', replay: 5, hints: 0 }),
       JSON.stringify({ puzzle: 'goeritz', replay: 'tr.2', hints: -1 }),
       JSON.stringify({ puzzle: 'goeritz', replay: 'tr.2', hints: 1.5 }),
+      JSON.stringify({ puzzle: 'goeritz', replay: 'tr.2', hints: 0, turn: 4 }),
+      JSON.stringify({ puzzle: 'goeritz', replay: 'tr.2', hints: 0, turn: '1' }),
       JSON.stringify({ puzzle: 'goeritz', replay: 'u0', hints: 0 }),
       JSON.stringify({ puzzle: 'goeritz', replay: `${WAY}-tr.2`, hints: 0 }),
       JSON.stringify({ puzzle: 'goeritz', replay: 'x'.repeat(KEEP_MOVES * 14 + 100), hints: 0 }),

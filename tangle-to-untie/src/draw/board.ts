@@ -84,14 +84,17 @@ export function chooseTurn(previous: Map<number, Point>, points: readonly Point[
   return best;
 }
 
-/** Lays a position out and places it on the board, turned to follow the previous drawing (AC-9). */
-export function place(diagram: Diagram, ids: readonly number[], previous: Drawn | null): Drawn {
-  const lastTurn = previous ? previous.frame.turn : 0;
+/**
+ * Lays a position out and places it on the board, turned to follow the previous drawing (AC-9), or by the given
+ * quarter turn (a position brought back after a reload is drawn as it was, AC-27).
+ */
+export function place(diagram: Diagram, ids: readonly number[], previous: Drawn | null, given: number | null = null): Drawn {
+  const lastTurn = given ?? (previous ? previous.frame.turn : 0);
   if (!diagram.theta.length) {
     return { diagram, ids, layout: null, frame: { turn: lastTurn, mx: 0, my: 0, side: 1 }, byId: new Map() };
   }
   const lay = makeLayout(diagram);
-  const turn = previous ? chooseTurn(previous.byId, lay.points, ids, lastTurn) : 0;
+  const turn = given ?? (previous ? chooseTurn(previous.byId, lay.points, ids, lastTurn) : 0);
   const frame = frameOf(lay.points, turn);
   const byId = new Map<number, Point>();
   ids.forEach((id, c) => byId.set(id, fit(lay.points[c], frame)));
