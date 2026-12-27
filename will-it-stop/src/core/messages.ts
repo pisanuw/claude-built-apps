@@ -25,6 +25,7 @@ export const MSG = {
   firstTurn: 'Show the first turn',
   bonusQuestion: 'Bonus guess, for 10 more chips if you are right:',
   justRun: 'Just run it',
+  openElsewhere: 'The bonus guess for this bet is open in another tab of this page.',
   skip: 'Skip to the result',
   check: 'Check it yourself',
 } as const;

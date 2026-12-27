@@ -111,6 +111,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    * Tied to the program, not to one drawing, since one bet in another tab sends two storage events (open, then settled).
    */
   let noticeOn: number | null = null;
+  /** The bets this tab placed, by program: the notice is for a bet of this tab's own that another tab replaced (R1b.1-3). */
+  const placed = new Map<number, string>();
+  const betKey = (b: Bet) => `${b.id}|${b.side}|${b.stake}|${b.at}`;
   /** This tab's step on the current program after the side tap: the bonus guess, then the run. */
   let phase: 'bonus' | 'run' | null = null;
   let player: RunPlayer | null = null;
@@ -141,8 +144,10 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const puzzles = newer ? puzzlesOf(stored.ids) : null;
     if (!puzzles) return false;
     const i = record.at;
-    // This tab's own bet on the program it shows was replaced: say so.
-    if (record.bets[i] && !sameJson({ ...record.bets[i], open: undefined }, { ...stored.bets[i], open: undefined })) noticeOn = i;
+    // A bet this tab placed on the program it shows was replaced by another tab's: say so. A bet this tab only
+    // watched (another tab's, then its bonus) gives no notice (R1b.1-3).
+    const own = placed.get(i);
+    if (own !== undefined && stored.bets[i] && betKey(stored.bets[i]) !== own) noticeOn = i;
     set = puzzles;
     record = stored;
     return true;
@@ -259,6 +264,20 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     );
   }
 
+  /**
+   * A bet another tab holds open at its bonus step (R1b.1-3, R1b.1-4): locked, with no verdict (the bonus is still a
+   * guess there), and "Just run it", which settles it here as a reload would and gives this tab a way on.
+   */
+  function otherOpenStep(bet: Bet): HTMLElement {
+    return el(
+      'section',
+      { class: 'bonus other-open', 'aria-labelledby': 'other-open-heading' },
+      el('h3', { id: 'other-open-heading', tabindex: '-1' }, lockedWords(bet.side, bet.stake)),
+      el('p', { class: 'other-open-line' }, MSG.openElsewhere),
+      el('button', { type: 'button', class: 'just-run', onclick: settleOther }, MSG.justRun),
+    );
+  }
+
   function runPanel(bet: Bet): HTMLElement {
     return el(
       'section',
@@ -275,8 +294,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const r = replay(record.bets);
     const balance = r.before[i];
     const bet = record.bets[i];
-    // A bet left open by another tab shows as "Just run it" here until that tab settles it.
-    const showsResult = bet && !(phase === 'bonus' && bet.open) && !(phase === 'run' && i === record.bets.length - 1);
+    // An open bet is this tab's own bonus step, or another tab's (shown locked, without its verdict: R1b.1-3).
+    const showsResult = bet && !bet.open && !(phase === 'run' && i === record.bets.length - 1);
     const section = el(
       'section',
       { class: 'play', 'aria-labelledby': 'program-heading' },
@@ -292,7 +311,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const after = showsResult && ranTo?.i === i ? ranTo.pos : null;
     section.append(programCard(p), after ? jars(after, 'The jars after the run') : jars(startOf(p.program), phase === 'run' ? 'The jars' : 'The jars at the start'));
     if (!bet) section.append(...stakeAndSides(i, balance));
-    else if (!showsResult) section.append(phase === 'bonus' ? bonusStep(bet) : runPanel(bet));
+    else if (!showsResult) section.append(!bet.open ? runPanel(bet) : phase === 'bonus' ? bonusStep(bet) : otherOpenStep(bet));
     else section.append(resultBlock(i, i < SET_SIZE - 1));
     return section;
   }
@@ -361,7 +380,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     }
     const target = {
       program: '#program-heading',
-      result: '.result-heading',
+      // Following another tab can land on its open bet instead of a result.
+      result: '.result-heading, #other-open-heading',
       day: '#day-heading',
       bonus: '#bonus-heading',
       run: '#run-heading',
@@ -398,6 +418,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     // The side and the stake are locked now, and stored at once (open until the bonus is chosen or skipped).
     const bet: Bet = { id: set[i].id, side, stake: s, correct, bonus: null, bonusCorrect: null, chipsDelta: chipsDelta({ stake: s, correct }), at: new Date(now()).toISOString(), open: true };
     record = { ...record, bets: [...record.bets, bet], at: i };
+    placed.set(i, betKey(bet));
     save();
     phase = 'bonus';
     firstTurnOf = null;
@@ -455,6 +476,23 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         draw();
       },
     );
+  }
+
+  /** "Just run it" on another tab's open bet: settled here as "Just run it" (as a reload would), and its result shown. */
+  function settleOther() {
+    const i = record.bets.length - 1;
+    if (phase === 'bonus' || !record.bets[i]?.open) return;
+    if (adopt('write')) {
+      // That tab settled it (or moved the day on) first: show where the day is, and write nothing.
+      focusAfter = record.at > i ? (record.at < SET_SIZE ? 'program' : 'day') : 'result';
+      draw();
+      return;
+    }
+    record = settleOpen(record);
+    justFinished = record.at === SET_SIZE;
+    save();
+    focusAfter = 'result';
+    draw();
   }
 
   function next() {

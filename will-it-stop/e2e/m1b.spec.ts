@@ -309,3 +309,37 @@ test("AC-13 (Manager's note 4): with storage blocked, all five puzzles play and 
   await expect(page.locator('.day-card h2')).toHaveText("Today's five");
   expect(errors).toEqual([]);
 });
+
+test('R1b.1-3 and R1b.1-4: a live tab shows the other tab\'s open bet locked, without its verdict, and can run it', async ({ context }) => {
+  await context.addInitScript(() => {
+    window.matchMedia = ((q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {} })) as never;
+  });
+  const a = await context.newPage();
+  const b = await context.newPage();
+  for (const p of [a, b]) {
+    await p.clock.install({ time: DAY_1 });
+    await p.goto('/');
+  }
+  await side(a, 'It stops');
+  await expect(a.locator('#bonus-heading')).toBeVisible();
+  // B: the bet, locked, and no answer while A's bonus is still a guess.
+  await expect(b.locator('#other-open-heading')).toHaveText('You bet 10 chips that it stops.');
+  await expect(b.locator('.other-open-line')).toHaveText('The bonus guess for this bet is open in another tab of this page.');
+  await expect(b.locator('.result')).toHaveCount(0);
+  await expect(b.locator('.proof')).toHaveCount(0);
+  await press(a, 'Within 10 turns');
+  await expect(b.locator('.result h3')).toHaveText('You were right');
+  await expect(b.locator('.notice')).toHaveCount(0);
+  await expect(b.locator('.balance')).toHaveText('120');
+  // R1b.1-4: the fifth bet left open in A, then A closed; B still has a way on.
+  for (let i = 0; i < 4; i++) {
+    await press(a, 'Next program');
+    await side(a, i % 2 ? 'It stops' : 'It never stops');
+    if (i < 3) await press(a, 'Just run it');
+  }
+  await expect(a.locator('#bonus-heading')).toBeVisible();
+  await a.close();
+  await expect(b.locator('#program-heading')).toHaveText('Program 5 of 5');
+  await press(b, 'Just run it');
+  await expect(b.locator('.day-card h2')).toHaveText("Today's five");
+});

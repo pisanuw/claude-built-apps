@@ -789,9 +789,10 @@ describe('two tabs (R1a.2-3, and the same second)', () => {
     t.a.press('It stops');
     t.a.press('Just run it');
     t.b.press('It never stops');
-    t.event(); // B's open bet
+    t.event(); // B's open bet: A shows it locked, without its verdict, and says its own bet went
     expect(t.a.text('.notice')).toBe('This program was already bet in another tab of this page.');
-    expect(t.a.text('.result h3')).toBe('You were wrong');
+    expect(t.a.text('#other-open-heading')).toBe('You bet 10 chips that it never stops.');
+    expect(t.a.text('.result h3')).toBeNull();
     t.b.press('Just run it');
     t.event(); // B's settled bet: the same bet, settled; A's notice must not go (it did when it lived for one drawing)
     expect(t.a.text('.notice')).toBe('This program was already bet in another tab of this page.');
@@ -809,17 +810,84 @@ describe('two tabs (R1a.2-3, and the same second)', () => {
     t.stop();
   });
 
-  it('a bonus step in one tab: the other shows the bet as run, then the bonus once the first tab settles it', () => {
+  it('R1b.1-3: a bonus step in one tab: the other shows the bet locked, without its verdict, then the result once settled, with no notice', () => {
     const t = twoTabs();
     t.a.press('It stops');
     t.event();
-    expect(t.b.text('.result h3')).toBe('You were right');
-    expect(t.b.text('.bonus-result')).toBeNull();
+    expect(t.b.text('#other-open-heading')).toBe('You bet 10 chips that it stops.');
+    expect(t.b.text('.other-open-line')).toBe('The bonus guess for this bet is open in another tab of this page.');
+    expect(t.b.text('.result')).toBeNull();
+    expect(t.b.text('.proof')).toBeNull();
+    expect(t.b.text('.balance')).toBe('100');
+    expect(t.b.has('It stops')).toBe(false);
+    expect(t.b.has('Within 10 turns')).toBe(false);
     t.a.press('Within 10 turns');
     t.event();
-    expect(t.b.text('.bonus-result')).toBe('Your bonus guess, "Within 10 turns", was right: 10 more chips.');
+    expect(t.b.text('.result h3')).toBe('You were right');
     expect(t.b.text('.balance')).toBe('120');
+    // B never bet: the bet it watched is not "already bet" from B's point of view.
+    expect(t.b.text('.notice')).toBeNull();
     t.stop();
+  });
+
+  it('R1b.1-3, the other form: "Just run it" in A gives B the result and no notice either', () => {
+    const t = twoTabs();
+    t.a.press('It stops');
+    t.event();
+    t.a.press('Just run it');
+    t.event();
+    expect(t.b.text('.result h3')).toBe('You were right');
+    expect(t.b.text('.notice')).toBeNull();
+    t.stop();
+  });
+
+  it('R1b.1-3: "Just run it" in the watching tab settles the other tab\'s open bet; the betting tab leaves its bonus step', () => {
+    const t = twoTabs();
+    t.a.press('It stops');
+    t.event();
+    t.b.press('Just run it');
+    const after = stored(t.store);
+    expect(after.bets[0]).toMatchObject({ side: 'stops', bonus: null, bonusCorrect: null });
+    expect(after.bets[0].open).toBeUndefined();
+    expect(t.b.text('.result h3')).toBe('You were right');
+    expect(document.activeElement).toBe(document.querySelector('#tab-b .result-heading'));
+    t.event();
+    expect(t.a.text('#bonus-heading')).toBeNull();
+    expect(t.a.text('.result h3')).toBe('You were right');
+    // A's own bet is the stored one, settled: nothing replaced it, so no notice.
+    expect(t.a.text('.notice')).toBeNull();
+    t.stop();
+  });
+
+  it('R1b.1-3: "Just run it" in the watching tab after the betting tab already settled (event missed): the stored bonus stays', () => {
+    const t = twoTabs();
+    t.a.press('It stops');
+    t.event();
+    t.a.press('Within 10 turns');
+    const after = stored(t.store);
+    t.b.press('Just run it');
+    expect(stored(t.store)).toEqual(after);
+    expect(t.b.text('.bonus-result')).toBe('Your bonus guess, "Within 10 turns", was right: 10 more chips.');
+    t.stop();
+  });
+
+  it('R1b.1-4: a fifth bet left open in a closed tab: the watching tab can still reach the day card', () => {
+    const t = twoTabs();
+    for (let k = 0; k < 4; k++) {
+      t.a.press('It stops');
+      t.a.press('Just run it');
+      t.a.press('Next program');
+    }
+    t.a.press('It stops');
+    t.apps.a.stop(); // the tab is closed at its bonus step
+    t.event();
+    expect(t.b.text('#program-heading')).toBe('Program 5 of 5');
+    expect(t.b.has('Just run it')).toBe(true);
+    t.b.press('Just run it');
+    expect(t.b.text('.day-card h2')).toBe("Today's five");
+    expect(t.b.text('.result h3')).toBe('You were right');
+    expect(stored(t.store).at).toBe(5);
+    t.apps.b.stop();
   });
 
   it('a reload of another tab settles this tab\'s open bet as "Just run it": this tab leaves its bonus step', () => {
@@ -838,11 +906,58 @@ describe('two tabs (R1a.2-3, and the same second)', () => {
     b2.stop();
   });
 
+  /** Tab B reloads: it mounts again on the same store, which settles an open bet as "Just run it" (AC-13). */
+  const reloadB = (t: ReturnType<typeof twoTabs>) => {
+    t.apps.b.stop();
+    t.apps.b = mountApp(document.getElementById('tab-b')!, { now: () => NOON, bank: BANK, reducedMotion: () => true, store: t.store });
+  };
+
+  it('R1b.1-5 (1): a bonus at the bonus step after another tab\'s reload settled the bet (event missed) writes nothing', () => {
+    const t = twoTabs();
+    t.a.press('It stops');
+    reloadB(t);
+    const after = stored(t.store);
+    expect(after.bets[0].open).toBeUndefined();
+    expect(after.at).toBe(0); // the same length and place: only the open mark tells the records apart
+    t.a.press('Within 10 turns');
+    expect(stored(t.store)).toEqual(after);
+    expect(t.a.text('.result h3')).toBe('You were right');
+    expect(t.a.text('.bonus-result')).toBeNull();
+    expect(t.a.text('.balance')).toBe('110');
+    t.stop();
+  });
+
+  it('R1b.1-5 (1), the nearest case: with no other tab, the same bonus is written', () => {
+    const t = twoTabs();
+    t.a.press('It stops');
+    t.a.press('Within 10 turns');
+    expect(stored(t.store).bets[0]).toMatchObject({ bonus: 'short', bonusCorrect: true });
+    expect(t.a.text('.balance')).toBe('120');
+    t.stop();
+  });
+
+  it('R1b.1-5 (2): a bonus step settled elsewhere is over: another tab\'s next open bet is not shown as this tab\'s own', () => {
+    const t = twoTabs();
+    t.a.press('It stops');
+    reloadB(t);
+    t.event();
+    t.a.press('Next program');
+    t.event();
+    t.b.press('It never stops'); // B's open bet on program 2
+    t.event();
+    expect(t.a.text('#program-heading')).toBe('Program 2 of 5');
+    expect(t.a.has('It goes round in circles')).toBe(false);
+    expect(t.a.text('#bonus-heading')).toBeNull();
+    expect(t.a.text('#other-open-heading')).toBe('You bet 10 chips that it never stops.');
+    t.stop();
+  });
+
   it('a bonus chosen after another tab settled the bet writes nothing and shows the stored result', () => {
     const t = twoTabs();
     t.a.press('It stops');
     t.event();
-    // B moves the day on, settling A's open bet as "Just run it" (A misses the event).
+    // B settles A's open bet as "Just run it" and moves the day on (A misses the events).
+    t.b.press('Just run it');
     t.b.press('Next program');
     const after = stored(t.store);
     t.a.press('Within 10 turns');
