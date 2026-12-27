@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { MONOREPO } from './monorepo';
 
 const read = (p: string) => fs.readFileSync(p, 'utf8');
 const walk = (dir: string): string[] =>
@@ -163,7 +164,6 @@ describe('AC-48 and AC-49 on the production build (milestone 6)', () => {
 
 describe('AC-42 ready to deploy', () => {
   const target = read('deploy/target.yml');
-  const supa = JSON.parse(read('../platform/supabase.json')) as { url: string; anonKey: string };
 
   it('deploy/target.yml: netlify, supabase, the pisan.me name the runner swaps, no functions, the two public values', () => {
     expect(target).toMatch(/^provider: netlify$/m);
@@ -173,8 +173,12 @@ describe('AC-42 ready to deploy', () => {
     expect(target).toMatch(/^ {2}functionsDir: ''$/m);
     expect(target).toMatch(/^ {2}siteName: two-losing-games$/m);
     expect(target).toMatch(/^ {2}accountSlug: yusuf-pisan$/m);
-    expect(target).toContain(`  VITE_SUPABASE_URL: ${supa.url}\n`);
-    expect(target).toContain(`  VITE_SUPABASE_ANON_KEY: ${supa.anonKey}\n`);
+    // The two public values are the platform's (read from the monorepo only, R6.1-3).
+    if (MONOREPO) {
+      const supa = JSON.parse(read('../platform/supabase.json')) as { url: string; anonKey: string };
+      expect(target).toContain(`  VITE_SUPABASE_URL: ${supa.url}\n`);
+      expect(target).toContain(`  VITE_SUPABASE_ANON_KEY: ${supa.anonKey}\n`);
+    }
     expect(target).not.toMatch(/service_role|SERVICE_ROLE|REPLACE_WITH/);
     expect(target).not.toMatch(/^footer: false/m);
   });
@@ -185,12 +189,12 @@ describe('AC-42 ready to deploy', () => {
     expect(fs.readdirSync('supabase/migrations')).toEqual(['0001_init.sql']);
   });
 
-  it('npm run app-hosts in platform/ changes nothing: the label is in app-hosts.ts', () => {
+  it.skipIf(!MONOREPO)('npm run app-hosts in platform/ changes nothing: the label is in app-hosts.ts', () => {
     expect(read('../platform/src/signin/app-hosts.ts')).toMatch(/^ {2}'two-losing-games',$/m);
     expect(execFileSync('node', ['app-hosts.mjs', '--check'], { cwd: '../platform', encoding: 'utf8' })).toMatch(/is current/);
   });
 
-  it('the CI workflow has a job for the app: lint, typecheck, coverage with the database tests and their Postgres, build, the walkthrough', () => {
+  it.skipIf(!MONOREPO)('the CI workflow has a job for the app: lint, typecheck, coverage with the database tests and their Postgres, build, the walkthrough', () => {
     const ci = read('../.github/workflows/ci.yml');
     const start = ci.indexOf('\n  two-losing-games:\n');
     expect(start).toBeGreaterThan(0);
@@ -203,17 +207,17 @@ describe('AC-42 ready to deploy', () => {
     expect(job).toMatch(/TLG_PG_URL: postgres:\/\/postgres:race@127\.0\.0\.1:55434\/postgres/);
     // No other job uses the same host port.
     expect(ci.match(/- 55434:5432/g)).toHaveLength(1);
-    expect(read('test/schema-race.test.ts')).toMatch(/it\.runIf\(IN_CI\)\('TLG_PG_URL is set/);
+    expect(read('test/schema-race.test.ts')).toMatch(/it\.runIf\(IN_CI && MONOREPO\)\('TLG_PG_URL is set/);
     // The database tests run inside `npm run coverage`.
     expect(fs.existsSync('test/schema.test.ts')).toBe(true);
   });
 
-  it('the commit-scope line of CLAUDE.md lists two-losing-games', () => {
+  it.skipIf(!MONOREPO)('the commit-scope line of CLAUDE.md lists two-losing-games', () => {
     const line = read('../CLAUDE.md').split('\n').find((l) => l.startsWith('Scope is the affected package:'))!;
     expect(line).toContain('`two-losing-games`');
   });
 
-  it('the root README\'s "Games and toys" table has a row for the app at its hintwise.org address', () => {
+  it.skipIf(!MONOREPO)('the root README\'s "Games and toys" table has a row for the app at its hintwise.org address', () => {
     const readme = read('../README.md');
     const start = readme.indexOf('### Games and toys');
     const table = readme.slice(start, readme.indexOf('\n## ', start));

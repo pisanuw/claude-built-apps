@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { challengeText, HOME } from '../src/core/share';
+import { MONOREPO } from './monorepo';
 
 const readme = readFileSync('README.md', 'utf8');
 const section = (heading: string) => {
@@ -33,7 +34,7 @@ describe('AC-50 the README for a player or a teacher, and the PROJECTS.md write-
     expect(forPlayers).not.toMatch(/\bABABB\b|\bAABAB\b|\bAABBAB\b/);
   });
 
-  it('PROJECTS.md has the write-up, with the live address and the honest limit', () => {
+  it.skipIf(!MONOREPO)('PROJECTS.md has the write-up, with the live address and the honest limit', () => {
     const projects = readFileSync('../PROJECTS.md', 'utf8');
     const start = projects.indexOf('### [`two-losing-games/`](./two-losing-games)');
     expect(start).toBeGreaterThan(0);
