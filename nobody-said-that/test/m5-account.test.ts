@@ -168,9 +168,11 @@ describe('AC-34 a change of person', () => {
     link.hold = new Promise((r) => (release = r));
     await flush();
     expect(link.sent.map((s) => s.id)).toEqual(['01']);
-    // "Sign out" is pressed (the capture listener), then the library signs out, then B signs in.
+    // "Sign out" is pressed (the capture listener), then the library signs out: A's unsaved records are deleted at
+    // once, not left for whoever signs in next. Then B signs in.
     account.signOutPressed();
     link.emit(null);
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
     link.emit(B);
     release();
     link.hold = null;

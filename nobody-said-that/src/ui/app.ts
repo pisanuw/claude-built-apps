@@ -93,11 +93,13 @@ function home(main: HTMLElement, account: Account, play: (c: Case, note?: string
   let shown: Drawn | null = null;
   let off: () => void = nothing;
   const placeholder = el('p', { class: 'account-state', tabindex: '-1', 'data-testid': 'account-state' }, ACCOUNT_TEXT.loading);
+  // One box for the whole wait: the account may say "still loading" several times, and the page must not move.
+  const loading = el('div', { class: 'case-loading' }, placeholder);
   const holder: Drawn = { heading: placeholder, stop: () => (off(), shown?.stop()) };
   const render = () => {
     const state = account.state();
     if (state === 'loading') {
-      main.replaceChildren(el('div', { class: 'case-loading' }, placeholder));
+      if (loading.parentNode !== main) main.replaceChildren(loading);
       return;
     }
     off();

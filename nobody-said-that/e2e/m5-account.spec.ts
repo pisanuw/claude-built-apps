@@ -9,7 +9,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { CORS, person, SESSION_KEY, serve, sessionText, signInByCode, signInByStorage, world, type Person, type World } from './stand-in';
+import { CORS, person, SESSION_KEY, serve, sessionText, signInByCode, signInByStorage, storeSession, world, type Person, type World } from './stand-in';
 
 const KEY = 'nobody-said-that.progress';
 const DRAFT = 'nobody-said-that.draft';
@@ -199,7 +199,7 @@ test('AC-33: the list says "Loading your cases..." and, when the read fails, "Co
     return false;
   };
   await page.goto('/#/cases');
-  await page.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, sessionText(a)] as const);
+  await storeSession(page, a);
   fail = true;
   await page.reload();
   await expect(main(page).getByTestId('account-state')).toHaveText('Loading your cases...');
@@ -223,7 +223,7 @@ test('AC-33: the home page signed in: "Loading your cases..." in the case\'s hei
     return false;
   };
   await page.goto('/#/cases');
-  await page.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, sessionText(a)] as const);
+  await storeSession(page, a);
   await page.goto('/#/');
   await page.reload();
   const loading = main(page).locator('.case-loading');
@@ -284,6 +284,8 @@ test('AC-34: A signs out and B signs in on the same page while A\'s merge is hel
   await expect.poll(() => w.calls('record_solve')).toBe(1);
   expect(JSON.parse((await getKey(page))!).pending.user).toBe(a.id);
   await signOut(page);
+  // "Sign out" deleted what was still unsaved of A, before anyone else signed in.
+  expect(await getKey(page)).toBeNull();
   await signInByCode(page, w, b);
   release();
   await hash(page, '#/cases');

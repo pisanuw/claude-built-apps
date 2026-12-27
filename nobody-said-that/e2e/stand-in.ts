@@ -46,10 +46,21 @@ export function sessionText(p: Person): string {
 /** supabase-js's storage key for https://auth.hintwise.org. */
 export const SESSION_KEY = 'sb-auth-auth-token';
 
-/** Signs `p` in on a loaded page by putting the session in storage and reloading. */
+/**
+ * Signs `p` in on a loaded page by putting the session in storage and reloading. It waits for the sign-in panel first:
+ * a session stored while the page is still loading the sign-in module would sign `p` in on that load too, so the
+ * page would load twice with a session.
+ */
 export async function signInByStorage(page: Page, p: Person): Promise<void> {
+  await page.locator('#signin .hw-signin-google').waitFor({ state: 'attached' });
   await page.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, sessionText(p)] as const);
   await page.reload();
+}
+
+/** Stores `p`'s session on a loaded page without reloading, once the page has drawn its signed-out panel. */
+export async function storeSession(page: Page, p: Person): Promise<void> {
+  await page.locator('#signin .hw-signin-google').waitFor({ state: 'attached' });
+  await page.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, sessionText(p)] as const);
 }
 
 export const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, DELETE, PATCH, PUT' };
