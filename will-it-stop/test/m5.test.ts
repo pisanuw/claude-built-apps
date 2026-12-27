@@ -77,6 +77,8 @@ interface Boot {
   fetch?: typeof fetch;
   motion?: boolean;
   now?: number;
+  /** A clock the test moves. */
+  clockAt?: () => number;
   noDownload?: boolean;
 }
 
@@ -112,7 +114,7 @@ function boot(o: Boot = {}) {
     store,
     fetch: o.fetch,
     app: {
-      now: () => o.now ?? NOW,
+      now: () => o.clockAt?.() ?? o.now ?? NOW,
       clock: noClock,
       reducedMotion: () => !o.motion,
       schedule: (fn) => {
@@ -401,6 +403,25 @@ describe('AC-40 "Saving": the queue, one pass at a time', () => {
     t.signIn(A);
     await settle();
     expect(t.db.mine(A.id).map((r) => r.puzzle_id)).toEqual([ids[1], ids[0]]);
+    expect(readQueue(t.store, A.id)).toEqual([]);
+  });
+});
+
+describe('AC-40 "Saving" and acceptance/m2.md observation 4: a tab still on yesterday\'s set', () => {
+  it('after another tab began today\'s set, its settled bet is not in the day record but is kept in the past results and saved', async () => {
+    let clockNow = Date.parse('2026-12-26T23:59:00Z');
+    const t = boot({ person: A, clockAt: () => clockNow });
+    await settle();
+    // 00:01 UTC: another tab of the same account has begun day 2; this one still shows day 1.
+    clockNow = Date.parse('2026-12-27T00:01:00Z');
+    const ids2 = todaysFive(bank, 2).map((p) => p.id);
+    writeDay(t.store, { v: 1, owner: A.id, day: 2, ids: ids2, bets: [], at: 0 }, clockNow);
+    press('It never stops');
+    press(MSG.justRun);
+    await settle();
+    expect(readDay(t.store, 2, A.id)!.bets).toEqual([]);
+    expect(readPast(t.store, A.id).days.find((d) => d.day === 1)!.bets.map((b) => [b.id, b.side])).toEqual([[ids[0], 'forever']]);
+    expect(t.db.mine(A.id).map((r) => [r.day, r.puzzle_id, r.side])).toEqual([[dayDate(1), ids[0], 'forever']]);
     expect(readQueue(t.store, A.id)).toEqual([]);
   });
 });
