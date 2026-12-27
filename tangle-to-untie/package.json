@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "tangle-to-untie: one line for the business owner, replaced when the template is copied.",
+  "description": "Tangle to Untie: a loop that looks knotted and is not; untie it with Reidemeister moves, but only after first making it worse.",
   "license": "MIT",
   "engines": {
     "node": ">=20"
