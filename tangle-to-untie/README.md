@@ -31,7 +31,7 @@ The loop is drawn on a grid, so it looks like a circuit diagram rather than the 
 npm ci
 npm run lint && npm run typecheck && npm run coverage && npm run build
 npm run e2e                      # Playwright; E2E_PORT picks another port
-python3 scripts/make-fixtures.py # rewrites test/fixtures from scripts/reference/*.py (copies of the spec's research)
+python3 -B scripts/make-fixtures.py # rewrites test/fixtures from scripts/reference/*.py (copies of the spec's research)
 ```
 
 The engine (`src/engine/`) and the layout (`src/draw/layout.ts`) are ports of the reference Python in

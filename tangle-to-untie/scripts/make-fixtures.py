@@ -1,6 +1,6 @@
 """Writes the fixtures the TypeScript engine and drawing are tested against (SPEC.md AC-5).
 
-Run from the app folder:  python3 scripts/make-fixtures.py
+Run from the app folder:  python3 -B scripts/make-fixtures.py
 Needs only Python 3 and the two reference files in scripts/reference/, which are
 copies of hintwise-workflow projects/tangle-to-untie/spec/research/engine.py and
 draw.py at commit 2a6b9a4 (their sha256 are written into the fixtures' heads).

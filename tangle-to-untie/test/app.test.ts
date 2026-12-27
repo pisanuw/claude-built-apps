@@ -521,13 +521,43 @@ describe('AC-20 a replay link', () => {
     expect($('.win').hidden).toBe(false);
   });
 
-  it('a replay opened by a change of the hash, and Copy link of a step in it', async () => {
+  it('a replay opened by a change of the hash shows the moves of the link, and offers no Copy link (R1.1-5)', () => {
     start();
     history.replaceState(null, '', `/#r=1:tr.2-sq`);
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     expect(app.mode).toBe('replay');
     button('Next').click();
-    expect(keyHex(app.game.line[1].drawn.diagram)).toBe(keyHex(app.game.line[1].drawn.diagram));
+    const r = engineModule.apply(START, 'tr.2');
+    if (!r.ok) throw r.error;
+    expect(keyHex(app.game.line[1].drawn.diagram)).toBe(keyHex(r.diagram));
+    expect(keyHex(app.game.line[1].drawn.diagram)).not.toBe(keyHex(START));
+    // both Copy link buttons are hidden in a replay
+    for (const b of $$('[data-action="copy"]')) expect((b.closest('[hidden]') as HTMLElement | null)?.hidden).toBe(true);
+  });
+
+  it('when the replay\'s address goes (Back), the page is the puzzle again (R1.1-1)', () => {
+    start();
+    move('tr.2');
+    history.replaceState(null, '', `/#r=1:tr.2-sq`);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    expect(app.mode).toBe('replay');
+    history.replaceState(null, '', `/`);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    expect(app.mode).toBe('play');
+    expect($('.replay').hidden).toBe(true);
+    expect($('.controls').hidden).toBe(false);
+    expect(count()).toBe(11);
+    expect(app.game.moves).toBe(0);
+    expect(status()).toBe(GOAL);
+  });
+
+  it('a hash that stops being a replay while playing changes nothing', () => {
+    start();
+    move('tr.2');
+    history.replaceState(null, '', `/#other`);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    expect(app.mode).toBe('play');
+    expect(app.game.moves).toBe(1);
   });
 });
 

@@ -367,8 +367,8 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
   }
 
   async function copyLink() {
-    const tokens = mode === 'replay' ? game.tokens.slice(0, step) : game.tokens;
-    const link = shareLink(win.location.origin, tokens);
+    // Copy link is offered only in play (the replay hides both buttons), so the line is the game's (R1.1-5).
+    const link = shareLink(win.location.origin, game.tokens);
     const fallback = $('.copy-fallback');
     if (!link) {
       fallback.hidden = true;
@@ -427,6 +427,14 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     confirmRestart = false;
     if (r === null) {
       damagedEl.hidden = true;
+      if (mode === 'replay') {
+        // the replay's address is gone (Back, or an edited address): the page is the puzzle again (R1.1-1)
+        mode = 'play';
+        game = new Game();
+        step = 0;
+        draw();
+        say(`${GOAL}`);
+      }
       return;
     }
     if (r === 'damaged') {
