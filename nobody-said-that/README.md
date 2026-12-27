@@ -48,7 +48,8 @@ receives it, and anyone who has the link can read the lines. A friend's case you
 ### If you sign in
 
 Signing in (with Google, or with a 6-digit code sent to your email) keeps your progress on any device. It is never
-needed to play. Signed in, HintWise keeps your email address and name, when you first and last used this app, and
+needed to play. Google brings you back to the page you were on; the link in the sign-in email opens the home page in a
+new tab, so type the code instead to stay where you are. Signed in, HintWise keeps your email address and name, when you first and last used this app, and
 each case you solved, with how many lines you crossed out, how many tries it took and when. Cases you solved in this
 browser before signing in join your account only if you answer "Yes" when the page asks. You see your own records;
 HintWise admins see your email address, your name, when you first and last used the app and how many cases you solved.
