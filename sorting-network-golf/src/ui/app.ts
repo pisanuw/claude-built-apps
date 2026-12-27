@@ -729,6 +729,9 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     v.inputDigits = Array.from({ length: n }, (_, i) => {
       const d = h('span', { class: 'digit input-digit', 'aria-hidden': 'true', 'data-input': String(i + 1) });
       d.style.top = `${wireY(i) - 11}px`;
+      // Part of the wire's row: a click or a tap on it chooses the wire, as anywhere along the row (AC-4, R5.1-3).
+      // A browser sends no click after a swipe, so a swipe that starts here still only scrolls (AC-15).
+      d.addEventListener('click', () => pressWire(i));
       return d;
     });
     v.wireButtons.replaceChildren(...buttons, ...v.inputDigits);
@@ -857,7 +860,8 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       if (number === hole.number) b.setAttribute('aria-current', 'true');
       else b.removeAttribute('aria-current');
     });
-    v.title.textContent = `Hole ${hole.number}: ${n} wires`;
+    // Two parts that each stay whole, so a narrow title breaks as "Hole 7:" / "8 wires" (R5.1-1); the text is unchanged.
+    v.title.replaceChildren(h('span', { class: 'title-part' }, `Hole ${hole.number}:`), ' ', h('span', { class: 'title-part' }, `${n} wires`));
     v.undo.disabled = !game.canUndo;
     v.clear.disabled = !game.canClear;
     v.strokes.replaceChildren('Strokes ', h('b', {}, String(net.length)));
@@ -978,7 +982,9 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     } else if (route.hole !== game.hole.number) {
       game.setHole(route.hole);
       hover = null;
-      heardReset = false;
+      // A change of hole the player asked for is the next action; the quiet draw that puts back the hole in
+      // the address after a Reset elsewhere (which moved the game to the opening hole) is not (R5.1-2).
+      if (!quiet) heardReset = false;
       // The hole last played is part of the progress (AC-26), once there is progress to keep:
       // a first visit through a hole's link stores nothing (R3.1-7, D-33).
       if (!persist(null)) {

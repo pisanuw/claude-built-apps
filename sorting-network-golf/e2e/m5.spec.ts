@@ -25,6 +25,40 @@ async function addAll(page: Page, text: string, tap = false) {
   }
 }
 
+/**
+ * R5.1-1: the page's font made a wide one, as on GitHub's runner, where `system-ui` falls back to DejaVu Sans
+ * (this session's own falls back to a narrower one). 'default' leaves the page's own font.
+ */
+const FONTS = ['default', 'DejaVu Sans', 'Liberation Sans'] as const;
+async function forceFont(page: Page, font: (typeof FONTS)[number]) {
+  if (font === 'default') return;
+  await page.addInitScript((f) => {
+    document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style');
+      style.textContent = `body { font-family: "${f}" !important; }`;
+      document.head.append(style);
+    });
+  }, font);
+}
+async function blockStorage(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('blocked', 'SecurityError');
+      },
+    });
+  });
+}
+
+/** How far the page itself scrolls sideways, against the device's width (not `innerWidth`, which grows with the page). */
+const sidewaysOf = (page: Page, width: number) =>
+  page.evaluate((w) => {
+    window.scrollTo(10_000, window.scrollY);
+    const moved = window.scrollX;
+    window.scrollTo(0, window.scrollY);
+    return Math.max(document.documentElement.scrollWidth - w, moved);
+  }, width);
+
 /** The element that has the focus, inside the theme switch's shadow root too, and whether its outline is shown. */
 async function focused(page: Page) {
   return page.evaluate(() => {
@@ -241,33 +275,67 @@ test.describe('AC-37: on a phone, 375 x 667', () => {
     expect(await sideways(page)).toBe(0);
   });
 
-  test('hole 7 (milestone 2, Observation 2; suggestion 10): the whole board is in the first screen, also with the storage note', async ({ browser }) => {
-    for (const blocked of [false, true]) {
-      const ctx = await browser.newContext({ viewport: PHONE, isMobile: true, hasTouch: true });
-      const page = await ctx.newPage();
-      if (blocked)
-        await page.addInitScript(() => {
-          Object.defineProperty(window, 'localStorage', {
-            get() {
-              throw new DOMException('blocked', 'SecurityError');
-            },
-          });
-        });
-      await page.goto('/#/hole/7');
-      await expect(page.locator('.storage-note')).toBeVisible({ visible: blocked });
-      const board = (await page.locator('.board').boundingBox())!;
-      const count = (await page.locator('.failing').boundingBox())!;
-      const hint = (await page.locator('.hint').boundingBox())!;
-      // The board's bottom edge, wire 8's button included, is in the first screen; the instruction starts in it without the note.
-      expect(board.y + board.height, blocked ? 'with the note' : 'without').toBeLessThanOrEqual(PHONE.height);
-      expect(board.y + board.height - count.y).toBeLessThanOrEqual(PHONE.height);
-      if (!blocked) expect(hint.y + 20).toBeLessThanOrEqual(PHONE.height);
-      // The title and its three tools are one row.
-      const title = (await page.locator('.hole-title').boundingBox())!;
-      const replay = (await page.getByRole('button', { name: 'Replay' }).boundingBox())!;
-      expect(Math.abs(title.y + title.height / 2 - (replay.y + replay.height / 2))).toBeLessThan(8);
-      expect(replay.height).toBeGreaterThanOrEqual(44);
-      await ctx.close();
+  test('hole 7 (milestone 2, Observation 2; suggestion 10; R5.1-1): the whole board is in the first screen, also with the storage note and a wide font', async ({ browser }) => {
+    for (const font of FONTS) {
+      for (const blocked of [false, true]) {
+        const what = `${font}, ${blocked ? 'with the note' : 'without'}`;
+        const ctx = await browser.newContext({ viewport: PHONE, isMobile: true, hasTouch: true });
+        const page = await ctx.newPage();
+        await forceFont(page, font);
+        if (blocked) await blockStorage(page);
+        await page.goto('/#/hole/7');
+        await expect(page.locator('.storage-note')).toBeVisible({ visible: blocked });
+        if (font !== 'default') expect(await page.evaluate(() => getComputedStyle(document.body).fontFamily)).toBe(`"${font}"`);
+        const board = (await page.locator('.board').boundingBox())!;
+        const count = (await page.locator('.failing').boundingBox())!;
+        const hint = (await page.locator('.hint').boundingBox())!;
+        // The board's bottom edge, wire 8's button included, is in the first screen; the instruction starts in it without the note.
+        expect(board.y + board.height, what).toBeLessThanOrEqual(PHONE.height);
+        expect(board.y + board.height - count.y, what).toBeLessThanOrEqual(PHONE.height);
+        if (!blocked) expect(hint.y + 20, what).toBeLessThanOrEqual(PHONE.height);
+        // The title and its three tools are one row; the title may take two lines inside it ("Hole 7:" / "8 wires"), never cut.
+        const title = (await page.locator('.hole-title').boundingBox())!;
+        const replay = (await page.getByRole('button', { name: 'Replay' }).boundingBox())!;
+        expect(Math.abs(title.y + title.height / 2 - (replay.y + replay.height / 2)), what).toBeLessThan(8);
+        expect(replay.height).toBeGreaterThanOrEqual(44);
+        expect(replay.x + replay.width, what).toBeLessThanOrEqual(PHONE.width);
+        const parts = await page.locator('.title-part').evaluateAll((els) => els.map((e) => [e.textContent, e.getBoundingClientRect().width <= e.parentElement!.getBoundingClientRect().width + 0.5]));
+        expect(parts, what).toEqual([
+          ['Hole 7:', true],
+          ['8 wires', true],
+        ]);
+        expect(await sidewaysOf(page, PHONE.width), what).toBe(0);
+        await ctx.close();
+      }
+    }
+  });
+
+  test('R5.1-1: at 320 and 375 px, with each font, no screen scrolls sideways (WCAG 1.4.10)', async ({ browser }) => {
+    for (const width of [320, 375]) {
+      for (const font of FONTS) {
+        const ctx = await browser.newContext({ viewport: { width, height: 640 }, isMobile: true, hasTouch: true });
+        const page = await ctx.newPage();
+        await forceFont(page, font);
+        await blockStorage(page);
+        const found: string[] = [];
+        for (const route of ['#/hole/1', '#/hole/7', '#/how', CARD, '#/card/v1/4-12', '#/hole/9']) {
+          await page.goto(`/${route}`);
+          await expect(heading(page)).toBeVisible();
+          if (route === CARD) for (const hole of [1, 3]) await page.getByRole('button', { name: `Show their network (spoils hole ${hole})` }).tap();
+          const over = await sidewaysOf(page, width);
+          if (over !== 0) found.push(`${route}: ${over}`);
+        }
+        // Hole 7 at par, and the tools still in the screen.
+        await page.goto('/#/hole/7');
+        await addAll(page, HOLE_7_PAR, true);
+        await expect(page.locator('.solved-message')).toHaveText('Sorted in 19 strokes. Par.');
+        const over = await sidewaysOf(page, width);
+        if (over !== 0) found.push(`hole 7 at par: ${over}`);
+        const replay = (await page.getByRole('button', { name: 'Replay' }).boundingBox())!;
+        expect(replay.x + replay.width, `${width} ${font}`).toBeLessThanOrEqual(width);
+        expect(found, `${width} px, ${font}`).toEqual([]);
+        await ctx.close();
+      }
     }
   });
 
@@ -295,6 +363,15 @@ test.describe('AC-37: on a phone, 375 x 667', () => {
     const column = await page.locator('.wire-buttons').evaluate((c) => [getComputedStyle(c).backgroundColor, getComputedStyle(c).borderRightStyle]);
     expect(column[0]).not.toBe('rgba(0, 0, 0, 0)');
     expect(column[1]).toBe('solid');
+  });
+
+  test('R5.1-3: a tap on an input value chooses its wire, as anywhere along the row (AC-4)', async ({ page }) => {
+    await page.goto('/#/hole/3');
+    await page.locator('.input-digit[data-input="1"]').tap();
+    await expect(wire(page, 1)).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('.input-digit[data-input="3"]').tap();
+    await expect(page.locator('.strokes b')).toHaveText('1');
+    await expect(page.locator('[data-comparator]')).toHaveAttribute('data-comparator', '1-3');
   });
 
   test('no tap highlight on the hole buttons, the wire buttons, the tools or the header link (acceptance/m1.md Observation 4; m2.md Observations 3, 4)', async ({ page }) => {
@@ -387,6 +464,57 @@ test.describe('the focus never falls to the page (acceptance/m1.md, Observation 
     expect(await a.evaluate(() => document.activeElement?.className)).toBe('hole-title');
     expect(await a.evaluate((k) => localStorage.getItem(k), KEY)).toBeNull();
   });
+});
+
+test('R5.1-3: a mouse click in the middle of an input value chooses its wire; two add the comparator (AC-4)', async ({ page }) => {
+  await page.goto('/#/hole/3');
+  for (const w of [1, 3]) {
+    const box = (await page.locator(`.input-digit[data-input="${w}"]`).boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
+  await expect(page.locator('.strokes b')).toHaveText('1');
+  await expect(page.locator('[data-comparator]')).toHaveAttribute('data-comparator', '1-3');
+  // The nearest case: the round button beside it still chooses, and pressing the chosen wire's value again clears the choice.
+  await wire(page, 2).click();
+  await page.locator('.input-digit[data-input="2"]').click();
+  await expect(wire(page, 2)).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('.strokes b')).toHaveText('1');
+});
+
+test('R5.1-2: "All progress was reset in another tab." is shown on whichever hole is open', async ({ context }) => {
+  for (const hole of [1, 5, 7]) {
+    // Heard at once.
+    const a = await context.newPage();
+    await a.goto(`/#/hole/${hole}`);
+    await addAll(a, '12');
+    const b = await context.newPage();
+    await b.goto(`/#/hole/${hole}`);
+    await b.getByRole('button', { name: 'Reset all progress' }).click();
+    await b.getByRole('button', { name: 'Reset', exact: true }).click();
+    await expect(a.locator('.strokes b')).toHaveText('0');
+    await expect(heading(a)).toHaveText(new RegExp(`^Hole ${hole}:`));
+    await expect(a.locator('.notice'), `hole ${hole}, heard`).toHaveText('All progress was reset in another tab.');
+    // The next action takes it away.
+    await wire(a, 1).click();
+    await expect(a.locator('.notice')).toHaveText('');
+    await a.close();
+    await b.close();
+    // A tab that never hears it: Enter on "Undo".
+    const c = await context.newPage();
+    await c.addInitScript(() => window.addEventListener('storage', (e) => e.stopImmediatePropagation(), true));
+    await c.goto(`/#/hole/${hole}`);
+    await addAll(c, '12');
+    const d = await context.newPage();
+    await d.goto(`/#/hole/${hole}`);
+    await d.getByRole('button', { name: 'Reset all progress' }).click();
+    await d.getByRole('button', { name: 'Reset', exact: true }).click();
+    await c.getByRole('button', { name: 'Undo' }).focus();
+    await c.keyboard.press('Enter');
+    await expect(heading(c)).toHaveText(new RegExp(`^Hole ${hole}:`));
+    await expect(c.locator('.notice'), `hole ${hole}, deaf`).toHaveText('All progress was reset in another tab.');
+    await c.close();
+    await d.close();
+  }
 });
 
 test('R4.2-2: a copy by hand from the field says "Link copied." in the live region', async ({ page, context }) => {

@@ -248,3 +248,76 @@ describe('R4.2-2: a copy by hand says "Link copied." in the live region', () => 
     expect(p.live()).toBe(said);
   });
 });
+
+describe('R5.1-2: the Reset heard is shown in the notice line on whichever hole is open', () => {
+  for (const hole of [1, 5, 7]) {
+    it(`hole ${hole}: heard at once, and in a tab that never heard it (Undo)`, async () => {
+      const p = await openPage(`#/hole/${hole}`);
+      addAll(p, '12');
+      resetElsewhere();
+      expect(p.text('.hole-title')).toBe(`Hole ${hole}: ${hole + 1} wires`);
+      expect(p.text('.notice')).toBe(RESET_ELSEWHERE);
+      p.wireButton(1).click();
+      expect(p.text('.notice')).toBe('');
+      p.wireButton(1).click();
+      addAll(p, '12');
+      resetElsewhere(false);
+      p.button('Undo')!.click();
+      expect(p.text('.hole-title')).toBe(`Hole ${hole}: ${hole + 1} wires`);
+      expect(p.text('.notice')).toBe(RESET_ELSEWHERE);
+      expect(active()).toBe(title(p));
+    });
+  }
+
+  it('the nearest case: a change of hole the player asks for still takes the line away', async () => {
+    const p = await openPage('#/hole/5');
+    addAll(p, '12');
+    resetElsewhere();
+    expect(p.text('.notice')).toBe(RESET_ELSEWHERE);
+    await p.go('#/hole/6');
+    expect(p.text('.notice')).toBe('');
+  });
+
+  it('another form: "Copy link" in a tab that never heard the Reset, on hole 2', async () => {
+    const p = await openPage('#/hole/2');
+    addAll(p, '12 23 12');
+    resetElsewhere(false);
+    p.$<HTMLButtonElement>('button.copy-link').click();
+    await settle();
+    expect(p.text('.hole-title')).toBe('Hole 2: 3 wires');
+    expect(p.text('.notice')).toBe(RESET_ELSEWHERE);
+  });
+});
+
+describe('R5.1-3: a click on an input value chooses its wire (AC-4)', () => {
+  const digit = (p: Page, wire: number) => p.$(`.input-digit[data-input="${wire}"]`);
+
+  it('the finding\'s case: the values of wires 1 and 3 add 1-3; the spans stay hidden from screen readers', async () => {
+    const p = await openPage('#/hole/3');
+    digit(p, 1).click();
+    expect(p.wireButton(1).getAttribute('aria-pressed')).toBe('true');
+    digit(p, 3).click();
+    expect(p.network()).toBe('1-3');
+    expect(digit(p, 1).getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('the nearest case: the round button beside it still chooses; the chosen wire\'s value clears the choice; real numbers on a solved hole refuse as any press does', async () => {
+    const p = await openPage('#/hole/3');
+    p.wireButton(2).click();
+    digit(p, 2).click();
+    expect(p.wireButton(2).getAttribute('aria-pressed')).toBe('false');
+    expect(p.strokes()).toBe(0);
+    addAll(p, FIXTURES[4]);
+    digit(p, 1).click();
+    expect(p.strokes()).toBe(5);
+    expect(p.text('.notice')).toBe('This hole sorts. Undo or Clear to keep playing.');
+  });
+
+  it('another form: after a change of hole the new column\'s values choose their own wires', async () => {
+    const p = await openPage('#/hole/3');
+    await p.go('#/hole/7');
+    digit(p, 8).click();
+    digit(p, 2).click();
+    expect(p.network()).toBe('2-8');
+  });
+});
