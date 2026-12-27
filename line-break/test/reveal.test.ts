@@ -357,3 +357,60 @@ describe('AC-15: the device id', () => {
     expect(localDevice(() => null, make).id()).toMatch(/^[0-9]+$/);
   });
 });
+
+describe('AC-15 (CR-6), R1b.1-2: the progress removed while the first answer’s POST is out', () => {
+  const held = () => {
+    const api = new FakeApi();
+    api.auto = null;
+    page = mount('#/level/w1-01', new FakeStorage(), api);
+    for (const k of OPT1) clickWord(k - 1);
+    control('Set it').click(); // the POST is out
+    expect(page.api.posts).toHaveLength(1);
+  };
+
+  it('writes nothing back when the answer arrives after another tab removed the progress (with the event)', async () => {
+    held();
+    page.storage.removeItem(STORAGE_KEY);
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }));
+    page.api.answer(posted());
+    await flush();
+    expect(page.storage.map.get(STORAGE_KEY)).toBeUndefined();
+    go('#/level/w1-01');
+    expect(page.main.textContent).toContain('Moves: 0');
+  });
+
+  it('writes nothing back when the site’s data was cleared with no event, nor for a refusal', async () => {
+    held();
+    page.storage.map.clear();
+    page.api.answer({ kind: 'changed' });
+    await flush();
+    expect(page.storage.map.size).toBe(0);
+  });
+
+  it('keeps the recorded state when nothing was removed (the nearest case)', async () => {
+    held();
+    page.api.answer(posted());
+    await flush();
+    expect(stored().levels['w1-01'].first.state).toBe('recorded');
+  });
+
+  it('leaves a new first answer, set after the removal, pending for its own POST', async () => {
+    held();
+    page.storage.removeItem(STORAGE_KEY);
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }));
+    tryAgainLevel().click(); // back to the editor, which now shows the stored (empty) state
+    clickWord(0);
+    clickWord(0);
+    for (const k of OPT1) clickWord(k - 1);
+    control('Set it').click();
+    expect(stored().levels['w1-01'].first).toMatchObject({ answer: OPT1, moves: 7, state: 'pending' });
+    expect(page.api.posts).toHaveLength(2);
+    page.api.answer(posted()); // the old POST's answer (moves 5): not this first answer
+    await flush();
+    expect(stored().levels['w1-01'].first.state).toBe('pending');
+    page.api.answer(posted());
+    await flush();
+    expect(stored().levels['w1-01'].first).toMatchObject({ moves: 7, state: 'recorded' });
+    expect(stored().levels['w1-01'].breaks).toEqual([...OPT1]);
+  });
+});

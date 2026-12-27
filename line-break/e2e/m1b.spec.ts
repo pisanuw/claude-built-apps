@@ -138,3 +138,20 @@ test('AC-15 (CR-6, R1a.2-2): progress removed in another tab is never written ba
   expect(Object.keys(stored.levels)).toEqual(['w1-02']);
   expect(stored.tracked).toEqual(['level_start:w1-02']);
 });
+
+test('AC-15 (CR-6, R1b.1-2): an answer to the first answer that arrives after another tab removed the progress writes nothing back', async ({ context, page }, info) => {
+  fake.delayMs = 1500;
+  await page.goto('/#/level/w1-01');
+  await setOptimum(page, 'w1-01', isPhone(info.project.name));
+  await page.getByRole('button', { name: 'Set it' }).click();
+  await expect(page.locator('.histogram')).toContainText("Loading other players' results");
+  const other = await context.newPage();
+  await other.goto('/#/about');
+  await other.evaluate(() => localStorage.removeItem('line-break:progress'));
+  await expect(page.locator('.histogram')).toContainText('Better than', { timeout: 10_000 });
+  expect(await page.evaluate(() => localStorage.getItem('line-break:progress'))).toBeNull();
+  await page.getByRole('link', { name: 'Levels' }).click();
+  await expect(page.locator('.level-link').first()).toContainText('Not set yet');
+  await page.locator('.level-link').first().click();
+  await expect(page.locator('.tally')).toContainText('Moves: 0');
+});

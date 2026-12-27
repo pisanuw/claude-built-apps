@@ -148,10 +148,15 @@ export function firstOf(level: Level, p: LevelProgress | undefined): FirstAnswer
 /**
  * The progress with a first answer for the level's current key: a new one only when there is none yet (another tab's
  * first stays first), or the state of the one stored when `update` names the same answer.
+ *
+ * Only a pending first answer (from "Set it") is ever created. A state from the server (recorded, refused) changes a
+ * first answer that is stored with the same answer, and nothing else: when the stored progress was removed while the
+ * request was out, its answer writes nothing back (R1b.1-2, AC-15's CR-6 clause).
  */
 export function withFirst(progress: Progress, level: Level, first: FirstAnswer): Progress {
   const old = progress.levels[level.id];
   const have = firstOf(level, old);
+  if (!have && first.state !== 'pending') return progress;
   if (have && (have.answer.length !== first.answer.length || have.answer.some((x, i) => x !== first.answer[i]) || have.moves !== first.moves)) return progress;
   if (have && have.state !== 'pending' && first.state === 'pending') return progress;
   const base: LevelProgress = old ?? { key: level.key, breaks: [...first.answer], moves: first.moves, history: [] };

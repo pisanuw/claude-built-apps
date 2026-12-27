@@ -126,6 +126,10 @@ describe('the first answer (AC-15)', () => {
   const pending = { key: L.key, answer: [5, 9, 15, 21, 26], moves: 5, state: 'pending' as const };
 
   it('is set once per level key, keeps another tab’s first, moves forward from pending and never back', () => {
+    // a state from the server never creates a first answer (R1b.1-2): with none stored, nothing changes
+    const none = emptyProgress();
+    expect(withFirst(none, L, { ...pending, state: 'recorded' })).toBe(none);
+    expect(withFirst(none, L, { ...pending, state: 'refused', code: 'limit' })).toBe(none);
     const p1 = withFirst(emptyProgress(), L, pending);
     expect(firstOf(L, p1.levels[L.id])).toEqual(pending);
     expect(withFirst(p1, L, { ...pending, answer: [5, 9] })).toBe(p1); // another answer: the first stays

@@ -441,8 +441,12 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   const showHist = (token: number, view: HistogramView) => {
     if (token === histToken && !closed) histSlot.replaceChildren(renderHistogram(view));
   };
+  // The server's answer changes only the first answer still stored; it writes nothing when that is gone (R1b.1-2).
   const setFirst = (first: FirstAnswer, state: FirstAnswer['state'], code?: string) =>
-    ctx.update((p) => withFirst(p, level, { ...first, state, ...(code ? { code } : {}) }));
+    ctx.update((p) => {
+      const next = withFirst(p, level, { ...first, state, ...(code ? { code } : {}) });
+      return next === p ? null : next;
+    });
   const currentFirst = () => firstOf(level, ctx.progress().levels[level.id]);
 
   /** Posts the pending first answer and keeps what the server said: recorded, refused for good, or still pending. */
