@@ -260,6 +260,10 @@ test('R5.1-1 another tab signs A out and B in while A\'s copy waits for an answe
   await expect(signin(page).locator('.hw-signin-person')).toContainText(BOB.email);
   held.POST();
   held.GET();
+  // The one wait on the clock in the suite (R5.2-2, D-58): what this whole-browser step checks is that nothing more is
+  // sent, which no event marks. 1.5 s is the page's own budget for a call that has lost its person (20 session checks
+  // 50 ms apart) with room to spare; each of the three layers that stop such a call is held without the clock by
+  // test/m5-shared-client.test.ts, test/account-data.test.ts and test/m5-page.test.ts.
   await page.waitForTimeout(1500);
   expect(posts).toHaveLength(1);
   const bob = await rest.db.query('select cards from app_worst_case_workshop.arrangements where user_id = $1', [BOB.id]);
