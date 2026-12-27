@@ -302,6 +302,36 @@ describe('the routes of milestones 1 and 3', () => {
     expect(el.querySelectorAll('button.line')).toHaveLength(0);
   });
 
+  it('R3.1-3: leaving the case list stops its listening to other tabs; stopping the app stops the route on screen', async () => {
+    const stops: string[] = [];
+    let listening = 0;
+    const store = {
+      read: () => ({}),
+      record: () => {},
+      subscribe: () => {
+        listening++;
+        return () => {
+          listening--;
+          stops.push('list');
+        };
+      },
+    };
+    stop();
+    document.body.innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'));
+    history.replaceState(null, '', '#/cases');
+    stop = startApp(main(), window, store);
+    expect(listening).toBe(1);
+    await hashChange('#/case/05');
+    expect(listening).toBe(0);
+    await hashChange('#/cases');
+    await hashChange('#/cases');
+    expect(listening).toBe(1);
+    stop();
+    expect(listening).toBe(0);
+    expect(stops).toHaveLength(3);
+    stop = () => {};
+  });
+
   it('stops listening when stopped', async () => {
     stop();
     history.replaceState(null, '', '#/case/07');

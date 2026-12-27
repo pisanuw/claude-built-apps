@@ -30,7 +30,7 @@ notebook, and takes the most common one. It runs in your browser. No chatbot or 
 You play without an account. The game runs in your browser, and the lines you cross out stay there. Your browser
 remembers two things between visits: your choice of light or dark mode, and the cases you solved, each with how
 many lines you crossed out and how many tries it took. They stay in this browser until you clear its data for this
-site.
+site. Some browsers, Safari among them, also clear them by themselves after about a week in which you do not visit.
 
 **Send to a friend** gives your device's share sheet, or your clipboard, a short text: the case number, how many
 lines you crossed out, the best possible, your tries and a link to the case. It holds none of the lines.

@@ -172,9 +172,14 @@ test.describe('AC-22 progress kept in this browser', () => {
     const play = await context.newPage();
     await list.goto('/#/cases');
     await expect(list.getByTestId('solved-count')).toHaveText('Solved 0 of 24');
+    // R3.1-2: the list's player has the focus on a link further down.
+    await list.locator('a.case-link[data-case="12"]').focus();
     await play.goto('/#/case/05');
     await solve(play, [2]);
     await expect(list.getByTestId('solved-count')).toHaveText('Solved 1 of 24');
+    await expect(list.locator('a.case-link[data-case="12"]')).toBeFocused();
+    await list.keyboard.press('Tab');
+    await expect(list.locator('a.case-link[data-case="13"]')).toBeFocused();
     await expect(list.locator('a.case-link[data-case="05"]').getByTestId('mark')).toHaveText('Perfect');
     // The list tab solves a case too; the other tab's record stays.
     await list.locator('a.case-link[data-case="06"]').click();

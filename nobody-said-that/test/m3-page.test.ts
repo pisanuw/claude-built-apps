@@ -116,6 +116,30 @@ describe('AC-21 the case list, #/cases', () => {
     expect(main().innerHTML).toBe(before);
   });
 
+  it('R3.1-2: a redraw from another tab keeps the focus on the link that had it, with its new mark', () => {
+    go('#/cases');
+    q<HTMLAnchorElement>('a[data-case="12"]').focus();
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: { '03': { lines: 1, tries: 2 }, '12': { lines: 3, tries: 4 } } }));
+    window.dispatchEvent(new StorageEvent('storage', { key: PROGRESS_KEY }));
+    expect(q('[data-testid="solved-count"]').textContent).toBe('Solved 2 of 24');
+    const now = document.activeElement as HTMLElement;
+    expect(now.getAttribute('data-case')).toBe('12');
+    expect(now.isConnected).toBe(true);
+    expect(now.querySelector('[data-testid="mark"]')!.textContent).toBe('Solved');
+    // Another form: a clear of the whole storage (key null) does the same.
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent('storage', { key: null }));
+    expect((document.activeElement as HTMLElement).getAttribute('data-case')).toBe('12');
+    expect(q('[data-testid="solved-count"]').textContent).toBe('Solved 0 of 24');
+  });
+
+  it('R3.1-2, the nearest case: with the focus outside the list (its heading), a redraw leaves it there', () => {
+    go('#/cases');
+    expect(document.activeElement).toBe(q('h1'));
+    window.dispatchEvent(new StorageEvent('storage', { key: PROGRESS_KEY }));
+    expect(document.activeElement).toBe(q('h1'));
+  });
+
   it('the top bar\'s "Cases" link is marked as the current page on the list only', () => {
     const link = document.querySelector('header.top-bar nav a')!;
     expect(link.textContent).toBe('Cases');
@@ -349,6 +373,50 @@ describe('AC-23 "Send to a friend"', () => {
     share().click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
     expect(writeText.mock.calls[0][0]).toBe(`Nobody Said That, case 1: crossed out 1 (best 1), tries: 999+. ${URL}01`);
+  });
+
+  it('R3.1-3: the text is the solve the result shows, even after one more line is crossed out without "Retrain"', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    setNavigator({ clipboard: { writeText } });
+    train(4);
+    train(2);
+    expect(q('[data-testid="result-line"]').textContent).toBe('You crossed out 2. Best possible: 1. Tries: 2.');
+    line(3).click();
+    share().click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(writeText).toHaveBeenCalledWith(`Nobody Said That, case 1: crossed out 2 (best 1), tries: 2. ${URL}01`);
+  });
+
+  it('R3.1-3: a copy that answers after "Start over" shows no "Copied"; one that fails after leaving the case shows nothing', async () => {
+    let answer: (ok: boolean) => void = () => {};
+    const writeText = vi.fn(() => new Promise<void>((resolve, reject) => (answer = (ok) => (ok ? resolve() : reject(new Error('denied'))))));
+    setNavigator({ clipboard: { writeText } });
+    train(2);
+    share().click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    button('Start over').click();
+    answer(true);
+    await vi.waitFor(() => expect(writeText.mock.results[0].value).resolves.toBeUndefined());
+    await Promise.resolve();
+    expect(status().textContent).toBe('');
+    // The nearest case: solved again and copied, "Copied" shows.
+    train(3);
+    share().click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    answer(true);
+    await vi.waitFor(() => expect(status().textContent).toBe('Copied'));
+    // Another form: a copy that fails after the player opened another route; the old case's text box stays hidden.
+    share().click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(3));
+    const [oldFallback, oldField] = [q('.share-fallback'), field()];
+    go('#/cases');
+    answer(false);
+    await vi.waitFor(() => expect(writeText.mock.results[2].value).rejects.toThrow('denied'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(oldFallback.hidden).toBe(true);
+    expect(oldField.value).toBe('');
+    expect(document.activeElement).not.toBe(oldField);
   });
 
   it('a share that answers after the player moved on writes nothing to the new page', async () => {

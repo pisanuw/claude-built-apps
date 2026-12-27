@@ -52,7 +52,14 @@ function listBody(progress: Progress): HTMLElement[] {
 export function renderCaseList(main: HTMLElement, store: ProgressStore): { heading: HTMLElement; stop: () => void } {
   const heading = el('h1', { tabindex: '-1' }, LIST_TEXT.heading);
   const body = el('div', { class: 'case-book' });
-  const draw = () => body.replaceChildren(...listBody(store.read()));
+  const draw = () => {
+    // A redraw from another tab's write must not drop the focus to the page's start (R3.1-2): the link that had it
+    // gets it back, without a scroll.
+    const active = body.ownerDocument.activeElement;
+    const focused = active && body.contains(active) ? active.getAttribute('data-case') : null;
+    body.replaceChildren(...listBody(store.read()));
+    if (focused) body.querySelector<HTMLElement>(`a[data-case="${focused}"]`)?.focus({ preventScroll: true });
+  };
   draw();
   main.replaceChildren(heading, body);
   return { heading, stop: store.subscribe(draw) };
