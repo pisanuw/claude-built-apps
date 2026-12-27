@@ -68,6 +68,7 @@
 
 body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--text); background: var(--bg); }
 #app { max-width: 72rem; min-height: 100vh; margin: 0 auto; padding: 0.5rem 1rem 1rem; box-sizing: border-box; }
+#about { max-width: 72rem; margin: 0 auto; padding: 0.5rem 1rem 1rem; box-sizing: border-box; }
 
 .top-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .top-bar h1 { margin: 0; font-size: 1.35rem; min-width: 0; overflow-wrap: anywhere; }
@@ -184,3 +185,16 @@ main .choice.hinted { border: 3px solid var(--outline); }
 .pic-casing { fill: none; stroke: var(--surface); stroke-width: 9; }
 
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/* How it works (about.html, AC-37) */
+.about { max-width: 46rem; }
+.about h2 { font-size: 1.15rem; margin: 1.25rem 0 0.4rem; }
+.about .lead { font-size: 1.05rem; }
+.about a { color: var(--accent); }
+.move-shown { margin: 1rem 0; padding: 0.75rem; border: 1px solid var(--field-border); border-radius: 10px; background: var(--surface); }
+.move-shown .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.move-shown .pic { min-width: 0; }
+.move-shown .pic-label { margin: 0 0 0.25rem; font-weight: 600; }
+.move-shown .board-svg { max-width: 240px; border-radius: 6px; }
+.move-shown figcaption { margin-top: 0.5rem; }
+.from-way { color: var(--muted); }

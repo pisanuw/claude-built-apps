@@ -2,10 +2,12 @@
 /**
  * AC-28: when the drawing code throws, the page says "The loop could not be drawn. Undo the last move, or reload."
  * with "Undo", and Undo brings back a position that draws. The fault is injected into the board module's `onBoard`.
+ * Milestone 3: in a replay the box offers no Undo (R2.1-1); a fault in the move's outline leaves the move made, drawn,
+ * said and kept (R2.1-2, faults injected into `moveMark` and into `strandCurveData`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const fault = vi.hoisted(() => ({ on: false }));
+const fault = vi.hoisted(() => ({ on: false, mark: false, curve: false }));
 vi.mock('../src/draw/board', async (original) => {
   const real = await original<typeof import('../src/draw/board')>();
   return {
@@ -14,28 +16,48 @@ vi.mock('../src/draw/board', async (original) => {
       if (fault.on) throw new Error('injected fault');
       return real.onBoard(...args);
     },
+    strandCurveData: (...args: Parameters<typeof real.strandCurveData>) => {
+      if (fault.curve) throw new Error('injected curve fault');
+      return real.strandCurveData(...args);
+    },
+  };
+});
+vi.mock('../src/draw/marks', async (original) => {
+  const real = await original<typeof import('../src/draw/marks')>();
+  return {
+    ...real,
+    moveMark: (...args: Parameters<typeof real.moveMark>) => {
+      if (fault.mark) throw new Error('injected mark');
+      return real.moveMark(...args);
+    },
   };
 });
 
-import { FAULT, mount, type App } from '../src/ui/app';
+import { FAULT, FAULT_REPLAY, mount, type App } from '../src/ui/app';
+import { KEY } from '../src/ui/store';
 
 let root: HTMLElement;
 let app: App;
 const $ = (sel: string) => root.querySelector(sel) as HTMLElement;
 const btn = (sel: string) => $(sel) as HTMLButtonElement;
 
-function start() {
-  history.replaceState(null, '', '/');
+function start(hash = '', storage: Storage | null = null) {
+  history.replaceState(null, '', `/${hash}`);
   root = document.createElement('div');
   document.body.replaceChildren(root);
-  app = mount(root, { clipboard: null, storage: null, reducedMotion: true });
+  app = mount(root, { clipboard: null, storage, reducedMotion: true });
 }
 
 beforeEach(() => {
   fault.on = false;
+  fault.mark = false;
+  fault.curve = false;
+  localStorage.clear();
 });
 afterEach(() => {
   fault.on = false;
+  fault.mark = false;
+  fault.curve = false;
 });
 
 describe('AC-28 the drawing code throws', () => {
@@ -98,5 +120,89 @@ describe('AC-28 the drawing code throws', () => {
     btn('.fault [data-action="undo"]').click();
     expect(app.game.moves).toBe(1);
     expect(document.activeElement).toBe(btn('.count-row [data-action="undo"]'));
+  });
+});
+
+describe('AC-28 in milestone 3', () => {
+  it('acceptance m2 note 2: while the drawing has failed, the move list is hidden (it agrees with the box)', () => {
+    start();
+    btn('[data-action="twist"]').click();
+    btn('.strand-pick').click();
+    fault.on = true;
+    (root.querySelector('.choice') as HTMLButtonElement).click();
+    expect($('.fault').hidden).toBe(false);
+    expect($('.moves').hidden).toBe(true);
+    expect(btn('[data-action="hint"]').disabled).toBe(true);
+    expect(btn('[data-action="push"]').disabled).toBe(true);
+    fault.on = false;
+    btn('.fault [data-action="undo"]').click();
+    expect($('.moves').hidden).toBe(false);
+  });
+
+  it('R2.1-1: in a replay the box says to step back and has no Undo; Back draws again; Undo cannot touch the replay', () => {
+    start('#r=1:tr.2-sq-sk-pk-sk');
+    for (let i = 0; i < 4; i++) btn('[data-action="next"]').click();
+    fault.on = true;
+    btn('[data-action="next"]').click();
+    expect($('.fault').hidden).toBe(false);
+    expect($('.fault p').textContent).toBe(FAULT_REPLAY);
+    expect(FAULT_REPLAY).toBe('The loop could not be drawn. Step back, or reload.');
+    const undo = btn('.fault [data-action="undo"]');
+    expect(undo.hidden).toBe(true);
+    // even pressed (by a script), it changes nothing and throws nothing
+    expect(() => undo.click()).not.toThrow();
+    expect(app.mode).toBe('replay');
+    expect(app.game.moves).toBe(5);
+    expect($('.replay-step').textContent).toBe('Step 5 of 5');
+    fault.on = false;
+    btn('[data-action="back"]').click();
+    expect($('.fault').hidden).toBe(true);
+    expect($('.replay-step').textContent).toBe('Step 4 of 5');
+    expect(root.querySelectorAll('[data-crossing]')).toHaveLength(10);
+  });
+
+  it('R2.1-1, the nearest case: in play the box keeps its Undo and its sentence', () => {
+    start();
+    btn('[data-action="twist"]').click();
+    btn('.strand-pick').click();
+    fault.on = true;
+    (root.querySelector('.choice') as HTMLButtonElement).click();
+    expect($('.fault p').textContent).toBe(FAULT);
+    expect(btn('.fault [data-action="undo"]').hidden).toBe(false);
+  });
+
+  it('R2.1-2: when the outline of a move throws, the move is still drawn, said and kept, with no outline', () => {
+    start('', localStorage);
+    btn('[data-action="twist"]').click();
+    btn('.strand-pick').click();
+    fault.mark = true;
+    (root.querySelector('.choice') as HTMLButtonElement).click();
+    expect(app.game.moves).toBe(1);
+    expect($('.count').textContent).toBe('12');
+    expect(root.querySelectorAll('[data-crossing]')).toHaveLength(12);
+    expect($('.status').textContent).toMatch(/^Twisted a strand: 12 crossings/);
+    expect($('.fault').hidden).toBe(true);
+    expect(root.querySelectorAll('.move-mark')).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem(KEY) as string).replay).toBe(app.game.tokens.join('-'));
+    // the nearest case the old code got right: without the fault, the outline is drawn
+    fault.mark = false;
+    (root.querySelector('.move') as HTMLButtonElement).click();
+    expect(root.querySelectorAll('.move-mark').length).toBeGreaterThan(0);
+  });
+
+  it('R2.1-2: when drawing an outline throws (an untwist\'s strands), the move is drawn, said and kept; the board stays', () => {
+    start('#r=1:tr.2', localStorage);
+    btn('[data-action="next"]').click();
+    btn('[data-action="from-here"]').click();
+    const untwist = [...root.querySelectorAll<HTMLButtonElement>('.move')].find((b) => b.textContent?.startsWith('Untwist')) as HTMLButtonElement;
+    fault.curve = true;
+    untwist.click();
+    expect(app.game.moves).toBe(2);
+    expect($('.count').textContent).toBe('11');
+    expect(root.querySelectorAll('[data-crossing]')).toHaveLength(11);
+    expect($('.status').textContent).toMatch(/^Untwisted loop \d: 11 crossings/);
+    expect($('.fault').hidden).toBe(true);
+    expect(root.querySelectorAll('.move-mark')).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem(KEY) as string).replay.split('-')).toHaveLength(2);
   });
 });
