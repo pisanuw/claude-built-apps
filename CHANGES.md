@@ -860,3 +860,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 
 2026-12-26 [decision] Full speed on builds (owner, 26 Dec): no day limit, parallel projects, restart at usage-limit resets; BUILD_ROUTINE.md note, details in hintwise-workflow build-day.md
 2026-12-26 [code] sorting-network-golf day 1: milestone 1 (AC-1 to AC-17), "Play the seven holes": holes of 2 to 8 wires with proven pars, comparators by mouse, touch or keyboard, the failing count and one traced failing input, the solved state against par, light and dark, phone layout; first-deploy files (PR #124)
+2026-12-27 [doc] Frank Verdict (pisan-labs/frank-verdict, live 27 Dec) added to the catalog, 80 apps, and to the footer audit's own-repository list (owner's request in his Duet session)
