@@ -24,6 +24,20 @@
   --series-3: #008a6f;
   --series-4: #7a3fc8;
   --grid: #dcd9cf;
+  /* The sign-in controls (milestone 5, AC-10): the template's light values, so the light theme is unchanged. */
+  --signin-bg: #ffffff;
+  --signin-border: #747775;
+  --signin-text: #1f1f1f;
+  --signin-hover: #f8f9fa;
+  --signin-glyph: #64748b;
+  --signin-panel-bg: #ffffff;
+  --signin-panel-text: #1f1f1f;
+  --signin-panel-border: #c4c7c5;
+  --signin-hint: #444746;
+  --signin-error: #b3261e;
+  --signin-link: #0b57d0;
+  --g-light: block;
+  --g-dark: none;
 }
 @media screen {
   :root[data-theme="dark"] {
@@ -46,6 +60,21 @@
     --series-3: #00a888;
     --series-4: #9887ef;
     --grid: #34323f;
+    /* Google's dark theme for its button (fill #131314, stroke #8E918F, text #E3E3E3), the dark G, and the panel in
+       the page's dark surface and text. */
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --signin-panel-bg: #1d1c28;
+    --signin-panel-text: #edebf5;
+    --signin-panel-border: #8c89a4;
+    --signin-hint: #b7b5c7;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-light: none;
+    --g-dark: block;
   }
 }
 @media screen and (prefers-color-scheme: dark) {
@@ -69,6 +98,21 @@
     --series-3: #00a888;
     --series-4: #9887ef;
     --grid: #34323f;
+    /* Google's dark theme for its button (fill #131314, stroke #8E918F, text #E3E3E3), the dark G, and the panel in
+       the page's dark surface and text. */
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --signin-panel-bg: #1d1c28;
+    --signin-panel-text: #edebf5;
+    --signin-panel-border: #8c89a4;
+    --signin-hint: #b7b5c7;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-light: none;
+    --g-dark: block;
   }
 }
 
@@ -538,6 +582,24 @@ main input[type='range'] {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* ---- Milestone 5: the sign-in controls in both themes (AC-10) ------------------------------------------------- */
+/* The template's sign-in styles come first in <head>, so these win at the same weight. Their values are tokens:
+   the template's own in the light theme, Google's dark theme and the page's dark surface in the dark one. */
+
+.hw-signin-button { background: var(--signin-bg); border-color: var(--signin-border); color: var(--signin-text); }
+.hw-signin-button:hover { background: var(--signin-hover); }
+.hw-signin-glyph { color: var(--signin-glyph); }
+.hw-signin-google-logo > span { display: block; }
+.hw-signin-google-logo .hw-g-light { display: var(--g-light); }
+.hw-signin-google-logo .hw-g-dark { display: var(--g-dark); }
+.hw-signin-panel { background: var(--signin-panel-bg); color: var(--signin-panel-text); border-color: var(--signin-panel-border); }
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--signin-panel-bg); color: var(--signin-panel-text); border-color: var(--signin-border); }
+.hw-signin-hint { color: var(--signin-hint); }
+.hw-signin-error { color: var(--signin-error); }
+.hw-signin-panel input.hw-signin-code-input[aria-invalid='true'] { border-color: var(--signin-error); }
+.hw-signin-text { color: var(--signin-link); }
+.hw-signin-text:focus-visible, .hw-signin-button:focus-visible { outline-color: var(--signin-link); }
 
 /* ---- About -------------------------------------------------------------------------------------------------- */
 

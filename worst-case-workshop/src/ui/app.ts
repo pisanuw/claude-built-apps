@@ -12,15 +12,26 @@
  *
  * "Use these cards" on the adversary's page is a load that is kept (AC-27), as About's button is: the best stays,
  * Undo puts back what it replaced, and a line says whose cards they are until the first change.
+ *
+ * Milestone 5 (AC-10, AC-30 to AC-34): "Saved arrangements" in this browser for everyone; with the account hooks
+ * (src/account-boot.ts, only in a build with the Supabase values) the sign-in controls in the top bar, the account's
+ * list, the visit and the admin page (`#/admin`). The person comes from the hooks; each change of person is a new era,
+ * and an answer for an earlier era is dropped. The cards, the best and Undo belong to the browser and stay (section
+ * 5, "Sign-out").
  */
 import { organPipe, type Random } from '../core/arrangements';
 import { cardsFromLink, LINK_PREFIX } from '../core/link';
 import { change, type WorkshopState } from '../core/workshop';
+import type { AccountData } from '../lib/account-data';
 import { mountAbout } from './about-view';
+import { mountAdmin, type AdminAccess, type AdminView } from './admin-view';
+import { el } from './dom';
 import { mountAdversary, type AdversaryView } from './adversary-view';
 import { cryptoRandom } from './random';
 import { mountScale } from './scale-view';
-import { ADVERSARY, BAD_LINK, linkOpened } from './states';
+import { createSaved } from './saved-view';
+import { SAVED_KEY } from './saved-store';
+import { ADMIN, ADVERSARY, BAD_LINK, LOADED_SAVED, linkOpened } from './states';
 import { browserStore, KEYS, loadWorkshop, saveWorkshop, withStoredBest, type Store } from './storage';
 import { layoutColumns, mountWorkshop, type Clipboard, type WorkshopView } from './workshop-view';
 
@@ -30,14 +41,38 @@ export interface AppOptions {
   columns?: () => number;
   /** Where "Copy link" writes; the browser's clipboard by default (null: none, as when it is refused). */
   clipboard?: Clipboard | null;
+  /** The account (milestone 5); src/account-boot.ts passes it through `connect` in a build with the Supabase values. */
+  account?: AccountHooks | null;
+  /** The top bar's controls, where the sign-in and the admin link go; `.top-actions` by default. */
+  header?: HTMLElement | null;
+  now?: () => Date;
+  confirm?: (message: string) => boolean;
+  download?: (name: string, text: string) => void;
 }
 
-export type Route = 'workshop' | 'link' | 'about' | 'adversary' | 'scale';
+/** The signed-in person, as the page needs them. */
+export interface Person {
+  id: string;
+  email: string;
+}
+
+/** What the page needs from the account (src/account-boot.ts gives the real ones; tests give fakes). */
+export interface AccountHooks {
+  /** Calls back with the person now, and again on every change (a repeated SIGNED_IN of the same person included). */
+  onPerson(callback: (person: Person | null) => void): void;
+  /** The person's data, through their own token. */
+  dataFor(personId: string): AccountData;
+  /** Draws the template's sign-in controls (AC-10). */
+  mountSignIn(el: HTMLElement): void;
+}
+
+export type Route = 'workshop' | 'link' | 'about' | 'adversary' | 'scale' | 'admin';
 
 export function routeOf(hash: string): Route {
   if (hash === '#/about') return 'about';
   if (hash === '#/adversary') return 'adversary';
   if (hash === '#/scale') return 'scale';
+  if (hash === '#/admin') return 'admin';
   if (hash.startsWith(LINK_PREFIX)) return 'link';
   return 'workshop';
 }
@@ -47,7 +82,19 @@ export interface App {
   route(): Route;
   /** Draws the route of the address now; the page calls it on every `hashchange`. */
   draw(): void;
+  /** Connects the account (once): the sign-in controls, the person, their list, the visit and the admin page. */
+  connect(account: AccountHooks): void;
   destroy(): void;
+}
+
+/** Hands the visitor a file, as a download from the page itself (no request leaves it). */
+function browserDownload(name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 function browserClipboard(): Clipboard | null {
@@ -63,6 +110,24 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
   let current: Route | null = null;
   let view: WorkshopView | null = null;
   let adversary: AdversaryView | null = null;
+  let admin: AdminView | null = null;
+  let account: AccountHooks | null = null;
+  /** The person, once the account has said who it is (until then the admin page waits). */
+  let person: Person | null = null;
+  let personKnown = false;
+  let era = 0;
+  let data: AccountData | null = null;
+  let adminAccess: AdminAccess = { kind: 'no' };
+  const header = options.header === undefined ? document.querySelector<HTMLElement>('.top-actions') : options.header;
+  const adminLink = el('a', { href: '#/admin', id: 'admin-link', class: 'admin-link', hidden: true }, ADMIN.link);
+  header?.prepend(adminLink);
+  const saved = createSaved({
+    store,
+    now: options.now ?? (() => new Date()),
+    confirm: options.confirm ?? ((m) => window.confirm(m)),
+    download: options.download ?? browserDownload,
+    load: (cards) => view?.load(cards, LOADED_SAVED),
+  });
   /** While a link's cards are on screen and unchanged: the state that is stored, which Undo goes back to. */
   let linkBase: WorkshopState | null = null;
   /** The line a link or the adversary's cards leave under the count until the first change. */
@@ -88,6 +153,9 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
     random,
     columns,
     clipboard,
+    save: (cards: number[]) => void saved.save(cards),
+    mountSaved: (slot: HTMLElement) => saved.mount(slot),
+    unmountSaved: () => saved.unmount(),
   };
 
   /**
@@ -132,12 +200,15 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
     view = null;
     adversary?.destroy();
     adversary = null;
+    admin?.destroy();
+    admin = null;
     // Only an address that is a link now is turned into `#/` at the first change; a link left for another screen is not.
     if (route === 'link') openLink(location.hash.slice(LINK_PREFIX.length));
     else linkInAddress = false;
     if (route === 'about') mountAbout(main, { showMax });
     else if (route === 'adversary') adversary = mountAdversary(main, { use: useAdversary });
     else if (route === 'scale') mountScale(main);
+    else if (route === 'admin') admin = mountAdmin(main, personKnown || !account ? adminAccess : { kind: 'checking' });
     else view = mountWorkshop(main, host);
     // A move between screens starts at the top of the new one; the first draw leaves the focus where it is.
     if (current !== null && current !== route) {
@@ -147,9 +218,58 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
     current = route;
   }
 
+  /**
+   * A change of person (AC-31): sign-in, sign-out or another person. The account's list leaves the page at once; the
+   * visit is touched once for each new person, never for a repeated SIGNED_IN of the same one, never signed out, and
+   * a failure is silent; the "Admin" link shows only when `is_admin()` says yes for this person.
+   */
+  function setPerson(next: Person | null): void {
+    const same = personKnown && (person?.id ?? null) === (next?.id ?? null);
+    personKnown = true;
+    if (same) return;
+    person = next;
+    era += 1;
+    const mine = era;
+    data = next && account ? account.dataFor(next.id) : null;
+    saved.setPerson(next && data ? { id: next.id, data } : null);
+    adminLink.hidden = true;
+    adminAccess = data ? { kind: 'checking' } : { kind: 'no' };
+    if (data) {
+      const d = data;
+      d.touchVisit().catch(() => undefined);
+      d.isAdmin().then(
+        (yes) => {
+          if (mine !== era) return;
+          adminAccess = yes ? { kind: 'yes', data: d } : { kind: 'no' };
+          adminLink.hidden = !yes;
+          if (current === 'admin') draw();
+        },
+        () => {
+          if (mine !== era) return;
+          adminAccess = { kind: 'no' };
+          if (current === 'admin') draw();
+        },
+      );
+    }
+    if (current === 'admin') draw();
+  }
+
+  function connect(hooks: AccountHooks): void {
+    if (account) return;
+    account = hooks;
+    if (header) {
+      const signin = el('div', { id: 'signin', class: 'signin' });
+      header.append(signin);
+      hooks.mountSignIn(signin);
+    }
+    hooks.onPerson((p) => setPerson(p));
+  }
+
   const onHash = () => draw();
   // Another tab wrote the best: take it when it counts more. A cleared store (key null) lowers nothing.
   const onStorage = (e: StorageEvent) => {
+    // Another tab saved or deleted in this browser's list.
+    if (e.key === SAVED_KEY || e.key === null) saved.redraw();
     if (e.key !== KEYS.best) return;
     const next = withStoredBest(store, state);
     if (next === state) return;
@@ -159,12 +279,17 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
   window.addEventListener('hashchange', onHash);
   window.addEventListener('storage', onStorage);
   draw();
+  if (options.account) connect(options.account);
 
   return {
     state: () => state,
     route: () => current ?? 'workshop',
     draw,
+    connect,
     destroy: () => {
+      era += 1;
+      adminLink.remove();
+      admin?.destroy();
       window.removeEventListener('hashchange', onHash);
       window.removeEventListener('storage', onStorage);
       view?.destroy();

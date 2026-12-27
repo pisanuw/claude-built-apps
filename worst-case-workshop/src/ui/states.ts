@@ -209,3 +209,63 @@ export const dotName = (n: number): string => `Dot plot of the adversary's arran
 /** AC-29: the dot plot's description, its brackets filled from n. */
 export const dotDescription = (n: number): string =>
   `Place 1 holds 1, places 2 to ${formatCount(n / 2 - 1)} hold the even numbers 4 to ${formatCount(n - 2)}, place ${formatCount(n / 2)} holds 2, places ${formatCount(n / 2 + 1)} to ${formatCount(n - 2)} hold 3 and the odd numbers to ${formatCount(n - 3)}, and the last two places hold ${formatCount(n)} and ${formatCount(n - 1)}.`;
+
+// ---- Milestone 5 ------------------------------------------------------------------------------------------------
+
+/** AC-30 to AC-33: "Saved arrangements" and the account's own buttons; section 4's states table. */
+export const SAVED = {
+  title: 'Saved arrangements',
+  save: 'Save',
+  load: 'Load',
+  delete: 'Delete',
+  inBrowser: 'Kept in this browser.',
+  inAccount: 'Kept in your account.',
+  empty: 'Nothing saved yet. Press Save to keep the cards as they are now.',
+  saved: 'Saved.',
+  duplicate: 'Already saved.',
+  limit: 'You have 50 saved arrangements. Delete one first.',
+  deleted: 'Deleted.',
+  loading: 'Loading your saved arrangements...',
+  loadError: 'Could not load your saved arrangements. Try again.',
+  tryAgain: 'Try again',
+  writeError: 'That did not save. Try again.',
+  confirmDelete: 'Delete this saved arrangement?',
+  copy: "Copy this browser's saved arrangements to my account",
+  download: 'Download my data',
+  downloadError: 'Could not download your data. Try again.',
+  downloaded: 'Your data is downloaded.',
+  deleteAll: 'Delete all my data',
+  confirmDeleteAll:
+    'Delete all your data? This removes the arrangements saved to your account and your visit record, then the arrangements saved in this browser. Your cards on screen and your best stay.',
+  deleteAllError: 'Could not delete your saved data. Nothing in this browser was removed. Try again.',
+  deletedAll: 'Your saved arrangements and your visit record are deleted, and so are the arrangements saved in this browser.',
+  working: 'Working...',
+  fileName: 'worst-case-workshop-my-data.json',
+} as const;
+
+/** AC-32: what "Copy this browser's saved arrangements to my account" did. */
+export const copiedText = (added: number, leftOut: number): string =>
+  `Copied to your account: ${added} added, ${leftOut} left out${leftOut > 0 ? ' (an account keeps at most 50)' : ''}. The copies in this browser stay.`;
+
+/** A date on the page: "27 December 2026". */
+export const dateText = (iso: string): string => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(iso));
+/** A time on the admin page: "27 December 2026, 10:05". */
+export const dateTimeText = (iso: string): string =>
+  new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+
+/** Said when "Load" puts a saved arrangement on the cards. */
+export const LOADED_SAVED = 'Saved arrangement loaded.';
+
+/** AC-34: the admin page. */
+export const ADMIN = {
+  link: 'Admin',
+  title: 'People who signed in',
+  notFound: 'Not found',
+  notFoundText: 'There is no page at this address.',
+  loading: 'Loading people...',
+  empty: 'Nobody has signed in yet.',
+  error: 'Could not load the list.',
+  tryAgain: 'Try again',
+  columns: ['Email', 'Name', 'First seen', 'Last seen', 'Saved', 'Highest count'],
+  tableName: 'People who signed in, newest first',
+} as const;

@@ -11,11 +11,12 @@
  * - Milestone 2: the rung the best has reached (AC-19), "Copy link" (AC-21), the line a link leaves (AC-22) and the
  *   workings panel, "Where the comparisons go" (AC-18), redrawn with every change.
  * - Milestone 3: the link "Watch the adversary" (AC-24). Milestone 4: the link "What happens with 1,000 cards?" (AC-28).
+ * - Milestone 5: "Save" and the slot where the page draws "Saved arrangements" (AC-30 to AC-33).
  */
 import type { Random } from '../core/arrangements';
 import { linkHash } from '../core/link';
 import { workings } from '../core/sort';
-import { canUndo, pressReversed, pressShuffle, pressSorted, showBest, swap, undo, type WorkshopState } from '../core/workshop';
+import { canUndo, change as changeCards, pressReversed, pressShuffle, pressSorted, showBest, swap, undo, type WorkshopState } from '../core/workshop';
 import { el } from './dom';
 import {
   ADVERSARY,
@@ -27,6 +28,7 @@ import {
   HOW_IT_WORKS,
   LEDE,
   SAID,
+  SAVED,
   SCALE,
   WORKINGS,
   bestText,
@@ -59,6 +61,11 @@ export interface WorkshopHost {
   columns(): number;
   /** Where "Copy link" writes; null when there is none. */
   clipboard: Clipboard | null;
+  /** "Save" (AC-30): keeps the cards on screen in this browser or the account. */
+  save?: (cards: number[]) => void;
+  /** Draws "Saved arrangements" into the workshop's slot, and takes it away when the workshop goes. */
+  mountSaved?: (slot: HTMLElement) => void;
+  unmountSaved?: () => void;
 }
 
 /** The address of a link to `cards` (AC-21): `<origin>/#/c/` and the numbers joined by dots. */
@@ -75,6 +82,8 @@ export const layoutColumns = (): number => (typeof window.matchMedia === 'functi
 export interface WorkshopView {
   /** Draws the state the host holds now (another tab raised the best). */
   redraw(): void;
+  /** Puts `cards` on the workshop as a load (a saved arrangement's "Load"), said as `what`. */
+  load(cards: number[], what: string): void;
   destroy(): void;
 }
 
@@ -113,6 +122,8 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
   const targets = el('p', { class: 'targets', id: 'targets' });
   const rung = el('p', { class: 'rung', id: 'rung' });
   const copyBtn = el('button', { type: 'button' }, COPY.button);
+  const saveBtn = host.save ? el('button', { type: 'button' }, SAVED.save) : null;
+  const savedSlot = el('div', { class: 'saved-slot' });
   const copyStatus = el('p', { class: 'copy-status', role: 'status', id: 'copy-status' });
   const copyField = el('input', { type: 'text', readonly: true, id: 'copy-field', class: 'copy-field' });
   const copyBox = el('p', { class: 'copy-box', hidden: true }, el('label', { for: 'copy-field' }, COPY.fieldLabel), ' ', copyField);
@@ -134,10 +145,11 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     rung,
     group,
     el('p', { class: 'visually-hidden', id: 'cards-keys' }, CARDS_KEYS),
-    el('div', { class: 'actions' }, sortedBtn, reversedBtn, shuffleBtn, undoBtn, copyBtn),
+    el('div', { class: 'actions' }, sortedBtn, reversedBtn, shuffleBtn, undoBtn, saveBtn, copyBtn),
     copyStatus,
     copyBox,
     panel,
+    savedSlot,
     said,
     el('nav', { class: 'more', 'aria-label': 'More' }, el('a', { href: '#/adversary' }, ADVERSARY.link), el('a', { href: '#/scale' }, SCALE.link), el('a', { href: '#/about' }, HOW_IT_WORKS)),
   );
@@ -389,9 +401,17 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
 
   draw();
 
+  saveBtn?.addEventListener('click', () => host.save?.([...host.get().cards]));
+  host.mountSaved?.(savedSlot);
+
   return {
     redraw: draw,
+    load: (cards, what) => {
+      selected = null;
+      apply(changeCards(host.get(), cards, 'load'), (x, y) => changedSaid(what, x, y));
+    },
     destroy: () => {
+      host.unmountSaved?.();
       copyTurn++;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);

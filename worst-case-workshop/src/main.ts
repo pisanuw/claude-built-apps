@@ -1,8 +1,13 @@
-/** The page's entry: the theme switch first (so the header's button is defined), the stylesheet, then the app. */
+/**
+ * The page's entry: the theme switch first (so the header's button is defined), the stylesheet, then the app. In a
+ * build with the Supabase values, the account (sign-in, the account's list, the admin page) is loaded after the page
+ * is drawn, as a module of its own (src/account-boot.ts), so the first script stays small.
+ */
 import './lib/hw-theme.js';
 import './styles.css';
 import { mountApp } from './ui/app';
 
 const main = document.getElementById('main');
 if (!main) throw new Error('index.html needs <main id="main">');
-mountApp(main);
+const app = mountApp(main);
+if (import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY) void import('./account-boot').then((m) => m.boot(app));
