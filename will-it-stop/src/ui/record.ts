@@ -62,6 +62,7 @@ export function recordScreens(d: RecordDeps) {
 
   async function download() {
     if (!d.cloud || !d.person) return;
+    const said = downloadNote;
     downloadNote = '';
     try {
       const [person, results] = await Promise.all([d.cloud.person(), d.cloud.all()]);
@@ -73,6 +74,8 @@ export function recordScreens(d: RecordDeps) {
         results,
       };
       d.download('will-it-stop-my-data.json', JSON.stringify(file, null, 2));
+      // An earlier failure's words go once the file is made.
+      if (said) d.redraw('.download-button');
     } catch {
       downloadNote = MSG.downloadFailed;
       d.redraw('.download-button');
@@ -201,7 +204,7 @@ export function recordScreens(d: RecordDeps) {
               'tbody',
               {},
               ...users.map((u) =>
-                el('tr', {}, ...[u.email, u.display_name ?? '', u.first_seen.slice(0, 10), u.last_seen.slice(0, 10), String(u.days_played), String(u.bets)].map((v) => el('td', {}, v))),
+                el('tr', {}, ...[u.email ?? '', u.display_name ?? '', u.first_seen.slice(0, 10), u.last_seen.slice(0, 10), String(u.days_played), String(u.bets)].map((v) => el('td', {}, v))),
               ),
             ),
           ),

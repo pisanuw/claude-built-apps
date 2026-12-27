@@ -14,7 +14,12 @@ export const PAGE = 1000;
 /** A bound on pages, so a Data API that never answers with an empty page cannot keep the page reading for ever. */
 export const MAX_PAGES = 500;
 
-export type SaveAnswer = { kind: 'saved' } | { kind: 'duplicate'; row: ResultRow | null } | { kind: 'limit' } | { kind: 'failed' };
+/**
+ * How a save ended: saved; a duplicate (23505) with the database's row when it could be read; the daily bound
+ * (P0001 `daily_limit`); a row the database can never take (any other SQLSTATE of class 22, data, or 23, a
+ * constraint); or failed (the network, the session, anything else), to be sent again.
+ */
+export type SaveAnswer = { kind: 'saved' } | { kind: 'duplicate'; row: ResultRow | null } | { kind: 'limit' } | { kind: 'rejected' } | { kind: 'failed' };
 
 export interface AdminStats {
   people: number;
@@ -24,7 +29,7 @@ export interface AdminStats {
 }
 export interface AdminUser {
   user_id: string;
-  email: string;
+  email: string | null;
   display_name: string | null;
   first_seen: string;
   last_seen: string;
@@ -112,14 +117,27 @@ export function supabaseCloud(client: DbClient, account: string): Cloud {
     },
     async save(row) {
       let error: DbError;
+      // The row names its account: a row of one account sent under another's session fails the insert policy.
+      const sent = {
+        user_id: account,
+        day: row.day,
+        puzzle_id: row.puzzle_id,
+        mode: row.mode,
+        side: row.side,
+        stake: row.stake,
+        bonus: row.bonus,
+        correct: row.correct,
+        bonus_correct: row.bonus_correct,
+        chips_delta: row.chips_delta,
+      };
       try {
-        ({ error } = await results().insert(row));
+        ({ error } = await results().insert(sent));
       } catch {
         return { kind: 'failed' };
       }
       if (!error) return { kind: 'saved' };
       if (error.code === 'P0001' && /daily_limit/.test(error.message ?? '')) return { kind: 'limit' };
-      if (error.code !== '23505') return { kind: 'failed' };
+      if (error.code !== '23505') return /^2[23]/.test(error.code ?? '') ? { kind: 'rejected' } : { kind: 'failed' };
       try {
         let q = results().select(ROW_COLUMNS).eq('mode', row.mode).eq('puzzle_id', row.puzzle_id);
         if (row.mode === 'daily') q = q.eq('day', row.day);

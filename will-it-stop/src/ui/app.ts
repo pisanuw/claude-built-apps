@@ -31,7 +31,7 @@ import { makeForm } from './make';
 import { decodeProgram, encodeProgram } from '../core/challenge';
 import { EXAMPLE } from '../core/make';
 import type { Cloud } from '../lib/cloud';
-import { betOfRow, dequeue, enqueue, queueKeyOf, readQueue, rowOfDaily, rowOfMore, type ResultRow } from '../lib/saves';
+import { betOfRow, dequeue, enqueue, queueKeyOf, readQueue, rowKey, rowOfDaily, rowOfMore, type ResultRow } from '../lib/saves';
 import { privacyScreen, recordScreens } from './record';
 import { historyRows } from '../lib/history';
 
@@ -170,23 +170,31 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
 
   /** A settled bet of the signed-in person: queued in this browser for that account, then sent (AC-40, "Saving"). */
   function saveRow(row: ResultRow) {
-    if (!person || forgotten) return;
+    if (!person || forgotten || stopped) return;
     enqueue(store, person.id, row);
     void flush();
   }
 
   /**
-   * Sends the account's queued saves, oldest first, while this person is signed in here. Saved, a duplicate (23505:
-   * the database's copy then replaces the browser's) and the daily bound (`daily_limit`) each count as saved and leave
-   * the queue; a failure leaves it and the rest for the next load or sign-in.
+   * Sends the account's queued saves, oldest first, each once per pass, while this person is signed in here. Saved, a
+   * duplicate (23505: the database's copy then replaces the browser's), the daily bound (`daily_limit`) and a row the
+   * database can never take (`rejected`) each leave the queue; a failed one stays for the next load or sign-in, and
+   * the rows after it are still tried. Rows queued while a pass runs are sent in the same pass.
    */
   async function flush() {
-    if (!cloud || !person || flushing || forgotten) return;
+    if (!cloud || !person || flushing || forgotten || stopped) return;
     flushing = true;
+    const tried = new Set<string>();
     try {
-      for (let next = readQueue(store, person.id)[0]; next && !forgotten; next = readQueue(store, person.id)[0]) {
+      // Only while this page is the signed-in person's: the client is shared, and after a change of person it holds
+      // the next person's session (the insert names the account too, so the database refuses a row sent so).
+      for (;;) {
+        const next = readQueue(store, person.id).find((r) => !tried.has(rowKey(r)));
+        if (!next || forgotten || stopped) break;
+        tried.add(rowKey(next));
         const answer = await cloud.save(next);
-        if (forgotten || answer.kind === 'failed') break;
+        if (forgotten || stopped) break;
+        if (answer.kind === 'failed') continue;
         // The queue may have been emptied meanwhile ("Delete my history"): only a row still there leaves it.
         dequeue(store, person.id, next);
         if (answer.kind === 'duplicate' && answer.row) applySaved(answer.row);
@@ -261,7 +269,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     void flush();
     checkingRecord = true;
     const redraw = () => {
-      if (player || forgotten) return;
+      if (player || forgotten || stopped) return;
       if (main.contains(document.activeElement)) focusAfter = route.name === 'today' ? (record.at < SET_SIZE ? 'program' : 'day') : 'screen';
       draw();
     };
@@ -273,6 +281,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     void cloud.daily(dayDate(record.day)).then(
       (rows) => {
         stopWait();
+        if (stopped) return;
         const waited = checkingRecord;
         checkingRecord = false;
         if (applyDaily(rows) || waited) redraw();
@@ -286,7 +295,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     );
     void cloud.all().then(
       (rows) => {
-        if (forgotten) return;
+        if (forgotten || stopped) return;
         savedRows = rows;
         markCounted(rows.map((r) => r.puzzle_id));
         if (route.name === 'more' || route.name === 'p') redraw();
@@ -1653,6 +1662,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     localRows,
     clearLocal,
     redraw: (focus) => {
+      if (stopped) return;
       draw();
       if (focus) main.querySelector<HTMLElement>(focus)?.focus();
     },
@@ -1675,7 +1685,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         const settled = record.bets[i];
         countSettled(settled.id, settled.side);
         save();
-        saveRow(rowOfDaily(settled, record.day));
+        // Queued, not sent: at a sign-out there is no session, and at a change of account the shared client already
+        // holds the next one's. It is sent at this account's next sign-in here.
+        if (person) enqueue(store, person.id, rowOfDaily(settled, record.day));
         trackBet(set[i], settled.side, settled.correct);
         if (record.at === SET_SIZE) track('day_done', { chips: replay(record.bets).after });
       }
