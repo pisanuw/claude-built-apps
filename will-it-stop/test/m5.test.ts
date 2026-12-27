@@ -682,6 +682,27 @@ describe('AC-40 "Whose records": a change of person', () => {
     expect(dayOf(t.store, A.id)!.bets[0].open).toBeUndefined();
   });
 
+  it('the bet settled at a change of person is reported once, as bet (and day_done when it is the fifth); a page with nothing open reports nothing', async () => {
+    const t = boot({ person: A });
+    await settle();
+    for (let k = 0; k < 4; k++) betToday();
+    press('It stops');
+    t.tracked.length = 0;
+    t.signIn(null);
+    await settle();
+    const aDay = dayOf(t.store, A.id)!;
+    expect(t.tracked).toEqual([
+      ['bet', { tier: TODAY[4].tier, side: 'stops', right: right(TODAY[4]) }],
+      ['day_done', { chips: replay(aDay.bets).after }],
+    ]);
+    t.signIn(A);
+    await settle();
+    t.tracked.length = 0;
+    t.signIn(null);
+    await settle();
+    expect(t.tracked).toEqual([]);
+  });
+
   it('#/stats and #/admin drop what they showed for the person before', async () => {
     const t = boot({ person: A, hash: '#/stats' });
     await settle();
