@@ -125,6 +125,8 @@ interface PlayView {
   readonly copyField: HTMLInputElement;
   /** The card's data when "Copy link" was last pressed: a change of the bests takes away what it said. */
   sharedData: string | null;
+  /** Whether the text in the field has been copied by hand once (one `card_copied` for each text shown). */
+  copiedByHand: boolean;
   wires: number;
   /** The hole and network length the box was last scrolled for (R1.1-1). */
   scrolledFor: string;
@@ -430,6 +432,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     const byHand = () => {
       if (v.sharedData !== data) return;
       v.copyField.value = message;
+      v.copiedByHand = false;
       v.copyFallback.hidden = false;
       v.copyField.focus();
       v.copyField.select();
@@ -553,15 +556,17 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     copyStatus.hidden = true;
     const copyField = h('input', { type: 'text', id: 'share-text', class: 'share-text', readonly: true, spellcheck: 'false' });
     // Copied by hand from the field: the same event as the clipboard's, once for each text shown (AC-33).
+    // R4.1-1: the browser copies the selection after this listener returns, so the field, its selection and
+    // the focus stay as they are; only "Link copied." is shown beside it. A copy of part of the text is not the link.
     copyField.addEventListener('copy', () => {
       const v = view;
       if (!v || v.sharedData === null || v.copyFallback.hidden) return;
-      const holes = v.sharedData.split('~').length;
-      sendEvent(win, { name: 'card_copied', props: { holes } });
-      v.copyFallback.hidden = true;
+      if (copyField.selectionStart !== 0 || copyField.selectionEnd !== copyField.value.length) return;
       v.copyStatus.textContent = LINK_COPIED;
       v.copyStatus.hidden = false;
-      copyButton.focus();
+      if (v.copiedByHand) return;
+      v.copiedByHand = true;
+      sendEvent(win, { name: 'card_copied', props: { holes: v.sharedData.split('~').length } });
     });
     const copyFallback = h('div', { class: 'copy-fallback' }, h('label', { for: 'share-text' }, COPY_BY_HAND), copyField);
     copyFallback.hidden = true;
@@ -669,6 +674,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       copyFallback,
       copyField,
       sharedData: null,
+      copiedByHand: false,
       wires: 0,
       scrolledFor: '',
       statusMode: '',

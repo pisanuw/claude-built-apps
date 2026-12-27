@@ -94,6 +94,94 @@ test('a clipboard that refuses: a selected read-only field holds the same text (
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(text);
 });
 
+test('R4.1-1: a clipboard that refuses, then Control+C in the field puts the text and the link on the clipboard', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+  const page = await context.newPage();
+  // The page's writeText refuses while `__refuse` is set; the test's own writes and reads use the real clipboard.
+  await page.addInitScript(() => {
+    const real = Clipboard.prototype.writeText;
+    Clipboard.prototype.writeText = function (this: Clipboard, text: string) {
+      return (window as unknown as { __refuse?: boolean }).__refuse
+        ? Promise.reject(new DOMException('Write permission denied.', 'NotAllowedError'))
+        : real.call(this, text);
+    };
+  });
+  await page.goto('/#/hole/1');
+  await addAll(page, '12');
+  await page.evaluate(async () => {
+    await navigator.clipboard.writeText('SENTINEL');
+    (window as unknown as { __refuse?: boolean }).__refuse = true;
+  });
+  await copyButton(page).click();
+  const field = page.getByLabel('The browser would not copy it. Copy this text and link:');
+  await expect(field).toBeFocused();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('SENTINEL');
+  // The nearest case: part of the text copied is not reported as the link.
+  await field.evaluate((el: HTMLInputElement) => el.setSelectionRange(0, 7));
+  await page.keyboard.press('Control+C');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Sorting');
+  await expect(page.locator('.copy-status')).toBeHidden();
+  // The finding's case: the whole text, by Control+C.
+  await field.evaluate((el: HTMLInputElement) => el.select());
+  await page.keyboard.press('Control+C');
+  const text = `Sorting Network Golf: 1 of 7 holes, at par ${baseURL}/#/card/v1/2-12`;
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  await expect(page.locator('.copy-status')).toHaveText('Link copied.');
+  await expect(field).toBeVisible();
+  await expect(field).toBeFocused();
+  // Another form: Copy from the browser's edit command, again with the whole text.
+  await page.evaluate(async () => {
+    (window as unknown as { __refuse?: boolean }).__refuse = false;
+    await navigator.clipboard.writeText('SENTINEL');
+    (window as unknown as { __refuse?: boolean }).__refuse = true;
+  });
+  await field.evaluate((el: HTMLInputElement) => {
+    el.select();
+    document.execCommand('copy');
+  });
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  await context.close();
+});
+
+test.describe('Observation 1 (acceptance/m4.md): a shown network scrolls in its own box, never the page', () => {
+  // Hole 7 with 40 comparators: 21 times 1-2, then the 8-wire fixture (19).
+  const long = `${'12'.repeat(21)}${'12 34 56 78 13 24 57 68 23 67 15 26 37 48 35 46 23 45 67'.replaceAll(' ', '')}`;
+  const link = `/#/card/v1/4-1234132423~8-${long}`;
+  for (const [name, width, use] of [
+    ['a phone', 375, { viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true }],
+    ['a desktop', 1280, { viewport: { width: 1280, height: 800 } }],
+  ] as const) {
+    test.describe(name, () => {
+      test.use(use);
+      test('both networks shown: the page is no wider than the device, and the long board scrolls inside its box', async ({ page }) => {
+        await page.goto(link);
+        // Compared with the device width set here, not innerWidth, which a phone's layout widens with the content.
+        const pageWidth = () => page.evaluate(() => document.documentElement.scrollWidth);
+        expect(await pageWidth()).toBeLessThanOrEqual(width);
+        const show3 = page.getByRole('button', { name: 'Show their network (spoils hole 3)' });
+        const show7 = page.getByRole('button', { name: 'Show their network (spoils hole 7)' });
+        if (name === 'a phone') await show3.tap();
+        else await show3.click();
+        await expect(page.getByText('Hole 3, 5 strokes:')).toBeFocused();
+        expect(await pageWidth()).toBeLessThanOrEqual(width);
+        if (name === 'a phone') await show7.tap();
+        else await show7.click();
+        await expect(page.getByText('Hole 7, 40 strokes:')).toBeFocused();
+        expect(await pageWidth()).toBeLessThanOrEqual(width);
+        const box = page.locator('.their-board').nth(1);
+        const sizes = await box.evaluate((el) => [el.scrollWidth, el.clientWidth, el.getBoundingClientRect().right]);
+        expect(sizes[0]).toBeGreaterThan(sizes[1]);
+        expect(sizes[2]).toBeLessThanOrEqual(width);
+        // The header's theme switch and the words stay on the screen.
+        const toggle = (await page.locator('hw-theme-toggle').boundingBox())!;
+        expect(toggle.x + toggle.width).toBeLessThanOrEqual(width);
+        const words = (await page.getByText('Hole 7, 40 strokes:').boundingBox())!;
+        expect(words.x + words.width).toBeLessThanOrEqual(width);
+      });
+    });
+  }
+});
+
 test.describe('their card (AC-31)', () => {
   test('a fresh browser: the card, each network hidden until asked for, "Play the course", and nothing stored', async ({ browser }) => {
     const context = await browser.newContext();

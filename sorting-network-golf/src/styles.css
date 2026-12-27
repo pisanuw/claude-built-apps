@@ -238,6 +238,8 @@ main button.danger { border: 2px solid var(--bad); font-weight: 600; }
 .their-card h2 { font-size: 1.1rem; margin: 1.25rem 0 0.4rem; }
 .their-card .primary { padding: 0 1.25rem; }
 .their-networks { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+/* A grid item keeps min-width: auto, which would widen the page to the drawing; the board scrolls in its own box (Manager's Observation 1, m4). */
+.their-networks > li { min-width: 0; }
 .their-network button { padding: 0 1rem; }
 .their-network p { margin: 0 0 0.25rem; font-variant-numeric: tabular-nums; }
 .their-network p:focus { outline: none; }

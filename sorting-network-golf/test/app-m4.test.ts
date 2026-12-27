@@ -125,12 +125,26 @@ describe('"Copy link" (AC-29, AC-30)', () => {
       expect([field.selectionStart, field.selectionEnd]).toEqual([0, text.length]);
       expect(p.$('label[for="share-text"]').textContent).toContain('Copy this text and link');
       expect(p.$('.copy-status').hidden).toBe(true);
-      // Copied by hand from the field: the event, once.
+      // R4.1-1: a copy of part of the text is not the link: no event, no "Link copied.".
+      field.setSelectionRange(0, 5);
       field.dispatchEvent(new Event('copy', { bubbles: true }));
+      expect(calls.filter(([n]) => n === 'card_copied')).toEqual([]);
+      expect(p.$('.copy-status').hidden).toBe(true);
+      // Copied by hand from the field: the event, once; the field, its selection and the focus stay as they are,
+      // since the browser copies the selection after the page's listeners return (R4.1-1).
+      field.select();
+      field.dispatchEvent(new Event('copy', { bubbles: true }));
+      expect(p.$('.copy-fallback').hidden).toBe(false);
+      expect(document.activeElement).toBe(field);
+      expect([field.selectionStart, field.selectionEnd]).toEqual([0, text.length]);
+      expect(p.text('.copy-status')).toBe('Link copied.');
       field.dispatchEvent(new Event('copy', { bubbles: true }));
       expect(calls.filter(([n]) => n === 'card_copied')).toEqual([['card_copied', { holes: 1 }]]);
-      expect(p.text('.copy-status')).toBe('Link copied.');
-      expect(document.activeElement).toBe(copyButton(p));
+      // A new field (pressed again, refused again) counts its own copy.
+      copyButton(p).click();
+      await settle();
+      field.dispatchEvent(new Event('copy', { bubbles: true }));
+      expect(calls.filter(([n]) => n === 'card_copied')).toHaveLength(2);
     });
   }
 
@@ -154,6 +168,22 @@ describe('"Copy link" (AC-29, AC-30)', () => {
     await p.go('#/hole/2');
     addAll(p, '12 23 12');
     expect(p.$('.copy-fallback').hidden).toBe(true);
+    // A copy from the hidden field sends nothing: after the bests changed, and after a later press the clipboard took.
+    const field = p.$<HTMLInputElement>('#share-text');
+    const sent = calls.length;
+    field.select();
+    field.dispatchEvent(new Event('copy', { bubbles: true }));
+    expect(calls.slice(sent)).toEqual([]);
+    copyButton(p).click();
+    await settle();
+    expect(p.$('.copy-fallback').hidden).toBe(false);
+    setClipboard('works');
+    copyButton(p).click();
+    await settle();
+    expect(p.$('.copy-fallback').hidden).toBe(true);
+    field.select();
+    field.dispatchEvent(new Event('copy', { bubbles: true }));
+    expect(calls.slice(sent).map(([n]) => n)).toEqual(['card_copied']);
   });
 
   it('an answer from the clipboard that comes after the bests changed shows nothing and sends nothing', async () => {
