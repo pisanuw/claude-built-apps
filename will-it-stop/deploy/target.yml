@@ -21,6 +21,10 @@
 # "Check it yourself" (1b); the generated bank of 300, the day boundary, "Share my score" and the crowd counts (2).
 # No migration: the page now calls record_bet and puzzle_tally, which 0001_init.sql already has. Nothing else here
 # changes.
+#
+# Milestones 3 and 4 (2026-12-27), deployed together by this change: "More programs", a program's link, "Why?" and
+# "The one nobody knows" (3); "Make your own", the referee in a Web Worker, challenge links and the analytics events
+# bet, day_done and challenge_made (4). No migration and no new setting; nothing else here changes.
 
 provider: netlify
 projectName: will-it-stop

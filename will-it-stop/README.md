@@ -20,13 +20,20 @@ to a friend" copies a link that opens one program. "Why?" shows why no
 computer can always tell, and "The one nobody knows" lets you run a famous
 program (the Collatz problem) that nobody has proved always stops.
 
+"Make your own" lets you build a program from lists of the same words, ask
+the referee to prove what it does, and copy a challenge link for a friend:
+"A friend bets you cannot call this one." The link holds the program and
+nothing else; your friend's browser judges it again before showing the
+answer.
+
 ## How it decides
 
 A referee written for this game runs each program and gives a verdict you can
 check: it stopped after so many turns; it came back to a position it had
 already been in, so it goes round for ever; or a fact stays true every turn
 and rules out the stop (and, often, a total that grows every turn). The
-referee is plain code that runs in your browser.
+referee is plain code that runs in your browser (for a program you make or
+are sent, in a background worker, given at most 10 seconds).
 
 ## What is stored
 
@@ -38,8 +45,12 @@ added to the crowd counts, and the last counts the database sent back for a
 few of them (so a second tab can show them without asking again). The crowd counts are two numbers per program, how many
 bets said it stops and how many said it never stops, kept in the HintWise
 database: when you bet, one is added to the side you chose, with nothing about
-who you are. Nothing else about your bets leaves your browser, and there is no
-sign-in yet. Visits to the page are counted without cookies.
+who you are. A challenge bet is not counted or kept anywhere. Nothing else
+about your bets leaves your browser, and there is no sign-in yet. Visits to
+the page are counted without cookies, with three game events: a bet (its
+level from 1 to 5, the side and whether it was right), a finished day (its
+chips) and a copied challenge link (nothing more). No program, link or number
+you chose is in them.
 
 ## One honest limit
 

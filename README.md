@@ -172,7 +172,7 @@ addresses for now.
 | [Tamerlane Board](https://tamerlane-board.hintwise.org/) ([code](./tamerlane-board)) | Timur's 14th-century chess with giraffes, war engines and citadels. |
 | [Reverse Minesweeper Studio](https://reverse-minesweeper-studio.hintwise.org/) ([code](./reverse-minesweeper-studio)) | Paint a picture with mines and find out if it can be solved without guessing. |
 | [Outguess Me](https://outguess-me.hintwise.org/) ([code](./outguess-me)) | Press F or J as randomly as you can while an oracle predicts you. You are less random than you think. |
-| [Will It Stop?](https://will-it-stop.hintwise.org/) ([code](./will-it-stop)) | Read a program of a few lines and bet whether it ever stops, then see the reason, one you can check yourself. Five new programs to call each day, the same for everyone, and how the others called them. |
+| [Will It Stop?](https://will-it-stop.hintwise.org/) ([code](./will-it-stop)) | Read a program of a few lines and bet whether it ever stops, then see the reason, one you can check yourself. Five new programs to call each day, the same for everyone, and how the others called them; or make one and send it to stump a friend. |
 | [Sound Sketchpad](https://sound-sketchpad.hintwise.org/) ([code](./sound-sketchpad)) | Describe a sound effect in words and get playable audio with WAV export. |
 | [Emoji Lingua](https://emoji-lingua.hintwise.org/) ([code](./emoji-lingua)) | English to emoji and back. |
 | [Mult Streak](https://mult-streak.hintwise.org/) ([code](./mult-streak)) | Ten multiplications in a row wins a 24-hour crown. |
