@@ -16,6 +16,8 @@ export const SIGN_IN_SENTENCE = 'When you sign in, the page asks before adding t
  * S2-4), said on About and My data. "Delete my data in this app" leaves them (AC-57), so it is not named here.
  */
 export const SIGNED_OUT_PATTERNS_AT_SIGN_IN = `${SIGN_IN_SENTENCE} If you say yes, they join your account and leave this browser; if your list would pass 500, the ones with the highest drift are added first, the rest are deleted from this browser, and the page says how many did not fit. "Clear the patterns on this device" on My data also deletes them.`;
+/** The game's events, said on About (AC-39). */
+export const EVENTS_SENTENCE = 'Four game events are counted too: a run\'s length and verdict, a goal solved, the reveal shown and a link copied.';
 export const PARADOX_URL = 'https://en.wikipedia.org/wiki/Parrondo%27s_paradox';
 
 /** Section 6's rows marked M4, in plain words (AC-52). */
@@ -90,7 +92,8 @@ export function createAbout(options: { signIn?: boolean } = {}): HTMLElement {
         'li',
         {},
         el('strong', {}, 'Visit counts. '),
-        'The page, the site you came from, the kind of device, time on the page, errors, and the name of a site you leave for by a link (its name only). Never a pattern, a name or an email. They are kept in HintWise\'s database (Supabase, US East) with no set end date. They are not tied to you, so they cannot be deleted for one person: the code that marks a visitor changes every day. Only HintWise sees them.',
+        'The page, the site you came from, the kind of device, time on the page, errors, and the name of a site you leave for by a link (its name only). Never a pattern, a name or an email. They are kept in HintWise\'s database (Supabase, US East) with no set end date. They are not tied to you, so they cannot be deleted for one person: the code that marks a visitor changes every day. Only HintWise sees them. ',
+        EVENTS_SENTENCE,
       ),
       ...(signIn ? accountRows() : []),
     ),

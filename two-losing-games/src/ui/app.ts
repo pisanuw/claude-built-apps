@@ -16,11 +16,13 @@ import { checkPattern, isMixed, onlyGame } from '../core/pattern';
 import { BAD_LINK, parseRoute, patternHash } from '../core/route';
 import { DEFAULT_SEED, type RandomSource } from '../core/rules';
 import { finalAverage, simulate, simulateSeeing, type Run } from '../core/run';
+import { challengeText, patternLink } from '../core/share';
 import { strategyForm } from '../core/strategy';
 import { formatDrift, LUCK_SENTENCE, luckHides, verdictOf, type Verdict } from '../core/verdict';
 import { deviceListStore, LIST_KEY, NOT_KEPT_LINE } from '../lib/device-list';
 import { forgetLast, type LastRun } from '../lib/last-run';
 import type { AccountApi } from '../lib/patterns-api';
+import { track } from '../lib/track';
 import { createAbout } from './about';
 import { createAdminScreen, createDataScreen, type Person } from './account-screens';
 import { createChart } from './chart';
@@ -28,6 +30,7 @@ import { el } from './dom';
 import { createGoals } from './goals';
 import { createList } from './list';
 import { createReveal, type Reveal } from './reveal';
+import { createCopier } from './share';
 
 export const GOAL_SENTENCE = 'Two games. Each one loses chips. Mix them so your chips climb.';
 export const NO_MONEY = 'Play chips only. No money.';
@@ -188,8 +191,25 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     form,
   );
 
+  // ---- Send it on (AC-36, AC-37): the shown run's link, under the result; the challenge, under the list ----
+  const shareLink = createCopier({
+    label: 'Copy link to this pattern',
+    boxLabel: 'Link to this pattern',
+    className: 'share-pattern',
+    text: () => (current ? patternLink(current.pattern, current.seed) : ''),
+    copied: () => track({ name: 'link_copied', props: { kind: 'pattern' } }),
+  });
+  const share = el('div', { class: 'send-on', hidden: true }, shareLink.root);
+  const challenge = createCopier({
+    label: 'Challenge a friend',
+    boxLabel: 'Challenge to send',
+    className: 'share-challenge',
+    text: () => challengeText(list),
+    copied: () => track({ name: 'link_copied', props: { kind: 'challenge' } }),
+  });
+
   // ---- Goals, patterns tried, the links, the bad-link message, About ----
-  const goals = createGoals();
+  const goals = createGoals({ solved: (goal) => track({ name: 'goal_solved', props: { goal } }) });
   const tried = createList({
     run: (form) => {
       input.value = form;
@@ -207,6 +227,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     el('section', { class: 'intro', 'aria-label': 'The puzzle' }, el('p', { class: 'goal' }, GOAL_SENTENCE), el('p', { class: 'no-money' }, NO_MONEY), games),
     linkMessage,
     outcome,
+    share,
     box,
     goals.root,
     tried.root,
@@ -234,6 +255,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     deleteAccount: (onDone) => account?.deleteAccount?.(onDone) ?? null,
   });
   const adminScreen = createAdminScreen({ person: () => person, api: () => account?.api ?? null });
+  tried.root.append(challenge.root);
   main.replaceChildren(home, about, dataScreen.root, adminScreen.root);
 
   // ---- State of this visit ----
@@ -355,6 +377,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
           },
         });
         goals.root.after(reveal.root);
+        track({ name: 'why_shown' });
       }
       // The highest drift as the page shows it, to the tenth; of equal ones the first, so the one shown last: a rotation
       // of the same strategy (ABABB, BABAB) never takes over because of the order runs were kept in (R3.2-1).
@@ -377,6 +400,10 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     await yieldToPaint();
     if (mine !== token) return;
     const r = compute(pattern, seed);
+    // Counted with the pattern's length and verdict only, never the pattern or the seed (AC-39).
+    track({ name: 'pattern_run', props: { length: pattern.length, verdict: r.verdict } });
+    share.hidden = false;
+    shareLink.reset();
     if (!current || current.pattern !== r.pattern) {
       previous = current;
     }
@@ -466,6 +493,9 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     // Signed in, the account keeps the list, whatever this browser keeps.
     tried.notKept(person || store.persistent ? null : NOT_KEPT_LINE);
     goals.update(solvedBy(list), announce);
+    // "Challenge a friend" names the best of the saved patterns' drifts (AC-37).
+    challenge.root.hidden = list.length === 0;
+    challenge.reset();
     ask();
   };
 
@@ -624,6 +654,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     singlesOn = false;
     singlesToggle.setAttribute('aria-pressed', 'false');
     result.replaceChildren();
+    share.hidden = true;
+    shareLink.reset();
     chart.root.hidden = true;
     chart.clear();
     reveal?.root.remove();

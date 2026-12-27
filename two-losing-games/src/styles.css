@@ -749,3 +749,37 @@ main button.tried-remove {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* Milestone 5: send it on (AC-36, AC-37). */
+.send-on[hidden],
+.copier[hidden],
+.copy-box[hidden] {
+  display: none;
+}
+.send-on {
+  margin: 0.5rem 0 1rem;
+}
+.copier {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.copier .copy-status {
+  margin: 0;
+}
+.copy-box {
+  flex-basis: 100%;
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  padding: 0.5rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  resize: vertical;
+}
+.share-challenge {
+  margin-top: 1rem;
+}

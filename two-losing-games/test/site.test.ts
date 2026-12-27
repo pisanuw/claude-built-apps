@@ -80,6 +80,35 @@ describe('the platform layout rules on the built page', () => {
   }, 120_000);
 });
 
+describe('AC-38 the link preview on the built page (milestone 5)', () => {
+  const meta = (html: string, attr: 'name' | 'property', key: string) => html.match(new RegExp(`<meta ${attr}="${key.replace(/[.:]/g, '\\$&')}" content="([^"]*)"`))?.[1];
+
+  it('the title, a one-sentence description, og:title, og:description, og:url and og:image as absolute live addresses, and a favicon', () => {
+    const html = read(path.join(dist, 'index.html'));
+    expect(html).toMatch(/<title>Two Losing Games<\/title>/);
+    const description = meta(html, 'name', 'description')!;
+    // One sentence: one stop, at the end.
+    expect(description).toMatch(/^[A-Z][^.!?]*[.!?]$/);
+    expect(meta(html, 'property', 'og:title')).toBe('Two Losing Games');
+    expect(meta(html, 'property', 'og:description')).toBe(description);
+    expect(meta(html, 'property', 'og:url')).toBe('https://two-losing-games.hintwise.org/');
+    expect(meta(html, 'property', 'og:image')).toBe('https://two-losing-games.hintwise.org/og-image.png');
+    expect(html).toMatch(/<link rel="icon" href="data:image\/svg\+xml,/);
+    // S2-6: neither the description nor the preview names B's rule or odds, and the preview names no pattern.
+    for (const text of [description, meta(html, 'property', 'og:description')!, meta(html, 'property', 'og:image:alt')!]) {
+      expect(text).not.toMatch(/multiple of 3|(?<![\d.])9\.5%|74\.5%|\b[AB]{2,20}\b/);
+    }
+  });
+
+  it('the image is a 1200 x 630 PNG shipped with the app, at the address og:image names', () => {
+    const png = fs.readFileSync(path.join(dist, 'og-image.png'));
+    expect(png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
+    expect(png.subarray(12, 16).toString('latin1')).toBe('IHDR');
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+    expect(fs.existsSync('public/og-image.png')).toBe(true);
+  });
+});
+
 describe('AC-42 ready to deploy', () => {
   const target = read('deploy/target.yml');
   const supa = JSON.parse(read('../platform/supabase.json')) as { url: string; anonKey: string };

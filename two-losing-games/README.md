@@ -19,6 +19,8 @@ It is free, it uses play chips only, and there is no money or betting of any kin
 4. Then work through the six **goals**. Every pattern you run goes into **Patterns you tried**, best first; a
    rotation or a repeat of a pattern counts as the same strategy. A run's address (`#/p/ABB`) opens that run again.
    Sign in at the top to keep your list on every device; you never have to.
+5. Send it on: **Copy link to this pattern** copies the run's address, and **Challenge a friend** copies a line with
+   your best drift and the address, without the pattern, so your friend still has to find it.
 
 ## Showing it in class
 
@@ -39,7 +41,8 @@ the simulated average changes only with the luck of the run.
 - **Your light or dark choice**: in this browser, until you clear its data.
 - **Visit counts**, without cookies, in HintWise's own database at Supabase (US East): the page, the site you came
   from, the kind of device, time on the page, script errors and the name of a site you leave for by a link; never a
-  pattern, a name or an email. They are not tied to you, and the code that marks a visitor changes every day.
+  pattern, a name or an email. They are not tied to you, and the code that marks a visitor changes every day. Four
+  game events are counted too: a run's length and verdict, a goal solved, the reveal shown and a link copied.
 
 If you sign in (with Google, or with a code sent to your email), also:
 
