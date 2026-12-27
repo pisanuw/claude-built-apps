@@ -14,6 +14,7 @@
 # package-lock.json is force-added (the root .gitignore excludes lockfiles) because `npm ci` needs it.
 #
 # Milestones 2 and 3 (2026-12-27), released together: the word panel, tries and receipt (m2); 24 cases, the case list, progress in the browser, Send to a friend (m3); no migration.
+# Milestones 4 and 5 (2026-12-27), released together: make your own and a friend's link (m4); sign-in, progress in the account, My data, the admin list (m5); no migration.
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so a milestone's release edits it.
 
 provider: netlify

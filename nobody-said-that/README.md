@@ -32,25 +32,41 @@ notebook, and takes the most common one. It runs in your browser. No chatbot or 
 ## What is stored
 
 You play without an account. The game runs in your browser, and the lines you cross out stay there. Your browser
-remembers two things between visits: your choice of light or dark mode, and the cases you solved, each with how
-many lines you crossed out and how many tries it took. They stay in this browser until you clear its data for this
-site. Some browsers, Safari among them, also clear them by themselves after about a week in which you do not visit.
+remembers two things between visits: your choice of light or dark mode, and the cases you solved while signed out,
+each with how many lines you crossed out and how many tries it took. They stay in this browser until you clear them
+(**My data**, "Clear progress on this device", or the browser's own data for this site). Some browsers, Safari among
+them, also clear them by themselves after about a week in which you do not visit.
 
 **Send to a friend** gives your device's share sheet, or your clipboard, a short text: the case number, how many
 lines you crossed out, the best possible, your tries and a link to the case. It holds none of the lines.
 
-**Make your own** keeps what you write in this tab until you close it, so a reload does not lose it. **Make a link**
+**Make your own** keeps what you write in this tab, so a reload does not lose it. Closing the tab clears it, unless
+your browser reopens the tab or you duplicate it, which keeps it; pressing **Sign out** clears it too. **Make a link**
 puts your lines in the link itself, after the #, and nowhere else: the link is the only copy, HintWise's server never
 receives it, and anyone who has the link can read the lines. A friend's case you solve is not added to your cases.
+
+### If you sign in
+
+Signing in (with Google, or with a 6-digit code sent to your email) keeps your progress on any device. It is never
+needed to play. Signed in, HintWise keeps your email address and name, when you first and last used this app, and
+each case you solved, with how many lines you crossed out, how many tries it took and when. Cases you solved in this
+browser before signing in join your account only if you answer "Yes" when the page asks. You see your own records;
+HintWise admins see your email address, your name, when you first and last used the app and how many cases you solved.
+
+Your account and progress are stored by Supabase in the eastern United States. Google is involved only if you sign in
+with Google. Resend sends the sign-in email. Cloudflare Turnstile checks that you are not a bot when email sign-in asks
+for it.
+
+**My data** (linked at the foot of every page) downloads your progress as a file, `nobody-said-that-progress.json`,
+deletes your solved cases from your account ("Delete my progress"), and deletes your account ("Delete my account").
+Until HintWise's account service is set up for this app, "Delete my account" may say it cannot do it here; deleting
+your HintWise account from another HintWise app also deletes what this app keeps for you.
 
 Visits are counted by HintWise's own analytics, without cookies. For each visit it records the page's address
 without the part after the #, the site you came from, how long the page was in view, the kind of device (phone,
 tablet or computer), the site of any link you follow out of the page, and the first few error messages if the page
 breaks. Your network address and browser are read to tell that day's visits apart, and neither is stored. Which
 lines you cross out, and what you write in **Make your own**, are never part of it. Nothing is counted when your browser asks sites not to track you.
-
-Signing in to keep your progress comes in a later version, and this section will then say what is kept and how to
-delete it.
 
 ## One honest limit
 
