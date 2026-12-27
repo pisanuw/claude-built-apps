@@ -1,6 +1,6 @@
 /** Progress on this device (AC-7, AC-14): reading what is stored, the state a level opens in, and the home marks. */
 import { describe, expect, it } from 'vitest';
-import { emptyProgress, firstUnsolved, markTracked, openState, parseProgress, standingOf, withLevelState, withSetting, type Progress } from '../src/core/progress';
+import { emptyProgress, firstOf, firstUnsolved, markTracked, openState, parseProgress, standingOf, withFirst, withLevelState, withSetting, type Progress } from '../src/core/progress';
 import { LEVELS, WORLDS, solutionOf } from '../src/levels';
 import { localStore, STORAGE_KEY } from '../src/lib/store';
 
@@ -118,5 +118,34 @@ describe('localStore (AC-7)', () => {
     const none = localStore(() => null);
     none.save(p);
     expect(none.load().progress).toEqual(p);
+  });
+});
+
+describe('the first answer (AC-15)', () => {
+  const L = LEVELS[0];
+  const pending = { key: L.key, answer: [5, 9, 15, 21, 26], moves: 5, state: 'pending' as const };
+
+  it('is set once per level key, keeps another tab’s first, moves forward from pending and never back', () => {
+    const p1 = withFirst(emptyProgress(), L, pending);
+    expect(firstOf(L, p1.levels[L.id])).toEqual(pending);
+    expect(withFirst(p1, L, { ...pending, answer: [5, 9] })).toBe(p1); // another answer: the first stays
+    expect(withFirst(p1, L, { ...pending, moves: 9 })).toBe(p1);
+    const rec = withFirst(p1, L, { ...pending, state: 'recorded' });
+    expect(firstOf(L, rec.levels[L.id])?.state).toBe('recorded');
+    expect(withFirst(rec, L, pending)).toBe(rec); // never back to pending
+    const refused = withFirst(p1, L, { ...pending, state: 'refused', code: 'full' });
+    expect(firstOf(L, refused.levels[L.id])).toMatchObject({ state: 'refused', code: 'full' });
+    // a level state written later keeps it; one under an old key does not count
+    const later = withLevelState(rec, L, { breaks: [3], moves: 9, history: [] });
+    expect(firstOf(L, later.levels[L.id])?.state).toBe('recorded');
+    expect(firstOf(L, { ...later.levels[L.id], first: { ...pending, key: 'w1-01.00000000' } })).toBeUndefined();
+    expect(withSetting(later, L, [5, 9, 15, 21, 26], 85).levels[L.id].first?.state).toBe('recorded');
+  });
+
+  it('is read back from storage only in its own shape', () => {
+    const text = (first: unknown) => JSON.stringify({ v: 1, levels: { [L.id]: { key: L.key, breaks: [], moves: 0, history: [], first } }, tracked: [] });
+    expect(parseProgress(text({ ...pending, code: 'x' })).progress.levels[L.id].first).toEqual({ ...pending, code: 'x' });
+    for (const bad of [{ ...pending, state: 'sent' }, { ...pending, answer: 'x' }, { ...pending, moves: 1.5 }, { ...pending, key: 3 }, 'x'])
+      expect(parseProgress(text(bad)).progress.levels[L.id].first).toBeUndefined();
   });
 });
