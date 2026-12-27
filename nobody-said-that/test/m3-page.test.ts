@@ -413,7 +413,9 @@ describe('the case\'s parts in reading order (AC-50\'s layout keeps the order)',
   it('sentence, task and lines, then Retrain, Start over and the tries, then the result; the actions apart from the lines', () => {
     const order = ['section.ai', '.notebook', '.actions', 'section.result'].map((s) => q(s));
     for (let i = 1; i < order.length; i++) expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect([...q('.case').children].map((e) => e.className)).toEqual(['case-label', '', 'intro', 'ai', 'notebook', 'actions', 'result']);
+    expect([...q('.case').children].map((e) => e.className)).toEqual(['case-label', '', 'intro', 'ai-area', 'notebook', 'actions', 'result']);
+    // The AI's section alone in its wrapper, which bounds where it may stick (R3.1-1).
+    expect([...q('.ai-area').children]).toEqual([q('section.ai')]);
     expect(q('.notebook').contains(retrain())).toBe(false);
     expect(q('.actions').contains(retrain())).toBe(true);
     expect([...q('.result-actions').children].map((e) => e.textContent)).toEqual(['Next case', 'Send to a friend']);

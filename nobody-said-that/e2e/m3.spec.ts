@@ -335,3 +335,65 @@ for (const font of ['', 'DejaVu Sans']) {
     });
   }
 }
+
+// R3.1-1: from 960 px the AI's section is sticky (D-46), but only inside its own row (D-50). After a solve, the player
+// opens "What if it remembered more?", scrolls to the bottom to read it, then goes back with Shift+Tab through the
+// result's controls: the section must cover neither the result nor any focused control. Short and long cases, on short
+// and common windows, in the page's font and DejaVu Sans.
+const SETS: Record<string, number[]> = { '01': [2], '07': [2, 3], '24': [1, 2, 3, 5] };
+for (const [font, sizes] of [
+  ['', [{ width: 1366, height: 657 }, { width: 960, height: 600 }, { width: 1024, height: 600 }, { width: 1280, height: 800 }]],
+  ['DejaVu Sans', [{ width: 1366, height: 657 }, { width: 960, height: 600 }]],
+] as const) {
+  for (const vp of sizes) {
+    test(`R3.1-1 at ${vp.width} by ${vp.height}, font ${font || 'the page\'s own'}: scrolled after a solve, the AI's section covers neither the result nor the focus`, async ({ page }) => {
+      await page.setViewportSize(vp);
+      if (font) {
+        await page.addInitScript((f) => {
+          document.addEventListener('DOMContentLoaded', () => {
+            const style = document.createElement('style');
+            style.textContent = `*{font-family:"${f}" !important}`;
+            document.head.append(style);
+          });
+        }, font);
+      }
+      for (const [id, lines] of Object.entries(SETS)) {
+        await page.goto(`/#/case/${id}`);
+        await expect(label(page)).toHaveText(`Case ${Number(id)}`);
+        for (const n of lines) await line(page, n).click();
+        await retrain(page).evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
+        await retrain(page).click();
+        await expect(resultLine(page)).toBeVisible();
+        await main(page).locator('details.memory summary').focus();
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Tab');
+        await expect(main(page).getByTestId('memory')).toBeFocused();
+        // Read down to the bottom, in steps, as a player scrolls.
+        const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+        for (let y = 0; y <= end + 40; y += 80) {
+          await page.evaluate((to) => window.scrollTo(0, to), Math.min(y, end));
+          const overlap = await page.evaluate(() => {
+            const a = document.querySelector('section.ai')!.getBoundingClientRect();
+            const r = document.querySelector('section.result')!.getBoundingClientRect();
+            return Math.max(0, Math.min(a.bottom, r.bottom) - Math.max(a.top, r.top)) * Math.max(0, Math.min(a.right, r.right) - Math.max(a.left, r.left));
+          });
+          expect(overlap, `case ${id} at scrollY ${y}`).toBe(0);
+        }
+        // Back through the memory control, "Send to a friend" and "Next case": each focused control is what is on top.
+        for (const name of ['What if it remembered more?', 'Send to a friend', 'Next case']) {
+          await page.keyboard.press('Shift+Tab');
+          const hit = await page.evaluate(() => {
+            const e = document.activeElement as HTMLElement;
+            const b = e.getBoundingClientRect();
+            // Five points inside the control's shape (the buttons are pills: hit testing follows their rounded corners).
+            const [cx, cy, r] = [(b.left + b.right) / 2, (b.top + b.bottom) / 2, Math.min(b.height, b.width) / 2];
+            const pts = [[cx, cy], [b.left + r, cy], [b.right - r, cy], [cx, b.top + 3], [cx, b.bottom - 3]];
+            return { name: e.textContent!.trim(), covered: pts.filter(([x, y]) => { const t = document.elementFromPoint(x, y); return !t || !e.contains(t); }).length, top: b.top, bottom: b.bottom };
+          });
+          expect(hit.name, `case ${id}`).toBe(name);
+          expect(hit.covered, `case ${id}: "${name}" at ${Math.round(hit.top)}..${Math.round(hit.bottom)}`).toBe(0);
+        }
+      }
+    });
+  }
+}

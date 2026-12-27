@@ -254,7 +254,8 @@ export function renderCase(main: HTMLElement, c: Case, options: CaseOptions = {}
       el('p', { class: 'case-label' }, caseLabel(c.id)),
       heading,
       el('p', { class: 'intro' }, CASE_TEXT.intro),
-      sectionAi,
+      // From 960 px the wrapper takes the 'ai' grid area and holds the sticky section inside its row (D-50).
+      el('div', { class: 'ai-area' }, sectionAi),
       el(
         'div',
         { class: 'notebook' },

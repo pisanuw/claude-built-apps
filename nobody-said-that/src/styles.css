@@ -539,10 +539,14 @@ select {
   .case > .intro {
     grid-area: intro;
   }
-  .case > .ai {
+  /* The AI's section sits in a wrapper that fills the 'ai' grid area, as tall as the notebook beside it. A sticky box
+     is held by its containing block: this wrapper, not the whole grid, so the section stays in view while the player
+     scrolls down a long notebook and never leaves its row to cover the result below (D-46, D-50; R3.1-1). */
+  .case > .ai-area {
     grid-area: ai;
-    /* It stays in view while the player scrolls down a long notebook, so the AI's new sentence and its message are
-       beside "Retrain" and the result when a click solves the case (D-46). */
+    align-self: stretch;
+  }
+  .ai-area > .ai {
     position: sticky;
     top: 0.75rem;
   }
