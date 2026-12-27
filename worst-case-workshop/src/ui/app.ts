@@ -1,7 +1,7 @@
 /**
  * The page: the workshop's state (kept in this browser, AC-9) and the routes after `#` (SPEC section 4, "Screens"):
  * the workshop (`#/`), a link to an arrangement (`#/c/<numbers>`, AC-22), the adversary (`#/adversary`, AC-24 to
- * AC-27) and About (`#/about`); any other address shows the workshop.
+ * AC-27), the size page (`#/scale`, AC-28, AC-29) and About (`#/about`); any other address shows the workshop.
  *
  * The best belongs to the device, not the tab (R1.1-1): each change first takes a higher best another tab stored, and
  * a `storage` event for the best brings it into this tab's state and its "Your best" line at once.
@@ -19,6 +19,7 @@ import { change, type WorkshopState } from '../core/workshop';
 import { mountAbout } from './about-view';
 import { mountAdversary, type AdversaryView } from './adversary-view';
 import { cryptoRandom } from './random';
+import { mountScale } from './scale-view';
 import { ADVERSARY, BAD_LINK, linkOpened } from './states';
 import { browserStore, KEYS, loadWorkshop, saveWorkshop, withStoredBest, type Store } from './storage';
 import { layoutColumns, mountWorkshop, type Clipboard, type WorkshopView } from './workshop-view';
@@ -31,11 +32,12 @@ export interface AppOptions {
   clipboard?: Clipboard | null;
 }
 
-export type Route = 'workshop' | 'link' | 'about' | 'adversary';
+export type Route = 'workshop' | 'link' | 'about' | 'adversary' | 'scale';
 
 export function routeOf(hash: string): Route {
   if (hash === '#/about') return 'about';
   if (hash === '#/adversary') return 'adversary';
+  if (hash === '#/scale') return 'scale';
   if (hash.startsWith(LINK_PREFIX)) return 'link';
   return 'workshop';
 }
@@ -135,6 +137,7 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
     else linkInAddress = false;
     if (route === 'about') mountAbout(main, { showMax });
     else if (route === 'adversary') adversary = mountAdversary(main, { use: useAdversary });
+    else if (route === 'scale') mountScale(main);
     else view = mountWorkshop(main, host);
     // A move between screens starts at the top of the new one; the first draw leaves the focus where it is.
     if (current !== null && current !== route) {

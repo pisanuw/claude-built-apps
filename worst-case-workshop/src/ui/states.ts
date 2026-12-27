@@ -178,3 +178,34 @@ export const placeName = (place: number, value: number, compared: boolean): stri
 /** Said when Play is paused, and at the end (AC-26: during Play the live region speaks only then). */
 export const pausedSaid = (count: number, last: string): string => `Paused after ${count} ${unitFor(count)}. ${last}`;
 export const endSaid = (count: number, never: string[]): string => [`The sort is done: ${count} comparisons.`, ...never, ADVERSARY.wrote].join(' ');
+
+// ---- Milestone 4 ------------------------------------------------------------------------------------------------
+
+/** Counts and sizes on the size page, with thousands grouped: "250,998", "1,000 cards". */
+export const formatCount = (n: number): string => n.toLocaleString('en-US');
+export const cardsText = (n: number): string => `${formatCount(n)} cards`;
+
+/** AC-28, AC-29: the size page. */
+export const SCALE = {
+  link: 'What happens with 1,000 cards?',
+  title: 'What happens with 1,000 cards?',
+  slider: 'Size',
+  sizeColumn: 'Cards',
+  columns: ['Sorted', 'Average of 200 shuffles', 'Adversary', 'Most possible'],
+  tableName: 'Comparisons at this size',
+  allTableName: 'Comparisons at every size',
+  chartName: 'Comparisons at each size, on a logarithmic scale. The numbers are in the table "Comparisons at every size".',
+  yTitle: 'Comparisons (log scale)',
+  xTitle: 'Cards',
+  caption: 'At this scale the adversary and the most possible nearly coincide.',
+  dotTitle: "The adversary's arrangement",
+  place: 'Place',
+  number: 'Number',
+} as const;
+
+export const ratioText = (x: string): string => `The adversary costs ${x} times as much as sorted order.`;
+export const dotName = (n: number): string => `Dot plot of the adversary's arrangement for ${cardsText(n)}: place across, number up.`;
+
+/** AC-29: the dot plot's description, its brackets filled from n. */
+export const dotDescription = (n: number): string =>
+  `Place 1 holds 1, places 2 to ${formatCount(n / 2 - 1)} hold the even numbers 4 to ${formatCount(n - 2)}, place ${formatCount(n / 2)} holds 2, places ${formatCount(n / 2 + 1)} to ${formatCount(n - 2)} hold 3 and the odd numbers to ${formatCount(n - 3)}, and the last two places hold ${formatCount(n)} and ${formatCount(n - 1)}.`;

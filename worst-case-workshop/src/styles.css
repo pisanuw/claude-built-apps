@@ -18,6 +18,12 @@
   --bar: #3a2f98;
   --picked: #b3361b;
   --focus: #3a2f98;
+  /* The size page's four series (validated as a set: 3:1 on both surfaces, apart for colour-blind readers). */
+  --series-1: #1f6fd1;
+  --series-2: #c95a1f;
+  --series-3: #008a6f;
+  --series-4: #7a3fc8;
+  --grid: #dcd9cf;
 }
 @media screen {
   :root[data-theme="dark"] {
@@ -35,6 +41,11 @@
     --bar: #b3acff;
     --picked: #ff9f80;
     --focus: #b3acff;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #9887ef;
+    --grid: #34323f;
   }
 }
 @media screen and (prefers-color-scheme: dark) {
@@ -53,6 +64,11 @@
     --bar: #b3acff;
     --picked: #ff9f80;
     --focus: #b3acff;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #9887ef;
+    --grid: #34323f;
   }
 }
 
@@ -403,6 +419,126 @@ details.spoiler > summary {
   content: '* ';
 }
 
+/* ---- Milestone 4: the size page ----------------------------------------------------------------------------- */
+
+.size-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+.size-control label {
+  font-weight: 600;
+}
+main input[type='range'] {
+  flex: 1 1 12rem;
+  max-width: 24rem;
+  min-height: 44px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.size-control output {
+  min-width: 6.5em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.size-table,
+.all-sizes {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.size-table th,
+.size-table td,
+.all-sizes th,
+.all-sizes td {
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--card-border);
+  text-align: right;
+}
+.size-table thead th,
+.all-sizes thead th {
+  font-size: 0.85rem;
+  vertical-align: bottom;
+}
+.ratio {
+  font-weight: 600;
+}
+.size-figure {
+  max-width: 36rem;
+  margin: 1rem 0;
+}
+.size-figure figcaption,
+.dot-description {
+  color: var(--muted);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0 0 0.25rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9rem;
+}
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.dot-box {
+  max-width: 36rem;
+}
+.chart .grid {
+  stroke: var(--grid);
+  stroke-width: 1;
+}
+.chart .axis {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.chart .axis-label,
+.chart .axis-title {
+  fill: var(--muted);
+  font-size: 12px;
+}
+.series .series-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.series .series-marker {
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.series-1 .series-line { stroke: var(--series-1); }
+.series-1 .series-marker { fill: var(--series-1); }
+.series-2 .series-line { stroke: var(--series-2); }
+.series-2 .series-marker { fill: var(--series-2); }
+.series-3 .series-line { stroke: var(--series-3); }
+.series-3 .series-marker { fill: var(--series-3); }
+.series-4 .series-line { stroke: var(--series-4); }
+.series-4 .series-marker { fill: var(--series-4); }
+.dot-plot .dot {
+  fill: var(--series-3);
+}
+/* The table of all six sizes is for screen readers on screen, and printed (AC-29). */
+.all-sizes-box {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 /* ---- About -------------------------------------------------------------------------------------------------- */
 
 .stored-row h4 {
@@ -431,6 +567,10 @@ details.spoiler > summary {
   .adv-card {
     height: calc(2.5rem + 2px * 20 + 14px);
   }
+  .size-table th,
+  .size-table td {
+    padding: 0.25rem 0.25rem;
+  }
   .lede {
     font-size: 1rem;
   }
@@ -453,4 +593,13 @@ details.spoiler > summary {
 
 @media print {
   hw-theme-toggle { display: none !important; }
+  .all-sizes-box {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 1rem 0;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+  }
 }

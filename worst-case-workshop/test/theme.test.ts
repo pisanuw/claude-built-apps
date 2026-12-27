@@ -92,7 +92,7 @@ describe('AC-11 the light and dark mode switch', () => {
     };
     const share = Number(readFileSync('src/lib/hw-theme.js', 'utf8').match(/currentColor (\d+)%/)![1]) / 100;
 
-    it("meets contrast in both themes: text, card borders, field borders, the bars, the pick, the focus and the switch's outline", () => {
+    it("meets contrast in both themes: text, card borders, field borders, the bars, the pick, the focus, the chart's series and the switch's outline", () => {
       for (const [theme, t] of [
         ['light', light],
         ['dark', dark],
@@ -116,6 +116,15 @@ describe('AC-11 the light and dark mode switch', () => {
           ['--focus', '--bg', 3],
           ['--focus', '--surface', 3],
           ['--focus', '--card-bg', 3],
+          // Milestone 4: the size page's four series, graphics on the page and in the chart's surface.
+          ['--series-1', '--bg', 3],
+          ['--series-1', '--surface', 3],
+          ['--series-2', '--bg', 3],
+          ['--series-2', '--surface', 3],
+          ['--series-3', '--bg', 3],
+          ['--series-3', '--surface', 3],
+          ['--series-4', '--bg', 3],
+          ['--series-4', '--surface', 3],
         ];
         for (const [fg, bg, min] of pairs) {
           expect(t[fg], `${theme}: ${fg}`).toMatch(/^#[0-9a-f]{6}$/i);

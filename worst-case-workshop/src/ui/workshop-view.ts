@@ -10,7 +10,7 @@
  * - The cards are one tab stop with arrow keys inside (AC-7).
  * - Milestone 2: the rung the best has reached (AC-19), "Copy link" (AC-21), the line a link leaves (AC-22) and the
  *   workings panel, "Where the comparisons go" (AC-18), redrawn with every change.
- * - Milestone 3: the link "Watch the adversary" (AC-24).
+ * - Milestone 3: the link "Watch the adversary" (AC-24). Milestone 4: the link "What happens with 1,000 cards?" (AC-28).
  */
 import type { Random } from '../core/arrangements';
 import { linkHash } from '../core/link';
@@ -27,6 +27,7 @@ import {
   HOW_IT_WORKS,
   LEDE,
   SAID,
+  SCALE,
   WORKINGS,
   bestText,
   cardName,
@@ -138,7 +139,7 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     copyBox,
     panel,
     said,
-    el('nav', { class: 'more', 'aria-label': 'More' }, el('a', { href: '#/adversary' }, ADVERSARY.link), el('a', { href: '#/about' }, HOW_IT_WORKS)),
+    el('nav', { class: 'more', 'aria-label': 'More' }, el('a', { href: '#/adversary' }, ADVERSARY.link), el('a', { href: '#/scale' }, SCALE.link), el('a', { href: '#/about' }, HOW_IT_WORKS)),
   );
 
   function draw(): void {
