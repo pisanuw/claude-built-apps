@@ -3,7 +3,7 @@
  * and removal of a break counts as a move, and so do "Undo" and "Clear" (AC-6). The page draws `rowsOf` and calls
  * these functions; nothing here touches the DOM.
  */
-import { endPosition, linesOf, naturalWidth, type Line, type MonoLevel } from './mono';
+import { advance, allowed, endPosition, isBadnessLine, linesOf, naturalWidth, spaceWidth, type AnyLine, type Scoring } from './model';
 
 export interface EditorState {
   readonly breaks: readonly number[];
@@ -28,7 +28,7 @@ const withBreaks = (s: EditorState, breaks: number[]): EditorState => ({
 });
 
 /** Adds a break at position k, or removes it if it is there. Positions outside 1..n-1 change nothing. */
-export function toggle(s: EditorState, level: MonoLevel, k: number): EditorState {
+export function toggle(s: EditorState, level: Scoring, k: number): EditorState {
   if (!Number.isInteger(k) || k < 1 || k >= endPosition(level)) return s;
   const has = s.breaks.includes(k);
   const breaks = has ? s.breaks.filter((b) => b !== k) : [...s.breaks, k].sort((a, b) => a - b);
@@ -45,7 +45,7 @@ export function clampMove(breaks: readonly number[], n: number, from: number, to
 }
 
 /** Moves the break at `from` towards `to` (clamped). A move that ends where it started changes nothing and is not counted. */
-export function moveBreak(s: EditorState, level: MonoLevel, from: number, to: number): EditorState {
+export function moveBreak(s: EditorState, level: Scoring, from: number, to: number): EditorState {
   const at = clampMove(s.breaks, endPosition(level), from, to);
   if (at === from || !s.breaks.includes(from)) return s;
   return withBreaks(s, s.breaks.map((b) => (b === from ? at : b)));
@@ -65,13 +65,25 @@ export function clear(s: EditorState): EditorState {
 
 export type Readiness = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
-/** AC-5: "Set it" is enabled exactly when no line is overfull and the words after the last break fit on one line. */
-export function readiness(level: MonoLevel, breaks: readonly number[]): Readiness {
+/** Why a line before the last is not allowed, in a sentence. */
+function notAllowedWhy(line: AnyLine): string {
+  const n = line.index + 1;
+  if (!isBadnessLine(line)) return `Line ${n} is ${-line.slack} over the edge.`;
+  if (line.state === 'over') return `Line ${n} is overfull: even with its spaces shrunk all the way it crosses the edge.`;
+  if (line.state === 'too_tight') return `Line ${n} is too tight: badness ${line.badness} is over the tolerance.`;
+  return `Line ${n} is too loose: badness ${line.badness} is over the tolerance.`;
+}
+
+/**
+ * AC-5 (and AC-44's tolerance rule): "Set it" is enabled exactly when every line before the last is allowed (not
+ * overfull; in World 2 also not too loose or too tight) and the words after the last break fit on one line.
+ */
+export function readiness(level: Scoring, breaks: readonly number[]): Readiness {
   const lines = linesOf(level, breaks);
-  const over = lines.find((l) => l.state === 'over' && l.to !== endPosition(level));
-  if (over) return { ok: false, reason: `Line ${over.index + 1} is ${-over.slack} over the edge.` };
+  const bad = lines.find((l) => !allowed(l) && l.to !== endPosition(level));
+  if (bad) return { ok: false, reason: notAllowedWhy(bad) };
   const last = lines[lines.length - 1];
-  if (last.state === 'over') {
+  if (!allowed(last)) {
     return {
       ok: false,
       reason: breaks.length ? 'The words after the last break do not fit on one line yet.' : 'Tap the word that should end the first line.',
@@ -86,21 +98,21 @@ export interface Row {
   /** Word indices (0-based) in the row. */
   readonly words: readonly number[];
   /** For `set` and `last`, the scored line. */
-  readonly line?: Line;
+  readonly line?: AnyLine;
 }
 
 /**
- * The rows the page draws: one per set line, then the rest: one `last` row when it fits, else the rest wrapped to the
- * column as `unset` rows (a word wider than the column gets a row of its own).
+ * The rows the page draws: one per set line, then the rest: one `last` row when it is an allowed last line, else the
+ * rest wrapped to the column at natural width as `unset` rows (a word wider than the column gets a row of its own).
  */
-export function rowsOf(level: MonoLevel, breaks: readonly number[]): Row[] {
+export function rowsOf(level: Scoring, breaks: readonly number[]): Row[] {
   const n = endPosition(level);
   const lines = linesOf(level, breaks);
   const rows: Row[] = [];
   const range = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => a + i);
   for (const line of lines.slice(0, -1)) rows.push({ kind: 'set', words: range(line.from, line.to), line });
   const last = lines[lines.length - 1];
-  if (last.state !== 'over') {
+  if (allowed(last)) {
     rows.push({ kind: 'last', words: range(last.from, n), line: last });
     return rows;
   }
@@ -114,18 +126,18 @@ export function rowsOf(level: MonoLevel, breaks: readonly number[]): Row[] {
   return rows;
 }
 
-/** The character offset of each word within its row (for the keyboard's Up and Down). */
-export function offsetInRow(level: MonoLevel, row: Row, word: number): number {
+/** The offset of each word within its row at natural width, in the level's units (for the keyboard's Up and Down). */
+export function offsetInRow(level: Scoring, row: Row, word: number): number {
   let x = 0;
   for (const w of row.words) {
     if (w === word) return x;
-    x += level.lengths[w] + 1;
+    x += advance(level, w) + spaceWidth(level);
   }
   return -1;
 }
 
 /** The word Up or Down moves the cursor to: in the row above or below, the one whose start is nearest. */
-export function wordInNextRow(level: MonoLevel, rows: readonly Row[], word: number, dir: -1 | 1): number {
+export function wordInNextRow(level: Scoring, rows: readonly Row[], word: number, dir: -1 | 1): number {
   const r = rows.findIndex((row) => row.words.includes(word));
   const target = rows[r + dir];
   if (r < 0 || !target) return word;

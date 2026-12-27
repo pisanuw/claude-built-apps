@@ -29,7 +29,7 @@ describe('AC-1: the home screen', () => {
     expect(document.body.textContent).not.toMatch(/sign in|e-?mail|cookie/i);
   });
 
-  it('lists the four worlds, World 1 with its 8 levels, each world not yet built marked "Coming soon"', () => {
+  it('lists the four worlds, Worlds 1 and 2 with 8 levels each, each world not yet built marked "Coming soon"', () => {
     page = mount('#/');
     const worlds = all('.worlds > li');
     expect(worlds.map((w) => w.querySelector('h2')?.textContent)).toEqual([
@@ -39,8 +39,11 @@ describe('AC-1: the home screen', () => {
       'World 4: Write the rule',
     ]);
     expect(all('.level-link', worlds[0]).length).toBe(8);
-    expect(worlds.slice(1).every((w) => w.querySelector('.soon')?.textContent === 'Coming soon')).toBe(true);
+    expect(all('.level-link', worlds[1]).length).toBe(8);
+    expect(all('.level-link', worlds[1])[0].getAttribute('href')).toBe('#/level/w2-01');
+    expect(worlds.slice(2).every((w) => w.querySelector('.soon')?.textContent === 'Coming soon')).toBe(true);
     expect(worlds[0].querySelector('.soon')).toBeNull();
+    expect(worlds[1].querySelector('.soon')).toBeNull();
   });
 });
 
@@ -104,7 +107,7 @@ describe('AC-29: the router', () => {
     expect(parseRoute('#/')).toEqual({ name: 'home' });
     expect(parseRoute('#/about')).toEqual({ name: 'about' });
     for (const l of LEVELS) expect(parseRoute(`#/level/${l.id}`)).toEqual({ name: 'level', id: l.id });
-    for (const bad of ['#/nowhere', '#/level/none', '#/level/', '#/level/w1-01/x', '#/about/', '#/LEVEL/w1-01', '#/level/w2-01'])
+    for (const bad of ['#/nowhere', '#/level/none', '#/level/', '#/level/w1-01/x', '#/about/', '#/LEVEL/w1-01', '#/level/w2-09', '#/level/w3-01'])
       expect(parseRoute(bad)).toEqual({ name: 'notfound' });
     expect(hrefOf({ name: 'level', id: 'w1-02' })).toBe('#/level/w1-02');
     expect(hrefOf({ name: 'about' })).toBe('#/about');
@@ -120,8 +123,8 @@ describe('AC-29: the router', () => {
       expect(document.activeElement).toBe(document.querySelector('h1'));
     }
     expect(seen[0]).toBe('about:About Line Break');
-    expect(seen.slice(1, 9)).toEqual(LEVELS.map((l) => `level:${l.title}`));
-    expect(seen.slice(9)).toEqual(['notfound:That page is not here', 'notfound:That page is not here', 'home:Line Break']);
+    expect(seen.slice(1, 1 + LEVELS.length)).toEqual(LEVELS.map((l) => `level:${l.title}`));
+    expect(seen.slice(1 + LEVELS.length)).toEqual(['notfound:That page is not here', 'notfound:That page is not here', 'home:Line Break']);
     go('#/nowhere');
     expect(control('Back to the levels').getAttribute('href')).toBe('#/');
     expect(document.title).toBe('Not here · Line Break');

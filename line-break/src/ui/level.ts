@@ -7,7 +7,9 @@
  * row takes the nearest word. A set line's end marker can be dragged to another word, and stops before the next break.
  */
 import { clampMove, clear, moveBreak, newEditor, readiness, rowsOf, toggle, undo, wordInNextRow, type EditorState, type Row } from '../core/editor';
-import { endPosition, linesOf, markOf, MARK_TEXT, score, type Line, type Mark } from '../core/mono';
+import { allowed, endPosition, isBadness, isBadnessLine, linesOf, markOf, MARK_TEXT, score, type AnyLine, type Mark, type Scoring } from '../core/model';
+import type { BadnessLevel, BadnessLine } from '../core/badness';
+import { renderDpPanel } from './dp';
 import { firstOf, openState, withFirst, withLevelState, withSetting, type FirstAnswer } from '../core/progress';
 import { betterThan } from '../core/histogram';
 import type { ApiResult, Histogram, PostAnswer } from '../lib/answers-api';
@@ -18,8 +20,15 @@ import { h } from './dom';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** A line's state in words (AC-9): "3 characters short, cost 9", "2 characters over". */
-export function stateWords(line: Line): string {
+/** A number as the page writes it: World 2's demerits run to millions, so they are grouped by thousands. */
+export const numText = (n: number): string => n.toLocaleString('en-US');
+
+/**
+ * A line's state in words (AC-9, AC-44): "3 characters short, cost 9", "2 characters over"; in World 2 "loose, badness
+ * 41, demerits 2,601", "too loose", "overfull".
+ */
+export function stateWords(line: AnyLine): string {
+  if (isBadnessLine(line)) return badnessWords(line);
   switch (line.state) {
     case 'short':
       return `${plural(line.slack, 'character')} short, cost ${line.cost}`;
@@ -32,14 +41,30 @@ export function stateWords(line: Line): string {
   }
 }
 
+function badnessWords(line: BadnessLine): string {
+  switch (line.state) {
+    case 'over':
+      return 'overfull';
+    case 'too_loose':
+      return `too loose, badness ${numText(line.badness)}`;
+    case 'too_tight':
+      return `too tight, badness ${numText(line.badness)}`;
+    case 'last':
+      return `the last line, badness ${line.badness}, demerits ${numText(line.demerits)}`;
+    default:
+      return `${line.fitness}, badness ${line.badness}, demerits ${numText(line.demerits)}`;
+  }
+}
+
 /** The margin beside a line: two short lines of text. */
-function costCell(row: Row): HTMLElement {
+function costCell(row: Row, scoring: Scoring): HTMLElement {
   const cell = h('div', { class: 'cost', 'aria-hidden': 'true' });
   const line = row.line;
   if (!line) {
     cell.append(h('span', { class: 'c1' }, ''));
     return cell;
   }
+  if (isBadnessLine(line) && isBadness(scoring)) return badnessCell(cell, line, scoring);
   if (line.state === 'over') cell.append(h('span', { class: 'c1 over' }, h('span', { class: 'over-icon' }, '✕'), ` ${-line.slack} over`), h('span', { class: 'c2' }, 'not allowed'));
   else if (line.state === 'last') cell.append(h('span', { class: 'c1' }, 'last line'), h('span', { class: 'c2' }, 'free'));
   else if (line.state === 'exact') cell.append(h('span', { class: 'c1' }, 'full'), h('span', { class: 'c2 n' }, '0'));
@@ -48,28 +73,122 @@ function costCell(row: Row): HTMLElement {
 }
 
 /**
+ * Where a ratio sits on the gauge, from 0 (overfull, at the left) to 1 (far too loose, at the right); 0.5 is a line at
+ * its natural width. The tolerance is marked where a line's badness reaches it on each side (AC-44).
+ */
+export function gaugeOf(level: BadnessLevel, ratio: number): { at: number; tight: number; loose: number } {
+  const rTol = Math.cbrt(level.tolerance / 100);
+  const tightLimit = Math.min(1, rTol);
+  const place = (r: number) => (r < 0 ? 0.5 + 0.45 * Math.max(r, -1) : 0.5 + (0.4 * Math.min(r, rTol * 1.25)) / rTol);
+  return { at: place(ratio), tight: place(-tightLimit), loose: place(rTol) };
+}
+
+/** World 2's margin: a gauge from too tight to too loose with the tolerance marked, then the badness in figures. */
+function badnessCell(cell: HTMLElement, line: BadnessLine, level: BadnessLevel): HTMLElement {
+  const g = gaugeOf(level, line.ratio);
+  const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+  const bad = !allowed(line);
+  const gauge = h('span', { class: `gauge${bad ? ' gauge-bad' : ''}` },
+    h('span', { class: 'tol', style: `left: ${pct(g.tight)}` }),
+    h('span', { class: 'mid' }),
+    h('span', { class: 'tol', style: `left: ${pct(g.loose)}` }),
+    h('span', { class: 'dot', style: `left: ${pct(g.at)}` }),
+  );
+  let words: HTMLElement;
+  if (line.state === 'over') words = h('span', { class: 'c2 over' }, h('span', { class: 'over-icon' }, '✕'), ' overfull');
+  else if (line.state === 'too_loose') words = h('span', { class: 'c2 over' }, h('span', { class: 'over-icon' }, '✕'), ' too loose');
+  else if (line.state === 'too_tight') words = h('span', { class: 'c2 over' }, h('span', { class: 'over-icon' }, '✕'), ' too tight');
+  else words = h('span', { class: 'c2' }, 'b ', h('span', { class: 'n' }, String(line.badness)));
+  cell.classList.add('cost-badness');
+  cell.append(h('span', { class: 'c1' }, gauge), words);
+  return cell;
+}
+
+/**
+ * How far each space of a drawn line stretches (above 0) or shrinks, in font units: by the line's ratio (AC-43), so
+ * an allowed line ends at the column's edge. An overfull line is drawn shrunk all the way; a line with no space, or
+ * the rest still unset, at natural width.
+ */
+export function spaceAdjust(level: BadnessLevel, line: AnyLine | undefined): number {
+  if (!line || !isBadnessLine(line) || !Number.isFinite(line.ratio)) return 0;
+  const r = line.state === 'over' ? -1 : line.ratio;
+  return r < 0 ? r * level.glue.shrink : r * level.glue.stretch;
+}
+
+/**
  * One drawn row: the words (each a span with its index), the end marker of a set line, and the margin. An overfull
  * line wraps at the column's width rather than being cut, so every word and its end marker stay on the page
  * (R1a.1-2); each word that ends past the edge is marked `past` and hatched.
  */
 function rowEl(level: Level, row: Row, opts: { handles: boolean; diff?: boolean }): HTMLElement {
+  const scoring = level.scoring;
   const over = row.line?.state === 'over';
-  const el = h('div', { class: `row row-${row.kind}${over ? ' row-over' : ''}${opts.diff ? ' row-diff' : ''}` });
+  // World 2: a line too loose or too tight is not allowed either, though nothing of it crosses the edge.
+  const bad = !over && !!row.line && !allowed(row.line);
+  const el = h('div', { class: `row row-${row.kind}${over ? ' row-over' : ''}${bad ? ' row-bad' : ''}${opts.diff ? ' row-diff' : ''}` });
   const txt = h('div', { class: 'txt' });
   const handle = opts.handles && row.kind === 'set' && row.line;
+  // Where each word ends, in the level's units, as drawn: a word that ends past the edge is hatched.
+  const adjust = isBadness(scoring) ? spaceAdjust(scoring, row.line) : 0;
+  if (isBadness(scoring) && adjust) txt.style.wordSpacing = `${(adjust / scoring.unitsPerEm).toFixed(5)}em`;
+  const space = isBadness(scoring) ? scoring.glue.width + adjust : 1;
   let end = 0;
   row.words.forEach((w, i) => {
     if (i > 0) txt.append(' ');
-    end += (i > 0 ? 1 : 0) + level.scoring.lengths[w];
-    const span = h('span', { class: `w${over && end > level.scoring.width ? ' past' : ''}`, 'data-i': String(w) }, level.scoring.words[w]);
+    end += (i > 0 ? space : 0) + (isBadness(scoring) ? scoring.widths[w] : scoring.lengths[w]);
+    const past = over && end > scoring.width;
+    const span = h('span', { class: `w${past ? ' past' : ''}`, 'data-i': String(w) }, scoring.words[w]);
     // The marker follows the line's last word with no break between them, so it never wraps away from it.
     if (handle && i === row.words.length - 1)
       txt.append(h('span', { class: 'tail' }, span, h('span', { class: 'end', 'data-k': String(row.line?.to), title: 'Drag to move this line break' })));
     else txt.append(span);
   });
   if (opts.diff) el.append(h('span', { class: 'diff-mark', 'aria-hidden': 'true' }, '≠'));
-  el.append(txt, costCell(row));
+  el.append(txt, costCell(row, scoring));
   return el;
+}
+
+/** A width in font units as ems: "22.55". */
+export const emText = (level: BadnessLevel, units = level.width): string => String(Math.round((units / level.unitsPerEm) * 1000) / 1000);
+
+/**
+ * The column's size for the stylesheet: World 1 in characters (`--w`), World 2 in ems of IBM Plex Serif (`--wem`),
+ * drawn with kerning and ligatures off so each word is as wide as its compiled width (AC-43).
+ */
+function columnStyle(page: HTMLElement, editor: HTMLElement, scoring: Scoring): void {
+  if (isBadness(scoring)) {
+    const wem = String(scoring.width / scoring.unitsPerEm);
+    page.classList.add('page-serif');
+    editor.classList.add('serif');
+    page.style.setProperty('--wem', wem);
+    editor.style.setProperty('--wem', wem);
+  } else {
+    page.style.setProperty('--w', String(scoring.width));
+    editor.style.setProperty('--w', String(scoring.width));
+  }
+}
+
+/**
+ * The instruction above a level. World 1: two sentences. World 2: what stretches and shrinks, and the tolerance; its
+ * first level explains stretch, shrink, badness and demerits with the formula (AC-44).
+ */
+export function howtoText(level: Level): HTMLElement[] {
+  const s = level.scoring;
+  if (!isBadness(s))
+    return [h('p', {}, h('strong', {}, 'Tap the word that should end a line'), ' (tap again to undo it). A line costs the square of its empty space: 3 characters short costs 9. The last line is free. Lowest total wins.')];
+  const tol = numText(s.tolerance);
+  const first = level.number === 1;
+  const tap = h('p', {}, h('strong', {}, 'Tap the word that should end a line'), ' (tap again to undo it). Here letters have their own widths and the spaces stretch or shrink, so every line but the last reaches the ruled edge.');
+  if (!first)
+    return [tap, h('p', {}, `Badness = 100 × r³ (r: how far the spaces stretch or shrink); demerits = (10 + badness)². This level’s tolerance is ${tol}: a line with a higher badness is too loose. Lowest total of demerits wins.`)];
+  const u = s.unitsPerEm;
+  return [
+    tap,
+    h('p', {}, h('strong', {}, 'Stretch and shrink. '), `A space is ${s.glue.width} units wide (${numText(u)} units to the em). It may stretch by ${s.glue.stretch} units or shrink by ${s.glue.shrink}. A line’s ratio r is the room it has to fill divided by its spaces’ stretch (or, when it is too long, its spaces’ shrink, and then r is below 0).`),
+    h('p', {}, h('strong', {}, 'Badness'), ' = 100 × |r|³, rounded, at most 10,000. At r = 1 the spaces are twice as wide, badness 100; at r = −1 they are half as wide. ',
+      `A line with badness over the tolerance, ${tol} here, is too loose (or too tight); one that would need to shrink further than r = −1 is overfull. Neither is allowed.`),
+    h('p', {}, h('strong', {}, 'Demerits'), ' = (10 + badness)². They are a line’s cost: a perfect line costs 100, a line at badness 41 costs 2,601. The last line may stretch freely, so it has badness 0 when it fits. Lowest total of demerits wins.'),
+  ];
 }
 
 /** An open level: `sync` takes the level's state as stored now (another tab changed it); `destroy` ends a drag. */
@@ -98,10 +217,10 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   ctx.trackOnce(`level_start:${level.id}`, 'level_start', { level: level.id });
 
   // ---- the skeleton ------------------------------------------------------------------------------------------
-  const howto = h('div', { class: 'howto', id: 'howto', role: 'note', 'aria-label': 'How to play' },
-    h('p', {}, h('strong', {}, 'Tap the word that should end a line'), ' (tap again to undo it). A line costs the square of its empty space: 3 characters short costs 9. The last line is free. Lowest total wins.'),
-    h('p', { class: 'keys' }, 'Keys: Tab to the paragraph, arrows to move, Enter to end a line.'),
-  );
+  const badness = isBadness(scoring) ? scoring : null;
+  const fmt = (x: number) => (badness ? numText(x) : String(x));
+  const howto = h('div', { class: 'howto', id: 'howto', role: 'note', 'aria-label': 'How to play' }, ...howtoText(level));
+  howto.append(h('p', { class: 'keys' }, 'Keys: Tab to the paragraph, arrows to move, Enter to end a line.'));
   const closeHowto = h('button', { type: 'button', class: 'button small' }, 'Got it');
   howto.append(closeHowto);
   const howtoBtn = h('button', { type: 'button', class: 'button small ghost', 'aria-controls': 'howto', 'aria-expanded': 'false' }, 'How to play');
@@ -117,13 +236,12 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     class: 'editor',
     tabindex: '0',
     role: 'application',
-    'aria-label': `Paragraph editor, column ${scoring.width} characters wide. Left and Right move between words, Up and Down between lines, Enter or Space ends a line after the word.`,
+    'aria-label': `Paragraph editor, column ${badness ? `${emText(badness)} em` : `${scoring.width} characters`} wide. Left and Right move between words, Up and Down between lines, Enter or Space ends a line after the word.`,
     'aria-describedby': 'lb-lines',
   });
-  editor.style.setProperty('--w', String(scoring.width));
   const page = h('div', { class: 'page' });
-  page.style.setProperty('--w', String(scoring.width));
   page.append(editor);
+  columnStyle(page, editor, scoring);
   const linesList = h('ol', { class: 'sr-only', id: 'lb-lines', 'aria-label': 'Lines' });
   const plain = h('p', { class: 'sr-only' }, `The paragraph: ${level.text}`);
   const live = h('p', { class: 'sr-only', 'aria-live': 'polite', id: 'lb-live' });
@@ -156,8 +274,9 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
 
   // ---- drawing ------------------------------------------------------------------------------------------------
   const rows = () => rowsOf(scoring, ed.breaks);
-  const runningTotal = () => linesOf(scoring, ed.breaks).filter((l) => l.state !== 'over').reduce((s, l) => s + l.cost, 0);
-  const anyOver = () => linesOf(scoring, ed.breaks).slice(0, -1).some((l) => l.state === 'over');
+  const runningTotal = () => linesOf(scoring, ed.breaks).filter(allowed).reduce((s, l) => s + l.cost, 0);
+  const anyOver = () => linesOf(scoring, ed.breaks).slice(0, -1).some((l) => !allowed(l));
+  const overWords = badness ? 'a line is not allowed' : 'a line is over the edge';
 
   function drawEditor() {
     const rs = rows();
@@ -179,7 +298,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   }
 
   function drawTools() {
-    total.textContent = `Total so far: ${runningTotal()}${anyOver() ? ' (a line is over the edge)' : ''}`;
+    total.textContent = `Total so far: ${fmt(runningTotal())}${badness ? ' demerits' : ''}${anyOver() ? ` (${overWords})` : ''}`;
     moves.textContent = `Moves: ${ed.moves}`;
     undoBtn.disabled = !ed.history.length;
     clearBtn.disabled = !ed.breaks.length;
@@ -209,7 +328,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   };
   const word = (k: number) => `“${scoring.words[k - 1]}”`;
   const lineEndingAt = (k: number) => linesOf(scoring, ed.breaks).find((l) => l.to === k);
-  const totalWords = () => `Total so far ${runningTotal()}${anyOver() ? ', with a line over the edge' : ''}.`;
+  const totalWords = () => `Total so far ${fmt(runningTotal())}${anyOver() ? (badness ? ', with a line that is not allowed' : ', with a line over the edge') : ''}.`;
 
   /**
    * Takes the level's state as stored now when it differs from the page's (another tab changed it, or the stored
@@ -494,13 +613,13 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   }
 
   // ---- the reveal (AC-13, AC-14) -------------------------------------------------------------------------------
-  function drawReveal(mine: readonly Line[], myTotal: number, mark: Mark) {
+  function drawReveal(mine: readonly AnyLine[], myTotal: number, mark: Mark) {
     const sol = solutionOf(level);
     const best = linesOf(scoring, sol.optimum.answer);
-    const keyOf = (l: Line) => `${l.from}-${l.to}`;
+    const keyOf = (l: AnyLine) => `${l.from}-${l.to}`;
     const mineKeys = new Set(mine.map(keyOf));
     const bestKeys = new Set(best.map(keyOf));
-    const setting = (title: string, lines: readonly Line[], other: Set<string>, sum: number) => {
+    const setting = (title: string, lines: readonly AnyLine[], other: Set<string>, sum: number) => {
       const rowsEls = lines.map((l) => {
         const row: Row = { kind: l.to === n ? 'last' : 'set', words: Array.from({ length: l.to - l.from }, (_, i) => l.from + i), line: l };
         return rowEl(level, row, { handles: false, diff: !other.has(keyOf(l)) });
@@ -508,11 +627,12 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
       const sr = h('ol', { class: 'sr-only' },
         ...lines.map((l, i) => h('li', {}, `Line ${i + 1}: ${l.words.join(' ')} (${stateWords(l)})${other.has(keyOf(l)) ? '' : ', differs from the other setting'}`)));
       const fig = h('figure', { class: 'setting' },
-        h('figcaption', {}, h('span', {}, title), h('span', { class: 'sum' }, `Total ${sum}`)),
+        h('figcaption', {}, h('span', {}, title), h('span', { class: 'sum' }, `Total ${fmt(sum)}`)),
         h('div', { class: 'page small-page', 'aria-hidden': 'true' }, h('div', { class: 'editor static' }, ...rowsEls)),
         sr,
       );
-      (fig.querySelector('.page') as HTMLElement).style.setProperty('--w', String(scoring.width));
+      const small = fig.querySelector('.page') as HTMLElement;
+      columnStyle(small, small.firstElementChild as HTMLElement, scoring);
       return fig;
     };
     const differ = mine.some((l) => !bestKeys.has(keyOf(l)));
@@ -530,15 +650,16 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     const icon = mark === 'optimal' ? '★' : mark === 'better' ? '▲' : '●';
     const verdict =
       mark === 'optimal'
-        ? `You found the best setting: ${myTotal}. Greedy filling scores ${sol.greedyTotal}.`
+        ? `You found the best setting: ${fmt(myTotal)}. Greedy filling scores ${fmt(sol.greedyTotal)}.`
         : mark === 'better'
-          ? `Your total is ${myTotal}. The best possible is ${sol.optimum.total}, and greedy filling scores ${sol.greedyTotal}.`
-          : `Your total is ${myTotal}, no better than greedy filling (${sol.greedyTotal}). The best possible is ${sol.optimum.total}.`;
+          ? `Your total is ${fmt(myTotal)}. The best possible is ${fmt(sol.optimum.total)}, and greedy filling scores ${fmt(sol.greedyTotal)}.`
+          : `Your total is ${fmt(myTotal)}, no better than greedy filling (${fmt(sol.greedyTotal)}). The best possible is ${fmt(sol.optimum.total)}.`;
     reveal.replaceChildren(
       h('h2', { id: 'reveal-title', tabindex: '-1' }, h('span', { class: `mark mark-${mark} big-mark` }, h('span', { class: 'mark-icon', 'aria-hidden': 'true' }, icon), ` ${MARK_TEXT[mark]}`)),
-      h('p', { class: 'verdict' }, verdict, ' ', h('span', { class: 'greedy' }, `Greedy: ${sol.greedyTotal}`)),
+      h('p', { class: 'verdict' }, verdict, badness ? ' The scores are demerits.' : '', ' ', h('span', { class: 'greedy' }, `Greedy: ${fmt(sol.greedyTotal)}`)),
       h('div', { class: 'compare' }, setting('Your setting', mine, bestKeys, myTotal), setting('The best setting', best, mineKeys, sol.optimum.total)),
       differ ? h('p', { class: 'legend' }, h('span', { class: 'diff-mark', 'aria-hidden': 'true' }, '≠'), ' marks the lines where the two settings differ.') : h('p', { class: 'legend' }, 'Your lines are the best lines.'),
+      renderDpPanel(level, { fmt, stateWords }),
       histSlot,
       h('p', { class: 'only-first' }, HIST.onlyFirst),
       h('div', { class: 'buttons' }, tryAgain, nextBtn),

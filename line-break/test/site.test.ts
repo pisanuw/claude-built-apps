@@ -90,6 +90,8 @@ describe('AC-34: the fonts', () => {
   const PINNED: Record<string, string> = {
     'IBMPlexMono-Regular-Latin1.woff2': '10d3c7fa7eaf48e78db24f317b64f008a75e00f63a68bb3c2afc6ef51e58674f',
     'IBMPlexMono-SemiBold-Latin1.woff2': '1ce95cff1c5056cb0fed049c2912823293b158b816e193a6f937f2d92b1e0f39',
+    // fonts/split/woff2 of @ibm/plex-serif 2.0.0 (D-48); scripts/levels/world2.json pins the same digest for the compiler
+    'IBMPlexSerif-Regular-Latin1.woff2': '324a502545695a3e8dd9e9d9273ec56e3aa2a729689807756b9439e2c7a48071',
   };
 
   it('serves only release files of an OFL-1.1 font, byte for byte, with its licence', () => {
@@ -101,6 +103,13 @@ describe('AC-34: the fonts', () => {
     expect(sha('public/licences/IBM-Plex-Mono-OFL.txt')).toBe('7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da'); // LICENSE.txt of @ibm/plex-mono 1.1.0
     expect(licence).toContain('This Font Software is licensed under the SIL Open Font License, Version 1.1.');
     expect(fs.existsSync(path.join('public', FONTS[0].licenceFile))).toBe(true);
+    const serif = read('public/licences/IBM-Plex-Serif-OFL.txt');
+    expect(sha('public/licences/IBM-Plex-Serif-OFL.txt')).toBe('7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da'); // LICENSE.txt of @ibm/plex-serif 2.0.0
+    expect(serif).toContain('This Font Software is licensed under the SIL Open Font License, Version 1.1.');
+    expect(serif).toContain('Reserved Font Name "Plex"');
+    for (const f of FONTS) expect(fs.existsSync(path.join('public', f.licenceFile))).toBe(true);
+    const compiled = JSON.parse(read('src/levels/compiled/world2.json')) as { font: { file: string; sha256: string } };
+    expect(compiled.font).toMatchObject({ file: 'public/fonts/IBMPlexSerif-Regular-Latin1.woff2', sha256: PINNED['IBMPlexSerif-Regular-Latin1.woff2'] });
   });
 
   it('loads no font or script from another host', () => {

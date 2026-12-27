@@ -3,7 +3,7 @@
  * the best answer with the key it was set on; and which events were already tracked. Pure: it reads and returns plain
  * objects; src/lib/store.ts keeps them in localStorage.
  */
-import { isWellFormed, markOf, score, type Mark } from './mono';
+import { isWellFormed, markOf, score, type Mark } from './model';
 import { HISTORY_LIMIT } from './editor';
 import { solutionOf, type Level, type World } from '../levels';
 

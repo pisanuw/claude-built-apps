@@ -16,7 +16,7 @@
  * Stored rows that are not an allowed setting (written straight to the database) count in no score bin, in `count`
  * and in "better than"; the moves chart, which browsers report, counts every stored first answer.
  */
-import { score } from '../core/mono';
+import { score } from '../core/model';
 import { betterThan, binsOf, type Bin, type ScoreCount } from '../core/histogram';
 import { idOfKey, LEVEL_KEY_PATTERN } from '../core/key';
 import { levelById, solutionOf, type Level } from '../levels';

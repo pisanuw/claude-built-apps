@@ -1,16 +1,19 @@
 /** AC-12 (the World 1 levels) and AC-21 (level keys). */
 import { describe, expect, it } from 'vitest';
 import { idOfKey, levelKey, LEVEL_KEY_PATTERN, MODEL_VERSIONS, scoringText } from '../src/core/key';
-import { score } from '../src/core/mono';
+import { score } from '../src/core/model';
+import type { MonoLevel } from '../src/core/mono';
 import { LEVELS, WORLDS, levelById, nextLevel, solutionOf } from '../src/levels';
 import { WORLD1 } from '../src/levels/world1';
 
 describe('AC-12: the eight World 1 levels', () => {
-  it('are w1-01 to w1-08, in order', () => {
-    expect(LEVELS.map((l) => l.id)).toEqual(['w1-01', 'w1-02', 'w1-03', 'w1-04', 'w1-05', 'w1-06', 'w1-07', 'w1-08']);
+  const W1 = WORLDS[0].levels;
+  it('are w1-01 to w1-08, in order, and come first in the list', () => {
+    expect(W1.map((l) => l.id)).toEqual(['w1-01', 'w1-02', 'w1-03', 'w1-04', 'w1-05', 'w1-06', 'w1-07', 'w1-08']);
+    expect(LEVELS.slice(0, 8)).toEqual(W1);
   });
 
-  it.each(LEVELS.map((l) => [l.id, l] as const))('%s keeps every rule', (_id, level) => {
+  it.each(W1.map((l) => [l.id, l] as const))('%s keeps every rule', (_id, level) => {
     expect(level.title.length).toBeGreaterThan(0);
     const s = level.source;
     expect(s.author.length).toBeGreaterThan(0);
@@ -18,7 +21,7 @@ describe('AC-12: the eight World 1 levels', () => {
     expect(s.published).toBeLessThanOrEqual(1930);
     expect(s.authorDied).toBeLessThanOrEqual(1955);
     if (s.translator !== undefined) expect(s.translatorDied).toBeLessThanOrEqual(1955);
-    const { width, words, lengths } = level.scoring;
+    const { width, words, lengths } = level.scoring as MonoLevel;
     expect(width).toBeGreaterThanOrEqual(20);
     expect(width).toBeLessThanOrEqual(32);
     expect(words.length).toBeGreaterThanOrEqual(25);
@@ -33,10 +36,10 @@ describe('AC-12: the eight World 1 levels', () => {
     expect(sol.greedyTotal).toBeGreaterThanOrEqual(1.25 * sol.optimum.total);
   });
 
-  it('lists the worlds, World 1 built with its 8 levels and the others coming', () => {
+  it('lists the worlds, Worlds 1 and 2 built with 8 levels each and the others coming', () => {
     expect(WORLDS.map((w) => [w.number, w.built, w.levels.length])).toEqual([
       [1, true, 8],
-      [2, false, 0],
+      [2, true, 8],
       [3, false, 0],
       [4, false, 0],
     ]);
@@ -44,6 +47,8 @@ describe('AC-12: the eight World 1 levels', () => {
     expect(levelById('none')).toBeUndefined();
     expect(nextLevel(LEVELS[0])?.id).toBe('w1-02');
     expect(nextLevel(LEVELS[7])).toBeNull();
+    expect(nextLevel(LEVELS[8])?.id).toBe('w2-02');
+    expect(nextLevel(LEVELS[15])).toBeNull();
   });
 
   it('keeps the solution once computed', () => {
@@ -54,7 +59,7 @@ describe('AC-12: the eight World 1 levels', () => {
 describe('AC-21: level keys', () => {
   // A change here starts that level's histogram afresh: it must be on purpose, and seen in the diff.
   it('pins the keys of the released levels', () => {
-    expect(LEVELS.map((l) => l.key)).toEqual([
+    expect(WORLDS[0].levels.map((l) => l.key)).toEqual([
       'w1-01.a0c831bc',
       'w1-02.9b0a8ab9',
       'w1-03.20bb14bd',

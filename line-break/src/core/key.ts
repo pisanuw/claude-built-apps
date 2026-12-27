@@ -14,11 +14,17 @@ export interface ScoringData {
   readonly model: ModelName;
   readonly width: number;
   readonly words: readonly string[];
+  /**
+   * The model's other numbers, when it has any (World 2: each word's width, the glue's width, stretch and shrink, and
+   * the tolerance). Left out for World 1, so its keys stay as they were.
+   */
+  readonly numbers?: readonly unknown[];
 }
 
 /** The text that is hashed: an array, so the order of fields cannot vary. */
 export function scoringText(data: ScoringData, edition: number, versions: Record<ModelName, number> = MODEL_VERSIONS): string {
-  return JSON.stringify(['line-break-level', data.model, versions[data.model], edition, data.width, data.words]);
+  const base: unknown[] = ['line-break-level', data.model, versions[data.model], edition, data.width, data.words];
+  return JSON.stringify(data.numbers ? [...base, data.numbers] : base);
 }
 
 export function levelKey(id: string, data: ScoringData, edition: number, versions: Record<ModelName, number> = MODEL_VERSIONS): string {

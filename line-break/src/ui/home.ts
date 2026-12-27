@@ -1,5 +1,5 @@
 /** The home screen (AC-1, AC-14): the name, one sentence, "Play level 1" or "Continue", and the worlds with marks. */
-import { MARK_TEXT } from '../core/mono';
+import { MARK_TEXT } from '../core/model';
 import { firstUnsolved, standingOf } from '../core/progress';
 import { WORLDS } from '../levels';
 import type { Ctx } from './app';

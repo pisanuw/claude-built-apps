@@ -11,7 +11,7 @@ import { restStore, storeFromEnv } from '../src/server/store';
 import { handler } from '../netlify/functions/api';
 import { LEVELS, solutionOf } from '../src/levels';
 import { binsOf } from '../src/core/histogram';
-import { score } from '../src/core/mono';
+import { score } from '../src/core/model';
 import { MemoryStore } from './helpers/memory-store';
 import { PgRest } from './pglite-rest';
 import { hash, S } from './db';

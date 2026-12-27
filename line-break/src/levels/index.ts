@@ -3,9 +3,11 @@
  * function read the same list, so a key and a score are the same numbers on both sides.
  */
 import { levelKey } from '../core/key';
-import { monoLevel, optimum, greedy, score, type MonoLevel, type Optimum } from '../core/mono';
+import { monoLevel } from '../core/mono';
+import { greedy, optimum, score, type Optimum, type Scoring } from '../core/model';
 import type { LevelSource } from './types';
 import { WORLD1 } from './world1';
+import { badnessLevelOf, WORLD2_DATA } from './world2';
 
 export type { LevelSource } from './types';
 
@@ -18,7 +20,7 @@ export interface Level {
   readonly text: string;
   readonly edition: number;
   readonly source: LevelSource;
-  readonly scoring: MonoLevel;
+  readonly scoring: Scoring;
   readonly key: string;
 }
 
@@ -30,7 +32,7 @@ export interface World {
   readonly built: boolean;
 }
 
-export const LEVELS: readonly Level[] = WORLD1.map((d, i) => {
+const WORLD1_LEVELS: readonly Level[] = WORLD1.map((d, i) => {
   const words = d.text.split(/\s+/);
   const scoring = monoLevel(words, d.width);
   return {
@@ -46,9 +48,27 @@ export const LEVELS: readonly Level[] = WORLD1.map((d, i) => {
   };
 });
 
+const WORLD2_LEVELS: readonly Level[] = WORLD2_DATA.levels.map((d, i) => {
+  const scoring = badnessLevelOf(d);
+  const { glue } = scoring;
+  return {
+    id: d.id,
+    world: 2,
+    number: i + 1,
+    title: d.title,
+    text: d.text,
+    edition: d.edition,
+    source: d.source,
+    scoring,
+    key: levelKey(d.id, { model: 'badness', width: d.width, words: scoring.words, numbers: [scoring.widths, [glue.width, glue.stretch, glue.shrink], d.tolerance] }, d.edition),
+  };
+});
+
+export const LEVELS: readonly Level[] = [...WORLD1_LEVELS, ...WORLD2_LEVELS];
+
 export const WORLDS: readonly World[] = [
-  { number: 1, name: 'Monospace', blurb: 'Every letter is as wide as every other. A line costs the square of its empty space.', levels: LEVELS, built: true },
-  { number: 2, name: 'Stretch and shrink', blurb: 'A real typeface, whose spaces stretch and shrink, scored by badness.', levels: [], built: false },
+  { number: 1, name: 'Monospace', blurb: 'Every letter is as wide as every other. A line costs the square of its empty space.', levels: WORLD1_LEVELS, built: true },
+  { number: 2, name: 'Stretch and shrink', blurb: 'A real typeface, whose spaces stretch and shrink, scored by badness.', levels: WORLD2_LEVELS, built: true },
   { number: 3, name: 'Hyphens and penalties', blurb: 'Break inside words, at a price, and pay for uneven neighbours.', levels: [], built: false },
   { number: 4, name: 'Write the rule', blurb: 'Write the small program that sets ten paragraphs on its own.', levels: [], built: false },
 ];

@@ -10,6 +10,7 @@ import { h } from './dom';
 /** The fonts the app serves (test/site.test.ts pins each file). */
 export const FONTS = [
   { name: 'IBM Plex Mono', files: ['IBMPlexMono-Regular-Latin1.woff2', 'IBMPlexMono-SemiBold-Latin1.woff2'], licence: 'SIL Open Font License, version 1.1', licenceFile: 'licences/IBM-Plex-Mono-OFL.txt', by: 'IBM Corp.' },
+  { name: 'IBM Plex Serif', files: ['IBMPlexSerif-Regular-Latin1.woff2'], licence: 'SIL Open Font License, version 1.1', licenceFile: 'licences/IBM-Plex-Serif-OFL.txt', by: 'IBM Corp.' },
 ] as const;
 
 export const STORED = {

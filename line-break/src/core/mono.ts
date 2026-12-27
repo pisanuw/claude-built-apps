@@ -36,10 +36,11 @@ export interface Line {
   readonly state: LineState;
 }
 
-export type Score =
-  | { readonly ok: true; readonly lines: readonly Line[]; readonly total: number }
+/** A scored answer: each line and the total, a refusal, or "not allowed" with the first failing line. */
+export type Score<L = Line> =
+  | { readonly ok: true; readonly lines: readonly L[]; readonly total: number }
   | { readonly ok: false; readonly reason: 'bad_answer' }
-  | { readonly ok: false; readonly reason: 'not_allowed'; readonly line: number; readonly lines: readonly Line[] };
+  | { readonly ok: false; readonly reason: 'not_allowed'; readonly line: number; readonly lines: readonly L[] };
 
 /** A word's width: its code points (a curly quote is one character, as on the screen). */
 export const charWidth = (word: string): number => [...word].length;
