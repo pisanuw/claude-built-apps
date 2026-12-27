@@ -166,6 +166,9 @@ describe('AC-34 "Make your own"', () => {
     expect(options('mk-o-a0-k')).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9']);
     choose('mk-o-a0-op', 'double');
     expect($('#mk-o-a0-k')).toBeNull();
+    choose('mk-o-a0-op', 'triple');
+    expect([...document.querySelectorAll('#mk-o-a0-op ~ *')].map((e) => (e.tagName === 'SELECT' ? `[${(e as HTMLSelectElement).value}]` : e.textContent))).toEqual(['[red]', 'and add 1']);
+    expect(cardLines().at(-1)).toBe('Otherwise: triple red and add 1, add 2 to blue.');
     // One jar: no pour, and every list names red only.
     choose('mk-jars', '1');
     expect(options('mk-o-a0-op')).toEqual(['add', 'take', 'double', 'triple', 'halve']);

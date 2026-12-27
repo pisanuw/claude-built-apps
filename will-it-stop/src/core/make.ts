@@ -42,7 +42,7 @@ export const ACTION_OPS: readonly [ActionOp, string][] = [
   ['add', 'add'],
   ['take', 'take'],
   ['double', 'double'],
-  ['triple', 'triple and add 1 to'],
+  ['triple', 'triple … and add 1'],
   ['halve', 'halve'],
   ['pour', 'pour all of'],
 ];

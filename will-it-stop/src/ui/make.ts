@@ -53,6 +53,7 @@ function actionControls(prefix: string, label: string, a: Action, free: Jar[], s
     out.push(el('span', { class: 'mk-word' }, 'into'));
     out.push(select(`${prefix}-to`, `${label}: into`, jarOptions(free.filter((j) => j !== a.from)), a.to, (v) => set({ ...a, to: v as Jar }, `${prefix}-to`)));
   } else out.push(select(`${prefix}-jar`, `${label}: jar`, jarOptions(free), a.jar, (v) => set({ ...a, jar: v as Jar }, `${prefix}-jar`)));
+  if (a.op === 'triple') out.push(el('span', { class: 'mk-word' }, 'and add 1'));
   return out;
 }
 
