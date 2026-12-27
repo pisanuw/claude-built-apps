@@ -153,9 +153,10 @@ for (const size of SIZES) {
         const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as { nodes: { ignored: boolean; role?: { value: string } }[] };
         return nodes.filter((n) => !n.ignored && n.role?.value === 'status').length;
       };
-      // The result, the goals', the list's, the step player's and the seeing player's.
+      // The result, the goals', the list's two (its status line, and from milestone 4 the account's note), the step
+      // player's and the seeing player's.
       const before = await statuses();
-      expect(before).toBe(5);
+      expect(before).toBe(6);
       await expect(page.locator('.seeing-status')).toHaveCSS('display', 'block');
       await expect(page.locator('.seeing-status')).toBeEmpty();
       const run = button(page, 'Run that player');
