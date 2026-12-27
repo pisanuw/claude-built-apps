@@ -5,6 +5,7 @@
 import { exactForPattern } from './drift';
 import { byDrift } from './list';
 import { DEFAULT_SEED } from './rules';
+import { BEST_DRIFT } from './goals';
 import { formatDrift, verdictOf } from './verdict';
 
 /** The app's home address, the one every link and challenge names. */
@@ -26,5 +27,7 @@ export function challengeText(saved: readonly string[]): string {
   const best = byDrift(saved)[0];
   const drift = best === undefined ? null : exactForPattern(best).drift;
   if (drift === null || verdictOf(drift) !== 'Climbs') return `${PLAIN_CHALLENGE} ${HOME}`;
-  return `Two games that each lose chips when played alone. I mixed them and my chips climb by ${formatDrift(drift)} per 1,000 turns, exactly. Can you beat that? ${HOME}`;
+  // At the best drift there is (G6), nothing beats it, so the friend is asked to match it (Manager's note on M5).
+  const ask = Math.abs(drift - BEST_DRIFT) <= 0.01 ? 'Can you match it?' : 'Can you beat that?';
+  return `Two games that each lose chips when played alone. I mixed them and my chips climb by ${formatDrift(drift)} per 1,000 turns, exactly. ${ask} ${HOME}`;
 }

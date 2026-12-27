@@ -516,6 +516,15 @@ main button.tried-remove {
 }
 .links {
   margin-top: 1.5rem;
+  /* Two links apart, so they never read as one word at any width (Manager's note on milestone 5). */
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}
+.links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
 }
 .links a,
 .about a {
@@ -724,6 +733,18 @@ main button.tried-remove {
 }
 .data .hw-account-delete {
   margin-top: 1.5rem;
+}
+/* The platform's "Delete my account" control on My data: its summary, box and button at 44 px at least (AC-45). */
+.data .hw-account-delete summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+.data .hw-account-delete input,
+.data .hw-account-delete button {
+  box-sizing: border-box;
+  min-height: 44px;
+  min-width: 44px;
 }
 .admin-table {
   border-collapse: collapse;

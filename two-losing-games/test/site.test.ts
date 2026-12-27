@@ -109,6 +109,58 @@ describe('AC-38 the link preview on the built page (milestone 5)', () => {
   });
 });
 
+describe('AC-48 and AC-49 on the production build (milestone 6)', () => {
+  let prod = '';
+  beforeAll(() => {
+    // Built as the deploy builds it: the two public values from deploy/target.yml.
+    const target = read('deploy/target.yml');
+    const value = (k: string) => target.match(new RegExp(`^ {2}${k}: (.+)$`, 'm'))![1].trim();
+    prod = fs.mkdtempSync(path.join(os.tmpdir(), 'tlg-prod-'));
+    execFileSync('npx', ['vite', 'build', '--outDir', prod, '--emptyOutDir', '--logLevel', 'error'], {
+      env: { ...process.env, VITE_SUPABASE_URL: value('VITE_SUPABASE_URL'), VITE_SUPABASE_ANON_KEY: value('VITE_SUPABASE_ANON_KEY') },
+      stdio: 'pipe',
+    });
+  }, 120_000);
+
+  it('AC-48: the built files (source maps included) hold no price, payment word or payment script, no model key and no service-role key', () => {
+    const files = walk(prod).filter((f) => /\.(html|js|css|map|json|txt)$/.test(f));
+    expect(files.some((f) => f.endsWith('.js'))).toBe(true);
+    const jwts: string[] = [];
+    for (const f of files) {
+      const text = read(f);
+      expect(text, f).not.toMatch(/\bprice|\bpricing|\bpayments?\b|\bcheckout|stripe|paypal|paddle\.com|lemonsqueezy|buy now|[$€£]\s?\d+\.\d\d/i);
+      expect(text, f).not.toMatch(/sk-ant-[\w-]{8,}|sk-proj-[\w-]{8,}|\bsk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{35}/);
+      jwts.push(...(text.match(/eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+/g) ?? []));
+    }
+    // The one key in the page is the public anon key; no token names the service role.
+    expect(jwts.length).toBeGreaterThan(0);
+    for (const t of jwts) expect(JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString('utf8')).role).toBe('anon');
+  });
+
+  it('AC-49: no footer of the app\'s own (the deploy adds it), body is never a row flexbox, and target.yml does not turn the footer off', () => {
+    const html = read(path.join(prod, 'index.html'));
+    const sources = [read('index.html'), ...walk('src').filter((f) => /\.(ts|css|js)$/.test(f)).map(read)].join('\n');
+    expect(html).not.toMatch(/<footer|data-site-footer/);
+    expect(sources).not.toMatch(/<footer|el\('footer'|createElement\('footer'\)/);
+    const css = [html.match(/<style>([\s\S]*?)<\/style>/)![1], ...walk(prod).filter((f) => f.endsWith('.css')).map(read)].join('\n');
+    for (const [, rule] of css.matchAll(/(?:^|[}\s,])body\s*\{([^}]*)\}/g)) {
+      if (/display:\s*(inline-)?flex/.test(rule)) expect(rule).toMatch(/flex-direction:\s*column/);
+    }
+    expect(read('deploy/target.yml')).not.toMatch(/^footer:\s*false/m);
+  });
+
+  it("Manager's note on milestone 4: a build with the Supabase variables absent, not only empty, carries no sign-in chunk", () => {
+    const absent = fs.mkdtempSync(path.join(os.tmpdir(), 'tlg-absent-'));
+    const env = { ...process.env };
+    delete env.VITE_SUPABASE_URL;
+    delete env.VITE_SUPABASE_ANON_KEY;
+    execFileSync('npx', ['vite', 'build', '--outDir', absent, '--emptyOutDir', '--logLevel', 'error'], { env, stdio: 'pipe' });
+    expect(walk(absent).filter((f) => /signin-/.test(f))).toEqual([]);
+    expect(walk(prod).filter((f) => /signin-[\w-]+\.js$/.test(f))).toHaveLength(1);
+    fs.rmSync(absent, { recursive: true, force: true });
+  }, 120_000);
+});
+
 describe('AC-42 ready to deploy', () => {
   const target = read('deploy/target.yml');
   const supa = JSON.parse(read('../platform/supabase.json')) as { url: string; anonKey: string };

@@ -23,9 +23,13 @@ const session = (): Storage | null => {
 const comingBack = isSignInReturn(window.location.search);
 // The run kept when a sign-in left the page: shown again only on the way back from it, and removed once read (S2-3).
 const last = takeLast(session());
-const env = import.meta.env;
 // The same test as src/lib/supabase.ts's supabaseEnv, without importing the client library into this chunk.
-const withSignIn = typeof env.VITE_SUPABASE_URL === 'string' && env.VITE_SUPABASE_URL !== '' && typeof env.VITE_SUPABASE_ANON_KEY === 'string' && env.VITE_SUPABASE_ANON_KEY !== '';
+// Each value read as `import.meta.env.VITE_…` itself, which the build replaces by its text, or by nothing when the variable
+// is absent, so a build without them (empty or absent) folds the test away and carries no sign-in chunk (Manager's
+// note on milestone 4).
+const supabaseUrl: unknown = import.meta.env.VITE_SUPABASE_URL;
+const supabaseKey: unknown = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const withSignIn = typeof supabaseUrl === 'string' && supabaseUrl !== '' && typeof supabaseKey === 'string' && supabaseKey !== '';
 /** A session the sign-in library keeps (`sb-<project>-auth-token`): someone may be signed in, not yet known. */
 const sessionStored = (): boolean => {
   try {
