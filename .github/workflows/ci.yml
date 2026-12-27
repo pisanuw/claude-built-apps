@@ -2436,6 +2436,10 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # AC-39: the compiled World 2 levels must be exactly what the sources and the font compile to.
+      - name: Level compiler (no difference)
+        run: node scripts/compile-levels.mjs && git diff --exit-code -- src/levels/compiled
+
       # The unit tests, the UI tests in jsdom, and migration 0001's Postgres tests in PGlite.
       - name: Test with coverage
         run: npm run coverage

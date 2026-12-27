@@ -70,8 +70,9 @@ function notAllowedWhy(line: AnyLine): string {
   const n = line.index + 1;
   if (!isBadnessLine(line)) return `Line ${n} is ${-line.slack} over the edge.`;
   if (line.state === 'over') return `Line ${n} is overfull: even with its spaces shrunk all the way it crosses the edge.`;
-  if (line.state === 'too_tight') return `Line ${n} is too tight: badness ${line.badness} is over the tolerance.`;
-  return `Line ${n} is too loose: badness ${line.badness} is over the tolerance.`;
+  const b = line.badness.toLocaleString('en-US');
+  if (line.state === 'too_tight') return `Line ${n} is too tight: badness ${b} is over the tolerance.`;
+  return `Line ${n} is too loose: badness ${b} is over the tolerance.`;
 }
 
 /**
