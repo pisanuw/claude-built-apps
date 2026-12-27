@@ -18,4 +18,8 @@ A puzzle for anyone who likes one: no coding and no maths background needed. Eac
 
 Your progress (each hole's network, your best on each hole and the hole you last played) is kept in this browser, on this device, and shared by the game's tabs in it. "Reset all progress", under the scorecard, deletes it, in every open tab of the game; so does clearing this site's data in your browser.
 
-A card to share comes in a later release.
+## Challenge a friend
+
+Once you have solved a hole, "Copy link", under the scorecard, copies a line such as "Sorting Network Golf: 2 of 7 holes, at par" and a link to your card. If the browser will not copy it, the line and the link are shown, selected, for you to copy.
+
+The link holds your best network on each hole you have solved, in the part after the `#`, which the browser does not send to the server. A friend who opens it sees "Their card": your strokes and how far over par on each of those holes, with each network hidden until they choose to see it. The page checks every network in the link again, so a card shows only what its networks earn, and a link that has been changed or cut short says "This link is not a valid scorecard." Opening a card does not change the friend's own progress. A card proves the networks sort, not who found them.

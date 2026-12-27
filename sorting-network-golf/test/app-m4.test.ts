@@ -170,6 +170,20 @@ describe('"Copy link" (AC-29, AC-30)', () => {
     expect(calls.filter(([n]) => n === 'card_copied')).toEqual([]);
   });
 
+  it('a refusal from the clipboard that comes after the bests changed shows no field', async () => {
+    const p = await openPage('#/hole/1');
+    addAll(p, '12');
+    let reject: () => void = () => {};
+    Object.defineProperty(window.navigator, 'clipboard', { value: { writeText: () => new Promise<void>((_, r) => (reject = () => r(new Error('no')))) }, configurable: true });
+    copyButton(p).click();
+    await p.go('#/hole/3');
+    addAll(p, FIXTURES[4]);
+    reject();
+    await settle();
+    expect(p.$('.copy-fallback').hidden).toBe(true);
+    expect(document.activeElement).not.toBe(p.$('#share-text'));
+  });
+
   it('the card is built from a fresh read of the store: a shorter best saved by another tab, unheard, is in the link', async () => {
     const p = await openPage('#/hole/3');
     addAll(p, '12 23 34 12 23 12');
@@ -253,16 +267,19 @@ describe('their card (AC-31)', () => {
     expect(stored()).toBe(own);
     p.button('Show their network (spoils hole 3)')!.click();
     // Another tab's save heard on the card: the card stays as it is, with the network shown.
-    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: own }));
+    const other = JSON.stringify({ version: 1, epoch: 'e1', last: 5, holes: { '5': { network: '1213' }, '3': { network: '', best: '121234132423' } } });
+    localStorage.setItem(STORAGE_KEY, other);
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: other }));
     expect(p.$('.their-network p').textContent).toContain('Hole 3');
     expect(document.activeElement).toBe(p.$('.their-network p'));
+    expect(calls).toEqual([['card_opened', { holes: 2 }]]);
     p.button('Play the course')!.click();
     expect(p.text('h1')).toBe('Hole 5: 6 wires');
     expect(window.location.hash).toBe('#/hole/5');
     expect(document.activeElement).toBe(p.$('h1'));
-    expect(p.network()).toBe('1-2');
+    expect(p.network()).toBe('1-2 1-3');
     expect(p.text('.totals')).toBe('1 of 7 holes, 1 over par');
-    expect(stored()).toBe(own);
+    expect(stored()).toBe(other);
   });
 
   it('a fresh browser: nothing is stored, before or after "Play the course"', async () => {
@@ -405,6 +422,35 @@ describe('the events (AC-33; S3-2, D-48)', () => {
     await p.go('#/hole/4');
     addAll(p, '12 34 13 24 23 15 35 23 45');
     expect(calls).toEqual([['hole_par', { wires: 5 }]]);
+  });
+
+  it('a par stored by another tab, unheard, while this tab sits at bogey: reaching par here sends nothing', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24 12 23');
+    expect(calls).toEqual([['hole_solved', { wires: 4 }]]);
+    const v = JSON.parse(stored()!);
+    v.holes['3'].best = '1234132423';
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(v));
+    removeButtons(p)[4].click();
+    expect(p.text('.solved-message')).toBe('Sorted in 5 strokes. Par.');
+    expect(calls).toEqual([['hole_solved', { wires: 4 }]]);
+  });
+
+  it('what another tab had stored is forgotten after the save that read it: after a Reset, a solve sends again', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12');
+    const v = JSON.parse(stored()!);
+    v.holes['3'].best = '1234132423';
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(v));
+    addAll(p, '34');
+    expect(calls).toEqual([]);
+    p.button('Reset all progress')!.click();
+    p.button('Reset')!.click();
+    addAll(p, FIXTURES[4]);
+    expect(calls).toEqual([
+      ['hole_solved', { wires: 4 }],
+      ['hole_par', { wires: 4 }],
+    ]);
   });
 
   it('after "Reset all progress" a first solve sends again', async () => {

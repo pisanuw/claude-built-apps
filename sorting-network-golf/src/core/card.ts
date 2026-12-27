@@ -95,9 +95,8 @@ export function readCard(data: string): CardResult {
     const hole = HOLES.find((x) => x.wires === wires);
     if (!hole) return refuse('wires');
     if (byWires.has(wires)) return refuse('twice');
-    const digits = part.length - 2;
-    if (digits % 2 === 1) return refuse('form');
-    if (digits / 2 > MAX_COMPARATORS) return refuse('limit');
+    // More than 40 comparators is refused before they are read; an odd last digit fails the pair below.
+    if (part.length - 2 > 2 * MAX_COMPARATORS) return refuse('limit');
     const network: Comparator[] = [];
     for (let i = 2; i < part.length; i += 2) {
       const a = digitAt(part, i);
