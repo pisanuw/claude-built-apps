@@ -105,6 +105,8 @@ export async function readPaged(page: (from: number, to: number) => PromiseLike<
 /** The person's history through `client` (the app's signed-in supabase-js client; `account` is their id). */
 export function supabaseCloud(client: DbClient, account: string): Cloud {
   const results = () => client.from('results');
+  /** The person's rows, named by account as well as by row level security: a read sent under another session gets none. */
+  const mineOnly = () => results().select(ROW_COLUMNS).eq('user_id', account);
   const admin = async (fn: string): Promise<unknown> => {
     const { data, error } = await client.rpc(fn);
     if (error?.code === '42501') throw new NotAdmin();
@@ -139,7 +141,7 @@ export function supabaseCloud(client: DbClient, account: string): Cloud {
       if (error.code === 'P0001' && /daily_limit/.test(error.message ?? '')) return { kind: 'limit' };
       if (error.code !== '23505') return /^2[23]/.test(error.code ?? '') ? { kind: 'rejected' } : { kind: 'failed' };
       try {
-        let q = results().select(ROW_COLUMNS).eq('mode', row.mode).eq('puzzle_id', row.puzzle_id);
+        let q = mineOnly().eq('mode', row.mode).eq('puzzle_id', row.puzzle_id);
         if (row.mode === 'daily') q = q.eq('day', row.day);
         const { data } = await q.limit(1);
         return { kind: 'duplicate', row: rows(data)[0] ?? null };
@@ -148,13 +150,13 @@ export function supabaseCloud(client: DbClient, account: string): Cloud {
       }
     },
     async daily(day) {
-      const { data, error } = await results().select(ROW_COLUMNS).eq('mode', 'daily').eq('day', day).order('created_at').order('id');
+      const { data, error } = await mineOnly().eq('mode', 'daily').eq('day', day).order('created_at').order('id');
       if (error) throw new Error(error.message ?? 'read failed');
       return rows(data);
     },
-    all: () => readPaged((from, to) => results().select(ROW_COLUMNS).order('created_at').order('id').range(from, to)),
+    all: () => readPaged((from, to) => mineOnly().order('created_at').order('id').range(from, to)),
     async person() {
-      const { data, error } = await client.from('people').select('first_seen,last_seen').maybeSingle();
+      const { data, error } = await client.from('people').select('first_seen,last_seen').eq('user_id', account).maybeSingle();
       if (error) throw new Error(error.message ?? 'read failed');
       const p = data as { first_seen?: unknown; last_seen?: unknown } | null;
       return p && typeof p.first_seen === 'string' && typeof p.last_seen === 'string' ? { first_seen: p.first_seen, last_seen: p.last_seen } : null;

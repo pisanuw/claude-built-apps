@@ -203,6 +203,7 @@ describe('lib/cloud.ts through a fake query builder', () => {
     expect(await cloud.save(row())).toEqual({ kind: 'duplicate', row: theirs });
     expect(called(db.chains[1], 'select')).toEqual([[ROW_COLUMNS]]);
     expect(called(db.chains[1], 'eq')).toEqual([
+      ['user_id', A],
       ['mode', 'daily'],
       ['puzzle_id', 7],
       ['day', '2026-12-26'],
@@ -210,6 +211,7 @@ describe('lib/cloud.ts through a fake query builder', () => {
     expect(called(db.chains[1], 'limit')).toEqual([[1]]);
     await cloud.save(row({ mode: 'more', day: '2026-12-29' }));
     expect(called(db.chains[3], 'eq')).toEqual([
+      ['user_id', A],
       ['mode', 'more'],
       ['puzzle_id', 7],
     ]);
@@ -246,6 +248,7 @@ describe('lib/cloud.ts through a fake query builder', () => {
     const db = fakeDb(() => ({ data: [row(), { junk: 1 }], error: null }));
     expect(await supabaseCloud(db.client, A).daily('2026-12-26')).toEqual([row()]);
     expect(called(db.chains[0], 'eq')).toEqual([
+      ['user_id', A],
       ['mode', 'daily'],
       ['day', '2026-12-26'],
     ]);
@@ -280,6 +283,7 @@ describe('lib/cloud.ts through a fake query builder', () => {
     expect(db.chains).toHaveLength(pages);
     for (const c of db.chains) {
       expect(called(c, 'select')).toEqual([[ROW_COLUMNS]]);
+      expect(called(c, 'eq')).toEqual([['user_id', A]]);
       expect(called(c, 'order')).toEqual([['created_at'], ['id']]);
       const [[from, to]] = called(c, 'range') as [number, number][];
       expect(to - from + 1).toBe(PAGE);
@@ -309,6 +313,7 @@ describe('lib/cloud.ts through a fake query builder', () => {
     const cloud = supabaseCloud(db.client, A);
     expect(await cloud.person()).toEqual({ first_seen: 'f', last_seen: 'l' });
     expect(called(db.chains[0], 'select')).toEqual([['first_seen,last_seen']]);
+    expect(called(db.chains[0], 'eq')).toEqual([['user_id', A]]);
     expect(called(db.chains[0], 'maybeSingle')).toEqual([[]]);
     await cloud.deleteAll();
     expect(db.chains[1].table).toBe('results');

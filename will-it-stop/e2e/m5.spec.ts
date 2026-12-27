@@ -8,7 +8,10 @@ import AxeBuilder from '@axe-core/playwright';
 import type { Page, Route } from '@playwright/test';
 import { test, expect, CROWD_URL } from './fixtures';
 
-const A = { id: '11111111-1111-4111-8111-111111111111', email: 'ann@example.com' };
+const A = { id: '11111111-1111-4111-8111-111111111111', email: 'ann@example.com', token: 'e2e-token-ann' };
+const B = { id: '22222222-2222-4222-8222-222222222222', email: 'bo@example.com', token: 'e2e-token-bo' };
+/** Whose token a request carries (the Data API knows the person only by it). */
+const whose = (auth: string | undefined) => (auth === `Bearer ${A.token}` ? A.id : auth === `Bearer ${B.token}` ? B.id : null);
 
 interface Row {
   id: string;
@@ -46,7 +49,8 @@ async function fakeApi(page: Page, opts: { cap?: number; rows?: Row[] } = {}) {
     if (u.pathname.startsWith('/rest/v1/rpc/')) return json(route, 200, null);
     if (u.pathname === '/rest/v1/people') return json(route, 200, [{ first_seen: '2026-12-20T10:00:00+00:00', last_seen: '2026-12-26T10:00:00+00:00' }]);
     if (u.pathname !== '/rest/v1/results') return json(route, 404, { message: 'not here' });
-    const user = A.id;
+    const user = whose(h['authorization']);
+    if (!user) return json(route, 401, { code: 'PGRST301', message: 'JWT invalid' });
     if (r.method() === 'POST') {
       if (body.user_id !== user) return json(route, 403, { code: '42501', message: 'new row violates row-level security policy' });
       if (api.rows.some((o) => o.user_id === user && o.mode === body.mode && o.puzzle_id === body.puzzle_id && (body.mode === 'more' || o.day === body.day)))
@@ -69,14 +73,14 @@ async function fakeApi(page: Page, opts: { cap?: number; rows?: Row[] } = {}) {
 }
 
 /** A signed-in session, stored where supabase-js keeps it for this build's address (sb-<first label>-auth-token). */
-async function signedIn(page: Page) {
+async function signedIn(page: Page, who: typeof A = A) {
   await page.addInitScript((a) => {
     if (sessionStorage.getItem('wis-e2e-signed-out')) return;
     const exp = Math.floor(Date.now() / 1000) + 3600;
     localStorage.setItem(
       'sb-crowd-auth-token',
       JSON.stringify({
-        access_token: 'e2e-user-token',
+        access_token: a.token,
         token_type: 'bearer',
         expires_in: 3600,
         expires_at: exp,
@@ -84,7 +88,7 @@ async function signedIn(page: Page) {
         user: { id: a.id, email: a.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T00:00:00Z' },
       }),
     );
-  }, A);
+  }, who);
 }
 
 const rgb = (hex: string) => {
@@ -174,7 +178,7 @@ test('AC-40 end to end: signed in, a bet is saved with the account, through the 
   await expect.poll(() => api.rows.length).toBe(1);
   const insert = api.calls.find((c) => c.method === 'POST' && c.path === '/rest/v1/results')!;
   expect(insert.profile).toBe('app_will_it_stop');
-  expect(insert.auth).toBe('Bearer e2e-user-token');
+  expect(insert.auth).toBe(`Bearer ${A.token}`);
   expect(insert.body).toMatchObject({ user_id: A.id, mode: 'daily', side: 'stops', stake: 10 });
   // The page's daily read and the paged read went to the app's schema too.
   const reads = api.calls.filter((c) => c.method === 'GET' && c.path === '/rest/v1/results');
@@ -235,4 +239,31 @@ test('AC-44 and AC-45: the privacy note from the menu; #/admin signed out says s
   await page.getByRole('link', { name: 'My record' }).click();
   await expect(page.locator('.record-empty')).toHaveText('No bets yet.');
   expect(api.calls.filter((c) => c.path.startsWith('/rest/v1/rpc/admin_'))).toEqual([]);
+});
+
+test('Another tab signs A out and B in: A\'s page sends nothing with B\'s token, A\'s bet stays A\'s, and the page becomes B\'s', async ({ page }) => {
+  const api = await fakeApi(page);
+  await signedIn(page);
+  await page.goto('/');
+  await expect(page.locator('#signin')).toContainText('Sign out');
+  await expect(page.getByRole('button', { name: 'It stops', exact: true })).toBeVisible();
+  // Another tab of this browser stores B's session; this tab has not heard of it yet when A bets.
+  await page.evaluate((b) => {
+    const s = JSON.parse(localStorage.getItem('sb-crowd-auth-token')!);
+    localStorage.setItem('sb-crowd-auth-token', JSON.stringify({ ...s, access_token: b.token, user: { ...s.user, id: b.id, email: b.email } }));
+  }, B);
+  await page.getByRole('button', { name: 'It stops', exact: true }).click();
+  await page.getByRole('button', { name: 'Just run it', exact: true }).click();
+  await expect(page.locator('.result h3')).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(api.calls.filter((c) => c.method !== 'GET' && c.auth === `Bearer ${B.token}` && c.path === '/rest/v1/results')).toEqual([]);
+  expect(api.rows.filter((r) => r.user_id === B.id)).toEqual([]);
+  const queue = await page.evaluate((id) => JSON.parse(localStorage.getItem(`wis.saves.${id}`) ?? '[]'), A.id);
+  expect(queue.map((r: Row) => r.user_id ?? A.id)).toEqual([A.id]);
+  // The other tab tells this one, as supabase-js does: the page becomes B's, with nothing of A's.
+  await page.evaluate(() => new BroadcastChannel('sb-crowd-auth-token').postMessage({ event: 'SIGNED_IN', session: JSON.parse(localStorage.getItem('sb-crowd-auth-token')!) }));
+  await expect(page.locator('#signin')).toContainText(B.email);
+  await expect(page.locator('#program-heading')).toHaveText('Program 1 of 5');
+  await expect(page.locator('.result')).toHaveCount(0);
+  expect(api.rows.filter((r) => r.user_id === B.id)).toEqual([]);
 });
