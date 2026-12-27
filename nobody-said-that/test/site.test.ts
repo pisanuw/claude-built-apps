@@ -46,10 +46,10 @@ describe('AC-10 and S3-6 index.html', () => {
     expect(html).not.toMatch(/data-site-footer|<footer/);
   });
 
-  it('has the top bar with the app\'s name, the link to the case list and the switch before the page, and the page in <main id="app">', () => {
+  it('has the top bar with the app\'s name, the links, the switch and then the sign-in slot (AC-32), the question\'s region, the page in <main id="app">, and "My data" after it', () => {
     const body = html.slice(html.indexOf('<body>'), html.indexOf('</body>'));
     expect(body).toMatch(
-      /<header class="top-bar">\s*<a class="app-name" href="#\/">Nobody Said That<\/a>\s*<nav class="top-links" aria-label="Main"><a href="#\/cases">Cases<\/a> <a href="#\/make">Make your own<\/a><\/nav>\s*<hw-theme-toggle><\/hw-theme-toggle>\s*<\/header>\s*<main id="app"><\/main>/,
+      /<header class="top-bar">\s*<a class="app-name" href="#\/">Nobody Said That<\/a>\s*<nav class="top-links" aria-label="Main"><a href="#\/cases">Cases<\/a> <a href="#\/make">Make your own<\/a><\/nav>\s*<hw-theme-toggle><\/hw-theme-toggle>\s*<div id="signin" class="signin-slot" role="region" aria-label="Account"><\/div>\s*<\/header>\s*<div id="account-note" class="account-note" aria-live="polite"><\/div>\s*<main id="app"><\/main>\s*<nav class="app-foot" aria-label="More"><a href="#\/data">My data<\/a><\/nav>/,
     );
   });
 });

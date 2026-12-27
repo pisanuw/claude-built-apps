@@ -3,8 +3,11 @@
  * fewest tries, as `record_solve` keeps them on the server (section 5, D-14). Pure functions: reading and writing the
  * browser's storage is `src/ui/progress-store.ts`.
  *
- * The key `nobody-said-that.progress` holds `{"solves": {"01": {"lines": 1, "tries": 3}}}`. Milestone 5 adds the
- * owner's user id beside `solves` (AC-32); a record is kept only when it could be sent to `record_solve` as it is.
+ * The key `nobody-said-that.progress` holds `{"solves": {"01": {"lines": 1, "tries": 3}}}`: the cases solved in this
+ * browser while nobody was signed in. From milestone 5 it may also hold `"pending": {"user": <id>, "solves": {...}}`,
+ * records that a signed-in person's merge has claimed and not yet saved (AC-32), and `"declined": {<id>: [case ids]}`,
+ * the guest records a person said No to adding (S3-2). A record is kept only when it could be sent to `record_solve` as
+ * it is.
  */
 import type { Case } from './cases';
 
@@ -33,20 +36,84 @@ export function validSolve(id: string, value: unknown): value is Solve {
  * does not exist, is left out, so a damaged key never stops the game.
  */
 export function parseProgress(raw: string | null, ids: ReadonlySet<string>): Progress {
-  if (raw === null) return {};
+  return parseKey(raw, ids).solves;
+}
+
+/** A person's records that a merge has claimed and not yet saved (AC-32): sent only while that person is signed in. */
+export interface Pending {
+  user: string;
+  solves: Progress;
+}
+
+/** Everything the key holds. */
+export interface StoredKey {
+  /** Solved while nobody was signed in: this browser's own progress. */
+  solves: Progress;
+  pending: Pending | null;
+  /** For each person who said No to adding the guest records, the ids they were asked about (S3-2). */
+  declined: Readonly<Record<string, readonly string[]>>;
+}
+
+export const EMPTY_KEY: StoredKey = { solves: {}, pending: null, declined: {} };
+
+/** A Supabase user id. */
+export const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function solvesOf(value: unknown, ids: ReadonlySet<string>): Progress | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const out: Record<string, Solve> = {};
+  for (const [id, v] of Object.entries(value)) {
+    if (ids.has(id) && validSolve(id, v)) out[id] = { lines: v.lines, tries: v.tries };
+  }
+  return out;
+}
+
+/** Reads the whole key; a part that is damaged is left out, and so is each invalid record (AC-32). */
+export function parseKey(raw: string | null, ids: ReadonlySet<string>): StoredKey {
+  if (raw === null) return EMPTY_KEY;
   let data: unknown;
   try {
     data = JSON.parse(raw);
   } catch {
-    return {};
+    return EMPTY_KEY;
   }
-  const solves = typeof data === 'object' && data !== null ? (data as Record<string, unknown>).solves : undefined;
-  if (typeof solves !== 'object' || solves === null || Array.isArray(solves)) return {};
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return EMPTY_KEY;
+  const d = data as Record<string, unknown>;
+  const solves = solvesOf(d.solves, ids) ?? {};
+  let pending: Pending | null = null;
+  const p = d.pending as Record<string, unknown> | null | undefined;
+  if (typeof p === 'object' && p !== null && typeof p.user === 'string' && USER_ID.test(p.user)) {
+    const mine = solvesOf(p.solves, ids);
+    if (mine && Object.keys(mine).length > 0) pending = { user: p.user, solves: mine };
+  }
+  const declined: Record<string, string[]> = {};
+  if (typeof d.declined === 'object' && d.declined !== null && !Array.isArray(d.declined)) {
+    for (const [user, list] of Object.entries(d.declined)) {
+      if (USER_ID.test(user) && Array.isArray(list)) declined[user] = list.filter((id): id is string => typeof id === 'string' && ids.has(id)).sort();
+    }
+  }
+  return { solves, pending, declined };
+}
+
+const sortedSolves = (progress: Progress) => {
   const out: Record<string, Solve> = {};
-  for (const [id, value] of Object.entries(solves)) {
-    if (ids.has(id) && validSolve(id, value)) out[id] = { lines: value.lines, tries: value.tries };
-  }
+  for (const id of Object.keys(progress).sort()) out[id] = { lines: progress[id].lines, tries: progress[id].tries };
   return out;
+};
+
+/**
+ * The stored text for the key, or null when there is nothing left to keep (the key is then removed: "The key is
+ * cleared once every other record is saved", AC-32). A No is kept only while there are guest records it is about.
+ */
+export function serialiseKey(key: StoredKey): string | null {
+  const hasSolves = Object.keys(key.solves).length > 0;
+  const pending = key.pending && Object.keys(key.pending.solves).length > 0 ? key.pending : null;
+  if (!hasSolves && !pending) return null;
+  const out: Record<string, unknown> = { solves: sortedSolves(key.solves) };
+  if (pending) out.pending = { user: pending.user, solves: sortedSolves(pending.solves) };
+  const declined = Object.entries(key.declined).filter(([, list]) => list.length > 0);
+  if (hasSolves && declined.length > 0) out.declined = Object.fromEntries(declined.map(([user, list]) => [user, [...list].sort()]));
+  return JSON.stringify(out);
 }
 
 /** The stored text for some progress, records in id order. */

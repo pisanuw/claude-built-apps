@@ -6,7 +6,7 @@
  */
 import { CASES, nextCase } from '../core/cases';
 import { judge } from '../core/judge';
-import { CASE_TEXT, caseLabel, FRIEND_TEXT, MEMORY_TEXT, NOT_FOUND, RECEIPT_TEXT, resultLine, SHARE_TEXT, shareText, triesKept, triesLine, WORD_TEXT } from '../core/messages';
+import { ACCOUNT_TEXT, CASE_TEXT, caseLabel, FRIEND_TEXT, MEMORY_TEXT, NOT_FOUND, RECEIPT_TEXT, resultLine, SHARE_TEXT, shareText, triesKept, triesLine, WORD_TEXT } from '../core/messages';
 import { capitalise, generate, numbered, trace, wordsOf, type Candidate, type Step, type Trace } from '../core/model';
 import type { Solve } from '../core/progress';
 import { el } from './dom';
@@ -20,6 +20,8 @@ export const MEMORIES = [1, 2, 3, 4, 5] as const;
 export interface CaseView {
   /** The page's heading, which takes the focus when a route opens. */
   heading: HTMLElement;
+  /** Another person signed in or out: a save of the last person's solve is no longer shown or offered (AC-34). */
+  personChanged(): void;
 }
 
 /**
@@ -35,10 +37,15 @@ export interface Puzzle {
 }
 
 export interface CaseOptions {
-  /** Called on each "Retrain" that solves the case, with the lines crossed out and the tries kept (AC-22). */
-  onSolved?: (solve: Solve) => void;
+  /**
+   * Called on each "Retrain" that solves the case, with the lines crossed out and the tries kept (AC-22). A promise
+   * answers whether the account kept it: false shows "Not saved to your account." and "Try again" (AC-33).
+   */
+  onSolved?: (solve: Solve) => Promise<boolean> | void;
   /** A line above the case, such as "You have solved all 24." on the home page (AC-22). */
   note?: string;
+  /** A button after the note: "Try again" after "Could not load your progress." (AC-33). */
+  noteAction?: { label: string; run: () => void };
 }
 
 let views = 0;
@@ -84,7 +91,7 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
   const retrain = el('button', { type: 'button', class: 'primary', 'aria-disabled': 'true' }, CASE_TEXT.retrain);
   const startOver = el('button', { type: 'button', class: 'secondary' }, CASE_TEXT.startOver);
   const triesText = el('p', { class: 'tries', 'data-testid': 'tries' }, triesLine(0));
-  const resultText = el('p', { class: 'result-line', 'data-testid': 'result-line' });
+  const resultText = el('p', { class: 'result-line', 'data-testid': 'result-line', tabindex: '-1' });
   /** The solve the result shows, for "Send to a friend": the lines crossed out and the tries at that moment. */
   let solvedWith = { lines: 0, tries: 0 };
   // Declared before the result, which it reads when the share answers.
@@ -96,10 +103,42 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
         el('a', { class: 'button-link', href: '#/make' }, FRIEND_TEXT.makeYourOwn),
         el('a', { class: 'button-link secondary-link', href: `#/case/${CASES[0].id}` }, NOT_FOUND.playCaseOne),
       ];
+  // A signed-in save that failed (AC-33): said under the result line, with "Try again". The region is on the page
+  // from the first draw, so the failure is read when it is written.
+  const saveStatus = el('div', { class: 'save-status', role: 'status', 'data-testid': 'save-status' });
+  const retrySave = el('button', { type: 'button', class: 'secondary small' }, ACCOUNT_TEXT.tryAgain);
+  let saveTry = 0;
+  let unsaved: Solve | null = null;
+  /** Saves a solve; `again` is "Try again", which keeps the message (and the focus on the button) until it answers. */
+  const save = (solve: Solve, again = false) => {
+    const attempt = ++saveTry;
+    if (!again) saveStatus.replaceChildren();
+    const answer = options.onSolved?.(solve);
+    if (!answer) return;
+    void answer.then((ok) => {
+      if (attempt !== saveTry) return;
+      retrySave.disabled = false;
+      if (ok) {
+        unsaved = null;
+        const hadFocus = saveStatus.contains(main.ownerDocument.activeElement);
+        saveStatus.replaceChildren();
+        if (hadFocus) resultText.focus();
+        return;
+      }
+      unsaved = solve;
+      if (!retrySave.isConnected) saveStatus.replaceChildren(el('p', {}, ACCOUNT_TEXT.notSaved, ' ', retrySave));
+    });
+  };
+  retrySave.addEventListener('click', () => {
+    if (!unsaved) return;
+    retrySave.disabled = true;
+    save(unsaved, true);
+  });
   const resultHead = el(
     'div',
     { class: 'result-head' },
     resultText,
+    saveStatus,
     book ? el('p', { class: 'why' }, el('span', { class: 'why-label' }, CASE_TEXT.whyLabel), ' ', el('span', { 'data-testid': 'why' }, book.why)) : null,
     el('p', { class: 'result-actions' }, ...resultLinks),
     share?.status,
@@ -226,7 +265,7 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
       solvedWith = { lines: crossed.size, tries };
       resultText.textContent = resultLine(crossed.size, c.best, tries);
       share?.reset();
-      options.onSolved?.({ lines: crossed.size, tries: triesKept(tries) });
+      save({ lines: crossed.size, tries: triesKept(tries) });
       bringIntoView(resultHead, win);
     }
     drawRetrain();
@@ -251,7 +290,16 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
   // right; below them, "Retrain" and "Start over" at the right and, once solved, the result beside them at the left.
   // The result's head therefore starts where "Retrain" is, however long the notebook (AC-50), and is in view at 1280
   // by 800 for the short cases whatever the fonts (AC-46).
-  const note = options.note ? el('p', { class: 'case-note', 'data-testid': 'case-note' }, options.note) : null;
+  let note: HTMLElement | null = null;
+  if (options.note) {
+    note = el('p', { class: 'case-note', 'data-testid': 'case-note' }, options.note);
+    if (options.noteAction) {
+      const action = options.noteAction;
+      const b = el('button', { type: 'button', class: 'secondary small' }, action.label);
+      b.addEventListener('click', () => action.run());
+      note.append(' ', b);
+    }
+  }
   main.replaceChildren(
     el(
       'div',
@@ -273,7 +321,14 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
       result,
     ),
   );
-  return { heading };
+  return {
+    heading,
+    personChanged() {
+      saveTry++;
+      unsaved = null;
+      saveStatus.replaceChildren();
+    },
+  };
 }
 
 /**

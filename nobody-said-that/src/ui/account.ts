@@ -1,0 +1,445 @@
+/**
+ * Who is signed in, and where their progress lives (AC-32 to AC-34; S3-1, S3-2, S3-4).
+ *
+ * - Signed out, the progress is this browser's guest records (`nobody-said-that.progress`, `solves`).
+ * - Signed in, it is the account's `solves` rows, read once per sign-in and kept in the page's memory; a case solved
+ *   signed in goes to `record_solve`, never to the key.
+ * - At a sign-in, or a load with a session, the page calls `touch_person()` once for that person, and runs the merge
+ *   once per person in the page load: records this person's earlier merge claimed (`pending`) are sent; guest records
+ *   join the account only after the person's yes (S3-2), when they are claimed (moved to `pending` under the person's
+ *   id) and sent. Each saved or invalid record leaves the key; any other failure leaves it for the next load.
+ * - A change of person (another sign-in, or a "Sign out" press) ends everything of the last person: the page's
+ *   memory, a merge in flight (its later answers are ignored), the question, and their unsaved records, which are
+ *   deleted instead of handed on. The notebook draft follows S3-4's rule.
+ *
+ * The sign-in library sends `SIGNED_IN` again each time the tab becomes visible (knowledge/README.md, 2026-11-20), and
+ * twice at a load: only a person different from the last one counts as a sign-in.
+ */
+import { CASES } from '../core/cases';
+import { mergeProgress, withSolve, type Progress, type Solve, type StoredKey } from '../core/progress';
+import type { AccountApi, AdminAnswer, PersonRow, SolveRow } from '../lib/account-api';
+import { DRAFT_KEY } from './make-view';
+import { browserStore, type LocalKey, type ProgressStore } from './progress-store';
+
+export interface Person {
+  id: string;
+  email: string | null;
+}
+
+/** What the sign-in module hands the page once it has loaded (src/signin.ts). */
+export interface AuthLink {
+  /** Calls back with the person now and on every change of the sign-in; returns a function that stops it. */
+  subscribe(callback: (person: Person | null) => void): () => void;
+  /** The account's data, or null in a build without Supabase env (nobody can sign in there). */
+  api: AccountApi | null;
+  /** The template's "Delete my account" control, for `#/data` (AC-36); `onDeleted` runs once the account is deleted. */
+  deleteControl(onDeleted: (message: string) => void): HTMLElement;
+}
+
+export type AccountState = 'loading' | 'ready' | 'error';
+
+/** The question of S3-2, while it waits for an answer. */
+export interface Question {
+  user: string;
+  count: number;
+}
+
+/** sessionStorage: who signed in on this tab since the last "Sign out" press (S3-4). */
+export const TAB_PERSON_KEY = 'nobody-said-that.signed-in-here';
+/** sessionStorage: the route to come back to from Google, which returns to the origin and path only (AC-35). */
+export const RETURN_KEY = 'nobody-said-that.return-to';
+
+const IDS: ReadonlySet<string> = new Set(CASES.map((c) => c.id));
+
+function session(win: Window): Storage | null {
+  try {
+    return win.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+function sessionGet(win: Window, key: string): string | null {
+  try {
+    return session(win)?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+function sessionSet(win: Window, key: string, value: string | null): void {
+  try {
+    if (value === null) session(win)?.removeItem(key);
+    else session(win)?.setItem(key, value);
+  } catch {
+    /* a blocked store keeps nothing */
+  }
+}
+
+/**
+ * True when the page may load signed in: supabase-js keeps the session in localStorage under `sb-<ref>-auth-token`, and
+ * a return from Google carries `?code=`. The page then waits for the sign-in library before drawing what depends on
+ * the person, instead of drawing a guest's page first (AC-33).
+ */
+export function sessionHint(win: Window, url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    if (new URL(win.location.href).searchParams.has('code')) return true;
+    const ref = new URL(url).hostname.split('.')[0];
+    return win.localStorage.getItem(`sb-${ref}-auth-token`) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Before leaving for Google: keeps the route on screen for the way back, in this tab only (AC-35). */
+export function keepRoute(win: Window): void {
+  const hash = win.location.hash;
+  if (/^#\/./.test(hash) && hash.length <= 9000) sessionSet(win, RETURN_KEY, hash);
+}
+
+/**
+ * At load: the route kept before leaving for Google is removed, and shown again when the page came back to the bare
+ * address (AC-34: "removed once it has been used"). A page opened with a route of its own keeps it.
+ */
+export function takeRoute(win: Window): void {
+  const kept = sessionGet(win, RETURN_KEY);
+  if (kept === null) return;
+  sessionSet(win, RETURN_KEY, null);
+  if (!/^#\/./.test(kept) || kept.length > 9000) return;
+  if (win.location.hash === '' || win.location.hash === '#' || win.location.hash === '#/') {
+    win.history.replaceState(win.history.state, '', `${win.location.pathname}${win.location.search}${kept}`);
+  }
+}
+
+/** The export of `#/data` (AC-36, P-4): the person's `people` row and `solves` rows. */
+export function exportText(person: PersonRow | null, solves: readonly SolveRow[]): string {
+  return `${JSON.stringify({ people: person, solves }, null, 2)}\n`;
+}
+
+export class Account {
+  private readonly guest: ProgressStore;
+  private link: AuthLink | null = null;
+  private known: boolean;
+  private person: Person | null = null;
+  /** Grows at each change of person: an answer that comes back after one is ignored. */
+  private gen = 0;
+  private records: Progress = {};
+  private status: AccountState = 'ready';
+  private readonly merged = new Set<string>();
+  private question: Question | null = null;
+  private readonly sending = new Set<number>();
+  private draftCleared = false;
+  private readonly progressListeners = new Set<() => void>();
+  private readonly personListeners = new Set<(draftCleared: boolean) => void>();
+  private readonly questionListeners = new Set<() => void>();
+  private readonly waiting: (() => void)[] = [];
+
+  /**
+   * @param known false when the page may load signed in (`sessionHint`): until the sign-in library answers, what
+   * depends on the person shows "Loading your cases...".
+   */
+  constructor(
+    private readonly win: Window,
+    private readonly key: LocalKey,
+    options: { known: boolean } = { known: true },
+  ) {
+    this.guest = browserStore(win, key);
+    this.known = options.known;
+    key.subscribe(() => {
+      if (this.known && !this.person) this.notifyProgress();
+    });
+  }
+
+  /** Connects the sign-in library (once it has loaded). */
+  attach(link: AuthLink): () => void {
+    this.link = link;
+    return link.subscribe((person) => this.setPerson(person));
+  }
+
+  /** Signed in (true), signed out (false), or not known yet (null). */
+  signedIn(): boolean | null {
+    return this.known ? this.person !== null : null;
+  }
+
+  currentPerson(): Person | null {
+    return this.person;
+  }
+
+  /** A number that changes at each change of person, for views that must drop an answer from before it. */
+  generation(): number {
+    return this.gen;
+  }
+
+  state(): AccountState {
+    if (!this.known) return 'loading';
+    return this.person ? this.status : 'ready';
+  }
+
+  /** The progress the page shows: the account's when signed in, this browser's guest records when not. */
+  read(): Progress {
+    if (!this.known) return {};
+    return this.person ? this.records : this.guest.read();
+  }
+
+  /** The guest records of this browser (`#/data`, signed out): records claimed by a person are never counted (S3-1). */
+  deviceProgress(): Progress {
+    return this.guest.read();
+  }
+
+  /**
+   * Keeps a solve: in the account when signed in (true once `record_solve` kept it), in this browser when not. Before
+   * the sign-in library has answered, it waits for it.
+   */
+  async record(id: string, solve: Solve): Promise<boolean> {
+    if (!this.known) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    const person = this.person;
+    if (!person || !this.link?.api) {
+      this.guest.record(id, solve);
+      this.notifyProgress();
+      return true;
+    }
+    const gen = this.gen;
+    const answer = await this.link.api.record(id, solve);
+    if (gen !== this.gen) return false;
+    if (!answer.ok) return false;
+    this.apply(answer.row);
+    return true;
+  }
+
+  /** Reads the account's records again after "Could not load your progress." (AC-33). */
+  retry(): void {
+    if (this.person && this.status === 'error') this.load();
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.progressListeners.add(listener);
+    return () => this.progressListeners.delete(listener);
+  }
+
+  /** Calls `listener` at each change of person, with whether the notebook draft was cleared (AC-34). */
+  onPerson(listener: (draftCleared: boolean) => void): () => void {
+    this.personListeners.add(listener);
+    return () => this.personListeners.delete(listener);
+  }
+
+  /** The question waiting for an answer (S3-2), if any. */
+  pendingQuestion(): Question | null {
+    return this.question;
+  }
+
+  onQuestion(listener: () => void): () => void {
+    this.questionListeners.add(listener);
+    return () => this.questionListeners.delete(listener);
+  }
+
+  /** "Yes": the guest records are claimed by the person and sent. "No": they stay this browser's, and are not asked about again. */
+  answer(yes: boolean): void {
+    const q = this.question;
+    if (!q || q.user !== this.person?.id) return;
+    this.question = null;
+    this.notifyQuestion();
+    if (yes) {
+      this.key.update((k) => ({ solves: {}, pending: { user: q.user, solves: mergeProgress(k.pending?.user === q.user ? k.pending.solves : {}, k.solves) }, declined: {} }));
+      void this.send(q.user, this.gen);
+    } else {
+      this.key.update((k) => ({ ...k, declined: { ...k.declined, [q.user]: Object.keys(k.solves).sort() } }));
+    }
+  }
+
+  /**
+   * "Sign out" was pressed (a capture-phase listener runs this before the library signs out): what is still unsaved
+   * of this person is deleted, not handed on, and so is the notebook draft and the tab's last person (AC-32, AC-34).
+   */
+  signOutPressed(): void {
+    this.gen++;
+    this.question = null;
+    this.notifyQuestion();
+    this.key.update((k) => (k.pending ? { ...k, pending: null } : k));
+    sessionSet(this.win, DRAFT_KEY, null);
+    sessionSet(this.win, TAB_PERSON_KEY, null);
+    this.draftCleared = true;
+  }
+
+  /** "Delete my progress" (AC-36): the account's rows, and the records of this person still waiting in the key (S3-1). */
+  async deleteProgress(): Promise<void> {
+    const person = this.person;
+    const api = this.link?.api;
+    if (!person || !api) throw new Error('not signed in');
+    const gen = this.gen;
+    await api.deleteSolves(person.id);
+    this.key.update((k) => (k.pending ? { ...k, pending: null } : k));
+    if (gen !== this.gen) return;
+    this.records = {};
+    this.status = 'ready';
+    this.notifyProgress();
+  }
+
+  /** After "Delete my account": this person's records still waiting in the key go too (S3-1). */
+  accountDeleted(user: string): void {
+    this.key.update((k) => (k.pending?.user === user ? { ...k, pending: null } : k));
+  }
+
+  /** "Clear progress on this device" (AC-36): the whole key (S3-1). */
+  clearDevice(): void {
+    this.key.clear();
+    this.notifyProgress();
+  }
+
+  /** The file of "Download my progress": read fresh from the account. */
+  async exportFile(): Promise<string> {
+    const api = this.link?.api;
+    if (!this.person || !api) throw new Error('not signed in');
+    const [person, solves] = await Promise.all([api.person(), api.solves()]);
+    return exportText(person, solves);
+  }
+
+  /** `admin_users()` for the person signed in. */
+  async adminUsers(): Promise<AdminAnswer> {
+    const api = this.link?.api;
+    if (!this.person || !api) return { ok: false };
+    return api.adminUsers();
+  }
+
+  /** The template's "Delete my account", once the sign-in library has loaded. */
+  deleteControl(onDeleted: (message: string) => void): HTMLElement | null {
+    return this.link?.deleteControl(onDeleted) ?? null;
+  }
+
+  // ---- A change of person ----
+
+  private setPerson(next: Person | null): void {
+    const id = next?.id ?? null;
+    if (this.known && id === (this.person?.id ?? null)) return;
+    this.known = true;
+    this.gen++;
+    this.person = next ? { id: next.id, email: next.email } : null;
+    this.records = {};
+    this.question = null;
+    let draftCleared = this.draftCleared;
+    this.draftCleared = false;
+    if (next) {
+      // S3-4: a person other than the one signed in on this tab since the last "Sign out" press clears the notebook.
+      const last = sessionGet(this.win, TAB_PERSON_KEY);
+      if (last !== null && last !== next.id) {
+        sessionSet(this.win, DRAFT_KEY, null);
+        draftCleared = true;
+      }
+      sessionSet(this.win, TAB_PERSON_KEY, next.id);
+      // Another person's unsaved records are deleted, never handed on (AC-32).
+      this.key.update((k) => (k.pending && k.pending.user !== next.id ? { ...k, pending: null } : k));
+      void this.link?.api?.touch().catch(() => undefined);
+      this.load();
+      if (!this.merged.has(next.id)) {
+        this.merged.add(next.id);
+        this.merge(next.id);
+      }
+    } else {
+      this.status = 'ready';
+    }
+    for (const resolve of this.waiting.splice(0)) resolve();
+    this.notifyQuestion();
+    for (const listener of [...this.personListeners]) listener(draftCleared);
+    this.notifyProgress();
+  }
+
+  private load(): void {
+    const api = this.link?.api;
+    if (!api) return;
+    const gen = this.gen;
+    this.status = 'loading';
+    this.notifyProgress();
+    api.solves().then(
+      (rows) => {
+        if (gen !== this.gen) return;
+        let loaded: Progress = {};
+        for (const row of rows) if (IDS.has(row.case_id)) loaded = withSolve(loaded, row.case_id, row);
+        this.records = mergeProgress(loaded, this.records);
+        this.status = 'ready';
+        this.notifyProgress();
+      },
+      () => {
+        if (gen !== this.gen) return;
+        this.status = 'error';
+        this.notifyProgress();
+      },
+    );
+  }
+
+  private merge(user: string): void {
+    // Rewritten at once, so a record the page finds invalid is dropped from the key (AC-32).
+    const k = this.key.update((key) => ({ ...key }));
+    const asked = k.declined[user] ?? [];
+    const guestIds = Object.keys(k.solves);
+    if (guestIds.some((id) => !asked.includes(id))) this.question = { user, count: guestIds.length };
+    void this.send(user, this.gen);
+  }
+
+  /** Sends this person's claimed records one at a time, while they stay signed in. */
+  private async send(user: string, gen: number): Promise<void> {
+    if (this.sending.has(gen)) return;
+    this.sending.add(gen);
+    const tried = new Set<string>();
+    try {
+      for (;;) {
+        if (gen !== this.gen) return;
+        const pending = this.key.read().pending;
+        if (!pending || pending.user !== user) return;
+        const id = Object.keys(pending.solves)
+          .sort()
+          .find((i) => !tried.has(i));
+        if (id === undefined) return;
+        tried.add(id);
+        const api = this.link?.api;
+        if (!api) return;
+        const answer = await api.record(id, pending.solves[id]);
+        // The person changed meanwhile: their records were deleted then, and this answer is not the new person's.
+        if (gen !== this.gen) return;
+        if (answer.ok || answer.invalid) this.key.update((key) => withoutPending(key, user, id));
+        if (answer.ok) this.apply(answer.row);
+      }
+    } finally {
+      this.sending.delete(gen);
+    }
+  }
+
+  private apply(row: SolveRow): void {
+    if (!IDS.has(row.case_id)) return;
+    this.records = withSolve(this.records, row.case_id, row);
+    this.notifyProgress();
+  }
+
+  private notifyProgress(): void {
+    for (const listener of [...this.progressListeners]) listener();
+  }
+
+  private notifyQuestion(): void {
+    for (const listener of [...this.questionListeners]) listener();
+  }
+}
+
+function withoutPending(key: StoredKey, user: string, id: string): StoredKey {
+  if (!key.pending || key.pending.user !== user || !(id in key.pending.solves)) return key;
+  const solves = { ...key.pending.solves };
+  delete solves[id];
+  return { ...key, pending: Object.keys(solves).length ? { user, solves } : null };
+}
+
+/** A signed-out account for pages and tests without the sign-in library. */
+export function guestAccount(win: Window, key: LocalKey): Account {
+  return new Account(win, key, { known: true });
+}
+
+
+/**
+ * The two presses the template's panel gives no callback for (SPEC, "A note for Builder"): "Sign out" and "Sign in
+ * with Google". A capture-phase listener on the sign-in element runs before the button's own handler.
+ */
+export function watchPresses(slot: HTMLElement, account: Pick<Account, 'signedIn' | 'signOutPressed'>, win: Window): () => void {
+  const onClick = (e: Event) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+    if (target.closest('.hw-signin-signout') && account.signedIn()) account.signOutPressed();
+    else if (target.closest('.hw-signin-google')) keepRoute(win);
+  };
+  slot.addEventListener('click', onClick, true);
+  return () => slot.removeEventListener('click', onClick, true);
+}

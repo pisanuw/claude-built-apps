@@ -1,19 +1,43 @@
 import { defineConfig } from '@playwright/test';
 
-// The walkthrough runs against `vite preview` built without Supabase env, so nothing reaches the network. The port
-// is the app's own (E2E_PORT overrides it), so several sessions on one machine do not share a server.
-const port = Number(process.env.E2E_PORT ?? 4391);
+// Two builds, each served by `vite preview` on a port of its own (E2E_PORT, 4391 by default, and the next one), and
+// never a server another run left behind: two runs on one port would test each other's build. Several sessions on one
+// machine therefore do not share a server (knowledge/README.md, 2026-12-24).
+// - "preview" (milestones 1 to 5 signed out): built without Supabase env, so the sign-in buttons are drawn over a
+//   client that signs nobody in (src/lib/preview.ts) and nothing reaches the network.
+// - "stand-in" (milestone 5's signed-in steps, e2e/m5-account.spec.ts): built with the production values of
+//   deploy/target.yml, so the real sign-in library runs; every request to auth.hintwise.org is answered in the test
+//   process (e2e/stand-in.ts), the Data API by test/pglite-rest.ts, a real Postgres holding migration 0001. Chromium
+//   resolves the live hosts to a closed port, so a request the stand-in misses fails here instead of reaching them.
+const PORT = Number(process.env.E2E_PORT ?? 4391);
+const LIVE_PORT = PORT + 1;
+const ANON_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE';
+const CLOSED = ['auth.hintwise.org', 'nobody-said-that.hintwise.org', 'challenges.cloudflare.com'].map((h) => `MAP ${h} 127.0.0.1:9`).join(', ');
+const STAND_IN = /m5-account\.spec\.ts$/;
 
 export default defineConfig({
   testDir: 'e2e',
   timeout: 30_000,
-  use: { baseURL: `http://localhost:${port}` },
-  webServer: {
-    command: `npm run build && npm run preview -- --port ${port} --strictPort`,
-    url: `http://localhost:${port}`,
-    reuseExistingServer: false,
-    timeout: 120_000,
-    // Built without Supabase env, whatever the shell or a local .env holds.
-    env: { VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '' },
-  },
+  projects: [
+    { name: 'preview', testIgnore: STAND_IN, use: { baseURL: `http://localhost:${PORT}` } },
+    { name: 'stand-in', testMatch: STAND_IN, use: { baseURL: `http://localhost:${LIVE_PORT}`, launchOptions: { args: [`--host-resolver-rules=${CLOSED}`] } } },
+  ],
+  webServer: [
+    {
+      command: `npm run build && npm run preview -- --port ${PORT} --strictPort`,
+      url: `http://localhost:${PORT}`,
+      reuseExistingServer: false,
+      timeout: 120_000,
+      // Built without Supabase env, whatever the shell or a local .env holds.
+      env: { VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '' },
+    },
+    {
+      command: `npx vite build --outDir dist-stand-in --emptyOutDir && npx vite preview --outDir dist-stand-in --port ${LIVE_PORT} --strictPort`,
+      url: `http://localhost:${LIVE_PORT}`,
+      reuseExistingServer: false,
+      timeout: 120_000,
+      env: { VITE_SUPABASE_URL: 'https://auth.hintwise.org', VITE_SUPABASE_ANON_KEY: ANON_KEY },
+    },
+  ],
 });

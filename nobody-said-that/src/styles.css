@@ -127,6 +127,38 @@ hw-theme-toggle:not([hidden]) {
   height: var(--hw-theme-toggle-size, 44px);
 }
 
+/*
+ * The sign-in panel (src/lib/auth.ts) after the switch, at the right of the bar (AC-32). The template's own rule gives
+ * it `margin-left: auto`, which beside the links' `margin-right: auto` would split the free space and leave the switch
+ * in the middle; here the links alone push the switch and the panel to the right.
+ */
+.top-bar .hw-signin {
+  margin-left: 0;
+}
+.signin-slot:empty {
+  display: none;
+}
+
+/* S3-2's question between the bar and the page; empty, it takes no room. */
+.account-note {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+.account-note .question {
+  margin: 0.5rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.account-note .question p {
+  margin: 0 0 0.5rem;
+}
+.account-note .question p:last-child {
+  margin-bottom: 0;
+}
+
 /* The page keeps its height while the script draws, so the deploy's footer does not jump. */
 main {
   display: block;
@@ -659,5 +691,73 @@ select {
   }
   .case > .result {
     grid-area: result;
+  }
+}
+
+/* Signed in (AC-33): the home page's case height is kept while the records load; a save that failed. */
+.case-loading {
+  min-height: 60vh;
+}
+.account-state {
+  font-weight: 600;
+}
+.save-status p {
+  margin: 0 0 0.5rem;
+  color: var(--lie);
+  font-weight: 600;
+}
+
+/* My data (AC-36) and Admin (AC-37). */
+.confirm {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+}
+.confirm p {
+  margin: 0 0 0.5rem;
+}
+.kept {
+  margin-top: 2rem;
+}
+.hw-account-delete {
+  margin: 0 0 1rem;
+}
+.table-wrap {
+  overflow-x: auto;
+}
+.people {
+  border-collapse: collapse;
+  width: 100%;
+}
+.people caption {
+  text-align: left;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+.people th,
+.people td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+}
+.people td.number {
+  text-align: right;
+}
+
+/* The link to My data, in the app's footer area, above the deploy's footer (SPEC section 4). */
+.app-foot {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+.app-foot a {
+  color: var(--text);
+  font-weight: 600;
+}
+@media (min-width: 960px) {
+  .account-note,
+  .app-foot {
+    max-width: 64rem;
   }
 }

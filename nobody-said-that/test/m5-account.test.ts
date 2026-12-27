@@ -1,0 +1,407 @@
+// @vitest-environment jsdom
+/**
+ * The account controller (src/ui/account.ts) with a fake sign-in and a fake account API that, like the live service,
+ * writes as the person signed in when a request is made: AC-32 (touch_person once per sign-in, the merge, invalid and
+ * failed records, the key cleared, at most once per person), S3-2 (the question, Yes and No), AC-33 (loading, error,
+ * Try again, a failed save), AC-34 (a change of person in the middle of a merge, "Sign out", the notebook rule of S3-4,
+ * the route kept for Google), S3-1 (claimed records never shown signed out, and removed by every delete).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PROGRESS_KEY, type Solve } from '../src/core/progress';
+import type { Person } from '../src/ui/account';
+import { Account, keepRoute, RETURN_KEY, sessionHint, TAB_PERSON_KEY, takeRoute, watchPresses } from '../src/ui/account';
+import { DRAFT_KEY } from '../src/ui/make-view';
+import { localKey } from '../src/ui/progress-store';
+import { A, B, FakeLink, flush } from './fake-link';
+
+
+const stored = () => JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? 'null');
+const guest = (solves: Record<string, Solve>) => localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves }));
+
+let link: FakeLink;
+let account: Account;
+function start(person: Person | null, known = false) {
+  link = new FakeLink();
+  link.person = person;
+  account = new Account(window, localKey(window), { known });
+  account.attach(link);
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  history.replaceState(null, '', '/');
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe('AC-32 touch_person: once for each sign-in', () => {
+  it('once for a page load with a session; none for SIGNED_IN sent again; one for a sign-in on the open page', async () => {
+    start(A);
+    expect(account.signedIn()).toBeNull();
+    await flush();
+    expect(account.signedIn()).toBe(true);
+    expect(link.touches).toEqual([A.id]);
+    // The library sends SIGNED_IN again when the tab becomes visible, and INITIAL_SESSION at a load.
+    link.emit(A);
+    link.emit({ ...A });
+    expect(link.touches).toEqual([A.id]);
+    link.emit(null);
+    link.emit(B);
+    expect(link.touches).toEqual([A.id, B.id]);
+  });
+
+  it('a page load signed out calls nothing; a failed call changes nothing on the page', async () => {
+    start(null);
+    await flush();
+    expect(link.touches).toEqual([]);
+    expect(account.signedIn()).toBe(false);
+    link.failTouch = true;
+    link.emit(A);
+    await flush();
+    expect(account.signedIn()).toBe(true);
+    expect(account.state()).toBe('ready');
+  });
+});
+
+describe('AC-32 and S3-2 the merge', () => {
+  it('asks once before guest records join; Yes claims them under the person\'s id, sends them, and clears the key', async () => {
+    guest({ '01': { lines: 1, tries: 2 }, '07': { lines: 3, tries: 4 } });
+    start(A);
+    await flush();
+    expect(account.pendingQuestion()).toEqual({ user: A.id, count: 2 });
+    expect(link.sent).toEqual([]);
+    // Signed in, the guest records are not the account's.
+    expect(account.read()).toEqual({});
+    let release!: () => void;
+    link.hold = new Promise((r) => (release = r));
+    account.answer(true);
+    expect(account.pendingQuestion()).toBeNull();
+    // From the start of the merge the records hold the person's id.
+    expect(stored()).toEqual({ solves: {}, pending: { user: A.id, solves: { '01': { lines: 1, tries: 2 }, '07': { lines: 3, tries: 4 } } } });
+    release();
+    link.hold = null;
+    await flush();
+    expect(link.sent.map((s) => [s.user, s.id])).toEqual([
+      [A.id, '01'],
+      [A.id, '07'],
+    ]);
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    expect(account.read()).toEqual({ '01': { lines: 1, tries: 2 }, '07': { lines: 3, tries: 4 } });
+  });
+
+  it('the list shows what record_solve returns: the better of the two', async () => {
+    guest({ '01': { lines: 2, tries: 2 } });
+    start(A);
+    link.rows.set(A.id, new Map([['01', { case_id: '01', lines: 1, tries: 5, solved_at: '2026-12-01T00:00:00Z' }]]));
+    await flush();
+    account.answer(true);
+    await flush();
+    expect(account.read()).toEqual({ '01': { lines: 1, tries: 5 } });
+  });
+
+  it('No leaves them this browser\'s, and the page does not ask again about them; a new guest record is asked about', async () => {
+    guest({ '01': { lines: 1, tries: 2 } });
+    start(A);
+    await flush();
+    account.answer(false);
+    await flush();
+    expect(link.sent).toEqual([]);
+    expect(stored()).toEqual({ solves: { '01': { lines: 1, tries: 2 } }, declined: { [A.id]: ['01'] } });
+    // A later load with the same session: no question.
+    start(A);
+    await flush();
+    expect(account.pendingQuestion()).toBeNull();
+    // Signed out, they are the browser's progress.
+    link.emit(null);
+    expect(account.read()).toEqual({ '01': { lines: 1, tries: 2 } });
+    account.record('05', { lines: 1, tries: 1 });
+    await flush();
+    start(A);
+    await flush();
+    expect(account.pendingQuestion()).toEqual({ user: A.id, count: 2 });
+    // Another person is asked about all of them.
+    start(B);
+    await flush();
+    expect(account.pendingQuestion()).toEqual({ user: B.id, count: 2 });
+  });
+
+  it('a record the page finds invalid is dropped; one refused with 22023 is dropped; any other failure stays for the next load', async () => {
+    localStorage.setItem(
+      PROGRESS_KEY,
+      JSON.stringify({ solves: {}, pending: { user: A.id, solves: { '01': { lines: 0, tries: 1 }, '02': { lines: 1, tries: 1 }, '03': { lines: 1, tries: 1 }, '04': { lines: '1', tries: 1 }, '1': { lines: 1, tries: 1 } } } }),
+    );
+    start(A);
+    link.recordAnswer = (id) => (id === '02' ? { ok: false, invalid: true } : id === '03' ? { ok: false, invalid: false } : null);
+    await flush();
+    // Claimed records are sent without a question: the person said yes when they were claimed.
+    expect(account.pendingQuestion()).toBeNull();
+    expect(link.sent.map((s) => s.id)).toEqual(['02', '03']);
+    expect(stored()).toEqual({ solves: {}, pending: { user: A.id, solves: { '03': { lines: 1, tries: 1 } } } });
+    // The next load sends it again, and once it is saved the key is cleared.
+    start(A);
+    await flush();
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    expect(account.read()).toEqual({ '03': { lines: 1, tries: 1 } });
+  });
+
+  it('runs at most once for each person in a page load (SIGNED_IN twice, and a second sign-in of the same person)', async () => {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: A.id, solves: { '03': { lines: 1, tries: 1 } } } }));
+    start(A);
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    await flush();
+    link.emit(A);
+    link.emit(A);
+    await flush();
+    expect(link.sent).toHaveLength(1);
+    link.emit(null);
+    link.emit(A);
+    await flush();
+    expect(link.sent).toHaveLength(1);
+  });
+});
+
+describe('AC-34 a change of person', () => {
+  it('A signs out and B signs in while A\'s merge is held: nothing of A is kept, and none of A\'s claimed records reaches B', async () => {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: A.id, solves: { '01': { lines: 1, tries: 1 }, '02': { lines: 1, tries: 1 } } } }));
+    let release!: () => void;
+    start(A);
+    link.hold = new Promise((r) => (release = r));
+    await flush();
+    expect(link.sent.map((s) => s.id)).toEqual(['01']);
+    // "Sign out" is pressed (the capture listener), then the library signs out, then B signs in.
+    account.signOutPressed();
+    link.emit(null);
+    link.emit(B);
+    release();
+    link.hold = null;
+    await flush();
+    // The held request was A's (sent with A's token); nothing else was sent, and nothing reached B's rows.
+    expect(link.sent.map((s) => [s.user, s.id])).toEqual([[A.id, '01']]);
+    expect(link.rows.get(B.id)?.size ?? 0).toBe(0);
+    expect(account.read()).toEqual({});
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain(A.id);
+  });
+
+  it('another person\'s sign-in deletes the last person\'s unsaved records instead of handing them on', async () => {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: { '05': { lines: 1, tries: 1 } }, pending: { user: A.id, solves: { '01': { lines: 1, tries: 1 } } } }));
+    start(B);
+    await flush();
+    expect(link.sent).toEqual([]);
+    expect(stored()).toEqual({ solves: { '05': { lines: 1, tries: 1 } } });
+    expect(account.pendingQuestion()).toEqual({ user: B.id, count: 1 });
+  });
+
+  it('an answer that comes back after the change is not shown to the next person', async () => {
+    start(A);
+    await flush();
+    let release!: () => void;
+    link.hold = new Promise((r) => (release = r));
+    const saved = account.record('04', { lines: 1, tries: 1 });
+    link.emit(B);
+    release();
+    expect(await saved).toBe(false);
+    expect(account.read()).toEqual({});
+  });
+
+  it('S3-1: claimed records are never shown or counted signed out', async () => {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: { '05': { lines: 1, tries: 1 } }, pending: { user: A.id, solves: { '01': { lines: 1, tries: 1 } } } }));
+    start(null);
+    await flush();
+    expect(account.read()).toEqual({ '05': { lines: 1, tries: 1 } });
+    expect(account.deviceProgress()).toEqual({ '05': { lines: 1, tries: 1 } });
+    expect(link.sent).toEqual([]);
+  });
+});
+
+describe('AC-34 and S3-4 the notebook being written', () => {
+  it('is cleared by "Sign out"; kept at the tab\'s first sign-in and after a "Sign out" press, then for the same person', async () => {
+    start(null);
+    await flush();
+    sessionStorage.setItem(DRAFT_KEY, 'mine');
+    const cleared: boolean[] = [];
+    account.onPerson((c) => cleared.push(c));
+    link.emit(A);
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBe('mine');
+    expect(sessionStorage.getItem(TAB_PERSON_KEY)).toBe(A.id);
+    account.signOutPressed();
+    link.emit(null);
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(sessionStorage.getItem(TAB_PERSON_KEY)).toBeNull();
+    // A guest writes a new notebook, then signs in as B with the emailed code: kept.
+    sessionStorage.setItem(DRAFT_KEY, 'guest');
+    link.emit(B);
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBe('guest');
+    link.emit(B);
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBe('guest');
+    expect(cleared).toEqual([false, true, false]);
+  });
+
+  it('is cleared when another person\'s session replaces this one (another tab), or follows one that ended without a press', async () => {
+    start(A);
+    await flush();
+    sessionStorage.setItem(DRAFT_KEY, 'mine');
+    const cleared: boolean[] = [];
+    account.onPerson((c) => cleared.push(c));
+    link.emit(B);
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+    sessionStorage.setItem(DRAFT_KEY, 'B wrote');
+    // B's session ends without a press (it expired), and A signs in.
+    link.emit(null);
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBe('B wrote');
+    link.emit(A);
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(cleared).toEqual([true, false, true]);
+  });
+});
+
+describe('AC-33 the account\'s records', () => {
+  it('loading, then ready; a failed read is an error until "Try again" reads them', async () => {
+    start(A);
+    link.rows.set(A.id, new Map([['07', { case_id: '07', lines: 2, tries: 3, solved_at: 'x' }], ['99', { case_id: '99', lines: 1, tries: 1, solved_at: 'x' }]]));
+    link.failReads = true;
+    expect(account.state()).toBe('loading');
+    const states: string[] = [];
+    account.subscribe(() => states.push(account.state()));
+    await flush();
+    expect(account.state()).toBe('error');
+    link.failReads = false;
+    account.retry();
+    expect(account.state()).toBe('loading');
+    await flush();
+    expect(account.state()).toBe('ready');
+    // A row for a case that does not exist is not shown.
+    expect(account.read()).toEqual({ '07': { lines: 2, tries: 3 } });
+    expect(states).toContain('error');
+    account.retry();
+    expect(account.state()).toBe('ready');
+  });
+
+  it('a solve signed in goes to record_solve and never to the key; a failure answers false', async () => {
+    start(A);
+    await flush();
+    expect(await account.record('09', { lines: 2, tries: 2 })).toBe(true);
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    expect(account.read()).toEqual({ '09': { lines: 2, tries: 2 } });
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    expect(await account.record('10', { lines: 2, tries: 2 })).toBe(false);
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+  });
+
+  it('a solve before the sign-in library answers waits for it; signed out it is kept in this browser', async () => {
+    start(null);
+    const saved = account.record('02', { lines: 1, tries: 1 });
+    await flush();
+    expect(await saved).toBe(true);
+    expect(stored()).toEqual({ solves: { '02': { lines: 1, tries: 1 } } });
+  });
+});
+
+describe('S3-1 every delete removes the records still waiting', () => {
+  it('"Delete my progress" deletes the account\'s rows and this person\'s claimed records', async () => {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: A.id, solves: { '01': { lines: 1, tries: 1 } } } }));
+    start(A);
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    await flush();
+    link.rows.get(A.id)!.set('05', { case_id: '05', lines: 1, tries: 1, solved_at: 'x' });
+    await account.deleteProgress();
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    expect(account.read()).toEqual({});
+    expect(link.rows.get(A.id)!.size).toBe(0);
+    // A failure throws, and keeps them.
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: A.id, solves: { '01': { lines: 1, tries: 1 } } } }));
+    link.failReads = true;
+    await expect(account.deleteProgress()).rejects.toThrow();
+    expect(stored().pending.user).toBe(A.id);
+  });
+
+  it('"Clear progress on this device" removes the whole key; a deleted account\'s claimed records go', async () => {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: { '05': { lines: 1, tries: 1 } }, pending: { user: A.id, solves: { '01': { lines: 1, tries: 1 } } } }));
+    start(null);
+    await flush();
+    account.accountDeleted(B.id);
+    expect(stored().pending.user).toBe(A.id);
+    account.accountDeleted(A.id);
+    expect(stored()).toEqual({ solves: { '05': { lines: 1, tries: 1 } } });
+    account.clearDevice();
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    expect(account.read()).toEqual({});
+    await expect(account.deleteProgress()).rejects.toThrow();
+    await expect(account.exportFile()).rejects.toThrow();
+    expect(await account.adminUsers()).toEqual({ ok: false });
+  });
+});
+
+describe('AC-35 the route kept for Google\'s return', () => {
+  it('is kept before leaving, shown again on the way back to the bare address, and removed once used', () => {
+    history.replaceState(null, '', '/#/case/07');
+    keepRoute(window);
+    expect(sessionStorage.getItem(RETURN_KEY)).toBe('#/case/07');
+    history.replaceState(null, '', '/?code=fake');
+    takeRoute(window);
+    expect(location.hash).toBe('#/case/07');
+    expect(location.search).toBe('?code=fake');
+    expect(sessionStorage.getItem(RETURN_KEY)).toBeNull();
+    // Used once: a later load at the bare address stays home.
+    history.replaceState(null, '', '/');
+    takeRoute(window);
+    expect(location.hash).toBe('');
+  });
+
+  it('a page opened with a route of its own keeps it; the home route and odd values are not kept', () => {
+    sessionStorage.setItem(RETURN_KEY, '#/case/07');
+    history.replaceState(null, '', '/#/cases');
+    takeRoute(window);
+    expect(location.hash).toBe('#/cases');
+    expect(sessionStorage.getItem(RETURN_KEY)).toBeNull();
+    history.replaceState(null, '', '/#/');
+    keepRoute(window);
+    expect(sessionStorage.getItem(RETURN_KEY)).toBeNull();
+    sessionStorage.setItem(RETURN_KEY, 'javascript:alert(1)');
+    history.replaceState(null, '', '/');
+    takeRoute(window);
+    expect(location.hash).toBe('');
+  });
+
+  it('the hint: a stored session or a return from Google means the person is not known yet', () => {
+    expect(sessionHint(window, undefined)).toBe(false);
+    expect(sessionHint(window, 'https://auth.hintwise.org')).toBe(false);
+    localStorage.setItem('sb-auth-auth-token', '{}');
+    expect(sessionHint(window, 'https://auth.hintwise.org')).toBe(true);
+    expect(sessionHint(window, 'not a url')).toBe(false);
+    localStorage.clear();
+    history.replaceState(null, '', '/?code=x');
+    expect(sessionHint(window, 'https://auth.hintwise.org')).toBe(true);
+  });
+});
+
+describe('the presses the template gives no callback for', () => {
+  it('"Sign out" runs the clean-up before the panel\'s own handler; "Sign in with Google" keeps the route', async () => {
+    start(A);
+    await flush();
+    const slot = document.createElement('div');
+    const order: string[] = [];
+    const out = document.createElement('button');
+    out.className = 'hw-signin-button hw-signin-signout';
+    out.addEventListener('click', () => order.push('panel'));
+    const google = document.createElement('button');
+    google.className = 'hw-signin-google';
+    google.append(document.createElement('span'));
+    slot.append(out, google);
+    const spy = vi.spyOn(account, 'signOutPressed').mockImplementation(() => void order.push('clean-up'));
+    const stop = watchPresses(slot, account, window);
+    out.click();
+    expect(order).toEqual(['clean-up', 'panel']);
+    history.replaceState(null, '', '/#/p/abc');
+    (google.firstChild as HTMLElement).click();
+    expect(sessionStorage.getItem(RETURN_KEY)).toBe('#/p/abc');
+    // Signed out, a press of "Sign out" (none is drawn) does nothing.
+    link.emit(null);
+    out.click();
+    expect(spy).toHaveBeenCalledTimes(1);
+    stop();
+    link.emit(A);
+    out.click();
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+});

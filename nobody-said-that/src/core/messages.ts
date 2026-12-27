@@ -161,3 +161,63 @@ export const NOT_FOUND = {
   heading: 'Nothing here.',
   playCaseOne: 'Play case 1',
 } as const;
+
+/** Signed in (AC-32, AC-33): the account's records, and the question before guest records join an account (S3-2). */
+export const ACCOUNT_TEXT = {
+  loading: 'Loading your cases...',
+  loadFailed: 'Could not load your progress.',
+  tryAgain: 'Try again',
+  notSaved: 'Not saved to your account.',
+  /** S3-2's question, asked once at a sign-in or a load with a session when this browser holds guest records. */
+  ask: (n: number) => `Add the ${n} ${n === 1 ? 'case' : 'cases'} solved in this browser before you signed in to your account?`,
+  yes: 'Yes',
+  no: 'No',
+  regionLabel: 'Your cases',
+} as const;
+
+/** `#/data` (AC-36). */
+export const DATA_TEXT = {
+  heading: 'My data',
+  /** The link to the page, in the app's footer area (SPEC section 4). */
+  link: 'My data',
+  accountSolved: (n: number) => `Solved in your account: ${n}`,
+  download: 'Download my progress',
+  downloadFailed: 'Could not download your progress. Try again.',
+  file: 'nobody-said-that-progress.json',
+  deleteProgress: 'Delete my progress',
+  deleteAsk: 'Delete every case you solved from your account? This cannot be undone.',
+  deleteYes: 'Yes, delete my progress',
+  cancel: 'Cancel',
+  deleted: 'Your progress is deleted.',
+  deleteFailed: 'Could not delete your progress. Try again.',
+  deviceSolved: (n: number) => `Solved on this device: ${n}`,
+  clearDevice: 'Clear progress on this device',
+  clearAsk: 'Clear the cases solved in this browser? This cannot be undone.',
+  clearYes: 'Yes, clear them',
+  cleared: 'The progress on this device is cleared.',
+  signInToKeep: 'Sign in to keep your progress on any device.',
+  keptHeading: 'What is kept',
+} as const;
+
+/** SPEC section 5, "What is kept": P-1 to P-7, word for word (AC-36; AC-38 shows them again on `#/how`). */
+export const PRIVACY = [
+  'In this browser: the number of each case you solved, how many lines you crossed out and how many tries it took, until you clear them (some browsers, such as Safari, also clear them after some days without a visit); and the notebook you are writing, until you close the tab or press Sign out (a tab your browser reopens or duplicates still has it). Your solved cases are sent to your account only if you sign in. Your notebook is not sent to HintWise.',
+  'If you sign in, HintWise keeps your email address and name, when you first and last used this app, and each case you solved, with how many lines you crossed out, how many tries it took and when. These are kept until you delete your progress (the solved cases) or your account (all of them). Nothing expires.',
+  'You see your own records. HintWise admins see your email address, your name, when you first and last used the app and how many cases you solved. Nobody else sees them.',
+  'Download my progress gives you a file, nobody-said-that-progress.json, with when you first and last used the app and your solved cases.',
+  'Your account and progress are stored by Supabase in the eastern United States. Google is involved only if you sign in with Google. Resend sends the sign-in email, and a request for one is logged with scrambled identifiers for 30 days. Cloudflare Turnstile checks that you are not a bot when email sign-in asks for it. Netlify serves this page and does not receive the part of the address after the #.',
+  'A notebook you send travels inside its link. Anyone who has the link can read it.',
+  'Visits are counted without cookies, including which case was opened or solved, never your lines. You can delete your progress or your account from My data, or clear what this browser holds there.',
+] as const;
+
+/** `#/admin` (AC-37). */
+export const ADMIN_TEXT = {
+  heading: 'Admin',
+  notAdmin: 'This page is for HintWise admins',
+  loading: 'Loading the people who signed in...',
+  failed: 'Could not load the list.',
+  empty: 'Nobody has signed in yet',
+  caption: 'People who signed in to Nobody Said That, newest first',
+  count: (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`,
+  columns: ['Email', 'Name', 'First seen', 'Last seen', 'Cases solved'] as readonly string[],
+} as const;

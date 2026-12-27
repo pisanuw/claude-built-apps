@@ -1,0 +1,142 @@
+/**
+ * The account's data, through the Data API (SPEC section 5): the person's `people` row and `solves` rows, and the
+ * schema's three functions. Row level security decides what each call may read or write; the page only asks.
+ *
+ * supabase-js retries a failed read (GET) up to three times, after 1, 2 and 4 seconds, and never retries a write or a
+ * function call (knowledge/README.md, 2026-12-24). So a function call that fails is reported at once, and the page
+ * says so (AC-33); a read that fails is reported after about seven seconds.
+ */
+import type { AppClient } from './supabase';
+import { validSolve, type Solve } from '../core/progress';
+
+/** A `solves` row, as `record_solve` returns it and as the export lists it. */
+export interface SolveRow {
+  case_id: string;
+  lines: number;
+  tries: number;
+  solved_at: string;
+}
+
+/** The person's `people` row. */
+export interface PersonRow {
+  user_id: string;
+  first_seen: string;
+  last_seen: string;
+}
+
+/** One person in the admin list (section 5, `admin_users()`). */
+export interface AdminUser {
+  user_id: string;
+  email: string | null;
+  name: string | null;
+  first_seen: string;
+  last_seen: string;
+  solved: number;
+}
+
+/** What `record_solve` answered: the row it kept, or a refusal (`invalid`: SQLSTATE 22023, never worth sending again). */
+export type RecordAnswer = { ok: true; row: SolveRow } | { ok: false; invalid: boolean };
+
+export type AdminAnswer = { ok: true; users: AdminUser[] } | { ok: false };
+
+export interface AccountApi {
+  /** `touch_person()`. Never throws: a failure changes nothing on the page (AC-32). */
+  touch(): Promise<void>;
+  /** `record_solve(case_id, lines, tries)`. Never throws. */
+  record(id: string, solve: Solve): Promise<RecordAnswer>;
+  /** Every `solves` row of the person. Throws when the rows could not be read. */
+  solves(): Promise<SolveRow[]>;
+  /** The person's `people` row, or null. Throws when it could not be read. */
+  person(): Promise<PersonRow | null>;
+  /** Deletes every `solves` row of `user`. Throws when it failed. */
+  deleteSolves(user: string): Promise<void>;
+  /** `admin_users()`. Throws when it failed. */
+  adminUsers(): Promise<AdminAnswer>;
+}
+
+/** A row as the page uses it, or null when it is not one (a damaged answer is treated as a failure). */
+export function toSolveRow(value: unknown): SolveRow | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.case_id !== 'string' || typeof v.solved_at !== 'string' || !validSolve(v.case_id, v)) return null;
+  return { case_id: v.case_id, lines: v.lines as number, tries: v.tries as number, solved_at: v.solved_at };
+}
+
+function toPersonRow(value: unknown): PersonRow | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.user_id !== 'string' || typeof v.first_seen !== 'string' || typeof v.last_seen !== 'string') return null;
+  return { user_id: v.user_id, first_seen: v.first_seen, last_seen: v.last_seen };
+}
+
+const text = (v: unknown) => (typeof v === 'string' ? v : null);
+
+function toAdminUser(value: unknown): AdminUser | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.user_id !== 'string' || typeof v.first_seen !== 'string' || typeof v.last_seen !== 'string' || typeof v.solved !== 'number') return null;
+  return { user_id: v.user_id, email: text(v.email), name: text(v.name), first_seen: v.first_seen, last_seen: v.last_seen, solved: v.solved };
+}
+
+/** Reads `admin_users()`'s object; anything else is a failure. */
+export function toAdminAnswer(data: unknown): AdminAnswer {
+  const d = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
+  if (d.ok === false) return { ok: false };
+  if (d.ok !== true || !Array.isArray(d.users)) throw new Error('admin_users answered something else');
+  const users = d.users.map(toAdminUser);
+  if (users.some((u) => u === null)) throw new Error('admin_users answered something else');
+  return { ok: true, users: users as AdminUser[] };
+}
+
+/** Rows are read a page at a time, ordered by case, until a page comes back empty (knowledge/README.md, 2026-12-26). */
+export const PAGE = 1000;
+
+export function supabaseAccountApi(client: AppClient): AccountApi {
+  return {
+    async touch() {
+      try {
+        await client.rpc('touch_person');
+      } catch {
+        /* ignored: AC-32 */
+      }
+    },
+    async record(id, solve) {
+      try {
+        const { data, error } = await client.rpc('record_solve', { case_id: id, lines: solve.lines, tries: solve.tries });
+        if (error) return { ok: false, invalid: error.code === '22023' };
+        const row = toSolveRow(data);
+        return row ? { ok: true, row } : { ok: false, invalid: false };
+      } catch {
+        return { ok: false, invalid: false };
+      }
+    },
+    async solves() {
+      const rows: SolveRow[] = [];
+      // The next page starts after the rows received, so a server cap below PAGE loses nothing.
+      for (let from = 0; ; ) {
+        const { data, error } = await client.from('solves').select('case_id,lines,tries,solved_at').order('case_id').range(from, from + PAGE - 1);
+        if (error || !Array.isArray(data)) throw new Error('solves could not be read');
+        if (data.length === 0) return rows;
+        from += data.length;
+        for (const value of data) {
+          const row = toSolveRow(value);
+          if (row) rows.push(row);
+        }
+      }
+    },
+    async person() {
+      const { data, error } = await client.from('people').select('user_id,first_seen,last_seen').limit(1);
+      if (error || !Array.isArray(data)) throw new Error('people could not be read');
+      return data.length ? toPersonRow(data[0]) : null;
+    },
+    async deleteSolves(user) {
+      const { error } = await client.from('solves').delete().eq('user_id', user);
+      if (error) throw new Error('solves could not be deleted');
+    },
+    async adminUsers() {
+      const { data, error } = await client.rpc('admin_users');
+      if (error) throw new Error('admin_users failed');
+      return toAdminAnswer(data);
+    },
+  };
+}

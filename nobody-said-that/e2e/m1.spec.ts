@@ -49,7 +49,8 @@ for (const size of SIZES) {
       await expect(line(page, 1)).toBeInViewport({ ratio: 1 });
       expect(await page.evaluate(() => window.scrollY)).toBe(0);
       await noSidewaysScroll(page);
-      await expect(page.getByRole('button', { name: /Sign in|Email code/ })).toHaveCount(0);
+      // From milestone 5 the sign-in buttons are in the top bar (AC-32); the first screen is still the case.
+      await expect(page.locator('header.top-bar').getByRole('button', { name: /^(Sign in with Google|Email code)$/ })).toHaveCount(2);
     });
 
     test('AC-10: the top bar has the name and the switch on every route; body is not a row flexbox', async ({ page }) => {

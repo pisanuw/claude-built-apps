@@ -1,17 +1,21 @@
 /**
  * The page: hash routes (SPEC section 4), drawn into `<main id="app">`. The top bar is static in index.html, so it
- * is on every route from the first paint. Milestone 3 has the home page (the first unsolved case), a case, the case
- * list, the page for a case number that does not exist and the not-found page.
+ * is on every route from the first paint; the sign-in panel is mounted at its right once its module has loaded
+ * (src/signin.ts). Milestone 5 adds `#/data` and `#/admin`, the account's progress for a signed-in person, and the
+ * question before guest records join an account.
  */
 import { CASES, caseById, type Case } from '../core/cases';
 import { decodeNotebook } from '../core/link';
-import { allSolved, FRIEND_TEXT, MAKE_TEXT, NO_CASE, NOT_FOUND } from '../core/messages';
+import { ACCOUNT_TEXT, allSolved, FRIEND_TEXT, MAKE_TEXT, NO_CASE, NOT_FOUND } from '../core/messages';
 import { firstUnsolved } from '../core/progress';
+import { Account } from './account';
+import { renderAdmin } from './admin-view';
 import { renderCaseList } from './case-list';
 import { renderCase } from './case-view';
+import { renderData } from './data-view';
 import { el } from './dom';
 import { renderMake } from './make-view';
-import { browserStore, type ProgressStore } from './progress-store';
+import { localKey } from './progress-store';
 
 export type Route =
   | { name: 'home' }
@@ -20,6 +24,8 @@ export type Route =
   | { name: 'no-case' }
   | { name: 'make' }
   | { name: 'friend'; code: string }
+  | { name: 'data' }
+  | { name: 'admin' }
   | { name: 'not-found' };
 
 /** Reads a location hash. A case id must be two digits and a case that exists; any other `#/case/...` has no case. */
@@ -28,6 +34,8 @@ export function parseRoute(hash: string): Route {
   if (path === '' || path === '/') return { name: 'home' };
   if (path === '/cases') return { name: 'cases' };
   if (path === '/make') return { name: 'make' };
+  if (path === '/data') return { name: 'data' };
+  if (path === '/admin') return { name: 'admin' };
   // A friend's link: everything after #/p/ is the code, read only by decodeNotebook (AC-29).
   if (path.startsWith('/p/')) return { name: 'friend', code: path.slice(3) };
   const m = /^\/case\/([^/]*)$/.exec(path);
@@ -65,40 +73,119 @@ function renderBroken(main: HTMLElement): HTMLElement {
 
 export interface Drawn {
   heading: HTMLElement;
-  /** Stops what the route listens to (the case list listens to other tabs). */
+  /** Stops what the route listens to (the case list listens to other tabs and to the account). */
   stop: () => void;
+  /**
+   * Another person signed in or out. True when the route dealt with it in place; otherwise it is drawn again, so
+   * nothing of the last person stays on the page (AC-34).
+   */
+  onPerson?: (draftCleared: boolean) => boolean;
 }
 
 const nothing = () => {};
+const kept = () => true;
+
+/**
+ * The home page (AC-22, AC-33): the first unsolved case. While the account's records load, "Loading your cases..." in
+ * the case's reserved height; when they fail, case 01 with "Could not load your progress." and "Try again".
+ */
+function home(main: HTMLElement, account: Account, play: (c: Case, note?: string, action?: { label: string; run: () => void }) => Drawn): Drawn {
+  let shown: Drawn | null = null;
+  let off: () => void = nothing;
+  const placeholder = el('p', { class: 'account-state', tabindex: '-1', 'data-testid': 'account-state' }, ACCOUNT_TEXT.loading);
+  const holder: Drawn = { heading: placeholder, stop: () => (off(), shown?.stop()) };
+  const render = () => {
+    const state = account.state();
+    if (state === 'loading') {
+      main.replaceChildren(el('div', { class: 'case-loading' }, placeholder));
+      return;
+    }
+    off();
+    const hadFocus = main.contains(main.ownerDocument.activeElement);
+    if (state === 'error') {
+      shown = play(CASES[0], ACCOUNT_TEXT.loadFailed, {
+        label: ACCOUNT_TEXT.tryAgain,
+        run: () => {
+          account.retry();
+          off = account.subscribe(render);
+          render();
+          placeholder.focus({ preventScroll: true });
+        },
+      });
+    } else {
+      // AC-22: the first unsolved case; case 01 again, with "You have solved all 24.", when none is left.
+      const open = firstUnsolved(CASES, account.read());
+      shown = open ? play(open) : play(CASES[0], allSolved(CASES.length));
+    }
+    holder.heading = shown.heading;
+    if (hadFocus) shown.heading.focus({ preventScroll: true });
+  };
+  if (account.state() === 'loading') off = account.subscribe(render);
+  render();
+  return holder;
+}
 
 /** Draws the route in `main` and returns its heading. */
-export function draw(main: HTMLElement, route: Route, store: ProgressStore = browserStore(window)): Drawn {
-  const play = (c: Case, note?: string): Drawn => ({
-    heading: renderCase(main, c, { note, onSolved: (solve) => store.record(c.id, solve) }).heading,
-    stop: nothing,
-  });
+export function draw(main: HTMLElement, route: Route, account: Account = new Account(window, localKey(window))): Drawn {
+  const play = (c: Case, note?: string, noteAction?: { label: string; run: () => void }): Drawn => {
+    const view = renderCase(main, c, { note, noteAction, onSolved: (solve) => account.record(c.id, solve) });
+    return {
+      heading: view.heading,
+      stop: nothing,
+      onPerson: () => {
+        view.personChanged();
+        return true;
+      },
+    };
+  };
   switch (route.name) {
-    case 'home': {
-      // AC-22: the first unsolved case; case 01 again, with "You have solved all 24.", when none is left.
-      const open = firstUnsolved(CASES, store.read());
-      return open ? play(open) : play(CASES[0], allSolved(CASES.length));
-    }
+    case 'home':
+      return home(main, account, play);
     case 'case':
       return play(caseById(route.id) as Case);
     case 'cases':
-      return renderCaseList(main, store);
+      return renderCaseList(main, account);
     case 'no-case':
-      return { heading: renderNoCase(main), stop: nothing };
+      return { heading: renderNoCase(main), stop: nothing, onPerson: kept };
     case 'make':
-      return { heading: renderMake(main).heading, stop: nothing };
+      // The notebook stays on screen unless the change of person cleared it (AC-34).
+      return { heading: renderMake(main).heading, stop: nothing, onPerson: (draftCleared) => !draftCleared };
     case 'friend': {
       // A friend's notebook plays like a case; nothing of it is kept (section 5).
       const made = decodeNotebook(route.code);
-      return { heading: made ? renderCase(main, made).heading : renderBroken(main), stop: nothing };
+      return { heading: made ? renderCase(main, made).heading : renderBroken(main), stop: nothing, onPerson: kept };
     }
+    case 'data':
+      return renderData(main, account);
+    case 'admin':
+      return renderAdmin(main, account);
     default:
-      return { heading: renderNotFound(main), stop: nothing };
+      return { heading: renderNotFound(main), stop: nothing, onPerson: kept };
   }
+}
+
+/**
+ * S3-2's question, in the region between the top bar and the page: "Add the N cases solved in this browser before you
+ * signed in to your account?" with "Yes" and "No". The region is on the page from the start and polite, so the
+ * question is read when it appears.
+ */
+export function mountQuestion(slot: HTMLElement, account: Account): () => void {
+  const show = () => {
+    const q = account.pendingQuestion();
+    const hadFocus = slot.contains(slot.ownerDocument.activeElement);
+    if (!q) {
+      slot.replaceChildren();
+      if (hadFocus) slot.ownerDocument.getElementById('app')?.querySelector<HTMLElement>('h1, [tabindex="-1"]')?.focus({ preventScroll: true });
+      return;
+    }
+    const yes = el('button', { type: 'button', class: 'primary small' }, ACCOUNT_TEXT.yes);
+    const no = el('button', { type: 'button', class: 'secondary small' }, ACCOUNT_TEXT.no);
+    yes.addEventListener('click', () => account.answer(true));
+    no.addEventListener('click', () => account.answer(false));
+    slot.replaceChildren(el('div', { class: 'question', 'data-testid': 'merge-question' }, el('p', {}, ACCOUNT_TEXT.ask(q.count)), el('p', { class: 'result-actions' }, yes, no)));
+  };
+  show();
+  return account.onQuestion(show);
 }
 
 /** Marks the top bar's link to the route on screen as the current page. */
@@ -113,14 +200,15 @@ function markCurrent(doc: Document, route: Route): void {
  * Draws the current route, and each new one. A route opened after the first opens at the top of the page, with the
  * top bar and the "Case N" label in view, and takes the focus to its heading (D-13; AC-47).
  */
-export function startApp(main: HTMLElement, win: Window = window, store: ProgressStore = browserStore(win)): () => void {
+export function startApp(main: HTMLElement, win: Window = window, account: Account = new Account(win, localKey(win))): () => void {
   // Back and Forward would otherwise put back the old scroll position after the route is drawn (R2.1-1).
   win.history.scrollRestoration = 'manual';
+  const doc = main.ownerDocument;
   const show = () => {
     const route = parseRoute(win.location.hash);
     current.stop();
-    current = draw(main, route, store);
-    markCurrent(main.ownerDocument, route);
+    current = draw(main, route, account);
+    markCurrent(doc, route);
     return current.heading;
   };
   let current: Drawn = { heading: main, stop: nothing };
@@ -131,8 +219,20 @@ export function startApp(main: HTMLElement, win: Window = window, store: Progres
     heading.focus({ preventScroll: true });
   };
   win.addEventListener('hashchange', onHash);
+  // A change of person: the route deals with it in place, or is drawn again where it is (no scroll), keeping the focus
+  // in the page if it was there (AC-34).
+  const offPerson = account.onPerson((draftCleared) => {
+    if (current.onPerson?.(draftCleared)) return;
+    const hadFocus = main.contains(doc.activeElement);
+    const heading = show();
+    if (hadFocus) heading.focus({ preventScroll: true });
+  });
+  const slot = doc.getElementById('account-note');
+  const offQuestion = slot ? mountQuestion(slot, account) : nothing;
   return () => {
     win.removeEventListener('hashchange', onHash);
+    offPerson();
+    offQuestion();
     current.stop();
   };
 }

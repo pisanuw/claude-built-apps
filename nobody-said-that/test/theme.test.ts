@@ -140,9 +140,10 @@ describe('the light and dark mode switch', () => {
       expect(localStorage.getItem('hw-theme')).toBe(after);
       expect(button.getAttribute('aria-label')).toBe(after === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
     });
-    it('the switch is the last thing in the top bar, at its right', () => {
+    it('the switch is at the right of the top bar, followed only by the sign-in slot (AC-32)', () => {
       const bar = document.querySelector('header.top-bar')!;
-      expect(bar.lastElementChild!.tagName).toBe('HW-THEME-TOGGLE');
+      expect(bar.lastElementChild!.id).toBe('signin');
+      expect(bar.lastElementChild!.previousElementSibling!.tagName).toBe('HW-THEME-TOGGLE');
     });
     const fieldsTakeTheToken = () => {
       const borders = [...css.replace(/@[a-z-]+[^;{}]*;/g, '').matchAll(/([^{}@]+)\{([^{}]*)\}/g)].flatMap(([, selector, body]) =>
@@ -177,6 +178,7 @@ describe('the light and dark mode switch', () => {
       expect(rule).toMatch(/border:\s*1px solid var\(--field-border\)/);
     });
     it('so does the notebook box of "Make your own" (milestone 4)', () => {
+      window.scrollTo = (() => undefined) as typeof window.scrollTo;
       history.replaceState(null, '', '#/make');
       window.dispatchEvent(new HashChangeEvent('hashchange'));
       expect(fieldsTakeTheToken().filter((f) => f.matches('.notebook-box'))).toHaveLength(1);

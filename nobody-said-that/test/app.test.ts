@@ -6,7 +6,9 @@
  */
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Account } from '../src/ui/account';
 import { draw, parseRoute, startApp } from '../src/ui/app';
+import { localKey } from '../src/ui/progress-store';
 import { MOON, PENGUINS, WHALES } from './fixtures';
 
 const html = readFileSync('index.html', 'utf8');
@@ -249,9 +251,10 @@ describe('AC-10 the top bar on every route', () => {
     expect(name.textContent).toBe('Nobody Said That');
     expect(name.getAttribute('href')).toBe('#/');
     expect(bar.querySelector('hw-theme-toggle')).not.toBeNull();
-    // Milestones 3 and 4 add the links to their screens, "Cases" and "Make your own" (SPEC section 4); no sign-in
-    // before milestone 5.
-    expect([...bar.children].map((e) => e.tagName.toLowerCase())).toEqual(['a', 'nav', 'hw-theme-toggle']);
+    // Milestones 3 and 4 add the links to their screens, "Cases" and "Make your own" (SPEC section 4); milestone 5
+    // the sign-in slot after the switch (AC-32).
+    expect([...bar.children].map((e) => e.tagName.toLowerCase())).toEqual(['a', 'nav', 'hw-theme-toggle', 'div']);
+    expect(bar.lastElementChild!.id).toBe('signin');
     expect([...bar.querySelectorAll('nav a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['Cases', '#/cases'],
       ['Make your own', '#/make'],
@@ -309,16 +312,16 @@ describe('the routes of milestones 1 and 3', () => {
   it('R3.1-3: leaving the case list stops its listening to other tabs; stopping the app stops the route on screen', async () => {
     const stops: string[] = [];
     let listening = 0;
-    const store = {
-      read: () => ({}),
-      record: () => {},
-      subscribe: () => {
-        listening++;
-        return () => {
-          listening--;
-          stops.push('list');
-        };
-      },
+    const store = new Account(window, localKey(window));
+    const subscribe = store.subscribe.bind(store);
+    store.subscribe = (listener) => {
+      listening++;
+      const off = subscribe(listener);
+      return () => {
+        listening--;
+        stops.push('list');
+        off();
+      };
     };
     stop();
     document.body.innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'));

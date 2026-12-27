@@ -4,10 +4,17 @@
  * store each time, and drawn again when another tab of the browser changes the progress.
  */
 import { BOOK, CASES } from '../core/cases';
-import { caseLabel, LIST_TEXT } from '../core/messages';
+import { ACCOUNT_TEXT, caseLabel, LIST_TEXT } from '../core/messages';
 import { markOf, type Mark, type Progress } from '../core/progress';
 import { el } from './dom';
-import type { ProgressStore } from './progress-store';
+
+/** Where the list reads the progress: this browser's, or the account's with its loading and error states (AC-33). */
+export interface ListSource {
+  state(): 'loading' | 'ready' | 'error';
+  read(): Progress;
+  retry(): void;
+  subscribe(listener: () => void): () => void;
+}
 
 const MARK_TEXT: Record<Mark, string> = { unsolved: LIST_TEXT.unsolved, solved: LIST_TEXT.solved, perfect: LIST_TEXT.perfect };
 
@@ -48,19 +55,28 @@ function listBody(progress: Progress): HTMLElement[] {
   return parts;
 }
 
-/** Draws the list into `main` and returns its heading and a function that stops listening to other tabs. */
-export function renderCaseList(main: HTMLElement, store: ProgressStore): { heading: HTMLElement; stop: () => void } {
+/** "Loading your cases..." or "Could not load your progress." with "Try again" (AC-33). */
+export function accountState(source: Pick<ListSource, 'state' | 'retry'>): HTMLElement[] {
+  if (source.state() === 'loading') return [el('p', { class: 'account-state', 'data-testid': 'account-state' }, ACCOUNT_TEXT.loading)];
+  const again = el('button', { type: 'button', class: 'secondary small', 'data-retry': 'load' }, ACCOUNT_TEXT.tryAgain);
+  again.addEventListener('click', () => source.retry());
+  return [el('p', { class: 'account-state', 'data-testid': 'account-state' }, ACCOUNT_TEXT.loadFailed, ' ', again)];
+}
+
+/** Draws the list into `main` and returns its heading and a function that stops listening for changes. */
+export function renderCaseList(main: HTMLElement, source: ListSource): { heading: HTMLElement; stop: () => void } {
   const heading = el('h1', { tabindex: '-1' }, LIST_TEXT.heading);
   const body = el('div', { class: 'case-book' });
   const draw = () => {
-    // A redraw from another tab's write must not drop the focus to the page's start (R3.1-2): the link that had it
-    // gets it back, without a scroll.
+    // A redraw (another tab's write, the account's records arriving) must not drop the focus to the page's start
+    // (R3.1-2): the link that had it gets it back, and so does "Try again", without a scroll.
     const active = body.ownerDocument.activeElement;
-    const focused = active && body.contains(active) ? active.getAttribute('data-case') : null;
-    body.replaceChildren(...listBody(store.read()));
-    if (focused) body.querySelector<HTMLElement>(`a[data-case="${focused}"]`)?.focus({ preventScroll: true });
+    const focused = active && body.contains(active) ? (active.getAttribute('data-case') ?? (active.hasAttribute('data-retry') ? 'retry' : null)) : null;
+    body.replaceChildren(...(source.state() === 'ready' ? listBody(source.read()) : accountState(source)));
+    if (focused === 'retry') (body.querySelector<HTMLElement>('[data-retry]') ?? heading).focus({ preventScroll: true });
+    else if (focused) body.querySelector<HTMLElement>(`a[data-case="${focused}"]`)?.focus({ preventScroll: true });
   };
   draw();
   main.replaceChildren(heading, body);
-  return { heading, stop: store.subscribe(draw) };
+  return { heading, stop: source.subscribe(draw) };
 }
