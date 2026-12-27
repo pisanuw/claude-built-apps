@@ -87,6 +87,9 @@ describe('the light and dark mode switch', () => {
           ['--focus', '--surface', 3],
           ['--accent', '--bg', 3],
           ['--ok', '--surface', 3],
+          // Milestone 3 writes text in --ok: the case list's "Solved" and "Perfect", and the home page's note (AC-21, AC-22).
+          ['--ok', '--surface', 4.5],
+          ['--ok', '--bg', 4.5],
         ];
         for (const [fg, bg, min] of pairs) expect(ratio(rgb(t[fg]), rgb(t[bg])), `${theme}: ${fg} on ${bg}`).toBeGreaterThanOrEqual(min);
         // The top bar has --text on --bg.

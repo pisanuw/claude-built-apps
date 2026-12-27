@@ -16,6 +16,8 @@ const word = (page: Page, name: string) => sentence(page).getByRole('button', { 
 const panel = (page: Page) => main(page).locator('.panel');
 
 const SOLVE: Record<string, number[]> = { '01': [2], '07': [2, 3], '13': [1, 3] };
+// Milestone 3's book: the routes after a solve (AC-47) run on these too.
+const MORE: Record<string, number[]> = { '12': [1, 3], '24': [1, 2, 3, 5] };
 
 /** The focused element's box and whether a focus ring is drawn around it. */
 async function focusRing(page: Page) {
@@ -175,7 +177,8 @@ for (const vp of [
 
 // The 1280 by 800 clause must not depend on the machine's fonts: CI's Ubuntu draws in DejaVu Sans, wider and taller
 // than the session's default, and a single-column page scrolled 40 px there (Manager's re-check at 7b9fb19). Each
-// font is forced on the whole page; a font the machine lacks falls back, so the step still runs. D-42.
+// font is forced on the whole page; a font the machine lacks falls back, so the step still runs. D-42; since
+// milestone 3 the result starts level with "Retrain" (D-46), so its head ends lower (564 to 717 px in these fonts).
 for (const font of ['', 'DejaVu Sans', 'Liberation Serif', 'DejaVu Sans Mono']) {
   for (const vp of [
     { width: 1280, height: 800 },
@@ -201,9 +204,9 @@ for (const font of ['', 'DejaVu Sans', 'Liberation Serif', 'DejaVu Sans Mono']) 
         await retrain(page).click();
         await expect(resultLine(page)).toBeVisible();
         expect(await page.evaluate(() => window.scrollY), `case ${id}`).toBe(0);
-        // The whole head ("Why it was false", "Next case") ends at least 120 px above the screen's bottom.
+        // The whole head ("Why it was false", "Next case") ends at least 40 px above the screen's bottom (D-46).
         const head = (await main(page).locator('.result-head').boundingBox())!;
-        expect(head.y + head.height, `case ${id}`).toBeLessThanOrEqual(vp.height - 120);
+        expect(head.y + head.height, `case ${id}`).toBeLessThanOrEqual(vp.height - 40);
         await expect(retrain(page)).toBeFocused();
       }
     });
@@ -213,7 +216,7 @@ for (const font of ['', 'DejaVu Sans', 'Liberation Serif', 'DejaVu Sans Mono']) 
 test.describe('AC-47 a route opened after the first opens at the top', () => {
   test.use({ viewport: { width: 375, height: 667 } });
 
-  test('from a solved case 07 scrolled down, "Next case" opens case 13 at the top, focus on its heading', async ({ page }) => {
+  test('from a solved case 07 scrolled down, "Next case" opens case 8 at the top, focus on its heading', async ({ page }) => {
     await page.goto('/#/case/07');
     for (const n of SOLVE['07']) await line(page, n).click();
     await retrain(page).click();
@@ -221,17 +224,17 @@ test.describe('AC-47 a route opened after the first opens at the top', () => {
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
     await main(page).getByRole('link', { name: 'Next case', exact: true }).click();
-    await expect(page).toHaveURL(/#\/case\/13$/);
+    await expect(page).toHaveURL(/#\/case\/08$/);
     await expect(main(page).getByRole('heading', { level: 1 })).toBeFocused();
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await inViewport(page, page.locator('header.top-bar'));
     await inViewport(page, main(page).locator('.case-label'));
-    await expect(main(page).locator('.case-label')).toHaveText('Case 13');
+    await expect(main(page).locator('.case-label')).toHaveText('Case 8');
   });
 
   test('R2.1-1: Back and Forward also open at the top, focus on the heading', async ({ page }) => {
-    await page.goto('/#/case/07');
-    for (const n of SOLVE['07']) await line(page, n).click();
+    await page.goto('/#/case/12');
+    for (const n of MORE['12']) await line(page, n).click();
     await retrain(page).click();
     await expect(resultLine(page)).toBeVisible();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -249,22 +252,22 @@ test.describe('AC-47 a route opened after the first opens at the top', () => {
       await page.evaluate((to) => window.scrollTo(0, to), y);
       expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
       await page.goBack();
-      await atTop('Case 7');
+      await atTop('Case 12');
       await page.evaluate((to) => window.scrollTo(0, to), y - 200);
       await page.goForward();
       await atTop('Case 13');
     }
-    // From another history state: 13 to 01 by "Next case", then Back twice and Forward twice, each from a scroll.
+    // From another history state: 13 to 14 by "Next case", then Back twice and Forward twice, each from a scroll.
     for (const n of SOLVE['13']) await line(page, n).click();
     await retrain(page).click();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await main(page).getByRole('link', { name: 'Next case', exact: true }).click();
-    await atTop('Case 1');
+    await atTop('Case 14');
     for (const [go, label] of [
       ['back', 'Case 13'],
-      ['back', 'Case 7'],
+      ['back', 'Case 12'],
       ['forward', 'Case 13'],
-      ['forward', 'Case 1'],
+      ['forward', 'Case 14'],
     ] as const) {
       await page.evaluate(() => window.scrollTo(0, 400));
       if (go === 'back') await page.goBack();
@@ -274,13 +277,13 @@ test.describe('AC-47 a route opened after the first opens at the top', () => {
     // A reload opens at the top too.
     await page.evaluate(() => window.scrollTo(0, 300));
     await page.reload();
-    await expect(main(page).locator('.case-label')).toHaveText('Case 1');
+    await expect(main(page).locator('.case-label')).toHaveText('Case 14');
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 
-  test('the same for every route opened after the first: case 13 to "Next case", then a route that does not exist', async ({ page }) => {
-    await page.goto('/#/case/13');
-    for (const n of SOLVE['13']) await line(page, n).click();
+  test('the same for every route opened after the first: case 24 to "Next case" (case 1), then a route that does not exist', async ({ page }) => {
+    await page.goto('/#/case/24');
+    for (const n of MORE['24']) await line(page, n).click();
     await retrain(page).click();
     await expect(resultLine(page)).toBeVisible();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

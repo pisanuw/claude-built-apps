@@ -17,6 +17,9 @@ it say that.
 3. The case is solved when the AI's sentence is, word for word, one of the lines still in the notebook. Cross out as
    few lines as you can.
 
+There are 24 cases in four chapters, from one bad line to notebooks of fourteen. **Cases** lists them and marks the
+ones you solved.
+
 ## How the AI works
 
 It is the smallest kind of language model: it looks at its last two words, counts which word came after them in its
@@ -25,7 +28,12 @@ notebook, and takes the most common one. It runs in your browser. No chatbot or 
 ## What is stored
 
 You play without an account. The game runs in your browser, and the lines you cross out stay there. Your browser
-remembers one thing between visits, your choice of light or dark mode.
+remembers two things between visits: your choice of light or dark mode, and the cases you solved, each with how
+many lines you crossed out and how many tries it took. They stay in this browser until you clear its data for this
+site.
+
+**Send to a friend** gives your device's share sheet, or your clipboard, a short text: the case number, how many
+lines you crossed out, the best possible, your tries and a link to the case. It holds none of the lines.
 
 Visits are counted by HintWise's own analytics, without cookies. For each visit it records the page's address
 without the part after the #, the site you came from, how long the page was in view, the kind of device (phone,

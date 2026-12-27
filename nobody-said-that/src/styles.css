@@ -89,6 +89,36 @@ body {
 .app-name:hover {
   text-decoration: underline;
 }
+/* The links to the screens (SPEC section 4): after the name; on a phone, on their own row below it. */
+.top-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  margin-right: auto;
+}
+.top-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.top-links a:hover,
+.top-links a[aria-current='page'] {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.25em;
+}
+@media (max-width: 639.98px) {
+  .top-bar {
+    row-gap: 0;
+  }
+  .top-links {
+    order: 3;
+    flex-basis: 100%;
+  }
+}
 /* The switch's space is kept before its script runs, so the bar does not move. */
 hw-theme-toggle:not([hidden]) {
   display: inline-flex;
@@ -126,6 +156,11 @@ p {
   margin: 0.25rem 0 0;
   font-size: 0.9rem;
   color: var(--muted);
+}
+.case-note {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+  color: var(--ok);
 }
 
 .ai {
@@ -356,6 +391,80 @@ p {
 .result-head p {
   margin: 0 0 0.5rem;
 }
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.result-head .share-status:empty {
+  margin: 0;
+}
+.share-fallback[hidden] {
+  display: none;
+}
+.share-fallback label {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+textarea {
+  width: 100%;
+  padding: 0.4rem 0.5rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  resize: vertical;
+}
+
+/* The case list (AC-21). */
+.solved-count {
+  font-weight: 600;
+}
+.chapter h2 {
+  margin-top: 1.25rem;
+}
+.case-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.case-link {
+  display: block;
+  min-height: 44px;
+  padding: 0.55rem 0.75rem;
+  color: var(--text);
+  text-decoration: none;
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+}
+.case-link:hover .case-link-name {
+  text-decoration: underline;
+}
+.case-link-title,
+.case-link-status {
+  display: block;
+}
+.case-link-name {
+  font-weight: 700;
+}
+.case-link-start {
+  color: var(--muted);
+}
+.case-link-status {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.case-link-mark {
+  font-weight: 600;
+}
+.case-link.solved .case-link-mark,
+.case-link.perfect .case-link-mark {
+  color: var(--ok);
+}
 h2 {
   margin: 1rem 0 0.25rem;
   font-size: 1.15rem;
@@ -394,10 +503,11 @@ select {
 }
 
 /*
- * From 960 px wide: two columns (D-42). The AI's sentence and, once solved, the result at the left; the task, the
- * notebook and its buttons at the right. The result then sits right under the sentence, whatever the notebook's
- * length or the machine's fonts, so at 1280 by 800 it is in view and nothing scrolls (AC-46). The reading order is
- * the page's order, unchanged.
+ * From 960 px wide: two columns (D-42, D-46). The AI's sentence at the left and the task and the notebook at the right;
+ * below both, "Retrain" and "Start over" at the right and, once solved, the result at the left, its first line level
+ * with "Retrain". However long the notebook, a solving click then finds the result beside the button it pressed, so
+ * the scroll that shows the result's head keeps "Retrain" in view (AC-50); for the short cases the head is in view at
+ * 1280 by 800 and nothing scrolls (AC-46). The reading order is the page's order, unchanged.
  */
 @media (min-width: 960px) {
   .top-bar,
@@ -407,15 +517,18 @@ select {
   .case {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: auto auto auto auto 1fr;
     grid-template-areas:
+      'note note'
       'label label'
       'heading heading'
       'intro intro'
       'ai notebook'
-      'result notebook';
+      'result actions';
     column-gap: 2rem;
     align-items: start;
+  }
+  .case > .case-note {
+    grid-area: note;
   }
   .case > .case-label {
     grid-area: label;
@@ -428,12 +541,19 @@ select {
   }
   .case > .ai {
     grid-area: ai;
+    /* It stays in view while the player scrolls down a long notebook, so the AI's new sentence and its message are
+       beside "Retrain" and the result when a click solves the case (D-46). */
+    position: sticky;
+    top: 0.75rem;
   }
   .case > .notebook {
     grid-area: notebook;
   }
   .case > .notebook > .task {
     margin-top: 0;
+  }
+  .case > .actions {
+    grid-area: actions;
   }
   .case > .result {
     grid-area: result;

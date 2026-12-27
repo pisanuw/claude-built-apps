@@ -5,6 +5,9 @@
 
 export const APP_NAME = 'Nobody Said That';
 
+/** The app's own address, which links and shared texts name (SPEC: every app lives at <slug>.hintwise.org). */
+export const APP_URL = 'https://nobody-said-that.hintwise.org';
+
 export const CASE_TEXT = {
   heading: 'Nobody said that.',
   intro: 'This tiny AI has read only the lines below. Every line is true. What it just said is not.',
@@ -54,8 +57,12 @@ export const WORD_TEXT = {
   stopped: 'It stopped after 20 words.',
   panelLabel: 'Why the AI chose it',
   close: 'Close',
-  /** Read by the polite region after "Start over" (R2.1-3). */
-  startedOver: (sentence: string) => `Started over. Every line is back. It says: ${sentence}`,
+  /**
+   * Read by the polite region after "Start over" (R2.1-3, D-44). It tells what was done and what the AI says, both
+   * still true while lines are crossed out again before the next "Retrain"; a second "Start over" in a row says "again",
+   * so the region's text always changes and is read.
+   */
+  startedOver: (sentence: string, again: boolean) => `Started over${again ? ' again' : ''}. It says: ${sentence}`,
 } as const;
 
 /** The receipt of a solved case (AC-16). */
@@ -76,6 +83,43 @@ export const MEMORY_TEXT = {
 
 /** The case's label above the heading ("Case 1": no leading zero). */
 export const caseLabel = (id: string) => `Case ${Number(id)}`;
+
+/** The home page when every case is solved (AC-22): case 01 again, with this line. */
+export const allSolved = (total: number) => `You have solved all ${total}.`;
+
+/** The case list, `#/cases` (AC-21). */
+export const LIST_TEXT = {
+  heading: 'Cases',
+  /** The top bar's link to the list (SPEC section 4). */
+  link: 'Cases',
+  solvedCount: (solved: number, total: number) => `Solved ${solved} of ${total}`,
+  chapter: (n: number, title: string) => `Chapter ${n}: ${title}`,
+  unsolved: 'Not solved yet',
+  solved: 'Solved',
+  perfect: 'Perfect',
+  /** A solved case's record: its fewest lines and tries (AC-22), written as the shared text writes them (AC-23). */
+  record: (lines: number, best: number, tries: number) => `Crossed out ${lines} (best ${best}), tries: ${triesShown(tries)}.`,
+} as const;
+
+/** `#/case/<id>` for a case that does not exist (AC-21). */
+export const NO_CASE = {
+  heading: 'There is no case with that number.',
+  toList: 'See all cases',
+} as const;
+
+/** "Send to a friend" (AC-23). */
+export const SHARE_TEXT = {
+  button: 'Send to a friend',
+  copied: 'Copied',
+  copyLabel: 'Copying did not work. Copy this text:',
+} as const;
+
+/**
+ * AC-23's text: "Nobody Said That, case N: crossed out K (best P), tries: T. <address>/#/case/NN". It is made from the
+ * case's id and three numbers only, so it holds no line, word or line number of the answer.
+ */
+export const shareText = (id: string, crossed: number, best: number, tries: number) =>
+  `${APP_NAME}, case ${Number(id)}: crossed out ${crossed} (best ${best}), tries: ${triesShown(tries)}. ${APP_URL}/#/case/${id}`;
 
 /** Any other route (SPEC section 4). */
 export const NOT_FOUND = {

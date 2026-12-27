@@ -132,14 +132,14 @@ test('AC-6 to AC-9: case 01 by keyboard, cross out, retrain, start over and solv
   await expect(result(page)).toBeVisible();
   await expect(result(page).getByTestId('result-line')).toHaveText('You crossed out 1. Best possible: 1. Tries: 3. Perfect.');
   await expect(result(page).getByTestId('why')).toHaveText('Penguins cannot fly.');
-  await expect(result(page).getByRole('link', { name: 'Next case', exact: true })).toHaveAttribute('href', '#/case/07');
+  await expect(result(page).getByRole('link', { name: 'Next case', exact: true })).toHaveAttribute('href', '#/case/02');
   // A press on the unavailable "Retrain" changes nothing.
   await retrain(page).click({ force: true });
   await expect(result(page)).toBeVisible();
   await noSidewaysScroll(page);
 });
 
-test('AC-8: "Next case" plays 01, 07, 13 and back to 01, each solved', async ({ page }) => {
+test('AC-8: "Next case" opens the next case in id order, and case 01 after case 24, each solved', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await page.goto('/');
   const solve = async (lines: number[], said: string, nextId: string) => {
@@ -155,10 +155,15 @@ test('AC-8: "Next case" plays 01, 07, 13 and back to 01, each solved', async ({ 
     await expect(main(page).getByRole('heading', { level: 1 })).toBeFocused();
     await expect(main(page).locator('button.line[aria-pressed="true"]')).toHaveCount(0);
   };
-  await solve([2], 'Penguins are birds that swim.', '07');
-  await expect(main(page).getByTestId('start')).toHaveText('Whales are');
+  await solve([2], 'Penguins are birds that swim.', '02');
+  await expect(main(page).getByTestId('start')).toHaveText('Bats are');
+  await expect(sentence(page)).toHaveText('Bats are mammals that lay eggs.');
+  await solve([3], 'Bats are mammals that fly.', '03');
+  // Milestone 1's other two fixtures, now cases 7 and 13 of 24.
+  await page.goto('/#/case/07');
   await expect(sentence(page)).toHaveText('Whales are animals that breathe through gills.');
-  await solve([3, 4], 'Whales are animals that breathe air.', '13');
+  await solve([3, 4], 'Whales are animals that breathe air.', '08');
+  await page.goto('/#/case/13');
   await expect(sentence(page)).toHaveText('The Moon is a planet that orbits the Sun.');
   // Line 3 alone: a new lie, not solved.
   await line(page, 3).click();
@@ -167,7 +172,10 @@ test('AC-8: "Next case" plays 01, 07, 13 and back to 01, each solved', async ({ 
   await expect(message(page)).toHaveText('A new one. Nobody said that either.');
   await expect(result(page)).toBeHidden();
   await line(page, 3).click();
-  await solve([1, 4], 'The Moon is a rock that orbits the Earth.', '01');
+  await solve([1, 4], 'The Moon is a rock that orbits the Earth.', '14');
+  // From the last case, back to case 01.
+  await page.goto('/#/case/24');
+  await solve([1, 2, 3, 6], 'A spider is an animal with eight legs.', '01');
   await expect(result(page).getByTestId('result-line')).toBeHidden();
   await expect(sentence(page)).toHaveText('Penguins are birds that fly at night.');
 });
@@ -215,10 +223,11 @@ test("AC-10: with the deploy's footer injected, it sits below the app, not besid
 });
 
 // README.md, "What is stored": "The game runs in your browser, and the lines you cross out stay there. Your browser
-// remembers one thing between visits, your choice of light or dark mode." The sentences about the deploy's visit
-// counting are checked against platform/src/analytics in test/site.test.ts (R1.1-1); `vite preview` has no
-// analytics script, and hw-events.js sends nothing to an automated browser.
-test("README's privacy sentences: play sends nothing off the page's origin and stores only the theme", async ({ page }) => {
+// remembers two things between visits: your choice of light or dark mode, and the cases you solved, each with how
+// many lines you crossed out and how many tries it took." The sentences about the deploy's visit counting are checked
+// against platform/src/analytics in test/site.test.ts (R1.1-1); `vite preview` has no analytics script, and
+// hw-events.js sends nothing to an automated browser.
+test("README's privacy sentences: play sends nothing off the page's origin and stores only the theme and the solves", async ({ page }) => {
   const requests: string[] = [];
   page.on('request', (r) => requests.push(r.url()));
   await page.goto('/');
@@ -226,12 +235,14 @@ test("README's privacy sentences: play sends nothing off the page's origin and s
   await retrain(page).click();
   await expect(result(page)).toBeVisible();
   await result(page).getByRole('link', { name: 'Next case', exact: true }).click();
-  await line(page, 3).click();
+  await line(page, 4).click();
   await retrain(page).click();
   await expect(message(page)).toHaveText('It still says that.');
   await page.getByRole('button', { name: /^Switch to (dark|light) mode$/ }).click();
   const origin = new URL(page.url()).origin;
   expect(requests.filter((u) => !u.startsWith(origin) && !u.startsWith('data:'))).toEqual([]);
-  const stored = await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage), cookie: document.cookie }));
-  expect(stored).toEqual({ local: ['hw-theme'], session: [], cookie: '' });
+  const stored = await page.evaluate(() => ({ local: Object.keys(localStorage).sort(), session: Object.keys(sessionStorage), cookie: document.cookie }));
+  expect(stored).toEqual({ local: ['hw-theme', 'nobody-said-that.progress'], session: [], cookie: '' });
+  // The solved case, its lines crossed out and its tries: nothing else, and none of the lines.
+  expect(await page.evaluate(() => localStorage.getItem('nobody-said-that.progress'))).toBe('{"solves":{"01":{"lines":1,"tries":1}}}');
 });

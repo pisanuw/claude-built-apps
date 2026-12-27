@@ -46,9 +46,11 @@ describe('AC-10 and S3-6 index.html', () => {
     expect(html).not.toMatch(/data-site-footer|<footer/);
   });
 
-  it('has the top bar with the app\'s name and the switch before the page, and the page in <main id="app">', () => {
+  it('has the top bar with the app\'s name, the link to the case list and the switch before the page, and the page in <main id="app">', () => {
     const body = html.slice(html.indexOf('<body>'), html.indexOf('</body>'));
-    expect(body).toMatch(/<header class="top-bar">\s*<a class="app-name" href="#\/">Nobody Said That<\/a>\s*<hw-theme-toggle><\/hw-theme-toggle>\s*<\/header>\s*<main id="app"><\/main>/);
+    expect(body).toMatch(
+      /<header class="top-bar">\s*<a class="app-name" href="#\/">Nobody Said That<\/a>\s*<nav class="top-links" aria-label="Main"><a href="#\/cases">Cases<\/a><\/nav>\s*<hw-theme-toggle><\/hw-theme-toggle>\s*<\/header>\s*<main id="app"><\/main>/,
+    );
   });
 });
 

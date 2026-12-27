@@ -31,6 +31,8 @@ async function open(hash = '') {
 }
 
 beforeEach(async () => {
+  // Solves are kept in localStorage (AC-22); each test starts with none, so the home page is case 01.
+  localStorage.clear();
   // jsdom has no scrolling; a route opened after the first scrolls to the top (AC-47).
   window.scrollTo = (() => {}) as typeof window.scrollTo;
   await import('../src/lib/hw-theme.js');
@@ -170,7 +172,7 @@ describe('AC-8 the result of a solved case', () => {
     expect(result().querySelector('[data-testid="result-line"]')!.textContent).toBe('You crossed out 1. Best possible: 1. Tries: 1. Perfect.');
     expect(result().querySelector('[data-testid="why"]')!.textContent).toBe('Penguins cannot fly.');
     const next = [...result().querySelectorAll('a')].find((a) => a.textContent === 'Next case')!;
-    expect(next.getAttribute('href')).toBe('#/case/07');
+    expect(next.getAttribute('href')).toBe('#/case/02');
   });
 
   it('counts every line crossed out, more than the best', async () => {
@@ -181,7 +183,7 @@ describe('AC-8 the result of a solved case', () => {
     expect(result().querySelector('[data-testid="result-line"]')!.textContent).toBe('You crossed out 3. Best possible: 2. Tries: 1.');
   });
 
-  it('"Next case" goes 01, 07, 13 and back to 01, each solved in turn', async () => {
+  it('"Next case" opens the next case in id order, and case 01 after the last one (milestone 3: 01 to 24)', async () => {
     const solveWith = (crossed: number[], said: string) => {
       press(...crossed);
       retrain().click();
@@ -189,13 +191,17 @@ describe('AC-8 the result of a solved case', () => {
       expect(result().hidden).toBe(false);
       return result().querySelector('a')!.getAttribute('href')!;
     };
-    let href = solveWith([2], 'Penguins are birds that swim.');
-    await hashChange(href);
+    expect(solveWith([2], 'Penguins are birds that swim.')).toBe('#/case/02');
+    await hashChange('#/case/06');
+    expect(solveWith([1], 'Mercury is the closest planet to the Sun.')).toBe('#/case/07');
+    await hashChange('#/case/07');
     expect(sentence()).toBe(WHALES.first);
-    href = solveWith([2, 4], 'Whales are animals that breathe air.');
-    await hashChange(href);
+    expect(solveWith([2, 4], 'Whales are animals that breathe air.')).toBe('#/case/08');
+    await hashChange('#/case/13');
     expect(sentence()).toBe(MOON.first);
-    href = solveWith([1, 4], 'The Moon is a rock that orbits the Earth.');
+    expect(solveWith([1, 4], 'The Moon is a rock that orbits the Earth.')).toBe('#/case/14');
+    await hashChange('#/case/24');
+    const href = solveWith([1, 2, 3, 5], 'A spider is an animal with eight legs.');
     expect(href).toBe('#/case/01');
     await hashChange(href);
     expect(sentence()).toBe(PENGUINS.first);
@@ -243,23 +249,33 @@ describe('AC-10 the top bar on every route', () => {
     expect(name.textContent).toBe('Nobody Said That');
     expect(name.getAttribute('href')).toBe('#/');
     expect(bar.querySelector('hw-theme-toggle')).not.toBeNull();
-    // Nothing else in the bar in milestone 1: no links to later screens, no sign-in.
-    expect(bar.children).toHaveLength(2);
+    // Milestone 3 adds the link to its screen, "Cases" (SPEC section 4); no sign-in before milestone 5.
+    expect([...bar.children].map((e) => e.tagName.toLowerCase())).toEqual(['a', 'nav', 'hw-theme-toggle']);
+    expect([...bar.querySelectorAll('nav a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['Cases', '#/cases']]);
     expect(main().contains(bar)).toBe(false);
   });
 });
 
-describe('the routes of milestone 1', () => {
+describe('the routes of milestones 1 and 3', () => {
   it('reads the hash', () => {
     expect(parseRoute('')).toEqual({ name: 'home' });
     expect(parseRoute('#')).toEqual({ name: 'home' });
     expect(parseRoute('#/')).toEqual({ name: 'home' });
     expect(parseRoute('#/case/01')).toEqual({ name: 'case', id: '01' });
     expect(parseRoute('#/case/13')).toEqual({ name: 'case', id: '13' });
-    expect(parseRoute('#/case/02')).toEqual({ name: 'not-found' });
-    expect(parseRoute('#/case/1')).toEqual({ name: 'not-found' });
-    expect(parseRoute('#/case/013')).toEqual({ name: 'not-found' });
-    expect(parseRoute('#/cases')).toEqual({ name: 'not-found' });
+    expect(parseRoute('#/case/02')).toEqual({ name: 'case', id: '02' });
+    expect(parseRoute('#/case/24')).toEqual({ name: 'case', id: '24' });
+    expect(parseRoute('#/cases')).toEqual({ name: 'cases' });
+    // AC-21: any other case number has no case (D-43).
+    expect(parseRoute('#/case/99')).toEqual({ name: 'no-case' });
+    expect(parseRoute('#/case/00')).toEqual({ name: 'no-case' });
+    expect(parseRoute('#/case/25')).toEqual({ name: 'no-case' });
+    expect(parseRoute('#/case/1')).toEqual({ name: 'no-case' });
+    expect(parseRoute('#/case/013')).toEqual({ name: 'no-case' });
+    expect(parseRoute('#/case/')).toEqual({ name: 'no-case' });
+    expect(parseRoute('#/case/01/x')).toEqual({ name: 'not-found' });
+    expect(parseRoute('#/cases/')).toEqual({ name: 'not-found' });
+    expect(parseRoute('#/nowhere')).toEqual({ name: 'not-found' });
   });
 
   it('any other route shows "Nothing here." with "Play case 1"', async () => {

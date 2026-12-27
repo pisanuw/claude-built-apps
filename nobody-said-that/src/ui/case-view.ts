@@ -1,14 +1,16 @@
 /**
- * A case (SPEC section 4, `#/case/<id>`; AC-5 to AC-9, AC-14 to AC-18, AC-46): the start words, the AI's sentence
- * with each word a button that opens what the AI counted, the numbered lines as toggle buttons, "Retrain", "Start
- * over" and the tries, the message after each retrain, and, once solved, the result, the receipt and the memory
- * control.
+ * A case (SPEC section 4, `#/case/<id>`; AC-5 to AC-9, AC-14 to AC-18, AC-23, AC-46, AC-48 to AC-50): the start
+ * words, the AI's sentence with each word a button that opens what the AI counted, the numbered lines as toggle
+ * buttons, "Retrain", "Start over" and the tries, the message after each retrain, and, once solved, the result with
+ * "Send to a friend", the receipt and the memory control.
  */
 import { nextCase, type Case } from '../core/cases';
 import { judge } from '../core/judge';
-import { CASE_TEXT, caseLabel, MEMORY_TEXT, RECEIPT_TEXT, resultLine, triesLine, WORD_TEXT } from '../core/messages';
+import { CASE_TEXT, caseLabel, MEMORY_TEXT, RECEIPT_TEXT, resultLine, SHARE_TEXT, shareText, triesKept, triesLine, WORD_TEXT } from '../core/messages';
 import { capitalise, generate, numbered, trace, wordsOf, type Candidate, type Step, type Trace } from '../core/model';
+import type { Solve } from '../core/progress';
 import { el } from './dom';
+import { sendText } from './share';
 
 const sameSet = (a: ReadonlySet<number>, b: ReadonlySet<number>) => a.size === b.size && [...a].every((n) => b.has(n));
 
@@ -20,9 +22,16 @@ export interface CaseView {
   heading: HTMLElement;
 }
 
+export interface CaseOptions {
+  /** Called on each "Retrain" that solves the case, with the lines crossed out and the tries kept (AC-22). */
+  onSolved?: (solve: Solve) => void;
+  /** A line above the case, such as "You have solved all 24." on the home page (AC-22). */
+  note?: string;
+}
+
 let views = 0;
 
-export function renderCase(main: HTMLElement, c: Case): CaseView {
+export function renderCase(main: HTMLElement, c: Case, options: CaseOptions = {}): CaseView {
   const id = `case-${++views}`;
   const win = main.ownerDocument.defaultView;
   const startCount = wordsOf(c.start).length;
@@ -63,12 +72,19 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
   const triesText = el('p', { class: 'tries', 'data-testid': 'tries' }, triesLine(0));
   const resultText = el('p', { class: 'result-line', 'data-testid': 'result-line' });
   const next = nextCase(c.id);
+  // "Send to a friend" (AC-23): "Copied" in a status line, or, when copying fails, the text shown selected.
+  const shareButton = el('button', { type: 'button', class: 'secondary' }, SHARE_TEXT.button);
+  const shareStatus = el('p', { class: 'share-status', role: 'status', 'data-testid': 'share-status' });
+  const shareField = el('textarea', { id: `${id}-share`, class: 'share-text', readonly: true, rows: '3', 'data-testid': 'share-text' });
+  const shareFallback = el('p', { class: 'share-fallback', hidden: true }, el('label', { for: shareField.id }, SHARE_TEXT.copyLabel), shareField);
   const resultHead = el(
     'div',
     { class: 'result-head' },
     resultText,
     el('p', { class: 'why' }, el('span', { class: 'why-label' }, CASE_TEXT.whyLabel), ' ', el('span', { 'data-testid': 'why' }, c.why)),
-    el('a', { class: 'button-link', href: `#/case/${next.id}` }, CASE_TEXT.nextCase),
+    el('p', { class: 'result-actions' }, el('a', { class: 'button-link', href: `#/case/${next.id}` }, CASE_TEXT.nextCase), shareButton),
+    shareStatus,
+    shareFallback,
   );
   const result = el('section', { class: 'result', 'aria-label': 'Solved', hidden: true }, resultHead, receipt(firstTrace, startCount, id), memoryControl(c, id));
 
@@ -102,11 +118,14 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
     closePanel(false);
     const { completion, steps } = current;
     if (completion.ending === 'unknown') {
-      // S3-7 (b): the AI counted nothing, so its words are plain text and there is nothing to press.
+      // S3-7 (b): the AI counted nothing, so its words are plain text and there is nothing to press. The polite
+      // region just before it already holds these words, so a screen reader meets them once (R2.2-1, AC-48).
       sentence.replaceChildren(completion.text);
+      sentence.setAttribute('aria-hidden', 'true');
       hint.hidden = true;
       return;
     }
+    sentence.removeAttribute('aria-hidden');
     hint.hidden = false;
     const shown = [...completion.words];
     shown[0] = capitalise(shown[0]);
@@ -166,6 +185,9 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
     }),
   );
 
+  /** The solve the result shows, for "Send to a friend": the lines crossed out and the tries at that moment. */
+  let solvedWith = { lines: 0, tries: 0 };
+
   retrain.addEventListener('click', () => {
     if (retrain.getAttribute('aria-disabled') === 'true') return;
     const j = judge(c.lines, c.start, crossed);
@@ -178,7 +200,11 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
     announce.textContent = `${j.completion.text} ${j.message} ${triesLine(tries)}.`;
     result.hidden = !j.solved;
     if (j.solved) {
+      solvedWith = { lines: crossed.size, tries };
       resultText.textContent = resultLine(crossed.size, c.best, tries);
+      shareStatus.textContent = '';
+      shareFallback.hidden = true;
+      options.onSolved?.({ lines: crossed.size, tries: triesKept(tries) });
       bringIntoView(resultHead, win);
     }
     drawRetrain();
@@ -191,18 +217,40 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
     lineButtons.forEach((button, i) => drawLine(button, i + 1));
     drawSentence();
     message.textContent = '';
-    announce.textContent = WORD_TEXT.startedOver(firstTrace.completion.text);
+    // A second "Start over" in a row says "again", so the region's text changes and is read each time (R2.1-3).
+    const again = announce.textContent === WORD_TEXT.startedOver(firstTrace.completion.text, false);
+    announce.textContent = WORD_TEXT.startedOver(firstTrace.completion.text, again);
     result.hidden = true;
     drawRetrain();
   });
 
+  shareButton.addEventListener('click', async () => {
+    const text = shareText(c.id, solvedWith.lines, c.best, solvedWith.tries);
+    shareStatus.textContent = '';
+    shareFallback.hidden = true;
+    const outcome = await sendText(text, (win ?? window).navigator);
+    // The player may have moved on while the share sheet was open.
+    if (!shareButton.isConnected || result.hidden) return;
+    if (outcome === 'copied') shareStatus.textContent = SHARE_TEXT.copied;
+    if (outcome === 'failed') {
+      shareField.value = text;
+      shareFallback.hidden = false;
+      shareField.focus();
+      shareField.select();
+    }
+  });
+
   drawSentence();
-  // One column on a phone. From 960 px wide, two (D-42): the AI and the result at the left, the notebook and its
-  // buttons at the right, so the result's head is in view at 1280 by 800 whatever the fonts (AC-46).
+  // One column on a phone. From 960 px wide, two (D-42, D-46): the AI's section at the left and the notebook at the
+  // right; below them, "Retrain" and "Start over" at the right and, once solved, the result beside them at the left.
+  // The result's head therefore starts where "Retrain" is, however long the notebook (AC-50), and is in view at 1280
+  // by 800 for the short cases whatever the fonts (AC-46).
+  const note = options.note ? el('p', { class: 'case-note', 'data-testid': 'case-note' }, options.note) : null;
   main.replaceChildren(
     el(
       'div',
       { class: 'case' },
+      note,
       el('p', { class: 'case-label' }, caseLabel(c.id)),
       heading,
       el('p', { class: 'intro' }, CASE_TEXT.intro),
@@ -212,8 +260,8 @@ export function renderCase(main: HTMLElement, c: Case): CaseView {
         { class: 'notebook' },
         el('p', { class: 'task' }, CASE_TEXT.task),
         el('ol', { class: 'lines', 'aria-label': CASE_TEXT.linesLabel }, ...lineButtons.map((b) => el('li', {}, b))),
-        el('div', { class: 'actions' }, retrain, startOver, triesText),
       ),
+      el('div', { class: 'actions' }, retrain, startOver, triesText),
       result,
     ),
   );

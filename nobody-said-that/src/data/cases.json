@@ -20,6 +20,72 @@
       "why": "Penguins cannot fly."
     },
     {
+      "id": "02",
+      "chapter": 1,
+      "start": "Bats are",
+      "lines": [
+        "Bats are mammals that fly.",
+        "Platypuses are mammals that lay eggs.",
+        "Echidnas are mammals that lay eggs.",
+        "Bats rest hanging upside down."
+      ],
+      "best": 1,
+      "why": "Bats give birth to live young. They do not lay eggs."
+    },
+    {
+      "id": "03",
+      "chapter": 1,
+      "start": "Octopuses are",
+      "lines": [
+        "Snails are animals with one foot.",
+        "Octopuses are animals with eight arms.",
+        "Snails carry their shells on their backs.",
+        "An octopus has three hearts."
+      ],
+      "best": 1,
+      "why": "An octopus has eight arms. It is the snail that moves on one foot."
+    },
+    {
+      "id": "04",
+      "chapter": 1,
+      "start": "The Sun",
+      "lines": [
+        "The Sun rises in the east.",
+        "We see sunsets in the west.",
+        "The evening star shines in the west.",
+        "Shadows are longest at sunrise and sunset."
+      ],
+      "best": 1,
+      "why": "The Sun rises in the east and sets in the west."
+    },
+    {
+      "id": "05",
+      "chapter": 1,
+      "start": "Polar bears",
+      "lines": [
+        "Polar bears live in the Arctic.",
+        "Emperor penguins live in the Antarctic.",
+        "Leopard seals live in the Antarctic.",
+        "Emperor penguins huddle together to keep warm.",
+        "Seals swim under the sea ice."
+      ],
+      "best": 1,
+      "why": "Polar bears live only in the far north. The Antarctic is at the other end of the Earth."
+    },
+    {
+      "id": "06",
+      "chapter": 1,
+      "start": "Mercury is",
+      "lines": [
+        "Venus is the hottest planet in the solar system.",
+        "Mercury is the closest planet to the Sun.",
+        "Jupiter is the largest planet in the solar system.",
+        "Mars is called the red planet."
+      ],
+      "best": 1,
+      "why": "Venus is hotter than Mercury, because its thick air traps the Sun's heat."
+    },
+    {
       "id": "07",
       "chapter": 2,
       "start": "Whales are",
@@ -33,6 +99,76 @@
       "why": "Whales have lungs, not gills: they come up to breathe air."
     },
     {
+      "id": "08",
+      "chapter": 2,
+      "start": "Snakes are",
+      "lines": [
+        "Snakes are reptiles that have no legs.",
+        "Crocodiles are reptiles that have four legs.",
+        "Turtles are reptiles that have four legs.",
+        "Iguanas are reptiles that have four legs.",
+        "Snakes use their tongues to smell."
+      ],
+      "best": 2,
+      "why": "Snakes have no legs. They move by bending their bodies."
+    },
+    {
+      "id": "09",
+      "chapter": 2,
+      "start": "Peanuts are",
+      "lines": [
+        "Walnuts are seeds that grow on trees.",
+        "Almonds are seeds that grow on trees.",
+        "Peanuts are seeds that grow underground.",
+        "Peanut butter is made from roasted peanuts."
+      ],
+      "best": 2,
+      "why": "Peanuts grow in pods under the ground, not on trees."
+    },
+    {
+      "id": "10",
+      "chapter": 2,
+      "start": "Mount Everest",
+      "lines": [
+        "Mount Everest is the highest mountain in Asia.",
+        "Kilimanjaro is the highest mountain in Africa.",
+        "Mount Kenya is the second highest mountain in Africa.",
+        "Mount Stanley is the third highest mountain in Africa.",
+        "The Himalayas have the world's tallest peaks."
+      ],
+      "best": 2,
+      "why": "Mount Everest is in Asia. The highest mountain in Africa is Kilimanjaro."
+    },
+    {
+      "id": "11",
+      "chapter": 2,
+      "start": "Chickens are",
+      "lines": [
+        "Hummingbirds are birds that can fly backwards.",
+        "Chickens are birds that scratch the ground for food.",
+        "Parrots are birds that can copy sounds.",
+        "Owls are birds that can see in dim light.",
+        "Hummingbirds drink nectar from flowers."
+      ],
+      "best": 2,
+      "why": "Chickens can fly only a little, and never backwards."
+    },
+    {
+      "id": "12",
+      "chapter": 2,
+      "start": "Paper is",
+      "lines": [
+        "Glass is made from sand.",
+        "Paper is made from wood.",
+        "Cheese is made from milk.",
+        "Yogurt is made from milk.",
+        "Butter is made from cream.",
+        "Bread is made from flour."
+      ],
+      "best": 2,
+      "why": "Paper is made from wood. Milk goes into cheese and yogurt."
+    },
+    {
       "id": "13",
       "chapter": 3,
       "start": "The Moon",
@@ -44,6 +180,199 @@
       ],
       "best": 2,
       "why": "The Moon is not a planet, and it orbits the Earth."
+    },
+    {
+      "id": "14",
+      "chapter": 3,
+      "start": "The Pacific",
+      "lines": [
+        "The Arctic Ocean is the smallest ocean.",
+        "Australia is the smallest continent.",
+        "The Pacific Ocean is the largest ocean.",
+        "Oceans cover most of the Earth's surface."
+      ],
+      "best": 2,
+      "why": "The Pacific is the largest ocean. The smallest is the Arctic Ocean."
+    },
+    {
+      "id": "15",
+      "chapter": 3,
+      "start": "A dolphin",
+      "lines": [
+        "A bat is a mammal that can fly.",
+        "A dolphin is a mammal that lives in the sea.",
+        "A shark is a fish that lives in the sea.",
+        "A tuna is a fish that swims very fast.",
+        "A trout is a fish that lives in fresh water."
+      ],
+      "best": 3,
+      "why": "A dolphin is a mammal: it breathes air and feeds its young on milk."
+    },
+    {
+      "id": "16",
+      "chapter": 3,
+      "start": "Honey is",
+      "lines": [
+        "Silk is made by silkworms.",
+        "Pearls are made by oysters.",
+        "Honey is made by bees.",
+        "Bees store honey in wax combs."
+      ],
+      "best": 2,
+      "why": "Honey is made by bees, from the nectar of flowers."
+    },
+    {
+      "id": "17",
+      "chapter": 3,
+      "start": "Gold is",
+      "lines": [
+        "Iron is a metal that rusts in damp air.",
+        "Mercury is a metal that is liquid at room temperature.",
+        "Gold is a metal that does not rust.",
+        "Copper is a metal that carries electricity well."
+      ],
+      "best": 2,
+      "why": "Gold does not rust, which is why old gold coins still shine."
+    },
+    {
+      "id": "18",
+      "chapter": 3,
+      "start": "Butterflies are",
+      "lines": [
+        "Fireflies are insects that glow in the dark.",
+        "Honeybees are insects that make honey.",
+        "Hornets are insects that make paper nests.",
+        "Butterflies are insects that drink nectar.",
+        "Butterflies taste with their feet."
+      ],
+      "best": 3,
+      "why": "Butterflies do not make honey. Honeybees do."
+    },
+    {
+      "id": "19",
+      "chapter": 4,
+      "start": "Lions are",
+      "lines": [
+        "Pandas are animals that eat bamboo.",
+        "Cows are animals that eat grass.",
+        "Lions are animals that eat meat.",
+        "Horses are animals that eat grass.",
+        "Koalas are animals that eat leaves.",
+        "A group of lions is called a pride.",
+        "Pandas live in the mountains of China.",
+        "Koalas sleep most of the day.",
+        "Horses can sleep standing up.",
+        "Cows chew their food twice."
+      ],
+      "best": 2,
+      "why": "Lions hunt other animals and eat meat, not grass."
+    },
+    {
+      "id": "20",
+      "chapter": 4,
+      "start": "A bicycle",
+      "lines": [
+        "A car is a vehicle with four wheels.",
+        "A tricycle is a vehicle with three wheels.",
+        "A van is a vehicle with four wheels.",
+        "A bicycle is a vehicle with two wheels.",
+        "A unicycle is a vehicle with one wheel.",
+        "Trains run on rails.",
+        "Boats float on water.",
+        "Wheels were invented thousands of years ago.",
+        "Most cars need fuel or electricity to run.",
+        "Some bicycles carry two riders.",
+        "On most bicycles the pedals turn the back wheel."
+      ],
+      "best": 3,
+      "why": "A bicycle has two wheels. Cars and vans have four."
+    },
+    {
+      "id": "21",
+      "chapter": 4,
+      "start": "Wool comes",
+      "lines": [
+        "Silk comes from silkworms.",
+        "Beef comes from cows.",
+        "Wool comes from sheep.",
+        "Most milk comes from cows.",
+        "Cotton comes from a plant.",
+        "Most leather comes from cows.",
+        "Sheep are usually sheared once a year.",
+        "Silkworms eat mulberry leaves.",
+        "Cotton grows best in warm places.",
+        "Wool keeps sheep warm in winter.",
+        "Goats can climb steep rocks.",
+        "A cow's stomach has four parts."
+      ],
+      "best": 3,
+      "why": "Wool comes from sheep. Cows give milk, beef and leather."
+    },
+    {
+      "id": "22",
+      "chapter": 4,
+      "start": "The Nile",
+      "lines": [
+        "The Amazon flows into the Atlantic Ocean.",
+        "The Nile flows into the Mediterranean Sea.",
+        "The Thames flows into the North Sea.",
+        "The Congo flows into the Atlantic Ocean.",
+        "The Rhine flows into the North Sea.",
+        "Rivers carry fresh water to the sea.",
+        "Most rivers start in hills or mountains.",
+        "Salmon swim up rivers to lay their eggs.",
+        "London stands on the Thames.",
+        "The Amazon carries more water than any other river.",
+        "Boats carry goods along the Rhine.",
+        "A river's mouth is where it meets the sea."
+      ],
+      "best": 2,
+      "why": "The Nile flows north through Egypt into the Mediterranean Sea."
+    },
+    {
+      "id": "23",
+      "chapter": 4,
+      "start": "Camels are",
+      "lines": [
+        "Orangutans are animals that live in trees.",
+        "Octopuses are animals that live in the sea.",
+        "Sloths are animals that live in trees.",
+        "Camels are animals that live in deserts.",
+        "Koalas are animals that live in trees.",
+        "Camels can go many days without drinking.",
+        "A camel's hump stores fat.",
+        "Sloths move very slowly.",
+        "Octopuses have eight arms.",
+        "Koalas eat eucalyptus leaves.",
+        "Orangutans have very long arms.",
+        "Deserts get very little rain.",
+        "Some deserts are cold in winter."
+      ],
+      "best": 3,
+      "why": "Camels live in deserts, where hardly any trees grow."
+    },
+    {
+      "id": "24",
+      "chapter": 4,
+      "start": "A spider",
+      "lines": [
+        "A bee is an insect with six legs.",
+        "A crab is an animal with ten legs.",
+        "An ant is an insect with six legs.",
+        "A spider is an animal with eight legs.",
+        "A beetle is an insect with six legs.",
+        "A fly is an insect with six legs.",
+        "Many spiders spin webs to catch food.",
+        "Crabs walk sideways.",
+        "Bees carry pollen from flower to flower.",
+        "Ants live together in colonies.",
+        "Beetles have hard front wings.",
+        "Flies can walk on ceilings.",
+        "Insects have three body parts.",
+        "Spiders have two body parts."
+      ],
+      "best": 4,
+      "why": "A spider is not an insect: it has eight legs, and insects have six."
     }
   ]
 }

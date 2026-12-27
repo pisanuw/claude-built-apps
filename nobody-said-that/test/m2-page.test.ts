@@ -43,6 +43,8 @@ function open(hash = '') {
 }
 
 beforeEach(async () => {
+  // Solves are kept in localStorage (AC-22); each test starts with none, so the home page is case 01.
+  localStorage.clear();
   await import('../src/lib/hw-theme.js');
   window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
   open();
@@ -372,11 +374,11 @@ describe('AC-47 a route opened after the first opens at the top, focus on its he
 });
 
 describe('R2.1-3 "Start over" is read by the polite region', () => {
-  it('says that every line is back and what the AI says again', () => {
+  it('says that it started over and what the AI says again', () => {
     train(2);
     expect(announce()).toBe('Penguins are birds that swim. Fixed. Now it says only what line 1 says. Tries: 1.');
     button('Start over').click();
-    expect(announce()).toBe('Started over. Every line is back. It says: Penguins are birds that fly at night.');
+    expect(announce()).toBe('Started over. It says: Penguins are birds that fly at night.');
     // The nearest case: a retrain after it is read as before.
     train(4);
     expect(announce()).toBe('Penguins are birds that fly at night. It still says that. Tries: 2.');
