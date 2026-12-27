@@ -45,6 +45,12 @@ export interface Saved {
   redraw(): void;
 }
 
+/**
+ * How long the status line stays empty before a sentence that repeats the last one (R5.2-3): a live region whose text
+ * does not change is not read again, so it is emptied first and the sentence comes back a moment later.
+ */
+export const REPEAT_GAP = 150;
+
 /** Sorts account rows newest first, as the database lists them. */
 const newestFirst = (rows: AccountRow[]) => [...rows].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || (a.id < b.id ? -1 : 1));
 
@@ -57,6 +63,8 @@ export function createSaved(deps: SavedDeps): Saved {
   let slot: HTMLElement | null = null;
   let parts: ReturnType<typeof build> | null = null;
   let rowIds = 0;
+  /** While a repeated sentence waits to be said again, the status line is empty. */
+  let repeat: ReturnType<typeof setTimeout> | null = null;
 
   function build() {
     const heading = el('h2', { id: 'saved-title', tabindex: '-1' }, SAVED.title);
@@ -107,7 +115,7 @@ export function createSaved(deps: SavedDeps): Saved {
     if (!parts) return;
     const p = parts;
     const hadFocus = p.box.contains(document.activeElement);
-    p.status.textContent = message;
+    p.status.textContent = repeat ? '' : message;
     const browser = readSaved(deps.store);
     let content: Node;
     if (!holder) {
@@ -140,8 +148,20 @@ export function createSaved(deps: SavedDeps): Saved {
     if (hadFocus && !p.section.contains(document.activeElement)) p.heading.focus();
   }
 
+  const quiet = () => {
+    if (repeat) clearTimeout(repeat);
+    repeat = null;
+  };
+  /** Shows and says `text` in the status line (a live region that stays in the page, empty or not). */
   const say = (text: string) => {
+    const again = text !== '' && text === message;
+    quiet();
     message = text;
+    if (again)
+      repeat = setTimeout(() => {
+        repeat = null;
+        draw();
+      }, REPEAT_GAP);
     draw();
   };
 
@@ -239,7 +259,7 @@ export function createSaved(deps: SavedDeps): Saved {
       }
     }
     busy = null;
-    message = failed ? SAVED.writeError : copiedText(added, leftOut);
+    say(failed ? SAVED.writeError : copiedText(added, leftOut));
     loadList();
   }
 
@@ -272,7 +292,7 @@ export function createSaved(deps: SavedDeps): Saved {
     } catch {
       if (mine !== era) return;
       busy = null;
-      message = SAVED.deleteAllError;
+      say(SAVED.deleteAllError);
       loadList();
       return;
     }
@@ -280,7 +300,7 @@ export function createSaved(deps: SavedDeps): Saved {
     const cleared = clearSaved(deps.store);
     busy = null;
     // R5.1-2: the sentence says the browser's saves are gone only when the write that empties them succeeded.
-    message = cleared ? SAVED.deletedAll : SAVED.deletedAllBrowserKept;
+    say(cleared ? SAVED.deletedAll : SAVED.deletedAllBrowserKept);
     loadList();
   }
 
@@ -289,6 +309,7 @@ export function createSaved(deps: SavedDeps): Saved {
       if ((holder?.id ?? null) === (next?.id ?? null)) return;
       holder = next;
       era += 1;
+      quiet();
       message = '';
       busy = null;
       list = { kind: 'ready', rows: [] };
@@ -303,6 +324,7 @@ export function createSaved(deps: SavedDeps): Saved {
       draw();
     },
     unmount() {
+      quiet();
       slot?.replaceChildren();
       slot = null;
       parts = null;

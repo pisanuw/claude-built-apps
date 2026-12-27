@@ -18,6 +18,9 @@
       .top-bar h1 { margin: 0 auto 0 0; font-size: 1.25rem; line-height: 1.2; }
       .top-actions { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
       hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: 44px; height: 44px; }
+      /* A phone: the name, the switch and the two round sign-in buttons share one row, so the bar does not grow when
+         the sign-in arrives after the page (acceptance/m5.md, walk F); the name wraps on the narrowest screens. */
+      @media (max-width: 639.98px) { .top-bar { flex-wrap: nowrap; } .top-bar h1 { min-width: 0; font-size: 1rem; } }
     </style>
   </head>
   <body>

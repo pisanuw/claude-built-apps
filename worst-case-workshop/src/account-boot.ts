@@ -11,10 +11,15 @@ import { getSupabase, supabaseEnv, type AppClient, type SupabaseEnv } from './li
 import type { AccountHooks, App } from './ui/app';
 
 /**
- * `client` is the page's one sign-in client; `env` its public values; `fetchImpl` is for tests (the Data API
- * stand-in), as the template's client takes it.
+ * `client` is the page's one sign-in client; `env` its public values; `fetchImpl` and `pause` are for tests (the Data
+ * API stand-in, and the wait between two checks of the session, which a test makes without the wall clock: R5.2-2).
  */
-export function accountHooks(client: AppClient = getSupabase(), env: SupabaseEnv | null = supabaseEnv(), fetchImpl?: typeof fetch): AccountHooks {
+export function accountHooks(
+  client: AppClient = getSupabase(),
+  env: SupabaseEnv | null = supabaseEnv(),
+  fetchImpl?: typeof fetch,
+  pause?: (ms: number) => Promise<void>,
+): AccountHooks {
   if (!env) throw new Error('Supabase is not configured.');
   const { url, anonKey } = env;
   /** The session this tab's client holds now: another tab's sign-in can be heard first (brick-by-constraint M5a-O1). */
@@ -26,7 +31,7 @@ export function accountHooks(client: AppClient = getSupabase(), env: SupabaseEnv
   return {
     onPerson: (cb) => void onAuth((u) => cb(u ? { id: u.id, email: u.email ?? '' } : null), client),
     // Row level security keeps every call to the person's rows: each request carries that person's token or is not sent.
-    dataFor: (id) => waitForSession(new SupabaseAccountData(pinnedClient(url, anonKey, id, session, fetchImpl), id), id, sessionUser),
+    dataFor: (id) => waitForSession(new SupabaseAccountData(pinnedClient(url, anonKey, id, session, fetchImpl), id), id, sessionUser, pause),
     mountSignIn: (el) => void mountSignIn(el, { client }),
   };
 }

@@ -247,7 +247,8 @@ main button.card {
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
-  height: calc(1.5rem + 3px * 20 + 14px);
+  /* Room for the number, the tallest bar and the gap, inside the padding and border: no bar is ever squeezed. */
+  height: calc(1.5rem + 3px * 20 + 16px);
   min-width: 44px;
   padding: 4px 4px 6px;
   border: 2px solid var(--card-border);
@@ -263,22 +264,25 @@ main button.card {
 }
 .card-bar {
   display: block;
+  flex-shrink: 0;
   width: 60%;
   height: calc(var(--v, 1) * 3px);
   border-radius: 2px 2px 0 0;
   background: var(--bar);
 }
-/* The picked card: a thick border in its own colour, a mark above the number and a lift, so colour is not the only sign. */
+/* The picked card: a thick border in its own colour, a mark beside the number and a lift, so colour is not the only
+   sign. The border's second 2 px are an inset shadow and the mark sits in the number's line, so the bar keeps its
+   height (R3.1-2). */
 main button.card[aria-pressed='true'] {
-  border-width: 4px;
   border-color: var(--picked);
+  box-shadow: inset 0 0 0 2px var(--picked);
   transform: translateY(-4px);
 }
 main button.card[aria-pressed='true'] .card-number::before {
   content: '\25BC';
-  display: block;
+  margin-right: 1px;
   font-size: 0.6rem;
-  line-height: 0.6rem;
+  vertical-align: 0.15em;
   color: var(--picked);
 }
 main button.card.dragging {
@@ -316,11 +320,22 @@ main button.card.dragging {
   font-size: 0.95rem;
   font-weight: 600;
 }
+/* R2.1-3: on a phone the target line (two lines from par) and the rung (two lines at 127) keep two lines' room, so the
+   cards never move under a finger when the best rises. */
+@media (max-width: 639.98px) {
+  .targets {
+    min-height: 3em;
+  }
+  .rung {
+    min-height: 3em;
+  }
+}
 .copy-status {
   margin: 0.5rem 0 0;
 }
+/* Empty, a live region stays in the page (and in the accessibility tree), taking no room (R5.2-3). */
 .copy-status:empty {
-  display: none;
+  margin: 0;
 }
 .copy-box label {
   display: block;
@@ -413,7 +428,7 @@ details.spoiler > summary {
   justify-content: flex-end;
   gap: 2px;
   box-sizing: border-box;
-  height: calc(2.5rem + 3px * 20 + 14px);
+  height: calc(2.5rem + 3px * 20 + 16px);
   min-width: 44px;
   padding: 4px 4px 4px;
   border: 2px solid var(--card-border);
@@ -435,18 +450,19 @@ details.spoiler > summary {
   line-height: 1rem;
   color: var(--muted);
 }
-/* The two places just compared: a thick border, a mark above the number and a lift, so colour is not the only sign;
-   their names also say "just compared". */
+/* The two places just compared: a thick border, a mark beside the number and a lift, so colour is not the only sign;
+   their names also say "just compared". As on the workshop's picked card, the border's second 2 px are an inset
+   shadow and the mark sits in the number's line, so every bar is as tall as its number (R3.1-2). */
 .adv-card.compared {
-  border-width: 4px;
   border-color: var(--picked);
+  box-shadow: inset 0 0 0 2px var(--picked);
   transform: translateY(-4px);
 }
 .adv-card.compared .adv-value::before {
   content: '\25BC';
-  display: block;
+  margin-right: 1px;
   font-size: 0.6rem;
-  line-height: 0.6rem;
+  vertical-align: 0.15em;
   color: var(--picked);
 }
 /* A place never given a number during the sort: a dashed border and a star, explained in words below the places. */
@@ -477,9 +493,44 @@ details.spoiler > summary {
 main input[type='range'] {
   flex: 1 1 12rem;
   max-width: 24rem;
-  min-height: 44px;
+  height: 44px;
   margin: 0;
+  background: transparent;
   accent-color: var(--accent);
+  -webkit-appearance: none;
+  appearance: none;
+}
+/* AC-37: the thumb itself is 44 by 44 px (a round handle on a 6 px track), in the theme's colours. */
+main input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--field-border);
+}
+main input[type='range']::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--field-border);
+}
+main input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 44px;
+  height: 44px;
+  margin-top: -19px;
+  border: 3px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  box-sizing: border-box;
+}
+main input[type='range']::-moz-range-thumb {
+  width: 44px;
+  height: 44px;
+  border: 3px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  box-sizing: border-box;
 }
 .size-control output {
   min-width: 6.5em;
@@ -600,6 +651,15 @@ main input[type='range'] {
 .hw-signin-panel input.hw-signin-code-input[aria-invalid='true'] { border-color: var(--signin-error); }
 .hw-signin-text { color: var(--signin-link); }
 .hw-signin-text:focus-visible, .hw-signin-button:focus-visible { outline-color: var(--signin-link); }
+/* AC-37 (allowed by AC-10): the bar's buttons, the panel's email field and its text buttons at least 44 px high; the
+   narrow icon buttons stay round. Google's padding, type and colours are as the template draws them. */
+.hw-signin-button { height: 44px; border-radius: 22px; }
+.hw-signin-panel input[type='email'] { height: 44px; border-radius: 22px; }
+.hw-signin-text { display: inline-flex; align-items: center; min-height: 44px; }
+.hw-account-delete summary { display: list-item; min-height: 44px; line-height: 44px; }
+@media (max-width: 639.98px) {
+  .hw-signin-icon { width: 44px; padding: 0 11px; }
+}
 
 /* ---- Milestone 5: "Saved arrangements" and the admin page ------------------------------------------------------- */
 
@@ -617,8 +677,12 @@ main input[type='range'] {
   margin: 0;
   color: var(--muted);
 }
+.saved-status {
+  margin: 0.25rem 0 0;
+}
+/* Empty, the live region stays in the page (and in the accessibility tree), taking no room (R5.2-3). */
 .saved-status:empty {
-  display: none;
+  margin: 0;
 }
 .saved-rows {
   margin: 0.5rem 0;
@@ -715,7 +779,7 @@ main button[aria-disabled='true'] {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   main button.card {
-    height: calc(1.5rem + 2px * 20 + 14px);
+    height: calc(1.5rem + 2px * 20 + 16px);
   }
   .card-bar {
     height: calc(var(--v, 1) * 2px);
@@ -724,7 +788,7 @@ main button[aria-disabled='true'] {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .adv-card {
-    height: calc(2.5rem + 2px * 20 + 14px);
+    height: calc(2.5rem + 2px * 20 + 16px);
   }
   .size-table th,
   .size-table td {
@@ -752,6 +816,12 @@ main button[aria-disabled='true'] {
 
 @media print {
   hw-theme-toggle { display: none !important; }
+  /* acceptance/m4.md, observation 3: no focus ring on paper, and the dot plot's heading stays with its plot. */
+  :focus-visible { outline: none; }
+  .dots-section,
+  .size-figure {
+    break-inside: avoid;
+  }
   .all-sizes-box {
     position: static;
     width: auto;

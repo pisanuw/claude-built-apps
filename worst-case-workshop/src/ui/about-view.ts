@@ -5,11 +5,13 @@
  */
 import { el } from './dom';
 import { PRIVACY_M1, PRIVACY_M5, type PrivacyRow } from './privacy';
-import { ABOUT_TITLE, BACK_TO_WORKSHOP, HOW_IT_COUNTS, SPOILER, WHAT_IS_STORED } from './states';
+import { ABOUT_TITLE, BACK_TO_WORKSHOP, HOW_IT_COUNTS, SPOILER, WHAT_IS_STORED, NAV_MORE } from './states';
 
 export interface AboutOptions {
   /** "Show an arrangement that does it": loads the organ pipe into the workshop and goes there. */
   showMax(): void;
+  /** The spoiler was opened (AC-40's `spoiler_opened`, which the page counts once a page load). */
+  spoilerOpened?: () => void;
   rows?: PrivacyRow[];
 }
 
@@ -17,6 +19,18 @@ export function mountAbout(main: HTMLElement, options: AboutOptions): void {
   const rows = options.rows ?? [...PRIVACY_M1, ...PRIVACY_M5];
   const show = el('button', { type: 'button' }, SPOILER.button);
   show.addEventListener('click', () => options.showMax());
+  const spoiler = el(
+    'details',
+    { class: 'spoiler', id: 'spoiler' },
+    el('summary', {}, SPOILER.title),
+    ...SPOILER.argument.map((p) => el('p', {}, p)),
+    el('p', { class: 'sum' }, SPOILER.sum),
+    el('p', {}, SPOILER.check),
+    el('p', {}, show),
+  );
+  spoiler.addEventListener('toggle', () => {
+    if (spoiler.open) options.spoilerOpened?.();
+  });
   main.replaceChildren(
     el('h2', {}, ABOUT_TITLE),
     el(
@@ -28,15 +42,7 @@ export function mountAbout(main: HTMLElement, options: AboutOptions): void {
       el('p', {}, HOW_IT_COUNTS.comparison),
       el('p', {}, HOW_IT_COUNTS.textbooks),
       el('p', {}, HOW_IT_COUNTS.citation),
-      el(
-        'details',
-        { class: 'spoiler', id: 'spoiler' },
-        el('summary', {}, SPOILER.title),
-        ...SPOILER.argument.map((p) => el('p', {}, p)),
-        el('p', { class: 'sum' }, SPOILER.sum),
-        el('p', {}, SPOILER.check),
-        el('p', {}, show),
-      ),
+      spoiler,
     ),
     el(
       'section',
@@ -44,6 +50,6 @@ export function mountAbout(main: HTMLElement, options: AboutOptions): void {
       el('h3', { id: 'what-is-stored' }, WHAT_IS_STORED),
       ...rows.map((row) => el('div', { class: 'stored-row' }, el('h4', {}, row.name), el('ul', {}, ...row.sentences.map((s) => el('li', {}, s))))),
     ),
-    el('nav', { class: 'more', 'aria-label': 'More' }, el('a', { href: '#/' }, BACK_TO_WORKSHOP)),
+    el('nav', { class: 'more', 'aria-label': NAV_MORE }, el('a', { href: '#/' }, BACK_TO_WORKSHOP)),
   );
 }

@@ -18,7 +18,9 @@ import { linkHash } from '../core/link';
 import { workings } from '../core/sort';
 import { canUndo, change as changeCards, pressReversed, pressShuffle, pressSorted, showBest, swap, undo, type WorkshopState } from '../core/workshop';
 import { el } from './dom';
+import { REPEAT_GAP } from './saved-view';
 import {
+  ALREADY,
   ADVERSARY,
   BUTTONS,
   COPY,
@@ -30,6 +32,7 @@ import {
   SAID,
   SAVED,
   SCALE,
+  TARGETS_LINK,
   WORKINGS,
   bestText,
   cardName,
@@ -41,6 +44,7 @@ import {
   sidesText,
   swappedSaid,
   targetsText,
+  NAV_MORE,
 } from './states';
 
 /** The part of the Clipboard API "Copy link" uses. */
@@ -61,11 +65,20 @@ export interface WorkshopHost {
   columns(): number;
   /** Where "Copy link" writes; null when there is none. */
   clipboard: Clipboard | null;
+  /** The link is on the clipboard (AC-40's `link_copied`). */
+  linkCopied?: () => void;
   /** "Save" (AC-30): keeps the cards on screen in this browser or the account. */
   save?: (cards: number[]) => void;
   /** Draws "Saved arrangements" into the workshop's slot, and takes it away when the workshop goes. */
   mountSaved?: (slot: HTMLElement) => void;
   unmountSaved?: () => void;
+}
+
+/** `text` with its first `words` made a link to `href` (the words stay as they are; a link inside a sentence). */
+export function linkWithin(text: string, words: string, href: string): (string | HTMLAnchorElement)[] {
+  const at = text.indexOf(words);
+  if (at < 0) return [text];
+  return [text.slice(0, at), el('a', { href }, words), text.slice(at + words.length)].filter((x) => x !== '');
 }
 
 /** The address of a link to `cards` (AC-21): `<origin>/#/c/` and the numbers joined by dots. */
@@ -151,16 +164,25 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     panel,
     savedSlot,
     said,
-    el('nav', { class: 'more', 'aria-label': 'More' }, el('a', { href: '#/adversary' }, ADVERSARY.link), el('a', { href: '#/scale' }, SCALE.link), el('a', { href: '#/about' }, HOW_IT_WORKS)),
+    el('nav', { class: 'more', 'aria-label': NAV_MORE }, el('a', { href: '#/adversary' }, ADVERSARY.link), el('a', { href: '#/scale' }, SCALE.link), el('a', { href: '#/about' }, HOW_IT_WORKS)),
   );
 
   function draw(): void {
     const s = host.get();
     count.textContent = String(s.count);
     change.textContent = changeLine;
-    noteLine.textContent = host.note();
-    noteLine.hidden = noteLine.textContent === '';
-    targets.textContent = targetsText(s.best.count);
+    const note = host.note();
+    if (note) {
+      noteLine.textContent = note;
+      noteLine.style.minHeight = '';
+      noteLine.hidden = false;
+    } else if (noteLine.textContent) {
+      // The line goes at the first change: its room stays until the next screen is drawn, so the cards below do not
+      // move under the finger or pointer that made the change (R2.1-3).
+      noteLine.style.minHeight = `${noteLine.offsetHeight}px`;
+      noteLine.textContent = '';
+    } else noteLine.hidden = !noteLine.style.minHeight;
+    targets.replaceChildren(...linkWithin(targetsText(s.best.count), TARGETS_LINK, '#/adversary'));
     bestValue.textContent = bestText(s.best.count);
     rung.textContent = rungText(s.best.count);
     s.cards.forEach((v, place) => {
@@ -229,6 +251,8 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     changeLine = changeText(before.count, after.count);
     // A new rung is said with the change that reached it (D-21).
     const reached = rungText(after.best.count);
+    if (again) clearTimeout(again);
+    again = null;
     said.textContent = [say(before.count, after.count), reached !== rungText(before.best.count) ? reached : ''].filter(Boolean).join(' ');
     // A link copied for the cards before no longer fits them, and an answer still on its way is for those cards.
     copyTurn++;
@@ -356,17 +380,39 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
 
   // ---- Buttons ------------------------------------------------------------------------------------------------
 
-  const button = (b: HTMLButtonElement, act: (s: WorkshopState) => WorkshopState, what: string) =>
+  /** A sentence for the live region that may repeat the last one: emptied first, so it is read again (R5.2-3). */
+  let again: ReturnType<typeof setTimeout> | null = null;
+  const sayAgain = (text: string) => {
+    if (again) clearTimeout(again);
+    again = null;
+    if (said.textContent !== text) {
+      said.textContent = text;
+      return;
+    }
+    said.textContent = '';
+    again = setTimeout(() => {
+      again = null;
+      said.textContent = text;
+    }, REPEAT_GAP);
+  };
+
+  const button = (b: HTMLButtonElement, act: (s: WorkshopState) => WorkshopState, what: string, already?: string) =>
     b.addEventListener('click', () => {
       selected = null;
-      apply(act(host.get()), (x, y) => changedSaid(what, x, y));
+      const next = act(host.get());
+      // A press that leaves the cards as they were is not a change (D-4), but it is answered: "No change" under the
+      // count and a sentence for a screen reader, so the press is never silent (D-61).
+      if (next === host.get() && already) {
+        changeLine = changeText(next.count, next.count);
+        sayAgain(already);
+      } else apply(next, (x, y) => changedSaid(what, x, y));
       draw();
     });
-  button(sortedBtn, pressSorted, SAID.sorted);
-  button(reversedBtn, pressReversed, SAID.reversed);
+  button(sortedBtn, pressSorted, SAID.sorted, ALREADY.sorted);
+  button(reversedBtn, pressReversed, SAID.reversed, ALREADY.reversed);
   button(shuffleBtn, (s) => pressShuffle(s, host.random), SAID.shuffled);
   button(undoBtn, undo, SAID.undone);
-  button(showIt, () => showBest(host.refresh()), SAID.best);
+  button(showIt, () => showBest(host.refresh()), SAID.best, ALREADY.best);
 
   // ---- Copy link (AC-21) ---------------------------------------------------------------------------------------
 
@@ -393,7 +439,9 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
     }
     write.then(
       () => {
-        if (current()) copyStatus.textContent = COPY.copied;
+        if (!current()) return;
+        copyStatus.textContent = COPY.copied;
+        host.linkCopied?.();
       },
       refused,
     );
@@ -411,6 +459,7 @@ export function mountWorkshop(main: HTMLElement, host: WorkshopHost): WorkshopVi
       apply(changeCards(host.get(), cards, 'load'), (x, y) => changedSaid(what, x, y));
     },
     destroy: () => {
+      if (again) clearTimeout(again);
       host.unmountSaved?.();
       copyTurn++;
       window.removeEventListener('pointermove', onMove);

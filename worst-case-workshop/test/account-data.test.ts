@@ -270,6 +270,26 @@ describe('R5.1-1 pinnedClient: each request carries the person\'s own token, or 
     expect(sent.at(-1)).toBe(`GET ${A}`);
   });
 
+  it('R5.1-3: deleteAll throws when the arrangements\' delete fails, and leaves the visit and the rows', async () => {
+    const A = uid(0xa9);
+    const base = rest.fetch();
+    const sent: string[] = [];
+    const failRows = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (init?.method === 'DELETE') sent.push(url.includes('/rest/v1/visits') ? 'visits' : 'arrangements');
+      if (init?.method === 'DELETE' && url.includes('/rest/v1/arrangements')) return new Response(JSON.stringify({ code: 'PGRST000', message: 'down' }), { status: 500, headers: { 'content-type': 'application/json' } });
+      return base(input, init);
+    }) as typeof fetch;
+    const a = new SupabaseAccountData(pinnedClient('https://auth.hintwise.org', 'anon-key', A, async () => ({ userId: A, token: tokenFor(A) }), failRows), A);
+    await a.add(organPipe(20));
+    await a.touchVisit();
+    await expect(a.deleteAll()).rejects.toBeTruthy();
+    // The visit's delete is never sent after the first failed, and both are still there.
+    expect(sent).toEqual(['arrangements']);
+    expect((await a.list()).map((r) => r.cards)).toEqual([organPipe(20)]);
+    expect((await a.exportData()).visit).not.toBeNull();
+  });
+
   it('R5.1-3: deleteAll throws when the visit\'s delete fails, after the arrangements went', async () => {
     const A = uid(0xa8);
     const base = rest.fetch();

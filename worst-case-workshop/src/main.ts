@@ -9,5 +9,11 @@ import { mountApp } from './ui/app';
 
 const main = document.getElementById('main');
 if (!main) throw new Error('index.html needs <main id="main">');
-const app = mountApp(main);
-if (import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY) void import('./account-boot').then((m) => m.boot(app));
+// Written so that Vite and the minifier fold it: a build without the values has no account module at all.
+const live = !!(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
+const app = mountApp(main, { accountPending: live });
+if (live)
+  import('./account-boot').then(
+    (m) => m.boot(app),
+    () => app.accountFailed(),
+  );

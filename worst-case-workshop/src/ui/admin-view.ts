@@ -7,30 +7,40 @@
 import type { AccountData, AdminUser } from '../lib/account-data';
 import { countComparisons } from '../core/sort';
 import { el } from './dom';
-import { ADMIN, BACK_TO_WORKSHOP, dateTimeText } from './states';
+import { ADMIN, BACK_TO_WORKSHOP, dateTimeText, NAV_MORE } from './states';
 
-/** Whether the person on the page is an admin: not known yet, no, or yes (with their data). */
-export type AdminAccess = { kind: 'checking' } | { kind: 'no' } | { kind: 'yes'; data: AccountData };
+/**
+ * Whether the person on the page is an admin: not known yet, no, yes (with their data), or not known because the
+ * question could not be asked (`is_admin()` or the account itself could not be reached; AC-35), with a way to ask again.
+ */
+export type AdminAccess = { kind: 'checking' } | { kind: 'no' } | { kind: 'yes'; data: AccountData } | { kind: 'error'; retry: () => void };
 
 export interface AdminView {
   destroy(): void;
 }
 
-const back = () => el('nav', { class: 'more', 'aria-label': 'More' }, el('a', { href: '#/' }, BACK_TO_WORKSHOP));
+const back = () => el('nav', { class: 'more', 'aria-label': NAV_MORE }, el('a', { href: '#/' }, BACK_TO_WORKSHOP));
 
 /** The highest count among a person's arrangements, or '' when they saved none. */
 export const highestCount = (cards: number[][]): string => (cards.length ? String(Math.max(...cards.map((c) => countComparisons(c)))) : '');
 
 export function mountAdmin(main: HTMLElement, access: AdminAccess): AdminView {
   let live = true;
+  // The heading takes the focus when a press's button goes away (a "Try again"), so it never falls to the page's top.
+  const heading = (text: string) => el('h2', { id: 'admin-title', tabindex: '-1' }, text);
   if (access.kind !== 'yes') {
-    if (access.kind === 'checking') main.replaceChildren(el('h2', {}, ADMIN.title), el('p', { role: 'status' }, ADMIN.loading));
-    else main.replaceChildren(el('h2', {}, ADMIN.notFound), el('p', {}, ADMIN.notFoundText), back());
+    if (access.kind === 'checking') main.replaceChildren(heading(ADMIN.title), el('p', { role: 'status', id: 'admin-status' }, ADMIN.loading));
+    else if (access.kind === 'error') {
+      const retry = el('button', { type: 'button' }, ADMIN.tryAgain);
+      retry.addEventListener('click', () => access.retry());
+      main.replaceChildren(heading(ADMIN.title), el('p', { role: 'status', id: 'admin-status' }, ADMIN.error), el('div', { class: 'admin-list' }, retry), back());
+    } else main.replaceChildren(heading(ADMIN.notFound), el('p', {}, ADMIN.notFoundText), back());
     return { destroy: () => undefined };
   }
+  const title = heading(ADMIN.title);
   const status = el('p', { role: 'status', id: 'admin-status' });
   const box = el('div', { class: 'admin-list' });
-  main.replaceChildren(el('h2', {}, ADMIN.title), status, box, back());
+  main.replaceChildren(title, status, box, back());
 
   function table(users: AdminUser[]): HTMLTableElement {
     return el(
@@ -58,8 +68,10 @@ export function mountAdmin(main: HTMLElement, access: AdminAccess): AdminView {
   }
 
   function load(data: AccountData): void {
+    const hadFocus = box.contains(document.activeElement);
     status.textContent = ADMIN.loading;
     box.replaceChildren();
+    if (hadFocus) title.focus();
     data.adminUsers().then(
       (users) => {
         if (!live) return;

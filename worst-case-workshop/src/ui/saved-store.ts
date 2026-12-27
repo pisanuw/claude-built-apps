@@ -65,8 +65,13 @@ export function removeSaved(store: Store | null, cards: number[]): boolean {
   );
 }
 
-/** Removes every save in this browser (AC-33, after the account's deletes succeeded). */
+/**
+ * Removes every save in this browser (AC-33, after the account's deletes succeeded). True when none is left: the write
+ * succeeded, or there was nothing saved to remove (R5.1-2: a store that refuses writes with nothing in it holds no
+ * save that "could not be removed").
+ */
 export function clearSaved(store: Store | null): boolean {
   if (!store) return true;
-  return write(store, []);
+  const none = readSaved(store).length === 0;
+  return write(store, []) || none;
 }

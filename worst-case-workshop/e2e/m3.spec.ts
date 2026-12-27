@@ -53,8 +53,10 @@ test('AC-25 each press of "Next comparison" makes one comparison, marks the two 
   await expect(place(page, 10)).toHaveClass(/compared/);
   await expect(place(page, 1).locator('.adv-value')).toHaveText('1');
   // Marked by a shape (a thicker border), not by colour alone.
-  expect(await place(page, 1).evaluate((e) => getComputedStyle(e).borderTopWidth)).toBe('4px');
-  expect(await place(page, 2).evaluate((e) => getComputedStyle(e).borderTopWidth)).toBe('2px');
+  // A 2 px border and, inside it, 2 px more of the pick's colour drawn as an inset shadow (R3.1-2, D-60).
+  const ring = (n: number) => place(page, n).evaluate((e) => [getComputedStyle(e).borderTopWidth, getComputedStyle(e).boxShadow]);
+  expect(await ring(1)).toEqual(['2px', expect.stringMatching(/ 0px 0px 0px 2px inset$/)]);
+  expect(await ring(2)).toEqual(['2px', 'none']);
   await btn(page, 'Next comparison').click();
   await expect(advCount(page)).toHaveText('2 comparisons');
   await expect(said(page)).toHaveText('Place 10 or place 20? Both blank: place 10 gets 2, so place 10 is smaller.');
@@ -135,7 +137,8 @@ test('AC-27 "Use these cards": 118 and the line; the best stays 68 until a swap 
   await card(page, 2).click();
   await expect(page.locator('#count')).toHaveText('103 comparisons');
   await expect(page.locator('.best-value')).toHaveText('Your best: 103');
-  await expect(page.locator('#note')).toBeHidden();
+  // Emptied, its room kept until the next screen, so the cards do not move (R2.1-3).
+  await expect(page.locator('#note')).toHaveText('');
   await btn(page, 'Undo').click();
   expect(await values(page)).toEqual(AC3);
   await btn(page, 'Undo').click();

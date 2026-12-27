@@ -10,7 +10,7 @@ import { runAdversary } from '../core/adversary';
 import { costRatio, scaleRow, SIZES, type ScaleRow } from '../core/scale';
 import { dotPlot, SERIES, sizeChart, swatch, valueOf } from './charts';
 import { el } from './dom';
-import { BACK_TO_WORKSHOP, cardsText, dotDescription, dotName, formatCount, ratioText, SCALE } from './states';
+import { BACK_TO_WORKSHOP, cardsText, dotDescription, dotName, formatCount, ratioText, SCALE, NAV_MORE } from './states';
 
 let rows: ScaleRow[] | null = null;
 /** Every stop's row, worked out once. */
@@ -68,7 +68,7 @@ export function mountScale(main: HTMLElement): void {
     // A table never shrinks below its content, so the box around it is what is clipped on screen.
     el('div', { class: 'all-sizes-box' }, allTable),
     el('section', { class: 'dots-section', 'aria-labelledby': 'dot-title' }, dotHeading, dotBox, dotText),
-    el('nav', { class: 'more', 'aria-label': 'More' }, el('a', { href: '#/' }, BACK_TO_WORKSHOP)),
+    el('nav', { class: 'more', 'aria-label': NAV_MORE }, el('a', { href: '#/' }, BACK_TO_WORKSHOP)),
   );
 
   function draw(): void {

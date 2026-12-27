@@ -16,7 +16,7 @@
 import { CARDS } from '../core/arrangements';
 import { adversarySteps } from '../core/adversary';
 import { el } from './dom';
-import { ADVERSARY, BACK_TO_WORKSHOP, endSaid, neverGiven, pausedSaid, placeName, stepSaid, unitFor } from './states';
+import { ADVERSARY, BACK_TO_WORKSHOP, endSaid, lateLine, NAV_MORE, neverGiven, pausedSaid, placeName, stepSaid, unitFor } from './states';
 
 /** Play's pace: 4 comparisons a second (AC-26). */
 export const PLAY_INTERVAL = 250;
@@ -24,6 +24,8 @@ export const PLAY_INTERVAL = 250;
 export interface AdversaryOptions {
   /** "Use these cards": puts the adversary's arrangement in the workshop and goes there. */
   use(cards: number[]): void;
+  /** The run reached its end, by any button (AC-40's `adversary_watched`). */
+  watched?: () => void;
 }
 
 export interface AdversaryView {
@@ -72,13 +74,13 @@ export function mountAdversary(main: HTMLElement, options: AdversaryOptions): Ad
     el('div', { class: 'actions' }, nextBtn, playBtn, skipBtn, againBtn),
     end,
     said,
-    el('nav', { class: 'more', 'aria-label': 'More' }, el('a', { href: '#/' }, BACK_TO_WORKSHOP)),
+    el('nav', { class: 'more', 'aria-label': NAV_MORE }, el('a', { href: '#/' }, BACK_TO_WORKSHOP)),
   );
 
   const ended = () => done === run.steps.length;
   const lastSentence = () => (done === 0 ? ADVERSARY.start : stepSaid(run.steps[done - 1]));
   /** The lines for the places still blank when the sort ended (at 20 cards, place 19). */
-  const lateSentences = () => run.blankAtEnd.map((p) => `Place ${p}. ${neverGiven(run.arrangement[p - 1], CARDS)}`);
+  const lateSentences = () => run.blankAtEnd.map((p) => lateLine(p, run.arrangement[p - 1], CARDS));
 
   /** One comparison; false when the run is over. */
   function step(): boolean {
@@ -106,7 +108,7 @@ export function mountAdversary(main: HTMLElement, options: AdversaryOptions): Ad
       li.classList.toggle('late', late);
       li.style.setProperty('--v', String(v));
       (li.children[0] as HTMLElement).textContent = v === 0 ? '?' : String(v);
-      (li.children[3] as HTMLElement).textContent = placeName(place, v, compared) + (late ? `. ${neverGiven(v, CARDS)}` : '');
+      (li.children[3] as HTMLElement).textContent = placeName(place, v, compared, late ? neverGiven(v, CARDS) : '');
     });
     playBtn.textContent = timer ? ADVERSARY.pause : ADVERSARY.play;
     lateLines.replaceChildren(...(over ? lateSentences().map((s) => el('p', { class: 'adv-never' }, s)) : []));
@@ -122,7 +124,11 @@ export function mountAdversary(main: HTMLElement, options: AdversaryOptions): Ad
   const say = (text: string) => {
     said.textContent = text;
   };
-  const sayEnd = () => endSaid(run.comparisons, lateSentences());
+  /** The end's sentence, said once each time the run reaches its end; the end is counted then too (AC-40). */
+  const sayEnd = () => {
+    options.watched?.();
+    return endSaid(run.comparisons, lateSentences());
+  };
 
   function stop(): void {
     if (timer) clearInterval(timer);

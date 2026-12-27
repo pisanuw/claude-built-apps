@@ -38,6 +38,7 @@ function serve(rest: PgRest) {
   const base = rest.fetch();
   const holds: { method: string; path: string; reached: () => void; wait: Promise<void> }[] = [];
   const sent: string[] = [];
+  let answered = 0;
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const method = init?.method ?? 'GET';
@@ -55,11 +56,15 @@ function serve(rest: PgRest) {
       h.reached();
       await h.wait;
     }
-    return base(input, init);
+    const r = await base(input, init);
+    answered += 1;
+    return r;
   }) as typeof fetch;
   return {
     fetchImpl,
     sent,
+    /** How many requests have been answered so far. */
+    answered: () => answered,
     /** The next request to `path` is answered only after the returned release (it has been sent already). */
     hold(method: string, path: string) {
       let release!: () => void;
@@ -90,6 +95,11 @@ let rest: PgRest;
 let app: App | null = null;
 let shared: AppClient;
 let clients = 0;
+/** How many waits between two session checks the page's calls have made (waitForSession, 20 a call that gives up). */
+let pauses = 0;
+const TRIES = 20;
+/** Until the calls have given up `n` times more than at `from` (each gives up after TRIES checks of the session). */
+const gaveUp = (from: number, n = 1) => until(() => pauses >= from + n * TRIES);
 const rowsOf = async (who: string) =>
   (await rest.db.query<{ cards: number[] }>(`select cards from ${SCHEMA}.arrangements where user_id = $1 order by created_at`, [who])).rows.map((r) => r.cards);
 
@@ -115,7 +125,13 @@ function start(store: Store, wrap: (h: AccountHooks) => AccountHooks = (h) => h)
     auth: { ...CLIENT_OPTIONS.auth, detectSessionInUrl: false, autoRefreshToken: false, storageKey: `sb-test-${++clients}` },
     global: { fetch: s.fetchImpl },
   }) as unknown as AppClient;
-  const hooks = wrap({ ...accountHooks(shared, { url: URL_, anonKey: 'anon-key' }, s.fetchImpl), mountSignIn: () => undefined });
+  // The wait between two checks of the session takes no wall time: each counts, so a step can wait until a call has
+  // used up its checks and given up (R5.2-2).
+  const pause = async () => {
+    pauses += 1;
+    await settle();
+  };
+  const hooks = wrap({ ...accountHooks(shared, { url: URL_, anonKey: 'anon-key' }, s.fetchImpl, pause), mountSignIn: () => undefined });
   document.body.innerHTML = bodyHtml;
   app = mountApp(main(), { store, random: () => 0, columns: () => 10, clipboard: null, confirm: () => true, download: () => undefined });
   app.connect(hooks);
@@ -151,9 +167,13 @@ describe('R5.1-1 a change of person over the page\'s one supabase-js client', ()
     await signOut();
     await signIn(B);
     for (let i = 0; i < 5; i++) await settle();
+    const answered = s.answered();
     add.release();
     list.release();
-    await new Promise((r) => setTimeout(r, 300));
+    // The held answer reaches the page; then as many turns of the event loop as a call that went on would need to
+    // check the session TRIES times and give up, with no wall time in them (R5.2-2, D-58).
+    await until(() => s.answered() > answered);
+    for (let i = 0; i < 4 * TRIES; i++) await settle();
     // Nothing more went out for A's copy, with B's token or any other.
     expect(s.sent.filter((x) => x.startsWith('POST /rest/v1/arrangements'))).toEqual(['POST /rest/v1/arrangements as A']);
     expect(await rowsOf(B)).toEqual([]);
@@ -198,9 +218,13 @@ describe('R5.1-1 a change of person over the page\'s one supabase-js client', ()
     await until(() => status() !== '', 4000);
     expect(status()).toBe('That did not save. Try again.');
     // Delete on A's row.
+    const before = pauses;
     [...main().querySelectorAll<HTMLButtonElement>('.saved-row button')].find((b) => b.textContent === 'Delete')!.click();
-    await new Promise((r) => setTimeout(r, 1500));
-    expect(status()).toBe('That did not save. Try again.');
+    // The row's Delete checks the session TRIES times, finds B, and gives up without a request (R5.2-2).
+    await gaveUp(before);
+    // The same sentence as the Save's, said again: the region is emptied first (R5.2-3), so its return is this answer.
+    await until(() => status() === '');
+    await until(() => status() === 'That did not save. Try again.');
     expect(rowCards()).toEqual([organPipe(20)]);
     // "Delete all my data".
     button('Delete all my data')!.click();

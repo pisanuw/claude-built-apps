@@ -7,6 +7,8 @@ export const APP_NAME = 'Worst Case Workshop';
 
 export const LEDE = 'Make quicksort work hard: swap two cards to raise the count. Beat 118.';
 export const TARGETS = 'Average shuffle: about 80 · Par, the adversary: 118';
+/** The words of the target line that link to the adversary's page, in the phone's first screen. */
+export const TARGETS_LINK = 'the adversary';
 
 /** Every count of 20 cards is far above 1, so the unit is always plural. */
 export const COUNT_UNIT = 'comparisons';
@@ -42,6 +44,13 @@ export const SAID = {
   best: 'Your best arrangement is on the cards.',
 } as const;
 
+/** Said when a button leaves the cards as they were (acceptance/m1.md: "Show it" was silent then; D-4, D-61). */
+export const ALREADY = {
+  sorted: 'The cards are already sorted.',
+  reversed: 'The cards are already reversed.',
+  best: 'Your best is already on the cards.',
+} as const;
+
 export const BUTTONS = {
   sorted: 'Sorted',
   reversed: 'Reversed',
@@ -56,6 +65,8 @@ export const CARDS_KEYS =
 export const cardName = (value: number, place: number, of: number): string => `Card ${value}, place ${place} of ${of}`;
 
 export const HOW_IT_WORKS = 'How it works';
+/** The name of each screen's row of links at the bottom. */
+export const NAV_MORE = 'More';
 
 export const ABOUT_TITLE = 'About';
 export const WHAT_IS_STORED = 'What is stored';
@@ -171,9 +182,12 @@ export const neverGiven = (number: number, last: number): string =>
     ? `Never given a number during the sort: it gets the last number, ${number}.`
     : `Never given a number during the sort: it gets the next number, ${number}.`;
 
+/** A line under the places at the end, for a place still blank when the sort ended (AC-26). */
+export const lateLine = (place: number, number: number, last: number): string => `Place ${place}. ${neverGiven(number, last)}`;
+
 /** What a card of the adversary's page says to a screen reader (its "?" and number are drawn, not read). */
-export const placeName = (place: number, value: number, compared: boolean): string =>
-  `Place ${place}: ${value === 0 ? 'blank' : value}${compared ? ', just compared' : ''}`;
+export const placeName = (place: number, value: number, compared: boolean, late = ''): string =>
+  `Place ${place}: ${value === 0 ? 'blank' : value}${compared ? ', just compared' : ''}${late ? `. ${late}` : ''}`;
 
 /** Said when Play is paused, and at the end (AC-26: during Play the live region speaks only then). */
 export const pausedSaid = (count: number, last: string): string => `Paused after ${count} ${unitFor(count)}. ${last}`;

@@ -327,7 +327,9 @@ describe('AC-31 the account\'s list, and the change of person', () => {
     world.failing.add('remove');
     rowButton(0, 'Delete').click();
     await flush();
-    expect(status()).toBe('That did not save. Try again.');
+    // The same sentence as the failed Save's: the live region is emptied, then says it again (R5.2-3).
+    expect(status()).toBe('');
+    await vi.waitFor(() => expect(status()).toBe('That did not save. Try again.'));
     expect(rowCards()).toEqual([reversedCards()]);
     world.failing.delete('remove');
     rowButton(0, 'Delete').click();
@@ -710,7 +712,7 @@ describe('AC-34 the admin page', () => {
     expect(world.calls.filter((c) => c.endsWith('adminUsers'))).toEqual([]);
   });
 
-  it('when is_admin() cannot be reached, the page shows "Not found" and no link', async () => {
+  it('when is_admin() cannot be reached, the page says "Could not load the list." with "Try again", shows no link and asks for no list (AC-35, D-57)', async () => {
     const world = new World();
     world.admins.add(ADMIN_P.id);
     world.failing.add('isAdmin');
@@ -719,9 +721,64 @@ describe('AC-34 the admin page', () => {
     goQuiet('#/admin');
     acct.set(ADMIN_P);
     await flush();
-    expect(text('h2')).toBe('Not found');
+    expect(text('h2')).toBe('People who signed in');
+    expect(text('#admin-status')).toBe('Could not load the list.');
     expect(adminLink().hidden).toBe(true);
     expect(world.calls.filter((c) => c.endsWith('adminUsers'))).toEqual([]);
+    // "Try again" asks again; the focus goes to the heading, not to the top of the page.
+    world.failing.delete('isAdmin');
+    const retry = button('Try again');
+    retry.focus();
+    retry.click();
+    expect(text('#admin-status')).toBe('Loading people...');
+    expect(document.activeElement).toBe(main().querySelector('h2'));
+    await flush();
+    expect(main().querySelector('.admin-table')).not.toBeNull();
+    expect(adminLink().hidden).toBe(false);
+    // The same for a person who is not an admin: after "Try again" they get "Not found".
+    world.failing.add('isAdmin');
+    acct.set(BOB);
+    await flush();
+    expect(text('#admin-status')).toBe('Could not load the list.');
+    world.failing.delete('isAdmin');
+    button('Try again').click();
+    await flush();
+    expect(text('h2')).toBe('Not found');
+  });
+
+  it('R5.2-1: opened directly while the account is still loading, the admin page waits ("Loading people..."), never "Not found"; a module that fails says it could not load', async () => {
+    const world = new World();
+    world.admins.add(ADMIN_P.id);
+    goQuiet('#/admin');
+    start({ accountPending: true });
+    expect(text('h2')).toBe('People who signed in');
+    expect(text('[role="status"]')).toBe('Loading people...');
+    const acct = fakeAccount(world);
+    app!.connect(acct.hooks);
+    expect(text('h2')).toBe('People who signed in');
+    acct.set(ADMIN_P);
+    await flush();
+    expect(main().querySelector('.admin-table')).not.toBeNull();
+    app!.destroy();
+    // The nearest case: no account coming (a build without the Supabase values) is "Not found" at once.
+    goQuiet('#/admin');
+    start();
+    expect(text('h2')).toBe('Not found');
+    app!.destroy();
+    // The module could not be loaded: the list's error, and "Try again" loads the page again.
+    const reload = vi.fn();
+    goQuiet('#/admin');
+    start({ accountPending: true, reload });
+    app!.accountFailed();
+    expect(text('#admin-status')).toBe('Could not load the list.');
+    button('Try again').click();
+    expect(reload).toHaveBeenCalledTimes(1);
+    // A failure reported after the account connected changes nothing.
+    goQuiet('#/admin');
+    start({ accountPending: true });
+    app!.connect(fakeAccount(world).hooks);
+    app!.accountFailed();
+    expect(text('[role="status"]')).toBe('Loading people...');
   });
 
   it('"Nobody has signed in yet." when the list is empty; "Could not load the list." with "Try again"', async () => {
@@ -813,6 +870,127 @@ describe('R5.1-2 and R5.1-3: what the account\'s actions say, and nothing of A\'
     await flush();
     expect(savedIn(store)).toEqual([]);
     expect(status()).toBe('Your saved arrangements and your visit record are deleted, and so are the arrangements saved in this browser.');
+  });
+
+  it('R5.1-2 (m6): with nothing saved in this browser, a store that refuses writes is no reason to say a save "could not be removed"', async () => {
+    const full = 'Your saved arrangements and your visit record are deleted, and so are the arrangements saved in this browser.';
+    // The case named: nothing saved and every write refused, pressed twice; then a store whose value cannot be read
+    // (not JSON) and refuses writes; then one that refuses reads and writes.
+    const refusing = (value: string | null, reads = true) => {
+      const store = new MemoryStore();
+      if (value !== null) store.map.set(SAVED_KEY, value);
+      store.setItem = () => {
+        throw new Error('QuotaExceededError');
+      };
+      if (!reads)
+        store.getItem = () => {
+          throw new Error('SecurityError');
+        };
+      return store;
+    };
+    for (const store of [refusing(null), refusing('[]'), refusing('not json'), refusing(null, false)]) {
+      const world = new World();
+      await world.data(ANN.id).add(organPipe(20));
+      await ready(world, store);
+      for (let press = 0; press < 2; press++) {
+        button('Delete all my data').click();
+        await flush();
+        expect(world.rows.has(ANN.id)).toBe(false);
+        await vi.waitFor(() => expect(status()).toBe(full));
+      }
+      app?.destroy();
+      app = null;
+    }
+    // The nearest case: a refusing store that does hold a save still says it could not be removed (above, R5.1-2).
+    const kept = refusing(JSON.stringify([{ cards: reversedCards(), saved_at: NOW.toISOString() }]));
+    const world = new World();
+    await ready(world, kept);
+    button('Delete all my data').click();
+    await flush();
+    expect(status()).toBe('Your saved arrangements and your visit record are deleted. The arrangements saved in this browser could not be removed. Try again.');
+  });
+
+  it('R5.1-3 (m6): A\'s list that fails after A → B leaves B\'s list on the page, not an error', async () => {
+    const world = new World();
+    await world.data(BOB.id).add(reversedCards());
+    const acct = fakeAccount(world);
+    const release = world.hold('list');
+    start({ account: acct.hooks });
+    acct.set(ANN);
+    await flush();
+    acct.set(BOB);
+    await flush();
+    expect(rowCards()).toEqual([reversedCards()]);
+    world.failing.add('list');
+    release();
+    await flush();
+    expect(rowCards()).toEqual([reversedCards()]);
+    expect(main().querySelector('.saved-error')).toBeNull();
+    // The nearest case: B's own failed load does show the error.
+    acct.set(null);
+    acct.set(BOB);
+    await flush();
+    expect(main().querySelector('.saved-error')!.textContent).toContain('Could not load your saved arrangements. Try again.');
+  });
+
+  it('R5.1-3 (m6): A\'s Save that fails after A → B says nothing to B', async () => {
+    const world = new World();
+    const acct = await ready(world);
+    const release = world.hold('add');
+    button('Save').click();
+    await flush();
+    acct.set(BOB);
+    await flush();
+    world.failing.add('add');
+    release();
+    await flush();
+    expect(status()).toBe('');
+    // The nearest case: B's own failed Save says so.
+    button('Save').click();
+    await flush();
+    expect(status()).toBe('That did not save. Try again.');
+  });
+
+  it('R5.1-3 (m6): A\'s is_admin() that fails after B, an admin, got a yes leaves B on the list', async () => {
+    const world = new World();
+    world.admins.add(ADMIN_P.id);
+    await world.data(ANN.id).touchVisit();
+    const acct = fakeAccount(world);
+    const release = world.hold('isAdmin');
+    start({ account: acct.hooks });
+    goQuiet('#/admin');
+    acct.set(ANN);
+    await flush();
+    acct.set(ADMIN_P);
+    await flush();
+    expect(main().querySelector('h2')!.textContent).toBe('People who signed in');
+    world.failing.add('isAdmin');
+    release();
+    await flush();
+    expect(main().querySelector('h2')!.textContent).toBe('People who signed in');
+    expect(main().querySelector('.admin-table')).not.toBeNull();
+    expect((document.getElementById('admin-link') as HTMLAnchorElement).hidden).toBe(false);
+  });
+
+  it('R5.1-3 (m6): a copy whose add A\'s account answers "already saved" after A → nobody → B sends nothing more', async () => {
+    const world = new World();
+    const store = browserWith([organPipe(20), reversedCards(), ADV]);
+    const acct = await ready(world, store);
+    // The account gains the oldest browser save after the list was read, so the copy's first add is a repeat.
+    await world.data(ANN.id).add(ADV);
+    const before = world.calls.length;
+    const release = world.hold('add');
+    button("Copy this browser's saved arrangements to my account").click();
+    await flush();
+    acct.set(null);
+    acct.set(BOB);
+    await flush();
+    release();
+    await flush();
+    expect(world.calls.slice(before).filter((c) => c.endsWith(' add'))).toEqual([`${ANN.id} add`]);
+    expect(world.rows.get(BOB.id) ?? []).toEqual([]);
+    expect(world.rows.get(ANN.id)!.map((r) => r.cards)).toEqual([ADV]);
+    expect(status()).toBe('');
   });
 
   it('copy: an answer that comes back after A → B ends the copy; nothing more is sent for A and B sees no message', async () => {

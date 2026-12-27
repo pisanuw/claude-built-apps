@@ -254,7 +254,7 @@ describe('AC-22 opening a link', () => {
     expect(replace).toHaveBeenCalledTimes(1);
     expect(stored(store, KEYS.cards)).toEqual(values());
     expect(text('.best-value')).toBe('Your best: 127');
-    expect((main().querySelector('#note') as HTMLElement).hidden).toBe(true);
+    expect(text('#note')).toBe(''); // emptied, its room kept until the next screen (R2.1-3)
     cards()[0].click();
     cards()[1].click();
     expect(replace).toHaveBeenCalledTimes(1);
@@ -320,7 +320,7 @@ describe('AC-22 opening a link', () => {
     expect(text('#note')).toBe('That link does not hold an arrangement of the 20 cards.');
     button('Reversed').click();
     expect(location.hash).toBe('#/');
-    expect((main().querySelector('#note') as HTMLElement).hidden).toBe(true);
+    expect(text('#note')).toBe(''); // emptied, its room kept until the next screen (R2.1-3)
   });
 
   it('a bad link after a good one goes back to the stored cards', () => {

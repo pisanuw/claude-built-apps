@@ -19,7 +19,7 @@
  * and an answer for an earlier era is dropped. The cards, the best and Undo belong to the browser and stay (section
  * 5, "Sign-out").
  */
-import { organPipe, type Random } from '../core/arrangements';
+import { maxComparisons, organPipe, type Random } from '../core/arrangements';
 import { cardsFromLink, LINK_PREFIX } from '../core/link';
 import { change, type WorkshopState } from '../core/workshop';
 import type { AccountData } from '../lib/account-data';
@@ -43,6 +43,15 @@ export interface AppOptions {
   clipboard?: Clipboard | null;
   /** The account (milestone 5); src/account-boot.ts passes it through `connect` in a build with the Supabase values. */
   account?: AccountHooks | null;
+  /**
+   * An account is on its way: main.ts loads it after the first draw in a build with the Supabase values. Until it
+   * connects (or fails to load), the admin page waits instead of saying "Not found" (R5.2-1).
+   */
+  accountPending?: boolean;
+  /** Loads the page again ("Try again" when the account's module could not be loaded); `location.reload` by default. */
+  reload?: () => void;
+  /** Counts an event with no property (AC-40); `window.hintwise.track`, which the deploy's analytics script adds. */
+  track?: (name: TrackEvent) => void;
   /** The top bar's controls, where the sign-in and the admin link go; `.top-actions` by default. */
   header?: HTMLElement | null;
   now?: () => Date;
@@ -66,7 +75,23 @@ export interface AccountHooks {
   mountSignIn(el: HTMLElement): void;
 }
 
+/** Par, the adversary's count at 20 cards, and the most possible (SPEC section 4; AC-19, AC-40). */
+const PAR = 118;
+const MAX_20 = maxComparisons(20);
+
 export type Route = 'workshop' | 'link' | 'about' | 'adversary' | 'scale' | 'admin';
+
+/** AC-40's events, each sent with no property. */
+export type TrackEvent = 'par_reached' | 'max_reached' | 'adversary_watched' | 'link_copied' | 'spoiler_opened';
+
+/** `window.hintwise.track` when the deploy's analytics script has defined it; nothing otherwise, and never an error. */
+export function siteTrack(name: TrackEvent): void {
+  try {
+    (window as unknown as { hintwise?: { track?: (n: string) => void } }).hintwise?.track?.(name);
+  } catch {
+    /* analytics never breaks the page */
+  }
+}
 
 export function routeOf(hash: string): Route {
   if (hash === '#/about') return 'about';
@@ -84,6 +109,8 @@ export interface App {
   draw(): void;
   /** Connects the account (once): the sign-in controls, the person, their list, the visit and the admin page. */
   connect(account: AccountHooks): void;
+  /** The account's module could not be loaded: the admin page says it could not load the list (AC-35). */
+  accountFailed(): void;
   destroy(): void;
 }
 
@@ -106,12 +133,16 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
   const random = options.random ?? cryptoRandom;
   const columns = options.columns ?? layoutColumns;
   const clipboard = options.clipboard === undefined ? browserClipboard() : options.clipboard;
+  const track = options.track ?? siteTrack;
+  /** The spoiler is counted the first time it is opened in a page load (AC-40). */
+  let spoilerCounted = false;
   let state = loadWorkshop(store);
   let current: Route | null = null;
   let view: WorkshopView | null = null;
   let adversary: AdversaryView | null = null;
   let admin: AdminView | null = null;
   let account: AccountHooks | null = null;
+  let accountPending = options.accountPending ?? false;
   /** The person, once the account has said who it is (until then the admin page waits). */
   let person: Person | null = null;
   let personKnown = false;
@@ -138,7 +169,11 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
   const host = {
     get: () => state,
     set: (next: WorkshopState) => {
+      // The best this device had before the change (another tab's included), so a first par or 127 is counted once.
+      const was = withStoredBest(store, state).best.count;
       state = withStoredBest(store, next);
+      if (was < PAR && state.best.count >= PAR) track('par_reached');
+      if (was < MAX_20 && state.best.count >= MAX_20) track('max_reached');
       saveWorkshop(store, state);
       linkBase = null;
       note = '';
@@ -153,6 +188,7 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
     random,
     columns,
     clipboard,
+    linkCopied: () => track('link_copied'),
     save: (cards: number[]) => void saved.save(cards),
     mountSaved: (slot: HTMLElement) => saved.mount(slot),
     unmountSaved: () => saved.unmount(),
@@ -196,6 +232,8 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
 
   function draw(): void {
     const route = routeOf(location.hash);
+    // A redraw of the same screen (the admin page's answers) must not drop the focus to the top of the page.
+    const hadFocus = current === route && main.contains(document.activeElement) && document.activeElement !== main;
     view?.destroy();
     view = null;
     adversary?.destroy();
@@ -205,16 +243,24 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
     // Only an address that is a link now is turned into `#/` at the first change; a link left for another screen is not.
     if (route === 'link') openLink(location.hash.slice(LINK_PREFIX.length));
     else linkInAddress = false;
-    if (route === 'about') mountAbout(main, { showMax });
-    else if (route === 'adversary') adversary = mountAdversary(main, { use: useAdversary });
+    if (route === 'about')
+      mountAbout(main, {
+        showMax,
+        spoilerOpened: () => {
+          if (spoilerCounted) return;
+          spoilerCounted = true;
+          track('spoiler_opened');
+        },
+      });
+    else if (route === 'adversary') adversary = mountAdversary(main, { use: useAdversary, watched: () => track('adversary_watched') });
     else if (route === 'scale') mountScale(main);
-    else if (route === 'admin') admin = mountAdmin(main, personKnown || !account ? adminAccess : { kind: 'checking' });
+    else if (route === 'admin') admin = mountAdmin(main, personKnown || !(account || accountPending) ? adminAccess : { kind: 'checking' });
     else view = mountWorkshop(main, host);
     // A move between screens starts at the top of the new one; the first draw leaves the focus where it is.
     if (current !== null && current !== route) {
       window.scrollTo?.(0, 0);
       main.focus({ preventScroll: true });
-    }
+    } else if (hadFocus && !main.contains(document.activeElement)) (main.querySelector<HTMLElement>('h2[tabindex]') ?? main).focus({ preventScroll: true });
     current = route;
   }
 
@@ -237,19 +283,29 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
     if (data) {
       const d = data;
       d.touchVisit().catch(() => undefined);
-      d.isAdmin().then(
-        (yes) => {
-          if (mine !== era) return;
-          adminAccess = yes ? { kind: 'yes', data: d } : { kind: 'no' };
-          adminLink.hidden = !yes;
-          if (current === 'admin') draw();
-        },
-        () => {
-          if (mine !== era) return;
-          adminAccess = { kind: 'no' };
-          if (current === 'admin') draw();
-        },
-      );
+      const ask = (): void => {
+        d.isAdmin().then(
+          (yes) => {
+            if (mine !== era) return;
+            adminAccess = yes ? { kind: 'yes', data: d } : { kind: 'no' };
+            adminLink.hidden = !yes;
+            if (current === 'admin') draw();
+          },
+          () => {
+            if (mine !== era) return;
+            // Not known, so neither the list nor "Not found": the admin page's error, with "Try again" (AC-35).
+            adminAccess = { kind: 'error', retry: again };
+            if (current === 'admin') draw();
+          },
+        );
+      };
+      const again = (): void => {
+        if (mine !== era) return;
+        adminAccess = { kind: 'checking' };
+        if (current === 'admin') draw();
+        ask();
+      };
+      ask();
     }
     if (current === 'admin') draw();
   }
@@ -257,6 +313,7 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
   function connect(hooks: AccountHooks): void {
     if (account) return;
     account = hooks;
+    accountPending = false;
     if (header) {
       const signin = el('div', { id: 'signin', class: 'signin' });
       header.append(signin);
@@ -286,6 +343,12 @@ export function mountApp(main: HTMLElement, options: AppOptions = {}): App {
     route: () => current ?? 'workshop',
     draw,
     connect,
+    accountFailed: () => {
+      if (account) return;
+      accountPending = false;
+      adminAccess = { kind: 'error', retry: options.reload ?? (() => location.reload()) };
+      if (current === 'admin') draw();
+    },
     destroy: () => {
       era += 1;
       adminLink.remove();

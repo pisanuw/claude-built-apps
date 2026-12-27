@@ -348,7 +348,7 @@ describe('AC-27 "Use these cards", and the best (S3-1)', () => {
     swapPlaces(1, 2);
     expect(text('#count')).toBe('103 comparisons');
     expect(text('.best-value')).toBe('Your best: 103');
-    expect((main().querySelector('#note') as HTMLElement).hidden).toBe(true);
+    expect(text('#note')).toBe(''); // emptied, its room kept until the next screen (R2.1-3)
     expect(stored(store, KEYS.best)).toEqual([4, 1, ...AC3.slice(2)]);
     app!.destroy();
     history.replaceState(null, '', '/');
@@ -369,7 +369,7 @@ describe('AC-27 "Use these cards", and the best (S3-1)', () => {
     button('Undo').click();
     expect(values()).toEqual(reversedCards());
     expect(text('.best-value')).toBe('Your best: 75');
-    expect((main().querySelector('#note') as HTMLElement).hidden).toBe(true);
+    expect(text('#note')).toBe(''); // emptied, its room kept until the next screen (R2.1-3)
     toEnd();
     await use();
     button('Sorted').click();
