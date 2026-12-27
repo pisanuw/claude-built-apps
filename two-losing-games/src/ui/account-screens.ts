@@ -5,6 +5,7 @@
  * changed or the screen was drawn again, so nothing of one person is shown to the next (AC-30).
  */
 import type { AccountApi, AdminRow, MyData } from '../lib/patterns-api';
+import { SIGNED_OUT_PATTERNS_AT_SIGN_IN } from './about';
 import { el } from './dom';
 
 export interface Person {
@@ -185,7 +186,8 @@ export function createDataScreen(o: DataScreenOptions): Screen {
     const status = el('p', { class: 'data-status', role: 'status' }, farewell);
     farewell = '';
     const n = o.deviceCount();
-    const parts: Node[] = [el('p', {}, 'You are not signed in. The patterns you try are kept in this browser only.')];
+    // With sign-in, what signing in does to them (R4.1-2); a build without it keeps them in the browser only.
+    const parts: Node[] = [el('p', { class: 'data-signed-out' }, 'You are not signed in. The patterns you try are kept in this browser only.', ...(o.api() ? [` ${SIGNED_OUT_PATTERNS_AT_SIGN_IN}`] : []))];
     if (n === 0) {
       parts.push(el('p', { class: 'data-summary' }, NO_PATTERNS));
     } else {

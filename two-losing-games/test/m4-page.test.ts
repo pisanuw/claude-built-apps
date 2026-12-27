@@ -12,7 +12,7 @@ import { FULL_MESSAGE } from '../src/core/list';
 import { allStrategyForms } from '../src/core/strategy';
 import { LIST_KEY } from '../src/lib/device-list';
 import { LAST_KEY } from '../src/lib/last-run';
-import { SERVICES_2 } from '../src/ui/about';
+import { SERVICES_2, SIGNED_OUT_PATTERNS_AT_SIGN_IN } from '../src/ui/about';
 import { DATA_FILE, DELETE_DATA_LINE } from '../src/ui/account-screens';
 import { didNotFit, mountApp, type App, type AppOptions } from '../src/ui/app';
 import { ANN, BOB, fakeAccount } from './m4-account';
@@ -723,5 +723,45 @@ describe('R4.1-1 a reload of a run\'s address, signed in: judged again once the 
     await settle();
     expect($('.result-not-listed')).toBeNull();
     expect(entries()).toEqual(['AABB']);
+  });
+});
+
+describe('R4.1-2 what signing in does to the patterns kept in this browser, said on About and My data', () => {
+  it("with sign-in: About's signed-out row and the signed-out My data say they join the account and leave the browser, the 500 rule, and what else takes them", async () => {
+    expect(SIGNED_OUT_PATTERNS_AT_SIGN_IN).toBe(
+      'When you sign in, they join your account and leave this browser; if your list would pass 500, the ones with the highest drift are added first, the rest are deleted from this browser, and the page says how many did not fit. "Clear the patterns on this device" and "Delete my data in this app" on My data also delete them.',
+    );
+    mount();
+    await app.route('#/about');
+    const row = $$('.about .stored li').find((li) => li.textContent!.startsWith('The patterns you tried, when not signed in.'))!;
+    expect(row.textContent).toBe(
+      `The patterns you tried, when not signed in. They are kept in this browser only, until you remove them with "Remove" in the list or clear the browser's data. Anyone who uses this browser can see them. ${SIGNED_OUT_PATTERNS_AT_SIGN_IN}`,
+    );
+    await app.route('#/data');
+    expect($('.data-signed-out').textContent).toBe(`You are not signed in. The patterns you try are kept in this browser only. ${SIGNED_OUT_PATTERNS_AT_SIGN_IN}`);
+  });
+
+  it('the nearest case: a build without sign-in says only that they are kept in this browser, as milestone 2 did', async () => {
+    mount({ account: undefined });
+    await app.route('#/about');
+    expect($('.about').textContent).not.toContain('When you sign in');
+    expect($('.about .stored li').textContent).toBe(
+      'The patterns you tried. They are kept in this browser only, until you remove them with "Remove" in the list or clear the browser\'s data. Anyone who uses this browser can see them.',
+    );
+    await app.route('#/data');
+    expect($('.data-signed-out').textContent).toBe('You are not signed in. The patterns you try are kept in this browser only.');
+  });
+
+  it('another form: connected after the page is drawn, the row gains the sentence, and the code does what it says (they leave the browser at sign-in)', async () => {
+    localStorage.setItem(LIST_KEY, '["AAB"]');
+    mount({ account: undefined });
+    await app.route('#/about');
+    expect($('.about').textContent).not.toContain(SIGNED_OUT_PATTERNS_AT_SIGN_IN);
+    app.connect(acc.link);
+    expect($('.about').textContent).toContain(SIGNED_OUT_PATTERNS_AT_SIGN_IN);
+    acc.signIn(ANN);
+    await settle();
+    expect(stored()).toBeNull();
+    expect(acc.saved(ANN)).toEqual(['AAB']);
   });
 });
