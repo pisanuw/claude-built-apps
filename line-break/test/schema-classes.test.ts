@@ -446,6 +446,61 @@ describe('AC-26: class_results, remove_member and the delete triggers', () => {
   });
 });
 
+describe('R1a.T-1: the delete triggers take the counter rows in the record functions\' order', () => {
+  // Each counter row an update or upsert touches is logged, in the order the rows are locked (a row trigger fires as
+  // its row is written); the log table and trigger are the test's own and are dropped at the end.
+  const watch = async () => {
+    await d.db.exec(`create table if not exists public.counter_log (i serial primary key, scope text);
+      create or replace function public.log_counter() returns trigger language plpgsql as $f$ begin insert into public.counter_log (scope) values (new.scope); return new; end $f$;
+      drop trigger if exists log_counter on ${S}.counters;
+      create trigger log_counter before insert or update on ${S}.counters for each row execute function public.log_counter();
+      truncate public.counter_log;`);
+  };
+  // An upsert fires the insert trigger and then the update trigger for one row: each row counts once, where it first came.
+  const log = async () => [...new Set((await d.su<{ scope: string }>('select scope from public.counter_log order by i')).map((r) => r.scope))];
+  const unwatch = () => d.db.exec(`drop trigger if exists log_counter on ${S}.counters; drop table if exists public.counter_log; drop function if exists public.log_counter();`);
+  /** The order of the scopes both lists share, as they appear in `list`. */
+  const shared = (list: string[], other: string[]) => list.filter((x) => other.includes(x));
+
+  it('answers_deleted locks answers, then each key in the order of its name, then answers_bytes: record_answer\'s order', async () => {
+    try {
+      for (let i = 1; i <= 2; i++) await d.rpc(null, 'record_answer', [KEY2, hash(i), '[3]', 1, null]);
+      await d.rpc(null, 'record_answer', [KEY, hash(3), '[3]', 1, null]);
+      await watch();
+      await d.rpc(null, 'record_answer', [KEY2, hash(4), '[4]', 1, null]);
+      const recorded = await log();
+      await d.db.exec('truncate public.counter_log');
+      await d.su(`delete from ${S}.answers`);
+      const deleted = await log();
+      expect(deleted).toEqual(['answers', KEY, KEY2, 'answers_bytes']);
+      // the rows both take, in the same order
+      expect(shared(recorded, deleted)).toEqual(['answers', KEY2, 'answers_bytes']);
+      expect(shared(deleted, recorded)).toEqual(shared(recorded, deleted));
+      expect(await rows(`select coalesce(sum(n), 0) as n from ${S}.counters where scope in ('answers', 'answers_bytes', $1, $2)`, [KEY, KEY2])).toBe(0);
+    } finally {
+      await unwatch();
+    }
+  });
+
+  it('class_answers_deleted locks class_answers, then class_answers_bytes: record_class_answer\'s order', async () => {
+    try {
+      const c = await makeClass(A);
+      await join(c.code, hash(1), 1, 1);
+      await answer(c.code, hash(1), KEY, [3]);
+      await watch();
+      await answer(c.code, hash(1), KEY, [4]);
+      const recorded = await log();
+      await d.db.exec('truncate public.counter_log');
+      await d.su(`delete from ${S}.class_answers`);
+      const deleted = await log();
+      expect(deleted).toEqual(['class_answers', 'class_answers_bytes']);
+      expect(shared(recorded, deleted)).toEqual(deleted);
+    } finally {
+      await unwatch();
+    }
+  });
+});
+
 describe('AC-27: touch_person, export_my_data, delete_my_data and a deleted account', () => {
   it('touch_person inserts a people row, then moves last_seen at most once an hour', async () => {
     expect(await d.rpc(A, 'touch_person')).toEqual({ ok: true });
