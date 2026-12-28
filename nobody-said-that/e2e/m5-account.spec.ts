@@ -118,8 +118,9 @@ for (const vp of [
     const a = await w.add(person('Dee'));
     await signInByStorage(page, a);
     await slot(page).locator('.hw-signin-person').click();
-    await expect(slot(page).locator('details.hw-account-delete > summary')).toHaveText('Delete my account');
-    await expect(slot(page).locator('details.hw-account-delete > summary')).toBeVisible();
+    // Until the platform's delete-account redeploy, the panel's "Delete my account" is AC-55's notice (milestone 6).
+    await expect(slot(page).locator('.delete-notice-title')).toHaveText('Delete my account');
+    await expect(slot(page).locator('.delete-notice-title')).toBeVisible();
     await expect(slot(page).getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   });
 }
@@ -542,7 +543,7 @@ test('AC-36 signed in: "Download my progress", "Delete my progress" after a conf
   await page.goto('/#/data');
   await signInByStorage(page, a);
   await expect(main(page).getByTestId('account-solved')).toHaveText('Solved in your account: 2');
-  await expect(main(page).locator('details summary')).toHaveText('Delete my account');
+  await expect(main(page).locator('.delete-notice-title')).toHaveText('Delete my account');
   await expect(main(page).getByTestId('kept').locator('h2')).toHaveText('What is kept');
   const kept = main(page).getByTestId('kept').locator('p');
   await expect(kept).toHaveCount(7);
@@ -564,28 +565,9 @@ test('AC-36 signed in: "Download my progress", "Delete my progress" after a conf
   await expect(count(page)).toHaveText('Solved 0 of 24');
 });
 
-test('R5.1-6: "Delete my account" on #/data: the signed-out page says the message at once, and a later visit does not', async ({ page }) => {
-  const a = await w.add(person('Uma'));
-  w.override = (route, path) => {
-    if (path !== '/functions/v1/delete-account') return false;
-    void route.fulfill({ headers: CORS, json: { status: 'deleted', message: 'Your account is deleted.' } });
-    return true;
-  };
-  await page.goto('/#/data');
-  await signInByStorage(page, a);
-  await expect(main(page).getByTestId('account-solved')).toHaveText('Solved in your account: 0');
-  const control = main(page).locator('details.hw-account-delete');
-  await control.locator('summary').click();
-  await control.getByRole('textbox').fill('DELETE');
-  await control.getByRole('button', { name: 'Delete my account', exact: true }).click();
-  await expect(slot(page).getByRole('button', { name: 'Sign in with Google', exact: true })).toBeVisible();
-  await expect(main(page).getByTestId('device-solved')).toHaveText('Solved on this device: 0');
-  await expect(main(page).getByTestId('data-status')).toHaveText('Your account is deleted.');
-  await hash(page, '#/cases');
-  await hash(page, '#/data');
-  await expect(main(page).getByTestId('device-solved')).toBeVisible();
-  await expect(main(page).getByTestId('data-status')).toHaveText('');
-});
+// R5.1-6's farewell after a deletion needs the working control, which this build does not ship until the platform's
+// delete-account redeploy (AC-55, D-77): its page tests (test/m5-page.test.ts, test/m6-page.test.ts) cover it, and
+// e2e/m6-account.spec.ts checks the notice this build ships.
 
 test('AC-36, S3-1: a claimed record whose save failed goes with "Delete my progress": a reload with the session finds 0 solved', async ({ page }) => {
   const a = await w.add(person('Fay'));

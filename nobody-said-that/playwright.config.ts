@@ -5,7 +5,7 @@ import { defineConfig } from '@playwright/test';
 // machine therefore do not share a server (knowledge/README.md, 2026-12-24).
 // - "preview" (milestones 1 to 5 signed out): built without Supabase env, so the sign-in buttons are drawn over a
 //   client that signs nobody in (src/lib/preview.ts) and nothing reaches the network.
-// - "stand-in" (milestone 5's signed-in steps, e2e/m5-account.spec.ts): built with the production values of
+// - "stand-in" (the signed-in steps, e2e/m5-account.spec.ts and e2e/m6-account.spec.ts): built with the production values of
 //   deploy/target.yml, so the real sign-in library runs; every request to auth.hintwise.org is answered in the test
 //   process (e2e/stand-in.ts), the Data API by test/pglite-rest.ts, a real Postgres holding migration 0001. Chromium
 //   resolves the live hosts to a closed port, so a request the stand-in misses fails here instead of reaching them.
@@ -14,7 +14,7 @@ const LIVE_PORT = PORT + 1;
 const ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE';
 const CLOSED = ['auth.hintwise.org', 'nobody-said-that.hintwise.org', 'challenges.cloudflare.com'].map((h) => `MAP ${h} 127.0.0.1:9`).join(', ');
-const STAND_IN = /m5-account\.spec\.ts$/;
+const STAND_IN = /m[56]-account\.spec\.ts$/;
 
 export default defineConfig({
   testDir: 'e2e',
