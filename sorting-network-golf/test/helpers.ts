@@ -26,3 +26,12 @@ export function bubble(n: number): Comparator[] {
   for (let end = n - 1; end > 0; end--) for (let i = 0; i < end; i++) out.push([i, i + 1]);
   return out;
 }
+
+/** A seeded source of numbers in [0, 1), so the draws are the same on every run. */
+export function seeded(seed: number): () => number {
+  let x = seed >>> 0;
+  return () => {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    return x / 2 ** 32;
+  };
+}
