@@ -373,14 +373,19 @@ $$;
 -- The minute and day counts are never lowered.
 -- ---------------------------------------------------------------------------------------------------------------
 
+-- answers_deleted takes the counter rows in record_answer's order (answers, then the level key, then answers_bytes;
+-- several keys in the order of their names), one update each, so a clean-up delete under traffic cannot deadlock
+-- with record_answer (R1a.T-1). One update over all of them would lock the rows in the plan's order.
 create or replace function app_line_break.answers_deleted() returns trigger
 language plpgsql security definer set search_path = '' as $$
+declare
+  k record;
 begin
-  update app_line_break.counters c set n = greatest(0, c.n - d.k)
-  from (select o.level_key as scope, count(*) as k from gone o group by o.level_key
-        union all select 'answers', count(*) from gone
-        union all select 'answers_bytes', coalesce(sum(o.answer_bytes), 0) from gone o) d
-  where c.scope = d.scope;
+  update app_line_break.counters c set n = greatest(0, c.n - (select count(*) from gone)) where c.scope = 'answers';
+  for k in select o.level_key as scope, count(*) as n from gone o group by o.level_key order by o.level_key loop
+    update app_line_break.counters c set n = greatest(0, c.n - k.n) where c.scope = k.scope;
+  end loop;
+  update app_line_break.counters c set n = greatest(0, c.n - (select coalesce(sum(o.answer_bytes), 0) from gone o)) where c.scope = 'answers_bytes';
   return null;
 end $$;
 
