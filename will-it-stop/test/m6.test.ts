@@ -675,6 +675,41 @@ describe('AC-48: a run is announced once, as how it ended, by the page\'s one po
     b.stop();
   });
 
+  it('animated runs on "More programs" and on a challenge say it once, at their end', async () => {
+    for (const hash of ['#/more', `#/c/${encodeProgram(F.F1)}`]) {
+      const t = handTimer();
+      const app = mountToday({ reducedMotion: false, schedule: t.schedule, hash });
+      await settle();
+      button('It stops')!.click();
+      const said = live()[0];
+      t.tick();
+      expect(document.querySelector('.run-turn'), hash).not.toBeNull();
+      expect(said.textContent, hash).toBe('');
+      while (t.ticks() > 0) t.tick();
+      expect(said.textContent, hash).toMatch(/^(The run stopped after|At turn|The run stops showing at turn)/);
+      app.stop();
+    }
+  });
+
+  it('nearest case: a "More programs" program another tab bet first shows that bet, with no run, and says nothing', () => {
+    const [r1, r2] = twoRoots();
+    history.replaceState(null, '', '#/more');
+    const store = memory();
+    const opts = { clock: noClock, reducedMotion: () => true, now: () => NOW, store, judge: instantJudge };
+    const a = mountApp(r1, opts);
+    const b = mountApp(r2, opts);
+    const inA = (name: string) => [...r1.querySelectorAll('button')].find((x) => x.textContent === name)!;
+    const inB = (name: string) => [...r2.querySelectorAll('button')].find((x) => x.textContent === name)!;
+    expect(r1.querySelector('.card li')?.textContent).toBe(r2.querySelector('.card li')?.textContent);
+    inB('It stops').click(); // tab A hears nothing of it
+    const saidA = r1.querySelector('[aria-live="polite"]')!;
+    inA('It stops').click();
+    expect(r1.querySelector('.result')).not.toBeNull();
+    expect(saidA.textContent).toBe('');
+    a.stop();
+    b.stop();
+  });
+
   it('runEndWords for each kind of verdict', () => {
     expect(runEndWords({ kind: 'stops', turns: 1 } as Verdict, 1)).toBe('The run stopped after 1 turn.');
     expect(runEndWords({ kind: 'stops', turns: 1234 } as Verdict, 40)).toBe('The run stopped after 1,234 turns.');
