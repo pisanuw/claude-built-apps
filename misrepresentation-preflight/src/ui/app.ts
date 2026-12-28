@@ -1,4 +1,5 @@
 import { DEMO_SETTINGS, DEMO_SITE, demoFeed, demoFetcher } from '../core/demo';
+import { PARTIAL_NOTE } from '../core/extract';
 import { parseFeed } from '../core/feed';
 import {
   addEntry, compare, loadLog, logCsv, previousFor, removeEntry, saveLog, setNote, toEntry,
@@ -335,6 +336,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
       ...r.errors.filter((e) => !e.guessed).map((e) => h('li', {}, `${shortUrl(e.url)}: ${e.error}`)),
       ...r.skippedByRobots.map((u) => h('li', {}, `${shortUrl(u)}: skipped, the store’s robots.txt asks crawlers not to read it.`)),
     ];
+    const partial = r.pages.filter((p) => p.partial);
     const groups = (['high', 'medium', 'low'] as Severity[])
       .map((sev) => {
         const list = r.findings.filter((f) => f.severity === sev);
@@ -355,6 +357,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
       diff ? diffBox(diff) : null,
       ...groups,
       factsTable(r),
+      partial.length ? h('p', { class: 'hint', id: 'read-in-part' }, `${partial.map((p) => shortUrl(p.url)).join(', ')}: ${PARTIAL_NOTE}`) : null,
       notRead.length ? h('details', { class: 'not-read' }, h('summary', {}, `Pages not read (${notRead.length})`), h('ul', {}, ...notRead)) : null,
       r.readDespiteRobots.length
         ? h('p', { class: 'hint', id: 'read-despite-robots' }, readDespiteRobotsNote(r))

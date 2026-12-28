@@ -1,5 +1,5 @@
 import type { HTMLElement } from 'node-html-parser';
-import { decodeEntities, hasType, meta } from './html';
+import { decodeEntities, firstInside, hasType, labelText, meta } from './html';
 import type { Availability, Offer } from './types';
 
 /**
@@ -98,18 +98,19 @@ export function readProducts(root: HTMLElement, ld: Array<Record<string, unknown
   }
   // Microdata Product blocks count as structured data too (old themes and some apps).
   const micro = root.querySelectorAll('[itemtype*="schema.org/Product"]');
+  const [prices, currencies, stocks, names] = ['price', 'priceCurrency', 'availability', 'name'].map((p) => firstInside(root, micro, `[itemprop="${p}"]`));
   for (const el of micro) {
-    const priceEl = el.querySelector('[itemprop="price"]');
-    const price = priceOf(priceEl?.getAttribute('content') ?? priceEl?.text);
+    const priceEl = prices.get(el);
+    const price = priceOf(priceEl && (priceEl.getAttribute('content') ?? labelText(priceEl)));
     if (price !== undefined) structuredPrices.push(price);
-    const cur = el.querySelector('[itemprop="priceCurrency"]');
-    const avail = el.querySelector('[itemprop="availability"]');
-    const nameEl = el.querySelector('[itemprop="name"]');
+    const cur = currencies.get(el);
+    const avail = stocks.get(el);
+    const nameEl = names.get(el);
     offers.push({
       source: 'structured data',
-      name: nameEl ? str(nameEl.getAttribute('content') ?? nameEl.text) : undefined,
+      name: nameEl ? str(nameEl.getAttribute('content') ?? labelText(nameEl)) : undefined,
       price,
-      currency: str(cur?.getAttribute('content') ?? cur?.text),
+      currency: str(cur && (cur.getAttribute('content') ?? labelText(cur))),
       availability: normalizeAvailability(avail?.getAttribute('href') ?? avail?.getAttribute('content')),
     });
   }
@@ -141,8 +142,9 @@ function visibleOffer(root: HTMLElement): Offer | null {
   for (const sel of PRICE_SELECTORS) {
     for (const el of root.querySelectorAll(sel)) {
       if (el.closest('[itemtype*="schema.org/Product"]') && sel === '.price') continue;
-      const p = /\d/.test(el.text) ? parsePrice(el.text) : null;
-      if (p && /[$€£¥]|\b[A-Z]{3}\b/.test(el.text)) {
+      const text = labelText(el);
+      const p = /\d/.test(text) ? parsePrice(text) : null;
+      if (p && /[$€£¥]|\b[A-Z]{3}\b/.test(text)) {
         price = p;
         break;
       }
@@ -151,7 +153,7 @@ function visibleOffer(root: HTMLElement): Offer | null {
   }
   let availability: Availability | undefined;
   for (const b of root.querySelectorAll('button, input[type="submit"]')) {
-    const label = decodeEntities(b.tagName === 'INPUT' ? b.getAttribute('value') ?? '' : b.text).replace(/\s+/g, ' ').trim().toLowerCase();
+    const label = decodeEntities(b.tagName === 'INPUT' ? b.getAttribute('value') ?? '' : labelText(b)).replace(/\s+/g, ' ').trim().toLowerCase();
     if (/^(sold out|out of stock|unavailable|currently unavailable)$/.test(label)) availability = 'out of stock';
     else if (/^pre-?order/.test(label)) availability = 'preorder';
     else if (/^(add to (cart|bag|basket)|buy (it )?now)/.test(label)) availability = b.getAttribute('disabled') !== undefined ? 'out of stock' : 'in stock';

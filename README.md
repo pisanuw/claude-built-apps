@@ -1,4 +1,4 @@
-# 80 apps built by Claude
+# 81 apps built by Claude
 
 Free tools for small businesses, teachers, students and the curious. Every
 one is live: click a name below and it opens in your browser. Most need no
@@ -181,6 +181,7 @@ addresses for now.
 | [MyChessMaster](https://mychessmaster.net/) | A chess coach for tournament players: Stockfish finds where each game went wrong and the mistakes become prep sheets. |
 | [Photo to PGN](https://photo2pgn.hintwise.org/) | Photograph a handwritten chess scoresheet and get a PGN file, every move checked, doubtful ones flagged for you to fix on a board. |
 | [Let Me Claude That](https://letmeclaudethat.hintwise.org/) ([code](https://github.com/pisan-labs/let-me-claude-that-for-you)) | Someone asked you something Claude could answer? Make a link that replays the question being asked on a mock chat page and Claude's real answer arriving, in a Snarky, Kind or Teach tone, then offers to continue in Claude. Not affiliated with Anthropic. |
+| [Frank Verdict](https://frank-verdict.hintwise.org/) ([code](https://github.com/pisan-labs/frank-verdict)) | Point your phone's camera at your lunch, or pick a photo, and it says whether it sees a hot dog. The model runs in your browser, so the photo never leaves your device. |
 
 For the technical side of each app (how it works, design decisions and what
 it deliberately leaves out), see [PROJECTS.md](./PROJECTS.md). Each app also has its own

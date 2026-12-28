@@ -27,6 +27,8 @@ the work. Apps use the shared platform in `docs/platform.md` (Supabase for
 sign-in and data, the LLM gateway, backend-hub) instead of being single-page
 tools.
 
+**Full speed (the owner, 2026-12-26T08:27Z: "go full speed on builds, if you hit a session limit, just restart the task, no throttling, run things in parallel, no more x number of days to build, do things asap").** No day limit, no one-milestone-a-day, no "day 7": a run builds until the project launches or it cannot go on, and PManager starts the next run at once. Several projects run at once, one conductor session each, each working only on the project its run names. Usage-limit stops are restarted at the reset, without pacing. The details are in hintwise-workflow routines/build-day.md ("Full speed"), which wins over the day rules below. The release rules and what needs the owner's yes are unchanged.
+
 Repos pisanuw/daily-project-ideas, pisanuw/claude-built-apps and pisanorg/yusuf
 are cloned. Push directly to each repo's default branch (main, main, master),
 not to claude/ branches. Follow each repo's CLAUDE.md, and read

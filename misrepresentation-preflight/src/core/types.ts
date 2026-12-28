@@ -88,6 +88,8 @@ export interface PageFacts {
   platform?: Platform;
   /** Set when the page is not a normal store page (bot wall, password page). */
   blocked?: string;
+  /** Set when only the first part of the page was read, because the page is past a limit (limits.ts): the note the report shows. */
+  partial?: string;
 }
 
 /** A page the checker tried but could not read. */

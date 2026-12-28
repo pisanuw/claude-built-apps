@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { demoFeed, demoFetcher } from '../src/core/demo';
+import { PARTIAL_NOTE } from '../src/core/extract';
 import type { KeyValue } from '../src/core/history';
+import { shortUrl } from '../src/core/urls';
 import { mount, parseDays, type Deps } from '../src/ui/app';
 import { remoteFetcher } from '../src/ui/remote';
 
@@ -194,6 +196,23 @@ describe('real store form', () => {
       expect($('#form-error').textContent).toMatch(message);
       expect($('#progress').hidden).toBe(true);
     }
+  });
+  it('names the pages that were read only in part', async () => {
+    const whole = fakeServer();
+    const fetchImpl = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const body = await (await whole(url, init)).json();
+      if (body.page?.kind === 'contact') body.page.partial = PARTIAL_NOTE;
+      return new Response(JSON.stringify(body));
+    });
+    const app = setup({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    await app.runDemo();
+    expect($('#read-in-part')).toBeNull();
+    fill({ site: 'https://fernhill-candles.example/' });
+    $<HTMLInputElement>('#f-consent').checked = true;
+    const r = await app.runSite();
+    const partial = r?.pages.filter((p) => p.partial) ?? [];
+    expect(partial).toHaveLength(1);
+    expect($('#read-in-part').textContent).toBe(`${shortUrl(partial[0].url)}: ${PARTIAL_NOTE}`);
   });
   it('submits from the form and the demo button', async () => {
     const app = setup({ fetchImpl: fakeServer() as unknown as typeof fetch });
