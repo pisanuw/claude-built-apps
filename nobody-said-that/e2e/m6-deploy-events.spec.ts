@@ -74,8 +74,8 @@ async function load(context: BrowserContext, origin: string, hash: string): Prom
 
 test.describe('AC-39 on the deploy-shaped page, with the real hw-events.js loaded after the page\'s script', () => {
   let dir = '';
-  test.beforeAll(async ({}, info) => {
-    dir = await deployCopy(info.outputPath('deploy'), true);
+  test.beforeAll(async () => {
+    dir = await deployCopy(test.info().outputPath('deploy'), true);
   });
 
   for (const [what, hash, event] of [
