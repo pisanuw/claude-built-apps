@@ -49,6 +49,7 @@ export const OWN_REPO_APPS = Object.freeze([
   ['udebt', 'udebt.hintwise.org', 'pisanuw/understanding-debt'],
   ['ypai', 'ypai.hintwise.org', 'pisanuw/digitalme'],
   ['ranked-voting', 'ranked-voting.hintwise.org', 'pisanuw/ranked-voting'],
+  ['frank-verdict', 'frank-verdict.hintwise.org', 'pisan-labs/frank-verdict'],
 ]);
 
 const NEEDS_ATTENTION = new Set(['stale', 'differs', 'duplicate', 'missing', 'error']);
