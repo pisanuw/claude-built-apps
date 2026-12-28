@@ -1,0 +1,173 @@
+/* Sorting Network Golf. Every colour is a token below: light on :root, dark twice
+   (the switch and the device setting), both for screens only, so print takes the
+   light set (platform/src/theme/README.md). The board's drawing takes its colours
+   from these tokens through class names (src/ui/board.ts writes none). */
+
+:root {
+  color-scheme: light;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --text: #1f2933;
+  --muted: #4b5563;
+  --control-border: #6b7280;
+  --accent: #1d4ed8;
+  --on-accent: #ffffff;
+  --focus: #1d4ed8;
+  --good: #15803d;
+  --bad: #b91c1c;
+  /* The board */
+  --board-bg: #ffffff;
+  --wire: #6b7280;
+  --comp: #1f2933;
+  --one: #c2410c;
+  --zero: #1d4ed8;
+  --swap: #a21caf;
+  --misplaced: #b91c1c;
+  --choose: #6d28d9;
+  --preview: #6d28d9;
+  --digit: #1f2933;
+  --label: #4b5563;
+  --solved-bg: #f0fdf4;
+  --solved-wire: #15803d;
+  --solved-comp: #14532d;
+  --solved-border: #15803d;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f141a;
+    --surface: #161d26;
+    --text: #e5e9f0;
+    --muted: #aab4c0;
+    --control-border: #8b96a3;
+    --accent: #93c5fd;
+    --on-accent: #0f141a;
+    --focus: #93c5fd;
+    --good: #4ade80;
+    --bad: #f87171;
+    --board-bg: #161d26;
+    --wire: #8b96a3;
+    --comp: #e5e9f0;
+    --one: #fb923c;
+    --zero: #7cb3ff;
+    --swap: #f0abfc;
+    --misplaced: #f87171;
+    --choose: #c4b5fd;
+    --preview: #c4b5fd;
+    --digit: #e5e9f0;
+    --label: #aab4c0;
+    --solved-bg: #0d2418;
+    --solved-wire: #4ade80;
+    --solved-comp: #bbf7d0;
+    --solved-border: #4ade80;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0f141a;
+    --surface: #161d26;
+    --text: #e5e9f0;
+    --muted: #aab4c0;
+    --control-border: #8b96a3;
+    --accent: #93c5fd;
+    --on-accent: #0f141a;
+    --focus: #93c5fd;
+    --good: #4ade80;
+    --bad: #f87171;
+    --board-bg: #161d26;
+    --wire: #8b96a3;
+    --comp: #e5e9f0;
+    --one: #fb923c;
+    --zero: #7cb3ff;
+    --swap: #f0abfc;
+    --misplaced: #f87171;
+    --choose: #c4b5fd;
+    --preview: #c4b5fd;
+    --digit: #e5e9f0;
+    --label: #aab4c0;
+    --solved-bg: #0d2418;
+    --solved-wire: #4ade80;
+    --solved-comp: #bbf7d0;
+    --solved-border: #4ade80;
+  }
+}
+@media print {
+  hw-theme-toggle { display: none !important; }
+}
+
+* { box-sizing: border-box; }
+/* Keep body a block: the deploy adds its footer after #app. */
+body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.site-header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; max-width: 60rem; margin: 0 auto; padding: 0.5rem 1rem; }
+.brand { font-weight: 700; font-size: 1.15rem; color: var(--text); text-decoration: none; }
+.brand:hover { text-decoration: underline; }
+hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
+
+/* Reserve the page's height so the deploy's footer does not jump when the game draws. */
+#app { display: block; max-width: 60rem; min-height: 100vh; margin: 0 auto; padding: 0 1rem 2rem; }
+.intro { margin: 0.5rem 0; color: var(--muted); }
+.loading { margin: 0.5rem 0; }
+
+main button { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--control-border); border-radius: 8px; cursor: pointer; min-height: 44px; min-width: 44px; }
+main button:disabled { cursor: default; color: var(--muted); border-style: dashed; }
+main button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); padding: 0 1rem; font-weight: 600; }
+
+/* The seven holes */
+.holes { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.25rem; margin: 0.25rem 0 0.5rem; }
+.hole-button { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0.15rem 0; line-height: 1.15; position: relative; }
+.hole-number { font-weight: 700; font-size: 1.05rem; }
+.hole-wires { font-size: 0.7rem; color: var(--muted); white-space: nowrap; }
+.hole-tick { position: absolute; top: 0; right: 0.2rem; font-size: 0.8rem; font-weight: 700; color: var(--good); }
+.hole-button[aria-current="true"] { border: 2px solid var(--accent); box-shadow: inset 0 -4px 0 var(--accent); }
+
+.title-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; }
+.hole-title { margin: 0; font-size: 1.25rem; }
+.hole-title:focus { outline: none; }
+.tools { display: flex; gap: 0.5rem; }
+.tool { padding: 0 0.85rem; }
+
+.score { display: flex; flex-wrap: wrap; gap: 0 1rem; margin: 0.4rem 0; font-variant-numeric: tabular-nums; }
+.score b { font-size: 1.1rem; }
+.failing { font-weight: 600; }
+
+/* The board: it scrolls sideways inside its own box; the browser keeps panning on touch. */
+.board { overflow-x: auto; overflow-y: hidden; border: 2px solid var(--control-border); border-radius: 10px; background: var(--board-bg); touch-action: manipulation; }
+.board.solved { border-color: var(--solved-border); box-shadow: 0 0 0 2px var(--solved-border); background: var(--solved-bg); }
+.board-inner { display: flex; width: max-content; min-width: 100%; }
+.wire-buttons { position: sticky; left: 0; z-index: 1; flex: none; width: 52px; background: var(--board-bg); }
+.board.solved .wire-buttons { background: var(--solved-bg); }
+main .wire-button { position: absolute; left: 4px; width: 44px; height: 44px; padding: 0; border-radius: 50%; border: 2px solid var(--control-border); font-weight: 700; }
+main .wire-button[aria-pressed="true"] { border-color: var(--choose); box-shadow: 0 0 0 3px var(--choose); }
+.board-drawing { display: block; flex: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+
+.board-drawing .wire { stroke: var(--wire); }
+.board-drawing.solved .wire { stroke: var(--solved-wire); }
+.board-drawing .trace.one { stroke: var(--one); }
+.board-drawing .trace.zero { stroke: var(--zero); }
+.board-drawing .comp { stroke: var(--comp); }
+.board-drawing .comp-dot { fill: var(--comp); }
+.board-drawing.solved .comp { stroke: var(--solved-comp); }
+.board-drawing.solved .comp-dot { fill: var(--solved-comp); }
+.board-drawing .swap-mark { fill: none; stroke: var(--swap); }
+.board-drawing .misplaced { fill: none; stroke: var(--misplaced); }
+.board-drawing .unsorted-label { fill: var(--misplaced); font-size: 12px; font-weight: 600; }
+.board-drawing .digit { fill: var(--digit); font: 700 18px ui-monospace, Menlo, Consolas, monospace; }
+.board-drawing .chosen-dot { fill: var(--choose); }
+.board-drawing .preview { stroke: var(--preview); }
+.board-drawing .preview-end { fill: none; stroke: var(--preview); }
+
+.hint { margin: 0.4rem 0 0; min-height: 1.5em; color: var(--muted); }
+.notice { margin: 0.25rem 0 0; font-weight: 600; }
+.notice:empty { display: none; }
+.status { margin-top: 0.5rem; padding: 0.6rem 0.9rem; border-radius: 8px; background: var(--surface); border: 1px solid var(--control-border); border-left: 4px solid var(--bad); }
+.status.good { border-left-color: var(--good); display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.status p { margin: 0; }
+.trace-message { font-variant-numeric: tabular-nums; }
+.solved-message { font-weight: 700; font-size: 1.1rem; }
+
+.not-found { padding: 2rem 0; }
+.not-found h1 { font-size: 1.4rem; }
