@@ -9,9 +9,10 @@
 import { guestOfferWords, MSG } from '../core/messages';
 import type { Cloud } from '../lib/cloud';
 import type { KV } from '../lib/day-store';
-import { markAsked, moveGuestToAccount, unaskedGuestRows } from '../lib/history';
+import { dropOwner, markAsked, moveGuestToAccount, unaskedGuestRows } from '../lib/history';
 import { mountApp, type App, type AppOptions, type Person } from './app';
 import { el } from './dom';
+import { defaultSchedule, type Schedule } from './run';
 
 /** Sign-in, attached once its code has loaded (main.ts loads it after the page is up). */
 export interface SignIn {
@@ -28,22 +29,35 @@ export interface SessionOptions {
   root: HTMLElement;
   store: KV;
   /** The rest of the page's options (crowd, clocks and the like). */
-  app?: Omit<AppOptions, 'person' | 'cloud' | 'store'>;
+  app?: Omit<AppOptions, 'person' | 'cloud' | 'store' | 'hold'>;
   fetch?: typeof fetch;
+  /**
+   * A sign-in is stored in this browser (main.ts looks without loading supabase-js): the first page waits until
+   * sign-in has said who it is, at most SIGNIN_WAIT_MS (R5.1-4).
+   */
+  signInStored?: boolean;
+  /** The timer of that wait (setTimeout by default). */
+  signInWait?: Schedule;
 }
+
+/** How long the first page waits for a stored sign-in to be read before it plays for the guest (R5.1-4). */
+export const SIGNIN_WAIT_MS = 10_000;
 
 export interface Session {
   /** Starts following sign-in: the controls in the bar, and the person signed in. */
   attach(signIn: SignIn): void;
   /** The page showing now (tests). */
   app(): App;
+  /** Sign-in could not load: the first page stops waiting (R5.1-4). */
+  release(): void;
   stop(): void;
 }
 
 export function startSession(o: SessionOptions): Session {
   let person: Person | null = null;
-  let app = mountApp(o.root, { ...o.app, store: o.store, person: null });
+  let app = mountApp(o.root, { ...o.app, store: o.store, person: null, hold: o.signInStored === true });
   let offer: HTMLElement | null = null;
+  const cancelWait = o.signInStored ? (o.signInWait ?? defaultSchedule)(() => app.release(), SIGNIN_WAIT_MS) : () => undefined;
 
   let signIn: SignIn | null = null;
 
@@ -63,11 +77,12 @@ export function startSession(o: SessionOptions): Session {
   function askAboutGuest(account: Person) {
     const rows = unaskedGuestRows(o.store);
     if (rows.length === 0) return;
+    // The page stays: an open bonus step goes on, and the moved bets are taken as another tab's write (R5.1-6).
     const yes = () => {
       closeOffer();
       if (person?.id !== account.id) return;
       moveGuestToAccount(o.store, account.id);
-      remount(account);
+      app.sync();
     };
     const no = () => {
       closeOffer();
@@ -86,6 +101,9 @@ export function startSession(o: SessionOptions): Session {
   }
 
   const changed = (next: Person | null) => {
+    // The first answer ends the wait for a stored sign-in, whoever it names.
+    cancelWait();
+    app.release();
     if ((next?.id ?? null) === (person?.id ?? null)) return;
     closeOffer();
     remount(next);
@@ -93,14 +111,21 @@ export function startSession(o: SessionOptions): Session {
   };
   let unsubscribe = () => undefined as void;
 
-  /** "Delete my account" sends through this: an answer that the account is gone drops its records here first (AC-43). */
+  /**
+   * "Delete my account" sends through this: an answer that the account is gone drops that account's records here
+   * (AC-43). The account is the one signed in when the request was sent, whoever is signed in when it answers (R5.1-7).
+   */
   const deleteFetch: typeof fetch = async (input, init) => {
+    const asker = person;
     const res = await (o.fetch ?? fetch)(input, init);
     const data = (await res
       .clone()
       .json()
       .catch(() => null)) as { status?: unknown } | null;
-    if (person && (data?.status === 'deleted' || data?.status === 'data-deleted')) app.forget();
+    if (asker && (data?.status === 'deleted' || data?.status === 'data-deleted')) {
+      if (person?.id === asker.id) app.forget();
+      else dropOwner(o.store, asker.id);
+    }
     return res;
   };
   let unmountSignIn = () => undefined as void;
@@ -114,7 +139,12 @@ export function startSession(o: SessionOptions): Session {
       unsubscribe = s.onAuth(changed);
     },
     app: () => app,
+    release: () => {
+      cancelWait();
+      app.release();
+    },
     stop: () => {
+      cancelWait();
       unsubscribe();
       unmountSignIn();
       closeOffer();

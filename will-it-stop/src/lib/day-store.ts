@@ -15,29 +15,38 @@ export interface KV {
 /** Removes `key` from the store. */
 export const drop = (store: KV, key: string): void => (store.remove ? store.remove(key) : store.set(key, ''));
 
-/** `localStorage` behind try/catch, falling back to a map for the open page when it is blocked or full. */
+/**
+ * `localStorage` behind try/catch, falling back to a map for the open page when it is blocked or full. A key whose
+ * last write reached `localStorage` is read from there, also when it is gone: another tab of this browser may have
+ * removed it ("Delete my history", R5.1-1), and this page's own copy must not stand in for it.
+ */
 export function browserStore(get: () => Storage = () => window.localStorage): KV {
   const memory = new Map<string, string>();
+  /** Keys whose last write did not reach `localStorage` (full): the page's copy is the one to read. */
+  const onlyHere = new Set<string>();
   return {
     get(key) {
-      try {
-        const v = get().getItem(key);
-        if (v !== null) return v;
-      } catch {
-        /* blocked: the memory copy below */
-      }
+      if (!onlyHere.has(key))
+        try {
+          return get().getItem(key);
+        } catch {
+          /* blocked: the memory copy below */
+        }
       return memory.get(key) ?? null;
     },
     set(key, value) {
       memory.set(key, value);
       try {
         get().setItem(key, value);
+        onlyHere.delete(key);
       } catch {
         /* blocked or full: the memory copy holds it */
+        onlyHere.add(key);
       }
     },
     remove(key) {
       memory.delete(key);
+      onlyHere.delete(key);
       try {
         get().removeItem(key);
       } catch {

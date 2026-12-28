@@ -25,6 +25,8 @@ export interface RecordDeps {
   redraw: (focus?: string) => void;
   download: (name: string, text: string) => void;
   now: () => number;
+  /** True while a stored sign-in is still being read: both screens wait, reading nothing (R5.1-4). */
+  waiting?: () => boolean;
 }
 
 type Loaded<T> = { state: 'idle' } | { state: 'loading' } | { state: 'error' } | { state: 'done'; value: T };
@@ -100,6 +102,7 @@ export function recordScreens(d: RecordDeps) {
   }
 
   function statsBody(): HTMLElement[] {
+    if (d.waiting?.()) return [el('p', { class: 'record-loading', role: 'status' }, MSG.readingRecord)];
     if (stats.state === 'idle') loadStats();
     if (stats.state === 'loading' || stats.state === 'idle') return [el('p', { class: 'record-loading', role: 'status' }, MSG.readingRecord)];
     if (stats.state === 'error')
@@ -124,10 +127,16 @@ export function recordScreens(d: RecordDeps) {
     ];
   }
 
+  /**
+   * Signed in, "Download my data" and "Delete my history" are offered once the record is read, with or without rows
+   * (AC-42: the file still holds the email and the two times; and this browser may hold a copy of the account's bets
+   * that the database no longer has, R5.1-2). Signed out, "Delete my history" is offered when the guest has bets.
+   */
   function actions(): HTMLElement[] {
     const out: HTMLElement[] = [];
-    if (stats.state !== 'done' || stats.value.length === 0) return out;
-    if (d.cloud && d.person)
+    const signedIn = Boolean(d.cloud && d.person);
+    if (stats.state !== 'done' || (!signedIn && stats.value.length === 0)) return out;
+    if (signedIn)
       out.push(
         el(
           'div',
@@ -181,6 +190,7 @@ export function recordScreens(d: RecordDeps) {
   }
 
   function adminBody(): HTMLElement[] {
+    if (d.waiting?.()) return [el('p', { class: 'admin-loading', role: 'status' }, MSG.adminLoading)];
     if (!d.cloud || !d.person) return [el('p', { class: 'admin-only' }, MSG.adminsOnly)];
     if (admin.state === 'idle') loadAdmin();
     if (admin.state === 'refused') return [el('p', { class: 'admin-only' }, MSG.adminsOnly)];
@@ -247,12 +257,12 @@ export const PRIVACY: readonly [string, readonly string[]][] = [
   [
     'If you sign in',
     [
-      'Your email address and your name come from your sign-in (Google, or the emailed code). HintWise\u2019s sign-in service keeps them while your account exists. You and HintWise\u2019s admins can see them. "Delete my account" deletes them.',
+      'Your email address and your name come from your sign-in (Google, or the emailed code). HintWise\u2019s sign-in service keeps them while your account exists. You and HintWise\u2019s admins can see them. "Delete my account" deletes them, unless another app on HintWise\u2019s shared sign-in still uses your sign-in: then it deletes your data in Will It Stop? but keeps your sign-in, and its message tells you so.',
       'When you first and last used the app is kept while your account exists. You and the admins can see it.',
-      'Your bets (the program\u2019s number, the day, your side, your stake, any bonus guess, whether you were right, and the chips) are kept in the HintWise database until you delete them with "Delete my history" or delete your account. The admins see only how many bets and days you have, not the bets.',
+      'Your bets (the program\u2019s number, the day, whether it was one of today\u2019s five or from "More programs", your side, your stake, any bonus guess and whether it was right, whether you were right, the chips, and when the bet was saved) are kept in the HintWise database until you delete them with "Delete my history" or delete your account. The admins see only how many bets and days you have, not the bets.',
       'Each browser where you were signed in keeps a copy of your bets, and shows it only to your signed-in account. "Delete my history" or "Delete my account" in that browser removes that copy, and so does clearing the browser. Deleting your account in one browser does not reach the copies in other browsers: clear those browsers to remove them.',
       '"Download my data" on My record gives you a file with your email, when you first and last used the app, and every bet saved in your record.',
-      'While you are signed in, this browser also keeps your sign-in (your email and the key that shows it is you) until you sign out.',
+      'While you are signed in, this browser also keeps your sign-in until you sign out: your email, the key that shows it is you, and what your sign-in says about you (if you sign in with Google: your name, the address of your picture and your Google account id).',
     ],
   ],
   [

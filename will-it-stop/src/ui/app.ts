@@ -18,7 +18,7 @@ import { JARS, type Program } from '../core/program';
 import { holdsBig, startOf, step, type Position } from '../core/interpret';
 import { judge, neverStops, type Verdict } from '../core/referee';
 import { CARD_NOTE, WORDS_TITLE, WORD_RULES, lineWords, otherwiseWords, programSentences } from '../core/render';
-import { browserStore, dailyBets, dayKeyOf, drop, freshDay, pastKeyOf, putPastBet, readDay, readPast, settleOpen, storedDay, writeDay, type Bet, type DayRecord, type KV, type Owner, type Side } from '../lib/day-store';
+import { browserStore, dailyBets, dayKeyOf, freshDay, putPastBet, readDay, readPast, settleOpen, storedDay, writeDay, type Bet, type DayRecord, type KV, type Owner, type Side } from '../lib/day-store';
 import { memoryCrowd, readCounted, readSaid, SAID_KEY, writeCounted, writeSaid, type Crowd } from '../lib/crowd';
 import { moreKeyOf, readMore, streakOf, writeMore, type MoreBet, type MoreRecord } from '../lib/more-store';
 import { checkPanel, lastCheckTurn } from './check';
@@ -31,9 +31,9 @@ import { makeForm } from './make';
 import { decodeProgram, encodeProgram } from '../core/challenge';
 import { EXAMPLE } from '../core/make';
 import type { Cloud } from '../lib/cloud';
-import { betOfRow, dequeue, enqueue, queueKeyOf, readQueue, rowKey, rowOfDaily, rowOfMore, type ResultRow } from '../lib/saves';
+import { betOfRow, dequeue, enqueue, readQueue, rowKey, rowOfDaily, rowOfMore, type ResultRow } from '../lib/saves';
 import { privacyScreen, recordScreens } from './record';
-import { ASKED_KEY, historyRows } from '../lib/history';
+import { dropOwner, historyRows } from '../lib/history';
 
 export interface AppOptions {
   /** The puzzles to draw today's five from (the bank by default). */
@@ -65,6 +65,11 @@ export interface AppOptions {
   recordWait?: Schedule;
   /** Saves a file the person downloads (a link to a blob by default; AC-42). */
   download?: (name: string, text: string) => void;
+  /**
+   * A sign-in is stored and has not been read yet (R5.1-4): the page waits under "Checking your record..." with no
+   * side buttons, and My record and the admin panel wait too, until `release()` (or a page for the person replaces it).
+   */
+  hold?: boolean;
 }
 
 /** A signed-in person: their account id and email. */
@@ -101,6 +106,13 @@ export interface App {
   leave(): void;
   /** "Delete my account" answered that the account is gone: this browser drops its records and writes no more (AC-43). */
   forget(): void;
+  /**
+   * The person's records in this browser changed under the page (the guest's bets moved in at "Yes"): take the day
+   * record as another tab's write, read the "More programs" bets again, and send what is queued (R5.1-6).
+   */
+  sync(): void;
+  /** The stored sign-in has been read (or the wait is over): the page plays (R5.1-4). */
+  release(): void;
   /** Ends the page: its listeners, timers and runs; nothing it started draws again. */
   stop(): void;
 }
@@ -159,7 +171,15 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const cloud = person ? (opts.cloud ?? null) : null;
   const recordWait = opts.recordWait ?? defaultSchedule;
   /** True while Today waits, at most RECORD_MS, for the person's daily rows of the set's day (AC-40, "Another device"). */
-  let checkingRecord = false;
+  let checkingRecord = opts.hold === true;
+  /** Waiting for a stored sign-in to be read (R5.1-4). */
+  let holding = opts.hold === true;
+  /**
+   * True while this page's day record is expected in storage (written at load, at each bet). A record missing then
+   * was removed by "Delete my history" or "Delete my account" in another tab of this person, or by "Yes" for the
+   * guest: the page starts afresh instead of writing its old record back (R5.1-1).
+   */
+  let written = false;
   /** The person's saved rows, once read: "More programs" skips their programs, and a link shows their result. */
   let savedRows: ResultRow[] = [];
   /** True once "Delete my account" removed this person here: nothing more is written for them (AC-43). */
@@ -447,13 +467,14 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    * reload, and counts as "Just run it" (AC-13); from "New programs are ready" an open bet is another tab's, and stays
    * open there (R2.1-1).
    */
-  function openDay(day: number, settleOwn: boolean) {
+  function openDay(day: number, settleOwn: boolean, write = true) {
     const stored = readDay(store, day, owner);
     // A day already begun keeps its five ids. If one is no longer in the bank, the day starts again from the bank
     // (D-8, D-18): an error a reload cannot clear would leave the player stuck until 00:00 UTC.
     const kept = stored && puzzlesOf(stored.ids);
     if (stored && kept) {
       set = kept;
+      written = true;
       record = settleOwn ? settleOpen(stored) : stored;
       if (record !== stored) {
         const last = record.bets[record.bets.length - 1];
@@ -476,7 +497,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       }
       set = todaysFive(bank, day);
       record = freshDay(day, set.map((p) => p.id), owner);
-      writeDay(store, record, now());
+      if (write) writeDay(store, record, now());
+      written = write;
     }
   }
 
@@ -485,7 +507,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     openDay(dayNumber(now()), true);
   } catch {
     showError();
-    return { record: () => null, leave: () => undefined, forget: () => undefined, stop: () => undefined };
+    return { record: () => null, leave: () => undefined, forget: () => undefined, sync: () => undefined, release: () => undefined, stop: () => undefined };
   }
 
   const verdicts = new Map<number, Verdict>();
@@ -539,7 +561,10 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   /** A "More programs" or shared program whose run is playing (its id). */
   let moreRunning: number | null = null;
 
-  const save = () => writeDay(store, record, now());
+  const save = () => {
+    written = true;
+    return writeDay(store, record, now());
+  };
   /** The key of today's program at place `i`, and of a "More programs" or shared program (`firstTurnOf`, `checkOf`, `ranTo`). */
   const todayKey = (i: number) => `t${i}`;
   const moreKey = (id: number) => `m${id}`;
@@ -961,6 +986,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const out: HTMLElement[] = [programCard(p), ...jarsBeside(p, moreKey(p.id), Boolean(bet) && !running, running)];
     if (running && bet) out.push(moreRunPanel(bet.side));
     else if (bet) out.push(moreResult(p, bet, inMore));
+    // A stored sign-in still being read: no bet yet, or it would be the guest's (R5.1-4).
+    else if (holding) out.push(el('p', { class: 'checking-record', role: 'status' }, MSG.checkingRecord), firstTurnBlock(p, moreKey(p.id)));
     else
       out.push(
         el(
@@ -1417,6 +1444,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       draw();
       return;
     }
+    if (gone()) return;
     const balance = replay(record.bets).before[i];
     const s = allowedStakes(balance).includes(stake as never) ? stake : 10;
     const v = verdictOf(set[i]);
@@ -1447,6 +1475,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       draw();
       return;
     }
+    if (gone()) return;
     const v = verdictOf(set[i]);
     const bonusCorrect = bonus === null ? null : bonus === rightBonus(v);
     const settled: Bet = { ...bet, bonus, bonusCorrect, chipsDelta: chipsDelta({ stake: bet.stake, correct: bet.correct, bonusCorrect }) };
@@ -1503,6 +1532,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       draw();
       return;
     }
+    if (gone()) return;
     record = settleOpen(record);
     justFinished = record.at === SET_SIZE;
     const mine = record.bets[i];
@@ -1625,25 +1655,61 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   /** Drops this person's records from this browser: day record, past results, "More programs" bets, saves to send. */
   function dropRecords() {
     stopRun();
-    drop(store, dayKeyOf(owner));
-    drop(store, pastKeyOf(owner));
-    drop(store, moreKeyOf(owner));
-    if (person) drop(store, queueKeyOf(person.id));
     // The guest's results answered "No" at a sign-in were kept as the guest's; the list of them goes with them.
-    else drop(store, ASKED_KEY);
+    dropOwner(store, owner);
+  }
+
+  /**
+   * The person's records start afresh on this page from what storage holds now. The fresh day record is not written
+   * until the next bet, so that another tab of this person still sees the deletion (R5.1-1).
+   */
+  function restart() {
+    stopRun();
+    phase = null;
+    placed.clear();
+    shown = reopened = noticeOn = moreShown = moreOffered = moreElsewhere = null;
+    firstTurnOf = checkOf = null;
+    justFinished = false;
+    savedRows = [];
+    more = readMore(store, owner);
+    openDay(dayNumber(now()), false, false);
   }
 
   /** "Delete my history" (AC-43): the browser's copy goes, and the person's records start afresh on this page. */
   function clearLocal() {
     dropRecords();
-    phase = null;
-    placed.clear();
-    shown = reopened = noticeOn = moreShown = null;
-    justFinished = false;
-    savedRows = [];
-    more = readMore(store, owner);
-    openDay(dayNumber(now()), false);
+    restart();
   }
+
+  /** This person's day record was removed from storage by another tab (or "Yes" for the guest) since this page wrote it. */
+  const deletedElsewhere = () => !forgotten && written && storedDay(store, owner) === null;
+
+  /** Starts afresh after a deletion elsewhere, and draws; the screen of My record and the admin panel read again. */
+  function startAfresh() {
+    restart();
+    if (route.name === 'stats' || route.name === 'admin') records.enter(route.name);
+    focusAfter = document.hasFocus() && main.contains(document.activeElement) ? (route.name === 'today' ? 'program' : 'screen') : null;
+    draw();
+  }
+
+  /** Before a bet is written: if the records were deleted elsewhere, start afresh and take no bet (R5.1-1). */
+  function gone(): boolean {
+    if (!deletedElsewhere()) return false;
+    startAfresh();
+    return true;
+  }
+
+  // Another tab removed this person's day record ("Delete my history", "Delete my account", "Yes" for the guest), or
+  // cleared the storage: start afresh from what is stored (R5.1-1).
+  const onGone = (e: Event) => {
+    if (!(e instanceof StorageEvent) || stopped || forgotten) return;
+    if (e.key !== null && e.key !== dayKeyOf(owner)) return;
+    // What storage holds decides, not the event: the day record this page wrote is gone. (The "More programs" bets
+    // are read again by onMore at their own event, and betMore reads them before each write.)
+    if (!deletedElsewhere()) return;
+    startAfresh();
+  };
+  window.addEventListener('storage', onGone);
 
   const download =
     opts.download ??
@@ -1670,6 +1736,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     },
     download,
     now,
+    waiting: () => holding,
   });
 
   applyRoute(routeOf(window.location.hash));
@@ -1678,7 +1745,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   return {
     record: () => record,
     leave: () => {
-      if (forgotten || stopped) return;
+      // Nothing is written for a person whose records were deleted here or in another tab (R5.1-1).
+      if (forgotten || stopped || deletedElsewhere()) return;
       const i = record.bets.length - 1;
       const bet = record.bets[i];
       // This page's own bonus step: its locked side is settled now, for its owner (AC-40).
@@ -1700,6 +1768,21 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       forgotten = true;
       dropRecords();
     },
+    sync: () => {
+      if (stopped || forgotten) return;
+      follow(new Event('wis-sync'));
+      more = readMore(store, owner);
+      if (route.name === 'stats') records.enter('stats');
+      if (route.name !== 'today' && moreRunning === null) draw();
+      void flush();
+    },
+    release: () => {
+      if (!holding || stopped) return;
+      holding = false;
+      if (!cloud) checkingRecord = false;
+      if (route.name === 'stats' || route.name === 'admin') records.enter(route.name);
+      if (!player) draw();
+    },
     stop: () => {
       stopped = true;
       stopRun();
@@ -1709,6 +1792,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       window.removeEventListener('storage', onSaid);
       window.removeEventListener('storage', onMore);
       window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('storage', onGone);
       waiting.forEach((w) => w.cancel());
       if (making.state === 'checking') making.job.cancel();
       closeChallenge();

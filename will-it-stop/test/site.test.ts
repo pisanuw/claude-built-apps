@@ -77,7 +77,7 @@ describe('the platform layout rules on the built page', () => {
     const signin = chunks.filter((f) => /signin-boot/.test(path.basename(f)));
     expect(signin).toHaveLength(1);
     expect(read(signin[0])).toMatch(/supabase/);
-    expect(read('src/main.ts')).toMatch(/if \(supabaseEnv\(\)\) void import\('\.\/signin-boot'\)/);
+    expect(read('src/main.ts')).toMatch(/const env = supabaseEnv\(\);[\s\S]*if \(env\)\s+void import\('\.\/signin-boot'\)/);
     // The app's own code asks for the email with sendMagicLink (the code and the link), never signInWithOtp.
     for (const f of walk('src').filter((x) => x.endsWith('.ts'))) {
       expect(read(f).replace(/^\s*(\*|\/\/).*$/gm, '')).not.toMatch(/\.signInWithOtp\(/);

@@ -49,16 +49,22 @@ to one of them shows your result), and your "More programs" bets. A reload
 does not lose them, and "Delete my history" on My record removes them.
 
 Signed in, each settled bet is also saved in the HintWise database as one row
-of your record (the program's number, the day, your side, your stake, any
-bonus guess, whether you were right, and the chips), with when you first and
-last used the app. Only you can read, add or delete your rows; the admin page
+of your record (the program's number, the day, whether it was one of today's
+five or from "More programs", your side, your stake, any bonus guess and
+whether it was right, whether you were right, the chips, and when the bet was
+saved), with when you first and last used the app. Only you can read, add or delete your rows; the admin page
 shows HintWise's admins how many bets and days each person has, not the bets.
 Your browser keeps its copy under your account, and shows it only while you
 are signed in; a save that could not be sent waits there and is sent the next
 time you are signed in. "Download my data" gives you a file with your email,
 those two times and every saved bet; "Delete my history" deletes the saved
 bets and this browser's copy; "Delete my account" (in the sign-in panel)
-deletes the account and everything with it, and this browser's copy. A copy in
+deletes the account and everything with it, and this browser's copy; if
+another app on HintWise's shared sign-in still uses your sign-in, it deletes
+your data here but keeps the sign-in, and its message says so. While you are
+signed in, the browser also keeps your sign-in until you sign out: your email,
+the key that shows it is you, and what the sign-in says about you (with
+Google: your name, your picture's address and your Google account id). A copy in
 another browser where you were signed in stays until you delete it there or
 clear that browser. Bets you played before signing in join your account only
 if you say yes when asked.

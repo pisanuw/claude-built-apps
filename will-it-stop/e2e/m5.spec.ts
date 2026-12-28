@@ -72,6 +72,19 @@ async function fakeApi(page: Page, opts: { cap?: number; rows?: Row[] } = {}) {
   return api;
 }
 
+/** What Google gives a Supabase sign-in, as supabase-js stores it with the session (R5.1-5: the note names it). */
+const GOOGLE_METADATA = (a: { email: string }) => ({
+  iss: 'https://accounts.google.com',
+  sub: '104857600000000000000',
+  provider_id: '104857600000000000000',
+  name: 'Ann Example',
+  full_name: 'Ann Example',
+  email: a.email,
+  email_verified: true,
+  picture: 'https://lh3.googleusercontent.com/a/example',
+  avatar_url: 'https://lh3.googleusercontent.com/a/example',
+});
+
 /** A signed-in session, stored where supabase-js keeps it for this build's address (sb-<first label>-auth-token). */
 async function signedIn(page: Page, who: typeof A = A) {
   await page.addInitScript((a) => {
@@ -85,10 +98,10 @@ async function signedIn(page: Page, who: typeof A = A) {
         expires_in: 3600,
         expires_at: exp,
         refresh_token: 'e2e-refresh',
-        user: { id: a.id, email: a.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T00:00:00Z' },
+        user: { id: a.id, email: a.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: a.meta, created_at: '2026-12-01T00:00:00Z' },
       }),
     );
-  }, who);
+  }, { ...who, meta: GOOGLE_METADATA(who) });
 }
 
 const rgb = (hex: string) => {
@@ -257,7 +270,10 @@ test('Another tab signs A out and B in: A\'s page sends nothing with B\'s token,
   await page.getByRole('button', { name: 'It stops', exact: true }).click();
   await page.getByRole('button', { name: 'Just run it', exact: true }).click();
   await expect(page.locator('.result h3')).toBeVisible();
-  await page.waitForTimeout(300);
+  // Wait for a condition, not a time (R5.1-8 (b)): My record's read goes through the same person's client after the
+  // save, so once its refusal shows, the save has been refused too; neither reaches the network.
+  await page.goto('/#/stats');
+  await expect(page.locator('.record-error')).toHaveText('Your record could not be read.');
   expect(api.calls.filter((c) => c.method !== 'GET' && c.auth === `Bearer ${B.token}` && c.path === '/rest/v1/results')).toEqual([]);
   expect(api.rows.filter((r) => r.user_id === B.id)).toEqual([]);
   const queue = await page.evaluate((id) => JSON.parse(localStorage.getItem(`wis.saves.${id}`) ?? '[]'), A.id);
@@ -265,7 +281,75 @@ test('Another tab signs A out and B in: A\'s page sends nothing with B\'s token,
   // The other tab tells this one, as supabase-js does: the page becomes B's, with nothing of A's.
   await page.evaluate(() => new BroadcastChannel('sb-crowd-auth-token').postMessage({ event: 'SIGNED_IN', session: JSON.parse(localStorage.getItem('sb-crowd-auth-token')!) }));
   await expect(page.locator('#signin')).toContainText(B.email);
+  await page.goto('/#/');
   await expect(page.locator('#program-heading')).toHaveText('Program 1 of 5');
   await expect(page.locator('.result')).toHaveCount(0);
   expect(api.rows.filter((r) => r.user_id === B.id)).toEqual([]);
+});
+
+test('R5.1-4: with a sign-in stored and the sign-in code slow to load, the first page waits, takes no guest bet, then is the person\'s', async ({ page }) => {
+  const api = await fakeApi(page);
+  await signedIn(page);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((ok) => (release = ok));
+  await page.route(/signin-boot-.*\.js$/, async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto('/');
+  await expect(page.locator('.checking-record')).toHaveText('Checking your record...');
+  await expect(page.getByRole('button', { name: 'It stops', exact: true })).toHaveCount(0);
+  await expect(page.locator('#signin')).toBeEmpty();
+  release();
+  await expect(page.locator('#signin')).toContainText('Sign out');
+  await page.getByRole('button', { name: 'It stops', exact: true }).click();
+  await page.getByRole('button', { name: 'Just run it', exact: true }).click();
+  await expect.poll(() => api.rows.length).toBe(1);
+  const stored = await page.evaluate((id) => ({ guest: JSON.parse(localStorage.getItem('wis.day.guest') ?? 'null')?.bets ?? [], mine: JSON.parse(localStorage.getItem(`wis.day.${id}`) ?? 'null')?.bets ?? [] }), A.id);
+  expect(stored.guest).toEqual([]);
+  expect(stored.mine).toHaveLength(1);
+  await expect(page.locator('.guest-offer')).toHaveCount(0);
+});
+
+test('R5.1-4, nearest case: no sign-in stored, the side buttons are live at once, with the sign-in code still loading', async ({ page }) => {
+  await fakeApi(page);
+  await page.route(/signin-boot-.*\.js$/, () => undefined); // never answered
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'It stops', exact: true })).toBeEnabled();
+  await expect(page.locator('.checking-record')).toHaveCount(0);
+});
+
+test('R5.1-1: "Delete my history" in one tab, the other tab of the same guest bets on: only the new bet is stored', async ({ context }) => {
+  const p1 = await context.newPage();
+  const p2 = await context.newPage();
+  await p2.goto('/');
+  for (let k = 0; k < 2; k++) {
+    await p2.getByRole('button', { name: 'It stops', exact: true }).click();
+    await p2.getByRole('button', { name: 'Just run it', exact: true }).click();
+    await p2.getByRole('button', { name: 'Next program' }).click();
+  }
+  await p1.goto('/#/stats');
+  await p1.getByRole('button', { name: 'Delete my history' }).click();
+  await p1.locator('.delete-confirm').click();
+  await expect(p1.locator('.record-empty')).toHaveText('No bets yet.');
+  // Tab 2 heard the deletion: a fresh day.
+  await expect(p2.locator('#program-heading')).toHaveText('Program 1 of 5');
+  await p2.getByRole('button', { name: 'It stops', exact: true }).click();
+  await p2.getByRole('button', { name: 'Just run it', exact: true }).click();
+  await expect(p2.locator('.result h3')).toBeVisible();
+  const bets = await p1.evaluate(() => JSON.parse(localStorage.getItem('wis.day.guest') ?? 'null')?.bets ?? []);
+  expect(bets).toHaveLength(1);
+  await p1.reload();
+  await expect(p1.locator('.record-numbers')).toContainText("Bets on today's programs1,");
+});
+
+test('AC-42: a signed-in person with no saved bet gets "Download my data": the file has the email, the two times and no rows', async ({ page }) => {
+  await fakeApi(page);
+  await signedIn(page);
+  await page.goto('/#/stats');
+  await expect(page.locator('.record-empty')).toHaveText('No bets yet.');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download my data' }).click()]);
+  const file = JSON.parse(await (await download.createReadStream()).toArray().then((c) => Buffer.concat(c).toString('utf8')));
+  expect(file).toMatchObject({ email: A.email, first_seen: '2026-12-20T10:00:00+00:00', last_seen: '2026-12-26T10:00:00+00:00', results: [] });
+  await expect(page.getByRole('button', { name: 'Delete my history' })).toBeVisible();
 });

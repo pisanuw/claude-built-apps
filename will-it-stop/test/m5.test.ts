@@ -1154,9 +1154,10 @@ describe('AC-44 the privacy note', () => {
       /email address and your name/,
       /while your account exists/,
       /You and HintWise’s admins can see them/,
-      /"Delete my account" deletes them/,
+      /"Delete my account" deletes them, unless another app on HintWise’s shared sign-in still uses your sign-in: then it deletes your data in Will It Stop\? but keeps your sign-in, and its message tells you so/,
       /When you first and last used the app/,
-      /program’s number, the day, your side, your stake, any bonus guess, whether you were right, and the chips/,
+      // CR-6: everything a saved bet holds.
+      /program’s number, the day, whether it was one of today’s five or from "More programs", your side, your stake, any bonus guess and whether it was right, whether you were right, the chips, and when the bet was saved/,
       /until you delete them with "Delete my history" or delete your account/,
       /admins see only how many bets and days you have/,
       // The copies in each browser.
@@ -1170,7 +1171,7 @@ describe('AC-44 the privacy note', () => {
       /They hold nothing about who bet/,
       /counted without cookies/,
       // The sign-in kept in the browser (supabase-js's session) until sign-out.
-      /this browser also keeps your sign-in .* until you sign out/,
+      /this browser also keeps your sign-in until you sign out: your email, the key that shows it is you, and what your sign-in says about you \(if you sign in with Google: your name, the address of your picture and your Google account id\)/,
       // The processors.
       /Supabase \(the database and sign-in, in the US East region\), Netlify \(hosting\), Resend \(the email with your sign-in code\), Google \(if you sign in with Google\) and Cloudflare \(DNS and the sign-in check\)/,
     ];
