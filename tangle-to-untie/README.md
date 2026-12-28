@@ -5,6 +5,12 @@ https://tangle-to-untie.hintwise.org
 A loop that looks knotted and is not. Goeritz's 11-crossing drawing (1934) can be untied, but no move makes it
 smaller, or even keeps it the same size, until you first make it bigger. Untie it with true Reidemeister moves.
 
+It is for anyone with a few minutes and a liking for puzzles, and for teachers who want a hands-on example of why
+"always make it simpler" is not always the way. It is free, runs in the browser on a phone or a computer, and never
+asks you to sign in to play.
+
+![Playing the 18-move way: a twist takes the loop up to 12 crossings, then slides, pulls apart and untwists bring it down to a plain circle, with the chart of crossings beside it](demo.gif)
+
 ## How to play
 
 - **Tap a strand** to twist it: four pictures show the loop on either side, with either end crossing over. A twist adds one crossing.
@@ -28,6 +34,14 @@ Your light or dark choice, and your current game (its moves and the hints taken;
 Signing in is optional (Google, or a code by email) and only keeps your solves. Signed in, the move that finishes the puzzle saves the solve (the puzzle, moves, peak, hints, the date and the line of moves; lines over 600 moves are not saved); a finished line you bring back by reloading is saved only when you press "Save to my solves". Only your newest 100 solves are kept. The app also keeps when you first and last used it. Under "My solves" (open your account's menu) you can see them, **export** them with your first and last visit as a JSON file, and **delete all of them**. **"Delete my account"** in the same menu deletes your HintWise account and what every HintWise app keeps for you. HintWise admins see your email, your name, your first and last visit, the number of your solves and your fewest moves, never the solves themselves. Supabase keeps sign-in and data (US East); Netlify serves the pages; Cloudflare runs the domain and the email sign-in check; Resend sends the sign-in code; Google only if you choose Google sign-in. The full table is on the "How it works" page.
 
 Signing in also keeps a few things in this browser. While you are signed in, it keeps your sign-in, until you press "Sign out" or the sign-in ends. That is your email address, your account's id, the keys that keep you signed in, how you signed in, the account's dates (such as when it was made and last signed in), your name and picture address where the account has them and, if you have used Google sign-in, Google's own id for you. Asking for a code by email keeps a random id for this browser, which the sign-in service uses against abuse. The id is sent with each request for a code and each code you type. It stays after "Sign out" and after "Delete my account", until you clear the site's data. The time of your last code request is kept until your next sign-in. Signing in with Google keeps a one-time value that checks Google's answer, until you sign out or clear the site's data. HintWise's sign-in service logs each request for a code for 30 days. The log holds your email address, your network address and the browser id only as keyed hashes, never as plain text. The code itself is kept only as a keyed hash, until it is used or soon after its 10 minutes are up.
+
+## Deleting your account
+
+Signed in, open your account's menu (the button with your name or email at the top right), then
+**"Delete my account"**. Type DELETE and press the button: it deletes your HintWise sign-in and what HintWise apps keep for you, your
+solves and visits here included, and cannot be undone. If you signed in more than 15 minutes ago, it asks you to sign in
+again first. To delete only your solves, use **"Delete all my solves"** under "My solves". What this browser keeps goes
+when you clear the site's data.
 
 ## One honest limitation
 
