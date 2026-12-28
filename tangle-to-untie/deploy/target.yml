@@ -1,0 +1,35 @@
+# Deploy control file for Tangle to Untie (Netlify, static site with a Supabase schema).
+# The deploy workflow auto-discovers `*/deploy/target.yml`.
+#
+# Milestone 1 (2026-12-27): the first deploy. The puzzle page alone: Goeritz's loop, lit moves and twists, undo,
+# the crossing chart, the winning panel, copy link and the replay view, and the theme switch; no sign-in control
+# yet (milestone 4). `supabase: true` makes the Deploy workflow apply supabase/migrations/0001_init.sql, which holds
+# the whole schema of SPEC section 5.6 and touches only app_tangle_to_untie (standing authorization 3), expose the
+# schema through PostgREST and run check-schema. `env` holds the build's public client values from
+# platform/supabase.json (public by design: the anon key reaches nothing in this schema); the service-role key
+# never appears here. No serverless functions and no backend: the puzzle runs in the visitor's browser.
+# package-lock.json is force-added (the root .gitignore excludes lockfiles) because `npm ci` needs it.
+#
+# Code-only pushes do not trigger a deploy: the workflow watches this file, so touch it (or run the workflow
+# manually) to ship UI changes.
+
+provider: netlify
+projectName: tangle-to-untie
+directory: tangle-to-untie
+build: npm ci && npm run build
+publish: dist
+
+supabase: true
+env:
+  VITE_SUPABASE_URL: https://auth.hintwise.org
+  VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE
+
+envPassthrough: []
+
+netlify:
+  # No serverless functions: the puzzle, its drawing and its replay run in the browser.
+  functionsDir: ''
+  siteName: tangle-to-untie
+  # Primary domain; the runner swaps in APP_DOMAIN (hintwise.org) and creates the Cloudflare CNAME (DNS only).
+  customDomain: tangle-to-untie.pisan.me
+  accountSlug: yusuf-pisan
