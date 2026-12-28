@@ -730,7 +730,9 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     setMessage('');
     linkMessage.replaceChildren();
     tried.say('');
-    if (parseRoute(window.location.hash).kind === 'pattern') history.replaceState(null, '', window.location.pathname + window.location.search);
+    // The entry forgets its run and any held mark, but keeps the loads that heard sign-in's answer: without them, Back
+    // on a later load whose sign-in is pending would take this tab's old held marks for fresh links (R6.2-2, D-79).
+    if (parseRoute(window.location.hash).kind === 'pattern') history.replaceState(answeredLoads.size > 0 ? answeredState() : null, '', window.location.pathname + window.location.search);
   };
 
   /** The sign-in library's person, now and at every change (AC-28, AC-29, AC-30, S2-1). */
