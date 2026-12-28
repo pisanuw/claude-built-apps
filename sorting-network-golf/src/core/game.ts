@@ -1,7 +1,8 @@
 // The game's state: each hole's network and its history, the chosen wire and
 // the current hole. No drawing here; src/ui draws it.
-import { HOLES, MAX_COMPARATORS, holeByNumber, type Hole } from './course';
+import { HOLES, MAX_COMPARATORS, OPENING_HOLE, holeByNumber, type Hole } from './course';
 import { sorts, type Comparator, type Network } from './network';
+import { randomList, type Random } from './numbers';
 import { chooseTraced } from './trace';
 
 /**
@@ -15,6 +16,8 @@ interface HoleState {
   history: Change[];
   traced: number | null;
   solved: boolean;
+  /** AC-19: the real numbers run through the hole since it last became sorted; null while it does not sort. */
+  numbers: number[] | null;
 }
 
 export type PressOutcome =
@@ -29,15 +32,16 @@ export const NOTICE_LIMIT = `${MAX_COMPARATORS} comparators is the limit on a ho
 
 export class Game {
   private readonly holes: HoleState[];
-  private current = 1;
+  /** The hole shown at `#/`: the one last played, else the opening hole (CR-2). */
+  private current = OPENING_HOLE;
   /** The chosen wire (0-based), waiting for its partner. */
   chosen: number | null = null;
   /** A message about the last press that added nothing (AC-8, AC-9). */
   notice: string | null = null;
 
-  constructor() {
+  constructor(private readonly random: Random = Math.random) {
     this.holes = HOLES.map((h) => {
-      const s: HoleState = { network: [], history: [], traced: null, solved: false };
+      const s: HoleState = { network: [], history: [], traced: null, solved: false, numbers: null };
       this.refresh(s, h);
       return s;
     });
@@ -58,6 +62,19 @@ export class Game {
 
   get solved(): boolean {
     return this.state().solved;
+  }
+
+  /** The list of real numbers shown on a sorted hole (AC-19), or null. */
+  get numbers(): readonly number[] | null {
+    return this.state().numbers;
+  }
+
+  /** "Another list": a new list of real numbers for a sorted hole. */
+  anotherList(): boolean {
+    const s = this.state();
+    if (!s.solved) return false;
+    s.numbers = randomList(this.hole.wires, this.random);
+    return true;
   }
 
   isSolved(hole: number): boolean {
@@ -118,17 +135,20 @@ export class Game {
     return { kind: 'added', comparator, solved: s.solved };
   }
 
-  /** Reverses the last change: an added comparator goes, a cleared network comes back (AC-6, S3-1). */
-  undo(): boolean {
+  /**
+   * Reverses the last change: an added comparator goes, a cleared network comes
+   * back (AC-6, S3-1). Returns the change reversed, or null with none.
+   */
+  undo(): Change | null {
     const s = this.state();
     const last = s.history.pop();
     this.chosen = null;
     this.notice = null;
-    if (!last) return false;
+    if (!last) return null;
     if (last.kind === 'add') s.network.pop();
     else s.network = last.removed.slice();
     this.refresh(s, this.hole);
-    return true;
+    return last;
   }
 
   /** Removes every comparator, as one change that "Undo" puts back. */
@@ -166,7 +186,11 @@ export class Game {
   }
 
   private refresh(s: HoleState, hole: Hole): void {
+    const was = s.solved;
     s.solved = sorts(s.network, hole.wires);
     s.traced = s.solved ? null : chooseTraced(s.network, hole.wires, s.traced);
+    // A hole that has just sorted runs a new list of real numbers (AC-19).
+    if (!s.solved) s.numbers = null;
+    else if (!was || !s.numbers) s.numbers = randomList(hole.wires, this.random);
   }
 }
