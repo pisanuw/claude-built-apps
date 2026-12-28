@@ -6,9 +6,9 @@
  * simulated slow 4G and a slower processor) on `/` and `about.html` of a copy of that build shaped as the deploy shapes
  * it (the footer and the analytics script added, as scripts/site-footer.mjs and site-analytics.mjs add them, where the
  * monorepo's scripts are beside the app), served compressed as Netlify serves it: performance 90 or more and LCP under
- * 2.5 s (D-71).
+ * 2.5 s (D-72).
  * AC-45: accessibility-lens's analyzer on `/`, `about.html` and `admin.html` in both themes, signed out and signed in,
- * with the sign-in panels and My solves open: no serious or critical issue (D-70).
+ * with the sign-in panels and My solves open: no serious or critical issue (D-73).
  */
 import fs from 'node:fs';
 import path from 'node:path';

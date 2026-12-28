@@ -16,10 +16,11 @@ const KEY = 'tangle.current.v1';
  * AC-32's time limit for a hint, in ms, from the press of Hint to the move shown, with the page's own Web Worker (D-43):
  * "the slowest measure on CI plus half", over every CI run of the step on this milestone: 556 ms (run 52166595843 on
  * de863d9), 673 ms (push run 52169369104 on df62ac0), 577 ms (pull-request run 52169778608), 761 ms (push run
- * 52202771384 on 7547000) and 816 ms (push run 52278944767 on 8a2f769), so 816 x 1.5 = 1224 (R3.1-4, R3.3-2,
- * review-m3-fix1.md). Every run prints its 100 measures.
+ * 52202771384 on 7547000), 816 ms (push run 52278944767 on 8a2f769) and 881 ms (pull-request run 52338332809 on
+ * cfd4b95; its push run 771 ms), so 881 x 1.5 = 1322 (R3.1-4, R3.3-2, R5.1-8; review-m3-fix1.md, review-m5-r1.md).
+ * Every run prints its 100 measures.
  */
-export const HINT_T = 1224;
+export const HINT_T = 1322;
 
 interface HintFixture {
   positions: { line: string; crossings: number; seen: number }[];

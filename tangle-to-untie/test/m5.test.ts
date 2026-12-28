@@ -1,5 +1,5 @@
 /**
- * Milestone 5: N-m4-1 (D-69). For about a minute after a failed renewal the sign-in library does not try again, so a
+ * Milestone 5: N-m4-1 (D-71). For about a minute after a failed renewal the sign-in library does not try again, so a
  * press of "Try again" fails even once the connection is back; every failure sentence of a call made signed in says so,
  * and the sentences of failures that are not about the connection do not.
  */
@@ -56,5 +56,46 @@ describe('AC-48 the README, for a player or a teacher', () => {
     expect(flat).not.toMatch(/every HintWise app keeps/);
     expect(flat).not.toMatch(/what HintWise apps keep for you,/);
     expect(flat).not.toContain('top right');
+  });
+});
+
+describe('R5.1-3 the PROJECTS.md write-up gives the fixtures\' real sizes', () => {
+  it.runIf(fs.existsSync('../PROJECTS.md'))('moves, positions and drawings as test/fixtures holds them', () => {
+    const engine = JSON.parse(fs.readFileSync('test/fixtures/engine.json', 'utf8')) as { positions: { moves: unknown[] }[] };
+    const draw = JSON.parse(fs.readFileSync('test/fixtures/draw.json', 'utf8')) as { drawings: unknown[] };
+    const projects = fs.readFileSync('../PROJECTS.md', 'utf8');
+    const ours = projects.slice(projects.indexOf('### [`tangle-to-untie/`]')).replace(/\s+/g, ' ');
+    const moves = engine.positions.reduce((n, p) => n + p.moves.length, 0).toLocaleString('en-US');
+    expect(ours).toContain(`(${moves} moves on ${engine.positions.length} positions)`);
+    expect(ours).toContain(`(${draw.drawings.length} drawings)`);
+  });
+});
+
+describe('R5.1-4 every package the tests import is declared', () => {
+  it('each bare import in test/ and e2e/ is in dependencies or devDependencies (none rides on another package)', () => {
+    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    const declared = new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})]);
+    const used = new Set<string>();
+    for (const dir of ['test', 'e2e']) {
+      for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.ts'))) {
+        for (const m of fs.readFileSync(`${dir}/${f}`, 'utf8').matchAll(/^import [^'"]*from '([^'.][^']*)'/gm)) {
+          if (m[1].startsWith('node:')) continue;
+          used.add(m[1].startsWith('@') ? m[1].split('/').slice(0, 2).join('/') : m[1].split('/')[0]);
+        }
+      }
+    }
+    expect(used.has('chrome-launcher')).toBe(true);
+    expect([...used].filter((u) => !declared.has(u))).toEqual([]);
+    expect(pkg.devDependencies?.['chrome-launcher']).toBe('1.2.3'); // exact, the version lighthouse 12.6.1 brings
+  });
+});
+
+describe("R5.1-8 AC-32's HINT_T follows D-43's rule over every CI run named beside it", () => {
+  it('HINT_T is 1.5 times the slowest CI measure in its comment, which holds 881 ms (pull-request run 52338332809)', () => {
+    const spec = fs.readFileSync('e2e/m3.spec.ts', 'utf8');
+    const comment = spec.slice(spec.lastIndexOf('/**', spec.indexOf('export const HINT_T')), spec.indexOf('export const HINT_T'));
+    const measures = [...comment.matchAll(/(\d+) ms \((?:push |pull-request )?run/g)].map((m) => Number(m[1]));
+    expect(measures).toContain(881);
+    expect(Number(spec.match(/export const HINT_T = (\d+);/)?.[1])).toBe(Math.ceil(Math.max(...measures) * 1.5));
   });
 });

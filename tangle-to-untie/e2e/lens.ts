@@ -1,7 +1,7 @@
 /**
  * AC-45: the monorepo's accessibility-lens analyzer (accessibility-lens/server/src/engine/analyze.ts), run on what a
  * page shows in Chromium. The live tool fetches a public address and reads its HTML; the preview is on localhost, which
- * the tool refuses, so the steps hand the same engine the page's HTML after it has drawn, in each theme (D-70).
+ * the tool refuses, so the steps hand the same engine the page's HTML after it has drawn, in each theme (D-73).
  *
  * The analyzer is another app's code with its own dependencies (jsdom, parse5). It is loaded only when that package
  * and its node_modules are beside this one (the monorepo after `npm ci` in accessibility-lens/); elsewhere (CI's job

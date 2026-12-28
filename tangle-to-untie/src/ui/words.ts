@@ -30,7 +30,7 @@ export function boardLabel(n: number, lit: number, last: Kind | null): string {
 }
 
 /**
- * N-m4-1 (D-69): after a failed renewal the sign-in library waits about a minute before it tries again, so for that
+ * N-m4-1 (D-71): after a failed renewal the sign-in library waits about a minute before it tries again, so for that
  * minute "Try again" fails even once the connection is back. Every failure sentence of a signed-in call says so.
  */
 export const BACK_ONLINE = 'If you have just come back online, it can take a minute to work again.';
