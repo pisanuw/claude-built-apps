@@ -33,7 +33,7 @@ vi.mock('../src/draw/marks', async (original) => {
   };
 });
 
-import { FAULT, FAULT_REPLAY, mount, type App } from '../src/ui/app';
+import { FAULT, FAULT_REPLAY, mount, PICK_FIRST, PICK_STRAND, type App } from '../src/ui/app';
 import type { Hinter } from '../src/ui/hints';
 import { WAY } from '../src/engine/engine';
 import { KEY } from '../src/ui/store';
@@ -245,5 +245,95 @@ describe('AC-28 in milestone 3', () => {
     } finally {
       window.removeEventListener('error', onError);
     }
+  });
+  /** A kept game of one move (so the fault's Undo is enabled), with a hinter whose way is kept after the first hint. */
+  async function keptGameWithAWay() {
+    localStorage.setItem(KEY, JSON.stringify({ puzzle: 'goeritz', replay: 'tr.2', hints: 0 }));
+    const hinter: Hinter = { ask: () => ({ answer: Promise.resolve({ back: 0, way: WAY.split('-').slice(1) }), cancel: () => undefined }) };
+    start('', localStorage, hinter);
+    btn('[data-action="hint"]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(app.hints).toBe(1);
+  }
+  const press = (sel: string) => {
+    btn(sel).focus(); // pressed by keyboard or by a tap: the button has the focus
+    btn(sel).click();
+  };
+  const tools: [string, () => void][] = [
+    ['Add a twist open', () => press('[data-action="twist"]')],
+    ['Push a strand, both strands picked', () => {
+      press('[data-action="push"]');
+      for (let i = 0; i < 2; i++) (root.querySelector('.push-pick') as HTMLButtonElement).click();
+    }],
+  ];
+
+  it('R3.3-1: a failed redraw in Hint says AC-28\'s words and moves the focus to the fault\'s Undo', async () => {
+    for (const [name, open] of tools) {
+      localStorage.clear();
+      await keptGameWithAWay();
+      open();
+      expect($('.status').textContent, name).not.toBe(FAULT);
+      fault.on = true;
+      press('[data-action="hint"]');
+      expect($('.fault').hidden, name).toBe(false);
+      expect(btn('[data-action="hint"]').disabled, name).toBe(true);
+      expect($('.status').textContent, name).toBe(FAULT);
+      expect(document.activeElement, name).toBe(btn('.fault [data-action="undo"]'));
+      expect(app.hints, name).toBe(1);
+      fault.on = false;
+    }
+  });
+
+  it('R3.3-1, other forms: with no move to undo the focus goes to the status line; Add a twist and Push a strand do the same', () => {
+    // Hint at the start, with Add a twist open: the fault's Undo is disabled, so the status line has the focus
+    start();
+    press('[data-action="twist"]');
+    fault.on = true;
+    press('[data-action="hint"]');
+    expect($('.status').textContent).toBe(FAULT);
+    expect(document.activeElement).toBe($('.status'));
+    // Add a twist and Push a strand pressed while the drawing fails (the same gap before R3.3-1: review-m3-r3.md, P6)
+    for (const action of ['twist', 'push']) {
+      fault.on = false;
+      start('', localStorage);
+      // one move, so the fault's Undo is enabled
+      btn('[data-action="twist"]').click();
+      btn('.strand-pick').click();
+      (root.querySelector('.choice') as HTMLButtonElement).click();
+      fault.on = true;
+      press(`[data-action="${action}"]`);
+      expect($('.fault').hidden, action).toBe(false);
+      expect(btn(`[data-action="${action}"]`).disabled, action).toBe(true);
+      expect($('.strands').hidden, action).toBe(true);
+      expect($('.push').hidden, action).toBe(true);
+      expect($('.status').textContent, action).toBe(FAULT);
+      expect(document.activeElement, action).toBe(btn('.fault [data-action="undo"]'));
+      // and the fault's Undo brings the drawing back
+      fault.on = false;
+      btn('.fault [data-action="undo"]').click();
+      expect($('.fault').hidden, action).toBe(true);
+      localStorage.clear();
+    }
+  });
+
+  it('R3.3-1, the nearest cases the old code got right: with no fault, Hint shows its move and the tools open', async () => {
+    for (const [name, open] of tools) {
+      localStorage.clear();
+      await keptGameWithAWay();
+      open();
+      press('[data-action="hint"]');
+      expect($('.fault').hidden, name).toBe(true);
+      expect($('.status').textContent, name).toMatch(/^Hint: slide across region/);
+      expect(app.hints, name).toBe(2);
+      expect(document.activeElement, name).toBe(root.querySelector(`.move[data-token="${WAY.split('-')[1]}"]`));
+    }
+    localStorage.clear();
+    start();
+    press('[data-action="twist"]');
+    expect($('.status').textContent).toBe(PICK_STRAND);
+    expect(document.activeElement).toBe(root.querySelector('.strand-pick'));
+    press('[data-action="push"]');
+    expect($('.status').textContent).toBe(PICK_FIRST);
+    expect(document.activeElement).toBe(root.querySelector('.push-pick'));
   });
 });
