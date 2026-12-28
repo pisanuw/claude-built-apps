@@ -11,18 +11,14 @@
  * with the sign-in panels and My solves open: no serious or critical issue (D-70).
  */
 import fs from 'node:fs';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import zlib from 'node:zlib';
 import { chromium, expect, test, type Page } from '@playwright/test';
 import * as chromeLauncher from 'chrome-launcher';
 import lighthouse from 'lighthouse';
 import { WAY } from '../src/engine/engine';
 import { ADA, ANN, GOOD_CODE, Hub } from '../test/hub';
 import { lens, lensMissing, type LensReport } from './lens';
+import { canShape, shapedSite } from './shaped';
 import { keepLine, serve, storeSession } from './stand-in';
 
 let hub: Hub;
@@ -95,39 +91,84 @@ test('the polish list: the Google button against the branding rules (BUILD_ROUTI
   await expect(google.locator('svg:visible')).toHaveCount(1);
 });
 
+test.describe('L-1 (M5-D1, AC-43): events on a deploy-shaped copy, with the real hw-events.js', () => {
+  test.skip(() => !canShape(), "the monorepo's scripts/ (and its hw-events.js) are not beside the app");
+
+  /**
+   * A fresh page on the shaped copy that records what the deploy's script would send. The script is silent when
+   * `navigator.webdriver` is true, so that is hidden; `navigator.sendBeacon` is replaced by a recorder, so nothing
+   * leaves; auth.hintwise.org is the stand-in. `sent()` makes the script flush (a `pagehide`) and lists the events.
+   */
+  async function recorder(browser: import('@playwright/test').Browser, url: string) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    await serve(ctx, hub);
+    await ctx.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });
+      const w = window as unknown as { __sent: Promise<string>[] };
+      w.__sent = [];
+      navigator.sendBeacon = (_u: string | URL, data?: BodyInit | null) => {
+        w.__sent.push(new Response(data ?? '').text());
+        return true;
+      };
+    });
+    const page = await ctx.newPage();
+    await page.goto(url);
+    const sent = async () =>
+      page.evaluate(async () => {
+        window.dispatchEvent(new Event('pagehide'));
+        const bodies = await Promise.all((window as unknown as { __sent: Promise<string>[] }).__sent);
+        return bodies.flatMap((b) => (JSON.parse(b).e as { n: string; x?: Record<string, number> }[]).map((e) => `${e.n}${e.x ? JSON.stringify(e.x) : ''}`));
+      });
+    return { ctx, page, sent };
+  }
+
+  test('a replay link opened as a fresh page sends replay_open; the first twist and Watch a solution still do; no move text', async ({ browser }) => {
+    const site = await shapedSite();
+    try {
+      const html = fs.readFileSync(path.join(site.dir, 'index.html'), 'utf8');
+      expect(html.indexOf('/hw-events.js')).toBeGreaterThan(html.indexOf('type="module"')); // the deploy's order
+      // the case named: a friend's replay link, opened as a fresh page
+      let r = await recorder(browser, `${site.base}/#r=1:${WAY}`);
+      await expect(r.page.locator('.replay-step')).toHaveText('Step 0 of 18');
+      let ev = await r.sent();
+      expect(ev).toContain('replay_open{"moves":18}');
+      expect(ev.indexOf('pageview')).toBeLessThan(ev.indexOf('replay_open{"moves":18}'));
+      await r.ctx.close();
+      // the nearest cases: an event made after the page has loaded (a first twist; Watch a solution)
+      r = await recorder(browser, `${site.base}/`);
+      await expect(r.page.locator('.controls')).toBeVisible();
+      const spot = await r.page.locator('svg.board-svg [data-strand-spot="27"]').evaluate((el) => {
+        const svg = (el as SVGCircleElement).ownerSVGElement as SVGSVGElement;
+        const b = svg.getBoundingClientRect();
+        const k = b.width / svg.viewBox.baseVal.width;
+        const c = el as SVGCircleElement;
+        return [b.left + c.cx.baseVal.value * k, b.top + c.cy.baseVal.value * k];
+      });
+      await r.page.mouse.click(spot[0], spot[1]);
+      await r.page.locator('.choice[data-token="tr.2"]').click();
+      await r.page.getByRole('button', { name: 'Undo' }).click();
+      await r.page.getByRole('button', { name: 'Watch a solution' }).click();
+      await r.page.getByRole('button', { name: 'Show the solution' }).click();
+      await expect(r.page.locator('.replay-step')).toHaveText('Step 0 of 18');
+      ev = await r.sent();
+      expect(ev.some((e) => e.startsWith('first_twist'))).toBe(true);
+      expect(ev).toContain('replay_open{"moves":18}');
+      expect(ev.filter((e) => /tr\.2|@|[0-9a-f]{8}-/.test(e))).toEqual([]);
+      await r.ctx.close();
+    } finally {
+      await site.close();
+    }
+  });
+});
+
 /** The pages Lighthouse measures, and its figures. */
 type Figures = { page: string; score: number; lcp: number; cls: number };
 
 test('AC-44: Lighthouse mobile on / and about.html: performance 90 or more, LCP under 2.5 s', async () => {
   test.setTimeout(600_000);
-  const built = path.resolve('dist-live');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tangle-lighthouse-'));
-  fs.cpSync(built, dir, { recursive: true });
-  // the deploy's footer and analytics, as Deploy adds them (claude-built-apps scripts/), where they are beside the app
-  const scripts = path.resolve('..', 'scripts');
-  const shaped = fs.existsSync(path.join(scripts, 'site-footer.mjs')) && fs.existsSync(path.join(scripts, 'site-analytics.mjs'));
-  if (shaped) {
-    const footer = (await import(pathToFileURL(path.join(scripts, 'site-footer.mjs')).href)) as { injectFooterIntoDir: (d: string, app: string) => void };
-    const analytics = (await import(pathToFileURL(path.join(scripts, 'site-analytics.mjs')).href)) as { injectAnalyticsIntoDir: (d: string, app: string) => void };
-    footer.injectFooterIntoDir(dir, 'tangle-to-untie');
-    analytics.injectAnalyticsIntoDir(dir, 'tangle-to-untie');
-    expect(fs.readFileSync(path.join(dir, 'index.html'), 'utf8')).toContain('data-site-footer');
-  }
-  test.info().annotations.push({ type: 'deploy-shaped', description: shaped ? 'footer and analytics added' : 'the monorepo scripts are not beside the app: the build as it is' });
-  // served compressed (brotli), as Netlify serves text, over a real connection on this machine
-  const types: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
-  const server = http.createServer((req, res) => {
-    let p = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname);
-    if (p.endsWith('/')) p += 'index.html';
-    const file = path.join(dir, p);
-    if (!file.startsWith(dir) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return void res.writeHead(404).end();
-    const body = fs.readFileSync(file);
-    const br = /\bbr\b/.test(String(req.headers['accept-encoding'] ?? '')) && path.extname(file) !== '.png';
-    res.writeHead(200, { 'content-type': types[path.extname(file)] ?? 'application/octet-stream', ...(br ? { 'content-encoding': 'br' } : {}) });
-    res.end(br ? zlib.brotliCompressSync(body) : body);
-  });
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-  const port = (server.address() as AddressInfo).port;
+  const site = await shapedSite();
+  if (site.shaped) expect(fs.readFileSync(path.join(site.dir, 'index.html'), 'utf8')).toContain('data-site-footer');
+  test.info().annotations.push({ type: 'deploy-shaped', description: site.shaped ? 'footer and analytics added' : 'the monorepo scripts are not beside the app: the build as it is' });
   const executable = (test.info().project.use.launchOptions?.executablePath as string | undefined) ?? chromium.executablePath();
   /** One run of one page, in a Chromium of its own; auth.hintwise.org and Turnstile lead nowhere (a signed-out visit). */
   async function measure(page: string): Promise<Figures> {
@@ -136,7 +177,7 @@ test('AC-44: Lighthouse mobile on / and about.html: performance 90 or more, LCP 
       chromeFlags: ['--headless=new', '--no-sandbox', '--no-proxy-server', '--host-resolver-rules=MAP auth.hintwise.org 127.0.0.1:9, MAP challenges.cloudflare.com 127.0.0.1:9'],
     });
     try {
-      const run = await lighthouse(`http://127.0.0.1:${port}${page}`, { port: chrome.port, logLevel: 'error', onlyCategories: ['performance'] });
+      const run = await lighthouse(`${site.base}${page}`, { port: chrome.port, logLevel: 'error', onlyCategories: ['performance'] });
       if (!run) throw new Error('Lighthouse gave no result');
       const a = run.lhr.audits;
       return { page, score: Math.round((run.lhr.categories.performance.score ?? 0) * 100), lcp: Math.round(a['largest-contentful-paint'].numericValue ?? Infinity), cls: a['cumulative-layout-shift'].numericValue ?? Infinity };
@@ -155,8 +196,7 @@ test('AC-44: Lighthouse mobile on / and about.html: performance 90 or more, LCP 
       results.push({ page, score: median(runs.map((r) => r.score)), lcp: median(runs.map((r) => r.lcp)), cls: median(runs.map((r) => r.cls)) });
     }
   } finally {
-    server.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    await site.close();
   }
   console.log(`Lighthouse medians: ${JSON.stringify(results)}`);
   for (const r of results) {

@@ -86,10 +86,41 @@ export interface Deps {
 /** AC-43: an event name and counts only, never the moves or anything about the person. */
 export type Track = (name: string, counts?: Record<string, number>) => void;
 
-/** The deploy's analytics script (`scripts/site-analytics.mjs`, `hw-events.js`), when it has loaded. */
+type Tracker = { hintwise?: { track?: (n: string, x?: Record<string, number>) => void } };
+/** Events sent before the deploy's analytics script has run (L-1, D-77), at most this many. */
+export const WAITING_MAX = 20;
+const waiting: [string, Record<string, number> | undefined][] = [];
+let waitHooked = false;
+
+/**
+ * The deploy's analytics script (`scripts/site-analytics.mjs`, `hw-events.js`). The deploy puts its deferred tag after
+ * Vite's module script, so the page's own script runs first: an event sent while the first view is drawn (a replay
+ * link opened as a fresh page sends `replay_open` then) would find no tracker. Such events wait, and go when the
+ * document has been parsed (`DOMContentLoaded`, which follows every deferred script) or, at the latest, on `load`;
+ * with no tracker by `load` (a build without the deploy's script) they are dropped (L-1, M5-D1; D-77).
+ */
 export const pageTrack: Track = (name, counts) => {
-  const w = (typeof window === 'undefined' ? {} : window) as { hintwise?: { track?: (n: string, x?: Record<string, number>) => void } };
-  w.hintwise?.track?.(name, counts);
+  if (typeof window === 'undefined') return;
+  const tracker = (window as Tracker).hintwise?.track;
+  if (tracker) return void tracker(name, counts);
+  if (document.readyState === 'complete') return; // the page has loaded with no tracker: nothing to wait for
+  if (waiting.length < WAITING_MAX) waiting.push([name, counts]);
+  if (waitHooked) return;
+  waitHooked = true;
+  const flush = (last: boolean) => {
+    const t = (window as Tracker).hintwise?.track;
+    if (!t && !last) return;
+    for (const [n, x] of waiting.splice(0)) t?.(n, x);
+    if (last || t) {
+      document.removeEventListener('DOMContentLoaded', early);
+      window.removeEventListener('load', late);
+      waitHooked = false;
+    }
+  };
+  const early = () => flush(false);
+  const late = () => flush(true);
+  document.addEventListener('DOMContentLoaded', early);
+  window.addEventListener('load', late);
 };
 
 /** A finished line, as a solve is kept (section 5.6): the puzzle, its replay text, moves, peak and hints. */
