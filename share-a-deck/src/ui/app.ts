@@ -442,7 +442,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     // R5b.1-3: a shared deck holds nothing of a person, so its page and its rounds go on as a starter deck's do. Its page
     // is drawn again only for the copy waiting for it (pressed again below) or a copy under way (its answer is dropped).
     // Manager's note on D-157: a Save kept waiting by a busy page is said on that page, with the way to finish it.
-    if (person && drafts.pending() && current.name === 'deck' && screen?.busy?.()) screen.saveWaiting?.();
+    // Manager's T0 note on D-163: the words follow the action waiting, a Save or a Share.
+    const waitingAction = person ? drafts.pending() : null;
+    if (waitingAction && current.name === 'deck' && screen?.busy?.()) screen.saveWaiting?.(waitingAction);
     if (kind === 'd' && !copyOf && !saveWaits && !(current.name === 'deck' && copyingDraw === draws)) return;
     if (person && drafts.pending()) {
       // A Save asked for before signing in: back to the editor, which presses it again (AC-61); nothing else takes over.

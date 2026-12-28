@@ -222,6 +222,8 @@ export const MESSAGES = {
   openSharedDeck: 'Open the shared deck to make your copy',
   saveWaitsHere: 'You are signed in. Your deck is not saved yet: when you have finished here, open it to save it.',
   openDeckToSave: 'Open my deck to save it',
+  shareWaitsHere: 'You are signed in. Your deck is not shared yet: when you have finished here, open it to choose whether to share it.',
+  openDeckToShare: 'Open my deck to share it',
   copyHidden: 'This deck is under review and cannot be copied right now.',
   copyMade: 'Your copy is in My decks. Change it as you like: the shared deck stays as it is.',
   reportDeck: 'Report this deck',

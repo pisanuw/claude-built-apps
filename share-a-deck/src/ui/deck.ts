@@ -38,9 +38,9 @@ export function tooFewScreen(title: string, editHash: string | null = null): HTM
  * `focusHeading`: once drawn, the screen's heading takes the focus when nothing on it asks for the focus, as a screen
  * drawn at once would have (a mode whose chunk loads first, AC-79).
  */
-export function loadingScreen(text: string, load: () => Promise<{ node: HTMLElement; mounted?(): void; dispose(): void; busy?(): boolean; saveWaiting?(): void } | HTMLElement>, retry: () => void, focusHeading = false): { node: HTMLElement; dispose(): void; busy(): boolean; saveWaiting(): void } {
+export function loadingScreen(text: string, load: () => Promise<{ node: HTMLElement; mounted?(): void; dispose(): void; busy?(): boolean; saveWaiting?(action: 'save' | 'share'): void } | HTMLElement>, retry: () => void, focusHeading = false): { node: HTMLElement; dispose(): void; busy(): boolean; saveWaiting(action: 'save' | 'share'): void } {
   const node = el('section', { class: 'loading-screen' }, el('p', { role: 'status' }, text));
-  let inner: { dispose(): void; busy?(): boolean; saveWaiting?(): void } | null = null;
+  let inner: { dispose(): void; busy?(): boolean; saveWaiting?(action: 'save' | 'share'): void } | null = null;
   let live = true;
   load().then(
     (got) => {
@@ -64,6 +64,6 @@ export function loadingScreen(text: string, load: () => Promise<{ node: HTMLElem
       inner?.dispose();
     },
     busy: () => inner?.busy?.() ?? false,
-    saveWaiting: () => inner?.saveWaiting?.(),
+    saveWaiting: (action) => inner?.saveWaiting?.(action),
   };
 }

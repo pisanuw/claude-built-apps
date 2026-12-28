@@ -166,7 +166,11 @@ export function sharedScreen(view: Extract<SharedView, { status: 'ok' }>, deps: 
       live = false;
       stop?.();
     },
-    saveWaiting: () => saveStatus.replaceChildren(el('p', { class: 'notice' }, MESSAGES.saveWaitsHere), el('p', { class: 'link-row' }, el('a', { href: '#/edit/new', class: 'button' }, MESSAGES.openDeckToSave))),
+    saveWaiting: (action) =>
+      saveStatus.replaceChildren(
+        el('p', { class: 'notice' }, action === 'share' ? MESSAGES.shareWaitsHere : MESSAGES.saveWaitsHere),
+        el('p', { class: 'link-row' }, el('a', { href: '#/edit/new', class: 'button' }, action === 'share' ? MESSAGES.openDeckToShare : MESSAGES.openDeckToSave)),
+      ),
     // R5b.F1-1, R6.1-2: the page holds a report being written or sent, or one written and not answered (cancelled, or
     // its send failed), which the form keeps so that it is not typed again.
     busy: () => reportOpen || sending || (!answered && (!!chosen() || note.value.trim() !== '')),

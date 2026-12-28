@@ -1918,6 +1918,47 @@ describe('review of milestone 6 (R6.1-2, R6.1-4)', () => {
     expect(decksOf(B).map((x) => x.title)).toEqual(['My own deck']);
   });
 
+  it('R6.F2-1: a sign-in on a busy shared page with no Save waiting says nothing about a Save', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    start();
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    writeReport('A note');
+    signIn(B);
+    await flush();
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+    expect(main().querySelector('.save-status')!.textContent).toBe('');
+  });
+
+  it('Manager’s T0 note on D-163: a Share kept waiting by a report says it is not shared yet, and its link’s editor asks first', async () => {
+    const d = sharedDeck(ADMIN, { title: 'Weather' });
+    world.addPerson(B, true);
+    ownDeck();
+    start();
+    visit('#/edit/new');
+    await flush();
+    press('Share');
+    await flush();
+    expect(session.get(PENDING_KEY)).toBe('share');
+    visit(`#/d/${d.shareCode}`);
+    await flush();
+    writeReport('A note');
+    press('Cancel');
+    await flush();
+    signIn(B);
+    await flush();
+    expect(location.hash).toBe(`#/d/${d.shareCode}`);
+    const status = main().querySelector('.save-status')!;
+    expect(status.textContent).toContain('You are signed in. Your deck is not shared yet: when you have finished here, open it to choose whether to share it.');
+    expect(status.textContent).not.toContain('save');
+    const link = [...status.querySelectorAll('a')].find((x) => x.textContent === 'Open my deck to share it')!;
+    expect(link.getAttribute('href')).toBe('#/edit/new');
+    visit('#/edit/new');
+    await flush();
+    expect(dialog()?.querySelector('h2')?.textContent).toBe('Share this deck?');
+  });
+
   it('R6.F1-2 (S5, S6): a note with no reason, cancelled, and a reason with no note whose send failed, each keep the page', async () => {
     for (const form of ['note only, cancelled', 'reason only, send failed'] as const) {
       app?.dispose();
