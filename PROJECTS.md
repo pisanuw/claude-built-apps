@@ -1582,3 +1582,24 @@ the question. Not affiliated with or endorsed by Anthropic. Claude is a
 trademark of Anthropic, PBC.
 Live: [letmeclaudethat.hintwise.org](https://letmeclaudethat.hintwise.org/).
 Code: [pisan-labs/let-me-claude-that-for-you](https://github.com/pisan-labs/let-me-claude-that-for-you).
+
+### [Frank Verdict](https://github.com/pisan-labs/frank-verdict) (own repository)
+
+Frank Verdict answers one question: is it a hot dog? Take a photo with the
+camera, choose one, or check the app's own drawing, and it says "Hot dog.",
+"Not a hot dog." or "Hard to say.", with a score out of 100. The idea comes
+from a joke in a TV series; the app is not connected with the series and uses
+none of its names, art or code. The recognition is a small image network
+(EfficientNet-Lite0, 3.5 MB after packing its weights into 8 bits) that runs
+in the browser through TensorFlow.js and WebAssembly, so a photo is never
+uploaded or saved. Its last layer was trained again for this one question,
+because the original took french fries for hot dogs. On 1,312 test photos in
+Chromium it found 256 of 280 hot dogs, missed 15 and was unsure of 9, and of
+1,032 photos of other things it called 5 a hot dog. The camera goes off
+once the picture is taken, and the visit counter gets no photo and no verdict. Unit tests, walkthroughs of the built page with the real network and
+a pretend camera, and an axe scan in both themes run in its own CI. The honest
+limitation: a hot dog that is small in the photo or hidden under its toppings
+can be missed, toys and drawings fool it, and it had not been tried on a real
+phone when it was listed.
+Live: [frank-verdict.hintwise.org](https://frank-verdict.hintwise.org/).
+Code: [pisan-labs/frank-verdict](https://github.com/pisan-labs/frank-verdict).
