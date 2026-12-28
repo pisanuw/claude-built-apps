@@ -2,7 +2,9 @@
 
 A short puzzle about how a language model can say something false after reading only true sentences.
 
-Play it at https://nobody-said-that.hintwise.org.
+Play it at https://nobody-said-that.hintwise.org. No account, no download, nothing to install.
+
+![Case 1 on a phone: the AI's false sentence, "Penguins are birds that fly at night.", above the four true lines of its notebook](screenshot.png)
 
 ## What it is
 
@@ -17,19 +19,32 @@ it say that.
 3. The case is solved when the AI's sentence is, word for word, one of the lines still in the notebook. Cross out as
    few lines as you can.
 
+Stuck? Press any word of the AI's sentence to see what it counted before it chose that word. Once a case is solved,
+the page shows which true line each piece of the false sentence came from, and what the AI would have said had it
+remembered more words.
+
 There are 24 cases in four chapters, from one bad line to notebooks of fourteen. **Cases** lists them and marks the
-ones you solved.
+ones you solved. **Send to a friend** passes on your result, without the answer.
+
+## Make your own
 
 **Make your own** lets you write a notebook of 3 to 16 true sentences. The page lists the things the AI says that
 none of your lines say; choose a false one and **Make a link** gives you a link to send. Whoever opens it plays your
 case, under a note that someone wrote these lines and HintWise did not write or check them.
+
+## For teachers
+
+The game is a word-count table you can play with: a whole class can see, on a projector, where a false sentence comes
+from and take it apart. **How it works** walks through case 1 one word at a time, with the counts the AI made, and says
+what large chatbots share with this one and what they do not. A notebook of your own, sent as a link, works the same
+way, so students can build a lie for each other.
 
 ## How the AI works
 
 It is the smallest kind of language model: it looks at its last two words, counts which word came after them in its
 notebook, and takes the most common one. It runs in your browser. No chatbot or model service is called.
 
-## What is stored
+## What is stored, and where
 
 You play without an account. The game runs in your browser, and the lines you cross out stay there. If you never sign
 in, your browser remembers two things between visits: your choice of light or dark mode, and the cases you solved
@@ -51,10 +66,12 @@ receives it, and anyone who has the link can read the lines. A friend's case you
 
 Signing in (with Google, or with a 6-digit code sent to your email) keeps your progress on any device. It is never
 needed to play. Google brings you back to the page you were on; the link in the sign-in email opens the home page in a
-new tab, so type the code instead to stay where you are. Signed in, HintWise keeps your email address and name, when you first and last used this app, and
-each case you solved, with how many lines you crossed out, how many tries it took and when. Cases you solved in this
-browser before signing in join your account only if you answer "Yes" when the page asks. You see your own records;
-HintWise admins see your email address, your name, when you first and last used the app and how many cases you solved.
+new tab, so type the code instead to stay where you are. Signed in, HintWise keeps your email address and name, when
+you first and last used this app, and each case you solved, with how many lines you crossed out, how many tries it
+took and when. Cases you solved in this browser before signing in join your account only if you answer "Yes" when the
+page asks; if saving some of them fails, the page says how many are not in your account yet, with "Try again". You see
+your own records; HintWise admins see your email address, your name, when you first and last used the app and how many
+cases you solved.
 
 Signing in, or asking for a code, also makes this browser keep more for this site:
 
@@ -73,22 +90,37 @@ Signing in, or asking for a code, also makes this browser keep more for this sit
 - in this tab, which account signed in here, until you press **Sign out** or close the tab (a tab your browser
   reopens, or a copy of it, keeps it), and the page you were on while Google signs you in, until you are back.
 
+"Clear progress on this device" clears the cases this browser holds; it leaves the rest of this list, your theme and
+the notebook in the tab.
+
 Your account and progress are stored by Supabase in the eastern United States. Google is involved only if you sign in
 with Google. Resend sends the sign-in email. Cloudflare Turnstile checks that you are not a bot when email sign-in asks
 for it.
 
+### Download or delete
+
 **My data** (linked at the foot of every page) downloads your progress as a file, `nobody-said-that-progress.json`,
-deletes your solved cases from your account ("Delete my progress"), and deletes your account ("Delete my account").
-Until HintWise's account service is set up for this app, "Delete my account" may say it cannot do it here; deleting
-your HintWise account from another HintWise app also deletes what this app keeps for you.
+and deletes your solved cases from your account ("Delete my progress"). Deleting your progress keeps the record of
+when you first and last used this app; that record, your sign-in and your solved cases all go when you delete your
+account.
+
+**Deleting your account.** HintWise's account service deletes a HintWise account and what every HintWise app keeps for
+it. Until that service is set up for this app, **My data** and your account's panel say that deleting your account does
+not work here yet: delete it from another HintWise app, which also removes what this app keeps, or email
+support@hintwise.org. Once it is set up, "Delete my account" on **My data** does it here.
+
+### Visits
 
 Visits are counted by HintWise's own analytics, without cookies. For each visit it records the page's address
 without the part after the #, the site you came from, how long the page was in view, the kind of device (phone,
 tablet or computer), the site of any link you follow out of the page, and the first few error messages if the page
-breaks. Your network address and browser are read to tell that day's visits apart, and neither is stored. Which
-lines you cross out, and what you write in **Make your own**, are never part of it. Nothing is counted when your browser asks sites not to track you.
+breaks. The game also counts when a case is opened, retrained, solved (and whether with the fewest lines), sent to a
+friend, and when a link to a notebook of your own is made or opened: each of these carries only the case's number, or
+"own" for a notebook of your own. Your network address and browser are read to tell that day's visits apart, and
+neither is stored. Which lines you cross out, and what you write in **Make your own**, are never part of it. Nothing is
+counted when your browser asks sites not to track you.
 
 ## One honest limit
 
 The AI is a word counter, not a chatbot. Large chatbots are far bigger and built differently; this game shows one way
-a likely sentence can still be false.
+a likely sentence can still be false, and does not show how any particular product works.
