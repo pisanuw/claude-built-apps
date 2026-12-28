@@ -1,7 +1,8 @@
 /**
  * Milestone 1 in Chromium: AC-10 (a move's drawing within T ms along the 18-move way), AC-11 (the first view at
  * 375 x 667 and 1280 x 720 without scrolling), AC-22 (the theme switch changes page and drawing, and is kept),
- * and the main flow: start, the 18-move way by taps, the winning panel, copy link, the replay. No console error.
+ * and the main flow: start, the 18-move way by taps, the winning panel, copy link, the replay. No console error (AC-47: this
+ * runs on `vite preview` built without Supabase env, playwright.config.ts project "preview").
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -83,7 +84,7 @@ for (const [width, height] of [
   });
 }
 
-test('AC-10 along the 18-move way each move is drawn within T ms; then the panel, copy link and the replay', async ({ page, context, baseURL }) => {
+test('AC-47 and AC-10: start, the 18-move way (each move drawn within T ms), the winning panel, copy link and the replay, with no console error', async ({ page, context, baseURL }) => {
   const errors = watchErrors(page);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   // E2E_THROTTLE slows the CPU (Chromium's DevTools protocol) to see what a slower runner measures (D-14).

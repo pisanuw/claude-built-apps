@@ -12,11 +12,13 @@ const port = Number(process.env.E2E_PORT ?? 4173);
 const live = port + 1;
 const ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE';
-const LIVE_SPECS = /(^|[\\/])m4\.spec\.ts$/;
+// milestone 4's steps and milestone 5's on the deployed build (AC-44's Lighthouse and AC-45's scan signed in)
+const LIVE_SPECS = /(^|[\\/])m(4|5-live)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: 'e2e',
   timeout: 60_000,
+  // the Lighthouse step (e2e/m5-live.spec.ts) sets its own, longer limit
   projects: [
     { name: 'preview', testIgnore: LIVE_SPECS, use: { baseURL: `http://localhost:${port}` } },
     { name: 'live-build', testMatch: LIVE_SPECS, use: { baseURL: `http://localhost:${live}` } },
