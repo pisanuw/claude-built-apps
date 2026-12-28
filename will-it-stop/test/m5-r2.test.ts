@@ -291,14 +291,21 @@ describe('R5.1-1 reopened, form 2: every write of the day record checks for a de
     await settle();
     // Tab 2 loads (it takes the stored record) and asks for the day's rows; the answer is held.
     db.hold('daily');
-    tab(r2, store, db, { person: A });
+    const t2 = tab(r2, store, db, { person: A });
     await settle();
     await deleteHistory(t1);
+    go('#/');
+    await settle();
+    // With no storage event, tab 2 still shows where the deleted record was.
+    expect(t2.text('#program-heading')).toBe('Program 2 of 5');
     // The held read answers with a row of the database from before the delete, on the other side.
     db.rows.push({ day: '2026-12-26', puzzle_id: ids[0], mode: 'daily', side: 'forever', stake: 25, bonus: null, correct: !right(0), bonus_correct: null, chips_delta: right(0) ? -25 : 25, user_id: A.id, id: 'late', created_at: '2026-12-26T11:00:00.000Z' });
     db.release('daily');
     await settle();
     expect(dayIds(store, A.id)).toBeNull();
+    // The refused write starts tab 2 afresh at once, before any tap (R5.3-4).
+    expect(t2.text('#program-heading')).toBe('Program 1 of 5');
+    expect(t2.btn('It stops')).toBeDefined();
   });
 
   it('nearest case: the same late answer with no delete is applied (the database\'s row replaces the browser\'s copy)', async () => {
