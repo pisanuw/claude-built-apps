@@ -3,7 +3,9 @@
  * and its numbered strands, Undo and Start again, the winning panel, Copy link and the replay view. Milestone 1:
  * AC-8, AC-11 to AC-21. Milestone 2: AC-23 (phone), AC-24 (keyboard), AC-25 (screen reader), AC-26 (fade and mark),
  * AC-27 (a game survives a reload), AC-28 (a drawing that fails). Milestone 3: AC-29 and AC-30 (Push a strand), AC-31
- * to AC-34 (Hint, searched in a Web Worker), AC-35 (the warm-up, `#w`), AC-36 (Watch a solution).
+ * to AC-34 (Hint, searched in a Web Worker), AC-35 (the warm-up, `#w`), AC-36 (Watch a solution). Milestone 4: the
+ * sign-in buttons' place in the header, the winning panel's place for keeping a solve and the hooks the signed-in
+ * layer uses (src/ui/account.ts: AC-38, AC-40), and the analytics events (AC-43).
  */
 import { apply, CAP, faces, litMoves, size, START, WARM_UP, WAY, type Diagram, type Kind } from '../engine/engine';
 import {
@@ -34,7 +36,7 @@ import { LIMIT } from '../engine/search';
 import { chartSvg, chartText } from './chart';
 import { Game, MAX_MOVES, readReplay, shareLink, type Position } from './game';
 import { defaultHinter, type Asked, type Hinter } from './hints';
-import { browserStore, forget, load, save, startOf, type Puzzle, type Store } from './store';
+import { browserStore, forget, load, puzzleOf, save, startOf, type Puzzle, type Store } from './store';
 import { boardLabel, crossings, litCount, THE_MOVE } from './words';
 
 export const GOAL = 'This loop is not really knotted. Get it to 0 crossings.';
@@ -75,6 +77,28 @@ export interface Deps {
   hinter?: Hinter;
   /** The hint search's limit in positions (AC-33's test sets a small one). Default: 60,000 (section 5.5). */
   hintLimit?: number;
+  /** AC-43: where events go. Default: the deploy's analytics script, `window.hintwise?.track`. */
+  track?: Track;
+  /** The build has sign-in (the Supabase values): the header keeps a place for its two buttons (AC-38). */
+  signIn?: boolean;
+}
+
+/** AC-43: an event name and counts only, never the moves or anything about the person. */
+export type Track = (name: string, counts?: Record<string, number>) => void;
+
+/** The deploy's analytics script (`scripts/site-analytics.mjs`, `hw-events.js`), when it has loaded. */
+export const pageTrack: Track = (name, counts) => {
+  const w = (typeof window === 'undefined' ? {} : window) as { hintwise?: { track?: (n: string, x?: Record<string, number>) => void } };
+  w.hintwise?.track?.(name, counts);
+};
+
+/** A finished line, as a solve is kept (section 5.6): the puzzle, its replay text, moves, peak and hints. */
+export interface Finished {
+  puzzle: Puzzle;
+  replay: string;
+  moves: number;
+  peak: number;
+  hints: number;
 }
 
 export interface App {
@@ -88,6 +112,12 @@ export interface App {
   readonly mode: 'play' | 'replay';
   /** The hints taken in this game (AC-34). */
   readonly hints: number;
+  /** The finished line shown in play, or null (AC-40). */
+  finished(): Finished | null;
+  /** Called right after the move that finishes a puzzle, never for a line brought back by a page load (AC-40). */
+  onWin(listener: (f: Finished) => void): void;
+  /** Called after every redraw of the side: the winning panel may have opened or closed (AC-40). */
+  onDraw(listener: () => void): void;
 }
 
 /** A lit move in the past tense, for the live region (AC-25): "Slid across region 2". */
@@ -107,10 +137,13 @@ const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 const sameDiagram = (a: Diagram, b: Diagram) =>
   a.outer === b.outer && a.theta.length === b.theta.length && a.theta.every((x, i) => x === b.theta[i]);
 
-const SKELETON = `
+/** The header's place for the two sign-in buttons, reserved from the first paint (AC-38; src/ui/static.ts). */
+export const SIGN_IN_SLOT = '<div class="signin-slot"></div>';
+
+const skeleton = (signIn: boolean) => `
   <header class="top-bar">
     <h1>Tangle to Untie</h1>
-    <div class="top-links"><a class="top-link" href="about.html">How it works</a><hw-theme-toggle></hw-theme-toggle></div>
+    <div class="top-links"><a class="top-link" href="about.html">How it works</a><hw-theme-toggle></hw-theme-toggle>${signIn ? SIGN_IN_SLOT : ''}</div>
   </header>
   <main class="puzzle">
     <section class="damaged" hidden>
@@ -161,6 +194,7 @@ const SKELETON = `
           <h2 id="win-title">${esc(UNTIED)}</h2>
           <p class="win-facts"></p>
           <p class="win-shortest"></p>
+          <div class="win-keep"></div>
           <div class="row">
             <button type="button" class="btn primary" data-action="copy">Copy replay link</button>
             <button type="button" class="btn primary" data-action="real">Now the real one</button>
@@ -272,7 +306,8 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
   const hintLimit = deps.hintLimit ?? LIMIT;
   const reduced = () =>
     deps.reducedMotion ?? (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  root.innerHTML = SKELETON;
+  const track = deps.track ?? pageTrack;
+  root.innerHTML = skeleton(deps.signIn ?? false);
   const $ = <T extends Element = HTMLElement>(sel: string) => root.querySelector(sel) as T;
   const boardEl = $('[data-board]');
   const statusEl = $('.status');
@@ -313,6 +348,10 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
   let noWay: number | null = null; // AC-33: how many moves back a way was found, while the offer is shown
   // set by the first drawBoard(); until then an empty board, so that a fault in the first drawing is caught (AC-28)
   let board: Board = { size: BOARD_FALLBACK, unit: 1, at: [], toBoard: (p) => p };
+  const winListeners: ((f: Finished) => void)[] = [];
+  const drawListeners: (() => void)[] = [];
+  /** AC-43: the games whose first twist was counted (Start again counts it again). */
+  const twisted = new WeakSet<Game>();
 
   const shownAt = (): Position => (mode === 'replay' ? game.line[step] : game.current);
   const measure = () => Math.round(boardEl.clientWidth) || BOARD_FALLBACK;
@@ -322,6 +361,20 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
 
   function say(text: string) {
     statusEl.textContent = text;
+  }
+
+  /** AC-43: an event with counts only; analytics never breaks the game. */
+  function count(name: string, counts?: Record<string, number>) {
+    try {
+      track(name, counts);
+    } catch {
+      // nothing: the event is lost
+    }
+  }
+
+  function finished(): Finished | null {
+    if (mode !== 'play' || !game.solved) return null;
+    return { puzzle: puzzleOf(game), replay: game.tokens.join('-'), moves: game.moves, peak: game.peak, hints };
   }
 
   /** The facts of a position for the live region (AC-25): the count and how many lit moves. */
@@ -580,6 +633,15 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     const counts = mode === 'replay' ? game.counts.slice(0, step + 1) : game.counts;
     $('.chart-box').innerHTML = chartSvg(counts);
     $('.chart-text').textContent = chartText(counts);
+
+    // the signed-in layer redraws the winning panel's place for keeping the solve (AC-40); it never breaks the game
+    for (const listener of drawListeners) {
+      try {
+        listener();
+      } catch {
+        // nothing more to do
+      }
+    }
   }
 
   /** The Push a strand panel (AC-29): what to pick next, and the strands or regions that may be picked. */
@@ -893,6 +955,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
   function showHint(token: string) {
     hints++;
     keep();
+    count('hint', { hints });
     if (token[0] === 't') {
       const dart = parseInt(token.slice(1, token.indexOf('.')), 36);
       const s = numbered.find((x) => x.dart === dart) as NumberedStrand;
@@ -959,7 +1022,22 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     const name = r0 ? `${DONE[r.move.kind]} ${r0.number}` : DONE[r.move.kind];
     const n = size(game.diagram);
     const verb = `${name}: ${facts(game.current)}.`;
+    if (r.move.kind === 'R1+' && !twisted.has(game)) {
+      twisted.add(game);
+      count('first_twist');
+    }
     afterMove(n === 0 ? `${verb} ${warm() ? UNTIED_WARM : UNTIED}` : r.message ? `${verb} ${r.message}` : verb);
+    const f = finished();
+    if (f) {
+      count(f.puzzle === 'warmup' ? 'warmup_solve' : 'solve', { moves: f.moves, peak: f.peak, hints: f.hints });
+      for (const listener of winListeners) {
+        try {
+          listener(f);
+        } catch {
+          // the game is finished and kept whatever the listener does
+        }
+      }
+    }
   }
 
   function undo(from: HTMLButtonElement | null) {
@@ -992,6 +1070,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     confirmRestart = false;
     closeTools();
     game.restart();
+    twisted.delete(game); // a new attempt: its first twist is counted again (AC-43)
     hints = 0; // AC-34: Start again resets the hint count, and the kept game is removed (R2.1-3)
     setMark(null);
     $('.copy-fallback').hidden = true;
@@ -1135,6 +1214,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     setMark(null);
     draw();
     say(`Replay: step 0 of ${game.moves}.`);
+    count('replay_open', { moves: game.moves });
   }
 
   function dropHash() {
@@ -1369,6 +1449,12 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     },
     get hints() {
       return hints;
+    },
+    finished,
+    onWin: (listener) => void winListeners.push(listener),
+    onDraw: (listener) => {
+      drawListeners.push(listener);
+      listener();
     },
     tap,
     boardSize: () => board.size,
