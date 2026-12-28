@@ -687,6 +687,33 @@ describe('R5.1-8 (a): the bet settled at a change of person is this tab\'s own',
   });
 });
 
+describe('R5.1-8 (a), the case the check is for: a tab away from Today, its bonus step left open, when the open bet becomes another tab\'s', () => {
+  it('tab 2 at its bonus step goes to "Why?"; another tab settles that bet and opens the next; at the sign-out tab 2 settles nothing and reports nothing', async () => {
+    const store = memory();
+    const db = memDb();
+    db.session = A.id;
+    const calls: string[] = [];
+    const t2 = tab(oneRoot(), store, db, { person: A, track: (n) => void calls.push(n) });
+    await settle();
+    t2.press('It stops');
+    go('#/why');
+    // Another tab: program 1 settled as "Just run it", program 2 bet and open there.
+    const p1 = readDay(store, 1, A.id)!.bets[0];
+    const settled: Bet = { ...p1 };
+    delete settled.open;
+    const theirs: Bet = { id: ids[1], side: 'forever', stake: 10, correct: !right(1), bonus: null, bonusCorrect: null, chipsDelta: right(1) ? -10 : 10, at: '2026-12-26T12:00:05.000Z', open: true };
+    writeDay(store, { v: 1, owner: A.id, day: 1, ids, bets: [settled, theirs], at: 1 }, NOW);
+    heard(dayKeyOf(A.id), store);
+    calls.length = 0;
+    db.session = null;
+    t2.notify(null);
+    await settle();
+    expect(calls).toEqual([]);
+    expect(readDay(store, 1, A.id)!.bets[1].open).toBe(true);
+    expect(readQueue(store, A.id)).toEqual([]);
+  });
+});
+
 describe('R5.1-9: no Playwright run artefacts in the repository', () => {
   it('the app ignores test-results/ and playwright-report/', () => {
     expect(readFileSync('.gitignore', 'utf8').split('\n')).toEqual(expect.arrayContaining(['test-results/', 'playwright-report/']));
