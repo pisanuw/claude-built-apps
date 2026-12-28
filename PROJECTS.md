@@ -1603,3 +1603,36 @@ can be missed, toys and drawings fool it, and it had not been tried on a real
 phone when it was listed.
 Live: [frank-verdict.hintwise.org](https://frank-verdict.hintwise.org/).
 Code: [pisan-labs/frank-verdict](https://github.com/pisan-labs/frank-verdict).
+
+### [`tangle-to-untie/`](./tangle-to-untie)
+
+Tangle to Untie: a puzzle for anyone with a few minutes, and a classroom
+example for teachers of why "always make it simpler" is not always the way.
+The loop is Goeritz's 1934 drawing of the unknot with 11 crossings: it is not
+knotted, but no Reidemeister move makes it smaller, or even keeps its size,
+until the player first makes it bigger. The player twists a strand (four
+pictures show the new loop), pushes one strand over or under another, or
+takes a lit move (untwist, pull apart, slide) by tapping a tinted region or
+its button; Undo, Start again and a chart of the crossing count after every
+move are always there. The engine in `src/engine/` is a plane-only TypeScript
+port of the spec's reference Python, pinned move for move by fixtures the
+Python writes (9,252 moves on 50 positions), and the drawing in `src/draw/`
+ports its grid layout point for point (51 drawings) and draws rounded strands
+with gaps at every under-crossing, numbered regions and strands, and an
+outline of each move's place. Hint runs a port of the reference's best-first
+search (never above 12 crossings, or the count it starts from) in a Web Worker, so the page keeps answering;
+it finds the 18-move way, says when no short way is left and offers to go
+back. A warm-up loop that lit moves alone untie, "Watch a solution" (asked
+first), and a replay link that anyone can step through or play on from are
+on the same screen, which works by keyboard alone (Tab, Enter, Escape),
+speaks each move in a live region and keeps a game over a reload. "How it
+works" is drawn at build time by the same drawing code. Signing in is
+optional (the platform's Google or emailed code): it keeps the player's
+newest 100 solves in a schema of the app's own with row level security, with
+an export and "Delete all my solves", and an admin page lists who signed in.
+The pages are checked with accessibility-lens in both themes, by keyboard, at
+320 and 375 px, and with Lighthouse's mobile preset. The honest limitation:
+the loop is drawn on a grid, so it looks like a circuit diagram rather than
+the classical rope picture, and the drawing can turn and shift between moves.
+Live: [tangle-to-untie.hintwise.org](https://tangle-to-untie.hintwise.org).
+See its [README](./tangle-to-untie/README.md).
