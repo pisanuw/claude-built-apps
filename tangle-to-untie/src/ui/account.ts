@@ -111,8 +111,6 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
   let person: User | null = null;
   /** The person record_visit() last ran for in this page; null after a sign-out, so the next sign-in records again. */
   let recorded: string | null = null;
-  /** Bumped at every change of person: an answer from an earlier era is dropped. */
-  let era = 0;
   const saved = new Set<string>();
   const saving = new Set<string>();
   const failed = new Set<string>();
@@ -267,16 +265,15 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
     const id = openFor;
     if (!id) return;
     const mine = ++seq;
-    const myEra = era;
     if (!solves.length) status(LOADING);
     try {
       const list = await track(api.list(id));
-      if (mine !== seq || myEra !== era) return;
+      if (mine !== seq) return;
       solves = list;
       drawList();
       status(list.length ? `${plural(list.length, 'solve')}, newest first.` : NO_SOLVES);
     } catch (e) {
-      if (mine !== seq || myEra !== era || e instanceof PersonChanged) return;
+      if (mine !== seq || e instanceof PersonChanged) return;
       status(LOAD_FAILED, () => void loadList());
     }
   }
@@ -306,17 +303,16 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
     const id = openFor;
     if (!id) return;
     const mine = ++seq;
-    const myEra = era;
     status(EXPORTING);
     try {
       const [list, visit] = await track(Promise.all([api.list(id), api.visit(id)]));
-      if (mine !== seq || myEra !== era) return;
+      if (mine !== seq) return;
       download(EXPORT_FILE, exportJson(list, visit, now()));
       solves = list;
       drawList();
       status(`Your data is downloading: ${EXPORT_FILE}, with ${plural(list.length, 'solve')}.`);
     } catch (e) {
-      if (mine !== seq || myEra !== era || e instanceof PersonChanged) return;
+      if (mine !== seq || e instanceof PersonChanged) return;
       status(EXPORT_FAILED, () => void doExport());
     }
   }
@@ -325,20 +321,19 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
     const id = openFor;
     if (!id) return;
     const mine = ++seq;
-    const myEra = era;
     confirmEl.hidden = true;
     status('Deleting your solves…');
     try {
       await track(api.deleteAll(id));
       for (const k of [...saved]) if (k.startsWith(`${id}|`)) saved.delete(k);
-      if (mine !== seq || myEra !== era) return;
+      if (mine !== seq) return;
       solves = [];
       drawList();
       status(DELETED);
       $<HTMLElement>('#solves-title', panel).focus();
       drawKeep();
     } catch (e) {
-      if (mine !== seq || myEra !== era || e instanceof PersonChanged) return;
+      if (mine !== seq || e instanceof PersonChanged) return;
       status(DELETE_FAILED, () => void doDelete());
     }
   }
@@ -393,10 +388,8 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
 
   function onPerson(user: User | null): void {
     known = true;
-    if ((user?.id ?? null) !== (person?.id ?? null)) {
-      era++;
-      closeSolves();
-    }
+    // a change of person closes My solves; closing bumps the panel's sequence, so every answer under way is dropped
+    if ((user?.id ?? null) !== (person?.id ?? null)) closeSolves();
     person = user;
     if (!user) recorded = null;
     else if (recorded !== user.id) {
