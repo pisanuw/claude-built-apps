@@ -4,7 +4,7 @@
  */
 import './lib/hw-theme.js';
 import './styles.css';
-import { Account, connectSignIn, sessionHint, takeRoute, watchPresses } from './ui/account';
+import { Account, browserTabs, connectSignIn, sessionHint, takeRoute, watchPresses } from './ui/account';
 import { startApp } from './ui/app';
 import { localKey } from './ui/progress-store';
 
@@ -12,7 +12,10 @@ const main = document.getElementById('app');
 if (!main) throw new Error('index.html needs <main id="app">');
 // Back from Google, which returns to the address without its route (AC-35).
 takeRoute(window);
-const account = new Account(window, localKey(window), { known: !sessionHint(window, import.meta.env.VITE_SUPABASE_URL as string | undefined) });
+const account = new Account(window, localKey(window), {
+  known: !sessionHint(window, import.meta.env.VITE_SUPABASE_URL as string | undefined),
+  tabs: browserTabs(window),
+});
 startApp(main, window, account);
 const slot = document.getElementById('signin');
 if (slot) {

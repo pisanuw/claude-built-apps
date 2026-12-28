@@ -11,6 +11,10 @@
  * - A change of person (another sign-in, or a "Sign out" press) ends everything of the last person: the page's
  *   memory, a merge in flight (its later answers are ignored), the question, and their unsaved records, which are
  *   deleted instead of handed on. The notebook draft follows S3-4's rule.
+ * - Every request names the person it is for, and goes with that person's token (src/signin.ts; R5.3-1, D-100).
+ * - "Sign out" pressed in another tab tells this one (`Tabs`), which removes that person's unsaved records again: a
+ *   merge here may have written them back from a view of the key that did not yet show the other tab's removal
+ *   (R5.3-2, D-101).
  *
  * The sign-in library sends `SIGNED_IN` again each time the tab becomes visible (knowledge/README.md, 2026-11-20), and
  * twice at a load: only a person different from the last one counts as a sign-in.
@@ -45,6 +49,43 @@ export type AccountState = 'loading' | 'ready' | 'error';
 export interface Question {
   user: string;
   count: number;
+}
+
+/** The app's own channel between its tabs: "Sign out" was pressed for a person (R5.3-2, D-101). */
+export const TABS_CHANNEL = 'nobody-said-that.tabs';
+
+/** This app's other tabs: tells them of a "Sign out" press, and hears of theirs. */
+export interface Tabs {
+  signedOut(user: string): void;
+  onSignedOut(listener: (user: string) => void): () => void;
+}
+
+/** `Tabs` over a BroadcastChannel, which stores nothing; without one, no other tab is told. */
+export function browserTabs(win: Window): Tabs {
+  const Channel = (win as Window & { BroadcastChannel?: typeof BroadcastChannel }).BroadcastChannel;
+  let channel: BroadcastChannel | null = null;
+  try {
+    if (typeof Channel === 'function') channel = new Channel(TABS_CHANNEL);
+  } catch {
+    channel = null;
+  }
+  return {
+    signedOut(user) {
+      try {
+        channel?.postMessage({ signedOut: user });
+      } catch {
+        /* no other tab is told */
+      }
+    },
+    onSignedOut(listener) {
+      const onMessage = (e: MessageEvent) => {
+        const user = (e.data as { signedOut?: unknown } | null)?.signedOut;
+        if (typeof user === 'string') listener(user);
+      };
+      channel?.addEventListener('message', onMessage);
+      return () => channel?.removeEventListener('message', onMessage);
+    },
+  };
 }
 
 /** sessionStorage: who signed in on this tab since the last "Sign out" press (S3-4). */
@@ -144,20 +185,28 @@ export class Account {
   /** `record_solve` requests not answered yet: "Delete my progress" waits for them, so none is run after it. */
   private readonly inflight = new Set<Promise<unknown>>();
 
+  private readonly tabs: Tabs | null;
+
   /**
    * @param known false when the page may load signed in (`sessionHint`): until the sign-in library answers, what
    * depends on the person shows "Loading your cases...".
+   * @param tabs the app's other tabs (main.ts passes `browserTabs`); without it, no other tab is told of "Sign out".
    */
   constructor(
     private readonly win: Window,
     private readonly key: LocalKey,
-    options: { known: boolean } = { known: true },
+    options: { known: boolean; tabs?: Tabs } = { known: true },
   ) {
     this.guest = browserStore(win, key);
     this.known = options.known;
+    this.tabs = options.tabs ?? null;
     key.subscribe(() => {
       if (this.known && !this.person) this.notifyProgress();
     });
+    // R5.3-2: the other tab removed this person's unsaved records at its press; a merge here may have put them back
+    // since, from a view of the key that did not show the removal yet. They go again, and the merge here, which reads
+    // the key before each record, stops.
+    this.tabs?.onSignedOut((user) => this.key.update((k) => (k.pending?.user === user ? { ...k, pending: null } : k)));
   }
 
   /** Connects the sign-in library (once it has loaded). */
@@ -238,7 +287,7 @@ export class Account {
       return true;
     }
     const gen = this.gen;
-    const answer = await this.track(this.link.api.record(id, solve));
+    const answer = await this.track(this.link.api.record(person.id, id, solve));
     if (gen !== this.gen) return false;
     if (!answer.ok) return false;
     this.apply(answer.row);
@@ -302,10 +351,13 @@ export class Account {
    * of this person is deleted, not handed on, and so is the notebook draft and the tab's last person (AC-32, AC-34).
    */
   signOutPressed(): void {
+    const user = this.person?.id ?? null;
     this.gen++;
     this.question = null;
     this.notifyQuestion();
     this.key.update((k) => (k.pending ? { ...k, pending: null } : k));
+    // The other tabs remove them again, in case a merge there writes them back (R5.3-2).
+    if (user) this.tabs?.signedOut(user);
     sessionSet(this.win, DRAFT_KEY, null);
     sessionSet(this.win, TAB_PERSON_KEY, null);
     this.draftCleared = true;
@@ -355,7 +407,8 @@ export class Account {
   async exportFile(): Promise<string> {
     const api = this.link?.api;
     if (!this.person || !api) throw new Error('not signed in');
-    const [person, solves] = await Promise.all([api.person(), api.solves()]);
+    const user = this.person.id;
+    const [person, solves] = await Promise.all([api.person(user), api.solves(user)]);
     return exportText(person, solves);
   }
 
@@ -363,7 +416,7 @@ export class Account {
   async adminUsers(): Promise<AdminAnswer> {
     const api = this.link?.api;
     if (!this.person || !api) return { ok: false };
-    return api.adminUsers();
+    return api.adminUsers(this.person.id);
   }
 
   /** The template's "Delete my account", once the sign-in library has loaded. */
@@ -395,7 +448,7 @@ export class Account {
       sessionSet(this.win, TAB_PERSON_KEY, next.id);
       // Another person's unsaved records are deleted, never handed on (AC-32).
       this.key.update((k) => (k.pending && k.pending.user !== next.id ? { ...k, pending: null } : k));
-      void this.link?.api?.touch().catch(() => undefined);
+      void this.link?.api?.touch(next.id).catch(() => undefined);
       this.load();
       if (!this.merged.has(next.id)) {
         this.merged.add(next.id);
@@ -412,12 +465,13 @@ export class Account {
 
   private load(): void {
     const api = this.link?.api;
-    if (!api) return;
+    const user = this.person?.id;
+    if (!api || !user) return;
     const gen = this.gen;
     const cut = this.cut;
     this.status = 'loading';
     this.notifyProgress();
-    api.solves().then(
+    api.solves(user).then(
       (rows) => {
         if (gen !== this.gen || cut !== this.cut) return;
         let loaded: Progress = {};
@@ -462,7 +516,7 @@ export class Account {
         tried.add(id);
         const api = this.link?.api;
         if (!api) return;
-        const answer = await this.track(api.record(id, pending.solves[id]));
+        const answer = await this.track(api.record(user, id, pending.solves[id]));
         // The person changed meanwhile: their records were deleted then, and this answer is not the new person's.
         if (gen !== this.gen) return;
         if (answer.ok || answer.invalid) this.key.update((key) => withoutPending(key, user, id));

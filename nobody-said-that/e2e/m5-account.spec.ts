@@ -4,11 +4,11 @@
  * the Data API by a real Postgres holding migration 0001. AC-32 (the buttons after the switch on every route,
  * touch_person once per sign-in, the merge after the person's yes, at most once), AC-33 (loading, error and "Try
  * again"; a save that fails), AC-34 (A signs out and B signs in on the same page, a merge held across it, the notebook
- * rule, the route kept for Google), AC-35 (Google's round trip from a friend's link and from a case, and what every
+ * rule, the route kept for Google; two tabs: a sign-in and a "Sign out" in the other tab, R5.3-1 and R5.3-2), AC-35 (Google's round trip from a friend's link and from a case, and what every
  * request held), AC-36 (`#/data` signed in and out) and AC-37 (`#/admin`).
  */
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Request, type Route } from '@playwright/test';
 import { CORS, person, SESSION_KEY, serve, sessionText, signInByCode, signInByStorage, storeSession, world, type Person, type World } from './stand-in';
 
 const KEY = 'nobody-said-that.progress';
@@ -64,8 +64,9 @@ const signedInAgain = (page: Page, p: Person, times = 1) =>
   );
 /**
  * Waits, without a clock, until every request the signed-in page has started has reached the stand-in: the page goes to
- * `#/admin`, which asks admin_users(), and comes back. The client reads the session for each request in turn, under
- * one lock, so a request the page started before this one is recorded before it (R5.1-10, D-71).
+ * `#/admin`, which asks admin_users(), and comes back. Every request takes the same steps to `fetch` (the token for
+ * its person, then the client's own read of the stored session; auth-js 2.121 takes no lock for either), so a request
+ * the page started before this one is recorded before it (R5.1-10, D-71; corrected for R5.3-6, D-100).
  */
 async function settle(page: Page) {
   const back = await page.evaluate(() => location.hash);
@@ -483,6 +484,102 @@ test('AC-34, S3-4: the notebook is cleared by "Sign out", kept when the next per
   await signInByCode(other, w, a);
   await expect(page.locator('.hw-signin-user')).toHaveText(`Signed in as ${a.email}`);
   await expect(box).toHaveValue('');
+});
+
+/** The person a request's token names: an id, "anon" for the public key, "none" without a header. */
+async function tokenOf(req: Request): Promise<string> {
+  const m = /^Bearer [^.]+\.([^.]+)\./i.exec((await req.headerValue('authorization')) ?? '');
+  if (!m) return 'none';
+  try {
+    return (JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')) as { sub?: string }).sub ?? 'anon';
+  } catch {
+    return 'bad';
+  }
+}
+
+for (const way of ['the emailed code, tab 1 signed out', 'the emailed link\'s "Switch to ...?", tab 1 signed in as A'] as const) {
+  test(`R5.3-1, two tabs: B signs in in tab 2 with ${way}; tab 1 shows B's own records, and its requests for B go as B`, async ({ page, context }) => {
+    const a = await w.add(person('Ira'));
+    const b = await w.add(person('Jon'));
+    await w.rest.su(`insert into app_nobody_said_that.solves (user_id, case_id, lines, tries) values ($1, '20', 5, 1), ($1, '21', 5, 1), ($1, '22', 5, 1)`, [a.id]);
+    await w.rest.su(`insert into app_nobody_said_that.solves (user_id, case_id, lines, tries) values ($1, '01', 1, 1)`, [b.id]);
+    await page.goto('/#/cases');
+    const switching = way.includes('Switch');
+    if (switching) {
+      await signInByStorage(page, a);
+      await expect(count(page)).toHaveText('Solved 3 of 24');
+    } else await expect(count(page)).toHaveText('Solved 0 of 24');
+    // From here, the page's own reads and touch_person in tab 1, with the person each token names.
+    const fromTab1: string[] = [];
+    w.override = async (route, path) => {
+      const req = route.request();
+      if (req.frame().page() === page && (path === '/rest/v1/rpc/touch_person' || path === '/rest/v1/solves')) fromTab1.push(`${path} ${await tokenOf(req)}`);
+      return false;
+    };
+    const other = await context.newPage();
+    if (switching) {
+      w.next = b;
+      await other.goto(`/?token_hash=abc&type=email&email_hint=${encodeURIComponent(`${b.email[0]}***@example.com`)}#/cases`);
+      await other.locator('#signin .hw-signin-switch').click();
+    } else {
+      await other.goto('/#/cases');
+      await signInByCode(other, w, b);
+    }
+    await expect(other.locator('.hw-signin-user')).toHaveText(`Signed in as ${b.email}`);
+    await expect(count(other)).toHaveText('Solved 1 of 24');
+    // Tab 1 heard of B: B's one case, not A's three, and not "Could not load your progress.".
+    await expect(page.locator('.hw-signin-user')).toHaveText(`Signed in as ${b.email}`);
+    await expect(count(page)).toHaveText('Solved 1 of 24');
+    await expect(main(page).getByTestId('account-state')).toHaveCount(0);
+    await expect(main(page).locator('a.case-link[data-case="01"]').getByTestId('mark')).not.toHaveText('Not solved yet');
+    await expect(main(page).locator('a.case-link[data-case="20"]').getByTestId('mark')).toHaveText('Not solved yet');
+    await settle(page);
+    expect(fromTab1.length).toBeGreaterThanOrEqual(2);
+    expect(fromTab1.filter((r) => !r.endsWith(` ${b.id}`))).toEqual([]);
+    expect(await w.solves(b)).toEqual([{ case_id: '01', lines: 1, tries: 1 }]);
+  });
+}
+
+test('R5.3-2, two tabs: "Sign out" pressed in tab 2 while tab 1 merges; tab 1 is told, sends nothing more, and no claimed record stays in the key', async ({ page, context }) => {
+  const a = await w.add(person('Kai'));
+  await page.goto('/#/cases');
+  await setKey(page, { solves: { '01': { lines: 1, tries: 1 }, '02': { lines: 1, tries: 1 }, '03': { lines: 1, tries: 1 } } });
+  await signInByStorage(page, a);
+  const other = await context.newPage();
+  await other.goto('/#/cases');
+  await expect(other.locator('.hw-signin-user')).toHaveText(`Signed in as ${a.email}`);
+  // Tab 1's merge: its first record_solve is held at the server.
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  w.override = async (_route, path) => {
+    if (path === '/rest/v1/rpc/record_solve') await held;
+    return false;
+  };
+  await page.locator('#account-note').getByRole('button', { name: 'Yes', exact: true }).click();
+  await expect.poll(() => w.calls('record_solve')).toBe(1);
+  // What tab 1 hears on the app's own channel.
+  const told = page.evaluate(
+    () =>
+      new Promise<unknown>((resolve) => {
+        const ch = new BroadcastChannel('nobody-said-that.tabs');
+        ch.addEventListener('message', (e) => (ch.close(), resolve(e.data)));
+      }),
+  );
+  await other.locator('#signin .hw-signin-signout').click();
+  expect(await told).toEqual({ signedOut: a.id });
+  await expect(page.locator('#signin .hw-signin-google')).toBeVisible();
+  const answered = page.waitForEvent('requestfinished', (r) => r.url().endsWith('/rest/v1/rpc/record_solve'));
+  release();
+  await answered;
+  // The next thing tab 1 does after the answer: a new read of the key on the guest's list.
+  await hash(page, '#/data');
+  await hash(page, '#/cases');
+  await expect(count(page)).toHaveText('Solved 0 of 24');
+  await expect(count(other)).toHaveText('Solved 0 of 24');
+  expect(await getKey(page)).toBeNull();
+  expect(await getKey(other)).toBeNull();
+  expect(w.calls('record_solve')).toBe(1);
+  expect((await w.solves(a)).map((r) => r.case_id)).toEqual(['01']);
 });
 
 test('AC-35: Google\'s round trip from a friend\'s link comes back to it; no request holds the marker word or the code; the kept route is removed', async ({ page }) => {
