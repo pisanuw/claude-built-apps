@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { faces, size, WAY } from '../src/engine/engine';
 import { onBoard, regionOfMove, regionPathData } from '../src/draw/board';
-import { aboutContent, GRID_NOTE, PICTURE, SHOWN, withAbout } from '../src/ui/about';
+import { aboutContent, GRID_NOTE, PICTURE, PRIVACY_HEAD, PRIVACY_ROWS, SERVICES, SHOWN, withAbout } from '../src/ui/about';
 import { readLine } from '../src/ui/game';
 
 function page(): HTMLElement {
@@ -126,3 +126,23 @@ describe('AC-46 the privacy note', () => {
     expect(note).toContain('lines over 5,000 moves are not kept');
   });
 });
+
+describe('AC-50 the privacy note once sign-in exists', () => {
+  it("has every row of section 5.6's privacy table and the sentence under it naming the services, word for word", () => {
+    const specFile = '../../hintwise-workflow/projects/tangle-to-untie/spec/SPEC.md';
+    const spec = fs.existsSync(specFile) ? fs.readFileSync(specFile, 'utf8') : '';
+    const root = page();
+    const table = root.querySelector('.privacy-table') as HTMLTableElement;
+    expect([...table.querySelectorAll('th')].map((t) => t.textContent)).toEqual([...PRIVACY_HEAD]);
+    const shown = [...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
+    expect(shown).toEqual(PRIVACY_ROWS.map((r) => [...r]));
+    expect(root.querySelector('.privacy-services')?.textContent).toBe(SERVICES);
+    // the same words as SPEC.md section 5.6, where the spec is beside the app (the conductor's checkout)
+    if (spec) {
+      expect(spec).toContain(`| ${PRIVACY_HEAD.join(' | ')} |`);
+      for (const r of PRIVACY_ROWS) expect(spec).toContain(`| ${r.join(' | ')} |`);
+      expect(spec).toContain(`"${SERVICES}"`);
+    }
+  });
+});
+

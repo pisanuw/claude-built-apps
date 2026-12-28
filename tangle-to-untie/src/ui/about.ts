@@ -53,6 +53,41 @@ export const SHOWN: readonly MoveShown[] = [
   },
 ];
 
+/** AC-50: section 5.6's privacy table, word for word, and the sentence under it. */
+export const PRIVACY_HEAD = ['What', 'Where', 'Kept until', 'Deleted by', 'Who sees it', 'In the export'] as const;
+export const PRIVACY_ROWS: readonly (readonly string[])[] = [
+  ['Your current game and hint count', 'this browser', 'you start again or clear the browser', '"Start again", or clearing site data', 'you', 'no'],
+  ['Your light or dark choice', 'this browser', 'you clear the browser', 'clearing site data', 'you', 'no'],
+  ['Email and name of your HintWise account, shared by every HintWise app', 'Supabase, US East', 'the account is deleted', '"Delete my account"', 'you, HintWise admins', 'no'],
+  ['Your first and last visit to this app', 'Supabase, US East', 'the account is deleted', '"Delete my account"', 'you, HintWise admins', 'yes'],
+  [
+    'Your saved solves (puzzle, moves, peak, hints, date, the line)',
+    'Supabase, US East',
+    'you delete them; only the newest 100 are kept',
+    '"Delete all my solves", "Delete my account"',
+    'you; the admin page shows only their number and your fewest moves',
+    'yes',
+  ],
+  [
+    'Counted visits and events (page, a short event name, counts; no name, account or cookie)',
+    "HintWise's own counting, at auth.hintwise.org",
+    'no end date is set',
+    'not kept by person',
+    'HintWise',
+    'no',
+  ],
+];
+export const PRIVACY_INTRO =
+  'Signing in is optional: it keeps your solves, which you can see under "My solves", export and delete. Saving a solve sends its puzzle, moves, peak, hints and the line; the game in progress stays in this browser. Everything kept, and where:';
+export const SERVICES =
+  'Supabase keeps sign-in and data; Netlify serves the pages; Cloudflare runs the domain and, for email sign-in, the Turnstile check; Resend sends the sign-in code; Google is used only if you choose Google sign-in. HintWise, which runs the database, can read what is stored there.';
+
+function privacyTable(): string {
+  const head = PRIVACY_HEAD.map((h) => `<th scope="col">${esc(h)}</th>`).join('');
+  const rows = PRIVACY_ROWS.map((r) => `<tr>${r.map((c, i) => `<td data-label="${esc(PRIVACY_HEAD[i])}">${esc(c)}</td>`).join('')}</tr>`).join('');
+  return `<table class="privacy-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+
 function figure(line: readonly Position[], m: MoveShown): string {
   const after = line[m.step];
   const before = after.before as Position;
@@ -105,6 +140,9 @@ export function aboutContent(): string {
     `<p class="teaching">The puzzle is a small, concrete case of a search that gets stuck: every obvious step is blocked, and the way forward starts with a step back. Open <a href="${esc(replay)}">one shortest way, 18 moves without going above 12 crossings</a>, and step through it with Next while the chart climbs from 11 to 12 before it falls; or let a class try first, then compare the replay links they copy. Two minutes, no maths needed.</p>`,
     '<h2>What is stored</h2>',
     '<p class="privacy">Visits are counted without cookies, with counts only. A game in progress (its moves and the hints taken, and the warm-up\'s too) and your light or dark choice are kept in this browser, not on a server: a game until you press Start again, play on from a replay or clear the site\'s data (a finished warm-up goes when you go on to the real one), and lines over 5,000 moves are not kept. The pages come from Netlify, and the domain is run by Cloudflare.</p>',
+    `<p class="privacy-intro">${esc(PRIVACY_INTRO)}</p>`,
+    privacyTable(),
+    `<p class="privacy-services">${esc(SERVICES)}</p>`,
     '</main>',
   ].join('');
 }

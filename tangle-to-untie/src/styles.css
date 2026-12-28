@@ -272,15 +272,16 @@ main .choice.hinted { border: 3px solid var(--outline); }
 .solves-confirm { margin-top: 0.5rem; padding: 0.5rem 0.75rem; border: 2px solid var(--highlight); border-radius: 10px; }
 .solves-confirm p { margin: 0 0 0.5rem; }
 
-/* admin.html (AC-42): a table, one card a person below 640 px so nothing scrolls sideways */
+/* admin.html (AC-42) and about.html's privacy table (AC-50): a table, one card a row below 640 px, so nothing scrolls sideways */
 #admin { max-width: 72rem; margin: 0 auto; padding: 0.5rem 1rem 1rem; box-sizing: border-box; }
 .admin h2 { margin-top: 1rem; font-size: 1.1rem; }
-.admin-table { border-collapse: collapse; width: 100%; }
-.admin-table th, .admin-table td { padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--field-border); text-align: left; overflow-wrap: anywhere; }
+.admin-table, .privacy-table { border-collapse: collapse; width: 100%; }
+.admin-table th, .admin-table td, .privacy-table th, .privacy-table td { padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--field-border); text-align: left; overflow-wrap: anywhere; }
 @media (max-width: 639.98px) {
-  .admin-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
-  .admin-table, .admin-table tbody, .admin-table tr, .admin-table td { display: block; }
-  .admin-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--field-border); }
-  .admin-table td { border: 0; padding: 0.1rem 0; }
-  .admin-table td::before { content: attr(data-label) ": "; font-weight: 600; }
+  .admin-table thead, .privacy-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .admin-table, .admin-table tbody, .admin-table tr, .admin-table td,
+  .privacy-table, .privacy-table tbody, .privacy-table tr, .privacy-table td { display: block; }
+  .admin-table tr, .privacy-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--field-border); }
+  .admin-table td, .privacy-table td { border: 0; padding: 0.1rem 0; }
+  .admin-table td::before, .privacy-table td::before { content: attr(data-label) ": "; font-weight: 600; }
 }
