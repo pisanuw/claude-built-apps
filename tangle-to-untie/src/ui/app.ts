@@ -222,7 +222,7 @@ const skeleton = (signIn: boolean) => `
           </div>
         </section>
         <section class="win" hidden aria-labelledby="win-title">
-          <h2 id="win-title">${esc(UNTIED)}</h2>
+          <h2 id="win-title" tabindex="-1">${esc(UNTIED)}</h2>
           <p class="win-facts"></p>
           <p class="win-shortest"></p>
           <div class="win-keep"></div>
@@ -342,6 +342,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
   const $ = <T extends Element = HTMLElement>(sel: string) => root.querySelector(sel) as T;
   const boardEl = $('[data-board]');
   const statusEl = $('.status');
+  const winTitle = $('#win-title');
   const listEl = $('.move-list');
   const strandListEl = $('.strand-list');
   const pushListEl = $('.push-list');
@@ -1071,6 +1072,10 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     const first = listEl.querySelector('button') as HTMLButtonElement | null;
     if (faulted) focus($<HTMLButtonElement>('.fault [data-action="undo"]'));
     else if (first && !$('.moves').hidden) focus(first);
+    // Manager's launch note (D-78): the winning move's focus goes to the winning panel's title, which is in view with
+    // the count and the outline (AC-23); the status line, below the panel, fell under a phone's screen. The status line
+    // still says the move (a live region), and Tab goes on to "Copy replay link".
+    else if (game.solved) focus(winTitle);
     else focus(statusEl);
     keepInView(game.solved ? $('.win') : null);
   }

@@ -242,6 +242,41 @@ test.describe('N-m3-1 the drawing fails as a tool or a hint opens: the focus sta
   });
 });
 
+test.describe("Manager's launch note: the focus after the winning move, at 375 x 667 by keyboard", () => {
+  test('the winning move by Enter: the focus goes to the winning panel\'s title, in view with the count; Tab goes on to Copy replay link', async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto('/');
+    await page.evaluate((w) => localStorage.setItem('tangle.current.v1', JSON.stringify({ puzzle: 'goeritz', replay: w, hints: 0, turn: 0 })), WAY.split('-').slice(0, -1).join('-'));
+    await page.reload();
+    const last = page.locator('.move[data-token="u0"]');
+    await last.focus();
+    expect(await inView(page, '.move[data-token="u0"]')).toBe(true);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.win')).toBeVisible();
+    await expect(page.locator('#win-title')).toBeFocused();
+    expect(await inView(page, '#win-title')).toBe(true);
+    expect(await inView(page, '.count')).toBe(true); // AC-23 still holds
+    expect(await inView(page, '.move-mark')).toBe(true);
+    await expect(page.locator('.status')).toHaveText('Untwisted loop 1: 0 crossings. Untied. It was never knotted.');
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Copy replay link' })).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+
+  test('the nearest case: a move that leaves lit moves keeps the focus on the first of them, where it was', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto('/');
+    await page.evaluate(() => localStorage.setItem('tangle.current.v1', JSON.stringify({ puzzle: 'goeritz', replay: 'tr.2', hints: 0, turn: 0 })));
+    await page.reload();
+    await page.locator('.move[data-token="sq"]').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.count')).toHaveText('12');
+    await expect(page.locator('.move').first()).toBeFocused();
+    expect(await inView(page, '.count')).toBe(true);
+  });
+});
+
 /** AC-23's checks of one state: nothing scrolls sideways, every shown button is at least 44 x 44, body is no row flexbox. */
 async function phoneChecks(page: Page, state: string) {
   const r = await page.evaluate(() => {
