@@ -9,6 +9,9 @@ import { MemoryStore } from '../test/helpers/memory-store';
 import { fakeAnswers, LEVELS, optimumOf, setOptimum, tapWord, watchErrors, type FakeAnswers } from './helpers';
 
 const isPhone = (name: string) => name === 'phone';
+// The finger-drag sweeps take minutes each: the tests of this file may run on several workers at once (each test
+// opens its own page; `fake` is set for each test in its own worker).
+test.describe.configure({ mode: 'parallel' });
 let fake: FakeAnswers;
 test.beforeEach(async ({ context }) => {
   fake = await fakeAnswers(context);
