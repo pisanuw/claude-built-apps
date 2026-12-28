@@ -1,4 +1,4 @@
-# 80 apps built by Claude
+# 81 apps built by Claude
 
 Free tools for small businesses, teachers, students and the curious. Every
 one is live: click a name below and it opens in your browser. Most need no
@@ -172,6 +172,7 @@ addresses for now.
 | [Tamerlane Board](https://tamerlane-board.hintwise.org/) ([code](./tamerlane-board)) | Timur's 14th-century chess with giraffes, war engines and citadels. |
 | [Reverse Minesweeper Studio](https://reverse-minesweeper-studio.hintwise.org/) ([code](./reverse-minesweeper-studio)) | Paint a picture with mines and find out if it can be solved without guessing. |
 | [Outguess Me](https://outguess-me.hintwise.org/) ([code](./outguess-me)) | Press F or J as randomly as you can while an oracle predicts you. You are less random than you think. |
+| [Nobody Said That](https://nobody-said-that.hintwise.org/) ([code](./nobody-said-that)) | A tiny AI has read only true lines and still says something false: cross out the fewest lines that made it say that, then make one for a friend. |
 | [Sound Sketchpad](https://sound-sketchpad.hintwise.org/) ([code](./sound-sketchpad)) | Describe a sound effect in words and get playable audio with WAV export. |
 | [Emoji Lingua](https://emoji-lingua.hintwise.org/) ([code](./emoji-lingua)) | English to emoji and back. |
 | [Mult Streak](https://mult-streak.hintwise.org/) ([code](./mult-streak)) | Ten multiplications in a row wins a 24-hour crown. |
