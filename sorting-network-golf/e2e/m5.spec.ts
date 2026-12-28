@@ -171,6 +171,63 @@ test.describe('AC-35: axe finds no serious or critical issue', () => {
     test.describe(colorScheme, () => {
       test.use({ colorScheme });
 
+      test('CR-5, at 320 x 568 with the page\'s font and with DejaVu Sans: no serious issue on a solved hole and a card with a network shown; every box that scrolls is reached by Tab, outlined, and scrolls by the arrow keys', async ({ browser }) => {
+        const CARD_7 = `#/card/v1/2-12~8-${HOLE_7_PAR.replaceAll(' ', '')}`;
+        for (const font of ['default', 'DejaVu Sans'] as const) {
+          const ctx = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, colorScheme });
+          const page = await ctx.newPage();
+          await forceFont(page, font);
+          const found: string[] = [];
+          /** The boxes in the app that scroll sideways now: their names and whether they take the focus. */
+          const scrollers = () =>
+            page.evaluate(() =>
+              [...document.querySelectorAll<HTMLElement>('#app *')]
+                .filter((e) => ['auto', 'scroll'].includes(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth + 1 && e.getClientRects().length > 0)
+                .map((e) => ({ name: e.getAttribute('aria-label'), tabIndex: e.tabIndex, cls: e.className })),
+            );
+          const screen = async (what: string, expected: string[]) => {
+            expect(await page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe(colorScheme);
+            for (const v of await axe(page)) if (v.impact === 'serious' || v.impact === 'critical') found.push(`${font}, ${what}: ${v.id} (${v.impact}) ${v.nodes.join(', ')}`);
+            const boxes = await scrollers();
+            // Each box that scrolls has a name and is in the tab order.
+            for (const b of boxes) expect(b, `${font}, ${what}`).toEqual({ name: expect.any(String), tabIndex: 0, cls: b.cls });
+            for (const name of expected) expect(boxes.map((b) => b.name), `${font}, ${what}`).toContain(name);
+            for (const b of boxes) {
+              await page.locator('.brand').focus();
+              await tabTo(page, b.name as string);
+              await expectOutlined(page, b.name as string);
+              const box = page.getByRole('group', { name: b.name as string, exact: true });
+              await box.evaluate((e) => (e.scrollLeft = 0));
+              for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
+              // The browser's keyboard scroll is animated: wait for it to move.
+              await expect.poll(() => box.evaluate((e) => e.scrollLeft), { message: `${font}, ${what}: ${b.name} scrolls by the keys` }).toBeGreaterThan(0);
+            }
+            return boxes.map((b) => b.name);
+          };
+          // The play screen with holes 1 and 3 solved: the board scrolls, and with a wide font the scorecard's table too.
+          await page.goto('/#/hole/1');
+          await addAll(page, '12', true);
+          await page.goto('/#/hole/3');
+          await addAll(page, FIXTURE_4, true);
+          await expect(page.locator('.solved-message')).toHaveText('Sorted in 5 strokes. Par.');
+          const play = await screen('a solved hole', ['Board: hole 3, 4 wires']);
+          // A friend's card with hole 7's network shown: its drawing scrolls in its box.
+          await page.goto(`/${CARD_7}`);
+          await expect(heading(page)).toHaveText('Their card');
+          for (const hole of [1, 7]) await page.getByRole('button', { name: `Show their network (spoils hole ${hole})` }).tap();
+          const card = await screen('their card, networks shown', ['Their network for hole 7']);
+          test.info().annotations.push({ type: `boxes that scroll, ${colorScheme}, ${font}`, description: JSON.stringify({ play, card }) });
+          // The boxes that do not scroll are still named and reachable, so the tab order does not change with the font.
+          expect(await page.locator('.table-box').getAttribute('tabindex')).toBe('0');
+          expect(await page.locator('.their-board').evaluateAll((els) => els.map((e) => [e.getAttribute('tabindex'), e.getAttribute('aria-label')]))).toEqual([
+            ['0', 'Their network for hole 1'],
+            ['0', 'Their network for hole 7'],
+          ]);
+          expect(found).toEqual([]);
+          await ctx.close();
+        }
+      });
+
       test('the play screen unsolved and solved, "How it works", a valid card (hidden and shown), an invalid card and a page that does not exist', async ({ page }) => {
         const found: string[] = [];
         const minor: string[] = [];

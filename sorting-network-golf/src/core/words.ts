@@ -164,3 +164,10 @@ export const INVALID_CARD_NOTE = 'It may have been cut short or changed. The cou
 
 /** AC-38: an error while the screen is drawn. */
 export const SOMETHING_WRONG = 'Something went wrong. Reload the page.';
+
+/** CR-5: the names of the boxes that scroll outside the board, said when the keyboard reaches them. */
+export const SCORECARD_TABLE = 'Scorecard table';
+export const THEIR_SCORES_TABLE = 'Their scores table';
+export function theirNetworkBox(hole: number): string {
+  return `Their network for hole ${hole}`;
+}

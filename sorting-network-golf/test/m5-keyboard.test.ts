@@ -62,3 +62,23 @@ describe('the focus after a change of screen (AC-34)', () => {
     header.remove();
   });
 });
+
+describe('CR-5: the boxes that may scroll outside the board are in the tab order, as named groups', () => {
+  const box = (el: Element | null) => [el?.getAttribute('tabindex'), el?.getAttribute('role'), el?.getAttribute('aria-label')];
+
+  it('the scorecard\'s table on the play screen', async () => {
+    const p = await openPage('#/hole/3');
+    expect(box(p.$('.scorecard .table-box'))).toEqual(['0', 'group', 'Scorecard table']);
+    expect(p.$('.scorecard .table-box table')).toBeTruthy();
+  });
+
+  it('their scores table, and each network once shown, on a friend\'s card', async () => {
+    const p = await openPage('#/card/v1/2-12~4-1234132423');
+    expect(box(p.$('.their-card .table-box'))).toEqual(['0', 'group', 'Their scores table']);
+    expect(p.$$('.their-board')).toHaveLength(0);
+    p.button('Show their network (spoils hole 3)')!.click();
+    expect(p.$$('.their-board').map(box)).toEqual([['0', 'group', 'Their network for hole 3']]);
+    // The words above the drawing keep the focus when it is shown; the box is the next stop.
+    expect(document.activeElement?.textContent).toBe('Hole 3, 5 strokes: 1-2, 3-4, 1-3, 2-4, 2-3.');
+  });
+});

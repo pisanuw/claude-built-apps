@@ -20,11 +20,13 @@ import {
   PLAY_THE_COURSE,
   RESET_BUTTON,
   RESET_QUESTION,
+  SCORECARD_TABLE,
   SHARE_NEEDS_SOLVE,
   STORAGE_BLOCKED,
   STORAGE_UNREADABLE,
   THEIR_CARD,
   THEIR_CARD_NOTE,
+  THEIR_SCORES_TABLE,
   THEIR_NETWORKS,
   announcement,
   chosenHint,
@@ -39,6 +41,7 @@ import {
   solvedMessage,
   sortedLine,
   theirNetwork,
+  theirNetworkBox,
   totalsLine,
   traceMessage,
   type NetworkChange,
@@ -604,7 +607,8 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       'section',
       { class: 'scorecard', 'aria-labelledby': 'scorecard-heading' },
       h('h2', { id: 'scorecard-heading' }, 'Scorecard'),
-      h('div', { class: 'table-box' }, table),
+      // CR-5: a box that scrolls is reached by keyboard (the arrow keys then scroll it), with a name and the focus ring.
+      h('div', { class: 'table-box', tabindex: '0', role: 'group', 'aria-label': SCORECARD_TABLE }, table),
       totals,
       h('p', { class: 'share-row' }, copyButton, shareNote),
       copyStatus,
@@ -1037,7 +1041,8 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
         const words = h('p', { tabindex: '-1' }, theirNetwork(x.hole.number, x.network));
         const svg = s('svg', { class: 'board-drawing their-drawing', 'aria-hidden': 'true', focusable: 'false' });
         drawBoard(svg, { n: x.hole.wires, network: x.network, trace: null, solved: true, chosen: null, hover: null, width: contentWidth(x.network.length) });
-        item.replaceChildren(words, h('div', { class: 'their-board' }, svg));
+        // CR-5: the drawing scrolls in its box; the box is reached by keyboard, named, and shows the focus ring.
+        item.replaceChildren(words, h('div', { class: 'their-board', tabindex: '0', role: 'group', 'aria-label': theirNetworkBox(x.hole.number) }, svg));
         words.focus();
       });
       item.append(show);
@@ -1050,7 +1055,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       { class: 'their-card' },
       h('h1', {}, THEIR_CARD),
       h('p', {}, THEIR_CARD_NOTE),
-      h('div', { class: 'table-box' }, table),
+      h('div', { class: 'table-box', tabindex: '0', role: 'group', 'aria-label': THEIR_SCORES_TABLE }, table),
       h('p', { class: 'totals' }, totalsLine(card.solved, HOLES.length, card.over)),
       h('p', {}, play),
       h('h2', {}, THEIR_NETWORKS),
