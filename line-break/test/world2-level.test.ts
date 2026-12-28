@@ -59,6 +59,20 @@ describe('AC-44: a World 2 level in progress', () => {
     expect((row.querySelector('.txt') as HTMLElement).style.wordSpacing).toBe(`${(adjust / 1000).toFixed(5)}em`);
   });
 
+  it('groups a badness of 1,000 or more by thousands, in words and in the margin (R2.1-4)', () => {
+    // w2-02's greedy setting: its first line is very loose, badness 1,399, within the tolerance of 1,500.
+    page = mount('#/level/w2-02');
+    clickWord(6);
+    const row = rowsOfPage()[0];
+    expect(row.querySelector('.cost')?.textContent).toBe('b 1,399');
+    expect(live()).toContain('very loose, badness 1,399, demerits ');
+    expect(document.getElementById('lb-lines')?.textContent).toContain('badness 1,399');
+    const glue = { width: 10, stretch: 35, shrink: 5 };
+    const l = { model: 'badness' as const, width: 116, words: ['a', 'b', 'c'], widths: [40, 40, 5], glue, tolerance: 200, unitsPerEm: 1000 };
+    // The last line's words are grouped too (its badness stays at most 100, since a space shrinks by r ≥ −1).
+    expect(stateWords({ ...lineOf(l, 2, 3, 1), badness: 1234 } as never)).toBe('the last line, badness 1,234, demerits 100');
+  });
+
   it('writes "loose, badness 41" for a loose line, as the spec’s example', () => {
     const glue = { width: 10, stretch: 35, shrink: 5 };
     const l = { model: 'badness' as const, width: 116, words: ['a', 'b', 'c'], widths: [40, 40, 5], glue, tolerance: 200, unitsPerEm: 1000 };
@@ -188,6 +202,29 @@ describe('AC-46, AC-47: "Show how it was found"', () => {
     expect(document.querySelector('.dp-box')?.getAttribute('tabindex')).toBe('0');
     control('Hide how it was found').click();
     expect((document.querySelector('.dp-body') as HTMLElement).hidden).toBe(true);
+  });
+
+  it('moves the focus to the table, not to the page, when Step or Back disables itself; a held Enter then stops (R2.1-2)', () => {
+    reveal();
+    const t = dpTable(B1);
+    if (!t) throw new Error('no table');
+    const step = control('Step ▶');
+    step.focus();
+    // A held Enter: the focused element is pressed again and again, as a key's repeat does.
+    for (let i = 0; i < t.rows.length + 5; i++) (document.activeElement as HTMLElement).click();
+    expect(step.hasAttribute('disabled')).toBe(true);
+    expect(document.activeElement).toBe(document.querySelector('.dp-box'));
+    expect(document.querySelector('.dp-status')?.textContent).toBe(`Position ${t.rows.length} of ${t.rows.length}`);
+    const back = control('◀ Back');
+    back.focus();
+    for (let i = 0; i < t.rows.length + 5; i++) (document.activeElement as HTMLElement).click();
+    expect(back.hasAttribute('disabled')).toBe(true);
+    expect(document.activeElement).toBe(document.querySelector('.dp-box'));
+    expect(document.querySelector('.dp-status')?.textContent).toBe(`Position 1 of ${t.rows.length}`);
+    // A button that stays usable keeps the focus.
+    control('Step ▶').focus();
+    control('Step ▶').click();
+    expect(document.activeElement).toBe(control('Step ▶'));
   });
 
   it('works on a World 1 level too, with its costs', () => {

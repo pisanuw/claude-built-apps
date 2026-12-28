@@ -256,12 +256,16 @@ describe('AC-23: record_answer', () => {
     expect(await rows(`select n from ${S}.counters where scope = 'answers_bytes'`)).toBe(9); // never reset by the day
   });
 
-  it('takes one transaction advisory lock before it reads a count', async () => {
+  it('takes one transaction advisory lock before it reads a count: exclusive, on the records\' key (R2.1-3)', async () => {
     const locks = await d.db.transaction(async (tx) => {
       await tx.query(`select ${S}.record_answer($1, $2, '[3]', 1, null)`, [KEY, hash(1)]);
-      return (await tx.query<{ n: number }>(`select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()`)).rows[0].n;
+      const all = (await tx.query<{ n: number }>(`select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()`)).rows[0].n;
+      // pg_advisory_xact_lock(hashtext('app_line_break'), 1): the two-key form is classid, objid and objsubid 2.
+      const records = (await tx.query<{ n: number }>(`select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid() and mode = 'ExclusiveLock' and objsubid = 2
+        and classid::bigint = (hashtext('app_line_break')::bigint & 4294967295) and objid::bigint = 1`)).rows[0].n;
+      return [all, records];
     });
-    expect(locks).toBe(1);
+    expect(locks).toEqual([1, 1]);
     // and only after a valid input: bad input takes none
     const none = await d.db.transaction(async (tx) => {
       await tx.query(`select ${S}.record_answer($1, $2, '[0]', 1, null)`, [KEY, hash(1)]);

@@ -285,6 +285,9 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
   .editor.serif .row { grid-template-columns: calc(var(--wem) * 1em + 24px); }
   .editor.serif .cost { flex-direction: row; justify-content: flex-end; align-items: center; gap: 0.4rem; width: calc(var(--wem) * 1em); box-sizing: border-box; padding: 0 0.4rem 0.2rem 0; min-height: 0.9rem; }
   .editor.serif .cost-badness .c1 { width: 4.5rem; }
+  /* An overfull line wraps inside its row: its marker sits after the text's last word, so the text keeps 22 px
+     (the marker's width) clear of the page's edge (R2.F1-2). */
+  .editor.serif .row-over .txt { padding-right: 22px; }
 }
 
 /* "Show how it was found" (AC-46, AC-47). */

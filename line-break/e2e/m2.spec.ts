@@ -217,8 +217,12 @@ test('M1b-AC-3b on World 2: no end marker covers any other word, on overfull fir
         const out: string[] = [];
         const rows = [...document.querySelectorAll('.play .editor .row-over')].filter((row) => new Set([...row.querySelectorAll('.w')].map((w) => Math.round(w.getBoundingClientRect().top))).size > 1).length;
         const words = [...document.querySelectorAll<HTMLElement>('.play .editor .w')].map((w) => ({ i: w.dataset.i, r: w.getBoundingClientRect() }));
+        // The page's inner right edge: no marker may be cut off by it (R2.F1-2).
+        const pg = document.querySelector<HTMLElement>('.play .page') as HTMLElement;
+        const edge = pg.getBoundingClientRect().left + pg.clientLeft + pg.clientWidth;
         for (const end of document.querySelectorAll<HTMLElement>('.play .editor .end')) {
           const e = end.getBoundingClientRect();
+          if (e.right > edge + 0.5) out.push(`marker ${end.dataset.k} ends ${(e.right - edge).toFixed(1)} px past the page's edge`);
           const own = end.closest('.tail')?.querySelector<HTMLElement>('.w')?.dataset.i;
           for (const w of words) {
             if (w.i === own) continue;
@@ -235,4 +239,48 @@ test('M1b-AC-3b on World 2: no end marker covers any other word, on overfull fir
   }
   expect(wrapped).toBeGreaterThan(10);
   expect(covered).toEqual([]);
+});
+
+test('R2.F1-2: on overfull rows between 320 and 540 px, no end marker is cut off by the page’s edge or covers a word', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'the narrow widths are swept once');
+  test.setTimeout(240_000);
+  const problems: string[] = [];
+  let markers = 0;
+  for (const width of [320, 360, 414, 480, 540]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const level of W2) {
+      const b = level.scoring as BadnessLevel;
+      const settings: number[][] = [];
+      for (let k = 1; k < b.words.length; k++) if (lineOf(b, 0, k, 0).state === 'over' && naturalWidth(b, 0, k) <= 2.5 * b.width) settings.push([k]);
+      for (const breaks of settings) {
+        await page.goto('/#/about');
+        await page.evaluate(([lid, key, br]) => localStorage.setItem('line-break:progress', JSON.stringify({ v: 1, levels: { [lid as string]: { key, breaks: br, moves: (br as number[]).length, history: [] } }, tracked: [] })), [level.id, level.key, breaks] as const);
+        await page.goto(`/#/level/${level.id}`);
+        await page.evaluate(() => document.fonts.ready);
+        const r = await page.evaluate(() => {
+          const out: string[] = [];
+          const pg = document.querySelector<HTMLElement>('.play .page') as HTMLElement;
+          const edge = pg.getBoundingClientRect().left + pg.clientLeft + pg.clientWidth;
+          const words = [...document.querySelectorAll<HTMLElement>('.play .editor .w')].map((w) => ({ i: w.dataset.i, r: w.getBoundingClientRect() }));
+          const ends = [...document.querySelectorAll<HTMLElement>('.play .editor .row-over .end')];
+          for (const end of ends) {
+            const e = end.getBoundingClientRect();
+            if (e.right > edge + 0.5) out.push(`marker ${end.dataset.k} ends ${(e.right - edge).toFixed(1)} px past the edge`);
+            const own = end.closest('.tail')?.querySelector<HTMLElement>('.w')?.dataset.i;
+            for (const w of words) {
+              if (w.i === own) continue;
+              const x = Math.min(e.right, w.r.right) - Math.max(e.left, w.r.left);
+              const y = Math.min(e.bottom, w.r.bottom) - Math.max(e.top, w.r.top);
+              if (x > 0 && y > 0) out.push(`marker ${end.dataset.k} covers word ${w.i}`);
+            }
+          }
+          return { n: ends.length, out };
+        });
+        markers += r.n;
+        for (const c of r.out) problems.push(`${width} px, ${level.id} [${breaks.join(',')}]: ${c}`);
+      }
+    }
+  }
+  expect(markers).toBeGreaterThan(50);
+  expect(problems).toEqual([]);
 });
