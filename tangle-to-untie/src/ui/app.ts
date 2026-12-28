@@ -761,6 +761,18 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     } else focus(statusEl);
   }
 
+  /**
+   * The drawing failed as a tool opened or a hint was asked (R3.3-1): the tool is closed, so the status says AC-28's
+   * words, and the focus leaves the button just disabled for the fault's Undo, as after a move (the status line when
+   * there is no move to undo).
+   */
+  function showFault() {
+    drawSide();
+    say(FAULT);
+    const undo = $<HTMLButtonElement>('.fault [data-action="undo"]');
+    focus(undo.disabled ? statusEl : undo);
+  }
+
   /** "Add a twist" (AC-24): number the strands on the drawing and list them as buttons. */
   function startChoosing() {
     if (mode !== 'play' || game.solved || faulted) return;
@@ -773,6 +785,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     choosing = true;
     focusRegion = null;
     drawBoard();
+    if (faulted) return showFault();
     drawSide();
     say(PICK_STRAND);
     const first = strandListEl.querySelector<HTMLButtonElement>('button');
@@ -797,6 +810,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     pushing = { first: null, second: null, regions: null };
     focusRegion = null;
     drawBoard();
+    if (faulted) return showFault();
     drawSide();
     say(PICK_FIRST);
     const first = pushListEl.querySelector<HTMLButtonElement>('button');
@@ -856,7 +870,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     if (mode !== 'play' || game.solved || faulted || looking) return;
     closeTools();
     drawBoard(); // the board as it is with no tool open: the lit tints back, no picked strand (R3.1-2)
-    if (faulted) return drawSide(); // that drawing failed: the fault box, and no hint shown or counted (R3.2-1)
+    if (faulted) return showFault(); // that drawing failed: the fault box, and no hint shown or counted (R3.2-1, R3.3-1)
     const next = plan.find((e) => sameDiagram(e.diagram, game.diagram));
     if (next) return showHint(next.token);
     const asked = hinter.ask({ start: game.start, tokens: game.tokens, limit: hintLimit });
@@ -1073,6 +1087,14 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     draw(step !== from);
   }
 
+  /**
+   * A page that shows anything but the warm-up has gone on from it: a finished warm-up's kept line is removed, as the
+   * privacy note says (R3.1-1, D-47, D-61). An unfinished one is kept.
+   */
+  function wentOn() {
+    if (win.location.hash !== '#w' && load(store, 'warmup')?.game.solved) forget(store, 'warmup');
+  }
+
   function openFromHash(first = false) {
     stopTimer();
     stopLooking();
@@ -1080,10 +1102,9 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     const damagedEl = $('.damaged');
     closeTools();
     confirmRestart = false;
-    // A page that opens anywhere but the warm-up has gone on from it: a finished warm-up's kept line is removed, as the
-    // privacy note says, whatever way the player left it (a link to another page, an edited address, a closed tab).
-    // Leaving it within the page is handled below (R3.1-1, D-47).
-    if (first && hash !== '#w' && load(store, 'warmup')?.game.solved) forget(store, 'warmup');
+    // A page that opens anywhere but the warm-up has gone on from it, whatever way the player left it (a link to another
+    // page, an edited address, a closed tab). Leaving it within the page is handled below (R3.1-1, D-47).
+    if (first) wentOn();
     if (hash === '#w') {
       // the warm-up (AC-35), with its own kept line
       damagedEl.hidden = true;
@@ -1200,6 +1221,12 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     }
   });
   win.addEventListener('hashchange', () => openFromHash());
+  // Back or Forward can show this page again from the browser's back/forward cache: then no script starts and no
+  // hashchange fires, only pageshow, with persisted. The warm-up may have been finished on a later page of this tab
+  // (R3.1-1, round 3; D-61).
+  win.addEventListener('pageshow', (e) => {
+    if (e.persisted) wentOn();
+  });
 
   root.addEventListener('click', (e) => {
     const target = e.target as Element;

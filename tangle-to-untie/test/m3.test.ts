@@ -233,6 +233,54 @@ describe('AC-35 the warm-up', () => {
     expect(localStorage.getItem(KEY)).toBeNull();
   });
 
+  /**
+   * A page shown again from the browser's back/forward cache (R3.1-1, round 3; D-61): page A at "/" stays in memory
+   * while the tab goes on to a page B at "#w", where the warm-up is finished; Back then shows A again with only a
+   * pageshow (no new page, no hashchange).
+   */
+  function backToCachedPage(aHash: string, finish: number, persisted: boolean) {
+    start(aHash);
+    const a = { root, app };
+    start('#w'); // page B, the warm-up as its own page
+    for (const t of WARM_WAY.slice(0, finish)) btn(`.move[data-token="${t}"]`).click();
+    expect(load_()).toBe(finish);
+    history.replaceState(null, '', `/${aHash}`); // Back: page A's address, with no hashchange
+    ({ root, app } = a);
+    document.body.replaceChildren(root);
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted }));
+  }
+
+  it('R3.1-1 (round 3): a page shown again by Back from the back/forward cache removes a finished warm-up', () => {
+    for (const away of ['', `#r=1:${WAY}`, '#r=9:x']) {
+      localStorage.clear();
+      backToCachedPage(away, WARM_WAY.length, true);
+      expect(localStorage.getItem(WARM_KEY), `page A at "${away}"`).toBeNull();
+      // and the warm-up then opens fresh, not "Your warm-up is back: 0 crossings."
+      go('#w');
+      expect(app.game.moves, `after page A at "${away}"`).toBe(0);
+      expect(count()).toBe(6);
+      expect(status()).toBe(`${WARM_NOTE} 6 crossings: tap a lit region.`);
+    }
+  });
+
+  it('R3.1-1 (round 3), the nearest cases: a pageshow that is not from the cache, at #w, or of an unfinished warm-up keeps it', () => {
+    // a pageshow with persisted false (every new page has one) changes nothing: openFromHash(true) has done the work
+    backToCachedPage('', WARM_WAY.length, false);
+    expect(load_()).toBe(WARM_WAY.length);
+    // the finished warm-up itself shown again from the cache at #w keeps its line
+    localStorage.clear();
+    backToCachedPage('#w', WARM_WAY.length, true);
+    expect(load_()).toBe(WARM_WAY.length);
+    // an unfinished warm-up is kept by a page from the cache, as by every way out
+    localStorage.clear();
+    backToCachedPage('', 2, true);
+    expect(load_()).toBe(2);
+    go('#w');
+    expect(status()).toMatch(/^Your warm-up is back: /);
+    // the real game is not touched
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
   it('hints and pushes work in the warm-up too', () => {
     start('#w');
     expect(btn('[data-action="hint"]').disabled).toBe(false);
