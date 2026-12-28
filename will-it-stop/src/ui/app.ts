@@ -232,23 +232,30 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       if (i < 0 || (more.played[i].side === row.side && more.played[i].correct === row.correct)) return;
       more = { ...more, played: more.played.map((b, k) => (k === i ? { ...b, side: row.side, correct: row.correct } : b)) };
       writeMore(store, more);
-    } else {
-      const n = dayOfDate(row.day);
-      const i = record.ids.indexOf(row.puzzle_id);
-      const own = n === record.day ? record.bets[i] : undefined;
-      if (!own) {
-        pastTakes(row, n);
-        return;
-      }
-      if (own.open) return;
-      // A bet takeKept copied from the past results is there too: both copies take the database's (R5.3-2).
-      pastTakes(row, n);
-      const bet = { ...betOfRow(row, own.at), at: own.at };
-      if (sameJson(bet, own)) return;
-      record = { ...record, bets: record.bets.map((b, k) => (k === i ? bet : b)) };
-      save();
-    }
+    } else if (!savedDaily(row, adopt('write'))) return;
     if (!player) draw();
+  }
+
+  /**
+   * `applySaved` for a daily row, after taking another tab's newer record (`took`), as every writer of the day record
+   * does first (R5.F1-1). Says whether the page has something new to draw.
+   */
+  function savedDaily(row: ResultRow, took: boolean): boolean {
+    const n = dayOfDate(row.day);
+    const i = record.ids.indexOf(row.puzzle_id);
+    const own = n === record.day ? record.bets[i] : undefined;
+    if (!own) {
+      pastTakes(row, n);
+      return took;
+    }
+    if (own.open) return took;
+    // A bet takeKept copied from the past results is there too: both copies take the database's (R5.3-2).
+    pastTakes(row, n);
+    const bet = { ...betOfRow(row, own.at), at: own.at };
+    if (sameJson(bet, own)) return took;
+    record = { ...record, bets: record.bets.map((b, k) => (k === i ? bet : b)) };
+    save();
+    return true;
   }
 
   /** The past results' copy of the row's program on day `n`, if they hold one, takes the database's (AC-40). */
@@ -267,6 +274,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const date = dayDate(record.day);
     const mine = new Map(rows.filter((r) => r.mode === 'daily' && r.day === date).map((r) => [r.puzzle_id, r]));
     if (mine.size === 0) return false;
+    // Another tab's newer record first, as every writer of the day record does: the rows go onto it, and a write from
+    // a tab that is behind never makes another tab's record shorter (R5.F1-1).
+    const took = adopt('write');
     // Their crowd counts were sent where they were bet: no record_bet for them here.
     markCounted([...mine.keys()]);
     // A bet "Yes" kept in the past results of this day, taken into the day record or not yet, takes the row too (R5.3-2).
@@ -281,7 +291,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       } else if (own) bets.push(own);
       else break;
     }
-    if (sameJson(bets, record.bets)) return false;
+    if (sameJson(bets, record.bets)) return took;
     const at = bets.at(-1)?.open ? bets.length - 1 : Math.min(SET_SIZE, Math.max(record.at, bets.length));
     record = { ...record, bets, at };
     // The rows may bring the day up to a bet "Yes" kept in the past results: it shows as bet (R5.2-1, round 3).
@@ -325,6 +335,13 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         redraw();
       },
     );
+    // The saved rows change no control on the screen: their redraw keeps the focus where it is (R4.1-2's nearest case).
+    readSaved();
+  }
+
+  /** Every saved row of the person, for "More programs" and shared links (S3-1's paged reader). */
+  function readSaved(redraw: () => void = () => (player || moreRunning !== null || forgotten || stopped ? undefined : drawKeepingFocus())) {
+    if (!cloud) return;
     void cloud.all().then(
       (rows) => {
         if (forgotten || stopped) return;
@@ -1258,9 +1275,26 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       mine.job = null;
       mine.judged = judged;
       if (mine.side && proven(judged)) return runChallenge();
-      focusAfter = mine.side ? 'result' : null;
-      if (route.name === 'c') draw();
+      if (route.name !== 'c') return;
+      if (mine.side) {
+        focusAfter = 'result';
+        draw();
+        // Before a bet the player may have moved the focus (to a side, or the first turn): it stays there (R4.1-2).
+      } else drawKeepingFocus();
     });
+  }
+
+  /**
+   * Draws the screen again with the focus on the new copy of the control that had it, found by its id, or by its tag,
+   * class and text: a redraw the player did not ask for never drops the focus to the page (R4.1-2, AC-48).
+   */
+  function drawKeepingFocus() {
+    const had = document.activeElement;
+    const was = had instanceof HTMLElement && main.contains(had) ? { id: had.id, tag: had.tagName, cls: had.className, text: had.textContent } : null;
+    draw();
+    if (!was) return;
+    const same = [...main.querySelectorAll<HTMLElement>(was.tag)].find((e) => (was.id ? e.id === was.id : e.className === was.cls && e.textContent === was.text));
+    same?.focus();
   }
 
   function closeChallenge() {
@@ -1681,8 +1715,12 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
 
   // Another tab bet a "More programs" or shared program: take its record (a program shown here may now be bet).
   const onMore = (e: Event) => {
-    if (!(e instanceof StorageEvent) || e.key !== moreKeyOf(owner)) return;
+    // A page back from the back-forward cache missed every event while away: it reads the "More programs" bets and,
+    // signed in, the saved rows again. Another tab may have deleted them, or bet more (R5.F1-2).
+    const back = e.type === 'pageshow' && (e as PageTransitionEvent).persisted;
+    if (!back && (!(e instanceof StorageEvent) || e.key !== moreKeyOf(owner))) return;
     more = readMore(store, owner);
+    if (back) readSaved();
     // The program this tab offered was bet in another tab: show that bet here, and say so, instead of moving on to
     // another program without a word (acceptance/m3.md, observation 2).
     if (route.name === 'more' && moreOffered !== null && more.played.some((b) => b.id === moreOffered)) {
@@ -1692,6 +1730,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     if ((route.name === 'more' || route.name === 'p') && moreRunning === null) draw();
   };
   window.addEventListener('storage', onMore);
+  window.addEventListener('pageshow', onMore);
 
   // A menu link, a day card link, a shared link opened in this tab, or the browser's back and forward.
   const onHash = () => {
@@ -1820,6 +1859,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     leave: () => {
       // Nothing is written for a person whose records were deleted here or in another tab (R5.1-1).
       if (forgotten || stopped || deletedElsewhere()) return;
+      // Another tab's newer record first (it may have settled this bet already), as every writer does (R5.F1-1).
+      adopt('write');
       const i = record.bets.length - 1;
       const bet = record.bets[i];
       // This page's own bonus step: its locked side is settled now, for its owner (AC-40).
@@ -1866,6 +1907,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       window.removeEventListener('pageshow', follow);
       window.removeEventListener('storage', onSaid);
       window.removeEventListener('storage', onMore);
+      window.removeEventListener('pageshow', onMore);
       window.removeEventListener('hashchange', onHash);
       window.removeEventListener('storage', onGone);
       window.removeEventListener('pageshow', onGone);
