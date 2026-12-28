@@ -31,11 +31,13 @@ notebook, and takes the most common one. It runs in your browser. No chatbot or 
 
 ## What is stored
 
-You play without an account. The game runs in your browser, and the lines you cross out stay there. Your browser
-remembers two things between visits: your choice of light or dark mode, and the cases you solved while signed out,
-each with how many lines you crossed out and how many tries it took. They stay in this browser until you clear them
-(**My data**, "Clear progress on this device", or the browser's own data for this site). Some browsers, Safari among
-them, also clear them by themselves after about a week in which you do not visit.
+You play without an account. The game runs in your browser, and the lines you cross out stay there. If you never sign
+in, your browser remembers two things between visits: your choice of light or dark mode, and the cases you solved
+while signed out, each with how many lines you crossed out and how many tries it took. They stay in this browser until
+you clear them (**My data**, "Clear progress on this device", or the browser's own data for this site), or until you
+sign in and answer "Yes" to adding them to your account, which moves them there: each leaves this browser once your
+account has it. Some browsers, Safari among them, also clear them by themselves after about a week in which you do not
+visit.
 
 **Send to a friend** gives your device's share sheet, or your clipboard, a short text: the case number, how many
 lines you crossed out, the best possible, your tries and a link to the case. It holds none of the lines.
@@ -53,6 +55,19 @@ new tab, so type the code instead to stay where you are. Signed in, HintWise kee
 each case you solved, with how many lines you crossed out, how many tries it took and when. Cases you solved in this
 browser before signing in join your account only if you answer "Yes" when the page asks. You see your own records;
 HintWise admins see your email address, your name, when you first and last used the app and how many cases you solved.
+
+Signing in, or asking for a code, also makes this browser keep more for this site:
+
+- the sign-in itself, with your email address, your name if you used Google, and the keys that keep you signed in,
+  until you press **Sign out** (do, on a shared computer) or delete your account;
+- once you ask for a code: a random id for this browser, which the sign-in service uses against abuse and which stays
+  until you clear this site's data, and when you last asked, until you sign in;
+- while a case you agreed to add waits to be saved, that case with your account's id, until it is saved, you press
+  **Sign out**, you delete your progress, or someone else signs in here;
+- if you answer "No", which cases you were asked about, under a code made from your account's id that does not show
+  the id, so you are not asked again; it goes when those cases go;
+- in this tab only, which account signed in here, until you press **Sign out** or close the tab, and the page you were
+  on while Google signs you in, until you are back.
 
 Your account and progress are stored by Supabase in the eastern United States. Google is involved only if you sign in
 with Google. Resend sends the sign-in email. Cloudflare Turnstile checks that you are not a bot when email sign-in asks

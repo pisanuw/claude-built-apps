@@ -153,3 +153,36 @@ describe("R1.1-1 the README's sentences about visits match what the deploy's ana
     expect(readme).not.toMatch(/address only|nothing is sent anywhere|no tracking/i);
   });
 });
+
+describe('R5.1-2 the README names everything the browser keeps for this site', () => {
+  const readme = read('README.md').replace(/\s+/g, ' ');
+  // Each storage key the app or its sign-in template writes, and the README's words for it.
+  const said: Record<string, string> = {
+    "'hw-theme'": 'your choice of light or dark mode',
+    PROGRESS_KEY: 'the cases you solved while signed out',
+    DRAFT_KEY: '**Make your own** keeps what you write in this tab',
+    BROWSER_ID_KEY: 'a random id for this browser, which the sign-in service uses against abuse and which stays until you clear this site\'s data',
+    CODE_ASKED_KEY: 'when you last asked, until you sign in',
+    TAB_PERSON_KEY: 'in this tab only, which account signed in here, until you press **Sign out** or close the tab',
+    RETURN_KEY: 'the page you were on while Google signs you in, until you are back',
+  };
+
+  it('each storage key in the source has its sentence', () => {
+    const keys = files('src')
+      .filter((f) => /\.(ts|js)$/.test(f))
+      .flatMap((f) => [...read(f).matchAll(/export const (\w+_KEY) = '/g)].map((m) => m[1]))
+      .filter((k) => k !== 'TURNSTILE_SITE_KEY');
+    expect(new Set(keys)).toEqual(new Set(Object.keys(said).filter((k) => !k.startsWith("'"))));
+    expect(read('src/lib/hw-theme.js')).toContain("var KEY = 'hw-theme';");
+    for (const [key, words] of Object.entries(said)) expect(readme, key).toContain(words);
+  });
+
+  it('the sign-in, the records waiting with an id, and a No; and that "Yes" moves the cases out of the browser', () => {
+    // supabase-js's session (`sb-<ref>-auth-token`), the key's `pending.user` and `declined` (src/core/progress.ts).
+    expect(readme).toContain('the sign-in itself, with your email address, your name if you used Google, and the keys that keep you signed in, until you press **Sign out**');
+    expect(readme).toContain("while a case you agreed to add waits to be saved, that case with your account's id");
+    expect(readme).toContain("if you answer \"No\", which cases you were asked about, under a code made from your account's id that does not show the id");
+    expect(readme).toContain('answer "Yes" to adding them to your account, which moves them there');
+    expect(readme).not.toMatch(/Your browser remembers two things/);
+  });
+});
