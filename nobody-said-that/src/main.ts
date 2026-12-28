@@ -4,7 +4,7 @@
  */
 import './lib/hw-theme.js';
 import './styles.css';
-import { Account, sessionHint, takeRoute, watchPresses } from './ui/account';
+import { Account, connectSignIn, sessionHint, takeRoute, watchPresses } from './ui/account';
 import { startApp } from './ui/app';
 import { localKey } from './ui/progress-store';
 
@@ -17,5 +17,6 @@ startApp(main, window, account);
 const slot = document.getElementById('signin');
 if (slot) {
   watchPresses(slot, account, window);
-  void import('./signin').then(({ startSignIn }) => account.attach(startSignIn(slot)));
+  // A module that does not arrive is said on the page, with "Try again" (R5.1-1).
+  connectSignIn(account, () => import('./signin'), slot);
 }

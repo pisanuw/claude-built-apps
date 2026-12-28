@@ -66,7 +66,16 @@ export function localKey(win: Window): LocalKey {
       if (next !== now) write(next);
       return next;
     },
-    clear: () => write(EMPTY_KEY),
+    // Always tries the storage itself: after a refused write the page keeps the key in memory, but the stored copy
+    // must still go, or it is back at the next load (R5.1-8). Removing never needs space.
+    clear() {
+      try {
+        win.localStorage.removeItem(PROGRESS_KEY);
+        if (memory) memory = EMPTY_KEY;
+      } catch {
+        memory = EMPTY_KEY;
+      }
+    },
     subscribe(listener) {
       const onStorage = (e: StorageEvent) => {
         if (e.key === PROGRESS_KEY || e.key === null) listener();

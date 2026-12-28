@@ -14,9 +14,12 @@
  *
  * The sign-in library sends `SIGNED_IN` again each time the tab becomes visible (knowledge/README.md, 2026-11-20), and
  * twice at a load: only a person different from the last one counts as a sign-in.
+ *
+ * When the sign-in module does not load, a page that waited for it says "Could not load your progress." with "Try
+ * again", which loads it again, and a solve that waited is "Not saved to your account." (R5.1-1, D-71).
  */
 import { CASES } from '../core/cases';
-import { mergeProgress, withSolve, type Progress, type Solve, type StoredKey } from '../core/progress';
+import { declinedTag, mergeProgress, withSolve, type Progress, type Solve, type StoredKey } from '../core/progress';
 import type { AccountApi, AdminAnswer, PersonRow, SolveRow } from '../lib/account-api';
 import { DRAFT_KEY } from './make-view';
 import { browserStore, type LocalKey, type ProgressStore } from './progress-store';
@@ -129,9 +132,15 @@ export class Account {
   private readonly sending = new Set<number>();
   private draftCleared = false;
   private readonly progressListeners = new Set<() => void>();
-  private readonly personListeners = new Set<(draftCleared: boolean) => void>();
+  private readonly personListeners = new Set<(draftCleared: boolean, first: boolean) => void>();
   private readonly questionListeners = new Set<() => void>();
   private readonly waiting: (() => void)[] = [];
+  /** Set when the sign-in module failed to load: runs the load again ("Try again"). */
+  private reattach: (() => void) | null = null;
+  /** Grows at each "Delete my progress": a read or a merge from before it is not applied (R5.1-4). */
+  private cut = 0;
+  /** `record_solve` requests not answered yet: "Delete my progress" waits for them, so none is run after it. */
+  private readonly inflight = new Set<Promise<unknown>>();
 
   /**
    * @param known false when the page may load signed in (`sessionHint`): until the sign-in library answers, what
@@ -152,7 +161,20 @@ export class Account {
   /** Connects the sign-in library (once it has loaded). */
   attach(link: AuthLink): () => void {
     this.link = link;
+    this.reattach = null;
     return link.subscribe((person) => this.setPerson(person));
+  }
+
+  /**
+   * The sign-in module did not load, or did not start (R5.1-1). While the person is not known, the pages say "Could
+   * not load your progress." with "Try again", which runs `again`; a solve that waited for the person answers "not
+   * saved". A page that already knew it was signed out has nothing to wait for and stays as it is.
+   */
+  linkFailed(again: () => void): void {
+    if (this.known) return;
+    this.reattach = again;
+    for (const resolve of this.waiting.splice(0)) resolve();
+    this.notifyProgress();
   }
 
   /** Signed in (true), signed out (false), or not known yet (null). */
@@ -170,7 +192,7 @@ export class Account {
   }
 
   state(): AccountState {
-    if (!this.known) return 'loading';
+    if (!this.known) return this.reattach ? 'error' : 'loading';
     return this.person ? this.status : 'ready';
   }
 
@@ -187,10 +209,16 @@ export class Account {
 
   /**
    * Keeps a solve: in the account when signed in (true once `record_solve` kept it), in this browser when not. Before
-   * the sign-in library has answered, it waits for it.
+   * the sign-in library has answered, it waits for it; when the library could not be loaded, it loads it again first,
+   * and answers false if that fails too (R5.1-1).
    */
   async record(id: string, solve: Solve): Promise<boolean> {
-    if (!this.known) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    if (!this.known) {
+      const waited = new Promise<void>((resolve) => this.waiting.push(resolve));
+      if (this.reattach) this.retry();
+      await waited;
+      if (!this.known) return false;
+    }
     const person = this.person;
     if (!person || !this.link?.api) {
       this.guest.record(id, solve);
@@ -198,16 +226,24 @@ export class Account {
       return true;
     }
     const gen = this.gen;
-    const answer = await this.link.api.record(id, solve);
+    const answer = await this.track(this.link.api.record(id, solve));
     if (gen !== this.gen) return false;
     if (!answer.ok) return false;
     this.apply(answer.row);
     return true;
   }
 
-  /** Reads the account's records again after "Could not load your progress." (AC-33). */
+  /**
+   * After "Could not load your progress." (AC-33): reads the account's records again, or, when the sign-in module
+   * failed to load, loads it again (R5.1-1).
+   */
   retry(): void {
-    if (this.person && this.status === 'error') this.load();
+    if (!this.known && this.reattach) {
+      const again = this.reattach;
+      this.reattach = null;
+      this.notifyProgress();
+      again();
+    } else if (this.person && this.status === 'error') this.load();
   }
 
   subscribe(listener: () => void): () => void {
@@ -215,8 +251,11 @@ export class Account {
     return () => this.progressListeners.delete(listener);
   }
 
-  /** Calls `listener` at each change of person, with whether the notebook draft was cleared (AC-34). */
-  onPerson(listener: (draftCleared: boolean) => void): () => void {
+  /**
+   * Calls `listener` at each change of person, with whether the notebook draft was cleared (AC-34), and whether this
+   * is the library's first answer on a page that did not know the person yet (nothing of anyone was shown before it).
+   */
+  onPerson(listener: (draftCleared: boolean, first: boolean) => void): () => void {
     this.personListeners.add(listener);
     return () => this.personListeners.delete(listener);
   }
@@ -241,7 +280,8 @@ export class Account {
       this.key.update((k) => ({ solves: {}, pending: { user: q.user, solves: mergeProgress(k.pending?.user === q.user ? k.pending.solves : {}, k.solves) }, declined: {} }));
       void this.send(q.user, this.gen);
     } else {
-      this.key.update((k) => ({ ...k, declined: { ...k.declined, [q.user]: Object.keys(k.solves).sort() } }));
+      // Kept under a tag that does not reveal the id, so nothing of this person is left in the key for the next (R5.1-5).
+      this.key.update((k) => ({ ...k, declined: { ...k.declined, [declinedTag(q.user)]: Object.keys(k.solves).sort() } }));
     }
   }
 
@@ -259,15 +299,30 @@ export class Account {
     this.draftCleared = true;
   }
 
-  /** "Delete my progress" (AC-36): the account's rows, and the records of this person still waiting in the key (S3-1). */
+  /**
+   * "Delete my progress" (AC-36): the account's rows, and the records of this person still waiting in the key (S3-1).
+   * The merge stops first, and a save already sent is answered before the deletion is, so the server runs no save of
+   * the person's after it; a read or a save that answers later is not shown (R5.1-4).
+   */
   async deleteProgress(): Promise<void> {
     const person = this.person;
     const api = this.link?.api;
     if (!person || !api) throw new Error('not signed in');
     const gen = this.gen;
-    await api.deleteSolves(person.id);
-    this.key.update((k) => (k.pending ? { ...k, pending: null } : k));
+    this.cut++;
+    await Promise.all([...this.inflight].map((request) => request.catch(() => undefined)));
+    if (gen !== this.gen) throw new Error('the person changed');
+    try {
+      await api.deleteSolves(person.id);
+    } catch (e) {
+      // A read the deletion made the page drop is made again.
+      if (gen === this.gen && this.status === 'loading') this.load();
+      throw e;
+    }
+    // Only this person's waiting records: another person may have signed in meanwhile (R5.1-4).
+    this.key.update((k) => (k.pending?.user === person.id ? { ...k, pending: null } : k));
     if (gen !== this.gen) return;
+    this.cut++;
     this.records = {};
     this.status = 'ready';
     this.notifyProgress();
@@ -309,7 +364,9 @@ export class Account {
   private setPerson(next: Person | null): void {
     const id = next?.id ?? null;
     if (this.known && id === (this.person?.id ?? null)) return;
+    const first = !this.known;
     this.known = true;
+    this.reattach = null;
     this.gen++;
     this.person = next ? { id: next.id, email: next.email } : null;
     this.records = {};
@@ -337,7 +394,7 @@ export class Account {
     }
     for (const resolve of this.waiting.splice(0)) resolve();
     this.notifyQuestion();
-    for (const listener of [...this.personListeners]) listener(draftCleared);
+    for (const listener of [...this.personListeners]) listener(draftCleared, first);
     this.notifyProgress();
   }
 
@@ -345,11 +402,12 @@ export class Account {
     const api = this.link?.api;
     if (!api) return;
     const gen = this.gen;
+    const cut = this.cut;
     this.status = 'loading';
     this.notifyProgress();
     api.solves().then(
       (rows) => {
-        if (gen !== this.gen) return;
+        if (gen !== this.gen || cut !== this.cut) return;
         let loaded: Progress = {};
         for (const row of rows) if (IDS.has(row.case_id)) loaded = withSolve(loaded, row.case_id, row);
         this.records = mergeProgress(loaded, this.records);
@@ -357,7 +415,7 @@ export class Account {
         this.notifyProgress();
       },
       () => {
-        if (gen !== this.gen) return;
+        if (gen !== this.gen || cut !== this.cut) return;
         this.status = 'error';
         this.notifyProgress();
       },
@@ -367,7 +425,7 @@ export class Account {
   private merge(user: string): void {
     // Rewritten at once, so a record the page finds invalid is dropped from the key (AC-32).
     const k = this.key.update((key) => ({ ...key }));
-    const asked = k.declined[user] ?? [];
+    const asked = k.declined[declinedTag(user)] ?? [];
     const guestIds = Object.keys(k.solves);
     if (guestIds.some((id) => !asked.includes(id))) this.question = { user, count: guestIds.length };
     void this.send(user, this.gen);
@@ -378,9 +436,11 @@ export class Account {
     if (this.sending.has(gen)) return;
     this.sending.add(gen);
     const tried = new Set<string>();
+    const cut = this.cut;
     try {
       for (;;) {
-        if (gen !== this.gen) return;
+        // The person changed, or deleted their progress: nothing more is sent.
+        if (gen !== this.gen || cut !== this.cut) return;
         const pending = this.key.read().pending;
         if (!pending || pending.user !== user) return;
         const id = Object.keys(pending.solves)
@@ -390,7 +450,7 @@ export class Account {
         tried.add(id);
         const api = this.link?.api;
         if (!api) return;
-        const answer = await api.record(id, pending.solves[id]);
+        const answer = await this.track(api.record(id, pending.solves[id]));
         // The person changed meanwhile: their records were deleted then, and this answer is not the new person's.
         if (gen !== this.gen) return;
         if (answer.ok || answer.invalid) this.key.update((key) => withoutPending(key, user, id));
@@ -399,6 +459,14 @@ export class Account {
     } finally {
       this.sending.delete(gen);
     }
+  }
+
+  /** Keeps a `record_solve` request in `inflight` until it answers. */
+  private track<T>(request: Promise<T>): Promise<T> {
+    this.inflight.add(request);
+    const done = () => void this.inflight.delete(request);
+    request.then(done, done);
+    return request;
   }
 
   private apply(row: SolveRow): void {
@@ -421,6 +489,23 @@ function withoutPending(key: StoredKey, user: string, id: string): StoredKey {
   const solves = { ...key.pending.solves };
   delete solves[id];
   return { ...key, pending: Object.keys(solves).length ? { user, solves } : null };
+}
+
+/**
+ * Loads the sign-in module and connects it (main.ts). When the module does not arrive (a lost connection, or a deploy
+ * that removed the old chunk), or does not start, the account is told, and its "Try again" calls this again (R5.1-1).
+ */
+export function connectSignIn(
+  account: Pick<Account, 'attach' | 'linkFailed'>,
+  load: () => Promise<{ startSignIn(slot: HTMLElement): AuthLink }>,
+  slot: HTMLElement,
+): void {
+  const start = (): void => {
+    load()
+      .then(({ startSignIn }) => void account.attach(startSignIn(slot)))
+      .catch(() => account.linkFailed(start));
+  };
+  start();
 }
 
 /** A signed-out account for pages and tests without the sign-in library. */

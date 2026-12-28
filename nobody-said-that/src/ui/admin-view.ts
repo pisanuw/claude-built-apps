@@ -34,10 +34,23 @@ export function renderAdmin(main: HTMLElement, account: Account): { heading: HTM
     );
   };
 
+  const tryAgain = (run: () => void) => {
+    const again = el('button', { type: 'button', class: 'secondary small' }, ACCOUNT_TEXT.tryAgain);
+    again.addEventListener('click', () => {
+      run();
+      heading.focus({ preventScroll: true });
+    });
+    return again;
+  };
+
   const load = () => {
     const signed = account.signedIn();
-    // Not known yet: the person's view is drawn once the sign-in library answers (the app redraws this route).
-    if (signed === null) return say(ADMIN_TEXT.loading);
+    // Not known yet: the person's view is drawn once the sign-in library answers (the app redraws this route). If the
+    // library could not be loaded, "Try again" loads it again (R5.1-1).
+    if (signed === null) {
+      if (account.state() !== 'error') return say(ADMIN_TEXT.loading);
+      return say(ADMIN_TEXT.failed, el('span', {}, ' '), tryAgain(() => account.retry()));
+    }
     // Signed out: no admin call at all.
     if (!signed) return say(ADMIN_TEXT.notAdmin);
     const gen = account.generation();
@@ -48,21 +61,21 @@ export function renderAdmin(main: HTMLElement, account: Account): { heading: HTM
       },
       () => {
         if (!alive || gen !== account.generation()) return;
-        const again = el('button', { type: 'button', class: 'secondary small' }, ACCOUNT_TEXT.tryAgain);
-        again.addEventListener('click', () => {
-          load();
-          heading.focus({ preventScroll: true });
-        });
-        say(ADMIN_TEXT.failed, el('span', {}, ' '), again);
+        say(ADMIN_TEXT.failed, el('span', {}, ' '), tryAgain(load));
       },
     );
   };
   load();
   main.replaceChildren(heading, body);
+  // Until the person is known, the page follows the account: loading, or the sign-in module failing to load.
+  const off = account.subscribe(() => {
+    if (account.signedIn() === null) load();
+  });
   return {
     heading,
     stop: () => {
       alive = false;
+      off();
     },
   };
 }

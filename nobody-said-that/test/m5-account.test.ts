@@ -7,9 +7,9 @@
  * the route kept for Google), S3-1 (claimed records never shown signed out, and removed by every delete).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PROGRESS_KEY, type Solve } from '../src/core/progress';
-import type { Person } from '../src/ui/account';
-import { Account, keepRoute, RETURN_KEY, sessionHint, TAB_PERSON_KEY, takeRoute, watchPresses } from '../src/ui/account';
+import { declinedTag, parseKey, PROGRESS_KEY, type Solve } from '../src/core/progress';
+import type { AuthLink, Person } from '../src/ui/account';
+import { Account, connectSignIn, keepRoute, RETURN_KEY, sessionHint, TAB_PERSON_KEY, takeRoute, watchPresses } from '../src/ui/account';
 import { DRAFT_KEY } from '../src/ui/make-view';
 import { localKey } from '../src/ui/progress-store';
 import { A, B, FakeLink, flush } from './fake-link';
@@ -106,7 +106,9 @@ describe('AC-32 and S3-2 the merge', () => {
     account.answer(false);
     await flush();
     expect(link.sent).toEqual([]);
-    expect(stored()).toEqual({ solves: { '01': { lines: 1, tries: 2 } }, declined: { [A.id]: ['01'] } });
+    // Kept under a tag of A's id, not the id (R5.1-5).
+    expect(stored()).toEqual({ solves: { '01': { lines: 1, tries: 2 } }, declined: { [declinedTag(A.id)]: ['01'] } });
+    expect(localStorage.getItem(PROGRESS_KEY)).not.toContain(A.id);
     // A later load with the same session: no question.
     start(A);
     await flush();
@@ -123,6 +125,42 @@ describe('AC-32 and S3-2 the merge', () => {
     start(B);
     await flush();
     expect(account.pendingQuestion()).toEqual({ user: B.id, count: 2 });
+  });
+
+  it('R5.1-5: after A\'s No, A signs out and B signs in: A\'s id is nowhere in localStorage, B is asked, and A is still not asked again', async () => {
+    guest({ '01': { lines: 1, tries: 2 } });
+    start(A);
+    await flush();
+    account.answer(false);
+    account.signOutPressed();
+    link.emit(null);
+    link.emit(B);
+    await flush();
+    expect(account.pendingQuestion()).toEqual({ user: B.id, count: 1 });
+    account.answer(false);
+    expect(JSON.stringify({ ...localStorage })).not.toContain(A.id);
+    expect(JSON.stringify({ ...localStorage })).not.toContain(B.id);
+    expect(Object.keys(stored().declined).sort()).toEqual([declinedTag(A.id), declinedTag(B.id)].sort());
+    // A signs in again on this browser: A's No still holds.
+    account.signOutPressed();
+    link.emit(null);
+    link.emit(A);
+    await flush();
+    expect(account.pendingQuestion()).toBeNull();
+  });
+
+  it('R5.1-5: the tag is the same for one id and differs between ids; a key written with a raw id, or a damaged tag, is not read as a No', () => {
+    expect(declinedTag(A.id)).toBe(declinedTag(`${A.id}`));
+    expect(declinedTag(A.id)).toMatch(/^[0-9a-f]{16}$/);
+    expect(declinedTag(A.id)).not.toBe(declinedTag(B.id));
+    // Ids that differ in one character only, at the start and at the end.
+    expect(declinedTag('10000000-0000-4000-8000-00000000000a')).not.toBe(declinedTag(A.id));
+    expect(declinedTag('00000000-0000-4000-8000-00000000000c')).not.toBe(declinedTag(B.id));
+    const ids = new Set(['01']);
+    const raw = (declined: unknown) => parseKey(JSON.stringify({ solves: { '01': { lines: 1, tries: 1 } }, declined }), ids).declined;
+    expect(raw({ [A.id]: ['01'] })).toEqual({});
+    expect(raw({ [declinedTag(A.id)]: ['01', '99', 7] })).toEqual({ [declinedTag(A.id)]: ['01'] });
+    expect(raw({ [declinedTag(A.id).toUpperCase()]: ['01'], [`${declinedTag(A.id)}0`]: ['01'] })).toEqual({});
   });
 
   it('a record the page finds invalid is dropped; one refused with 22023 is dropped; any other failure stays for the next load', async () => {
@@ -204,6 +242,134 @@ describe('AC-34 a change of person', () => {
     release();
     expect(await saved).toBe(false);
     expect(account.read()).toEqual({});
+  });
+
+  it('R5.1-4 (P1): A\'s "Delete my progress" that answers after B signed in leaves B\'s claimed records in the key', async () => {
+    start(A);
+    await flush();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const deleteSolves = link.api.deleteSolves;
+    link.api.deleteSolves = async (user) => (await held, deleteSolves(user));
+    const deletion = account.deleteProgress();
+    await flush();
+    account.signOutPressed();
+    link.emit(null);
+    guest({ '01': { lines: 1, tries: 1 }, '02': { lines: 1, tries: 1 } });
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    link.emit(B);
+    await flush();
+    account.answer(true);
+    await flush();
+    expect(stored().pending).toEqual({ user: B.id, solves: { '01': { lines: 1, tries: 1 }, '02': { lines: 1, tries: 1 } } });
+    release();
+    await deletion;
+    expect(stored().pending).toEqual({ user: B.id, solves: { '01': { lines: 1, tries: 1 }, '02': { lines: 1, tries: 1 } } });
+    // The nearest case: the same deletion with no change of person removes this person's claimed records.
+    link.emit(null);
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: A.id, solves: { '03': { lines: 1, tries: 1 } } } }));
+    link.emit(A);
+    await flush();
+    await account.deleteProgress();
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+  });
+
+  it('R5.1-4 (P6): "Delete my progress" while the merge sends: the save in flight answers first, nothing more is sent, and no row is left or shown', async () => {
+    guest({ '01': { lines: 1, tries: 1 }, '02': { lines: 1, tries: 1 } });
+    start(A);
+    await flush();
+    let release!: () => void;
+    link.hold = new Promise((r) => (release = r));
+    account.answer(true);
+    await flush();
+    expect(link.sent.map((x) => x.id)).toEqual(['01']);
+    let deleted = false;
+    const deleteSolves = link.api.deleteSolves;
+    link.api.deleteSolves = async (user) => {
+      // The server runs the deletion only after the save that was in flight.
+      expect(link.rows.get(A.id)?.has('01')).toBe(true);
+      deleted = true;
+      return deleteSolves(user);
+    };
+    const deletion = account.deleteProgress();
+    await flush();
+    expect(deleted).toBe(false);
+    release();
+    link.hold = null;
+    await deletion;
+    await flush();
+    expect(deleted).toBe(true);
+    expect(link.sent.map((x) => x.id)).toEqual(['01']);
+    expect(link.rows.get(A.id)!.size).toBe(0);
+    expect(account.read()).toEqual({});
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+  });
+
+  it('R5.1-4: a read of the records that answers after "Delete my progress" is not shown; a failed deletion reads them again', async () => {
+    link = new FakeLink();
+    link.person = A;
+    link.rows.set(A.id, new Map([['05', { case_id: '05', lines: 1, tries: 1, solved_at: 'x' }]]));
+    let release!: () => void;
+    let held = new Promise<void>((r) => (release = r));
+    let mode: 'hold' | 'fail' | 'go' = 'hold';
+    const solves = link.api.solves;
+    link.api.solves = async () => {
+      const rows = await solves();
+      if (mode === 'fail') throw new Error('down');
+      if (mode === 'hold') await held;
+      return rows;
+    };
+    account = new Account(window, localKey(window), { known: false });
+    account.attach(link);
+    await flush();
+    expect(account.state()).toBe('loading');
+    await account.deleteProgress();
+    expect(account.state()).toBe('ready');
+    release();
+    await flush();
+    expect(account.read()).toEqual({});
+    // A deletion that fails while a read waits: that read is dropped, and the page reads again.
+    link.rows.get(A.id)!.set('06', { case_id: '06', lines: 2, tries: 1, solved_at: 'x' });
+    mode = 'fail';
+    link.emit(null);
+    link.emit(A);
+    await flush();
+    expect(account.state()).toBe('error');
+    held = new Promise<void>((r) => (release = r));
+    mode = 'hold';
+    account.retry();
+    await flush();
+    expect(account.state()).toBe('loading');
+    mode = 'go';
+    link.api.deleteSolves = async () => {
+      throw new Error('down');
+    };
+    await expect(account.deleteProgress()).rejects.toThrow('down');
+    await flush();
+    expect(account.state()).toBe('ready');
+    expect(account.read()).toEqual({ '06': { lines: 2, tries: 1 } });
+    release();
+    await flush();
+    expect(account.read()).toEqual({ '06': { lines: 2, tries: 1 } });
+  });
+
+  it('R5.1-4: a deletion waiting for a save is not sent when the person changes meanwhile', async () => {
+    start(A);
+    await flush();
+    let release!: () => void;
+    link.hold = new Promise((r) => (release = r));
+    const saved = account.record('04', { lines: 1, tries: 1 });
+    let calls = 0;
+    const deleteSolves = link.api.deleteSolves;
+    link.api.deleteSolves = async (user) => (calls++, deleteSolves(user));
+    const deletion = account.deleteProgress();
+    account.signOutPressed();
+    link.emit(null);
+    release();
+    link.hold = null;
+    expect(await saved).toBe(false);
+    await expect(deletion).rejects.toThrow('the person changed');
+    expect(calls).toBe(0);
   });
 
   it('S3-1: claimed records are never shown or counted signed out', async () => {
@@ -295,6 +461,85 @@ describe('AC-33 the account\'s records', () => {
     const saved = account.record('02', { lines: 1, tries: 1 });
     await flush();
     expect(await saved).toBe(true);
+    expect(stored()).toEqual({ solves: { '02': { lines: 1, tries: 1 } } });
+  });
+});
+
+describe('R5.1-1 the sign-in module does not load', () => {
+  const slot = () => document.createElement('div');
+
+  it('the account says "error" instead of loading for good; a solve that waited is not saved; "Try again" loads the module again', async () => {
+    link = new FakeLink();
+    link.person = A;
+    account = new Account(window, localKey(window), { known: false });
+    let fail = true;
+    let loads = 0;
+    connectSignIn(account, async () => {
+      loads++;
+      if (fail) throw new TypeError('Failed to fetch dynamically imported module');
+      return { startSignIn: () => link };
+    }, slot());
+    const waited = account.record('03', { lines: 1, tries: 1 });
+    expect(account.state()).toBe('loading');
+    expect(await waited).toBe(false);
+    expect(account.state()).toBe('error');
+    expect(account.signedIn()).toBeNull();
+    expect(account.read()).toEqual({});
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    // A solve while it is failing tries the module again first; it fails again.
+    expect(await account.record('04', { lines: 1, tries: 1 })).toBe(false);
+    expect(loads).toBe(2);
+    expect(link.sent).toEqual([]);
+    // "Try again": loading, then the person, and their records.
+    fail = false;
+    account.retry();
+    expect(account.state()).toBe('loading');
+    await flush();
+    expect(loads).toBe(3);
+    expect(account.signedIn()).toBe(true);
+    expect(account.state()).toBe('ready');
+    expect(await account.record('03', { lines: 1, tries: 1 })).toBe(true);
+    expect(link.rows.get(A.id)!.has('03')).toBe(true);
+    // Once known, a "Try again" of the records does not load the module again.
+    account.retry();
+    await flush();
+    expect(loads).toBe(3);
+  });
+
+  it('a solve made while the module fails is saved once the retry it starts brings the module', async () => {
+    link = new FakeLink();
+    link.person = A;
+    account = new Account(window, localKey(window), { known: false });
+    let fail = true;
+    connectSignIn(account, async () => {
+      if (fail) throw new Error('lost');
+      return { startSignIn: () => link };
+    }, slot());
+    await flush();
+    expect(account.state()).toBe('error');
+    fail = false;
+    expect(await account.record('05', { lines: 1, tries: 1 })).toBe(true);
+    expect(link.rows.get(A.id)!.has('05')).toBe(true);
+  });
+
+  it('a module that loads but does not start is the same failure; a page that knew it was signed out stays signed out', async () => {
+    account = new Account(window, localKey(window), { known: false });
+    connectSignIn(account, async () => ({
+      startSignIn: (): AuthLink => {
+        throw new Error('mount failed');
+      },
+    }), slot());
+    await flush();
+    expect(account.state()).toBe('error');
+    // Signed out from the start (no session in storage): nothing waits for the module.
+    const guestOnly = new Account(window, localKey(window), { known: true });
+    connectSignIn(guestOnly, async () => {
+      throw new Error('lost');
+    }, slot());
+    await flush();
+    expect(guestOnly.state()).toBe('ready');
+    expect(guestOnly.signedIn()).toBe(false);
+    expect(await guestOnly.record('02', { lines: 1, tries: 1 })).toBe(true);
     expect(stored()).toEqual({ solves: { '02': { lines: 1, tries: 1 } } });
   });
 });

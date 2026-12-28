@@ -5,8 +5,9 @@
  *
  * The key `nobody-said-that.progress` holds `{"solves": {"01": {"lines": 1, "tries": 3}}}`: the cases solved in this
  * browser while nobody was signed in. From milestone 5 it may also hold `"pending": {"user": <id>, "solves": {...}}`,
- * records that a signed-in person's merge has claimed and not yet saved (AC-32), and `"declined": {<id>: [case ids]}`,
- * the guest records a person said No to adding (S3-2). A record is kept only when it could be sent to `record_solve` as
+ * records that a signed-in person's merge has claimed and not yet saved (AC-32), and `"declined": {<tag>: [case ids]}`,
+ * the guest records a person said No to adding (S3-2), under a tag made from the person's id that does not reveal it
+ * (`declinedTag`, R5.1-5). A record is kept only when it could be sent to `record_solve` as
  * it is.
  */
 import type { Case } from './cases';
@@ -50,7 +51,7 @@ export interface StoredKey {
   /** Solved while nobody was signed in: this browser's own progress. */
   solves: Progress;
   pending: Pending | null;
-  /** For each person who said No to adding the guest records, the ids they were asked about (S3-2). */
+  /** For each person who said No to adding the guest records (by `declinedTag`), the ids they were asked about (S3-2). */
   declined: Readonly<Record<string, readonly string[]>>;
 }
 
@@ -58,6 +59,28 @@ export const EMPTY_KEY: StoredKey = { solves: {}, pending: null, declined: {} };
 
 /** A Supabase user id. */
 export const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A tag of `declinedTag`: 16 hex digits. */
+export const TAG = /^[0-9a-f]{16}$/;
+
+/**
+ * The tag a person's No is kept under (S3-2): 64 bits of two 32-bit hashes of the user id. It tells the page whether
+ * the person signed in now said No, without leaving their id in the key for the next person (AC-34; R5.1-5, D-71).
+ * Nothing can be read back from it; only someone who already holds an id can test it against the tag.
+ */
+export function declinedTag(userId: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < userId.length; i++) {
+    const c = userId.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const hex = (n: number) => (n >>> 0).toString(16).padStart(8, '0');
+  return hex(h2) + hex(h1);
+}
 
 function solvesOf(value: unknown, ids: ReadonlySet<string>): Progress | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
@@ -88,8 +111,8 @@ export function parseKey(raw: string | null, ids: ReadonlySet<string>): StoredKe
   }
   const declined: Record<string, string[]> = {};
   if (typeof d.declined === 'object' && d.declined !== null && !Array.isArray(d.declined)) {
-    for (const [user, list] of Object.entries(d.declined)) {
-      if (USER_ID.test(user) && Array.isArray(list)) declined[user] = list.filter((id): id is string => typeof id === 'string' && ids.has(id)).sort();
+    for (const [tag, list] of Object.entries(d.declined)) {
+      if (TAG.test(tag) && Array.isArray(list)) declined[tag] = list.filter((id): id is string => typeof id === 'string' && ids.has(id)).sort();
     }
   }
   return { solves, pending, declined };

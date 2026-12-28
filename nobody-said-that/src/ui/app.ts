@@ -77,9 +77,10 @@ export interface Drawn {
   stop: () => void;
   /**
    * Another person signed in or out. True when the route dealt with it in place; otherwise it is drawn again, so
-   * nothing of the last person stays on the page (AC-34).
+   * nothing of the last person stays on the page (AC-34). `first`: the library's first answer on a page that did not
+   * know the person yet, so nothing of anyone was on it.
    */
-  onPerson?: (draftCleared: boolean) => boolean;
+  onPerson?: (draftCleared: boolean, first: boolean) => boolean;
 }
 
 const nothing = () => {};
@@ -95,7 +96,12 @@ function home(main: HTMLElement, account: Account, play: (c: Case, note?: string
   const placeholder = el('p', { class: 'account-state', tabindex: '-1', 'data-testid': 'account-state' }, ACCOUNT_TEXT.loading);
   // One box for the whole wait: the account may say "still loading" several times, and the page must not move.
   const loading = el('div', { class: 'case-loading' }, placeholder);
-  const holder: Drawn = { heading: placeholder, stop: () => (off(), shown?.stop()) };
+  const holder: Drawn = {
+    heading: placeholder,
+    stop: () => (off(), shown?.stop()),
+    // The library's first answer while the box is up: the box stays, and `render` draws what follows (R5.1-9).
+    onPerson: (_draftCleared, first) => first && loading.parentNode === main,
+  };
   const render = () => {
     const state = account.state();
     if (state === 'loading') {
@@ -134,8 +140,10 @@ export function draw(main: HTMLElement, route: Route, account: Account = new Acc
     return {
       heading: view.heading,
       stop: nothing,
-      onPerson: () => {
-        view.personChanged();
+      // The library's first answer is not a change of person: a solve that waited for it is saved for whoever it
+      // names, and its failure is still said (R5.1-7).
+      onPerson: (_draftCleared, first) => {
+        if (!first) view.personChanged();
         return true;
       },
     };
@@ -223,8 +231,8 @@ export function startApp(main: HTMLElement, win: Window = window, account: Accou
   win.addEventListener('hashchange', onHash);
   // A change of person: the route deals with it in place, or is drawn again where it is (no scroll), keeping the focus
   // in the page if it was there (AC-34).
-  const offPerson = account.onPerson((draftCleared) => {
-    if (current.onPerson?.(draftCleared)) return;
+  const offPerson = account.onPerson((draftCleared, first) => {
+    if (current.onPerson?.(draftCleared, first)) return;
     const hadFocus = main.contains(doc.activeElement);
     const heading = show();
     if (hadFocus) heading.focus({ preventScroll: true });

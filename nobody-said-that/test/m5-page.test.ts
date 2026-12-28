@@ -75,6 +75,27 @@ describe('AC-33 the home page signed in', () => {
     expect(q('.case-label').textContent).toBe('Case 2');
   });
 
+  it('R5.1-9: the library\'s first answer keeps the same loading box on screen while the records load', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const solves = link.api.solves;
+    link.api.solves = async () => (await held, solves());
+    open('#/', A);
+    const box = q('.case-loading');
+    await flush();
+    expect(account.signedIn()).toBe(true);
+    expect(q('.case-loading')).toBe(box);
+    expect(box.isConnected).toBe(true);
+    release();
+    await flush();
+    expect(q('.case-label').textContent).toBe('Case 1');
+    // The nearest case: a later change of person draws the home page again (nothing of A stays).
+    const shown = q('.case-label');
+    link.emit(B);
+    await flush();
+    expect(q('.case-label')).not.toBe(shown);
+  });
+
   it('on an error, case 01 with "Could not load your progress." and "Try again", which reads them again', async () => {
     link.rows.set(A.id, new Map([['01', { case_id: '01', lines: 1, tries: 1, solved_at: 'x' }]]));
     link.failReads = true;
@@ -155,6 +176,26 @@ describe('AC-33 a save that fails', () => {
     expect(document.activeElement).toBe(q('[data-testid="result-line"]'));
     expect(link.rows.get(A.id)!.get('01')).toMatchObject({ lines: 1, tries: 1 });
     expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+  });
+
+  it('R5.1-7: a case solved before the library answers, whose save then fails, says "Not saved to your account."', async () => {
+    open('#/case/01', A, { attach: false });
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    solveCase01();
+    await flush();
+    expect(q('[data-testid="save-status"]').textContent).toBe('');
+    account.attach(link);
+    await flush();
+    expect(link.sent.map((x) => [x.user, x.id])).toEqual([[A.id, '01']]);
+    expect(q('[data-testid="save-status"]').textContent).toBe('Not saved to your account. Try again');
+    // Another form: the save that waited succeeds, and nothing is said.
+    link.recordAnswer = null;
+    open('#/case/01', A, { attach: false });
+    solveCase01();
+    account.attach(link);
+    await flush();
+    expect(q('[data-testid="save-status"]').textContent).toBe('');
+    expect(link.rows.get(A.id)!.get('01')).toMatchObject({ lines: 1, tries: 1 });
   });
 
   it('a change of person takes the message away and keeps the case being played', async () => {
@@ -294,7 +335,7 @@ describe('AC-36 #/data', () => {
     expect([...q('[data-testid="kept"]').querySelectorAll('p')]).toHaveLength(7);
   });
 
-  it('"Delete my account": once deleted, this person\'s claimed records go, and the next page says the message once', async () => {
+  it('R5.1-6: "Delete my account" signs out first, then calls back: the page on screen says the message, and only once', async () => {
     let done!: (message: string) => void;
     link.deleteControl = (onDeleted: (m: string) => void) => {
       done = onDeleted;
@@ -304,11 +345,42 @@ describe('AC-36 #/data', () => {
     link.recordAnswer = () => ({ ok: false, invalid: false });
     open('#/data', A);
     await flush();
+    // The template's order: its sign-out sends SIGNED_OUT (the page is drawn signed out), then onDone.
+    link.emit(null);
+    await flush();
+    expect(q('[data-testid="data-status"]').textContent).toBe('');
     done('Your account is deleted.');
     expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    expect(q('[data-testid="data-status"]').textContent).toBe('Your account is deleted.');
+    expect(q('[data-testid="device-solved"]').textContent).toBe('Solved on this device: 0');
+    go('#/cases');
+    go('#/data');
+    expect(q('[data-testid="data-status"]').textContent).toBe('');
+  });
+
+  it('R5.1-6: when the sign-out comes after the callback, the signed-out page it draws says the message; a later visit does not', async () => {
+    let done!: (message: string) => void;
+    link.deleteControl = (onDeleted: (m: string) => void) => {
+      done = onDeleted;
+      return document.createElement('details');
+    };
+    open('#/data', A);
+    await flush();
+    done('Your account is deleted.');
     link.emit(null);
     await flush();
     expect(q('[data-testid="data-status"]').textContent).toBe('Your account is deleted.');
+    go('#/data');
+    expect(q('[data-testid="data-status"]').textContent).toBe('');
+    // A deletion whose sign-out never reaches this page, and a page left meanwhile: nothing is said later.
+    link.emit(A);
+    await flush();
+    done('Your account is deleted.');
+    go('#/cases');
+    link.emit(B);
+    await flush();
+    link.emit(null);
+    await flush();
     go('#/data');
     expect(q('[data-testid="data-status"]').textContent).toBe('');
   });
@@ -421,5 +493,73 @@ describe('AC-34 a change of person on the page', () => {
     link.emit(A);
     await flush();
     expect(q('h1')).toBe(h);
+  });
+});
+
+describe('R5.1-1 the sign-in module does not load', () => {
+  /** Opens `hash` with a stored session, and the module failing once; "Try again" then brings it. */
+  function failOnce(hash: string) {
+    open(hash, A, { attach: false });
+    account.linkFailed(() => account.attach(link));
+  }
+
+  it('the home page: case 01 with "Could not load your progress." and "Try again", which loads it and shows the first unsolved case', async () => {
+    link.rows.set(A.id, new Map([['01', { case_id: '01', lines: 1, tries: 1, solved_at: 'x' }]]));
+    failOnce('#/');
+    expect(q('.case-label').textContent).toBe('Case 1');
+    expect(q('[data-testid="case-note"]').textContent).toBe('Could not load your progress. Try again');
+    button('Try again').click();
+    expect(q('[data-testid="account-state"]').textContent).toBe('Loading your cases...');
+    await flush();
+    expect(q('.case-label').textContent).toBe('Case 2');
+  });
+
+  it('the case list, #/data and #/admin say so with "Try again"', async () => {
+    link.rows.set(A.id, new Map([['07', { case_id: '07', lines: 2, tries: 1, solved_at: 'x' }]]));
+    failOnce('#/cases');
+    expect(q('[data-testid="account-state"]').textContent).toBe('Could not load your progress. Try again');
+    button('Try again').click();
+    await flush();
+    expect(q('[data-testid="solved-count"]').textContent).toBe('Solved 1 of 24');
+    failOnce('#/data');
+    expect(q('[data-testid="account-state"]').textContent).toBe('Could not load your progress. Try again');
+    expect([...q('[data-testid="kept"]').querySelectorAll('p')]).toHaveLength(7);
+    button('Try again').click();
+    await flush();
+    expect(q('[data-testid="account-solved"]').textContent).toBe('Solved in your account: 1');
+    open('#/admin', A, { attach: false });
+    expect(q('[data-testid="admin-state"]').textContent).toBe('Loading the people who signed in...');
+    account.linkFailed(() => account.attach(link));
+    expect(q('[data-testid="admin-state"]').textContent).toBe('Could not load the list. Try again');
+    expect(link.adminCalls).toBe(0);
+    button('Try again').click();
+    expect(q('[data-testid="admin-state"]').textContent).toBe('Loading the people who signed in...');
+    await flush();
+    expect(link.adminCalls).toBe(1);
+    expect(q('[data-testid="admin-state"]').textContent).toBe('This page is for HintWise admins');
+  });
+
+  it('a case solved while it fails says "Not saved to your account."; its "Try again" loads the module and saves the case', async () => {
+    open('#/case/01', A, { attach: false });
+    let fail = true;
+    const attach = () => {
+      if (fail) account.linkFailed(attach);
+      else account.attach(link);
+    };
+    solveCase01();
+    account.linkFailed(attach);
+    await flush();
+    expect(q('[data-testid="result-line"]').textContent).toBe('You crossed out 1. Best possible: 1. Tries: 1. Perfect.');
+    expect(q('[data-testid="save-status"]').textContent).toBe('Not saved to your account. Try again');
+    // Still failing: the message stays.
+    button('Try again', q('[data-testid="save-status"]')).click();
+    await flush();
+    expect(q('[data-testid="save-status"]').textContent).toBe('Not saved to your account. Try again');
+    fail = false;
+    button('Try again', q('[data-testid="save-status"]')).click();
+    await flush();
+    expect(q('[data-testid="save-status"]').textContent).toBe('');
+    expect(link.rows.get(A.id)!.get('01')).toMatchObject({ lines: 1, tries: 1 });
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
   });
 });

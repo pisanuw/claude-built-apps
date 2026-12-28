@@ -10,8 +10,14 @@ import type { Account } from './account';
 import { accountState } from './case-list';
 import { el } from './dom';
 
-/** The message "Delete my account" gave, shown once on the page drawn after the sign-out it ends with. */
+/**
+ * The message "Delete my account" gave. The deletion signs out before it calls back, so the signed-out page is usually
+ * on screen already and says it at once (`shownStatus`). If the sign-out has not reached the page yet, it waits here
+ * for the draw that the sign-out causes, and goes with it (R5.1-6; mountSignIn's `farewellFor`).
+ */
 let farewell = '';
+/** The status line of the `#/data` page on screen, if any. */
+let shownStatus: HTMLElement | null = null;
 
 const IDS = new Set(CASES.map((c) => c.id));
 const countOf = (progress: Readonly<Record<string, unknown>>) => Object.keys(progress).filter((id) => IDS.has(id)).length;
@@ -21,8 +27,9 @@ export function renderData(main: HTMLElement, account: Account): { heading: HTML
   const win = doc.defaultView ?? window;
   const heading = el('h1', { tabindex: '-1' }, DATA_TEXT.heading);
   const body = el('div', { class: 'my-data' });
-  const status = el('p', { class: 'data-status', role: 'status', 'data-testid': 'data-status' }, farewell);
+  const status = el('p', { class: 'data-status', role: 'status', 'data-testid': 'data-status' }, account.signedIn() === false ? farewell : '');
   farewell = '';
+  shownStatus = status;
   const kept = el(
     'section',
     { class: 'kept', 'aria-labelledby': 'kept-heading', 'data-testid': 'kept' },
@@ -37,7 +44,17 @@ export function renderData(main: HTMLElement, account: Account): { heading: HTML
   const deleteAccount = person
     ? account.deleteControl((message) => {
         account.accountDeleted(person.id);
+        if (account.signedIn() === false) {
+          if (shownStatus?.isConnected) shownStatus.textContent = message;
+          return;
+        }
+        // The sign-out has not reached the page yet: the page it draws says it, if it is this one; that change of
+        // person drops it either way (it runs after the app's own listener, which draws the page).
         farewell = message;
+        const off = account.onPerson(() => {
+          farewell = '';
+          off();
+        });
       })
     : null;
 
@@ -146,5 +163,12 @@ export function renderData(main: HTMLElement, account: Account): { heading: HTML
   };
   draw();
   main.replaceChildren(heading, body);
-  return { heading, stop: account.subscribe(() => draw()) };
+  const off = account.subscribe(() => draw());
+  return {
+    heading,
+    stop: () => {
+      off();
+      if (shownStatus === status) shownStatus = null;
+    },
+  };
 }

@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CASES } from '../src/core/cases';
 import { better, firstUnsolved, markOf, mergeProgress, parseProgress, PROGRESS_KEY, serialiseProgress, validSolve, withSolve } from '../src/core/progress';
-import { browserStore } from '../src/ui/progress-store';
+import { browserStore, localKey } from '../src/ui/progress-store';
 
 const IDS = new Set(CASES.map((c) => c.id));
 
@@ -167,6 +167,34 @@ describe('AC-22 the browser store', () => {
     const store = browserStore(fakeWindow('read-only'));
     store.record('05', { lines: 1, tries: 2 });
     expect(store.read()).toEqual({ '05': { lines: 1, tries: 2 } });
+  });
+
+  it('R5.1-8: with a storage that reads but refuses writes, "Clear progress on this device" still removes the stored key', () => {
+    const full = memoryStorage();
+    full.setItem(PROGRESS_KEY, '{"solves":{"01":{"lines":1,"tries":1}},"pending":{"user":"00000000-0000-4000-8000-00000000000a","solves":{"02":{"lines":1,"tries":1}}}}');
+    full.setItem = () => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    };
+    const key = localKey(fakeWindow(full));
+    // A write fails: from then on the page keeps the key in memory.
+    key.update((k) => ({ ...k, solves: { ...k.solves, '05': { lines: 1, tries: 1 } } }));
+    expect(key.read().solves).toHaveProperty('05');
+    key.clear();
+    expect(full.getItem(PROGRESS_KEY)).toBeNull();
+    expect(key.read()).toEqual({ solves: {}, pending: null, declined: {} });
+    // The nearest case: a storage that takes writes is cleared too, and stays usable.
+    const ok = memoryStorage();
+    const okKey = localKey(fakeWindow(ok));
+    okKey.update((k) => ({ ...k, solves: { '03': { lines: 1, tries: 1 } } }));
+    okKey.clear();
+    expect(ok.getItem(PROGRESS_KEY)).toBeNull();
+    okKey.update((k) => ({ ...k, solves: { '04': { lines: 1, tries: 1 } } }));
+    expect(ok.getItem(PROGRESS_KEY)).toBe('{"solves":{"04":{"lines":1,"tries":1}}}');
+    // Another form: a storage blocked for every use clears the page's memory without throwing.
+    const blockedKey = localKey(fakeWindow('blocked'));
+    blockedKey.update((k) => ({ ...k, solves: { '06': { lines: 1, tries: 1 } } }));
+    expect(() => blockedKey.clear()).not.toThrow();
+    expect(blockedKey.read().solves).toEqual({});
   });
 
   it('tells a listener when another tab changes the key, and not for other keys; stops when asked', () => {
