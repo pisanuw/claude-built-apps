@@ -1616,8 +1616,8 @@ takes a lit move (untwist, pull apart, slide) by tapping a tinted region or
 its button; Undo, Start again and a chart of the crossing count after every
 move are always there. The engine in `src/engine/` is a plane-only TypeScript
 port of the spec's reference Python, pinned move for move by fixtures the
-Python writes (9,252 moves on 50 positions), and the drawing in `src/draw/`
-ports its grid layout point for point (51 drawings) and draws rounded strands
+Python writes (9,252 moves on 51 positions), and the drawing in `src/draw/`
+ports its grid layout point for point (52 drawings) and draws rounded strands
 with gaps at every under-crossing, numbered regions and strands, and an
 outline of each move's place. Hint runs a port of the reference's best-first
 search (never above 12 crossings, or the count it starts from) in a Web Worker, so the page keeps answering;
