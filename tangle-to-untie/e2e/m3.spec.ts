@@ -356,3 +356,62 @@ for (const size of [
     expect(errors).toEqual([]);
   });
 }
+
+test.describe('Manager\'s m3 notes 1 and 4 at 375 x 667, by touch', () => {
+  test.use({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true });
+
+  /** The top of an element and the bottom of another are inside the screen. */
+  async function shown(page: Page, top: string, bottom: string) {
+    return page.evaluate(
+      ([t, b]) => {
+        const a = (document.querySelector(t) as HTMLElement).getBoundingClientRect();
+        const z = (document.querySelector(b) as HTMLElement).getBoundingClientRect();
+        return { top: a.top, bottom: z.bottom, h: window.innerHeight, focus: (document.activeElement as HTMLElement).className };
+      },
+      [top, bottom],
+    );
+  }
+
+  test('note 1: "Warm up (1 minute)" tapped below the fold opens with the note, the count and the board in view', async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto('/');
+    const link = page.getByRole('link', { name: 'Warm up (1 minute)' });
+    await link.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(100); // it was below the fold
+    await link.tap();
+    await expect(page.locator('.count')).toHaveText('6');
+    const r = await shown(page, '.warm-note', '.board');
+    expect(r.top).toBeGreaterThanOrEqual(0);
+    expect(r.bottom).toBeLessThanOrEqual(r.h);
+    expect(r.focus).toContain('move'); // the first lit move, not body
+    // and "Show the solution" opens with the board in view
+    await page.goto('/');
+    const watch = page.getByRole('button', { name: 'Watch a solution' });
+    await watch.scrollIntoViewIfNeeded();
+    await watch.tap();
+    await page.getByRole('button', { name: 'Show the solution' }).tap();
+    await expect(page.locator('.replay-step')).toHaveText('Step 0 of 18');
+    const w = await shown(page, '.board-col', '.board-col');
+    expect(w.top).toBeGreaterThanOrEqual(0);
+    expect(w.bottom).toBeLessThanOrEqual(w.h);
+    expect(errors).toEqual([]);
+  });
+
+  for (const name of ['Push a strand', 'Add a twist']) {
+    test(`note 4: "${name}" pressed below the board brings the board back into view`, async ({ page }) => {
+      const errors = watchErrors(page);
+      await page.goto('/');
+      const button = page.getByRole('button', { name });
+      // as a player reading on down: the button near the top of the screen
+      await button.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 120));
+      const before = await shown(page, '.board', '.board');
+      expect(before.top).toBeLessThan(0); // the board's top was above the screen
+      await button.tap();
+      await expect(page.locator(name === 'Push a strand' ? '.push-pick' : '.strand-pick')).toHaveCount(22);
+      const after = await shown(page, '.board-col', '.board-col');
+      expect(after.top).toBeGreaterThanOrEqual(0);
+      expect(after.bottom).toBeLessThanOrEqual(after.h);
+      expect(errors).toEqual([]);
+    });
+  }
+});

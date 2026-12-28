@@ -179,6 +179,7 @@ describe('AC-29 Push a strand', () => {
     btn(`.push-pick[data-dart="${b}"]`).click();
     expect($('.sheet').hidden).toBe(false);
     expect($('#picker-title').textContent).toBe(`Push strand ${number(a)} across strand ${number(b)}`);
+    expect(status()).toBe(`Push strand ${number(a)} across strand ${number(b)}: pick over or under.`);
     expect($$('polyline.highlight').map((p) => Number(p.dataset.strand)).sort()).toEqual([a, b].sort());
     const choices = $$('.choice');
     expect(choices.map((c) => c.getAttribute('aria-label'))).toEqual([
@@ -212,6 +213,8 @@ describe('AC-29 Push a strand', () => {
     expect($$('.disc').map((d) => d.dataset.number)).toEqual(['1']);
     expect($$('path.outline[data-outline="region"]')).toHaveLength(1);
     (options.find((o) => o.textContent === 'The outside') as HTMLButtonElement).click();
+    // the status says what the sheet now asks, not "Pick the one to push through" (acceptance m3 note 4)
+    expect(status()).toBe(`Push strand ${number(a)} across strand ${number(b)}: pick over or under, and which way round.`);
     const names = $$('.choice').map((c) => c.getAttribute('aria-label'));
     expect(names).toHaveLength(4);
     expect(names.filter((n) => /clockwise round the outside$/.test(n as string))).toHaveLength(4);

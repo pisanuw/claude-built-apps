@@ -650,6 +650,19 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     if (Math.abs(dy) >= 1) window.scrollBy(0, dy);
   }
 
+  /**
+   * A puzzle opened from further down the page (the warm-up's link sits below the board on a phone): its note, count
+   * and board come into view, and the focus goes to its first lit move, or to the status line (m3 note 1).
+   */
+  function showTop() {
+    const first = listEl.querySelector<HTMLButtonElement>('button');
+    focus(first && !$('.moves').hidden ? first : statusEl);
+    if (typeof window === 'undefined' || typeof window.scrollBy !== 'function') return;
+    const note = $('.warm-note').getBoundingClientRect();
+    if (note.height && note.top < 0) window.scrollBy(0, note.top - 8);
+    keepInView();
+  }
+
   // ------------------------------------------------------------------------------------------- the pickers
 
   function showSheet(title: string, hint: string, buttons: string) {
@@ -704,6 +717,8 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     );
     drawBoard();
     drawSide();
+    // the status says what the sheet asks (acceptance m3 note 4); a hint says its own words after this
+    say(`Push strand ${a} across strand ${b}: pick ${region.outer ? 'over or under, and which way round' : 'over or under'}.`);
     afterOpen();
   }
 
@@ -762,6 +777,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     say(PICK_STRAND);
     const first = strandListEl.querySelector<HTMLButtonElement>('button');
     if (first) focus(first);
+    keepInView($('.strands')); // pressed below the board on a phone, the board comes back into view (m3 note 4)
   }
 
   function stopChoosing() {
@@ -785,6 +801,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     say(PICK_FIRST);
     const first = pushListEl.querySelector<HTMLButtonElement>('button');
     if (first) focus(first);
+    keepInView($('.push')); // as for Add a twist (m3 note 4)
   }
 
   function stopPushing() {
@@ -1072,6 +1089,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
       setMark(null);
       draw();
       say(game.moves ? `Your warm-up is back: ${facts(game.current)}.` : `${WARM_NOTE} ${crossings(size(WARM_UP))}: tap a lit region.`);
+      if (!first) showTop(); // opened from the link below the fold on a phone (m3 note 1)
       return;
     }
     const r = readReplay(hash);
@@ -1235,7 +1253,8 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
           watchAsk = false;
           win.history.pushState(null, '', `#r=1:${WAY}`);
           openFromHash();
-          return focus($<HTMLButtonElement>('[data-action="next"]'));
+          focus($<HTMLButtonElement>('[data-action="next"]'));
+          return keepInView($('.replay')); // the board, then the replay's controls when they fit (m3 note 1)
         case 'back':
           stopTimer();
           return show(step - 1);
