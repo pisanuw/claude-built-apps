@@ -418,7 +418,7 @@ describe('R5.2-1: a guest bet that "Yes" put in today\'s past results is the acc
   });
 });
 
-describe('R5.2-2: after one failed write, the store follows that key again at another tab\'s write or removal', () => {
+describe('R5.2-2: after one failed write, the store reads another tab\'s later write or removal of that key', () => {
   function setup() {
     const shared = new Map<string, string>();
     let full = false;
@@ -430,48 +430,59 @@ describe('R5.2-2: after one failed write, the store follows that key again at an
       },
       removeItem: (k: string) => void shared.delete(k),
     } as unknown as Storage;
-    const target = new EventTarget();
-    const store = browserStore(() => storage, target as unknown as Window);
-    const event = (key: string | null) => target.dispatchEvent(new StorageEvent('storage', { key }));
-    return { shared, store, event, setFull: (v: boolean) => (full = v) };
+    return { shared, store: browserStore(() => storage), setFull: (v: boolean) => (full = v) };
   }
 
-  it('Q5: a write that failed, then another tab writes and then removes the key: both are read', () => {
+  it('Q5, with no storage event: a write that failed, then another tab writes and then removes the key: both are read', () => {
     const t = setup();
     t.store.set('wis.day.guest', 'A-1');
     t.setFull(true);
     t.store.set('wis.day.guest', 'A-2');
     t.setFull(false);
     t.shared.set('wis.day.guest', 'B-3');
-    t.event('wis.day.guest');
     expect(t.store.get('wis.day.guest')).toBe('B-3');
     t.shared.delete('wis.day.guest');
-    t.event('wis.day.guest');
     expect(t.store.get('wis.day.guest')).toBeNull();
   });
 
-  it('nearest cases: full, with no other tab, the page reads its own newer copy; an event for another key changes nothing; "storage cleared" follows every key', () => {
+  it('the same with the removal first, and with the key never written before the failure', () => {
     const t = setup();
-    t.store.set('a', '1');
-    t.store.set('b', '1');
+    t.store.set('k', '1');
     t.setFull(true);
-    t.store.set('a', '2');
-    t.store.set('b', '2');
-    expect(t.store.get('a')).toBe('2');
-    t.event('other');
-    expect(t.store.get('a')).toBe('2');
-    t.event(null);
-    expect(t.store.get('a')).toBe('1');
-    expect(t.store.get('b')).toBe('1');
+    t.store.set('k', '2');
+    t.shared.delete('k');
+    expect(t.store.get('k')).toBeNull();
+    t.store.set('n', 'mine');
+    expect(t.store.get('n')).toBe('mine');
+    t.shared.set('n', 'theirs');
+    expect(t.store.get('n')).toBe('theirs');
   });
 
-  it('the default store hears the window\'s storage events', () => {
-    const s = browserStore();
-    s.set('wis.r2', 'x');
-    expect(s.get('wis.r2')).toBe('x');
-    window.dispatchEvent(new StorageEvent('storage', { key: 'wis.r2' }));
-    expect(s.get('wis.r2')).toBe('x');
-    localStorage.removeItem('wis.r2');
-    expect(browserStore(() => localStorage, null).get('wis.r2')).toBeNull();
+  it('nearest cases: full with no other tab, the page reads its own newer copy, also after a second failed write over another tab\'s value', () => {
+    const t = setup();
+    t.store.set('a', '1');
+    t.setFull(true);
+    t.store.set('a', '2');
+    expect(t.store.get('a')).toBe('2');
+    expect(t.store.get('a')).toBe('2');
+    // Another tab writes; this tab then writes again and fails: its write is the newer one.
+    t.shared.set('a', 'other');
+    t.store.set('a', '3');
+    expect(t.store.get('a')).toBe('3');
+    // Room again: a write goes through and is read from localStorage.
+    t.setFull(false);
+    t.store.set('a', '4');
+    t.shared.set('a', 'later');
+    expect(t.store.get('a')).toBe('later');
+  });
+
+  it('blocked storage: the page\'s copy, always', () => {
+    const s = browserStore(() => {
+      throw new Error('blocked');
+    });
+    s.set('k', 'v');
+    expect(s.get('k')).toBe('v');
+    s.remove!('k');
+    expect(s.get('k')).toBeNull();
   });
 });

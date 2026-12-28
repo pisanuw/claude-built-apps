@@ -19,42 +19,44 @@ export const drop = (store: KV, key: string): void => (store.remove ? store.remo
  * `localStorage` behind try/catch, falling back to a map for the open page when it is blocked or full. A key whose
  * last write reached `localStorage` is read from there, also when it is gone: another tab of this browser may have
  * removed it ("Delete my history", R5.1-1), and this page's own copy must not stand in for it. A key whose last write
- * failed (full) is read from the page's copy until this tab writes it again or another tab writes or removes it:
- * that tab's value is then the newest (R5.2-2). `events` is where the storage events come (the window by default);
- * the store hears them before the page, which listens later.
+ * failed (full) is read from the page's copy only while `localStorage` still holds what it held at that failure: any
+ * other value, or none, is another tab's write or removal, which is newer (R5.2-2). No storage event is needed, so a
+ * page back from the back-forward cache, which heard none, reads it too.
  */
-export function browserStore(get: () => Storage = () => window.localStorage, events: Pick<Window, 'addEventListener'> | null = typeof window === 'undefined' ? null : window): KV {
+export function browserStore(get: () => Storage = () => window.localStorage): KV {
   const memory = new Map<string, string>();
-  /** Keys whose last write did not reach `localStorage` (full): the page's copy is the one to read. */
-  const onlyHere = new Set<string>();
-  events?.addEventListener('storage', (e) => {
-    const key = (e as StorageEvent).key;
-    if (key === null) onlyHere.clear();
-    else onlyHere.delete(key);
-  });
+  /** Keys whose last write did not reach `localStorage`, with what `localStorage` held then (undefined: blocked). */
+  const failedOver = new Map<string, string | null | undefined>();
+  const stored = (key: string): string | null | undefined => {
+    try {
+      return get().getItem(key);
+    } catch {
+      return undefined; // blocked
+    }
+  };
   return {
     get(key) {
-      if (!onlyHere.has(key))
-        try {
-          return get().getItem(key);
-        } catch {
-          /* blocked: the memory copy below */
-        }
-      return memory.get(key) ?? null;
+      const now = stored(key);
+      if (failedOver.has(key)) {
+        if (now === undefined || now === failedOver.get(key)) return memory.get(key) ?? null;
+        failedOver.delete(key);
+      }
+      return now === undefined ? (memory.get(key) ?? null) : now;
     },
     set(key, value) {
       memory.set(key, value);
       try {
         get().setItem(key, value);
-        onlyHere.delete(key);
+        failedOver.delete(key);
       } catch {
-        /* blocked or full: the memory copy holds it */
-        onlyHere.add(key);
+        /* blocked or full: the memory copy holds it, until another tab writes or removes the key */
+        // What localStorage holds now is older than this write, whoever wrote it.
+        failedOver.set(key, stored(key));
       }
     },
     remove(key) {
       memory.delete(key);
-      onlyHere.delete(key);
+      failedOver.delete(key);
       try {
         get().removeItem(key);
       } catch {
