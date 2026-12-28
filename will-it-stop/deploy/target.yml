@@ -31,6 +31,11 @@
 # data" and "Delete my history", the privacy note and #/admin (admin_users, admin_stats, admin_tallies). A signed-in
 # page reaches only the person's own rows and the functions 0001_init.sql already grants. No migration and no new
 # setting; nothing else here changes. Before release: sign-in-link and delete-account redeployed (SPEC section 6).
+#
+# Milestone 6 (2026-12-28), deployed by this change: polish and finish. The findings carried from milestones 4 and 5,
+# the states of every screen with the network failing, one polite live region for the end of a run, a two-row menu
+# on a phone, the make card kept in view, and the README for players and teachers. No migration, no new request and
+# no new setting; nothing else here changes.
 
 provider: netlify
 projectName: will-it-stop
