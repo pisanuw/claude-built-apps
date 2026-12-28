@@ -11,12 +11,15 @@ import type { User } from '@supabase/supabase-js';
 import { mountSignIn, onAuth, type SignInOptions } from '../lib/auth';
 import { NotAdmin, PersonChanged, renewalFailed, solvesApi, type AdminPerson, type SolvesApi } from '../lib/solves';
 import { getSupabase, supabaseEnv, type AppClient } from '../lib/supabase';
+import { BACK_ONLINE } from './words';
 
 export const ADMIN_ONLY = 'This page is for HintWise admins.';
 export const SIGN_IN_FIRST = 'Sign in with the buttons above to see who signed in.';
 export const ADMIN_LOADING = 'Loading the people who signed in…';
 export const ADMIN_EMPTY = 'Nobody has signed in to Tangle to Untie yet.';
-export const ADMIN_FAILED = 'Could not load the list. Check your connection and try again.';
+export const ADMIN_FAILED = `Could not load the list. Check your connection and try again. ${BACK_ONLINE}`;
+/** R4.2-2: "Try again" after a failed renewal, while the library tries once more (up to about half a minute). */
+export const ADMIN_CHECKING = 'Checking your sign-in… This can take up to half a minute.';
 export const NOT_SET_UP = 'Sign-in is not set up in this build of the app.';
 
 export interface AdminOptions {
@@ -44,7 +47,7 @@ const SKELETON = `
   </header>
   <main class="admin">
     <h2>People who signed in</h2>
-    <p class="admin-status" role="status"></p>
+    <p class="admin-status" role="status" tabindex="-1"></p>
     <button type="button" class="btn" data-admin="retry" hidden>Try again</button>
     <div class="admin-people"></div>
   </main>
@@ -111,15 +114,21 @@ export function mountAdmin(root: HTMLElement, opts: AdminOptions = {}): AdminPag
 
   function load(): void {
     const mine = ++seq;
+    // the pressed "Try again" hides while the load runs: the focus waits on the status line, then comes back to it
+    const hadFocus = document.activeElement === retry;
     retry.hidden = true;
+    if (hadFocus) status.focus({ preventScroll: true });
     if (!person) {
       list.replaceChildren();
-      status.textContent = '';
+      // R4.2-2: after a failure the library tries to renew again, for up to about 30 s: say so rather than go blank;
+      // an ordinary signed-out load stays blank for the instant before the answer, so "Sign in" does not flash it
+      status.textContent = status.textContent === ADMIN_FAILED ? ADMIN_CHECKING : '';
       // M4-D1: "nobody" can also be a session the library could not renew offline; that is a failure, with Try again
       pending = renewalFailed(client).then((stuck) => {
         if (mine !== seq || person) return;
         status.textContent = stuck ? ADMIN_FAILED : SIGN_IN_FIRST;
         retry.hidden = !stuck;
+        if (stuck && document.activeElement === status) retry.focus({ preventScroll: true });
       });
       return;
     }
@@ -136,6 +145,7 @@ export function mountAdmin(root: HTMLElement, opts: AdminOptions = {}): AdminPag
         else {
           status.textContent = ADMIN_FAILED;
           retry.hidden = false;
+          if (document.activeElement === status) retry.focus({ preventScroll: true });
         }
       },
     );

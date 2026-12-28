@@ -23,22 +23,23 @@ import { mountSignIn, onAuth, type SignInOptions } from '../lib/auth';
 import { exportJson, MAX_SAVED_MOVES, PersonChanged, solvesApi, type Solve, type SolvesApi } from '../lib/solves';
 import { getSupabase, type AppClient } from '../lib/supabase';
 import type { App, Finished } from './app';
+import { BACK_ONLINE } from './words';
 
 export const SIGN_IN_TO_KEEP = 'Sign in to keep your solves.';
 export const SAVE = 'Save to my solves';
 export const SAVING = 'Saving to your solves…';
 export const SAVED = 'Saved to your solves.';
-export const SAVE_FAILED = 'Could not save this solve. Your game is still here: check your connection and try again.';
+export const SAVE_FAILED = `Could not save this solve. Your game is still here: check your connection and try again. ${BACK_ONLINE}`;
 export const TOO_LONG_TO_SAVE = `Lines over ${MAX_SAVED_MOVES} moves are not saved.`;
 export const MY_SOLVES = 'My solves';
 export const LOADING = 'Loading your solves…';
 export const NO_SOLVES = 'No solves yet. Finish the puzzle and it appears here.';
-export const LOAD_FAILED = 'Could not load your solves. Check your connection and try again.';
+export const LOAD_FAILED = `Could not load your solves. Check your connection and try again. ${BACK_ONLINE}`;
 export const DELETE_ASK = 'Delete all your saved solves? This cannot be undone.';
 export const DELETED = 'Your saved solves are deleted.';
-export const DELETE_FAILED = 'Could not delete your solves. Nothing was deleted that you can see here: check your connection and try again.';
+export const DELETE_FAILED = `Could not delete your solves. Nothing was deleted that you can see here: check your connection and try again. ${BACK_ONLINE}`;
 export const EXPORTING = 'Getting your data…';
-export const EXPORT_FAILED = 'Could not get your data for the export. Check your connection and try again.';
+export const EXPORT_FAILED = `Could not get your data for the export. Check your connection and try again. ${BACK_ONLINE}`;
 export const EXPORT_FILE = 'tangle-to-untie-my-data.json';
 export const NO_WARM_LINK = 'no replay link: a replay link replays the real puzzle';
 

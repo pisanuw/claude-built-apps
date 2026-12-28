@@ -8,7 +8,7 @@ import { createClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLIENT_OPTIONS, type AppClient } from '../src/lib/supabase';
 import { solvesApi } from '../src/lib/solves';
-import { ADMIN_EMPTY, ADMIN_FAILED, ADMIN_LOADING, ADMIN_ONLY, mountAdmin, NOT_SET_UP, SIGN_IN_FIRST, type AdminPage } from '../src/ui/admin';
+import { ADMIN_CHECKING, ADMIN_EMPTY, ADMIN_FAILED, ADMIN_LOADING, ADMIN_ONLY, mountAdmin, NOT_SET_UP, SIGN_IN_FIRST, type AdminPage } from '../src/ui/admin';
 import { ADA, ANN, ANON_KEY, BOB, Hub, sessionFor, STORAGE_KEY, URL_, type Person } from './hub';
 
 let hub: Hub;
@@ -154,6 +154,61 @@ describe('AC-42 the admin page', () => {
     vi.useRealTimers();
     await vi.waitFor(() => expect(rows().length).toBeGreaterThan(0));
     expect(retry.hidden).toBe(true);
+  });
+
+  /** M4-D1's state: the page loaded offline with Ada's session past its hour, so it shows the failure and Try again. */
+  async function stuckOffline(): Promise<HTMLButtonElement> {
+    const s = sessionFor(ADA);
+    store.set(STORAGE_KEY, JSON.stringify({ ...s, expires_at: Math.floor(Date.now() / 1000) - 60 }));
+    offline = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const opening = open(null);
+    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(31_000);
+    await opening;
+    await page.settled();
+    expect(status()).toBe(ADMIN_FAILED);
+    return root.querySelector('[data-admin="retry"]') as HTMLButtonElement;
+  }
+
+  it('R4.2-2: "Try again" in M4-D1\'s state says it is checking while the library retries, then the failure with Try again focused', async () => {
+    const retry = await stuckOffline();
+    await vi.advanceTimersByTimeAsync(61_000); // past the library's cool-down, so the press makes it try again
+    retry.focus();
+    retry.click();
+    const statusEl = root.querySelector('.admin-status') as HTMLElement;
+    for (const wait of [0, 1_000, 4_000, 5_000]) {
+      await vi.advanceTimersByTimeAsync(wait);
+      expect(status()).toBe(ADMIN_CHECKING); // never blank while the library retries
+      expect(retry.hidden).toBe(true);
+      expect(document.activeElement).toBe(statusEl); // the focus waits on the line that speaks, not on the page
+    }
+    for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(31_000);
+    await page.settled();
+    expect(status()).toBe(ADMIN_FAILED);
+    expect(retry.hidden).toBe(false);
+    expect(document.activeElement).toBe(retry);
+  });
+
+  it('R4.2-2, another form: "Try again" once the connection is back says it is checking, then lists the people', async () => {
+    const retry = await stuckOffline();
+    offline = false;
+    await vi.advanceTimersByTimeAsync(61_000);
+    retry.click();
+    expect(status()).toBe(ADMIN_CHECKING);
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    expect(status()).not.toBe(ADMIN_CHECKING);
+  });
+
+  it('R4.2-2, the nearest case: an ordinary signed-out load never says it is checking', async () => {
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => seen.push(status() ?? ''));
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    await open(null);
+    watch.disconnect();
+    expect(status()).toBe(SIGN_IN_FIRST);
+    expect(seen).not.toContain(ADMIN_CHECKING);
   });
 
   it('M4-D1, the nearest case: signed out with no session stored, the page still asks to sign in', async () => {
