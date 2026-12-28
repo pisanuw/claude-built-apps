@@ -31,17 +31,25 @@ For teachers: every obvious move is blocked at the start; the way down needs a s
 
 Your light or dark choice, and your current game (its moves and the hints taken; the warm-up keeps its own), are kept in this browser until you press "Start again", play on from a replay ("Play from here" replaces it), or clear the site's data. A finished warm-up is removed when you go on to the real one, and a line of more than 5,000 moves is not kept. Visits and a few events (a first twist, a hint, a solve, a replay opened) are counted without cookies, with counts only: never your moves or anything about you.
 
-Signing in is optional (Google, or a code by email) and only keeps your solves. Signed in, the move that finishes the puzzle saves the solve (the puzzle, moves, peak, hints, the date and the line of moves; lines over 600 moves are not saved); a finished line you bring back by reloading is saved only when you press "Save to my solves". Only your newest 100 solves are kept. The app also keeps when you first and last used it. Under "My solves" (open your account's menu) you can see them, **export** them with your first and last visit as a JSON file, and **delete all of them**. **"Delete my account"** in the same menu deletes your HintWise account and what every HintWise app keeps for you. HintWise admins see your email, your name, your first and last visit, the number of your solves and your fewest moves, never the solves themselves. Supabase keeps sign-in and data (US East); Netlify serves the pages; Cloudflare runs the domain and the email sign-in check; Resend sends the sign-in code; Google only if you choose Google sign-in. The full table is on the "How it works" page.
+Signing in is optional (Google, or a code by email) and only keeps your solves. Signed in, the move that finishes the puzzle saves the solve (the puzzle, moves, peak, hints, the date and the line of moves; lines over 600 moves are not saved); a finished line you bring back by reloading is saved only when you press "Save to my solves". Only your newest 100 solves are kept. The app also keeps when you first and last used it. Under "My solves" (open your account's menu) you can see them, **export** them with your first and last visit as a JSON file, and **delete all of them**. **"Delete my account"** in the same menu deletes what this app keeps for you and your data in the other HintWise apps it reaches, and your sign-in unless another app still uses it (see "Deleting your account" below). HintWise admins see your email, your name, your first and last visit, the number of your solves and your fewest moves, never the solves themselves. Supabase keeps sign-in and data (US East); Netlify serves the pages; Cloudflare runs the domain and the email sign-in check; Resend sends the sign-in code; Google only if you choose Google sign-in. The full table is on the "How it works" page.
 
 Signing in also keeps a few things in this browser. While you are signed in, it keeps your sign-in, until you press "Sign out" or the sign-in ends. That is your email address, your account's id, the keys that keep you signed in, how you signed in, the account's dates (such as when it was made and last signed in), your name and picture address where the account has them and, if you have used Google sign-in, Google's own id for you. Asking for a code by email keeps a random id for this browser, which the sign-in service uses against abuse. The id is sent with each request for a code and each code you type. It stays after "Sign out" and after "Delete my account", until you clear the site's data. The time of your last code request is kept until your next sign-in. Signing in with Google keeps a one-time value that checks Google's answer, until you sign out or clear the site's data. HintWise's sign-in service logs each request for a code for 30 days. The log holds your email address, your network address and the browser id only as keyed hashes, never as plain text. The code itself is kept only as a keyed hash, until it is used or soon after its 10 minutes are up.
 
 ## Deleting your account
 
-Signed in, open your account's menu (the button with your name or email at the top right), then
-**"Delete my account"**. Type DELETE and press the button: it deletes your HintWise sign-in and what HintWise apps keep for you, your
-solves and visits here included, and cannot be undone. If you signed in more than 15 minutes ago, it asks you to sign in
-again first. To delete only your solves, use **"Delete all my solves"** under "My solves". What this browser keeps goes
-when you clear the site's data.
+Signed in, open your account's menu, then **"Delete my account"**. The menu is the button with your initial in a round
+badge: on a computer it is at the right of the top bar, beside your email address; on a phone it is the round button
+with your initial in the header's second row. Type DELETE and press the button. If you signed in more than 15 minutes
+ago, it asks you to sign in again first. It cannot be undone, and it deletes:
+
+- what this app keeps for you on the server: your saved solves and your first and last visit;
+- what the other HintWise apps keep for you, except in UpvoteMe, PasteMD, YPai, Chess TD and MeetMe, which it does not
+  reach (delete what you made there first; the control names them before you confirm and again after);
+- your HintWise sign-in itself, unless another app on the same sign-in service still uses it. Then the sign-in is kept,
+  the control says so, and you can email support@hintwise.org from that address to have it removed.
+
+To delete only your solves, use **"Delete all my solves"** under "My solves". What this browser keeps goes when you
+clear the site's data.
 
 ## One honest limitation
 

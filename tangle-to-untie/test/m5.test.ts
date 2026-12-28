@@ -42,4 +42,19 @@ describe('AC-48 the README, for a player or a teacher', () => {
     for (const words of ['"Delete my account"', 'Type DELETE', '15 minutes', '"Delete all my solves"', "clear the site's data"]) expect(del).toContain(words);
     expect(section('One honest limitation').trim().split('\n').length).toBeGreaterThan(1);
   });
+
+  it("L-2 (R5.1-5): promises no more than the control does: the apps it does not reach, the sign-in another app keeps, and where the menu is on a phone", () => {
+    // the apps the control itself names (src/lib/account.ts, the template's words), each named in the README
+    const control = fs.readFileSync('src/lib/account.ts', 'utf8');
+    const apps = control.match(/It does not reach ([^:]+):/)?.[1].replace(' or ', ', ').split(', ') ?? [];
+    expect(apps).toEqual(['UpvoteMe', 'PasteMD', 'YPai', 'Chess TD', 'MeetMe']);
+    const del = section('Deleting your account').replace(/\s+/g, ' ');
+    for (const app of apps) expect(del).toContain(app);
+    expect(del).toContain('unless another app on the same sign-in service still uses it');
+    expect(del).toContain("header's second row");
+    const flat = readme.replace(/\s+/g, ' ');
+    expect(flat).not.toMatch(/every HintWise app keeps/);
+    expect(flat).not.toMatch(/what HintWise apps keep for you,/);
+    expect(flat).not.toContain('top right');
+  });
 });
