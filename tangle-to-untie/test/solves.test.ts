@@ -3,7 +3,7 @@
  * level security, the grants, the cap and the unique key decide, as on the live service (knowledge, 2026-12-24).
  */
 import { createClient } from '@supabase/supabase-js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLIENT_OPTIONS, type AppClient } from '../src/lib/supabase';
 import { DataError, exportJson, KEPT, NotAdmin, PersonChanged, solvesApi, type SolveInput, type SolvesApi } from '../src/lib/solves';
 import { ADA, ANN, ANON_KEY, BOB, Hub, sessionFor, URL_, type Person } from './hub';
@@ -72,6 +72,47 @@ describe('the data layer (section 5.6)', () => {
     await expect(api.save(BOB.id, solve())).rejects.toBeInstanceOf(PersonChanged);
     expect(hub.rest.log.length).toBe(before);
     expect(await hub.rest.rows('solves')).toEqual([]);
+  });
+
+  it('R4.1-2: when the session cannot be renewed (offline, the token past its hour) a call fails with DataError, not PersonChanged, and sends nothing', async () => {
+    const store = memory();
+    let offline = false;
+    const tried: string[] = [];
+    const base = hub.fetch();
+    client = createClient(URL_, ANON_KEY, {
+      ...CLIENT_OPTIONS,
+      global: {
+        fetch: async (input, init) => {
+          if (!offline) return base(input, init);
+          tried.push(new URL(String(input)).pathname);
+          throw new TypeError('Failed to fetch');
+        },
+      },
+      auth: { ...CLIENT_OPTIONS.auth, storage: store, autoRefreshToken: false, detectSessionInUrl: false },
+    }) as unknown as AppClient;
+    api = solvesApi(client);
+    await signInAs(ANN);
+    const key = 'sb-auth-auth-token';
+    const s = JSON.parse(store.getItem(key) as string) as { expires_at: number };
+    store.setItem(key, JSON.stringify({ ...s, expires_at: Math.floor(Date.now() / 1000) - 60 }));
+    offline = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const saved = api.save(ANN.id, solve()).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(31_000); // the library's backoff
+      const e = await saved;
+      expect(e).toBeInstanceOf(DataError);
+      expect(e).not.toBeInstanceOf(PersonChanged);
+      // within the library's cool-down every other call fails at once, the same way
+      for (const call of [() => api.list(ANN.id), () => api.deleteAll(ANN.id), () => api.visit(ANN.id), () => api.adminPeople(ANN.id)]) {
+        await expect(call()).rejects.toBeInstanceOf(DataError);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(store.getItem(key)).not.toBeNull(); // the library kept the session
+    expect(tried.length).toBeGreaterThan(0); // the library's attempts to renew
+    expect(tried.filter((p) => p.startsWith('/rest/'))).toEqual([]); // no call was even tried
   });
 
   it('B sees and deletes none of A\'s solves; delete all removes only one\'s own and says how many', async () => {

@@ -7,7 +7,8 @@
  * code box following the theme, record_visit() on load and on each sign-in, 44 px icons and AC-11 at 375 x 667.
  * AC-40: the finishing move saves once; Google's return (a reload) and the emailed link (a new page in the same
  * context) never save on their own, and offer "Save to my solves"; My solves; a sign-out closes it. The change of
- * person. AC-41: the export file and Delete all my solves. AC-42: admin.html at 375 px. AC-43: the events.
+ * person. AC-41: the export file and Delete all my solves. AC-42: admin.html at 375 px. AC-43: the events. R4.1-5: the
+ * sign-in chunk refused.
  */
 import { expect, test, type Page } from '@playwright/test';
 import { WAY } from '../src/engine/engine';
@@ -100,6 +101,29 @@ test.describe('AC-38 sign-in in the header', () => {
       expect(b && b.y >= 0 && b.y + b.height <= 667, sel).toBe(true);
     }
     await expect(page.locator('.count')).toHaveText('11');
+  });
+
+  test('R4.1-5: when the sign-in chunk cannot load, the header says so at 375 px, nothing scrolls sideways, and the puzzle plays', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await serve(page, hub);
+    let aborted = 0;
+    await page.route(/\/assets\/account-[^/]*\.js$/, (r) => {
+      aborted++;
+      return r.abort('internetdisconnected');
+    });
+    const unhandled: string[] = [];
+    page.on('pageerror', (e) => unhandled.push(e.message));
+    await page.goto('/');
+    await expect(page.locator('.signin-slot')).toHaveText('Sign-in could not load. Reload the page to try again.');
+    expect(aborted).toBeGreaterThan(0);
+    await expect(page.locator('.signin-slot > button')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await expect(page.locator('.count')).toHaveText('11');
+    await button(page, 'Add a twist').click();
+    await page.locator('.strand-pick').first().click();
+    await page.locator('.choice').first().click();
+    await expect(page.locator('.count')).toHaveText('12');
+    expect(unhandled).toEqual([]);
   });
 
   test('record_visit() on a page load while signed in, and on a sign-in by the emailed code; playing never asks for sign-in', async ({ page }) => {

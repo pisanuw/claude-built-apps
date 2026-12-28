@@ -218,11 +218,25 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
   const actionsEl = $('.solves-actions', panel);
   const confirmEl = $('.solves-confirm', panel);
   const deleteEl = $<HTMLButtonElement>('[data-solves="delete"]', panel);
+  const exportEl = $<HTMLButtonElement>('[data-solves="export"]', panel);
   /** The person whose list is open, or null. */
   let openFor: string | null = null;
   let solves: Solve[] = [];
   let seq = 0; // the newest request of the panel: older answers are dropped
   let retry: (() => void) | null = null;
+  /**
+   * The export or the delete under way (its sequence number), or 0. While one is, neither button does anything, so a
+   * second press cannot drop the first one's answer (R4.1-3, D-63). `aria-disabled` keeps the focus on the pressed
+   * button, which `disabled` would lose.
+   */
+  let busy = 0;
+  function setBusy(n: number): void {
+    busy = n;
+    for (const b of [exportEl, deleteEl]) {
+      if (n) b.setAttribute('aria-disabled', 'true');
+      else b.removeAttribute('aria-disabled');
+    }
+  }
 
   function status(text: string, again: (() => void) | null = null): void {
     statusEl.textContent = text;
@@ -290,6 +304,7 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
   /** Closes "My solves" and forgets its list (sign-out, a change of person, Close). */
   function closeSolves(): void {
     seq++;
+    setBusy(0);
     openFor = null;
     solves = [];
     panel.hidden = true;
@@ -301,8 +316,9 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
 
   async function doExport(): Promise<void> {
     const id = openFor;
-    if (!id) return;
+    if (!id || busy) return;
     const mine = ++seq;
+    setBusy(mine);
     status(EXPORTING);
     try {
       const [list, visit] = await track(Promise.all([api.list(id), api.visit(id)]));
@@ -314,13 +330,16 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
     } catch (e) {
       if (mine !== seq || e instanceof PersonChanged) return;
       status(EXPORT_FAILED, () => void doExport());
+    } finally {
+      if (busy === mine) setBusy(0);
     }
   }
 
   async function doDelete(): Promise<void> {
     const id = openFor;
-    if (!id) return;
+    if (!id || busy) return;
     const mine = ++seq;
+    setBusy(mine);
     confirmEl.hidden = true;
     status('Deleting your solves…');
     try {
@@ -335,6 +354,8 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
     } catch (e) {
       if (mine !== seq || e instanceof PersonChanged) return;
       status(DELETE_FAILED, () => void doDelete());
+    } finally {
+      if (busy === mine) setBusy(0);
     }
   }
 
@@ -355,6 +376,7 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
       case 'export':
         return void doExport();
       case 'delete':
+        if (busy) return;
         confirmEl.hidden = false;
         return void $<HTMLButtonElement>('[data-solves="delete-no"]', panel).focus();
       case 'delete-no':

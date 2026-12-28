@@ -8,7 +8,12 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { faces, size, WAY } from '../src/engine/engine';
 import { onBoard, regionOfMove, regionPathData } from '../src/draw/board';
-import { aboutContent, GRID_NOTE, PICTURE, PRIVACY_HEAD, PRIVACY_ROWS, SERVICES, SHOWN, withAbout } from '../src/ui/about';
+import { createClient } from '@supabase/supabase-js';
+import { aboutContent, GRID_NOTE, PICTURE, PRIVACY_HEAD, PRIVACY_ROWS, SERVICES, SHOWN, SIGN_IN_KEPT, withAbout } from '../src/ui/about';
+import { BROWSER_ID_KEY, CODE_ASKED_KEY } from '../src/lib/auth';
+import { CLIENT_OPTIONS } from '../src/lib/supabase';
+import { KEY, WARM_KEY } from '../src/ui/store';
+import { ANN, ANON_KEY, sessionFor, STORAGE_KEY, URL_, userJson } from './hub';
 import { readLine } from '../src/ui/game';
 
 function page(): HTMLElement {
@@ -146,3 +151,61 @@ describe('AC-50 the privacy note once sign-in exists', () => {
   });
 });
 
+
+describe('R4.1-1 every key this app keeps in the browser is named in the privacy note and the README', () => {
+  /** Each key, and the words of the note that name it. */
+  const SAID: Record<string, string> = {
+    [KEY]: 'Your current game and hint count',
+    [WARM_KEY]: "and the warm-up's too",
+    'hw-theme': 'Your light or dark choice',
+    [BROWSER_ID_KEY]: 'a random id for this browser, sent with each request for a code and each code you type, which stays until you clear the site\'s data',
+    [CODE_ASKED_KEY]: 'the time of your last request, until you sign in',
+    [STORAGE_KEY]: 'While you are signed in, your sign-in: your email address',
+    [`${STORAGE_KEY}-code-verifier`]: 'During a Google sign-in, a one-time value',
+  };
+  const note = () =>
+    [...page().querySelectorAll('.privacy, .privacy-intro, .privacy-table, .privacy-services, .privacy-signin')].map((e) => e.textContent).join(' ');
+
+  it("each storage key in src/ has its words in the note, and the sign-in sentence follows the services' sentence", () => {
+    const files = (dir: string): string[] =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(`${dir}/${d.name}`) : /\.(ts|js)$/.test(d.name) ? [`${dir}/${d.name}`] : []));
+    const keys = files('src').flatMap((f) =>
+      [...fs.readFileSync(f, 'utf8').matchAll(/(?:const|var)\s+([A-Z_]*KEY)\s*=\s*'([^']+)'/g)].filter((m) => !m[1].endsWith('SITE_KEY')).map((m) => m[2]),
+    );
+    expect(keys.sort()).toEqual(Object.keys(SAID).filter((k) => !k.startsWith('sb-')).sort());
+    const text = note();
+    for (const [k, words] of Object.entries(SAID)) expect(text, k).toContain(words);
+    expect(text).toContain('HintWise logs each request for a code for 30 days');
+    expect(text).not.toContain('Everything kept');
+    const root = page();
+    expect(root.querySelector('.privacy-services')?.nextElementSibling?.className).toBe('privacy-signin');
+    expect(root.querySelector('.privacy-signin')?.textContent).toBe(SIGN_IN_KEPT);
+  });
+
+  it("the sign-in library writes only those keys: the session, and a Google sign-in's one-time value", async () => {
+    const m = new Map<string, string>();
+    const written = new Set<string>();
+    const storage = {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => void (written.add(k), m.set(k, v)),
+      removeItem: (k: string) => void m.delete(k),
+    };
+    const fetch = (async () => new Response(JSON.stringify(userJson(ANN)), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof globalThis.fetch;
+    const client = createClient(URL_, ANON_KEY, { ...CLIENT_OPTIONS, global: { fetch }, auth: { ...CLIENT_OPTIONS.auth, storage, autoRefreshToken: false, detectSessionInUrl: false } });
+    await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: 'https://tangle-to-untie.hintwise.org/', skipBrowserRedirect: true } });
+    const s = sessionFor(ANN);
+    const { error } = await client.auth.setSession({ access_token: s.access_token, refresh_token: s.refresh_token });
+    expect(error).toBeNull();
+    expect(written.has(STORAGE_KEY)).toBe(true);
+    for (const k of written) {
+      const said = k === STORAGE_KEY ? STORAGE_KEY : /^sb-auth-auth-token-(flows?-[0-9a-f-]*)?code-verifier$/.test(k) ? `${STORAGE_KEY}-code-verifier` : k;
+      expect(SAID[said], k).toBeTruthy();
+    }
+  });
+
+  it('the README says the same about sign-in in this browser', () => {
+    const readme = fs.readFileSync('README.md', 'utf8');
+    expect(readme).toContain(SIGN_IN_KEPT);
+    expect(readme).not.toContain('Everything kept');
+  });
+});

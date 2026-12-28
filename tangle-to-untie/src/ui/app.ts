@@ -350,7 +350,11 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
   let board: Board = { size: BOARD_FALLBACK, unit: 1, at: [], toBoard: (p) => p };
   const winListeners: ((f: Finished) => void)[] = [];
   const drawListeners: (() => void)[] = [];
-  /** AC-43: the games whose first twist was counted (Start again counts it again). */
+  /**
+   * AC-43: the games whose first twist was counted in this page (Start again counts it again; Undo does not). A line
+   * that already holds a twist is never counted again either: a game brought back by a reload or by "Play from here"
+   * had its first twist before (R4.1-4, D-64).
+   */
   const twisted = new WeakSet<Game>();
 
   const shownAt = (): Position => (mode === 'replay' ? game.line[step] : game.current);
@@ -1016,13 +1020,14 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     if (mode !== 'play' || game.solved) return;
     stopLooking();
     const r0 = lit.find((x) => x.move.token === token);
+    const hadTwist = game.line.some((p) => p.move?.kind === 'R1+');
     const r = game.play(token);
     /* c8 ignore next */
     if (!r.ok) return say(r.error.message);
     const name = r0 ? `${DONE[r.move.kind]} ${r0.number}` : DONE[r.move.kind];
     const n = size(game.diagram);
     const verb = `${name}: ${facts(game.current)}.`;
-    if (r.move.kind === 'R1+' && !twisted.has(game)) {
+    if (r.move.kind === 'R1+' && !hadTwist && !twisted.has(game)) {
       twisted.add(game);
       count('first_twist');
     }

@@ -5,7 +5,7 @@
  * admins."; signed out, the sign-in buttons; empty, loading and error states; a change of person clears the list.
  */
 import { createClient } from '@supabase/supabase-js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLIENT_OPTIONS, type AppClient } from '../src/lib/supabase';
 import { solvesApi } from '../src/lib/solves';
 import { ADMIN_EMPTY, ADMIN_FAILED, ADMIN_LOADING, ADMIN_ONLY, mountAdmin, NOT_SET_UP, SIGN_IN_FIRST, type AdminPage } from '../src/ui/admin';
@@ -18,6 +18,8 @@ let page: AdminPage;
 let store: Map<string, string>;
 let hold = false;
 let held: (() => void)[] = [];
+/** No connection: every request fails as fetch does offline (R4.1-2). */
+let offline = false;
 
 const status = () => root.querySelector('.admin-status')?.textContent;
 const rows = () => [...root.querySelectorAll('.admin-table tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
@@ -30,6 +32,7 @@ async function open(who: Person | null, opts: Parameters<typeof mountAdmin>[1] =
     global: {
       fetch: async (input, init) => {
         if (hold && String(input).includes('admin_people')) await new Promise<void>((r) => held.push(r));
+        if (offline) throw new TypeError('Failed to fetch');
         return base(input, init);
       },
     },
@@ -52,8 +55,12 @@ beforeEach(async () => {
   store = new Map();
   hold = false;
   held = [];
+  offline = false;
   await hub.rest.makeAdmin(ADA.id);
 }, 60_000);
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('AC-42 the admin page', () => {
   it('signed out: the sign-in buttons, and nothing is asked of the database', async () => {
@@ -103,6 +110,26 @@ describe('AC-42 the admin page', () => {
     await page.settled();
     expect(status()).toBe(ADMIN_EMPTY);
     expect((root.querySelector('[data-admin="retry"]') as HTMLButtonElement).hidden).toBe(true);
+  });
+
+  it('R4.1-2: the connection lost with the token past its hour, the list says it failed and offers Try again', async () => {
+    hub.rest.down = /admin_people/;
+    await open(ADA);
+    expect(status()).toBe(ADMIN_FAILED);
+    hub.rest.down = null;
+    // an hour later, offline: the library cannot renew the session, keeps it and sends no event
+    const s = JSON.parse(store.get(STORAGE_KEY) as string) as { expires_at: number };
+    store.set(STORAGE_KEY, JSON.stringify({ ...s, expires_at: Math.floor(Date.now() / 1000) - 60 }));
+    offline = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const retry = root.querySelector('[data-admin="retry"]') as HTMLButtonElement;
+    retry.click();
+    expect(retry.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(31_000); // the library's backoff, on the test's clock
+    await page.settled();
+    expect(status()).toBe(ADMIN_FAILED);
+    expect(retry.hidden).toBe(false);
+    expect(root.querySelector('.admin-table')).toBeNull();
   });
 
   it('a change of person clears the list: the next person sees only what is theirs to see', async () => {

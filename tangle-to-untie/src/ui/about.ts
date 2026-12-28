@@ -78,9 +78,21 @@ export const PRIVACY_ROWS: readonly (readonly string[])[] = [
   ],
 ];
 export const PRIVACY_INTRO =
-  'Signing in is optional: it keeps your solves, which you can see under "My solves", export and delete. Saving a solve sends its puzzle, moves, peak, hints and the line; the game in progress stays in this browser. Everything kept, and where:';
+  'Signing in is optional: it keeps your solves, which you can see under "My solves", export and delete. Saving a solve sends its puzzle, moves, peak, hints and the line; the game in progress stays in this browser. What the app keeps, and where:';
 export const SERVICES =
   'Supabase keeps sign-in and data; Netlify serves the pages; Cloudflare runs the domain and, for email sign-in, the Turnstile check; Resend sends the sign-in code; Google is used only if you choose Google sign-in. HintWise, which runs the database, can read what is stored there.';
+
+/**
+ * R4.1-1: what sign-in itself keeps in this browser, and the platform's log of code requests, which section 5.6's table
+ * does not name (a spec issue, HANDOFF.md). Borne out by: the sign-in library's session under `sb-auth-auth-token`,
+ * removed by a sign-out (local) or when a renewal is refused; `BROWSER_ID_KEY`, made by the first request for a code
+ * and never removed, and `CODE_ASKED_KEY`, removed at sign-in (src/lib/auth.ts); the PKCE value of a Google sign-in,
+ * removed by the exchange on return or a sign-out (`flowType: 'pkce'`, src/lib/supabase.ts); the platform's
+ * `sign_in_requests` (HMAC keys, pruned after 30 days) and `sign_in_codes` (an HMAC of the code; the row goes when the
+ * code is used, or is pruned an hour after it runs out).
+ */
+export const SIGN_IN_KEPT =
+  'Sign-in itself also keeps a few things in this browser. While you are signed in, your sign-in: your email address, your account\'s id, the name and picture address Google gives if you use Google, and the keys that keep you signed in, until you sign out or the sign-in ends. Once you ask for a code by email, a random id for this browser, sent with each request for a code and each code you type, which stays until you clear the site\'s data (signing out and "Delete my account" do not remove it); and the time of your last request, until you sign in. During a Google sign-in, a one-time value that checks Google\'s answer, until Google sends you back, you sign out or you clear the site\'s data. HintWise logs each request for a code for 30 days, with the address, your network address and the browser id only as keyed hashes, never as they are, to limit how often codes are sent; the code itself is kept only as a keyed hash, until it is used or soon after its 10 minutes are up.';
 
 function privacyTable(): string {
   const head = PRIVACY_HEAD.map((h) => `<th scope="col">${esc(h)}</th>`).join('');
@@ -143,6 +155,7 @@ export function aboutContent(): string {
     `<p class="privacy-intro">${esc(PRIVACY_INTRO)}</p>`,
     privacyTable(),
     `<p class="privacy-services">${esc(SERVICES)}</p>`,
+    `<p class="privacy-signin">${esc(SIGN_IN_KEPT)}</p>`,
     '</main>',
   ].join('');
 }

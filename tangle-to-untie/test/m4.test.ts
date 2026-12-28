@@ -41,6 +41,8 @@ let authStore: Map<string, string>;
 /** Requests whose "METHOD path" matches are held until released. */
 let hold: RegExp | null = null;
 let held: (() => void)[] = [];
+/** No connection: every request fails as fetch does offline (R4.1-2). */
+let offline = false;
 let downloads: { name: string; text: string }[] = [];
 let events: [string, Record<string, number> | undefined][] = [];
 
@@ -62,6 +64,7 @@ function makeClient(): AppClient {
   const gated: typeof fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
     if (hold?.test(`${init?.method ?? 'GET'} ${url.pathname}`)) await new Promise<void>((r) => held.push(r));
+    if (offline) throw new TypeError('Failed to fetch');
     return base(input, init);
   };
   const storage = {
@@ -120,10 +123,12 @@ beforeEach(async () => {
   history.replaceState(null, '', '/');
   hold = null;
   held = [];
+  offline = false;
   downloads = [];
   events = [];
 }, 60_000);
 afterEach(() => {
+  vi.useRealTimers();
   acct?.unmount();
   for (const r of held) r();
 });
@@ -400,6 +405,101 @@ describe('the change of person (A signs out, B signs in)', () => {
   });
 });
 
+/**
+ * R4.1-2: an hour has gone by and the connection is lost. The stored session's access token is past its hour and every
+ * request fails; the library tries to renew the session for about 25 s (its backoff), then keeps it and sends no
+ * event, so the page still shows the person. The test's own clock lets those 25 s pass at once.
+ */
+function anHourLaterOffline() {
+  const s = JSON.parse(authStore.get(STORAGE_KEY) as string) as { expires_at: number };
+  authStore.set(STORAGE_KEY, JSON.stringify({ ...s, expires_at: Math.floor(Date.now() / 1000) - 60 }));
+  offline = true;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+}
+/** Runs the library's backoff out on the test's clock, then lets every answer reach the page. */
+async function waitOut() {
+  for (let i = 0; i < 3; i++) {
+    await vi.advanceTimersByTimeAsync(31_000);
+    await acct.settled();
+  }
+}
+const retryShown = () => !(root.querySelector('[data-solves="retry"]') as HTMLButtonElement).hidden;
+
+describe('R4.1-2 the connection lost with the token past its hour: a failure, not a change of person', () => {
+  it('a save says it failed and keeps the game; "Save to my solves" tries again, and saves once the connection is back', async () => {
+    await load(ANN, almost);
+    anHourLaterOffline();
+    (root.querySelector('.move[data-token="u0"]') as HTMLButtonElement).click();
+    await waitOut();
+    expect(acct.person()).toBe(ANN.id); // no event came: the page still shows Ann
+    expect(keep()).toContain(SAVE_FAILED);
+    expect(button(SAVE)).toBeTruthy();
+    expect($('.count').textContent).toBe('0');
+    expect(JSON.parse(localStorage.getItem(KEY) as string).replay).toBe(WAY);
+    button(SAVE)?.click();
+    await waitOut();
+    expect(keep()).toContain(SAVE_FAILED);
+    // the connection is back: after the library's cool-down the session is renewed and the press saves it for Ann
+    offline = false;
+    await vi.advanceTimersByTimeAsync(61_000);
+    button(SAVE)?.click();
+    await waitOut();
+    expect(keep()).toBe(SAVED);
+    expect(inserts().map((e) => e.who)).toEqual([ANN.id]);
+  });
+
+  it('My solves, Export my data and Delete all my solves say they failed and offer "Try again"', async () => {
+    await hub.rest.db.query(`insert into app_tangle_to_untie.solves (user_id, puzzle, replay, moves, peak, hints) values ($1, 'goeritz', 'a', 18, 12, 0)`, [ANN.id]);
+    await load(ANN);
+    await openMySolves();
+    expect(root.querySelectorAll('.solves-list li')).toHaveLength(1);
+    anHourLaterOffline();
+    button('Export my data')?.click();
+    await waitOut();
+    expect($('.solves-status').textContent).toBe(EXPORT_FAILED);
+    expect(retryShown()).toBe(true);
+    expect(downloads).toEqual([]);
+    button('Delete all my solves')?.click();
+    button('Yes, delete them')?.click();
+    await waitOut();
+    expect($('.solves-status').textContent).toBe(DELETE_FAILED);
+    expect(retryShown()).toBe(true);
+    button('Try again')?.click();
+    await waitOut();
+    expect($('.solves-status').textContent).toBe(DELETE_FAILED);
+    expect(retryShown()).toBe(true);
+    button('Close')?.click();
+    root.querySelector<HTMLButtonElement>('.hw-signin-person')?.click();
+    button('My solves')?.click();
+    await waitOut();
+    expect($('.solves-status').textContent).toBe(LOAD_FAILED);
+    expect(retryShown()).toBe(true);
+    expect(acct.person()).toBe(ANN.id);
+    vi.useRealTimers();
+    expect(await solvesRows()).toHaveLength(1);
+  });
+
+  it('the nearest case: the token still in its hour and the connection lost, the save says it failed', async () => {
+    await load(ANN, almost);
+    offline = true;
+    await finish();
+    expect(keep()).toContain(SAVE_FAILED);
+    expect(acct.person()).toBe(ANN.id);
+  });
+
+  it('another form: the service refuses to renew (the sign-in ended): the page shows signed out and nothing is sent', async () => {
+    await load(ANN, almost);
+    const s = JSON.parse(authStore.get(STORAGE_KEY) as string) as { expires_at: number };
+    authStore.set(STORAGE_KEY, JSON.stringify({ ...s, expires_at: Math.floor(Date.now() / 1000) - 60, refresh_token: 'r-gone' }));
+    await finish();
+    await vi.waitFor(() => expect(acct.person()).toBeNull());
+    await settle();
+    expect(keep()).toBe(SIGN_IN_TO_KEEP);
+    expect(authStore.has(STORAGE_KEY)).toBe(false);
+    expect(inserts()).toEqual([]);
+  });
+});
+
 describe('AC-41 export and delete', () => {
   it('Export my data downloads the solves and the first and last visit; a failure says so and offers Try again', async () => {
     await load(ANN, WAY);
@@ -451,6 +551,59 @@ describe('AC-41 export and delete', () => {
     expect(keep()).toBe(SAVE);
   });
 
+  it('R4.1-3: while the delete is under way Export my data does nothing; the delete then says so and clears the list', async () => {
+    await load(ANN, WAY);
+    button(SAVE)?.click();
+    await settle();
+    await openMySolves();
+    button('Delete all my solves')?.click();
+    hold = /^DELETE \/rest\/v1\/solves$/;
+    button('Yes, delete them')?.click();
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    expect(button('Export my data')?.getAttribute('aria-disabled')).toBe('true');
+    expect(button('Delete all my solves')?.getAttribute('aria-disabled')).toBe('true');
+    const gets = () => hub.rest.log.filter((e) => e.method === 'GET').length;
+    const before = gets();
+    button('Export my data')?.click();
+    button('Delete all my solves')?.click();
+    expect($('.solves-confirm').hidden).toBe(true);
+    hold = null;
+    for (const r of held.splice(0)) r();
+    await settle();
+    expect(gets()).toBe(before); // the export sent nothing
+    expect(downloads).toEqual([]);
+    expect($('.solves-status').textContent).toBe(DELETED);
+    expect(root.querySelectorAll('.solves-list li')).toHaveLength(0);
+    expect(keep()).toBe(SAVE);
+    expect(await solvesRows()).toEqual([]);
+    // the nearest case: once the delete has answered, the export runs, with no solve in it
+    expect(button('Export my data')?.hasAttribute('aria-disabled')).toBe(false);
+    button('Export my data')?.click();
+    await settle();
+    expect(downloads).toHaveLength(1);
+    expect(JSON.parse(downloads[0].text).solves).toEqual([]);
+  });
+
+  it('R4.1-3, the other way: while the export is under way Delete all my solves does nothing', async () => {
+    await load(ANN, WAY);
+    button(SAVE)?.click();
+    await settle();
+    await openMySolves();
+    hold = /^GET \/rest\/v1\/visits$/;
+    button('Export my data')?.click();
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    button('Delete all my solves')?.click();
+    expect($('.solves-confirm').hidden).toBe(true);
+    hold = null;
+    for (const r of held.splice(0)) r();
+    await settle();
+    expect(downloads).toHaveLength(1);
+    expect(JSON.parse(downloads[0].text).solves).toHaveLength(1);
+    expect(await solvesRows()).toHaveLength(1);
+    button('Delete all my solves')?.click();
+    expect($('.solves-confirm').hidden).toBe(false);
+  });
+
   it('Escape closes the question', async () => {
     await load(ANN, WAY);
     button(SAVE)?.click();
@@ -488,6 +641,43 @@ describe('AC-43 analytics', () => {
       expect(name).toMatch(/^[a-z][a-z0-9_]{0,39}$/);
       for (const v of Object.values(counts ?? {})) expect(typeof v).toBe('number');
     }
+  });
+
+  it('R4.1-4: a game brought back with a twist in it (a reload, or Play from here) does not count a first twist again', async () => {
+    const twist = () => {
+      button('Add a twist')?.click();
+      root.querySelector<HTMLButtonElement>('.strand-pick')?.click();
+      root.querySelector<HTMLButtonElement>('.choice')?.click();
+    };
+    const firsts = () => events.filter(([n]) => n === 'first_twist').length;
+    await load(null, 'tr.2'); // a kept game whose first move is a twist
+    twist();
+    expect($('.count').textContent).toBe('13');
+    expect(firsts()).toBe(0);
+    // Play from here, one move into a replay that starts with a twist
+    history.replaceState(null, '', `/#r=1:${WAY}`);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    button('Next')?.click();
+    button('Play from here')?.click();
+    expect($('.count').textContent).toBe('12');
+    twist();
+    expect($('.count').textContent).toBe('13');
+    expect(firsts()).toBe(0);
+    // the nearest cases: Start again counts the next first twist once, and Undo does not count it again
+    button('Start again')?.click();
+    button('Sure? Start again')?.click();
+    twist();
+    button('Undo')?.click();
+    twist();
+    expect(firsts()).toBe(1);
+  });
+
+  it('R4.1-4, the nearest case: a reload of a game with no twist in it counts its first twist', async () => {
+    await load(null, null);
+    button('Add a twist')?.click();
+    root.querySelector<HTMLButtonElement>('.strand-pick')?.click();
+    root.querySelector<HTMLButtonElement>('.choice')?.click();
+    expect(events.filter(([n]) => n === 'first_twist')).toEqual([['first_twist', undefined]]);
   });
 
   it('a hint sends the count of hints taken', async () => {

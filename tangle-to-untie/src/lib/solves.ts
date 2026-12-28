@@ -4,7 +4,8 @@
  *
  * Every call is made for one person, named by their user id, and carries that person's own token: the session is read
  * first, and when it is no longer that person's (another account signed in, in this tab or another) the call is not
- * sent and `PersonChanged` is thrown (D-51). So a save the page decided for A can never land in B's account, whatever
+ * sent and `PersonChanged` is thrown (D-51); when the session could not be renewed, nothing is sent either and the
+ * call fails with a `DataError` (D-62). So a save the page decided for A can never land in B's account, whatever
  * the client's session has become meanwhile. Reads and deletes also filter by the person's id, beside row level
  * security.
  *
@@ -98,10 +99,17 @@ type Headed<T> = { setHeader(name: string, value: string): T };
 const failed = (error: { message?: string; code?: string }): DataError => new DataError(error.message || 'The request failed.', error.code ?? '');
 
 export function solvesApi(client: DataClient): SolvesApi {
-  /** The person's own token, or PersonChanged when the client's session is someone else's (or nobody's). */
+  /**
+   * The person's own token. PersonChanged when the client's session is someone else's, or nobody's with no error (a
+   * sign-out or sign-in the page hears of next, by the library's event). A DataError when the library could not
+   * renew the session (`getSession()` answers no session with an error: the token is past its hour and the refresh
+   * failed, as offline): the library keeps the session and sends no event, so the page still shows the person, and the
+   * call has failed like any other (R4.1-2, D-62). Either way nothing is sent.
+   */
   async function tokenOf(person: string): Promise<string> {
-    const { data } = await client.auth.getSession();
+    const { data, error } = await client.auth.getSession();
     const session = data.session;
+    if (!session && error) throw new DataError(error.message || 'Could not renew the sign-in.', error.code ?? '');
     if (!session || session.user.id !== person) throw new PersonChanged();
     return session.access_token;
   }
