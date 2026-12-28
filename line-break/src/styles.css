@@ -156,9 +156,6 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
    page's width (a container query). */
 .page { --w: 30; container-type: inline-size; max-width: 52rem; margin: 1rem 0 0.75rem; padding: 0.5rem 0.75rem; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 1px 0 var(--line); overflow: hidden; }
 .editor { --margin: 4.5rem; font-family: var(--mono); font-size: clamp(10px, calc((100cqw - var(--margin) - 2px) / ((var(--w) + 1) * 0.6)), 21px); line-height: 1.4; }
-/* A touch that starts on the paragraph may scroll the page up and down and zoom it, but a sideways move is the page's:
-   so a marker drag that Chromium's touch adjustment started over a word is not cancelled as a pan (M1b re-check 2). */
-.editor:not(.static) { touch-action: pan-y pinch-zoom; }
 .editor:focus-visible { outline: 3px solid var(--focus); outline-offset: 6px; border-radius: 4px; }
 .row { position: relative; display: grid; grid-template-columns: calc((var(--w) + 1) * 1ch) var(--margin); align-items: center; min-height: 44px; cursor: pointer; }
 .txt { position: relative; white-space: nowrap; padding: 0.35rem 0; }

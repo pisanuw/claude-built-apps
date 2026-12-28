@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readiness } from '../src/core/editor';
 import { LEVELS, solutionOf } from '../src/levels';
-import { all, clickWord, control, FakeStorage, go, key, live, mount, pointer, rowsOfPage, stubLayout, word, type Page } from './helpers/page';
+import { all, clickWord, control, FakeStorage, go, key, live, mount, pointer, rowsOfPage, stubLayout, touchStart, word, type Page } from './helpers/page';
 import { seeded } from './helpers/random';
 
 const L1 = LEVELS[0]; // "Mrs. Dalloway said she would buy the flowers herself. ..." at 30
@@ -161,7 +161,9 @@ describe('AC-4: dragging an end marker, and Move left and Move right', () => {
       pointer('pointerdown', word(3), 311, 15); // the event's target is a word; its point is on the marker of line 1
       pointer('pointermove', editor(), 50, 55);
       pointer('pointerup', editor(), 50, 55);
-      word(6).click(); // the click Chromium sends after it, moved to a word: the marker's, so nothing is toggled
+      // A drag that moved sends no click on a word: a finger's tap gesture is gone, and a mouse's click goes to the
+      // common ancestor of the press and the captured release, the editor, which does nothing (R1b.F3-3).
+      editor().click();
       expect(page.storage.progress().levels['w1-01'].breaks).toEqual([7, 15]);
     });
 
@@ -186,10 +188,107 @@ describe('AC-4: dragging an end marker, and Move left and Move right', () => {
       expect(page.storage.progress().levels['w1-01'].breaks).toEqual([3, 5]);
     });
 
-    it('lets the page scroll up and down from the paragraph but keeps sideways moves for a drag', () => {
+    it('leaves the paragraph\'s touch-action to the page (R1b.F3-1, R1b.F3-2): no pan-y rule, the marker itself none', () => {
       const css = readFileSync('src/styles.css', 'utf8');
-      expect(css).toContain('.editor:not(.static) { touch-action: pan-y pinch-zoom; }');
+      expect(css).not.toMatch(/touch-action: pan-y/);
+      expect(css).not.toMatch(/\.editor[^{]*\{[^}]*touch-action/);
       expect(css).toMatch(/\.end \{[^}]*touch-action: none;/);
+    });
+  });
+
+  /**
+   * R1b.F3-1 and R1b.F3-2 (D-72): a touch whose point is on a marker's box cancels the page's pan at touchstart, in
+   * every direction; a touch on a word, and a two-finger touch, keep the page's scrolling and zoom.
+   */
+  describe('touchstart (R1b.F3-1, R1b.F3-2)', () => {
+    const MARKER = { left: 300, right: 322, top: 0, bottom: 30 };
+    const stubMarker = () => {
+      stubLayout();
+      const words = Element.prototype.getBoundingClientRect;
+      Element.prototype.getBoundingClientRect = function (this: Element) {
+        if ((this as HTMLElement).classList?.contains('end') && (this as HTMLElement).dataset.k === '5')
+          return { ...MARKER, width: 22, height: 30, x: MARKER.left, y: 0, toJSON: () => ({}) } as DOMRect;
+        return words.call(this);
+      };
+    };
+
+    it('cancels the pan of a touch aimed at a word whose point is on the marker, at every corner of the box', () => {
+      stubMarker();
+      clickWord(4);
+      for (const [x, y] of [[311, 15], [300, 0], [322, 0], [300, 30], [322, 30]] as [number, number][]) expect(touchStart(word(3), [x, y])).toBe(true);
+    });
+
+    it('cancels the pan of a touch whose target is the marker itself', () => {
+      stubMarker();
+      clickWord(4);
+      expect(touchStart(rowsOfPage()[0].querySelector('.end') as HTMLElement, [0, 0])).toBe(true);
+    });
+
+    it('keeps the page\'s pan for a touch on a word off the marker, just past each edge, and for two fingers', () => {
+      stubMarker();
+      clickWord(4);
+      for (const [x, y] of [[25, 15], [299, 15], [323, 15], [311, 31]] as [number, number][]) expect(touchStart(word(2), [x, y])).toBe(false);
+      expect(touchStart(word(3), [311, 15], [25, 15])).toBe(false); // a pinch that starts with a finger on the marker
+    });
+  });
+
+  /** R1b.F3-3: the click flag of a press on a marker is cleared wherever no click will follow. */
+  describe('the marker\'s click flag (R1b.F3-3)', () => {
+    it('is cleared by a drag that moved the break: the next click toggles a word', () => {
+      stubLayout();
+      clickWord(4);
+      clickWord(14);
+      pointer('pointerdown', rowsOfPage()[0].querySelector('.end') as HTMLElement, 300, 15, 1, 'touch');
+      pointer('pointermove', editor(), 50, 55);
+      pointer('pointerup', editor(), 50, 55, 1, 'touch');
+      expect(page.storage.progress().levels['w1-01'].breaks).toEqual([7, 15]);
+      word(0).click();
+      expect(page.storage.progress().levels['w1-01'].breaks).toEqual([1, 7, 15]);
+    });
+
+    it('is cleared by pointercancel: the next click toggles a word', () => {
+      stubLayout();
+      clickWord(4);
+      pointer('pointerdown', rowsOfPage()[0].querySelector('.end') as HTMLElement, 0, 0, 1, 'touch');
+      pointer('pointercancel', editor(), 0, 0, 1, 'touch');
+      word(0).click();
+      expect(page.storage.progress().levels['w1-01'].breaks).toEqual([1, 5]);
+    });
+
+    it('is cleared after a finger\'s tap whose touchstart was cancelled (no click follows): the tap selects, the next click toggles', () => {
+      stubLayout();
+      clickWord(4);
+      const handle = rowsOfPage()[0].querySelector('.end') as HTMLElement;
+      pointer('pointerdown', handle, 0, 0, 1, 'touch');
+      expect(touchStart(handle, [0, 0])).toBe(true);
+      pointer('pointerup', editor(), 0, 0, 1, 'touch');
+      expect(live()).toContain('Selected the break after');
+      word(0).click();
+      expect(page.storage.progress().levels['w1-01'].breaks).toEqual([1, 5]);
+    });
+
+    it('still eats the click a mouse tap on the marker sends, moved to a word (the nearest case, R1b.F2-2)', () => {
+      stubLayout();
+      clickWord(4);
+      const handle = rowsOfPage()[0].querySelector('.end') as HTMLElement;
+      pointer('pointerdown', handle, 0, 0);
+      pointer('pointerup', editor(), 0, 0);
+      word(4).click();
+      expect(page.storage.progress().levels['w1-01'].breaks).toEqual([5]);
+      expect(word(4).classList.contains('selected')).toBe(true);
+      word(0).click(); // the flag is used up: this click toggles
+      expect(page.storage.progress().levels['w1-01'].breaks).toEqual([1, 5]);
+    });
+
+    it('still eats the click after a touch tap whose touchstart was not cancelled (a two-finger start), moved to a word', () => {
+      stubLayout();
+      clickWord(4);
+      const handle = rowsOfPage()[0].querySelector('.end') as HTMLElement;
+      pointer('pointerdown', handle, 0, 0, 1, 'touch');
+      expect(touchStart(handle, [0, 0], [50, 55])).toBe(false);
+      pointer('pointerup', editor(), 0, 0, 1, 'touch');
+      word(4).click();
+      expect(page.storage.progress().levels['w1-01'].breaks).toEqual([5]);
     });
   });
 

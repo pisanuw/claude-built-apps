@@ -293,7 +293,11 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   }
 
   // A press that began on an end marker: its click (if the browser sends one) is the marker's, never a word's (D-59).
+  // Cleared by that click, by the next press, and wherever no click will follow: a drag that moved the break, a
+  // cancelled press, and a touch whose default the touchstart below cancelled (R1b.F3-3).
   let markerPress = false;
+  // The current touch began on a marker and its default (pan, zoom, click) was cancelled at touchstart.
+  let touchTaken = false;
 
   /**
    * The end marker under a point, by geometry. On a touch screen Chromium may move a `pointerdown` that reports a
@@ -331,6 +335,17 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     toggleAt(i + 1);
   });
 
+  // A touch that starts on a marker's box is a drag, never a pan of the page: the browser chooses a touch's action
+  // from the element it lands on (after touch adjustment, often a word next to the marker) before any pointer event,
+  // so the choice is undone here, while the finger's point is known. A touch that starts on a word keeps the page's
+  // own scrolling and zoom, in every direction (R1b.F3-1, R1b.F3-2, D-72).
+  editor.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    touchTaken = Boolean((e.target as HTMLElement).closest('.end') ?? markerAt(t.clientX, t.clientY));
+    if (touchTaken) e.preventDefault();
+  }, { passive: false });
+
   editor.addEventListener('pointerdown', (e) => {
     markerPress = false;
     const handle = (e.target as HTMLElement).closest<HTMLElement>('.end') ?? markerAt(e.clientX, e.clientY);
@@ -360,6 +375,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     if (!drag || e.pointerId !== drag.pointer) return;
     const { from, to, moved } = drag;
     drag = null;
+    if (moved || (e.pointerType === 'touch' && touchTaken)) markerPress = false;
     if (moved && to !== from) moveTo(from, to);
     else {
       selected = from;
@@ -371,6 +387,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   editor.addEventListener('pointerup', endDrag);
   editor.addEventListener('pointercancel', (e) => {
     if (drag && e.pointerId === drag.pointer) {
+      markerPress = false;
       drag = null;
       draw();
     }

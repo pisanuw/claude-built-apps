@@ -119,10 +119,19 @@ export function stubLayout(): void {
   };
 }
 
-export function pointer(type: string, target: Element, x: number, y: number, id = 1): void {
+export function pointer(type: string, target: Element, x: number, y: number, id = 1, pointerType = 'mouse'): void {
   const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
   Object.defineProperty(e, 'pointerId', { value: id });
+  Object.defineProperty(e, 'pointerType', { value: pointerType });
   target.dispatchEvent(e);
+}
+
+/** A touchstart with one touch point per [x, y]; returns whether the page cancelled its default (pan, zoom, click). */
+export function touchStart(target: Element, ...points: [number, number][]): boolean {
+  const e = new Event('touchstart', { bubbles: true, cancelable: true });
+  Object.defineProperty(e, 'touches', { value: points.map(([clientX, clientY], i) => ({ identifier: i, clientX, clientY, target })) });
+  target.dispatchEvent(e);
+  return e.defaultPrevented;
 }
 
 export function key(target: Element, k: string): void {
