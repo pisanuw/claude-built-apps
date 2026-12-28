@@ -150,9 +150,10 @@ test.describe('AC-40 keeping a solve', () => {
     await expect(link.locator('.hw-signin-person')).toContainText(BOB.email);
     await expect(link.locator('.count')).toHaveText('0');
     await expect(button(link, 'Save to my solves')).toBeVisible();
-    await expect.poll(() => hub.visits(BOB)).toBe(1);
     // the first page hears of the sign-in from the library, and offers too
     await expect(button(page, 'Save to my solves')).toBeVisible();
+    // each open page records the person it now shows once (D-52): the link's page and the first page
+    await expect.poll(() => hub.visits(BOB)).toBe(2);
     expect(inserts()).toHaveLength(0);
   });
 
