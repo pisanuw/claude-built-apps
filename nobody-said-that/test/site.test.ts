@@ -163,7 +163,8 @@ describe('R5.1-2 the README names everything the browser keeps for this site', (
     DRAFT_KEY: '**Make your own** keeps what you write in this tab',
     BROWSER_ID_KEY: 'a random id for this browser, which the sign-in service uses against abuse and which stays until you clear this site\'s data',
     CODE_ASKED_KEY: 'when you last asked, until you sign in',
-    TAB_PERSON_KEY: 'in this tab only, which account signed in here, until you press **Sign out** or close the tab',
+    // sessionStorage: a duplicated tab, or one the browser reopens, keeps it (R5.2-1, as R4.1-3 for the notebook).
+    TAB_PERSON_KEY: 'in this tab, which account signed in here, until you press **Sign out** or close the tab (a tab your browser reopens, or a copy of it, keeps it)',
     RETURN_KEY: 'the page you were on while Google signs you in, until you are back',
   };
 
@@ -178,8 +179,16 @@ describe('R5.1-2 the README names everything the browser keeps for this site', (
   });
 
   it('the sign-in, the records waiting with an id, and a No; and that "Yes" moves the cases out of the browser', () => {
-    // supabase-js's session (`sb-<ref>-auth-token`), the key's `pending.user` and `declined` (src/core/progress.ts).
-    expect(readme).toContain('the sign-in itself, with your email address, your name if you used Google, and the keys that keep you signed in, until you press **Sign out**');
+    // supabase-js's session (`sb-<ref>-auth-token`): auth-js `_saveSession` stores the whole session, `user` object
+    // included (its id, its email, and Google's profile in `user_metadata` and `identities`), as no `userStorage` is set
+    // (R5.2-1); its PKCE keys (`sb-<ref>-auth-token-flow-<id>-code-verifier`, `-flows-code-verifier`, `-code-verifier`)
+    // go when an exchange finds its flow id, else they stay (the Manager saw two after a stand-in Google sign-in), and
+    // all of them at `signOut`. Then the key's `pending.user` and `declined`
+    // (src/core/progress.ts).
+    expect(readme).toContain('the sign-in itself, as the sign-in service sends it: the keys that keep you signed in, and your account as the service holds it, with its id, your email address and, if you used Google, what Google gave it about you, such as your name and the address of your Google picture; it stays until you press **Sign out**');
+    expect(readme).toContain("for each Google sign-in you start, a random one-time key, which may stay until you press **Sign out** or clear this site's data");
+    expect(readme).not.toContain('in this tab only');
+    expect(readme).not.toContain('your name if you used Google');
     expect(readme).toContain("while a case you agreed to add waits to be saved, that case with your account's id");
     expect(readme).toContain("if you answer \"No\", which cases you were asked about, under a code made from your account's id that does not show the id");
     expect(readme).toContain('answer "Yes" to adding them to your account, which moves them there');

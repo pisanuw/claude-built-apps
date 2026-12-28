@@ -58,16 +58,20 @@ HintWise admins see your email address, your name, when you first and last used 
 
 Signing in, or asking for a code, also makes this browser keep more for this site:
 
-- the sign-in itself, with your email address, your name if you used Google, and the keys that keep you signed in,
-  until you press **Sign out** (do, on a shared computer) or delete your account;
+- the sign-in itself, as the sign-in service sends it: the keys that keep you signed in, and your account as the
+  service holds it, with its id, your email address and, if you used Google, what Google gave it about you, such as
+  your name and the address of your Google picture; it stays until you press **Sign out** (do, on a shared computer) or
+  delete your account;
+- for each Google sign-in you start, a random one-time key, which may stay until you press **Sign out** or clear this
+  site's data;
 - once you ask for a code: a random id for this browser, which the sign-in service uses against abuse and which stays
   until you clear this site's data, and when you last asked, until you sign in;
 - while a case you agreed to add waits to be saved, that case with your account's id, until it is saved, you press
   **Sign out**, you delete your progress, or someone else signs in here;
 - if you answer "No", which cases you were asked about, under a code made from your account's id that does not show
   the id, so you are not asked again; it goes when those cases go;
-- in this tab only, which account signed in here, until you press **Sign out** or close the tab, and the page you were
-  on while Google signs you in, until you are back.
+- in this tab, which account signed in here, until you press **Sign out** or close the tab (a tab your browser
+  reopens, or a copy of it, keeps it), and the page you were on while Google signs you in, until you are back.
 
 Your account and progress are stored by Supabase in the eastern United States. Google is involved only if you sign in
 with Google. Resend sends the sign-in email. Cloudflare Turnstile checks that you are not a bot when email sign-in asks
