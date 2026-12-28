@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { OPENING_HOLE } from '../src/core/course';
 import { Game, NOTICE_LIMIT, NOTICE_SOLVED } from '../src/core/game';
 import { countFailing } from '../src/core/network';
-import { FIXTURES, pairs } from './helpers';
+import { FIXTURES, pairs, seeded } from './helpers';
 
 const show = (g: Game) => g.network.map(([a, b]) => `${a + 1}${b + 1}`).join(' ');
 const play = (g: Game, text: string) => {
@@ -79,7 +80,7 @@ describe('Undo and Clear (AC-6, S3-1)', () => {
     const g = new Game();
     g.setHole(3);
     play(g, '12 34 13');
-    expect(g.undo()).toBe(true);
+    expect(g.undo()).toEqual({ kind: 'add' });
     expect(show(g)).toBe('12 34');
   });
 
@@ -89,7 +90,7 @@ describe('Undo and Clear (AC-6, S3-1)', () => {
     expect(g.canClear).toBe(false);
     expect(g.canUndo).toBe(false);
     expect(g.clear()).toBe(false);
-    expect(g.undo()).toBe(false);
+    expect(g.undo()).toBeNull();
     play(g, '12 34');
     expect(g.canClear).toBe(true);
     expect(g.canUndo).toBe(true);
@@ -208,9 +209,54 @@ describe('holes (AC-10)', () => {
     expect(g.hole.number).toBe(4);
   });
 
-  it('opens on hole 1 with 2 wires and par 1', () => {
+  it('opens on hole 3 with 4 wires and par 5 (AC-3, CR-2)', () => {
     const g = new Game();
+    expect(OPENING_HOLE).toBe(3);
+    expect(g.hole).toEqual({ number: 3, wires: 4, par: 5 });
+    expect(g.traced).toBe(0b0010);
+  });
+
+  it('hole 1 is still the two-wire hole, opened when asked for', () => {
+    const g = new Game();
+    expect(g.setHole(1)).toBe(true);
     expect(g.hole).toEqual({ number: 1, wires: 2, par: 1 });
     expect(g.traced).toBe(0b10);
+  });
+});
+
+describe('real numbers on a sorted hole (AC-19)', () => {
+  it('a hole that has just sorted gets a list; it goes while the hole does not sort; another list is new', () => {
+    const g = new Game(seeded(5));
+    g.setHole(3);
+    expect(g.numbers).toBeNull();
+    play(g, '12 34 13 24');
+    expect(g.numbers).toBeNull();
+    play(g, '23');
+    const first = g.numbers!;
+    expect(first).toHaveLength(4);
+    expect(new Set(first).size).toBe(4);
+    expect(g.anotherList()).toBe(true);
+    expect(g.numbers).not.toEqual(first);
+    g.undo();
+    expect(g.numbers).toBeNull();
+    expect(g.anotherList()).toBe(false);
+    // Sorted again (here by Undo after Clear): a list again.
+    play(g, '23');
+    g.clear();
+    expect(g.undo()).toEqual({ kind: 'clear', removed: expect.any(Array) });
+    expect(g.solved).toBe(true);
+    expect(g.numbers).toHaveLength(4);
+  });
+
+  it('keeps the list while the hole stays sorted, and each hole keeps its own', () => {
+    const g = new Game(seeded(9));
+    g.setHole(1);
+    play(g, '12');
+    const one = g.numbers;
+    g.setHole(2);
+    play(g, FIXTURES[3]);
+    expect(g.numbers).toHaveLength(3);
+    g.setHole(1);
+    expect(g.numbers).toBe(one);
   });
 });
