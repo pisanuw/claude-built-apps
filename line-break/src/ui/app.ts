@@ -15,6 +15,7 @@ import { localStore, personKey, STORAGE_KEY, type Store } from '../lib/store';
 import { httpAnswersApi, type AnswersApi } from '../lib/answers-api';
 import { localDevice, type Device } from '../lib/device';
 import type { AccountApi } from '../lib/account-api';
+import { deleteAccountControl } from '../lib/account';
 import { Cloud, localPending, type PendingStore } from '../lib/cloud';
 import { h } from './dom';
 import { renderHome } from './home';
@@ -40,6 +41,8 @@ export interface Ctx {
   readonly device: Device;
   /** Who is signed in, whose copy is shown, and the account's copy (AC-48 to AC-53). */
   readonly cloud: Cloud;
+  /** "Delete my account" (the template's account.ts) for `#/me`; `onDone` gets the message to show after it. */
+  readonly accountControl: (onDone: (message: string) => void) => HTMLElement;
 }
 
 export interface CtxDeps {
@@ -51,6 +54,7 @@ export interface CtxDeps {
   storage?: () => Storage | null;
   storeFor?: (userId: string) => Store;
   pending?: PendingStore;
+  accountControl?: (onDone: (message: string) => void) => HTMLElement;
 }
 
 /** `store` is the signed-out copy; each signed-in person's copy is `storeFor(userId)`. */
@@ -69,6 +73,7 @@ export function makeCtx(store: Store, deps: CtxDeps = {}): Ctx {
     api: deps.api ?? httpAnswersApi(),
     device,
     cloud,
+    accountControl: deps.accountControl ?? ((onDone) => deleteAccountControl({ onDone })),
     progress: () => cloud.progress(),
     update: (change) => cloud.store().update(change),
     unreadable: loaded.unreadable,

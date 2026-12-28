@@ -1,5 +1,5 @@
 /** Helpers for the jsdom page tests: mount the app on a fake storage, change the route, find controls by their text. */
-import { makeCtx, mountApp, type App, type Ctx } from '../../src/ui/app';
+import { makeCtx, mountApp, type App, type Ctx, type CtxDeps } from '../../src/ui/app';
 import { localStore, STORAGE_KEY } from '../../src/lib/store';
 import type { AnswersApi, ApiResult, FirstAnswerBody, Histogram, PostAnswer } from '../../src/lib/answers-api';
 import { localDevice, type Device } from '../../src/lib/device';
@@ -75,11 +75,12 @@ export function go(hash: string): void {
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
-export function mount(hash = '#/', storage = new FakeStorage(), api = new FakeApi(), device?: Device): Page {
+export function mount(hash = '#/', storage = new FakeStorage(), api = new FakeApi(), device?: Device, extra: Omit<CtxDeps, 'api' | 'device' | 'storage'> = {}): Page {
   document.body.innerHTML = '<main id="main"></main>';
   history.replaceState(null, '', hash);
   const main = document.getElementById('main') as HTMLElement;
-  const ctx = makeCtx(localStore(() => storage as unknown as Storage), { api, device: device ?? localDevice(() => storage as unknown as Storage, () => 'd'.repeat(32)) });
+  const store = () => storage as unknown as Storage;
+  const ctx = makeCtx(localStore(store), { api, device: device ?? localDevice(store, () => 'd'.repeat(32)), storage: store, ...extra });
   const app = mountApp(main, ctx, window);
   return { app, ctx, main, storage, api };
 }

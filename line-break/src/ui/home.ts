@@ -55,6 +55,6 @@ export function renderHome(ctx: Ctx): HTMLElement {
       h('p', {}, cta),
     ),
     worlds,
-    h('p', { class: 'small' }, h('a', { href: '#/about' }, 'How the scoring works, credits, and what is stored')),
+    h('p', { class: 'small' }, h('a', { href: '#/me' }, 'Your progress and your data'), ' · ', h('a', { href: '#/about' }, 'How the scoring works, credits, and what is stored')),
   );
 }

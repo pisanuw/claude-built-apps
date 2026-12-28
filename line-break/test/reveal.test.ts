@@ -169,7 +169,7 @@ describe('AC-15: the first answer', () => {
     expect(STORED.answers).toMatch(/whoever administers the database/);
     expect(STORED.device).toMatch(/device id/);
     expect(STORED.device).toMatch(/never sent/);
-    expect(STORED.processors).toMatch(/Supabase \(US East\) holds the visit counts and the anonymous answers/);
+    expect(STORED.processors).toMatch(/Supabase \(US East\) holds the visit counts, the anonymous answers/);
   });
 });
 

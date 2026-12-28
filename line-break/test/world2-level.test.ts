@@ -124,7 +124,7 @@ describe('AC-45: the reveal, the histogram and /api/answers on World 2', () => {
     expect(all('figure figcaption').map((f) => f.textContent)).toEqual([`Your settingTotal ${numText(SOL.optimum.total)}`, `The best settingTotal ${numText(SOL.optimum.total)}`]);
     expect(api.posts).toHaveLength(1);
     expect(api.posts[0]).toMatchObject({ key: W1.key, answer: SOL.optimum.answer });
-    expect(page.storage.progress().levels['w2-01'].best).toEqual({ key: W1.key, answer: SOL.optimum.answer, total: SOL.optimum.total });
+    expect(page.storage.progress().levels['w2-01'].best).toEqual({ key: W1.key, answer: SOL.optimum.answer, total: SOL.optimum.total, moves: 4 });
     // The function, on the same body, records and scores it in demerits.
     const store = new MemoryStore();
     const res = await handle({ method: 'POST', path: '/api/answers', body: JSON.stringify(api.posts[0]) }, () => store);
