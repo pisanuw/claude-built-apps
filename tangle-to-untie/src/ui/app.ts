@@ -856,6 +856,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     if (mode !== 'play' || game.solved || faulted || looking) return;
     closeTools();
     drawBoard(); // the board as it is with no tool open: the lit tints back, no picked strand (R3.1-2)
+    if (faulted) return drawSide(); // that drawing failed: the fault box, and no hint shown or counted (R3.2-1)
     const next = plan.find((e) => sameDiagram(e.diagram, game.diagram));
     if (next) return showHint(next.token);
     const asked = hinter.ask({ start: game.start, tokens: game.tokens, limit: hintLimit });
@@ -1079,6 +1080,10 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     const damagedEl = $('.damaged');
     closeTools();
     confirmRestart = false;
+    // A page that opens anywhere but the warm-up has gone on from it: a finished warm-up's kept line is removed, as the
+    // privacy note says, whatever way the player left it (a link to another page, an edited address, a closed tab).
+    // Leaving it within the page is handled below (R3.1-1, D-47).
+    if (first && hash !== '#w' && load(store, 'warmup')?.game.solved) forget(store, 'warmup');
     if (hash === '#w') {
       // the warm-up (AC-35), with its own kept line
       damagedEl.hidden = true;

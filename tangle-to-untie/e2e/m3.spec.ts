@@ -311,6 +311,34 @@ test.describe('AC-35 the warm-up at 375 x 667, by touch', () => {
   });
 });
 
+test('R3.1-1: a finished warm-up left by How it works and Play the puzzle, or by an edited address, starts fresh next time', async ({ page }) => {
+  const errors = watchErrors(page);
+  const solve = async () => {
+    await page.goto('/#w');
+    for (const token of WAY.split('-').slice(13)) await page.locator(`.move[data-token="${token}"]`).click();
+    await expect(page.locator('#win-title')).toHaveText('Untied.');
+    expect(await page.evaluate(() => localStorage.getItem('tangle.warmup.v1'))).not.toBeNull();
+  };
+  await solve();
+  await page.getByRole('link', { name: 'How it works' }).click();
+  await expect(page).toHaveURL(/about\.html$/);
+  await page.getByRole('link', { name: 'Play the puzzle' }).click();
+  await expect(page.locator('.count')).toHaveText('11');
+  expect(await page.evaluate(() => localStorage.getItem('tangle.warmup.v1'))).toBeNull();
+  await page.getByRole('link', { name: 'Warm up (1 minute)' }).click();
+  await expect(page.locator('.count')).toHaveText('6');
+  await expect(page.locator('.chart-point')).toHaveCount(1);
+  // an address edited from /#w to / is a new page load
+  await solve();
+  await page.goto('/');
+  expect(await page.evaluate(() => localStorage.getItem('tangle.warmup.v1'))).toBeNull();
+  // the nearest case: a reload at #w keeps the finished warm-up
+  await solve();
+  await page.reload();
+  await expect(page.locator('#win-title')).toHaveText('Untied.');
+  expect(errors).toEqual([]);
+});
+
 test('AC-36 Watch a solution asks first, then opens the 18-move way, labelled', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/');

@@ -34,6 +34,8 @@ vi.mock('../src/draw/marks', async (original) => {
 });
 
 import { FAULT, FAULT_REPLAY, mount, type App } from '../src/ui/app';
+import type { Hinter } from '../src/ui/hints';
+import { WAY } from '../src/engine/engine';
 import { KEY } from '../src/ui/store';
 
 let root: HTMLElement;
@@ -41,11 +43,11 @@ let app: App;
 const $ = (sel: string) => root.querySelector(sel) as HTMLElement;
 const btn = (sel: string) => $(sel) as HTMLButtonElement;
 
-function start(hash = '', storage: Storage | null = null) {
+function start(hash = '', storage: Storage | null = null, hinter?: Hinter) {
   history.replaceState(null, '', `/${hash}`);
   root = document.createElement('div');
   document.body.replaceChildren(root);
-  app = mount(root, { clipboard: null, storage, reducedMotion: true });
+  app = mount(root, { clipboard: null, storage, reducedMotion: true, ...(hinter ? { hinter } : {}) });
 }
 
 beforeEach(() => {
@@ -204,5 +206,44 @@ describe('AC-28 in milestone 3', () => {
     expect($('.fault').hidden).toBe(true);
     expect(root.querySelectorAll('.move-mark')).toHaveLength(0);
     expect(JSON.parse(localStorage.getItem(KEY) as string).replay.split('-')).toHaveLength(2);
+  });
+
+  it('R3.2-1: a hint from the kept way whose redraw fails shows the fault box; no error, no hint shown or counted', async () => {
+    const errors: unknown[] = [];
+    const onError = (e: ErrorEvent) => errors.push(e.error ?? e.message);
+    window.addEventListener('error', onError);
+    try {
+      for (const faulty of [false, true]) {
+        localStorage.clear();
+        localStorage.setItem(KEY, JSON.stringify({ puzzle: 'goeritz', replay: 'tr.2', hints: 0 }));
+        const hinter: Hinter = { ask: () => ({ answer: Promise.resolve({ back: 0, way: WAY.split('-').slice(1) }), cancel: () => undefined }) };
+        start('', localStorage, hinter);
+        btn('[data-action="hint"]').click();
+        await new Promise((r) => setTimeout(r, 0));
+        expect(app.hints).toBe(1);
+        btn('[data-action="push"]').click();
+        (root.querySelector('.push-pick') as HTMLButtonElement).click();
+        fault.on = faulty;
+        btn('[data-action="hint"]').click();
+        if (faulty) {
+          expect($('.fault').hidden).toBe(false);
+          expect(app.hints).toBe(1);
+          expect(JSON.parse(localStorage.getItem(KEY) as string).hints).toBe(1);
+          expect($('.status').textContent).not.toMatch(/^Hint: /);
+          expect(btn('[data-action="hint"]').disabled).toBe(true);
+          // the drawing comes back, and Hint works again
+          fault.on = false;
+          btn('.fault [data-action="undo"]').click();
+          expect($('.fault').hidden).toBe(true);
+        } else {
+          // the nearest case the old code got right: the hint is shown and counted
+          expect($('.status').textContent).toMatch(/^Hint: slide across region/);
+          expect(app.hints).toBe(2);
+        }
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      window.removeEventListener('error', onError);
+    }
   });
 });

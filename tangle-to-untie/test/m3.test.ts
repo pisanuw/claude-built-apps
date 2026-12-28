@@ -33,6 +33,7 @@ function go(hash: string) {
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 const WARM_WAY = WAY.split('-').slice(13); // the last 5 moves of the 18-move way
+const load_ = () => load(localStorage, 'warmup')?.game.moves;
 
 beforeEach(() => localStorage.clear());
 
@@ -199,6 +200,37 @@ describe('AC-35 the warm-up', () => {
     // "Now the real one" removes it (milestone 3's first round)
     btn('.win [data-action="real"]').click();
     expect(localStorage.getItem(WARM_KEY)).toBeNull();
+  });
+
+  it('R3.1-1 (round 2): a finished warm-up is removed by a new page that does not open it (another page, an edited address, a closed tab)', () => {
+    for (const load of ['', '#x', `#r=1:${WAY}`, '#r=9:x']) {
+      localStorage.clear();
+      start('#w');
+      for (const t of WARM_WAY) btn(`.move[data-token="${t}"]`).click();
+      expect(localStorage.getItem(WARM_KEY)).not.toBeNull();
+      start(load); // a new page: How it works then Play the puzzle, an address edited to "/", a tab opened again
+      expect(localStorage.getItem(WARM_KEY), `a page at "${load}"`).toBeNull();
+      go('#w');
+      expect(app.game.moves, `after a page at "${load}"`).toBe(0);
+      expect(count()).toBe(6);
+    }
+  });
+
+  it('R3.1-1 (round 2), the nearest cases: an unfinished warm-up survives a new page; a finished one survives a reload at #w', () => {
+    start('#w');
+    btn(`.move[data-token="${WARM_WAY[0]}"]`).click();
+    for (const load of ['', `#r=1:${WAY}`, '#r=9:x']) {
+      start(load);
+      expect(load_(), `unfinished, a page at "${load}"`).toBe(1);
+    }
+    start('#w');
+    for (const t of WARM_WAY.slice(1)) btn(`.move[data-token="${t}"]`).click();
+    expect(app.game.solved).toBe(true);
+    start('#w');
+    expect(app.game.solved).toBe(true);
+    expect(localStorage.getItem(WARM_KEY)).not.toBeNull();
+    // the real game is not touched by any of this
+    expect(localStorage.getItem(KEY)).toBeNull();
   });
 
   it('hints and pushes work in the warm-up too', () => {
