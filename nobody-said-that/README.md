@@ -101,8 +101,9 @@ for it.
 
 **My data** (linked at the foot of every page) downloads your progress as a file, `nobody-said-that-progress.json`,
 and deletes your solved cases from your account ("Delete my progress"). Deleting your progress keeps the record of
-when you first and last used this app; that record, your sign-in and your solved cases all go when you delete your
-account.
+when you first and last used this app; that record and your solved cases go when you delete your account. Your
+sign-in goes with them, unless another app on the same sign-in service still uses it or its removal fails: the page
+then says so, and how to have it removed.
 
 **Deleting your account.** HintWise's account service deletes a HintWise account and what every HintWise app keeps for
 it. Until that service is set up for this app, **My data** and your account's panel say that deleting your account does

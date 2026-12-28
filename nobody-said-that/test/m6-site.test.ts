@@ -3,7 +3,7 @@
  * values in the stylesheet (AC-42), and the finish files in the package (AC-45). The finish files outside the package
  * (mirrors.txt, the catalog row, the root README and PROJECTS.md) are read only in the monorepo.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const read = (p: string) => readFileSync(p, 'utf8');
@@ -39,7 +39,12 @@ describe('AC-44 the README, for a player or a teacher', () => {
   });
 
   it('R1.T-1: says how a person\'s record goes: with the account, through HintWise\'s account service, or by email meanwhile', () => {
-    expect(flat).toContain('Deleting your progress keeps the record of when you first and last used this app; that record, your sign-in and your solved cases all go when you delete your account.');
+    expect(flat).toContain('Deleting your progress keeps the record of when you first and last used this app; that record and your solved cases go when you delete your account.');
+  });
+
+  it('R6.1-5: does not promise the sign-in goes with the account: the platform keeps it when another app on the service uses it (data-deleted), and says so', () => {
+    expect(flat).toContain('Your sign-in goes with them, unless another app on the same sign-in service still uses it or its removal fails: the page then says so, and how to have it removed.');
+    expect(flat).not.toMatch(/your sign-in and your solved cases all go/);
     expect(flat).toContain('Until that service is set up for this app, **My data** and your account\'s panel say that deleting your account does not work here yet: delete it from another HintWise app, which also removes what this app keeps, or email support@hintwise.org.');
   });
 
@@ -96,5 +101,44 @@ describe('AC-45 the finish files', () => {
     // No test counts, coverage or build time in the write-up.
     const section = projects.slice(projects.indexOf('### [`nobody-said-that/`]'));
     expect(section.slice(0, section.indexOf('\n### ', 5) === -1 ? undefined : section.indexOf('\n### ', 5))).not.toMatch(/\d+ tests|coverage|\d+(\.\d+)? ?(s|ms|seconds) to build|build time/i);
+  });
+});
+
+describe('R6.1-8 every dependency is used', () => {
+  const pkg = JSON.parse(read('package.json')) as { scripts: Record<string, string>; dependencies: Record<string, string>; devDependencies: Record<string, string> };
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(`${dir}/${d.name}`) : /\.(ts|js|mjs)$/.test(d.name) ? [`${dir}/${d.name}`] : []));
+  const code = [...files('src'), ...files('test'), ...files('e2e'), 'vite.config.ts', 'vitest.config.ts', 'playwright.config.ts', 'eslint.config.js'].map(read).join('\n');
+  const scripts = Object.values(pkg.scripts).join(' ');
+  /** Used without an import: a command in the scripts, a type package in tsconfig, a coverage provider in vitest's config. */
+  const notImported: Record<string, () => boolean> = {
+    typescript: () => /\btsc\b/.test(scripts),
+    eslint: () => /\beslint\b/.test(scripts),
+    vite: () => /\bvite\b/.test(scripts),
+    '@types/node': () => /"types":\s*\[[^\]]*"node"/.test(read('tsconfig.json')),
+    '@vitest/coverage-v8': () => /provider:\s*'v8'/.test(read('vitest.config.ts')),
+  };
+  const imported = (name: string) => {
+    const q = name.replace(/[/.@-]/g, (c) => `\\${c}`);
+    return new RegExp(`(from |import\\(|require\\(|resolve\\()['"]${q}(/[^'"]*)?['"]|@vitest-environment ${q}\\b`).test(code);
+  };
+
+  it('each dependency in package.json is imported or resolved by the package, or run by its scripts or configs', () => {
+    const unused = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter((n) => !(notImported[n]?.() ?? imported(n)));
+    expect(unused).toEqual([]);
+  });
+
+  it('the check sees an import and misses a name that only a lock file or a dependency brings', () => {
+    expect(imported('@playwright/test')).toBe(true);
+    expect(imported('puppeteer-core')).toBe(false);
+  });
+});
+
+describe('R6.1-6 the merge of milestone 6 deploys', () => {
+  it('deploy/target.yml, which the Deploy workflow watches, has a line for each milestone, the sixth included', () => {
+    const yml = read('deploy/target.yml');
+    expect(yml).toMatch(/^# Milestone 1 \(/m);
+    expect(yml).toMatch(/^# Milestone 6 \(2026-12-28\): /m);
+    expect(yml).toMatch(/^provider: netlify$/m);
   });
 });
