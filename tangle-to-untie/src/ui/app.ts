@@ -203,7 +203,7 @@ const skeleton = (signIn: boolean) => `
         </section>
         <section class="no-way" hidden>
           <p class="no-way-text"></p>
-          <button type="button" class="btn" data-action="go-back"></button>
+          <button type="button" class="btn" data-action="go-back">Go back</button>
         </section>
         <section class="moves" aria-labelledby="moves-title">
           <h2 id="moves-title">Moves you can make now</h2>
@@ -836,7 +836,21 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
     drawSide();
     say(FAULT);
     const undo = $<HTMLButtonElement>('.fault [data-action="undo"]');
-    focus(undo.disabled ? statusEl : undo);
+    const target = undo.disabled ? statusEl : undo;
+    focus(target);
+    // N-m3-1: the focused Undo, or the status line, is brought into view, as after a move (afterMove)
+    keepInView($('.fault'));
+    reveal(target);
+  }
+
+  /** Scrolls the least that puts `el` wholly in view, when it is not (N-m3-1: the focus never lands out of sight). */
+  function reveal(el: HTMLElement) {
+    if (typeof window === 'undefined' || typeof window.scrollBy !== 'function') return;
+    const r = el.getBoundingClientRect();
+    const h = window.innerHeight;
+    if (!r.height || !h) return;
+    const dy = r.top < 0 ? r.top : r.bottom > h ? Math.min(r.bottom - h, r.top) : 0;
+    if (Math.abs(dy) >= 1) window.scrollBy(0, dy);
   }
 
   /** "Add a twist" (AC-24): number the strands on the drawing and list them as buttons. */
