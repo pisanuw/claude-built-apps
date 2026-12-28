@@ -866,3 +866,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-28 [code] tangle-to-untie milestone 3 fix (R3.1-1, option 1): Back or Forward from the page cache removes a finished warm-up; a failed drawing moves the focus to Undo (R3.3-1)
 2026-12-28 [code] tangle-to-untie milestone 4 round 1: an offline renewal is a failure with Try again; what sign-in keeps (AC-50); panels inside phones (AC-51); R4.1-3 to R4.1-5
 2026-12-28 [code] tangle-to-untie milestone 5: Lighthouse and accessibility-lens checks, social preview, README for players, CR-4 wording, R4.2-1, R4.2-2, focus in view; finish files and catalog row
+2026-12-28 [code] tangle-to-untie milestone 5 fix: replay links opened fresh now counted (L-1); README delete wording (L-2); admin Sign out; win focus in view; HINT_T 1322; chrome-launcher declared
