@@ -312,17 +312,18 @@ test('R5.1-1: the sign-in module does not load: "Could not load your progress." 
   await expect(main(page).getByTestId('account-state')).toHaveText('Could not load your progress. Try again');
   await hash(page, '#/admin');
   await expect(main(page).getByTestId('admin-state')).toHaveText('Could not load the list. Try again');
-  // A case solved meanwhile: its result, and that it is not saved; nothing goes to the key.
+  // A case solved meanwhile: its result, and that it is not saved; nothing goes to the key. The solve loaded the module
+  // again, which failed again, so the line also says to reload (R5.2-3).
   await hash(page, '#/case/01');
   await solve(page, [2]);
   const status = main(page).getByTestId('save-status');
-  await expect(status).toHaveText('Not saved to your account. Try again');
+  await expect(status).toHaveText('Not saved to your account. If this keeps happening, reload the page. Try again');
   expect(await getKey(page)).toBeNull();
-  // Its "Try again" loads the module again (still lost here), and says so again.
+  // Its "Try again" loads the module again (still lost here), and says so again, now with "reload" (R5.2-3).
   const before = asked;
   await status.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect.poll(() => asked).toBeGreaterThan(before);
-  await expect(status).toHaveText('Not saved to your account. Try again');
+  await expect(status).toHaveText('Not saved to your account. If this keeps happening, reload the page. Try again');
   // The connection is back: the module loads, the person is known, and the case is saved to their account.
   lost = false;
   await status.getByRole('button', { name: 'Try again', exact: true }).click();
@@ -352,6 +353,64 @@ test('R5.1-1: on the case list, "Try again" loads the sign-in module that did no
   await expect(page.locator('.hw-signin-user')).toHaveText(`Signed in as ${a.email}`);
   await expect.poll(() => w.calls('touch_person')).toBe(1);
 });
+
+test('R5.2-3: a sign-in chunk that a deploy removed (404): after a failed "Try again" the page says to reload, and a reload with the chunk recovers', async ({ page }) => {
+  const a = await w.add(person('Gus'));
+  await page.goto('/#/cases');
+  await storeSession(page, a);
+  let asked = 0;
+  await page.route('**/assets/signin-*.js', (route) => (asked++, route.fulfill({ status: 404, body: 'Not Found' })));
+  await page.reload();
+  const state = main(page).getByTestId('account-state');
+  // The first failure: AC-33's words.
+  await expect(state).toHaveText('Could not load your progress. Try again');
+  for (let i = 0; i < 2; i++) {
+    const before = asked;
+    await main(page).getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect.poll(() => asked).toBeGreaterThan(before);
+    await expect(state).toHaveText('Could not load your progress. If this keeps happening, reload the page. Try again');
+  }
+  await hash(page, '#/admin');
+  await expect(main(page).getByTestId('admin-state')).toHaveText('Could not load the list. If this keeps happening, reload the page. Try again');
+  await page.unroute('**/assets/signin-*.js');
+  await hash(page, '#/cases');
+  await page.reload();
+  await expect(page.locator('.hw-signin-user')).toHaveText(`Signed in as ${a.email}`);
+  await expect(count(page)).toHaveText('Solved 0 of 24');
+  await expect(main(page).getByText('reload the page')).toHaveCount(0);
+});
+
+for (const fails of [true, false]) {
+  test(`R5.2-2: on the home page's error state, case 01 solved there brings the sign-in module; the same view keeps its result${fails ? ', and a failed save says "Not saved to your account."' : ' and its save'}`, async ({ page }) => {
+    const a = await w.add(person(fails ? 'Hal' : 'Ivy'));
+    await page.goto('/#/cases');
+    await storeSession(page, a);
+    let lost = true;
+    await page.route('**/assets/signin-*.js', (route) => (lost ? route.abort('connectionreset') : route.continue()));
+    if (fails) w.override = failing('/rest/v1/rpc/record_solve', 503, { message: 'down' });
+    await hash(page, '#/');
+    await page.reload();
+    await expect(main(page).getByTestId('case-note')).toHaveText('Could not load your progress. Try again');
+    await main(page).locator('.case-label').evaluate((e) => e.setAttribute('data-same-view', '1'));
+    lost = false;
+    await solve(page, [2]);
+    await expect(page.locator('.hw-signin-user')).toHaveText(`Signed in as ${a.email}`);
+    await expect.poll(() => w.calls('record_solve')).toBe(1);
+    await expect(main(page).locator('.case-label[data-same-view="1"]')).toHaveText('Case 1');
+    await expect(main(page).getByTestId('result-line')).toHaveText('You crossed out 1. Best possible: 1. Tries: 1. Perfect.');
+    await expect(main(page).getByTestId('case-note')).toHaveCount(0);
+    const status = main(page).getByTestId('save-status');
+    if (fails) {
+      await expect(status).toHaveText('Not saved to your account. Try again');
+      expect(await w.solves(a)).toEqual([]);
+      w.override = null;
+      await status.getByRole('button', { name: 'Try again', exact: true }).click();
+      await expect(status).toHaveText('');
+    } else await expect(status).toHaveText('');
+    await expect.poll(() => w.solves(a)).toEqual([{ case_id: '01', lines: 1, tries: 1 }]);
+    expect(await getKey(page)).toBeNull();
+  });
+}
 
 test('AC-34: A signs out and B signs in on the same page while A\'s merge is held; nothing of A stays, and none of A\'s claimed records reaches B', async ({ page }) => {
   const a = await w.add(person('Amy'));

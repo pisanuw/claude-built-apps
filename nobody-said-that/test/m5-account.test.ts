@@ -372,6 +372,65 @@ describe('AC-34 a change of person', () => {
     expect(calls).toBe(0);
   });
 
+  it('R5.2-4: a read started while the deletion waits for a save, answered after the deletion, is not shown', async () => {
+    link = new FakeLink();
+    link.person = A;
+    link.rows.set(A.id, new Map([['05', { case_id: '05', lines: 1, tries: 1, solved_at: 'x' }]]));
+    const solves = link.api.solves;
+    let mode: 'fail' | 'hold' = 'fail';
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    link.api.solves = async () => {
+      if (mode === 'fail') throw new Error('down');
+      const rows = await solves();
+      await held;
+      return rows;
+    };
+    account = new Account(window, localKey(window), { known: false });
+    account.attach(link);
+    await flush();
+    expect(account.state()).toBe('error');
+    // A save in flight, so the deletion waits.
+    let releaseSave!: () => void;
+    link.hold = new Promise((r) => (releaseSave = r));
+    const saved = account.record('04', { lines: 1, tries: 1 });
+    await flush();
+    const deletion = account.deleteProgress();
+    await flush();
+    // "Try again" (#/data's error line) while the deletion waits: a read starts, and is held.
+    mode = 'hold';
+    account.retry();
+    expect(account.state()).toBe('loading');
+    releaseSave();
+    link.hold = null;
+    expect(await saved).toBe(true);
+    await deletion;
+    expect(link.rows.get(A.id)!.size).toBe(0);
+    expect(account.read()).toEqual({});
+    // The read answers with the rows from before the deletion: they are not shown.
+    release();
+    await flush();
+    expect(account.read()).toEqual({});
+    expect(account.state()).toBe('ready');
+  });
+
+  it('R5.2-4, nearest case: a read started after the deletion is shown', async () => {
+    start(A);
+    await flush();
+    link.rows.get(A.id)!.set('05', { case_id: '05', lines: 1, tries: 1, solved_at: 'x' });
+    await account.deleteProgress();
+    link.rows.get(A.id)!.set('06', { case_id: '06', lines: 2, tries: 1, solved_at: 'x' });
+    link.failReads = true;
+    link.emit(null);
+    link.emit(A);
+    await flush();
+    expect(account.state()).toBe('error');
+    link.failReads = false;
+    account.retry();
+    await flush();
+    expect(account.read()).toEqual({ '06': { lines: 2, tries: 1 } });
+  });
+
   it('S3-1: claimed records are never shown or counted signed out', async () => {
     localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: { '05': { lines: 1, tries: 1 } }, pending: { user: A.id, solves: { '01': { lines: 1, tries: 1 } } } }));
     start(null);

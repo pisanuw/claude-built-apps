@@ -10,7 +10,7 @@ import { ACCOUNT_TEXT, allSolved, FRIEND_TEXT, MAKE_TEXT, NO_CASE, NOT_FOUND } f
 import { firstUnsolved } from '../core/progress';
 import { Account } from './account';
 import { renderAdmin } from './admin-view';
-import { renderCaseList } from './case-list';
+import { loadFailedText, renderCaseList } from './case-list';
 import { renderCase } from './case-view';
 import { renderData } from './data-view';
 import { el } from './dom';
@@ -83,6 +83,9 @@ export interface Drawn {
   onPerson?: (draftCleared: boolean, first: boolean) => boolean;
 }
 
+/** A case drawn by the app: its first answer is always dealt with in place, and the home page may take its note away. */
+type Played = Drawn & { onPerson: NonNullable<Drawn['onPerson']>; clearNote: () => void };
+
 const nothing = () => {};
 const kept = () => true;
 
@@ -90,8 +93,10 @@ const kept = () => true;
  * The home page (AC-22, AC-33): the first unsolved case. While the account's records load, "Loading your cases..." in
  * the case's reserved height; when they fail, case 01 with "Could not load your progress." and "Try again".
  */
-function home(main: HTMLElement, account: Account, play: (c: Case, note?: string, action?: { label: string; run: () => void }) => Drawn): Drawn {
-  let shown: Drawn | null = null;
+function home(main: HTMLElement, account: Account, play: (c: Case, note?: string, action?: { label: string; run: () => void }) => Played): Drawn {
+  let shown: Played | null = null;
+  /** True while `shown` is case 01 under "Could not load your progress.". */
+  let failed = false;
   let off: () => void = nothing;
   const placeholder = el('p', { class: 'account-state', tabindex: '-1', 'data-testid': 'account-state' }, ACCOUNT_TEXT.loading);
   // One box for the whole wait: the account may say "still loading" several times, and the page must not move.
@@ -99,8 +104,17 @@ function home(main: HTMLElement, account: Account, play: (c: Case, note?: string
   const holder: Drawn = {
     heading: placeholder,
     stop: () => (off(), shown?.stop()),
-    // The library's first answer while the box is up: the box stays, and `render` draws what follows (R5.1-9).
-    onPerson: (_draftCleared, first) => first && loading.parentNode === main,
+    onPerson: (draftCleared, first) => {
+      if (!first) return false;
+      // The library's first answer while the box is up: the box stays, and `render` draws what follows (R5.1-9).
+      if (loading.parentNode === main) return true;
+      // On the error state's case 01, only a solve brings the module (its save loads it again): the case keeps its
+      // result and its waiting save, as on the case's own route, and the error line goes (R5.2-2).
+      if (!failed || !shown) return false;
+      shown.clearNote();
+      failed = false;
+      return shown.onPerson(draftCleared, first);
+    },
   };
   const render = () => {
     const state = account.state();
@@ -110,8 +124,9 @@ function home(main: HTMLElement, account: Account, play: (c: Case, note?: string
     }
     off();
     const hadFocus = main.contains(main.ownerDocument.activeElement);
+    failed = state === 'error';
     if (state === 'error') {
-      shown = play(CASES[0], ACCOUNT_TEXT.loadFailed, {
+      shown = play(CASES[0], loadFailedText(account), {
         label: ACCOUNT_TEXT.tryAgain,
         run: () => {
           account.retry();
@@ -135,11 +150,17 @@ function home(main: HTMLElement, account: Account, play: (c: Case, note?: string
 
 /** Draws the route in `main` and returns its heading. */
 export function draw(main: HTMLElement, route: Route, account: Account = new Account(window, localKey(window))): Drawn {
-  const play = (c: Case, note?: string, noteAction?: { label: string; run: () => void }): Drawn => {
-    const view = renderCase(main, c, { note, noteAction, onSolved: (solve) => account.record(c.id, solve) });
+  const play = (c: Case, note?: string, noteAction?: { label: string; run: () => void }): Played => {
+    const view = renderCase(main, c, {
+      note,
+      noteAction,
+      onSolved: (solve) => account.record(c.id, solve),
+      notSavedHint: () => (account.reloadAdvised() ? ACCOUNT_TEXT.reload : null),
+    });
     return {
       heading: view.heading,
       stop: nothing,
+      clearNote: () => view.clearNote(),
       // The library's first answer is not a change of person: a solve that waited for it is saved for whoever it
       // names, and its failure is still said (R5.1-7).
       onPerson: (_draftCleared, first) => {

@@ -137,6 +137,8 @@ export class Account {
   private readonly waiting: (() => void)[] = [];
   /** Set when the sign-in module failed to load: runs the load again ("Try again"). */
   private reattach: (() => void) | null = null;
+  /** How many times the sign-in module failed to load or start on this page (R5.2-3). */
+  private failures = 0;
   /** Grows at each "Delete my progress": a read or a merge from before it is not applied (R5.1-4). */
   private cut = 0;
   /** `record_solve` requests not answered yet: "Delete my progress" waits for them, so none is run after it. */
@@ -173,8 +175,18 @@ export class Account {
   linkFailed(again: () => void): void {
     if (this.known) return;
     this.reattach = again;
+    this.failures++;
     for (const resolve of this.waiting.splice(0)) resolve();
     this.notifyProgress();
+  }
+
+  /**
+   * True when the sign-in module failed again after being loaded again ("Try again", or a solve): its file may be gone
+   * after a deploy, and then only a reload helps, so the error lines say to reload (R5.2-3, D-76). The first failure
+   * keeps AC-33's words.
+   */
+  reloadAdvised(): boolean {
+    return !this.known && this.failures > 1;
   }
 
   /** Signed in (true), signed out (false), or not known yet (null). */

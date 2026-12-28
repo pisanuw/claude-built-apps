@@ -551,15 +551,135 @@ describe('R5.1-1 the sign-in module does not load', () => {
     await flush();
     expect(q('[data-testid="result-line"]').textContent).toBe('You crossed out 1. Best possible: 1. Tries: 1. Perfect.');
     expect(q('[data-testid="save-status"]').textContent).toBe('Not saved to your account. Try again');
-    // Still failing: the message stays.
+    // Still failing: the message stays, and now says to reload (R5.2-3).
     button('Try again', q('[data-testid="save-status"]')).click();
     await flush();
-    expect(q('[data-testid="save-status"]').textContent).toBe('Not saved to your account. Try again');
+    expect(q('[data-testid="save-status"]').textContent).toBe('Not saved to your account. If this keeps happening, reload the page. Try again');
     fail = false;
     button('Try again', q('[data-testid="save-status"]')).click();
     await flush();
     expect(q('[data-testid="save-status"]').textContent).toBe('');
     expect(link.rows.get(A.id)!.get('01')).toMatchObject({ lines: 1, tries: 1 });
     expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+  });
+});
+
+describe('R5.2-2 the home page\'s error state: a solve there brings the sign-in module', () => {
+  /** Home with a stored session, the module failing once; a solve's own retry then brings it. */
+  function homeFailed() {
+    open('#/', A, { attach: false });
+    account.linkFailed(() => account.attach(link));
+    expect(q('[data-testid="case-note"]').textContent).toBe('Could not load your progress. Try again');
+  }
+
+  it('a save that fails: the same case view keeps its result and says "Not saved to your account."; the error line goes', async () => {
+    homeFailed();
+    const label = q('.case-label');
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    solveCase01();
+    await flush();
+    expect(account.signedIn()).toBe(true);
+    expect(q('.case-label')).toBe(label);
+    expect(q('[data-testid="result-line"]').textContent).toBe('You crossed out 1. Best possible: 1. Tries: 1. Perfect.');
+    expect(q('[data-testid="save-status"]').textContent).toBe('Not saved to your account. Try again');
+    expect(main().querySelector('[data-testid="case-note"]')).toBeNull();
+    // Its "Try again" saves it.
+    link.recordAnswer = null;
+    button('Try again', q('[data-testid="save-status"]')).click();
+    await flush();
+    expect(q('[data-testid="save-status"]').textContent).toBe('');
+    expect(link.rows.get(A.id)!.get('01')).toMatchObject({ lines: 1, tries: 1 });
+  });
+
+  it('a save that succeeds: the result stays on screen, not case 01 drawn fresh', async () => {
+    homeFailed();
+    solveCase01();
+    await flush();
+    expect(q('.case-label').textContent).toBe('Case 1');
+    expect(q<HTMLElement>('section.result').hidden).toBe(false);
+    expect(q('[data-testid="save-status"]').textContent).toBe('');
+    expect(link.rows.get(A.id)!.get('01')).toMatchObject({ lines: 1, tries: 1 });
+  });
+
+  it('nearest cases: "Try again" on the error line still shows the loading box, then the first unsolved case; a later change of person draws the page again', async () => {
+    link.rows.set(B.id, new Map([['01', { case_id: '01', lines: 1, tries: 1, solved_at: 'x' }]]));
+    homeFailed();
+    solveCase01();
+    await flush();
+    const label = q('.case-label');
+    link.emit(null);
+    link.emit(B);
+    await flush();
+    expect(q('.case-label')).not.toBe(label);
+    expect(q('.case-label').textContent).toBe('Case 2');
+    expect(q<HTMLElement>('section.result').hidden).toBe(true);
+    // The error line's own "Try again": the box, then the first unsolved case (R5.1-1 is unchanged).
+    homeFailed();
+    button('Try again').click();
+    expect(q('[data-testid="account-state"]').textContent).toBe('Loading your cases...');
+    await flush();
+    // A saved case 01 earlier in this test.
+    expect(q('.case-label').textContent).toBe('Case 2');
+    expect(main().querySelector('[data-testid="case-note"]')).toBeNull();
+  });
+
+  it('the focus on the error line\'s "Try again" when the module arrives goes to the heading', async () => {
+    homeFailed();
+    solveCase01();
+    button('Try again').focus();
+    await flush();
+    expect(main().querySelector('[data-testid="case-note"]')).toBeNull();
+    expect(document.activeElement).toBe(q('h1'));
+  });
+});
+
+describe('R5.2-3 the sign-in module fails again after "Try again": the page says to reload', () => {
+  const reload = 'If this keeps happening, reload the page.';
+
+  it('the case list, #/data, #/admin and the home page: AC-33\'s words at the first failure; after a failed "Try again", to reload too', async () => {
+    for (const [hash, id, first] of [
+      ['#/cases', 'account-state', 'Could not load your progress.'],
+      ['#/data', 'account-state', 'Could not load your progress.'],
+      ['#/admin', 'admin-state', 'Could not load the list.'],
+      ['#/', 'case-note', 'Could not load your progress.'],
+    ] as const) {
+      open(hash, A, { attach: false });
+      let fail = true;
+      const again = () => (fail ? account.linkFailed(again) : account.attach(link));
+      account.linkFailed(again);
+      expect(q(`[data-testid="${id}"]`).textContent, hash).toBe(`${first} Try again`);
+      button('Try again').click();
+      expect(q(`[data-testid="${id}"]`).textContent, hash).toBe(`${first} ${reload} Try again`);
+      // "Try again" still loads it, and a module that arrives clears the line.
+      fail = false;
+      button('Try again').click();
+      await flush();
+      expect(account.signedIn(), hash).toBe(true);
+      expect(text(), hash).not.toContain(reload);
+    }
+  });
+
+  it('a solve whose own retry fails says to reload; nearest case: a save that fails once the module is there does not', async () => {
+    open('#/case/01', A, { attach: false });
+    let fail = true;
+    const again = () => (fail ? account.linkFailed(again) : account.attach(link));
+    account.linkFailed(again);
+    solveCase01();
+    await flush();
+    expect(q('[data-testid="save-status"]').textContent).toBe(`Not saved to your account. ${reload} Try again`);
+    fail = false;
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    button('Try again', q('[data-testid="save-status"]')).click();
+    await flush();
+    expect(account.signedIn()).toBe(true);
+    expect(q('[data-testid="save-status"]').textContent).toBe('Not saved to your account. Try again');
+  });
+
+  it('another form: a page that knew it was signed out is not told to reload', () => {
+    open('#/cases', null);
+    account.linkFailed(() => {});
+    account.linkFailed(() => {});
+    expect(account.reloadAdvised()).toBe(false);
+    expect(text()).not.toContain(reload);
   });
 });

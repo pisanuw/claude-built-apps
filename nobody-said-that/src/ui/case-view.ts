@@ -22,6 +22,8 @@ export interface CaseView {
   heading: HTMLElement;
   /** Another person signed in or out: a save of the last person's solve is no longer shown or offered (AC-34). */
   personChanged(): void;
+  /** Takes the note above the case away (the home page's error line, once the sign-in module has arrived: R5.2-2). */
+  clearNote(): void;
 }
 
 /**
@@ -46,6 +48,8 @@ export interface CaseOptions {
   note?: string;
   /** A button after the note: "Try again" after "Could not load your progress." (AC-33). */
   noteAction?: { label: string; run: () => void };
+  /** A sentence after "Not saved to your account.", read at each failure: to reload, when that is the way (R5.2-3). */
+  notSavedHint?: () => string | null;
 }
 
 let views = 0;
@@ -107,6 +111,7 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
   // from the first draw, so the failure is read when it is written.
   const saveStatus = el('div', { class: 'save-status', role: 'status', 'data-testid': 'save-status' });
   const retrySave = el('button', { type: 'button', class: 'secondary small' }, ACCOUNT_TEXT.tryAgain);
+  const saveHint = el('span', {});
   let saveTry = 0;
   let unsaved: Solve | null = null;
   /** Saves a solve; `again` is "Try again", which keeps the message (and the focus on the button) until it answers. */
@@ -126,7 +131,9 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
         return;
       }
       unsaved = solve;
-      if (!retrySave.isConnected) saveStatus.replaceChildren(el('p', {}, ACCOUNT_TEXT.notSaved, ' ', retrySave));
+      const hint = options.notSavedHint?.() ?? null;
+      saveHint.textContent = hint ? ` ${hint}` : '';
+      if (!retrySave.isConnected) saveStatus.replaceChildren(el('p', {}, ACCOUNT_TEXT.notSaved, saveHint, ' ', retrySave));
     });
   };
   retrySave.addEventListener('click', () => {
@@ -327,6 +334,12 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
       saveTry++;
       unsaved = null;
       saveStatus.replaceChildren();
+    },
+    clearNote() {
+      if (!note?.isConnected) return;
+      const hadFocus = note.contains(main.ownerDocument.activeElement);
+      note.remove();
+      if (hadFocus) heading.focus({ preventScroll: true });
     },
   };
 }

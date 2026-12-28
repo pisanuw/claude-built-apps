@@ -14,6 +14,13 @@ export interface ListSource {
   read(): Progress;
   retry(): void;
   subscribe(listener: () => void): () => void;
+  /** True when "Try again" has already failed to load the sign-in module: the line then says to reload (R5.2-3). */
+  reloadAdvised?(): boolean;
+}
+
+/** AC-33's "Could not load your progress.", and, once trying again has failed to load the sign-in module, to reload. */
+export function loadFailedText(source: Pick<ListSource, 'reloadAdvised'>): string {
+  return source.reloadAdvised?.() ? `${ACCOUNT_TEXT.loadFailed} ${ACCOUNT_TEXT.reload}` : ACCOUNT_TEXT.loadFailed;
 }
 
 const MARK_TEXT: Record<Mark, string> = { unsolved: LIST_TEXT.unsolved, solved: LIST_TEXT.solved, perfect: LIST_TEXT.perfect };
@@ -56,11 +63,11 @@ function listBody(progress: Progress): HTMLElement[] {
 }
 
 /** "Loading your cases..." or "Could not load your progress." with "Try again" (AC-33). */
-export function accountState(source: Pick<ListSource, 'state' | 'retry'>): HTMLElement[] {
+export function accountState(source: Pick<ListSource, 'state' | 'retry' | 'reloadAdvised'>): HTMLElement[] {
   if (source.state() === 'loading') return [el('p', { class: 'account-state', 'data-testid': 'account-state' }, ACCOUNT_TEXT.loading)];
   const again = el('button', { type: 'button', class: 'secondary small', 'data-retry': 'load' }, ACCOUNT_TEXT.tryAgain);
   again.addEventListener('click', () => source.retry());
-  return [el('p', { class: 'account-state', 'data-testid': 'account-state' }, ACCOUNT_TEXT.loadFailed, ' ', again)];
+  return [el('p', { class: 'account-state', 'data-testid': 'account-state' }, loadFailedText(source), ' ', again)];
 }
 
 /** Draws the list into `main` and returns its heading and a function that stops listening for changes. */

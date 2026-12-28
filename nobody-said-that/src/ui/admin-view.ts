@@ -49,7 +49,8 @@ export function renderAdmin(main: HTMLElement, account: Account): { heading: HTM
     // library could not be loaded, "Try again" loads it again (R5.1-1).
     if (signed === null) {
       if (account.state() !== 'error') return say(ADMIN_TEXT.loading);
-      return say(ADMIN_TEXT.failed, el('span', {}, ' '), tryAgain(() => account.retry()));
+      const failed = account.reloadAdvised() ? `${ADMIN_TEXT.failed} ${ACCOUNT_TEXT.reload}` : ADMIN_TEXT.failed;
+      return say(failed, el('span', {}, ' '), tryAgain(() => account.retry()));
     }
     // Signed out: no admin call at all.
     if (!signed) return say(ADMIN_TEXT.notAdmin);

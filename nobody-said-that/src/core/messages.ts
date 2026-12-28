@@ -168,6 +168,8 @@ export const ACCOUNT_TEXT = {
   loadFailed: 'Could not load your progress.',
   tryAgain: 'Try again',
   notSaved: 'Not saved to your account.',
+  /** After "Try again" (or a solve) loaded the sign-in module again and it still did not arrive (R5.2-3, D-76). */
+  reload: 'If this keeps happening, reload the page.',
   /** S3-2's question, asked once at a sign-in or a load with a session when this browser holds guest records. */
   ask: (n: number) => `Add the ${n} ${n === 1 ? 'case' : 'cases'} solved in this browser before you signed in to your account?`,
   yes: 'Yes',
