@@ -320,6 +320,68 @@ describe('AC-32 Hint on 100 seeded positions, in a worker, cancelled by a move, 
     expect(status()).toMatch(/^(Slid|Untwisted)/);
   });
 
+  it('R3.1-2: a hint from the kept way with Push a strand or the twist picker open draws the board without the tool', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ puzzle: 'goeritz', replay: 'tr.2', hints: 0 }));
+    const { hinter, asked } = manual();
+    start({ hinter, storage: localStorage });
+    const lit = () => $$('.move').length;
+    hintButton().click();
+    asked[0].resolve({ back: 0, way: WAY.split('-').slice(1) });
+    await flush();
+    expect(status()).toMatch(/^Hint: slide across region/);
+    const tints = $$('.tint').length;
+    expect(tints).toBe(lit());
+    expect(tints).toBeGreaterThan(0);
+    // Push a strand, a strand picked: no tints, the strand highlighted; then Hint from the kept way
+    btn('[data-action="push"]').click();
+    btn('.push-pick').click();
+    expect($$('.tint')).toHaveLength(0);
+    expect($$('polyline.highlight')).toHaveLength(1);
+    hintButton().click();
+    expect(asked).toHaveLength(1); // no new search
+    expect(status()).toMatch(/^Hint: slide across region/);
+    expect($$('.tint')).toHaveLength(tints);
+    expect($$('polyline.highlight')).toHaveLength(0);
+    expect($('.push').hidden).toBe(true);
+    // the twist picker opened by a tap, then Hint
+    const spot = $('[data-strand-spot]');
+    app.tap([Number(spot.getAttribute('cx')), Number(spot.getAttribute('cy'))]);
+    expect($('.sheet').hidden).toBe(false);
+    expect($$('polyline.highlight')).toHaveLength(1);
+    hintButton().click();
+    expect($('.sheet').hidden).toBe(true);
+    expect($$('polyline.highlight')).toHaveLength(0);
+    expect($$('.tint')).toHaveLength(tints);
+    expect(asked).toHaveLength(1);
+    expect(app.hints).toBe(3);
+  });
+
+  it('R3.1-3: Watch a solution stops a search under way; its late answer shows nothing under the question', async () => {
+    const { hinter, asked } = manual();
+    start({ hinter });
+    hintButton().click();
+    expect(status()).toBe(LOOKING);
+    btn('[data-action="watch"]').click();
+    expect(asked[0].cancelled).toBe(true);
+    expect(hintButton().disabled).toBe(false);
+    asked[0].resolve({ back: 0, way: WAY.split('-') });
+    await flush();
+    expect($('.watch-ask').hidden).toBe(false);
+    expect($('.sheet').hidden).toBe(true);
+    expect(app.hints).toBe(0);
+    expect(document.activeElement).toBe(btn('[data-action="watch-yes"]'));
+    // the nearest case the old code got right: Add a twist stops it too
+    btn('[data-action="watch-no"]').click();
+    hintButton().click();
+    btn('[data-action="twist"]').click();
+    expect(asked[1].cancelled).toBe(true);
+    asked[1].resolve({ back: 0, way: WAY.split('-') });
+    await flush();
+    expect($('.sheet').hidden).toBe(true);
+    expect($('.strands').hidden).toBe(false);
+    expect(app.hints).toBe(0);
+  });
+
   it('a failed search says so, and Hint can be pressed again', async () => {
     const { hinter, asked } = manual();
     start({ hinter });

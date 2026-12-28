@@ -2,7 +2,7 @@
  * The current game in this browser (AC-27; SPEC section 5.6): `localStorage` key `tangle.current.v1` holds the puzzle,
  * the replay text of the line and the hints taken, and the quarter turn of the drawing shown (D-30). The warm-up
  * (AC-35) keeps its own line the same way under `tangle.warmup.v1`, so that opening it never replaces the game in
- * progress (D-41). Every access is guarded: with storage blocked (a getter that throws, a full or refused store) the
+ * progress (D-42). Every access is guarded: with storage blocked (a getter that throws, a full or refused store) the
  * game works and starts fresh, and a stored value that cannot be read is dropped.
  */
 import { START, WARM_UP } from '../engine/engine';

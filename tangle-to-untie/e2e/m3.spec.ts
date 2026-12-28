@@ -14,10 +14,11 @@ const WAY = 'tr.2-sq-sk-pk-sk-so-u13-tm.1-sm-si-pi-sd-pd-s9-p9-ud-p5-u0';
 const KEY = 'tangle.current.v1';
 /**
  * AC-32's time limit for a hint, in ms, from the press of Hint to the move shown, with the page's own Web Worker (D-43):
- * "the slowest measure on CI plus half". CI's run 52166595843 (job 161311668961) on de863d9: slowest 556 ms, so
- * 556 x 1.5 = 834. Every run prints its 100 measures.
+ * "the slowest measure on CI plus half", over every CI run of the step on this milestone: 556 ms (run 52166595843 on
+ * de863d9), 673 ms (push run 52169369104 on df62ac0) and 577 ms (pull-request run 52169778608), so 673 x 1.5 = 1010
+ * (R3.1-4). Every run prints its 100 measures.
  */
-export const HINT_T = 834;
+export const HINT_T = 1010;
 
 interface HintFixture {
   positions: { line: string; crossings: number; seen: number }[];

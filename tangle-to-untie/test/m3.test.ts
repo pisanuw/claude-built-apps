@@ -166,6 +166,41 @@ describe('AC-35 the warm-up', () => {
     expect(count()).toBe(11);
   });
 
+  it('R3.1-1: a finished warm-up left by Back, by a replay link or by a damaged link is removed, as the note says', () => {
+    for (const away of ['', '#x', `#r=1:${WAY}`, '#r=9:x']) {
+      localStorage.clear();
+      start('#w');
+      for (const t of WARM_WAY) btn(`.move[data-token="${t}"]`).click();
+      expect(app.game.solved).toBe(true);
+      expect(localStorage.getItem(WARM_KEY)).not.toBeNull();
+      go(away);
+      expect(localStorage.getItem(WARM_KEY), `left by "${away}"`).toBeNull();
+      // and the next warm-up starts fresh
+      go('#w');
+      expect(app.game.moves, `after "${away}"`).toBe(0);
+    }
+  });
+
+  it('R3.1-1, the nearest cases: an unfinished warm-up left by Back, or a replay, is kept; a reload of a finished one keeps it', () => {
+    start('#w');
+    btn(`.move[data-token="${WARM_WAY[0]}"]`).click();
+    go('');
+    expect(load(localStorage, 'warmup')?.game.moves).toBe(1);
+    go('#w');
+    go(`#r=1:${WAY}`);
+    expect(load(localStorage, 'warmup')?.game.moves).toBe(1);
+    go('#w');
+    for (const t of WARM_WAY.slice(1)) btn(`.move[data-token="${t}"]`).click();
+    expect(app.game.solved).toBe(true);
+    // a reload stays in the warm-up: it is not a way out
+    start('#w');
+    expect(app.game.solved).toBe(true);
+    expect(localStorage.getItem(WARM_KEY)).not.toBeNull();
+    // "Now the real one" removes it (milestone 3's first round)
+    btn('.win [data-action="real"]').click();
+    expect(localStorage.getItem(WARM_KEY)).toBeNull();
+  });
+
   it('hints and pushes work in the warm-up too', () => {
     start('#w');
     expect(btn('[data-action="hint"]').disabled).toBe(false);

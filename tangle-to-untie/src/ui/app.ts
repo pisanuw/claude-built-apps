@@ -838,6 +838,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
   function hint() {
     if (mode !== 'play' || game.solved || faulted || looking) return;
     closeTools();
+    drawBoard(); // the board as it is with no tool open: the lit tints back, no picked strand (R3.1-2)
     const next = plan.find((e) => sameDiagram(e.diagram, game.diagram));
     if (next) return showHint(next.token);
     const asked = hinter.ask({ start: game.start, tokens: game.tokens, limit: hintLimit });
@@ -1074,6 +1075,9 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
       return;
     }
     const r = readReplay(hash);
+    // Every way out of a finished warm-up (Back, an edited address, a replay or a damaged link) removes its kept line,
+    // as "Now the real one" does: the privacy note says it goes when the player goes on (R3.1-1)
+    if (mode === 'play' && warm() && game.solved) forget(store, 'warmup');
     if (r === null) {
       damagedEl.hidden = true;
       if (mode === 'replay' || warm()) {
@@ -1215,6 +1219,7 @@ export function mount(root: HTMLElement, deps: Deps = {}): App {
         case 'real':
           return toRealOne();
         case 'watch':
+          stopLooking(); // a hint's answer must not open its picker under the question (R3.1-3)
           closeTools();
           drawBoard();
           watchAsk = true;
