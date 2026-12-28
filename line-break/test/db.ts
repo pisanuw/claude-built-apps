@@ -12,6 +12,8 @@ import { PGlite, type Transaction } from '@electric-sql/pglite';
 export const S = 'app_line_break';
 export const MIGRATION_FILE = path.join('supabase', 'migrations', '0001_init.sql');
 export const MIGRATION = fs.readFileSync(MIGRATION_FILE, 'utf8');
+/** The migration's own seed of the four fixed counter rows (R1a.F1-1), which the tests' reset puts back. */
+export const COUNTER_SEED = (/^insert into app_line_break\.counters \(scope\) values [^;]*;/m.exec(MIGRATION) ?? [''])[0];
 
 export const STAND_IN = `
 create role anon nologin;

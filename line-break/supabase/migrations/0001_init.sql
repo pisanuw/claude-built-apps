@@ -67,6 +67,10 @@ create table if not exists app_line_break.counters (
   n bigint not null default 0 constraint counters_n_check check (n >= 0)
 );
 comment on table app_line_break.counters is 'Running counts for the ceilings: ''minute'', ''day'' and ''day_bytes'' (with the period they count), ''answers'' and ''class_answers'' (rows in all), ''answers_bytes'' and ''class_answers_bytes'' (bytes of answers in all), and one row per level key (its rows). Written by the record functions and the delete triggers.';
+-- The four fixed rows the delete triggers lower exist from the start, so that a trigger's first update always locks
+-- its row and the lock order holds before the first answer (R1a.F1-1). Never delete them.
+insert into app_line_break.counters (scope) values ('answers'), ('answers_bytes'), ('class_answers'), ('class_answers_bytes')
+  on conflict (scope) do nothing;
 
 create table if not exists app_line_break.progress (
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,

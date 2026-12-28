@@ -398,6 +398,137 @@ for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch d
   expect(tried).toBe(1755); // 39 cases (31 of World 1, 8 of World 2), 5 radii, 9 points
 });
 
+/**
+ * R1b.F3-1 (D-72): a finger's drag from the marker in each direction, not only along the line. For each case the
+ * targets are the word one to the left and one to the right of the break, and the word on the visual line just above
+ * and just below the marker's word that is nearest the marker sideways (a drag that starts mostly up or down, which
+ * the page took as a scroll at 6a756f7). Each drag starts at nine points of the marker's box with contact radius 1, 4,
+ * 8, 12, 16 and 20, at 320, 375 and 1280 px, and must move the break there without scrolling the page.
+ * - The case: three wrapped overshoots (up to the word that ends the best first line) and three rows that fit (down
+ *   to the word below).
+ */
+const DIRECTION_CASES: [string, number, string][] = [
+  ['w1-01', 9, 'wrapped'], ['w1-05', 11, 'wrapped'], ['w1-03', 11, 'wrapped'],
+  ['w1-01', 5, 'fits'], ['w1-05', 6, 'fits'], ['w1-04', 5, 'fits'],
+];
+const DIRECTION_RADII = [1, 4, 8, 12, 16, 20];
+const NINE = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0], [0, -1], [0, 1]];
+
+/** Drags each case's marker in four directions from nine points at six radii; returns the failures and the count by direction. */
+async function directionalSweep(page: import('@playwright/test').Page, cdp: Cdp, size: { width: number }, cases: [string, number, string][]) {
+  const failed: string[] = [];
+  const count: Record<string, number> = { up: 0, down: 0, left: 0, right: 0 };
+  for (const [id, k, label] of cases) {
+    await openWith(page, id, [k]);
+    const geo = await page.evaluate((k) => {
+      const e = document.querySelector(`.play .editor .end[data-k="${k}"]`)!.getBoundingClientRect();
+      const ws = [...document.querySelectorAll<HTMLElement>('.play .editor .w')].map((w) => {
+        const r = w.getBoundingClientRect();
+        return { i: Number(w.dataset.i), x: r.x + r.width / 2, y: r.y + r.height / 2, top: Math.round(r.top) };
+      });
+      const tops = [...new Set(ws.map((w) => w.top))].sort((a, b) => a - b);
+      const li = tops.indexOf(ws.find((w) => w.i === k - 1)!.top);
+      const mx = e.x + e.width / 2;
+      const nearest = (t: number | undefined) => (t === undefined ? null : ws.filter((w) => w.top === t).sort((a, b) => Math.abs(a.x - mx) - Math.abs(b.x - mx))[0]);
+      return {
+        box: { x: e.x, y: e.y, width: e.width, height: e.height },
+        targets: { up: nearest(tops[li - 1]), down: nearest(tops[li + 1]), left: ws.find((w) => w.i === k - 2) ?? null, right: ws.find((w) => w.i === k) ?? null },
+      };
+    }, k);
+    const { box } = geo;
+    let at = await page.evaluate(() => [window.scrollX, window.scrollY]);
+    for (const [dir, t] of Object.entries(geo.targets)) {
+      if (!t) continue;
+      const want = JSON.stringify([t.i + 1]);
+      for (const r of DIRECTION_RADII) {
+        for (const [fx, fy] of NINE) {
+          count[dir]++;
+          const x0 = box.x + box.width / 2 + fx * (box.width / 2 - 2);
+          const y0 = box.y + box.height / 2 + fy * (box.height / 2 - 2);
+          await touchAt(cdp, 'touchStart', x0, y0, r);
+          for (let s = 1; s <= 8; s++) await touchAt(cdp, 'touchMove', x0 + ((t.x - x0) * s) / 8, y0 + ((t.y - y0) * s) / 8, r);
+          await touchAt(cdp, 'touchEnd', 0, 0, r);
+          const [now, back, scrolled] = await page.evaluate(([w, sx, sy]) => {
+            const read = () => JSON.stringify((Object.values(JSON.parse(localStorage.getItem('line-break:progress') ?? '{"levels":{}}').levels)[0] as { breaks: number[] } | undefined)?.breaks ?? []);
+            const n = read();
+            const moved = window.scrollX !== sx || window.scrollY !== sy;
+            if (n !== w || moved) return [n, '', moved];
+            ([...document.querySelectorAll('button')].find((b) => b.textContent === 'Undo') as HTMLButtonElement).click();
+            return [n, read(), moved];
+          }, [want, at[0], at[1]] as const);
+          if (now !== want || scrolled) failed.push(`${size.width} ${id} k${k} ${label} ${dir} to word ${t.i} r${r} at (${fx},${fy}): ${now}${scrolled ? ' scrolled' : ''}`);
+          if (back !== JSON.stringify([k]) || scrolled) {
+            await openWith(page, id, [k]);
+            at = await page.evaluate(() => [window.scrollX, window.scrollY]);
+          }
+        }
+      }
+    }
+  }
+  return { failed, count };
+}
+
+for (const size of SIZES) test(`R1b.F3-1 at ${size.width} px: a finger's drag from anywhere on the marker moves the break up, down, left and right, at contact radius 1 to 20`, async ({ browser }, info) => {
+  test.skip(!isPhone(info.project.name), 'the sizes are set here; one project runs them');
+  test.setTimeout(900_000);
+  const context = await browser.newContext({ viewport: size, hasTouch: true, isMobile: size.width < 1000 });
+  await fakeAnswers(context);
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  const { failed, count } = await directionalSweep(page, cdp, size, DIRECTION_CASES);
+  await context.close();
+  expect(failed).toEqual([]);
+  // every case is dragged left and right; up and down each from at least the cases that have a line there
+  expect(count.left).toBe(6 * 54);
+  expect(count.right).toBe(6 * 54);
+  expect(count.up).toBeGreaterThanOrEqual(3 * 54);
+  expect(count.down).toBeGreaterThanOrEqual(3 * 54);
+});
+
+/** R1b.F3-2: zoomed in, a sideways swipe that starts on the words pans the page, and a pinch on the words zooms it. */
+test('R1b.F3-2: a pinch on the paragraph zooms the page, and then a sideways swipe on the words pans it; no break is placed', async ({ browser }, info) => {
+  test.skip(!isPhone(info.project.name), 'the size is set here; one project runs it');
+  const size = { width: 375, height: 667 };
+  const context = await browser.newContext({ viewport: size, hasTouch: true, isMobile: true });
+  await fakeAnswers(context);
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await openWith(page, 'w1-07', []);
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', pts: { x: number; y: number }[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, i) => ({ ...p, id: i + 1, radiusX: 10, radiusY: 10, force: 1 })) });
+  const vv = () => page.evaluate(() => ({ scale: visualViewport!.scale, left: visualViewport!.pageLeft }));
+  const ed = (await page.locator('.play .editor').boundingBox())!;
+  const cx = size.width / 2;
+  const cy = ed.y + Math.min(ed.height / 2, 60);
+  expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.play .editor'), [cx, cy])).toBe(true);
+  const pts = (d: number) => [{ x: cx - d / 2, y: cy }, { x: cx + d / 2, y: cy }];
+  await send('touchStart', pts(20));
+  for (let s = 1; s <= 14; s++) await send('touchMove', pts(20 + s * 10));
+  await send('touchEnd', []);
+  await expect.poll(async () => (await vv()).scale).toBeGreaterThan(1.2);
+  // a row of the zoomed view where the screen's middle is on words of the paragraph, on both sides of the swipe
+  const y = await page.evaluate(([w, h]) => {
+    const v = visualViewport!;
+    const onWord = (x: number, yy: number) => !!document.elementFromPoint(x / v.scale + v.offsetLeft, yy / v.scale + v.offsetTop)?.closest('.play .editor .w');
+    for (let yy = 60; yy < h - 20; yy += 4) if (onWord(w / 2 - 60, yy) && onWord(w / 2 + 60, yy)) return yy;
+    return null;
+  }, [size.width, size.height]);
+  expect(y).not.toBeNull();
+  const before = await vv();
+  const swipe = async (x: number, dx: number) => {
+    await send('touchStart', [{ x, y: y! }]);
+    for (let s = 1; s <= 10; s++) await send('touchMove', [{ x: x + (dx * s) / 10, y: y! }]);
+    await send('touchEnd', []);
+  };
+  await swipe(size.width / 2 + 60, -120); // the finger moves left: the view moves right
+  await expect.poll(async () => (await vv()).left).toBeGreaterThan(before.left + 20);
+  const mid = await vv();
+  await swipe(size.width / 2 - 60, 120);
+  await expect.poll(async () => (await vv()).left).toBeLessThan(mid.left - 20);
+  expect(await breaksNow(page)).toEqual([]);
+  await context.close();
+});
+
 test('AC-3 and AC-4 (re-check 2): with a finger, a tap on the marker selects its break, a tap on a word toggles that word, and a vertical swipe scrolls', async ({ browser }, info) => {
   test.skip(!isPhone(info.project.name), 'the sizes are set here; one project runs them');
   test.setTimeout(300_000);
@@ -410,8 +541,9 @@ test('AC-3 and AC-4 (re-check 2): with a finger, a tap on the marker selects its
     const tap = async (x: number, y: number, r: number) => {
       await touchAt(cdp, 'touchStart', x, y, r);
       await touchAt(cdp, 'touchEnd', 0, 0, r);
-      await page.waitForTimeout(60);
     };
+    // A condition wait (R1b.F3-4): until the state the tap should give, then the check below reads it either way.
+    const until = async (cond: () => Promise<boolean>) => expect.poll(cond, { timeout: 3_000 }).toBe(true).catch(() => undefined);
     for (const [id, k] of [['w1-01', 9], ['w1-05', 11], ['w1-05', 6], ['w1-01', 5], ['w1-03', 11]] as const) {
       for (const r of RADII) {
         // a tap on the marker's centre: the break stays and is selected (Move left is enabled), no word is toggled
@@ -419,6 +551,7 @@ test('AC-3 and AC-4 (re-check 2): with a finger, a tap on the marker selects its
         const box = await page.locator(`.play .editor .end[data-k="${k}"]`).boundingBox();
         if (!box) throw new Error('no marker');
         await tap(box.x + box.width / 2, box.y + box.height / 2, r);
+        await until(async () => (await page.locator('.play .editor .w.selected').count()) === 1);
         const b1 = await breaksNow(page);
         const selected = await page.locator('.play .editor .w.selected').getAttribute('data-i').catch(() => null);
         if (JSON.stringify(b1) !== JSON.stringify([k]) || selected !== String(k - 1)) failed.push(`${size.width} ${id} marker tap r${r}: ${JSON.stringify(b1)} selected ${selected}`);
@@ -426,6 +559,7 @@ test('AC-3 and AC-4 (re-check 2): with a finger, a tap on the marker selects its
         const w = await page.locator(`.play .editor .w[data-i="${k - 2}"]`).boundingBox();
         if (!w) throw new Error('no word');
         await tap(w.x + w.width / 2, w.y + w.height / 2, r);
+        await until(async () => (await breaksNow(page)).length === 2);
         const b2 = await breaksNow(page);
         if (JSON.stringify(b2) !== JSON.stringify([k - 1, k])) failed.push(`${size.width} ${id} word tap r${r}: ${JSON.stringify(b2)}`);
       }
@@ -441,7 +575,7 @@ test('AC-3 and AC-4 (re-check 2): with a finger, a tap on the marker selects its
     await touchAt(cdp, 'touchStart', x, y, 12);
     for (let s = 1; s <= 10; s++) await touchAt(cdp, 'touchMove', x, y - s * 15, 12);
     await touchAt(cdp, 'touchEnd', 0, 0, 12);
-    await page.waitForTimeout(400);
+    await until(async () => (await page.evaluate(() => window.scrollY)) > y0);
     const y1 = await page.evaluate(() => window.scrollY);
     if (!(y1 > y0) || (await breaksNow(page)).length) failed.push(`${size.width} swipe: scrollY ${y0} -> ${y1}, breaks ${JSON.stringify(await breaksNow(page))}`);
     await context.close();
