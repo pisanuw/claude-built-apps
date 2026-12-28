@@ -107,8 +107,8 @@ body {
 }
 
 /* The title, the theme switch and sign-in share the first row (sign-in at the right, AC-39), and the menu takes the
-   rows below it: one row on a wide screen, three at 375 px with the seven links of milestone 5 (acceptance/m3.md,
-   observation 1; DECISIONS D-47). */
+   rows below it: one row on a wide screen, two from 360 px with the seven links of milestone 5 (acceptance/m3.md,
+   observation 1; DECISIONS D-47, D-68). */
 .top-bar hw-theme-toggle,
 .top-bar #signin {
   order: 2;
@@ -118,6 +118,10 @@ body {
   flex-basis: 100%;
 }
 @media (max-width: 40rem) {
+  .menu {
+    gap: 0 0.375rem;
+    font-size: 0.8125rem;
+  }
   .menu a {
     padding: 0.375rem 0.125rem;
   }
@@ -631,15 +635,42 @@ main a.button-link {
   border-radius: 6px;
 }
 
-/* Make your own (AC-34): the form, and the card beside it from 48rem. */
+/* Make your own (AC-34): the card, kept in view at the top while the lists change, then "Ask the referee", then the
+   lists; from 48rem the card and the referee beside the lists (D-69). A control the focus goes back to after a change
+   is never left under the card. */
 .mk-layout {
   display: grid;
   gap: 1rem;
+  align-items: start;
+}
+.mk-card {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  padding-bottom: 0.25rem;
+}
+@media (max-width: 47.99rem) {
+  .mk-card {
+    max-height: 45vh;
+    overflow-y: auto;
+  }
+  .mk-form select,
+  .mk-form button {
+    scroll-margin-top: calc(45vh + 1rem);
+  }
 }
 @media (min-width: 48rem) {
   .mk-layout {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
+  }
+  .mk-layout .mk-form {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .mk-layout .mk-card,
+  .mk-layout .mk-referee {
+    grid-column: 2;
   }
 }
 .mk-form {
@@ -691,7 +722,7 @@ main a.button-link {
   min-height: 2.75rem;
 }
 .mk-referee {
-  margin-top: 1rem;
+  margin: 0;
 }
 .mk-ask {
   font: inherit;

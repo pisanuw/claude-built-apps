@@ -27,6 +27,8 @@ export interface RecordDeps {
   now: () => number;
   /** True while a stored sign-in is still being read: both screens wait, reading nothing (R5.1-4). */
   waiting?: () => boolean;
+  /** The build has sign-in: a signed-out record says that signing in keeps it on any device (acceptance/m5.md). */
+  signInOffered?: boolean;
 }
 
 type Loaded<T> = { state: 'idle' } | { state: 'loading' } | { state: 'error' } | { state: 'done'; value: T };
@@ -167,6 +169,7 @@ export function recordScreens(d: RecordDeps) {
       { class: 'record', 'aria-labelledby': 'stats-heading' },
       el('h2', { id: 'stats-heading', tabindex: '-1' }, MSG.myRecord),
       el('p', { class: 'record-whose' }, d.person ? `Signed in as ${d.person.email ?? 'you'}: your saved record.` : 'Signed out: the bets kept in this browser.'),
+      ...(!d.person && d.signInOffered ? [el('p', { class: 'record-signin' }, MSG.signInToKeep)] : []),
       ...statsBody(),
       ...actions(),
     );
@@ -205,7 +208,7 @@ export function recordScreens(d: RecordDeps) {
       el('dl', { class: 'admin-totals' }, ...term('People', stats.people), ...term('New in 7 days', stats.new_7_days), ...term('Saved bets', stats.saved_bets), ...term('Crowd bets', stats.crowd_bets)),
       el('h3', {}, 'People who signed in'),
       users.length === 0
-        ? el('p', { class: 'admin-empty' }, 'No one has signed in yet.')
+        ? el('p', { class: 'admin-empty' }, MSG.adminEmpty)
         : el(
             'table',
             { class: 'admin-people' },
@@ -220,7 +223,7 @@ export function recordScreens(d: RecordDeps) {
           ),
       el('h3', {}, 'Programs the crowd most often gets wrong'),
       fooled.length === 0
-        ? el('p', { class: 'admin-empty' }, 'No program has 10 bets yet.')
+        ? el('p', { class: 'admin-empty' }, MSG.adminNoTallies)
         : el(
             'ol',
             { class: 'admin-fooled' },

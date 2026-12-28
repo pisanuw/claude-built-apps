@@ -28,7 +28,7 @@ function conditionControls(prefix: string, label: string, c: Condition, jars: Ja
     select(`${prefix}-op`, `${label}: condition`, CONDITION_OPS, c.op, (v) => set(withConditionOp(c, v as ConditionOp), `${prefix}-op`)),
   ];
   if ('k' in c) out.push(select(`${prefix}-k`, `${label}: number`, numberOptions(conditionKs(c.op)), String(c.k), (v) => set({ ...c, k: Number(v) } as Condition, `${prefix}-k`)));
-  if (c.op === 'ge') out.push(el('span', { class: 'mk-word' }, 'or more'));
+  // No "or more" after the number: the list's word "is … or more" already holds it (acceptance/m4.md, observation 3).
   return out;
 }
 
@@ -92,9 +92,11 @@ export function makeForm(p: Program, change: Change): HTMLElement {
       el('legend', {}, 'Jars'),
       select('mk-jars', 'Number of jars', [['1', '1 (red)'], ['2', '2 (red, blue)'], ['3', '3 (red, blue, gold)']], String(jars.length), (v) => change(withJars(p, Number(v)), 'mk-jars')),
       ...jars.map((j, i) =>
+        // A visible "red starts at" beside each start (acceptance/m4.md, the owner's profile).
         el(
-          'span',
+          'label',
           { class: 'mk-start' },
+          el('span', { class: 'mk-word' }, `${j} starts at`),
           select(`mk-start-${i}`, `${j} starts at`, numberOptions(STARTS), String(p.start[i]), (v) => set({ ...p, start: p.start.map((s, k) => (k === i ? Number(v) : s)) }, `mk-start-${i}`)),
         ),
       ),

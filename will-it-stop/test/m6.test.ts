@@ -10,9 +10,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { loadBank } from '../src/core/bank';
 import { encodeProgram } from '../src/core/challenge';
 import { todaysFive } from '../src/core/day';
-import { MSG } from '../src/core/messages';
+import { MSG, runEndWords } from '../src/core/messages';
 import type { Program } from '../src/core/program';
-import { judge as judgeHere } from '../src/core/referee';
+import { judge as judgeHere, type Verdict } from '../src/core/referee';
 import { supabaseCloud } from '../src/lib/cloud';
 import type { Crowd } from '../src/lib/crowd';
 import { dayKeyOf, readDay, writeDay, type Bet, type KV } from '../src/lib/day-store';
@@ -20,7 +20,7 @@ import { moreKeyOf, readMore } from '../src/lib/more-store';
 import { enqueue, rowOfDaily, type ResultRow } from '../src/lib/saves';
 import { mountApp, type Person, type Track } from '../src/ui/app';
 import type { Judge, Judged } from '../src/ui/judge';
-import type { Schedule } from '../src/ui/run';
+import { lastTurnShown, type Schedule } from '../src/ui/run';
 import { startSession } from '../src/ui/session';
 import { memDb } from './cloud-fake';
 import { F } from './fixtures';
@@ -520,3 +520,170 @@ describe('R4.1-2: a challenge\'s verdict that comes after the player moved the f
 });
 
 const main = () => document.querySelector('main')!;
+
+describe('polish (Manager\'s suggestions at milestones 4 and 5)', () => {
+  function mounted(hash: string, o: { signInOffered?: boolean; person?: Person | null } = {}) {
+    history.replaceState(null, '', hash);
+    document.body.innerHTML = '<div id="app"><main id="main"></main></div>';
+    const db = memDb();
+    if (o.person) db.session = o.person.id;
+    return mountApp(document.getElementById('app')!, {
+      clock: noClock,
+      reducedMotion: () => true,
+      now: () => NOW,
+      store: memory(),
+      recordWait: () => () => undefined,
+      signInOffered: o.signInOffered,
+      person: o.person ?? null,
+      cloud: o.person ? supabaseCloud(db.client, o.person.id) : null,
+    });
+  }
+
+  it('make: the card first, "Ask the referee" right under it, then the lists', () => {
+    const app = mounted('#/make');
+    const layout = [...document.querySelector('.mk-layout')!.children].map((c) => c.className);
+    expect(layout).toEqual(['mk-card', 'mk-referee', 'mk-form']);
+    expect(document.querySelector('.mk-referee button')?.textContent).toBe(MSG.askReferee);
+    app.stop();
+  });
+
+  it('make: each start has a visible "red starts at" label, and "is … or more" is not followed by a second "or more"', () => {
+    const app = mounted('#/make');
+    const starts = [...document.querySelectorAll('label.mk-start')];
+    expect(starts.map((l) => l.querySelector('.mk-word')?.textContent)).toEqual(['red starts at', 'blue starts at']);
+    expect(starts.map((l) => l.querySelector('select')?.id)).toEqual(['mk-start-0', 'mk-start-1']);
+    // The example's line 1 is "If blue is 3 or more": the list says "is … or more", then the number, and nothing after.
+    const line = document.querySelector('.mk-line .mk-if')!;
+    expect((line.querySelector('#mk-l0-op') as HTMLSelectElement).value).toBe('ge');
+    expect([...line.children].map((c) => c.textContent).filter((t) => t === 'or more')).toEqual([]);
+    expect(document.querySelector('.mk-card .program')?.textContent).toContain('If blue is 3 or more');
+    app.stop();
+  });
+
+  it('My record signed out, with sign-in in the build: one line says what signing in is for', () => {
+    const app = mounted('#/stats', { signInOffered: true });
+    expect(document.querySelector('.record-signin')?.textContent).toBe('Sign in to keep this record on any device.');
+    app.stop();
+  });
+
+  it('nearest cases: no sign-in in the build, or signed in: no such line', async () => {
+    let app = mounted('#/stats');
+    expect(document.querySelector('.record-signin')).toBeNull();
+    app.stop();
+    app = mounted('#/stats', { signInOffered: true, person: A });
+    await settle();
+    expect(document.querySelector('.record-whose')?.textContent).toContain('Signed in as');
+    expect(document.querySelector('.record-signin')).toBeNull();
+    app.stop();
+  });
+});
+
+describe('AC-48: a run is announced once, as how it ended, by the page\'s one polite live region', () => {
+  /** A timer run by hand: each tick fires the next frame. */
+  function handTimer() {
+    const queue: (() => void)[] = [];
+    return { schedule: ((fn: () => void) => (queue.push(fn), () => undefined)) as Schedule, ticks: () => queue.length, tick: () => queue.shift()?.() };
+  }
+  const live = () => [...document.querySelectorAll('[aria-live="polite"]')];
+  function mountToday(o: { reducedMotion: boolean; schedule?: Schedule; hash?: string }) {
+    history.replaceState(null, '', o.hash ?? '#/');
+    document.body.innerHTML = '<div id="app"><main id="main"></main></div>';
+    return mountApp(document.getElementById('app')!, { clock: noClock, reducedMotion: () => o.reducedMotion, schedule: o.schedule, now: () => NOW, store: memory(), judge: instantJudge });
+  }
+  const button = (name: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === name);
+
+  it('Today: nothing while the turns play; once, at the end, how the run ended; the focus on the result heading', () => {
+    const t = handTimer();
+    const app = mountToday({ reducedMotion: false, schedule: t.schedule });
+    expect(live()).toHaveLength(1);
+    const said = live()[0];
+    expect(said.closest('main')).toBeNull();
+    button('It stops')!.click();
+    button(MSG.justRun)!.click();
+    let frames = 0;
+    while (t.ticks() > 0 && document.querySelector('.run-turn')) {
+      t.tick();
+      frames++;
+      if (document.querySelector('.run-turn')) expect(said.textContent).toBe('');
+    }
+    expect(frames).toBeGreaterThan(1);
+    const v = judgeHere(TODAY[0].program);
+    expect(said.textContent).toBe(runEndWordsOf(v));
+    expect(document.activeElement?.classList.contains('result-heading')).toBe(true);
+    // The turn and line are not live, and sit in no live region.
+    expect(document.querySelector('.run-turn')).toBeNull();
+    app.stop();
+    expect(live()).toHaveLength(0);
+  });
+
+  it('with reduced motion (no run shown): the same words at once', () => {
+    const app = mountToday({ reducedMotion: true });
+    button('It stops')!.click();
+    button(MSG.justRun)!.click();
+    expect(live()[0].textContent).toBe(runEndWordsOf(judgeHere(TODAY[0].program)));
+    app.stop();
+  });
+
+  it('"Skip to the result" says it once too', () => {
+    const t = handTimer();
+    const app = mountToday({ reducedMotion: false, schedule: t.schedule });
+    button('It stops')!.click();
+    button(MSG.justRun)!.click();
+    t.tick();
+    expect(live()[0].textContent).toBe('');
+    button(MSG.skip)!.click();
+    expect(live()[0].textContent).toBe(runEndWordsOf(judgeHere(TODAY[0].program)));
+    app.stop();
+  });
+
+  it('a challenge and a "More programs" bet say how their run ended', async () => {
+    let app = mountToday({ reducedMotion: true, hash: `#/c/${encodeProgram(F.F9)}` });
+    await settle();
+    button('It stops')!.click();
+    expect(live()[0].textContent).toBe('The run stops showing at turn 40. It would go on like this for ever.');
+    app.stop();
+    app = mountToday({ reducedMotion: true, hash: '#/more' });
+    button('It stops')!.click();
+    expect(live()[0].textContent).not.toBe('');
+    app.stop();
+  });
+
+  it('"Just run it" on another tab\'s open bet says it; nearest case: reopening a result from the day card says nothing', () => {
+    const [r1, r2] = twoRoots();
+    const store = memory();
+    const a = mountApp(r1, { clock: noClock, reducedMotion: () => true, now: () => NOW, store, judge: instantJudge });
+    const b = mountApp(r2, { clock: noClock, reducedMotion: () => true, now: () => NOW, store, judge: instantJudge });
+    const inA = (name: string) => [...r1.querySelectorAll('button')].find((x) => x.textContent === name)!;
+    const inB = (name: string) => [...r2.querySelectorAll('button')].find((x) => x.textContent === name)!;
+    inA('It stops').click(); // tab A's bonus step
+    heard(dayKeyOf('guest'), store);
+    const saidB = r2.querySelector('[aria-live="polite"]')!;
+    expect(saidB.textContent).toBe('');
+    inB(MSG.justRun).click();
+    expect(saidB.textContent).toBe(runEndWordsOf(judgeHere(TODAY[0].program)));
+    // Tab B plays the day out, then reopens program 1 from the day card: no run, nothing said.
+    for (let k = 1; k < 5; k++) {
+      inB('Next program').click();
+      inB('It stops').click();
+      inB(MSG.justRun).click();
+    }
+    saidB.textContent = '';
+    inB(r2.querySelector('.reopen')!.textContent!).click();
+    expect(r2.querySelector('.result')).not.toBeNull();
+    expect(saidB.textContent).toBe('');
+    a.stop();
+    b.stop();
+  });
+
+  it('runEndWords for each kind of verdict', () => {
+    expect(runEndWords({ kind: 'stops', turns: 1 } as Verdict, 1)).toBe('The run stopped after 1 turn.');
+    expect(runEndWords({ kind: 'stops', turns: 1234 } as Verdict, 40)).toBe('The run stopped after 1,234 turns.');
+    expect(runEndWords({ kind: 'circle', first: 0, second: 4 } as Verdict, 4)).toBe('At turn 4 the jars are as they were at the start: it goes round for ever.');
+    expect(runEndWords({ kind: 'circle', first: 2, second: 1500 } as Verdict, 1500)).toBe('At turn 1,500 the jars are as they were after turn 2: it goes round for ever.');
+    expect(runEndWords({ kind: 'grows' } as Verdict, 40)).toBe('The run stops showing at turn 40. It would go on like this for ever.');
+    expect(runEndWords({ kind: 'trapped' } as Verdict, 12)).toBe('The run stops showing at turn 12. It would go on like this for ever.');
+    expect(runEndWords({ kind: 'unknown', lastTurn: 10_000, passedAt: null }, 0)).toBe('');
+  });
+});
+
+const runEndWordsOf = (v: Verdict) => runEndWords(v, lastTurnShown(v));

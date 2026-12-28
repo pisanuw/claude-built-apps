@@ -57,6 +57,8 @@ export const MSG = {
   recordFailed: 'Your record could not be read.',
   tryAgain: 'Try again',
   noBets: 'No bets yet.',
+  /** Signed out, on My record, when the build has sign-in (acceptance/m5.md, a suggestion for M6). */
+  signInToKeep: 'Sign in to keep this record on any device.',
   downloadData: 'Download my data',
   downloadFailed: 'Your data could not be read for the download.',
   deleteHistory: 'Delete my history',
@@ -65,6 +67,8 @@ export const MSG = {
   adminsOnly: 'This page is for HintWise admins',
   adminLoading: 'Reading the admin panel...',
   adminFailed: 'The admin panel could not be read.',
+  adminEmpty: 'No one has signed in yet.',
+  adminNoTallies: 'No program has 10 bets yet.',
   admin: 'Admin',
   yes: 'Yes',
   no: 'No',
@@ -205,6 +209,25 @@ export const runTurnWords = (turn: number): string => `Turn ${turn.toLocaleStrin
 
 /** Under the jars after the run of a program that never stops: the run was cut short, the program was not. */
 export const cutShortWords = (turn: number): string => `The run stops showing at turn ${turn}. It would go on like this for ever.`;
+
+/**
+ * How a run ended, said once by the page's one polite live region when the run ends (AC-48): the turns are never
+ * announced one by one. The result heading, which takes the focus (AC-15), says whether the bet was right. `shown` is
+ * the last turn the run showed.
+ */
+export function runEndWords(v: Verdict, shown: number): string {
+  switch (v.kind) {
+    case 'stops':
+      return `The run stopped after ${turnsWords(v.turns)}.`;
+    case 'circle':
+      return `At turn ${n(v.second)} the jars are as they were ${v.first === 0 ? 'at the start' : `after turn ${n(v.first)}`}: it goes round for ever.`;
+    case 'grows':
+    case 'trapped':
+      return cutShortWords(shown);
+    default:
+      return '';
+  }
+}
 
 /** `Your bonus guess, "X", was right.` and its other forms (AC-8); the chips line counts the 10. */
 export function bonusResultWords(bonus: string | null, bonusCorrect: boolean | null, correct: boolean): string | null {

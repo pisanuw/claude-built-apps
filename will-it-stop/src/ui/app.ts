@@ -12,7 +12,7 @@ import { loadBank, type Puzzle } from '../core/bank';
 import { BONUS_WORDS, bonusesFor, rightBonus, type Bonus } from '../core/bonus';
 import { allowedStakes, BONUS_CHIPS, chipsDelta, replay, STAKES } from '../core/chips';
 import { dayDate, dayEnd, dayNumber, dayOfDate, moreOrder, todaysFive } from '../core/day';
-import { APP_URL, MSG, bonusResultWords, crowdWords, inTodayWords, pastSetWords, saidWords, shareText, streakWords, chipsWords, countdownWords, cutShortWords, setWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runTurnWords } from '../core/messages';
+import { APP_URL, MSG, bonusResultWords, crowdWords, inTodayWords, pastSetWords, saidWords, shareText, streakWords, chipsWords, countdownWords, cutShortWords, setWords, firstTurnWords, lockedWords, placeWords, proofSentences, ranWords, rightWords, runEndWords, runTurnWords } from '../core/messages';
 import { numberWords } from '../core/numbers';
 import { JARS, type Program } from '../core/program';
 import { holdsBig, startOf, step, type Position } from '../core/interpret';
@@ -24,7 +24,7 @@ import { moreKeyOf, readMore, streakOf, writeMore, type MoreBet, type MoreRecord
 import { checkPanel, lastCheckTurn } from './check';
 import { el, clear } from './dom';
 import { nobodyScreen } from './nobody';
-import { defaultSchedule, playRun, type RunPlayer, type Schedule } from './run';
+import { defaultSchedule, lastTurnShown, playRun, type RunPlayer, type Schedule } from './run';
 import { whyScreen } from './why';
 import { defaultJudge, type Judge, type Judged, type Judging } from './judge';
 import { makeForm } from './make';
@@ -70,6 +70,8 @@ export interface AppOptions {
    * side buttons, and My record and the admin panel wait too, until `release()` (or a page for the person replaces it).
    */
   hold?: boolean;
+  /** The build has sign-in (main.ts: the public Supabase values): a signed-out My record says what it is for. */
+  signInOffered?: boolean;
 }
 
 /** A signed-in person: their account id and email. */
@@ -152,6 +154,14 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
 
 export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const main = root.querySelector<HTMLElement>('#main') ?? root.appendChild(el('main', { id: 'main' }));
+  /**
+   * The page's one polite live region, outside the screen that draws again: it says once how a run ended (AC-48), and
+   * never a turn. The focus goes to the result heading, which says whether the bet was right (AC-15).
+   */
+  const runSaid = root.appendChild(el('p', { class: 'visually-hidden run-said', 'aria-live': 'polite' }));
+  const sayRunEnd = (v: Verdict) => {
+    runSaid.textContent = runEndWords(v, lastTurnShown(v));
+  };
   const store = opts.store ?? browserStore();
   /** Whose records this page plays and shows: the guest, or the signed-in account (AC-40, "Whose records"). */
   const person = opts.person ?? null;
@@ -1112,6 +1122,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     if (route.name === 'more') moreShown = p.id;
     firstTurnOf = null;
     if (again || reducedMotion()) {
+      if (!again) sayRunEnd(v);
       focusAfter = 'result';
       draw();
       return;
@@ -1134,6 +1145,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         if (lastFrame) ranTo.set(moreKey(p.id), lastFrame);
         player = null;
         moreRunning = null;
+        sayRunEnd(v);
         focusAfter = 'result';
         draw();
       },
@@ -1250,8 +1262,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       { class: 'make', 'aria-labelledby': 'make-heading' },
       el('h2', { id: 'make-heading', tabindex: '-1' }, MSG.make),
       el('p', { class: 'mk-intro' }, MSG.makeIntro),
-      el('div', { class: 'mk-layout' }, makeForm(draft, makeChange), el('div', { class: 'mk-card' }, programCard({ program: draft }))),
-      refereeBlock(),
+      // The card first, kept in view while the lists change, with "Ask the referee" under it; then the lists. On a
+      // wide screen the card and the referee are beside the lists (acceptance/m4.md, the owner's profile; D-69).
+      el('div', { class: 'mk-layout' }, el('div', { class: 'mk-card' }, programCard({ program: draft })), refereeBlock(), makeForm(draft, makeChange)),
     );
   }
 
@@ -1317,6 +1330,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const p = ch.program!;
     const v = proven(ch.judged)!;
     if (reducedMotion()) {
+      sayRunEnd(v);
       focusAfter = 'result';
       draw();
       return;
@@ -1339,6 +1353,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         if (lastFrame) ranTo.set('c', lastFrame);
         player = null;
         ch.running = false;
+        sayRunEnd(v);
         focusAfter = 'result';
         draw();
       },
@@ -1576,6 +1591,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     if (justFinished) track('day_done', { chips: replay(record.bets).after });
     if (reducedMotion()) {
       phase = null;
+      sayRunEnd(v);
       focusAfter = 'result';
       draw();
       return;
@@ -1601,6 +1617,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         if (lastFrame) ranTo.set(todayKey(i), lastFrame);
         player = null;
         phase = null;
+        sayRunEnd(v);
         focusAfter = 'result';
         draw();
       },
@@ -1622,6 +1639,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     record = settleOpen(record);
     justFinished = record.at === SET_SIZE;
     const mine = record.bets[i];
+    // Its result shows at once, as with reduced motion: how the run ends is said once (AC-48).
+    sayRunEnd(verdictOf(set[i]));
     // A day change may already have kept this bet in the past results (another tab settled it there): then this
     // tab's write is refused, and the bet is not this tab's to report again (R4.1-1).
     const kept = readPast(store, owner).days.some((d) => d.day === record.day && d.bets.some((b) => b.id === mine.id && b.at === mine.at));
@@ -1848,6 +1867,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     download,
     now,
     waiting: () => holding,
+    signInOffered: opts.signInOffered === true,
   });
 
   applyRoute(routeOf(window.location.hash));
@@ -1901,6 +1921,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     },
     stop: () => {
       stopped = true;
+      runSaid.remove();
       stopRun();
       cancelCountdown?.();
       window.removeEventListener('storage', follow);

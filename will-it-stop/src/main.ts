@@ -16,7 +16,7 @@ const root = document.getElementById('app');
 if (!root) throw new Error('index.html needs <div id="app">');
 const env = supabaseEnv();
 // With a sign-in stored, the first page waits for it, so a signed-in player's first bet is never the guest's (R5.1-4).
-const session = startSession({ root, store: browserStore(), app: { crowd: crowdFor(import.meta.env) }, signInStored: signInStored(env) });
+const session = startSession({ root, store: browserStore(), app: { crowd: crowdFor(import.meta.env), signInOffered: env !== null }, signInStored: signInStored(env) });
 if (env)
   void import('./signin-boot').then(
     (m) => session.attach(m.signIn),

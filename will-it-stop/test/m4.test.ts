@@ -156,7 +156,8 @@ describe('AC-34 "Make your own"', () => {
     expect(options('mk-stop-k')).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
     choose('mk-stop-op', 'ge');
     expect(options('mk-stop-k')).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9']);
-    expect(text('.mk-part:nth-of-type(2) .mk-word')).toBe('or more');
+    // No second "or more" after the number (milestone 6, D-69): the list's word holds it.
+    expect($('.mk-part:nth-of-type(2) .mk-word')).toBeNull();
     choose('mk-stop-op', 'lt');
     expect(options('mk-stop-k')[0]).toBe('1');
     choose('mk-stop-op', 'even');
