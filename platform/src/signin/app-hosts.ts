@@ -66,6 +66,7 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'summit-navigator',
   'tagging-doctor',
   'tamerlane-board',
+  'tangle-to-untie',
   'term-puzzle-season',
   'tetromino-arcade',
   'tiny-brains-league',
