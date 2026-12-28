@@ -1,18 +1,27 @@
 /**
- * The app shell: the router (hash routes, SPEC section 4) and the screens. The header with the name and the theme
- * switch is written statically in index.html (AC-32); this draws `main#main` for each route.
+ * The app shell: the router (hash routes, SPEC section 4) and the screens. The header with the name, the theme switch
+ * and the sign-in slot is written statically in index.html (AC-32); this draws `main#main` for each route, and the
+ * line about a save that did not reach the account (AC-52) just before it.
+ *
+ * Whose progress is shown comes from `ctx.cloud` (src/lib/cloud.ts). When the person changes, the screen is drawn
+ * again from the new person's copy, so an open level loses the undo steps and the reveal of the person before
+ * (AC-50); the focus stays where it was.
  */
 import { parseRoute, type Route } from '../core/router';
 import { levelById, WORLDS } from '../levels';
 import { markTracked, standingOf, type Progress } from '../core/progress';
 import { track } from '../lib/analytics';
-import { STORAGE_KEY, type Store } from '../lib/store';
+import { localStore, personKey, STORAGE_KEY, type Store } from '../lib/store';
 import { httpAnswersApi, type AnswersApi } from '../lib/answers-api';
 import { localDevice, type Device } from '../lib/device';
+import type { AccountApi } from '../lib/account-api';
+import { Cloud, localPending, type PendingStore } from '../lib/cloud';
 import { h } from './dom';
 import { renderHome } from './home';
-import { mountLevel, type LevelScreen } from './level';
+import { mountLevel } from './level';
 import { renderAbout } from './about';
+import { mountMe } from './me';
+import { mountAdmin } from './admin';
 
 export interface Ctx {
   /** The progress stored now, read again on every call, so a change from another tab is never missed (R1a.1-1). */
@@ -29,20 +38,44 @@ export interface Ctx {
   readonly api: AnswersApi;
   /** The device id and the player hash made from it (AC-15). */
   readonly device: Device;
+  /** Who is signed in, whose copy is shown, and the account's copy (AC-48 to AC-53). */
+  readonly cloud: Cloud;
 }
 
-export function makeCtx(store: Store, deps: { api?: AnswersApi; device?: Device } = {}): Ctx {
+export interface CtxDeps {
+  api?: AnswersApi;
+  device?: Device;
+  /** The signed-in person's calls; null (the preview build) when nobody can sign in. */
+  account?: AccountApi | null;
+  /** Where the person copies and the waiting saves are kept (default localStorage). */
+  storage?: () => Storage | null;
+  storeFor?: (userId: string) => Store;
+  pending?: PendingStore;
+}
+
+/** `store` is the signed-out copy; each signed-in person's copy is `storeFor(userId)`. */
+export function makeCtx(store: Store, deps: CtxDeps = {}): Ctx {
   const loaded = store.load();
+  const storage = deps.storage ?? (() => window.localStorage);
+  const device = deps.device ?? localDevice(storage);
+  const cloud = new Cloud({
+    anon: store,
+    storeFor: deps.storeFor ?? ((id) => localStore(storage, personKey(id))),
+    pending: deps.pending ?? localPending(storage),
+    account: deps.account ?? null,
+    device,
+  });
   const ctx: Ctx = {
     api: deps.api ?? httpAnswersApi(),
-    device: deps.device ?? localDevice(),
-    progress: () => store.load().progress,
-    update: (change) => store.update(change),
+    device,
+    cloud,
+    progress: () => cloud.progress(),
+    update: (change) => cloud.store().update(change),
     unreadable: loaded.unreadable,
     trackOnce: (event, name, props) => {
       // The tracked list is checked as stored now, so another tab's send of the same event counts.
       let fresh = false;
-      store.update((p) => {
+      cloud.store().update((p) => {
         const next = markTracked(p, event);
         fresh = next !== null;
         return next;
@@ -58,10 +91,16 @@ export function makeCtx(store: Store, deps: { api?: AnswersApi; device?: Device 
         ctx.trackOnce(`world_done:${world.number}`, 'world_done', { world: world.number });
     },
   };
+  const afterSolve = ctx.afterSolve;
+  // A signed-in solve goes to the account (AC-52).
+  (ctx as { afterSolve: Ctx['afterSolve'] }).afterSolve = (levelId) => {
+    afterSolve(levelId);
+    if (cloud.person()) void cloud.sync();
+  };
   return ctx;
 }
 
-function renderNotFound(): HTMLElement {
+export function renderNotFound(): HTMLElement {
   return h('section', { class: 'screen notfound', 'aria-labelledby': 'nf-title' },
     h('h1', { id: 'nf-title', tabindex: '-1' }, 'That page is not here'),
     h('p', {}, 'The address may be mistyped, or the level may have moved.'),
@@ -74,34 +113,67 @@ export interface App {
   readonly destroy: () => void;
 }
 
+/** An open screen that keeps state: `sync` takes the progress as stored now, `destroy` ends it. */
+export interface Screen {
+  readonly sync: () => void;
+  readonly destroy: () => void;
+}
+
+const TITLES: Record<Route['name'], string> = {
+  home: 'Line Break',
+  level: 'Level · Line Break',
+  about: 'About · Line Break',
+  me: 'Your progress · Line Break',
+  admin: 'Admin · Line Break',
+  notfound: 'Not here · Line Break',
+};
+
+export const NOT_SAVED = 'Not saved to your account yet.';
+
 /** Draws the current route into `main` and follows the hash from then on. */
 export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App {
   let current: Route = { name: 'home' };
-  let screen: LevelScreen | null = null;
+  let screen: Screen | null = null;
   let first = true;
+  const cloud = ctx.cloud;
 
-  const draw = () => {
+  // The line for a save that did not reach the account (AC-52), one live region for the page's life.
+  const note = h('div', { class: 'sync-note', role: 'status' });
+  main.before(note);
+  const drawNote = () => {
+    if (cloud.status() !== 'failed' || !cloud.person()) {
+      note.replaceChildren();
+      note.hidden = true;
+      return;
+    }
+    const again = h('button', { type: 'button', class: 'button small' }, 'Try again');
+    again.addEventListener('click', () => void cloud.sync());
+    note.hidden = false;
+    note.replaceChildren(h('p', {}, NOT_SAVED, ' ', again));
+  };
+
+  const draw = (focus = true) => {
     current = parseRoute(win.location.hash);
     screen?.destroy();
     screen = null;
     main.replaceChildren();
     if (current.name === 'home') main.append(renderHome(ctx));
     else if (current.name === 'about') main.append(renderAbout());
+    else if (current.name === 'me') screen = mountMe(main, ctx);
+    else if (current.name === 'admin') screen = mountAdmin(main, ctx);
     else if (current.name === 'level') {
       const level = levelById(current.id);
       if (level) screen = mountLevel(main, level, ctx);
     } else main.append(renderNotFound());
-    const title = current.name === 'level' ? `${levelById(current.id)?.title ?? 'Level'} · Line Break` : current.name === 'about' ? 'About · Line Break' : current.name === 'notfound' ? 'Not here · Line Break' : 'Line Break';
-    win.document.title = title;
+    win.document.title = current.name === 'level' ? `${levelById(current.id)?.title ?? 'Level'} · Line Break` : TITLES[current.name];
     // After the first screen, a new screen takes the focus at its heading, so a keyboard or screen reader user starts there.
-    if (!first) (main.querySelector('h1') as HTMLElement | null)?.focus();
+    if (!first && focus) (main.querySelector('h1') as HTMLElement | null)?.focus();
+    if (focus) win.scrollTo?.(0, 0);
     first = false;
-    win.scrollTo?.(0, 0);
   };
-  // Another tab changed the progress (R1a.1-1): the home list is drawn again, keeping the focus on the same link, and
-  // an open level takes the stored state of its own level. The browser sends this event to every other tab.
-  const onStorage = (e: StorageEvent) => {
-    if (e.key !== null && e.key !== STORAGE_KEY) return;
+  // The progress changed (another tab, or the account): the home list is drawn again, keeping the focus on the same
+  // link, and an open screen takes the stored state.
+  const follow = () => {
     if (screen) {
       screen.sync();
       return;
@@ -117,15 +189,37 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
       (links[nth] ?? links[0])?.focus();
     }
   };
-  win.addEventListener('hashchange', draw);
+  // The browser sends this event to every other tab (R1a.1-1): the signed-out copy, or the signed-in person's.
+  const onStorage = (e: StorageEvent) => {
+    const person = cloud.person();
+    if (e.key !== null && e.key !== (person ? personKey(person.id) : STORAGE_KEY)) return;
+    follow();
+  };
+  const off = cloud.on((e) => {
+    if (e === 'person') {
+      draw(false);
+      drawNote();
+    } else if (e === 'known') {
+      if (current.name === 'me' || current.name === 'admin') draw(false);
+    } else if (e === 'progress') follow();
+    else {
+      drawNote();
+      screen?.sync();
+    }
+  });
+  const onHash = () => draw();
+  win.addEventListener('hashchange', onHash);
   win.addEventListener('storage', onStorage);
   draw();
+  drawNote();
   return {
     route: () => current,
     destroy: () => {
-      win.removeEventListener('hashchange', draw);
+      off();
+      win.removeEventListener('hashchange', onHash);
       win.removeEventListener('storage', onStorage);
       screen?.destroy();
+      note.remove();
     },
   };
 }

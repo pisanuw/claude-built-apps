@@ -11,6 +11,8 @@ export interface Best {
   readonly key: string;
   readonly answer: readonly number[];
   readonly total: number;
+  /** The moves it took (from milestone 3, sent with the account's copy; older bests have none). */
+  readonly moves?: number;
 }
 
 /**
@@ -57,7 +59,11 @@ export function parseProgress(text: string | null): { progress: Progress; unread
     for (const [id, p] of Object.entries(raw.levels)) {
       if (!p || typeof p.key !== 'string' || !isIntArray(p.breaks) || !Number.isInteger(p.moves) || p.moves < 0) continue;
       const history = Array.isArray(p.history) ? p.history.filter(isIntArray).slice(-HISTORY_LIMIT) : [];
-      const best = p.best && typeof p.best.key === 'string' && isIntArray(p.best.answer) && Number.isFinite(p.best.total) ? p.best : undefined;
+      const b = p.best;
+      const best =
+        b && typeof b.key === 'string' && isIntArray(b.answer) && Number.isFinite(b.total)
+          ? { key: b.key, answer: b.answer, total: b.total, ...(Number.isInteger(b.moves) && (b.moves as number) >= 0 ? { moves: b.moves } : {}) }
+          : undefined;
       const f = p.first;
       const first =
         f && typeof f.key === 'string' && isIntArray(f.answer) && Number.isInteger(f.moves) && ['pending', 'recorded', 'refused'].includes(f.state)
@@ -124,12 +130,15 @@ export function withLevelState(progress: Progress, level: Level, state: { breaks
   return { ...progress, levels: { ...progress.levels, [level.id]: entry } };
 }
 
-/** The progress after "Set it" with an allowed answer: the best is kept unless this one is lower, or the old one is stale. */
-export function withSetting(progress: Progress, level: Level, answer: readonly number[], total: number): Progress {
+/**
+ * The progress after "Set it" with an allowed answer: the best is kept unless this one is lower, or the old one is
+ * stale. `moves` is kept with a new best, for the account's copy (AC-49).
+ */
+export function withSetting(progress: Progress, level: Level, answer: readonly number[], total: number, moves?: number): Progress {
   const old = progress.levels[level.id];
   const standing = standingOf(level, old);
   const keep = old?.best && standing.kind === 'solved' && standing.total <= total;
-  const best: Best = keep && old?.best ? old.best : { key: level.key, answer: [...answer], total };
+  const best: Best = keep && old?.best ? old.best : { key: level.key, answer: [...answer], total, ...(moves === undefined ? {} : { moves }) };
   const base: LevelProgress = old ?? { key: level.key, breaks: [...answer], moves: 0, history: [] };
   return { ...progress, levels: { ...progress.levels, [level.id]: { ...base, best } } };
 }

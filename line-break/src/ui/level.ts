@@ -561,7 +561,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     }
     const s = score(scoring, ed.breaks);
     if (!s.ok) return;
-    ctx.update((p) => withSetting(p, level, ed.breaks, s.total));
+    ctx.update((p) => withSetting(p, level, ed.breaks, s.total, ed.moves));
     // The first answer for this key on this device, kept pending until the server records or refuses it (AC-15).
     ctx.update((p) => withFirst(p, level, { key: level.key, answer: ed.breaks, moves: ed.moves, state: 'pending' }));
     const sol = solutionOf(level);
