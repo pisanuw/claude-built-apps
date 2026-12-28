@@ -69,6 +69,8 @@ export function mountAdmin(root: HTMLElement, opts: AdminOptions = {}): AdminPag
   let person: User | null = null;
   let recorded: string | null = null;
   let seq = 0;
+  /** The failure shown came from a session the library could not renew (M4-D1), not from a failed list (R5.1-1). */
+  let renewalStuck = false;
   let pending: Promise<unknown> = Promise.resolve();
 
   function draw(people: AdminPerson[]): void {
@@ -122,16 +124,20 @@ export function mountAdmin(root: HTMLElement, opts: AdminOptions = {}): AdminPag
       list.replaceChildren();
       // R4.2-2: after a failure the library tries to renew again, for up to about 30 s: say so rather than go blank;
       // an ordinary signed-out load stays blank for the instant before the answer, so "Sign in" does not flash it
-      status.textContent = status.textContent === ADMIN_FAILED ? ADMIN_CHECKING : '';
+      // R5.1-1: only after M4-D1's failure; a failed list followed by "Sign out" is an ordinary signed-out load
+      status.textContent = renewalStuck ? ADMIN_CHECKING : '';
+      renewalStuck = false;
       // M4-D1: "nobody" can also be a session the library could not renew offline; that is a failure, with Try again
       pending = renewalFailed(client).then((stuck) => {
         if (mine !== seq || person) return;
         status.textContent = stuck ? ADMIN_FAILED : SIGN_IN_FIRST;
         retry.hidden = !stuck;
+        renewalStuck = stuck;
         if (stuck && document.activeElement === status) retry.focus({ preventScroll: true });
       });
       return;
     }
+    renewalStuck = false;
     const id = person.id;
     if (!list.firstChild) status.textContent = ADMIN_LOADING;
     pending = api.adminPeople(id).then(

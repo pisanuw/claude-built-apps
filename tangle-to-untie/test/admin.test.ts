@@ -211,6 +211,21 @@ describe('AC-42 the admin page', () => {
     expect(seen).not.toContain(ADMIN_CHECKING);
   });
 
+  it('R5.1-1: an admin whose list failed signs out: the page asks to sign in and never says it is checking', async () => {
+    hub.rest.down = /admin_people/;
+    await open(ADA);
+    expect(status()).toBe(ADMIN_FAILED);
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => seen.push(status() ?? ''));
+    watch.observe(root, { subtree: true, childList: true, characterData: true });
+    await client.auth.signOut({ scope: 'local' });
+    await vi.waitFor(() => expect(status()).toBe(SIGN_IN_FIRST));
+    await page.settled();
+    watch.disconnect();
+    expect(seen).not.toContain(ADMIN_CHECKING);
+    expect(status()).toBe(SIGN_IN_FIRST);
+  });
+
   it('M4-D1, the nearest case: signed out with no session stored, the page still asks to sign in', async () => {
     offline = true;
     await open(null);
