@@ -21,6 +21,17 @@
   --highlight: #be123c;
   --disc-bg: #ffffff;
   --disc-text: #312e81;
+  /* the sign-in buttons and panel (AC-38): Google's light theme; the dark blocks give Google's dark theme */
+  --signin-bg: #ffffff;
+  --signin-border: #747775;
+  --signin-text: #1f1f1f;
+  --signin-hover: #f8f9fa;
+  --signin-glyph: #64748b;
+  --signin-hint: #444746;
+  --signin-error: #b3261e;
+  --signin-link: #0b57d0;
+  --g-light: block;
+  --g-dark: none;
 }
 @media screen {
   :root[data-theme="dark"] {
@@ -39,6 +50,16 @@
     --highlight: #fb7185;
     --disc-bg: #151a2e;
     --disc-text: #e0e7ff;
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --signin-hint: #a8aeb9;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-light: none;
+    --g-dark: block;
   }
 }
 @media screen and (prefers-color-scheme: dark) {
@@ -58,6 +79,16 @@
     --highlight: #fb7185;
     --disc-bg: #151a2e;
     --disc-text: #e0e7ff;
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --signin-hint: #a8aeb9;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-light: none;
+    --g-dark: block;
   }
 }
 @media print {
@@ -198,3 +229,58 @@ main .choice.hinted { border: 3px solid var(--outline); }
 .move-shown .board-svg { max-width: 240px; border-radius: 6px; }
 .move-shown figcaption { margin-top: 0.5rem; }
 .from-way { color: var(--muted); }
+
+/*
+ * Sign-in (milestone 4, AC-38): the template's two buttons at the right of the header (src/lib/auth.ts,
+ * signin-styles.ts), in Google's dark theme on the dark page (fill #131314, stroke #8E918F, text #E3E3E3, the dark G
+ * from signin-assets.zip); the email-code button the same, so neither is more prominent; the panel and the code box in
+ * the page's colours. The place is kept from the first paint (src/ui/static.ts). Below 640 px the round icon buttons
+ * are 44 px, AC-23's least size, their aspect kept (D-53).
+ */
+.signin-slot { display: flex; align-items: center; min-height: 40px; min-width: 88px; }
+.hw-signin-button { background: var(--signin-bg); border-color: var(--signin-border); color: var(--signin-text); }
+.hw-signin-button:hover { background: var(--signin-hover); }
+.hw-signin-button:focus-visible, .hw-signin-text:focus-visible { outline-color: var(--signin-link); }
+.hw-signin-glyph { color: var(--signin-glyph); }
+.hw-signin-google-logo .hw-g-light { display: var(--g-light); }
+.hw-signin-google-logo .hw-g-dark { display: var(--g-dark); }
+.hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--field-border); }
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
+.hw-signin-hint { color: var(--signin-hint); }
+.hw-signin-error { color: var(--signin-error); }
+.hw-signin-panel input.hw-signin-code-input[aria-invalid='true'] { border-color: var(--signin-error); }
+.hw-signin-text { color: var(--signin-link); }
+.hw-solves-open { justify-self: start; }
+@media (max-width: 639.98px) {
+  .hw-signin-icon { width: 44px; height: 44px; padding: 0 11px; border-radius: 22px; }
+}
+
+/* The winning panel's place for keeping the solve (AC-40), and My solves (AC-40, AC-41) */
+.win-keep:empty { display: none; }
+.win-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.25rem 0 0.5rem; }
+.keep-text { margin: 0; }
+.my-solves { margin: 0.5rem 0 0.75rem; padding: 0.75rem; border: 1px solid var(--field-border); border-radius: 10px; background: var(--surface); }
+.solves-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.solves-head h2 { margin: 0; font-size: 1.1rem; }
+.solves-status { margin: 0.5rem 0; }
+.solves-status:empty { display: none; }
+.solves-list { margin: 0 0 0.5rem; padding-left: 1.5rem; }
+.solves-list li { margin: 0.35rem 0; overflow-wrap: anywhere; }
+.solves-list a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; color: var(--accent); font-weight: 600; }
+.solve-when { font-weight: 600; }
+.solve-note { color: var(--muted); }
+.solves-confirm { margin-top: 0.5rem; padding: 0.5rem 0.75rem; border: 2px solid var(--highlight); border-radius: 10px; }
+.solves-confirm p { margin: 0 0 0.5rem; }
+
+/* admin.html (AC-42): a table, one card a person below 640 px so nothing scrolls sideways */
+#admin { max-width: 72rem; margin: 0 auto; padding: 0.5rem 1rem 1rem; box-sizing: border-box; }
+.admin h2 { margin-top: 1rem; font-size: 1.1rem; }
+.admin-table { border-collapse: collapse; width: 100%; }
+.admin-table th, .admin-table td { padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--field-border); text-align: left; overflow-wrap: anywhere; }
+@media (max-width: 639.98px) {
+  .admin-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .admin-table, .admin-table tbody, .admin-table tr, .admin-table td { display: block; }
+  .admin-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--field-border); }
+  .admin-table td { border: 0; padding: 0.1rem 0; }
+  .admin-table td::before { content: attr(data-label) ": "; font-weight: 600; }
+}
