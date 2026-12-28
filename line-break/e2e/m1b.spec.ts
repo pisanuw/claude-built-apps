@@ -346,10 +346,15 @@ for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch d
     // [level, stored breaks, the break to drag, where it should end up, label]
     const cases: [string, number[], number, number, string][] = [];
     for (const [id, k] of [['w1-01', 9], ['w1-02', 11], ['w1-05', 11], ['w1-06', 11], ['w1-07', 11], ['w1-04', 9], ['w1-03', 11]] as const) cases.push([id, [k], k, k - 2, 'wrapped']);
-    for (const l of LEVELS) {
+    for (const l of LEVELS.filter((x) => x.world === 1)) {
       const o = [...optimumOf(l.id)];
       cases.push([l.id, o, o[0], o[0] - 1, 'fits, left'], [l.id, o, o[0], o[0] + 1, 'fits, right']);
       if (o.length >= 3) cases.push([l.id, o, o[1], o[1] - 1, 'middle line']);
+    }
+    // World 2 (milestone 2): the first line of each optimum, in IBM Plex Serif, dragged one word left
+    for (const l of LEVELS.filter((x) => x.world === 2)) {
+      const o = [...optimumOf(l.id)];
+      cases.push([l.id, o, o[0], o[0] - 1, 'world 2, left']);
     }
     for (const [id, breaks, from, to, label] of cases) {
       await openWith(page, id, breaks);
@@ -357,6 +362,9 @@ for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch d
       const box = await page.locator(`.play .editor .end[data-k="${from}"]`).boundingBox();
       const target = await page.locator(`.play .editor .w[data-i="${to - 1}"]`).boundingBox();
       if (!box || !target) throw new Error(`${id}: no marker or word`);
+      // the whole marker is on the page, none of it cut off by the page's edge
+      const pageBox = await page.locator('.play .page').boundingBox();
+      if (!pageBox || box.x + box.width > pageBox.x + pageBox.width) failed.push(`${size.width} ${id} ${label}: the marker ends at ${box.x + box.width}, past the page (${pageBox && pageBox.x + pageBox.width})`);
       const want = JSON.stringify(breaks.map((b) => (b === from ? to : b)));
       for (const r of RADII) {
         for (const [fx, fy] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0], [0, -1], [0, 1]]) {
@@ -384,7 +392,7 @@ for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch d
     await context.close();
   }
   expect(failed).toEqual([]);
-  expect(tried).toBe(1395); // 31 cases, 5 radii, 9 points
+  expect(tried).toBe(1755); // 39 cases (31 of World 1, 8 of World 2), 5 radii, 9 points
 });
 
 test('AC-3 and AC-4 (re-check 2): with a finger, a tap on the marker selects its break, a tap on a word toggles that word, and a vertical swipe scrolls', async ({ browser }, info) => {
