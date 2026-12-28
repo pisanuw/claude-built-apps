@@ -19,7 +19,7 @@ import { startApp } from '../src/ui/app';
 import { counted, exampleSteps } from '../src/ui/how-view';
 import { localKey } from '../src/ui/progress-store';
 import { caseProp, track } from '../src/ui/track';
-import { A, FakeLink, flush } from './fake-link';
+import { A, B, FakeLink, flush } from './fake-link';
 import { SPEC_PRIVACY } from './spec-privacy';
 
 const html = readFileSync('index.html', 'utf8');
@@ -411,6 +411,70 @@ describe('AC-43 every screen that reads account data has its empty, loading and 
     expect(q('[data-testid="result-line"]').textContent).toMatch(/^You crossed out 1\./);
   });
 
+  it('R6.1-2 (a): when the template draws its buttons only once the library answers, the focus still moves from "Try again" to the first of them', async () => {
+    open('#/case/01', null, { attach: false });
+    const slot = document.getElementById('signin') as HTMLElement;
+    let fail = true;
+    let answer!: () => void;
+    // As the template: `startSignIn` returns at once, and the buttons are drawn when the library first answers.
+    const draw = (s: HTMLElement) => s.replaceChildren(...['Sign in with Google', 'Email code'].map((t) => Object.assign(document.createElement('button'), { textContent: t })));
+    // The template draws at the library's first answer, and again at its second (getSession, then the first event).
+    const load = vi.fn(async () => {
+      if (fail) throw new Error('chunk lost');
+      return {
+        startSignIn: (s: HTMLElement): AuthLink => {
+          void new Promise<void>((r) => (answer = r)).then(async () => {
+            draw(s);
+            await flush();
+            draw(s);
+          });
+          return link;
+        },
+      };
+    });
+    connectSignIn(account, load, slot);
+    await flush();
+    const again = button('Try again', slot);
+    again.focus();
+    fail = false;
+    again.click();
+    await flush();
+    // Loaded, not drawn yet: the focus stays where it was.
+    expect(document.activeElement).toBe(again);
+    answer();
+    await flush();
+    await flush();
+    expect(document.activeElement?.textContent).toBe('Sign in with Google');
+    expect(slot.contains(document.activeElement)).toBe(true);
+  });
+
+  it('R6.1-2 (a), the nearest case: a person who moved the focus elsewhere meanwhile keeps it there', async () => {
+    open('#/case/01', null, { attach: false });
+    const slot = document.getElementById('signin') as HTMLElement;
+    let fail = true;
+    let answer!: () => void;
+    const load = vi.fn(async () => {
+      if (fail) throw new Error('chunk lost');
+      return {
+        startSignIn: (s: HTMLElement): AuthLink => {
+          void new Promise<void>((r) => (answer = r)).then(() => s.replaceChildren(Object.assign(document.createElement('button'), { textContent: 'Sign in with Google' })));
+          return link;
+        },
+      };
+    });
+    connectSignIn(account, load, slot);
+    await flush();
+    button('Try again', slot).focus();
+    fail = false;
+    button('Try again', slot).click();
+    await flush();
+    const line = q<HTMLButtonElement>('button.line[data-line="1"]');
+    line.focus();
+    answer();
+    await flush();
+    expect(document.activeElement).toBe(line);
+  });
+
   it('with a stored session, the pages\' "Try again" and the bar\'s load the module the same way', async () => {
     open('#/cases', A, { known: false, attach: false });
     const slot = document.getElementById('signin') as HTMLElement;
@@ -601,6 +665,239 @@ describe('AC-57 guest records not saved after "Yes"', () => {
     button('Yes, delete my progress').click();
     await flush();
     expect(note().textContent).toBe('');
+  });
+});
+
+const guest = (ids: string[]) => localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: Object.fromEntries(ids.map((id) => [id, { lines: 1, tries: 2 }])) }));
+
+describe('R6.1-2 (b), R6.1-3, R6.1-7: AC-57\'s message and the question against a send, "Delete my progress" and a change of person', () => {
+  const waiting = (pending: string[], guestIds: string[] = []) =>
+    localStorage.setItem(
+      PROGRESS_KEY,
+      JSON.stringify({
+        solves: Object.fromEntries(guestIds.map((id) => [id, { lines: 1, tries: 2 }])),
+        pending: { user: A.id, solves: Object.fromEntries(pending.map((id) => [id, { lines: 1, tries: 2 }])) },
+      }),
+    );
+  /** Holds "Delete my progress" at the service until the returned function is called; `fail` makes it fail then. */
+  const holdDeletion = (fail = false) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const del = link.api.deleteSolves;
+    link.api.deleteSolves = async (user) => {
+      await held;
+      if (fail) throw new Error('down');
+      return del(user);
+    };
+    return release;
+  };
+  const deleteProgress = () => {
+    button('Delete my progress').click();
+    button('Yes, delete my progress').click();
+  };
+  const status = () => q('[data-testid="data-status"]').textContent;
+
+  it('R6.1-2 (b): the question stays the same element while a send of waiting records ends, so the focus stays on "Yes"; when the message takes its place, the focus goes to "Try again"', async () => {
+    waiting(['05'], ['07']);
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    let release!: () => void;
+    link.hold = new Promise<void>((r) => (release = r));
+    open('#/cases', A);
+    await flush();
+    const yes = button('Yes', note());
+    yes.focus();
+    release();
+    await flush();
+    link.hold = null;
+    expect(yes.isConnected).toBe(true);
+    expect(document.activeElement).toBe(yes);
+    yes.click();
+    await flush();
+    expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+    expect(document.activeElement).toBe(button('Try again', note()));
+  });
+
+  it('R6.1-2 (b), the nearest case: a question for another count is drawn anew', async () => {
+    guest(['01', '02']);
+    open('#/cases', A);
+    await flush();
+    const first = note().querySelector('[data-testid="merge-question"]');
+    expect(text(note())).toContain('2');
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: { '01': { lines: 1, tries: 2 } } }));
+    link.emit(null);
+    link.emit(B);
+    await flush();
+    expect(note().querySelector('[data-testid="merge-question"]')).not.toBe(first);
+  });
+
+  it('R6.1-3 (a): while "Delete my progress" runs, the message\'s "Try again" is unavailable and sends nothing, and no case is saved after the deletion', async () => {
+    guest(['01', '07']);
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    open('#/data', A);
+    await flush();
+    button('Yes', note()).click();
+    await flush();
+    expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+    link.recordAnswer = null;
+    const release = holdDeletion();
+    deleteProgress();
+    await flush();
+    const again = button('Try again', note());
+    expect(again.getAttribute('aria-disabled')).toBe('true');
+    const before = link.sent.length;
+    again.click();
+    account.resend();
+    await flush();
+    expect(link.sent).toHaveLength(before);
+    release();
+    await flush();
+    expect(status()).toBe('Your progress is deleted.');
+    expect(note().textContent).toBe('');
+    expect(q('[data-testid="account-solved"]').textContent).toBe('Solved in your account: 0');
+    expect(link.rows.get(A.id)?.size ?? 0).toBe(0);
+  });
+
+  it('R6.1-3 (a): a record the send saves while "Delete my progress" waits for it is not shown, and the deletion removes it', async () => {
+    guest(['01', '07']);
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    open('#/data', A);
+    await flush();
+    button('Yes', note()).click();
+    await flush();
+    link.recordAnswer = null;
+    let releaseSend!: () => void;
+    link.hold = new Promise<void>((r) => (releaseSend = r));
+    button('Try again', note()).click();
+    const release = holdDeletion();
+    deleteProgress();
+    await flush();
+    releaseSend();
+    await flush();
+    link.hold = null;
+    expect(link.rows.get(A.id)?.has('01')).toBe(true);
+    expect(q('[data-testid="account-solved"]').textContent).toBe('Solved in your account: 0');
+    release();
+    await flush();
+    expect(link.rows.get(A.id)?.size ?? 0).toBe(0);
+    expect(q('[data-testid="account-solved"]').textContent).toBe('Solved in your account: 0');
+  });
+
+  it('R6.1-3 (a): the question\'s "Yes" waits while "Delete my progress" runs, and works once it has ended', async () => {
+    guest(['01']);
+    open('#/data', A);
+    await flush();
+    const release = holdDeletion();
+    deleteProgress();
+    await flush();
+    const yes = button('Yes', note());
+    expect(yes.getAttribute('aria-disabled')).toBe('true');
+    yes.click();
+    account.answer(true);
+    await flush();
+    expect(link.sent).toHaveLength(0);
+    expect(account.pendingQuestion()).toEqual({ user: A.id, count: 1 });
+    release();
+    await flush();
+    expect(yes.hasAttribute('aria-disabled')).toBe(false);
+    yes.click();
+    await flush();
+    expect(link.sent.map((x) => x.id)).toEqual(['01']);
+    expect(q('[data-testid="account-solved"]').textContent).toBe('Solved in your account: 1');
+  });
+
+  it('R6.1-3 (b): a deletion that fails during a send leaves the message with the cases still waiting; one that succeeds ends it', async () => {
+    guest(['01', '07']);
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    open('#/data', A);
+    await flush();
+    button('Yes', note()).click();
+    await flush();
+    let releaseSend!: () => void;
+    link.hold = new Promise<void>((r) => (releaseSend = r));
+    button('Try again', note()).click();
+    const release = holdDeletion(true);
+    deleteProgress();
+    await flush();
+    releaseSend();
+    await flush();
+    link.hold = null;
+    // The send was cut short by the deletion; the cases still wait.
+    expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+    release();
+    await flush();
+    expect(status()).toBe('Could not delete your progress. Try again.');
+    expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+    expect(Object.keys(JSON.parse(localStorage.getItem(PROGRESS_KEY)!).pending.solves)).toEqual(['01', '07']);
+    // Again, and it works: the message goes with the cases.
+    link.api.deleteSolves = new FakeLink().api.deleteSolves;
+    button('Yes, delete my progress').click();
+    await flush();
+    expect(note().textContent).toBe('');
+  });
+
+  it('R6.1-3 (c): the same person signing in again in one page load sends what still waits, without asking', async () => {
+    waiting(['05']);
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    open('#/cases', A);
+    await flush();
+    expect(text(note())).toContain(UNSAVED_TEXT.count(1));
+    // The session ends by itself, not by a "Sign out" press: the case stays in the key.
+    link.emit(null);
+    await flush();
+    expect(note().textContent).toBe('');
+    link.recordAnswer = null;
+    link.emit(A);
+    await flush();
+    expect(link.sent.map((x) => x.id)).toEqual(['05', '05']);
+    expect(note().textContent).toBe('');
+    expect(q('[data-testid="solved-count"]').textContent).toBe('Solved 1 of 24');
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+  });
+
+  it('R6.1-7: "Sign out" pressed takes the message away at the press, before the library\'s event', async () => {
+    waiting(['05']);
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    open('#/cases', A);
+    await flush();
+    expect(text(note())).toContain(UNSAVED_TEXT.count(1));
+    account.signOutPressed();
+    expect(note().textContent).toBe('');
+  });
+
+  it('R6.1-7: "Delete my account" takes the message away for this person, and not for another', async () => {
+    waiting(['05']);
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    open('#/cases', A);
+    await flush();
+    account.accountDeleted(B.id);
+    expect(text(note())).toContain(UNSAVED_TEXT.count(1));
+    account.accountDeleted(A.id);
+    expect(note().textContent).toBe('');
+  });
+
+  it('R6.1-7: the bar\'s "Try again", when the pages wait for the module too, puts them back to "Loading your cases..." while it loads', async () => {
+    open('#/cases', A, { known: false, attach: false });
+    const slot = document.getElementById('signin') as HTMLElement;
+    let fail = true;
+    let gate: Promise<void> = Promise.resolve();
+    let release!: () => void;
+    const load = vi.fn(async () => {
+      await gate;
+      if (fail) throw new Error('chunk lost');
+      return { startSignIn: (): AuthLink => link };
+    });
+    connectSignIn(account, load, slot);
+    await flush();
+    expect(text()).toContain('Could not load your progress.');
+    gate = new Promise<void>((r) => (release = r));
+    fail = false;
+    button('Try again', slot).click();
+    await flush();
+    expect(text()).toContain(ACCOUNT_STATES.cases.loading);
+    expect(text()).not.toContain('Could not load your progress.');
+    release();
+    await flush();
+    expect(q('[data-testid="solved-count"]').textContent).toBe('Solved 0 of 24');
   });
 });
 

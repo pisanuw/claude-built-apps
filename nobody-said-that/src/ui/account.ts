@@ -144,8 +144,16 @@ export class Account {
   private cut = 0;
   /** `record_solve` requests not answered yet: "Delete my progress" waits for them, so none is run after it. */
   private readonly inflight = new Set<Promise<unknown>>();
-  /** How many of this person's claimed guest records the last send left unsaved (AC-57); kept while a send runs again. */
+  /**
+   * How many of this person's claimed guest records the last send left unsaved (AC-57): the count shown while a send runs
+   * again. When no send runs, the count is read from the key (R6.1-3).
+   */
   private unsent = 0;
+  /**
+   * The person's generation while their "Delete my progress" runs: no record of theirs is sent meanwhile, and the
+   * message's "Try again" is unavailable (R6.1-3). A deletion of an earlier person's does not hold the next one's.
+   */
+  private deletingGen: number | null = null;
   /** The bar's own "Try again" after the sign-in module failed on a page that knew it was signed out (AC-43). */
   private relink: (() => void) | null = null;
 
@@ -277,23 +285,37 @@ export class Account {
   }
 
   /**
-   * Guest records this person said "Yes" to that were still not in the account after the last send (AC-57): the count,
-   * or 0. A send started again keeps it until it ends.
+   * Guest records this person said "Yes" to that are not in the account yet (AC-57): the count, or 0. While a send runs
+   * it is what the last send left (0 before the first has ended), so the message neither comes early nor jumps; when no
+   * send runs, it is what still waits in the key under this person's id, so a send that a deletion cut short, a deletion
+   * that failed and a deletion that succeeded each leave the true count (R6.1-3 b).
    */
   unsavedCount(): number {
-    return this.unsent;
+    const person = this.person;
+    if (!person) return 0;
+    if (this.sending.has(this.gen)) return this.unsent;
+    const pending = this.key.read().pending;
+    return pending?.user === person.id ? Object.keys(pending.solves).length : 0;
   }
 
-  /** True while "Try again" sends the unsaved records (the button is then unavailable, AC-57). */
+  /**
+   * True while "Try again" sends the unsaved records, or "Delete my progress" runs (the button is then unavailable,
+   * AC-57; R6.1-3 a).
+   */
   resending(): boolean {
-    return this.person !== null && this.sending.has(this.gen);
+    return this.person !== null && (this.sending.has(this.gen) || this.deletingProgress());
   }
 
-  /** "Try again" under AC-57's message: sends this person's waiting records again. */
+  /** "Try again" under AC-57's message: sends this person's waiting records again; not while a deletion runs (R6.1-3 a). */
   resend(): void {
     const person = this.person;
-    if (!person || this.unsent === 0 || this.sending.has(this.gen)) return;
+    if (!person || this.deletingProgress() || this.unsavedCount() === 0 || this.sending.has(this.gen)) return;
     void this.send(person.id, this.gen);
+  }
+
+  /** True while "Delete my progress" runs: the question's "Yes" waits for it to end (R6.1-3 a). */
+  deletingProgress(): boolean {
+    return this.deletingGen === this.gen;
   }
 
   subscribe(listener: () => void): () => void {
@@ -324,6 +346,8 @@ export class Account {
   answer(yes: boolean): void {
     const q = this.question;
     if (!q || q.user !== this.person?.id) return;
+    // A "Yes" during "Delete my progress" would send records the deletion does not wait for (R6.1-3 a).
+    if (yes && this.deletingProgress()) return;
     this.question = null;
     this.notifyQuestion();
     if (yes) {
@@ -341,10 +365,10 @@ export class Account {
    */
   signOutPressed(): void {
     this.gen++;
-    this.unsent = 0;
     this.question = null;
-    this.notifyQuestion();
     this.key.update((k) => (k.pending ? { ...k, pending: null } : k));
+    // The message reads the key, which no longer holds them: it goes at the press.
+    this.notifyQuestion();
     sessionSet(this.win, DRAFT_KEY, null);
     sessionSet(this.win, TAB_PERSON_KEY, null);
     this.draftCleared = true;
@@ -361,19 +385,26 @@ export class Account {
     if (!person || !api) throw new Error('not signed in');
     const gen = this.gen;
     this.cut++;
-    await Promise.all([...this.inflight].map((request) => request.catch(() => undefined)));
-    if (gen !== this.gen) throw new Error('the person changed');
+    this.deletingGen = gen;
+    this.notifyQuestion();
     try {
-      await api.deleteSolves(person.id);
-    } catch (e) {
-      // A read the deletion made the page drop is made again.
-      if (gen === this.gen && this.status === 'loading') this.load();
-      throw e;
+      await Promise.all([...this.inflight].map((request) => request.catch(() => undefined)));
+      if (gen !== this.gen) throw new Error('the person changed');
+      try {
+        await api.deleteSolves(person.id);
+      } catch (e) {
+        // A read the deletion made the page drop is made again.
+        if (gen === this.gen && this.status === 'loading') this.load();
+        throw e;
+      }
+      // Only this person's waiting records: another person may have signed in meanwhile (R5.1-4).
+      this.key.update((k) => (k.pending?.user === person.id ? { ...k, pending: null } : k));
+    } finally {
+      if (this.deletingGen === gen) this.deletingGen = null;
+      // The message follows what is left in the key: none after a deletion, the same count after one that failed.
+      if (gen === this.gen) this.setUnsent(0);
     }
-    // Only this person's waiting records: another person may have signed in meanwhile (R5.1-4).
-    this.key.update((k) => (k.pending?.user === person.id ? { ...k, pending: null } : k));
     if (gen !== this.gen) return;
-    this.setUnsent(0);
     this.cut++;
     this.records = {};
     this.status = 'ready';
@@ -383,7 +414,8 @@ export class Account {
   /** After "Delete my account": this person's records still waiting in the key go too (S3-1). */
   accountDeleted(user: string): void {
     this.key.update((k) => (k.pending?.user === user ? { ...k, pending: null } : k));
-    if (this.person?.id === user) this.setUnsent(0);
+    // The message reads the key, which no longer holds them (R6.1-7).
+    this.notifyQuestion();
   }
 
   /** "Clear progress on this device" (AC-36): the whole key (S3-1). */
@@ -442,6 +474,10 @@ export class Account {
       if (!this.merged.has(next.id)) {
         this.merged.add(next.id);
         this.merge(next.id);
+      } else {
+        // The same person again in this page load (their session ended without a "Sign out" press): what still waits
+        // under their id is sent, without asking again (R6.1-3 c).
+        void this.send(next.id, this.gen);
       }
     } else {
       this.status = 'ready';
@@ -515,11 +551,12 @@ export class Account {
         // The person changed meanwhile: their records were deleted then, and this answer is not the new person's.
         if (gen !== this.gen) return;
         if (answer.ok || answer.invalid) this.key.update((key) => withoutPending(key, user, id));
-        if (answer.ok) this.apply(answer.row);
+        // Not shown once "Delete my progress" has started: the deletion, which waited for this answer, removes it.
+        if (answer.ok && cut === this.cut) this.apply(answer.row);
       }
     } finally {
       this.sending.delete(gen);
-      if (gen === this.gen) this.setUnsent(cut === this.cut ? left : 0);
+      if (gen === this.gen) this.setUnsent(left);
     }
   }
 
@@ -587,7 +624,7 @@ export function connectSignIn(
       .then(({ startSignIn }) => {
         const hadFocus = slot.contains(doc.activeElement);
         void account.attach(startSignIn(slot));
-        if (hadFocus) slot.querySelector<HTMLElement>('button')?.focus();
+        if (hadFocus) focusFirstButton(slot, again);
       })
       .catch(() => {
         again.removeAttribute('aria-disabled');
@@ -596,6 +633,30 @@ export function connectSignIn(
       });
   };
   start();
+}
+
+/**
+ * Moves the focus to the first sign-in button once there is one (D-80, R6.1-2 a). The template draws its buttons only
+ * when the sign-in library answers, after `startSignIn` has returned, and draws them again at its second answer
+ * (`getSession`, then the first auth event): each draw removes the button that had the focus, the first one the bar's
+ * "Try again". So the watch follows the draws, and puts the focus on the first button each time it was lost to the
+ * page's start. It never takes the focus from where the person has moved it, and stops once they have.
+ */
+function focusFirstButton(slot: HTMLElement, again: HTMLElement): void {
+  const doc = slot.ownerDocument;
+  /** False once the person has moved the focus out of the bar: the watch ends. */
+  const follow = (): boolean => {
+    const active = doc.activeElement;
+    if (active && active !== doc.body && !slot.contains(active)) return false;
+    const first = [...slot.querySelectorAll<HTMLElement>('button')].find((b) => b !== again);
+    if (first && !slot.contains(active)) first.focus();
+    return true;
+  };
+  if (!follow()) return;
+  const watch = new MutationObserver(() => {
+    if (!follow()) watch.disconnect();
+  });
+  watch.observe(slot, { childList: true, subtree: true });
 }
 
 /** A signed-out account for pages and tests without the sign-in library. */

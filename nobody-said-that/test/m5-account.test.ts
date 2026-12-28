@@ -182,19 +182,24 @@ describe('AC-32 and S3-2 the merge', () => {
     expect(account.read()).toEqual({ '03': { lines: 1, tries: 1 } });
   });
 
-  it('runs at most once for each person in a page load (SIGNED_IN twice, and a second sign-in of the same person)', async () => {
-    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: A.id, solves: { '03': { lines: 1, tries: 1 } } } }));
+  it('runs at most once for each person in a page load (SIGNED_IN twice); a second sign-in of the same person sends what still waits, without asking again (R6.1-3 c)', async () => {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: { '05': { lines: 1, tries: 1 } }, pending: { user: A.id, solves: { '03': { lines: 1, tries: 1 } } } }));
     start(A);
     link.recordAnswer = () => ({ ok: false, invalid: false });
     await flush();
+    expect(account.pendingQuestion()).toEqual({ user: A.id, count: 1 });
+    account.answer(false);
     link.emit(A);
     link.emit(A);
     await flush();
     expect(link.sent).toHaveLength(1);
+    // The session ends by itself (no "Sign out" press), and A signs in again in the same page load.
     link.emit(null);
     link.emit(A);
     await flush();
-    expect(link.sent).toHaveLength(1);
+    expect(link.sent.map((x) => x.id)).toEqual(['03', '03']);
+    expect(account.pendingQuestion()).toBeNull();
+    expect(account.unsavedCount()).toBe(1);
   });
 });
 

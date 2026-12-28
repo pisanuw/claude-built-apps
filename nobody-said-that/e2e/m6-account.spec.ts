@@ -234,7 +234,7 @@ test('AC-43: with every request to the sign-in and data service and to Turnstile
   await expect(main(page).getByTestId('sentence')).toBeVisible({ timeout: 20_000 });
 });
 
-test('AC-43: when the sign-in module does not load, the top bar says "Sign-in did not load." with "Try again", which loads it', async ({ page }) => {
+test('AC-43: when the sign-in module does not load, the top bar says "Sign-in did not load." with "Try again", which loads it; pressed with Enter, the focus then moves to the first sign-in button', async ({ page }) => {
   let lost = true;
   await page.route(/\/assets\/signin-[^/]*\.js$/, (r) => (lost ? r.abort('failed') : r.continue()));
   await page.goto('/#/case/01');
@@ -242,9 +242,14 @@ test('AC-43: when the sign-in module does not load, the top bar says "Sign-in di
   await expect(failed).toHaveText('Sign-in did not load. Try again');
   await solve01(page);
   lost = false;
-  await failed.getByRole('button', { name: 'Try again', exact: true }).click();
-  await expect(slot(page).getByRole('button', { name: 'Sign in with Google', exact: true })).toBeVisible();
+  const again = failed.getByRole('button', { name: 'Try again', exact: true });
+  await again.focus();
+  await page.keyboard.press('Enter');
+  const google = slot(page).getByRole('button', { name: 'Sign in with Google', exact: true });
+  await expect(google).toBeVisible();
   await expect(failed).toHaveCount(0);
+  // D-80, R6.1-2 (a): the template draws its buttons once the library answers; the focus follows them, not the page's start.
+  await expect(google).toBeFocused();
 });
 
 for (const width of [375, 1280]) {

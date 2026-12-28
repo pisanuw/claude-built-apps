@@ -219,27 +219,44 @@ export function mountQuestion(slot: HTMLElement, account: Account): () => void {
     el('p', {}, unsavedText, ' ', UNSAVED_TEXT.warning),
     el('p', { class: 'result-actions' }, retry),
   );
+  /** The question on screen, kept while it asks the same person about the same count (R6.1-2 b). */
+  let asked: { user: string; count: number; box: HTMLElement; yes: HTMLElement } | null = null;
   const show = () => {
     const q = account.pendingQuestion();
     const n = account.unsavedCount();
     const hadFocus = slot.contains(slot.ownerDocument.activeElement);
     if (!q && n > 0) {
+      asked = null;
       unsavedText.textContent = UNSAVED_TEXT.count(n);
       if (account.resending()) retry.setAttribute('aria-disabled', 'true');
       else retry.removeAttribute('aria-disabled');
-      if (unsaved.parentNode !== slot) slot.replaceChildren(unsaved);
+      if (unsaved.parentNode !== slot) {
+        slot.replaceChildren(unsaved);
+        // The message takes the question's place: a focus that was on "Yes" goes to "Try again" (R6.1-2 b).
+        if (hadFocus) retry.focus({ preventScroll: true });
+      }
       return;
     }
     if (!q) {
+      asked = null;
       slot.replaceChildren();
       if (hadFocus) slot.ownerDocument.getElementById('app')?.querySelector<HTMLElement>('h1, [tabindex="-1"]')?.focus({ preventScroll: true });
       return;
     }
-    const yes = el('button', { type: 'button', class: 'primary small' }, ACCOUNT_TEXT.yes);
-    const no = el('button', { type: 'button', class: 'secondary small' }, ACCOUNT_TEXT.no);
-    yes.addEventListener('click', () => account.answer(true));
-    no.addEventListener('click', () => account.answer(false));
-    slot.replaceChildren(el('div', { class: 'question', 'data-testid': 'merge-question' }, el('p', {}, ACCOUNT_TEXT.ask(q.count)), el('p', { class: 'result-actions' }, yes, no)));
+    if (!asked || asked.user !== q.user || asked.count !== q.count || asked.box.parentNode !== slot) {
+      const yes = el('button', { type: 'button', class: 'primary small' }, ACCOUNT_TEXT.yes);
+      const no = el('button', { type: 'button', class: 'secondary small' }, ACCOUNT_TEXT.no);
+      // While "Delete my progress" runs, `answer` refuses a "Yes" (R6.1-3 a).
+      yes.addEventListener('click', () => account.answer(true));
+      no.addEventListener('click', () => account.answer(false));
+      const box = el('div', { class: 'question', 'data-testid': 'merge-question' }, el('p', {}, ACCOUNT_TEXT.ask(q.count)), el('p', { class: 'result-actions' }, yes, no));
+      asked = { user: q.user, count: q.count, box, yes };
+      slot.replaceChildren(box);
+      if (hadFocus) yes.focus({ preventScroll: true });
+    }
+    // "Yes" waits while "Delete my progress" runs (R6.1-3 a).
+    if (account.deletingProgress()) asked.yes.setAttribute('aria-disabled', 'true');
+    else asked.yes.removeAttribute('aria-disabled');
   };
   show();
   return account.onQuestion(show);
