@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SIGN_IN_AGAIN } from '../src/lib/account';
 import { PREVIEW_SIGN_IN, previewSendLink } from '../src/lib/preview';
 import { resetSupabase } from '../src/lib/supabase';
-import { onlyDeletions, startSignIn } from '../src/signin';
+import { DELETE_ACCOUNT_WORKS, onlyDeletions, startSignIn } from '../src/signin';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -37,8 +37,9 @@ describe('the sign-in slot', () => {
     await flush();
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(await previewSendLink()).toEqual({ status: 'error', message: PREVIEW_SIGN_IN });
-    // AC-55: until the delete-account redeploy, the notice and no control (DELETE_ACCOUNT_WORKS is false); after it, the control.
-    expect(link.deleteControl(() => undefined).getAttribute('data-testid')).toBe('delete-notice');
+    // AC-55: until the delete-account redeploy, the notice and no control; after it (D-77's flip), the control.
+    expect(link.deleteControl(() => undefined).getAttribute('data-testid')).toBe(DELETE_ACCOUNT_WORKS ? null : 'delete-notice');
+    expect(startSignIn(document.createElement('div'), false).deleteControl(() => undefined).getAttribute('data-testid')).toBe('delete-notice');
     expect(startSignIn(document.createElement('div'), true).deleteControl(() => undefined).tagName).toBe('DETAILS');
   });
 

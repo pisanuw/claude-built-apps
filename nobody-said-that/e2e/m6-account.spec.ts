@@ -11,6 +11,7 @@ import { encodeNotebook } from '../src/core/link';
 import { readFileSync } from 'node:fs';
 import { axe, serious, setTheme, sideways } from './a11y';
 import { FOOTER_FOUND, shiftsOf } from './shift';
+import { DELETE_ACCOUNT_WORKS } from '../src/release';
 import { CORS, person, SESSION_KEY, serve, sessionText, signInByCode, signInByStorage, world, type World } from './stand-in';
 
 const KEY = 'nobody-said-that.progress';
@@ -61,6 +62,8 @@ function heldRecord(answer: () => { status: number; body: unknown } | null) {
 const DOWN = { status: 503, body: { code: 'PGRST000', message: 'down' } };
 
 test('AC-55: the build ships the notice: on #/data and in the panel, "Delete my account" with the sentence, no box or button, and no delete request', async ({ page }) => {
+  // After D-77's flip the build ships state (b), whose steps are in e2e/m6-flipped.spec.ts (they run on both).
+  test.skip(DELETE_ACCOUNT_WORKS, 'the shipped state is the control: e2e/m6-flipped.spec.ts');
   const a = await w.add(person('Ivy'));
   await page.setViewportSize({ width: 375, height: 667 });
   await page.goto('/#/data');
@@ -121,10 +124,14 @@ for (const vp of [
       const panel = slot(page).locator('.hw-signin-panel');
       await expect(panel).toBeVisible();
       await inside(`${route} person panel`, await panel.boundingBox());
-      // While AC-55's notice stands, it is the delete control: wholly inside, its mail link usable.
-      const notice = panel.getByTestId('delete-notice');
-      await inside(`${route} notice`, await notice.boundingBox());
-      await expect(notice.getByRole('link', { name: 'support@hintwise.org' })).toHaveAttribute('href', 'mailto:support@hintwise.org');
+      // While AC-55's notice stands, it is the delete control: wholly inside, its mail link usable. After D-77's flip,
+      // the control itself (its box and button are checked open in e2e/m6-flipped.spec.ts).
+      if (DELETE_ACCOUNT_WORKS) await inside(`${route} control`, await panel.locator('details.hw-account-delete').boundingBox());
+      else {
+        const notice = panel.getByTestId('delete-notice');
+        await inside(`${route} notice`, await notice.boundingBox());
+        await expect(notice.getByRole('link', { name: 'support@hintwise.org' })).toHaveAttribute('href', 'mailto:support@hintwise.org');
+      }
       await inside(`${route} sign out`, await slot(page).getByRole('button', { name: 'Sign out', exact: true }).boundingBox());
       expect(await sideways(page), route).toBe(0);
       await page.keyboard.press('Escape');

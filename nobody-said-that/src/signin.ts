@@ -10,16 +10,12 @@ import { supabaseAccountApi } from './lib/account-api';
 import { mountSignIn, onAuth, type AuthClient } from './lib/auth';
 import { previewAuthClient, previewSendLink } from './lib/preview';
 import { getSupabase, hasSupabase } from './lib/supabase';
+import { DELETE_ACCOUNT_WORKS } from './release';
 import type { AuthLink } from './ui/account';
 import { el } from './ui/dom';
 
-/**
- * Whether the platform's `delete-account` function has been deployed again since this app joined the platform's app
- * list (SPEC question 6; AC-55). Until it has, the live function refuses this app's origin, and the template's control
- * would tell the person to check their connection; so both "Delete my account" places show DELETE_NOTICE instead, and
- * no control that sends the request. The release that follows the redeploy sets this to true (D-77).
- */
-export const DELETE_ACCOUNT_WORKS = false;
+/** The switch of D-77, in src/release.ts. */
+export { DELETE_ACCOUNT_WORKS };
 
 /** AC-55's notice, in place of the control: "Delete my account", and what to do meanwhile. Nothing in it sends a request. */
 export function deleteNotice(doc: Document = document): HTMLElement {

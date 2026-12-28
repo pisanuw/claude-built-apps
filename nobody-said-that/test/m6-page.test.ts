@@ -500,8 +500,12 @@ describe('AC-43 every screen that reads account data has its empty, loading and 
 });
 
 describe('AC-55 "Delete my account" before and after the platform\'s redeploy', () => {
-  it('ships the notice state until the release that follows the redeploy (D-77)', () => {
-    expect(DELETE_ACCOUNT_WORKS).toBe(false);
+  it('the switch is one line of src/release.ts, and the page\'s default follows it: the notice while false, the control once true (D-77, R6.1-4)', () => {
+    const line = /^export const DELETE_ACCOUNT_WORKS = (true|false);$/m.exec(readFileSync('src/release.ts', 'utf8'));
+    expect(line?.[1]).toBe(String(DELETE_ACCOUNT_WORKS));
+    const shipped = startSignIn(document.createElement('div')).deleteControl(() => undefined);
+    expect(shipped.getAttribute('data-testid') === 'delete-notice').toBe(!DELETE_ACCOUNT_WORKS);
+    expect(shipped.classList.contains('hw-account-delete')).toBe(DELETE_ACCOUNT_WORKS);
   });
 
   it('the notice: the title and the sentence, the address a mail link, no box or button', () => {

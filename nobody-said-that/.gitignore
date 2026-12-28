@@ -3,3 +3,4 @@ playwright-report/
 coverage/
 dist/
 dist-stand-in/
+dist-flipped/

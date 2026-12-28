@@ -16,5 +16,5 @@ export default tseslint.config(
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
     },
   },
-  { ignores: ['src/lib/hw-theme.js', 'dist/**', 'dist-stand-in/**', 'coverage/**', 'node_modules/**', 'playwright-report/**', 'test-results/**'] },
+  { ignores: ['src/lib/hw-theme.js', 'dist/**', 'dist-stand-in/**', 'dist-flipped/**', 'coverage/**', 'node_modules/**', 'playwright-report/**', 'test-results/**'] },
 );

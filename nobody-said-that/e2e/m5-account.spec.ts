@@ -9,7 +9,11 @@
  */
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { DELETE_ACCOUNT_WORKS } from '../src/release';
 import { CORS, person, SESSION_KEY, serve, sessionText, signInByCode, signInByStorage, storeSession, world, type Person, type World } from './stand-in';
+
+/** "Delete my account" in `place`: AC-55's notice while D-77's switch is off, the template's control once it is on. */
+const deleteTitle = (place: ReturnType<Page['locator']>) => (DELETE_ACCOUNT_WORKS ? place.locator('details.hw-account-delete > summary') : place.locator('.delete-notice-title'));
 
 const KEY = 'nobody-said-that.progress';
 const DRAFT = 'nobody-said-that.draft';
@@ -118,9 +122,10 @@ for (const vp of [
     const a = await w.add(person('Dee'));
     await signInByStorage(page, a);
     await slot(page).locator('.hw-signin-person').click();
-    // Until the platform's delete-account redeploy, the panel's "Delete my account" is AC-55's notice (milestone 6).
-    await expect(slot(page).locator('.delete-notice-title')).toHaveText('Delete my account');
-    await expect(slot(page).locator('.delete-notice-title')).toBeVisible();
+    // Until the platform's delete-account redeploy, the panel's "Delete my account" is AC-55's notice (milestone 6);
+    // after D-77's flip, the template's control.
+    await expect(deleteTitle(slot(page))).toHaveText('Delete my account');
+    await expect(deleteTitle(slot(page))).toBeVisible();
     await expect(slot(page).getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   });
 }
@@ -543,7 +548,7 @@ test('AC-36 signed in: "Download my progress", "Delete my progress" after a conf
   await page.goto('/#/data');
   await signInByStorage(page, a);
   await expect(main(page).getByTestId('account-solved')).toHaveText('Solved in your account: 2');
-  await expect(main(page).locator('.delete-notice-title')).toHaveText('Delete my account');
+  await expect(deleteTitle(main(page))).toHaveText('Delete my account');
   await expect(main(page).getByTestId('kept').locator('h2')).toHaveText('What is kept');
   const kept = main(page).getByTestId('kept').locator('p');
   await expect(kept).toHaveCount(7);
@@ -566,8 +571,8 @@ test('AC-36 signed in: "Download my progress", "Delete my progress" after a conf
 });
 
 // R5.1-6's farewell after a deletion needs the working control, which this build does not ship until the platform's
-// delete-account redeploy (AC-55, D-77): its page tests (test/m5-page.test.ts, test/m6-page.test.ts) cover it, and
-// e2e/m6-account.spec.ts checks the notice this build ships.
+// delete-account redeploy (AC-55, D-77): its step runs on the flipped copy of this build (e2e/m6-flipped.spec.ts), and
+// its page tests (test/m5-page.test.ts, test/m6-page.test.ts) cover it too.
 
 test('AC-36, S3-1: a claimed record whose save failed goes with "Delete my progress": a reload with the session finds 0 solved', async ({ page }) => {
   const a = await w.add(person('Fay'));

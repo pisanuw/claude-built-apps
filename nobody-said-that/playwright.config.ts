@@ -9,12 +9,14 @@ import { defineConfig } from '@playwright/test';
 //   deploy/target.yml, so the real sign-in library runs; every request to auth.hintwise.org is answered in the test
 //   process (e2e/stand-in.ts), the Data API by test/pglite-rest.ts, a real Postgres holding migration 0001. Chromium
 //   resolves the live hosts to a closed port, so a request the stand-in misses fails here instead of reaching them.
+//   The same server's command also builds `dist-flipped`, the same build with D-77's switch flipped
+//   (e2e/flipped.vite.config.ts), which e2e/m6-flipped.spec.ts serves in place of the page's files.
 const PORT = Number(process.env.E2E_PORT ?? 4391);
 const LIVE_PORT = PORT + 1;
 const ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE';
 const CLOSED = ['auth.hintwise.org', 'nobody-said-that.hintwise.org', 'challenges.cloudflare.com'].map((h) => `MAP ${h} 127.0.0.1:9`).join(', ');
-const STAND_IN = /m[56]-account\.spec\.ts$/;
+const STAND_IN = /m[56]-account\.spec\.ts$|m6-flipped\.spec\.ts$/;
 
 export default defineConfig({
   testDir: 'e2e',
@@ -33,7 +35,7 @@ export default defineConfig({
       env: { VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '' },
     },
     {
-      command: `npx vite build --outDir dist-stand-in --emptyOutDir && npx vite preview --outDir dist-stand-in --port ${LIVE_PORT} --strictPort`,
+      command: `npx vite build --outDir dist-stand-in --emptyOutDir && npx vite build -c e2e/flipped.vite.config.ts && npx vite preview --outDir dist-stand-in --port ${LIVE_PORT} --strictPort`,
       url: `http://localhost:${LIVE_PORT}`,
       reuseExistingServer: false,
       timeout: 120_000,
