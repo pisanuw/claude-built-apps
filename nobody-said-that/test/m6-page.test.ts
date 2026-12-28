@@ -225,6 +225,101 @@ describe('AC-39 the game\'s events', () => {
   });
 });
 
+describe('R6.1-1 events made while the page loads, before the deploy\'s script has defined the tracker', () => {
+  const calls: [string, Record<string, unknown>][] = [];
+  /** The deploy's script runs: it defines the tracker (after the page's module, as `<script defer>` does). */
+  const scriptRuns = () => {
+    (window as unknown as { hintwise: unknown }).hintwise = { track: (name: string, props: Record<string, unknown>) => calls.push([name, props]) };
+  };
+  const loading = () => Object.defineProperty(document, 'readyState', { value: 'interactive', configurable: true });
+  const loaded = () => delete (document as unknown as { readyState?: string }).readyState;
+  const parsed = () => document.dispatchEvent(new Event('DOMContentLoaded'));
+  const onload = () => window.dispatchEvent(new Event('load'));
+  beforeEach(() => {
+    calls.length = 0;
+    loading();
+  });
+  afterEach(() => {
+    delete (window as unknown as { hintwise?: unknown }).hintwise;
+    parsed();
+    onload();
+    loaded();
+  });
+
+  it('the first case of a page load is kept, and sent once when the deferred scripts have run', () => {
+    open('#/case/07', null);
+    expect(q('h1').textContent).toBe('Nobody said that.');
+    scriptRuns();
+    expect(calls).toEqual([]);
+    parsed();
+    expect(calls).toEqual([['case_opened', { case: '07' }]]);
+    onload();
+    parsed();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('the home page\'s case, and a friend\'s link (link_opened, no case_opened), the same; a broken link sends nothing', () => {
+    open('#/', null);
+    scriptRuns();
+    parsed();
+    expect(calls).toEqual([['case_opened', { case: '01' }]]);
+    delete (window as unknown as { hintwise?: unknown }).hintwise;
+    onload();
+    calls.length = 0;
+
+    open(`#/p/${encodeNotebook('Penguins are', ['Owls are birds that fly at night.', 'Swifts are birds that fly for months.', 'Penguins are birds that swim.'])}`, null);
+    scriptRuns();
+    parsed();
+    expect(calls).toEqual([['link_opened', { case: 'own' }]]);
+    delete (window as unknown as { hintwise?: unknown }).hintwise;
+    onload();
+    calls.length = 0;
+
+    open('#/p/broken', null);
+    scriptRuns();
+    parsed();
+    expect(calls).toEqual([]);
+  });
+
+  it('once the tracker is there, a hash change is sent at once, once; and an event made during the load reaches a tracker that only load finds', () => {
+    open('#/case/01', null);
+    scriptRuns();
+    onload();
+    expect(calls).toEqual([['case_opened', { case: '01' }]]);
+    loaded();
+    go('#/case/02');
+    expect(calls).toEqual([
+      ['case_opened', { case: '01' }],
+      ['case_opened', { case: '02' }],
+    ]);
+    parsed();
+    onload();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('a page without the script keeps nothing: what was made during the load is dropped, and after the load nothing is held', () => {
+    open('#/case/01', null);
+    parsed();
+    scriptRuns();
+    onload();
+    expect(calls).toEqual([]);
+    delete (window as unknown as { hintwise?: unknown }).hintwise;
+    loaded();
+    track(window, 'case_opened', { case: '03' });
+    scriptRuns();
+    parsed();
+    onload();
+    expect(calls).toEqual([]);
+  });
+
+  it('an event that waits keeps only case and perfect, like one sent at once', () => {
+    track(window, 'solved', { case: 'line text', perfect: true });
+    scriptRuns();
+    parsed();
+    expect(calls).toEqual([['solved', { case: 'own', perfect: true }]]);
+  });
+});
+
 describe('AC-43 every screen that reads account data has its empty, loading and error states in plain words', () => {
   it('the list in messages.ts: four screens, three states each, plain sentences', () => {
     expect(Object.keys(ACCOUNT_STATES)).toEqual(['home', 'cases', 'data', 'admin']);
