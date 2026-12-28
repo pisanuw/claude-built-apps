@@ -12,12 +12,12 @@ function addAll(p: Page, text: string) {
 }
 
 describe('a first visit (AC-3)', () => {
-  it('shows hole 1 with Strokes 0, Par 1, the failing line, the instruction, and seven unlocked hole buttons', async () => {
+  it('shows hole 3 with Strokes 0, Par 5, the failing line, the instruction, and seven unlocked hole buttons (CR-2)', async () => {
     const p = await openPage('#/');
-    expect(p.text('h1')).toBe('Hole 1: 2 wires');
+    expect(p.text('h1')).toBe('Hole 3: 4 wires');
     expect(p.text('.strokes')).toBe('Strokes 0');
-    expect(p.text('.par')).toBe('Par 1');
-    expect(p.text('.failing')).toBe('1 of 4 inputs of 0s and 1s comes out wrong');
+    expect(p.text('.par')).toBe('Par 5');
+    expect(p.text('.failing')).toBe('11 of 16 inputs of 0s and 1s come out wrong');
     expect(p.text('.hint')).toBe('Click one wire, then another, to join them with a comparator.');
     const holes = p.$$<HTMLButtonElement>('.holes button');
     expect(holes).toHaveLength(7);
@@ -27,8 +27,21 @@ describe('a first visit (AC-3)', () => {
       expect(b.textContent).toBe(`${i + 1}${i + 2} wires`);
       expect(b.getAttribute('aria-label')).toBe(`Hole ${i + 1}, ${i + 2} wires`);
     });
-    expect(holes[0].getAttribute('aria-current')).toBe('true');
-    expect(holes[1].hasAttribute('aria-current')).toBe(false);
+    expect(holes[2].getAttribute('aria-current')).toBe('true');
+    expect(holes.filter((b) => b.hasAttribute('aria-current'))).toHaveLength(1);
+  });
+
+  it('an empty address opens hole 3 too, and an explicit #/hole/1 still opens hole 1 (the two-wire hole)', async () => {
+    const p = await openPage('');
+    expect(p.text('h1')).toBe('Hole 3: 4 wires');
+    const q = await openPage('#/hole/1');
+    expect(q.text('h1')).toBe('Hole 1: 2 wires');
+    expect(q.text('.par')).toBe('Par 1');
+    expect(q.text('.failing')).toBe('1 of 4 inputs of 0s and 1s comes out wrong');
+    expect(q.holeButton(1).getAttribute('aria-current')).toBe('true');
+    // From there, #/ keeps the hole last played.
+    await q.go('#/');
+    expect(q.text('h1')).toBe('Hole 1: 2 wires');
   });
 });
 
@@ -245,7 +258,7 @@ describe('solving hole 3 (AC-7, AC-8)', () => {
     addAll(p, '12');
     p.wireButton(1).click();
     expect(p.text('.notice')).toBe('This hole sorts. Undo or Clear to keep playing.');
-    expect(p.$('.notice').getAttribute('role')).toBe('status');
+    expect(p.live()).toBe('This hole sorts. Undo or Clear to keep playing.');
     p.wireButton(2).click();
     p.key(p.$('.board'), '1');
     expect(p.strokes()).toBe(1);
@@ -342,10 +355,11 @@ describe('the traced input on the board (AC-11, AC-13)', () => {
     }
   });
 
-  it('a sorted hole draws no trace and no circle', async () => {
+  it('a sorted hole draws no 0-1 trace and no circle (its real numbers instead, AC-19)', async () => {
     const p = await openPage('#/hole/1');
     addAll(p, '12');
-    expect(p.$$('.trace, .misplaced, [data-input]')).toHaveLength(0);
+    expect(p.$$('.trace.one, .trace.zero, .misplaced, .unsorted-label')).toHaveLength(0);
+    expect(p.$$('.trace.number').length).toBeGreaterThan(0);
   });
 });
 

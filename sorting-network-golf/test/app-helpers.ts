@@ -1,5 +1,6 @@
 import { mountApp, type App } from '../src/ui/app';
 import { TOP, GAP } from '../src/ui/board';
+import { seeded } from './helpers';
 
 export interface Page {
   app: App;
@@ -17,10 +18,34 @@ export interface Page {
   pointer: (type: string, wire: number, init?: { pointerType?: string; x?: number; dy?: number; pointerId?: number }) => void;
   strokes: () => number;
   network: () => string;
+  /** What the live region says now, without the space that tells repeats apart. */
+  live: () => string;
 }
 
 /** A fresh page at the given address (the game holds no storage in M1). */
-export async function openPage(hash = '#/'): Promise<Page> {
+export interface Animated {
+  el: Element;
+  frames: Keyframe[];
+  delay: number;
+  duration: number;
+}
+
+/** Every call to element.animate since the page was opened (jsdom has no Web Animations). */
+export const animations: Animated[] = [];
+(Element.prototype as unknown as { animate: unknown }).animate = function (this: Element, frames: Keyframe[], o: KeyframeAnimationOptions) {
+  animations.push({ el: this, frames, delay: Number(o.delay), duration: Number(o.duration) });
+  return {} as Animation;
+};
+
+/** Whether the page prefers reduced motion (jsdom has no matchMedia of its own). */
+let reduceMotion = false;
+export function setReduceMotion(on: boolean): void {
+  reduceMotion = on;
+}
+window.matchMedia = ((query: string) => ({ matches: query.includes('reduced-motion') && reduceMotion, media: query })) as unknown as typeof window.matchMedia;
+
+export async function openPage(hash = '#/', random: () => number = seeded(1)): Promise<Page> {
+  animations.length = 0;
   document.body.replaceChildren();
   const root = document.createElement('main');
   root.id = 'app';
@@ -30,7 +55,7 @@ export async function openPage(hash = '#/'): Promise<Page> {
     window.location.hash = hash;
     await changed;
   }
-  const app = mountApp({ root });
+  const app = mountApp({ root, random });
   const $ = <T extends Element = HTMLElement>(sel: string) => root.querySelector(sel) as T;
   const $$ = <T extends Element = HTMLElement>(sel: string) => [...root.querySelectorAll(sel)] as T[];
   const go = async (h: string) => {
@@ -74,5 +99,6 @@ export async function openPage(hash = '#/'): Promise<Page> {
     },
     strokes: () => Number($('.strokes b').textContent),
     network: () => $$('[data-comparator]').map((g) => g.getAttribute('data-comparator')).join(' '),
+    live: () => ($('[aria-live="polite"]').textContent ?? '').trimEnd(),
   };
 }
