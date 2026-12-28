@@ -147,6 +147,8 @@ describe('the saver', () => {
       expect(d.getAttribute('aria-modal')).toBe('true');
       expect(document.getElementById(d.getAttribute('aria-labelledby')!)!.textContent).toBe('Share this deck?');
       expect(d.textContent).toContain('Anyone with the link sees the title, the topic note, and the cards with their clues, and nothing about you.');
+      // The top-tier recheck (fix 3): a copy made from the link is not reached by Stop sharing or a deletion.
+      expect(d.textContent).toContain('A signed-in adult with the link can also keep their own copy with Make my own copy; that copy is theirs, and it stays after you stop sharing or delete your deck.');
       expect(d.contains(document.activeElement)).toBe(true);
       if (how === 'cancel') [...d.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click();
       else d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

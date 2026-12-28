@@ -59,11 +59,12 @@ A deck you paste, type or make stays in this browser tab, and is gone when you c
 HintWise until you save it. A saved deck (its title, topic note, cards and clues, where it came from, whether it is
 shared, its play count, and when it was made and last changed) is kept in that database until you delete it, delete
 all your decks in **My data**, or delete your account. Once you share a deck, anyone with its link can see its title,
-topic note, cards, clues and play count, and nothing about you; **Stop sharing** ends the link. A round played from a
-link adds one to the deck's play count and sets the time of its last play, and records nothing about the player. A
-report keeps its reason, its note and its time with the deck, and a code made from a random number that this browser
-keeps for reports (until you clear the site's data) and the deck, so one browser reports a deck once; it holds no
-name or address. Report notes are deleted when an admin dismisses the reports or restores the deck, and reports go
+topic note, cards, clues and play count, and nothing about you; **Stop sharing** ends the link. A signed-in adult
+with the link can also keep their own copy with **Make my own copy**; that copy is theirs, and it stays after you stop
+sharing or delete your deck. A round played from a link adds one to the deck's play count and sets the time of its
+last play, and records nothing about the player. A report keeps its reason, its note and its time with the deck, and
+a code made from a random number that this browser keeps for reports (until you clear the site's data) and the
+deck, so one browser reports a deck once; it holds no name or address. Report notes are deleted when an admin dismisses the reports or restores the deck, and reports go
 with the deck when it is deleted. HintWise's admins see the email and name of each person who signed in, when they
 first and last used the app, how many decks they saved and share, whether their sharing is blocked, and a reported or
 hidden deck's cards, reports and owner's email.
@@ -79,7 +80,9 @@ out until you press **Forget my key**. The app's **Privacy** page says the same 
 
 **My data** downloads every deck you saved as one file (`share-a-deck-decks.json`), or deletes them all after you
 type DELETE; their shared links stop working. Signed in, open your name at the top right (or go to **My data**) and
-choose **Delete my account**: your account and your data in every HintWise app are deleted.
+choose **Delete my account**: your account is deleted, and so is your data in every HintWise app but UpvoteMe,
+PasteMD, YPai, Chess TD and MeetMe. It does not reach those five: if you used any of them, delete what you made
+there, or email support@hintwise.org.
 
 ## One honest limit
 

@@ -17,6 +17,7 @@ import { DRAFT_BY_KEY, PENDING_KEY } from '../src/lib/draft-store';
 import { memoryStorage, type Allowance } from '../src/lib/llm';
 import type { MakeMode, MakerCalls } from '../src/lib/maker';
 import { DeckRefusal, MemoryWorld, type DeckInput, type DeckRepository } from '../src/lib/repository';
+import { DELETED_MESSAGE } from '../src/lib/account';
 import { mountApp, type App, type AppDeps, type Person } from '../src/ui/app';
 
 const HTML = fs.readFileSync('index.html', 'utf8');
@@ -1099,8 +1100,8 @@ describe('round 1 fixes: the smaller ones', () => {
     // The platform's function ends the session before it answers.
     pressSignOut();
     expect(text()).toContain('Sign in to download or delete your saved decks.');
-    done('Your account and your data in every HintWise app are deleted.');
-    expect(text()).toContain('Your account and your data in every HintWise app are deleted.');
+    done(DELETED_MESSAGE);
+    expect(text()).toContain(DELETED_MESSAGE);
     visit('#/mine');
     visit('#/data');
     expect(text()).not.toContain('are deleted');

@@ -202,3 +202,36 @@ describe('AC-86 the gates', () => {
     for (const step of ['npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'SAD_PG_URL', 'playwright']) expect(body, step).toContain(step);
   });
 });
+
+describe('the top-tier recheck (fix 3): what a deletion and Stop sharing reach', () => {
+  const MONOREPO = fs.existsSync('../platform/supabase.json') && fs.existsSync('../CLAUDE.md');
+  const walkFiles = (dir: string): string[] =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walkFiles(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+
+  it.runIf(MONOREPO)('src/lib/account.ts is the template\'s, byte for byte (the platform\'s words for what deletion does not reach)', () => {
+    expect(fs.readFileSync('src/lib/account.ts', 'utf8')).toBe(fs.readFileSync('../platform/templates/app/src/lib/account.ts', 'utf8'));
+  });
+
+  it('no sentence of the app or its README says deletion reaches every HintWise app without naming the five it does not reach', () => {
+    const files = [...walkFiles('src'), 'README.md', 'docs/public-notes.txt'].filter((f) => /\.(ts|md|txt|json)$/.test(f));
+    let claims = 0;
+    for (const f of files) {
+      const text = fs.readFileSync(f, 'utf8').replace(/\s+/g, ' ');
+      for (const m of text.matchAll(/every HintWise app(.{0,60})/g)) {
+        claims++;
+        expect(m[1], f).toMatch(/^,? but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe/);
+      }
+    }
+    expect(claims).toBeGreaterThanOrEqual(3);
+    const privacy = PRIVACY.sections.flatMap((x) => x.lines).join(' ');
+    expect(privacy).toContain('It does not reach those five: if you used any of them, delete what you made there, or email support@hintwise.org.');
+  });
+
+  it('the privacy page and the README say a copy made with Make my own copy stays after Stop sharing or a deletion', () => {
+    const sentence = MESSAGES.shareCopies;
+    expect(sentence).toContain('it stays after you stop sharing or delete your deck');
+    expect(PRIVACY.sections.find((x) => x.heading === 'What is public')!.lines).toContain(sentence);
+    expect(fs.readFileSync('README.md', 'utf8').replace(/\s+/g, ' ')).toContain('that copy is theirs, and it stays after you stop sharing or delete your deck.');
+  });
+});
+

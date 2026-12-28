@@ -209,6 +209,8 @@ export const MESSAGES = {
   // AC-87: Share is a public action, so it asks first, and says what anyone with the link will see (AC-63).
   shareAsk: 'Share this deck?',
   shareConfirm: 'Share deck',
+  /** The top-tier recheck (fix 3): Stop sharing and deleting do not reach a copy someone made. */
+  shareCopies: 'A signed-in adult with the link can also keep their own copy with Make my own copy; that copy is theirs, and it stays after you stop sharing or delete your deck.',
   shareWhat: 'Sharing makes a link. Anyone with the link sees the title, the topic note, and the cards with their clues, and nothing about you.',
   sharedHidden: 'This deck is under review and cannot be played right now',
   sharedNotHere: 'This deck is not here. The link may be wrong, or the owner may have removed it',
@@ -388,6 +390,7 @@ export const PRIVACY = {
       heading: 'What is public',
       lines: [
         'Once you share a deck, its title, topic note, cards and clues, and its play count, are public to anyone with the link. Nothing about you is shown with it. Stop sharing ends the link.',
+        'A signed-in adult with the link can also keep their own copy with Make my own copy; that copy is theirs, and it stays after you stop sharing or delete your deck.',
       ],
     },
     {
@@ -406,7 +409,7 @@ export const PRIVACY = {
       heading: 'How to delete',
       lines: [
         'My decks deletes one deck. My data downloads every deck you saved as one file, or deletes them all after you type DELETE; their links stop working.',
-        'Delete my account (open your name at the top right, or go to My data) deletes your account and your data in every HintWise app.',
+        'Delete my account (open your name at the top right, or go to My data) deletes your account, and your data in every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe. It does not reach those five: if you used any of them, delete what you made there, or email support@hintwise.org.',
       ],
     },
     {
