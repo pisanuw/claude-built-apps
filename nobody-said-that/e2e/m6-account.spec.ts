@@ -381,3 +381,21 @@ test('S3-5, AC-41: with a stored session, the home page\'s layout shift is at mo
   test.info().annotations.push({ type: 'cls', description: JSON.stringify({ total, entries }) });
   expect(total, JSON.stringify(entries)).toBeLessThanOrEqual(0.1);
 });
+
+test('R5.3-3: a Google sign-in that is refused comes back to the case the person was on, signed out, with no error in the address', async ({ page }) => {
+  w.override = async (route, path) => {
+    if (path !== '/auth/v1/authorize') return false;
+    const to = new URL(route.request().url()).searchParams.get('redirect_to');
+    const error = 'error=access_denied&error_code=bad_oauth_callback&error_description=The+user+denied+access';
+    await route.fulfill({ status: 302, headers: { location: `${to}?${error}#${error}` } });
+    return true;
+  };
+  await page.goto('/#/case/07');
+  await expect(main(page).locator('.case-label')).toHaveText('Case 7');
+  await slot(page).getByRole('button', { name: 'Sign in with Google', exact: true }).click();
+  await page.waitForURL(/#\/case\/07$/);
+  await expect(main(page).locator('.case-label')).toHaveText('Case 7');
+  await expect(slot(page).getByRole('button', { name: 'Sign in with Google', exact: true })).toBeVisible();
+  expect(page.url()).not.toMatch(/error/);
+  expect(await page.evaluate(() => sessionStorage.getItem('nobody-said-that.return-to'))).toBeNull();
+});

@@ -20,7 +20,7 @@ const flip: Plugin = {
     // Already flipped in the source: the copy is the shipped build.
     if (out === code && code.includes('DELETE_ACCOUNT_WORKS = true;')) return null;
     if (out === code) throw new Error('flipped build: DELETE_ACCOUNT_WORKS = false not found in src/release.ts');
-    return out;
+    return { code: out, map: null };
   },
 };
 

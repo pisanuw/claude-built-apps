@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { declinedTag, parseKey, PROGRESS_KEY, type Solve } from '../src/core/progress';
 import type { AuthLink, Person } from '../src/ui/account';
-import { Account, connectSignIn, keepRoute, RETURN_KEY, sessionHint, TAB_PERSON_KEY, takeRoute, watchPresses } from '../src/ui/account';
+import { Account, connectSignIn, forgetRouteOnReturn, keepRoute, RETURN_KEY, sessionHint, TAB_PERSON_KEY, takeRoute, watchPresses } from '../src/ui/account';
 import { DRAFT_KEY } from '../src/ui/make-view';
 import { localKey } from '../src/ui/progress-store';
 import { A, B, FakeLink, flush } from './fake-link';
@@ -714,5 +714,75 @@ describe('the presses the template gives no callback for', () => {
     link.emit(A);
     out.click();
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('R5.3-3 a refused Google sign-in, and a kept route that could go stale', () => {
+  it('(a) back with the error in the query and after the #: the kept route is shown, and the error is taken out of the address', () => {
+    sessionStorage.setItem(RETURN_KEY, '#/case/07');
+    history.replaceState(null, '', '/?error=access_denied&error_code=bad_oauth_callback&error_description=denied#error=access_denied&error_code=bad_oauth_callback&error_description=denied');
+    takeRoute(window);
+    expect(location.search).toBe('');
+    expect(location.hash).toBe('#/case/07');
+    expect(sessionStorage.getItem(RETURN_KEY)).toBeNull();
+  });
+
+  it('(a) other forms: no kept route goes home; the error in the query only; a code the library still needs is left', () => {
+    history.replaceState(null, '', '/#error=access_denied&error_description=denied');
+    takeRoute(window);
+    expect(location.hash).toBe('');
+    expect(location.href).toBe(`${location.origin}/`);
+    history.replaceState(null, '', '/?error=access_denied#/cases');
+    takeRoute(window);
+    expect(`${location.search}${location.hash}`).toBe('#/cases');
+    sessionStorage.setItem(RETURN_KEY, '#/make');
+    history.replaceState(null, '', '/?code=fake&error_description=x');
+    takeRoute(window);
+    expect(`${location.search}${location.hash}`).toBe('?code=fake#/make');
+  });
+
+  it('(a) the nearest case: an address with nothing of the service is left as it was', () => {
+    const replace = vi.spyOn(history, 'replaceState');
+    history.replaceState(null, '', '/#/case/03');
+    replace.mockClear();
+    takeRoute(window);
+    expect(replace).not.toHaveBeenCalled();
+    expect(location.hash).toBe('#/case/03');
+  });
+
+  it('(b) a press from the home page removes an older kept route; a page restored from the back-forward cache removes it', () => {
+    history.replaceState(null, '', '/#/case/07');
+    keepRoute(window);
+    history.replaceState(null, '', '/#/');
+    keepRoute(window);
+    expect(sessionStorage.getItem(RETURN_KEY)).toBeNull();
+    history.replaceState(null, '', '/#/case/07');
+    keepRoute(window);
+    const off = forgetRouteOnReturn(window);
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }));
+    expect(sessionStorage.getItem(RETURN_KEY)).toBe('#/case/07');
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    expect(sessionStorage.getItem(RETURN_KEY)).toBeNull();
+    off();
+    keepRoute(window);
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    expect(sessionStorage.getItem(RETURN_KEY)).toBe('#/case/07');
+  });
+});
+
+describe('R5.3-6 a merge does not send records another person claimed in the key meanwhile', () => {
+  it('another tab\'s person claims the waiting records during A\'s merge: A\'s send stops, and none of them goes with A\'s token', async () => {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: A.id, solves: { '01': { lines: 1, tries: 1 }, '02': { lines: 1, tries: 1 } } } }));
+    let release!: () => void;
+    start(A);
+    link.hold = new Promise((r) => (release = r));
+    await flush();
+    expect(link.sent.map((x) => x.id)).toEqual(['01']);
+    // Another tab: B signed in there and claimed this browser's cases.
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: B.id, solves: { '02': { lines: 1, tries: 1 }, '05': { lines: 2, tries: 1 } } } }));
+    release();
+    await flush();
+    expect(link.sent.map((x) => `${x.user}:${x.id}`)).toEqual([`${A.id}:01`]);
+    expect(stored().pending.user).toBe(B.id);
   });
 });

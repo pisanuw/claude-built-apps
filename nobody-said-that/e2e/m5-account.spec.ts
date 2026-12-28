@@ -68,8 +68,9 @@ const signedInAgain = (page: Page, p: Person, times = 1) =>
   );
 /**
  * Waits, without a clock, until every request the signed-in page has started has reached the stand-in: the page goes to
- * `#/admin`, which asks admin_users(), and comes back. The client reads the session for each request in turn, under
- * one lock, so a request the page started before this one is recorded before it (R5.1-10, D-71).
+ * `#/admin`, which asks admin_users(), and comes back. Each request of the page's client takes the same path to
+ * `fetch` (auth-js 2.121 takes no lock unless one is supplied, R5.3-6), and the stand-in records each as it arrives, so
+ * a request the page started before this one is recorded before it (R5.1-10, D-71).
  */
 async function settle(page: Page) {
   const back = await page.evaluate(() => location.hash);

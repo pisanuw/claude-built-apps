@@ -87,7 +87,7 @@ export interface Drawn {
 }
 
 /** A case drawn by the app: its first answer is always dealt with in place, and the home page may take its note away. */
-type Played = Drawn & { onPerson: NonNullable<Drawn['onPerson']>; clearNote: () => void };
+type Played = Drawn & { onPerson: NonNullable<Drawn['onPerson']>; clearNote: () => void; solved: () => boolean };
 
 const nothing = () => {};
 const kept = () => true;
@@ -132,6 +132,9 @@ function home(main: HTMLElement, account: Account, play: (c: Case, note?: string
       shown = play(CASES[0], loadFailedText(account), {
         label: ACCOUNT_TEXT.tryAgain,
         run: () => {
+          // A case played on the error state keeps its result and its waiting save: the module is loaded again, and its
+          // first answer reaches the case as `holder.onPerson` says (R5.2-2, reopened in m5 r3).
+          if (shown?.solved()) return account.retry();
           account.retry();
           off = account.subscribe(render);
           render();
@@ -164,6 +167,7 @@ export function draw(main: HTMLElement, route: Route, account: Account = new Acc
       heading: view.heading,
       stop: nothing,
       clearNote: () => view.clearNote(),
+      solved: () => view.solved(),
       // The library's first answer is not a change of person: a solve that waited for it is saved for whoever it
       // names, and its failure is still said (R5.1-7).
       onPerson: (_draftCleared, first) => {

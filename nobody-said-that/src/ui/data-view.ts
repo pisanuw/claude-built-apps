@@ -27,6 +27,8 @@ export function renderData(main: HTMLElement, account: Account): { heading: HTML
   const win = doc.defaultView ?? window;
   const heading = el('h1', { tabindex: '-1' }, DATA_TEXT.heading);
   const body = el('div', { class: 'my-data' });
+  /** The parts a draw replaces; "Delete my account" stays put below them, so a box being typed in keeps its focus (R5.3-5). */
+  const top = el('div', { class: 'my-data-parts' });
   const status = el('p', { class: 'data-status', role: 'status', 'data-testid': 'data-status' }, account.signedIn() === false ? farewell : '');
   farewell = '';
   shownStatus = status;
@@ -147,20 +149,24 @@ export function renderData(main: HTMLElement, account: Account): { heading: HTML
             draw('cancel');
           })),
     );
-    if (deleteAccount) parts.push(deleteAccount);
     return parts;
   };
 
-  /** Draws the page's part for the person, and puts the focus on the control named by `focusKey` when it had it. */
+  /**
+   * Draws the page's part for the person, and puts the focus on the control named by `focusKey` when it had it. The
+   * pages' "Try again" (`data-retry`) gives it to the new "Try again", or to the heading once the records are there, as
+   * the case list does (R5.3-5).
+   */
   const draw = (focusKey?: string) => {
     const active = doc.activeElement;
-    const had = active && body.contains(active) ? (active.getAttribute('data-key') ?? 'other') : null;
+    const had = active && top.contains(active) ? (active.getAttribute('data-key') ?? (active.hasAttribute('data-retry') ? 'retry' : 'other')) : null;
     const signed = account.signedIn();
-    const parts = signed === null ? accountState(account) : signed ? signedIn() : signedOut();
-    body.replaceChildren(...parts, status, kept);
+    top.replaceChildren(...(signed === null ? accountState(account) : signed ? signedIn() : signedOut()));
     const key = focusKey && had ? focusKey : had;
-    if (key && key !== 'other') (body.querySelector<HTMLElement>(`[data-key="${key}"]`) ?? body.querySelector<HTMLElement>('[data-key="ask"]'))?.focus({ preventScroll: true });
+    if (key === 'retry') (top.querySelector<HTMLElement>('[data-retry]') ?? heading).focus({ preventScroll: true });
+    else if (key && key !== 'other') (top.querySelector<HTMLElement>(`[data-key="${key}"]`) ?? top.querySelector<HTMLElement>('[data-key="ask"]'))?.focus({ preventScroll: true });
   };
+  body.append(top, ...(deleteAccount ? [deleteAccount] : []), status, kept);
   draw();
   main.replaceChildren(heading, body);
   const off = account.subscribe(() => draw());

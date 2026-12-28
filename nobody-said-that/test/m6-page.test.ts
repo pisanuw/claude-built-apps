@@ -957,3 +957,161 @@ describe('R1.T-2 only the book\'s case ids are counted', () => {
     expect(q('.table-wrap').getAttribute('aria-label')).toBe(ADMIN_TEXT.caption);
   });
 });
+
+describe('Milestone 5\'s minors carried to milestone 6', () => {
+  it('R5.2-2 (reopened): on the home page\'s error state, a case solved there keeps its result when the error line\'s "Try again" brings the module', async () => {
+    open('#/', A, { attach: false });
+    let fail = true;
+    const again = () => (fail ? account.linkFailed(again) : void account.attach(link));
+    account.linkFailed(again);
+    expect(q('[data-testid="case-note"]').textContent).toBe('Could not load your progress. Try again');
+    const label = q('.case-label');
+    solveCase01();
+    await flush();
+    // The solve's own load of the module failed too.
+    expect(text(q('[data-testid="save-status"]'))).toContain('Not saved to your account.');
+    fail = false;
+    button('Try again', q('[data-testid="case-note"]')).click();
+    await flush();
+    expect(q('.case-label')).toBe(label);
+    expect(q('[data-testid="result-line"]').textContent).toBe('You crossed out 1. Best possible: 1. Tries: 1. Perfect.');
+    expect(main().querySelector('[data-testid="case-note"]')).toBeNull();
+    expect(text(q('[data-testid="save-status"]'))).toContain('Not saved to your account.');
+    button('Try again', q('[data-testid="save-status"]')).click();
+    await flush();
+    expect(link.rows.get(A.id)!.get('01')).toMatchObject({ lines: 1, tries: 1 });
+  });
+
+  it('R5.2-2, the nearest case: with nothing solved, the error line\'s "Try again" still shows the loading box, then the first unsolved case', async () => {
+    open('#/', A, { attach: false });
+    account.linkFailed(() => void account.attach(link));
+    button('Try again', q('[data-testid="case-note"]')).click();
+    expect(q('[data-testid="account-state"]').textContent).toBe('Loading your cases...');
+    await flush();
+    expect(q('.case-label').textContent).toBe('Case 1');
+    expect(main().querySelector('[data-testid="case-note"]')).toBeNull();
+  });
+
+  it('R5.3-4: a better solve whose save failed is sent again when the case is solved again, worse, and that save works', async () => {
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    open('#/case/01', A);
+    await flush();
+    solveCase01();
+    await flush();
+    expect(text(q('[data-testid="save-status"]'))).toContain('Not saved to your account.');
+    link.recordAnswer = null;
+    q<HTMLButtonElement>('button.line[data-line="3"]').click();
+    button('Retrain').click();
+    await flush();
+    expect(q('[data-testid="result-line"]').textContent).toMatch(/^You crossed out 2\./);
+    expect(q('[data-testid="save-status"]').textContent).toBe('');
+    expect(link.rows.get(A.id)!.get('01')).toMatchObject({ lines: 1, tries: 1 });
+    // The nearest case: a better solve after a saved one is sent as itself.
+    button('Start over').click();
+    solveCase01();
+    await flush();
+    expect(link.sent.at(-1)!.solve).toMatchObject({ lines: 1, tries: 3 });
+  });
+
+  it('R5.2-2: a solve whose save waits after "Start over" keeps the view too, and the next solve sends the better one', async () => {
+    open('#/', A, { attach: false });
+    let fail = true;
+    const again = () => (fail ? account.linkFailed(again) : void account.attach(link));
+    account.linkFailed(again);
+    const label = q('.case-label');
+    solveCase01();
+    await flush();
+    button('Start over').click();
+    fail = false;
+    button('Try again', q('[data-testid="case-note"]')).click();
+    await flush();
+    expect(q('.case-label')).toBe(label);
+    q<HTMLButtonElement>('button.line[data-line="2"]').click();
+    q<HTMLButtonElement>('button.line[data-line="3"]').click();
+    button('Retrain').click();
+    await flush();
+    expect(link.rows.get(A.id)!.get('01')).toMatchObject({ lines: 1, tries: 1 });
+  });
+
+  it('R5.3-4, a change of person: the last person\'s unsaved solve is never sent for the next', async () => {
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    open('#/case/01', A);
+    await flush();
+    solveCase01();
+    await flush();
+    link.emit(null);
+    link.emit(B);
+    await flush();
+    link.recordAnswer = null;
+    button('Start over').click();
+    q<HTMLButtonElement>('button.line[data-line="2"]').click();
+    q<HTMLButtonElement>('button.line[data-line="3"]').click();
+    button('Retrain').click();
+    await flush();
+    expect(link.sent.at(-1)).toMatchObject({ user: B.id, id: '01', solve: { lines: 2 } });
+    expect(link.rows.get(B.id)!.get('01')).toMatchObject({ lines: 2 });
+  });
+
+  it('R5.3-5: on #/data the pages\' "Try again" keeps the focus in the page, as on the case list: on the heading while it reads and after', async () => {
+    link.failReads = true;
+    open('#/data', A);
+    await flush();
+    button('Try again').focus();
+    button('Try again').click();
+    expect(document.activeElement).toBe(q('h1'));
+    await flush();
+    expect(document.activeElement).toBe(q('h1'));
+    link.failReads = false;
+    button('Try again').focus();
+    button('Try again').click();
+    await flush();
+    expect(q('[data-testid="account-solved"]').textContent).toBe('Solved in your account: 0');
+    expect(document.activeElement).toBe(q('h1'));
+  });
+
+  it('R5.3-5: a redraw while records are saved leaves "Delete my account" in place, so its box keeps the focus and what is typed', async () => {
+    link.deleteControl = () => {
+      const d = document.createElement('details');
+      d.className = 'hw-account-delete';
+      d.append(document.createElement('input'));
+      return d;
+    };
+    guest(['01', '07']);
+    open('#/data', A);
+    await flush();
+    let release!: () => void;
+    link.hold = new Promise<void>((r) => (release = r));
+    button('Yes', note()).click();
+    const input = q<HTMLInputElement>('details input');
+    input.focus();
+    input.value = 'DEL';
+    release();
+    await flush();
+    expect(q('[data-testid="account-solved"]').textContent).toBe('Solved in your account: 2');
+    expect(q('details input')).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('DEL');
+  });
+
+  it('R5.3-6: a download whose read answers after a change of person saves nothing; the same download for the same person saves the file', async () => {
+    const made = vi.fn(() => 'blob:x');
+    URL.createObjectURL = made as unknown as typeof URL.createObjectURL;
+    URL.revokeObjectURL = vi.fn();
+    open('#/data', A);
+    await flush();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const person = link.api.person;
+    link.api.person = async () => (await held, person());
+    button('Download my progress').click();
+    link.emit(null);
+    link.emit(B);
+    release();
+    await flush();
+    expect(made).not.toHaveBeenCalled();
+    link.api.person = person;
+    button('Download my progress').click();
+    await flush();
+    expect(made).toHaveBeenCalledTimes(1);
+  });
+});

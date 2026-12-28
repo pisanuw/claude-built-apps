@@ -94,24 +94,55 @@ export function sessionHint(win: Window, url: string | undefined): boolean {
   }
 }
 
-/** Before leaving for Google: keeps the route on screen for the way back, in this tab only (AC-35). */
+/**
+ * Before leaving for Google: keeps the route on screen for the way back, in this tab only (AC-35). From the home page
+ * there is nothing to keep, and an older value is removed, so it cannot open later (R5.3-3 b).
+ */
 export function keepRoute(win: Window): void {
   const hash = win.location.hash;
-  if (/^#\/./.test(hash) && hash.length <= 9000) sessionSet(win, RETURN_KEY, hash);
+  sessionSet(win, RETURN_KEY, /^#\/./.test(hash) && hash.length <= 9000 ? hash : null);
 }
+
+/** What the sign-in service adds to the address when it refuses a sign-in (a "Cancel" on Google's screen). */
+const AUTH_ERROR_PARAMS = ['error', 'error_code', 'error_description'];
 
 /**
  * At load: the route kept before leaving for Google is removed, and shown again when the page came back to the bare
- * address (AC-34: "removed once it has been used"). A page opened with a route of its own keeps it.
+ * address (AC-34: "removed once it has been used"). A page opened with a route of its own keeps it. A refused sign-in
+ * comes back with its error in the query and after the `#` (`#error=access_denied&...`): that hash is no route, so it
+ * counts as the bare address, and the error is taken out of the address, so the person is back where they were rather
+ * than on "Nothing here." (R5.3-3 a).
  */
 export function takeRoute(win: Window): void {
   const kept = sessionGet(win, RETURN_KEY);
-  if (kept === null) return;
-  sessionSet(win, RETURN_KEY, null);
-  if (!/^#\/./.test(kept) || kept.length > 9000) return;
-  if (win.location.hash === '' || win.location.hash === '#' || win.location.hash === '#/') {
-    win.history.replaceState(win.history.state, '', `${win.location.pathname}${win.location.search}${kept}`);
+  if (kept !== null) sessionSet(win, RETURN_KEY, null);
+  const url = new URL(win.location.href);
+  let changed = false;
+  for (const name of AUTH_ERROR_PARAMS) {
+    if (url.searchParams.has(name)) {
+      url.searchParams.delete(name);
+      changed = true;
+    }
   }
+  const hash = url.hash;
+  const route = hash.startsWith('#/') ? hash : '';
+  if (route !== hash) changed = true;
+  const home = route === '' || route === '#/';
+  const next = home && kept !== null && /^#\/./.test(kept) && kept.length <= 9000 ? kept : route;
+  if (next !== route) changed = true;
+  if (changed) win.history.replaceState(win.history.state, '', `${url.pathname}${url.search}${next}`);
+}
+
+/**
+ * A page restored from the browser's back-forward cache (Back from Google's screen) did not load again, so `takeRoute`
+ * did not run: the kept route is removed then, so a later load does not open it (R5.3-3 b). Returns the remover.
+ */
+export function forgetRouteOnReturn(win: Window): () => void {
+  const onShow = (e: PageTransitionEvent) => {
+    if (e.persisted) sessionSet(win, RETURN_KEY, null);
+  };
+  win.addEventListener('pageshow', onShow);
+  return () => win.removeEventListener('pageshow', onShow);
 }
 
 /** The export of `#/data` (AC-36, P-4): the person's `people` row and `solves` rows. */

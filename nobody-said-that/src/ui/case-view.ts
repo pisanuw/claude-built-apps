@@ -8,7 +8,7 @@ import { CASES, nextCase } from '../core/cases';
 import { judge } from '../core/judge';
 import { ACCOUNT_TEXT, CASE_TEXT, caseLabel, FRIEND_TEXT, MEMORY_TEXT, NOT_FOUND, RECEIPT_TEXT, resultLine, SHARE_TEXT, shareText, triesKept, triesLine, WORD_TEXT } from '../core/messages';
 import { capitalise, generate, numbered, trace, wordsOf, type Candidate, type Step, type Trace } from '../core/model';
-import type { Solve } from '../core/progress';
+import { better, type Solve } from '../core/progress';
 import { el } from './dom';
 import { shareControls } from './share';
 import { track } from './track';
@@ -23,6 +23,8 @@ export interface CaseView {
   heading: HTMLElement;
   /** Another person signed in or out: a save of the last person's solve is no longer shown or offered (AC-34). */
   personChanged(): void;
+  /** True while the case shows a result, or holds a solve not seen saved (R5.2-2). */
+  solved(): boolean;
   /** Takes the note above the case away (the home page's error line, once the sign-in module has arrived: R5.2-2). */
   clearNote(): void;
 }
@@ -122,26 +124,34 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
   let saveTry = 0;
   let unsaved: Solve | null = null;
   /**
+   * The best solve of this view not seen saved yet (R5.3-4): each save sends it, so a better solve whose save failed is
+   * not dropped by a worse one whose save works. `record_solve` keeps the better of the two anyway.
+   */
+  let best: Solve | null = null;
+  /**
    * Saves a solve; `again` is "Try again", which keeps the message, and the focus on the button, until it answers. While
    * it saves, the button is marked unavailable with `aria-disabled` and a press does nothing: the `disabled` attribute
    * would make the browser take the focus off it (AC-58, CR-12).
    */
   const save = (solve: Solve, again = false) => {
     const attempt = ++saveTry;
+    if (!best || better(solve, best)) best = solve;
+    const sent = best;
     if (!again) saveStatus.replaceChildren();
-    const answer = options.onSolved?.(solve);
+    const answer = options.onSolved?.(sent);
     if (!answer) return;
     void answer.then((ok) => {
       if (attempt !== saveTry) return;
       retrySave.removeAttribute('aria-disabled');
       if (ok) {
+        if (best === sent) best = null;
         unsaved = null;
         const hadFocus = saveStatus.contains(main.ownerDocument.activeElement);
         saveStatus.replaceChildren();
         if (hadFocus) resultText.focus();
         return;
       }
-      unsaved = solve;
+      unsaved = sent;
       const hint = options.notSavedHint?.() ?? null;
       saveHint.textContent = hint ? ` ${hint}` : '';
       if (!retrySave.isConnected) saveStatus.replaceChildren(el('p', {}, ACCOUNT_TEXT.notSaved, saveHint, ' ', retrySave));
@@ -346,9 +356,11 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
   );
   return {
     heading,
+    solved: () => resultShown() || best !== null,
     personChanged() {
       saveTry++;
       unsaved = null;
+      best = null;
       saveStatus.replaceChildren();
     },
     clearNote() {
