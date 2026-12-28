@@ -502,6 +502,50 @@ describe('R4.1-2 the connection lost with the token past its hour: a failure, no
   });
 });
 
+describe('R4.2-1 a failed save belongs to the sign-in it happened in', () => {
+  it('the renewal refused during a save, then the same person signs in again in the page: "Save to my solves" with no failure sentence', async () => {
+    await load(ANN, almost);
+    const s = JSON.parse(authStore.get(STORAGE_KEY) as string) as { expires_at: number };
+    authStore.set(STORAGE_KEY, JSON.stringify({ ...s, expires_at: Math.floor(Date.now() / 1000) - 60, refresh_token: 'r-gone' }));
+    await finish();
+    await vi.waitFor(() => expect(acct.person()).toBeNull());
+    await settle();
+    expect(keep()).toBe(SIGN_IN_TO_KEEP);
+    await signInAs(ANN);
+    expect(keep()).toBe(SAVE); // the button alone: nothing failed for this sign-in
+    expect(keep()).not.toContain(SAVE_FAILED);
+    button(SAVE)?.click();
+    await settle();
+    expect(keep()).toBe(SAVED);
+    expect(inserts().map((e) => e.who)).toEqual([ANN.id]);
+  });
+
+  it('the nearest case: a save that fails while the page still shows the person says so, and stays said until a press', async () => {
+    await load(ANN, almost);
+    hub.rest.down = /^POST \/rest\/v1\/solves$/;
+    await finish();
+    expect(keep()).toContain(SAVE_FAILED);
+    await settle();
+    expect(keep()).toContain(SAVE_FAILED);
+    hub.rest.down = null;
+    button(SAVE)?.click();
+    await settle();
+    expect(keep()).toBe(SAVED);
+  });
+
+  it('another form: a save that failed while signed in, then "Sign out" and the same person back: no failure sentence', async () => {
+    await load(ANN, almost);
+    hub.rest.down = /^POST \/rest\/v1\/solves$/;
+    await finish();
+    expect(keep()).toContain(SAVE_FAILED);
+    hub.rest.down = null;
+    await signOut();
+    expect(keep()).toBe(SIGN_IN_TO_KEEP);
+    await signInAs(ANN);
+    expect(keep()).toBe(SAVE);
+  });
+});
+
 describe('AC-41 export and delete', () => {
   it('Export my data downloads the solves and the first and last visit; a failure says so and offers Try again', async () => {
     await load(ANN, WAY);

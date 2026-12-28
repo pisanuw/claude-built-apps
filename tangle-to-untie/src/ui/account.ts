@@ -180,7 +180,9 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
           if (openFor === id) void loadList();
         },
         (e: unknown) => {
-          if (!(e instanceof PersonChanged)) failed.add(key);
+          // R4.2-1: a failure is kept only while the page still shows the person the save was for; a refused renewal
+          // has already signed the page out, so it leaves nothing for that person's next sign-in
+          if (!(e instanceof PersonChanged) && person?.id === id) failed.add(key);
         },
       )
       .finally(() => {
@@ -414,7 +416,10 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
   function onPerson(user: User | null): void {
     known = true;
     // a change of person closes My solves; closing bumps the panel's sequence, so every answer under way is dropped
-    if ((user?.id ?? null) !== (person?.id ?? null)) closeSolves();
+    if ((user?.id ?? null) !== (person?.id ?? null)) {
+      closeSolves();
+      failed.clear(); // R4.2-1: a failed save belongs to the sign-in it happened in
+    }
     person = user;
     if (!user) recorded = null;
     else if (recorded !== user.id) {
