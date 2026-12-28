@@ -18,12 +18,20 @@ export const drop = (store: KV, key: string): void => (store.remove ? store.remo
 /**
  * `localStorage` behind try/catch, falling back to a map for the open page when it is blocked or full. A key whose
  * last write reached `localStorage` is read from there, also when it is gone: another tab of this browser may have
- * removed it ("Delete my history", R5.1-1), and this page's own copy must not stand in for it.
+ * removed it ("Delete my history", R5.1-1), and this page's own copy must not stand in for it. A key whose last write
+ * failed (full) is read from the page's copy until this tab writes it again or another tab writes or removes it:
+ * that tab's value is then the newest (R5.2-2). `events` is where the storage events come (the window by default);
+ * the store hears them before the page, which listens later.
  */
-export function browserStore(get: () => Storage = () => window.localStorage): KV {
+export function browserStore(get: () => Storage = () => window.localStorage, events: Pick<Window, 'addEventListener'> | null = typeof window === 'undefined' ? null : window): KV {
   const memory = new Map<string, string>();
   /** Keys whose last write did not reach `localStorage` (full): the page's copy is the one to read. */
   const onlyHere = new Set<string>();
+  events?.addEventListener('storage', (e) => {
+    const key = (e as StorageEvent).key;
+    if (key === null) onlyHere.clear();
+    else onlyHere.delete(key);
+  });
   return {
     get(key) {
       if (!onlyHere.has(key))

@@ -353,3 +353,44 @@ test('AC-42: a signed-in person with no saved bet gets "Download my data": the f
   expect(file).toMatchObject({ email: A.email, first_seen: '2026-12-20T10:00:00+00:00', last_seen: '2026-12-26T10:00:00+00:00', results: [] });
   await expect(page.getByRole('button', { name: 'Delete my history' })).toBeVisible();
 });
+
+/** The guest's stored day: the ids bet, or null. */
+const storedIds = (p: Page) => p.evaluate(() => (JSON.parse(localStorage.getItem('wis.day.guest') ?? 'null')?.bets ?? null)?.map((b: { id: number }) => b.id) ?? null);
+async function betOne(p: Page, next = true) {
+  await p.getByRole('button', { name: 'It stops', exact: true }).click();
+  await p.getByRole('button', { name: 'Just run it', exact: true }).click();
+  if (next) await p.getByRole('button', { name: 'Next program' }).click();
+}
+async function deleteHere(p: Page) {
+  // Through Today, so that My record reads afresh even when the tab was already on it.
+  await p.evaluate(() => (location.hash = '#/'));
+  await p.evaluate(() => (location.hash = '#/stats'));
+  await p.getByRole('button', { name: 'Delete my history' }).click();
+  await p.locator('.delete-confirm').click();
+  await expect(p.locator('.record-empty')).toHaveText('No bets yet.');
+}
+
+for (const between of ['follows', 'bets'] as const) {
+  test(`R5.1-1, round 2: tab 2 ${between === 'follows' ? 'only follows tab 1\'s bets' : 'bets itself'} between two deletes in tab 1: the second delete holds`, async ({ context }) => {
+    const p1 = await context.newPage();
+    const p2 = await context.newPage();
+    await p2.goto('/');
+    await betOne(p2);
+    await p1.goto('/');
+    await deleteHere(p1);
+    await expect(p2.locator('#program-heading')).toHaveText('Program 1 of 5');
+    if (between === 'follows') {
+      await p1.evaluate(() => (location.hash = '#/'));
+      await betOne(p1);
+      await betOne(p1);
+      await expect(p2.locator('#program-heading')).toHaveText('Program 3 of 5');
+    } else {
+      await betOne(p2);
+    }
+    await deleteHere(p1);
+    await expect(p2.locator('#program-heading')).toHaveText('Program 1 of 5');
+    await betOne(p2, false);
+    await expect(p2.locator('.result h3')).toBeVisible();
+    expect(await storedIds(p1)).toHaveLength(1);
+  });
+}

@@ -561,7 +561,17 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   /** A "More programs" or shared program whose run is playing (its id). */
   let moreRunning: number | null = null;
 
+  /**
+   * Writes the day record, unless this person's record was deleted elsewhere since this page last had it: then
+   * nothing is written, whatever path got here, and the page starts afresh (R5.1-1). Says whether it wrote.
+   */
   const save = () => {
+    if (deletedElsewhere()) {
+      queueMicrotask(() => {
+        if (!stopped && deletedElsewhere()) startAfresh();
+      });
+      return false;
+    }
     written = true;
     return writeDay(store, record, now());
   };
@@ -596,6 +606,28 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     if (own !== undefined && stored.bets[i] && betKey(stored.bets[i]) !== own) noticeOn = i;
     set = puzzles;
     record = stored;
+    // The stored record is now this page's: if it goes, it was deleted elsewhere (R5.1-1, round 2).
+    written = true;
+    return true;
+  }
+
+  /**
+   * A bet of this day that "Yes" put in the account's past results, because it could not take its place in the day
+   * record then (after a bet answered "No", or behind the account's open bet: R5.1-3, R5.1-6), joins the day record
+   * as soon as the day reaches its program. It then shows as bet and is never offered again; its row is already
+   * queued or saved (R5.2-1). Says whether the record changed (the caller writes it).
+   */
+  function takeKept(): boolean {
+    if (record.bets.at(-1)?.open) return false;
+    const kept = readPast(store, owner).days.find((d) => d.day === record.day)?.bets ?? [];
+    const bets = [...record.bets];
+    for (;;) {
+      const b = bets.length < SET_SIZE ? kept.find((x) => x.id === record.ids[bets.length]) : undefined;
+      if (!b) break;
+      bets.push(b);
+    }
+    if (bets.length === record.bets.length) return false;
+    record = { ...record, bets };
     return true;
   }
 
@@ -1445,6 +1477,13 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       return;
     }
     if (gone()) return;
+    if (takeKept()) {
+      // The program was bet before the sign-in and joined the account at "Yes": show that bet, take no second one.
+      save();
+      focusAfter = 'result';
+      draw();
+      return;
+    }
     const balance = replay(record.bets).before[i];
     const s = allowedStakes(balance).includes(stake as never) ? stake : 10;
     const v = verdictOf(set[i]);
@@ -1571,11 +1610,13 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       draw();
       return;
     }
+    if (gone()) return;
     if (record.bets.length <= record.at) return;
     linkNotice = null;
     // "Next program" shows only under a settled result: another tab's open bet shows locked, with "Just run it"
     // (D-26), so there is nothing to settle here (R2.2-2).
     record = { ...record, at: Math.min(SET_SIZE, record.at + 1) };
+    takeKept();
     noticeOn = null;
     stake = 10;
     checkOf = null;
@@ -1702,14 +1743,18 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   // Another tab removed this person's day record ("Delete my history", "Delete my account", "Yes" for the guest), or
   // cleared the storage: start afresh from what is stored (R5.1-1).
   const onGone = (e: Event) => {
-    if (!(e instanceof StorageEvent) || stopped || forgotten) return;
-    if (e.key !== null && e.key !== dayKeyOf(owner)) return;
+    if (stopped || forgotten) return;
+    if (e instanceof StorageEvent) {
+      if (e.key !== null && e.key !== dayKeyOf(owner)) return;
+      // A page back from the back-forward cache heard no storage event while it was away.
+    } else if (!(e.type === 'pageshow' && (e as PageTransitionEvent).persisted)) return;
     // What storage holds decides, not the event: the day record this page wrote is gone. (The "More programs" bets
     // are read again by onMore at their own event, and betMore reads them before each write.)
     if (!deletedElsewhere()) return;
     startAfresh();
   };
   window.addEventListener('storage', onGone);
+  window.addEventListener('pageshow', onGone);
 
   const download =
     opts.download ??
@@ -1740,6 +1785,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   });
 
   applyRoute(routeOf(window.location.hash));
+  if (takeKept()) save();
   startRecordCheck();
   draw();
   return {
@@ -1770,6 +1816,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     },
     sync: () => {
       if (stopped || forgotten) return;
+      // (No takeKept here: the bets "Yes" leaves in the past results always come after a program the day record has
+      // not reached, so they join it later, in next() or place().)
       follow(new Event('wis-sync'));
       more = readMore(store, owner);
       if (route.name === 'stats') records.enter('stats');
@@ -1793,6 +1841,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       window.removeEventListener('storage', onMore);
       window.removeEventListener('hashchange', onHash);
       window.removeEventListener('storage', onGone);
+      window.removeEventListener('pageshow', onGone);
       waiting.forEach((w) => w.cancel());
       if (making.state === 'checking') making.job.cancel();
       closeChallenge();
