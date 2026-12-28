@@ -311,8 +311,10 @@ describe('AC-40 My solves', () => {
     await settle();
     expect(root.querySelectorAll('.solves-list li')).toHaveLength(2);
     // a replay link closes the list; the replay opens on the board
+    root.querySelector<HTMLAnchorElement>('.solves-list a')?.focus();
     root.querySelector<HTMLAnchorElement>('.solves-list a')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect($('.my-solves').hidden).toBe(true);
+    expect(document.activeElement).toBe($('.status')); // not the page's body (Manager's note 1)
   });
 
   it('a save while the list is open shows in it', async () => {

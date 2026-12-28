@@ -12,6 +12,7 @@
  * What is sent: the five columns of a solve (puzzle, replay, moves, peak, hints), never the kept game's localStorage
  * value, its key or the drawing's quarter turn (Manager's condition, acceptance/m3.md).
  */
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import type { AppClient } from './supabase';
 
 /** Lines longer than this are not saved (AC-40; the table's check is 1 to 600 moves). */
@@ -169,6 +170,20 @@ export function solvesApi(client: DataClient): SolvesApi {
       return Array.isArray(people) ? (people as AdminPerson[]) : [];
     },
   };
+}
+
+/**
+ * True when the client keeps a session it could not renew: the token is past its hour and the service could not be
+ * reached (getSession() answers no session with a retryable fetch error; the library keeps the session in storage). A
+ * page loaded in that state hears "nobody" from the library, though nobody signed out (M4-D1, D-62).
+ */
+export async function renewalFailed(client: Pick<DataClient, 'auth'>): Promise<boolean> {
+  try {
+    const { data, error } = await client.auth.getSession();
+    return !data.session && isAuthRetryableFetchError(error);
+  } catch {
+    return false;
+  }
 }
 
 /** The JSON file "Export my data" downloads (AC-41): the solves and the first and last visit; nothing else. */

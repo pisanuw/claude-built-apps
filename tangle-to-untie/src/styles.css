@@ -254,6 +254,11 @@ main .choice.hinted { border: 3px solid var(--outline); }
 .hw-solves-open { justify-self: start; }
 @media (max-width: 639.98px) {
   .hw-signin-icon { width: 44px; height: 44px; padding: 0 11px; border-radius: 22px; }
+  /* AC-51 (CR-2): the header wraps on a phone and its second row starts at the left, so a panel hung from the sign-in
+     slot's right edge ran off the screen's left edge; it hangs from the whole header instead, as wide as the page */
+  .top-bar { position: relative; }
+  .top-bar .hw-signin { position: static; }
+  .top-bar .hw-signin-panel { left: 0; right: 0; width: auto; max-width: none; }
 }
 
 /* The winning panel's place for keeping the solve (AC-40), and My solves (AC-40, AC-41) */

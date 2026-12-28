@@ -132,6 +132,37 @@ describe('AC-42 the admin page', () => {
     expect(root.querySelector('.admin-table')).toBeNull();
   });
 
+  it('M4-D1: loaded offline with a session past its hour, the page says the list failed and offers Try again, not "Sign in"', async () => {
+    const s = sessionFor(ADA);
+    store.set(STORAGE_KEY, JSON.stringify({ ...s, expires_at: Math.floor(Date.now() / 1000) - 60 }));
+    offline = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    hold = false;
+    const opening = open(null); // nothing new stored: the session already there is Ada's, past its hour
+    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(31_000); // the library's backoff, on the test's clock
+    await opening;
+    await page.settled();
+    expect(status()).toBe(ADMIN_FAILED);
+    const retry = root.querySelector('[data-admin="retry"]') as HTMLButtonElement;
+    expect(retry.hidden).toBe(false);
+    expect(store.has(STORAGE_KEY)).toBe(true); // the library kept the session
+    // back online, after the library's minute of cool-down: Try again renews the session, and the list comes
+    offline = false;
+    await vi.advanceTimersByTimeAsync(61_000);
+    retry.click();
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    expect(retry.hidden).toBe(true);
+  });
+
+  it('M4-D1, the nearest case: signed out with no session stored, the page still asks to sign in', async () => {
+    offline = true;
+    await open(null);
+    expect(status()).toBe(SIGN_IN_FIRST);
+    expect((root.querySelector('[data-admin="retry"]') as HTMLButtonElement).hidden).toBe(true);
+  });
+
   it('a change of person clears the list: the next person sees only what is theirs to see', async () => {
     await hub.rest.db.query(`insert into app_tangle_to_untie.visits (user_id) values ($1)`, [BOB.id]);
     await open(ADA);

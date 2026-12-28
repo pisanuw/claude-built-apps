@@ -7,8 +7,8 @@
  * code box following the theme, record_visit() on load and on each sign-in, 44 px icons and AC-11 at 375 x 667.
  * AC-40: the finishing move saves once; Google's return (a reload) and the emailed link (a new page in the same
  * context) never save on their own, and offer "Save to my solves"; My solves; a sign-out closes it. The change of
- * person. AC-41: the export file and Delete all my solves. AC-42: admin.html at 375 px. AC-43: the events. R4.1-5: the
- * sign-in chunk refused.
+ * person. AC-41: the export file and Delete all my solves. AC-42: admin.html at 375 px. AC-43: the events. AC-51: the
+ * sign-in panels inside the screen at 320 to 414 px. R4.1-5: the sign-in chunk refused.
  */
 import { expect, test, type Page } from '@playwright/test';
 import { WAY } from '../src/engine/engine';
@@ -270,6 +270,54 @@ test.describe('AC-42 the admin page', () => {
     await expect(row.locator('td[data-label="Fewest moves"]')).toHaveText('18');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   });
+});
+
+test.describe('AC-51 the sign-in panels stay inside the screen on a phone', () => {
+  const WIDTHS = [320, 360, 375, 390, 414];
+  for (const path of ['/', '/admin.html']) {
+    for (const theme of ['light', 'dark'] as const) {
+      test(`${path} in the ${theme} theme: the email box, the code box, the person's panel and Delete my account opened`, async ({ page }) => {
+        await serve(page, hub);
+        await page.setViewportSize({ width: 414, height: 800 });
+        await page.goto(path);
+        await page.evaluate((t) => localStorage.setItem('hw-theme', t), theme);
+        await page.reload();
+        await expect(page.locator('.signin-slot > button').first()).toBeVisible();
+        const panel = page.locator('.hw-signin-panel:visible');
+        const inside = async (state: string) => {
+          for (const w of WIDTHS) {
+            await page.setViewportSize({ width: w, height: 800 });
+            await expect(panel, `${state} at ${w}`).toHaveCount(1);
+            const box = await panel.boundingBox();
+            expect(box, `${state} at ${w}`).not.toBeNull();
+            const b = box as { x: number; width: number };
+            expect(b.x, `${state} at ${w}: the left edge`).toBeGreaterThanOrEqual(0);
+            expect(b.x + b.width, `${state} at ${w}: the right edge`).toBeLessThanOrEqual(w);
+            expect(await page.evaluate(() => document.documentElement.scrollWidth), `${state} at ${w}: no sideways scroll`).toBeLessThanOrEqual(w);
+          }
+        };
+        await button(page, 'Email code').click();
+        const email = page.getByLabel('Email for a sign-in code', { exact: true });
+        await expect(email).toBeVisible();
+        await inside('the email box');
+        await email.fill(ANN.email);
+        await button(page, 'Email me a sign-in code').click();
+        const code = page.getByLabel('Sign-in code', { exact: true });
+        await expect(code).toBeVisible();
+        await inside('the code box');
+        await code.fill(GOOD_CODE);
+        await button(page, 'Sign in').click();
+        await expect(page.locator('.hw-signin-person')).toContainText(ANN.email);
+        await page.locator('.hw-signin-person').click();
+        await expect(panel.locator('.hw-account-delete summary')).toHaveText('Delete my account');
+        if (path === '/') await expect(button(page, 'My solves')).toBeVisible();
+        await inside("the person's panel");
+        await panel.locator('.hw-account-delete summary').click();
+        await expect(panel.locator('.hw-account-delete[open]')).toHaveCount(1);
+        await inside('Delete my account opened');
+      });
+    }
+  }
 });
 
 test.describe('AC-43 analytics', () => {

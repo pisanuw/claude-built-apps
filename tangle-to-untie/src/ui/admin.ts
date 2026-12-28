@@ -3,12 +3,13 @@
  * first, with email, name, first and last seen, the number of solves of Goeritz's loop and the fewest moves among them
  * (`admin_people()`, section 5.6). Anyone else signed in reads "This page is for HintWise admins."; signed out, the
  * page shows the sign-in buttons. Loading, empty and error states; text from other people goes in with `textContent`.
- * An answer that comes back after a change of person, or after a newer load, is dropped. Like the puzzle, the page
+ * An answer that comes back after a change of person, or after a newer load, is dropped. A session that could not be
+ * renewed (offline, the token past its hour) is a failure with "Try again", not a change of person (R4.1-2, M4-D1). Like the puzzle, the page
  * calls `record_visit()` on load while signed in and on each sign-in (AC-38, D-52).
  */
 import type { User } from '@supabase/supabase-js';
 import { mountSignIn, onAuth, type SignInOptions } from '../lib/auth';
-import { NotAdmin, PersonChanged, solvesApi, type AdminPerson, type SolvesApi } from '../lib/solves';
+import { NotAdmin, PersonChanged, renewalFailed, solvesApi, type AdminPerson, type SolvesApi } from '../lib/solves';
 import { getSupabase, supabaseEnv, type AppClient } from '../lib/supabase';
 
 export const ADMIN_ONLY = 'This page is for HintWise admins.';
@@ -113,7 +114,13 @@ export function mountAdmin(root: HTMLElement, opts: AdminOptions = {}): AdminPag
     retry.hidden = true;
     if (!person) {
       list.replaceChildren();
-      status.textContent = SIGN_IN_FIRST;
+      status.textContent = '';
+      // M4-D1: "nobody" can also be a session the library could not renew offline; that is a failure, with Try again
+      pending = renewalFailed(client).then((stuck) => {
+        if (mine !== seq || person) return;
+        status.textContent = stuck ? ADMIN_FAILED : SIGN_IN_FIRST;
+        retry.hidden = !stuck;
+      });
       return;
     }
     const id = person.id;

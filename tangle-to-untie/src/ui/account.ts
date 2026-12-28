@@ -363,6 +363,9 @@ export function mountAccount(app: App, root: HTMLElement, opts: AccountOptions =
     const target = e.target as Element;
     if (target.closest('a.solve-replay')) {
       closeSolves(); // the replay opens on the board, which comes up to where the list was
+      // the pressed link is gone with the list: the focus goes to the status line, which then reads the replay's step
+      // (Manager's note 1, acceptance/m4.md)
+      root.querySelector<HTMLElement>('.status')?.focus({ preventScroll: true });
       return;
     }
     const b = target.closest<HTMLButtonElement>('[data-solves]');

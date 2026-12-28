@@ -158,10 +158,10 @@ describe('R4.1-1 every key this app keeps in the browser is named in the privacy
     [KEY]: 'Your current game and hint count',
     [WARM_KEY]: "and the warm-up's too",
     'hw-theme': 'Your light or dark choice',
-    [BROWSER_ID_KEY]: 'a random id for this browser, sent with each request for a code and each code you type, which stays until you clear the site\'s data',
-    [CODE_ASKED_KEY]: 'the time of your last request, until you sign in',
-    [STORAGE_KEY]: 'While you are signed in, your sign-in: your email address',
-    [`${STORAGE_KEY}-code-verifier`]: 'During a Google sign-in, a one-time value',
+    [BROWSER_ID_KEY]: 'It stays after "Sign out" and after "Delete my account", until you clear the site\'s data.',
+    [CODE_ASKED_KEY]: 'The time of your last code request is kept until your next sign-in.',
+    [STORAGE_KEY]: 'While you are signed in, it keeps your sign-in, until you press "Sign out" or the sign-in ends.',
+    [`${STORAGE_KEY}-code-verifier`]: 'Signing in with Google keeps a one-time value that checks Google\'s answer, until you sign out or clear the site\'s data.',
   };
   const note = () =>
     [...page().querySelectorAll('.privacy, .privacy-intro, .privacy-table, .privacy-services, .privacy-signin')].map((e) => e.textContent).join(' ');
@@ -175,7 +175,7 @@ describe('R4.1-1 every key this app keeps in the browser is named in the privacy
     expect(keys.sort()).toEqual(Object.keys(SAID).filter((k) => !k.startsWith('sb-')).sort());
     const text = note();
     for (const [k, words] of Object.entries(SAID)) expect(text, k).toContain(words);
-    expect(text).toContain('HintWise logs each request for a code for 30 days');
+    expect(text).toContain("HintWise's sign-in service logs each request for a code for 30 days.");
     expect(text).not.toContain('Everything kept');
     const root = page();
     expect(root.querySelector('.privacy-services')?.nextElementSibling?.className).toBe('privacy-signin');
@@ -201,6 +201,11 @@ describe('R4.1-1 every key this app keeps in the browser is named in the privacy
       const said = k === STORAGE_KEY ? STORAGE_KEY : /^sb-auth-auth-token-(flows?-[0-9a-f-]*)?code-verifier$/.test(k) ? `${STORAGE_KEY}-code-verifier` : k;
       expect(SAID[said], k).toBeTruthy();
     }
+  });
+
+  it('AC-50: the paragraph is section 5.6\'s, word for word, where the spec is beside the app', () => {
+    const specFile = '../../hintwise-workflow/projects/tangle-to-untie/spec/SPEC.md';
+    if (fs.existsSync(specFile)) expect(fs.readFileSync(specFile, 'utf8')).toContain(`"${SIGN_IN_KEPT}"`);
   });
 
   it('the README says the same about sign-in in this browser', () => {
