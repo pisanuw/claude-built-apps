@@ -245,3 +245,32 @@ describe('AC-51: no price, purchase or currency words in messages.ts', () => {
     for (const w of ['You won 20 chips.', 'Stake', 'Share my score', 'Take 3 from red']) expect(WORDS.test(w), w).toBe(false);
   });
 });
+
+describe('AC-52: the finish files', () => {
+  const readme = readFileSync('README.md', 'utf8');
+  const flat = readme.replace(/\s+/g, ' ');
+  it('the README is for a player or teacher: what it is, a class, what is stored and where, deleting the account, one honest limit', () => {
+    const sections = [...readme.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+    for (const s of ['For a class', 'What is stored', 'Delete your account', 'One honest limit']) expect(sections, s).toContain(s);
+    expect(readme.startsWith('# Will It Stop?\n\n**https://will-it-stop.hintwise.org**')).toBe(true);
+    expect(flat).toContain('Without signing in, your bets stay in your browser (`localStorage`)');
+    expect(flat).toContain('saved in the HintWise database');
+    expect(flat).toContain('type DELETE and press "Delete my account"');
+    expect(flat).toContain('The referee proves only what it can say in one of its few sentences.');
+  });
+  it('the root README and PROJECTS.md have the app\'s entry at https://will-it-stop.hintwise.org', () => {
+    expect(readFileSync('../README.md', 'utf8')).toContain('[Will It Stop?](https://will-it-stop.hintwise.org/)');
+    const projects = readFileSync('../PROJECTS.md', 'utf8');
+    const entry = projects.slice(projects.indexOf('### [`will-it-stop/`](./will-it-stop)')).replace(/\s+/g, ' ');
+    expect(entry.length).toBeGreaterThan(100);
+    expect(entry).toContain('Live: [will-it-stop.hintwise.org](https://will-it-stop.hintwise.org).');
+    expect(entry).toContain('The honest limitation: the referee proves only what it can say in one of its few sentences');
+  });
+  it('the mirror\'s files: the root LICENSE, the app\'s CI, its line in mirrors.txt and its row in the repos list', () => {
+    expect(readFileSync('LICENSE', 'utf8')).toBe(readFileSync('../LICENSE', 'utf8'));
+    const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
+    for (const step of ['npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'npm run e2e', 'WIS_PG_URL']) expect(ci, step).toContain(step);
+    expect(readFileSync('../.github/mirrors.txt', 'utf8').split('\n')).toContain('will-it-stop will-it-stop');
+    expect(readFileSync('../scripts/pisan-labs-repos.csv', 'utf8')).toMatch(/^will-it-stop,will-it-stop,https:\/\/will-it-stop\.hintwise\.org,"[^"]+ Built with Claude Code\.",/m);
+  });
+});

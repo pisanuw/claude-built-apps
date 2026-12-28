@@ -32,6 +32,29 @@ record" shows the days you played, your streak of full days, your best day's
 chips and how often you are right, with "Download my data" and "Delete my
 history". The "Privacy" page says what is kept and who sees it.
 
+## For a class
+
+Will It Stop? needs no accounts, no setup and nothing installed, so a class can
+start at once, on phones or laptops:
+
+- **Five minutes at the start of a lesson.** Everyone plays the same five
+  programs on the same day, so the class can call them together, compare
+  answers and argue about the reasons before reading the referee's. The day
+  card's "Share my score" gives a three-line score to post or compare.
+- **One program for everyone.** "Send this program to a friend" copies a link
+  that opens exactly one program; put it on the board, take a vote, then run
+  it together and step through "Check it yourself".
+- **Students set the puzzles.** In "Make your own", each student builds a
+  program the referee can prove, then sends its challenge link to a partner:
+  "A friend bets you cannot call this one."
+- **Why no program can always tell.** "Why?" walks through Contrary, the
+  program that does the opposite of whatever it is told it will do, and "The
+  one nobody knows" lets the class run the Collatz problem from any start up to
+  a million: a program nobody has proved always stops.
+
+Students do not need to sign in. If they do, it is only to keep their own
+record across devices; a teacher sees nothing of theirs.
+
 ## How it decides
 
 A referee written for this game runs each program and gives a verdict you can
@@ -79,6 +102,20 @@ kept anywhere. Visits to the page are counted without cookies, with three
 game events: a bet (its level from 1 to 5, the side and whether it was
 right), a finished day (its chips) and a copied challenge link (nothing
 more). No program, link or number you chose is in them.
+
+## Delete your account
+
+Sign in, press the button with your email (or its first letter) at the top of
+the page to open the panel, open "Delete my account", type DELETE and press "Delete my account". It deletes your
+sign-in and what HintWise apps keep for you (here, your saved bets), and this
+browser's copy of them; the panel names the few HintWise apps it does not reach.
+If you signed in more than 15 minutes ago, it asks you to sign in again first.
+If another app on HintWise's shared sign-in still uses your sign-in, it deletes
+your data and keeps the sign-in, and its message says so.
+
+To delete only your bets and keep the account, use "Delete my history" on My
+record. Without an account, "Delete my history" removes the bets kept in this
+browser.
 
 ## One honest limit
 

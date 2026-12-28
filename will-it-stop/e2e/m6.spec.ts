@@ -318,6 +318,28 @@ test.describe('milestone 6 polish', () => {
     await expect(page.locator('label.mk-start').first()).toContainText('red starts at');
   });
 
+  test('375 px, Make your own by keyboard: every list and button the Tab key reaches is in view, never under the card', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await open(page, '#/make');
+    let inForm = 0;
+    for (let i = 0; i < 60; i++) {
+      await page.keyboard.press('Tab');
+      const r = await page.evaluate(() => {
+        const a = document.activeElement as HTMLElement | null;
+        if (!a?.closest('.mk-form')) return null;
+        const box = a.getBoundingClientRect();
+        const card = document.querySelector('.mk-card')!.getBoundingClientRect();
+        return { id: a.id, top: box.top, bottom: box.bottom, cardBottom: card.bottom, vh: innerHeight, outline: getComputedStyle(a).outlineStyle };
+      });
+      if (!r) continue;
+      inForm++;
+      expect(r.top, r.id).toBeGreaterThanOrEqual(r.cardBottom);
+      expect(r.bottom, r.id).toBeLessThanOrEqual(r.vh + 1);
+      expect(r.outline, r.id).not.toBe('none');
+    }
+    expect(inForm).toBeGreaterThan(15);
+  });
+
   test('My record signed out, in a build with sign-in: "Sign in to keep this record on any device."', async ({ page }) => {
     await open(page, '#/stats');
     await expect(page.locator('.record-signin')).toHaveText('Sign in to keep this record on any device.');
