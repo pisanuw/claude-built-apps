@@ -3,6 +3,7 @@
  * seen, cases solved), newest first by first seen, at most 2,000, as `admin_users()` returns them. Anyone else reads
  * "This page is for HintWise admins" and nothing of anyone; signed out, no call is made. Linked from nowhere.
  */
+import { CASES } from '../core/cases';
 import { ACCOUNT_TEXT, ADMIN_TEXT } from '../core/messages';
 import type { AdminAnswer } from '../lib/account-api';
 import type { Account } from './account';
@@ -13,6 +14,14 @@ export const shownTime = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 };
+
+/**
+ * "Cases solved" counts only the cases in the book (R1.T-2). `admin_users()` counts every `solves` row, and migration
+ * 0001's check lets a direct write keep an id such as "00" or "25"; the admin cannot read other people's rows, and the
+ * function is frozen, so a count above the book's size is shown as the book's size: at most 24, never more cases than
+ * there are.
+ */
+export const solvedInBook = (solved: number) => Math.max(0, Math.min(solved, CASES.length));
 
 export function renderAdmin(main: HTMLElement, account: Account): { heading: HTMLElement; stop: () => void } {
   const heading = el('h1', { tabindex: '-1' }, ADMIN_TEXT.heading);
@@ -26,11 +35,12 @@ export function renderAdmin(main: HTMLElement, account: Account): { heading: HTM
     if (answer.users.length === 0) return say(ADMIN_TEXT.empty);
     const head = el('tr', {}, ...ADMIN_TEXT.columns.map((c) => el('th', { scope: 'col' }, c)));
     const rows = answer.users.map((u) =>
-      el('tr', {}, el('td', {}, u.email ?? ''), el('td', {}, u.name ?? ''), el('td', {}, shownTime(u.first_seen)), el('td', {}, shownTime(u.last_seen)), el('td', { class: 'number' }, String(u.solved))),
+      el('tr', {}, el('td', {}, u.email ?? ''), el('td', {}, u.name ?? ''), el('td', {}, shownTime(u.first_seen)), el('td', {}, shownTime(u.last_seen)), el('td', { class: 'number' }, String(solvedInBook(u.solved)))),
     );
     body.replaceChildren(
       el('p', { 'data-testid': 'admin-count' }, ADMIN_TEXT.count(answer.users.length)),
-      el('div', { class: 'table-wrap' }, el('table', { class: 'people', 'data-testid': 'people' }, el('caption', {}, ADMIN_TEXT.caption), el('thead', {}, head), el('tbody', {}, ...rows))),
+      // The box scrolls sideways on a phone, so it takes the focus and has a name: a keyboard can scroll it (AC-40).
+      el('div', { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': ADMIN_TEXT.caption }, el('table', { class: 'people', 'data-testid': 'people' }, el('caption', {}, ADMIN_TEXT.caption), el('thead', {}, head), el('tbody', {}, ...rows))),
     );
   };
 

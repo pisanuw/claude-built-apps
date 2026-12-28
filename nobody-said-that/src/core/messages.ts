@@ -203,13 +203,13 @@ export const DATA_TEXT = {
 
 /** SPEC section 5, "What is kept": P-1 to P-7, word for word (AC-36; AC-38 shows them again on `#/how`). */
 export const PRIVACY = [
-  'In this browser: the number of each case you solved, how many lines you crossed out and how many tries it took, until you clear them (some browsers, such as Safari, also clear them after some days without a visit); and the notebook you are writing, until you close the tab or press Sign out (a tab your browser reopens or duplicates still has it). Your solved cases are sent to your account only if you sign in. Your notebook is not sent to HintWise.',
+  'In this browser: the number of each case you solved, how many lines you crossed out and how many tries it took, until you clear them or add them to your account (some browsers, such as Safari, also clear them after some days without a visit); and the notebook you are writing, until you close the tab or press Sign out (a tab your browser reopens or duplicates still has it). If you sign in, this browser also keeps your sign-in, with your email address and name, until you press Sign out, so press it on a shared computer. The sign-in also holds your account\'s id, the keys that keep you signed in and, if you used Google, your picture\'s address and other details Google sends. If you ask for a sign-in code, it also keeps a random id for this browser, which the sign-in service uses against abuse and which stays after Sign out until you clear this site\'s data, and when you last asked, until you sign in. While cases you agreed to add wait to be saved, it keeps them with your account\'s id. Your solved cases are sent to your account only if you sign in. Your notebook is not sent to HintWise.',
   'If you sign in, HintWise keeps your email address and name, when you first and last used this app, and each case you solved, with how many lines you crossed out, how many tries it took and when. These are kept until you delete your progress (the solved cases) or your account (all of them). Nothing expires.',
   'You see your own records. HintWise admins see your email address, your name, when you first and last used the app and how many cases you solved. Nobody else sees them.',
   'Download my progress gives you a file, nobody-said-that-progress.json, with when you first and last used the app and your solved cases.',
   'Your account and progress are stored by Supabase in the eastern United States. Google is involved only if you sign in with Google. Resend sends the sign-in email, and a request for one is logged with scrambled identifiers for 30 days. Cloudflare Turnstile checks that you are not a bot when email sign-in asks for it. Netlify serves this page and does not receive the part of the address after the #.',
   'A notebook you send travels inside its link. Anyone who has the link can read it.',
-  'Visits are counted without cookies, including which case was opened or solved, never your lines. You can delete your progress or your account from My data, or clear what this browser holds there.',
+  'Visits are counted without cookies, including which case was opened or solved, never your lines. You can delete your progress or your account from My data, or clear the cases this browser holds there.',
 ] as const;
 
 /** `#/admin` (AC-37). */
@@ -222,4 +222,58 @@ export const ADMIN_TEXT = {
   caption: 'People who signed in to Nobody Said That, newest first',
   count: (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`,
   columns: ['Email', 'Name', 'First seen', 'Last seen', 'Cases solved'] as readonly string[],
+} as const;
+
+/**
+ * "Delete my account" while the platform's `delete-account` function has not been deployed again for this app (AC-55,
+ * SPEC question 6): shown on `#/data` and in the person's panel in place of the control.
+ */
+export const DELETE_NOTICE = {
+  title: 'Delete my account',
+  text: 'Deleting your account does not work in this app yet. You can delete it from another HintWise app, which also removes what this app keeps, or email support@hintwise.org.',
+  email: 'support@hintwise.org',
+} as const;
+
+/** Guest records the person said "Yes" to that are not saved yet (AC-57), where the question was. */
+export const UNSAVED_TEXT = {
+  count: (n: number) => (n === 1 ? '1 case from this browser is not in your account yet.' : `${n} cases from this browser are not in your account yet.`),
+  warning: 'If you press Sign out before they are saved, they are deleted.',
+} as const;
+
+/** The top bar when the sign-in module did not load (AC-43): said where the sign-in buttons go, with "Try again". */
+export const SIGNIN_FAILED = 'Sign-in did not load.';
+
+/** `#/how`, How it works and privacy (AC-38). */
+export const HOW_TEXT = {
+  /** Also the top bar's link, written in index.html (SPEC section 4). */
+  heading: 'How it works',
+  rule: 'This AI looks at its last two words and picks the word that came after them most often in its notebook.',
+  tie: 'When two words came after them equally often, it takes the one from the line higher up. When the end of a line came most often, it stops.',
+  exampleIntro: 'Here is case 1. Its notebook has four lines, and every one of them is true:',
+  exampleAsk: (start: string) => `Asked to finish "${start}", it goes one word at a time:`,
+  step: (context: string, counted: string, picked: string) => `After "${context}" it counted ${counted}, so it wrote ${picked}.`,
+  stop: (context: string, counted: string) => `After "${context}" it counted ${counted}, so it stopped.`,
+  /** One candidate of a step: "fly" 2 times, or the end of the line. */
+  candidate: (word: string | null, times: string) => (word === null ? `the end of a line ${times}` : `"${word}" ${times}`),
+  exampleSaid: (sentence: string) => `So it said "${sentence}" Every step came from a true line, and the sentence is false.`,
+  exampleFix: 'Cross out line 2 or line 3 and retrain, and "fly" is no longer the most common word after "birds that". Then it says only what line 1 says.',
+  bigHeading: 'And large chatbots?',
+  bigger: 'Large chatbots are far bigger and built differently.',
+  likely: 'They too are built to produce likely words, and likely is not the same as checked.',
+  bigNote: 'This game does not show how any particular product works. It shows, in a model small enough to read, how a sentence can be likely and still false.',
+  play: 'Play case 1',
+  privacyHeading: 'What is kept',
+  /** After the link to My data. */
+  privacyMore: 'lets you download or delete what is kept, or clear the cases this browser holds.',
+} as const;
+
+/**
+ * The empty, loading and error states of every screen that reads account data (AC-43), as each screen says them. Home's
+ * "empty" is case 1, which a person with nothing solved gets first; its words are the case's own.
+ */
+export const ACCOUNT_STATES = {
+  home: { empty: CASE_TEXT.intro, loading: ACCOUNT_TEXT.loading, error: ACCOUNT_TEXT.loadFailed },
+  cases: { empty: LIST_TEXT.solvedCount(0, 24), loading: ACCOUNT_TEXT.loading, error: ACCOUNT_TEXT.loadFailed },
+  data: { empty: DATA_TEXT.accountSolved(0), loading: ACCOUNT_TEXT.loading, error: ACCOUNT_TEXT.loadFailed },
+  admin: { empty: ADMIN_TEXT.empty, loading: ADMIN_TEXT.loading, error: ADMIN_TEXT.failed },
 } as const;

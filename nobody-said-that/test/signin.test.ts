@@ -37,7 +37,9 @@ describe('the sign-in slot', () => {
     await flush();
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(await previewSendLink()).toEqual({ status: 'error', message: PREVIEW_SIGN_IN });
-    expect(link.deleteControl(() => undefined).tagName).toBe('DETAILS');
+    // AC-55: until the delete-account redeploy, the notice and no control (DELETE_ACCOUNT_WORKS is false); after it, the control.
+    expect(link.deleteControl(() => undefined).getAttribute('data-testid')).toBe('delete-notice');
+    expect(startSignIn(document.createElement('div'), true).deleteControl(() => undefined).tagName).toBe('DETAILS');
   });
 
   it('with Supabase env: the real client, its person handed to the page, and the account\'s data', async () => {

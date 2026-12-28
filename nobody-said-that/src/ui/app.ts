@@ -6,7 +6,7 @@
  */
 import { CASES, caseById, type Case } from '../core/cases';
 import { decodeNotebook } from '../core/link';
-import { ACCOUNT_TEXT, allSolved, FRIEND_TEXT, MAKE_TEXT, NO_CASE, NOT_FOUND } from '../core/messages';
+import { ACCOUNT_TEXT, allSolved, FRIEND_TEXT, MAKE_TEXT, NO_CASE, NOT_FOUND, UNSAVED_TEXT } from '../core/messages';
 import { firstUnsolved } from '../core/progress';
 import { Account } from './account';
 import { renderAdmin } from './admin-view';
@@ -14,6 +14,7 @@ import { loadFailedText, renderCaseList } from './case-list';
 import { renderCase } from './case-view';
 import { renderData } from './data-view';
 import { el } from './dom';
+import { renderHow } from './how-view';
 import { renderMake } from './make-view';
 import { localKey } from './progress-store';
 
@@ -26,6 +27,7 @@ export type Route =
   | { name: 'friend'; code: string }
   | { name: 'data' }
   | { name: 'admin' }
+  | { name: 'how' }
   | { name: 'not-found' };
 
 /** Reads a location hash. A case id must be two digits and a case that exists; any other `#/case/...` has no case. */
@@ -36,6 +38,7 @@ export function parseRoute(hash: string): Route {
   if (path === '/make') return { name: 'make' };
   if (path === '/data') return { name: 'data' };
   if (path === '/admin') return { name: 'admin' };
+  if (path === '/how') return { name: 'how' };
   // A friend's link: everything after #/p/ is the code, read only by decodeNotebook (AC-29).
   if (path.startsWith('/p/')) return { name: 'friend', code: path.slice(3) };
   const m = /^\/case\/([^/]*)$/.exec(path);
@@ -184,12 +187,14 @@ export function draw(main: HTMLElement, route: Route, account: Account = new Acc
     case 'friend': {
       // A friend's notebook plays like a case; nothing of it is kept (section 5).
       const made = decodeNotebook(route.code);
-      return { heading: made ? renderCase(main, made).heading : renderBroken(main), stop: nothing, onPerson: kept };
+      return { heading: made ? renderCase(main, made, { fromLink: true }).heading : renderBroken(main), stop: nothing, onPerson: kept };
     }
     case 'data':
       return renderData(main, account);
     case 'admin':
       return renderAdmin(main, account);
+    case 'how':
+      return { heading: renderHow(main).heading, stop: nothing, onPerson: kept };
     default:
       return { heading: renderNotFound(main), stop: nothing, onPerson: kept };
   }
@@ -201,9 +206,30 @@ export function draw(main: HTMLElement, route: Route, account: Account = new Acc
  * question is read when it appears.
  */
 export function mountQuestion(slot: HTMLElement, account: Account): () => void {
+  // AC-57's message: its elements live as long as the region, so a redraw (a send starts or ends) keeps the focus on
+  // "Try again", which is marked unavailable with `aria-disabled` while it sends, never `disabled` (CR-12).
+  const unsavedText = el('span', {});
+  const retry = el('button', { type: 'button', class: 'secondary small', 'data-testid': 'unsaved-retry' }, ACCOUNT_TEXT.tryAgain);
+  retry.addEventListener('click', () => {
+    if (retry.getAttribute('aria-disabled') !== 'true') account.resend();
+  });
+  const unsaved = el(
+    'div',
+    { class: 'question unsaved', 'data-testid': 'unsaved' },
+    el('p', {}, unsavedText, ' ', UNSAVED_TEXT.warning),
+    el('p', { class: 'result-actions' }, retry),
+  );
   const show = () => {
     const q = account.pendingQuestion();
+    const n = account.unsavedCount();
     const hadFocus = slot.contains(slot.ownerDocument.activeElement);
+    if (!q && n > 0) {
+      unsavedText.textContent = UNSAVED_TEXT.count(n);
+      if (account.resending()) retry.setAttribute('aria-disabled', 'true');
+      else retry.removeAttribute('aria-disabled');
+      if (unsaved.parentNode !== slot) slot.replaceChildren(unsaved);
+      return;
+    }
     if (!q) {
       slot.replaceChildren();
       if (hadFocus) slot.ownerDocument.getElementById('app')?.querySelector<HTMLElement>('h1, [tabindex="-1"]')?.focus({ preventScroll: true });

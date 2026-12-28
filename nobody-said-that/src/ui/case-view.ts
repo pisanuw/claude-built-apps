@@ -11,6 +11,7 @@ import { capitalise, generate, numbered, trace, wordsOf, type Candidate, type St
 import type { Solve } from '../core/progress';
 import { el } from './dom';
 import { shareControls } from './share';
+import { track } from './track';
 
 const sameSet = (a: ReadonlySet<number>, b: ReadonlySet<number>) => a.size === b.size && [...a].every((n) => b.has(n));
 
@@ -50,6 +51,8 @@ export interface CaseOptions {
   noteAction?: { label: string; run: () => void };
   /** A sentence after "Not saved to your account.", read at each failure: to reload, when that is the way (R5.2-3). */
   notSavedHint?: () => string | null;
+  /** A friend's notebook opened from its link: the view sends `link_opened` (AC-39). */
+  fromLink?: boolean;
 }
 
 let views = 0;
@@ -100,7 +103,11 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
   let solvedWith = { lines: 0, tries: 0 };
   // Declared before the result, which it reads when the share answers.
   let resultShown = () => false;
-  const share = book ? shareControls(`${id}-share`, SHARE_TEXT.button, () => shareText(book.id, solvedWith.lines, c.best, solvedWith.tries), () => resultShown()) : null;
+  const share = book
+    ? shareControls(`${id}-share`, SHARE_TEXT.button, () => shareText(book.id, solvedWith.lines, c.best, solvedWith.tries), () => resultShown(), () =>
+        track(win, 'shared', { case: book.id }),
+      )
+    : null;
   const resultLinks = book
     ? [el('a', { class: 'button-link', href: `#/case/${nextCase(book.id).id}` }, CASE_TEXT.nextCase), share!.button]
     : [
@@ -114,7 +121,11 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
   const saveHint = el('span', {});
   let saveTry = 0;
   let unsaved: Solve | null = null;
-  /** Saves a solve; `again` is "Try again", which keeps the message (and the focus on the button) until it answers. */
+  /**
+   * Saves a solve; `again` is "Try again", which keeps the message, and the focus on the button, until it answers. While
+   * it saves, the button is marked unavailable with `aria-disabled` and a press does nothing: the `disabled` attribute
+   * would make the browser take the focus off it (AC-58, CR-12).
+   */
   const save = (solve: Solve, again = false) => {
     const attempt = ++saveTry;
     if (!again) saveStatus.replaceChildren();
@@ -122,7 +133,7 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
     if (!answer) return;
     void answer.then((ok) => {
       if (attempt !== saveTry) return;
-      retrySave.disabled = false;
+      retrySave.removeAttribute('aria-disabled');
       if (ok) {
         unsaved = null;
         const hadFocus = saveStatus.contains(main.ownerDocument.activeElement);
@@ -137,8 +148,8 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
     });
   };
   retrySave.addEventListener('click', () => {
-    if (!unsaved) return;
-    retrySave.disabled = true;
+    if (!unsaved || retrySave.getAttribute('aria-disabled') === 'true') return;
+    retrySave.setAttribute('aria-disabled', 'true');
     save(unsaved, true);
   });
   const resultHead = el(
@@ -261,6 +272,7 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
     if (retrain.getAttribute('aria-disabled') === 'true') return;
     const j = judge(c.lines, c.start, crossed);
     tries++;
+    track(win, 'retrained', { case: c.id ?? 'own' });
     trained = new Set(crossed);
     current = trace(numbered(c.lines, crossed), c.start);
     drawSentence();
@@ -270,6 +282,7 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
     result.hidden = !j.solved;
     if (j.solved) {
       solvedWith = { lines: crossed.size, tries };
+      track(win, 'solved', { case: c.id ?? 'own', perfect: crossed.size === c.best });
       resultText.textContent = resultLine(crossed.size, c.best, tries);
       share?.reset();
       save({ lines: crossed.size, tries: triesKept(tries) });
@@ -293,6 +306,9 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
   });
 
   drawSentence();
+  // A case of the book opened, or a friend's notebook from its link (AC-39); a redraw for another person is not one.
+  if (book) track(win, 'case_opened', { case: book.id });
+  else if (options.fromLink) track(win, 'link_opened', { case: 'own' });
   // One column on a phone. From 960 px wide, two (D-42, D-46): the AI's section at the left and the notebook at the
   // right; below them, "Retrain" and "Start over" at the right and, once solved, the result beside them at the left.
   // The result's head therefore starts where "Retrain" is, however long the notebook (AC-50), and is in view at 1280

@@ -17,6 +17,11 @@
   --focus: #1d4ed8;
   --lie: #b91c1c;
   --ok: #047857;
+  /* Google's Light values for the sign-in buttons on the light page (AC-42). */
+  --g-fill: #ffffff;
+  --g-stroke: #747775;
+  --g-text: #1f1f1f;
+  --g-hover: #f8f9fa;
 }
 @media screen {
   :root[data-theme="dark"] {
@@ -33,6 +38,11 @@
     --focus: #93c5fd;
     --lie: #fca5a5;
     --ok: #6ee7b7;
+    /* Google's Dark values for the sign-in buttons on the dark page (AC-42). */
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
   }
 }
 @media screen and (prefers-color-scheme: dark) {
@@ -50,6 +60,11 @@
     --focus: #93c5fd;
     --lie: #fca5a5;
     --ok: #6ee7b7;
+    /* Google's Dark values for the sign-in buttons on the dark page (AC-42). */
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
   }
 }
 @media print {
@@ -137,6 +152,75 @@ hw-theme-toggle:not([hidden]) {
 }
 .signin-slot:empty {
   display: none;
+}
+
+/*
+ * The template's buttons and panel take the page's theme (AC-42): Google's Light values on a light page and its Dark
+ * values on a dark one (fill, stroke, text), the G itself unchanged; its white circle behind the G is the button's fill.
+ * The panel is the page's surface.
+ */
+.hw-signin-button {
+  background: var(--g-fill);
+  border-color: var(--g-stroke);
+  color: var(--g-text);
+}
+.hw-signin-button:hover {
+  background: var(--g-hover);
+}
+/* The square behind the G (the asset's first path, white in the light asset) takes the button's fill, as in Google's
+   dark asset; the G's own four colours are not touched. */
+.hw-signin-google-logo svg > path:first-of-type {
+  fill: var(--g-fill);
+}
+.hw-signin-button:focus-visible,
+.hw-signin-text:focus-visible {
+  outline: 3px solid var(--focus);
+}
+.hw-signin-glyph {
+  color: var(--muted);
+}
+.hw-signin-panel {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--rule);
+}
+.hw-signin-panel input[type='email'],
+.hw-signin-panel input.hw-signin-code-input {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--field-border);
+}
+.hw-signin-hint {
+  color: var(--muted);
+}
+.hw-signin-error {
+  color: var(--lie);
+}
+.hw-signin-text {
+  color: var(--accent);
+}
+/*
+ * Below 640 px the bar wraps and the sign-in buttons may sit at the left of a row, so the panel hangs from the bar's
+ * own edges, not from the buttons: it is always inside the screen, down to 320 px (AC-56).
+ */
+@media (max-width: 639.98px) {
+  .top-bar {
+    position: relative;
+  }
+  .top-bar .hw-signin {
+    position: static;
+  }
+  .top-bar .hw-signin-panel {
+    left: 1rem;
+    right: 1rem;
+    width: auto;
+    max-width: none;
+  }
+}
+/* "Sign-in did not load." with "Try again", where the buttons go (AC-43). */
+.signin-failed {
+  margin: 0;
+  font-size: 0.95rem;
 }
 
 /* S3-2's question between the bar and the page; empty, it takes no room. */
@@ -315,6 +399,11 @@ p {
   color: var(--text);
   background: transparent;
   border: 2px solid var(--field-border);
+}
+/* "Try again" while it saves (AC-57, AC-58): unavailable, still focused and in the tab order. */
+.secondary[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 :focus-visible {
@@ -720,11 +809,71 @@ select {
 .kept {
   margin-top: 2rem;
 }
-.hw-account-delete {
+/* "Delete my account": the template's control drawn like the page's own buttons and fields (D-67), and AC-55's notice. */
+.hw-account-delete,
+.delete-notice {
   margin: 0 0 1rem;
+}
+.hw-account-delete summary,
+.delete-notice-title {
+  font-weight: 600;
+}
+.hw-account-delete summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.hw-account-delete form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.hw-account-delete label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.hw-account-delete input {
+  min-height: 44px;
+  padding: 0.4rem 0.6rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+}
+.hw-account-delete button {
+  min-height: 44px;
+  padding: 0.5rem 1.1rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: transparent;
+  border: 2px solid var(--field-border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.hw-account-delete button:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.delete-notice p {
+  margin: 0 0 0.25rem;
+}
+.hw-signin-panel .delete-notice {
+  margin: 0;
+}
+.delete-notice a {
+  color: var(--accent);
 }
 .table-wrap {
   overflow-x: auto;
+}
+.table-wrap:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
 .people {
   border-collapse: collapse;
@@ -760,4 +909,17 @@ select {
   .app-foot {
     max-width: 64rem;
   }
+}
+
+/* How it works (AC-38). */
+.how-lines,
+.how-steps {
+  padding-left: 1.5rem;
+}
+.how-lines li,
+.how-steps li {
+  margin: 0 0 0.35rem;
+}
+.how h2 {
+  margin-top: 2rem;
 }

@@ -7,6 +7,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const read = (p: string) => readFileSync(p, 'utf8');
+// The platform, the shared CI workflow and CLAUDE.md sit beside this folder in the monorepo; a lone copy of the folder
+// (its mirror, or AC-45's `git archive`) skips what reads them.
+const MONOREPO = existsSync('../platform/supabase.json') && existsSync('../CLAUDE.md');
 const html = read('index.html');
 const css = read('src/styles.css').replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -25,7 +28,7 @@ describe('AC-10 and S3-6 index.html', () => {
     expect(html.match(/<title>([^<]*)<\/title>/g)).toEqual(['<title>Nobody Said That</title>']);
   });
 
-  it('has the HintWise favicon: the tag of platform/brand/favicon-link.html, percent-encoded, with no bare #', () => {
+  it.skipIf(!MONOREPO)('has the HintWise favicon: the tag of platform/brand/favicon-link.html, percent-encoded, with no bare #', () => {
     const tag = read('../platform/brand/favicon-link.html').trim();
     expect(html).toContain(tag);
     const href = tag.match(/href="([^"]*)"/)![1];
@@ -46,10 +49,10 @@ describe('AC-10 and S3-6 index.html', () => {
     expect(html).not.toMatch(/data-site-footer|<footer/);
   });
 
-  it('has the top bar with the app\'s name, the links, the switch and then the sign-in slot (AC-32), the question\'s region, the page in <main id="app">, and "My data" after it', () => {
+  it('has the top bar with the app\'s name, the links ("How it works" from milestone 6), the switch and then the sign-in slot (AC-32), the question\'s region, the page in <main id="app">, and "My data" after it', () => {
     const body = html.slice(html.indexOf('<body>'), html.indexOf('</body>'));
     expect(body).toMatch(
-      /<header class="top-bar">\s*<a class="app-name" href="#\/">Nobody Said That<\/a>\s*<nav class="top-links" aria-label="Main"><a href="#\/cases">Cases<\/a> <a href="#\/make">Make your own<\/a><\/nav>\s*<hw-theme-toggle><\/hw-theme-toggle>\s*<div id="signin" class="signin-slot" role="region" aria-label="Account"><\/div>\s*<\/header>\s*<div id="account-note" class="account-note" aria-live="polite"><\/div>\s*<main id="app"><\/main>\s*<nav class="app-foot" aria-label="More"><a href="#\/data">My data<\/a><\/nav>/,
+      /<header class="top-bar">\s*<a class="app-name" href="#\/">Nobody Said That<\/a>\s*<nav class="top-links" aria-label="Main"><a href="#\/cases">Cases<\/a> <a href="#\/make">Make your own<\/a> <a href="#\/how">How it works<\/a><\/nav>\s*<hw-theme-toggle><\/hw-theme-toggle>\s*<div id="signin" class="signin-slot" role="region" aria-label="Account"><\/div>\s*<\/header>\s*<div id="account-note" class="account-note" aria-live="polite"><\/div>\s*<main id="app"><\/main>\s*<nav class="app-foot" aria-label="More"><a href="#\/data">My data<\/a><\/nav>/,
     );
   });
 });
@@ -72,7 +75,7 @@ describe('AC-13 the package and its first deploy', () => {
     for (const f of files('src')) expect(read(f), f).not.toMatch(/api\.anthropic\.com|llm-gateway/);
   });
 
-  it('deploy/target.yml: Netlify, supabase: true, customDomain nobody-said-that.pisan.me, no functions', () => {
+  it.skipIf(!MONOREPO)('deploy/target.yml: Netlify, supabase: true, customDomain nobody-said-that.pisan.me, no functions', () => {
     const yml = read('deploy/target.yml');
     expect(yml).toMatch(/^provider: netlify$/m);
     expect(yml).toMatch(/^directory: nobody-said-that$/m);
@@ -89,11 +92,11 @@ describe('AC-13 the package and its first deploy', () => {
     expect(yml).not.toMatch(/service_role|SERVICE_ROLE/);
   });
 
-  it('the generated app-hosts list has the app (`npm run app-hosts` was run; the platform job checks it is current)', () => {
+  it.skipIf(!MONOREPO)('the generated app-hosts list has the app (`npm run app-hosts` was run; the platform job checks it is current)', () => {
     expect(read('../platform/src/signin/app-hosts.ts')).toMatch(/^ {2}'nobody-said-that',$/m);
   });
 
-  it('the shared CI workflow has the job: lint, typecheck, coverage (with the Postgres tests), build and the walkthrough', () => {
+  it.skipIf(!MONOREPO)('the shared CI workflow has the job: lint, typecheck, coverage (with the Postgres tests), build and the walkthrough', () => {
     const ci = read('../.github/workflows/ci.yml');
     const start = ci.indexOf('\n  nobody-said-that:\n');
     expect(start).toBeGreaterThan(0);
@@ -112,17 +115,17 @@ describe('AC-13 the package and its first deploy', () => {
     expect(read('vitest.config.ts')).toMatch(/thresholds: \{ statements: 85, branches: 85, functions: 85, lines: 85 \}/);
   });
 
-  it("claude-built-apps CLAUDE.md lists the commit scope", () => {
+  it.skipIf(!MONOREPO)("claude-built-apps CLAUDE.md lists the commit scope", () => {
     expect(read('../CLAUDE.md')).toMatch(/`nobody-said-that`/);
   });
 });
 
 describe("R1.1-1 the README's sentences about visits match what the deploy's analytics sends and keeps", () => {
   const readme = read('README.md').replace(/\s+/g, ' ');
-  const events = read('../platform/src/analytics/hw-events.js');
-  const table = read('../platform/supabase/shared/0014_app_events.sql');
+  const events = MONOREPO ? read('../platform/src/analytics/hw-events.js') : '';
+  const table = MONOREPO ? read('../platform/supabase/shared/0014_app_events.sql') : '';
 
-  it('hw-events.js sends these four kinds of event, and the README names what each carries', () => {
+  it.skipIf(!MONOREPO)('hw-events.js sends these four kinds of event, and the README names what each carries', () => {
     // The script's own list ("Sends, ..."): a fifth kind would fail here until the README names it.
     const header = events.slice(0, events.indexOf('*/'));
     expect([...header.matchAll(/^ \* {3}([a-z]+) {2,}/gm)].map((m) => m[1])).toEqual(['pageview', 'engaged', 'outbound', 'error']);
@@ -132,18 +135,19 @@ describe("R1.1-1 the README's sentences about visits match what the deploy's ana
     expect(readme).toContain('how long the page was in view'); // engaged
     expect(readme).toContain('the site of any link you follow out of the page'); // outbound
     expect(readme).toContain('the first few error messages if the page breaks'); // error
-    // The app sends no events of its own yet (window.hintwise.track comes with milestone 6).
-    for (const f of files('src').filter((f) => !f.includes('hw-theme'))) expect(read(f), f).not.toMatch(/hintwise\??\.track/);
+    // AC-39: the app's own events go through one file, src/ui/track.ts, and the README says what they carry.
+    expect(files('src').filter((f) => !f.includes('hw-theme') && /hintwise\??\.track/.test(read(f)))).toEqual([path.join('src', 'ui', 'track.ts')]);
+    expect(readme).toContain('The game also counts when a case is opened, retrained, solved (and whether with the fewest lines), sent to a friend, and when a link to a notebook of your own is made or opened: each of these carries only the case\'s number, or "own" for a notebook of your own.');
   });
 
-  it('the path is sent without the hash, and nothing is sent when the browser asks not to be tracked', () => {
+  it.skipIf(!MONOREPO)('the path is sent without the hash, and nothing is sent when the browser asks not to be tracked', () => {
     expect(events).toMatch(/canon\(location\.pathname\)/);
     expect(events).not.toMatch(/location\.hash/);
     expect(events).toMatch(/globalPrivacyControl === true \|\| nav\.doNotTrack === '1'/);
     expect(readme).toContain('Nothing is counted when your browser asks sites not to track you.');
   });
 
-  it('what is stored: the device kind and no network address or browser string', () => {
+  it.skipIf(!MONOREPO)('what is stored: the device kind and no network address or browser string', () => {
     const create = table.slice(table.indexOf('create table if not exists platform.app_events ('));
     const columns = [...create.slice(0, create.indexOf(');')).matchAll(/^ {2}([a-z_]+) /gm)].map((m) => m[1]);
     expect(columns).toEqual(['id', 'at', 'app', 'name', 'path', 'visitor', 'referrer', 'device', 'value', 'props']);

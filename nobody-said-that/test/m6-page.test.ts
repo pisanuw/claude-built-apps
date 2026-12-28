@@ -1,0 +1,563 @@
+// @vitest-environment jsdom
+/**
+ * Milestone 6's pages under jsdom: `#/how` (AC-38), P-1 to P-7 in CR-13's words on `#/how` and `#/data` (AC-36,
+ * AC-38), the game's events (AC-39), every account screen's empty, loading and error words (AC-43) and the top bar when
+ * the sign-in module does not load, "Delete my account" before and after the platform's redeploy (AC-55), guest records
+ * not saved after "Yes" (AC-57), "Try again" under "Not saved to your account." (AC-58), and only the book's case ids
+ * counted (R1.T-2). What needs a browser's layout and focus rules is in e2e/m6*.spec.ts.
+ */
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ACCOUNT_STATES, ADMIN_TEXT, DELETE_NOTICE, HOW_TEXT, PRIVACY, SIGNIN_FAILED, UNSAVED_TEXT } from '../src/core/messages';
+import { PROGRESS_KEY } from '../src/core/progress';
+import { encodeNotebook } from '../src/core/link';
+import { resetSupabase } from '../src/lib/supabase';
+import { DELETE_ACCOUNT_WORKS, deleteNotice, replaceDeleteControls, startSignIn } from '../src/signin';
+import { Account, connectSignIn, type AuthLink } from '../src/ui/account';
+import { solvedInBook } from '../src/ui/admin-view';
+import { startApp } from '../src/ui/app';
+import { counted, exampleSteps } from '../src/ui/how-view';
+import { localKey } from '../src/ui/progress-store';
+import { caseProp, track } from '../src/ui/track';
+import { A, FakeLink, flush } from './fake-link';
+import { SPEC_PRIVACY } from './spec-privacy';
+
+const html = readFileSync('index.html', 'utf8');
+let stop: () => void = () => {};
+let link: FakeLink;
+let account: Account;
+
+const main = () => document.getElementById('app') as HTMLElement;
+const q = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNode = main()) => root.querySelector<T>(s)!;
+const button = (name: string, root: ParentNode = main()) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === name)!;
+const text = (root: Element = main()) => (root.textContent ?? '').replace(/\s+/g, ' ');
+/** Each paragraph's text, joined with a space: what a reader meets, one block after another. */
+const blocks = (root: Element) => [...root.querySelectorAll('p')].map((p) => (p.textContent ?? '').trim()).join(' ');
+const note = () => document.getElementById('account-note') as HTMLElement;
+
+function open(hash: string, person: typeof A | null, opts: { known?: boolean; attach?: boolean } = {}) {
+  stop();
+  document.body.innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'));
+  history.replaceState(null, '', hash);
+  link.person = person;
+  account = new Account(window, localKey(window), { known: opts.known ?? person === null });
+  stop = startApp(main(), window, account);
+  if (opts.attach !== false) account.attach(link);
+}
+const go = (hash: string) => {
+  history.replaceState(null, '', hash);
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+};
+const solveCase01 = () => {
+  q<HTMLButtonElement>('button.line[data-line="2"]').click();
+  button('Retrain').click();
+};
+
+beforeEach(async () => {
+  localStorage.clear();
+  sessionStorage.clear();
+  await import('../src/lib/hw-theme.js');
+  window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+  Element.prototype.scrollIntoView = vi.fn();
+  link = new FakeLink();
+});
+afterEach(() => {
+  stop();
+  stop = () => {};
+  document.body.replaceChildren();
+  delete (window as unknown as { hintwise?: unknown }).hintwise;
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  resetSupabase();
+});
+
+describe('AC-38 #/how', () => {
+  it('explains the rule with the Penguins and holds the three sentences word for word', () => {
+    open('#/how', null);
+    expect(q('h1').textContent).toBe('How it works');
+    const t = text();
+    expect(t).toContain('This AI looks at its last two words and picks the word that came after them most often in its notebook.');
+    expect(t).toContain('Large chatbots are far bigger and built differently.');
+    expect(t).toContain('They too are built to produce likely words, and likely is not the same as checked.');
+    expect([...q('[data-testid="how-lines"]').querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      'Penguins are birds that swim.',
+      'Owls are birds that fly at night.',
+      'Swifts are birds that fly for months.',
+      'Penguins lay eggs.',
+    ]);
+    // Written out from the spec's Penguins (AC-14's counts), not from the code that draws them.
+    expect([...q('[data-testid="how-steps"]').querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      'After "Penguins are" it counted "birds" 1 time, so it wrote "birds".',
+      'After "are birds" it counted "that" 3 times, so it wrote "that".',
+      'After "birds that" it counted "fly" 2 times and "swim" 1 time, so it wrote "fly".',
+      'After "that fly" it counted "at" 1 time and "for" 1 time, so it wrote "at". A tie: the line higher up wins.',
+      'After "fly at" it counted "night" 1 time, so it wrote "night".',
+      'After "at night" it counted the end of a line 1 time, so it stopped.',
+    ]);
+    expect(q('[data-testid="how-said"]').textContent).toBe('So it said "Penguins are birds that fly at night." Every step came from a true line, and the sentence is false.');
+    expect(exampleSteps().sentence).toBe('Penguins are birds that fly at night.');
+    expect(t).not.toMatch(/no tracking|nothing is sent anywhere/i);
+    expect(q('a.button-link').getAttribute('href')).toBe('#/case/01');
+  });
+
+  it('a step with three candidates lists them with commas', () => {
+    const step = { context: ['a', 'b'], candidates: [{ word: 'x', count: 2, lines: [1] }, { word: 'y', count: 1, lines: [2] }, { word: null, count: 1, lines: [3] }], chosen: { word: 'x', count: 2, lines: [1] }, tie: false, cut: false };
+    expect(counted(step)).toBe('"x" 2 times, "y" 1 time and the end of a line 1 time');
+  });
+
+  it('its privacy part holds P-1 to P-7 of SPEC section 5 word for word, in CR-13\'s words; and so does #/data, signed in and out', async () => {
+    expect([...PRIVACY]).toEqual([...SPEC_PRIVACY]);
+    open('#/how', null);
+    const kept = () => [...q('[data-testid="kept"]').querySelectorAll('p')].map((p) => p.textContent);
+    expect(q('[data-testid="kept"] h2').textContent).toBe(HOW_TEXT.privacyHeading);
+    expect(kept().slice(0, 7)).toEqual([...SPEC_PRIVACY]);
+    expect(SPEC_PRIVACY[0]).toContain('If you sign in, this browser also keeps your sign-in, with your email address and name, until you press Sign out');
+    expect(SPEC_PRIVACY[6]).toMatch(/or clear the cases this browser holds there\.$/);
+    go('#/data');
+    expect(kept()).toEqual([...SPEC_PRIVACY]);
+    open('#/data', A);
+    await flush();
+    expect(kept()).toEqual([...SPEC_PRIVACY]);
+  });
+
+  it('the top bar links to it, marked as the page on screen', () => {
+    open('#/how', null);
+    const a = document.querySelector<HTMLAnchorElement>('header .top-links a[href="#/how"]')!;
+    expect(a.textContent).toBe('How it works');
+    expect(a.getAttribute('aria-current')).toBe('page');
+  });
+});
+
+describe('AC-39 the game\'s events', () => {
+  const calls: [string, Record<string, unknown>][] = [];
+  const spy = () => {
+    calls.length = 0;
+    (window as unknown as { hintwise: unknown }).hintwise = { track: (name: string, props: Record<string, unknown>) => calls.push([name, props]) };
+  };
+  afterEach(() => {
+    for (const k of ['share', 'clipboard']) delete (navigator as unknown as Record<string, unknown>)[k];
+  });
+
+  it('a case opened, retrained, solved and shared; a link made and opened: the six names, with props only from case and perfect', async () => {
+    spy();
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true, writable: true });
+    open('#/case/01', null);
+    expect(calls).toEqual([['case_opened', { case: '01' }]]);
+    q<HTMLButtonElement>('button.line[data-line="3"]').click();
+    q<HTMLButtonElement>('button.line[data-line="2"]').click();
+    button('Retrain').click();
+    expect(calls.slice(1)).toEqual([
+      ['retrained', { case: '01' }],
+      ['solved', { case: '01', perfect: false }],
+    ]);
+    button('Start over').click();
+    solveCase01();
+    expect(calls.slice(3)).toEqual([
+      ['retrained', { case: '01' }],
+      ['solved', { case: '01', perfect: true }],
+    ]);
+    // An unavailable "Retrain" is no retrain.
+    button('Retrain').click();
+    expect(calls).toHaveLength(5);
+    button('Send to a friend').click();
+    await flush();
+    expect(calls[5]).toEqual(['shared', { case: '01' }]);
+
+    go('#/make');
+    button('Show me an example').click();
+    q<HTMLButtonElement>('button.untold-item').click();
+    button('Make a link').click();
+    await flush();
+    expect(calls[6]).toEqual(['link_made', { case: 'own' }]);
+
+    const lines = ['Owls are birds that fly at night.', 'Swifts are birds that fly for months.', 'Penguins are birds that swim.'];
+    go(`#/p/${encodeNotebook('Penguins are', lines)}`);
+    expect(calls[7]).toEqual(['link_opened', { case: 'own' }]);
+    q<HTMLButtonElement>('button.line[data-line="1"]').click();
+    q<HTMLButtonElement>('button.line[data-line="2"]').click();
+    button('Retrain').click();
+    expect(calls.slice(8)).toEqual([
+      ['retrained', { case: 'own' }],
+      ['solved', { case: 'own', perfect: true }],
+    ]);
+    // A broken link sends nothing.
+    go('#/p/broken');
+    expect(calls).toHaveLength(10);
+
+    // Never anything but `case` and `perfect`, never a word of a line.
+    for (const [, props] of calls) {
+      expect(Object.keys(props).every((k) => k === 'case' || k === 'perfect')).toBe(true);
+      expect(String(props.case)).toMatch(/^(\d{2}|own)$/);
+    }
+    expect(JSON.stringify(calls)).not.toMatch(/penguin|owl|swift|bird|fly/i);
+  });
+
+  it('a case drawn again for another person is not opened again; the home page sends one case_opened once its case is drawn', async () => {
+    spy();
+    open('#/', A, { known: false, attach: false });
+    expect(calls).toEqual([]);
+    account.attach(link);
+    await flush();
+    expect(calls).toEqual([['case_opened', { case: '01' }]]);
+    go('#/case/07');
+    link.emit(null);
+    await flush();
+    expect(calls).toEqual([
+      ['case_opened', { case: '01' }],
+      ['case_opened', { case: '07' }],
+    ]);
+  });
+
+  it('without the analytics script nothing is sent, and a tracker that throws does not break the game', () => {
+    expect(() => track(window, 'solved', { case: '01', perfect: true })).not.toThrow();
+    (window as unknown as { hintwise: unknown }).hintwise = {
+      track: () => {
+        throw new Error('blocked');
+      },
+    };
+    open('#/case/01', null);
+    solveCase01();
+    expect(q('[data-testid="result-line"]').textContent).toMatch(/^You crossed out 1\./);
+    expect(caseProp('07')).toBe('07');
+    expect(caseProp(undefined)).toBe('own');
+    expect(caseProp('<b>')).toBe('own');
+  });
+});
+
+describe('AC-43 every screen that reads account data has its empty, loading and error states in plain words', () => {
+  it('the list in messages.ts: four screens, three states each, plain sentences', () => {
+    expect(Object.keys(ACCOUNT_STATES)).toEqual(['home', 'cases', 'data', 'admin']);
+    for (const [screen, states] of Object.entries(ACCOUNT_STATES)) {
+      expect(Object.keys(states), screen).toEqual(['empty', 'loading', 'error']);
+      for (const words of Object.values(states)) expect(words, screen).toMatch(/^[A-Z][A-Za-z0-9 ,.:']+$/);
+    }
+  });
+
+  const held = () => {
+    let release!: () => void;
+    const p = new Promise<void>((r) => (release = r));
+    const solves = link.api.solves;
+    link.api.solves = async () => (await p, solves());
+    return () => release();
+  };
+
+  for (const screen of ['home', 'cases', 'data'] as const) {
+    const hash = screen === 'home' ? '#/' : `#/${screen}`;
+    it(`${screen}: each state shows its words`, async () => {
+      const release = held();
+      open(hash, A);
+      await flush();
+      expect(text()).toContain(ACCOUNT_STATES[screen].loading);
+      release();
+      await flush();
+      expect(text()).toContain(ACCOUNT_STATES[screen].empty);
+      link.failReads = true;
+      open(hash, A);
+      await flush();
+      expect(text()).toContain(ACCOUNT_STATES[screen].error);
+      expect(button('Try again')).toBeTruthy();
+    });
+  }
+
+  it('admin: each state shows its words', async () => {
+    link.admins.add(A.id);
+    let release!: () => void;
+    link.adminHold = new Promise<void>((r) => (release = r));
+    open('#/admin', A);
+    await flush();
+    expect(text()).toContain(ACCOUNT_STATES.admin.loading);
+    release();
+    await flush();
+    expect(text()).toContain(ACCOUNT_STATES.admin.empty);
+    link.adminHold = null;
+    link.failAdmin = true;
+    open('#/admin', A);
+    await flush();
+    expect(text()).toContain(ACCOUNT_STATES.admin.error);
+  });
+
+  it('the sign-in module does not load: the top bar says so with "Try again", unavailable while it loads again; then the buttons', async () => {
+    open('#/case/01', null, { attach: false });
+    const slot = document.getElementById('signin') as HTMLElement;
+    let fail = true;
+    let release!: () => void;
+    let gate: Promise<void> = Promise.resolve();
+    const load = vi.fn(async () => {
+      await gate;
+      if (fail) throw new Error('chunk lost');
+      return { startSignIn: (s: HTMLElement): AuthLink => (s.replaceChildren(Object.assign(document.createElement('button'), { textContent: 'Sign in with Google' })), link) };
+    });
+    connectSignIn(account, load, slot);
+    await flush();
+    expect(text(slot)).toBe(`${SIGNIN_FAILED} Try again`);
+    const again = button('Try again', slot);
+    again.focus();
+    gate = new Promise<void>((r) => (release = r));
+    again.click();
+    expect(again.getAttribute('aria-disabled')).toBe('true');
+    expect(again.hasAttribute('disabled')).toBe(false);
+    again.click();
+    expect(load).toHaveBeenCalledTimes(2);
+    release();
+    await flush();
+    // Failed again: the same button, available, still focused.
+    expect(again.isConnected).toBe(true);
+    expect(again.hasAttribute('aria-disabled')).toBe(false);
+    expect(document.activeElement).toBe(again);
+    fail = false;
+    again.click();
+    await flush();
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(slot.querySelector('[data-testid="signin-failed"]')).toBeNull();
+    expect(document.activeElement?.textContent).toBe('Sign in with Google');
+    // The game played on meanwhile.
+    solveCase01();
+    expect(q('[data-testid="result-line"]').textContent).toMatch(/^You crossed out 1\./);
+  });
+
+  it('with a stored session, the pages\' "Try again" and the bar\'s load the module the same way', async () => {
+    open('#/cases', A, { known: false, attach: false });
+    const slot = document.getElementById('signin') as HTMLElement;
+    let fail = true;
+    const load = vi.fn(async () => {
+      if (fail) throw new Error('chunk lost');
+      return { startSignIn: (): AuthLink => link };
+    });
+    connectSignIn(account, load, slot);
+    await flush();
+    expect(text()).toContain('Could not load your progress.');
+    expect(text(slot)).toContain(SIGNIN_FAILED);
+    button('Try again', slot).click();
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(text()).toContain('Could not load your progress. If this keeps happening, reload the page.');
+    fail = false;
+    button('Try again').click();
+    await flush();
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(q('[data-testid="solved-count"]').textContent).toBe('Solved 0 of 24');
+  });
+});
+
+describe('AC-55 "Delete my account" before and after the platform\'s redeploy', () => {
+  it('ships the notice state until the release that follows the redeploy (D-77)', () => {
+    expect(DELETE_ACCOUNT_WORKS).toBe(false);
+  });
+
+  it('the notice: the title and the sentence, the address a mail link, no box or button', () => {
+    const n = deleteNotice();
+    expect(blocks(n)).toBe(`${DELETE_NOTICE.title} ${DELETE_NOTICE.text}`);
+    expect(DELETE_NOTICE.text).toBe('Deleting your account does not work in this app yet. You can delete it from another HintWise app, which also removes what this app keeps, or email support@hintwise.org.');
+    expect(n.querySelector('a')!.getAttribute('href')).toBe('mailto:support@hintwise.org');
+    expect(n.querySelectorAll('input, button, form')).toHaveLength(0);
+  });
+
+  it('the panel\'s own control is swapped for the notice whenever the panel draws it, and only while the observer runs', async () => {
+    const slot = document.createElement('div');
+    document.body.append(slot);
+    const first = Object.assign(document.createElement('details'), { className: 'hw-account-delete' });
+    slot.append(first);
+    const off = replaceDeleteControls(slot);
+    expect(slot.querySelector('.hw-account-delete')).toBeNull();
+    expect(slot.querySelector('[data-testid="delete-notice"]')).not.toBeNull();
+    const panel = document.createElement('div');
+    panel.append(Object.assign(document.createElement('details'), { className: 'hw-account-delete' }));
+    slot.replaceChildren(panel);
+    await flush();
+    expect(slot.querySelector('.hw-account-delete')).toBeNull();
+    off();
+    slot.append(Object.assign(document.createElement('details'), { className: 'hw-account-delete' }));
+    await flush();
+    expect(slot.querySelector('.hw-account-delete')).not.toBeNull();
+  });
+
+  /** A signed-in page with the real client: a session in storage, the user answered, delete-account as `deleteAnswer` says. */
+  async function signedInSlot(deleteWorks: boolean, deleteAnswer: () => Response) {
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://auth.hintwise.org');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key');
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const user = { id: A.id, email: A.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {} };
+    localStorage.setItem('sb-auth-auth-token', JSON.stringify({ access_token: `${b64({ alg: 'HS256' })}.${b64({ sub: A.id, exp })}.c2ln`, token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'r', user }));
+    const requests: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        requests.push(String(url));
+        if (String(url).includes('/functions/v1/delete-account')) return deleteAnswer();
+        return new Response(JSON.stringify(String(url).includes('/auth/v1/user') ? user : null), { status: 200, headers: { 'content-type': 'application/json' } });
+      }),
+    );
+    const slot = document.createElement('div');
+    document.body.append(slot);
+    const link = startSignIn(slot, deleteWorks);
+    await vi.waitFor(() => expect(slot.querySelector('.hw-signin-person')).not.toBeNull());
+    return { slot, link, requests };
+  }
+
+  it('(a) before the redeploy, with a delete request that would be refused: the panel and #/data show the notice, and no request is made', async () => {
+    const { slot, link: live, requests } = await signedInSlot(false, () => new Response('Forbidden', { status: 403 }));
+    (slot.querySelector('.hw-signin-person') as HTMLButtonElement).click();
+    await flush();
+    const panel = slot.querySelector('.hw-signin-panel') as HTMLElement;
+    expect(panel.querySelector('.hw-account-delete')).toBeNull();
+    expect(blocks(panel)).toContain(`${DELETE_NOTICE.title} ${DELETE_NOTICE.text}`);
+    expect(panel.querySelectorAll('[data-testid="delete-notice"] input, [data-testid="delete-notice"] button')).toHaveLength(0);
+    const onPage = live.deleteControl(() => undefined);
+    expect(onPage.getAttribute('data-testid')).toBe('delete-notice');
+    expect(onPage.querySelectorAll('input, button, form')).toHaveLength(0);
+    expect(requests.filter((u) => u.includes('delete-account'))).toEqual([]);
+    expect(text(slot)).not.toContain('Check your connection');
+  });
+
+  it('(b) after it: both places offer the working control, a confirmed press sends the request, and the notice is nowhere', async () => {
+    const { slot, link: live, requests } = await signedInSlot(true, () => new Response(JSON.stringify({ status: 'deleted', message: 'Your account is deleted.' }), { status: 200 }));
+    (slot.querySelector('.hw-signin-person') as HTMLButtonElement).click();
+    await flush();
+    expect(slot.querySelector('[data-testid="delete-notice"]')).toBeNull();
+    expect(slot.querySelector('details.hw-account-delete')).not.toBeNull();
+    const heard: string[] = [];
+    const onPage = live.deleteControl((m) => heard.push(m));
+    document.body.append(onPage);
+    expect(onPage.tagName).toBe('DETAILS');
+    const input = onPage.querySelector('input') as HTMLInputElement;
+    input.value = 'DELETE';
+    input.dispatchEvent(new Event('input'));
+    onPage.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(heard).toEqual(['Your account is deleted.']));
+    expect(requests.filter((u) => u.includes('delete-account'))).toEqual(['https://auth.hintwise.org/functions/v1/delete-account']);
+    expect(slot.querySelector('[data-testid="delete-notice"]')).toBeNull();
+  });
+
+  it('#/data signed in shows the notice the link gives, beside the rest of the page', async () => {
+    link.deleteControl = () => deleteNotice();
+    open('#/data', A);
+    await flush();
+    expect(text()).toContain(DELETE_NOTICE.text);
+    expect(main().querySelectorAll('input')).toHaveLength(0);
+  });
+});
+
+describe('AC-57 guest records not saved after "Yes"', () => {
+  const guest = (ids: string[]) => localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: Object.fromEntries(ids.map((id) => [id, { lines: 1, tries: 2 }])) }));
+
+  it('where the question was: "N cases from this browser are not in your account yet." with the warning and "Try again"; it stays while they are unsaved, and goes once they are saved', async () => {
+    guest(['01', '02']);
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    open('#/cases', A);
+    await flush();
+    button('Yes', note()).click();
+    await flush();
+    expect(blocks(note())).toBe(`${UNSAVED_TEXT.count(2)} ${UNSAVED_TEXT.warning} Try again`);
+    expect(UNSAVED_TEXT.count(2)).toBe('2 cases from this browser are not in your account yet.');
+    expect(UNSAVED_TEXT.warning).toBe('If you press Sign out before they are saved, they are deleted.');
+    expect(q('[data-testid="solved-count"]').textContent).toBe('Solved 0 of 24');
+    // "Try again" with a failure again: the message stays; while it sends, the button is unavailable but keeps the focus.
+    let release!: () => void;
+    link.hold = new Promise<void>((r) => (release = r));
+    const again = button('Try again', note());
+    again.focus();
+    again.click();
+    expect(again.getAttribute('aria-disabled')).toBe('true');
+    expect(again.hasAttribute('disabled')).toBe(false);
+    again.click();
+    release();
+    await flush();
+    expect(link.sent.filter((s) => s.id === '01')).toHaveLength(2);
+    expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+    expect(again.hasAttribute('aria-disabled')).toBe(false);
+    expect(document.activeElement).toBe(again);
+    // One saves: the count follows.
+    link.hold = null;
+    link.recordAnswer = (id) => (id === '02' ? { ok: false, invalid: false } : null);
+    again.click();
+    await flush();
+    expect(text(note())).toContain('1 case from this browser is not in your account yet.');
+    link.recordAnswer = null;
+    again.click();
+    await flush();
+    expect(note().textContent).toBe('');
+    expect(q('[data-testid="solved-count"]').textContent).toBe('Solved 2 of 24');
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+  });
+
+  it('on a later page load the records still waiting are sent without asking, and a failure says so again; one case in its own words', async () => {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: A.id, solves: { '05': { lines: 1, tries: 1 } } } }));
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    open('#/cases', A);
+    await flush();
+    expect(blocks(note())).toBe('1 case from this browser is not in your account yet. If you press Sign out before they are saved, they are deleted. Try again');
+    // Another person: nothing of it stays.
+    link.emit(null);
+    await flush();
+    expect(note().textContent).toBe('');
+  });
+
+  it('a record refused with 22023 is not counted as waiting; "Delete my progress" ends the message', async () => {
+    guest(['01', '02']);
+    link.recordAnswer = (id) => (id === '01' ? { ok: false, invalid: true } : { ok: false, invalid: false });
+    open('#/data', A);
+    await flush();
+    button('Yes', note()).click();
+    await flush();
+    expect(text(note())).toContain(UNSAVED_TEXT.count(1));
+    button('Delete my progress').click();
+    button('Yes, delete my progress').click();
+    await flush();
+    expect(note().textContent).toBe('');
+  });
+});
+
+describe('AC-58 "Try again" under "Not saved to your account."', () => {
+  it('unavailable with aria-disabled while it saves, never disabled; the focus stays on it; on a failure it can be pressed again; on success the focus is on the result line', async () => {
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    open('#/case/01', A);
+    await flush();
+    solveCase01();
+    await flush();
+    const again = button('Try again', q('[data-testid="save-status"]'));
+    let release!: () => void;
+    link.hold = new Promise<void>((r) => (release = r));
+    again.focus();
+    again.click();
+    expect(again.getAttribute('aria-disabled')).toBe('true');
+    expect(again.hasAttribute('disabled')).toBe(false);
+    expect(document.activeElement).toBe(again);
+    again.click();
+    expect(link.sent).toHaveLength(2);
+    release();
+    await flush();
+    expect(document.activeElement).toBe(again);
+    expect(again.hasAttribute('aria-disabled')).toBe(false);
+    expect(text(q('[data-testid="save-status"]'))).toContain('Not saved to your account.');
+    link.hold = null;
+    link.recordAnswer = null;
+    again.click();
+    await flush();
+    expect(document.activeElement).toBe(q('[data-testid="result-line"]'));
+    expect(q('[data-testid="save-status"]').textContent).toBe('');
+  });
+});
+
+describe('R1.T-2 only the book\'s case ids are counted', () => {
+  it('rows with ids outside the book ("00", "25", "99") count nowhere on the pages', async () => {
+    link.rows.set(A.id, new Map(['00', '01', '25', '99'].map((id) => [id, { case_id: id, lines: 1, tries: 1, solved_at: 'x' }])));
+    open('#/cases', A);
+    await flush();
+    expect(q('[data-testid="solved-count"]').textContent).toBe('Solved 1 of 24');
+    go('#/data');
+    expect(q('[data-testid="account-solved"]').textContent).toBe('Solved in your account: 1');
+  });
+
+  it('the admin list shows at most the book\'s 24 for a person whose rows hold other ids', async () => {
+    expect([0, 3, 24, 25, 99].map(solvedInBook)).toEqual([0, 3, 24, 24, 24]);
+    link.admins.add(A.id);
+    link.people = [{ user_id: A.id, email: A.email, name: null, first_seen: '2026-12-27T09:00:00Z', last_seen: '2026-12-27T10:00:00Z', solved: 30 }];
+    open('#/admin', A);
+    await flush();
+    expect(q('td.number').textContent).toBe('24');
+    expect(q('.table-wrap').getAttribute('tabindex')).toBe('0');
+    expect(q('.table-wrap').getAttribute('aria-label')).toBe(ADMIN_TEXT.caption);
+  });
+});

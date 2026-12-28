@@ -50,7 +50,7 @@ export interface ShareControls {
   reset(): void;
 }
 
-export function shareControls(id: string, label: string, textOf: () => string, stillShown: () => boolean): ShareControls {
+export function shareControls(id: string, label: string, textOf: () => string, stillShown: () => boolean, onPress?: () => void): ShareControls {
   const button = el('button', { type: 'button', class: 'secondary' }, label);
   const status = el('p', { class: 'share-status', role: 'status', 'data-testid': 'share-status' });
   const field = el('textarea', { id, class: 'share-text', readonly: true, rows: '3', 'data-testid': 'share-text' });
@@ -62,6 +62,7 @@ export function shareControls(id: string, label: string, textOf: () => string, s
   button.addEventListener('click', async () => {
     const text = textOf();
     reset();
+    onPress?.();
     const win = button.ownerDocument.defaultView ?? window;
     const outcome = await sendText(text, win.navigator);
     // The player may have moved on while the share sheet was open.

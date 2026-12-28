@@ -19,6 +19,7 @@
  * again", which loads it again, and a solve that waited is "Not saved to your account." (R5.1-1, D-71).
  */
 import { CASES } from '../core/cases';
+import { ACCOUNT_TEXT, SIGNIN_FAILED } from '../core/messages';
 import { declinedTag, mergeProgress, withSolve, type Progress, type Solve, type StoredKey } from '../core/progress';
 import type { AccountApi, AdminAnswer, PersonRow, SolveRow } from '../lib/account-api';
 import { DRAFT_KEY } from './make-view';
@@ -143,6 +144,10 @@ export class Account {
   private cut = 0;
   /** `record_solve` requests not answered yet: "Delete my progress" waits for them, so none is run after it. */
   private readonly inflight = new Set<Promise<unknown>>();
+  /** How many of this person's claimed guest records the last send left unsaved (AC-57); kept while a send runs again. */
+  private unsent = 0;
+  /** The bar's own "Try again" after the sign-in module failed on a page that knew it was signed out (AC-43). */
+  private relink: (() => void) | null = null;
 
   /**
    * @param known false when the page may load signed in (`sessionHint`): until the sign-in library answers, what
@@ -164,6 +169,7 @@ export class Account {
   attach(link: AuthLink): () => void {
     this.link = link;
     this.reattach = null;
+    this.relink = null;
     return link.subscribe((person) => this.setPerson(person));
   }
 
@@ -173,6 +179,7 @@ export class Account {
    * saved". A page that already knew it was signed out has nothing to wait for and stays as it is.
    */
   linkFailed(again: () => void): void {
+    this.relink = again;
     if (this.known) return;
     this.reattach = again;
     this.failures++;
@@ -258,6 +265,37 @@ export class Account {
     } else if (this.person && this.status === 'error') this.load();
   }
 
+  /**
+   * The top bar's "Try again" after "Sign-in did not load." (AC-43): loads the module again, through `retry` when the
+   * pages are waiting for it too.
+   */
+  retryLink(): void {
+    if (this.reattach) return this.retry();
+    const again = this.relink;
+    this.relink = null;
+    again?.();
+  }
+
+  /**
+   * Guest records this person said "Yes" to that were still not in the account after the last send (AC-57): the count,
+   * or 0. A send started again keeps it until it ends.
+   */
+  unsavedCount(): number {
+    return this.unsent;
+  }
+
+  /** True while "Try again" sends the unsaved records (the button is then unavailable, AC-57). */
+  resending(): boolean {
+    return this.person !== null && this.sending.has(this.gen);
+  }
+
+  /** "Try again" under AC-57's message: sends this person's waiting records again. */
+  resend(): void {
+    const person = this.person;
+    if (!person || this.unsent === 0 || this.sending.has(this.gen)) return;
+    void this.send(person.id, this.gen);
+  }
+
   subscribe(listener: () => void): () => void {
     this.progressListeners.add(listener);
     return () => this.progressListeners.delete(listener);
@@ -303,6 +341,7 @@ export class Account {
    */
   signOutPressed(): void {
     this.gen++;
+    this.unsent = 0;
     this.question = null;
     this.notifyQuestion();
     this.key.update((k) => (k.pending ? { ...k, pending: null } : k));
@@ -334,6 +373,7 @@ export class Account {
     // Only this person's waiting records: another person may have signed in meanwhile (R5.1-4).
     this.key.update((k) => (k.pending?.user === person.id ? { ...k, pending: null } : k));
     if (gen !== this.gen) return;
+    this.setUnsent(0);
     this.cut++;
     this.records = {};
     this.status = 'ready';
@@ -343,6 +383,7 @@ export class Account {
   /** After "Delete my account": this person's records still waiting in the key go too (S3-1). */
   accountDeleted(user: string): void {
     this.key.update((k) => (k.pending?.user === user ? { ...k, pending: null } : k));
+    if (this.person?.id === user) this.setUnsent(0);
   }
 
   /** "Clear progress on this device" (AC-36): the whole key (S3-1). */
@@ -383,6 +424,7 @@ export class Account {
     this.person = next ? { id: next.id, email: next.email } : null;
     this.records = {};
     this.question = null;
+    this.unsent = 0;
     let draftCleared = this.draftCleared;
     this.draftCleared = false;
     if (next) {
@@ -447,8 +489,12 @@ export class Account {
   private async send(user: string, gen: number): Promise<void> {
     if (this.sending.has(gen)) return;
     this.sending.add(gen);
+    // While it sends, the message's "Try again" is unavailable (AC-57).
+    this.notifyQuestion();
     const tried = new Set<string>();
     const cut = this.cut;
+    /** What is left of this person's claimed records once every one was tried (AC-57's N). */
+    let left = 0;
     try {
       for (;;) {
         // The person changed, or deleted their progress: nothing more is sent.
@@ -458,7 +504,10 @@ export class Account {
         const id = Object.keys(pending.solves)
           .sort()
           .find((i) => !tried.has(i));
-        if (id === undefined) return;
+        if (id === undefined) {
+          left = Object.keys(pending.solves).length;
+          return;
+        }
         tried.add(id);
         const api = this.link?.api;
         if (!api) return;
@@ -470,7 +519,13 @@ export class Account {
       }
     } finally {
       this.sending.delete(gen);
+      if (gen === this.gen) this.setUnsent(cut === this.cut ? left : 0);
     }
+  }
+
+  private setUnsent(n: number): void {
+    this.unsent = n;
+    this.notifyQuestion();
   }
 
   /** Keeps a `record_solve` request in `inflight` until it answers. */
@@ -506,16 +561,39 @@ function withoutPending(key: StoredKey, user: string, id: string): StoredKey {
 /**
  * Loads the sign-in module and connects it (main.ts). When the module does not arrive (a lost connection, or a deploy
  * that removed the old chunk), or does not start, the account is told, and its "Try again" calls this again (R5.1-1).
+ * The top bar then says so where the sign-in buttons go, with a "Try again" of its own (AC-43): the bar is never left
+ * empty with no word of why. While the module loads again, that button stays, marked unavailable with `aria-disabled`.
  */
 export function connectSignIn(
-  account: Pick<Account, 'attach' | 'linkFailed'>,
+  account: Pick<Account, 'attach' | 'linkFailed' | 'retryLink'>,
   load: () => Promise<{ startSignIn(slot: HTMLElement): AuthLink }>,
   slot: HTMLElement,
 ): void {
+  const doc = slot.ownerDocument;
+  const again = doc.createElement('button');
+  again.type = 'button';
+  again.className = 'secondary small';
+  again.textContent = ACCOUNT_TEXT.tryAgain;
+  again.addEventListener('click', () => {
+    if (again.getAttribute('aria-disabled') !== 'true') account.retryLink();
+  });
+  const said = doc.createElement('p');
+  said.className = 'signin-failed';
+  said.setAttribute('data-testid', 'signin-failed');
+  said.append(SIGNIN_FAILED, ' ', again);
   const start = (): void => {
+    if (said.isConnected) again.setAttribute('aria-disabled', 'true');
     load()
-      .then(({ startSignIn }) => void account.attach(startSignIn(slot)))
-      .catch(() => account.linkFailed(start));
+      .then(({ startSignIn }) => {
+        const hadFocus = slot.contains(doc.activeElement);
+        void account.attach(startSignIn(slot));
+        if (hadFocus) slot.querySelector<HTMLElement>('button')?.focus();
+      })
+      .catch(() => {
+        again.removeAttribute('aria-disabled');
+        if (!said.isConnected) slot.replaceChildren(said);
+        account.linkFailed(start);
+      });
   };
   start();
 }

@@ -258,6 +258,7 @@ describe('AC-10 the top bar on every route', () => {
     expect([...bar.querySelectorAll('nav a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['Cases', '#/cases'],
       ['Make your own', '#/make'],
+      ['How it works', '#/how'],
     ]);
     expect(main().contains(bar)).toBe(false);
   });

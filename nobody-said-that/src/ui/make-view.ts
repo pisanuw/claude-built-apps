@@ -10,6 +10,7 @@ import { checkNotebook, thingsNobodySaid, type Untold } from '../core/notebook';
 import { fewest } from '../core/solver';
 import { el } from './dom';
 import { reveal, shareControls } from './share';
+import { track } from './track';
 
 /** Where the notebook being written is kept for this tab (AC-24; milestone 5 clears it on "Sign out", AC-34). */
 export const DRAFT_KEY = 'nobody-said-that.draft';
@@ -56,7 +57,9 @@ export function renderMake(main: HTMLElement): { heading: HTMLElement } {
   /** The valid lines on screen, and the sentence chosen from them. */
   let lines: string[] = [];
   let chosen: Untold | null = null;
-  const share = shareControls(`${id}-share`, MAKE_TEXT.makeLink, () => linkFor(chosen!.start, lines), () => chosen !== null && box.isConnected);
+  const share = shareControls(`${id}-share`, MAKE_TEXT.makeLink, () => linkFor(chosen!.start, lines), () => chosen !== null && box.isConnected, () =>
+    track(win, 'link_made', { case: 'own' }),
+  );
   const chosenArea = el('div', { class: 'chosen', hidden: true }, fewestText, el('p', { class: 'result-actions' }, share.button), share.status, share.fallback);
 
   const choose = (item: Untold, button: HTMLButtonElement) => {
