@@ -42,9 +42,40 @@ async function solve(page: Page, lines: number[]) {
   await main(page).getByRole('button', { name: 'Retrain', exact: true }).click();
   await expect(main(page).getByTestId('result-line')).toBeVisible();
 }
-/** The library's SIGNED_IN for the same person again, as another tab or a visible tab sends it (knowledge, 2026-11-20). */
-const signedInAgain = (page: Page, p: Person) =>
-  page.evaluate(([k, s]) => new BroadcastChannel(k).postMessage({ event: 'SIGNED_IN', session: JSON.parse(s) }), [SESSION_KEY, sessionText(p)] as const);
+/**
+ * The library's SIGNED_IN for the same person again, `times` times, as another tab sends it (knowledge, 2026-11-20).
+ * It resolves once the library has handled each one: a page's channels get a message in the order they were made, and
+ * the library's was made at load, so a channel made here hears each message after the library's handler has run (and
+ * that handler calls the page's callback, where a touch_person or a merge would start, before it awaits anything).
+ */
+const signedInAgain = (page: Page, p: Person, times = 1) =>
+  page.evaluate(
+    async ([k, s, n]) => {
+      const listen = new BroadcastChannel(k);
+      let heard = 0;
+      const all = new Promise<void>((resolve) => listen.addEventListener('message', () => ++heard === n && resolve()));
+      const send = new BroadcastChannel(k);
+      for (let i = 0; i < n; i++) send.postMessage({ event: 'SIGNED_IN', session: JSON.parse(s) });
+      await all;
+      listen.close();
+      send.close();
+    },
+    [SESSION_KEY, sessionText(p), times] as const,
+  );
+/**
+ * Waits, without a clock, until every request the signed-in page has started has reached the stand-in: the page goes to
+ * `#/admin`, which asks admin_users(), and comes back. The client reads the session for each request in turn, under
+ * one lock, so a request the page started before this one is recorded before it (R5.1-10, D-71).
+ */
+async function settle(page: Page) {
+  const back = await page.evaluate(() => location.hash);
+  const before = w.calls('admin_users');
+  await hash(page, '#/data');
+  await hash(page, '#/admin');
+  await expect.poll(() => w.calls('admin_users')).toBe(before + 1);
+  await expect(main(page).getByTestId('admin-state')).toBeVisible();
+  await hash(page, back);
+}
 /** Answers `fn`'s calls with `status` (and the stand-in's CORS), while `when` says so. */
 const failing = (path: string, status: number, body: unknown, when: () => boolean = () => true) => (route: Route, p: string) => {
   if (p !== path || !when()) return false;
@@ -100,9 +131,8 @@ test('AC-32: touch_person once for a load with a session, none for SIGNED_IN sen
   await signInByStorage(page, a);
   await expect(count(page)).toHaveText('Solved 0 of 24');
   await expect.poll(() => w.calls('touch_person')).toBe(1);
-  await signedInAgain(page, a);
-  await signedInAgain(page, a);
-  await page.waitForTimeout(300);
+  await signedInAgain(page, a, 2);
+  await settle(page);
   expect(w.calls('touch_person')).toBe(1);
   await signOut(page);
   // A failed call: ignored, and the page goes on.
@@ -137,9 +167,8 @@ test('AC-32, S3-2: guest records join the account only after "Yes", through reco
   ]);
   await expect(main(page).locator('a.case-link[data-case="07"]').getByTestId('record')).toHaveText('Crossed out 2 (best 2), tries: 1.');
   // SIGNED_IN twice more: no second merge.
-  await signedInAgain(page, a);
-  await signedInAgain(page, a);
-  await page.waitForTimeout(300);
+  await signedInAgain(page, a, 2);
+  await settle(page);
   expect(w.calls('record_solve')).toBe(2);
 });
 
@@ -153,7 +182,7 @@ test('S3-2: "No" keeps them this browser\'s, and the page does not ask about the
   await expect(question).toBeEmpty();
   await page.reload();
   await expect(count(page)).toHaveText('Solved 0 of 24');
-  await page.waitForTimeout(300);
+  await settle(page);
   await expect(question).toBeEmpty();
   expect(w.calls('record_solve')).toBe(0);
   await signOut(page);
@@ -228,8 +257,9 @@ test('AC-33: the home page signed in: "Loading your cases..." in the case\'s hei
   await page.reload();
   const loading = main(page).locator('.case-loading');
   await expect(loading).toHaveText('Loading your cases...');
-  // The case's height is kept, so the footer link stays below the screen.
-  expect((await loading.boundingBox())!.height).toBeGreaterThan(300);
+  // The case's height is kept, so the footer link stays below the screen. Read in one step on the box that holds the
+  // text (R5.1-9: the box also stays the same element at the library's first answer, test/m5-page.test.ts).
+  expect(await loading.evaluate((e) => e.getBoundingClientRect().height)).toBeGreaterThan(300);
   // No guest case was drawn first.
   await expect(main(page).locator('.case-label')).toHaveCount(0);
   release();
@@ -263,6 +293,66 @@ test('AC-33: a solve signed in whose save fails shows "Not saved to your account
   expect(await getKey(page)).toBeNull();
 });
 
+test('R5.1-1: the sign-in module does not load: "Could not load your progress." with "Try again"; a solve says "Not saved to your account."; "Try again" loads it and saves', async ({ page }) => {
+  const a = await w.add(person('Kit'));
+  await w.rest.su(`insert into app_nobody_said_that.solves (user_id, case_id, lines, tries) values ($1, '05', 1, 1)`, [a.id]);
+  await page.goto('/#/cases');
+  await storeSession(page, a);
+  let lost = true;
+  let asked = 0;
+  await page.route('**/assets/signin-*.js', (route) => {
+    asked++;
+    return lost ? route.abort('connectionreset') : route.continue();
+  });
+  await page.reload();
+  await expect(main(page).getByTestId('account-state')).toHaveText('Could not load your progress. Try again');
+  await hash(page, '#/');
+  await expect(main(page).getByTestId('case-note')).toHaveText('Could not load your progress. Try again');
+  await hash(page, '#/data');
+  await expect(main(page).getByTestId('account-state')).toHaveText('Could not load your progress. Try again');
+  await hash(page, '#/admin');
+  await expect(main(page).getByTestId('admin-state')).toHaveText('Could not load the list. Try again');
+  // A case solved meanwhile: its result, and that it is not saved; nothing goes to the key.
+  await hash(page, '#/case/01');
+  await solve(page, [2]);
+  const status = main(page).getByTestId('save-status');
+  await expect(status).toHaveText('Not saved to your account. Try again');
+  expect(await getKey(page)).toBeNull();
+  // Its "Try again" loads the module again (still lost here), and says so again.
+  const before = asked;
+  await status.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect.poll(() => asked).toBeGreaterThan(before);
+  await expect(status).toHaveText('Not saved to your account. Try again');
+  // The connection is back: the module loads, the person is known, and the case is saved to their account.
+  lost = false;
+  await status.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.locator('.hw-signin-user')).toHaveText(`Signed in as ${a.email}`);
+  await expect(status).toHaveText('');
+  expect(await w.solves(a)).toEqual([
+    { case_id: '01', lines: 1, tries: 1 },
+    { case_id: '05', lines: 1, tries: 1 },
+  ]);
+  expect(await getKey(page)).toBeNull();
+  await hash(page, '#/cases');
+  await expect(count(page)).toHaveText('Solved 2 of 24');
+});
+
+test('R5.1-1: on the case list, "Try again" loads the sign-in module that did not arrive, and shows the account\'s marks', async ({ page }) => {
+  const a = await w.add(person('Lee'));
+  await w.rest.su(`insert into app_nobody_said_that.solves (user_id, case_id, lines, tries) values ($1, '05', 1, 1)`, [a.id]);
+  await page.goto('/#/cases');
+  await storeSession(page, a);
+  let lost = true;
+  await page.route('**/assets/signin-*.js', (route) => (lost ? route.abort('connectionreset') : route.continue()));
+  await page.reload();
+  await expect(main(page).getByTestId('account-state')).toHaveText('Could not load your progress. Try again');
+  lost = false;
+  await main(page).getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(count(page)).toHaveText('Solved 1 of 24');
+  await expect(page.locator('.hw-signin-user')).toHaveText(`Signed in as ${a.email}`);
+  await expect.poll(() => w.calls('touch_person')).toBe(1);
+});
+
 test('AC-34: A signs out and B signs in on the same page while A\'s merge is held; nothing of A stays, and none of A\'s claimed records reaches B', async ({ page }) => {
   const a = await w.add(person('Amy'));
   const b = await w.add(person('Bea'));
@@ -287,10 +377,13 @@ test('AC-34: A signs out and B signs in on the same page while A\'s merge is hel
   // "Sign out" deleted what was still unsaved of A, before anyone else signed in.
   expect(await getKey(page)).toBeNull();
   await signInByCode(page, w, b);
+  // A's held request is answered, and the page has its answer before the next request it makes (R5.1-10).
+  const answered = page.waitForEvent('requestfinished', (r) => r.url().endsWith('/rest/v1/rpc/record_solve'));
   release();
+  await answered;
+  await settle(page);
   await hash(page, '#/cases');
   await expect(count(page)).toHaveText('Solved 1 of 24');
-  await page.waitForTimeout(300);
   // Only the request sent as A before the press reached the server, and it wrote A's row; B's rows are B's own.
   expect(w.calls('record_solve')).toBe(1);
   expect(await w.solves(b)).toEqual([{ case_id: '04', lines: 2, tries: 2 }]);
@@ -348,8 +441,9 @@ test('AC-35: Google\'s round trip from a friend\'s link comes back to it; no req
   await expect(main(page).getByTestId('sentence')).toHaveText(`${marker} are birds that fly at night.`);
   // AC-32: a return from Google is a page load with a session: one touch_person.
   await expect.poll(() => w.calls('touch_person')).toBe(1);
-  await page.waitForTimeout(300);
+  await settle(page);
   expect(w.calls('touch_person')).toBe(1);
+  await expect(main(page).getByTestId('sentence')).toHaveText(`${marker} are birds that fly at night.`);
   expect(await page.evaluate((k) => sessionStorage.getItem(k), RETURN)).toBeNull();
   const authorize = w.seen.filter((s) => s.path === '/auth/v1/authorize');
   expect(authorize).toHaveLength(1);
@@ -409,6 +503,29 @@ test('AC-36 signed in: "Download my progress", "Delete my progress" after a conf
   expect(await w.solves(b)).toHaveLength(1);
   await hash(page, '#/cases');
   await expect(count(page)).toHaveText('Solved 0 of 24');
+});
+
+test('R5.1-6: "Delete my account" on #/data: the signed-out page says the message at once, and a later visit does not', async ({ page }) => {
+  const a = await w.add(person('Uma'));
+  w.override = (route, path) => {
+    if (path !== '/functions/v1/delete-account') return false;
+    void route.fulfill({ headers: CORS, json: { status: 'deleted', message: 'Your account is deleted.' } });
+    return true;
+  };
+  await page.goto('/#/data');
+  await signInByStorage(page, a);
+  await expect(main(page).getByTestId('account-solved')).toHaveText('Solved in your account: 0');
+  const control = main(page).locator('details.hw-account-delete');
+  await control.locator('summary').click();
+  await control.getByRole('textbox').fill('DELETE');
+  await control.getByRole('button', { name: 'Delete my account', exact: true }).click();
+  await expect(slot(page).getByRole('button', { name: 'Sign in with Google', exact: true })).toBeVisible();
+  await expect(main(page).getByTestId('device-solved')).toHaveText('Solved on this device: 0');
+  await expect(main(page).getByTestId('data-status')).toHaveText('Your account is deleted.');
+  await hash(page, '#/cases');
+  await hash(page, '#/data');
+  await expect(main(page).getByTestId('device-solved')).toBeVisible();
+  await expect(main(page).getByTestId('data-status')).toHaveText('');
 });
 
 test('AC-36, S3-1: a claimed record whose save failed goes with "Delete my progress": a reload with the session finds 0 solved', async ({ page }) => {
