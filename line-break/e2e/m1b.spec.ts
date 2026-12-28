@@ -315,3 +315,125 @@ test('M1b-AC-3b: after an overshoot, a tap anywhere on the word that ends the be
   await page.mouse.up();
   await expect(page.locator('#lb-live')).toHaveText(/^Line 1 now ends with “I”/);
 });
+
+/**
+ * AC-4 with a finger (Manager's re-check 2, D-59): touches sent through CDP with a contact radius, so that Chromium's
+ * touch adjustment acts as it does for a finger. At 320, 375 and 1280 px.
+ * - The case: re-check 1's seven overshoot cases (an overfull first line that wraps), the marker dragged two words left.
+ * - The nearest case: each level's optimum, the first line's marker (a row that fits) dragged one word left and one right.
+ * - Another form: the marker of a middle line, between two set lines, dragged one word left.
+ * Each drag starts at nine points of the marker's box (its corners 2 px in, its edges' middles and its centre) with
+ * contact radius 1, 8, 12, 16 and 20, moves in 8 steps to the target word's centre, and must move the break there.
+ */
+type Cdp = import('@playwright/test').CDPSession;
+const touchAt = (cdp: Cdp, type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number, r: number) =>
+  cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, radiusX: r, radiusY: r, force: 1, id: 1 }] });
+const breaksNow = (page: import('@playwright/test').Page) =>
+  page.evaluate(() => (Object.values(JSON.parse(localStorage.getItem('line-break:progress') ?? '{"levels":{}}').levels)[0] as { breaks: number[] } | undefined)?.breaks ?? []);
+const SIZES = [{ width: 320, height: 568 }, { width: 375, height: 667 }, { width: 1280, height: 800 }];
+const RADII = [1, 8, 12, 16, 20];
+
+for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch drag from anywhere on the end marker, with a contact radius up to 20 px, moves the break`, async ({ browser }, info) => {
+  test.skip(!isPhone(info.project.name), 'the sizes are set here; one project runs them');
+  test.setTimeout(900_000);
+  const failed: string[] = [];
+  let tried = 0;
+  {
+    const context = await browser.newContext({ viewport: size, hasTouch: true, isMobile: size.width < 1000 });
+    await fakeAnswers(context);
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    // [level, stored breaks, the break to drag, where it should end up, label]
+    const cases: [string, number[], number, number, string][] = [];
+    for (const [id, k] of [['w1-01', 9], ['w1-02', 11], ['w1-05', 11], ['w1-06', 11], ['w1-07', 11], ['w1-04', 9], ['w1-03', 11]] as const) cases.push([id, [k], k, k - 2, 'wrapped']);
+    for (const l of LEVELS) {
+      const o = [...optimumOf(l.id)];
+      cases.push([l.id, o, o[0], o[0] - 1, 'fits, left'], [l.id, o, o[0], o[0] + 1, 'fits, right']);
+      if (o.length >= 3) cases.push([l.id, o, o[1], o[1] - 1, 'middle line']);
+    }
+    for (const [id, breaks, from, to, label] of cases) {
+      await openWith(page, id, breaks);
+      // The boxes, once: an Undo after each drag puts the break, and so the marker, back where it was.
+      const box = await page.locator(`.play .editor .end[data-k="${from}"]`).boundingBox();
+      const target = await page.locator(`.play .editor .w[data-i="${to - 1}"]`).boundingBox();
+      if (!box || !target) throw new Error(`${id}: no marker or word`);
+      const want = JSON.stringify(breaks.map((b) => (b === from ? to : b)));
+      for (const r of RADII) {
+        for (const [fx, fy] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          tried++;
+          const x0 = box.x + box.width / 2 + fx * (box.width / 2 - 2);
+          const y0 = box.y + box.height / 2 + fy * (box.height / 2 - 2);
+          const tx = target.x + target.width / 2;
+          const ty = target.y + target.height / 2;
+          await touchAt(cdp, 'touchStart', x0, y0, r);
+          for (let s = 1; s <= 8; s++) await touchAt(cdp, 'touchMove', x0 + ((tx - x0) * s) / 8, y0 + ((ty - y0) * s) / 8, r);
+          await touchAt(cdp, 'touchEnd', 0, 0, r);
+          // The breaks now; when they are right, Undo (pressed in the page) and the breaks after it.
+          const [now, back] = await page.evaluate((w) => {
+            const read = () => JSON.stringify((Object.values(JSON.parse(localStorage.getItem('line-break:progress') ?? '{"levels":{}}').levels)[0] as { breaks: number[] } | undefined)?.breaks ?? []);
+            const n = read();
+            if (n !== w) return [n, ''];
+            ([...document.querySelectorAll('button')].find((b) => b.textContent === 'Undo') as HTMLButtonElement).click();
+            return [n, read()];
+          }, want);
+          if (now !== want) failed.push(`${size.width} ${id} ${label} r${r} at (${fx},${fy}): ${now}`);
+          if (back !== JSON.stringify(breaks)) await openWith(page, id, breaks);
+        }
+      }
+    }
+    await context.close();
+  }
+  expect(failed).toEqual([]);
+  expect(tried).toBe(1395); // 31 cases, 5 radii, 9 points
+});
+
+test('AC-3 and AC-4 (re-check 2): with a finger, a tap on the marker selects its break, a tap on a word toggles that word, and a vertical swipe scrolls', async ({ browser }, info) => {
+  test.skip(!isPhone(info.project.name), 'the sizes are set here; one project runs them');
+  test.setTimeout(300_000);
+  const failed: string[] = [];
+  for (const size of SIZES) {
+    const context = await browser.newContext({ viewport: size, hasTouch: true, isMobile: size.width < 1000 });
+    await fakeAnswers(context);
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    const tap = async (x: number, y: number, r: number) => {
+      await touchAt(cdp, 'touchStart', x, y, r);
+      await touchAt(cdp, 'touchEnd', 0, 0, r);
+      await page.waitForTimeout(60);
+    };
+    for (const [id, k] of [['w1-01', 9], ['w1-05', 11], ['w1-05', 6], ['w1-01', 5], ['w1-03', 11]] as const) {
+      for (const r of RADII) {
+        // a tap on the marker's centre: the break stays and is selected (Move left is enabled), no word is toggled
+        await openWith(page, id, [k]);
+        const box = await page.locator(`.play .editor .end[data-k="${k}"]`).boundingBox();
+        if (!box) throw new Error('no marker');
+        await tap(box.x + box.width / 2, box.y + box.height / 2, r);
+        const b1 = await breaksNow(page);
+        const selected = await page.locator('.play .editor .w.selected').getAttribute('data-i').catch(() => null);
+        if (JSON.stringify(b1) !== JSON.stringify([k]) || selected !== String(k - 1)) failed.push(`${size.width} ${id} marker tap r${r}: ${JSON.stringify(b1)} selected ${selected}`);
+        // a tap on the centre of the word before the line's last one: that word is toggled (a new break after it)
+        const w = await page.locator(`.play .editor .w[data-i="${k - 2}"]`).boundingBox();
+        if (!w) throw new Error('no word');
+        await tap(w.x + w.width / 2, w.y + w.height / 2, r);
+        const b2 = await breaksNow(page);
+        if (JSON.stringify(b2) !== JSON.stringify([k - 1, k])) failed.push(`${size.width} ${id} word tap r${r}: ${JSON.stringify(b2)}`);
+      }
+    }
+    // a vertical swipe that starts on the paragraph scrolls the page and places no break
+    await page.setViewportSize({ width: size.width, height: 360 });
+    await openWith(page, 'w1-07', []);
+    const first = await page.locator('.play .editor .w[data-i="20"]').boundingBox();
+    if (!first) throw new Error('no word');
+    const y0 = await page.evaluate(() => window.scrollY);
+    const x = first.x + first.width / 2;
+    const y = Math.min(first.y + first.height / 2, 300);
+    await touchAt(cdp, 'touchStart', x, y, 12);
+    for (let s = 1; s <= 10; s++) await touchAt(cdp, 'touchMove', x, y - s * 15, 12);
+    await touchAt(cdp, 'touchEnd', 0, 0, 12);
+    await page.waitForTimeout(400);
+    const y1 = await page.evaluate(() => window.scrollY);
+    if (!(y1 > y0) || (await breaksNow(page)).length) failed.push(`${size.width} swipe: scrollY ${y0} -> ${y1}, breaks ${JSON.stringify(await breaksNow(page))}`);
+    await context.close();
+  }
+  expect(failed).toEqual([]);
+});

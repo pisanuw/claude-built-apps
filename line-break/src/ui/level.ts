@@ -411,10 +411,32 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     return best;
   }
 
+  // A press that began on an end marker: its click (if the browser sends one) is the marker's, never a word's (D-59).
+  let markerPress = false;
+
+  /**
+   * The end marker under a point, by geometry. On a touch screen Chromium may move a `pointerdown` that reports a
+   * contact area to the "best" target in that area (touch adjustment), usually a word next to the small marker; the
+   * event's own coordinates stay where the finger is. So the marker is found from those coordinates, not from the
+   * event's target (M1b re-check 2, AC-4).
+   */
+  function markerAt(x: number, y: number): HTMLElement | null {
+    for (const end of editor.querySelectorAll<HTMLElement>('.end')) {
+      const r = end.getBoundingClientRect();
+      if (r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return end;
+    }
+    return null;
+  }
+
   editor.addEventListener('click', (e) => {
     // A drag's own click lands on the editor (the common ancestor of the marker and the captured pointer) or on the
-    // marker, and does nothing here.
+    // marker, and does nothing here. After a press on a marker, a click moved to a word by touch adjustment is the
+    // marker's too (R1b.F2-2): the press already selected the break or moved it.
     const target = e.target as HTMLElement;
+    if (markerPress) {
+      markerPress = false;
+      return;
+    }
     if (target.closest('.end')) return;
     const span = target.closest<HTMLElement>('.w');
     let i: number | null = span ? Number(span.dataset.i) : null;
@@ -429,8 +451,10 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   });
 
   editor.addEventListener('pointerdown', (e) => {
-    const handle = (e.target as HTMLElement).closest<HTMLElement>('.end');
+    markerPress = false;
+    const handle = (e.target as HTMLElement).closest<HTMLElement>('.end') ?? markerAt(e.clientX, e.clientY);
     if (!handle) return;
+    markerPress = true;
     e.preventDefault();
     if (stale()) return;
     const k = Number(handle.dataset.k);

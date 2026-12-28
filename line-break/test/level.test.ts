@@ -3,6 +3,7 @@
  * A level in jsdom: AC-2 to AC-9 (the editor), AC-13 and AC-14 (the reveal, Try again, Next level) and AC-36 (the
  * events). Layout-dependent checks (row heights, button sizes, no sideways scroll) are in the Playwright run.
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readiness } from '../src/core/editor';
 import { LEVELS, solutionOf } from '../src/levels';
@@ -135,6 +136,61 @@ describe('AC-4: dragging an end marker, and Move left and Move right', () => {
     for (let i = 0; i < 40; i++) left.click(); // stops before the break after word 4
     expect(page.storage.progress().levels['w1-01'].breaks).toEqual([4, 5]);
     expect((left as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  /**
+   * Manager's re-check 2 (D-59): Chromium's touch adjustment moves a finger's pointerdown from the small marker to a
+   * word nearby, and the click after it too; the finger's coordinates stay on the marker.
+   */
+  describe('with touch adjustment (re-check 2)', () => {
+    const MARKER = { left: 300, right: 322, top: 0, bottom: 30 };
+    const stubMarker = () => {
+      stubLayout();
+      const words = Element.prototype.getBoundingClientRect;
+      Element.prototype.getBoundingClientRect = function (this: Element) {
+        if ((this as HTMLElement).classList?.contains('end') && (this as HTMLElement).dataset.k === '5')
+          return { ...MARKER, width: 22, height: 30, x: MARKER.left, y: 0, toJSON: () => ({}) } as DOMRect;
+        return words.call(this);
+      };
+    };
+
+    it('starts the drag from a pointerdown aimed at a word when its point is on the marker', () => {
+      stubMarker();
+      clickWord(4);
+      clickWord(14);
+      pointer('pointerdown', word(3), 311, 15); // the event's target is a word; its point is on the marker of line 1
+      pointer('pointermove', editor(), 50, 55);
+      pointer('pointerup', editor(), 50, 55);
+      word(6).click(); // the click Chromium sends after it, moved to a word: the marker's, so nothing is toggled
+      expect(page.storage.progress().levels['w1-01'].breaks).toEqual([7, 15]);
+    });
+
+    it('takes a tap on the marker, its click moved to a word, as a tap on the marker: the break is selected', () => {
+      stubMarker();
+      clickWord(4);
+      clickWord(14);
+      pointer('pointerdown', word(4), 311, 15);
+      pointer('pointerup', editor(), 311, 15);
+      word(4).click();
+      expect(page.storage.progress().levels['w1-01'].breaks).toEqual([5, 15]);
+      expect(live()).toContain('Selected the break after');
+      expect(word(4).classList.contains('selected')).toBe(true);
+    });
+
+    it('leaves a press on a word, off the marker, to toggle that word', () => {
+      stubMarker();
+      clickWord(4);
+      pointer('pointerdown', word(2), 25, 15);
+      pointer('pointerup', word(2), 25, 15);
+      word(2).click();
+      expect(page.storage.progress().levels['w1-01'].breaks).toEqual([3, 5]);
+    });
+
+    it('lets the page scroll up and down from the paragraph but keeps sideways moves for a drag', () => {
+      const css = readFileSync('src/styles.css', 'utf8');
+      expect(css).toContain('.editor:not(.static) { touch-action: pan-y pinch-zoom; }');
+      expect(css).toMatch(/\.end \{[^}]*touch-action: none;/);
+    });
   });
 
   it('cancels a drag with pointercancel and ignores another pointer', () => {
