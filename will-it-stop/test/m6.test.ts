@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadBank } from '../src/core/bank';
 import { encodeProgram } from '../src/core/challenge';
-import { todaysFive } from '../src/core/day';
+import { moreOrder, todaysFive } from '../src/core/day';
 import { MSG, runEndWords } from '../src/core/messages';
 import type { Program } from '../src/core/program';
 import { judge as judgeHere, type Verdict } from '../src/core/referee';
@@ -58,6 +58,8 @@ interface TabOpts {
   signInWait?: Schedule;
   /** The record check's 3-second wait (never ending by default). */
   recordWait?: Schedule;
+  /** Runs shown turn by turn on this timer (by default reduced motion: no run shown). */
+  schedule?: Schedule;
 }
 
 /** One tab: a session on `root` over `store`, with a fake sign-in the test tells of each change. */
@@ -75,8 +77,8 @@ function tab(root: HTMLElement, store: KV, db: ReturnType<typeof memDb>, o: TabO
     app: {
       now: () => NOW,
       clock: noClock,
-      reducedMotion: () => true,
-      schedule: () => () => undefined,
+      reducedMotion: () => o.schedule === undefined,
+      schedule: o.schedule ?? (() => () => undefined),
       crowd,
       recordWait: o.recordWait ?? (() => () => undefined),
       track: o.track ?? (() => undefined),
@@ -722,3 +724,328 @@ describe('AC-48: a run is announced once, as how it ended, by the page\'s one po
 });
 
 const runEndWordsOf = (v: Verdict) => runEndWords(v, lastTurnShown(v));
+
+/** "More programs" for day 1 without today's five: the order the screen offers them in. */
+const MORE = moreOrder(bank, 1).filter((p) => !ids.includes(p.id));
+/** A's saved "More programs" row of program `id`, from another device. */
+const moreRow = (id: number): Omit<ResultRow, 'user_id'> => ({ day: '2026-12-25', puzzle_id: id, mode: 'more', side: 'stops', stake: 0, bonus: null, correct: true, bonus_correct: null, chips_delta: 0 });
+const focusedText = () => document.activeElement?.textContent ?? null;
+
+describe('R6.1-3: a redraw the player did not ask for keeps the focus on its control only while that control and the program are there', () => {
+  /** A on `hash` with the saved rows `rows` held, the focus on "It stops"; then the rows answer. */
+  async function rowsArrive(hash: string, rows: number[]) {
+    const store = memory();
+    const db = memDb();
+    db.session = A.id;
+    for (const id of rows) db.put(A.id, moreRow(id) as ResultRow);
+    db.hold('select');
+    const t = tab(oneRoot(), store, db, { person: A });
+    await settle();
+    go(hash);
+    await settle();
+    const before = t.text('.card .program');
+    t.btn('It stops')!.focus();
+    db.release('select');
+    await settle();
+    return { t, before };
+  }
+
+  it('the saved rows show the program offered was bet on another device: the program changes, and the focus goes to the heading', async () => {
+    const { t, before } = await rowsArrive('#/more', [MORE[0].id]);
+    expect(t.text('.card .program')).not.toBe(before);
+    expect(document.activeElement?.id).toBe('program-heading');
+    // A "Stops" pressed now would bet a program the player has not read: the button does not have the focus.
+    expect(focusedText()).not.toBe('It stops');
+  });
+
+  it('nearest case: the saved rows change nothing on the screen: the focus stays on "It stops"', async () => {
+    const { t, before } = await rowsArrive('#/more', [MORE[5].id]);
+    expect(t.text('.card .program')).toBe(before);
+    expect(focusedText()).toBe('It stops');
+  });
+
+  it('a shared link whose program was bet on another device: the result replaces the buttons, and the focus goes to the heading, not the page', async () => {
+    const { t, before } = await rowsArrive(`#/p/${MORE[0].id}`, [MORE[0].id]);
+    expect(t.text('.card .program')).toBe(before);
+    expect(t.text('.result h3')).not.toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.id).toBe('program-heading');
+  });
+
+  it('nearest case: a shared link whose program has no saved row keeps the focus on "It stops"', async () => {
+    await rowsArrive(`#/p/${MORE[0].id}`, [MORE[5].id]);
+    expect(focusedText()).toBe('It stops');
+  });
+
+  it('the saved rows answering during a "More programs" run leave the run as it is', async () => {
+    const queue: (() => void)[] = [];
+    const schedule: Schedule = (fn) => (queue.push(fn), () => undefined);
+    const store = memory();
+    const db = memDb();
+    db.session = A.id;
+    db.put(A.id, moreRow(MORE[5].id) as ResultRow);
+    db.hold('select');
+    const t = tab(oneRoot(), store, db, { person: A, schedule });
+    await settle();
+    go('#/more');
+    await settle();
+    t.press('It stops');
+    queue.shift()!();
+    queue.shift()!();
+    const turn = t.root.querySelector('.run-turn')!;
+    const words = turn.textContent;
+    const focused = document.activeElement;
+    db.release('select');
+    await settle();
+    expect(t.root.querySelector('.run-turn')).toBe(turn);
+    expect(turn.textContent).toBe(words);
+    expect(document.activeElement).toBe(focused);
+  });
+});
+
+describe('R6.1-3: a page back from the back-forward cache on "More programs" keeps the focus', () => {
+  async function guestOnMore() {
+    const t = tab(oneRoot(), memory(), memDb());
+    await settle();
+    go('#/more');
+    await settle();
+    return t;
+  }
+
+  it('nothing changed elsewhere: the focus on "It stops" stays on it', async () => {
+    const t = await guestOnMore();
+    const program = t.text('.card .program');
+    t.btn('It stops')!.focus();
+    pageBack();
+    await settle();
+    expect(focusedText()).toBe('It stops');
+    expect(t.text('.card .program')).toBe(program);
+  });
+
+  it('the same with the focus on "It never stops" (found by its text, not only its class)', async () => {
+    const t = await guestOnMore();
+    t.btn('It never stops')!.focus();
+    pageBack();
+    await settle();
+    expect(focusedText()).toBe('It never stops');
+  });
+
+  it('nearest case: a pageshow that is not from the cache draws nothing: the very same button keeps the focus', async () => {
+    const t = await guestOnMore();
+    const b = t.btn('It stops')!;
+    b.focus();
+    pageBack(false);
+    await settle();
+    expect(document.activeElement).toBe(b);
+  });
+
+  it('another tab bet the program offered: its result replaces the buttons, and the focus goes to the heading', async () => {
+    const [r1, r2] = twoRoots();
+    const store = memory();
+    const t1 = tab(r1, store, memDb());
+    const t2 = tab(r2, store, memDb());
+    await settle();
+    go('#/more');
+    await settle();
+    expect(t1.text('.card .program')).toBe(t2.text('.card .program'));
+    t2.press('It stops');
+    t1.btn('It stops')!.focus();
+    heard(moreKeyOf('guest'), store);
+    await settle();
+    expect(t1.root.querySelector('.result')).not.toBeNull();
+    expect(t1.root.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.id).toBe('program-heading');
+  });
+
+  it('after the page stops, a return from the cache asks nothing more of the database', async () => {
+    const db = memDb();
+    db.session = A.id;
+    const t = tab(oneRoot(), memory(), db, { person: A });
+    await settle();
+    go('#/more');
+    await settle();
+    t.notify(null);
+    await settle();
+    const before = db.calls('select').length;
+    pageBack();
+    await settle();
+    expect(db.calls('select').length).toBe(before);
+    // Nearest case: the page of whoever is signed in now (the guest) is the one that reads, and it has no saved rows.
+    expect(t.root.querySelector('#program-heading')?.textContent).toBe(MSG.more);
+  });
+});
+
+describe('R4.1-2: the focus on "It never stops" stays on it at a challenge\'s verdict', () => {
+  it('found by its class and its text, not the first button of its class', async () => {
+    let done!: (j: Judged) => void;
+    const judge: Judge = (p) => ({ result: new Promise<Judged>((r) => (done = (j) => r(j.kind === 'verdict' ? { kind: 'verdict', verdict: judgeHere(p) } : j))), cancel: () => undefined });
+    history.replaceState(null, '', `#/c/${encodeProgram(F.F1)}`);
+    document.body.innerHTML = '<div id="app"><main id="main"></main></div>';
+    const app = mountApp(document.getElementById('app')!, { clock: noClock, reducedMotion: () => true, judge, now: () => NOW, store: memory() });
+    const never = [...document.querySelectorAll('button')].find((b) => b.textContent === 'It never stops')!;
+    expect(never.className).toBe([...document.querySelectorAll('button')].find((b) => b.textContent === 'It stops')!.className);
+    never.focus();
+    done({ kind: 'verdict', verdict: judgeHere(F.F1) });
+    await settle();
+    expect(focusedText()).toBe('It never stops');
+    app.stop();
+  });
+});
+
+describe('R6.1-5: the live region holds a run\'s words only while its result is on the screen', () => {
+  const said = () => document.querySelector('.run-said')!.textContent;
+  const button = (name: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === name)!;
+  function mount(hash = '#/') {
+    history.replaceState(null, '', hash);
+    document.body.innerHTML = '<div id="app"><main id="main"></main></div>';
+    return mountApp(document.getElementById('app')!, { clock: noClock, reducedMotion: () => true, now: () => NOW, store: memory(), judge: instantJudge });
+  }
+
+  it('Today: "Next program" empties it, and the next bet says its own run', () => {
+    const app = mount();
+    button('It stops').click();
+    button(MSG.justRun).click();
+    expect(said()).toBe(runEndWordsOf(judgeHere(TODAY[0].program)));
+    button('Next program').click();
+    expect(said()).toBe('');
+    button('It stops').click();
+    expect(said()).toBe('');
+    button(MSG.justRun).click();
+    expect(said()).toBe(runEndWordsOf(judgeHere(TODAY[1].program)));
+    app.stop();
+  });
+
+  it('another screen empties it; nearest case: opening "Check it yourself" under the result keeps it', () => {
+    const app = mount();
+    button('It stops').click();
+    button(MSG.justRun).click();
+    const words = said();
+    button(MSG.check).click();
+    expect(said()).toBe(words);
+    for (const hash of ['#/privacy', '#/why', '#/stats']) {
+      go('#/');
+      button(MSG.check)?.click();
+      go(hash);
+      expect(said(), hash).toBe('');
+    }
+    app.stop();
+  });
+
+  it('a result reopened from the day card empties it', () => {
+    const app = mount();
+    for (let k = 0; k < 5; k++) {
+      button('It stops').click();
+      button(MSG.justRun).click();
+      if (k < 4) button('Next program').click();
+    }
+    expect(said()).not.toBe('');
+    button(document.querySelector('.reopen')!.textContent!).click();
+    expect(said()).toBe('');
+    app.stop();
+  });
+
+  it('"More programs": "Next program" empties it, and the next bet fills it afresh', () => {
+    const app = mount('#/more');
+    button('It stops').click();
+    expect(said()).not.toBe('');
+    button('Next program').click();
+    expect(said()).toBe('');
+    button('It stops').click();
+    expect(said()).not.toBe('');
+    app.stop();
+  });
+
+  it('a challenge: the side chosen empties what an earlier run left', async () => {
+    const app = mount('#/more');
+    button('It stops').click();
+    expect(said()).not.toBe('');
+    go(`#/c/${encodeProgram(F.F1)}`);
+    await settle();
+    expect(said()).toBe('');
+    document.querySelector('.run-said')!.textContent = 'old words';
+    button('It stops').click();
+    expect(said()).toBe(runEndWordsOf(judgeHere(F.F1)));
+    app.stop();
+  });
+
+  it('another tab moving the day on to a later program empties it', () => {
+    const [r1, r2] = twoRoots();
+    const store = memory();
+    const opts = { clock: noClock, reducedMotion: () => true, now: () => NOW, store, judge: instantJudge };
+    const a = mountApp(r1, opts);
+    const b = mountApp(r2, opts);
+    const inA = (name: string) => [...r1.querySelectorAll('button')].find((x) => x.textContent === name)!;
+    const inB = (name: string) => [...r2.querySelectorAll('button')].find((x) => x.textContent === name)!;
+    inA('It stops').click();
+    inA(MSG.justRun).click();
+    heard(dayKeyOf('guest'), store);
+    const saidA = r1.querySelector('.run-said')!;
+    expect(saidA.textContent).not.toBe('');
+    // Tab B goes on to program 2 and bets it; tab A follows to a later program.
+    inB('Next program').click();
+    inB('It stops').click();
+    inB(MSG.justRun).click();
+    inB('Next program').click();
+    heard(dayKeyOf('guest'), store);
+    expect(r1.querySelector('#program-heading')?.textContent).toBe('Program 3 of 5');
+    expect(saidA.textContent).toBe('');
+    a.stop();
+    b.stop();
+  });
+});
+
+describe('R6.1-5: a fresh start empties the live region', () => {
+  it('the day record deleted in another tab while a result shows: the page starts afresh on program 1, and the region is empty', () => {
+    history.replaceState(null, '', '#/');
+    document.body.innerHTML = '<div id="app"><main id="main"></main></div>';
+    const store = memory();
+    const app = mountApp(document.getElementById('app')!, { clock: noClock, reducedMotion: () => true, now: () => NOW, store, judge: instantJudge });
+    const button = (name: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === name)!;
+    button('It stops').click();
+    button(MSG.justRun).click();
+    const region = document.querySelector('.run-said')!;
+    expect(region.textContent).not.toBe('');
+    store.map.delete(dayKeyOf('guest'));
+    heard(dayKeyOf('guest'), store);
+    expect(document.querySelector('#program-heading')?.textContent).toBe('Program 1 of 5');
+    expect(document.querySelector('.result')).toBeNull();
+    expect(region.textContent).toBe('');
+    app.stop();
+  });
+});
+
+describe('R6.1-6: a duplicate answer in a tab that is behind draws the newer record, whatever the row', () => {
+  /** This page is on program 2; another tab bets program 2 unheard; then the answer to a queued `row` comes. */
+  async function behind(row: ResultRow) {
+    const store = memory();
+    const db = memDb();
+    db.session = A.id;
+    db.put(A.id, row);
+    writeDay(store, { v: 1, owner: A.id, day: 1, ids, bets: [betOf(0)], at: 1 }, NOW);
+    enqueue(store, A.id, row);
+    db.hold('insert');
+    db.hold('daily');
+    const t = tab(oneRoot(), store, db, { person: A });
+    await settle();
+    expect(t.text('#program-heading')).toBe('Program 2 of 5');
+    writeDay(store, { v: 1, owner: A.id, day: 1, ids, bets: [betOf(0), betOf(1)], at: 2 }, NOW);
+    db.release('insert');
+    await settle();
+    return t;
+  }
+
+  it('a row of another day: the page shows program 3, where the day is', async () => {
+    const t = await behind(rowOfDaily(betOf(0), 0));
+    expect(t.text('#program-heading')).toBe('Program 3 of 5');
+  });
+
+  it('a row equal to the page\'s bet: the page shows program 3', async () => {
+    const t = await behind(rowOf(0, 'stops'));
+    expect(t.text('#program-heading')).toBe('Program 3 of 5');
+  });
+
+  it('nearest case: a row that differs from the bet takes the database\'s side, and shows program 3', async () => {
+    const t = await behind(rowOf(0, 'forever'));
+    expect(t.text('#program-heading')).toBe('Program 3 of 5');
+  });
+});

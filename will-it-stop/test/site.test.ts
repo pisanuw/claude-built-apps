@@ -10,6 +10,8 @@ import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 const read = (p: string) => fs.readFileSync(p, 'utf8');
+/** In this repository; in the pisan-labs mirror (this folder alone) the checks of the shared files are skipped (R6.1-2). */
+const MONOREPO = fs.existsSync('../platform/supabase.json') && fs.existsSync('../CLAUDE.md');
 const walk = (dir: string): string[] =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
 
@@ -90,7 +92,10 @@ describe('the platform layout rules on the built page', () => {
 
 describe('AC-22 ready to deploy', () => {
   const target = read('deploy/target.yml');
-  const supa = JSON.parse(read('../platform/supabase.json')) as { url: string; anonKey: string };
+  // In the mirror, the values of platform/supabase.json on 2026-12-26, which target.yml must still hold.
+  const supa = (MONOREPO
+    ? JSON.parse(read('../platform/supabase.json'))
+    : { url: 'https://auth.hintwise.org', anonKey: target.match(/^ {2}VITE_SUPABASE_ANON_KEY: (\S+)$/m)![1] }) as { url: string; anonKey: string };
 
   it('deploy/target.yml: netlify, supabase, the two public values, the pisan.me name the runner swaps, no functions', () => {
     expect(target).toMatch(/^provider: netlify$/m);
@@ -114,12 +119,12 @@ describe('AC-22 ready to deploy', () => {
     expect(fs.readdirSync('supabase/migrations')).toEqual(['0001_init.sql']);
   });
 
-  it('npm run app-hosts in platform/ changes nothing: the label is in app-hosts.ts', () => {
+  it.skipIf(!MONOREPO)('npm run app-hosts in platform/ changes nothing: the label is in app-hosts.ts', () => {
     expect(read('../platform/src/signin/app-hosts.ts')).toMatch(/^ {2}'will-it-stop',$/m);
     expect(execFileSync('node', ['app-hosts.mjs', '--check'], { cwd: '../platform', encoding: 'utf8' })).toMatch(/is current/);
   });
 
-  it('the CI workflow has a job for the app: lint, typecheck, coverage with the database tests and their Postgres, build, the walkthrough', () => {
+  it.skipIf(!MONOREPO)('the CI workflow has a job for the app: lint, typecheck, coverage with the database tests and their Postgres, build, the walkthrough', () => {
     const ci = read('../.github/workflows/ci.yml');
     const start = ci.indexOf('\n  will-it-stop:\n');
     expect(start).toBeGreaterThan(0);
@@ -138,12 +143,12 @@ describe('AC-22 ready to deploy', () => {
     expect(read('vitest.config.ts')).toMatch(/thresholds: \{ statements: 85, branches: 85, functions: 85, lines: 85 \}/);
   });
 
-  it('the commit-scope line of CLAUDE.md lists will-it-stop', () => {
+  it.skipIf(!MONOREPO)('the commit-scope line of CLAUDE.md lists will-it-stop', () => {
     const line = read('../CLAUDE.md').split('\n').find((l) => l.startsWith('Scope is the affected package:'))!;
     expect(line).toContain('`will-it-stop`');
   });
 
-  it('the root README\'s "Games and toys" table has a row for the app at its hintwise.org address', () => {
+  it.skipIf(!MONOREPO)('the root README\'s "Games and toys" table has a row for the app at its hintwise.org address', () => {
     const readme = read('../README.md');
     const start = readme.indexOf('### Games and toys');
     const table = readme.slice(start, readme.indexOf('\n## ', start));

@@ -101,3 +101,26 @@ export async function signedIn(page: Page, who: typeof A = A) {
   }, { ...who, meta: GOOGLE_METADATA(who) });
 }
 
+
+/** The admin functions answer as for an admin: `people` people (the first with a long name and address) and 30 tallies. */
+export async function asAdmin(page: Page, people = 12) {
+  const users = Array.from({ length: people }, (_, k) => ({
+    user_id: `0000000${k}-0000-4000-8000-000000000000`,
+    email: k === 0 ? 'a.very.long.address.of.a.person@a-long-university-department.example.edu' : `person${k}@example.com`,
+    display_name: k === 0 ? 'Bartholomew Featherstonehaugh-Cholmondeley' : k % 3 ? `Person ${k}` : null,
+    first_seen: '2026-12-20T10:00:00+00:00',
+    last_seen: '2026-12-27T10:00:00+00:00',
+    days_played: k,
+    bets: 5 * k,
+  }));
+  const tallies = Array.from({ length: 30 }, (_, k) => ({ puzzle_id: k + 1, stops: 3 + k, forever: 20 - (k % 15) }));
+  // Added after fakeApi's handler, so it answers first (Playwright tries the newest route first).
+  await page.route(`${CROWD_URL}/rest/v1/rpc/admin_*`, (route) => {
+    const fn = new URL(route.request().url()).pathname.split('/').pop();
+    const body = fn === 'admin_stats' ? { people, new_7_days: 3, saved_bets: 250, crowd_bets: 1234 } : fn === 'admin_users' ? users : tallies;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+}
+
+/** A saved "More programs" row of person A (program 100 + n). */
+export const savedMore = (n: number): Row => ({ id: `s${n}`, user_id: A.id, day: '2026-12-25', puzzle_id: 100 + n, mode: 'more', side: 'stops', stake: 0, bonus: null, correct: n % 2 === 0, bonus_correct: null, chips_delta: 0, created_at: `2026-12-25T10:00:${String(n).padStart(2, '0')}.000Z` });

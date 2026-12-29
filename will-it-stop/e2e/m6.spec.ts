@@ -7,7 +7,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import type { BrowserContext, Page } from '@playwright/test';
-import { fakeApi, signedIn } from './fake-api';
+import { asAdmin, fakeApi, savedMore, signedIn } from './fake-api';
 import { test, expect, type FakeCrowd } from './fixtures';
 
 const PORT = Number(process.env.WIS_PORT ?? 4391);
@@ -112,6 +112,26 @@ test.describe('AC-47: every network call failing', () => {
     expect(errors).toEqual([]);
   });
 
+  test('the network cut after load: the referee still judges, on "Make your own" and on a challenge (its worker cannot start)', async ({ page, context }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, '#/make');
+    const workers: string[] = [];
+    page.on('requestfailed', (r) => r.url().includes('referee.worker') && workers.push(r.url()));
+    await context.setOffline(true);
+    await page.getByRole('button', { name: 'Ask the referee' }).click();
+    await expect(page.locator('.mk-verdict')).toHaveText('The referee proves it stops.');
+    await expect(page.getByRole('button', { name: 'Copy the challenge link' })).toBeVisible();
+    // A challenge opened in the same page (a change of hash, no request for the page itself).
+    await page.evaluate((h) => (location.hash = h), F9);
+    await expect(page.locator('#program-heading')).toHaveText('A friend bets you cannot call this one.');
+    await page.getByRole('button', { name: 'It never stops', exact: true }).click();
+    await expect(page.locator('#result-c')).toBeVisible();
+    await expect(page.locator('.mk-problem')).toHaveCount(0);
+    // The worker's script was asked for and failed each time: the page's referee answered.
+    expect(workers.length).toBeGreaterThanOrEqual(2);
+    await context.setOffline(false);
+  });
+
   test('the network cut after the page has loaded: today\'s five play in full, with no reload', async ({ page, context }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page, '#/');
@@ -172,6 +192,47 @@ test.describe('AC-48: axe on every route and the main states, in both themes', (
       expect(found).toEqual([]);
     });
   }
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`${theme}, signed in: My record with rows, the delete question, the admin panel as an admin, More programs`, async ({ page }) => {
+      test.setTimeout(90_000);
+      await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
+      await page.addInitScript((t) => localStorage.setItem('hw-theme', t), theme);
+      await fakeApi(page, { rows: Array.from({ length: 12 }, (_, k) => savedMore(k)) });
+      await asAdmin(page);
+      await signedIn(page);
+      const found: string[] = [];
+      const check = async (where: string) => found.push(...(await seriousAxe(page)).map((v) => `${where}: ${v}`));
+      await page.goto('/#/stats');
+      await expect(page.locator('.record-numbers')).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await check('my record');
+      await page.getByRole('button', { name: 'Delete my history' }).click();
+      await expect(page.locator('.delete-box')).toBeVisible();
+      await check('delete question');
+      await page.goto('/#/admin');
+      await expect(page.locator('.admin-people')).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('.admin-people tbody tr')).toHaveCount(12);
+      await check('admin panel');
+      await page.goto('/#/more');
+      await expect(page.locator('main h2').first()).toBeVisible();
+      await check('more programs');
+      expect(found).toEqual([]);
+    });
+  }
+
+  test('the live region is hidden from sight: it takes no space on the page', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, '#/');
+    await bet(page);
+    const live = page.locator('.run-said');
+    await expect(live).not.toHaveText('');
+    const box = (await live.boundingBox())!;
+    expect(box.width).toBeLessThanOrEqual(1);
+    expect(box.height).toBeLessThanOrEqual(1);
+    // The nearest case: the result heading, which says the same run's result, is in sight.
+    expect((await page.locator('.result-heading').boundingBox())!.height).toBeGreaterThan(10);
+  });
 
   test('the program is an ordered list of full sentences; jars are named in text; one polite live region says how a run ended', async ({ page }) => {
     await open(page, '#/');
@@ -246,7 +307,8 @@ test('AC-50: with the page\'s scripts held after the first paint, the heading sh
   await expect(page.locator('main .intro')).toHaveText('Read the little program. Bet whether it ever stops.');
   release();
   await expect(page.locator('#program-heading')).toBeVisible();
-  await page.waitForTimeout(500);
+  // Two animation frames after the screen is drawn: any shift its layout causes has been painted and observed (R6.1-6).
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   expect(await page.evaluate(() => (window as unknown as { shift: number }).shift)).toBeLessThanOrEqual(0.1);
 });
 
@@ -295,14 +357,32 @@ test('AC-51: a full walkthrough asks only the app\'s own address and the databas
 });
 
 test.describe('milestone 6 polish', () => {
-  test('375 and 360 px: the menu takes two rows', async ({ page }) => {
-    for (const width of [375, 360]) {
-      await page.setViewportSize({ width, height: 667 });
-      await open(page, '#/');
-      const tops = await page.locator('.menu a').evaluateAll((as) => [...new Set(as.map((a) => Math.round(a.getBoundingClientRect().top)))]);
-      expect(tops, String(width)).toHaveLength(2);
-    }
-  });
+  // D-79: the row count depends on the font the machine gives the page (CI's Chromium uses DejaVu Sans). What must
+  // hold with any common font is tested under each; two rows are expected when the links are no wider than Arial or
+  // Inter makes them.
+  for (const font of [null, 'Liberation Sans', 'DejaVu Sans'] as const) {
+    test(`375 and 360 px, ${font ?? "the page's own font"}: the menu in at most three rows (two with a font as narrow as Arial), the header under 160 px, the first buttons in view, nothing sideways`, async ({ page }) => {
+      for (const width of [375, 360]) {
+        await page.setViewportSize({ width, height: 667 });
+        await open(page, '#/');
+        if (font) await page.addStyleTag({ content: `body { font-family: '${font}', sans-serif !important; }` });
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const m = await page.evaluate(() => {
+          const links = [...document.querySelectorAll('.menu a')];
+          return {
+            rows: new Set(links.map((a) => Math.round(a.getBoundingClientRect().top))).size,
+            linksWidth: links.reduce((w, a) => w + a.getBoundingClientRect().width, 0),
+            header: document.querySelector('header')!.getBoundingClientRect().height,
+          };
+        });
+        const where = `${font ?? 'own font'} at ${width} px (links ${Math.round(m.linksWidth)} px)`;
+        expect(m.rows, where).toBeLessThanOrEqual(m.linksWidth <= 560 ? 2 : 3);
+        expect(m.header, where).toBeLessThan(160);
+        await expect(page.getByRole('button', { name: 'It never stops', exact: true })).toBeInViewport();
+        expect(await noSidewaysScroll(page), where).toBe(true);
+      }
+    });
+  }
 
   test('375 px, Make your own: a change near the end of the lists shows in the card, which stays in view', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
@@ -338,6 +418,77 @@ test.describe('milestone 6 polish', () => {
       expect(r.outline, r.id).not.toBe('none');
     }
     expect(inForm).toBeGreaterThan(15);
+  });
+
+  for (const [w, h] of [[375, 667], [320, 568], [667, 375]] as const) {
+    test(`${w}x${h}, Make your own by keyboard, backwards: Shift+Tab back to "Ask the referee", then its verdict, are never under the card`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await open(page, '#/make');
+      // A change near the end of the lists ("Otherwise", first action's number), as the player makes it.
+      const list = page.locator('#mk-o-a0-k');
+      await list.focus();
+      await list.selectOption('2');
+      await expect(list).toBeFocused();
+      /** Where the focused control is, and whether it is the element on top at its middle (not covered by the card). */
+      const where = () =>
+        page.evaluate(() => {
+          const a = document.activeElement as HTMLElement;
+          const box = a.getBoundingClientRect();
+          const card = document.querySelector('.mk-card')!.getBoundingClientRect();
+          const top = document.elementFromPoint(box.left + Math.min(10, box.width / 2), box.top + box.height / 2);
+          return { id: a.id || a.className, top: box.top, bottom: box.bottom, cardBottom: card.bottom, vh: innerHeight, onTop: top === a || a.contains(top) };
+        });
+      const inSight = (r: Awaited<ReturnType<typeof where>>) => {
+        expect(r.top, r.id).toBeGreaterThanOrEqual(r.cardBottom - 1);
+        expect(r.bottom, r.id).toBeLessThanOrEqual(r.vh + 1);
+        expect(r.onTop, r.id).toBe(true);
+      };
+      let steps = 0;
+      while (!(await page.locator('#mk-ask').evaluate((b) => b === document.activeElement))) {
+        await page.keyboard.press('Shift+Tab');
+        expect(++steps, 'Shift+Tab reaches "Ask the referee"').toBeLessThan(80);
+        if (await page.evaluate(() => Boolean(document.activeElement?.closest('.mk-form, .mk-referee')))) inSight(await where());
+      }
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#mk-said')).toBeFocused();
+      inSight(await where());
+    });
+  }
+
+  test('375 px, Make your own: a verdict that arrives while the player has scrolled the referee under the card comes into sight', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await open(page, '#/make');
+    // The referee is asked, and while it works the player scrolls the lists up, so that the referee's block is under
+    // the card when the verdict arrives (the worker answers in a later task than this one).
+    const under = await page.evaluate(() => {
+      document.getElementById('mk-ask')!.click();
+      const cancel = document.getElementById('mk-cancel')!;
+      scrollBy(0, cancel.getBoundingClientRect().top - 40);
+      return cancel.getBoundingClientRect().top < document.querySelector('.mk-card')!.getBoundingClientRect().bottom;
+    });
+    expect(under, '"Cancel" was under the card while the referee worked').toBe(true);
+    const said = page.locator('#mk-said');
+    await expect(said).toBeFocused();
+    const r = await said.evaluate((a) => ({ top: a.getBoundingClientRect().top, cardBottom: document.querySelector('.mk-card')!.getBoundingClientRect().bottom }));
+    expect(r.top).toBeGreaterThanOrEqual(r.cardBottom - 1);
+  });
+
+  test('375 px, Make your own: the card, the words disclosure open, is at most 45% of the screen high and hides what scrolls under it', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await open(page, '#/make');
+    await page.locator('.mk-card summary').click();
+    await expect(page.locator('.mk-card details')).toHaveAttribute('open', '');
+    const card = await page.locator('.mk-card').evaluate((c) => {
+      const cs = getComputedStyle(c);
+      return { h: c.getBoundingClientRect().height, pad: parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom), scrolls: c.scrollHeight > c.clientHeight, bg: cs.backgroundColor };
+    });
+    // max-height bounds the content box; the card's own padding is added below it.
+    expect(card.h).toBeLessThanOrEqual(667 * 0.45 + card.pad + 1);
+    expect(card.scrolls).toBe(true);
+    expect(card.bg).not.toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/);
+    // The nearest case: at 1280 px the card is beside the lists and does not scroll on its own.
+    await page.setViewportSize({ width: 1280, height: 720 });
+    expect(await page.locator('.mk-card').evaluate((c) => getComputedStyle(c).overflowY)).not.toBe('auto');
   });
 
   test('My record signed out, in a build with sign-in: "Sign in to keep this record on any device."', async ({ page }) => {

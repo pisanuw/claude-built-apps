@@ -162,6 +162,14 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const sayRunEnd = (v: Verdict) => {
     runSaid.textContent = runEndWords(v, lastTurnShown(v));
   };
+  /**
+   * The region holds a run's words only while its result is on the screen: the next program, another result, another
+   * screen, another tab moving the day on, or a fresh start empties it. Every bet comes after one of these, so the
+   * region never speaks of an old run, and every run's end is a change (R6.1-5, D-82).
+   */
+  const hush = () => {
+    runSaid.textContent = '';
+  };
   const store = opts.store ?? browserStore();
   /** Whose records this page plays and shows: the guest, or the signed-in account (AC-40, "Whose records"). */
   const person = opts.person ?? null;
@@ -345,7 +353,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         redraw();
       },
     );
-    // The saved rows change no control on the screen: their redraw keeps the focus where it is (R4.1-2's nearest case).
+    // The saved rows can change the program offered, or put a result in place of the side buttons: the redraw keeps
+    // the focus on its control only when that control and the program are still there (R6.1-3).
     readSaved();
   }
 
@@ -1153,6 +1162,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   }
 
   function nextMoreProgram() {
+    hush();
     moreShown = null;
     moreElsewhere = null;
     checkOf = null;
@@ -1299,16 +1309,22 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
 
   /**
    * Draws the screen again with the focus on the new copy of the control that had it, found by its id, or by its tag,
-   * class and text: a redraw the player did not ask for never drops the focus to the page (R4.1-2, AC-48).
+   * class and text: a redraw the player did not ask for never drops the focus to the page (R4.1-2, AC-48). When that
+   * control is gone, or the screen now offers another program (a "Stops" there would bet a program the player has not
+   * read), the focus goes to the screen's heading instead (R6.1-3, D-80). A focus outside the screen stays where it is.
    */
   function drawKeepingFocus() {
     const had = document.activeElement;
     const was = had instanceof HTMLElement && main.contains(had) ? { id: had.id, tag: had.tagName, cls: had.className, text: had.textContent } : null;
+    const offered = offeredNow();
     draw();
     if (!was) return;
-    const same = [...main.querySelectorAll<HTMLElement>(was.tag)].find((e) => (was.id ? e.id === was.id : e.className === was.cls && e.textContent === was.text));
-    same?.focus();
+    const same = offeredNow() === offered ? [...main.querySelectorAll<HTMLElement>(was.tag)].find((e) => (was.id ? e.id === was.id : e.className === was.cls && e.textContent === was.text)) : undefined;
+    (same ?? main.querySelector<HTMLElement>('h2'))?.focus();
   }
+
+  /** What the screen offers: its heading and the program it shows. */
+  const offeredNow = () => `${main.querySelector('h2')?.textContent ?? ''}\n${main.querySelector('.program')?.textContent ?? ''}`;
 
   function closeChallenge() {
     challenge?.job?.cancel();
@@ -1657,6 +1673,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
 
   /** This tab now shows a later program than before (another tab moved the day on): what was for the old one goes. */
   function movedOn() {
+    hush();
     noticeOn = null;
     stake = 10;
     firstTurnOf = null;
@@ -1665,6 +1682,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
 
   function next() {
     stopRun();
+    hush();
     if (shown !== null || adopt('write')) {
       // This tab was behind: go to where the day is, without writing.
       shown = null;
@@ -1692,6 +1710,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   }
 
   function reopen(i: number | null) {
+    hush();
     reopened = i;
     justFinished = false;
     noticeOn = null;
@@ -1746,7 +1765,8 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       moreShown = moreElsewhere = moreOffered;
       firstTurnOf = null;
     }
-    if ((route.name === 'more' || route.name === 'p') && moreRunning === null) draw();
+    // The focus stays on its control, or goes to the heading when the program changed or the control went (R6.1-3).
+    if ((route.name === 'more' || route.name === 'p') && moreRunning === null) drawKeepingFocus();
   };
   window.addEventListener('storage', onMore);
   window.addEventListener('pageshow', onMore);
@@ -1754,6 +1774,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   // A menu link, a day card link, a shared link opened in this tab, or the browser's back and forward.
   const onHash = () => {
     stopRun();
+    hush();
     reopened = null;
     applyRoute(routeOf(window.location.hash));
     focusAfter = route.name !== 'today' ? 'screen' : record.at < SET_SIZE ? 'program' : 'day';
@@ -1777,6 +1798,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    */
   function restart() {
     stopRun();
+    hush();
     phase = null;
     placed.clear();
     shown = reopened = noticeOn = moreShown = moreOffered = moreElsewhere = null;

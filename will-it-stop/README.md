@@ -62,7 +62,8 @@ check: it stopped after so many turns; it came back to a position it had
 already been in, so it goes round for ever; or a fact stays true every turn
 and rules out the stop (and, often, a total that grows every turn). The
 referee is plain code that runs in your browser (for a program you make or
-are sent, in a background worker, given at most 10 seconds).
+are sent, in a background worker, given at most 10 seconds; if that worker
+cannot start, as with the network gone, in the page itself).
 
 ## What is stored
 
@@ -107,8 +108,8 @@ more). No program, link or number you chose is in them.
 
 Sign in, press the button with your email (or its first letter) at the top of
 the page to open the panel, open "Delete my account", type DELETE and press "Delete my account". It deletes your
-sign-in and what HintWise apps keep for you (here, your saved bets), and this
-browser's copy of them; the panel names the few HintWise apps it does not reach.
+sign-in and what HintWise apps keep for you (here, your saved bets and when you
+first and last used the app), and this browser's copy of your bets; the panel names the few HintWise apps it does not reach.
 If you signed in more than 15 minutes ago, it asks you to sign in again first.
 If another app on HintWise's shared sign-in still uses your sign-in, it deletes
 your data and keeps the sign-in, and its message says so.

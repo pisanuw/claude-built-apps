@@ -394,16 +394,45 @@ describe('the worker and its client (judge.ts, referee.worker.ts)', () => {
     expect(r.stopped()).toBe(1);
   });
 
-  it('an answer that the program is not one, a worker error, or a worker that cannot start: failed', async () => {
+  it('an answer that the program is not one, or an error after the worker started: failed', async () => {
     expect(await run((w) => w.reply({ invalid: 'x' })).j.result).toEqual({ kind: 'failed' });
-    expect(await run((w) => w.onerror!(new Event('error'))).j.result).toEqual({ kind: 'failed' });
+    const r = run((w) => (w.reply({ ready: true }), w.onerror!(new Event('error'))));
+    expect(await r.j.result).toEqual({ kind: 'failed' });
+    expect(r.w.terminated).toBe(true);
+  });
+
+  it('a worker that cannot start (its script not fetched, offline) or cannot be made: the page\'s referee judges (D-83)', async () => {
+    const r = run((w) => w.onerror!(new Event('error')));
+    expect(await r.j.result).toEqual({ kind: 'verdict', verdict: judgeHere(F.F1) });
+    expect(r.w.terminated).toBe(true);
+    expect(r.stopped()).toBeGreaterThanOrEqual(1);
     const thrown = run(
       () => undefined,
       () => {
         throw new Error('no worker');
       },
     );
-    expect(await thrown.j.result).toEqual({ kind: 'failed' });
+    expect(await thrown.j.result).toEqual({ kind: 'verdict', verdict: judgeHere(F.F1) });
+    // A program the page's referee refuses is still "failed", as from the worker.
+    const bad = workerJudge(() => {
+      const w = new FakeWorker();
+      queueMicrotask(() => w.onerror!(new Event('error')));
+      return w;
+    }, () => () => undefined)({ ...F.F1, start: [100] } as Program);
+    expect(await bad.result).toEqual({ kind: 'failed' });
+  });
+
+  it('nearest cases: cancel while the page judges gives cancelled; the worker\'s "started" alone settles nothing', async () => {
+    const c = run((w) => w.onerror!(new Event('error')));
+    c.j.cancel();
+    expect(await c.j.result).toEqual({ kind: 'cancelled' });
+    let settled = false;
+    const s = run((w) => w.reply({ ready: true }));
+    void s.j.result.then(() => (settled = true));
+    await flush();
+    expect(settled).toBe(false);
+    s.w.reply({ verdict: judgeHere(F.F1) });
+    expect(await s.j.result).toEqual({ kind: 'verdict', verdict: judgeHere(F.F1) });
   });
 
   it('the limit ends it as a timeout; cancel ends it as cancelled; whatever comes after is ignored', async () => {
@@ -432,7 +461,7 @@ describe('the worker and its client (judge.ts, referee.worker.ts)', () => {
     } finally {
       g.self = before;
     }
-    expect(posted).toEqual([{ verdict: judgeHere(F.F1) }]);
+    expect(posted).toEqual([{ ready: true }, { verdict: judgeHere(F.F1) }]);
   });
 
   it('pageJudge (no Worker): the verdict, a refusal as failed, and cancel before it runs', async () => {

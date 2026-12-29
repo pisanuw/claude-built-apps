@@ -4,7 +4,7 @@
  * loading state), each from messages.ts, and each shown by the screen in that state. The browser run with every
  * network call failing is in e2e/m6.spec.ts.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadBank } from '../src/core/bank';
 import { encodeProgram } from '../src/core/challenge';
@@ -246,6 +246,9 @@ describe('AC-51: no price, purchase or currency words in messages.ts', () => {
   });
 });
 
+/** In this repository; in the pisan-labs mirror (this folder alone) the shared files are not there (R6.1-2). */
+const MONOREPO = existsSync('../platform/supabase.json') && existsSync('../CLAUDE.md');
+
 describe('AC-52: the finish files', () => {
   const readme = readFileSync('README.md', 'utf8');
   const flat = readme.replace(/\s+/g, ' ');
@@ -256,9 +259,11 @@ describe('AC-52: the finish files', () => {
     expect(flat).toContain('Without signing in, your bets stay in your browser (`localStorage`)');
     expect(flat).toContain('saved in the HintWise database');
     expect(flat).toContain('type DELETE and press "Delete my account"');
+    // Both things the app keeps for a signed-in person, the bets and the first and last use (R6.1-7).
+    expect(flat).toContain('(here, your saved bets and when you first and last used the app)');
     expect(flat).toContain('The referee proves only what it can say in one of its few sentences.');
   });
-  it('the root README and PROJECTS.md have the app\'s entry at https://will-it-stop.hintwise.org', () => {
+  it.skipIf(!MONOREPO)('the root README and PROJECTS.md have the app\'s entry at https://will-it-stop.hintwise.org', () => {
     expect(readFileSync('../README.md', 'utf8')).toContain('[Will It Stop?](https://will-it-stop.hintwise.org/)');
     const projects = readFileSync('../PROJECTS.md', 'utf8');
     const entry = projects.slice(projects.indexOf('### [`will-it-stop/`](./will-it-stop)')).replace(/\s+/g, ' ');
@@ -267,9 +272,11 @@ describe('AC-52: the finish files', () => {
     expect(entry).toContain('The honest limitation: the referee proves only what it can say in one of its few sentences');
   });
   it('the mirror\'s files: the root LICENSE, the app\'s CI, its line in mirrors.txt and its row in the repos list', () => {
-    expect(readFileSync('LICENSE', 'utf8')).toBe(readFileSync('../LICENSE', 'utf8'));
+    expect(readFileSync('LICENSE', 'utf8')).toMatch(/^MIT License/);
     const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
     for (const step of ['npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'npm run e2e', 'WIS_PG_URL']) expect(ci, step).toContain(step);
+    if (!MONOREPO) return;
+    expect(readFileSync('LICENSE', 'utf8')).toBe(readFileSync('../LICENSE', 'utf8'));
     expect(readFileSync('../.github/mirrors.txt', 'utf8').split('\n')).toContain('will-it-stop will-it-stop');
     expect(readFileSync('../scripts/pisan-labs-repos.csv', 'utf8')).toMatch(/^will-it-stop,will-it-stop,https:\/\/will-it-stop\.hintwise\.org,"[^"]+ Built with Claude Code\.",/m);
   });

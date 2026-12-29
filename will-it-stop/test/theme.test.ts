@@ -5,27 +5,33 @@
  * device setting and the reload in a real browser.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DAY_ONE } from '../src/core/day';
 import { mountApp } from '../src/ui/app';
 
 const sha = (s: string | Uint8Array, enc: 'hex' | 'base64') => createHash('sha256').update(s).digest(enc);
 const SOURCE = '../platform/src/theme/';
+// In this repository: compared with the platform's files, so a platform change fails here until the copy follows. In
+// the pisan-labs mirror (this folder alone), the platform's values on 2026-12-28 (R6.1-2).
+const MONOREPO = existsSync(`${SOURCE}hw-theme.js`);
+const HW_THEME_SHA256 = MONOREPO ? sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex') : '8e78682bb6c0f0a30c20687122363ec3a5bf020df14faaa5235a99d065d71d9c';
+const HW_THEME_DTS_SHA256 = MONOREPO ? sha(readFileSync(`${SOURCE}hw-theme.d.ts`), 'hex') : 'f2ce3d055e33bb98a092eddfce3dd1ce6e89190d416e8c94889377f2a4c8ab27';
+const THEME_INIT_SHA256 = MONOREPO ? sha(readFileSync(`${SOURCE}theme-init.js`), 'base64') : 'GhyjaPQKUCt6Zif2GMbTG7M6cUY6iW77/obk7CBvquk=';
 const html = readFileSync('index.html', 'utf8');
 const css = readFileSync('src/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
 describe('AC-21 the light and dark mode switch', () => {
   it('hw-theme.js and its types are the platform copies, unchanged (sha256)', () => {
-    expect(sha(readFileSync('src/lib/hw-theme.js'), 'hex')).toBe(sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex'));
-    expect(sha(readFileSync('src/lib/hw-theme.d.ts'), 'hex')).toBe(sha(readFileSync(`${SOURCE}hw-theme.d.ts`), 'hex'));
+    expect(sha(readFileSync('src/lib/hw-theme.js'), 'hex')).toBe(HW_THEME_SHA256);
+    expect(sha(readFileSync('src/lib/hw-theme.d.ts'), 'hex')).toBe(HW_THEME_DTS_SHA256);
   });
 
   it('the head snippet is first in the head, before any stylesheet, unchanged', () => {
     const head = html.slice(0, html.indexOf('</head>'));
     const m = head.match(/<script>([^<]*hw-theme[^<]*)<\/script>/);
     expect(m).not.toBeNull();
-    expect(sha(m![1], 'base64')).toBe(sha(readFileSync(`${SOURCE}theme-init.js`), 'base64'));
+    expect(sha(m![1], 'base64')).toBe(THEME_INIT_SHA256);
     expect(head.indexOf(m![0])).toBeLessThan(head.indexOf('<meta'));
     expect(head.indexOf(m![0])).toBeLessThan(head.indexOf('<style'));
   });
