@@ -45,6 +45,8 @@ export interface Chart {
   tools: HTMLElement;
   /** Draws the lines, and the single players' thin lines when given (AC-18); the table keeps its open or closed state. */
   draw(runs: ChartRuns, singles?: number[][]): ChartLine[];
+  /** Takes every line, label and number out (a change of person, AC-30). */
+  clear(): void;
 }
 
 export function createChart(): Chart {
@@ -147,5 +149,12 @@ export function createChart(): Chart {
     return lines;
   };
 
-  return { root, tools, draw };
+  const clear = () => {
+    plot.replaceChildren();
+    plot.removeAttribute('aria-label');
+    legend.replaceChildren();
+    table.replaceChildren();
+  };
+
+  return { root, tools, draw, clear };
 }

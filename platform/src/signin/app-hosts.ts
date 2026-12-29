@@ -42,6 +42,7 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'modulo-bias-microscope',
   'mult-streak',
   'net-units',
+  'nobody-said-that',
   'outguess-me',
   'pathfinding-playground',
   'pluck-lab',
@@ -75,5 +76,6 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'ui-diff-lens',
   'us-duty-price-sheet',
   'where-does-it-say',
+  'will-it-stop',
   'worst-case-workshop',
 ];

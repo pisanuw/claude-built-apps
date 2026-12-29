@@ -1086,28 +1086,36 @@ describe('milestone 3 round 1 fixes', () => {
     expect(log.at(-1)).toBe('release');
   });
 
-  it('R3.1-2: a lock the browser dropped is asked again when the page is shown while the talk runs; with the timer off none is asked', async () => {
-    const { nav, log, sentinels } = fakeNav();
+  it('R3.2-3: hidden and shown during the talk, the lock waits for "Resume"; with the timer off none is asked', async () => {
+    const { nav, log } = fakeNav();
     start({ nav });
     visit('#/starter/animals/imposter');
     toTalk();
     await flush();
     expect(log).toEqual(['request']);
-    // Shown while the lock is held: nothing more is asked.
+    // Shown while the lock is held and the talk runs: nothing more is asked.
     document.dispatchEvent(new Event('visibilitychange'));
     await flush();
     expect(log).toEqual(['request']);
-    // The browser let the lock go on its own (as it does for a hidden page): shown again, it is asked for again.
-    sentinels[0].released = true;
-    document.dispatchEvent(new Event('visibilitychange'));
+    // Hidden: the talk pauses and lets go. Shown again: still paused, nothing is asked until "Resume".
+    setHidden(true);
     await flush();
-    expect(log).toEqual(['request', 'request']);
+    expect(log).toEqual(['request', 'release']);
+    setHidden(false);
+    await flush();
+    expect(log).toEqual(['request', 'release']);
+    press('Resume');
+    await flush();
+    expect(log).toEqual(['request', 'release', 'request']);
     app!.dispose();
     const second = fakeNav();
     start({ nav: second.nav });
     visit('#/starter/animals/imposter');
     choose('Discussion timer', '0');
     toTalk();
+    await flush();
+    setHidden(true);
+    setHidden(false);
     await flush();
     expect(second.log).toEqual([]);
   });

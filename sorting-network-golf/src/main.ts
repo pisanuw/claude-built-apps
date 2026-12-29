@@ -2,5 +2,7 @@
 import './lib/hw-theme.js';
 import './styles.css';
 import { mountApp } from './ui/app';
+import { boot } from './ui/failure';
 
-mountApp({ root: document.getElementById('app') as HTMLElement });
+const root = document.getElementById('app') as HTMLElement;
+boot(root, () => mountApp({ root }));

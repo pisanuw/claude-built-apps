@@ -1,3 +1,4 @@
+import type { StorageLike } from '../src/core/progress';
 import { mountApp, type App } from '../src/ui/app';
 import { TOP, GAP } from '../src/ui/board';
 import { seeded } from './helpers';
@@ -22,7 +23,6 @@ export interface Page {
   live: () => string;
 }
 
-/** A fresh page at the given address (the game holds no storage in M1). */
 export interface Animated {
   el: Element;
   frames: Keyframe[];
@@ -44,8 +44,22 @@ export function setReduceMotion(on: boolean): void {
 }
 window.matchMedia = ((query: string) => ({ matches: query.includes('reduced-motion') && reduceMotion, media: query })) as unknown as typeof window.matchMedia;
 
-export async function openPage(hash = '#/', random: () => number = seeded(1)): Promise<Page> {
+export interface OpenOptions {
+  /** Keep what localStorage holds (a reload); by default the page opens with empty storage. */
+  readonly keepStorage?: boolean;
+  /** Another store, such as one that throws (AC-27). */
+  readonly storage?: () => StorageLike;
+  /** Another DOMContentLoaded gate (AC-33). */
+  readonly afterLoad?: (work: () => void) => void;
+}
+
+let mounted: App | null = null;
+
+export async function openPage(hash = '#/', random: () => number = seeded(1), opts: OpenOptions = {}): Promise<Page> {
   animations.length = 0;
+  // The page before is gone: it no longer hears the window (or writes the storage).
+  mounted?.destroy();
+  mounted = null;
   document.body.replaceChildren();
   const root = document.createElement('main');
   root.id = 'app';
@@ -55,7 +69,9 @@ export async function openPage(hash = '#/', random: () => number = seeded(1)): P
     window.location.hash = hash;
     await changed;
   }
-  const app = mountApp({ root, random });
+  if (!opts.keepStorage) localStorage.clear();
+  const app = mountApp({ root, random, ...(opts.storage ? { storage: opts.storage } : {}), ...(opts.afterLoad ? { afterLoad: opts.afterLoad } : {}) });
+  mounted = app;
   const $ = <T extends Element = HTMLElement>(sel: string) => root.querySelector(sel) as T;
   const $$ = <T extends Element = HTMLElement>(sel: string) => [...root.querySelectorAll(sel)] as T[];
   const go = async (h: string) => {

@@ -51,10 +51,18 @@ function move(token: string) {
   }
 }
 const moves = (line: string) => line.split('-').forEach(move);
+/** The drawing itself: the board's SVG without the fade's class and the two mark layers, which focus and time change. */
+function still(): string {
+  const svg = $('svg.board-svg').cloneNode(true) as SVGSVGElement;
+  svg.classList.remove('fade-in');
+  for (const g of svg.querySelectorAll('g.under, g.overlay')) g.replaceChildren();
+  return svg.outerHTML;
+}
 
 beforeEach(() => {
   copied = [];
   refuse = false;
+  localStorage.clear(); // a game kept by one test is not the next one's (AC-27)
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -255,17 +263,17 @@ describe('AC-14 what a twist says', () => {
     start();
     move('tr.2');
     expect(status()).toContain(TWIST_OPENED);
-    expect(status()).toBe('Twisted: 12 crossings. A new move lit up.');
+    expect(status()).toBe('Twisted a strand: 12 crossings, 2 lit moves. A new move lit up.');
   });
 
   it('a twist that opens nothing says so, and the second in a row from the start adds the tip', () => {
     start();
     move('t0.0');
-    expect(status()).toBe(`Twisted: 12 crossings. ${TWIST_NOTHING}`);
+    expect(status()).toBe(`Twisted a strand: 12 crossings, 1 lit move. ${TWIST_NOTHING}`);
     expect(status()).not.toContain('Tip:');
     button('Undo').click();
     move('t0.1');
-    expect(status()).toBe(`Twisted: 12 crossings. ${TWIST_NOTHING} ${TWIST_TIP}`);
+    expect(status()).toBe(`Twisted a strand: 12 crossings, 1 lit move. ${TWIST_NOTHING} ${TWIST_TIP}`);
     expect(TWIST_TIP).toBe(
       'Tip: twist a strand beside a region with two crossings, with the loop away from it. The region then has three, and you can slide across it if the new crossing goes the right way.',
     );
@@ -291,12 +299,12 @@ describe('AC-15 Undo and Start again', () => {
     start();
     expect(button('Undo').disabled).toBe(true);
     moves('tr.2-sq');
-    const drawn = $('[data-board]').innerHTML;
+    const drawn = still();
     move('sk');
     button('Undo').click();
-    expect($('[data-board]').innerHTML).toBe(drawn);
+    expect(still()).toBe(drawn);
     expect(count()).toBe(12);
-    expect(status()).toBe('Undone: 12 crossings.');
+    expect(status()).toBe('Undone: the slide. 12 crossings, 3 lit moves.');
     button('Undo').click();
     button('Undo').click();
     expect(button('Undo').disabled).toBe(true);
@@ -384,7 +392,7 @@ describe('AC-18 winning', () => {
     expect($('.win-facts').textContent).toBe('18 moves, peak 12 crossings, 0 hints used.');
     expect($('.win-shortest').textContent).toBe(SHORTEST);
     expect(SHORTEST).toBe('Without going above 12 crossings, no way here is shorter than 18 moves.');
-    expect([...win.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Copy replay link', 'Start again']);
+    expect([...win.querySelectorAll('button')].filter((b) => !b.hidden).map((b) => b.textContent)).toEqual(['Copy replay link', 'Start again']);
     expect($('.moves').hidden).toBe(true);
     // the board takes no taps now
     app.tap([171, 171]);
@@ -543,8 +551,23 @@ describe('AC-20 a replay link', () => {
     for (const b of $$('[data-action="copy"]')) expect((b.closest('[hidden]') as HTMLElement | null)?.hidden).toBe(true);
   });
 
-  it('when the replay\'s address goes (Back), the page is the puzzle again (R1.1-1)', () => {
+  it('when the replay\'s address goes (Back), the page is the puzzle again, as it was kept (R1.1-1, AC-27)', () => {
     start();
+    move('tr.2');
+    history.replaceState(null, '', `/#r=1:tr.2-sq`);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    expect(app.mode).toBe('replay');
+    history.replaceState(null, '', `/`);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    expect(app.mode).toBe('play');
+    expect($('.replay').hidden).toBe(true);
+    expect(count()).toBe(12);
+    expect(app.game.tokens).toEqual(['tr.2']);
+    expect(status()).toBe(GOAL);
+  });
+
+  it('when the replay\'s address goes and nothing was kept (storage blocked), the page is the puzzle at its start (R1.1-1)', () => {
+    start('', { storage: null });
     move('tr.2');
     history.replaceState(null, '', `/#r=1:tr.2-sq`);
     window.dispatchEvent(new HashChangeEvent('hashchange'));

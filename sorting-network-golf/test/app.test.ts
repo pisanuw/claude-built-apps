@@ -24,7 +24,8 @@ describe('a first visit (AC-3)', () => {
     holes.forEach((b, i) => {
       expect(b.tagName).toBe('BUTTON');
       expect(b.disabled).toBe(false);
-      expect(b.textContent).toBe(`${i + 1}${i + 2} wires`);
+      // Milestone 5: a space between the number and the wires, so the name contains the visible text (D-54).
+      expect(b.textContent).toBe(`${i + 1} ${i + 2} wires`);
       expect(b.getAttribute('aria-label')).toBe(`Hole ${i + 1}, ${i + 2} wires`);
     });
     expect(holes[2].getAttribute('aria-current')).toBe('true');
@@ -51,8 +52,8 @@ describe('adding comparators by mouse and touch on the rows (AC-4)', () => {
     p.pointer('pointerdown', 0, { dy: 20 });
     p.pointer('pointerup', 0, { dy: 20 });
     expect(p.wireButton(1).getAttribute('aria-pressed')).toBe('true');
-    p.pointer('pointerdown', 2, { x: 240, dy: -20 });
-    p.pointer('pointerup', 2, { x: 240, dy: -20 });
+    p.pointer('pointerdown', 2, { x: 200, dy: -20 });
+    p.pointer('pointerup', 2, { x: 200, dy: -20 });
     expect(p.network()).toBe('1-3');
     expect(p.strokes()).toBe(1);
     p.pointer('pointerdown', 2);

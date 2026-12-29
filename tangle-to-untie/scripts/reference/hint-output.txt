@@ -1,0 +1,3 @@
+positions 150 no way found 0
+diagrams looked at: median 18646 95th percentile 42608 most 43213
+moves in the way found: median 19 most 24
