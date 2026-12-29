@@ -228,3 +228,108 @@ describe("Manager's cases at 3 and 1 crossings (steps 16 and 17), at 343 and 480
     expect(regionTaps).toBeGreaterThanOrEqual(lit.length);
   });
 });
+
+/**
+ * R1.F2-1 (review-m1-fix2.md): which strand and which segment a strand tap gives the picker. The oracle samples each
+ * strand's chain as drawn on its own (straight legs, each bend the quadratic from 0.4 of a unit before its corner to
+ * 0.4 after), labelling a bend's first half with the leg before the corner and its second half with the leg after.
+ */
+function legOracle(drawn: Drawn, b: Board): (p: Point) => { dart: number; segment: number; d: number; gap: number } {
+  const lay = drawn.layout!;
+  const pts: [Point, number, number][] = [];
+  const r = 0.4 * b.unit;
+  const to = (u: Point, v: Point, l: number): Point => {
+    const h = Math.hypot(v[0] - u[0], v[1] - u[1]);
+    return [u[0] + ((v[0] - u[0]) / h) * l, u[1] + ((v[1] - u[1]) / h) * l];
+  };
+  for (const [dart, chain] of lay.chains) {
+    const at = chain.map((v) => b.at[v]);
+    for (let i = 0; i + 1 < at.length; i++) {
+      // the straight part of leg i, between the bends at its ends (a crossing end is not rounded)
+      const a = i > 0 ? to(at[i], at[i + 1], r) : at[i];
+      const e = i + 2 < at.length ? to(at[i + 1], at[i], r) : at[i + 1];
+      const n = Math.max(1, Math.ceil(Math.hypot(e[0] - a[0], e[1] - a[1]) / 0.25));
+      for (let k = 0; k <= n; k++) pts.push([[a[0] + ((e[0] - a[0]) * k) / n, a[1] + ((e[1] - a[1]) * k) / n], dart, i]);
+    }
+    for (let i = 1; i + 1 < at.length; i++) {
+      const [s, p, e] = [to(at[i], at[i - 1], r), at[i], to(at[i], at[i + 1], r)];
+      for (let k = 0; k <= 400; k++) {
+        const t = k / 400;
+        const q: Point = [(1 - t) ** 2 * s[0] + 2 * t * (1 - t) * p[0] + t * t * e[0], (1 - t) ** 2 * s[1] + 2 * t * (1 - t) * p[1] + t * t * e[1]];
+        if (k !== 200) pts.push([q, dart, t < 0.5 ? i - 1 : i]);
+      }
+    }
+  }
+  const cell = 14;
+  const grid = new Map<string, [Point, number, number][]>();
+  for (const x of pts) {
+    const k = `${Math.floor(x[0][0] / cell)},${Math.floor(x[0][1] / cell)}`;
+    (grid.get(k) ?? grid.set(k, []).get(k)!).push(x);
+  }
+  return ([x, y]) => {
+    let best: [number, number, number] = [-1, -1, Infinity];
+    let other = Infinity; // the nearest sample of another strand or segment
+    const [cx, cy] = [Math.floor(x / cell), Math.floor(y / cell)];
+    const seen: [number, number, number][] = [];
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++)
+        for (const [q, dart, seg] of grid.get(`${cx + i},${cy + j}`) ?? []) seen.push([dart, seg, Math.hypot(q[0] - x, q[1] - y)]);
+    for (const s of seen) if (s[2] < best[2]) best = s;
+    for (const s of seen) if ((s[0] !== best[0] || s[1] !== best[1]) && s[2] < other) other = s[2];
+    return { dart: best[0], segment: best[1], d: best[2], gap: other - best[2] };
+  };
+}
+
+describe('R1.F2-1 the strand and the segment a strand tap gives the picker', () => {
+  describe.each([
+    [343, 4],
+    [480, 5],
+  ])('the %i px board, a tap every %i px within 12 px of the curve', (S, step) => {
+    it.each(positions.map((d, k) => [k, size(d.diagram), d] as const))('step %i (%i crossings): the nearest strand and leg', (_k, _n, drawn) => {
+      const b = onBoard(drawn, S);
+      const lit = litRegions(drawn, b, litMoves(drawn.diagram));
+      const tap = tapper(drawn, b, lit);
+      const oracle = legOracle(drawn, b);
+      const bad: string[] = [];
+      let checked = 0;
+      for (let x = 0.5; x < S; x += step) {
+        for (let y = 0.5; y < S; y += step) {
+          const o = oracle([x, y]);
+          // within 12 px, and clear of a tie with another strand or leg
+          if (o.d > 12 - MARGIN || o.gap < 1) continue;
+          const t = tap([x, y]);
+          if (t.kind !== 'strand') continue; // a lit tint's own taps are the tests above
+          checked++;
+          if (t.dart !== o.dart || t.segment !== o.segment) bad.push(`(${x},${y}) got ${t.dart}/${t.segment}, nearest ${o.dart}/${o.segment}`);
+        }
+      }
+      expect(bad.slice(0, 5)).toEqual([]);
+      expect(checked).toBeGreaterThan(400);
+    });
+  });
+
+  it.each([0, 16, 17].flatMap((k) => [343, 480].map((S) => [k, S] as const)))(
+    'step %i on the %i px board: at every bend, t = 0.25 gives the leg before the corner, t = 0.75 the leg after',
+    (k, S) => {
+      const drawn = positions[k];
+      const b = onBoard(drawn, S);
+      const tap = tapper(drawn, b, litRegions(drawn, b, litMoves(drawn.diagram)));
+      let bends = 0;
+      for (const [dart, chain] of drawn.layout!.chains) {
+        for (let i = 1; i + 1 < chain.length; i++) {
+          const [a, p, q] = [b.at[chain[i - 1]], b.at[chain[i]], b.at[chain[i + 1]]];
+          const to = (u: Point, v: Point, l: number): Point => {
+            const h = Math.hypot(v[0] - u[0], v[1] - u[1]);
+            return [u[0] + ((v[0] - u[0]) / h) * l, u[1] + ((v[1] - u[1]) / h) * l];
+          };
+          const [s, e] = [to(p, a, 0.4 * b.unit), to(p, q, 0.4 * b.unit)];
+          const at = (t: number): Point => [(1 - t) ** 2 * s[0] + 2 * t * (1 - t) * p[0] + t * t * e[0], (1 - t) ** 2 * s[1] + 2 * t * (1 - t) * p[1] + t * t * e[1]];
+          expect(tap(at(0.25))).toEqual({ kind: 'strand', dart, segment: i - 1 });
+          expect(tap(at(0.75))).toEqual({ kind: 'strand', dart, segment: i });
+          bends++;
+        }
+      }
+      expect(bends).toBeGreaterThan(3);
+    },
+  );
+});
