@@ -263,7 +263,7 @@ Answered since the last handoff: decisions 1 to 5 of the 28 Dec 06:47 card ("28d
   - trig_01Re2GVCt2HPaWWRoWSGhVhz: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
   - trig_01Jf1GrSq8h4zvjQmr8QwmJC: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
   - trig_01HRLpzhaijagtjah7p4MS1q: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md); **switched off** (28 Dec 15:55Z, by the previous session, against a second depth-8 session);
-  - one-shot trig_01Xm59NUvoQWh9ZBLZLXV13p: "Continue conductors after the 01:40Z reset", 2026-12-29T01:42Z (conductors, Keeper and Monitor daily; then restart Monitor weekly and Marketer); trig_019gTErzGwTYxskFNHUc2ofX fired 20:42Z on 28 Dec, done;
+  - one-shot trig_01RCUP7g4fbvMLK5jKyWyGF7: "Continue conductors after the 06:40Z reset", 2026-12-29T06:42Z (conductors, Monitor weekly; then fire Marketer); earlier check-ins fired, done;
   - one-shot trig_01UeyemRVRhUnYVegLXVzS67: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
   - one-shot trig_016AW5N4btAVfVByrtRUj71n: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
 - **Fired, nothing to move:** the top-tier rechecks one-shot trig_01AXM6ryQdLCZC3DUuEUa4Bk (2026-12-28T03:07Z; rechecks done); the check-ins trig_01JtTRbXKNcGE59w2P8wBrVn, trig_01WHvVP381xg5QDfVEf9cch5, trig_01Fuh9W64EzYBaoQ9uN8uzhM, trig_01GD1qet36LVKCupeafSfGwu, trig_01WTDL4yBVwCKxfCvrFfqHvt, trig_01KLTjLraa7KSN4Jur2wrnQ6, trig_017rQTc52tjqYUZSUfVeonYf and trig_01FFUUgUf2GYceTYE5obVSNm (10:42Z on 28 Dec; its registry row still reads "after it fires").
