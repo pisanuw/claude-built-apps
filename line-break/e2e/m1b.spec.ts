@@ -332,6 +332,7 @@ test('M1b-AC-3b: after an overshoot, a tap anywhere on the word that ends the be
  * - Another form: the marker of a middle line, between two set lines, dragged one word left.
  * Each drag starts at nine points of the marker's box (its corners 2 px in, its edges' middles and its centre) with
  * contact radius 1, 8, 12, 16 and 20, moves in 8 steps to the target word's centre, and must move the break there.
+ * By default a sample of that grid (`sweepGrid`, D-75); `LB_FULL_SWEEPS=1` runs all of it.
  */
 type Cdp = import('@playwright/test').CDPSession;
 const touchAt = (cdp: Cdp, type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number, r: number) =>
@@ -340,6 +341,22 @@ const breaksNow = (page: import('@playwright/test').Page) =>
   page.evaluate(() => (Object.values(JSON.parse(localStorage.getItem('line-break:progress') ?? '{"levels":{}}').levels)[0] as { breaks: number[] } | undefined)?.breaks ?? []);
 const SIZES = [{ width: 320, height: 568 }, { width: 375, height: 667 }, { width: 1280, height: 800 }];
 const RADII = [1, 8, 12, 16, 20];
+/** The nine start points on a marker's box, as fractions of its half-size: the centre, the corners, the edges' middles. */
+const NINE = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0], [0, -1], [0, 1]];
+
+/**
+ * The finger sweeps' grid (D-75). Every drag costs about 0.3 s (eight touch moves, a frame each), and the full grids
+ * (every radius from every point) took about 60 minutes of CI time, past the line-break job's 30-minute limit. So by
+ * default each case (and each direction) is dragged at every radius twice, from start points that rotate through all
+ * nine, starting at a different point for each case: every case and direction still starts at every point, every
+ * radius is tried, and each (radius, point) pair is reached across the cases. `LB_FULL_SWEEPS=1 npm run e2e` runs the
+ * full grid, for a fix to the marker or its drag (run it before such a change is reviewed).
+ */
+const FULL_SWEEPS = process.env.LB_FULL_SWEEPS === '1';
+function sweepGrid(radii: readonly number[], offset: number): [number, number[]][] {
+  if (FULL_SWEEPS) return radii.flatMap((r) => NINE.map((p): [number, number[]] => [r, p]));
+  return Array.from({ length: radii.length * 2 }, (_, t): [number, number[]] => [radii[t % radii.length], NINE[(offset + t) % NINE.length]]);
+}
 
 for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch drag from anywhere on the end marker, with a contact radius up to 20 px, moves the break`, async ({ browser }, info) => {
   test.skip(!isPhone(info.project.name), 'the sizes are set here; one project runs them');
@@ -364,7 +381,7 @@ for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch d
       const o = [...optimumOf(l.id)];
       cases.push([l.id, o, o[0], o[0] - 1, 'world 2, left']);
     }
-    for (const [id, breaks, from, to, label] of cases) {
+    for (const [ci, [id, breaks, from, to, label]] of cases.entries()) {
       await openWith(page, id, breaks);
       // The boxes, once: an Undo after each drag puts the break, and so the marker, back where it was.
       const box = await page.locator(`.play .editor .end[data-k="${from}"]`).boundingBox();
@@ -384,33 +401,31 @@ for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch d
           .map(([k, r]) => `marker ${k} spans ${r.left.toFixed(2)} to ${r.right.toFixed(2)}, the clip ${left.toFixed(2)} to ${right.toFixed(2)}`);
       })) failed.push(`${size.width} ${id} ${label}: ${c}`);
       const want = JSON.stringify(breaks.map((b) => (b === from ? to : b)));
-      for (const r of RADII) {
-        for (const [fx, fy] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0], [0, -1], [0, 1]]) {
-          tried++;
-          const x0 = box.x + box.width / 2 + fx * (box.width / 2 - 2);
-          const y0 = box.y + box.height / 2 + fy * (box.height / 2 - 2);
-          const tx = target.x + target.width / 2;
-          const ty = target.y + target.height / 2;
-          await touchAt(cdp, 'touchStart', x0, y0, r);
-          for (let s = 1; s <= 8; s++) await touchAt(cdp, 'touchMove', x0 + ((tx - x0) * s) / 8, y0 + ((ty - y0) * s) / 8, r);
-          await touchAt(cdp, 'touchEnd', 0, 0, r);
-          // The breaks now; when they are right, Undo (pressed in the page) and the breaks after it.
-          const [now, back] = await page.evaluate((w) => {
-            const read = () => JSON.stringify((Object.values(JSON.parse(localStorage.getItem('line-break:progress') ?? '{"levels":{}}').levels)[0] as { breaks: number[] } | undefined)?.breaks ?? []);
-            const n = read();
-            if (n !== w) return [n, ''];
-            ([...document.querySelectorAll('button')].find((b) => b.textContent === 'Undo') as HTMLButtonElement).click();
-            return [n, read()];
-          }, want);
-          if (now !== want) failed.push(`${size.width} ${id} ${label} r${r} at (${fx},${fy}): ${now}`);
-          if (back !== JSON.stringify(breaks)) await openWith(page, id, breaks);
-        }
+      for (const [r, [fx, fy]] of sweepGrid(RADII, ci * 4)) {
+        tried++;
+        const x0 = box.x + box.width / 2 + fx * (box.width / 2 - 2);
+        const y0 = box.y + box.height / 2 + fy * (box.height / 2 - 2);
+        const tx = target.x + target.width / 2;
+        const ty = target.y + target.height / 2;
+        await touchAt(cdp, 'touchStart', x0, y0, r);
+        for (let s = 1; s <= 8; s++) await touchAt(cdp, 'touchMove', x0 + ((tx - x0) * s) / 8, y0 + ((ty - y0) * s) / 8, r);
+        await touchAt(cdp, 'touchEnd', 0, 0, r);
+        // The breaks now; when they are right, Undo (pressed in the page) and the breaks after it.
+        const [now, back] = await page.evaluate((w) => {
+          const read = () => JSON.stringify((Object.values(JSON.parse(localStorage.getItem('line-break:progress') ?? '{"levels":{}}').levels)[0] as { breaks: number[] } | undefined)?.breaks ?? []);
+          const n = read();
+          if (n !== w) return [n, ''];
+          ([...document.querySelectorAll('button')].find((b) => b.textContent === 'Undo') as HTMLButtonElement).click();
+          return [n, read()];
+        }, want);
+        if (now !== want) failed.push(`${size.width} ${id} ${label} r${r} at (${fx},${fy}): ${now}`);
+        if (back !== JSON.stringify(breaks)) await openWith(page, id, breaks);
       }
     }
     await context.close();
   }
   expect(failed).toEqual([]);
-  expect(tried).toBe(1755); // 39 cases (31 of World 1, 8 of World 2), 5 radii, 9 points
+  expect(tried).toBe(FULL_SWEEPS ? 1755 : 390); // 39 cases (31 of World 1, 8 of World 2); 5 radii at 9 points, or each radius twice
 });
 
 /**
@@ -432,7 +447,8 @@ const DIRECTION_CASES: [string, number, string][] = [
   ...(['w2-02', 'w2-04', 'w2-07'] as const).map((id): [string, number, string] => [id, optimumOf(id)[0], 'world 2, fits']),
 ];
 const DIRECTION_RADII = [1, 4, 8, 12, 16, 20];
-const NINE = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0], [0, -1], [0, 1]];
+/** Drags a sweep makes for each case and direction: the full grid, or each radius twice (D-75). */
+const PER_DIRECTION = FULL_SWEEPS ? DIRECTION_RADII.length * NINE.length : DIRECTION_RADII.length * 2;
 
 /** Drags each case's marker in four directions from nine points at six radii; returns the failures and the count by direction. */
 async function directionalSweep(page: import('@playwright/test').Page, cdp: Cdp, size: { width: number }, cases: [string, number, string][]) {
@@ -456,7 +472,7 @@ async function directionalSweep(page: import('@playwright/test').Page, cdp: Cdp,
     window.scrollBy(0, e.top + e.height / 2 - innerHeight / 2);
     return [window.scrollX, window.scrollY];
   }, k);
-  for (const [id, k, label] of cases) {
+  for (const [ci, [id, k, label]] of cases.entries()) {
     await openWith(page, id, [k]);
     const at0 = await centre(k);
     const geo = await page.evaluate((k) => {
@@ -476,30 +492,28 @@ async function directionalSweep(page: import('@playwright/test').Page, cdp: Cdp,
     }, k);
     const { box } = geo;
     let at = at0;
-    for (const [dir, t] of Object.entries(geo.targets)) {
+    for (const [di, [dir, t]] of Object.entries(geo.targets).entries()) {
       if (!t) continue;
       const want = JSON.stringify([t.i + 1]);
-      for (const r of DIRECTION_RADII) {
-        for (const [fx, fy] of NINE) {
-          count[dir]++;
-          const x0 = box.x + box.width / 2 + fx * (box.width / 2 - 2);
-          const y0 = box.y + box.height / 2 + fy * (box.height / 2 - 2);
-          await touchAt(cdp, 'touchStart', x0, y0, r);
-          for (let s = 1; s <= 8; s++) await touchAt(cdp, 'touchMove', x0 + ((t.x - x0) * s) / 8, y0 + ((t.y - y0) * s) / 8, r);
-          await touchAt(cdp, 'touchEnd', 0, 0, r);
-          const [now, back, scrolled] = await page.evaluate(([w, sx, sy]) => {
-            const read = () => JSON.stringify((Object.values(JSON.parse(localStorage.getItem('line-break:progress') ?? '{"levels":{}}').levels)[0] as { breaks: number[] } | undefined)?.breaks ?? []);
-            const n = read();
-            const moved = window.scrollX !== sx || window.scrollY !== sy || document.querySelector('.play .page')!.scrollLeft !== 0;
-            if (n !== w || moved) return [n, '', moved];
-            ([...document.querySelectorAll('button')].find((b) => b.textContent === 'Undo') as HTMLButtonElement).click();
-            return [n, read(), moved];
-          }, [want, at[0], at[1]] as const);
-          if (now !== want || scrolled) failed.push(`${size.width} ${id} k${k} ${label} ${dir} to word ${t.i} r${r} at (${fx},${fy}): ${now}${scrolled ? ' scrolled' : ''}`);
-          if (back !== JSON.stringify([k]) || scrolled) {
-            await openWith(page, id, [k]);
-            at = await centre(k);
-          }
+      for (const [r, [fx, fy]] of sweepGrid(DIRECTION_RADII, ci * 4 + di * 2)) {
+        count[dir]++;
+        const x0 = box.x + box.width / 2 + fx * (box.width / 2 - 2);
+        const y0 = box.y + box.height / 2 + fy * (box.height / 2 - 2);
+        await touchAt(cdp, 'touchStart', x0, y0, r);
+        for (let s = 1; s <= 8; s++) await touchAt(cdp, 'touchMove', x0 + ((t.x - x0) * s) / 8, y0 + ((t.y - y0) * s) / 8, r);
+        await touchAt(cdp, 'touchEnd', 0, 0, r);
+        const [now, back, scrolled] = await page.evaluate(([w, sx, sy]) => {
+          const read = () => JSON.stringify((Object.values(JSON.parse(localStorage.getItem('line-break:progress') ?? '{"levels":{}}').levels)[0] as { breaks: number[] } | undefined)?.breaks ?? []);
+          const n = read();
+          const moved = window.scrollX !== sx || window.scrollY !== sy || document.querySelector('.play .page')!.scrollLeft !== 0;
+          if (n !== w || moved) return [n, '', moved];
+          ([...document.querySelectorAll('button')].find((b) => b.textContent === 'Undo') as HTMLButtonElement).click();
+          return [n, read(), moved];
+        }, [want, at[0], at[1]] as const);
+        if (now !== want || scrolled) failed.push(`${size.width} ${id} k${k} ${label} ${dir} to word ${t.i} r${r} at (${fx},${fy}): ${now}${scrolled ? ' scrolled' : ''}`);
+        if (back !== JSON.stringify([k]) || scrolled) {
+          await openWith(page, id, [k]);
+          at = await centre(k);
         }
       }
     }
@@ -518,10 +532,10 @@ for (const size of SIZES) test(`R1b.F3-1 at ${size.width} px: a finger's drag fr
   await context.close();
   expect(failed).toEqual([]);
   // every case is dragged left and right; up and down each from at least the cases that have a line there
-  expect(count.left).toBe(12 * 54);
-  expect(count.right).toBe(12 * 54);
-  expect(count.up).toBeGreaterThanOrEqual(6 * 54);
-  expect(count.down).toBeGreaterThanOrEqual(6 * 54);
+  expect(count.left).toBe(12 * PER_DIRECTION);
+  expect(count.right).toBe(12 * PER_DIRECTION);
+  expect(count.up).toBeGreaterThanOrEqual(6 * PER_DIRECTION);
+  expect(count.down).toBeGreaterThanOrEqual(6 * PER_DIRECTION);
 });
 
 /** R1b.F3-2: zoomed in, a sideways swipe that starts on the words pans the page, and a pinch on the words zooms it. */

@@ -43,3 +43,8 @@ typecheck`, `npm run coverage`, `npm run build` and `npm run e2e`. The scorer an
 `node scripts/compile-levels.mjs`; CI fails if a compiled file differs), the database schema in `supabase/migrations/0001_init.sql` (tested in
 PGlite), and the function `api` in `netlify/functions/api.ts` (its logic in `src/server/`: `/api/health` and
 `/api/answers`, tested against PGlite through a stand-in for the Data API).
+
+The finger-drag sweeps in `e2e/m1b.spec.ts` (CDP touches with a contact radius, from points across each end marker)
+run a fixed sample of their grid by default, so CI stays well inside its time limit: every case, direction, size and
+radius, with the start points rotating through all nine. `LB_FULL_SWEEPS=1 npm run e2e` runs the full grid (about 30
+minutes on two workers); run it before review for any change to the end marker, its size or its drag.
