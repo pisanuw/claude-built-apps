@@ -115,15 +115,17 @@ describe('the finish files (AC-40)', () => {
     expect(row.slice(row.lastIndexOf('",') + 2).split(' ')).toContain('claude-code');
   });
 
-  it.skipIf(!inRepo)('the root README has its row in "Games and toys", and PROJECTS.md ends with its write-up', () => {
+  it.skipIf(!inRepo)('the root README has its row in "Games and toys", and PROJECTS.md has its write-up once', () => {
     const readme = read('../README.md');
     const games = readme.slice(readme.indexOf('### Games and toys'), readme.indexOf('\n## ', readme.indexOf('### Games and toys')));
     expect(games).toContain('| [Sorting Network Golf](https://sorting-network-golf.hintwise.org/) ([code](./sorting-network-golf)) |');
     expect(readme.split('sorting-network-golf.hintwise.org').length - 1).toBe(1);
     const projects = read('../PROJECTS.md');
-    const last = projects.slice(projects.lastIndexOf('\n### '));
-    expect(last).toMatch(/^\n### \[`sorting-network-golf\/`\]\(\.\/sorting-network-golf\)\n/);
-    expect(last).toContain('The honest limitation:');
-    expect(last).toMatch(/Live: \[sorting-network-golf\.hintwise\.org\]\(https:\/\/sorting-network-golf\.hintwise\.org\)\.\nSee its \[README\]\(\.\/sorting-network-golf\/README\.md\)\.\n$/);
+    const own = projects.split(/(?=\n### )/).filter((s) => s.startsWith('\n### [`sorting-network-golf/`]'));
+    expect(own).toHaveLength(1);
+    const section = own[0];
+    expect(section).toMatch(/^\n### \[`sorting-network-golf\/`\]\(\.\/sorting-network-golf\)\n/);
+    expect(section).toContain('The honest limitation:');
+    expect(section).toMatch(/Live: \[sorting-network-golf\.hintwise\.org\]\(https:\/\/sorting-network-golf\.hintwise\.org\)\.\nSee its \[README\]\(\.\/sorting-network-golf\/README\.md\)\.\n$/);
   });
 });
