@@ -150,9 +150,35 @@ describe('a delete from another browser (R3.1-1)', () => {
     expect(parseProgress(JSON.stringify({ ...again, levels: { 'w1-01': { ...again.levels['w1-01'], latest: { key: 1 } } } })).progress.levels['w1-01'].latest).toBeUndefined();
     expect(mergeLocal(again, emptyProgress()).levels['w1-01'].latest?.answer).toEqual(S1.greedyAnswer);
   });
-  it('marks a written level and clears its latest (markSaved)', () => {
-    const withLatest = { ...saved, levels: { 'w1-01': { ...saved.levels['w1-01'], latest: { key: L1.key, answer: S1.greedyAnswer, total: S1.greedyTotal } } } };
-    expect(markSaved(withLatest, [row(S1.optimum.answer, L1.key, 5)])?.levels['w1-01'].latest).toBeUndefined();
+  it('marks a written level and clears its latest only when the latest is what was written (markSaved, R3.3-2 c)', () => {
+    const latestOf = (answer: readonly number[], total: number) => ({ ...saved, levels: { 'w1-01': { ...saved.levels['w1-01'], latest: { key: L1.key, answer: [...answer], total } } } });
+    expect(markSaved(latestOf(S1.optimum.answer, S1.optimum.total), [row(S1.optimum.answer, L1.key, 5)])?.levels['w1-01'].latest).toBeUndefined();
+    // Another tab marked the best before this tab's write came back, and a setting was made in between: it stays.
+    const between = latestOf(S1.greedyAnswer, S1.greedyTotal);
+    expect(markSaved(between, [row(S1.optimum.answer, L1.key, 5)])).toBeNull();
+    const unmarked = { ...between, levels: { 'w1-01': { ...between.levels['w1-01'], saved: undefined } } };
+    const marked = markSaved(unmarked, [row(S1.optimum.answer, L1.key, 5)]) as Progress;
+    expect(marked.levels['w1-01'].saved).toBe(savedKeyOf({ key: L1.key, answer: S1.optimum.answer }));
+    expect(marked.levels['w1-01'].latest?.answer).toEqual(S1.greedyAnswer);
+  });
+  it('compares the latest setting: with the row a marked best meets, and with a later setting (R3.3-2 a, b)', () => {
+    // A worse row from elsewhere after a delete, and a better setting here since: the setting is written.
+    const again = withSetting(saved, L1, S1.optimum.answer, S1.optimum.total, 2);
+    expect(again.levels['w1-01'].latest?.moves).toBe(2);
+    const r = reconcile(again, [row(S1.greedyAnswer, L1.key, 3)]);
+    expect(r.writes).toEqual([row(S1.optimum.answer, L1.key, 2)]);
+    expect(r.progress?.levels['w1-01'].best?.answer).toEqual(S1.optimum.answer);
+    expect(r.progress?.levels['w1-01'].saved).toBeUndefined();
+    expect(r.progress?.levels['w1-01'].latest).toBeUndefined();
+    // A worse latest gives way to the row.
+    const worse = withSetting(saved, L1, S1.greedyAnswer, S1.greedyTotal, 3);
+    expect(reconcile(worse, [row(S1.greedyAnswer, L1.key, 9)]).writes).toEqual([]);
+    // A later and worse setting keeps the better latest; a later and better one replaces it.
+    expect(withSetting(again, L1, S1.greedyAnswer, S1.greedyTotal, 3).levels['w1-01'].latest?.answer).toEqual(S1.optimum.answer);
+    expect(withSetting(worse, L1, S1.optimum.answer, S1.optimum.total, 2).levels['w1-01'].latest?.answer).toEqual(S1.optimum.answer);
+    // One on an older key gives way to the new setting.
+    const old = { ...worse, levels: { 'w1-01': { ...worse.levels['w1-01'], latest: { key: 'w1-01.0', answer: [1], total: 0 } } } };
+    expect(withSetting(old, L1, S1.greedyAnswer, S1.greedyTotal, 3).levels['w1-01'].latest?.key).toBe(L1.key);
   });
   it('keeps the mark through a stored copy and a change of the level’s breaks', () => {
     const read = parseProgress(JSON.stringify(withLevelState(saved, L1, { breaks: [2], moves: 1, history: [] }))).progress;

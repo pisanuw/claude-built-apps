@@ -324,6 +324,49 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
       expect(two.ctx.progress().levels['w1-01'].latest).toBeUndefined();
     });
   }
+  it('a better solve made after the delete wins over a worse row set elsewhere since (R3.3-2 a, P6)', async () => {
+    const server = new FakeServer();
+    const one = signedPage('#/', new FakeStorage(), server);
+    one.page.ctx.cloud.setPerson(A);
+    one.page.ctx.update((q) => setOptimal(q, L1));
+    await one.page.ctx.cloud.sync();
+    const two = device(server);
+    two.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    await one.page.ctx.cloud.deleteData();
+    one.page.ctx.update((q) => setGreedy(q, L1));
+    await one.page.ctx.cloud.sync();
+    expect(server.rowsOf(A.id).map((r) => r.answer)).toEqual([S1.greedyAnswer]);
+    // Device 2, not reloaded, sets the optimum again: it beats the account's greedy row.
+    two.ctx.update((q) => setOptimal(q, L1));
+    two.ctx.afterSolve('w1-01');
+    await flush();
+    await flush();
+    expect(server.rowsOf(A.id).map((r) => r.answer)).toEqual([S1.optimum.answer]);
+    expect(two.ctx.progress().levels['w1-01'].best?.answer).toEqual(S1.optimum.answer);
+  });
+  it('of two solves made offline after the delete, the better one reaches the account (R3.3-2 b, P5)', async () => {
+    const server = new FakeServer();
+    const one = signedPage('#/', new FakeStorage(), server);
+    one.page.ctx.cloud.setPerson(A);
+    one.page.ctx.update((q) => setOptimal(q, L1));
+    await one.page.ctx.cloud.sync();
+    const two = device(server);
+    two.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    await one.page.ctx.cloud.deleteData();
+    server.fail.add('load');
+    two.ctx.update((q) => setOptimal(q, L1));
+    await two.ctx.cloud.sync();
+    two.ctx.update((q) => setGreedy(q, L1));
+    await two.ctx.cloud.sync();
+    expect(two.ctx.cloud.status()).toBe('failed');
+    server.fail.delete('load');
+    await two.ctx.cloud.sync();
+    expect(server.rowsOf(A.id).map((r) => r.answer)).toEqual([S1.optimum.answer]);
+  });
   it('a re-solve with no delete writes nothing and clears the latest setting (R3.2-1)', async () => {
     const server = new FakeServer();
     const one = signedPage('#/', new FakeStorage(), server);

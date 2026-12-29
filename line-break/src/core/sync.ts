@@ -73,6 +73,8 @@ export function rowOf(levelId: string, best: Best): ProgressRow {
  *     written back;
  *   - another row: the account changed since (another device's better best, or a delete and a new solve there), so
  *     the row is taken;
+ *   - with a setting made here since that did not beat it (`latest`): when there is no row, or the setting beats the
+ *     row, the setting becomes the best and is written (R3.2-1, R3.3-2);
  * - a best not known to be there (a solve whose save failed, AC-52, or one made signed out): the better of it and the
  *   row is kept, AC-14's way; it is written when it beats the row or there is none;
  * - no best on the device: the row is taken.
@@ -105,7 +107,12 @@ export function reconcile(progress: Progress, rows: readonly ProgressRow[]): { p
       continue;
     }
     if (p.saved === savedKeyOf(best)) {
-      if (row) take(row);
+      if (row && p.latest && betterBest(level, bestOfRow(level, row), p.latest) === p.latest) {
+        // The account changed since (a delete and a worse solve elsewhere, or D-63's window), and the setting made here
+        // since is better than its row: that setting is what the account gets (R3.3-2 a, D-96).
+        put(id, { ...without(without(p, 'latest'), 'saved'), best: p.latest });
+        writes.push(rowOf(id, p.latest));
+      } else if (row) take(row);
       else if (p.latest) {
         // Deleted elsewhere, and solved again here since (R3.2-1): the new solve is what the account gets, also when
         // it is no better than the deleted best.
@@ -132,9 +139,12 @@ export function markSaved(progress: Progress, written: readonly ProgressRow[]): 
   for (const r of written) {
     const p = progress.levels[r.level_id];
     const mark = savedKeyOf({ key: r.level_key, answer: r.answer });
-    if (!p?.best || savedKeyOf(p.best) !== mark || (p.saved === mark && !p.latest)) continue;
+    if (!p?.best || savedKeyOf(p.best) !== mark) continue;
+    // A setting made after this write went out is not what was written: it stays (R3.3-2 c, D-96).
+    const keepLatest = !!p.latest && savedKeyOf(p.latest) !== mark;
+    if (p.saved === mark && (!p.latest || keepLatest)) continue;
     levels ??= { ...progress.levels };
-    levels[r.level_id] = { ...without(p, 'latest'), saved: mark };
+    levels[r.level_id] = { ...(keepLatest ? p : without(p, 'latest')), saved: mark };
   }
   return levels ? { ...progress, levels } : null;
 }

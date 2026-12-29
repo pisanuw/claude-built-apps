@@ -164,9 +164,13 @@ export function withSetting(progress: Progress, level: Level, answer: readonly n
   const base: LevelProgress = old ?? { key: level.key, breaks: [...answer], moves: 0, history: [] };
   // A setting that does not replace a best the account holds is kept beside it, as the latest (R3.2-1).
   const marked = keep && old?.best && old.saved === savedKeyOf(old.best);
+  // Of two such settings the better one is kept, so a later and worse one does not replace it (R3.3-2 b, D-96); a tie,
+  // keeps the earlier one, and one set on an older key gives way to the new setting.
+  const prior = old?.latest;
+  const latest = prior && prior.key === level.key && prior.total <= total ? prior : setting;
   const { latest: _old, ...rest } = base;
   void _old;
-  return { ...progress, levels: { ...progress.levels, [level.id]: marked ? { ...rest, best, latest: setting } : { ...rest, best } } };
+  return { ...progress, levels: { ...progress.levels, [level.id]: marked ? { ...rest, best, latest } : { ...rest, best } } };
 }
 
 /** Marks an event as tracked; returns null when it was already. */
