@@ -1,7 +1,7 @@
 /** The merges of signed-in progress (src/core/sync.ts): AC-49's better score per level, with AC-14's old keys. */
 import { describe, expect, it } from 'vitest';
-import { betterBest, bestOfRow, mergeLocal, rowOf, rowsOf, rowsToWrite, withAccountRows, MAX_ROW_MOVES, type ProgressRow } from '../src/core/sync';
-import { emptyProgress, withFirst, withLevelState, withSetting, type Best, type Progress } from '../src/core/progress';
+import { betterBest, bestOfRow, markSaved, mergeLocal, reconcile, rowOf, rowsOf, MAX_ROW_MOVES, type ProgressRow } from '../src/core/sync';
+import { emptyProgress, parseProgress, savedKeyOf, withFirst, withLevelState, withSetting, type Best, type Progress } from '../src/core/progress';
 import { levelById, solutionOf } from '../src/levels';
 
 const L1 = levelById('w1-01')!;
@@ -57,7 +57,11 @@ describe('rows', () => {
   });
 });
 
-describe('withAccountRows and rowsToWrite (AC-49)', () => {
+/** The account's merge as a sync does it: reconcile, then mark what was written. */
+const withAccountRows = (p: Progress, rows: ProgressRow[]) => reconcile(p, rows).progress;
+const rowsToWrite = (p: Progress, rows: ProgressRow[]) => reconcile(p, rows).writes;
+
+describe('reconcile (AC-49)', () => {
   const greedyHere = withSetting(emptyProgress(), L1, S1.greedyAnswer, S1.greedyTotal, 4);
   it('takes a better row in, keeps a better best on the device, and adds a level the device lacks', () => {
     const p = withAccountRows(greedyHere, [row(S1.optimum.answer), row(solutionOf(L2).greedyAnswer, L2.key)]) as Progress;
@@ -70,8 +74,11 @@ describe('withAccountRows and rowsToWrite (AC-49)', () => {
     expect(rowsToWrite(better, [row(S1.greedyAnswer)])).toEqual([row(S1.optimum.answer, L1.key, 6)]);
     expect(rowsToWrite(better, [])).toEqual([row(S1.optimum.answer, L1.key, 6)]);
   });
-  it('changes nothing for an equal row, or rows of unknown levels; writes in level order', () => {
-    expect(withAccountRows(greedyHere, [row([...S1.greedyAnswer])])).toBeNull();
+  it('marks an equal row as saved once, ignores rows of unknown levels, and writes in level order', () => {
+    const marked = withAccountRows(greedyHere, [row([...S1.greedyAnswer])]) as Progress;
+    expect(marked.levels['w1-01'].saved).toBe(savedKeyOf({ key: L1.key, answer: S1.greedyAnswer }));
+    expect(marked.levels['w1-01'].best).toBe(greedyHere.levels['w1-01'].best);
+    expect(withAccountRows(marked, [row([...S1.greedyAnswer])])).toBeNull();
     expect(withAccountRows(greedyHere, [{ level_id: 'w3-01', level_key: 'w3-01.00000000', answer: [1], moves: 1 }])).toBeNull();
     const two = withSetting(withSetting(emptyProgress(), L2, solutionOf(L2).greedyAnswer, solutionOf(L2).greedyTotal), L1, S1.greedyAnswer, S1.greedyTotal);
     expect(rowsToWrite(two, []).map((r) => r.level_id)).toEqual(['w1-01', 'w1-02']);
@@ -84,6 +91,42 @@ describe('withAccountRows and rowsToWrite (AC-49)', () => {
     const p = withAccountRows(greedyHere, [row(S1.optimum.answer, OLD_KEY)]) as Progress;
     expect(p.levels['w1-01'].best?.key).toBe(OLD_KEY);
     expect(p.levels['w1-01'].best?.total).toBe(S1.optimum.total);
+  });
+});
+
+describe('a delete from another browser (R3.1-1)', () => {
+  const opt = withSetting(emptyProgress(), L1, S1.optimum.answer, S1.optimum.total, 5);
+  const saved = markSaved(opt, [row(S1.optimum.answer, L1.key, 5)]) as Progress;
+  it('marks a written level only while its best is still the one written', () => {
+    expect(saved.levels['w1-01'].saved).toBe(savedKeyOf({ key: L1.key, answer: S1.optimum.answer }));
+    expect(markSaved(saved, [row(S1.optimum.answer, L1.key, 5)])).toBeNull();
+    expect(markSaved(opt, [row(S1.greedyAnswer)])).toBeNull();
+    expect(markSaved(opt, [row(solutionOf(L2).optimum.answer, L2.key)])).toBeNull();
+  });
+  it('drops a best the account held and no longer has, keeping the level’s breaks, and writes nothing back', () => {
+    const working = withLevelState(saved, L1, { breaks: [3], moves: 9, history: [[]] });
+    const r = reconcile(working, []);
+    expect(r.writes).toEqual([]);
+    expect(r.progress?.levels['w1-01'].best).toBeUndefined();
+    expect(r.progress?.levels['w1-01'].saved).toBeUndefined();
+    expect(r.progress?.levels['w1-01'].breaks).toEqual([3]);
+  });
+  it('still writes a best that was never saved (a failed save, AC-52), and one solved after the delete', () => {
+    expect(reconcile(opt, []).writes).toEqual([row(S1.optimum.answer, L1.key, 5)]);
+    // Solved again after the delete, with another answer: no longer the marked one.
+    const again = withSetting({ ...saved, levels: { 'w1-01': { ...saved.levels['w1-01'], best: undefined } } }, L1, S1.greedyAnswer, S1.greedyTotal, 3);
+    expect(reconcile(again, []).writes).toEqual([row(S1.greedyAnswer, L1.key, 3)]);
+  });
+  it('takes a new row over a marked best, even a worse one: the account changed since (deleted and solved again there)', () => {
+    const r = reconcile(saved, [row(S1.greedyAnswer, L1.key, 3)]);
+    expect(r.writes).toEqual([]);
+    expect(r.progress?.levels['w1-01'].best?.answer).toEqual(S1.greedyAnswer);
+    expect(r.progress?.levels['w1-01'].saved).toBe(savedKeyOf({ key: L1.key, answer: S1.greedyAnswer }));
+  });
+  it('keeps the mark through a stored copy and a change of the level’s breaks', () => {
+    const read = parseProgress(JSON.stringify(withLevelState(saved, L1, { breaks: [2], moves: 1, history: [] }))).progress;
+    expect(read.levels['w1-01'].saved).toBe(saved.levels['w1-01'].saved);
+    expect(parseProgress(JSON.stringify({ ...saved, levels: { 'w1-01': { ...saved.levels['w1-01'], saved: 4 } } })).progress.levels['w1-01'].saved).toBeUndefined();
   });
 });
 

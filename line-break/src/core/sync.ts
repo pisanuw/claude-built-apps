@@ -8,7 +8,7 @@
  * the one already there, so a merge that changes nothing writes nothing.
  */
 import { score } from './model';
-import { firstOf, type Best, type LevelProgress, type Progress } from './progress';
+import { firstOf, savedKeyOf, type Best, type LevelProgress, type Progress } from './progress';
 import { levelById, type Level } from '../levels';
 
 /** One row of `app_line_break.progress`, as the page reads and writes it (user_id and updated_at are the API's). */
@@ -66,44 +66,74 @@ export function rowOf(levelId: string, best: Best): ProgressRow {
   return { level_id: levelId, level_key: best.key, answer: [...best.answer], moves };
 }
 
-const sameAnswer = (a: Best | undefined, b: Best | undefined) =>
-  a === b || (!!a && !!b && a.key === b.key && a.answer.length === b.answer.length && a.answer.every((x, i) => x === b.answer[i]));
-
 /**
- * The device's progress with the account's rows taken in: each level keeps the better best (AC-49). Returns null when
- * nothing changes. Rows of levels the app no longer has are left in the account and out of the device's copy.
+ * The device's copy against the account's rows (AC-49, R3.1-1, D-81), level by level:
+ * - a best the account is known to hold (its `saved` mark equals it):
+ *   - no row now: it was deleted from another browser ("Delete my data"), so the best and its mark go, and nothing is
+ *     written back;
+ *   - another row: the account changed since (another device's better best, or a delete and a new solve there), so
+ *     the row is taken;
+ * - a best not known to be there (a solve whose save failed, AC-52, or one made signed out): the better of it and the
+ *   row is kept, AC-14's way; it is written when it beats the row or there is none;
+ * - no best on the device: the row is taken.
+ * A row taken marks its level saved. Returns the new copy (null when nothing changes) and the rows to write; once a
+ * write has succeeded, `markSaved` marks those levels.
  */
-export function withAccountRows(progress: Progress, rows: readonly ProgressRow[]): Progress | null {
-  let levels: Record<string, LevelProgress> | null = null;
-  for (const row of rows) {
-    const level = levelById(row.level_id);
-    if (!level) continue;
-    const old = progress.levels[row.level_id];
-    const best = betterBest(level, old?.best, bestOfRow(level, row));
-    if (!best || sameAnswer(best, old?.best)) continue;
-    const base: LevelProgress = old ?? { key: level.key, breaks: [], moves: 0, history: [] };
-    levels ??= { ...progress.levels };
-    levels[row.level_id] = { ...base, best };
-  }
-  return levels ? { ...progress, levels } : null;
-}
-
-/** The rows the account needs: each level whose best on the device is better than the account's, or that it lacks. */
-export function rowsToWrite(progress: Progress, rows: readonly ProgressRow[]): ProgressRow[] {
+export function reconcile(progress: Progress, rows: readonly ProgressRow[]): { progress: Progress | null; writes: ProgressRow[] } {
   const byId = new Map(rows.map((r) => [r.level_id, r]));
-  const out: ProgressRow[] = [];
-  for (const [id, p] of Object.entries(progress.levels)) {
+  const ids = [...new Set([...Object.keys(progress.levels), ...byId.keys()])].sort();
+  let levels: Record<string, LevelProgress> | null = null;
+  const writes: ProgressRow[] = [];
+  const put = (id: string, entry: LevelProgress) => {
+    levels ??= { ...progress.levels };
+    levels[id] = entry;
+  };
+  for (const id of ids) {
     const level = levelById(id);
-    if (!level || !p.best) continue;
+    if (!level) continue;
+    const p = progress.levels[id];
     const row = byId.get(id);
+    const best = p?.best;
+    const take = (r: ProgressRow) => {
+      const theirs = bestOfRow(level, r);
+      const base: LevelProgress = p ?? { key: level.key, breaks: [], moves: 0, history: [] };
+      if (best && savedKeyOf(best) === savedKeyOf(theirs) && p?.saved === savedKeyOf(theirs)) return;
+      put(id, { ...base, best: best && savedKeyOf(best) === savedKeyOf(theirs) ? best : theirs, saved: savedKeyOf(theirs) });
+    };
+    if (!best) {
+      if (row) take(row);
+      continue;
+    }
+    if (p.saved === savedKeyOf(best)) {
+      if (row) take(row);
+      else {
+        const { best: _gone, saved: _mark, ...rest } = p;
+        put(id, rest);
+      }
+      continue;
+    }
     if (!row) {
-      out.push(rowOf(id, p.best));
+      writes.push(rowOf(id, best));
       continue;
     }
     const theirs = bestOfRow(level, row);
-    if (betterBest(level, theirs, p.best) !== theirs) out.push(rowOf(id, p.best));
+    if (betterBest(level, theirs, best) === theirs) take(row);
+    else writes.push(rowOf(id, best));
   }
-  return out.sort((a, b) => (a.level_id < b.level_id ? -1 : a.level_id > b.level_id ? 1 : 0));
+  return { progress: levels ? { ...progress, levels } : null, writes };
+}
+
+/** Marks the levels whose rows were written, where the device's best is still the one written. Null: no change. */
+export function markSaved(progress: Progress, written: readonly ProgressRow[]): Progress | null {
+  let levels: Record<string, LevelProgress> | null = null;
+  for (const r of written) {
+    const p = progress.levels[r.level_id];
+    const mark = savedKeyOf({ key: r.level_key, answer: r.answer });
+    if (!p?.best || savedKeyOf(p.best) !== mark || p.saved === mark) continue;
+    levels ??= { ...progress.levels };
+    levels[r.level_id] = { ...p, saved: mark };
+  }
+  return levels ? { ...progress, levels } : null;
 }
 
 const hasWork = (p: LevelProgress | undefined) => !!p && (p.breaks.length > 0 || p.history.length > 0 || p.moves > 0);
@@ -130,6 +160,8 @@ export function mergeLocal(person: Progress, signedOut: Progress): Progress {
       history: work.history.map((h) => [...h]),
       ...(best ? { best } : {}),
       ...(first ? { first } : {}),
+      // The account's mark stays with the person's own best; a signed-out best that won is not in the account yet.
+      ...(theirs?.saved ? { saved: theirs.saved } : {}),
     };
   }
   const tracked = [...person.tracked, ...signedOut.tracked.filter((t) => !person.tracked.includes(t))];

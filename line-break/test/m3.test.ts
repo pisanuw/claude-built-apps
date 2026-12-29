@@ -14,11 +14,11 @@ import { hrefOf, parseRoute } from '../src/core/router';
 import { levelById, solutionOf } from '../src/levels';
 import { PENDING_KEY } from '../src/lib/cloud';
 import { localDevice, DEVICE_KEY } from '../src/lib/device';
-import { personKey, STORAGE_KEY } from '../src/lib/store';
+import { localStore, personKey, STORAGE_KEY } from '../src/lib/store';
 import { RETURN_KEY, openReturnRoute, rememberRoute } from '../src/lib/return-route';
 import { EMAIL_CODE_TEXT, GOOGLE_BUTTON_TEXT, type AuthClient } from '../src/lib/auth';
 import { PREVIEW_SIGN_IN, previewAuthClient, previewSendLink } from '../src/lib/preview';
-import { NOT_SAVED } from '../src/ui/app';
+import { makeCtx, NOT_SAVED } from '../src/ui/app';
 import { ME_TEXT, deletedText, io, EXPORT_FILE } from '../src/ui/me';
 import { NOBODY, ADMIN_FAILED, utcText } from '../src/ui/admin';
 import { STORED } from '../src/ui/about';
@@ -254,6 +254,91 @@ describe('AC-50: a change of person on one device', () => {
     expect(markOf('w1-01')).toBe('Not set yet');
     window.dispatchEvent(new StorageEvent('storage', { key: personKey(A.id) }));
     expect(markOf('w1-01')).toMatch(/Optimal/);
+  });
+});
+
+describe('R3.1-1: "Delete my data" stays deleted', () => {
+  /** A second device of the same person: its own storage, the same account, not drawn. */
+  function device(server: FakeServer, storage = new FakeStorage()) {
+    const store = () => storage as unknown as Storage;
+    const ctx: ReturnType<typeof makeCtx> = makeCtx(localStore(store), { storage: store, device: localDevice(store, () => 'e'.repeat(32)), account: server.as(() => ctx.cloud.person()?.id ?? null) });
+    return { ctx, storage };
+  }
+  it('another signed-in browser does not write the deleted rows back, and later solves on either device still reach the account', async () => {
+    const server = new FakeServer();
+    const one = signedPage('#/', new FakeStorage(), server);
+    one.page.ctx.cloud.setPerson(A);
+    one.page.ctx.update((q) => setOptimal(setOptimal(q, L1), L2));
+    await one.page.ctx.cloud.sync();
+    expect(server.rowsOf(A.id)).toHaveLength(2);
+    const two = device(server);
+    two.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    expect(Object.keys(two.ctx.progress().levels).sort()).toEqual(['w1-01', 'w1-02']);
+    expect(await one.page.ctx.cloud.deleteData()).toEqual({ progress: 2, rules: 0, classes: 0 });
+    expect(server.rowsOf(A.id)).toEqual([]);
+    // Device 2 loads again (a new page on the same storage): nothing is written back, and its copy drops the bests.
+    const again = device(server, two.storage);
+    again.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    expect(server.rowsOf(A.id)).toEqual([]);
+    expect(Object.values(again.ctx.progress().levels).filter((l) => l.best)).toEqual([]);
+    // A level solved on device 2 after the delete is written.
+    again.ctx.update((q) => setGreedy(q, L2));
+    await again.ctx.cloud.sync();
+    expect(server.rowsOf(A.id).map((r) => r.level_id)).toEqual(['w1-02']);
+    // Device 1 solves w1-01 again, worse than device 2 once had: device 2 takes the new row.
+    one.page.ctx.update((q) => setGreedy(q, L1));
+    await one.page.ctx.cloud.sync();
+    const third = device(server, two.storage);
+    third.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    expect(third.ctx.progress().levels['w1-01'].best?.answer).toEqual(S1.greedyAnswer);
+    expect(server.rowsOf(A.id).find((r) => r.level_id === 'w1-01')?.answer).toEqual(S1.greedyAnswer);
+  });
+  it('a sync still reading when the delete goes out writes nothing after it', async () => {
+    const { page: p, server, storage } = signedPage('#/');
+    p.ctx.cloud.setPerson(null);
+    p.ctx.update((q) => setOptimal(q));
+    server.hold.add('load');
+    p.ctx.cloud.setPerson(A);
+    await flush();
+    expect(server.waiting).toBe(1);
+    server.hold.add('delete');
+    const deleting = p.ctx.cloud.deleteData();
+    await flush();
+    // A sync asked for while the delete is out does not start.
+    const before = server.calls.length;
+    await p.ctx.cloud.sync();
+    expect(server.calls.length).toBe(before);
+    server.hold.clear();
+    server.release();
+    await deleting;
+    await flush();
+    await flush();
+    expect(server.saves).toEqual([]);
+    expect(server.rowsOf(A.id)).toEqual([]);
+    expect(stored(storage, personKey(A.id))?.levels).toEqual({});
+  });
+  it('a delete that fails deletes nothing and lets the dropped sync run again', async () => {
+    const { page: p, server } = signedPage('#/');
+    p.ctx.cloud.setPerson(null);
+    p.ctx.update((q) => setOptimal(q));
+    server.hold.add('load');
+    p.ctx.cloud.setPerson(A);
+    await flush();
+    server.fail.add('delete');
+    server.hold.delete('load');
+    await expect(p.ctx.cloud.deleteData()).rejects.toThrow();
+    server.release();
+    await flush();
+    await flush();
+    await flush();
+    expect(server.rowsOf(A.id).map((r) => r.level_id)).toEqual(['w1-01']);
+    expect(p.ctx.cloud.status()).toBe('idle');
   });
 });
 

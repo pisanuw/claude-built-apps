@@ -17,7 +17,7 @@
  * takes them. A waiting note of anyone but the person signed in when it is read is dropped, never merged.
  */
 import { emptyProgress, type Progress } from '../core/progress';
-import { mergeLocal, rowsToWrite, withAccountRows } from '../core/sync';
+import { markSaved, mergeLocal, reconcile } from '../core/sync';
 import type { AccountApi, DeleteCounts } from './account-api';
 import type { Device } from './device';
 import type { Store } from './store';
@@ -84,6 +84,7 @@ export class Cloud {
   private known = false;
   private state: SyncStatus = 'idle';
   private gen = 0;
+  private deleting = false;
   private personStore: Store | null = null;
   private readonly stores = new Map<string, Store>();
   private readonly listeners = new Set<(e: CloudEvent) => void>();
@@ -185,7 +186,8 @@ export class Cloud {
   async sync(): Promise<void> {
     const person = this.current;
     const account = this.deps.account;
-    if (!person || !account) return;
+    // No sync starts while "Delete my data" is out: its rows must not be written back (R3.1-1).
+    if (!person || !account || this.deleting) return;
     const gen = ++this.gen;
     const live = () => gen === this.gen && this.current?.id === person.id;
     const store = this.storeOf(person.id);
@@ -195,17 +197,20 @@ export class Cloud {
     try {
       const rows = await account.loadProgress(person.id);
       if (!live()) return;
+      let writes: ReturnType<typeof reconcile>['writes'] = [];
       let changed = false;
-      const mine = store.update((p) => {
-        const next = withAccountRows(p, rows);
-        changed = next !== null;
-        return next;
+      store.update((p) => {
+        const r = reconcile(p, rows);
+        writes = r.writes;
+        changed = r.progress !== null;
+        return r.progress;
       });
       if (changed) this.emit('progress');
-      const writes = rowsToWrite(mine, rows);
       toWrite = writes.map((r) => r.level_id);
       if (writes.length > 0) await account.saveProgress(person.id, writes);
       if (!live()) return;
+      const written = writes;
+      store.update((p) => markSaved(p, written));
       this.deps.pending.write(null);
       this.setStatus('idle');
     } catch {
@@ -232,7 +237,19 @@ export class Cloud {
     const person = this.current;
     const account = this.deps.account;
     if (!person || !account) throw new Error('not signed in');
-    const counts = await account.deleteData();
+    // Before the await: a sync still reading must not write its rows after the delete (R3.1-1 b).
+    this.gen += 1;
+    this.deleting = true;
+    let counts: DeleteCounts;
+    try {
+      counts = await account.deleteData();
+    } catch (e) {
+      // Nothing was deleted: the sync that was dropped runs again.
+      this.deleting = false;
+      void this.sync();
+      throw e;
+    }
+    this.deleting = false;
     this.gen += 1;
     this.deps.pending.write(null);
     if (this.current?.id === person.id) this.storeOf(person.id).save(emptyProgress());

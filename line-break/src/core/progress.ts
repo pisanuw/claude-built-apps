@@ -36,6 +36,11 @@ export interface LevelProgress {
   readonly history: readonly (readonly number[])[];
   readonly best?: Best;
   readonly first?: FirstAnswer;
+  /**
+   * Signed in only (R3.1-1, D-81): the best known to be in the person's account (`savedKeyOf`), set when a row for it is
+   * read or written. A best that equals it and has no row any more was deleted from another browser.
+   */
+  readonly saved?: string;
 }
 
 export interface Progress {
@@ -46,6 +51,9 @@ export interface Progress {
 }
 
 export const emptyProgress = (): Progress => ({ v: 1, levels: {}, tracked: [] });
+
+/** A best as the mark `LevelProgress.saved` holds: its key and its answer. */
+export const savedKeyOf = (b: Pick<Best, 'key' | 'answer'>): string => `${b.key}:${b.answer.join(',')}`;
 
 const isIntArray = (x: unknown): x is number[] => Array.isArray(x) && x.every((n) => Number.isInteger(n));
 
@@ -69,7 +77,8 @@ export function parseProgress(text: string | null): { progress: Progress; unread
         f && typeof f.key === 'string' && isIntArray(f.answer) && Number.isInteger(f.moves) && ['pending', 'recorded', 'refused'].includes(f.state)
           ? { key: f.key, answer: f.answer, moves: f.moves, state: f.state, ...(typeof f.code === 'string' ? { code: f.code } : {}) }
           : undefined;
-      levels[id] = { key: p.key, breaks: p.breaks, moves: p.moves, history, ...(best ? { best } : {}), ...(first ? { first } : {}) };
+      const saved = typeof p.saved === 'string' ? { saved: p.saved } : {};
+      levels[id] = { key: p.key, breaks: p.breaks, moves: p.moves, history, ...(best ? { best } : {}), ...(first ? { first } : {}), ...saved };
     }
     return { progress: { v: 1, levels, tracked: raw.tracked.filter((t): t is string => typeof t === 'string') }, unreadable: false };
   } catch {
@@ -126,6 +135,7 @@ export function withLevelState(progress: Progress, level: Level, state: { breaks
     history: state.history.slice(-HISTORY_LIMIT).map((h) => [...h]),
     ...(old?.best ? { best: old.best } : {}),
     ...(old?.first ? { first: old.first } : {}),
+    ...(old?.saved ? { saved: old.saved } : {}),
   };
   return { ...progress, levels: { ...progress.levels, [level.id]: entry } };
 }
