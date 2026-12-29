@@ -176,6 +176,9 @@ describe('a delete from another browser (R3.1-1)', () => {
     // A later and worse setting keeps the better latest; a later and better one replaces it.
     expect(withSetting(again, L1, S1.greedyAnswer, S1.greedyTotal, 3).levels['w1-01'].latest?.answer).toEqual(S1.optimum.answer);
     expect(withSetting(worse, L1, S1.optimum.answer, S1.optimum.total, 2).levels['w1-01'].latest?.answer).toEqual(S1.optimum.answer);
+    // A tie keeps the earlier setting (R3.F1-2): same total, the earlier answer and moves stay.
+    const tie = withSetting(worse, L1, [...S1.greedyAnswer], S1.greedyTotal, 9).levels['w1-01'].latest;
+    expect(tie?.moves).toBe(3);
     // One on an older key gives way to the new setting.
     const old = { ...worse, levels: { 'w1-01': { ...worse.levels['w1-01'], latest: { key: 'w1-01.0', answer: [1], total: 0 } } } };
     expect(withSetting(old, L1, S1.greedyAnswer, S1.greedyTotal, 3).levels['w1-01'].latest?.key).toBe(L1.key);
