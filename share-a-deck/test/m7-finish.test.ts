@@ -21,13 +21,13 @@ describe('AC-88 the finish files', () => {
     expect(readme.split('\n')[0]).toBe(`# ${rows} apps built by Claude`);
   });
 
-  it.runIf(MONOREPO)('PROJECTS.md ends with the share-a-deck write-up, which links the live address', () => {
+  it.runIf(MONOREPO)('PROJECTS.md has the share-a-deck write-up once, which links the live address', () => {
     const projects = read('../PROJECTS.md');
     const sections = projects.split(/^### /m);
-    const last = sections[sections.length - 1];
-    expect(last.startsWith('[`share-a-deck/`](./share-a-deck)')).toBe(true);
-    expect(last).toContain(`Live: [share-a-deck.hintwise.org](${LIVE}).`);
-    expect(last).toMatch(/honest limitation/i);
+    const own = sections.filter((s) => s.startsWith('[`share-a-deck/`](./share-a-deck)'));
+    expect(own).toHaveLength(1);
+    expect(own[0]).toContain(`Live: [share-a-deck.hintwise.org](${LIVE}).`);
+    expect(own[0]).toMatch(/honest limitation/i);
   });
 
   it.runIf(MONOREPO)('.github/mirrors.txt lists the app, and the Pisan Labs list has its row', () => {
