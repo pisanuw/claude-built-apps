@@ -5,59 +5,12 @@
  * after the end is taken. The real worker's code runs in Node through the same messages.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { RuleRun, type Clock, type RunEvents, type WorkerLike } from '../src/rules/runner';
-import type { RunRequest, WorkerMessage } from '../src/rules/protocol';
+import { RuleRun, type RunEvents } from '../src/rules/runner';
+import type { WorkerMessage } from '../src/rules/protocol';
+import { FakeClock, FakeWorker } from './helpers/rules';
 import { BACKSTOP_MS, STEP_LIMIT } from '../src/rules/limits';
 import { RULE_PARAGRAPHS } from '../src/levels/world4';
 import { STARTER_RULE } from '../src/rules/starter';
-
-class FakeWorker implements WorkerLike {
-  sent: RunRequest[] = [];
-  terminated = false;
-  private onMessage: ((e: MessageEvent<WorkerMessage>) => void)[] = [];
-  private onError: ((e: Event) => void)[] = [];
-  postMessage(m: RunRequest) {
-    this.sent.push(m);
-  }
-  terminate() {
-    this.terminated = true;
-  }
-  addEventListener(type: 'message' | 'error', f: (e: never) => void) {
-    if (type === 'message') this.onMessage.push(f as (e: MessageEvent<WorkerMessage>) => void);
-    else this.onError.push(f as (e: Event) => void);
-  }
-  say(m: WorkerMessage) {
-    for (const f of this.onMessage) f({ data: m } as MessageEvent<WorkerMessage>);
-  }
-  fail() {
-    for (const f of this.onError) f(new Event('error'));
-  }
-}
-
-/** A clock the test moves by hand. */
-class FakeClock implements Clock {
-  now = 0;
-  private timers = new Map<number, { at: number; f: () => void }>();
-  private next = 1;
-  setTimeout(f: () => void, ms: number) {
-    const id = this.next++;
-    this.timers.set(id, { at: this.now + ms, f });
-    return id;
-  }
-  clearTimeout(id: unknown) {
-    this.timers.delete(id as number);
-  }
-  advance(ms: number) {
-    this.now += ms;
-    for (const [id, t] of [...this.timers]) if (t.at <= this.now) {
-      this.timers.delete(id);
-      t.f();
-    }
-  }
-  get pending() {
-    return this.timers.size;
-  }
-}
 
 function setup(backstopMs?: number) {
   const worker = new FakeWorker();

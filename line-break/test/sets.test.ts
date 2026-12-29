@@ -56,8 +56,7 @@ describe('AC-67: the submission the function takes', () => {
     expect(await status(ok({ source: 'x' }))).toBe(400);
     expect(parse(await post(ok({ score: SET_OPTIMUM }), store))).toEqual({ error: 'score_not_allowed' });
     expect(await status(ok({ moves: 3 }))).toBe(400);
-    const { steps: _s, ...noSteps } = ok();
-    expect(parse(await post(noSteps, store))).toEqual({ error: 'fields' });
+    expect(parse(await post({ key: SET_KEY, answer: OPT, hash: hash(1) }, store))).toEqual({ error: 'fields' });
     const big = JSON.stringify(ok({ hash: `${'a'.repeat(MAX_BODY_BYTES)}` }));
     expect(parse(await post(big, store))).toEqual({ error: 'too_large' });
     expect(store.rows).toEqual([]);
