@@ -7,8 +7,10 @@
  * the Supabase one lets the database refuse and passes its sentence on.
  *
  * A repository is one person's: the in-memory one is made for a person id;
- * the Supabase one acts with the signed-in person's token, and row level
- * security keeps every call to that person's rows, so it never sends a user id.
+ * the Supabase one acts with the token its client sends, and row level
+ * security keeps every call to that token's person's rows, so it never sends a
+ * user id. The client must therefore be that person's own
+ * (src/lib/person-client.ts), not the page's shared one.
  */
 import type { AppClient } from './supabase';
 
@@ -140,6 +142,17 @@ export class RepoError extends Error {
   ) {
     super(message);
     this.name = 'RepoError';
+  }
+}
+
+/** Why a call was not sent. True of the one request it is about: an earlier request of the same call may have gone. */
+export const SESSION_MOVED = 'This browser could not confirm the sign-in for this account, so the request was not sent.';
+
+/** A request for one person that was not sent, because this tab's session is someone else's, nobody's or unreadable. */
+export class SessionMoved extends RepoError {
+  constructor() {
+    super(SESSION_MOVED, 'failed');
+    this.name = 'SessionMoved';
   }
 }
 
@@ -409,8 +422,12 @@ interface DbRow {
 const SUMMARY_COLUMNS = 'id,name,source_kind,metrics,created_at,updated_at';
 const FULL_COLUMNS = `${SUMMARY_COLUMNS},voxels,bricks,settings`;
 
-/** A database error as a RepoError: P0001 carries a sentence for people (AC-20, AC-21). */
+/**
+ * A database error as a RepoError: P0001 carries a sentence for people (AC-20, AC-21). A request the person's client
+ * refused to send comes back from supabase-js as an error too, its message after the error's name.
+ */
 function fail(e: { code?: string; message?: string } | null | undefined): RepoError {
+  if (e?.message?.endsWith(SESSION_MOVED)) return new SessionMoved();
   if (e?.code === 'P0001' && e.message) return new RepoError(e.message, 'refused');
   if (e?.code === '42501') return new RepoError('permission denied', 'refused');
   return new RepoError(e?.message || 'The database did not answer.', 'failed');
@@ -585,26 +602,26 @@ export class SupabaseAdmin implements AdminRepository {
 }
 
 /**
- * Waits, before a person's first call, until this tab's client holds that person's session (M5a-O1): a tab that
- * hears another tab's sign-in can learn of the person before its client has the token, and its first calls then go
- * out with the anon key and are refused. It asks `sessionUser` up to `tries` times, `pauseMs` apart, then lets the
- * call go anyway (its failure is then shown as any failure is). Once the person's session is seen, no call waits.
+ * Before every call, checks that this tab's client holds this person's session. The page has one sign-in client, whose
+ * session follows whoever is signed in now, so a check made once would not hold for the next call. A tab that hears
+ * another tab's sign-in can learn of the person before its client has the token (M5a-O1), so it asks `sessionUser` up
+ * to `tries` times, `pauseMs` apart; if the session is still not this person's, the call is not made and throws
+ * SessionMoved. The session can also change after this check: src/lib/person-client.ts checks each request as it is sent.
  */
 export function waitForSession<T extends object>(repo: T, personId: string, sessionUser: () => Promise<string | null>, pause: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 20, pauseMs = 50): T {
-  let ready: Promise<void> | null = null;
   const until = async (): Promise<void> => {
     for (let i = 0; i < tries; i += 1) {
+      if (i > 0) await pause(pauseMs);
       if ((await sessionUser().catch(() => null)) === personId) return;
-      await pause(pauseMs);
     }
+    throw new SessionMoved();
   };
   return new Proxy(repo, {
     get(target, k) {
       const f = (target as Record<string | symbol, unknown>)[k];
       if (typeof f !== 'function') return f;
       return async (...a: unknown[]) => {
-        ready ??= until();
-        await ready;
+        await until();
         return (f as (...x: unknown[]) => unknown).apply(target, a);
       };
     },
