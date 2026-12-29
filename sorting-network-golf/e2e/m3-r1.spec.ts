@@ -12,6 +12,18 @@ const stored = (page: Page) => page.evaluate((k) => localStorage.getItem(k), KEY
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
 const totals = (page: Page) => page.locator('.scorecard .totals');
 
+/**
+ * Each click's event time and `detail`, as the page saw them. A step that expects two quick presses to be
+ * both taken asserts their gap too: after 500 ms both are taken whatever the rule (R3.F4-1).
+ */
+const recordClicks = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { clicks: { t: number; detail: number }[] };
+    w.clicks = [];
+    document.addEventListener('click', (e) => w.clicks.push({ t: e.timeStamp, detail: e.detail }), true);
+  });
+const clicks = (page: Page) => page.evaluate(() => (window as unknown as { clicks: { t: number; detail: number }[] }).clicks);
+
 async function addAll(page: Page, text: string, tap = false) {
   for (const p of text.split(' ').filter(Boolean)) {
     for (const d of p) {
@@ -449,14 +461,6 @@ test.describe('R3.F1-1: a double press on the last row takes one when the page m
 test.describe('R3.F2-1: hole 3 solved, page at its top, 1280 x 800: removing row 1 moves the last row under the pointer', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  /** Each click's event time and `detail`, as the page saw them. */
-  const recordClicks = (page: Page) =>
-    page.evaluate(() => {
-      const w = window as unknown as { clicks: { t: number; detail: number }[] };
-      w.clicks = [];
-      document.addEventListener('click', (e) => w.clicks.push({ t: e.timeStamp, detail: e.detail }), true);
-    });
-  const clicks = (page: Page) => page.evaluate(() => (window as unknown as { clicks: { t: number; detail: number }[] }).clicks);
   const centre = async (page: Page, i: number) => {
     const b = (await removeButton(page, i).boundingBox())!;
     return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
@@ -575,6 +579,8 @@ test.describe('R3.F3-2: R3.F2-1\'s case in a browser whose click carries no poin
         }),
     );
     expect(types).toBe('undefined');
+    // After the check above, so that its synthetic click is not counted (R3.F4-1).
+    await recordClicks(page);
     const centre = async (i: number) => {
       const b = (await removeButton(page, i).boundingBox())!;
       return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
@@ -587,6 +593,10 @@ test.describe('R3.F3-2: R3.F2-1\'s case in a browser whose click carries no poin
     await page.mouse.click(last.x, last.y);
     await expect(page.locator('.comparator-row')).toHaveCount(3);
     expect(await network(page)).toBe('3-4 1-3 2-4');
+    // Two single clicks inside the 500 ms window, or the step would pass whatever the rule (R3.F4-1).
+    const c = await clicks(page);
+    expect(c.map((k) => k.detail)).toEqual([1, 1]);
+    expect(c[1].t - c[0].t).toBeLessThan(500);
     // The nearest case the old code got right: a double-click there still takes one.
     const now = await centre(0);
     await page.mouse.dblclick(now.x, now.y);
