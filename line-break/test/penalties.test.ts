@@ -383,3 +383,44 @@ describe('the scorer, the table, greedy and the early stop', () => {
     expect(tooLongFromHere(l, lineOf(l, 0, 2, 0))).toBe(false);
   });
 });
+
+describe('the module’s own state space and its tie rule (R4.1-1, R4.1-2)', () => {
+  it('keeps one state per position and fitness class: a cheaper looser row does not hide the one on the best path (R4.1-1)', () => {
+    // Reviewer's fixture (review-m4-r1.md, R4.1-1). At position 5 the very loose row (13,124, from [3]) is cheaper than
+    // the tight one (21,325), but the decent last line after a very loose line pays 10,000, so a program that keeps one
+    // state per position sets [3, 5] = 23,224, where the optimum is [2, 5] = 21,425.
+    const l = level([23, 20, 7, 39, 7, 10, 9], [2], 66, 200);
+    expect(optimum(l)).toEqual({ total: 21425, answer: [2, 5] });
+    expect(score(l, [3, 5])).toMatchObject({ ok: true, total: 23224 });
+    const rows = table(l)?.rows.filter((r) => r.position === 5) ?? [];
+    expect(rows.find((r) => r.fitness === 'very loose')).toMatchObject({ total: 13124, onPath: false });
+    expect(rows.find((r) => r.fitness === 'tight')).toMatchObject({ total: 21325, onPath: true });
+  });
+
+  it('among equal totals the earliest start wins, in the optimum and in the row’s “from” (R4.1-2, D-103)', () => {
+    // [3] and [4] both total 1,124; the earlier start of the last line, position 3, wins.
+    const l = level([9, 13, 11, 11, 9, 7], [], 65, 10000, { ...NONE, hyphen: 50 });
+    expect(score(l, [3])).toMatchObject({ ok: true, total: 1124 });
+    expect(score(l, [4])).toMatchObject({ ok: true, total: 1124 });
+    expect(optimum(l)).toEqual({ total: 1124, answer: [3] });
+    const end = table(l)?.rows.find((r) => r.position === 6 && r.onPath);
+    expect(end?.from).toBe(3);
+    expect(end?.candidates.filter((c) => c.total === 1124).map((c) => [c.from, c.best])).toEqual([
+      [4, false],
+      [3, true],
+    ]);
+  });
+
+  it('among equal totals from one start, the loosest class before it wins (R4.1-2, D-103)', () => {
+    // The row (4, very loose) is reached from position 3 after a decent line and after a very loose one at the same
+    // total, 200,400,321; the very loose one is kept.
+    const l = level([7, 11, 7, 19, 27, 15], [], 30, 10000, { ...NONE, hyphen: 50 });
+    const row = table(l)?.rows.find((r) => r.position === 4 && r.fitness === 'very loose');
+    expect(row).toMatchObject({ from: 3, fromFitness: 'very loose', total: 200400321 });
+    const tied = row?.candidates.filter((c) => c.total === 200400321).map((c) => [c.fromFitness, c.best]);
+    expect(tied).toEqual([
+      ['decent', false],
+      ['very loose', true],
+    ]);
+  });
+});
