@@ -6,7 +6,7 @@
  */
 import { expect, test } from '@playwright/test';
 import { MemoryStore } from '../test/helpers/memory-store';
-import { fakeAnswers, LEVELS, optimumOf, setOptimum, tapWord, watchErrors, type FakeAnswers } from './helpers';
+import { fakeAnswers, LEVELS, optimumOf, setOptimum, settled, tapWord, watchErrors, type FakeAnswers } from './helpers';
 
 const isPhone = (name: string) => name === 'phone';
 // The finger-drag sweeps take minutes each: the tests of this file may run on several workers at once (each test
@@ -249,8 +249,9 @@ async function openWith(page: import('@playwright/test').Page, id: string, break
   await page.evaluate(([lid, key, b]) => localStorage.setItem('line-break:progress', JSON.stringify({ v: 1, levels: { [lid as string]: { key, breaks: b, moves: (b as number[]).length, history: [] } }, tracked: [] })), [id, level.key, breaks] as const);
   await page.goto(`/#/level/${id}`);
   await page.locator('.play .editor .row').first().waitFor();
-  // The boxes are measured straight after: wait for the fonts, so a late IBM Plex Serif cannot move them (R3.1-13 a).
-  await page.evaluate(() => document.fonts.ready);
+  // The boxes are measured straight after: wait for the fonts and for the layout to settle, so a late IBM Plex Serif
+  // cannot move them (R3.1-13 a, R2.F2-2).
+  await settled(page);
 }
 
 test('M1b-AC-3b: no end marker covers any other word, on every overfull first line that wraps and on 25 seeded settings a level', async ({ page }, info) => {

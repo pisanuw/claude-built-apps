@@ -12,7 +12,7 @@ import { linesOf, naturalWidth, score } from '../src/core/model';
 import { lineOf, type BadnessLevel } from '../src/core/badness';
 import { MemoryStore } from '../test/helpers/memory-store';
 import { intBetween, seeded } from '../test/helpers/random';
-import { fakeAnswers, LEVELS, optimumOf, setOptimum, watchErrors } from './helpers';
+import { fakeAnswers, LEVELS, optimumOf, setOptimum, settled, watchErrors } from './helpers';
 import type { Scored } from './scorer-entry';
 
 const isPhone = (name: string) => name === 'phone';
@@ -221,7 +221,8 @@ test('M1b-AC-3b on World 2: no end marker covers any other word or is cut by the
         await page.goto('/#/about');
         await page.evaluate(([lid, key, br]) => localStorage.setItem('line-break:progress', JSON.stringify({ v: 1, levels: { [lid as string]: { key, breaks: br, moves: (br as number[]).length, history: [] } }, tracked: [] })), [level.id, level.key, breaks] as const);
         await page.goto(`/#/level/${level.id}`);
-        await page.evaluate(() => document.fonts.ready);
+        await page.locator('.play .editor .row').first().waitFor();
+        await settled(page); // the fonts and a settled layout before any box is read (R2.F2-2)
         const r = await page.evaluate(() => {
           const out: string[] = [];
           const cutOff: string[] = [];
@@ -275,7 +276,8 @@ test('R2.F1-2: on overfull rows between 320 and 540 px, no end marker is cut off
         await page.goto('/#/about');
         await page.evaluate(([lid, key, br]) => localStorage.setItem('line-break:progress', JSON.stringify({ v: 1, levels: { [lid as string]: { key, breaks: br, moves: (br as number[]).length, history: [] } }, tracked: [] })), [level.id, level.key, breaks] as const);
         await page.goto(`/#/level/${level.id}`);
-        await page.evaluate(() => document.fonts.ready);
+        await page.locator('.play .editor .row').first().waitFor();
+        await settled(page);
         const r = await page.evaluate(() => {
           const out: string[] = [];
           const pg = document.querySelector<HTMLElement>('.play .page') as HTMLElement;
