@@ -415,6 +415,29 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     await flush();
     expect(server.rowsOf(A.id)).toEqual([]);
   });
+  it('a sign-in on a browser whose session ended without a sign-out keeps the latest setting beside the mark, so it is written after a delete elsewhere (R3.3-4)', async () => {
+    const server = new FakeServer();
+    const one = signedPage('#/', new FakeStorage(), server);
+    one.page.ctx.cloud.setPerson(A);
+    one.page.ctx.update((q) => setOptimal(q, L1));
+    await one.page.ctx.cloud.sync();
+    const two = device(server);
+    two.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    // Device 2 sets w1-01 again (a tie beside the marked best), and its session ends before that is synced.
+    two.ctx.update((q) => setOptimal(q, L1));
+    expect(two.ctx.progress().levels['w1-01'].latest).toBeTruthy();
+    const later = device(server, two.storage);
+    later.ctx.cloud.setPerson(null);
+    // Signed out, the same level is played on that browser.
+    later.ctx.update((q) => withLevelState(setGreedy(q, L1), L1, { breaks: [4], moves: 1, history: [] }));
+    await one.page.ctx.cloud.deleteData();
+    later.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    expect(server.rowsOf(A.id).map((r) => r.answer)).toEqual([S1.optimum.answer]);
+  });
   it('a sync still reading when the delete goes out writes nothing after it', async () => {
     const { page: p, server, storage } = signedPage('#/');
     p.ctx.cloud.setPerson(null);
