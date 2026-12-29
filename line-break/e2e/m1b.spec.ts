@@ -365,9 +365,19 @@ for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch d
       const box = await page.locator(`.play .editor .end[data-k="${from}"]`).boundingBox();
       const target = await page.locator(`.play .editor .w[data-i="${to - 1}"]`).boundingBox();
       if (!box || !target) throw new Error(`${id}: no marker or word`);
-      // the whole marker is on the page, none of it cut off by the page's edge
-      const pageBox = await page.locator('.play .page').boundingBox();
-      if (!pageBox || box.x + box.width > pageBox.x + pageBox.width) failed.push(`${size.width} ${id} ${label}: the marker ends at ${box.x + box.width}, past the page (${pageBox && pageBox.x + pageBox.width})`);
+      // every marker of the setting is whole inside the page's clip (its padding box, which overflow: hidden cuts at;
+      // not the border box), none of it cut off by the page's edge (R2.F1-2)
+      for (const c of await page.evaluate(() => {
+        const pg = document.querySelector<HTMLElement>('.play .page')!;
+        const pr = pg.getBoundingClientRect();
+        const cs = getComputedStyle(pg);
+        const left = pr.left + parseFloat(cs.borderLeftWidth);
+        const right = pr.right - parseFloat(cs.borderRightWidth);
+        return [...document.querySelectorAll<HTMLElement>('.play .editor .end')]
+          .map((e) => [e.dataset.k, e.getBoundingClientRect()] as const)
+          .filter(([, r]) => r.left < left - 0.01 || r.right > right + 0.01)
+          .map(([k, r]) => `marker ${k} spans ${r.left.toFixed(2)} to ${r.right.toFixed(2)}, the clip ${left.toFixed(2)} to ${right.toFixed(2)}`);
+      })) failed.push(`${size.width} ${id} ${label}: ${c}`);
       const want = JSON.stringify(breaks.map((b) => (b === from ? to : b)));
       for (const r of RADII) {
         for (const [fx, fy] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0], [0, -1], [0, 1]]) {
@@ -406,10 +416,15 @@ for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch d
  * 8, 12, 16 and 20, at 320, 375 and 1280 px, and must move the break there without scrolling the page.
  * - The case: three wrapped overshoots (up to the word that ends the best first line) and three rows that fit (down
  *   to the word below).
+ * - On milestone 2, the same for World 2: three overfull first lines that wrap and three first lines that fit.
  */
 const DIRECTION_CASES: [string, number, string][] = [
   ['w1-01', 9, 'wrapped'], ['w1-05', 11, 'wrapped'], ['w1-03', 11, 'wrapped'],
   ['w1-01', 5, 'fits'], ['w1-05', 6, 'fits'], ['w1-04', 5, 'fits'],
+  // World 2 (milestone 2), in IBM Plex Serif: overfull first lines that wrap, whose markers the page cut at 320 to
+  // 540 px before R2.F1-2's rule, and the first line of three optima, which fit
+  ['w2-01', 21, 'world 2, wrapped'], ['w2-05', 20, 'world 2, wrapped'], ['w2-08', 14, 'world 2, wrapped'],
+  ...(['w2-02', 'w2-04', 'w2-07'] as const).map((id): [string, number, string] => [id, optimumOf(id)[0], 'world 2, fits']),
 ];
 const DIRECTION_RADII = [1, 4, 8, 12, 16, 20];
 const NINE = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0], [0, -1], [0, 1]];
@@ -418,8 +433,27 @@ const NINE = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0], [0, -
 async function directionalSweep(page: import('@playwright/test').Page, cdp: Cdp, size: { width: number }, cases: [string, number, string][]) {
   const failed: string[] = [];
   const count: Record<string, number> = { up: 0, down: 0, left: 0, right: 0 };
+  // The marker's row is brought to the middle of the screen by scrolling the window (World 2's overfull rows can start
+  // below the fold at 320 x 568), never with scrollIntoView, which also scrolls `.page` sideways and would hide a
+  // marker the page cuts (R2.F1-2).
+  // It waits for the fonts and then for the marker's box to stay put over two frames: World 2's serif loads with the
+  // first World 2 level, and boxes measured before it settles are stale.
+  const centre = (k: number) => page.evaluate(async (k) => {
+    await document.fonts.ready;
+    const box = () => JSON.stringify(document.querySelector(`.play .editor .end[data-k="${k}"]`)!.getBoundingClientRect());
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    for (let last = ''; last !== box(); ) {
+      last = box();
+      await frame();
+      await frame();
+    }
+    const e = document.querySelector(`.play .editor .end[data-k="${k}"]`)!.getBoundingClientRect();
+    window.scrollBy(0, e.top + e.height / 2 - innerHeight / 2);
+    return [window.scrollX, window.scrollY];
+  }, k);
   for (const [id, k, label] of cases) {
     await openWith(page, id, [k]);
+    const at0 = await centre(k);
     const geo = await page.evaluate((k) => {
       const e = document.querySelector(`.play .editor .end[data-k="${k}"]`)!.getBoundingClientRect();
       const ws = [...document.querySelectorAll<HTMLElement>('.play .editor .w')].map((w) => {
@@ -436,7 +470,7 @@ async function directionalSweep(page: import('@playwright/test').Page, cdp: Cdp,
       };
     }, k);
     const { box } = geo;
-    let at = await page.evaluate(() => [window.scrollX, window.scrollY]);
+    let at = at0;
     for (const [dir, t] of Object.entries(geo.targets)) {
       if (!t) continue;
       const want = JSON.stringify([t.i + 1]);
@@ -451,7 +485,7 @@ async function directionalSweep(page: import('@playwright/test').Page, cdp: Cdp,
           const [now, back, scrolled] = await page.evaluate(([w, sx, sy]) => {
             const read = () => JSON.stringify((Object.values(JSON.parse(localStorage.getItem('line-break:progress') ?? '{"levels":{}}').levels)[0] as { breaks: number[] } | undefined)?.breaks ?? []);
             const n = read();
-            const moved = window.scrollX !== sx || window.scrollY !== sy;
+            const moved = window.scrollX !== sx || window.scrollY !== sy || document.querySelector('.play .page')!.scrollLeft !== 0;
             if (n !== w || moved) return [n, '', moved];
             ([...document.querySelectorAll('button')].find((b) => b.textContent === 'Undo') as HTMLButtonElement).click();
             return [n, read(), moved];
@@ -459,7 +493,7 @@ async function directionalSweep(page: import('@playwright/test').Page, cdp: Cdp,
           if (now !== want || scrolled) failed.push(`${size.width} ${id} k${k} ${label} ${dir} to word ${t.i} r${r} at (${fx},${fy}): ${now}${scrolled ? ' scrolled' : ''}`);
           if (back !== JSON.stringify([k]) || scrolled) {
             await openWith(page, id, [k]);
-            at = await page.evaluate(() => [window.scrollX, window.scrollY]);
+            at = await centre(k);
           }
         }
       }
@@ -479,10 +513,10 @@ for (const size of SIZES) test(`R1b.F3-1 at ${size.width} px: a finger's drag fr
   await context.close();
   expect(failed).toEqual([]);
   // every case is dragged left and right; up and down each from at least the cases that have a line there
-  expect(count.left).toBe(6 * 54);
-  expect(count.right).toBe(6 * 54);
-  expect(count.up).toBeGreaterThanOrEqual(3 * 54);
-  expect(count.down).toBeGreaterThanOrEqual(3 * 54);
+  expect(count.left).toBe(12 * 54);
+  expect(count.right).toBe(12 * 54);
+  expect(count.up).toBeGreaterThanOrEqual(6 * 54);
+  expect(count.down).toBeGreaterThanOrEqual(6 * 54);
 });
 
 /** R1b.F3-2: zoomed in, a sideways swipe that starts on the words pans the page, and a pinch on the words zooms it. */

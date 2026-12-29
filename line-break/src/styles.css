@@ -282,6 +282,9 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
   .editor.serif .row { grid-template-columns: calc(var(--wem) * 1em + 24px); }
   .editor.serif .cost { flex-direction: row; justify-content: flex-end; align-items: center; gap: 0.4rem; width: calc(var(--wem) * 1em); box-sizing: border-box; padding: 0 0.4rem 0.2rem 0; min-height: 0.9rem; }
   .editor.serif .cost-badness .c1 { width: 4.5rem; }
+  /* An overfull row wraps at its cell's width, and its marker (no width of its own) follows the last word: the text
+     stops 22 px short of the cell, so the marker ends inside it and the page cuts none of it (R2.F1-2, D-74). */
+  .editor.serif .row-over .txt { padding-right: 22px; }
 }
 
 /* "Show how it was found" (AC-46, AC-47). */

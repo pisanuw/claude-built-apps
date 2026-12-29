@@ -197,42 +197,65 @@ test('AC-47: "Step" and "Back" by keyboard, announced, and at 375 px the table s
   }
 });
 
-test('M1b-AC-3b on World 2: no end marker covers any other word, on overfull first lines that wrap and on 10 seeded settings a level', async ({ page }) => {
-  test.setTimeout(180_000);
-  let seed = 23;
-  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+/**
+ * Also R2.F1-2: every end marker of every setting lies inside the page's clip (its padding box, which `overflow: hidden`
+ * cuts at; not the border box), at 320, 360, 375, 414 and 540 px on the phone project and at 1280 on the desktop one.
+ * The page is never scrolled into view first: `scrollIntoView` would scroll `.page` sideways and hide a cut marker.
+ */
+test('M1b-AC-3b on World 2: no end marker covers any other word or is cut by the page, on overfull first lines that wrap and on 10 seeded settings a level', async ({ page }, info) => {
+  test.setTimeout(900_000);
   const covered: string[] = [];
+  const cut: string[] = [];
   let wrapped = 0;
-  for (const level of W2) {
-    const b = level.scoring as BadnessLevel;
-    const settings: number[][] = [];
-    for (let k = 1; k < b.words.length; k++) if (lineOf(b, 0, k, 0).state === 'over' && naturalWidth(b, 0, k) <= 2.5 * b.width) settings.push([k]);
-    for (let t = 0; t < 10; t++) settings.push(Array.from({ length: b.words.length - 1 }, (_, i) => i + 1).filter(() => rnd() < 0.12));
-    for (const breaks of settings) {
-      await page.goto('/#/about');
-      await page.evaluate(([lid, key, br]) => localStorage.setItem('line-break:progress', JSON.stringify({ v: 1, levels: { [lid as string]: { key, breaks: br, moves: (br as number[]).length, history: [] } }, tracked: [] })), [level.id, level.key, breaks] as const);
-      await page.goto(`/#/level/${level.id}`);
-      await page.evaluate(() => document.fonts.ready);
-      const r = await page.evaluate(() => {
-        const out: string[] = [];
-        const rows = [...document.querySelectorAll('.play .editor .row-over')].filter((row) => new Set([...row.querySelectorAll('.w')].map((w) => Math.round(w.getBoundingClientRect().top))).size > 1).length;
-        const words = [...document.querySelectorAll<HTMLElement>('.play .editor .w')].map((w) => ({ i: w.dataset.i, r: w.getBoundingClientRect() }));
-        for (const end of document.querySelectorAll<HTMLElement>('.play .editor .end')) {
-          const e = end.getBoundingClientRect();
-          const own = end.closest('.tail')?.querySelector<HTMLElement>('.w')?.dataset.i;
-          for (const w of words) {
-            if (w.i === own) continue;
-            const x = Math.min(e.right, w.r.right) - Math.max(e.left, w.r.left);
-            const y = Math.min(e.bottom, w.r.bottom) - Math.max(e.top, w.r.top);
-            if (x > 0 && y > 0) out.push(`marker ${end.dataset.k} covers word ${w.i}`);
+  let markers = 0;
+  for (const width of isPhone(info.project.name) ? [320, 360, 375, 414, 540] : [1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    let seed = 23;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    for (const level of W2) {
+      const b = level.scoring as BadnessLevel;
+      const settings: number[][] = [];
+      for (let k = 1; k < b.words.length; k++) if (lineOf(b, 0, k, 0).state === 'over' && naturalWidth(b, 0, k) <= 2.5 * b.width) settings.push([k]);
+      for (let t = 0; t < 10; t++) settings.push(Array.from({ length: b.words.length - 1 }, (_, i) => i + 1).filter(() => rnd() < 0.12));
+      for (const breaks of settings) {
+        await page.goto('/#/about');
+        await page.evaluate(([lid, key, br]) => localStorage.setItem('line-break:progress', JSON.stringify({ v: 1, levels: { [lid as string]: { key, breaks: br, moves: (br as number[]).length, history: [] } }, tracked: [] })), [level.id, level.key, breaks] as const);
+        await page.goto(`/#/level/${level.id}`);
+        await page.evaluate(() => document.fonts.ready);
+        const r = await page.evaluate(() => {
+          const out: string[] = [];
+          const cutOff: string[] = [];
+          const pg = document.querySelector<HTMLElement>('.play .page')!;
+          const pr = pg.getBoundingClientRect();
+          const cs = getComputedStyle(pg);
+          const clip = { left: pr.left + parseFloat(cs.borderLeftWidth), right: pr.right - parseFloat(cs.borderRightWidth) };
+          const scrolled = pg.scrollLeft;
+          const rows = [...document.querySelectorAll('.play .editor .row-over')].filter((row) => new Set([...row.querySelectorAll('.w')].map((w) => Math.round(w.getBoundingClientRect().top))).size > 1).length;
+          const words = [...document.querySelectorAll<HTMLElement>('.play .editor .w')].map((w) => ({ i: w.dataset.i, r: w.getBoundingClientRect() }));
+          const ends = document.querySelectorAll<HTMLElement>('.play .editor .end');
+          for (const end of ends) {
+            const e = end.getBoundingClientRect();
+            if (e.left < clip.left - 0.01 || e.right > clip.right + 0.01) cutOff.push(`marker ${end.dataset.k} spans ${e.left.toFixed(2)} to ${e.right.toFixed(2)}, the clip ${clip.left.toFixed(2)} to ${clip.right.toFixed(2)}`);
+            const own = end.closest('.tail')?.querySelector<HTMLElement>('.w')?.dataset.i;
+            for (const w of words) {
+              if (w.i === own) continue;
+              const x = Math.min(e.right, w.r.right) - Math.max(e.left, w.r.left);
+              const y = Math.min(e.bottom, w.r.bottom) - Math.max(e.top, w.r.top);
+              if (x > 0 && y > 0) out.push(`marker ${end.dataset.k} covers word ${w.i}`);
+            }
           }
-        }
-        return { rows, out };
-      });
-      wrapped += r.rows;
-      for (const c of r.out) covered.push(`${level.id} [${breaks.join(',')}]: ${c}`);
+          if (scrolled) cutOff.push(`the page is scrolled sideways by ${scrolled}`);
+          return { rows, out, cutOff, markers: ends.length };
+        });
+        wrapped += r.rows;
+        markers += r.markers;
+        for (const c of r.out) covered.push(`${width} ${level.id} [${breaks.join(',')}]: ${c}`);
+        for (const c of r.cutOff) cut.push(`${width} ${level.id} [${breaks.join(',')}]: ${c}`);
+      }
     }
   }
   expect(wrapped).toBeGreaterThan(10);
+  expect(markers).toBeGreaterThan(400);
   expect(covered).toEqual([]);
+  expect(cut).toEqual([]);
 });
