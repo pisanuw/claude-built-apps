@@ -9,6 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { backend, BOB, reset, serve, type Backend } from './stubs';
 import { fakeAnswers, LEVELS, noSidewaysScroll, optimumOf, tapWord, watchErrors } from './helpers';
 import { allowedHost } from '../src/core/hosts';
+import { solutionOf } from '../src/levels/index';
 
 let b: Backend;
 test.beforeAll(async () => {
@@ -221,6 +222,43 @@ test('R3.1-1: "Delete my data" on one browser is not undone by another browser s
   await page.reload();
   await page.goto('/#/me');
   await expect(page.locator('.solved')).toContainText('Nothing solved yet.');
+  await other.close();
+});
+
+test('R3.2-1: after "Delete my data" on one browser, a level the other browser sets again, with no reload, is saved: the same answer, and a worse one', async ({ page, browser }, info) => {
+  const t = touch(info.project.name);
+  await page.goto('/#/');
+  await google(page).click();
+  await expect(signOut(page)).toBeVisible();
+  await solve(page, 'w1-01', t);
+  await solve(page, 'w1-02', t);
+  await expect.poll(async () => (await rowsOf(b.who.id)).length).toBe(2);
+  const other = await browser.newContext({ ...info.project.use });
+  await serve(other, b);
+  await fakeAnswers(other);
+  const p2 = await other.newPage();
+  await p2.goto('/#/');
+  await google(p2).click();
+  await expect(p2.locator('a[href="#/level/w1-02"] .mark')).toContainText('Optimal');
+  await page.goto('/#/me');
+  await page.getByRole('button', { name: 'Delete my data' }).click();
+  await page.getByRole('button', { name: 'Yes, delete my data' }).click();
+  await expect(page.locator('.me-message')).toContainText('Deleted from your account: 2 levels of progress');
+  // The other page is not reloaded (a change of hash only): its copy still holds both bests, marked as saved.
+  await solve(p2, 'w1-01', t);
+  const greedy = solutionOf(LEVELS.find((l) => l.id === 'w1-02')!).greedyAnswer;
+  await p2.goto('/#/level/w1-02');
+  for (const k of greedy) await tapWord(p2, k - 1, t);
+  await p2.getByRole('button', { name: 'Set it' }).click();
+  await expect(p2.locator('#reveal-title')).toBeVisible();
+  await expect.poll(async () => (await rowsOf(b.who.id)).map((r) => [r.level_id, r.answer])).toEqual([
+    ['w1-01', [...optimumOf('w1-01')]],
+    ['w1-02', [...greedy]],
+  ]);
+  await p2.goto('/#/');
+  await expect(p2.locator('a[href="#/level/w1-01"] .mark')).toContainText('Optimal');
+  await expect(p2.locator('a[href="#/level/w1-02"] .mark')).not.toContainText('Optimal');
+  await expect(p2.locator('.sync-note')).toBeHidden();
   await other.close();
 });
 
