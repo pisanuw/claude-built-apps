@@ -1,0 +1,200 @@
+/**
+ * AC-67 on the server: World 4's submission to `/api/answers` takes exactly the set key, the ten answers, the steps
+ * and the player hash (never the rule), scores the ten answers itself and refuses the submission if any is not
+ * allowed, records it, and returns the histogram of total demerits (each player's best of their 3 newest results,
+ * binned as AC-16 with the summed optima and greedy totals), the steps among optimal totals, and the place ordered by
+ * demerits and then steps; `omitted` says when the read left results out. Against a memory store, and with the live
+ * store against PGlite holding 0001 through the PostgREST stand-in.
+ */
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import { handle, type ApiRequest } from '../src/server/api';
+import { MAX_BODY_BYTES, type AnswerStore } from '../src/server/answers';
+import { placeOf, setHistogramOf, setTotal, type SetHistogram, type SetPostAnswer } from '../src/server/sets';
+import { restStore } from '../src/server/store';
+import { binsOf } from '../src/core/histogram';
+import { RULE_PARAGRAPHS, SET_GREEDY, SET_KEY, SET_OPTIMUM } from '../src/levels/world4';
+import { runRule } from '../src/rules/run';
+import { STARTER_RULE } from '../src/rules/starter';
+import { STEP_LIMIT } from '../src/rules/limits';
+import { setSubmissionJson } from '../src/lib/answers-api';
+import { MemoryStore } from './helpers/memory-store';
+import { PgRest } from './pglite-rest';
+import { S } from './db';
+
+const LEVELS = RULE_PARAGRAPHS.map((p) => p.scoring);
+const answersOf = (src: string) => runRule(src, LEVELS, STEP_LIMIT).map((r) => (r.ok ? r.answer : []));
+const OPT = RULE_PARAGRAPHS.map((p) => [...p.optimalAnswer]);
+const GREEDY = answersOf(STARTER_RULE);
+const LOOK = answersOf(fs.readFileSync('test/rules/lookahead.rule', 'utf8'));
+const LOOK_TOTAL = setTotal(LOOK) as number;
+const hash = (n: number) => n.toString(16).padStart(64, '0');
+
+const call = (req: ApiRequest, store: AnswerStore) => handle(req, () => store);
+const post = (body: unknown, store: AnswerStore) => call({ method: 'POST', path: '/api/answers', body: typeof body === 'string' ? body : JSON.stringify(body) }, store);
+const ok = (over: Record<string, unknown> = {}) => ({ key: SET_KEY, answer: OPT, steps: 700_000, hash: hash(1), ...over });
+const parse = <T>(r: { body: string }) => JSON.parse(r.body) as T;
+
+describe('AC-67: the submission the function takes', () => {
+  let store: MemoryStore;
+  beforeEach(() => {
+    store = new MemoryStore();
+  });
+
+  it('takes exactly { key, answer, steps, hash }, scores the ten answers itself, and records it with the steps', async () => {
+    const r = await post(ok(), store);
+    expect(r.status).toBe(200);
+    expect(parse<SetPostAnswer>(r)).toMatchObject({ kind: 'set', recorded: true, score: SET_OPTIMUM, steps: 700_000, place: 1, count: 1, optimum: SET_OPTIMUM, greedy: SET_GREEDY, omitted: 0, drawn: 1 });
+    expect(store.rows).toEqual([{ key: SET_KEY, hash: hash(1), answer: OPT, moves: null, steps: 700_000, at: 0 }]);
+    // The page's own body is those four fields.
+    expect(Object.keys(JSON.parse(setSubmissionJson({ key: SET_KEY, answer: OPT, steps: 1, hash: hash(1) })) as object).sort()).toEqual(['answer', 'hash', 'key', 'steps']);
+  });
+
+  it('refuses a body with any other field (the rule, a score, moves), a missing field, and a body over 4 KB', async () => {
+    const status = async (b: unknown) => (await post(b, store)).status;
+    expect(await status(ok({ rule: 'function breakLines(p) { return []; }' }))).toBe(400);
+    expect(await status(ok({ source: 'x' }))).toBe(400);
+    expect(parse(await post(ok({ score: SET_OPTIMUM }), store))).toEqual({ error: 'score_not_allowed' });
+    expect(await status(ok({ moves: 3 }))).toBe(400);
+    const { steps: _s, ...noSteps } = ok();
+    expect(parse(await post(noSteps, store))).toEqual({ error: 'fields' });
+    const big = JSON.stringify(ok({ hash: `${'a'.repeat(MAX_BODY_BYTES)}` }));
+    expect(parse(await post(big, store))).toEqual({ error: 'too_large' });
+    expect(store.rows).toEqual([]);
+  });
+
+  it('refuses an answer that is not allowed on any one paragraph, a wrong count of answers, and not lists', async () => {
+    const bad = OPT.map((a, i) => (i === 7 ? [a[0] + 1, ...a.slice(1)] : a));
+    expect(parse(await post(ok({ answer: bad }), store))).toEqual({ error: 'not_allowed' });
+    expect(parse(await post(ok({ answer: OPT.slice(0, 9) }), store))).toEqual({ error: 'not_allowed' });
+    expect(parse(await post(ok({ answer: [...OPT, []] }), store))).toEqual({ error: 'not_allowed' });
+    expect(parse(await post(ok({ answer: OPT.map((a, i) => (i === 0 ? 'x' : a)) }), store))).toEqual({ error: 'not_allowed' });
+    expect(parse(await post(ok({ answer: OPT.map((a, i) => (i === 2 ? [...a].reverse() : a)) }), store))).toEqual({ error: 'not_allowed' });
+    // With p.n at the end, an answer is still allowed by the page's runner, but the server takes positions below p.n only.
+    expect(parse(await post(ok({ answer: OPT.map((a, i) => (i === 0 ? [...a, LEVELS[0].words.length] : a)) }), store))).toEqual({ error: 'not_allowed' });
+    expect(store.rows).toEqual([]);
+  });
+
+  it('refuses steps that are not a whole number from 0 to 1,000,000,000, and a bad hash; an old set key is 409', async () => {
+    for (const steps of [-1, 1.5, 1_000_000_001, '5', null]) expect(parse(await post(ok({ steps }), store)), String(steps)).toEqual({ error: 'bad_steps' });
+    expect((await post(ok({ steps: 0 }), store)).status).toBe(200);
+    expect((await post(ok({ steps: 1_000_000_000, hash: hash(2) }), store)).status).toBe(200);
+    expect(parse(await post(ok({ hash: 'x' }), store))).toEqual({ error: 'bad_hash' });
+    expect((await post(ok({ key: 'w4-set.00000000' }), store)).status).toBe(409);
+    expect((await call({ method: 'GET', path: '/api/answers?level=w4-set.00000000' }, store)).status).toBe(409);
+  });
+
+  it('returns busy, full and limit as recorded: false, with the histogram; 503 when the database cannot be reached', async () => {
+    for (const code of ['busy', 'full', 'limit']) {
+      store.refuse = code;
+      expect(parse<SetPostAnswer>(await post(ok(), store))).toMatchObject({ recorded: false, code, score: SET_OPTIMUM });
+    }
+    store.refuse = 'bad_input';
+    expect((await post(ok(), store)).status).toBe(400);
+    store.refuse = 'odd';
+    expect((await post(ok(), store)).status).toBe(503);
+    store.refuse = null;
+    store.down = true;
+    expect((await post(ok(), store)).status).toBe(503);
+    expect((await call({ method: 'GET', path: `/api/answers?level=${SET_KEY}` }, store)).status).toBe(503);
+    const unread: AnswerStore = { ...new MemoryStore(), record: store.record.bind(store), levelAnswers: store.levelAnswers.bind(store), recordSet: async () => ({ ok: true, added: true }), setAnswers: async () => ({ ok: false, error: 'bad_input' }) };
+    expect((await post(ok(), unread)).status).toBe(503);
+  });
+});
+
+describe('AC-67: World 4’s histogram', () => {
+  it('bins each player’s best of their listed results, as AC-16 with the summed optima and greedy totals', async () => {
+    const store = new MemoryStore();
+    // Player 1: greedy, then the lookahead (better); player 2: the optimum at 900,000 steps; player 3: greedy.
+    store.seed(SET_KEY, hash(1), GREEDY, null, 1000);
+    store.seed(SET_KEY, hash(1), LOOK, null, 3000);
+    store.seed(SET_KEY, hash(2), OPT, null, 900_000);
+    store.seed(SET_KEY, hash(3), GREEDY, null, 2000);
+    const r = parse<SetPostAnswer>(await post(ok({ hash: hash(4), steps: 800_000 }), store));
+    expect(r.count).toBe(4);
+    expect(r.scores).toEqual([{ score: SET_OPTIMUM, count: 2 }, { score: LOOK_TOTAL, count: 1 }, { score: SET_GREEDY, count: 1 }]);
+    expect(r.bins).toEqual(binsOf(SET_OPTIMUM, SET_GREEDY, r.scores));
+    expect(r.optimalSteps).toEqual([{ steps: 800_000, count: 1 }, { steps: 900_000, count: 1 }]);
+    // Ordered by demerits, then steps: the optimum at 800,000 steps is first; better than the two above it.
+    expect([r.place, r.betterThan]).toEqual([1, 50]);
+    const slow = parse<SetPostAnswer>(await post(ok({ hash: hash(5), steps: 950_000 }), store));
+    expect([slow.place, slow.count]).toEqual([3, 5]);
+    const get = parse<SetHistogram>(await call({ method: 'GET', path: `/api/answers?level=${SET_KEY}` }, store));
+    expect(get).toMatchObject({ kind: 'set', count: 5 });
+    expect(placeOf({ total: LOOK_TOTAL, steps: 3000 }, get.results)).toBe(4);
+    expect(placeOf({ total: SET_GREEDY, steps: 1 }, get.results)).toBe(5);
+  });
+
+  it('counts only each player’s 3 newest results, and leaves out rows that are not ten allowed answers (written straight to the database)', () => {
+    const rows = [
+      { player: 1, answer: OPT, steps: 5 },
+      { player: 2, answer: OPT.map((a, i) => (i === 3 ? [1] : a)), steps: 1 }, // a too loose line
+      { player: 3, answer: OPT.slice(1), steps: 1 }, // nine answers
+      { player: 4, answer: 'x', steps: 1 },
+      { player: 5, answer: OPT, steps: -1 }, // steps not a count
+      { player: 6, answer: OPT, steps: null },
+      { player: 7, answer: GREEDY, steps: 9 },
+      { player: Number.NaN, answer: OPT, steps: 1 },
+    ];
+    const h = setHistogramOf({ ok: true, omitted: 2, rows });
+    expect([h.count, h.scores]).toEqual([2, [{ score: SET_OPTIMUM, count: 1 }, { score: SET_GREEDY, count: 1 }]]);
+    expect([h.omitted, h.drawn]).toEqual([2, rows.length]);
+  });
+
+  it('the memory store lists each hash’s 3 newest rows, newest first, and the omitted count past its cap', async () => {
+    const store = new MemoryStore();
+    for (let k = 0; k < 5; k++) store.seed(SET_KEY, hash(1), GREEDY, null, k);
+    store.seed(SET_KEY, hash(2), OPT, null, 7);
+    const all = await store.setAnswers(SET_KEY, null);
+    expect(all.rows.map((r) => [r.player, r.steps])).toEqual([[1, 7], [2, 4], [2, 3], [2, 2]]);
+    store.listAtMost = 2;
+    expect(await store.setAnswers(SET_KEY, null)).toMatchObject({ omitted: 2 });
+  });
+});
+
+describe('AC-67 and AC-19: the handler with its live store, against PGlite with 0001', () => {
+  let rest: PgRest;
+  const live = () => restStore({ url: 'https://auth.example.test', anonKey: 'anon-key', fetch: rest.fetch });
+
+  beforeAll(async () => {
+    rest = await PgRest.start();
+  });
+  beforeEach(async () => {
+    rest.calls.length = 0;
+    await rest.d.db.exec(`delete from ${S}.answers; delete from ${S}.counters where scope not in ('minute', 'day', 'day_bytes', 'answers', 'answers_bytes', 'class_answers', 'class_answers_bytes');`);
+  });
+
+  it('calls record_answer with the steps and moves null, then set_answers, by name, and returns the histogram', async () => {
+    const r = await post(ok(), live());
+    expect(r.status).toBe(200);
+    expect(parse<SetPostAnswer>(r)).toMatchObject({ recorded: true, score: SET_OPTIMUM, count: 1, place: 1 });
+    expect(rest.calls.map((c) => [c.url, c.body])).toEqual([
+      ['https://auth.example.test/rest/v1/rpc/record_answer', { level_key: SET_KEY, player_hash: hash(1), answer: OPT, moves: null, steps: 700_000 }],
+      ['https://auth.example.test/rest/v1/rpc/set_answers', { set_key: SET_KEY, max_rows: 5000 }],
+    ]);
+    const rows = await rest.d.su<{ steps: number; moves: number | null; answer: number[][] }>(`select steps::int as steps, moves, answer from ${S}.answers`);
+    expect(rows).toEqual([{ steps: 700_000, moves: null, answer: OPT }]);
+    // The same result again is no new row; a second player's lookahead counts.
+    await post(ok(), live());
+    const two = parse<SetPostAnswer>(await post(ok({ hash: hash(2), answer: LOOK, steps: 20_000 }), live()));
+    expect([two.count, two.place, two.recorded]).toEqual([2, 2, true]);
+    const get = parse<SetHistogram>(await call({ method: 'GET', path: `/api/answers?level=${SET_KEY}` }, live()));
+    expect(get).toMatchObject({ count: 2, omitted: 0, drawn: 2 });
+  });
+
+  it('returns the database’s limit (a 21st different result of one hash) as recorded: false', async () => {
+    for (let k = 0; k < 20; k++) {
+      const answer = OPT.map((a, i) => (i === 0 ? [k + 1] : a));
+      await rest.d.su(`insert into ${S}.answers (level_key, player_hash, answer, answer_md5, moves, steps) values ($1, $2, $3, md5($3::jsonb::text), null, 1)`, [SET_KEY, hash(1), JSON.stringify(answer)]);
+    }
+    expect(parse<SetPostAnswer>(await post(ok(), live()))).toMatchObject({ recorded: false, code: 'limit' });
+  });
+
+  it('leaves out rows written straight to the database that are not ten allowed answers', async () => {
+    const put = (h: string, a: unknown) => rest.d.su(`insert into ${S}.answers (level_key, player_hash, answer, answer_md5, moves, steps) values ($1, $2, $3, md5($3::jsonb::text), null, 5)`, [SET_KEY, h, JSON.stringify(a)]);
+    await put(hash(7), OPT.map((a, i) => (i === 5 ? [1] : a)));
+    await put(hash(8), GREEDY);
+    const b = parse<SetPostAnswer>(await post(ok(), live()));
+    expect([b.count, b.drawn]).toEqual([2, 3]);
+  });
+});
