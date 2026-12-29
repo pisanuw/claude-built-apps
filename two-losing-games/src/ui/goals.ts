@@ -12,7 +12,8 @@ export interface GoalsPanel {
   update(solved: ReadonlyMap<GoalId, string>, announce: boolean): void;
 }
 
-export function createGoals(): GoalsPanel {
+/** `solved` hears each goal the player solves (one announced as new), for the game's events (AC-39). */
+export function createGoals(on: { solved?: (goal: GoalId) => void } = {}): GoalsPanel {
   const count = el('p', { class: 'goal-count' });
   const status = el('p', { class: 'goal-status', role: 'status' });
   const heading = el('h2', { id: 'goals-heading', tabindex: -1 }, 'Goals');
@@ -34,6 +35,7 @@ export function createGoals(): GoalsPanel {
     root,
     update(solved, announce) {
       const newly: string[] = [];
+      const ids: GoalId[] = [];
       for (const r of rows) {
         const by = solved.get(r.g.id);
         r.li.classList.toggle('solved', by !== undefined);
@@ -43,14 +45,20 @@ export function createGoals(): GoalsPanel {
           r.hintButton.hidden = true;
           r.hint.hidden = true;
           r.hintButton.setAttribute('aria-expanded', 'false');
-          if (!before.has(r.g.id)) newly.push(r.g.words);
+          if (!before.has(r.g.id)) {
+            newly.push(r.g.words);
+            ids.push(r.g.id);
+          }
         } else {
           r.state.textContent = 'Not solved yet.';
           r.hintButton.hidden = false;
         }
       }
       count.textContent = `${solved.size} of 6 solved`;
-      if (announce && newly.length > 0) status.textContent = `Goal solved: ${newly.join('; ')}.`;
+      if (announce && newly.length > 0) {
+        status.textContent = `Goal solved: ${newly.join('; ')}.`;
+        for (const id of ids) on.solved?.(id);
+      }
       before = new Set(solved.keys());
     },
   };

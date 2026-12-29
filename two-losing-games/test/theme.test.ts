@@ -8,18 +8,20 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { MONOREPO } from './monorepo';
 import { mountApp } from '../src/ui/app';
 
 const sha = (s: string | Uint8Array, enc: 'hex' | 'base64') => createHash('sha256').update(s).digest(enc);
 const SOURCE = '../platform/src/theme/';
-const HW_THEME_SHA256 = sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex');
-const THEME_INIT_CSP = `'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'`;
+// The platform's files exist only in the monorepo; a lone copy of the folder skips the comparison (R6.1-3).
+const HW_THEME_SHA256 = MONOREPO ? sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex') : '';
+const THEME_INIT_CSP = MONOREPO ? `'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'` : '';
 
 const html = readFileSync('index.html', 'utf8');
 const css = readFileSync('src/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
 describe('AC-40 the light and dark mode switch', () => {
-  it('hw-theme.js and its types are the platform copies, unchanged (sha256)', () => {
+  it.skipIf(!MONOREPO)('hw-theme.js and its types are the platform copies, unchanged (sha256)', () => {
     expect(sha(readFileSync('src/lib/hw-theme.js'), 'hex')).toBe(HW_THEME_SHA256);
     expect(sha(readFileSync('src/lib/hw-theme.d.ts'), 'hex')).toBe(sha(readFileSync(`${SOURCE}hw-theme.d.ts`), 'hex'));
   });
@@ -28,7 +30,7 @@ describe('AC-40 the light and dark mode switch', () => {
     const head = html.slice(0, html.indexOf('</head>'));
     const m = head.match(/<script>([^<]*hw-theme[^<]*)<\/script>/);
     expect(m).not.toBeNull();
-    expect(`'sha256-${sha(m![1], 'base64')}'`).toBe(THEME_INIT_CSP);
+    if (MONOREPO) expect(`'sha256-${sha(m![1], 'base64')}'`).toBe(THEME_INIT_CSP);
     const stylesheet = head.search(/<link[^>]+stylesheet|<style/);
     expect(stylesheet === -1 || head.indexOf(m![0]) < stylesheet).toBe(true);
     expect(head.indexOf(m![0])).toBeLessThan(head.indexOf('<meta'));
@@ -100,6 +102,10 @@ describe('AC-40 the light and dark mode switch', () => {
           ['--muted', '--surface', 4.5],
           ['--on-dial', '--dial-bad', 4.5],
           ['--on-dial', '--dial-good', 4.5],
+          // Google's sign-in button in each theme (AC-25): its text on its fill, its border against the page.
+          ['--g-text', '--g-fill', 4.5],
+          ['--g-text', '--g-hover', 4.5],
+          ['--g-stroke', '--bg', 3],
         ];
         for (const [fg, bg, min] of pairs) expect(ratio(rgb(t[fg]), rgb(t[bg])), `${theme}: ${fg} on ${bg}`).toBeGreaterThanOrEqual(min);
         const [text, bg] = [rgb(t['--text']), rgb(t['--bg'])];
@@ -124,7 +130,7 @@ describe('AC-40 the light and dark mode switch', () => {
 
     it('no rule hides an empty status region (R3.1-2), and a pressed switch is filled with --accent and --on-accent (R3.1-3)', () => {
       const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => ({ sel: sel.trim(), body }));
-      const statusClasses = ['result', 'goal-status', 'list-status', 'step-status', 'seeing-status'];
+      const statusClasses = ['result', 'goal-status', 'list-status', 'step-status', 'seeing-status', 'account-note', 'data-status', 'data-summary', 'admin-line'];
       // (An alert, such as the bad-link message, is announced when it appears with its words, so it may hide while empty.)
       const hiding = rules.filter((r) => /display:\s*none/.test(r.body) && statusClasses.some((c) => new RegExp(`\\.${c}(?![\\w-])(?!\\[hidden\\])`).test(r.sel)));
       expect(hiding.map((r) => r.sel)).toEqual([]);

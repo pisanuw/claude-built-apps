@@ -13,13 +13,15 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MONOREPO } from './monorepo';
 import { MIGRATION, nthPattern, S, STAND_IN, uid } from './db';
 
 const URL_ = process.env.TLG_PG_URL;
 const IN_CI = Boolean(process.env.CI);
 
 describe('the race test has its Postgres in CI', () => {
-  it.runIf(IN_CI)('TLG_PG_URL is set (the CI job names its Postgres service)', () => {
+  // Only the monorepo's CI job has the Postgres service; the mirror's has none, and the race test skips there (R6.1-3).
+  it.runIf(IN_CI && MONOREPO)('TLG_PG_URL is set (the CI job names its Postgres service)', () => {
     expect(URL_, 'TLG_PG_URL is missing: the CI job must start its Postgres service and pass its address').toBeTruthy();
   });
 });
