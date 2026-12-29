@@ -25,7 +25,13 @@ const noStore = (): AnswerStore => {
   throw new Error('the database was asked');
 };
 /** World 4's two calls of a store, for the stores a test writes out. */
-const sets = (store: MemoryStore) => ({ recordSet: store.recordSet.bind(store), setAnswers: store.setAnswers.bind(store) });
+const sets = (store: MemoryStore) => ({
+  recordSet: store.recordSet.bind(store),
+  setAnswers: store.setAnswers.bind(store),
+  recordClass: store.recordClass.bind(store),
+  classLevelAnswers: store.classLevelAnswers.bind(store),
+  classSetAnswers: store.classSetAnswers.bind(store),
+});
 const call = (req: ApiRequest, store: () => AnswerStore = noStore) => handle(req, store);
 const post = (body: unknown, store: AnswerStore) =>
   call({ method: 'POST', path: '/api/answers', body: typeof body === 'string' ? body : JSON.stringify(body) }, () => store);
