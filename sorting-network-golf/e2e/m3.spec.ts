@@ -275,8 +275,19 @@ test.describe('R2.1-2: a resize keeps the newest comparator and the outputs in v
 
     // D-22's case: the player's own scroll is kept when it is not at the end.
     const box = page.locator('.board');
-    await box.evaluate((el) => (el.scrollLeft = 0));
-    await expect.poll(() => box.evaluate((el) => el.scrollLeft)).toBe(0);
+    // R3.F2-3: the page learns of a scroll only from the box's `scroll` event, which Chromium sends on the
+    // next frame. Resize only after that event has reached the page (its listener runs before this one,
+    // which was added later), and two frames on, as a person who scrolls and then drags the window does.
+    await box.evaluate(
+      (el) =>
+        new Promise<void>((resolve, reject) => {
+          // At its end after the adds, so setting 0 is a real scroll and sends the event.
+          if (el.scrollLeft === 0) return reject(new Error('the box should start at its end'));
+          el.addEventListener('scroll', () => requestAnimationFrame(() => requestAnimationFrame(() => resolve())), { once: true });
+          el.scrollLeft = 0;
+        }),
+    );
+    expect(await box.evaluate((el) => el.scrollLeft)).toBe(0);
     await page.setViewportSize({ width: 600, height: 800 });
     await expect.poll(() => page.evaluate(() => document.querySelector('.board')!.clientWidth)).toBeLessThan(600);
     expect(await box.evaluate((el) => el.scrollLeft)).toBe(0);

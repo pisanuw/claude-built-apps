@@ -443,3 +443,67 @@ test.describe('R3.F1-1: a double press on the last row takes one when the page m
     expect(await page.evaluate(() => !!document.activeElement?.closest('.comparator-row'))).toBe(false);
   });
 });
+
+// ---- R3.F2-1: a quick single click on the row the page moved under the mouse is taken ----
+
+test.describe('R3.F2-1: hole 3 solved, page at its top, 1280 x 800: removing row 1 moves the last row under the pointer', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  /** Each click's event time and `detail`, as the page saw them. */
+  const recordClicks = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as { clicks: { t: number; detail: number }[] };
+      w.clicks = [];
+      document.addEventListener('click', (e) => w.clicks.push({ t: e.timeStamp, detail: e.detail }), true);
+    });
+  const clicks = (page: Page) => page.evaluate(() => (window as unknown as { clicks: { t: number; detail: number }[] }).clicks);
+  const centre = async (page: Page, i: number) => {
+    const b = (await removeButton(page, i).boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+
+  async function solvedAtTop(page: Page) {
+    await page.goto('/#/hole/3');
+    await addAll(page, FIXTURE_4);
+    await expect(page.locator('.solved-message')).toHaveText('Sorted in 5 strokes. Par.');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await recordClicks(page);
+  }
+
+  test('the finding\'s case: a click on row 1, then a quick click on the last row, takes both', async ({ page }) => {
+    await solvedAtTop(page);
+    const first = await centre(page, 0);
+    await page.mouse.click(first.x, first.y);
+    await expect(page.locator('.comparator-row')).toHaveCount(4);
+    // The list moved up without a scroll; the last row is now a few px from the first press.
+    const last = await centre(page, 3);
+    expect(Math.abs(last.y - first.y)).toBeLessThan(20);
+    await page.mouse.click(last.x, last.y);
+    await expect(page.locator('.comparator-row')).toHaveCount(3);
+    expect(await network(page)).toBe('3-4 1-3 2-4');
+    const c = await clicks(page);
+    expect(c.map((k) => k.detail)).toEqual([1, 1]);
+    expect(c[1].t - c[0].t).toBeLessThan(500);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test('the nearest case the old code got right: a double-click on row 1 there takes one', async ({ page }) => {
+    await solvedAtTop(page);
+    const first = await centre(page, 0);
+    await page.mouse.dblclick(first.x, first.y);
+    await expect(page.locator('.comparator-row')).toHaveCount(4);
+    expect(await network(page)).toBe('3-4 1-3 2-4 2-3');
+    expect((await clicks(page)).map((k) => k.detail)).toEqual([1, 2]);
+    await expect(page.locator('#comparators-heading')).toBeFocused();
+  });
+
+  test('the nearest case the old code got right: a double-click on the last row of the solved list, scrolled into view, takes one', async ({ page }) => {
+    await solvedAtTop(page);
+    // At the top of the page the last row is below the window; bring it in, as a player would.
+    await removeButton(page, 4).scrollIntoViewIfNeeded();
+    const last = await centre(page, 4);
+    await page.mouse.dblclick(last.x, last.y);
+    await expect(page.locator('.comparator-row')).toHaveCount(4);
+    expect(await network(page)).toBe('1-2 3-4 1-3 2-4');
+  });
+});
