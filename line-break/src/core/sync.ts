@@ -107,7 +107,9 @@ export function reconcile(progress: Progress, rows: readonly ProgressRow[]): { p
     if (p.saved === savedKeyOf(best)) {
       if (row) take(row);
       else {
-        const { best: _gone, saved: _mark, ...rest } = p;
+        const rest: LevelProgress = { ...p };
+        delete (rest as { best?: Best }).best;
+        delete (rest as { saved?: string }).saved;
         put(id, rest);
       }
       continue;
