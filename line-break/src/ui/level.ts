@@ -7,8 +7,9 @@
  * row takes the nearest word. A set line's end marker can be dragged to another word, and stops before the next break.
  */
 import { clampMove, clear, moveBreak, newEditor, readiness, rowsOf, toggle, undo, wordInNextRow, type EditorState, type Row } from '../core/editor';
-import { allowed, endPosition, isBadness, isBadnessLine, linesOf, markOf, MARK_TEXT, score, type AnyLine, type Mark, type Scoring } from '../core/model';
-import type { BadnessLevel, BadnessLine } from '../core/badness';
+import { allowed, endPosition, isTypeset, isBadnessLine, linesOf, markOf, MARK_TEXT, score, type AnyLine, type Mark, type Scoring } from '../core/model';
+import type { BadnessLine } from '../core/badness';
+import type { Typeset } from '../core/model';
 import { renderDpPanel } from './dp';
 import { firstOf, openState, withFirst, withLevelState, withSetting, type FirstAnswer } from '../core/progress';
 import { betterThan } from '../core/histogram';
@@ -64,7 +65,7 @@ function costCell(row: Row, scoring: Scoring): HTMLElement {
     cell.append(h('span', { class: 'c1' }, ''));
     return cell;
   }
-  if (isBadnessLine(line) && isBadness(scoring)) return badnessCell(cell, line, scoring);
+  if (isBadnessLine(line) && isTypeset(scoring)) return badnessCell(cell, line, scoring);
   if (line.state === 'over') cell.append(h('span', { class: 'c1 over' }, h('span', { class: 'over-icon' }, '✕'), ` ${-line.slack} over`), h('span', { class: 'c2' }, 'not allowed'));
   else if (line.state === 'last') cell.append(h('span', { class: 'c1' }, 'last line'), h('span', { class: 'c2' }, 'free'));
   else if (line.state === 'exact') cell.append(h('span', { class: 'c1' }, 'full'), h('span', { class: 'c2 n' }, '0'));
@@ -76,7 +77,7 @@ function costCell(row: Row, scoring: Scoring): HTMLElement {
  * Where a ratio sits on the gauge, from 0 (overfull, at the left) to 1 (far too loose, at the right); 0.5 is a line at
  * its natural width. The tolerance is marked where a line's badness reaches it on each side (AC-44).
  */
-export function gaugeOf(level: BadnessLevel, ratio: number): { at: number; tight: number; loose: number } {
+export function gaugeOf(level: Typeset, ratio: number): { at: number; tight: number; loose: number } {
   const rTol = Math.cbrt(level.tolerance / 100);
   const tightLimit = Math.min(1, rTol);
   const place = (r: number) => (r < 0 ? 0.5 + 0.45 * Math.max(r, -1) : 0.5 + (0.4 * Math.min(r, rTol * 1.25)) / rTol);
@@ -84,7 +85,7 @@ export function gaugeOf(level: BadnessLevel, ratio: number): { at: number; tight
 }
 
 /** World 2's margin: a gauge from too tight to too loose with the tolerance marked, then the badness in figures. */
-function badnessCell(cell: HTMLElement, line: BadnessLine, level: BadnessLevel): HTMLElement {
+function badnessCell(cell: HTMLElement, line: BadnessLine, level: Typeset): HTMLElement {
   const g = gaugeOf(level, line.ratio);
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   const bad = !allowed(line);
@@ -109,7 +110,7 @@ function badnessCell(cell: HTMLElement, line: BadnessLine, level: BadnessLevel):
  * an allowed line ends at the column's edge. An overfull line is drawn shrunk all the way; a line with no space, or
  * the rest still unset, at natural width.
  */
-export function spaceAdjust(level: BadnessLevel, line: AnyLine | undefined): number {
+export function spaceAdjust(level: Typeset, line: AnyLine | undefined): number {
   if (!line || !isBadnessLine(line) || !Number.isFinite(line.ratio)) return 0;
   const r = line.state === 'over' ? -1 : line.ratio;
   return r < 0 ? r * level.glue.shrink : r * level.glue.stretch;
@@ -129,13 +130,13 @@ function rowEl(level: Level, row: Row, opts: { handles: boolean; diff?: boolean 
   const txt = h('div', { class: 'txt' });
   const handle = opts.handles && row.kind === 'set' && row.line;
   // Where each word ends, in the level's units, as drawn: a word that ends past the edge is hatched.
-  const adjust = isBadness(scoring) ? spaceAdjust(scoring, row.line) : 0;
-  if (isBadness(scoring) && adjust) txt.style.wordSpacing = `${(adjust / scoring.unitsPerEm).toFixed(5)}em`;
-  const space = isBadness(scoring) ? scoring.glue.width + adjust : 1;
+  const adjust = isTypeset(scoring) ? spaceAdjust(scoring, row.line) : 0;
+  if (isTypeset(scoring) && adjust) txt.style.wordSpacing = `${(adjust / scoring.unitsPerEm).toFixed(5)}em`;
+  const space = isTypeset(scoring) ? scoring.glue.width + adjust : 1;
   let end = 0;
   row.words.forEach((w, i) => {
     if (i > 0) txt.append(' ');
-    end += (i > 0 ? space : 0) + (isBadness(scoring) ? scoring.widths[w] : scoring.lengths[w]);
+    end += (i > 0 ? space : 0) + (isTypeset(scoring) ? scoring.widths[w] : scoring.lengths[w]);
     const past = over && end > scoring.width;
     const span = h('span', { class: `w${past ? ' past' : ''}`, 'data-i': String(w) }, scoring.words[w]);
     // The marker follows the line's last word with no break between them, so it never wraps away from it.
@@ -149,14 +150,14 @@ function rowEl(level: Level, row: Row, opts: { handles: boolean; diff?: boolean 
 }
 
 /** A width in font units as ems: "22.55". */
-export const emText = (level: BadnessLevel, units = level.width): string => String(Math.round((units / level.unitsPerEm) * 1000) / 1000);
+export const emText = (level: Typeset, units = level.width): string => String(Math.round((units / level.unitsPerEm) * 1000) / 1000);
 
 /**
  * The column's size for the stylesheet: World 1 in characters (`--w`), World 2 in ems of IBM Plex Serif (`--wem`),
  * drawn with kerning and ligatures off so each word is as wide as its compiled width (AC-43).
  */
 function columnStyle(page: HTMLElement, editor: HTMLElement, scoring: Scoring): void {
-  if (isBadness(scoring)) {
+  if (isTypeset(scoring)) {
     const wem = String(scoring.width / scoring.unitsPerEm);
     page.classList.add('page-serif');
     editor.classList.add('serif');
@@ -174,7 +175,7 @@ function columnStyle(page: HTMLElement, editor: HTMLElement, scoring: Scoring): 
  */
 export function howtoText(level: Level): HTMLElement[] {
   const s = level.scoring;
-  if (!isBadness(s))
+  if (!isTypeset(s))
     return [h('p', {}, h('strong', {}, 'Tap the word that should end a line'), ' (tap again to undo it). A line costs the square of its empty space: 3 characters short costs 9. The last line is free. Lowest total wins.')];
   const tol = numText(s.tolerance);
   const first = level.number === 1;
@@ -217,7 +218,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   ctx.trackOnce(`level_start:${level.id}`, 'level_start', { level: level.id });
 
   // ---- the skeleton ------------------------------------------------------------------------------------------
-  const badness = isBadness(scoring) ? scoring : null;
+  const badness = isTypeset(scoring) ? scoring : null;
   const fmt = (x: number) => (badness ? numText(x) : String(x));
   const howto = h('div', { class: 'howto', id: 'howto', role: 'note', 'aria-label': 'How to play' }, ...howtoText(level));
   howto.append(h('p', { class: 'keys' }, 'Keys: Tab to the paragraph, arrows to move, Enter to end a line.'));

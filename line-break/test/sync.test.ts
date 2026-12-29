@@ -79,7 +79,7 @@ describe('reconcile (AC-49)', () => {
     expect(marked.levels['w1-01'].saved).toBe(savedKeyOf({ key: L1.key, answer: S1.greedyAnswer }));
     expect(marked.levels['w1-01'].best).toBe(greedyHere.levels['w1-01'].best);
     expect(withAccountRows(marked, [row([...S1.greedyAnswer])])).toBeNull();
-    expect(withAccountRows(greedyHere, [{ level_id: 'w3-01', level_key: 'w3-01.00000000', answer: [1], moves: 1 }])).toBeNull();
+    expect(withAccountRows(greedyHere, [{ level_id: 'w3-99', level_key: 'w3-99.00000000', answer: [1], moves: 1 }])).toBeNull();
     const two = withSetting(withSetting(emptyProgress(), L2, solutionOf(L2).greedyAnswer, solutionOf(L2).greedyTotal), L1, S1.greedyAnswer, S1.greedyTotal);
     expect(rowsToWrite(two, []).map((r) => r.level_id)).toEqual(['w1-01', 'w1-02']);
     const unknown: Progress = { ...two, levels: { ...two.levels, 'w9-01': two.levels['w1-01'] } };
