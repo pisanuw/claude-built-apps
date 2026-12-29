@@ -96,8 +96,8 @@ export function reconcile(progress: Progress, rows: readonly ProgressRow[]): { p
     const best = p?.best;
     const take = (r: ProgressRow) => {
       const theirs = bestOfRow(level, r);
-      const base: LevelProgress = p ?? { key: level.key, breaks: [], moves: 0, history: [] };
-      if (best && savedKeyOf(best) === savedKeyOf(theirs) && p?.saved === savedKeyOf(theirs)) return;
+      const base = without(p ?? { key: level.key, breaks: [], moves: 0, history: [] }, 'latest');
+      if (best && savedKeyOf(best) === savedKeyOf(theirs) && p?.saved === savedKeyOf(theirs) && !p.latest) return;
       put(id, { ...base, best: best && savedKeyOf(best) === savedKeyOf(theirs) ? best : theirs, saved: savedKeyOf(theirs) });
     };
     if (!best) {
@@ -106,12 +106,13 @@ export function reconcile(progress: Progress, rows: readonly ProgressRow[]): { p
     }
     if (p.saved === savedKeyOf(best)) {
       if (row) take(row);
-      else {
-        const rest: LevelProgress = { ...p };
-        delete (rest as { best?: Best }).best;
-        delete (rest as { saved?: string }).saved;
-        put(id, rest);
-      }
+      else if (p.latest) {
+        // Deleted elsewhere, and solved again here since (R3.2-1): the new solve is what the account gets, also when
+        // it is no better than the deleted best.
+        const again = p.latest;
+        put(id, { ...without(without(p, 'latest'), 'saved'), best: again });
+        writes.push(rowOf(id, again));
+      } else put(id, without(without(p, 'best'), 'saved'));
       continue;
     }
     if (!row) {
@@ -131,11 +132,18 @@ export function markSaved(progress: Progress, written: readonly ProgressRow[]): 
   for (const r of written) {
     const p = progress.levels[r.level_id];
     const mark = savedKeyOf({ key: r.level_key, answer: r.answer });
-    if (!p?.best || savedKeyOf(p.best) !== mark || p.saved === mark) continue;
+    if (!p?.best || savedKeyOf(p.best) !== mark || (p.saved === mark && !p.latest)) continue;
     levels ??= { ...progress.levels };
-    levels[r.level_id] = { ...p, saved: mark };
+    levels[r.level_id] = { ...without(p, 'latest'), saved: mark };
   }
   return levels ? { ...progress, levels } : null;
+}
+
+/** A level's entry without one of its optional fields. */
+function without(p: LevelProgress, field: 'best' | 'saved' | 'latest'): LevelProgress {
+  const copy: Partial<Record<string, unknown>> & LevelProgress = { ...p };
+  delete copy[field];
+  return copy;
 }
 
 const hasWork = (p: LevelProgress | undefined) => !!p && (p.breaks.length > 0 || p.history.length > 0 || p.moves > 0);
@@ -164,6 +172,7 @@ export function mergeLocal(person: Progress, signedOut: Progress): Progress {
       ...(first ? { first } : {}),
       // The account's mark stays with the person's own best; a signed-out best that won is not in the account yet.
       ...(theirs?.saved ? { saved: theirs.saved } : {}),
+      ...(theirs?.latest && best === theirs.best ? { latest: theirs.latest } : {}),
     };
   }
   const tracked = [...person.tracked, ...signedOut.tracked.filter((t) => !person.tracked.includes(t))];

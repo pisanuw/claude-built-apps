@@ -300,6 +300,78 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     expect(third.ctx.progress().levels['w1-01'].best?.answer).toEqual(S1.greedyAnswer);
     expect(server.rowsOf(A.id).find((r) => r.level_id === 'w1-01')?.answer).toEqual(S1.greedyAnswer);
   });
+  for (const again of ['the same answer', 'a worse answer'] as const) {
+    it(`a level solved again with ${again} on a device that still holds the deleted, marked best reaches the account (R3.2-1)`, async () => {
+      const server = new FakeServer();
+      const one = signedPage('#/', new FakeStorage(), server);
+      one.page.ctx.cloud.setPerson(A);
+      one.page.ctx.update((q) => setOptimal(q, L1));
+      await one.page.ctx.cloud.sync();
+      const two = device(server);
+      two.ctx.cloud.setPerson(A);
+      await flush();
+      await flush();
+      expect(two.ctx.progress().levels['w1-01'].saved).toBeTruthy();
+      await one.page.ctx.cloud.deleteData();
+      // Device 2, not reloaded, sets w1-01 again; the solve's own sync follows.
+      two.ctx.update((q) => (again === 'the same answer' ? setOptimal(q, L1) : setGreedy(q, L1)));
+      two.ctx.afterSolve('w1-01');
+      await flush();
+      await flush();
+      const want = again === 'the same answer' ? S1.optimum.answer : S1.greedyAnswer;
+      expect(server.rowsOf(A.id).map((r) => r.answer)).toEqual([want]);
+      expect(two.ctx.progress().levels['w1-01'].best?.answer).toEqual(want);
+      expect(two.ctx.progress().levels['w1-01'].latest).toBeUndefined();
+    });
+  }
+  it('a re-solve with no delete writes nothing and clears the latest setting (R3.2-1)', async () => {
+    const server = new FakeServer();
+    const one = signedPage('#/', new FakeStorage(), server);
+    one.page.ctx.cloud.setPerson(A);
+    one.page.ctx.update((q) => setOptimal(q, L1));
+    await one.page.ctx.cloud.sync();
+    const saves = server.saves.length;
+    one.page.ctx.update((q) => setGreedy(q, L1));
+    expect(one.page.ctx.progress().levels['w1-01'].latest?.answer).toEqual(S1.greedyAnswer);
+    await one.page.ctx.cloud.sync();
+    expect(server.saves.length).toBe(saves);
+    expect(server.rowsOf(A.id).map((r) => r.answer)).toEqual([S1.optimum.answer]);
+    expect(one.page.ctx.progress().levels['w1-01'].latest).toBeUndefined();
+  });
+  it('the device that wrote a best marks it, so a delete from another browser is not written back by it (R3.2-5, M7)', async () => {
+    const server = new FakeServer();
+    const one = signedPage('#/', new FakeStorage(), server);
+    one.page.ctx.cloud.setPerson(A);
+    one.page.ctx.update((q) => setOptimal(q, L1));
+    await one.page.ctx.cloud.sync();
+    const two = device(server);
+    two.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    await two.ctx.cloud.deleteData();
+    await one.page.ctx.cloud.sync();
+    expect(server.rowsOf(A.id)).toEqual([]);
+  });
+  it('a sign-in on a browser whose session ended without a sign-out keeps the marks, so a delete made meanwhile is not written back (R3.2-5, M8)', async () => {
+    const server = new FakeServer();
+    const one = signedPage('#/', new FakeStorage(), server);
+    one.page.ctx.cloud.setPerson(A);
+    one.page.ctx.update((q) => setOptimal(q, L1));
+    await one.page.ctx.cloud.sync();
+    const two = device(server);
+    two.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    // Device 2's session ends without a sign-out: a later page there knows nobody, and Ann's copy stays.
+    const later = device(server, two.storage);
+    later.ctx.cloud.setPerson(null);
+    later.ctx.update((q) => withLevelState(setGreedy(q, L1), L1, { breaks: [4], moves: 1, history: [] }));
+    await one.page.ctx.cloud.deleteData();
+    later.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    expect(server.rowsOf(A.id)).toEqual([]);
+  });
   it('a sync still reading when the delete goes out writes nothing after it', async () => {
     const { page: p, server, storage } = signedPage('#/');
     p.ctx.cloud.setPerson(null);

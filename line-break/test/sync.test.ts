@@ -123,6 +123,37 @@ describe('a delete from another browser (R3.1-1)', () => {
     expect(r.progress?.levels['w1-01'].best?.answer).toEqual(S1.greedyAnswer);
     expect(r.progress?.levels['w1-01'].saved).toBe(savedKeyOf({ key: L1.key, answer: S1.greedyAnswer }));
   });
+  it('keeps a setting that did not beat a marked best as the latest, and writes it when the marked best was deleted (R3.2-1)', () => {
+    const again = withSetting(saved, L1, S1.greedyAnswer, S1.greedyTotal, 3);
+    expect(again.levels['w1-01'].best?.answer).toEqual(S1.optimum.answer);
+    expect(again.levels['w1-01'].latest).toEqual({ key: L1.key, answer: S1.greedyAnswer, total: S1.greedyTotal, moves: 3 });
+    // Not beside a best the account does not hold.
+    expect(withSetting(opt, L1, S1.greedyAnswer, S1.greedyTotal, 3).levels['w1-01'].latest).toBeUndefined();
+    // A better setting replaces the best and leaves no latest.
+    const greedySaved = markSaved(withSetting(emptyProgress(), L1, S1.greedyAnswer, S1.greedyTotal, 3), [row(S1.greedyAnswer, L1.key, 3)]) as Progress;
+    const worse = withSetting(greedySaved, L1, S1.greedyAnswer, S1.greedyTotal, 4);
+    expect(worse.levels['w1-01'].latest).toBeTruthy();
+    expect(withSetting(worse, L1, S1.optimum.answer, S1.optimum.total, 2).levels['w1-01'].latest).toBeUndefined();
+    const deleted = reconcile(again, []);
+    expect(deleted.writes).toEqual([row(S1.greedyAnswer, L1.key, 3)]);
+    expect(deleted.progress?.levels['w1-01'].best?.answer).toEqual(S1.greedyAnswer);
+    expect(deleted.progress?.levels['w1-01'].saved).toBeUndefined();
+    expect(markSaved(deleted.progress as Progress, deleted.writes)?.levels['w1-01'].saved).toBe(savedKeyOf({ key: L1.key, answer: S1.greedyAnswer }));
+    // No delete: the row equals the best, nothing is written, and the latest goes.
+    const kept = reconcile(again, [row(S1.optimum.answer, L1.key, 5)]);
+    expect(kept.writes).toEqual([]);
+    expect(kept.progress?.levels['w1-01'].latest).toBeUndefined();
+    expect(kept.progress?.levels['w1-01'].best?.answer).toEqual(S1.optimum.answer);
+    // Stored and read back; kept through a change of breaks and a merge of the signed-out copy.
+    const read = parseProgress(JSON.stringify(withLevelState(again, L1, { breaks: [1], moves: 1, history: [] }))).progress;
+    expect(read.levels['w1-01'].latest?.answer).toEqual(S1.greedyAnswer);
+    expect(parseProgress(JSON.stringify({ ...again, levels: { 'w1-01': { ...again.levels['w1-01'], latest: { key: 1 } } } })).progress.levels['w1-01'].latest).toBeUndefined();
+    expect(mergeLocal(again, emptyProgress()).levels['w1-01'].latest?.answer).toEqual(S1.greedyAnswer);
+  });
+  it('marks a written level and clears its latest (markSaved)', () => {
+    const withLatest = { ...saved, levels: { 'w1-01': { ...saved.levels['w1-01'], latest: { key: L1.key, answer: S1.greedyAnswer, total: S1.greedyTotal } } } };
+    expect(markSaved(withLatest, [row(S1.optimum.answer, L1.key, 5)])?.levels['w1-01'].latest).toBeUndefined();
+  });
   it('keeps the mark through a stored copy and a change of the level’s breaks', () => {
     const read = parseProgress(JSON.stringify(withLevelState(saved, L1, { breaks: [2], moves: 1, history: [] }))).progress;
     expect(read.levels['w1-01'].saved).toBe(saved.levels['w1-01'].saved);
