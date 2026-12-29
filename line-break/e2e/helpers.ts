@@ -70,6 +70,11 @@ import type { BrowserContext, Page as PwPage } from '@playwright/test';
 import { handle } from '../src/server/api';
 import { MemoryStore } from '../test/helpers/memory-store';
 import { solutionOf as solution } from '../src/levels/index';
+import fs from 'node:fs';
+import { RULE_PARAGRAPHS, SET_KEY } from '../src/levels/world4';
+import { STEP_LIMIT } from '../src/rules/limits';
+import { STARTER_RULE } from '../src/rules/starter';
+import { runRule } from '../src/rules/run';
 
 export function seededStore(): MemoryStore {
   const store = new MemoryStore();
@@ -78,6 +83,17 @@ export function seededStore(): MemoryStore {
     for (let p = 0; p < 12; p++) store.seed(level.key, (li * 100 + p + 1).toString(16).padStart(64, '0'), [...(p < 3 ? s.optimum.answer : s.greedyAnswer)], 5 + (p % 4) * 3);
   });
   return store;
+}
+
+/** The DP rule of test/rules/dp.rule, optimal on all ten of World 4's paragraphs. */
+export const DP_RULE = fs.readFileSync('test/rules/dp.rule', 'utf8');
+
+/** World 4's set key seeded with 8 players: 3 optimal (by the DP rule, with different steps) and 5 at greedy. */
+export function seededSets(store: MemoryStore): void {
+  const levels = RULE_PARAGRAPHS.map((p) => p.scoring);
+  const dp = runRule(DP_RULE, levels, STEP_LIMIT).map((r) => (r.ok ? r.answer : []));
+  const greedy = runRule(STARTER_RULE, levels, STEP_LIMIT).map((r) => (r.ok ? r.answer : []));
+  for (let k = 0; k < 8; k++) store.seed(SET_KEY, (9000 + k).toString(16).padStart(64, '0'), k < 3 ? dp : greedy, null, k < 3 ? 800_000 + k * 100_000 : 2_000 + k);
 }
 
 export interface FakeAnswers {

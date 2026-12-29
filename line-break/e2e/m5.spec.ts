@@ -6,24 +6,15 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
-import { fakeAnswers, seededStore, watchErrors } from './helpers';
+import { DP_RULE, fakeAnswers, seededSets, seededStore, watchErrors } from './helpers';
 import { RULE_PARAGRAPHS, SET_KEY, SET_OPTIMUM } from '../src/levels/world4';
 import { STEP_LIMIT } from '../src/rules/limits';
 import { STARTER_RULE } from '../src/rules/starter';
 import { runRule } from '../src/rules/run';
-import type { MemoryStore } from '../test/helpers/memory-store';
 
 const isPhone = (name: string) => name === 'phone';
-const DP_RULE = fs.readFileSync('test/rules/dp.rule', 'utf8');
 const LOOKAHEAD_RULE = fs.readFileSync('test/rules/lookahead.rule', 'utf8');
 const LEVELS = RULE_PARAGRAPHS.map((p) => p.scoring);
-
-/** The set key seeded with 8 players: 3 optimal (by the DP rule, with different steps) and 5 at greedy. */
-function seededSets(store: MemoryStore): void {
-  const dp = runRule(DP_RULE, LEVELS, STEP_LIMIT).map((r) => (r.ok ? r.answer : []));
-  const greedy = runRule(STARTER_RULE, LEVELS, STEP_LIMIT).map((r) => (r.ok ? r.answer : []));
-  for (let k = 0; k < 8; k++) store.seed(SET_KEY, (9000 + k).toString(16).padStart(64, '0'), k < 3 ? dp : greedy, null, k < 3 ? 800_000 + k * 100_000 : 2_000 + k);
-}
 
 /** Writes a rule into the editor (as a paste would). */
 async function writeRule(page: Page, source: string) {
