@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CASES } from '../src/core/cases';
 import { declinedTag, parseKey, PROGRESS_KEY, serialiseKey, type Solve, type StoredKey } from '../src/core/progress';
 import type { AuthLink, Person, Tabs } from '../src/ui/account';
-import { Account, browserTabs, connectSignIn, forgetRouteOnReturn, keepRoute, RETURN_KEY, sessionHint, TAB_PERSON_KEY, takeRoute, watchPresses } from '../src/ui/account';
+import { Account, browserTabs, connectSignIn, forgetRouteOnReturn, keepRoute, RETURN_KEY, sessionHint, TAB_PERSON_KEY, TABS_LATE_MS, takeRoute, watchPresses } from '../src/ui/account';
 import { DRAFT_KEY } from '../src/ui/make-view';
 import { localKey, type LocalKey } from '../src/ui/progress-store';
 import { A, B, FakeLink, flush } from './fake-link';
@@ -792,17 +792,22 @@ describe('R5.3-1 two tabs: each request goes with the token of the person it is 
   // order. The fake keeps them apart: `announce` is the broadcast alone, `store` the storage alone.
   const row = (id: string) => ({ case_id: id, lines: 1, tries: 1, solved_at: 'x' });
 
-  it('B is announced while this tab\'s storage is still empty: B\'s records, not "Could not load your progress."', async () => {
+  it('B is announced while this tab\'s storage is still empty: B\'s records once the storage shows B, not "Could not load your progress."', async () => {
     start(null);
     await flush();
     link.rows.set(B.id, new Map([['01', row('01')]]));
     link.announce(B);
     await flush();
+    // The requests wait for the storage to show B's session (R5.F-1, D-102): nothing has gone yet, and nothing failed.
+    expect(account.state()).toBe('loading');
+    expect(link.touches).toEqual([]);
+    // The storage catches up.
+    link.store(B);
+    await flush();
     expect(account.state()).toBe('ready');
     expect(Object.keys(account.read())).toEqual(['01']);
     expect(link.touches).toEqual([B.id]);
-    // The storage catches up; nothing more is asked.
-    link.store(B);
+    // The same person again: nothing more is asked.
     link.announce(B);
     await flush();
     expect(link.touches).toEqual([B.id]);
@@ -863,6 +868,66 @@ describe('R5.3-1 two tabs: each request goes with the token of the person it is 
     expect(await account.record('07', { lines: 1, tries: 1 })).toBe(false);
     expect(link.sent.map((s) => s.user)).toEqual(['nobody']);
     expect(link.rows.get(B.id)?.size ?? 0).toBe(0);
+  });
+});
+
+describe('R5.F-1: after "Sign out", a page told of the person again does not read or write their account', () => {
+  const row = (id: string) => ({ case_id: id, lines: 1, tries: 1, solved_at: 'x' });
+
+  it('signed out here, then a tab that was loading announces A again, with A\'s session and none in storage: nothing goes as A', async () => {
+    start(A);
+    link.rows.set(A.id, new Map([['20', row('20')], ['21', row('21')], ['22', row('22')]]));
+    await flush();
+    expect(Object.keys(account.read())).toEqual(['20', '21', '22']);
+    // "Sign out" in this tab: the storage is emptied, then the library says so.
+    link.emit(null);
+    await flush();
+    const touches = link.touches.length;
+    // The loading tab's start-up message, after the sign-out.
+    link.announce(A);
+    await flush();
+    expect(account.state()).toBe('loading');
+    link.catchUpEnds();
+    await flush();
+    expect(account.state()).toBe('error');
+    expect(account.read()).toEqual({});
+    expect(link.touches.slice(touches)).toEqual(['nobody']);
+    // "Download my progress" and a solve: nothing of A's is read or written.
+    const file = account.exportFile();
+    const saved = account.record('07', { lines: 1, tries: 1 });
+    await flush();
+    link.catchUpEnds();
+    await expect(file).rejects.toThrow();
+    expect(await saved).toBe(false);
+    expect(link.sent.map((s) => s.user)).toEqual(['nobody']);
+    expect([...(link.rows.get(A.id)?.keys() ?? [])]).toEqual(['20', '21', '22']);
+  });
+
+  it('another form, the tab that was loading: the storage emptied by a "Sign out" it did not hear of; nothing goes as A', async () => {
+    start(A);
+    link.rows.set(A.id, new Map([['20', row('20')]]));
+    await flush();
+    link.store(null);
+    const file = account.exportFile();
+    await flush();
+    link.catchUpEnds();
+    await expect(file).rejects.toThrow();
+  });
+
+  it('the nearest case: A signs in again, and the storage shows it after the broadcast; A\'s account as before', async () => {
+    start(A);
+    link.rows.set(A.id, new Map([['20', row('20')]]));
+    await flush();
+    link.emit(null);
+    await flush();
+    link.announce(A);
+    await flush();
+    link.store(A);
+    await flush();
+    expect(account.state()).toBe('ready');
+    expect(Object.keys(account.read())).toEqual(['20']);
+    expect(link.touches.slice(-1)).toEqual([A.id]);
+    expect(link.lookedAgain).toBeGreaterThan(0);
   });
 });
 
@@ -1011,9 +1076,56 @@ describe('R5.3-2 "Sign out" pressed in another tab during this tab\'s merge', ()
     // A message of another shape is not a press.
     const raw = new Channel('nobody-said-that.tabs');
     raw.postMessage({ other: 1 });
-    raw.postMessage({ signedOut: B.id });
+    raw.postMessage({ signedOut: B.id, at: Date.now() });
     await vi.waitFor(() => expect(heard).toEqual([A.id, `self:${B.id}`]));
     raw.close();
+  });
+
+  it('R5.F-3: a press heard late is ignored, so records the same person claimed since stay; one heard in time removes them', async () => {
+    class Channel extends BroadcastChannel {
+      constructor(name: string) {
+        super(name);
+        (this as unknown as { unref?: () => void }).unref?.();
+      }
+    }
+    const win = { BroadcastChannel: Channel } as unknown as Window;
+    let clock = 1_000_000;
+    const tabs = browserTabs(win, () => clock);
+    new Account(window, localKey(window), { known: true, tabs });
+    const other = new Channel('nobody-said-that.tabs');
+    const claimed = () => localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: A.id, solves: { '03': { lines: 2, tries: 1 } } } }));
+    const heard = () =>
+      new Promise<void>((r) => {
+        const stop = tabs.onSignedOut(() => (stop(), r()));
+      });
+    // An ignored message reaches no listener. A press for B in time, sent after it from the same tab, is heard after it.
+    const quiet = async () => {
+      const marker = heard();
+      other.postMessage({ signedOut: B.id, at: clock });
+      await marker;
+    };
+    // The case named: the press was 3.001 seconds ago; A has signed in again since and said "Yes".
+    claimed();
+    other.postMessage({ signedOut: A.id, at: clock - TABS_LATE_MS - 1 });
+    await quiet();
+    expect(stored().pending.user).toBe(A.id);
+    // Other forms: no time, a time that is not a number, a time ahead of this tab's clock by more than the limit.
+    other.postMessage({ signedOut: A.id });
+    other.postMessage({ signedOut: A.id, at: String(clock) });
+    other.postMessage({ signedOut: A.id, at: clock + TABS_LATE_MS + 1 });
+    await quiet();
+    expect(stored().pending.user).toBe(A.id);
+    // The nearest case: heard in time (at the limit), the records go.
+    const once = heard();
+    clock += 10;
+    other.postMessage({ signedOut: A.id, at: clock - TABS_LATE_MS });
+    await once;
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    // The press carries its time.
+    const sent = new Promise<unknown>((r) => (other.onmessage = (e) => r(e.data)));
+    tabs.signedOut(A.id);
+    expect(await sent).toEqual({ signedOut: A.id, at: clock });
+    other.close();
   });
 
   it('the press in this tab tells the other tabs, with the person who was signed in; a press signed out tells nobody', async () => {

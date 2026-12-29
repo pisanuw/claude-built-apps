@@ -14,7 +14,7 @@
  * - Every request names the person it is for, and goes with that person's token (src/signin.ts; R5.3-1, D-100).
  * - "Sign out" pressed in another tab tells this one (`Tabs`), which removes that person's unsaved records again: a
  *   merge here may have written them back from a view of the key that did not yet show the other tab's removal
- *   (R5.3-2, D-101).
+ *   (R5.3-2, D-101). A message heard more than a few seconds after the press is ignored (R5.F-3, D-104).
  *
  * The sign-in library sends `SIGNED_IN` again each time the tab becomes visible (knowledge/README.md, 2026-11-20), and
  * twice at a load: only a person different from the last one counts as a sign-in.
@@ -61,8 +61,18 @@ export interface Tabs {
   onSignedOut(listener: (user: string) => void): () => void;
 }
 
-/** `Tabs` over a BroadcastChannel, which stores nothing; without one, no other tab is told. */
-export function browserTabs(win: Window): Tabs {
+/**
+ * A "Sign out" message older than this is not acted on (R5.F-3, D-104). The race it closes, another tab's write from a
+ * view of the key that does not show the press yet, lasts milliseconds; a message heard seconds late could find
+ * records the same person has claimed since, after signing in again and saying "Yes".
+ */
+export const TABS_LATE_MS = 3000;
+
+/**
+ * `Tabs` over a BroadcastChannel, which stores nothing; without one, no other tab is told. Each message carries the
+ * time of the press, by this browser's clock, which its tabs share.
+ */
+export function browserTabs(win: Window, now: () => number = () => Date.now()): Tabs {
   const Channel = (win as Window & { BroadcastChannel?: typeof BroadcastChannel }).BroadcastChannel;
   let channel: BroadcastChannel | null = null;
   try {
@@ -73,15 +83,17 @@ export function browserTabs(win: Window): Tabs {
   return {
     signedOut(user) {
       try {
-        channel?.postMessage({ signedOut: user });
+        channel?.postMessage({ signedOut: user, at: now() });
       } catch {
         /* no other tab is told */
       }
     },
     onSignedOut(listener) {
       const onMessage = (e: MessageEvent) => {
-        const user = (e.data as { signedOut?: unknown } | null)?.signedOut;
-        if (typeof user === 'string') listener(user);
+        const data = e.data as { signedOut?: unknown; at?: unknown } | null;
+        const user = data?.signedOut;
+        const at = data?.at;
+        if (typeof user === 'string' && typeof at === 'number' && Math.abs(now() - at) <= TABS_LATE_MS) listener(user);
       };
       channel?.addEventListener('message', onMessage);
       return () => channel?.removeEventListener('message', onMessage);

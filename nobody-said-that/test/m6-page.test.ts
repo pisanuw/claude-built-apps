@@ -1106,7 +1106,13 @@ describe('Milestone 5\'s minors carried to milestone 6', () => {
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
     const person = link.api.person;
-    link.api.person = async (user) => (await held, person(user));
+    // The request leaves with A's token at once; only its answer is held (R6.3-1: a held call would pick its token
+    // after the change to B, and fail without the page's own check).
+    link.api.person = async (user) => {
+      const answer = person(user);
+      await held;
+      return answer;
+    };
     button('Download my progress').click();
     link.emit(null);
     link.emit(B);

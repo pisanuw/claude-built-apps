@@ -1,7 +1,8 @@
 /**
  * A fake sign-in and account API for the page tests. Like the live service, each request writes as the person its
  * token names, and the token is chosen by the page's own rule (src/signin.ts, `sessionTokens`): the session in this
- * browser's storage when it is the person the request is for, else the session the last sign-in event carried. The
+ * browser's storage when it is the person the request is for, else the session the last sign-in event carried (with
+ * no session in storage, once the storage shows it: `catchUpEnds` ends the wait, R5.F-1). The
  * storage and the event are kept apart (`stored`, `announce`, `store`), as another tab's sign-in changes them apart
  * (R5.3-1). The sign-in callback can be sent again for the same person (as the library does when a tab becomes
  * visible). Requests can be held or made to fail.
@@ -46,8 +47,15 @@ export class FakeLink implements AuthLink {
   people: AdminUser[] = [];
   failExport = false;
   private callbacks = new Set<(p: Person | null) => void>();
-  /** The page's own token rule (src/signin.ts). */
-  readonly tokens = sessionTokens(async () => sessionOf(this.stored));
+  /** Requests waiting for the storage to show the session an event carried (src/signin.ts, R5.F-1). */
+  private looks = new Set<(more: boolean) => void>();
+  /** How many times a waiting request was told to look at the storage again. */
+  lookedAgain = 0;
+  /** The page's own token rule (src/signin.ts); a waiting request looks again when this tab's storage changes. */
+  readonly tokens = sessionTokens(
+    async () => sessionOf(this.stored),
+    () => () => new Promise<boolean>((resolve) => this.looks.add(resolve)),
+  );
   readonly api: AccountApi;
 
   /** The person signed in in this tab: in storage and announced (before the page subscribes). */
@@ -57,6 +65,7 @@ export class FakeLink implements AuthLink {
   set person(p: Person | null) {
     this.stored = p;
     this.announced = p;
+    this.wake(true);
   }
 
   constructor() {
@@ -130,6 +139,7 @@ export class FakeLink implements AuthLink {
   /** A sign-in or sign-out in this tab: the storage changes, then the library's event (or the same person again). */
   emit(p: Person | null) {
     this.stored = p;
+    this.wake(true);
     this.announce(p);
   }
   /** The library's event alone, with the session it carries: another tab's broadcast before this tab's storage shows it. */
@@ -141,5 +151,17 @@ export class FakeLink implements AuthLink {
   /** The storage alone: another tab stored a session, and its broadcast has not arrived here yet. */
   store(p: Person | null) {
     this.stored = p;
+    this.wake(true);
+  }
+  /** The time a request may wait for the storage to show its session runs out (src/signin.ts, STORAGE_CATCH_UP_MS). */
+  catchUpEnds() {
+    this.wake(false);
+  }
+  /** The requests waiting for the storage look again (`more`), or stop. */
+  private wake(more: boolean) {
+    const waiting = [...this.looks];
+    this.looks.clear();
+    if (more) this.lookedAgain += waiting.length;
+    for (const resolve of waiting) resolve(more);
   }
 }

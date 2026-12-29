@@ -572,7 +572,7 @@ test('R5.3-2, two tabs: "Sign out" pressed in tab 2 while tab 1 merges; tab 1 is
       }),
   );
   await other.locator('#signin .hw-signin-signout').click();
-  expect(await told).toEqual({ signedOut: a.id });
+  expect(await told).toEqual({ signedOut: a.id, at: expect.any(Number) });
   await expect(page.locator('#signin .hw-signin-google')).toBeVisible();
   const answered = page.waitForEvent('requestfinished', (r) => r.url().endsWith('/rest/v1/rpc/record_solve'));
   release();
