@@ -81,6 +81,8 @@ export function mount(hash = '#/', storage = new FakeStorage(), api = new FakeAp
   const main = document.getElementById('main') as HTMLElement;
   const store = () => storage as unknown as Storage;
   const ctx = makeCtx(localStore(store), { api, device: device ?? localDevice(store, () => 'd'.repeat(32)), storage: store, ...extra });
+  // Nobody signed in, known at once, as the preview build does; a page with an account signs in itself.
+  if (!extra.account) ctx.cloud.setPerson(null);
   const app = mountApp(main, ctx, window);
   return { app, ctx, main, storage, api };
 }

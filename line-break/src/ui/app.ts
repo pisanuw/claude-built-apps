@@ -157,10 +157,24 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
     note.replaceChildren(h('p', {}, NOT_SAVED, ' ', again));
   };
 
+  let drawn = false;
+  /** Whose copy the screen shows: undefined until the sign-in state is known, null for nobody. */
+  let shown: string | null | undefined;
   const draw = (focus = true) => {
     current = parseRoute(win.location.hash);
     screen?.destroy();
     screen = null;
+    // Until the sign-in state is known, nothing is drawn from a copy, written or tracked (R3.1-2, D-82): a signed-in
+    // player's first draw would otherwise come from the signed-out copy. The static first screen stays on the home
+    // route; any other route says "Loading".
+    if (!cloud.isKnown()) {
+      win.document.title = current.name === 'level' ? `${levelById(current.id)?.title ?? 'Level'} · Line Break` : TITLES[current.name];
+      if (current.name !== 'home' || !main.querySelector('h1'))
+        main.replaceChildren(h('section', { class: 'screen loading', 'aria-labelledby': 'loading-title' }, h('h1', { id: 'loading-title', tabindex: '-1' }, 'Loading'), h('p', { role: 'status' }, 'Loading')));
+      return;
+    }
+    drawn = true;
+    shown = cloud.person()?.id ?? null;
     main.replaceChildren();
     if (current.name === 'home') main.append(renderHome(ctx));
     else if (current.name === 'about') main.append(renderAbout());
@@ -202,10 +216,16 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
   };
   const off = cloud.on((e) => {
     if (e === 'person') {
-      draw(false);
+      const into = cloud.person()?.id ?? null;
+      // From nobody to a person, the open level or home takes the merged copy in place (a reveal stays: it is this
+      // person's own now, R3.1-10); any other change draws the screen again, so nothing of the person before stays.
+      if (drawn && shown === null && into && (current.name === 'level' || current.name === 'home')) {
+        shown = into;
+        follow();
+      } else draw(false);
       drawNote();
     } else if (e === 'known') {
-      if (current.name === 'me' || current.name === 'admin') draw(false);
+      if (!drawn || current.name === 'me' || current.name === 'admin') draw(false);
     } else if (e === 'progress') follow();
     else {
       drawNote();

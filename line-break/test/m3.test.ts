@@ -579,6 +579,88 @@ describe('AC-48: the sign-in controls (startApp with a fake auth client)', () =>
   });
 });
 
+describe('R3.1-2: nothing is drawn, written or tracked before the sign-in state is known', () => {
+  afterEach(() => {
+    localStorage.clear();
+    delete (window as { hintwise?: unknown }).hintwise;
+  });
+  it('sends no level_start a signed-in person already sent, at three loads of the level, and no press can reach the signed-out copy', async () => {
+    const track = vi.fn();
+    (window as unknown as { hintwise: unknown }).hintwise = { track };
+    const mine = withLevelState({ ...emptyProgress(), tracked: ['level_start:w1-01'] }, L1, { breaks: [4], moves: 1, history: [[]] });
+    localStorage.setItem(personKey(A.id), JSON.stringify(mine));
+    for (let load = 0; load < 3; load++) {
+      document.body.innerHTML = HEADER;
+      history.replaceState(null, '', '/#/level/w1-01');
+      const auth = fakeAuth(sessionOf(A));
+      let answer: (v: unknown) => void = () => undefined;
+      auth.auth.getSession.mockImplementation(() => new Promise((r) => (answer = r)) as never);
+      started = startApp(document, { client: auth.client, account: new FakeServer().as(() => A.id), signIn: { profileClient: false, storage: null } });
+      await flush();
+      // The session has not arrived: a "Loading" screen, no editor to press, nothing written or sent.
+      expect(document.querySelector('main h1')?.textContent).toBe('Loading');
+      expect(document.querySelector('.play .editor')).toBeNull();
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+      answer({ data: { session: sessionOf(A) }, error: null });
+      await flush();
+      await flush();
+      expect(document.querySelector('main h1')?.textContent).toBe(L1.title);
+      expect(word(3).closest('.row')).not.toBe(word(4).closest('.row'));
+      started.stop();
+      started = null;
+    }
+    expect(track).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem(personKey(A.id)) ?? 'null').levels['w1-01'].breaks).toEqual([4]);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+  it('still sends a signed-out visitor’s first level_start once, also in the preview build', async () => {
+    const track = vi.fn();
+    (window as unknown as { hintwise: unknown }).hintwise = { track };
+    document.body.innerHTML = HEADER;
+    history.replaceState(null, '', '/#/level/w1-01');
+    started = startApp(document, {});
+    expect(track).toHaveBeenCalledTimes(1);
+    expect(track).toHaveBeenCalledWith('level_start', { level: 'w1-01' });
+    started.stop();
+    document.body.innerHTML = HEADER;
+    started = startApp(document, { client: fakeAuth(null).client, account: new FakeServer().as(() => null), signIn: { profileClient: false, storage: null } });
+    await flush();
+    expect(document.querySelector('main h1')?.textContent).toBe(L1.title);
+    expect(track).toHaveBeenCalledTimes(1);
+  });
+  it('keeps the static first screen on the home route until the state is known', async () => {
+    document.body.innerHTML = HEADER.replace('<main id="main"></main>', '<main id="main"><section class="screen home"><h1>Line Break</h1></section></main>');
+    history.replaceState(null, '', '/');
+    const auth = fakeAuth(null);
+    let answer: (v: unknown) => void = () => undefined;
+    auth.auth.getSession.mockImplementation(() => new Promise((r) => (answer = r)) as never);
+    started = startApp(document, { client: auth.client, account: new FakeServer().as(() => null), signIn: { profileClient: false, storage: null } });
+    await flush();
+    expect(document.querySelector('main .home h1')?.textContent).toBe('Line Break');
+    expect(document.querySelector('main .worlds')).toBeNull();
+    answer({ data: { session: null }, error: null });
+    await flush();
+    expect(document.querySelector('main .worlds')).not.toBeNull();
+  });
+});
+
+describe('R3.1-10: a sign-in keeps the open reveal', () => {
+  it('keeps the reveal and the histogram on a sign-in from nobody, and still draws again at a sign-out or another person', async () => {
+    const { page: p } = signedPage('#/level/w1-01');
+    p.ctx.cloud.setPerson(null);
+    solveOnPage(S1.optimum.answer);
+    expect(document.querySelector('#reveal-title')).not.toBeNull();
+    p.ctx.cloud.setPerson(A);
+    await flush();
+    expect(document.querySelector('#reveal-title')).not.toBeNull();
+    p.ctx.cloud.setPerson(B);
+    expect(document.querySelector('#reveal-title')).toBeNull();
+    solveOnPage(S1.optimum.answer);
+    p.ctx.cloud.setPerson(null);
+    expect(document.querySelector('#reveal-title')).toBeNull();
+  });
+});
+
 describe('AC-53: #/me', () => {
   it('signed in: the solved levels with scores, "Download my data" saving the export, and "Delete my data" with one confirmation', async () => {
     const { page: p, server, storage } = signedPage('#/');
