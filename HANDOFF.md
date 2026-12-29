@@ -55,6 +55,12 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 
 ## 4. Next step
 
+**Added 12:58Z, after the handoff commit:**
+- **The top tier is refused until 2027-01-04T03:00Z.** Two Losing Games (#153), Share-a-Deck (#125) and Nobody Said That finish their last checks on the strong tier. Releasing them on that needs the owner's yes: inbox 2026-12-29-top-tier-out-release-on-strong (T3, option 1 recommended), asked in the session at 13:58 Barcelona; put it on the next card.
+- **Sorting Network Golf m3:** fix check 3 was CHANGES; PManager ruled option 1 (drop the box rule), and the conductor was told.
+- **Line Break m1b:** its fix check is APPROVE; Manager's AC-4 re-check follows.
+- #163 and #160 were not merged at 12:56Z.
+
 **First:** the takeover prompt's steps. Then read the board (#40), check every conductor and continue any that stopped (routines/relay-check.md step 2c).
 
 1. **#163:** the owner has the link. After the merge: dispatch Deploy (targets brick-by-constraint), check the live site (200, a new main script hash), write the release record, tell the owner. The owner's own signed-in check is in inbox 2026-12-28-brick-by-constraint-fix-session-pin.
