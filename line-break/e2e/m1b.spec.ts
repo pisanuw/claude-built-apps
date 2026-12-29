@@ -255,6 +255,8 @@ async function openWith(page: import('@playwright/test').Page, id: string, break
 }
 
 test('M1b-AC-3b: no end marker covers any other word, on every overfull first line that wraps and on 25 seeded settings a level', async ({ page }, info) => {
+  // Over a thousand settings, each opened and settled (R2.F2-2) before it is measured: more than the default minute.
+  test.setTimeout(300_000);
   const nat = (words: readonly string[], from: number, to: number) => words.slice(from, to).reduce((s, w) => s + [...w].length, 0) + (to - from - 1);
   let seed = 11;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
