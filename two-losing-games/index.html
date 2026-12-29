@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- Light and dark mode: sets data-theme before the first paint (platform/src/theme/README.md; test/theme.test.ts pins it) -->
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Two Losing Games</title>
+    <meta name="description" content="Two coin games that each lose chips. Can you mix them so your chips climb? Free, with play chips only." />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%201000%201000'%3E%3Crect%20width='1000'%20height='1000'%20rx='250'%20fill='%23312E81'/%3E%3Cg%20transform='translate%280%201000%29%20scale%281%20-1%29'%3E%3Cpath%20fill='%23FFFFFF'%20d='M557%20253V442Q557%20467%20541%20483Q525%20499%20501%20499Q484%20499%20471%20492Q458%20485%20450%20472Q443%20459%20443%20442L403%20461Q403%20500%20419%20529Q435%20558%20465%20574Q494%20590%20532%20590Q571%20590%20600%20574Q629%20558%20645%20530Q661%20502%20661%20465V253ZM339%20253V747H443V253Z'/%3E%3Cpath%20fill='%23FF7A45'%20d='M750%20893%20L781%20781%20L893%20750%20L781%20719%20L750%20607%20L719%20719%20L607%20750%20L719%20781Z'/%3E%3C/g%3E%3C/svg%3E%0A" />
+    <style>
+      /* The first-paint layout, written here so the page does not move when the script draws it.
+         Keep body a block: the deploy adds the footer after #app. */
+      body { margin: 0; }
+      #app { min-height: 100vh; box-sizing: border-box; }
+      .top-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 3.5rem; padding: 0.5rem 1rem; box-sizing: border-box; max-width: 48rem; margin: 0 auto; }
+      .top-bar h1 { margin: 0; font-size: 1.5rem; line-height: 1.2; }
+      hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: 44px; height: 44px; }
+    </style>
+  </head>
+  <body>
+    <div id="app"><header class="top-bar"><h1>Two Losing Games</h1><hw-theme-toggle></hw-theme-toggle></header><main id="main"><noscript><p>Two Losing Games needs JavaScript to play.</p></noscript></main></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
