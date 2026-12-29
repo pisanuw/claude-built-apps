@@ -86,6 +86,33 @@ describe('touch (AC-15): a wire is chosen only by a tap', () => {
     expect(game.chosen).toBe(0);
   });
 
+  it('a second finger that lands on the board while the first is held elsewhere is no tap (R1.1-3)', () => {
+    // The first finger is off the board (on the wire buttons' column, say), so no press is pending here.
+    const { game, handler } = setup();
+    handler.down(ev('touch', 100, y(3), { pointerId: 2, isPrimary: false }));
+    handler.up(ev('touch', 100, y(3), { pointerId: 2, isPrimary: false }));
+    expect(game.chosen).toBeNull();
+    // The nearest case the code got right: a primary finger alone is a tap.
+    handler.down(ev('touch', 100, y(3)));
+    handler.up(ev('touch', 100, y(3)));
+    expect(game.chosen).toBe(3);
+  });
+
+  it('a press that ends more than 10 px away with no move between is no tap (R1.1-3)', () => {
+    const { game, handler } = setup();
+    handler.down(ev('touch', 100, y(1)));
+    handler.up(ev('touch', 130, y(1)));
+    expect(game.chosen).toBeNull();
+    // Another form of the same input: straight down, 11 px, also no move event.
+    handler.down(ev('touch', 100, y(1)));
+    handler.up(ev('touch', 100, y(1) + 11));
+    expect(game.chosen).toBeNull();
+    // The nearest case the code got right: ending 10 px away with no move is a tap.
+    handler.down(ev('touch', 100, y(1)));
+    handler.up(ev('touch', 106, y(1) + 8));
+    expect(game.chosen).toBe(1);
+  });
+
   it('touch moves do not draw the mouse preview', () => {
     const { handler, hovers } = setup();
     handler.move(ev('touch', 100, y(1)));
@@ -131,6 +158,18 @@ describe('mouse (AC-4)', () => {
     handler.up(ev('mouse', 200, y(2)));
     expect(game.chosen).toBeNull();
     expect(game.network).toHaveLength(0);
+  });
+
+  it('a drag from a press that cleared the chosen wire, or that added a comparator, adds nothing more', () => {
+    const { game, handler } = setup(3);
+    game.press(1); // chosen by another way (a button, a digit)
+    handler.down(ev('mouse', 200, y(1))); // clears it
+    handler.up(ev('mouse', 200, y(3)));
+    expect(game.network).toHaveLength(0);
+    game.press(0);
+    handler.down(ev('mouse', 200, y(2))); // adds 1-3
+    handler.up(ev('mouse', 200, y(3)));
+    expect(game.network).toEqual([[0, 2]]);
   });
 
   it('a release off the board adds nothing', () => {
