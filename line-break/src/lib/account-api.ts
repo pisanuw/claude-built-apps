@@ -71,6 +71,18 @@ export interface DataClient {
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
 
+/** Whether a JWT's `exp` is more than a minute after `at`; a token that cannot be read counts as not fresh. */
+export function fresh(jwt: string, at: Date): boolean {
+  try {
+    const part = jwt.split('.')[1] ?? '';
+    const json = atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='));
+    const exp = (JSON.parse(json) as { exp?: unknown }).exp;
+    return typeof exp === 'number' && exp * 1000 - 60_000 > at.getTime();
+  } catch {
+    return false;
+  }
+}
+
 async function send(p: Result, what: string): Promise<unknown> {
   let r: Awaited<Result>;
   try {
@@ -104,7 +116,9 @@ function okOnly(data: unknown, what: string): Record<string, unknown> {
 export function supabaseAccount(client: DataClient, now: () => Date = () => new Date(), token: () => string | null = () => null): AccountApi {
   const run = (q: Query, what: string) => {
     const t = token();
-    return send(t ? q.setHeader('Authorization', `Bearer ${t}`) : q, what);
+    // Only while it has more than a minute left: an expired one would replace the token supabase-js has just
+    // refreshed for this request (R3.2-2, D-90). With no header, supabase-js sends its own.
+    return send(t && fresh(t, now()) ? q.setHeader('Authorization', `Bearer ${t}`) : q, what);
   };
   return {
     async touch() {

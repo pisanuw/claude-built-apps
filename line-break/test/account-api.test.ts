@@ -6,7 +6,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { AccountError, supabaseAccount, type AccountApi, type AdminUser, type DataClient, type Query } from '../src/lib/account-api';
+import { AccountError, fresh, supabaseAccount, type AccountApi, type AdminUser, type DataClient, type Query } from '../src/lib/account-api';
 import { CLIENT_OPTIONS } from '../src/lib/supabase';
 import { levelById, solutionOf } from '../src/levels';
 import { DataApi, tokenFor } from './pglite-data';
@@ -92,6 +92,25 @@ describe('the session’s own token (R3.1-14)', () => {
     // And a write for B goes to B, not refused as A's.
     await accountFor(A, undefined, () => tokenFor(B)).saveRule(B, 'mine');
     expect((await rest.d.su<{ source: string }>('select source from app_line_break.rules where user_id = $1', [B]))[0].source).toBe('mine');
+  });
+});
+
+describe('an expired onAuth token is not sent (R3.2-2)', () => {
+  const tokenAt = (sub: string, exp: number) => {
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub, role: 'authenticated', aud: 'authenticated', exp })}.c2ln`;
+  };
+  it('leaves the request to the client’s own (refreshed) token once onAuth’s has under a minute left', async () => {
+    const now = new Date('2026-12-29T12:00:00Z');
+    const at = Math.floor(now.getTime() / 1000);
+    // The client holds A's fresh token; onAuth's token names B so the test can see which was sent.
+    expect(await accountFor(A, () => now, () => tokenAt(B, at + 3600)).loadProgress(B)).toHaveLength(1);
+    expect(await accountFor(A, () => now, () => tokenAt(B, at + 30)).loadProgress(B)).toEqual([]);
+    expect(await accountFor(A, () => now, () => tokenAt(B, at - 3600)).loadProgress(B)).toEqual([]);
+    expect(await accountFor(A, () => now, () => 'not-a-jwt').loadProgress(B)).toEqual([]);
+    expect(fresh(tokenAt(B, at + 61), now)).toBe(true);
+    expect(fresh(tokenAt(B, at + 60), now)).toBe(false);
+    expect(fresh('a.e30.c', now)).toBe(false);
   });
 });
 
