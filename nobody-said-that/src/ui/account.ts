@@ -226,6 +226,8 @@ export class Account {
    * message's "Try again" is unavailable (R6.1-3). A deletion of an earlier person's does not hold the next one's.
    */
   private deletingGen: number | null = null;
+  /** Rows a send saved while "Delete my progress" ran: shown if the deletion fails (R6.2-3). */
+  private heldBack: SolveRow[] = [];
   /** The bar's own "Try again" after the sign-in module failed on a page that knew it was signed out (AC-43). */
   private relink: (() => void) | null = null;
 
@@ -374,8 +376,13 @@ export class Account {
     const person = this.person;
     if (!person) return 0;
     if (this.sending.has(this.gen)) return this.unsent;
+    return this.waitingIn(person.id);
+  }
+
+  /** How many records claimed by `user` wait in the key. */
+  private waitingIn(user: string): number {
     const pending = this.key.read().pending;
-    return pending?.user === person.id ? Object.keys(pending.solves).length : 0;
+    return pending?.user === user ? Object.keys(pending.solves).length : 0;
   }
 
   /**
@@ -460,7 +467,8 @@ export class Account {
   /**
    * "Delete my progress" (AC-36): the account's rows, and the records of this person still waiting in the key (S3-1).
    * The merge stops first, and a save already sent is answered before the deletion is, so the server runs no save of
-   * the person's after it; a read or a save that answers later is not shown (R5.1-4).
+   * the person's after it; a read or a save that answers later is not shown (R5.1-4). When the deletion fails, the
+   * saves it held back are shown after all, since nothing removed them (R6.2-3).
    */
   async deleteProgress(): Promise<void> {
     const person = this.person;
@@ -469,6 +477,7 @@ export class Account {
     const gen = this.gen;
     this.cut++;
     this.deletingGen = gen;
+    this.heldBack = [];
     this.notifyQuestion();
     try {
       await Promise.all([...this.inflight].map((request) => request.catch(() => undefined)));
@@ -476,16 +485,22 @@ export class Account {
       try {
         await api.deleteSolves(person.id);
       } catch (e) {
-        // A read the deletion made the page drop is made again.
-        if (gen === this.gen && this.status === 'loading') this.load();
+        if (gen === this.gen) {
+          // A read the deletion made the page drop is made again.
+          if (this.status === 'loading') this.load();
+          // The saves it held back are in the account still (R6.2-3).
+          for (const row of this.heldBack.splice(0)) this.apply(row);
+        }
         throw e;
       }
       // Only this person's waiting records: another person may have signed in meanwhile (R5.1-4).
       this.key.update((k) => (k.pending?.user === person.id ? { ...k, pending: null } : k));
     } finally {
       if (this.deletingGen === gen) this.deletingGen = null;
-      // The message follows what is left in the key: none after a deletion, the same count after one that failed.
-      if (gen === this.gen) this.setUnsent(0);
+      this.heldBack = [];
+      // The message follows what is left in the key: none after a deletion, the same count after one that failed; and
+      // it is the count the next "Try again" shows while it sends (AC-57, Manager's re-check at ceaf551).
+      if (gen === this.gen) this.setUnsent(this.waitingIn(person.id));
     }
     if (gen !== this.gen) return;
     this.cut++;
@@ -636,11 +651,16 @@ export class Account {
         // The person changed meanwhile: their records were deleted then, and this answer is not the new person's.
         if (gen !== this.gen) return;
         if (answer.ok || answer.invalid) this.key.update((key) => withoutPending(key, user, id));
-        // Not shown once "Delete my progress" has started: the deletion, which waited for this answer, removes it.
-        if (answer.ok && cut === this.cut) this.apply(answer.row);
+        // Not shown once "Delete my progress" has started: the deletion, which waited for this answer, removes it; if
+        // the deletion fails, it is shown then (R6.2-3).
+        if (answer.ok) {
+          if (cut === this.cut) this.apply(answer.row);
+          else if (this.deletingGen === gen) this.heldBack.push(answer.row);
+        }
       }
     } finally {
       this.sending.delete(gen);
+      // A send that "Delete my progress" cut short leaves 0 here: the deletion, which ends after it, sets the count.
       if (gen === this.gen) this.setUnsent(left);
     }
   }
@@ -725,7 +745,9 @@ export function connectSignIn(
  * when the sign-in library answers, after `startSignIn` has returned, and draws them again at its second answer
  * (`getSession`, then the first auth event): each draw removes the button that had the focus, the first one the bar's
  * "Try again". So the watch follows the draws, and puts the focus on the first button each time it was lost to the
- * page's start. It never takes the focus from where the person has moved it, and stops once they have.
+ * page's start. It never takes the focus from where the person has moved it, and it ends at the person's first press
+ * or tap outside the bar, and when the tab is hidden: the template draws the bar again at every later auth event (a
+ * return to the tab among them), and those draws are not the watch's (R6.2-2). It never scrolls the page.
  */
 function focusFirstButton(slot: HTMLElement, again: HTMLElement): void {
   const doc = slot.ownerDocument;
@@ -734,14 +756,29 @@ function focusFirstButton(slot: HTMLElement, again: HTMLElement): void {
     const active = doc.activeElement;
     if (active && active !== doc.body && !slot.contains(active)) return false;
     const first = [...slot.querySelectorAll<HTMLElement>('button')].find((b) => b !== again);
-    if (first && !slot.contains(active)) first.focus();
+    if (first && !slot.contains(active)) first.focus({ preventScroll: true });
     return true;
   };
   if (!follow()) return;
   const watch = new MutationObserver(() => {
-    if (!follow()) watch.disconnect();
+    if (!follow()) end();
   });
+  const outside = (e: Event) => {
+    if (!(e.target instanceof Node && slot.contains(e.target))) end();
+  };
+  const hidden = () => {
+    if (doc.visibilityState === 'hidden') end();
+  };
+  function end() {
+    watch.disconnect();
+    doc.removeEventListener('pointerdown', outside, true);
+    doc.removeEventListener('keydown', outside, true);
+    doc.removeEventListener('visibilitychange', hidden);
+  }
   watch.observe(slot, { childList: true, subtree: true });
+  doc.addEventListener('pointerdown', outside, true);
+  doc.addEventListener('keydown', outside, true);
+  doc.addEventListener('visibilitychange', hidden);
 }
 
 /** A signed-out account for pages and tests without the sign-in library. */

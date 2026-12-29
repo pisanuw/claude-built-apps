@@ -399,3 +399,170 @@ test('R5.3-3: a Google sign-in that is refused comes back to the case the person
   expect(page.url()).not.toMatch(/error/);
   expect(await page.evaluate(() => sessionStorage.getItem('nobody-said-that.return-to'))).toBeNull();
 });
+
+for (const solved of [true, false]) {
+  test(`R6.2-1: on the home page, the person known and the read of their records failed, "Try again" ${solved ? 'with case 01 solved there takes the error line away once the read works, and keeps the result' : 'with nothing solved draws the first unsolved case (the nearest case)'}`, async ({ page }) => {
+    const a = await w.add(person('Pia'));
+    await w.rest.su("insert into app_nobody_said_that.solves (user_id, case_id, lines, tries) values ($1, '05', 1, 1)", [a.id]);
+    let down = true;
+    const reads = () => w.seen.filter((s) => s.path === '/rest/v1/solves' && s.method === 'GET').length;
+    w.override = async (route, path) => {
+      if (path !== '/rest/v1/solves' || route.request().method() !== 'GET' || !down) return false;
+      await route.fulfill({ status: 400, headers: CORS, json: { code: 'XX000', message: 'down' } });
+      return true;
+    };
+    await page.goto('/#/');
+    await signInByStorage(page, a);
+    const errorLine = main(page).getByTestId('case-note');
+    await expect(errorLine).toHaveText('Could not load your progress. Try again', { timeout: 15_000 });
+    if (solved) {
+      await solve01(page);
+      await expect.poll(() => w.calls('record_solve')).toBe(1);
+    }
+    down = false;
+    const before = reads();
+    const again = errorLine.getByRole('button', { name: 'Try again', exact: true });
+    await again.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(reads).toBeGreaterThan(before);
+    await expect(errorLine).toHaveCount(0);
+    if (solved) {
+      await expect(main(page).locator('.case-label')).toHaveText('Case 1');
+      await expect(main(page).getByTestId('result-line')).toHaveText('You crossed out 1. Best possible: 1. Tries: 1. Perfect.');
+      expect(await active(page)).toMatchObject({ tag: 'H1' });
+      expect(await w.solves(a)).toEqual([
+        { case_id: '01', lines: 1, tries: 1 },
+        { case_id: '05', lines: 1, tries: 1 },
+      ]);
+      // The page has the account's records: the list shows both.
+      await hash(page, '#/cases');
+      await expect(count(page)).toHaveText('Solved 2 of 24');
+    } else {
+      await expect(main(page).locator('.case-label')).toHaveText('Case 1');
+      await expect(main(page).getByTestId('result-line')).not.toContainText('You crossed out');
+    }
+  });
+}
+
+test('R6.2-2: after the bar\'s "Try again", a click on the page\'s text, then a return to the tab and another tab\'s auth event, leave the focus and the scroll where they were', async ({ page }) => {
+  const a = await w.add(person('Ned'));
+  await page.setViewportSize({ width: 375, height: 667 });
+  let lost = true;
+  await page.route(/\/assets\/signin-[^/]*\.js$/, (r) => (lost ? r.abort('failed') : r.continue()));
+  await page.goto('/#/how');
+  await page.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, sessionText(a)] as const);
+  await page.reload();
+  const failed = slot(page).getByTestId('signin-failed');
+  await expect(failed).toContainText('Sign-in did not load.');
+  lost = false;
+  await failed.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(slot(page).locator('.hw-signin-person')).toBeVisible();
+  await expect.poll(async () => (await active(page)).tag).toBe('BUTTON');
+  const p = main(page).locator('p').nth(3);
+  await p.scrollIntoViewIfNeeded();
+  await p.click();
+  await page.mouse.wheel(0, 2000);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(300);
+  const y = await page.evaluate(() => scrollY);
+  expect(await active(page)).toMatchObject({ tag: 'BODY' });
+  // A return to the tab: the library sends SIGNED_IN again, and the template draws the bar again.
+  await page.evaluate(() => {
+    const w = window as unknown as { draws: number };
+    w.draws = 0;
+    new MutationObserver(() => void w.draws++).observe(document.getElementById('signin')!, { childList: true, subtree: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  // Another tab's event too, which the library hands on as an auth event: the template draws the bar again.
+  await page.evaluate(async ([k, s]) => {
+    const listen = new BroadcastChannel(k);
+    const heard = new Promise<void>((r) => listen.addEventListener('message', () => r()));
+    const send = new BroadcastChannel(k);
+    send.postMessage({ event: 'SIGNED_IN', session: JSON.parse(s) });
+    await heard;
+    listen.close();
+    send.close();
+  }, [SESSION_KEY, sessionText(a)] as const);
+  // The template's draw has come (without it this step would prove nothing), and the watch, had it still run, has acted.
+  await expect.poll(() => page.evaluate(() => (window as unknown as { draws: number }).draws)).toBeGreaterThan(0);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await active(page)).toMatchObject({ tag: 'BODY' });
+  expect(await page.evaluate(() => scrollY)).toBe(y);
+});
+
+for (const then of ['fails again', 'works'] as const) {
+  test(`AC-57 after a "Delete my progress" that failed: "Try again" held keeps the message with its count and the focus on "Try again"; the send ${then}`, async ({ page }) => {
+    const a = await w.add(person('Kim'));
+    let fail = true;
+    const held = heldRecord(() => (fail ? DOWN : null));
+    w.override = async (route, path) => {
+      if (path === '/rest/v1/solves' && route.request().method() === 'DELETE') {
+        await route.fulfill({ status: DOWN.status, headers: CORS, json: DOWN.body });
+        return true;
+      }
+      return held.override(route, path);
+    };
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto('/#/data');
+    await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ solves: { '01': { lines: 1, tries: 2 }, '07': { lines: 2, tries: 1 } } })), KEY);
+    await signInByCode(page, w, a);
+    await note(page).getByRole('button', { name: 'Yes', exact: true }).click();
+    const message = '2 cases from this browser are not in your account yet.';
+    await expect(note(page)).toContainText(message);
+    await main(page).getByRole('button', { name: 'Delete my progress', exact: true }).click();
+    await main(page).getByRole('button', { name: 'Yes, delete my progress', exact: true }).click();
+    await expect(main(page).getByTestId('data-status')).toHaveText('Could not delete your progress. Try again.');
+    await expect(note(page)).toContainText(message);
+    const again = note(page).getByRole('button', { name: 'Try again', exact: true });
+    await again.focus();
+    held.hold();
+    fail = then === 'fails again';
+    const calls = w.calls('record_solve');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => held.waiting()).toBe(1);
+    expect(w.calls('record_solve')).toBe(calls + 1);
+    await expect(note(page)).toContainText(message);
+    expect(await active(page)).toMatchObject({ tag: 'BUTTON', text: 'Try again', ariaDisabled: 'true' });
+    held.release();
+    if (then === 'fails again') {
+      await expect(again).not.toHaveAttribute('aria-disabled', 'true');
+      await expect(note(page)).toContainText(message);
+      expect(await active(page)).toMatchObject({ tag: 'BUTTON', text: 'Try again', ariaDisabled: null });
+      expect(await w.solves(a)).toEqual([]);
+    } else {
+      await expect(note(page)).toBeEmpty();
+      await expect(main(page).getByTestId('account-solved')).toHaveText('Solved in your account: 2');
+      expect((await w.solves(a)).map((r) => r.case_id)).toEqual(['01', '07']);
+    }
+  });
+}
+
+test('R6.2-3: a save answered while "Delete my progress" ran is shown when the deletion fails', async ({ page }) => {
+  const a = await w.add(person('Uma'));
+  let fail = true;
+  const held = heldRecord(() => (fail ? DOWN : null));
+  w.override = async (route, path) => {
+    if (path === '/rest/v1/solves' && route.request().method() === 'DELETE') {
+      await route.fulfill({ status: DOWN.status, headers: CORS, json: DOWN.body });
+      return true;
+    }
+    return held.override(route, path);
+  };
+  await page.goto('/#/data');
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ solves: { '01': { lines: 1, tries: 2 }, '07': { lines: 2, tries: 1 } } })), KEY);
+  await signInByCode(page, w, a);
+  await note(page).getByRole('button', { name: 'Yes', exact: true }).click();
+  await expect(note(page)).toContainText('2 cases from this browser are not in your account yet.');
+  fail = false;
+  held.hold();
+  await note(page).getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect.poll(() => held.waiting()).toBe(1);
+  await main(page).getByRole('button', { name: 'Delete my progress', exact: true }).click();
+  await main(page).getByRole('button', { name: 'Yes, delete my progress', exact: true }).click();
+  held.release();
+  await expect(main(page).getByTestId('data-status')).toHaveText('Could not delete your progress. Try again.');
+  expect((await w.solves(a)).map((r) => r.case_id)).toEqual(['01']);
+  await expect(main(page).getByTestId('account-solved')).toHaveText('Solved in your account: 1');
+  await expect(note(page)).toContainText('1 case from this browser is not in your account yet.');
+  await hash(page, '#/cases');
+  await expect(count(page)).toHaveText('Solved 1 of 24');
+});

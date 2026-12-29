@@ -101,12 +101,18 @@ function home(main: HTMLElement, account: Account, play: (c: Case, note?: string
   /** True while `shown` is case 01 under "Could not load your progress.". */
   let failed = false;
   let off: () => void = nothing;
+  /** Set while a "Try again" on the error state's solved case waits for the account's read (R6.2-1). */
+  let reading: (() => void) | null = null;
+  const stopReading = () => {
+    reading?.();
+    reading = null;
+  };
   const placeholder = el('p', { class: 'account-state', tabindex: '-1', 'data-testid': 'account-state' }, ACCOUNT_TEXT.loading);
   // One box for the whole wait: the account may say "still loading" several times, and the page must not move.
   const loading = el('div', { class: 'case-loading' }, placeholder);
   const holder: Drawn = {
     heading: placeholder,
-    stop: () => (off(), shown?.stop()),
+    stop: () => (off(), stopReading(), shown?.stop()),
     onPerson: (draftCleared, first) => {
       if (!first) return false;
       // The library's first answer while the box is up: the box stays, and `render` draws what follows (R5.1-9).
@@ -134,7 +140,23 @@ function home(main: HTMLElement, account: Account, play: (c: Case, note?: string
         run: () => {
           // A case played on the error state keeps its result and its waiting save: the module is loaded again, and its
           // first answer reaches the case as `holder.onPerson` says (R5.2-2, reopened in m5 r3).
-          if (shown?.solved()) return account.retry();
+          if (shown?.solved()) {
+            // With the person known, it was the read that failed: no change of person follows, so the line goes when
+            // the read works, and stays, its button working, when it fails again (R6.2-1).
+            if (account.signedIn() === true && !reading) {
+              const view = shown;
+              reading = account.subscribe(() => {
+                const now = account.state();
+                if (now === 'loading') return;
+                stopReading();
+                if (now === 'ready' && failed && shown === view) {
+                  failed = false;
+                  view.clearNote();
+                }
+              });
+            }
+            return account.retry();
+          }
           account.retry();
           off = account.subscribe(render);
           render();
@@ -225,10 +247,18 @@ export function mountQuestion(slot: HTMLElement, account: Account): () => void {
   );
   /** The question on screen, kept while it asks the same person about the same count (R6.1-2 b). */
   let asked: { user: string; count: number; box: HTMLElement; yes: HTMLElement } | null = null;
+  /**
+   * Where the focus went when the region emptied under it, for that person: "Yes" empties the region while the first
+   * send runs (D-81), and if the message then comes, the focus follows it to "Try again" as long as it is still there.
+   */
+  let parked: { at: HTMLElement; gen: number } | null = null;
   const show = () => {
     const q = account.pendingQuestion();
     const n = account.unsavedCount();
-    const hadFocus = slot.contains(slot.ownerDocument.activeElement);
+    const doc = slot.ownerDocument;
+    const hadFocus = slot.contains(doc.activeElement);
+    const wasParked = parked !== null && parked.gen === account.generation() && doc.activeElement === parked.at;
+    if (q || n > 0) parked = null;
     if (!q && n > 0) {
       asked = null;
       unsavedText.textContent = UNSAVED_TEXT.count(n);
@@ -236,15 +266,20 @@ export function mountQuestion(slot: HTMLElement, account: Account): () => void {
       else retry.removeAttribute('aria-disabled');
       if (unsaved.parentNode !== slot) {
         slot.replaceChildren(unsaved);
-        // The message takes the question's place: a focus that was on "Yes" goes to "Try again" (R6.1-2 b).
-        if (hadFocus) retry.focus({ preventScroll: true });
+        // The message takes the question's place: a focus that was on "Yes" goes to "Try again" (R6.1-2 b), also when
+        // the region was empty for the send in between and the focus has not moved since (observation 1, m6).
+        if (hadFocus || wasParked) retry.focus({ preventScroll: true });
       }
       return;
     }
     if (!q) {
       asked = null;
       slot.replaceChildren();
-      if (hadFocus) slot.ownerDocument.getElementById('app')?.querySelector<HTMLElement>('h1, [tabindex="-1"]')?.focus({ preventScroll: true });
+      const heading = hadFocus ? doc.getElementById('app')?.querySelector<HTMLElement>('h1, [tabindex="-1"]') : null;
+      if (heading) {
+        heading.focus({ preventScroll: true });
+        parked = { at: heading, gen: account.generation() };
+      }
       return;
     }
     if (!asked || asked.user !== q.user || asked.count !== q.count || asked.box.parentNode !== slot) {

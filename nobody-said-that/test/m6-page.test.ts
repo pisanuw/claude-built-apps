@@ -1119,3 +1119,387 @@ describe('Milestone 5\'s minors carried to milestone 6', () => {
     expect(made).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Milestone 6, round 2 and Manager\'s re-check at ceaf551', () => {
+  const waitingFor = (ids: string[]) =>
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: A.id, solves: Object.fromEntries(ids.map((id) => [id, { lines: 1, tries: 2 }])) } }));
+  const guestIds = (ids: string[]) => localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: Object.fromEntries(ids.map((id) => [id, { lines: 1, tries: 2 }])) }));
+  /** Holds "Delete my progress" at the service until the returned function is called; `fail` makes it fail then. */
+  const holdDeletion = (fail: boolean) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const del = link.api.deleteSolves;
+    link.api.deleteSolves = async (user) => {
+      await held;
+      if (fail) throw new Error('down');
+      return del(user);
+    };
+    return () => {
+      release();
+      link.api.deleteSolves = del;
+    };
+  };
+  /** Holds every `record_solve` until the returned function is called. */
+  const holdSends = () => {
+    let release!: () => void;
+    link.hold = new Promise<void>((r) => (release = r));
+    return () => {
+      link.hold = null;
+      release();
+    };
+  };
+  const deleteProgress = () => {
+    button('Delete my progress').click();
+    button('Yes, delete my progress').click();
+  };
+  const unsaved = () => note().querySelector('[data-testid="unsaved"]');
+  const retryUnsaved = () => button('Try again', note());
+  const solvedHere = () => q('[data-testid="account-solved"]').textContent;
+  /** The home page's error line, or null. */
+  const errorLine = () => main().querySelector('[data-testid="case-note"]');
+
+  describe('R6.2-1 the home page\'s "Try again" when the person is known and their read failed', () => {
+    it('with case 01 solved: the line goes once the read works, the result stays, and the account\'s records are read', async () => {
+      link.rows.set(A.id, new Map([['05', { case_id: '05', lines: 1, tries: 1, solved_at: 'x' }]]));
+      link.failReads = true;
+      open('#/', A);
+      await flush();
+      expect(text(errorLine()!)).toBe('Could not load your progress. Try again');
+      const label = q('.case-label');
+      solveCase01();
+      await flush();
+      expect(link.rows.get(A.id)!.has('01')).toBe(true);
+      link.failReads = false;
+      button('Try again', errorLine()!).click();
+      await flush();
+      expect(errorLine()).toBeNull();
+      expect(q('.case-label')).toBe(label);
+      expect(q('[data-testid="result-line"]').textContent).toBe('You crossed out 1. Best possible: 1. Tries: 1. Perfect.');
+      expect(Object.keys(account.read()).sort()).toEqual(['01', '05']);
+    });
+
+    it('with case 01 solved, the read failing again: the line stays, and its "Try again" still tries', async () => {
+      link.failReads = true;
+      open('#/', A);
+      await flush();
+      solveCase01();
+      await flush();
+      button('Try again', errorLine()!).click();
+      await flush();
+      expect(account.state()).toBe('error');
+      expect(text(errorLine()!)).toBe('Could not load your progress. Try again');
+      link.failReads = false;
+      button('Try again', errorLine()!).click();
+      await flush();
+      expect(errorLine()).toBeNull();
+      expect(account.state()).toBe('ready');
+      expect(q('[data-testid="result-line"]').textContent).toMatch(/^You crossed out 1\./);
+    });
+
+    it('the focus on the line\'s "Try again" goes to the case\'s heading when the line goes', async () => {
+      link.failReads = true;
+      open('#/', A);
+      await flush();
+      solveCase01();
+      await flush();
+      link.failReads = false;
+      const again = button('Try again', errorLine()!);
+      again.focus();
+      again.click();
+      await flush();
+      expect(errorLine()).toBeNull();
+      expect(document.activeElement).toBe(q('h1'));
+    });
+
+    it('the nearest case: nothing solved, the read state\'s "Try again" draws the first unsolved case', async () => {
+      link.rows.set(A.id, new Map([['01', { case_id: '01', lines: 1, tries: 1, solved_at: 'x' }]]));
+      link.failReads = true;
+      open('#/', A);
+      await flush();
+      link.failReads = false;
+      button('Try again', errorLine()!).click();
+      await flush();
+      expect(errorLine()).toBeNull();
+      expect(q('.case-label').textContent).toBe('Case 2');
+    });
+  });
+
+  describe('R6.2-2 the watch that follows the template\'s first draws of the sign-in buttons', () => {
+    /** The bar's "Try again" pressed and the module loaded; the returned function draws the slot as the template does. */
+    async function loaded() {
+      open('#/how', null, { attach: false });
+      const slot = document.getElementById('signin') as HTMLElement;
+      let fail = true;
+      const draw = () => slot.replaceChildren(...['Sign in with Google', 'Email code'].map((t) => Object.assign(document.createElement('button'), { textContent: t })));
+      const load = vi.fn(async () => {
+        if (fail) throw new Error('chunk lost');
+        return { startSignIn: (): AuthLink => (draw(), link) };
+      });
+      connectSignIn(account, load, slot);
+      await flush();
+      const again = button('Try again', slot);
+      again.focus();
+      fail = false;
+      again.click();
+      await flush();
+      expect(document.activeElement?.textContent).toBe('Sign in with Google');
+      return { slot, draw };
+    }
+
+    it('a tap on the page ends it: a later draw (a return to the tab) leaves the focus on the page and does not scroll', async () => {
+      const { draw } = await loaded();
+      const para = q('p');
+      para.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      (document.activeElement as HTMLElement).blur();
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+      draw();
+      await flush();
+      expect(document.activeElement).toBe(document.body);
+      expect(focus).not.toHaveBeenCalled();
+    });
+
+    it('another form: a key pressed on the page, or the tab hidden, ends it too', async () => {
+      let { draw } = await loaded();
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      (document.activeElement as HTMLElement).blur();
+      draw();
+      await flush();
+      expect(document.activeElement).toBe(document.body);
+      ({ draw } = await loaded());
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      visibility.mockRestore();
+      (document.activeElement as HTMLElement).blur();
+      draw();
+      await flush();
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it('the nearest case: with no press outside the bar, the next draw still takes the focus to the first button, without scrolling', async () => {
+      const { slot, draw } = await loaded();
+      // A press inside the bar does not end it.
+      slot.querySelector('button')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      (document.activeElement as HTMLElement).blur();
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+      draw();
+      await flush();
+      expect(document.activeElement?.textContent).toBe('Sign in with Google');
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    });
+  });
+
+  describe('AC-57 after a "Delete my progress" that failed (Manager\'s re-check at ceaf551)', () => {
+    /** Two cases wait under A's id, with the message; "Delete my progress" then fails. */
+    async function afterFailedDeletion() {
+      waitingFor(['01', '07']);
+      link.recordAnswer = () => ({ ok: false, invalid: false });
+      open('#/data', A);
+      await flush();
+      expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+      const release = holdDeletion(true);
+      deleteProgress();
+      await flush();
+      release();
+      await flush();
+      expect(q('[data-testid="data-status"]').textContent).toBe('Could not delete your progress. Try again.');
+      expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+    }
+
+    it('"Try again" held: the message stays with its count and the focus on "Try again"; a failure leaves both, available again', async () => {
+      await afterFailedDeletion();
+      const again = retryUnsaved();
+      again.focus();
+      const release = holdSends();
+      again.click();
+      await flush();
+      expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+      expect(document.activeElement).toBe(again);
+      expect(again.getAttribute('aria-disabled')).toBe('true');
+      release();
+      await flush();
+      expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+      expect(document.activeElement).toBe(again);
+      expect(again.hasAttribute('aria-disabled')).toBe(false);
+    });
+
+    it('"Try again" held, then the send works: the message goes and the account has both', async () => {
+      await afterFailedDeletion();
+      link.recordAnswer = null;
+      const release = holdSends();
+      retryUnsaved().click();
+      await flush();
+      expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+      release();
+      await flush();
+      expect(unsaved()).toBeNull();
+      expect([...link.rows.get(A.id)!.keys()].sort()).toEqual(['01', '07']);
+      expect(solvedHere()).toBe('Solved in your account: 2');
+    });
+
+    it('a send cut short by a deletion that then fails: the next "Try again" shows the count still waiting while it sends', async () => {
+      waitingFor(['01', '07']);
+      link.recordAnswer = () => ({ ok: false, invalid: false });
+      open('#/data', A);
+      await flush();
+      link.recordAnswer = (id) => (id === '01' ? null : { ok: false, invalid: false });
+      let release = holdSends();
+      retryUnsaved().click();
+      const releaseDeletion = holdDeletion(true);
+      deleteProgress();
+      await flush();
+      release();
+      await flush();
+      releaseDeletion();
+      await flush();
+      // 01 was saved before the deletion failed; 07 was never tried.
+      expect(text(note())).toContain(UNSAVED_TEXT.count(1));
+      release = holdSends();
+      retryUnsaved().click();
+      await flush();
+      expect(text(note())).toContain(UNSAVED_TEXT.count(1));
+      release();
+      await flush();
+      expect(text(note())).toContain(UNSAVED_TEXT.count(1));
+    });
+
+    it('the nearest case: a deletion that works ends the message, and "Yes" for new guest cases sends without it showing early', async () => {
+      waitingFor(['01', '07']);
+      link.recordAnswer = () => ({ ok: false, invalid: false });
+      open('#/data', A);
+      await flush();
+      deleteProgress();
+      await flush();
+      expect(unsaved()).toBeNull();
+      expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    });
+  });
+
+  describe('R6.2-4 the message does not come early (D-81)', () => {
+    it('after "Yes", while the first send is held, the region holds no unsaved message; when it fails, the message comes', async () => {
+      guestIds(['01', '07']);
+      link.recordAnswer = () => ({ ok: false, invalid: false });
+      open('#/data', A);
+      await flush();
+      const release = holdSends();
+      button('Yes', note()).click();
+      await flush();
+      expect(link.sent).toHaveLength(1);
+      expect(unsaved()).toBeNull();
+      expect(account.unsavedCount()).toBe(0);
+      release();
+      await flush();
+      expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+    });
+
+    it('the nearest case: after "Yes", a send that works shows no message at any point', async () => {
+      guestIds(['01']);
+      open('#/data', A);
+      await flush();
+      const release = holdSends();
+      button('Yes', note()).click();
+      await flush();
+      expect(unsaved()).toBeNull();
+      release();
+      await flush();
+      expect(unsaved()).toBeNull();
+      expect(solvedHere()).toBe('Solved in your account: 1');
+    });
+  });
+
+  describe('Observation 1: "Yes", then a send that fails', () => {
+    it('the focus that was on "Yes" is on "Try again" when the message comes', async () => {
+      guestIds(['01', '07']);
+      link.recordAnswer = () => ({ ok: false, invalid: false });
+      open('#/data', A);
+      await flush();
+      const yes = button('Yes', note());
+      yes.focus();
+      yes.click();
+      await flush();
+      expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+      expect(document.activeElement).toBe(retryUnsaved());
+    });
+
+    it('the nearest case: a focus the person moved during the send stays where they put it', async () => {
+      guestIds(['01', '07']);
+      link.recordAnswer = () => ({ ok: false, invalid: false });
+      open('#/data', A);
+      await flush();
+      const release = holdSends();
+      const yes = button('Yes', note());
+      yes.focus();
+      yes.click();
+      await flush();
+      const elsewhere = button('Delete my progress');
+      elsewhere.focus();
+      release();
+      await flush();
+      expect(text(note())).toContain(UNSAVED_TEXT.count(2));
+      expect(document.activeElement).toBe(elsewhere);
+    });
+  });
+
+  describe('R6.2-3 a save answered while "Delete my progress" ran', () => {
+    it('is shown when the deletion fails', async () => {
+      waitingFor(['01', '07']);
+      link.recordAnswer = () => ({ ok: false, invalid: false });
+      open('#/data', A);
+      await flush();
+      link.recordAnswer = null;
+      const release = holdSends();
+      retryUnsaved().click();
+      const releaseDeletion = holdDeletion(true);
+      deleteProgress();
+      await flush();
+      release();
+      await flush();
+      expect(link.rows.get(A.id)!.has('01')).toBe(true);
+      expect(solvedHere()).toBe('Solved in your account: 0');
+      releaseDeletion();
+      await flush();
+      expect(Object.keys(account.read())).toEqual(['01']);
+      expect(solvedHere()).toBe('Solved in your account: 1');
+      expect(text(note())).toContain(UNSAVED_TEXT.count(1));
+    });
+
+    it('the nearest case: when the deletion works, the save is not shown and is gone from the account', async () => {
+      waitingFor(['01', '07']);
+      link.recordAnswer = () => ({ ok: false, invalid: false });
+      open('#/data', A);
+      await flush();
+      link.recordAnswer = null;
+      const release = holdSends();
+      retryUnsaved().click();
+      const releaseDeletion = holdDeletion(false);
+      deleteProgress();
+      await flush();
+      release();
+      await flush();
+      releaseDeletion();
+      await flush();
+      expect(account.read()).toEqual({});
+      expect(solvedHere()).toBe('Solved in your account: 0');
+      expect(link.rows.get(A.id)?.size ?? 0).toBe(0);
+    });
+
+    it('another form: a change of person during the deletion shows nothing of A\'s to B', async () => {
+      waitingFor(['01', '07']);
+      link.recordAnswer = () => ({ ok: false, invalid: false });
+      open('#/data', A);
+      await flush();
+      link.recordAnswer = null;
+      const release = holdSends();
+      retryUnsaved().click();
+      const releaseDeletion = holdDeletion(true);
+      deleteProgress();
+      await flush();
+      release();
+      await flush();
+      link.emit(null);
+      link.emit(B);
+      releaseDeletion();
+      await flush();
+      expect(account.read()).toEqual({});
+    });
+  });
+});
