@@ -174,12 +174,13 @@ function rowEl(level: Level, row: Row, opts: { handles: boolean; diff?: boolean 
     end += (i > 0 ? gapBefore(scoring, w) + (point ? 0 : adjust) : 0) + (isTypeset(scoring) ? scoring.widths[w] : scoring.lengths[w]);
     const lastOne = i === row.words.length - 1;
     const past = over && end + (lastOne && hyphen && isPenalties(scoring) ? scoring.hyphenWidth : 0) > scoring.width;
-    const span = h('span', { class: `w${past ? ' past' : ''}`, 'data-i': String(w) }, scoring.words[w]);
-    const hy = lastOne && hyphen ? [h('span', { class: `hy${past ? ' past' : ''}`, 'aria-hidden': 'true' }, '-')] : [];
+    // The hyphen is drawn inside the part's own span, so a tap on it is a tap on the part (a one-letter part is
+    // narrower than the hyphen).
+    const span = h('span', { class: `w${past ? ' past' : ''}`, 'data-i': String(w) }, scoring.words[w], ...(lastOne && hyphen ? [h('span', { class: 'hy', 'aria-hidden': 'true' }, '-')] : []));
     // The marker follows the line's last word with no break between them, so it never wraps away from it.
     if (handle && lastOne)
-      txt.append(h('span', { class: 'tail' }, span, ...hy, h('span', { class: 'end', 'data-k': String(row.line?.to), title: 'Drag to move this line break' })));
-    else txt.append(span, ...hy);
+      txt.append(h('span', { class: 'tail' }, span, h('span', { class: 'end', 'data-k': String(row.line?.to), title: 'Drag to move this line break' })));
+    else txt.append(span);
   });
   if (opts.diff) el.append(h('span', { class: 'diff-mark', 'aria-hidden': 'true' }, '≠'));
   el.append(txt, costCell(row, scoring));

@@ -7,7 +7,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { allowedHost } from '../src/core/hosts';
-import { fakeAnswers, noSidewaysScroll, optimumOf, setOptimum, tapWord, watchErrors } from './helpers';
+import { fakeAnswers, greedyOf, noSidewaysScroll, optimumOf, setOptimum, tapWord, watchErrors } from './helpers';
 
 const isPhone = (name: string) => name === 'phone';
 
@@ -31,8 +31,8 @@ test('AC-1: the first screen shows the name, a sentence and "Play level 1" witho
   await expect(page.locator('input:visible, dialog:visible, [role="dialog"]:visible, iframe:visible')).toHaveCount(0);
   await expect(page.locator('main').getByText(/cookie|sign in|email/i)).toHaveCount(0);
   await expect(page.locator('.world')).toHaveCount(4);
-  await expect(page.locator('.soon')).toHaveCount(2); // World 2 is built from milestone 2
-  await expect(page.locator('.level-link')).toHaveCount(16);
+  await expect(page.locator('.soon')).toHaveCount(1); // World 2 is built from milestone 2, World 3 from milestone 4
+  await expect(page.locator('.level-link')).toHaveCount(26);
 });
 
 test('AC-3 and AC-4: text rows at least 36 px high, buttons at least 44 px, a tap anywhere in a row, a drag of an end marker', async ({ page }, info) => {
@@ -152,6 +152,24 @@ async function screens(page: Page, touch: boolean): Promise<[string, () => Promi
       await page.getByRole('button', { name: 'Step ▶' }).click();
       await page.getByRole('button', { name: 'Step ▶' }).click();
     }],
+    // Milestone 4: a World 3 level with hyphenated lines, terms beside them, a note and its rules open; its reveal with
+    // the table open and stepped.
+    ['world 3 level', async () => {
+      await page.goto('/#/level/w3-05');
+      for (const k of greedyOf('w3-05')) await tapWord(page, k - 1, touch);
+      await page.locator('summary', { hasText: 'Rules of this level' }).click();
+      await expect(page.locator('.play .editor .term').first()).toBeVisible();
+    }],
+    ['world 3 reveal and table', async () => {
+      await page.goto('/#/about');
+      await page.goto('/#/level/w3-04');
+      await setOptimum(page, 'w3-04', touch);
+      await page.getByRole('button', { name: 'Set it' }).click();
+      await expect(page.locator('.reveal')).toBeVisible();
+      await page.getByRole('button', { name: 'Show how it was found' }).click();
+      await page.getByRole('button', { name: 'Step ▶' }).click();
+      await page.getByRole('button', { name: 'Step ▶' }).click();
+    }],
     ['about', async () => { await page.goto('/#/about'); }],
     // Milestone 3: #/me signed out, and the sign-in panel open (the preview's buttons, as on the live site).
     ['me', async () => { await page.goto('/#/me'); await expect(page.getByText('Your progress is kept in this browser.')).toBeVisible(); }],
@@ -205,7 +223,7 @@ test('AC-31: the theme switch follows the device first, switches the whole page 
 test('AC-33: visiting every route and solving a level asks only the allowed hosts', async ({ page, baseURL }, info) => {
   const requests: string[] = [];
   page.on('request', (r) => requests.push(r.url()));
-  for (const hash of ['#/', '#/about', '#/me', '#/admin', '#/nowhere', '#/level/w2-01', '#/level/w1-01']) await page.goto(`/${hash}`);
+  for (const hash of ['#/', '#/about', '#/me', '#/admin', '#/nowhere', '#/level/w2-01', '#/level/w3-01', '#/level/w1-01']) await page.goto(`/${hash}`);
   await setOptimum(page, 'w1-01', isPhone(info.project.name));
   await page.getByRole('button', { name: 'Set it' }).click();
   await expect(page.locator('.reveal h2')).toHaveText('★ Optimal');

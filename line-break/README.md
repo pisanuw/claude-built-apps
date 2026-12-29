@@ -13,12 +13,15 @@ Play it at [line-break.hintwise.org](https://line-break.hintwise.org). No sign-u
 - Drag a line's end marker to another word, or select a break and use "Move left" and "Move right".
 - With a keyboard: Tab to the paragraph, move with the arrow keys, and press Enter or Space to end a line.
 - "Undo" goes back one step at a time; "Clear" removes every break.
-- "Set it" works once every line fits inside the ruled edge (and, in World 2, no line is too loose or too tight).
+- "Set it" works once every line fits inside the ruled edge (and, in Worlds 2 and 3, no line is too loose or too tight).
+- In World 3 the small marks inside words are hyphenation points: tap the part before a mark to break the word there.
 - After "Set it", "Show how it was found" steps through the dynamic program that found the best setting.
 
 World 1 has eight paragraphs in monospace. World 2 has eight in IBM Plex Serif, whose spaces stretch and shrink, scored
-by TeX's badness and demerits. All are in the public domain. Worlds 3 and 4 (hyphens and penalties, and writing the
-rule that sets paragraphs on its own) are coming.
+by TeX's badness and demerits. World 3 has ten that may also break inside words, at the hyphenation points of TeX's US
+English patterns, and adds TeX's penalties: for a hyphen, two hyphens in a row, a hyphen before the last line and uneven
+neighbouring lines, and this game's own for a short last line ("Rules of this level" lists each level's numbers). All
+are in the public domain. World 4 (writing the rule that sets paragraphs on its own) is coming.
 
 ## What is stored
 
@@ -35,7 +38,8 @@ The levels are fixed: once you have found the best setting of a paragraph, it st
 
 Vite and TypeScript, no framework. `npm install`, then `npm run dev`; the gates are `npm run lint`, `npm run
 typecheck`, `npm run coverage`, `npm run build` and `npm run e2e`. The scorer and its dynamic program are in
-`src/core/`, the levels in `src/levels/` (World 2's are compiled from `scripts/levels/world2.json` and the font file by
-`node scripts/compile-levels.mjs`; CI fails if the compiled file differs), the database schema in `supabase/migrations/0001_init.sql` (tested in
+`src/core/`, the levels in `src/levels/` (Worlds 2 and 3 are compiled from `scripts/levels/world2.json`,
+`scripts/levels/world3.json`, the font file and, for World 3, the hyphenation patterns in `scripts/hyphenation/` by
+`node scripts/compile-levels.mjs`; CI fails if a compiled file differs), the database schema in `supabase/migrations/0001_init.sql` (tested in
 PGlite), and the function `api` in `netlify/functions/api.ts` (its logic in `src/server/`: `/api/health` and
 `/api/answers`, tested against PGlite through a stand-in for the Data API).
