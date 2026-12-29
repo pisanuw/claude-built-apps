@@ -8,7 +8,10 @@
  * - a request for anybody but the person the page was last told of is dropped (no token: it fails as a failed request
  *   does, never as "empty" or "done");
  * - else the stored session's token when the stored session is that person's (the library may have refreshed it);
- * - else the token of the session the last sign-in event carried, as it stood when the request was made.
+ * - else, with another person's session stored (this tab's storage ahead of its page), the token of the session the
+ *   last sign-in event carried, as it stood when the request was made;
+ * - else (no session stored) the storage is looked at again until it shows the person's session, for up to 3 s; a
+ *   session that a "Sign out" removed is never used again (D-171).
  */
 
 /** The part of a Supabase session the choice reads. */
@@ -24,8 +27,32 @@ export interface SessionTokens {
   tokenFor(personId: string): Promise<string | null>;
 }
 
-export function sessionTokens(stored: () => Promise<SessionLike | null>): SessionTokens {
+/** How long a request waits for an empty storage to show the person's session, and how often it looks (D-171). */
+export const STORAGE_CATCH_UP_MS = 3000;
+export const LOOK_EVERY_MS = 25;
+
+export interface TokenOptions {
+  /** Waits between two looks at the storage; a timer by default (the tests inject it). */
+  wait?: (ms: number) => Promise<void>;
+  /** How long to look again, in ms. */
+  catchUpMs?: number;
+}
+
+const UNREADABLE = Symbol('unreadable');
+
+export function sessionTokens(stored: () => Promise<SessionLike | null>, opts: TokenOptions = {}): SessionTokens {
   let carried: SessionLike | null = null;
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const looks = Math.ceil((opts.catchUpMs ?? STORAGE_CATCH_UP_MS) / LOOK_EVERY_MS);
+  const read = async (): Promise<SessionLike | null | typeof UNREADABLE> => {
+    try {
+      return await stored();
+    } catch {
+      return UNREADABLE;
+    }
+  };
+  const tokenOf = (s: SessionLike | null | typeof UNREADABLE, personId: string) =>
+    s && s !== UNREADABLE && s.user?.id === personId && typeof s.access_token === 'string' ? s.access_token : null;
   return {
     remember(session) {
       carried = session && typeof session.access_token === 'string' && session.user?.id ? session : null;
@@ -33,14 +60,24 @@ export function sessionTokens(stored: () => Promise<SessionLike | null>): Sessio
     async tokenFor(personId) {
       const told = carried;
       if (!told || told.user.id !== personId) return null;
-      let now: SessionLike | null = null;
-      try {
-        now = await stored();
-      } catch {
-        now = null;
+      const now = await read();
+      const mine = tokenOf(now, personId);
+      if (mine) return mine;
+      // Another person's session in storage: this tab's storage is ahead of its page (storage first, D-169), so the
+      // session the event carried goes. A storage that cannot be read leaves the carried session to decide.
+      if (now === UNREADABLE || now !== null) return told.access_token;
+      // R6.F4-1 (D-171, Nobody Said That's D-102): no session in storage. Either it is behind another tab's sign-in
+      // (it shows the person within milliseconds) or a "Sign out" emptied it (it never will): look again, and send only
+      // with the stored session once it is this person's. Stop when told of a sign-out or another person meanwhile.
+      for (let i = 0; i < looks; i++) {
+        await wait(LOOK_EVERY_MS);
+        if (carried !== told) return null;
+        const later = await read();
+        const token = tokenOf(later, personId);
+        if (token) return token;
+        if (later !== null && later !== UNREADABLE) return null;
       }
-      if (now && now.user?.id === personId && typeof now.access_token === 'string') return now.access_token;
-      return told.access_token;
+      return null;
     },
   };
 }

@@ -28,6 +28,9 @@ let log: string[];
 /** The session in this tab's storage (what supabase-js reads when a request leaves). */
 let stored: string | null;
 let emit: ((event: string, s: unknown) => void) | null;
+/** D-171: what the storage shows at the request's next look (another tab's sign-in reaching it), and the looks made. */
+let catchUp: string | null;
+let looks: number;
 
 function page() {
   const raw = rest.fetch();
@@ -53,7 +56,12 @@ function page() {
       },
     },
   } as unknown as AuthClient;
-  const acct = liveAccount(data, auth);
+  const acct = liveAccount(data, auth, {
+    wait: async () => {
+      looks++;
+      if (catchUp) stored = catchUp;
+    },
+  });
   const told: (Person | null)[] = [];
   acct.onPerson((p) => told.push(p));
   return { acct, told, tell: (id: string | null) => emit!(id ? 'SIGNED_IN' : 'SIGNED_OUT', id ? session(id) : null) };
@@ -75,12 +83,16 @@ beforeEach(() => {
   log = [];
   stored = null;
   emit = null;
+  catchUp = null;
+  looks = 0;
 });
 
 describe('RTT-1: the broadcast first (the page is told of Bob while its storage still holds Ann, or nothing)', () => {
   for (const before of ['ann', 'nobody'] as const) {
     it(`storage holds ${before}: My decks, a saved deck, Duplicate, the visit and the admin check all go as Bob`, async () => {
       stored = before === 'ann' ? ANN : null;
+      // D-171: with nothing stored, the request waits for the storage to show Bob, as another tab's sign-in writes it.
+      if (before === 'nobody') catchUp = BOB;
       const p = page();
       await flush();
       p.tell(BOB);
@@ -96,6 +108,39 @@ describe('RTT-1: the broadcast first (the page is told of Bob while its storage 
       for (const line of log) expect(line).toMatch(/ as bob$/);
     });
   }
+});
+
+describe('R6.F4-1 (D-171): a session that "Sign out" removed is not used again', () => {
+  it('X4: signed out, then another tab’s stale "Ann signed in" with nothing stored: no request goes, each call fails', async () => {
+    stored = ANN;
+    const p = page();
+    await flush();
+    p.tell(ANN);
+    const decks = p.acct.decksFor(ann);
+    // "Sign out" in this tab empties the storage, then a tab that was loading tells of Ann again, with her session.
+    stored = null;
+    p.tell(null);
+    p.tell(ANN);
+    expect(p.told.at(-1)?.id).toBe(ANN);
+    log = [];
+    await expect(decks.list()).rejects.toBeInstanceOf(NotThisPerson);
+    await expect(decks.exportData()).rejects.toBeInstanceOf(NotThisPerson);
+    await expect(p.acct.storeFor(ann).touchPerson()).rejects.toBeInstanceOf(NotThisPerson);
+    expect(await p.acct.tokenFor(ann)).toBeNull();
+    expect(log).toEqual([]);
+    // It looked again for the whole 3 s (120 looks a call), and the storage never showed Ann.
+    expect(looks).toBe(4 * 120);
+  });
+
+  it('the nearest case: Ann signs in again (the storage shows her) and the calls go as Ann', async () => {
+    stored = null;
+    const p = page();
+    await flush();
+    catchUp = ANN;
+    p.tell(ANN);
+    expect(await p.acct.decksFor(ann).list()).not.toEqual([]);
+    for (const line of log) expect(line).toMatch(/ as ann$/);
+  });
 });
 
 describe('RTT-2: storage first (Bob is stored while the page still shows Ann)', () => {
@@ -162,16 +207,20 @@ describe('RTT-3: Delete deck of a deck that is not this person’s', () => {
 });
 
 describe('sessionTokens and its helpers', () => {
-  it('the stored session when it is the person’s (refreshed), else the carried one, else none; a storage that throws', async () => {
+  it('the stored session when it is the person’s (refreshed), else the carried one when another is stored, else none; a storage that throws', async () => {
     let now: SessionLike | null = null;
     let throws = false;
-    const t = sessionTokens(async () => {
-      if (throws) throw new Error('storage');
-      return now;
-    });
+    const t = sessionTokens(
+      async () => {
+        if (throws) throw new Error('storage');
+        return now;
+      },
+      { wait: async () => undefined },
+    );
     expect(await t.tokenFor(ANN)).toBeNull();
     t.remember({ access_token: 'carried-ann', user: { id: ANN } });
-    expect(await t.tokenFor(ANN)).toBe('carried-ann');
+    // D-171: nothing stored, and it never shows Ann: none.
+    expect(await t.tokenFor(ANN)).toBeNull();
     now = { access_token: 'refreshed-ann', user: { id: ANN } };
     expect(await t.tokenFor(ANN)).toBe('refreshed-ann');
     now = { access_token: 'bob', user: { id: BOB } };
@@ -183,6 +232,65 @@ describe('sessionTokens and its helpers', () => {
     expect(await t.tokenFor(ANN)).toBeNull();
     t.remember({ access_token: undefined as unknown as string, user: { id: ANN } });
     expect(await t.tokenFor(ANN)).toBeNull();
+  });
+
+  it('D-171: the three ways out of the wait on an empty storage, and a storage unreadable meanwhile', async () => {
+    const steps: (SessionLike | null | 'throw')[] = [];
+    let now: SessionLike | null = null;
+    let waits = 0;
+    let onWait: () => void = () => undefined;
+    const t = sessionTokens(
+      async () => {
+        const s = steps.shift();
+        if (s === 'throw') throw new Error('storage');
+        return s === undefined ? now : s;
+      },
+      {
+        wait: async (ms) => {
+          expect(ms).toBe(25);
+          waits++;
+          onWait();
+        },
+      },
+    );
+    const ann1 = { access_token: 'carried-ann', user: { id: ANN } };
+    t.remember(ann1);
+    // 1. The storage shows Ann at a later look (after an unreadable one): her stored token.
+    steps.push(null, null, 'throw', { access_token: 'stored-ann', user: { id: ANN } });
+    expect(await t.tokenFor(ANN)).toBe('stored-ann');
+    expect(waits).toBe(3);
+    // 2. The storage shows another person: none, at once.
+    waits = 0;
+    steps.push(null, { access_token: 'bob', user: { id: BOB } });
+    expect(await t.tokenFor(ANN)).toBeNull();
+    expect(waits).toBe(1);
+    // 3. Told of a sign-out meanwhile: none, without looking again.
+    waits = 0;
+    steps.length = 0;
+    now = null;
+    onWait = () => t.remember(null);
+    expect(await t.tokenFor(ANN)).toBeNull();
+    expect(waits).toBe(1);
+    // Told of Ann again with a new session meanwhile is another event: none for this request.
+    t.remember(ann1);
+    waits = 0;
+    onWait = () => t.remember({ access_token: 'carried-ann-2', user: { id: ANN } });
+    expect(await t.tokenFor(ANN)).toBeNull();
+    // The time is up: 120 looks of 25 ms, or as many as a shorter limit allows.
+    onWait = () => undefined;
+    t.remember(ann1);
+    waits = 0;
+    expect(await t.tokenFor(ANN)).toBeNull();
+    expect(waits).toBe(120);
+    const short = sessionTokens(async () => null, { wait: async () => void waits++, catchUpMs: 75 });
+    short.remember(ann1);
+    waits = 0;
+    expect(await short.tokenFor(ANN)).toBeNull();
+    expect(waits).toBe(3);
+    // The default wait is a real timer.
+    const real = sessionTokens(async () => null, { catchUpMs: 25 });
+    real.remember(ann1);
+    expect(await real.tokenFor(ANN)).toBeNull();
   });
 
   it('tokenOrRefuse: no chooser sends the client’s own session; null refuses; withToken sets the header only with a token', async () => {

@@ -126,8 +126,16 @@ export function libraryScreen(deps: LibraryDeps): Screen {
         try {
           await repo.remove(d.id);
         } catch (e) {
-          // RTT-3: a deck the database did not delete (not this person's) is said in words, as Share and Stop sharing say it.
-          if (live) said.replaceChildren(e instanceof DeckRefusal ? refusalNode(e) : el('p', {}, REFUSAL_WORDS.failed));
+          if (!live) return;
+          if (e instanceof DeckRefusal) {
+            // RTT-3, R6.F4-2: the database deleted nothing because the deck is not in this person's decks (deleted in
+            // another tab, or never theirs): the list is read again, so what is drawn is what it holds, and the page
+            // says why, as Share and Stop sharing say it.
+            await load();
+            if (!live) return;
+            said.replaceChildren(refusalNode(e));
+            heading();
+          } else said.replaceChildren(el('p', {}, REFUSAL_WORDS.failed));
           return;
         }
         if (!live) return;

@@ -6,11 +6,11 @@
 import { onAuth, type AuthClient } from './auth';
 import { SupabaseDeckRepository, SupabasePersonStore, type DeckClient } from './repository';
 import { SupabaseAdmin } from './sharing';
-import { sessionTokens } from './tokens';
+import { sessionTokens, type TokenOptions } from './tokens';
 import type { Person } from '../ui/app';
 
-export function liveAccount(data: DeckClient, auth: AuthClient) {
-  const tokens = sessionTokens(async () => (await auth.auth.getSession()).data.session);
+export function liveAccount(data: DeckClient, auth: AuthClient, opts: TokenOptions = {}) {
+  const tokens = sessionTokens(async () => (await auth.auth.getSession()).data.session, opts);
   const tokenFor = (p: Person) => tokens.tokenFor(p.id);
   return {
     /** The event's session is kept before the page hears of the person (main.ts used to drop it). */

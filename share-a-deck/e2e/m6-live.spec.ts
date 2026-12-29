@@ -343,7 +343,8 @@ test.describe('AC-76 and AC-77 on the signed-in screens and their dialogs', () =
 /**
  * RTT-1 (D-169), the probe's natural order on the stand-in build: two tabs of one browser, Ann signed in, signed out in
  * tab 2, and Bob signed in there with the emailed code; tab 1, left on My decks, is told of Bob by the library. Every
- * Data API request tab 1 makes after that carries Bob's token, and none of Ann's decks is on it. In headless Chromium the
+ * Data API request of the app's own that tab 1 makes after that carries Bob's token (the template's `ensure_profile`
+ * left out, below), and none of Ann's decks is on it. In headless Chromium the
  * two notices of another tab's sign-in come in the harmless order, so this step passes on c73de73 too (the Reviewer's
  * probe, build/probes/two-tab/, measures the race in a real window); it guards the result, and test/two-tab.test.ts
  * holds the token choice in both orders.
@@ -359,6 +360,10 @@ test('RTT-1: after a sign-in in another tab, this tab reads only the new personâ
   const tokens: string[] = [];
   page.on('request', (r) => {
     if (!r.url().includes('/rest/v1/')) return;
+    // R6.F4-3: the template's own `ensure_profile` at a sign-in takes the stored session, which in a real window can
+    // still be empty when the broadcast arrives (8 of 40 headed runs in review-m6-fix4.md; RTT-4, PManager's platform
+    // item). It is not one of the app's requests, so it is left out of this check; every request of the app's own is in.
+    if (r.url().includes('/rest/v1/rpc/ensure_profile')) return;
     const m = /^Bearer [^.]+\.([^.]+)\./i.exec(r.headers()['authorization'] ?? '');
     const sub = m ? (JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')) as { sub?: string }).sub : 'anon';
     tokens.push(sub === bob.id ? 'bob' : sub === ann.id ? 'ann' : 'other');

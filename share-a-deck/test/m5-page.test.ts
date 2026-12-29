@@ -252,10 +252,31 @@ describe('AC-59 save, change, delete; the limit; a shared deck; the database’s
     expect(text()).toContain('Deleted Second.');
   });
 
-  it('RTT-3: a Delete deck the database did not do says so, never "Deleted"', async () => {
+  it('RTT-3, R6.F4-2: a deck deleted in another tab: Delete deck says it is not in your decks, never "Deleted", and the list drops it', async () => {
+    world.addPerson(A, true);
+    const repo = world.repository(A);
+    const gone = await repo.create(input({ title: 'Gone', topic: '', cards: words(6), source: 'typed' }));
+    await repo.create(input({ title: 'Kept', topic: '', cards: words(6), source: 'typed' }));
+    start();
+    signIn(A);
+    visit('#/mine');
+    await flush();
+    expect([...main().querySelectorAll('.saved-deck h2')].map((h) => h.textContent).sort()).toEqual(['Gone', 'Kept']);
+    // The other tab deletes it.
+    await world.repository(A).remove(gone.id);
+    press('Delete deck: Gone');
+    await flush();
+    press('Delete deck');
+    await flush();
+    expect(text()).toContain('This deck is not in your decks');
+    expect(text()).not.toContain('Deleted Gone.');
+    expect([...main().querySelectorAll('.saved-deck h2')].map((h) => h.textContent)).toEqual(['Kept']);
+  });
+
+  it('RTT-3, the nearest case: a delete that fails (no connection) keeps the row and says so', async () => {
     world.addPerson(A, true);
     await world.repository(A).create(input({ title: 'Kept', topic: '', cards: words(6), source: 'typed' }));
-    start({ decksFor: (p) => Object.assign(world.repository(p.id), { remove: () => Promise.reject(new DeckRefusal('no_such_deck')) }) });
+    start({ decksFor: (p) => Object.assign(world.repository(p.id), { remove: () => Promise.reject(new Error('offline')) }) });
     signIn(A);
     visit('#/mine');
     await flush();
@@ -263,8 +284,8 @@ describe('AC-59 save, change, delete; the limit; a shared deck; the database’s
     await flush();
     press('Delete deck');
     await flush();
-    expect(text()).toContain('This deck is not in your decks');
     expect(text()).not.toContain('Deleted Kept.');
+    expect(text()).not.toContain('This deck is not in your decks');
     expect([...main().querySelectorAll('.saved-deck h2')].map((h) => h.textContent)).toEqual(['Kept']);
   });
 
