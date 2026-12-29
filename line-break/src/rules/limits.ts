@@ -8,8 +8,12 @@ import { LIMITS } from '../core/limits';
 /** Raising it changes World 4's set key, so the histogram starts afresh for a language whose step counts differ. */
 export const RULE_LANGUAGE_VERSION = 1;
 
-/** Steps one paragraph may take: the steps run in 2 seconds in CI's Chromium, rounded down to 100,000 (AC-64). */
-export const STEP_LIMIT = 40_000_000;
+/**
+ * Steps one paragraph may take (AC-64): the steps run in 2 seconds in CI's Chromium, rounded down to 100,000, and never
+ * above STEP_LIMIT_CEILING. CI measured 165.2 million steps a second for the slowest loop (calls of p.line) at 402a0499,
+ * 330,300,000 in 2 seconds, so the ceiling holds (build/DECISIONS.md, D-121).
+ */
+export const STEP_LIMIT = 100_000_000;
 
 /** AC-64: never above this, so that ten paragraphs stay within `record_answer`'s 1,000,000,000 steps. */
 export const STEP_LIMIT_CEILING = 100_000_000;
