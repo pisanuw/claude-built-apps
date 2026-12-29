@@ -62,7 +62,7 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 - **Share-a-Deck:** fix 4 APPROVE at e698fae3; fix 5 at 008d291 needs its check. Continued 16:43Z.
 - **Line Break:** m1a and m1b are approved and accepted (#139 at 6f128da, base main; CI to read; release item updated). m3 round 3 was ruled at the takeover (option 1, the guard with two tests; inbox 2026-12-29-line-break-m3-r3-escalation). Continued 16:43Z.
 - **Sorting Network Golf m3:** ruled option 1 at 12:57Z; the conductor was continued 16:43Z.
-- **Next check-in:** trig_01TrHjdBuWKYFVx6seckh8Yz, 21:42Z (moved at the takeover).
+- **Next check-in:** trig_01TqVZK1xjGmjSQPukwCFEUd, 30 December 02:42Z.
 
 **First:** the takeover prompt's steps. Then read the board (#40), check every conductor and continue any that stopped (routines/relay-check.md step 2c).
 
@@ -261,7 +261,7 @@ Ids are in Scheduling. Times are Barcelona time.
   - trig_01V6wcjnrWxPHmZZGAC8FVMc: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
   - trig_016WAYTonPB8XQZPsEdEdork: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
   - trig_013HN9TWJTnAvrD3jxAv4yeb: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
-  - one-shot trig_01TrHjdBuWKYFVx6seckh8Yz: "Continue conductors after the 21:40Z reset", 2026-12-29T21:42Z (trig_01F6BNrwPEX1tcSpXvyLizuS fired 16:42Z, done);
+  - one-shot trig_01TqVZK1xjGmjSQPukwCFEUd: "Continue runs after the 02:40Z reset", 2026-12-30T02:42Z (trig_01TrHjdBuWKYFVx6seckh8Yz fired 29 Dec 21:42Z, done);
   - one-shot trig_01H2zKMH6YoHkQbdAi5XtG4x: "HintWise: switch the weekly Finder on", 2027-01-02T09:12Z (the owner's yes of 29 Dec);
   - one-shot trig_01BXb6LvraYZkow1jqdL7p8S: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
   - one-shot trig_01PvF9EEDmjsaCwTP1BinYCG: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
