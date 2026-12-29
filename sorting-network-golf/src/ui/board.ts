@@ -11,12 +11,23 @@ export const GAP = 48;
 export const TOP = 30;
 /** Width of one comparator's column. */
 export const COLW = 36;
-/** Where the input digits are drawn, and where the wires start. */
-export const IN_X = 14;
-export const WIRE_X0 = 30;
+/**
+ * Where the wires start. The input values are not drawn here but beside the wire buttons, in the board's
+ * sticky column (`inputValues`), so they stay in view when the box is scrolled to its end (milestone 5;
+ * acceptance/m2.md, Observation 1).
+ */
+export const WIRE_X0 = 6;
 const FIRST_COL = WIRE_X0 + 14;
 /** Room after the wires for the outputs, their circles and "unsorted". */
 export const RIGHT = 104;
+/** A swap's outline reaches this far above its upper wire and below its lower one. */
+export const SWAP_PAD = 14;
+/**
+ * Baselines of a swap's number labels: above the outline's top, and below its bottom, each with room for the
+ * text's whole box (its ascent above the baseline, its descent below), not only the digits' height.
+ */
+export const LABEL_ABOVE = SWAP_PAD + 5;
+export const LABEL_BELOW = SWAP_PAD + 15;
 /** The fewest columns drawn, so a new board has room for its first comparators. */
 const MIN_COLUMNS = 3;
 
@@ -44,6 +55,16 @@ export interface BoardModel {
   readonly hover: number | null;
   /** At least contentWidth(network.length); more to fill the box. */
   readonly width: number;
+  /** AC-24: for each comparator, whether it does nothing; such a comparator is drawn dashed. */
+  readonly idle?: readonly boolean[];
+}
+
+/**
+ * The traced input's values, top to bottom, for the sticky column beside the wire buttons
+ * (null when nothing is traced): what each wire carries in.
+ */
+export function inputValues(trace: Trace | null): readonly number[] | null {
+  return trace ? trace.columns[0] : null;
 }
 
 /** Replaces the drawing inside svg. */
@@ -82,27 +103,35 @@ export function drawBoard(svg: SVGSVGElement, m: BoardModel): void {
         }),
       );
     }
-    svg.append(s('text', { class: 'digit input-digit', x: IN_X, y: y + 6, 'text-anchor': 'middle', 'data-input': i + 1 }, String(trace.columns[0][i])));
   }
 
   network.forEach(([a, b], j) => {
     const x = colX(j);
     const swapped = trace?.swaps[j] ?? false;
-    const g = s('g', { class: swapped ? 'comparator swapped' : 'comparator', 'data-comparator': `${a + 1}-${b + 1}`, 'data-index': j });
-    g.append(s('title', {}, `Comparator ${a + 1}-${b + 1}${swapped ? ', swapped' : ''}`));
+    const idle = m.idle?.[j] ?? false;
+    const cls = `comparator${swapped ? ' swapped' : ''}${idle ? ' idle' : ''}`;
+    const g = s('g', { class: cls, 'data-comparator': `${a + 1}-${b + 1}`, 'data-index': j });
+    g.append(s('title', {}, `Comparator ${a + 1}-${b + 1}${swapped ? ', swapped' : ''}${idle ? ', does nothing' : ''}`));
     // A swap is marked by an outline around the comparator, not by colour alone.
     if (swapped)
-      g.append(s('rect', { class: 'swap-mark', x: x - 12, y: wireY(a) - 14, width: 24, height: wireY(b) - wireY(a) + 28, rx: 12, 'stroke-width': 2, 'data-step': j }));
-    g.append(s('line', { class: 'comp', x1: x, y1: wireY(a), x2: x, y2: wireY(b), 'stroke-width': swapped ? 4 : 2.5 }));
+      g.append(
+        s('rect', { class: 'swap-mark', x: x - 12, y: wireY(a) - SWAP_PAD, width: 24, height: wireY(b) - wireY(a) + 2 * SWAP_PAD, rx: 12, 'stroke-width': 2, 'data-step': j }),
+      );
+    // A comparator that does nothing is dashed (AC-24): a shape, not a colour.
+    g.append(
+      s('line', { class: 'comp', x1: x, y1: wireY(a), x2: x, y2: wireY(b), 'stroke-width': swapped ? 4 : 2.5, 'stroke-dasharray': idle ? '6 5' : undefined }),
+    );
     g.append(s('circle', { class: 'comp-dot', cx: x, cy: wireY(a), r: 5.5 }));
     g.append(s('circle', { class: 'comp-dot', cx: x, cy: wireY(b), r: 5.5 }));
     svg.append(g);
-    // Real numbers: the two values a swap leaves, written just after it.
+    // Real numbers: the two values a swap leaves, written just after it: the upper one above the swap's
+    // outline and the lower one below it, so that a two-digit value never touches the outline (milestone 5;
+    // acceptance/m2.md, Observation 2).
     if (m.numbers && trace && swapped) {
-      const lx = x + COLW / 2;
-      for (const w of [a, b]) {
-        svg.append(s('text', { class: 'number-label', x: lx, y: wireY(w) - 9, 'text-anchor': 'middle', 'data-step': j }, String(trace.columns[j + 1][w])));
-      }
+      // Centred between this column and the next, a little to the left, so a two-digit value stays clear of the next swap's outline too.
+      const lx = x + COLW / 2 - 3;
+      svg.append(s('text', { class: 'number-label', x: lx, y: wireY(a) - LABEL_ABOVE, 'text-anchor': 'middle', 'data-step': j }, String(trace.columns[j + 1][a])));
+      svg.append(s('text', { class: 'number-label', x: lx, y: wireY(b) + LABEL_BELOW, 'text-anchor': 'middle', 'data-step': j }, String(trace.columns[j + 1][b])));
     }
   });
 

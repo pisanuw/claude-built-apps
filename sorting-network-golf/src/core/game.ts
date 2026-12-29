@@ -3,13 +3,18 @@
 import { HOLES, MAX_COMPARATORS, OPENING_HOLE, holeByNumber, type Hole } from './course';
 import { sorts, type Comparator, type Network } from './network';
 import { randomList, type Random } from './numbers';
+import type { Progress } from './progress';
 import { chooseTraced } from './trace';
 
 /**
  * One change to a hole's network, kept so that "Undo" can reverse it.
- * "Clear" is one change that "Undo" puts back whole (S3-1; D-3).
+ * "Clear" is one change that "Undo" puts back whole (S3-1; D-3); "Remove"
+ * is one change that "Undo" puts back in its place (AC-23).
  */
-export type Change = { readonly kind: 'add' } | { readonly kind: 'clear'; readonly removed: Network };
+export type Change =
+  | { readonly kind: 'add' }
+  | { readonly kind: 'clear'; readonly removed: Network }
+  | { readonly kind: 'remove'; readonly index: number; readonly comparator: Comparator };
 
 interface HoleState {
   network: Comparator[];
@@ -18,6 +23,8 @@ interface HoleState {
   solved: boolean;
   /** AC-19: the real numbers run through the hole since it last became sorted; null while it does not sort. */
   numbers: number[] | null;
+  /** AC-25: the network with the fewest strokes that has sorted this hole, or null. */
+  best: Comparator[] | null;
 }
 
 export type PressOutcome =
@@ -40,11 +47,45 @@ export class Game {
   notice: string | null = null;
 
   constructor(private readonly random: Random = Math.random) {
-    this.holes = HOLES.map((h) => {
-      const s: HoleState = { network: [], history: [], traced: null, solved: false, numbers: null };
-      this.refresh(s, h);
-      return s;
+    this.holes = HOLES.map((h) => this.freshHole(h));
+  }
+
+  private freshHole(h: Hole, network: Comparator[] = [], best: Comparator[] | null = null): HoleState {
+    // After a reload the stored comparators count as added in order (AC-23).
+    const s: HoleState = { network, history: network.map(() => ({ kind: 'add' }) as const), traced: null, solved: false, numbers: null, best };
+    this.refresh(s, h);
+    return s;
+  }
+
+  /** "Reset all progress" (AC-28): every hole empty, no best, the opening hole, as on a first visit. */
+  reset(): void {
+    HOLES.forEach((h, i) => (this.holes[i] = this.freshHole(h)));
+    this.current = OPENING_HOLE;
+    this.chosen = null;
+    this.notice = null;
+  }
+
+  /** What is saved (AC-26): each hole's network and best, and the hole last played. */
+  snapshot(): Progress {
+    return {
+      last: this.current,
+      holes: this.holes.map((s) => ({ network: s.network.slice(), best: s.best ? s.best.slice() : null })),
+    };
+  }
+
+  /**
+   * Puts saved progress back (AC-26). The networks and bests are taken as
+   * given (src/core/progress.ts has checked them); a network that sorts with
+   * fewer strokes than the stored best becomes the best.
+   */
+  restore(p: Progress): void {
+    HOLES.forEach((h, i) => {
+      const saved = p.holes[i];
+      this.holes[i] = this.freshHole(h, saved ? saved.network.slice(0, MAX_COMPARATORS) : [], saved?.best ? saved.best.slice() : null);
     });
+    this.current = p.last !== null && holeByNumber(p.last) ? p.last : OPENING_HOLE;
+    this.chosen = null;
+    this.notice = null;
   }
 
   get hole(): Hole {
@@ -79,6 +120,58 @@ export class Game {
 
   isSolved(hole: number): boolean {
     return this.holes[hole - 1]?.solved ?? false;
+  }
+
+  /**
+   * Takes the bests another tab has saved (R3.1-2): for each hole, a stored
+   * best with strictly fewer strokes replaces this tab's. Networks on the
+   * board are never changed. Returns whether any best changed.
+   */
+  adoptBests(p: Progress): boolean {
+    let changed = false;
+    HOLES.forEach((_, i) => {
+      const other = p.holes[i]?.best;
+      const s = this.holes[i];
+      if (other && other.length > 0 && (!s.best || other.length < s.best.length)) {
+        s.best = other.slice();
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
+  /**
+   * Takes the networks another tab has saved (R3.1-2), for every hole but
+   * `except` (the hole this tab has just changed, whose network it writes).
+   * A hole whose network differs starts again from the stored one, its
+   * comparators counted as added; the best is kept or improved. Returns
+   * whether any network changed.
+   */
+  adoptNetworks(p: Progress, except: number | null): boolean {
+    let changed = false;
+    HOLES.forEach((h, i) => {
+      if (h.number === except) return;
+      const net = (p.holes[i]?.network ?? []).slice(0, MAX_COMPARATORS);
+      const s = this.holes[i];
+      if (net.length === s.network.length && net.every(([a, b], j) => s.network[j][0] === a && s.network[j][1] === b)) return;
+      this.holes[i] = this.freshHole(h, net.slice(), s.best);
+      changed = true;
+      if (h.number === this.current) {
+        this.chosen = null;
+        this.notice = null;
+      }
+    });
+    return changed;
+  }
+
+  /** Whether any hole holds a comparator or a best: what makes progress worth saving (R3.1-7). */
+  get hasProgress(): boolean {
+    return this.holes.some((s) => s.network.length > 0 || s.best !== null);
+  }
+
+  /** The best network of a hole (AC-25), or null when it has never sorted. */
+  best(hole: number): Network | null {
+    return this.holes[hole - 1]?.best ?? null;
   }
 
   get canUndo(): boolean {
@@ -146,9 +239,26 @@ export class Game {
     this.notice = null;
     if (!last) return null;
     if (last.kind === 'add') s.network.pop();
+    else if (last.kind === 'remove') s.network.splice(last.index, 0, last.comparator);
     else s.network = last.removed.slice();
     this.refresh(s, this.hole);
     return last;
+  }
+
+  /**
+   * "Remove" (AC-23): takes out the comparator at `index`, the middle
+   * included, as one change that "Undo" puts back in its place. A hole that
+   * sorts may still lose a comparator. Returns the comparator, or null.
+   */
+  remove(index: number): Comparator | null {
+    const s = this.state();
+    this.chosen = null;
+    this.notice = null;
+    if (!Number.isInteger(index) || index < 0 || index >= s.network.length) return null;
+    const [comparator] = s.network.splice(index, 1);
+    s.history.push({ kind: 'remove', index, comparator });
+    this.refresh(s, this.hole);
+    return comparator;
   }
 
   /** Removes every comparator, as one change that "Undo" puts back. */
@@ -192,5 +302,7 @@ export class Game {
     // A hole that has just sorted runs a new list of real numbers (AC-19).
     if (!s.solved) s.numbers = null;
     else if (!was || !s.numbers) s.numbers = randomList(hole.wires, this.random);
+    // AC-25: the best is the fewest strokes with which the hole has sorted.
+    if (s.solved && (!s.best || s.network.length < s.best.length)) s.best = s.network.slice();
   }
 }

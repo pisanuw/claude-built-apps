@@ -26,6 +26,11 @@
   --dial-bad: #b91c1c;
   --dial-good: #15803d;
   --on-dial: #ffffff;
+  /* Google's sign-in button, light theme (BUILD_ROUTINE.md, "Google sign-in button"). */
+  --g-fill: #ffffff;
+  --g-stroke: #747775;
+  --g-text: #1f1f1f;
+  --g-hover: #f8f9fa;
 }
 
 @media screen {
@@ -53,6 +58,11 @@
     --dial-bad: #f87171;
     --dial-good: #4ade80;
     --on-dial: #10121c;
+    /* Google's dark theme for the sign-in buttons on the dark page. */
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
   }
 }
 
@@ -81,6 +91,11 @@
     --dial-bad: #f87171;
     --dial-good: #4ade80;
     --on-dial: #10121c;
+    /* Google's dark theme for the sign-in buttons on the dark page. */
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
   }
 }
 
@@ -501,6 +516,15 @@ main button.tried-remove {
 }
 .links {
   margin-top: 1.5rem;
+  /* Two links apart, so they never read as one word at any width (Manager's note on milestone 5). */
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}
+.links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
 }
 .links a,
 .about a {
@@ -574,4 +598,215 @@ main button.tried-remove {
 }
 .seeing-status:empty {
   margin: 0;
+}
+
+/* Milestone 4: sign-in at the right of the top bar (the template's panel, in this page's theme, AC-25), the account's
+   lines in the list, My data and the admin's list. */
+/* The panel (the email form, the code box, the person's menu) hangs from the whole bar's right edge, not the slot's,
+   which sits left of the theme switch: so it lies inside the screen at every width (AC-59, CR-5). Its own max-width
+   (100vw - 32px) keeps it from the left edge. */
+.top-bar {
+  position: relative;
+}
+.top-bar .signin-slot {
+  position: static;
+  flex: none;
+  margin-left: auto;
+}
+.top-bar .hw-signin-panel {
+  right: 1rem;
+}
+.top-bar .signin-slot:empty {
+  display: none;
+}
+.hw-signin-button {
+  background: var(--g-fill);
+  border-color: var(--g-stroke);
+  color: var(--g-text);
+}
+.hw-signin-button:hover {
+  background: var(--g-hover);
+}
+.hw-signin-button:focus-visible,
+.hw-signin-text:focus-visible {
+  outline-color: var(--focus);
+}
+/* The dark G: the same unmodified G on the dark square, as in Google's dark asset. */
+.hw-signin-google-logo svg > path:first-of-type {
+  fill: var(--g-fill);
+}
+.hw-signin-google-logo svg > path:nth-of-type(2) {
+  stroke: var(--g-stroke);
+}
+.hw-signin-glyph {
+  color: var(--muted);
+}
+.hw-signin-panel {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+.hw-signin-panel input[type='email'],
+.hw-signin-panel input.hw-signin-code-input,
+.hw-account-delete input {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--field-border);
+}
+.hw-signin-hint {
+  color: var(--muted);
+}
+.hw-signin-error {
+  color: var(--sink);
+}
+.hw-signin-text {
+  color: var(--accent);
+}
+.account-note:empty,
+.admin-line:empty,
+.data-status:empty,
+.data-summary:empty {
+  margin: 0;
+}
+.account-note {
+  font-weight: 600;
+}
+/* One line per pattern or message (R4.2-3). */
+.account-note .note-line {
+  display: block;
+}
+.account-note .note-line + .note-line {
+  margin-top: 0.25rem;
+}
+/* The question about this browser's patterns (AC-55): its line is always there, empty when nothing is asked. */
+.browser-question {
+  font-weight: 600;
+}
+.browser-question:empty {
+  margin: 0;
+}
+.browser-question-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+.browser-question-actions[hidden] {
+  display: none;
+}
+.result-not-saved {
+  font-weight: 600;
+}
+.try-again {
+  margin-left: 0.25rem;
+}
+.data,
+.admin {
+  margin-top: 1rem;
+}
+.data[hidden],
+.admin[hidden] {
+  display: none;
+}
+.data-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+.confirm[hidden] {
+  display: none;
+}
+.confirm p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.data .hw-account-delete {
+  margin-top: 1.5rem;
+}
+/* The platform's "Delete my account" control on My data: its summary, box and button at 44 px at least (AC-45). */
+/* The platform's "Delete my account" control, on My data and in the person's menu, and the sign-in panel's own boxes
+   and text buttons: 44 px at least at every width (AC-45, R6.1-2). Only the template's sign-in buttons
+   (.hw-signin-button) keep its 40 px below 640 px. The summary stays a list item, so it keeps its disclosure triangle
+   (R6.1-6), and reaches 44 px by its line height. */
+.hw-account-delete summary {
+  display: list-item;
+  min-height: 44px;
+  line-height: 44px;
+}
+.hw-account-delete input,
+.hw-account-delete button,
+.hw-signin-panel input,
+.hw-signin-panel .hw-signin-text {
+  box-sizing: border-box;
+  min-height: 44px;
+  min-width: 44px;
+}
+.admin-table {
+  border-collapse: collapse;
+}
+.admin-table th,
+.admin-table td {
+  border: 1px solid var(--border);
+  padding: 0.25rem 0.5rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.admin-table caption {
+  text-align: left;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+#data-heading,
+#admin-heading {
+  scroll-margin-top: 0.75rem;
+}
+#data-heading:focus-visible,
+#admin-heading:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Milestone 5: send it on (AC-36, AC-37). */
+.send-on[hidden],
+.copier[hidden],
+.copy-box[hidden] {
+  display: none;
+}
+.send-on {
+  margin: 0.5rem 0 1rem;
+}
+.copier {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.copier .copy-status {
+  margin: 0;
+}
+.copy-box {
+  flex-basis: 100%;
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  padding: 0.5rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  resize: vertical;
+}
+.share-challenge {
+  margin-top: 1rem;
 }

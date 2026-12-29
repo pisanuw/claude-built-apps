@@ -62,4 +62,25 @@ export function getSupabase(): AppClient {
 /** Tests only: forget the cached client. */
 export function resetSupabase(): void {
   client = null;
+  publicClient = null;
+}
+
+/**
+ * A second client for what anyone with a link may do (`shared_deck`, `report_deck`, `count_play`): it sends the anon
+ * key only, never the person's session, so a report carries no identifier but the device's random id (AC-66), and the
+ * shared page makes no sign-in request (AC-64). It has no sign-in of its own (`accessToken`), so it keeps nothing.
+ */
+export function makePublicClient(url: string, anonKey: string, fetchFn?: typeof fetch) {
+  return createClient(url, anonKey, { db: { schema: APP_SCHEMA }, accessToken: async () => anonKey, ...(fetchFn ? { global: { fetch: fetchFn } } : {}) });
+}
+
+let publicClient: ReturnType<typeof makePublicClient> | null = null;
+
+/** One public client per page. Throws when the env is missing. */
+export function getPublicSupabase(): ReturnType<typeof makePublicClient> {
+  if (publicClient) return publicClient;
+  const env = supabaseEnv();
+  if (!env) throw new Error('Supabase is not configured: set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+  publicClient = makePublicClient(env.url, env.anonKey);
+  return publicClient;
 }
