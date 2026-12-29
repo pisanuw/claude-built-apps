@@ -1,4 +1,4 @@
-# 81 apps built by Claude
+# 82 apps built by Claude
 
 Free tools for small businesses, teachers, students and the curious. Every
 one is live: click a name below and it opens in your browser. Most need no
@@ -178,6 +178,7 @@ addresses for now.
 | [Mult Streak](https://mult-streak.hintwise.org/) ([code](./mult-streak)) | Ten multiplications in a row wins a 24-hour crown. |
 | [Brick by Constraint](https://brick-by-constraint.hintwise.org/) ([code](./brick-by-constraint)) | Turn a shape made of cubes (a MagicaVoxel file, a picture or a drawing) into standard bricks you can buy, checked stud by stud for bricks that float or hang, with numbered build steps, a parts list, an LDraw file and a link to share. |
 | [Tetromino Arcade](https://tetromino-arcade.hintwise.org/) ([code](./tetromino-arcade)) | A falling-block puzzle game with modern rules, seven modes, a computer opponent, replays and a daily challenge. |
+| [Tangle to Untie](https://tangle-to-untie.hintwise.org/) ([code](./tangle-to-untie)) | A loop with 11 crossings that looks knotted and is not. Untie it with the true moves of knot theory, but no move makes it smaller until you first make it bigger. |
 | [MyChessMaster](https://mychessmaster.net/) | A chess coach for tournament players: Stockfish finds where each game went wrong and the mistakes become prep sheets. |
 | [Photo to PGN](https://photo2pgn.hintwise.org/) | Photograph a handwritten chess scoresheet and get a PGN file, every move checked, doubtful ones flagged for you to fix on a board. |
 | [Let Me Claude That](https://letmeclaudethat.hintwise.org/) ([code](https://github.com/pisan-labs/let-me-claude-that-for-you)) | Someone asked you something Claude could answer? Make a link that replays the question being asked on a mock chat page and Claude's real answer arriving, in a Snarky, Kind or Teach tone, then offers to continue in Claude. Not affiliated with Anthropic. |

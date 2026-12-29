@@ -84,14 +84,17 @@ export function chooseTurn(previous: Map<number, Point>, points: readonly Point[
   return best;
 }
 
-/** Lays a position out and places it on the board, turned to follow the previous drawing (AC-9). */
-export function place(diagram: Diagram, ids: readonly number[], previous: Drawn | null): Drawn {
-  const lastTurn = previous ? previous.frame.turn : 0;
+/**
+ * Lays a position out and places it on the board, turned to follow the previous drawing (AC-9), or by the given
+ * quarter turn (a position brought back after a reload is drawn as it was, AC-27).
+ */
+export function place(diagram: Diagram, ids: readonly number[], previous: Drawn | null, given: number | null = null): Drawn {
+  const lastTurn = given ?? (previous ? previous.frame.turn : 0);
   if (!diagram.theta.length) {
     return { diagram, ids, layout: null, frame: { turn: lastTurn, mx: 0, my: 0, side: 1 }, byId: new Map() };
   }
   const lay = makeLayout(diagram);
-  const turn = previous ? chooseTurn(previous.byId, lay.points, ids, lastTurn) : 0;
+  const turn = given ?? (previous ? chooseTurn(previous.byId, lay.points, ids, lastTurn) : 0);
   const frame = frameOf(lay.points, turn);
   const byId = new Map<number, Point>();
   ids.forEach((id, c) => byId.set(id, fit(lay.points[c], frame)));
@@ -258,6 +261,8 @@ export interface Strand {
   points: Point[];
   /** The middle of its longest segment (where its number goes, AC-24). */
   spot: Point;
+  /** That longest segment's index in `points` (the picker draws along it when the strand is chosen by number, AC-24). */
+  segment: number;
 }
 
 export function strands(drawn: Drawn, b: Board): Strand[] {
@@ -275,9 +280,31 @@ export function strands(drawn: Drawn, b: Board): Strand[] {
       }
     }
     const [p, q] = [points[best], points[best + 1]];
-    out.push({ dart: d, points, spot: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2] });
+    out.push({ dart: d, points, spot: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], segment: best });
   }
   return out;
+}
+
+/** A strand with its number on the board (AC-24): numbered as lit regions are, top to bottom, then left to right. */
+export interface NumberedStrand extends Strand {
+  number: number;
+}
+
+export function numberedStrands(drawn: Drawn, b: Board): NumberedStrand[] {
+  const out = strands(drawn, b).map((s) => ({ ...s, number: 0 }));
+  out.sort((p, q) => p.spot[1] - q.spot[1] || p.spot[0] - q.spot[0]);
+  out.forEach((s, i) => (s.number = i + 1));
+  return out;
+}
+
+/** One strand as drawn (its bends rounded as the knot's are), from one crossing to the next: the marks of AC-24, AC-26. */
+export function strandCurveData(drawn: Drawn, b: Board, dart: number): string {
+  const lay = drawn.layout as Layout;
+  const pts = chainOf(drawn.diagram.theta, lay.chains, dart).map((v) => b.at[v]);
+  const out = [`M ${fmt(pts[0])}`];
+  for (let i = 1; i + 1 < pts.length; i++) out.push(corner(false, pts[i], pts[i - 1], pts[i + 1], b.unit));
+  out.push(`L ${fmt(pts[pts.length - 1])}`);
+  return out.join(' ');
 }
 
 function segmentDistance(p: Point, a: Point, b: Point): number {

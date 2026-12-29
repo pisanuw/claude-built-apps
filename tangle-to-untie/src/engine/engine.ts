@@ -387,35 +387,56 @@ export function key(d: Diagram): Uint8Array {
   const { theta } = d;
   if (!theta.length) return new Uint8Array(0);
   const n = theta.length / 4;
-  const outerFace = outerSet(d);
-  const starts = [...outerFace].sort((a, b) => a - b);
+  const around = faceOf(theta, d.outer as number);
+  const isOuter = new Uint8Array(theta.length);
+  for (const x of around) isOuter[x] = 1;
+  const starts = around.sort((a, b) => a - b);
+  // Every start's code has the same length, so the least is found byte by byte: a start is dropped as soon as its
+  // code passes the best one so far (the hint search computes this key for every position it looks at).
   let best: Uint8Array | null = null;
-  const code = new Uint8Array(1 + 8 * n);
+  let code: Uint8Array = new Uint8Array(1 + 8 * n);
   const label = new Int32Array(n);
-  const entry: number[] = [];
+  const entry = new Int32Array(n);
   for (const d0 of starts) {
     label.fill(-1);
-    entry.length = 0;
-    entry.push(d0);
-    label[Math.floor(d0 / 4)] = 0;
+    let found = 1;
+    entry[0] = d0;
+    label[d0 >> 2] = 0;
     let k = 0;
-    code[k++] = d0 % 2;
-    for (let i = 0; i < entry.length; i++) {
+    // 0: equal to best so far; -1: already less than best (or no best yet)
+    let order = best === null ? -1 : 0;
+    const put = (byte: number): boolean => {
+      if (order === 0) {
+        const b = (best as Uint8Array)[k];
+        if (byte > b) return false;
+        if (byte < b) order = -1;
+      }
+      code[k++] = byte;
+      return true;
+    };
+    let worse = !put(d0 & 1);
+    for (let i = 0; i < found && !worse; i++) {
       let x = entry[i];
       for (let s = 0; s < 4; s++) {
         const p = theta[x];
-        const c = Math.floor(p / 4);
+        const c = p >> 2;
         let j = label[c];
         if (j < 0) {
-          j = label[c] = entry.length;
-          entry.push(p);
+          j = label[c] = found;
+          entry[found++] = p;
         }
-        code[k++] = j * 8 + mod4(p - entry[j]) * 2 + (p % 2 === 0 ? 1 : 0);
-        code[k++] = outerFace.has(x) ? 1 : 0;
+        if (!put(j * 8 + mod4(p - entry[j]) * 2 + (p % 2 === 0 ? 1 : 0)) || !put(isOuter[x])) {
+          worse = true;
+          break;
+        }
         x = ccw(x);
       }
     }
-    if (best === null || compare(code, best) < 0) best = code.slice();
+    if (!worse && order < 0) {
+      const last: Uint8Array | null = best;
+      best = code;
+      code = last ?? new Uint8Array(1 + 8 * n);
+    }
   }
   return best as Uint8Array;
 }
@@ -437,7 +458,7 @@ export const START: Diagram = freeze(
   3,
 );
 
-/** The warm-up: the position after the first 13 moves of the 18-move way (milestone 3). */
+/** The warm-up (AC-35): the position after the first 13 moves of the 18-move way; 5 lit moves untie it. */
 export const WARM_UP: Diagram = freeze([15, 4, 7, 23, 1, 8, 11, 2, 5, 16, 20, 6, 22, 18, 17, 0, 9, 14, 13, 21, 10, 19, 12, 3], 3);
 
 /** One shortest way without going above 12 crossings (SPEC.md section 5.3). */
