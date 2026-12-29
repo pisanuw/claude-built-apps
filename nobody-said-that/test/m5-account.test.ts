@@ -7,11 +7,12 @@
  * the route kept for Google), S3-1 (claimed records never shown signed out, and removed by every delete).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { declinedTag, parseKey, PROGRESS_KEY, type Solve } from '../src/core/progress';
-import type { AuthLink, Person } from '../src/ui/account';
-import { Account, connectSignIn, forgetRouteOnReturn, keepRoute, RETURN_KEY, sessionHint, TAB_PERSON_KEY, takeRoute, watchPresses } from '../src/ui/account';
+import { CASES } from '../src/core/cases';
+import { declinedTag, parseKey, PROGRESS_KEY, serialiseKey, type Solve, type StoredKey } from '../src/core/progress';
+import type { AuthLink, Person, Tabs } from '../src/ui/account';
+import { Account, browserTabs, connectSignIn, forgetRouteOnReturn, keepRoute, RETURN_KEY, sessionHint, TAB_PERSON_KEY, takeRoute, watchPresses } from '../src/ui/account';
 import { DRAFT_KEY } from '../src/ui/make-view';
-import { localKey } from '../src/ui/progress-store';
+import { localKey, type LocalKey } from '../src/ui/progress-store';
 import { A, B, FakeLink, flush } from './fake-link';
 
 
@@ -47,6 +48,7 @@ describe('AC-32 touch_person: once for each sign-in', () => {
     expect(link.touches).toEqual([A.id]);
     link.emit(null);
     link.emit(B);
+    await flush();
     expect(link.touches).toEqual([A.id, B.id]);
   });
 
@@ -253,9 +255,7 @@ describe('AC-34 a change of person', () => {
     start(A);
     await flush();
     let release!: () => void;
-    const held = new Promise<void>((r) => (release = r));
-    const deleteSolves = link.api.deleteSolves;
-    link.api.deleteSolves = async (user) => (await held, deleteSolves(user));
+    link.deleteHold = new Promise<void>((r) => (release = r));
     const deletion = account.deleteProgress();
     await flush();
     account.signOutPressed();
@@ -318,8 +318,8 @@ describe('AC-34 a change of person', () => {
     let held = new Promise<void>((r) => (release = r));
     let mode: 'hold' | 'fail' | 'go' = 'hold';
     const solves = link.api.solves;
-    link.api.solves = async () => {
-      const rows = await solves();
+    link.api.solves = async (user) => {
+      const rows = await solves(user);
       if (mode === 'fail') throw new Error('down');
       if (mode === 'hold') await held;
       return rows;
@@ -385,9 +385,9 @@ describe('AC-34 a change of person', () => {
     let mode: 'fail' | 'hold' = 'fail';
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
-    link.api.solves = async () => {
+    link.api.solves = async (user) => {
       if (mode === 'fail') throw new Error('down');
-      const rows = await solves();
+      const rows = await solves(user);
       await held;
       return rows;
     };
@@ -784,5 +784,249 @@ describe('R5.3-6 a merge does not send records another person claimed in the key
     await flush();
     expect(link.sent.map((x) => `${x.user}:${x.id}`)).toEqual([`${A.id}:01`]);
     expect(stored().pending.user).toBe(B.id);
+  });
+});
+
+describe('R5.3-1 two tabs: each request goes with the token of the person it is for', () => {
+  // Another tab's sign-in reaches this one as a change of the stored session and as the library's broadcast, in either
+  // order. The fake keeps them apart: `announce` is the broadcast alone, `store` the storage alone.
+  const row = (id: string) => ({ case_id: id, lines: 1, tries: 1, solved_at: 'x' });
+
+  it('B is announced while this tab\'s storage is still empty: B\'s records, not "Could not load your progress."', async () => {
+    start(null);
+    await flush();
+    link.rows.set(B.id, new Map([['01', row('01')]]));
+    link.announce(B);
+    await flush();
+    expect(account.state()).toBe('ready');
+    expect(Object.keys(account.read())).toEqual(['01']);
+    expect(link.touches).toEqual([B.id]);
+    // The storage catches up; nothing more is asked.
+    link.store(B);
+    link.announce(B);
+    await flush();
+    expect(link.touches).toEqual([B.id]);
+  });
+
+  it('B is announced while the storage still holds A: none of A\'s rows is shown as B\'s, and touch_person runs as B', async () => {
+    start(A);
+    link.rows.set(A.id, new Map([['20', row('20')], ['21', row('21')], ['22', row('22')]]));
+    link.rows.set(B.id, new Map([['01', row('01')]]));
+    await flush();
+    expect(Object.keys(account.read())).toEqual(['20', '21', '22']);
+    link.announce(B);
+    await flush();
+    expect(account.currentPerson()).toEqual(B);
+    expect(Object.keys(account.read())).toEqual(['01']);
+    expect(link.touches).toEqual([A.id, B.id]);
+    expect(link.rows.get(B.id)?.has('20')).toBe(false);
+  });
+
+  it('the storage alone changes to B during A\'s held merge: every claimed record is written to A, none to B', async () => {
+    guest({ '01': { lines: 1, tries: 1 }, '02': { lines: 2, tries: 2 }, '03': { lines: 3, tries: 3 } });
+    start(A);
+    await flush();
+    let release!: () => void;
+    link.hold = new Promise((r) => (release = r));
+    account.answer(true);
+    await flush();
+    expect(link.sent.map((s) => [s.user, s.id])).toEqual([[A.id, '01']]);
+    // Another tab stores B's session; its broadcast has not arrived here.
+    link.store(B);
+    release();
+    link.hold = null;
+    await flush();
+    expect(link.sent.map((s) => [s.user, s.id])).toEqual([
+      [A.id, '01'],
+      [A.id, '02'],
+      [A.id, '03'],
+    ]);
+    expect([...(link.rows.get(A.id)?.keys() ?? [])]).toEqual(['01', '02', '03']);
+    expect(link.rows.get(B.id)?.size ?? 0).toBe(0);
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    // Then the broadcast: B sees only B's (empty) account.
+    link.announce(B);
+    await flush();
+    expect(account.read()).toEqual({});
+  });
+
+  it('a request for a person this tab has no session for is not sent: the export and the admin list fail honestly', async () => {
+    start(A);
+    await flush();
+    link.admins.add(A.id);
+    // The storage names B and the last event named A, then the event's session is gone (a sign-out it never heard of
+    // in full): with neither naming A, nothing goes as anybody.
+    link.store(B);
+    link.tokens.carry(null);
+    await expect(account.exportFile()).rejects.toThrow();
+    await expect(account.adminUsers()).rejects.toThrow();
+    expect(await account.record('07', { lines: 1, tries: 1 })).toBe(false);
+    expect(link.sent.map((s) => s.user)).toEqual(['nobody']);
+    expect(link.rows.get(B.id)?.size ?? 0).toBe(0);
+  });
+});
+
+describe('R5.3-2 "Sign out" pressed in another tab during this tab\'s merge', () => {
+  /** The key as tab 1 sees it: the shared storage, but read through a view that shows another tab's writes only at `sync`. */
+  function laggingKey(): LocalKey & { sync(): void } {
+    const ids = new Set(CASES.map((c) => c.id));
+    let view: string | null = localStorage.getItem(PROGRESS_KEY);
+    const read = (): StoredKey => parseKey(view, ids);
+    return {
+      read,
+      update(change) {
+        const now = read();
+        const next = change(now);
+        if (next !== now) {
+          view = serialiseKey(next);
+          if (view === null) localStorage.removeItem(PROGRESS_KEY);
+          else localStorage.setItem(PROGRESS_KEY, view);
+        }
+        return next;
+      },
+      clear() {
+        view = null;
+        localStorage.removeItem(PROGRESS_KEY);
+      },
+      subscribe: () => () => undefined,
+      sync() {
+        view = localStorage.getItem(PROGRESS_KEY);
+      },
+    };
+  }
+  /** Two tabs' `Tabs`: what tab 2 posts waits until the test delivers it to tab 1. */
+  function tabPair() {
+    const heard: ((user: string) => void)[] = [];
+    const queue: string[] = [];
+    const tab1: Tabs = { signedOut: () => undefined, onSignedOut: (l) => (heard.push(l), () => undefined) };
+    const tab2: Tabs = { signedOut: (user) => void queue.push(user), onSignedOut: () => () => undefined };
+    const deliver = () => {
+      for (const user of queue.splice(0)) for (const l of heard) l(user);
+    };
+    return { tab1, tab2, deliver, queue };
+  }
+  const three = { '01': { lines: 1, tries: 1 }, '02': { lines: 2, tries: 2 }, '03': { lines: 3, tries: 3 } };
+
+  /** Tab 1 merges A's three records, the first held; tab 2's view is the storage itself. */
+  async function twoTabs() {
+    guest(three);
+    const tabs = tabPair();
+    link = new FakeLink();
+    link.person = A;
+    const key1 = laggingKey();
+    const tab1 = new Account(window, key1, { known: false, tabs: tabs.tab1 });
+    const tab2 = new Account(window, localKey(window), { known: false, tabs: tabs.tab2 });
+    tab1.attach(link);
+    tab2.attach(link);
+    await flush();
+    let release1!: () => void;
+    link.hold = new Promise((r) => (release1 = r));
+    tab1.answer(true);
+    await flush();
+    expect(link.sent.map((s) => s.id)).toEqual(['01']);
+    // The next record waits too, so the test decides when the merge stops.
+    let release2!: () => void;
+    const second = new Promise<void>((r) => (release2 = r));
+    // Tab 2's press removes A's unsaved records from the storage; tab 1's view does not show it yet.
+    tab2.signOutPressed();
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    return { tabs, key1, tab1, release1: () => ((link.hold = second), release1()), release2 };
+  }
+
+  it('heard after the merge wrote them back from its old view: they go again', async () => {
+    const t = await twoTabs();
+    t.release1();
+    await flush();
+    // The merge's write from its old view put A's two unsaved records back (what R5.3-2 saw).
+    expect(stored()?.pending?.user).toBe(A.id);
+    t.tabs.deliver();
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    // The library's sign-out reaches both tabs; the second record's answer is dropped.
+    link.emit(null);
+    t.release2();
+    await flush();
+    t.key1.sync();
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    expect(link.sent.map((s) => s.id)).toEqual(['01', '02']);
+  });
+
+  it('heard before the held answer comes back: the merge writes nothing back and sends nothing more', async () => {
+    const t = await twoTabs();
+    t.tabs.deliver();
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    t.release1();
+    t.release2();
+    await flush();
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+    expect(link.sent.map((s) => s.id)).toEqual(['01']);
+  });
+
+  it('the nearest case: a sign-out without a press (a session that ended) keeps the unsaved records for A\'s return', async () => {
+    guest(three);
+    const tabs = tabPair();
+    link = new FakeLink();
+    link.person = A;
+    const tab1 = new Account(window, localKey(window), { known: false, tabs: tabs.tab1 });
+    tab1.attach(link);
+    await flush();
+    link.recordAnswer = () => ({ ok: false, invalid: false });
+    tab1.answer(true);
+    await flush();
+    link.emit(null);
+    tabs.deliver();
+    expect(stored().pending).toEqual({ user: A.id, solves: three });
+  });
+
+  it('another form: a press for another person leaves A\'s unsaved records alone', async () => {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: {}, pending: { user: A.id, solves: three } }));
+    const tabs = tabPair();
+    new Account(window, localKey(window), { known: true, tabs: tabs.tab1 });
+    tabs.queue.push(B.id);
+    tabs.deliver();
+    expect(stored().pending).toEqual({ user: A.id, solves: three });
+    tabs.queue.push(A.id);
+    tabs.deliver();
+    expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
+  });
+
+  it('browserTabs: a press in one tab is heard in the other over the app\'s channel; with no channel, nothing is told', async () => {
+    class Channel extends BroadcastChannel {
+      constructor(name: string) {
+        super(name);
+        (this as unknown as { unref?: () => void }).unref?.();
+      }
+    }
+    const win = { BroadcastChannel: Channel } as unknown as Window;
+    const one = browserTabs(win);
+    const two = browserTabs(win);
+    const heard: string[] = [];
+    const stop = two.onSignedOut((u) => heard.push(u));
+    one.onSignedOut((u) => heard.push(`self:${u}`));
+    one.signedOut(A.id);
+    await vi.waitFor(() => expect(heard).toEqual([A.id]));
+    stop();
+    const none = browserTabs({} as Window);
+    none.signedOut(A.id);
+    expect(none.onSignedOut(() => heard.push('x'))).toBeTypeOf('function');
+    // A message of another shape is not a press.
+    const raw = new Channel('nobody-said-that.tabs');
+    raw.postMessage({ other: 1 });
+    raw.postMessage({ signedOut: B.id });
+    await vi.waitFor(() => expect(heard).toEqual([A.id, `self:${B.id}`]));
+    raw.close();
+  });
+
+  it('the press in this tab tells the other tabs, with the person who was signed in; a press signed out tells nobody', async () => {
+    const posted: string[] = [];
+    const tabs: Tabs = { signedOut: (u) => void posted.push(u), onSignedOut: () => () => undefined };
+    link = new FakeLink();
+    link.person = A;
+    const tab = new Account(window, localKey(window), { known: false, tabs });
+    tab.attach(link);
+    await flush();
+    tab.signOutPressed();
+    link.emit(null);
+    tab.signOutPressed();
+    expect(posted).toEqual([A.id]);
   });
 });

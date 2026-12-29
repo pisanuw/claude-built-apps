@@ -5,6 +5,12 @@
  * supabase-js retries a failed read (GET) up to three times, after 1, 2 and 4 seconds, and never retries a write or a
  * function call (knowledge/README.md, 2026-12-24). So a function call that fails is reported at once, and the page
  * says so (AC-33); a read that fails is reported after about seven seconds.
+ *
+ * Each call names the person it is for, and its request carries that person's token as its own `Authorization`
+ * header (R5.3-1, D-100). The client would otherwise take the token from `localStorage` when the request leaves, and
+ * with two tabs that is not always the person the page was told about: another tab's sign-in reaches this one as a
+ * change of the stored session and as the sign-in library's broadcast, in either order. With no token for that
+ * person, nothing is sent and the call fails as any failed request does.
  */
 import type { AppClient } from './supabase';
 import { validSolve, type Solve } from '../core/progress';
@@ -40,19 +46,22 @@ export type RecordAnswer = { ok: true; row: SolveRow } | { ok: false; invalid: b
 export type AdminAnswer = { ok: true; users: AdminUser[] } | { ok: false };
 
 export interface AccountApi {
-  /** `touch_person()`. Never throws: a failure changes nothing on the page (AC-32). */
-  touch(): Promise<void>;
-  /** `record_solve(case_id, lines, tries)`. Never throws. */
-  record(id: string, solve: Solve): Promise<RecordAnswer>;
-  /** Every `solves` row of the person. Throws when the rows could not be read. */
-  solves(): Promise<SolveRow[]>;
-  /** The person's `people` row, or null. Throws when it could not be read. */
-  person(): Promise<PersonRow | null>;
+  /** `touch_person()` for `user`. Never throws: a failure changes nothing on the page (AC-32). */
+  touch(user: string): Promise<void>;
+  /** `record_solve(case_id, lines, tries)` for `user`. Never throws. */
+  record(user: string, id: string, solve: Solve): Promise<RecordAnswer>;
+  /** Every `solves` row of `user`. Throws when the rows could not be read. */
+  solves(user: string): Promise<SolveRow[]>;
+  /** The `people` row of `user`, or null. Throws when it could not be read. */
+  person(user: string): Promise<PersonRow | null>;
   /** Deletes every `solves` row of `user`. Throws when it failed. */
   deleteSolves(user: string): Promise<void>;
-  /** `admin_users()`. Throws when it failed. */
-  adminUsers(): Promise<AdminAnswer>;
+  /** `admin_users()`, asked by `user`. Throws when it failed. */
+  adminUsers(user: string): Promise<AdminAnswer>;
 }
+
+/** The access token of `user`'s session, or null when this page holds none for them (src/signin.ts, `sessionTokens`). */
+export type TokenFor = (user: string) => Promise<string | null>;
 
 /** A row as the page uses it, or null when it is not one (a damaged answer is treated as a failure). */
 export function toSolveRow(value: unknown): SolveRow | null {
@@ -91,18 +100,26 @@ export function toAdminAnswer(data: unknown): AdminAnswer {
 /** Rows are read a page at a time, ordered by case, until a page comes back empty (knowledge/README.md, 2026-12-26). */
 export const PAGE = 1000;
 
-export function supabaseAccountApi(client: AppClient): AccountApi {
+export function supabaseAccountApi(client: AppClient, tokenFor: TokenFor): AccountApi {
+  /** The header for a request of `user`'s; throws, so that nothing is sent, when there is no token for them. */
+  const bearer = async (user: string): Promise<string> => {
+    const token = await tokenFor(user);
+    if (!token) throw new Error('no session for this person');
+    return `Bearer ${token}`;
+  };
   return {
-    async touch() {
+    async touch(user) {
       try {
-        await client.rpc('touch_person');
+        const auth = await bearer(user);
+        await client.rpc('touch_person').setHeader('Authorization', auth);
       } catch {
         /* ignored: AC-32 */
       }
     },
-    async record(id, solve) {
+    async record(user, id, solve) {
       try {
-        const { data, error } = await client.rpc('record_solve', { case_id: id, lines: solve.lines, tries: solve.tries });
+        const auth = await bearer(user);
+        const { data, error } = await client.rpc('record_solve', { case_id: id, lines: solve.lines, tries: solve.tries }).setHeader('Authorization', auth);
         if (error) return { ok: false, invalid: error.code === '22023' };
         const row = toSolveRow(data);
         return row ? { ok: true, row } : { ok: false, invalid: false };
@@ -110,11 +127,12 @@ export function supabaseAccountApi(client: AppClient): AccountApi {
         return { ok: false, invalid: false };
       }
     },
-    async solves() {
+    async solves(user) {
       const rows: SolveRow[] = [];
       // The next page starts after the rows received, so a server cap below PAGE loses nothing.
       for (let from = 0; ; ) {
-        const { data, error } = await client.from('solves').select('case_id,lines,tries,solved_at').order('case_id').range(from, from + PAGE - 1);
+        const auth = await bearer(user);
+        const { data, error } = await client.from('solves').select('case_id,lines,tries,solved_at').order('case_id').range(from, from + PAGE - 1).setHeader('Authorization', auth);
         if (error || !Array.isArray(data)) throw new Error('solves could not be read');
         if (data.length === 0) return rows;
         from += data.length;
@@ -124,17 +142,20 @@ export function supabaseAccountApi(client: AppClient): AccountApi {
         }
       }
     },
-    async person() {
-      const { data, error } = await client.from('people').select('user_id,first_seen,last_seen').limit(1);
+    async person(user) {
+      const auth = await bearer(user);
+      const { data, error } = await client.from('people').select('user_id,first_seen,last_seen').limit(1).setHeader('Authorization', auth);
       if (error || !Array.isArray(data)) throw new Error('people could not be read');
       return data.length ? toPersonRow(data[0]) : null;
     },
     async deleteSolves(user) {
-      const { error } = await client.from('solves').delete().eq('user_id', user);
+      const auth = await bearer(user);
+      const { error } = await client.from('solves').delete().eq('user_id', user).setHeader('Authorization', auth);
       if (error) throw new Error('solves could not be deleted');
     },
-    async adminUsers() {
-      const { data, error } = await client.rpc('admin_users');
+    async adminUsers(user) {
+      const auth = await bearer(user);
+      const { data, error } = await client.rpc('admin_users').setHeader('Authorization', auth);
       if (error) throw new Error('admin_users failed');
       return toAdminAnswer(data);
     },

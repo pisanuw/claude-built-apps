@@ -333,7 +333,7 @@ describe('AC-43 every screen that reads account data has its empty, loading and 
     let release!: () => void;
     const p = new Promise<void>((r) => (release = r));
     const solves = link.api.solves;
-    link.api.solves = async () => (await p, solves());
+    link.api.solves = async (user) => (await p, solves(user));
     return () => release();
   };
 
@@ -819,6 +819,7 @@ describe('R6.1-2 (b), R6.1-3, R6.1-7: AC-57\'s message and the question against 
     let releaseSend!: () => void;
     link.hold = new Promise<void>((r) => (releaseSend = r));
     button('Try again', note()).click();
+    const deleteSolves = link.api.deleteSolves;
     const release = holdDeletion(true);
     deleteProgress();
     await flush();
@@ -833,7 +834,7 @@ describe('R6.1-2 (b), R6.1-3, R6.1-7: AC-57\'s message and the question against 
     expect(text(note())).toContain(UNSAVED_TEXT.count(2));
     expect(Object.keys(JSON.parse(localStorage.getItem(PROGRESS_KEY)!).pending.solves)).toEqual(['01', '07']);
     // Again, and it works: the message goes with the cases.
-    link.api.deleteSolves = new FakeLink().api.deleteSolves;
+    link.api.deleteSolves = deleteSolves;
     button('Yes, delete my progress').click();
     await flush();
     expect(note().textContent).toBe('');
@@ -853,6 +854,8 @@ describe('R6.1-2 (b), R6.1-3, R6.1-7: AC-57\'s message and the question against 
     link.emit(A);
     await flush();
     expect(link.sent.map((x) => x.id)).toEqual(['05', '05']);
+    // Each with the person's own token (D-100): the server wrote both as A.
+    expect(link.sent.map((x) => x.user)).toEqual([A.id, A.id]);
     expect(note().textContent).toBe('');
     expect(q('[data-testid="solved-count"]').textContent).toBe('Solved 1 of 24');
     expect(localStorage.getItem(PROGRESS_KEY)).toBeNull();
@@ -921,6 +924,7 @@ describe('AC-58 "Try again" under "Not saved to your account."', () => {
     expect(again.hasAttribute('disabled')).toBe(false);
     expect(document.activeElement).toBe(again);
     again.click();
+    await flush();
     expect(link.sent).toHaveLength(2);
     release();
     await flush();
@@ -1102,7 +1106,7 @@ describe('Milestone 5\'s minors carried to milestone 6', () => {
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
     const person = link.api.person;
-    link.api.person = async () => (await held, person());
+    link.api.person = async (user) => (await held, person(user));
     button('Download my progress').click();
     link.emit(null);
     link.emit(B);

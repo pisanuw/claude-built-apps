@@ -65,7 +65,7 @@ describe('AC-33 the home page signed in', () => {
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
     const solves = link.api.solves;
-    link.api.solves = async () => (await held, solves());
+    link.api.solves = async (user) => (await held, solves(user));
     open('#/', A);
     expect(q('.case-loading [data-testid="account-state"]').textContent).toBe('Loading your cases...');
     await flush();
@@ -79,7 +79,7 @@ describe('AC-33 the home page signed in', () => {
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
     const solves = link.api.solves;
-    link.api.solves = async () => (await held, solves());
+    link.api.solves = async (user) => (await held, solves(user));
     open('#/', A);
     const box = q('.case-loading');
     await flush();
@@ -143,9 +143,9 @@ describe('AC-33 the case list signed in', () => {
     again.focus();
     const solves = link.api.solves;
     let release!: () => void;
-    link.api.solves = async () => {
+    link.api.solves = async (user) => {
       await new Promise<void>((r) => (release = r));
-      return solves();
+      return solves(user);
     };
     again.click();
     release();
