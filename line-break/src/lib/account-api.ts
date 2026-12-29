@@ -120,6 +120,14 @@ export function supabaseAccount(client: DataClient, now: () => Date = () => new 
     // refreshed for this request (R3.2-2, D-90). With no header, supabase-js sends its own.
     return send(t && fresh(t, now()) ? q.setHeader('Authorization', `Bearer ${t}`) : q, what);
   };
+  // "Delete my data" and "Download my data" act on whoever owns the token, so they carry onAuth's token whatever its
+  // age, and are not sent without one: supabase-js's own token, read later from storage, can be another tab's person
+  // (R3.F1-1, D-99). An expired token is refused by the server, nothing is deleted, and the person presses again.
+  const own = (q: () => Query, what: string) => {
+    const t = token();
+    if (!t) return Promise.reject(new AccountError(`${what}: not signed in on this page`));
+    return send(q().setHeader('Authorization', `Bearer ${t}`), what);
+  };
   return {
     async touch() {
       okOnly(await run(client.rpc('touch_person'), 'touch_person'), 'touch_person');
@@ -138,12 +146,12 @@ export function supabaseAccount(client: DataClient, now: () => Date = () => new 
       await run(client.from('rules').upsert([{ user_id: userId, source, updated_at: now().toISOString() }], { onConflict: 'user_id' }), 'rules');
     },
     async exportData() {
-      const d = okOnly(await run(client.rpc('export_my_data'), 'export_my_data'), 'export_my_data');
+      const d = okOnly(await own(() => client.rpc('export_my_data'), 'export_my_data'), 'export_my_data');
       if (d.format !== 'line-break-export-1') throw new AccountError('export_my_data: unexpected answer');
       return d;
     },
     async deleteData() {
-      const d = okOnly(await run(client.rpc('delete_my_data'), 'delete_my_data'), 'delete_my_data');
+      const d = okOnly(await own(() => client.rpc('delete_my_data'), 'delete_my_data'), 'delete_my_data');
       if (!isNum(d.progress) || !isNum(d.rules) || !isNum(d.classes)) throw new AccountError('delete_my_data: unexpected answer');
       return { progress: d.progress, rules: d.rules, classes: d.classes };
     },
