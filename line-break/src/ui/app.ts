@@ -211,6 +211,8 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
   // The progress changed (another tab, or the account): the home list is drawn again, keeping the focus on the same
   // link, and an open screen takes the stored state.
   const follow = () => {
+    // Before the sign-in state is known nothing is drawn from a copy, also not on another tab's change (R3.2-6).
+    if (!cloud.isKnown()) return;
     if (screen) {
       screen.sync();
       return;

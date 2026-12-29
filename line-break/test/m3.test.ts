@@ -763,6 +763,73 @@ describe('R3.1-2: nothing is drawn, written or tracked before the sign-in state 
   });
 });
 
+describe('R3.2-6: another tab’s change before the sign-in state is known draws nothing', () => {
+  afterEach(() => localStorage.clear());
+  it('keeps the static first screen on a storage event while the session is on its way', async () => {
+    document.body.innerHTML = HEADER.replace('<main id="main"></main>', '<main id="main"><section class="screen home"><h1>Line Break</h1></section></main>');
+    history.replaceState(null, '', '/');
+    const auth = fakeAuth(sessionOf(A));
+    let answer: (v: unknown) => void = () => undefined;
+    auth.auth.getSession.mockImplementation(() => new Promise((r) => (answer = r)) as never);
+    started = startApp(document, { client: auth.client, account: new FakeServer().as(() => A.id), signIn: { profileClient: false, storage: null } });
+    await flush();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(setOptimal(emptyProgress())));
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }));
+    expect(document.querySelector('main .worlds')).toBeNull();
+    expect(document.querySelector('main')?.textContent).not.toContain('Optimal');
+    answer({ data: { session: sessionOf(A) }, error: null });
+    await flush();
+    await flush();
+    expect(document.querySelector('main .worlds')).not.toBeNull();
+  });
+});
+
+describe('R3.2-5: the busy guards and the retry flag', () => {
+  it('ignores a second "Yes, delete my data" and "Keep it" while the delete is out (M30, M31)', async () => {
+    const { page: p, server } = signedPage('#/me');
+    p.ctx.cloud.setPerson(A);
+    p.ctx.update((q) => setOptimal(q));
+    await p.ctx.cloud.sync();
+    control('Delete my data').click();
+    server.hold.add('delete');
+    const yes = control('Yes, delete my data');
+    yes.click();
+    yes.click();
+    control('Keep it').click();
+    expect((document.querySelector('.me .confirm') as HTMLElement).hidden).toBe(false);
+    server.hold.clear();
+    server.release();
+    await flush();
+    await flush();
+    expect(server.calls.filter((c) => c === 'delete')).toHaveLength(1);
+    expect(document.querySelector('.me-message')?.textContent).toContain('1 level of progress');
+  });
+  it('shows no line for a later save once a "Try again" has succeeded (M32)', async () => {
+    const { page: p, server } = signedPage('#/');
+    p.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    server.fail.add('save');
+    p.ctx.update((q) => setOptimal(q));
+    await p.ctx.cloud.sync();
+    const note = document.querySelector('.sync-note') as HTMLElement;
+    server.fail.delete('save');
+    control('Try again', note).click();
+    await flush();
+    await flush();
+    expect(note.hidden).toBe(true);
+    server.hold.add('load');
+    p.ctx.update((q) => setOptimal(q, L2));
+    void p.ctx.cloud.sync();
+    await flush();
+    expect(p.ctx.cloud.status()).toBe('syncing');
+    expect(note.hidden).toBe(true);
+    server.hold.clear();
+    server.release();
+    await flush();
+  });
+});
+
 describe('R3.1-10: a sign-in keeps the open reveal', () => {
   it('keeps the reveal and the histogram on a sign-in from nobody, and still draws again at a sign-out or another person', async () => {
     const { page: p } = signedPage('#/level/w1-01');
