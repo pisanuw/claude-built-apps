@@ -7,6 +7,7 @@ export type Route =
   | { name: 'about' }
   | { name: 'me' }
   | { name: 'admin' }
+  | { name: 'rules' }
   | { name: 'notfound' };
 
 export function parseRoute(hash: string): Route {
@@ -15,6 +16,7 @@ export function parseRoute(hash: string): Route {
   if (path === '/about') return { name: 'about' };
   if (path === '/me') return { name: 'me' };
   if (path === '/admin') return { name: 'admin' };
+  if (path === '/rules') return { name: 'rules' };
   const m = /^\/level\/([a-z0-9-]+)$/.exec(path);
   if (m && levelById(m[1])) return { name: 'level', id: m[1] };
   return { name: 'notfound' };

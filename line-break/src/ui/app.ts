@@ -17,6 +17,8 @@ import { localDevice, type Device } from '../lib/device';
 import type { AccountApi } from '../lib/account-api';
 import { deleteAccountControl } from '../lib/account';
 import { Cloud, localPending, type PendingStore } from '../lib/cloud';
+import { RuleKeeper } from '../lib/rule-store';
+import type { RuleApi } from '../lib/rule-api';
 import { h } from './dom';
 import { renderHome } from './home';
 import { mountLevel } from './level';
@@ -43,6 +45,8 @@ export interface Ctx {
   readonly cloud: Cloud;
   /** "Delete my account" (the template's account.ts) for `#/me`; `onDone` gets the message to show after it. */
   readonly accountControl: (onDone: (message: string) => void) => HTMLElement;
+  /** World 4's rule on the device and in the account (AC-65), and the device's recorded best (AC-67). */
+  readonly rules: RuleKeeper;
 }
 
 export interface CtxDeps {
@@ -55,6 +59,8 @@ export interface CtxDeps {
   storeFor?: (userId: string) => Store;
   pending?: PendingStore;
   accountControl?: (onDone: (message: string) => void) => HTMLElement;
+  /** The signed-in person's saved rule; null (the preview build) when nobody can sign in. */
+  rules?: RuleApi | null;
 }
 
 /** `store` is the signed-out copy; each signed-in person's copy is `storeFor(userId)`. */
@@ -69,7 +75,10 @@ export function makeCtx(store: Store, deps: CtxDeps = {}): Ctx {
     account: deps.account ?? null,
     device,
   });
+  // Made before the app listens to the cloud, so a change of person reaches the rule's copies before any screen draws.
+  const rules = new RuleKeeper(storage, cloud, deps.rules ?? null);
   const ctx: Ctx = {
+    rules,
     api: deps.api ?? httpAnswersApi(),
     device,
     cloud,
@@ -105,6 +114,48 @@ export function makeCtx(store: Store, deps: CtxDeps = {}): Ctx {
   return ctx;
 }
 
+/**
+ * `#/rules` (AC-65): World 4's screen and its ten paragraphs are loaded only when it opens, so the other screens do not
+ * carry them. Until they arrive it says "Loading World 4"; if they do not, it says so with "Try again".
+ */
+export function mountLazyRules(main: HTMLElement, ctx: Ctx, win: Window = window, load: () => Promise<typeof import('./rules')> = () => import('./rules')): Screen {
+  let inner: Screen | null = null;
+  let gone = false;
+  const section = h('section', { class: 'screen loading', 'aria-labelledby': 'rules-title' }, h('h1', { id: 'rules-title', tabindex: '-1' }, 'World 4: Write the rule'));
+  const status = h('p', { role: 'status' }, 'Loading World 4.');
+  section.append(status);
+  main.replaceChildren(section);
+  const attempt = () => {
+    status.textContent = 'Loading World 4.';
+    load().then(
+      (m) => {
+        if (gone) return;
+        const hadFocus = section.contains(win.document.activeElement);
+        inner = m.mountRules(main, ctx);
+        if (hadFocus) (main.querySelector('h1') as HTMLElement | null)?.focus();
+      },
+      () => {
+        if (gone) return;
+        const again = h('button', { type: 'button', class: 'button' }, 'Try again');
+        again.addEventListener('click', () => {
+          again.remove();
+          attempt();
+        });
+        status.textContent = 'World 4 did not load. Check your connection and try again.';
+        section.append(again);
+      },
+    );
+  };
+  attempt();
+  return {
+    sync: () => inner?.sync(),
+    destroy: () => {
+      gone = true;
+      inner?.destroy();
+    },
+  };
+}
+
 export function renderNotFound(): HTMLElement {
   return h('section', { class: 'screen notfound', 'aria-labelledby': 'nf-title' },
     h('h1', { id: 'nf-title', tabindex: '-1' }, 'That page is not here'),
@@ -131,6 +182,7 @@ const TITLES: Record<Route['name'], string> = {
   me: 'Your progress · Line Break',
   // "Admin" only once the admin lists have arrived (src/ui/admin.ts): for anyone else it is the not-found screen (R3.1-8).
   admin: 'Not here · Line Break',
+  rules: 'World 4: Write the rule · Line Break',
   notfound: 'Not here · Line Break',
 };
 
@@ -198,6 +250,7 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
     else if (current.name === 'about') main.append(renderAbout());
     else if (current.name === 'me') screen = mountMe(main, ctx);
     else if (current.name === 'admin') screen = mountAdmin(main, ctx);
+    else if (current.name === 'rules') screen = mountLazyRules(main, ctx, win);
     else if (current.name === 'level') {
       const level = levelById(current.id);
       if (level) screen = mountLevel(main, level, ctx);

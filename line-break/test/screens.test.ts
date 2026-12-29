@@ -31,7 +31,7 @@ describe('AC-1: the home screen', () => {
     expect(document.body.textContent).not.toMatch(/sign in|e-?mail|cookie/i);
   });
 
-  it('lists the four worlds, Worlds 1 and 2 with 8 levels each, World 3 with 10, World 4 marked "Coming soon"', () => {
+  it('lists the four worlds, Worlds 1 and 2 with 8 levels each, World 3 with 10, World 4 a link to #/rules', () => {
     page = mount('#/');
     const worlds = all('.worlds > li');
     expect(worlds.map((w) => w.querySelector('h2')?.textContent)).toEqual([
@@ -45,8 +45,11 @@ describe('AC-1: the home screen', () => {
     expect(all('.level-link', worlds[1])[0].getAttribute('href')).toBe('#/level/w2-01');
     expect(all('.level-link', worlds[2]).length).toBe(10);
     expect(all('.level-link', worlds[2])[0].getAttribute('href')).toBe('#/level/w3-01');
-    expect(worlds[3].querySelector('.soon')?.textContent).toBe('Coming soon');
-    expect(worlds.slice(0, 3).every((w) => w.querySelector('.soon') === null)).toBe(true);
+    // Milestone 5: World 4 is built, one screen for the rule (AC-65), with nothing submitted yet.
+    expect(all('.soon').length).toBe(0);
+    const rules = worlds[3].querySelector('a.rules-link');
+    expect(rules?.getAttribute('href')).toBe('#/rules');
+    expect(rules?.textContent).toBe('Write the ruleTen paragraphs, one programNot submitted yet');
   });
 });
 
@@ -109,6 +112,10 @@ describe('AC-29: the router', () => {
     expect(parseRoute('')).toEqual({ name: 'home' });
     expect(parseRoute('#/')).toEqual({ name: 'home' });
     expect(parseRoute('#/about')).toEqual({ name: 'about' });
+    // Milestone 5: World 4's screen (its drawing: test/rules-page.test.ts).
+    expect(parseRoute('#/rules')).toEqual({ name: 'rules' });
+    expect(parseRoute('#/rules/')).toEqual({ name: 'notfound' });
+    expect(hrefOf({ name: 'rules' })).toBe('#/rules');
     for (const l of LEVELS) expect(parseRoute(`#/level/${l.id}`)).toEqual({ name: 'level', id: l.id });
     for (const bad of ['#/nowhere', '#/level/none', '#/level/', '#/level/w1-01/x', '#/about/', '#/LEVEL/w1-01', '#/level/w2-09', '#/level/w3-11', '#/level/w4-01'])
       expect(parseRoute(bad)).toEqual({ name: 'notfound' });

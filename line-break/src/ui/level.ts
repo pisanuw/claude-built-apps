@@ -152,7 +152,7 @@ export function spaceAdjust(level: Typeset, line: AnyLine | undefined): number {
  * line wraps at the column's width rather than being cut, so every word and its end marker stay on the page
  * (R1a.1-2); each word that ends past the edge is marked `past` and hatched.
  */
-function rowEl(level: Level, row: Row, opts: { handles: boolean; diff?: boolean }): HTMLElement {
+export function rowEl(level: Level, row: Row, opts: { handles: boolean; diff?: boolean }): HTMLElement {
   const scoring = level.scoring;
   const over = row.line?.state === 'over';
   // World 2: a line too loose or too tight is not allowed either, though nothing of it crosses the edge.
@@ -194,7 +194,7 @@ export const emText = (level: Typeset, units = level.width): string => String(Ma
  * The column's size for the stylesheet: World 1 in characters (`--w`), World 2 in ems of IBM Plex Serif (`--wem`),
  * drawn with kerning and ligatures off so each word is as wide as its compiled width (AC-43).
  */
-function columnStyle(page: HTMLElement, editor: HTMLElement, scoring: Scoring): void {
+export function columnStyle(page: HTMLElement, editor: HTMLElement, scoring: Scoring): void {
   if (isTypeset(scoring)) {
     const wem = String(scoring.width / scoring.unitsPerEm);
     page.classList.add('page-serif');

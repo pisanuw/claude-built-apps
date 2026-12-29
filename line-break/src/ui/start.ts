@@ -9,6 +9,7 @@
 import { mountSignIn, onAuth, type AuthClient, type SignInOptions } from '../lib/auth';
 import { deleteAccountControl } from '../lib/account';
 import type { AccountApi } from '../lib/account-api';
+import type { RuleApi } from '../lib/rule-api';
 import type { Person } from '../lib/cloud';
 import { previewAuthClient, previewSendLink } from '../lib/preview';
 import { forgetRoute, openReturnRoute, rememberRoute } from '../lib/return-route';
@@ -27,9 +28,11 @@ export interface StartDeps {
   readonly account?: AccountApi | null;
   /** The account, given the access token of the session onAuth last delivered (R3.1-14); used over `account`. */
   readonly accountFor?: (token: () => string | null) => AccountApi;
+  /** The saved rule's calls (AC-65), given the same token as `accountFor`. */
+  readonly rulesFor?: (token: () => string | null) => RuleApi;
   /** More options for the sign-in controls (tests pass fakes). */
   readonly signIn?: Omit<SignInOptions, 'client'>;
-  readonly ctx?: Omit<CtxDeps, 'account' | 'accountControl'>;
+  readonly ctx?: Omit<CtxDeps, 'account' | 'accountControl' | 'rules'>;
   readonly storage?: () => Storage | null;
   readonly win?: Window;
 }
@@ -65,6 +68,7 @@ export function startApp(doc: Document, deps: StartDeps = {}): Started {
     storage,
     ...deps.ctx,
     account: client ? account : null,
+    rules: client && deps.rulesFor ? deps.rulesFor(() => token) : null,
     accountControl: (onDone) => deleteAccountControl({ ...(client ? { client } : {}), ...deps.signIn?.deleteOptions, onDone }),
   });
   const app = mountApp(main, ctx, win);

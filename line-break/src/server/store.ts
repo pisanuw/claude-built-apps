@@ -1,11 +1,12 @@
 /**
- * The live `AnswerStore`: the schema's two functions `record_answer` and `level_answers`, called through Supabase's
+ * The live `AnswerStore`: the schema's functions `record_answer`, `level_answers` and (World 4) `set_answers`, called through Supabase's
  * Data API (PostgREST) with the public URL and the anon key only, the same values the page's build has (deploy/
  * target.yml `env`; the deploy sets them on the site for the function too). No service-role key and no secret: the
  * anon key reaches only what section 5 grants to `anon`. A network failure, a timeout, a status other than 200 or an
  * answer that is not the contract's shape is `StoreUnavailable` (the function answers 503).
  */
 import { StoreUnavailable, type AnswerStore, type LevelAnswersResult, type RecordResult } from './answers';
+import type { RecordSetResult, SetAnswersResult } from './sets';
 
 export const SCHEMA = 'app_line_break';
 const TIMEOUT_MS = 8000;
@@ -74,6 +75,24 @@ export function restStore(config: RestConfig): AnswerStore {
         omitted: r.omitted,
         answers: (r.answers as unknown[]).filter(isObject).map((a) => ({ answer: a.answer, count: Number(a.count) })),
         moves: (r.moves as unknown[]).filter(isObject).map((m) => ({ moves: m.moves === null ? null : Number(m.moves), count: Number(m.count) })),
+      };
+    },
+    async recordSet(setKey, playerHash, answers, steps): Promise<RecordSetResult> {
+      const r = await rpc('record_answer', { level_key: setKey, player_hash: playerHash, answer: answers, moves: null, steps });
+      if (r.ok) {
+        if (typeof r.added !== 'boolean') throw new StoreUnavailable('record_answer: not the contract');
+        return { ok: true, added: r.added };
+      }
+      return { ok: false, error: String(r.error) };
+    },
+    async setAnswers(setKey, maxRows): Promise<SetAnswersResult> {
+      const r = await rpc('set_answers', { set_key: setKey, max_rows: maxRows });
+      if (!r.ok) return { ok: false, error: String(r.error) };
+      if (typeof r.omitted !== 'number' || !Array.isArray(r.rows)) throw new StoreUnavailable('set_answers: not the contract');
+      return {
+        ok: true,
+        omitted: r.omitted,
+        rows: (r.rows as unknown[]).filter(isObject).map((x) => ({ player: Number(x.player), answer: x.answer, steps: x.steps === null ? null : Number(x.steps) })),
       };
     },
   };

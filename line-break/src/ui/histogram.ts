@@ -49,7 +49,7 @@ export function moveBuckets(moves: readonly { moves: number; count: number }[]):
   return out.filter((b) => b.from <= hi).map((b) => ({ label: b.from === b.to ? String(b.from) : `${b.from} to ${b.to}`, count: b.count }));
 }
 
-function bars(rows: { label: string; count: number; you?: boolean }[], className: string): HTMLElement {
+export function bars(rows: { label: string; count: number; you?: boolean }[], className: string): HTMLElement {
   const top = Math.max(1, ...rows.map((r) => r.count));
   return h('ol', { class: `bars ${className}`, 'aria-hidden': 'true' },
     ...rows.map((r) => {

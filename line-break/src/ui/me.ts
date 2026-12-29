@@ -15,7 +15,7 @@ import { numText } from './level';
 export const ME_TEXT = {
   signedOut: 'Your progress is kept in this browser.',
   signInToKeep: 'Sign in at the top of the page to keep it in your account and see it on your other devices.',
-  clearWhat: 'This removes every level’s breaks, moves and best setting from this browser, and gives it a new device id. It cannot be undone.',
+  clearWhat: 'This removes every level’s breaks, moves and best setting, and your World 4 rule, from this browser, and gives it a new device id. It cannot be undone.',
   cleared: 'This browser’s progress is cleared.',
   deleteWhat:
     'This deletes your progress on every level, your saved rule and your classes (with their members and their answers) from your account, and this browser’s copy. Your sign-in record (your email address, name, and when you first and last came) stays until you delete your account. It cannot be undone.',
@@ -144,6 +144,7 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
       listSlot,
       confirmable('Clear it', ME_TEXT.clearWhat, 'Yes, clear it', (done) => {
         cloud.clearDevice();
+        ctx.rules.clearDevice();
         done();
         message.textContent = ME_TEXT.cleared;
       }),
@@ -189,6 +190,8 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
       message.textContent = 'Deleting.';
       cloud.deleteData().then(
         (counts) => {
+          // This browser's copy of the rule goes with the account's (AC-65), whatever screen is open now.
+          if (cloud.person()?.id === person.id) ctx.rules.clearDevice();
           if (destroyed) return;
           busy(false);
           done();
