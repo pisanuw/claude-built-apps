@@ -89,8 +89,8 @@ export class Cloud {
   private deleting = false;
   /** A sync was asked for while the delete was out. */
   private wanted = false;
-  /** The sync in progress, which a delete waits for. */
-  private running: Promise<void> | null = null;
+  /** Every sync in progress, which a delete waits for: an older one's write can still be out (R3.3-3, D-97). */
+  private readonly running = new Set<Promise<void>>();
   private personStore: Store | null = null;
   private readonly stores = new Map<string, Store>();
   private readonly listeners = new Set<(e: CloudEvent) => void>();
@@ -197,11 +197,11 @@ export class Cloud {
       return;
     }
     const run = this.syncNow();
-    this.running = run;
+    this.running.add(run);
     try {
       await run;
     } finally {
-      if (this.running === run) this.running = null;
+      this.running.delete(run);
     }
   }
 
@@ -264,8 +264,13 @@ export class Cloud {
     this.wanted = false;
     let counts: DeleteCounts;
     try {
-      // A sync whose write is already out lands before the delete, not after it (R3.2-4 b).
-      await this.running?.catch(() => undefined);
+      // A sync whose write is already out lands before the delete, not after it (R3.2-4 b), also an older one whose
+      // write is still out after a newer sync has finished (R3.3-3).
+      await Promise.all([...this.running].map((run) => run.catch(() => undefined)));
+      // The person may have changed while the delete waited (another tab's sign-in or sign-out): the request would
+      // carry the new person's token and delete their data. It goes only for the person who pressed it, checked in
+      // the same turn as the request is made (R3.3-1, D-95).
+      if (this.current?.id !== person.id) throw new Error('the person changed before the delete was sent');
       counts = await account.deleteData();
     } catch (e) {
       // Nothing was deleted: the sync that was dropped runs again.

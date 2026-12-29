@@ -440,6 +440,55 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     expect(server.calls.slice(-2)).toEqual(['save', 'delete']);
     expect(server.rowsOf(A.id)).toEqual([]);
   });
+  for (const next of ['Bob', 'nobody'] as const) {
+    it(`a delete pressed while a sync is out is not sent when the person changes to ${next} meanwhile (R3.3-1)`, async () => {
+      const { page: p, server } = signedPage('#/');
+      server.rows.set(B.id, new Map([['w1-01', { level_id: 'w1-01', level_key: L1.key, answer: S1.optimum.answer, moves: 5 }]]));
+      server.hold.add('load');
+      p.ctx.cloud.setPerson(A);
+      await flush();
+      expect(server.waiting).toBe(1);
+      const deleting = p.ctx.cloud.deleteData();
+      await flush();
+      // Another tab's sign-in (or sign-out) reaches this tab while the delete waits for Ann's read.
+      p.ctx.cloud.setPerson(next === 'Bob' ? B : null);
+      await flush();
+      server.hold.clear();
+      server.release();
+      await expect(deleting).rejects.toThrow();
+      for (let i = 0; i < 4; i++) await flush();
+      expect(server.calls).not.toContain('delete');
+      expect(server.rowsOf(B.id)).toHaveLength(1);
+      if (next === 'Bob') expect(p.ctx.progress().levels['w1-01'].best?.answer).toEqual(S1.optimum.answer);
+    });
+  }
+  it('the delete waits for every write still out, also an older sync\'s after a newer one has finished (R3.3-3)', async () => {
+    const { page: p, server } = signedPage('#/');
+    p.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    server.hold.add('save');
+    p.ctx.update((q) => setOptimal(q, L1));
+    const first = p.ctx.cloud.sync();
+    await flush();
+    p.ctx.update((q) => setOptimal(q, L2));
+    const second = p.ctx.cloud.sync();
+    await flush();
+    await flush();
+    expect(server.waiting).toBe(2);
+    // The newer sync's write lands and it finishes; the older one's write is still out.
+    server.releaseNewest();
+    await second;
+    const deleting = p.ctx.cloud.deleteData();
+    await flush();
+    expect(server.calls).not.toContain('delete');
+    server.hold.clear();
+    server.release();
+    await first;
+    await deleting;
+    expect(server.calls.slice(-1)).toEqual(['delete']);
+    expect(server.rowsOf(A.id)).toEqual([]);
+  });
   it('a delete that fails deletes nothing and lets the dropped sync run again', async () => {
     const { page: p, server } = signedPage('#/');
     p.ctx.cloud.setPerson(null);
