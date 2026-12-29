@@ -16,6 +16,7 @@
 # Milestones 2 and 3 (2026-12-27), released together: the word panel, tries and receipt (m2); 24 cases, the case list, progress in the browser, Send to a friend (m3); no migration.
 # Milestones 4 and 5 (2026-12-27), released together: make your own and a friend's link (m4); sign-in, progress in the account, My data, the admin list (m5); no migration.
 # Milestone 6 (2026-12-28): polish and finish: #/how, the game's events, the account states, AC-57's unsaved cases and AC-58's Try again, the "Delete my account" notice until the platform's redeploy (D-77), the README and the finish files; no migration.
+# Polish (2026-12-29): a session that a "Sign out" ended is not used again (R5.F-1), late "Sign out" messages between tabs are ignored (R5.F-3), "Could not load your progress." in the failure colour; no migration.
 # Code-only pushes do not trigger a deploy: the workflow watches this file, so a milestone's release edits it.
 
 provider: netlify
