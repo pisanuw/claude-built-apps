@@ -797,21 +797,22 @@ describe('R3.1-4: "Delete my account" on #/me ends with its message', () => {
       const storage = new FakeStorage();
       const answer = order.startsWith('deleted') ? { status: 'deleted', message: 'Your account is deleted.' } : { status: 'reauth', message: 'Sign in again.' };
       const fetchStub = vi.fn(async () => new Response(JSON.stringify(answer), { status: 200, headers: { 'content-type': 'application/json' } }));
-      let p: Page;
+      const ref: { page?: Page } = {};
       const client = {
         auth: {
           getSession: async () => ({ data: { session: { access_token: 'tok', user: { id: A.id } } }, error: null }),
           // As supabase-js: the sign-out's event reaches the page before signOut resolves.
           signOut: async () => {
-            p.ctx.cloud.setPerson(null);
+            ref.page?.ctx.cloud.setPerson(null);
             return { error: null };
           },
         },
       } as unknown as AuthClient;
-      p = mount('#/me', storage, new FakeApi(), undefined, {
+      const p = mount('#/me', storage, new FakeApi(), undefined, {
         account: new FakeServer().as(() => A.id),
         accountControl: (onDone) => deleteAccountControl({ client, env: ENV, fetch: fetchStub as unknown as typeof fetch, onDone }),
       });
+      ref.page = p;
       page = p;
       p.ctx.cloud.setPerson(A);
       const box = document.querySelector('main .hw-account-delete') as HTMLDetailsElement;
