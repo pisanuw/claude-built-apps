@@ -82,8 +82,9 @@ export class FakeServer {
         return { ok: true, format: 'line-break-export-1', person: { first_seen: '2026-12-01T00:00:00Z', last_seen: '2026-12-28T00:00:00Z' }, progress: this.rowsOf(id), rule: null, classes: [] };
       },
       deleteData: async (): Promise<DeleteCounts> => {
-        await this.step('delete');
+        // The request carries the token of whoever is signed in when it is sent, not when it is answered.
         const id = signedIn();
+        await this.step('delete');
         const progress = this.rowsOf(id).length;
         const rules = this.rules.has(id) ? 1 : 0;
         this.rows.delete(id);

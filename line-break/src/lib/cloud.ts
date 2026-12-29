@@ -87,6 +87,10 @@ export class Cloud {
   private state: SyncStatus = 'idle';
   private gen = 0;
   private deleting = false;
+  /** A sync was asked for while the delete was out. */
+  private wanted = false;
+  /** The sync in progress, which a delete waits for. */
+  private running: Promise<void> | null = null;
   private personStore: Store | null = null;
   private readonly stores = new Map<string, Store>();
   private readonly listeners = new Set<(e: CloudEvent) => void>();
@@ -186,10 +190,25 @@ export class Cloud {
    * waiting). Results that come back after the person changed are dropped.
    */
   async sync(): Promise<void> {
+    // No sync starts while "Delete my data" is out: its rows must not be written back (R3.1-1). One asked for then
+    // runs once the delete has answered (R3.2-4 a, D-91).
+    if (this.deleting) {
+      this.wanted = true;
+      return;
+    }
+    const run = this.syncNow();
+    this.running = run;
+    try {
+      await run;
+    } finally {
+      if (this.running === run) this.running = null;
+    }
+  }
+
+  private async syncNow(): Promise<void> {
     const person = this.current;
     const account = this.deps.account;
-    // No sync starts while "Delete my data" is out: its rows must not be written back (R3.1-1).
-    if (!person || !account || this.deleting) return;
+    if (!person || !account) return;
     const gen = ++this.gen;
     const live = () => gen === this.gen && this.current?.id === person.id;
     const store = this.storeOf(person.id);
@@ -242,12 +261,16 @@ export class Cloud {
     // Before the await: a sync still reading must not write its rows after the delete (R3.1-1 b).
     this.gen += 1;
     this.deleting = true;
+    this.wanted = false;
     let counts: DeleteCounts;
     try {
+      // A sync whose write is already out lands before the delete, not after it (R3.2-4 b).
+      await this.running?.catch(() => undefined);
       counts = await account.deleteData();
     } catch (e) {
       // Nothing was deleted: the sync that was dropped runs again.
       this.deleting = false;
+      this.wanted = false;
       void this.sync();
       throw e;
     }
@@ -260,6 +283,10 @@ export class Cloud {
     this.state = 'idle';
     this.emit('progress');
     this.emit('status');
+    if (this.wanted) {
+      this.wanted = false;
+      void this.sync();
+    }
     return counts;
   }
 
