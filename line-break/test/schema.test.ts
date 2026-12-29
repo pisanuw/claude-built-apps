@@ -4,7 +4,7 @@
  * the person's data are in test/schema-classes.test.ts, the sizes at the ceilings in test/schema-sizes.test.ts.
  */
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { failure, hash, MIGRATION, S, startDb, uid, type Db } from './db';
+import { COUNTER_SEED, failure, hash, MIGRATION, S, startDb, uid, type Db } from './db';
 
 const KEY = 'w1-01.a0c831bc';
 const SET = 'w4-set.0a1b2c3d';
@@ -18,7 +18,7 @@ const record = (who: string | null, key: string, h: string, answer: unknown, mov
 const setAnswer = (n = 10) => Array.from({ length: n }, (_, i) => [i + 1, i + 5]);
 
 async function clean() {
-  await d.db.exec(`delete from ${S}.answers; delete from ${S}.classes; delete from ${S}.counters; delete from ${S}.progress; delete from ${S}.rules; delete from ${S}.people; delete from platform.admins; delete from platform.profiles; delete from auth.users`);
+  await d.db.exec(`delete from ${S}.answers; delete from ${S}.classes; delete from ${S}.counters; ${COUNTER_SEED} delete from ${S}.progress; delete from ${S}.rules; delete from ${S}.people; delete from platform.admins; delete from platform.profiles; delete from auth.users`);
   await d.addUser(A, 'a@example.com');
   await d.addUser(B, 'b@example.com');
 }

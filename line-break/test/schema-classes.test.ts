@@ -3,7 +3,7 @@
  * export_my_data, delete_my_data and a deleted account).
  */
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { failure, hash, S, startDb, uid, type Db } from './db';
+import { COUNTER_SEED, failure, hash, MIGRATION, S, startDb, uid, type Db } from './db';
 
 const KEY = 'w1-01.a0c831bc';
 const KEY2 = 'w1-02.9b0a8ab9';
@@ -37,7 +37,7 @@ beforeAll(async () => {
   d = await startDb();
 });
 beforeEach(async () => {
-  await d.db.exec(`delete from ${S}.answers; delete from ${S}.classes; delete from ${S}.counters; delete from ${S}.progress; delete from ${S}.rules; delete from ${S}.people; delete from auth.users`);
+  await d.db.exec(`delete from ${S}.answers; delete from ${S}.classes; delete from ${S}.counters; ${COUNTER_SEED} delete from ${S}.progress; delete from ${S}.rules; delete from ${S}.people; delete from auth.users`);
   await d.addUser(A, 'a@example.com');
   await d.addUser(B, 'b@example.com');
 });
@@ -570,6 +570,71 @@ describe('R1a.T-1: the delete triggers take the counter rows in the record funct
     } finally {
       await unwatch();
     }
+  });
+});
+
+describe('R1a.F1-1: the four fixed counter rows exist from the migration on, so the lock order holds from the start', () => {
+  const FIXED = ['answers', 'answers_bytes', 'class_answers', 'class_answers_bytes'];
+  // Every counter row an update or upsert writes, in the order the rows are locked, one entry per write (no merging),
+  // so that each firing of a trigger shows on its own.
+  const watchAll = (db: Db) => db.db.exec(`create table if not exists public.counter_log (i serial primary key, scope text);
+    create or replace function public.log_counter() returns trigger language plpgsql as $f$ begin insert into public.counter_log (scope) values (new.scope); return new; end $f$;
+    drop trigger if exists log_counter on ${S}.counters;
+    create trigger log_counter before update on ${S}.counters for each row execute function public.log_counter();`);
+  const writes = async (db: Db) => (await db.su<{ scope: string }>('select scope from public.counter_log order by i')).map((r) => r.scope);
+  const fixedRows = (db: Db) => db.su<{ scope: string; period: string; n: number }>(
+    `select scope, period, n::int as n from ${S}.counters where scope = any($1) order by scope`, [FIXED]);
+
+  it('a database fresh from the migration holds the four rows at 0, and the tests\' reset puts back the same', async () => {
+    const fresh = await startDb();
+    expect(await fixedRows(fresh)).toEqual(FIXED.map((scope) => ({ scope, period: '', n: 0 })));
+    expect(await rows(`select count(*) as n from ${S}.counters`)).toBe(4); // d, after the reset in beforeEach
+    expect(COUNTER_SEED).toMatch(/^insert into app_line_break\.counters \(scope\) values .*on conflict \(scope\) do nothing;$/s);
+  });
+
+  it('cold start: before any answer, one transaction that fires each delete trigger twice locks answers before answers_bytes, and class_answers before class_answers_bytes, every time', async () => {
+    // Without the seed the updates find no row and take no lock: the log is empty, and a first answer that commits
+    // between the two firings leaves the second waiting for `answers` while it holds `answers_bytes` (the deadlock).
+    const fresh = await startDb();
+    await watchAll(fresh);
+    await fresh.db.transaction(async (tx) => {
+      await tx.exec(`delete from ${S}.answers; delete from ${S}.answers;`);
+      await tx.exec(`delete from ${S}.class_answers; delete from ${S}.class_answers;`);
+    });
+    expect(await writes(fresh)).toEqual([
+      'answers', 'answers_bytes', 'answers', 'answers_bytes',
+      'class_answers', 'class_answers_bytes', 'class_answers', 'class_answers_bytes',
+    ]);
+    expect(await fixedRows(fresh)).toEqual(FIXED.map((scope) => ({ scope, period: '', n: 0 })));
+  });
+
+  it('cold start: a class with two members deleted before any answer fires class_answers_deleted with both rows locked in order', async () => {
+    const fresh = await startDb();
+    await fresh.addUser(A, 'a@example.com');
+    const c = await fresh.rpc<{ code: string; id: string }>(A, 'create_class', ['Period 2']);
+    await fresh.rpc(null, 'join_class', [c.code, hash(1), 1, 1]);
+    await fresh.rpc(null, 'join_class', [c.code, hash(2), 2, 2]);
+    await watchAll(fresh);
+    await fresh.su(`delete from ${S}.classes where id = $1`, [c.id]);
+    const got = await writes(fresh);
+    expect(got.length).toBeGreaterThan(0);
+    for (let i = 0; i < got.length; i += 2) expect(got.slice(i, i + 2)).toEqual(['class_answers', 'class_answers_bytes']);
+  });
+
+  it('nearest case: after the first answers the order and the counts are as before, and applying the migration again keeps every count', async () => {
+    for (let i = 1; i <= 3; i++) await d.rpc(null, 'record_answer', [KEY, hash(i), '[3]', 1, null]);
+    const c = await makeClass(A);
+    await join(c.code, hash(1), 1, 1);
+    await answer(c.code, hash(1), KEY, [3, 7]);
+    const before = await d.su(`select scope, period, n::text as n from ${S}.counters order by scope`);
+    expect(await fixedRows(d)).toEqual([
+      { scope: 'answers', period: '', n: 3 }, { scope: 'answers_bytes', period: '', n: 9 },
+      { scope: 'class_answers', period: '', n: 1 }, { scope: 'class_answers_bytes', period: '', n: 6 },
+    ]);
+    await d.db.exec(MIGRATION);
+    expect(await d.su(`select scope, period, n::text as n from ${S}.counters order by scope`)).toEqual(before);
+    await d.su(`delete from ${S}.answers where player_hash = $1`, [hash(1)]);
+    expect((await fixedRows(d)).slice(0, 2)).toEqual([{ scope: 'answers', period: '', n: 2 }, { scope: 'answers_bytes', period: '', n: 6 }]);
   });
 });
 
