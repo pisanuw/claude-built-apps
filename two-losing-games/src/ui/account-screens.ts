@@ -107,7 +107,7 @@ export function createDataScreen(o: DataScreenOptions): Screen {
     carried = null;
     const read = (then: (d: MyData) => void, failed: () => void) => {
       summary.replaceChildren(DATA_LOADING);
-      api.myData().then(
+      api.myData(person.id).then(
         (d) => {
           if (!live()) return;
           summary.replaceChildren(
@@ -154,7 +154,7 @@ export function createDataScreen(o: DataScreenOptions): Screen {
       confirmRow.hidden = true;
       yes.disabled = true;
       status.replaceChildren('Deleting...');
-      api.deleteMyData().then(
+      api.deleteMyData(person.id).then(
         (n) => {
           yes.disabled = false;
           // The page's list, the goals and the device follow the delete whenever it answers, for the same person
@@ -309,13 +309,13 @@ export function createAdminScreen(o: AdminScreenOptions): Screen {
     const failed = () => {
       if (live()) say(...withRetry(ADMIN_FAILED, draw));
     };
-    api.isAdmin().then((admin) => {
+    api.isAdmin(person.id).then((admin) => {
       if (!live()) return;
       if (!admin) {
         say(ADMINS_ONLY);
         return;
       }
-      api.adminUsers().then((rows) => {
+      api.adminUsers(person.id).then((rows) => {
         if (!live()) return;
         if (rows.length === 0) {
           say(NOBODY);

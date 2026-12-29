@@ -3,11 +3,14 @@
  * no sign-in at all and the game never waits for it. It mounts the template's panel at the right of the top bar
  * ("Sign in with Google", "Email code", and signed in the person, "Sign out" and "Delete my account"), hands the
  * person and the Data API to the page, and keeps the run shown when a sign-in takes the tab away (AC-32, S2-3).
+ * Each account request carries the token of the person it is for: the stored session's when it is that person's, else
+ * the session the sign-in event about them carried (`sessionTokens`, RTR-1, D-81).
  */
 import { deleteAccountControl } from './lib/account';
 import { mountSignIn, onAuth } from './lib/auth';
 import { keepLast, type LastRun } from './lib/last-run';
 import { supabaseAccountApi } from './lib/patterns-api';
+import { sessionTokens } from './lib/session-tokens';
 import { getSupabase } from './lib/supabase';
 import type { AccountLink, Person } from './ui/app';
 
@@ -24,6 +27,7 @@ export interface SignInPage {
 export function startSignIn(page: SignInPage): AccountLink {
   const client = getSupabase();
   mountSignIn(page.slot, { client });
+  const tokens = sessionTokens(async () => (await client.auth.getSession()).data.session);
   let person: Person | null = null;
   /** An email with a code went from this page, and nobody signed in since: its link may be opened in this tab. */
   let codeAsked = false;
@@ -49,9 +53,11 @@ export function startSignIn(page: SignInPage): AccountLink {
   });
 
   return {
-    api: supabaseAccountApi(client),
+    api: supabaseAccountApi(client, tokens.tokenFor),
     subscribe: (cb) =>
-      onAuth((user) => {
+      onAuth((user, session) => {
+        // Kept before the page hears of the person, so every request it then makes for them has their token.
+        tokens.carry(user ? session : null);
         person = user ? { id: user.id, email: user.email ?? null } : null;
         if (person) codeAsked = false;
         cb(person);
@@ -59,3 +65,4 @@ export function startSignIn(page: SignInPage): AccountLink {
     deleteAccount: (onDone) => deleteAccountControl({ client, onDone }),
   };
 }
+

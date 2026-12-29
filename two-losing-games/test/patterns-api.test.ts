@@ -5,7 +5,8 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { AccountError, isPatternLimit, supabaseAccountApi, type AccountApi } from '../src/lib/patterns-api';
+import { AccountError, isPatternLimit, NO_SESSION, supabaseAccountApi, type AccountApi, type AdminRow, type MyData } from '../src/lib/patterns-api';
+import { sessionTokens } from '../src/lib/session-tokens';
 import { S, uid } from './db';
 import { PgRest, tokenFor } from './pglite-rest';
 
@@ -14,14 +15,36 @@ const ANN = uid(1);
 const BOB = uid(2);
 const ADMIN = uid(3);
 
-/** The page's API for `who` (null: no token, as anon), through supabase-js and the stand-in. */
-function apiAs(who: string | null): AccountApi {
-  const client = createClient('https://auth.hintwise.org', 'anon-key', {
-    db: { schema: S },
-    global: { fetch: rest.fetch() },
-    accessToken: async () => (who ? tokenFor(who) : 'anon-key'),
-  });
-  return supabaseAccountApi(client);
+/** The calls of one person, as the page makes them: every call names `user`. */
+type Bound = {
+  load(): Promise<string[]>;
+  save(forms: readonly string[]): Promise<'saved' | 'full'>;
+  remove(form: string): Promise<void>;
+  touchVisit(): Promise<void>;
+  myData(): Promise<MyData>;
+  deleteMyData(): Promise<number>;
+  isAdmin(): Promise<boolean>;
+  adminUsers(): Promise<AdminRow[]>;
+};
+const bind = (api: AccountApi, user: string): Bound => ({
+  load: () => api.load(user),
+  save: (forms) => api.save(user, forms),
+  remove: (form) => api.remove(user, form),
+  touchVisit: () => api.touchVisit(user),
+  myData: () => api.myData(user),
+  deleteMyData: () => api.deleteMyData(user),
+  isAdmin: () => api.isAdmin(user),
+  adminUsers: () => api.adminUsers(user),
+});
+/** A client of the stand-in with no session of its own: each request carries the token the API sets. */
+const bareClient = (fetchFn: typeof fetch = rest.fetch()) =>
+  createClient('https://auth.hintwise.org', 'anon-key', { db: { schema: S }, global: { fetch: fetchFn }, auth: { persistSession: false, autoRefreshToken: false } });
+/**
+ * The page's calls for `who`, sent with the token of `token` (by default who's own; 'anon': the anon key, as a request
+ * with no session; null: no token, so nothing is sent).
+ */
+function apiAs(who: string | null, token: string | null = who): Bound {
+  return bind(supabaseAccountApi(bareClient(), async () => (token === 'anon' ? 'anon-key' : token ? tokenFor(token) : null)), who ?? ANN);
 }
 const rows = async (who: string) => (await rest.db.query<{ pattern: string }>(`select pattern from ${S}.patterns where user_id = $1 order by pattern`, [who])).rows.map((r) => r.pattern);
 
@@ -55,11 +78,11 @@ describe('patterns: load, save, remove (AC-29)', () => {
 
   it("R5.1-4: rows that name their person: Ann's token saves rows naming Ann; rows naming Ann sent with Bob's token are refused, and nobody gets them", async () => {
     // The nearest case: the owner is the session's person, and repeats are still ignored.
-    expect(await apiAs(ANN).save(['ABB', 'AAB'], ANN)).toBe('saved');
-    expect(await apiAs(ANN).save(['ABB'], ANN)).toBe('saved');
+    expect(await apiAs(ANN).save(['ABB', 'AAB'])).toBe('saved');
+    expect(await apiAs(ANN).save(['ABB'])).toBe('saved');
     expect(await rows(ANN)).toEqual(['AAB', 'ABB']);
     // The named case: the session has become Bob's, the rows still name Ann (the person the page asked).
-    const refused = await apiAs(BOB).save(['AABB', 'ABABB'], ANN).then(
+    const refused = await apiAs(ANN, BOB).save(['AABB', 'ABABB']).then(
       () => null,
       (e: unknown) => e,
     );
@@ -67,8 +90,8 @@ describe('patterns: load, save, remove (AC-29)', () => {
     expect((refused as AccountError).code).toBe('42501');
     expect(await rows(BOB)).toEqual([]);
     expect(await rows(ANN)).toEqual(['AAB', 'ABB']);
-    // Another form: no token at all (anon) with an owner is refused too.
-    await expect(apiAs(null).save(['A'], ANN)).rejects.toBeInstanceOf(AccountError);
+    // Another form: the anon key with rows naming Ann is refused too.
+    await expect(apiAs(ANN, 'anon').save(['A'])).rejects.toBeInstanceOf(AccountError);
   });
 
   it("the 500th pattern saves, a 501st answers 'full' and saves nothing of its batch, and a repeat at 500 still answers 'saved'", async () => {
@@ -84,8 +107,8 @@ describe('patterns: load, save, remove (AC-29)', () => {
     expect(await ann.load()).toHaveLength(500);
   });
 
-  it('signed out (no token) every call is refused: nothing is granted to anon', async () => {
-    const anon = apiAs(null);
+  it('signed out (the anon key) every call is refused: nothing is granted to anon', async () => {
+    const anon = apiAs(ANN, 'anon');
     await expect(anon.load()).rejects.toBeInstanceOf(AccountError);
     await expect(anon.save(['ABB'])).rejects.toMatchObject({ code: '42501' });
     await expect(anon.touchVisit()).rejects.toBeInstanceOf(AccountError);
@@ -185,17 +208,159 @@ describe('isPatternLimit and the answers a failing service gives', () => {
     const broken = createClient('https://auth.hintwise.org', 'anon-key', {
       db: { schema: S },
       global: { fetch: (async () => new Response('{"message":"down","code":"PGRST000"}', { status: 500, headers: { 'content-type': 'application/json' } })) as typeof fetch },
-      accessToken: async () => tokenFor(ANN),
     });
-    const api = supabaseAccountApi(broken);
+    const api = bind(supabaseAccountApi(broken, async () => tokenFor(ANN)), ANN);
     const calls = [() => api.load(), () => api.save(['ABB']), () => api.remove('ABB'), () => api.touchVisit(), () => api.myData(), () => api.deleteMyData(), () => api.isAdmin(), () => api.adminUsers()];
     for (const call of calls) await expect(call()).rejects.toBeInstanceOf(AccountError);
     const odd = createClient('https://auth.hintwise.org', 'anon-key', {
       db: { schema: S },
       global: { fetch: (async () => new Response('"many"', { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch },
-      accessToken: async () => tokenFor(ANN),
     });
-    await expect(supabaseAccountApi(odd).deleteMyData()).rejects.toThrow('unexpected answer');
-    expect(await supabaseAccountApi(odd).isAdmin()).toBe(false);
+    const oddApi = bind(supabaseAccountApi(odd, async () => tokenFor(ANN)), ANN);
+    await expect(oddApi.deleteMyData()).rejects.toThrow('unexpected answer');
+    expect(await oddApi.isAdmin()).toBe(false);
+  });
+});
+
+describe('RTR-1 and RTR-2: one shared client whose stored session lags the sign-in event, in both orders (D-81)', () => {
+  /** Who each request went as, from its bearer token: a person's id, or "anon". */
+  let sent: string[] = [];
+  const subOf = (auth: string | null) => {
+    const part = auth?.replace(/^Bearer /, '').split('.')[1];
+    try {
+      return (JSON.parse(Buffer.from(part ?? '', 'base64url').toString('utf8')) as { sub?: string }).sub ?? 'anon';
+    } catch {
+      return 'anon';
+    }
+  };
+  /** The page's one client: its session lives in `storage`, as supabase-js keeps it in `localStorage`. */
+  const storage = new Map<string, string>();
+  const KEY = 'sb-test-auth-token';
+  const session = (who: string) => ({
+    access_token: tokenFor(who),
+    refresh_token: `refresh-${who}`,
+    token_type: 'bearer',
+    expires_in: 3600,
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: { id: who, aud: 'authenticated', role: 'authenticated', email: `${who.slice(-4)}@example.com`, app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T00:00:00Z' },
+  });
+  /** Another tab's sign-in (or sign-out) written into the shared storage, with no event in this tab. */
+  const store = (who: string | null) => (who ? storage.set(KEY, JSON.stringify(session(who))) : storage.delete(KEY));
+  let tokens: ReturnType<typeof sessionTokens>;
+  let api: AccountApi;
+  beforeEach(async () => {
+    storage.clear();
+    sent = [];
+    const client = createClient('https://auth.hintwise.org', 'anon-key', {
+      db: { schema: S },
+      global: {
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          sent.push(`${init?.method ?? 'GET'} ${new URL(String(input)).pathname.replace('/rest/v1/', '')} as ${subOf(new Headers(init?.headers).get('Authorization'))}`);
+          return rest.fetch()(input, init);
+        }) as typeof fetch,
+      },
+      auth: {
+        storageKey: KEY,
+        storage: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) },
+        persistSession: true,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    });
+    tokens = sessionTokens(async () => (await client.auth.getSession()).data.session);
+    api = supabaseAccountApi(client, tokens.tokenFor);
+    // Ann (an admin) has AAB and ABB and a visit; Bob has B and a visit.
+    await rest.addUser(ANN, 'ann@example.com');
+    await rest.addUser(BOB, 'bob@example.com');
+    await rest.db.query('insert into platform.admins (user_id) values ($1) on conflict do nothing', [ANN]);
+    await apiAs(ANN).save(['AAB', 'ABB']);
+    await apiAs(ANN).touchVisit();
+    await apiAs(BOB).save(['B']);
+    await apiAs(BOB).touchVisit();
+  });
+  const as = () => sent.map((x) => x.replace(ANN, 'ann').replace(BOB, 'bob'));
+
+  it("the named case, the event first (T-B, T-D, T-E): storage still holds Ann's session, the event carried Bob's: the load, My data, the admin check, remove and delete go as Bob and touch Bob's rows only", async () => {
+    store(ANN);
+    tokens.carry(session(BOB));
+    expect(await api.load(BOB)).toEqual(['B']);
+    const mine = await api.myData(BOB);
+    expect(mine.patterns.map((p) => p.pattern)).toEqual(['B']);
+    expect(await api.isAdmin(BOB)).toBe(false);
+    await expect(api.adminUsers(BOB)).rejects.toMatchObject({ code: '42501' });
+    await api.remove(BOB, 'AAB');
+    expect(await rows(ANN)).toEqual(['AAB', 'ABB']);
+    expect(await api.deleteMyData(BOB)).toBe(1);
+    expect(await rows(ANN)).toEqual(['AAB', 'ABB']);
+    expect(await rows(BOB)).toEqual([]);
+    expect(as().every((x) => x.endsWith(' as bob'))).toBe(true);
+    expect(as()).toContain('GET patterns as bob');
+    expect(as()).toContain('GET visits as bob');
+    expect(as()).toContain('POST rpc/is_admin as bob');
+    expect(as()).toContain('DELETE patterns as bob');
+    expect(as()).toContain('POST rpc/delete_my_data as bob');
+  });
+
+  it('another form, the event first from signed out (T-A): storage is empty, the event carried Ann: her visit and her list go as Ann, not refused', async () => {
+    tokens.carry(session(ANN));
+    await api.touchVisit(ANN);
+    expect(await api.load(ANN)).toEqual(['AAB', 'ABB']);
+    expect(await api.isAdmin(ANN)).toBe(true);
+    expect(await api.adminUsers(ANN)).toHaveLength(2);
+    expect(as().every((x) => x.endsWith(' as ann'))).toBe(true);
+  });
+
+  it("the other order, storage first (RTR-2, T-C): storage already holds Bob's, the page still works for Ann, whose event carried hers: remove, Download's read and delete act for Ann", async () => {
+    tokens.carry(session(ANN));
+    store(BOB);
+    await api.remove(ANN, 'AAB');
+    expect(await rows(ANN)).toEqual(['ABB']);
+    expect(await rows(BOB)).toEqual(['B']);
+    const file = await api.myData(ANN);
+    expect(file.patterns.map((p) => p.pattern)).toEqual(['ABB']);
+    expect(await api.load(ANN)).toEqual(['ABB']);
+    expect(await api.isAdmin(ANN)).toBe(true);
+    expect(await api.adminUsers(ANN)).toHaveLength(2);
+    expect(await api.deleteMyData(ANN)).toBe(1);
+    expect(await rows(BOB)).toEqual(['B']);
+    expect(as().every((x) => x.endsWith(' as ann'))).toBe(true);
+  });
+
+  it('the nearest case: storage and the event both hold Ann: every call goes as Ann; the stored session wins when it is the person\'s (a refreshed token)', async () => {
+    store(ANN);
+    tokens.carry({ ...session(ANN), access_token: 'stale-token' });
+    expect(await api.load(ANN)).toEqual(['AAB', 'ABB']);
+    expect(await api.save(ANN, ['AABB'])).toBe('saved');
+    expect(as()).toEqual(['GET patterns as ann', 'GET patterns as ann', 'POST patterns as ann']);
+  });
+
+  it('neither holds the person: each call fails as a failed call, with nothing sent, never as empty or done', async () => {
+    store(BOB);
+    tokens.carry(session(BOB));
+    const calls = [() => api.load(ANN), () => api.save(ANN, ['A']), () => api.remove(ANN, 'AAB'), () => api.touchVisit(ANN), () => api.myData(ANN), () => api.deleteMyData(ANN), () => api.isAdmin(ANN), () => api.adminUsers(ANN)];
+    for (const call of calls) await expect(call()).rejects.toThrow(NO_SESSION);
+    expect(sent).toEqual([]);
+    expect(await rows(ANN)).toEqual(['AAB', 'ABB']);
+    // Signed out everywhere, likewise.
+    store(null);
+    tokens.carry(null);
+    await expect(api.load(BOB)).rejects.toBeInstanceOf(AccountError);
+    expect(sent).toEqual([]);
+  });
+
+  it('sessionTokens: the event\'s session as it stood when the request was made, and a storage that cannot be read leaves the carried one', async () => {
+    let answer: (s: null) => void = () => undefined;
+    const slow = sessionTokens(() => new Promise((r) => (answer = r)));
+    slow.carry(session(ANN));
+    const asked = slow.tokenFor(ANN);
+    slow.carry(session(BOB));
+    answer(null);
+    expect(await asked).toBe(tokenFor(ANN));
+    const broken = sessionTokens(async () => {
+      throw new Error('storage blocked');
+    });
+    broken.carry(session(BOB));
+    expect(await broken.tokenFor(BOB)).toBe(tokenFor(BOB));
+    expect(await broken.tokenFor(ANN)).toBeNull();
   });
 });

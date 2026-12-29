@@ -326,7 +326,10 @@ function slowClient(session: Session | null) {
   let answer!: () => void;
   const answered = new Promise<void>((r) => (answer = r));
   const empty = { data: [], error: null };
-  const query = { select: () => query, order: () => query, eq: () => query, range: () => query, maybeSingle: async () => ({ data: null, error: null }), upsert: async () => ({ error: null }), then: (ok: (v: unknown) => unknown) => Promise.resolve(empty).then(ok) };
+  // Each request carries its person's token (D-81): `setHeader` on every builder.
+  const one: Record<string, unknown> = { setHeader: () => one, then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(ok) };
+  const call: Record<string, unknown> = { setHeader: () => call, range: () => call, then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(ok) };
+  const query = { select: () => query, order: () => query, eq: () => query, range: () => query, setHeader: () => query, maybeSingle: () => one, upsert: () => ({ setHeader: async () => ({ error: null }) }), then: (ok: (v: unknown) => unknown) => Promise.resolve(empty).then(ok) };
   const client = {
     auth: {
       signInWithOAuth: vi.fn(),
@@ -339,7 +342,7 @@ function slowClient(session: Session | null) {
       onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
     },
     from: vi.fn(() => query),
-    rpc: vi.fn(async () => ({ data: null, error: null })),
+    rpc: vi.fn(() => call),
   };
   return { client, answer };
 }

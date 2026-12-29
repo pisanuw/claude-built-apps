@@ -252,11 +252,10 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       const api = account.api;
       return {
         ...api,
-        deleteMyData: async () => {
-          const who = person?.id;
+        deleteMyData: async (user: string) => {
           await addingDone;
-          if (person?.id !== who) throw new Error('the person changed');
-          return api.deleteMyData();
+          if (person?.id !== user) throw new Error('the person changed');
+          return api.deleteMyData(user);
         },
       };
     },
@@ -577,8 +576,8 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
   const saveToAccount = (form: string, r: Result) => {
     const api = account!.api;
     const mine = generation;
-    // The row names the person it is saved for (R5.1-4).
-    api.save([form], person?.id).then(
+    // The row names the person it is saved for (R5.1-4), and goes with their token (D-81).
+    api.save(person!.id, [form]).then(
       (answer) => {
         if (mine !== generation) return;
         // A "not saved" line for this pattern, under the result or in the list's note, has had its answer (R4.1-6).
@@ -660,7 +659,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     // Only this pattern's own line, and the full-list lines that a removal cures, go (R4.2-3).
     tried.note(`remove:${form}`);
     tried.clearNotes('full:');
-    account!.api.remove(form).then(
+    account!.api.remove(person!.id, form).then(
       () => {
         removing.delete(form);
         if (mine === generation && list.includes(form)) applyRemoval(form);
@@ -773,7 +772,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       if (!touched.has(person.id)) {
         touched.add(person.id);
         // A failure is silent: the game works without it (S2-1).
-        account!.api.touchVisit().catch(() => undefined);
+        account!.api.touchVisit(person.id).catch(() => undefined);
       }
       loadAccount();
       // Runs made before sign-in answered wait for the account's list like runs made while it loads (D-56), except a
@@ -825,6 +824,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
    */
   const loadAccount = () => {
     const api = account!.api;
+    const who = person!.id;
     const mine = generation;
     tried.note('load');
     // Nothing of the device list is shown as the account's while it loads: nor its climbers in the reveal, unless a run
@@ -840,7 +840,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
     tried.loading(LOADING_PATTERNS);
     refreshList(false);
     update();
-    api.load().then(
+    api.load(who).then(
       (rows) => {
         if (mine !== generation) return;
         const saved = cleanList(rows);
@@ -934,7 +934,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       return b;
     };
     const owner = person!.id;
-    const sent = (take.length > 0 ? api.save(take, owner) : Promise.resolve('saved' as const)).then(
+    const sent = (take.length > 0 ? api.save(owner, take) : Promise.resolve('saved' as const)).then(
       (answer) => {
         settled();
         if (answer === 'full') {

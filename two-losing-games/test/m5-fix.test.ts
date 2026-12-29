@@ -71,15 +71,19 @@ afterEach(() => {
 function fakeClient(session: Session | null) {
   const upserts: unknown[] = [];
   const empty = { data: [], error: null };
+  // Each request carries its person's token (D-81): `setHeader` on every builder.
+  const one: Record<string, unknown> = { setHeader: () => one, then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(ok) };
+  const call: Record<string, unknown> = { setHeader: () => call, range: () => call, then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(ok) };
   const query = {
     select: () => query,
     order: () => query,
     eq: () => query,
     range: () => query,
-    maybeSingle: async () => ({ data: null, error: null }),
+    setHeader: () => query,
+    maybeSingle: () => one,
     upsert: (rows: unknown) => {
       upserts.push(rows);
-      return Promise.resolve({ error: null });
+      return { setHeader: async () => ({ error: null }) };
     },
     then: (ok: (v: unknown) => unknown) => Promise.resolve(empty).then(ok),
   };
@@ -92,7 +96,7 @@ function fakeClient(session: Session | null) {
       onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
     },
     from: vi.fn(() => query),
-    rpc: vi.fn(async () => ({ data: null, error: null })),
+    rpc: vi.fn(() => call),
   };
   return { client, upserts };
 }
@@ -223,22 +227,21 @@ describe('AC-55 K3 and R5.1-5: before sign-in answers on a load that may be some
   });
 });
 
-describe('R5.1-4 each saved row names its person', () => {
-  it("the named case, L1: Ann is asked; Bob's session lands in this tab unheard; \"Add them\" is refused, Bob gets nothing and Ann's line says so", async () => {
+describe('R5.1-4 each saved row names its person (with D-81: and goes with that person\'s token)', () => {
+  it("the named case, L1: Ann is asked; Bob's session lands in this tab unheard; \"Add them\" goes with the token Ann's event carried: Ann gets them, Bob nothing", async () => {
     localStorage.setItem(LIST_KEY, '["AAB","ABB"]');
     acc.startAs(ANN);
     mount();
     await settle();
-    acc.startAs(BOB);
+    acc.storeOnly(BOB);
     byName('Add them').click();
     await settle();
     expect(acc.saved(BOB)).toEqual([]);
-    expect(acc.saved(ANN)).toEqual([]);
-    expect(stored()).toEqual(['AAB', 'ABB']);
-    expect(note()).toBe(`${NOT_ADDED} Try again`);
+    expect(acc.saved(ANN)).toEqual(['AAB', 'ABB']);
+    expect(acc.calls.filter((c) => c.startsWith('save'))).toEqual([`save ${ANN.id}`]);
   });
 
-  it('the nearest case: with no change of session the yes saves to Ann; another form: a single run saved after the swap is refused too', async () => {
+  it('the nearest case: with no change of session the yes saves to Ann; another form: a single run saved after the swap goes to Ann too', async () => {
     localStorage.setItem(LIST_KEY, '["AAB"]');
     acc.startAs(ANN);
     mount();
@@ -246,11 +249,30 @@ describe('R5.1-4 each saved row names its person', () => {
     byName('Add them').click();
     await settle();
     expect(acc.saved(ANN)).toEqual(['AAB']);
-    acc.startAs(BOB);
+    acc.storeOnly(BOB);
     await app.run('ABB');
     await settle();
     expect(acc.saved(BOB)).toEqual([]);
+    expect(acc.saved(ANN)).toEqual(['AAB', 'ABB']);
+  });
+
+  it("another form: no token is Ann's any more (storage is Bob's and her event's session has gone): the yes and a run are refused unsent, nobody gets them, and Ann's lines say so", async () => {
+    localStorage.setItem(LIST_KEY, '["AAB","ABB"]');
+    acc.startAs(ANN);
+    mount();
+    await settle();
+    acc.storeOnly(BOB);
+    acc.dropCarried();
+    byName('Add them').click();
+    await settle();
+    expect(acc.saved(BOB)).toEqual([]);
+    expect(acc.saved(ANN)).toEqual([]);
+    expect(stored()).toEqual(['AAB', 'ABB']);
+    expect(note()).toBe(`${NOT_ADDED} Try again`);
+    await app.run('AABB');
+    await settle();
     expect($('.result-not-saved')).toBeTruthy();
+    expect(acc.calls.filter((c) => c.startsWith('save'))).toEqual(['save anon', 'save anon']);
   });
 });
 

@@ -115,7 +115,12 @@ function fakeClient(session: Session | null = null) {
   const listeners: ((event: string, s: Session | null) => void)[] = [];
   const send = (event: string, s: Session | null) => listeners.forEach((l) => l(event, s));
   const empty = { data: [], error: null };
-  const query = { select: () => query, order: () => query, eq: () => query, range: () => query, maybeSingle: async () => ({ data: null, error: null }), then: (ok: (v: unknown) => unknown) => Promise.resolve(empty).then(ok) };
+  // Each request carries its person's token (D-81): `setHeader` on every builder.
+  const one: Record<string, unknown> = { setHeader: () => one, then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(ok) };
+  /** Every `Authorization` header a request was given, in order. */
+  const headers: string[] = [];
+  const call: Record<string, unknown> = { setHeader: (_k: string, v: string) => (headers.push(v), call), range: () => call, then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(ok) };
+  const query = { select: () => query, order: () => query, eq: () => query, range: () => query, setHeader: (_k: string, v: string) => (headers.push(v), query), maybeSingle: () => one, then: (ok: (v: unknown) => unknown) => Promise.resolve(empty).then(ok) };
   const client = {
     auth: {
       signInWithOAuth: vi.fn(async () => ({ data: { provider: 'google', url: 'https://accounts.google.com/o' }, error: null })),
@@ -131,9 +136,9 @@ function fakeClient(session: Session | null = null) {
       }),
     },
     from: vi.fn(() => query),
-    rpc: vi.fn(async () => ({ data: null, error: null })),
+    rpc: vi.fn(() => call),
   };
-  return { client, emit: (s: Session | null) => send(s ? 'SIGNED_IN' : 'SIGNED_OUT', s) };
+  return { client, headers, setStored: (s: Session | null) => (session = s), emit: (s: Session | null) => send(s ? 'SIGNED_IN' : 'SIGNED_OUT', s) };
 }
 
 const ann = { id: '00000000-0000-4000-8000-0000000000aa', email: 'ann@example.com' } as User;
@@ -216,6 +221,35 @@ describe('AC-32 and S2-3 where the run is kept (src/signin.ts)', () => {
     await settle();
     return { fake, slot, people, setShown: (s: typeof shown) => (shown = s), link };
   }
+
+  it("D-81: the event's session is kept before the page hears of the person: with nothing stored, the requests the page makes at once carry that session's token", async () => {
+    const t = await start(null);
+    const bob = { access_token: 'tok-bob', user: { id: '00000000-0000-4000-8000-0000000000bb', email: 'bob@example.com' } } as Session;
+    t.link.subscribe((p) => {
+      if (p) void t.link.api.touchVisit(p.id);
+    });
+    t.fake.emit(bob);
+    await settle();
+    expect(t.fake.headers).toEqual(['Bearer tok-bob']);
+  });
+
+  it("D-81, the nearest case and another form: a stored session of the person is used (it may be fresher); the stored session of someone else is not, and with neither, nothing is sent", async () => {
+    const ann2 = { access_token: 'tok-ann-stored', user: ann } as Session;
+    const t = await start(ann2);
+    t.fake.emit({ access_token: 'tok-ann-event', user: ann } as Session);
+    await settle();
+    t.fake.headers.length = 0;
+    await t.link.api.load(ann.id);
+    expect(t.fake.headers).toEqual(['Bearer tok-ann-stored']);
+    t.fake.setStored({ access_token: 'tok-bob', user: { id: 'bob', email: null } } as unknown as Session);
+    t.fake.headers.length = 0;
+    await t.link.api.load(ann.id);
+    expect(t.fake.headers).toEqual(['Bearer tok-ann-event']);
+    t.fake.emit(null);
+    t.fake.headers.length = 0;
+    await expect(t.link.api.load(ann.id)).rejects.toThrow('no session for this person');
+    expect(t.fake.headers).toEqual([]);
+  });
 
   it('"Sign in with Google" keeps the run shown; with nothing shown it keeps nothing', async () => {
     const t = await start();

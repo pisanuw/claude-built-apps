@@ -4,8 +4,11 @@
  * talks to this interface only, so its tests use a fake and the Supabase one is tested against a real Postgres
  * (test/patterns-api.test.ts, test/pglite-rest.ts).
  *
- * Every call is made with the client's current session; row level security keeps it to that person's rows. Nothing
- * here is called while nobody is signed in (AC-28).
+ * Every call names the person it is for, and its request carries that person's token as its own `Authorization`
+ * header (RTR-1, D-81): the client's stored session may already be another person's, or nobody's, when another tab
+ * has signed in, so the token is chosen for the person (`TokenFor`, src/signin.ts), never taken from whatever the
+ * client holds. With no token for that person nothing is sent and the call fails. Row level security keeps each call
+ * to that person's rows. Nothing here is called while nobody is signed in (AC-28).
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -25,26 +28,30 @@ export interface AdminRow {
   patterns: number;
 }
 
+/** Each call's first argument is the id of the person it is for; the request goes with that person's token (D-81). */
 export interface AccountApi {
   /** The person's saved patterns, oldest first. */
-  load(): Promise<string[]>;
+  load(user: string): Promise<string[]>;
   /**
    * Saves strategy forms; a repeat changes nothing. `full` when the 500 trigger refused them (none is saved then).
-   * With `owner`, each row names that person, so a session that has meanwhile become another person's is refused by
-   * the row level security of `0001` (`with check (user_id = auth.uid())`) instead of saving to them (R5.1-4).
+   * Each row names its person, so a token that is not theirs is refused by the row level security of `0001`
+   * (`with check (user_id = auth.uid())`) instead of saving to someone else (R5.1-4).
    */
-  save(forms: readonly string[], owner?: string): Promise<'saved' | 'full'>;
-  /** Deletes one saved pattern; one already gone counts as deleted. */
-  remove(form: string): Promise<void>;
+  save(user: string, forms: readonly string[]): Promise<'saved' | 'full'>;
+  /** Deletes one of the person's saved patterns; one already gone counts as deleted. */
+  remove(user: string, form: string): Promise<void>;
   /** Records this visit (first seen once, last seen at most once an hour). */
-  touchVisit(): Promise<void>;
+  touchVisit(user: string): Promise<void>;
   /** The person's data, read by select. */
-  myData(): Promise<MyData>;
+  myData(user: string): Promise<MyData>;
   /** Deletes the person's patterns and visit row; answers how many patterns were deleted. */
-  deleteMyData(): Promise<number>;
-  isAdmin(): Promise<boolean>;
-  adminUsers(): Promise<AdminRow[]>;
+  deleteMyData(user: string): Promise<number>;
+  isAdmin(user: string): Promise<boolean>;
+  adminUsers(user: string): Promise<AdminRow[]>;
 }
+
+/** The token for a request of `user`'s, or null when there is none for them (src/signin.ts, `sessionTokens`). */
+export type TokenFor = (user: string) => Promise<string | null>;
 
 /** A refused or failed call; `code` is the SQLSTATE or PostgREST code when there is one. */
 export class AccountError extends Error {
@@ -90,47 +97,80 @@ async function readAll<T>(limit: number, page: (from: number, to: number) => Pro
 }
 type DataClient = Pick<SupabaseClient, 'from' | 'rpc'>;
 
+/** The message of a call refused before it is sent: there is no token for its person (D-81). */
+export const NO_SESSION = 'no session for this person';
+
 const fail = (what: string, error: NonNullable<PgError>): never => {
   throw new AccountError(`${what}: ${error.message}`, error.code ?? null);
 };
 
-/** The Data API over the app's client (created with `db: { schema: 'app_two_losing_games' }`). */
-export function supabaseAccountApi(client: DataClient): AccountApi {
+/**
+ * The Data API over the app's client (created with `db: { schema: 'app_two_losing_games' }`). `tokenFor` chooses each
+ * request's token for the person the call is for; each page of a read asks again (the library may refresh the session
+ * between pages). supabase-js keeps an `Authorization` header that a request already has.
+ */
+export function supabaseAccountApi(client: DataClient, tokenFor: TokenFor): AccountApi {
+  /** The header for a request of `user`'s; throws, so that nothing is sent, when there is no token for them. */
+  const bearer = async (user: string, what: string): Promise<string> => {
+    const token = await tokenFor(user);
+    if (!token) throw new AccountError(`${what}: ${NO_SESSION}`);
+    return `Bearer ${token}`;
+  };
   return {
-    async load() {
+    async load(user) {
       const rows = await readAll<{ pattern: unknown }>(
         PATTERN_LIMIT,
-        (from, to) => client.from('patterns').select('pattern').order('created_at', { ascending: true }).order('pattern', { ascending: true }).range(from, to),
+        async (from, to) =>
+          client
+            .from('patterns')
+            .select('pattern')
+            .order('created_at', { ascending: true })
+            .order('pattern', { ascending: true })
+            .range(from, to)
+            .setHeader('Authorization', await bearer(user, 'load')),
         'load',
       );
       return rows.map((r) => r.pattern).filter((p): p is string => typeof p === 'string');
     },
-    async save(forms, owner) {
+    async save(user, forms) {
       if (forms.length === 0) return 'saved';
-      const { error } = await client.from('patterns').upsert(
-        forms.map((pattern) => (owner ? { pattern, user_id: owner } : { pattern })),
-        { onConflict: 'user_id,pattern', ignoreDuplicates: true },
-      );
+      const auth = await bearer(user, 'save');
+      const { error } = await client
+        .from('patterns')
+        .upsert(
+          forms.map((pattern) => ({ pattern, user_id: user })),
+          { onConflict: 'user_id,pattern', ignoreDuplicates: true },
+        )
+        .setHeader('Authorization', auth);
       if (isPatternLimit(error)) return 'full';
       if (error) fail('save', error);
       return 'saved';
     },
-    async remove(form) {
-      const { error } = await client.from('patterns').delete().eq('pattern', form);
+    async remove(user, form) {
+      const auth = await bearer(user, 'remove');
+      const { error } = await client.from('patterns').delete().eq('user_id', user).eq('pattern', form).setHeader('Authorization', auth);
       if (error) fail('remove', error);
     },
-    async touchVisit() {
-      const { error } = await client.rpc('touch_visit');
+    async touchVisit(user) {
+      const auth = await bearer(user, 'touch_visit');
+      const { error } = await client.rpc('touch_visit').setHeader('Authorization', auth);
       if (error) fail('touch_visit', error);
     },
-    async myData() {
+    async myData(user) {
       const [patterns, v] = await Promise.all([
         readAll<{ pattern: string; created_at: string }>(
           PATTERN_LIMIT,
-          (from, to) => client.from('patterns').select('pattern, created_at').order('created_at', { ascending: true }).order('pattern', { ascending: true }).range(from, to),
+          async (from, to) =>
+            client
+              .from('patterns')
+              .select('pattern, created_at')
+              .order('created_at', { ascending: true })
+              .order('pattern', { ascending: true })
+              .range(from, to)
+              .setHeader('Authorization', await bearer(user, 'patterns')),
           'patterns',
         ),
-        client.from('visits').select('first_seen, last_seen').maybeSingle(),
+        bearer(user, 'visits').then((auth) => client.from('visits').select('first_seen, last_seen').maybeSingle().setHeader('Authorization', auth)),
       ]);
       if (v.error) fail('visits', v.error);
       const visit = v.data as { first_seen: string; last_seen: string } | null;
@@ -140,21 +180,23 @@ export function supabaseAccountApi(client: DataClient): AccountApi {
         last_seen: visit?.last_seen ?? null,
       };
     },
-    async deleteMyData() {
-      const { data, error } = await client.rpc('delete_my_data');
+    async deleteMyData(user) {
+      const auth = await bearer(user, 'delete_my_data');
+      const { data, error } = await client.rpc('delete_my_data').setHeader('Authorization', auth);
       if (error) fail('delete_my_data', error);
       const n = Number(data);
       if (!Number.isInteger(n) || n < 0) throw new AccountError('delete_my_data: unexpected answer');
       return n;
     },
-    async isAdmin() {
-      const { data, error } = await client.rpc('is_admin');
+    async isAdmin(user) {
+      const auth = await bearer(user, 'is_admin');
+      const { data, error } = await client.rpc('is_admin').setHeader('Authorization', auth);
       if (error) fail('is_admin', error);
       return data === true;
     },
-    async adminUsers() {
+    async adminUsers(user) {
       // The function's order is total (first seen, email, id), so pages neither repeat nor skip a person.
-      const rows = await readAll<Record<string, unknown>>(ADMIN_LIMIT, (from, to) => client.rpc('admin_users').range(from, to), 'admin_users');
+      const rows = await readAll<Record<string, unknown>>(ADMIN_LIMIT, async (from, to) => client.rpc('admin_users').range(from, to).setHeader('Authorization', await bearer(user, 'admin_users')), 'admin_users');
       return rows.map((r) => ({
         email: r.email == null ? null : String(r.email),
         name: r.name == null ? null : String(r.name),
