@@ -1,4 +1,4 @@
-# 82 apps built by Claude
+# 86 apps built by Claude
 
 Free tools for small businesses, teachers, students and the curious. Every
 one is live: click a name below and it opens in your browser. Most need no
@@ -174,11 +174,15 @@ addresses for now.
 | [Outguess Me](https://outguess-me.hintwise.org/) ([code](./outguess-me)) | Press F or J as randomly as you can while an oracle predicts you. You are less random than you think. |
 | [Will It Stop?](https://will-it-stop.hintwise.org/) ([code](./will-it-stop)) | Read a program of a few lines and bet whether it ever stops, then see the reason, one you can check yourself. Five new programs to call each day, the same for everyone, and how the others called them; or make one and send it to stump a friend. |
 | [Two Losing Games](https://two-losing-games.hintwise.org/) ([code](./two-losing-games)) | Two coin games that each lose chips. Find the pattern of switching between them that makes your chips climb, with the exact drift beside every run. |
+| [Nobody Said That](https://nobody-said-that.hintwise.org/) ([code](./nobody-said-that)) | A tiny AI has read only true lines and still says something false: cross out the fewest lines that made it say that, then make one for a friend. |
 | [Sound Sketchpad](https://sound-sketchpad.hintwise.org/) ([code](./sound-sketchpad)) | Describe a sound effect in words and get playable audio with WAV export. |
 | [Emoji Lingua](https://emoji-lingua.hintwise.org/) ([code](./emoji-lingua)) | English to emoji and back. |
 | [Mult Streak](https://mult-streak.hintwise.org/) ([code](./mult-streak)) | Ten multiplications in a row wins a 24-hour crown. |
 | [Brick by Constraint](https://brick-by-constraint.hintwise.org/) ([code](./brick-by-constraint)) | Turn a shape made of cubes (a MagicaVoxel file, a picture or a drawing) into standard bricks you can buy, checked stud by stud for bricks that float or hang, with numbered build steps, a parts list, an LDraw file and a link to share. |
+| [Share-a-Deck](https://share-a-deck.hintwise.org/) ([code](./share-a-deck)) | Kid-safe guessing-game decks: type a topic or paste a word list, then play on a phone (hold it to your forehead), on the classroom projector, as the imposter word game or on printed cards, and share the deck with one link that a whole class plays without signing in. |
 | [Tetromino Arcade](https://tetromino-arcade.hintwise.org/) ([code](./tetromino-arcade)) | A falling-block puzzle game with modern rules, seven modes, a computer opponent, replays and a daily challenge. |
+| [Tangle to Untie](https://tangle-to-untie.hintwise.org/) ([code](./tangle-to-untie)) | A loop with 11 crossings that looks knotted and is not. Untie it with the true moves of knot theory, but no move makes it smaller until you first make it bigger. |
+| [Sorting Network Golf](https://sorting-network-golf.hintwise.org/) ([code](./sorting-network-golf)) | Join wires with comparators until every input comes out sorted, over seven holes with proven pars: see which input still fails, and send a friend your card. |
 | [MyChessMaster](https://mychessmaster.net/) | A chess coach for tournament players: Stockfish finds where each game went wrong and the mistakes become prep sheets. |
 | [Photo to PGN](https://photo2pgn.hintwise.org/) | Photograph a handwritten chess scoresheet and get a PGN file, every move checked, doubtful ones flagged for you to fix on a board. |
 | [Let Me Claude That](https://letmeclaudethat.hintwise.org/) ([code](https://github.com/pisan-labs/let-me-claude-that-for-you)) | Someone asked you something Claude could answer? Make a link that replays the question being asked on a mock chat page and Claude's real answer arriving, in a Snarky, Kind or Teach tone, then offers to continue in Claude. Not affiliated with Anthropic. |

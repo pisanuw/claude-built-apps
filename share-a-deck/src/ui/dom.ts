@@ -35,11 +35,24 @@ export function ignoreHeldKey(e: KeyboardEvent): void {
   if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target as Element | null)?.closest?.('button')) e.preventDefault();
 }
 
+/**
+ * A mode's round starting and ending (AC-69, AC-75): the page sends `deck_started` and, for a shared deck, counts the
+ * play at the start, and sends `round_finished` at the end. Neither may hold up or break the round.
+ */
+export interface RoundEvents {
+  started(): void;
+  finished(): void;
+}
+
 /** A screen of the page: its node, a call once it is in the document (to measure), and a clean-up on leaving. */
 export interface Screen {
   node: HTMLElement;
   mounted?(): void;
   dispose(): void;
+  /** True while the screen holds something a person is writing that a change of screen would lose (R5b.F1-1). */
+  busy?(): boolean;
+  /** A Save waits for the editor while this busy screen stays (Manager's note on D-157): the screen says so. */
+  saveWaiting?(action: 'save' | 'share'): void;
 }
 
 /**
