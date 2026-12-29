@@ -42,6 +42,25 @@ export const isHyphenPoint = (s: Scoring, k: number): boolean => isPenalties(s) 
 /** What comes between part k - 1 and part k as drawn at natural width: a space, or nothing at a hyphenation point. */
 export const gapBefore = (s: Scoring, k: number): number => (isHyphenPoint(s, k) ? 0 : spaceWidth(s));
 
+/**
+ * The text of the parts from position `from` to position `to` as drawn: words with a space between them, a word's
+ * parts joined, and a hyphen when it ends at a hyphenation point.
+ */
+export function lineText(s: Scoring, from: number, to: number): string {
+  let t = '';
+  for (let k = from; k < to; k++) t += (k > from && !isHyphenPoint(s, k) ? ' ' : '') + s.words[k];
+  return isHyphenPoint(s, to) ? `${t}-` : t;
+}
+
+/** The whole word that part `i` (0-based) belongs to: in Worlds 1 and 2 the word itself. */
+export function wordAround(s: Scoring, i: number): string {
+  let a = i;
+  let b = i + 1;
+  while (isHyphenPoint(s, a)) a--;
+  while (isHyphenPoint(s, b)) b++;
+  return s.words.slice(a, b).join('');
+}
+
 /** The line from `from` to `to`; in World 3 its terms are counted after a line of class `prev` (decent by default). */
 export const lineOf = (s: Scoring, from: number, to: number, index: number, prev: Fitness = 'decent'): AnyLine =>
   isPenalties(s) ? pen.lineOf(s, from, to, index, prev) : isBadness(s) ? bad.lineOf(s, from, to, index) : mono.lineOf(s, from, to, index);

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 /** The home screen (AC-1, AC-14), the router (AC-29) and About (AC-34, AC-35), in jsdom. */
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseRoute, hrefOf } from '../src/core/router';
 import { LEVELS, solutionOf } from '../src/levels';
-import { STORED, FONTS } from '../src/ui/about';
+import { STORED, FONTS, PATTERNS } from '../src/ui/about';
 import { TAGLINE } from '../src/ui/home';
 import { all, clickWord, control, FakeStorage, go, mount, type Page } from './helpers/page';
 
@@ -168,6 +170,18 @@ describe('AC-34 and AC-35: About', () => {
     expect(text).toContain('translated by Constance Garnett');
     expect(text).toContain('its badness is 100 × |r|³');
     expect(text).toContain('(10 + badness)² demerits');
+  });
+
+  it('names World 3’s hyphenation patterns, their authors and their licence, and explains the terms (AC-55)', () => {
+    page = mount('#/about');
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('World 3’s hyphenation points were found with TeX’s US English hyphenation patterns (the file hyph-en-us.tex of the hyph-utf8 package), by Frank M. Liang, Donald E. Knuth and Gerard D.C. Kuiken.');
+    expect(text).toContain(`Their licence: “${PATTERNS.licence}”`);
+    expect(fs.readFileSync('scripts/hyphenation/hyph-en-us.tex', 'utf8').replace(/\n%\s*/g, ' ')).toContain(PATTERNS.licence);
+    expect(control('The licence and the authors').getAttribute('href')).toBe('licences/hyphenation-patterns.txt');
+    expect(fs.existsSync(path.join('public', PATTERNS.licenceFile))).toBe(true);
+    for (const s of ['at least 2 letters before a point and 3 after it', '50² = 2,500', '10,000 for the second of two hyphenated lines in a row', '5,000 for a hyphen before the last line', 'fitness class (tight, decent, loose or very loose)', '2,500 for a last line narrower than a quarter of the column', '“Rules of this level”'])
+      expect(text).toContain(s);
   });
 
   it('says what is stored about visits and in the browser, for how long, who sees it and which processors receive it', () => {

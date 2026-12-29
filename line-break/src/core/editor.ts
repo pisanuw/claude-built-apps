@@ -3,7 +3,7 @@
  * and removal of a break counts as a move, and so do "Undo" and "Clear" (AC-6). The page draws `rowsOf` and calls
  * these functions; nothing here touches the DOM.
  */
-import { advance, allowed, endPosition, isBadnessLine, linesOf, naturalWidth, spaceWidth, type AnyLine, type Scoring } from './model';
+import { advance, allowed, endPosition, gapBefore, isBadnessLine, isHyphenPoint, linesOf, naturalWidth, type AnyLine, type Scoring } from './model';
 
 export interface EditorState {
   readonly breaks: readonly number[];
@@ -104,7 +104,8 @@ export interface Row {
 
 /**
  * The rows the page draws: one per set line, then the rest: one `last` row when it is an allowed last line, else the
- * rest wrapped to the column at natural width as `unset` rows (a word wider than the column gets a row of its own).
+ * rest wrapped to the column at natural width as `unset` rows (a word wider than the column gets a row of its own; in
+ * World 3 a row starts after a break at a hyphenation point, but wraps only between words).
  */
 export function rowsOf(level: Scoring, breaks: readonly number[]): Row[] {
   const n = endPosition(level);
@@ -117,10 +118,16 @@ export function rowsOf(level: Scoring, breaks: readonly number[]): Row[] {
     rows.push({ kind: 'last', words: range(last.from, n), line: last });
     return rows;
   }
+  // Wrapped at spaces only: an unset row never breaks a word at a hyphenation point (World 3).
+  const nextSpace = (k: number) => {
+    let j = k + 1;
+    while (j < n && isHyphenPoint(level, j)) j++;
+    return j;
+  };
   let from = last.from;
   while (from < n) {
-    let to = from + 1;
-    while (to < n && naturalWidth(level, from, to + 1) <= level.width) to++;
+    let to = nextSpace(from);
+    while (to < n && naturalWidth(level, from, nextSpace(to)) <= level.width) to = nextSpace(to);
     rows.push({ kind: 'unset', words: range(from, to) });
     from = to;
   }
@@ -131,8 +138,9 @@ export function rowsOf(level: Scoring, breaks: readonly number[]): Row[] {
 export function offsetInRow(level: Scoring, row: Row, word: number): number {
   let x = 0;
   for (const w of row.words) {
+    if (w !== row.words[0]) x += gapBefore(level, w);
     if (w === word) return x;
-    x += advance(level, w) + spaceWidth(level);
+    x += advance(level, w);
   }
   return -1;
 }
