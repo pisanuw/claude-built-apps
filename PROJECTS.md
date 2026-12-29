@@ -1604,6 +1604,71 @@ phone when it was listed.
 Live: [frank-verdict.hintwise.org](https://frank-verdict.hintwise.org/).
 Code: [pisan-labs/frank-verdict](https://github.com/pisan-labs/frank-verdict).
 
+### [`tangle-to-untie/`](./tangle-to-untie)
+
+Tangle to Untie: a puzzle for anyone with a few minutes, and a classroom
+example for teachers of why "always make it simpler" is not always the way.
+The loop is Goeritz's 1934 drawing of the unknot with 11 crossings: it is not
+knotted, but no Reidemeister move makes it smaller, or even keeps its size,
+until the player first makes it bigger. The player twists a strand (four
+pictures show the new loop), pushes one strand over or under another, or
+takes a lit move (untwist, pull apart, slide) by tapping a tinted region or
+its button; Undo, Start again and a chart of the crossing count after every
+move are always there. The engine in `src/engine/` is a plane-only TypeScript
+port of the spec's reference Python, pinned move for move by fixtures the
+Python writes (9,252 moves on 51 positions), and the drawing in `src/draw/`
+ports its grid layout point for point (52 drawings) and draws rounded strands
+with gaps at every under-crossing, numbered regions and strands, and an
+outline of each move's place. Hint runs a port of the reference's best-first
+search (never above 12 crossings, or the count it starts from) in a Web Worker, so the page keeps answering;
+it finds the 18-move way, says when no short way is left and offers to go
+back. A warm-up loop that lit moves alone untie, "Watch a solution" (asked
+first), and a replay link that anyone can step through or play on from are
+on the same screen, which works by keyboard alone (Tab, Enter, Escape),
+speaks each move in a live region and keeps a game over a reload. "How it
+works" is drawn at build time by the same drawing code. Signing in is
+optional (the platform's Google or emailed code): it keeps the player's
+newest 100 solves in a schema of the app's own with row level security, with
+an export and "Delete all my solves", and an admin page lists who signed in.
+The pages are checked with accessibility-lens in both themes, by keyboard, at
+320 and 375 px, and with Lighthouse's mobile preset. The honest limitation:
+the loop is drawn on a grid, so it looks like a circuit diagram rather than
+the classical rope picture, and the drawing can turn and shift between moves.
+Live: [tangle-to-untie.hintwise.org](https://tangle-to-untie.hintwise.org).
+See its [README](./tangle-to-untie/README.md).
+
+### [`two-losing-games/`](./two-losing-games)
+
+Two Losing Games: two coin games that each lose play chips, and a puzzle, find
+the pattern of switching between them that makes your chips climb (Parrondo's
+paradox). Game A is one coin that wins 49.5% of the time; game B has a secret,
+which the page reveals only after a pattern climbs. Any pattern of A and B up to
+20 letters runs as the average of 1,000 seeded players over 1,000 turns, drawn
+as an inline SVG chart with a table beside it, and every run shows its exact
+drift per 1,000 turns. The drift is worked out in the browser from the Markov
+chain on (chips mod 3, place in the pattern), never estimated from the run, so
+the verdict (Climbs, Sinks, Barely moves) is the same every time. A pattern is
+kept as its strategy form (the shortest repeating unit, rotated), so ABB, BAB
+and ABBABB count as one. Six goals give the puzzle a second act, from "Make your
+chips climb" to "The best there is: +65.2", each with a hint that names no
+pattern. "Why does that work?" explains the trick with B's two coins, a dial for
+the chips divided by 3, a step-by-step player, and a player who sees the dial
+and chooses each turn (+314.5). "Copy link to this pattern" and "Challenge a
+friend" send a run, or a challenge that gives the best drift and not the answer.
+Signed out, the patterns tried stay in the browser. Sign-in (the platform's
+panel: Google, or a code by email) keeps them in Supabase under
+`app_two_losing_games`, with row level security and a trigger that holds a
+person to 500. Before the patterns kept in a browser join an account, the page
+asks that person, so on a shared classroom computer nobody's work lands in the
+next person's account. My data downloads and deletes them, and the admin page
+lists who signed in, with counts and never the patterns. There is no server
+code and no model call; four game events are counted through the platform's
+cookieless analytics. The honest limitation: the winning effect exists only
+because game B's odds depend on your chips; it is a lesson in probability, not
+a way to beat a casino.
+Live: [two-losing-games.hintwise.org](https://two-losing-games.hintwise.org/).
+See its [README](./two-losing-games/README.md).
+
 ### [`share-a-deck/`](./share-a-deck)
 
 Share-a-Deck: kid-safe guessing-game decks on any topic, for K-12 and language
