@@ -17,7 +17,7 @@ import { RULE_PARAGRAPHS, SET_GREEDY, SET_KEY, SET_OPTIMUM } from '../src/levels
 import { runRule } from '../src/rules/run';
 import { STARTER_RULE } from '../src/rules/starter';
 import { STEP_LIMIT } from '../src/rules/limits';
-import { setSubmissionJson } from '../src/lib/answers-api';
+import { httpAnswersApi, setSubmissionJson } from '../src/lib/answers-api';
 import { MemoryStore } from './helpers/memory-store';
 import { PgRest } from './pglite-rest';
 import { S } from './db';
@@ -48,6 +48,22 @@ describe('AC-67: the submission the function takes', () => {
     expect(store.rows).toEqual([{ key: SET_KEY, hash: hash(1), answer: OPT, moves: null, steps: 700_000, at: 0 }]);
     // The page's own body is those four fields.
     expect(Object.keys(JSON.parse(setSubmissionJson({ key: SET_KEY, answer: OPT, steps: 1, hash: hash(1) })) as object).sort()).toEqual(['answer', 'hash', 'key', 'steps']);
+  });
+
+  it('the page’s client sends only those four fields (a rule given to it is dropped) and reads the set key’s histogram', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const f = async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ kind: 'set' }), { status: 200 });
+    };
+    const api = httpAnswersApi(f as unknown as typeof fetch);
+    expect(await api.submitSet({ key: SET_KEY, answer: OPT, steps: 5, hash: hash(1), rule: 'function breakLines(p) {}' } as never)).toEqual({ kind: 'ok', body: { kind: 'set' } });
+    expect(calls[0].url).toBe('/api/answers');
+    expect(calls[0].init.method).toBe('POST');
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ key: SET_KEY, answer: OPT, steps: 5, hash: hash(1) });
+    expect(await api.getSet(SET_KEY)).toEqual({ kind: 'ok', body: { kind: 'set' } });
+    expect(calls[1].url).toBe(`/api/answers?level=${encodeURIComponent(SET_KEY)}`);
+    expect(calls[1].init.method).toBe('GET');
   });
 
   it('refuses a body with any other field (the rule, a score, moves), a missing field, and a body over 4 KB', async () => {
@@ -187,6 +203,16 @@ describe('AC-67 and AC-19: the handler with its live store, against PGlite with 
       await rest.d.su(`insert into ${S}.answers (level_key, player_hash, answer, answer_md5, moves, steps) values ($1, $2, $3, md5($3::jsonb::text), null, 1)`, [SET_KEY, hash(1), JSON.stringify(answer)]);
     }
     expect(parse<SetPostAnswer>(await post(ok(), live()))).toMatchObject({ recorded: false, code: 'limit' });
+  });
+
+  it('the store’s two calls: the database’s refusal is passed on, and an answer that is not the contract is unavailable', async () => {
+    const answering = (body: unknown) => restStore({ url: 'https://x.test', anonKey: 'k', fetch: (async () => new Response(JSON.stringify(body), { status: 200 })) as typeof fetch });
+    expect(await answering({ ok: false, error: 'limit' }).recordSet(SET_KEY, hash(1), OPT, 5)).toEqual({ ok: false, error: 'limit' });
+    expect(await answering({ ok: false, error: 'bad_input' }).setAnswers(SET_KEY, 5000)).toEqual({ ok: false, error: 'bad_input' });
+    await expect(answering({ ok: true }).recordSet(SET_KEY, hash(1), OPT, 5)).rejects.toThrow('record_answer: not the contract');
+    await expect(answering({ ok: true, omitted: 0 }).setAnswers(SET_KEY, 5000)).rejects.toThrow('set_answers: not the contract');
+    await expect(answering({ ok: true, rows: [] }).setAnswers(SET_KEY, 5000)).rejects.toThrow('set_answers: not the contract');
+    expect(await answering({ ok: true, omitted: 1, rows: [{ player: '2', answer: OPT, steps: null }, 'odd'] }).setAnswers(SET_KEY, 5000)).toEqual({ ok: true, omitted: 1, rows: [{ player: 2, answer: OPT, steps: null }] });
   });
 
   it('leaves out rows written straight to the database that are not ten allowed answers', async () => {

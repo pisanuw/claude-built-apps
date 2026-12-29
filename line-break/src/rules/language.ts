@@ -674,7 +674,6 @@ class Compiler {
         return v;
       };
     }
-    if (target.type === 'MemberExpression') return refuse(target, 'Only a name or an array element can be changed.');
     return refuse(target, 'Only a name or an array element can be changed.');
   }
 
@@ -881,7 +880,7 @@ export function compileRule(source: string): CompiledRule {
       const message = e.message.replace(/ \(\d+:\d+\)$/, '');
       throw new RuleSyntaxError(loc?.line ?? 1, (loc?.column ?? 0) + 1, `${message}.`);
     }
-    if (e instanceof RangeError) throw new RuleSyntaxError(1, 1, 'The rule is nested too deeply to read.');
+    // acorn says itself when it runs out of stack ("Not enough stack space to parse input"), as a SyntaxError.
     throw e;
   }
   const rt: Runtime = { steps: 0, limit: 0, depth: 0, elements: 0, ret: undefined };

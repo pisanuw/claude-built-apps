@@ -10,6 +10,8 @@ import { runParagraph, runRule } from '../src/rules/run';
 import { MAX_ARRAY_ELEMENTS, MAX_CALL_DEPTH, STEP_LIMIT } from '../src/rules/limits';
 import { RULE_PARAGRAPHS } from '../src/levels/world4';
 import { STARTER_RULE } from '../src/rules/starter';
+import { linesOf } from '../src/core/penalties';
+import { RuleParagraph } from '../src/rules/paragraph';
 
 const LEVEL = RULE_PARAGRAPHS[0].scoring;
 /** The same paragraph in a column it fits on one line, so that a rule returning [] sets it allowed. */
@@ -125,6 +127,8 @@ describe('AC-60: the parser refuses every form outside the language, naming the 
     // Nesting deeper than the browser's stack could take is refused, not run.
     const deep = `function breakLines(p) { return ${'['.repeat(150)}${']'.repeat(150)}; }`;
     expect(at(deep)?.[2]).toMatch(/nested more than 100 deep/);
+    // Deeper still, the parser itself runs out of stack and says so.
+    expect(at(`function breakLines(p) {\n  return ${'('.repeat(9000)}1${')'.repeat(9000)};\n}`)?.[2]).toBe('Not enough stack space to parse input.');
   });
 });
 
@@ -161,6 +165,10 @@ function twice(v) { return helper(v) * 2; function helper(w) { return w; } }
 function fact(n) { if (n <= 1) { return 1; } return n * fact(n - 1); }`;
     const r = runParagraph(compileRule(src), ONE_LINE, BIG);
     expect(r).toMatchObject({ ok: true, answer: [] });
+  });
+
+  it('an empty statement, and a for loop whose start is an expression or empty', () => {
+    expect(returns('  let i = 0;\n  ;\n  for (i = 5; i < 7; i++) { ; }\n  for (;;) { break; }\n  if (i !== 7) { return [1]; }\n  return [];')).toEqual([]);
   });
 
   it('numbers, booleans, Infinity, arithmetic, comparison and logic, assignment operators, ++ and --', () => {
@@ -251,6 +259,16 @@ describe('AC-61: run-time stops, each with a plain message', () => {
     expect(at('  x = f();\n  return [];\n}\nfunction f() {\n}\nfunction h() {')).toMatchObject({ kind: 'error', line: 4, message: expect.stringMatching(/^Line 4: this has no value/) });
     expect(at('  x = y + 1;\n  let y = 2;')).toMatchObject({ kind: 'error', line: 4 });
     expect(at('  x = g(1);\n}\nfunction g(a, b) { return 1;')).toMatchObject({ kind: 'error', line: 4, message: 'Line 4: g needs 2 values, and got 1.' });
+  });
+
+  it('a setting with a line that is too tight is not allowed, saying which line and its badness', () => {
+    // A column 100 units narrower than a line of a few words squeezes it; with no tolerance, it is too tight.
+    const p = new RuleParagraph(LEVEL);
+    const squeezed = (k: number) => ({ ...LEVEL, tolerance: 0, width: p.line(0, k).width - 100 });
+    const k = Array.from({ length: p.n - 1 }, (_, i) => i + 1).find((j) => linesOf(squeezed(j), [j])[0].state === 'too_tight') as number;
+    const strict = squeezed(k);
+    expect(k).toBeDefined();
+    expect(runRule(`function breakLines(p) { return [${k}]; }`, [strict], BIG)[0]).toMatchObject({ ok: false, kind: 'not_allowed', line: 1, message: expect.stringMatching(/^Line 1 of the setting is too tight \(badness [\d,]+\), so the setting is not allowed\.$/) });
   });
 
   it('a rule that returns something other than rising positions fails that paragraph, saying what it returned', () => {
