@@ -5,18 +5,26 @@
  * board and against the tint in each.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { mount } from '../src/ui/app';
 
 const sha = (s: string | Uint8Array, enc: 'hex' | 'base64') => createHash('sha256').update(s).digest(enc);
 const SOURCE = '../platform/src/theme/';
-const HW_THEME_SHA256 = sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex');
-const THEME_INIT_CSP = `'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'`;
+/**
+ * The platform's values (platform/src/theme/README.md), pinned here so the test also runs in a lone copy of this folder
+ * (the pisan-labs mirror); in the monorepo they are checked against the source itself.
+ */
+const HW_THEME_SHA256 = '8e78682bb6c0f0a30c20687122363ec3a5bf020df14faaa5235a99d065d71d9c';
+const THEME_INIT_CSP = "'sha256-GhyjaPQKUCt6Zif2GMbTG7M6cUY6iW77/obk7CBvquk='";
 const html = readFileSync('index.html', 'utf8');
 const css = readFileSync('src/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
 describe('the light and dark mode switch', () => {
+  it.runIf(existsSync(SOURCE))('the pinned values are the platform source\'s, where it is beside the app', () => {
+    expect(sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex')).toBe(HW_THEME_SHA256);
+    expect(`'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'`).toBe(THEME_INIT_CSP);
+  });
   it('hw-theme.js is the platform copy, unchanged', () => {
     expect(sha(readFileSync('src/lib/hw-theme.js'), 'hex')).toBe(HW_THEME_SHA256);
   });

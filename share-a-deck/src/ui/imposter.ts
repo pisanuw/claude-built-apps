@@ -13,7 +13,7 @@ import type { Rng } from '../core/random';
 import { readSettings, writeSettings, type StorageLike } from '../core/settings';
 import { createWakeLock, type NavigatorLike } from '../lib/device';
 import { createSound, type AudioContextCtor } from '../lib/sound';
-import { button, el, ignoreHeldKey, type Child, type Screen } from './dom';
+import { button, el, ignoreHeldKey, type Child, type RoundEvents, type Screen } from './dom';
 import { nameInput } from './name-input';
 import { checkbox, fieldId, select } from './setup';
 
@@ -31,6 +31,8 @@ export interface ImposterDeps {
   nav: NavigatorLike;
   /** The deck page's hash, for "Back to the deck". */
   backHash: string;
+  /** Each game's start (the deal) and end (the reveal) (AC-69, AC-75). */
+  events?: RoundEvents;
 }
 
 type Phase = 'setup' | 'pass' | 'word' | 'hidden' | 'talk' | 'reveal';
@@ -164,6 +166,7 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
       return;
     }
     audio.unlock();
+    deps.events?.started();
     players = n;
     dealer ??= new Dealer(deck.cards.length, deps.rng());
     deal = dealer.deal(n, k);
@@ -331,6 +334,7 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
     phase = 'reveal';
     stopTick();
     wake.release();
+    deps.events?.finished();
     const word = deck.cards[deal.card].t;
     const who = deal.imposters.map((i) => nameOf(i));
     show(
@@ -357,12 +361,10 @@ export function imposterScreen(deck: PlayDeck, deps: ImposterDeps): Screen {
   node.addEventListener('keydown', onActivity);
   node.addEventListener('pointerdown', onActivity);
   // A phone put to sleep with a word on show hides it; the talk's timer pauses as a round does (AC-4).
+  // Shown again, a paused talk waits for "Resume", which asks for the lock again (R3.2-3: the page is never shown with
+  // the timer still running, because hiding it paused the talk).
   const onVisibility = () => {
-    if (deps.doc.visibilityState !== 'hidden') {
-      // Shown again: a lock the browser let go while hidden is asked for again while the talk still counts down.
-      if (phase === 'talk' && minutes && !talkPaused && !talk.ended) wake.request();
-      return;
-    }
+    if (deps.doc.visibilityState !== 'hidden') return;
     if (phase === 'word') drawHidden(MESSAGES.wordHidden);
     else if (phase === 'talk') pauseTalk();
   };

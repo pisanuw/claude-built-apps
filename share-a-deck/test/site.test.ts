@@ -54,9 +54,22 @@ describe('AC-9 the platform layout rules', () => {
   });
 });
 
+/** R1.1-4: the app's mirror has none of the monorepo's files; the checks of them run in the monorepo only. */
+const MONOREPO = fs.existsSync('../platform/supabase.json') && fs.existsSync('../CLAUDE.md');
+/** platform/supabase.json's public values, pinned for the mirror (the monorepo's run compares them). */
+const SUPABASE_PIN = {
+  url: 'https://auth.hintwise.org',
+  anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE',
+};
+
 describe('AC-19 ready to deploy', () => {
   const target = read('deploy/target.yml');
-  const supa = JSON.parse(read('../platform/supabase.json')) as { url: string; anonKey: string };
+  const supa = MONOREPO ? (JSON.parse(read('../platform/supabase.json')) as { url: string; anonKey: string }) : SUPABASE_PIN;
+
+  it.runIf(MONOREPO)('R1.1-4: the pinned public values are platform/supabase.json’s', () => {
+    const real = JSON.parse(read('../platform/supabase.json')) as { url: string; anonKey: string };
+    expect({ url: real.url, anonKey: real.anonKey }).toEqual(SUPABASE_PIN);
+  });
 
   it('deploy/target.yml: netlify, supabase, the pisan.me name the runner swaps, no functions, the public values', () => {
     expect(target).toMatch(/^provider: netlify$/m);
@@ -80,17 +93,17 @@ describe('AC-19 ready to deploy', () => {
     expect(GATEWAY_APP).toBe('share-a-deck');
   });
 
-  it('the commit-scope line of CLAUDE.md lists share-a-deck', () => {
+  it.runIf(MONOREPO)('the commit-scope line of CLAUDE.md lists share-a-deck', () => {
     const line = read('../CLAUDE.md').split('\n').find((l) => l.startsWith('Scope is the affected package:'))!;
     expect(line).toContain('`share-a-deck`');
   });
 
-  it('npm run app-hosts in platform/ changes nothing: the label is in app-hosts.ts', () => {
+  it.runIf(MONOREPO)('npm run app-hosts in platform/ changes nothing: the label is in app-hosts.ts', () => {
     expect(read('../platform/src/signin/app-hosts.ts')).toMatch(/'share-a-deck'/);
     expect(execFileSync('node', ['app-hosts.mjs', '--check'], { cwd: '../platform', encoding: 'utf8' })).toMatch(/is current/);
   });
 
-  it('the CI workflow has a job for the app: lint, typecheck, coverage with the Postgres service, build, the walkthrough', () => {
+  it.runIf(MONOREPO)('the CI workflow has a job for the app: lint, typecheck, coverage with the Postgres service, build, the walkthrough', () => {
     const ci = read('../.github/workflows/ci.yml');
     const start = ci.indexOf('\n  share-a-deck:\n');
     expect(start).toBeGreaterThan(0);

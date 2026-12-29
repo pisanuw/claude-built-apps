@@ -1522,3 +1522,38 @@ describe('mountSignIn profiles', () => {
     await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("Tangle to Untie's copy: Google's dark G and the app's entries in the person's panel (D-50)", () => {
+  it('ships the dark asset of signin-assets.zip byte for byte, and the button carries both, light first', async () => {
+    const { createHash } = await import('node:crypto');
+    const fs = await import('node:fs');
+    // sha256 of "Theme=Dark, Show text=No, Shape=Square, Platform=Android+Web.svg", checked against the zip on 28 Dec 2026
+    expect(createHash('sha256').update(fs.readFileSync('src/lib/google-g-dark.svg')).digest('hex')).toBe('2f7ecc307b1db0f1738456269ee2c4433b3a73c35060ced67a9afcfc6821e786');
+    expect(googleLogoSvg('dark').startsWith('<svg width="20" height="20" viewBox="10 10 20 20" focusable="false" aria-hidden="true"')).toBe(true);
+    expect(googleLogoSvg('dark')).not.toBe(googleLogoSvg());
+    const b = googleButton(() => undefined);
+    expect([...b.querySelectorAll('.hw-signin-google-logo > span')].map((s) => s.className)).toEqual(['hw-g-light', 'hw-g-dark']);
+  });
+
+  it('panelExtras puts the app\'s entries after "Signed in as", and their close() closes the panel', async () => {
+    const user = { id: 'u1', email: 'ann@example.com' } as User;
+    const { client } = fakeAuth({ access_token: 't', user } as Session);
+    const extras = vi.fn((_u: User, close: () => void) => {
+      const b = document.createElement('button');
+      b.textContent = 'My solves';
+      b.addEventListener('click', close);
+      return [b];
+    });
+    mountSignIn(root, { client, redirectTo: 'https://x/', completeFromUrl: false, storage: null, panelExtras: extras });
+    await flush();
+    root.querySelector<HTMLButtonElement>('.hw-signin-person')!.click();
+    const p = root.querySelector<HTMLElement>('.hw-signin-panel')!;
+    expect(p.hidden).toBe(false);
+    expect(p.children[0].className).toBe('hw-signin-user');
+    expect(p.children[1].textContent).toBe('My solves');
+    expect(extras).toHaveBeenCalledWith(user, expect.any(Function));
+    (p.children[1] as HTMLButtonElement).click();
+    expect(p.hidden).toBe(true);
+  });
+});
+

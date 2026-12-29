@@ -55,11 +55,14 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 
 ## 4. Next step
 
-**Added 12:58Z, after the handoff commit:**
-- **The top tier is refused until 2027-01-04T03:00Z.** Two Losing Games (#153), Share-a-Deck (#125) and Nobody Said That finish their last checks on the strong tier. Releasing them on that needs the owner's yes: inbox 2026-12-29-top-tier-out-release-on-strong (T3, option 1 recommended), asked in the session at 13:58 Barcelona; put it on the next card.
-- **Sorting Network Golf m3:** fix check 3 was CHANGES; PManager ruled option 1 (drop the box rule), and the conductor was told.
-- **Line Break m1b:** its fix check is APPROVE; Manager's AC-4 re-check follows.
-- #163 and #160 were not merged at 12:56Z.
+**Added 16:44Z, after the handoff commit** (the limit held this session from about 13:00Z to 16:40Z; this replaces older lines where they differ):
+- **#163 and #160 are still open:** the owner has both links (card 2026-12-29T1148Z).
+- **The top tier is refused until 2027-01-04T03:00Z.** Asked in the session at 13:58 Barcelona, no answer yet, on no card yet: may Two Losing Games, Share-a-Deck and Nobody Said That release on a strong-tier check of their last fix? (inbox 2026-12-29-top-tier-out-release-on-strong, T3, option 1 recommended). Put it on the evening card with the Finder question.
+- **Ready but for that answer:** Two Losing Games m4 to m6 (#153 at 7b025d14: APPROVE on the strong tier, probes 0 wrong, ACCEPT); Nobody Said That m1 to m6 and polish (#164 at c98ff025, base to be pointed at main; inbox 2026-12-29-nobody-said-that-release and -launch).
+- **Share-a-Deck:** fix 4 APPROVE at e698fae3; fix 5 at 008d291 needs its check. Continued 16:43Z.
+- **Line Break:** m1a and m1b are approved and accepted (#139 at 6f128da, base main; CI to read; release item updated). m3 round 3 was ruled at the takeover (option 1, the guard with two tests; inbox 2026-12-29-line-break-m3-r3-escalation). Continued 16:43Z.
+- **Sorting Network Golf m3:** ruled option 1 at 12:57Z; the conductor was continued 16:43Z.
+- **Next check-in:** trig_01TrHjdBuWKYFVx6seckh8Yz, 21:42Z (moved at the takeover).
 
 **First:** the takeover prompt's steps. Then read the board (#40), check every conductor and continue any that stopped (routines/relay-check.md step 2c).
 
@@ -252,14 +255,15 @@ Ids are in Scheduling. Times are Barcelona time.
 
 ### Scheduling
 - **Earlier sessions:** session_01JyJzMXY6RAmKb5w3vkqBjo ("PManager: Nov 18"); session_01JyJzMZdo2cwHjA4hcPLrcu ("Nov 19"); session_01JyJzMVBimGQPKqzrxuBkMX ("Nov 20"); session_01JyJzMUrEkFwaycALEn2jxc ("Nov 24"); session_01JyJzMZE22xXn5grfKJace9 ("Nov 30"); session_01JyJzMVTpddYonoR2pr3PZZ ("Dec 3"); session_01JyJzMWtWTxjcvyK8VFFZoT ("Dec 4"); session_01JyJzMY6Ub4Sub4pfK5MBTW ("Dec 10"); session_01JyJzMYKAZtg3eqoTqBsQfi ("PManager: Dec 12"); session_01JyJzMVdbFrTxFDPCwUtzz1 ("PManager", depth 0, archived 16 Dec 13:56Z); session_01JyJzMX5gS2wXrhRe2aiuZe ("PManager: Dec 16", depth 1, archived 20 Dec 13:56Z); session_01JyJzMWf3MdPbwQMRQtmW28 ("PManager: Dec 20", depth 2, archived 21 Dec 15:58Z); session_01JyJzMXWH2kozTuLTSMz4uW ("PManager: Dec 21", depth 3, archived 22 Dec 13:58Z); session_01JyJzMWbghNE2UZT6hoa2LB ("PManager: Dec 22", depth 4, archived 23 Dec 14:00Z); session_01JyJzMZZuMrZvg8B9uVaLdq ("PManager: Dec 23", depth 5, archived 25 Dec 13:55Z); session_01JyJzMVEN1iTTZPEAsKjVzj ("PManager: Dec 25", depth 6, archived 26 Dec 13:55Z). session_01JyJzMZ4ACiEYPvPotnBi2U ("PManager: Dec 26", depth 7, archived 28 Dec 16:51Z); session_01JyJzMVnwagdzLRJVtgK5d3 ("PManager: Dec 28", depth 8, could not create routines, archived 28 Dec 16:51Z). All archived.
-- **Previous session (writing this):** session_01JyJzMWpkVeQj23n7yfn2NT ("PManager cloud session takeover for HintWise"), started by hand by the owner 28 Dec 16:48Z; lineage depth 0 of limit 8 (get_session). Took over 28 Dec 16:49Z (17:49 Barcelona): the six relay routines were recreated here and the old ones deleted at 16:50Z (ids below). The session-start routine was off when it was moved; switched on again 29 Dec 07:22Z on the owner's yes.
-- **Relay routines, aimed at session_01JyJzMWpkVeQj23n7yfn2NT** (moved 28 Dec 16:49Z to 16:50Z; at the next takeover: recreate each aimed at the new session with the same name, cron or time and prompt, then delete the old one; registry/scheduled-tasks.md lists the ids):
-  - trig_01Re2GVCt2HPaWWRoWSGhVhz: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
-  - trig_01Jf1GrSq8h4zvjQmr8QwmJC: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
-  - trig_01HRLpzhaijagtjah7p4MS1q: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
-  - one-shot trig_01F6BNrwPEX1tcSpXvyLizuS: "Continue conductors after the 16:40Z reset", 2026-12-29T16:42Z;
-  - one-shot trig_01UeyemRVRhUnYVegLXVzS67: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
-  - one-shot trig_016AW5N4btAVfVByrtRUj71n: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
+- **Current session:** session_01JyJzMZFPdRxsaprTPuZ3kD ("PManager: Dec 29"), started by create_session 29 Dec 16:44Z; lineage depth 1 of limit 8 (get_session). Took over 29 Dec 2026, 16:45Z (17:45 Barcelona): the six relay routines were recreated here and the old ones deleted (ids below).
+- **Previous session (wrote this handoff; archived 29 Dec 16:46Z):** session_01JyJzMWpkVeQj23n7yfn2NT ("PManager cloud session takeover for HintWise"), started by hand by the owner 28 Dec 16:48Z; lineage depth 0 of limit 8 (get_session). Took over 28 Dec 16:49Z (17:49 Barcelona): the six relay routines were recreated here and the old ones deleted at 16:50Z (ids below). The session-start routine was off when it was moved; switched on again 29 Dec 07:22Z on the owner's yes.
+- **Relay routines, aimed at session_01JyJzMZFPdRxsaprTPuZ3kD** (moved 29 Dec 16:45Z; at the next takeover: recreate each aimed at the new session with the same name, cron or time and prompt, then delete the old one; registry/scheduled-tasks.md lists the ids):
+  - trig_01V6wcjnrWxPHmZZGAC8FVMc: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
+  - trig_016WAYTonPB8XQZPsEdEdork: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
+  - trig_013HN9TWJTnAvrD3jxAv4yeb: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
+  - one-shot trig_01TrHjdBuWKYFVx6seckh8Yz: "Continue conductors after the 21:40Z reset", 2026-12-29T21:42Z (trig_01F6BNrwPEX1tcSpXvyLizuS fired 16:42Z, done);
+  - one-shot trig_01BXb6LvraYZkow1jqdL7p8S: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
+  - one-shot trig_01PvF9EEDmjsaCwTP1BinYCG: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
 - **Fired, nothing to move:** the top-tier rechecks one-shot trig_01AXM6ryQdLCZC3DUuEUa4Bk (2026-12-28T03:07Z; rechecks done); the check-ins trig_01JtTRbXKNcGE59w2P8wBrVn, trig_01WHvVP381xg5QDfVEf9cch5, trig_01Fuh9W64EzYBaoQ9uN8uzhM, trig_01GD1qet36LVKCupeafSfGwu, trig_01WTDL4yBVwCKxfCvrFfqHvt, trig_01KLTjLraa7KSN4Jur2wrnQ6, trig_017rQTc52tjqYUZSUfVeonYf and trig_01FFUUgUf2GYceTYE5obVSNm (10:42Z on 28 Dec), trig_019gTErzGwTYxskFNHUc2ofX, trig_01Xm59NUvoQWh9ZBLZLXV13p, trig_01RCUP7g4fbvMLK5jKyWyGF7 and trig_01EPxUw3ZmYxdwWdKrWHfs87 (11:42Z on 29 Dec).
 - **Leave alone** (not aimed at the relay): the owner's routines Finder trig_01NKR83ysfRfzGnpP4WyHJFk (switched off 25 Dec 22:32Z for the ideas trial, the owner's "1-5 yes"; its watchdog check paused until 2027-01-31), "Build an idea I choose" trig_01BAP9nsXTtxTdpMiwk5GdXE, "TPT daily product builder" trig_013VN2RNYCwh2k3F2ZjgnK6U; the workflow routines Monitor daily trig_01UYXZfnrmu5nBozbutpwJbq, Monitor weekly trig_01LFVjPSBTNb6QCBKc1r37gg, Keeper trig_011fPUzUbmBx8UMYhjtwZCBH, Marketer trig_01753Q4m5drQMFdXXcnPDT5t (fire them to restart a failed run; do not move them). Switched-off relay routines of older sessions (cannot fire): "Elf basins" trig_017ABSBTUqGHbFPAenba6wyR and trig_01WBBWcJbyN5cvb2pDCLG3eN; "Chess TD takeover watch" trig_01S3XupgMqeYd1SyUZE1fTyN.
 - **Dated tasks:**
