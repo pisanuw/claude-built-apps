@@ -584,42 +584,52 @@ describe('R1a.F1-1: the four fixed counter rows exist from the migration on, so 
   const writes = async (db: Db) => (await db.su<{ scope: string }>('select scope from public.counter_log order by i')).map((r) => r.scope);
   const fixedRows = (db: Db) => db.su<{ scope: string; period: string; n: number }>(
     `select scope, period, n::int as n from ${S}.counters where scope = any($1) order by scope`, [FIXED]);
-
-  it('a database fresh from the migration holds the four rows at 0, and the tests\' reset puts back the same', async () => {
+  // Each of the three cold-start tests builds its own database from the whole migration, which took up to 8.5 s on a
+  // busy host: they get a limit of their own and close the database they open (R1a.F2-1).
+  const FRESH_MS = 60_000;
+  const withFresh = async (fn: (db: Db) => Promise<void>) => {
     const fresh = await startDb();
+    try {
+      await fn(fresh);
+    } finally {
+      await fresh.db.close();
+    }
+  };
+
+  it('a database fresh from the migration holds the four rows at 0, and the tests\' reset puts back the same', () => withFresh(async (fresh) => {
     expect(await fixedRows(fresh)).toEqual(FIXED.map((scope) => ({ scope, period: '', n: 0 })));
     expect(await rows(`select count(*) as n from ${S}.counters`)).toBe(4); // d, after the reset in beforeEach
     expect(COUNTER_SEED).toMatch(/^insert into app_line_break\.counters \(scope\) values .*on conflict \(scope\) do nothing;$/s);
-  });
+  }), FRESH_MS);
 
   it('cold start: before any answer, one transaction that fires each delete trigger twice locks answers before answers_bytes, and class_answers before class_answers_bytes, every time', async () => {
     // Without the seed the updates find no row and take no lock: the log is empty, and a first answer that commits
     // between the two firings leaves the second waiting for `answers` while it holds `answers_bytes` (the deadlock).
-    const fresh = await startDb();
-    await watchAll(fresh);
-    await fresh.db.transaction(async (tx) => {
-      await tx.exec(`delete from ${S}.answers; delete from ${S}.answers;`);
-      await tx.exec(`delete from ${S}.class_answers; delete from ${S}.class_answers;`);
+    await withFresh(async (fresh) => {
+      await watchAll(fresh);
+      await fresh.db.transaction(async (tx) => {
+        await tx.exec(`delete from ${S}.answers; delete from ${S}.answers;`);
+        await tx.exec(`delete from ${S}.class_answers; delete from ${S}.class_answers;`);
+      });
+      expect(await writes(fresh)).toEqual([
+        'answers', 'answers_bytes', 'answers', 'answers_bytes',
+        'class_answers', 'class_answers_bytes', 'class_answers', 'class_answers_bytes',
+      ]);
+      expect(await fixedRows(fresh)).toEqual(FIXED.map((scope) => ({ scope, period: '', n: 0 })));
     });
-    expect(await writes(fresh)).toEqual([
-      'answers', 'answers_bytes', 'answers', 'answers_bytes',
-      'class_answers', 'class_answers_bytes', 'class_answers', 'class_answers_bytes',
-    ]);
-    expect(await fixedRows(fresh)).toEqual(FIXED.map((scope) => ({ scope, period: '', n: 0 })));
-  });
+  }, FRESH_MS);
 
-  it('cold start: a class with two members deleted before any answer fires class_answers_deleted with both rows locked in order', async () => {
-    const fresh = await startDb();
+  // A statement trigger fires once per statement, also for all the rows one statement's cascade removes, so deleting a
+  // class of two members is one firing that sees both rows (R1a.F2-2; PostgreSQL 16 and PGlite agree).
+  it('cold start: deleting a class of two members before any answer fires class_answers_deleted once, locking class_answers before class_answers_bytes', () => withFresh(async (fresh) => {
     await fresh.addUser(A, 'a@example.com');
     const c = await fresh.rpc<{ code: string; id: string }>(A, 'create_class', ['Period 2']);
     await fresh.rpc(null, 'join_class', [c.code, hash(1), 1, 1]);
     await fresh.rpc(null, 'join_class', [c.code, hash(2), 2, 2]);
     await watchAll(fresh);
     await fresh.su(`delete from ${S}.classes where id = $1`, [c.id]);
-    const got = await writes(fresh);
-    expect(got.length).toBeGreaterThan(0);
-    for (let i = 0; i < got.length; i += 2) expect(got.slice(i, i + 2)).toEqual(['class_answers', 'class_answers_bytes']);
-  });
+    expect(await writes(fresh)).toEqual(['class_answers', 'class_answers_bytes']);
+  }), FRESH_MS);
 
   it('nearest case: after the first answers the order and the counts are as before, and applying the migration again keeps every count', async () => {
     for (let i = 1; i <= 3; i++) await d.rpc(null, 'record_answer', [KEY, hash(i), '[3]', 1, null]);
