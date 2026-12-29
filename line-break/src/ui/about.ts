@@ -3,7 +3,8 @@
  * and World 3's hyphenation patterns with their authors and licence) and what is stored. The personal-data sentences follow SPEC section 5's table: visits, counted without cookies;
  * progress in this browser; and, from milestone 1b (AC-15), the anonymous first answers and the device id their hash
  * is made from; from milestone 3 (AC-53), signed-in progress, the sign-in record and the sign-in panel's two items;
- * from milestone 5 (AC-65, AC-67), the rule in the browser and in the account, and World 4's results.
+ * from milestone 5 (AC-65, AC-67), the rule in the browser and in the account, and World 4's results; from milestone 6
+ * (AC-69), instructors' classes, class members and their answers, the class this browser joined, and the sound choice.
  * HANDOFF.md lists each claim with the code that bears it out.
  */
 import { LEVELS } from '../levels';
@@ -53,9 +54,17 @@ export const STORED = {
   panel:
     'The sign-in panel keeps two things in this browser’s local storage: a random browser id (hintwise.browserId), sent with a request for a code so that the code works only in the browser that asked for it, and the time you last asked for a code (hintwise.signInCodeAt), never the address or the code. The browser id stays until this site’s data is cleared; the time, until a code signs you in or the site’s data is cleared. Pressing “Sign in with Google”, or sending a code, also notes the screen open then (line-break:return), so that a sign-in that leaves the page comes back to it; the note is removed when that sign-in comes back, when you sign in here without leaving the page, and when you sign out.',
   export:
-    '“Download my data” on Your progress saves a file with your progress, your saved rule, your classes and your first and last visit, and, added by the page from your sign-in, the email address and name of your account (“none” when it has no name).',
+    '“Download my data” on Your progress saves a file with your progress, your saved rule, your classes (each with its name, code and members: their nicknames as two word numbers, when they joined, and their answers) and your first and last visit, and, added by the page from your sign-in, the email address and name of your account (“none” when it has no name).',
+  classes:
+    'An instructor who makes a class link keeps the class in HintWise’s database: its name and its 8-character code, with when it was made. It is kept until the instructor deletes the class, uses “Delete my data” or deletes their account. The instructor sees it, and anyone with the link sees the class’s name. It is in the instructor’s “Download my data”.',
+  members:
+    'Joining a class needs no account. The class keeps a member as a nickname, stored as two word numbers (the words ship with the game), and a code made from this browser’s device id and the class code by a one-way hash; and, for each level, the member’s first setting in the class and its move count, and their newest World 4 results with their steps (break positions only: the scores are worked out from them). They are kept until the member presses “Leave class”, the instructor removes them or deletes the class, or the instructor uses “Delete my data” or deletes their account. Once this browser’s storage is cleared, only the instructor can remove the member. The instructor sees each nickname with its settings, moves and scores, and has them in their “Download my data”; classmates see the class’s results grouped, with no nickname; whoever administers the database can see each row. No request made for a class carries your sign-in, even when you are signed in.',
+  classNote:
+    'This browser keeps the class you joined in its local storage (line-break:class): its code and name, your nickname, the code you joined with, your first setting of each level in the class and your best World 4 result there. It is kept until you leave the class, until the game learns you were removed or the class was deleted, or until this site’s data is cleared. Signed in, it is kept under your account’s id instead, and signing out forgets it on this browser (you stay in the class until the instructor removes you). Anyone who uses this browser can see it.',
+  sound:
+    'The sound switch’s choice is kept in this browser’s local storage (line-break:sound) until this site’s data is cleared. Sound is off until you turn it on, and the sounds are made in the browser: no sound file is loaded.',
   processors:
-    'Who handles data: Netlify serves the pages and runs the function that checks answers, so it receives every visitor’s IP address, as any web host does; Cloudflare runs the address’s DNS, and its Turnstile check may be asked for when one address or browser asks for many sign-in codes; Supabase (US East) holds the visit counts, the anonymous answers and World 4 results, the sign-in, and your account’s progress and saved rule; Resend sends the sign-in email, through HintWise’s sign-in service; Google signs you in when you choose “Sign in with Google”.',
+    'Who handles data: Netlify serves the pages and runs the function that checks answers and class answers, so it receives every visitor’s IP address, as any web host does; Cloudflare runs the address’s DNS, and its Turnstile check may be asked for when one address or browser asks for many sign-in codes; Supabase (US East) holds the visit counts, the anonymous answers and World 4 results, the classes with their members and answers, the sign-in, and your account’s progress and saved rule; Resend sends the sign-in email, through HintWise’s sign-in service; Google signs you in when you choose “Sign in with Google”.',
 } as const;
 
 export function renderAbout(): HTMLElement {
@@ -93,6 +102,11 @@ export function renderAbout(): HTMLElement {
     h('p', {}, STORED.rule),
     h('p', {}, STORED.results),
     h('p', {}, STORED.device),
+    h('p', {}, STORED.sound),
+    h('h3', {}, 'Classes'),
+    h('p', {}, STORED.classes),
+    h('p', {}, STORED.members),
+    h('p', {}, STORED.classNote),
     h('h3', {}, 'If you sign in'),
     h('p', {}, STORED.signIn),
     h('p', {}, STORED.account),

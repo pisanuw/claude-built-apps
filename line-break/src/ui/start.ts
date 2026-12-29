@@ -10,6 +10,8 @@ import { mountSignIn, onAuth, type AuthClient, type SignInOptions } from '../lib
 import { deleteAccountControl } from '../lib/account';
 import type { AccountApi } from '../lib/account-api';
 import type { RuleApi } from '../lib/rule-api';
+import type { TeachApi } from '../lib/teach-api';
+import { mountSoundButton } from '../lib/sound';
 import type { Person } from '../lib/cloud';
 import { previewAuthClient, previewSendLink } from '../lib/preview';
 import { forgetRoute, openReturnRoute, rememberRoute } from '../lib/return-route';
@@ -30,9 +32,11 @@ export interface StartDeps {
   readonly accountFor?: (token: () => string | null) => AccountApi;
   /** The saved rule's calls (AC-65), given the same token as `accountFor`. */
   readonly rulesFor?: (token: () => string | null) => RuleApi;
+  /** The instructor's calls (AC-68, AC-71), given the same token: always sent with it, never without (D-99). */
+  readonly teachFor?: (token: () => string | null) => TeachApi;
   /** More options for the sign-in controls (tests pass fakes). */
   readonly signIn?: Omit<SignInOptions, 'client'>;
-  readonly ctx?: Omit<CtxDeps, 'account' | 'accountControl' | 'rules'>;
+  readonly ctx?: Omit<CtxDeps, 'account' | 'accountControl' | 'rules' | 'teach'>;
   readonly storage?: () => Storage | null;
   readonly win?: Window;
 }
@@ -69,9 +73,13 @@ export function startApp(doc: Document, deps: StartDeps = {}): Started {
     ...deps.ctx,
     account: client ? account : null,
     rules: client && deps.rulesFor ? deps.rulesFor(() => token) : null,
+    teach: client && deps.teachFor ? deps.teachFor(() => token) : null,
     accountControl: (onDone) => deleteAccountControl({ ...(client ? { client } : {}), ...deps.signIn?.deleteOptions, onDone }),
   });
   const app = mountApp(main, ctx, win);
+  // The header's sound button (AC-74), written statically in index.html.
+  const soundButton = doc.getElementById('sound');
+  const stopSound = soundButton ? mountSoundButton(soundButton, ctx.sound) : () => undefined;
   // Any change of person on this page (a code typed here, a sign-out, another tab's change) ends the note's use.
   const offPerson = ctx.cloud.on((e) => {
     if (e === 'person') forgetRoute(storage);
@@ -98,6 +106,7 @@ export function startApp(doc: Document, deps: StartDeps = {}): Started {
       signin.removeEventListener('click', remember, true);
       signin.removeEventListener('submit', remember, true);
       offPerson();
+      stopSound();
     },
   };
 }

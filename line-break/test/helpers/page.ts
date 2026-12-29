@@ -1,7 +1,7 @@
 /** Helpers for the jsdom page tests: mount the app on a fake storage, change the route, find controls by their text. */
 import { makeCtx, mountApp, type App, type Ctx, type CtxDeps } from '../../src/ui/app';
 import { localStore, STORAGE_KEY } from '../../src/lib/store';
-import type { AnswersApi, ApiResult, FirstAnswerBody, Histogram, PostAnswer, SetHistogram, SetPostAnswer, SetSubmissionBody } from '../../src/lib/answers-api';
+import type { AnswersApi, ApiResult, ClassFields, FirstAnswerBody, Histogram, LevelReply, PostAnswer, SetHistogram, SetPostAnswer, SetSubmissionBody } from '../../src/lib/answers-api';
 import { localDevice, type Device } from '../../src/lib/device';
 
 /**
@@ -10,27 +10,37 @@ import { localDevice, type Device } from '../../src/lib/device';
  */
 export class FakeApi implements AnswersApi {
   posts: FirstAnswerBody[] = [];
+  /** The class fields sent with each post (AC-70), in the same order as `posts`. */
+  postClasses: (ClassFields | undefined)[] = [];
   gets: string[] = [];
-  auto: { post?: ApiResult<PostAnswer>; get?: ApiResult<Histogram> } | null = { post: { kind: 'unavailable' }, get: { kind: 'unavailable' } };
+  /** The class code asked for with each get, in the same order as `gets`. */
+  getClasses: (string | undefined)[] = [];
+  auto: { post?: ApiResult<PostAnswer>; get?: ApiResult<LevelReply> } | null = { post: { kind: 'unavailable' }, get: { kind: 'unavailable' } };
   private waiting: ((r: ApiResult<never>) => void)[] = [];
-  post(body: FirstAnswerBody): Promise<ApiResult<PostAnswer>> {
+  post(body: FirstAnswerBody, cls?: ClassFields): Promise<ApiResult<PostAnswer>> {
     this.posts.push(body);
+    this.postClasses.push(cls);
     return this.next(this.auto?.post);
   }
-  get(key: string): Promise<ApiResult<Histogram>> {
+  get(key: string, classCode?: string): Promise<ApiResult<Histogram>> {
     this.gets.push(key);
+    this.getClasses.push(classCode);
     return this.next(this.auto?.get);
   }
   /** World 4's calls (AC-67): kept, and settled by `autoSet` when set or by `answer`. */
   submits: SetSubmissionBody[] = [];
+  submitClasses: (ClassFields | undefined)[] = [];
   setGets: string[] = [];
+  setGetClasses: (string | undefined)[] = [];
   autoSet: { post?: ApiResult<SetPostAnswer>; get?: ApiResult<SetHistogram> } | null = null;
-  submitSet(body: SetSubmissionBody): Promise<ApiResult<SetPostAnswer>> {
+  submitSet(body: SetSubmissionBody, cls?: ClassFields): Promise<ApiResult<SetPostAnswer>> {
     this.submits.push(body);
+    this.submitClasses.push(cls);
     return this.next(this.autoSet?.post);
   }
-  getSet(key: string): Promise<ApiResult<SetHistogram>> {
+  getSet(key: string, classCode?: string): Promise<ApiResult<SetHistogram>> {
     this.setGets.push(key);
+    this.setGetClasses.push(classCode);
     return this.next(this.autoSet?.get);
   }
   private next<T>(auto: ApiResult<T> | undefined): Promise<ApiResult<T>> {
@@ -38,7 +48,7 @@ export class FakeApi implements AnswersApi {
     return new Promise((resolve) => this.waiting.push(resolve as (r: ApiResult<never>) => void));
   }
   /** Settles the oldest call still waiting. */
-  answer(r: ApiResult<PostAnswer> | ApiResult<Histogram> | ApiResult<SetPostAnswer> | ApiResult<SetHistogram>): void {
+  answer(r: ApiResult<PostAnswer> | ApiResult<Histogram> | ApiResult<LevelReply> | ApiResult<SetPostAnswer> | ApiResult<SetHistogram>): void {
     const next = this.waiting.shift();
     if (!next) throw new Error('no call is waiting');
     next(r as ApiResult<never>);

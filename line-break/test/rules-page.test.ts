@@ -686,3 +686,70 @@ describe('AC-65 and S3-3: the rule in the account, and a change of person', () =
     for (const p of RULE_PARAGRAPHS) expect(text).toContain(`${p.title} (${p.id}): ${p.source.author}`);
   });
 });
+
+describe('AC-70: a World 4 result in a class', () => {
+  const CODE = 'abcdefgh';
+  const NOTE = { code: CODE, name: 'Period 3', adjective: 1, noun: 2, hash: 'e'.repeat(64), levels: {} };
+  const histogram = (over: Partial<SetHistogram> = {}): SetHistogram => {
+    const scores = [{ score: SET_OPTIMUM, count: 1 }, { score: SET_GREEDY, count: 2 }];
+    return { kind: 'set', optimum: SET_OPTIMUM, greedy: SET_GREEDY, bins: binsOf(SET_OPTIMUM, SET_GREEDY, scores), scores, results: [{ total: SET_OPTIMUM, steps: 500, count: 1 }, { total: SET_GREEDY, steps: 30, count: 2 }], count: 3, optimalSteps: [], omitted: 0, drawn: 3, ...over };
+  };
+  const posted = (over: Partial<SetPostAnswer> = {}): SetPostAnswer => ({ ...histogram(), recorded: true, score: SET_OPTIMUM, steps: 10_000, betterThan: 60, place: 2, class_recorded: true, class: histogram({ count: 1, scores: [{ score: SET_OPTIMUM, count: 1 }], results: [{ total: SET_OPTIMUM, steps: 10_000, count: 1 }] }), ...over });
+  async function inClass(storage = new FakeStorage()) {
+    storage.map.set('line-break:class', JSON.stringify(NOTE));
+    const api = new FakeApi();
+    page = mount('#/rules', storage, api);
+    await loaded();
+    return { api, storage };
+  }
+
+  it('a result that beats this device’s best goes with the class’s fields; the class’s histogram is drawn and its best kept', async () => {
+    const { api, storage } = await inClass();
+    await runAll((i) => okResult(i, true, 1000));
+    api.autoSet = { post: { kind: 'ok', body: posted() } };
+    control('Submit').click();
+    await flush();
+    expect(api.submitClasses).toEqual([{ code: CODE, member: NOTE.hash, only: false }]);
+    expect(document.querySelector('.class-histogram h3')?.textContent).toBe('Your class');
+    expect(JSON.parse(storage.map.get('line-break:class') ?? 'null').best).toEqual({ key: SET_KEY, total: SET_OPTIMUM, steps: 10_000 });
+    expect(control('Share')).toBeTruthy();
+    expect(control('Save picture')).toBeTruthy();
+  });
+
+  it('a result that beats only the class’s best goes to the class alone (class_only); one that beats neither is not posted', async () => {
+    const storage = new FakeStorage();
+    const { api } = await inClass(storage);
+    // this device's recorded best is optimal with 5,000 steps; the class has none
+    storage.map.set(RECORDED_KEY, JSON.stringify({ key: SET_KEY, hash: page!.ctx.device.hashFor(SET_KEY), total: SET_OPTIMUM, steps: 5_000, optimal: true }));
+    await runAll((i) => okResult(i, true, 1000));
+    api.autoSet = { post: { kind: 'ok', body: posted({ recorded: false }) } };
+    control('Submit').click();
+    await flush();
+    expect(api.submitClasses).toEqual([{ code: CODE, member: NOTE.hash, only: true }]);
+    // everyone's histogram shows this device's recorded best; no note for an answer that was never posted for everyone
+    expect(document.querySelector('.set-histogram:not(.class-histogram) .hist-note')).toBeNull();
+    expect(JSON.parse(storage.map.get(RECORDED_KEY) ?? 'null').steps).toBe(5_000);
+    // the same again: beats neither; the recorded places are read with the class
+    api.autoSet = { get: { kind: 'ok', body: { ...histogram(), class: histogram({ count: 1 }) } } };
+    control('Submit').click();
+    await flush();
+    expect(api.submits).toHaveLength(1);
+    expect(api.setGetClasses).toEqual([CODE]);
+    expect(document.querySelector('.class-histogram')).not.toBeNull();
+  });
+
+  it('not_member forgets the class and says so; busy is said in the class’s words', async () => {
+    const { api, storage } = await inClass();
+    await runAll((i) => okResult(i, true, 1000));
+    api.autoSet = { post: { kind: 'ok', body: posted({ class_recorded: false, class_code: 'busy' }) } };
+    control('Submit').click();
+    await flush();
+    expect(document.querySelector('.class-histogram .hist-note')?.textContent).toBe('Your result is not counted in your class yet; Submit sends it again.');
+    expect(JSON.parse(storage.map.get('line-break:class') ?? 'null').best).toBeUndefined();
+    api.autoSet = { post: { kind: 'ok', body: posted({ recorded: false, class_recorded: false, class_code: 'not_member', class: null }) } };
+    control('Submit').click();
+    await flush();
+    expect(document.querySelector('.class-gone')?.textContent).toBe('You are no longer in this class.');
+    expect(storage.map.has('line-break:class')).toBe(false);
+  });
+});

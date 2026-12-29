@@ -20,9 +20,27 @@ export const TEXT = {
   onlyFirst: 'Only your first answer counts in the histogram.',
 } as const;
 
+/** The class's histogram beside everyone's (AC-70): its own words. */
+export const CLASS_TEXT = {
+  title: 'Your class',
+  loading: "Loading your class's results",
+  unavailable: "Your class's results are not available right now.",
+  changed: TEXT.changed,
+  busy: 'Your setting is not counted in your class yet; it will be sent again.',
+  full: 'Your class has as many results as it can hold. Your setting still counts for you.',
+  limit: 'This browser has sent too many settings for this level in your class; this one is not counted.',
+  first: 'You are the first in your class to set this paragraph.',
+  gone: 'You are no longer in this class.',
+  onlyFirst: 'Only your first answer in the class counts in its histogram.',
+} as const;
+
 export type Note = 'busy' | 'full' | 'limit';
 
+/** Whose histogram: everyone's, or the class's (AC-70). */
+export type Scope = 'players' | 'class';
+
 export type HistogramView =
+  | { readonly kind: 'gone' }
   | { readonly kind: 'loading' }
   | { readonly kind: 'unavailable'; readonly retry: () => void }
   | { readonly kind: 'changed' }
@@ -79,31 +97,37 @@ function table(bins: readonly Bin[], youBin: number | null): HTMLElement {
   );
 }
 
-export function renderHistogram(view: HistogramView): HTMLElement {
+export function renderHistogram(view: HistogramView, scope: Scope = 'players'): HTMLElement {
   // The live region is the reveal's slot that holds this section and stays in the page (src/ui/level.ts), so each
   // new state is announced (R1b.1-5).
-  const box = h('section', { class: 'histogram', 'aria-labelledby': 'hist-title' },
-    h('h3', { id: 'hist-title' }, 'Other players'));
+  const words = scope === 'class' ? CLASS_TEXT : TEXT;
+  const id = scope === 'class' ? 'class-hist-title' : 'hist-title';
+  const box = h('section', { class: `histogram${scope === 'class' ? ' class-histogram' : ''}`, 'aria-labelledby': id },
+    h('h3', { id }, scope === 'class' ? CLASS_TEXT.title : 'Other players'));
+  if (view.kind === 'gone') {
+    box.append(h('p', { class: 'hist-state' }, CLASS_TEXT.gone));
+    return box;
+  }
   if (view.kind === 'loading') {
-    box.append(h('p', { class: 'hist-state' }, TEXT.loading));
+    box.append(h('p', { class: 'hist-state' }, words.loading));
     return box;
   }
   if (view.kind === 'unavailable') {
-    const retry = h('button', { type: 'button', class: 'button small', 'aria-label': "Try again: load other players' results" }, 'Try again');
+    const retry = h('button', { type: 'button', class: 'button small', 'aria-label': scope === 'class' ? "Try again: load your class's results" : "Try again: load other players' results" }, 'Try again');
     retry.addEventListener('click', () => view.retry());
-    box.append(h('p', { class: 'hist-state' }, TEXT.unavailable), retry);
+    box.append(h('p', { class: 'hist-state' }, words.unavailable), retry);
     return box;
   }
   if (view.kind === 'changed') {
-    box.append(h('p', { class: 'hist-state' }, TEXT.changed));
+    box.append(h('p', { class: 'hist-state' }, words.changed));
     return box;
   }
   const hist = view.histogram;
-  if (view.note) box.append(h('p', { class: `hist-note note-${view.note}` }, TEXT[view.note]));
+  if (view.note) box.append(h('p', { class: `hist-note note-${view.note}` }, words[view.note]));
   if (hist.count < 2) {
     // "You are the first" only when the one counted answer is the player's own (R1b.1-1): with the player's answer not
     // counted, the count is said as it is.
-    if (view.you !== null && hist.count === 1) box.append(h('p', { class: 'hist-state first' }, TEXT.first));
+    if (view.you !== null && hist.count === 1) box.append(h('p', { class: 'hist-state first' }, words.first));
     else box.append(h('p', { class: 'hist-facts' }, `${plural(hist.count, 'answer')} counted`));
     return box;
   }
@@ -111,7 +135,7 @@ export function renderHistogram(view: HistogramView): HTMLElement {
   const bins = binsOf(hist.optimum, hist.greedy, hist.scores);
   const youBin = view.you === null ? null : bins.find((b) => view.you !== null && view.you >= b.from && (b.to === null || view.you <= b.to))?.index ?? null;
   const facts = h('p', { class: 'hist-facts' });
-  if (view.betterThan !== null) facts.append(h('strong', {}, `Better than ${view.betterThan}% of players`), ' · ');
+  if (view.betterThan !== null) facts.append(h('strong', {}, `Better than ${view.betterThan}% of ${scope === 'class' ? 'your class' : 'players'}`), ' · ');
   facts.append(plural(hist.count, 'answer'), ' counted');
   box.append(facts);
   if (hist.omitted > 0) box.append(h('p', { class: 'hist-drawn' }, `Drawn from the ${hist.drawn.toLocaleString('en-US')} most common settings.`));
@@ -123,6 +147,7 @@ export function renderHistogram(view: HistogramView): HTMLElement {
     ),
     h('details', { class: 'hist-table' }, h('summary', {}, 'The same numbers as a table'), table(bins, youBin)),
   );
+  if (scope === 'class') return box;
   const buckets = moveBuckets(hist.moves);
   if (buckets.length) {
     box.append(

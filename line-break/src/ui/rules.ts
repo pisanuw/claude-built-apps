@@ -17,8 +17,10 @@ import { BACKSTOP_MS, MAX_RULE_CHARACTERS, STEP_LIMIT } from '../rules/limits';
 import type { ParagraphResult } from '../rules/run';
 import { RULE_PARAGRAPHS, SET_KEY, SET_OPTIMUM } from '../levels/world4';
 import type { Level } from '../levels';
-import type { ApiResult, SetHistogram, SetPostAnswer } from '../lib/answers-api';
+import type { ApiResult, ClassFields, SetHistogram, SetPostAnswer } from '../lib/answers-api';
 import { renderSetHistogram, type SetNote } from './set-histogram';
+import { fullnessOf, RULES_LINK, type ShareFacts } from '../core/share';
+import { renderShare } from './share';
 import { columnStyle, rowEl, stateWords } from './level';
 import type { Ctx, Screen } from './app';
 import { h } from './dom';
@@ -408,32 +410,70 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       submitView.replaceChildren(h('p', { class: 'hist-state' }, RULES_TEXT.unavailable), again);
     }
   };
+  const better = (a: { total: number; steps: number }, b: { total: number; steps: number }) => a.total < b.total || (a.total === b.total && a.steps < b.steps);
 
-  /** The recorded best's place, without posting. */
-  const showRecorded = (rec: { total: number; steps: number }) => {
-    submitView.replaceChildren(h('p', {}, RULES_TEXT.notBetter, ` Your recorded best: ${num(rec.total)} demerits in ${num(rec.steps)} steps.`), h('p', { class: 'hist-state' }, "Loading other players' results"));
-    void ctx.api.getSet(SET_KEY).then((r) => {
+  /** The facts "Share" and "Save picture" use for a submitted result (AC-72, AC-73): no break position, no word. */
+  const shareFacts = (mine: { total: number; steps: number }, hist: SetHistogram | null): ShareFacts => {
+    const counted = hist && hist.count >= 2 ? hist : null;
+    const higher = counted ? counted.scores.reduce((s, x) => s + (x.score > mine.total ? x.count : 0), 0) : 0;
+    return {
+      what: 'World 4',
+      link: RULES_LINK,
+      score: mine.total,
+      optimum: SET_OPTIMUM,
+      unit: 'demerits',
+      steps: mine.steps,
+      fullness: outcomes.map((o, i) => (o && o.ok ? fullnessOf(linesOf(RULE_PARAGRAPHS[i].scoring, o.answer), RULE_PARAGRAPHS[i].scoring.width) : [])),
+      histogram: counted ? { optimum: counted.optimum, greedy: counted.greedy, scores: counted.scores, you: mine.total, betterThan: Math.floor((100 * higher) / counted.count) } : null,
+    };
+  };
+
+  /** The class's World 4 histogram (AC-70), or its farewell when the member is gone. */
+  const classView = (hist: SetHistogram | null | undefined, you: { total: number; steps: number } | null, note: SetNote | null): HTMLElement | null => {
+    if (hist === undefined) return null;
+    if (hist === null) return h('p', { class: 'hist-state class-gone' }, 'You are no longer in this class.');
+    return renderSetHistogram(hist, you, note, 'class');
+  };
+
+  /** The recorded best's place (this device's, and in a class the class's), without posting. */
+  const showRecorded = (rec: { total: number; steps: number } | null, inClass: { code: string; best: { total: number; steps: number } | null } | null) => {
+    const said = rec ? h('p', {}, RULES_TEXT.notBetter, ` Your recorded best: ${num(rec.total)} demerits in ${num(rec.steps)} steps.`) : h('p', {}, RULES_TEXT.notBetter);
+    submitView.replaceChildren(said, h('p', { class: 'hist-state' }, "Loading other players' results"));
+    void ctx.api.getSet(SET_KEY, inClass?.code).then((r) => {
       if (closed) return;
-      if (r.kind === 'ok') submitView.replaceChildren(h('p', {}, RULES_TEXT.notBetter, ` Your recorded best: ${num(rec.total)} demerits in ${num(rec.steps)} steps.`), histView(r.body, rec, null));
-      else showFailure(r, () => showRecorded(rec));
+      if (r.kind !== 'ok') {
+        showFailure(r, () => showRecorded(rec, inClass));
+        return;
+      }
+      if (inClass && r.body.class_code === 'not_found') ctx.classes.forget(inClass.code);
+      const cls = inClass ? classView(r.body.class ?? null, inClass.best, null) : null;
+      const mine = rec ?? inClass?.best ?? null;
+      submitView.replaceChildren(said, histView(r.body, rec, null), ...(cls ? [cls] : []), ...(mine ? [renderShare(() => shareFacts(mine, rec ? r.body : null))] : []));
     });
   };
 
   const submit = () => {
     if (submitBtn.getAttribute('aria-disabled') === 'true') return;
     const { total, steps } = totals();
+    const mine = { total, steps };
     const hash = ctx.device.hashFor(SET_KEY);
     const rec = keeper.recorded(SET_KEY, hash);
     // Only a result better than this device's recorded best is posted: a lower total, or the same with fewer steps.
-    if (rec && !(total < rec.total || (total === rec.total && steps < rec.steps))) {
-      showRecorded(rec);
+    // In a class, a result that beats only the class's recorded best is posted for the class alone (AC-70).
+    const note = ctx.classes.current();
+    const classBest = note ? ctx.classes.best(SET_KEY) : null;
+    const forAll = !rec || better(mine, rec);
+    const forClass = !!note && (!classBest || better(mine, classBest));
+    if (!forAll && !forClass) {
+      showRecorded(rec, note ? { code: note.code, best: classBest } : null);
       return;
     }
+    const cls: ClassFields | undefined = note && forClass ? { code: note.code, member: note.hash, only: !forAll } : undefined;
     const answer = outcomes.map((o) => (o && o.ok ? o.answer : []));
     sending = true;
     drawSubmit();
     submitView.replaceChildren(h('p', { class: 'hist-state' }, 'Sending your result.'));
-    void ctx.api.submitSet({ key: SET_KEY, answer, steps, hash }).then((r: ApiResult<SetPostAnswer>) => {
+    void ctx.api.submitSet({ key: SET_KEY, answer, steps, hash }, cls).then((r: ApiResult<SetPostAnswer>) => {
       sending = false;
       if (closed) return;
       drawSubmit();
@@ -443,7 +483,17 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       }
       const b = r.body;
       if (b.recorded) keeper.setRecorded({ key: SET_KEY, hash, total: b.score, steps: b.steps, optimal: b.score === SET_OPTIMUM });
-      submitView.replaceChildren(histView(b, b.recorded ? { total: b.score, steps: b.steps } : null, b.recorded ? null : (b.code ?? 'busy')));
+      let classPart: HTMLElement | null = null;
+      if (cls && note) {
+        if (b.class_recorded) ctx.classes.setBest(note.code, { key: SET_KEY, total: b.score, steps: b.steps });
+        if (b.class_code === 'not_member' || b.class === null) ctx.classes.forget(note.code);
+        const cnote = b.class_code === 'busy' || b.class_code === 'full' || b.class_code === 'limit' ? b.class_code : null;
+        classPart = classView(b.class_code === 'not_member' ? null : b.class, b.class_recorded ? mine : null, cnote);
+      }
+      // A result posted for the class alone leaves everyone's histogram showing this device's recorded best.
+      const youAll = cls?.only ? (rec ? { total: rec.total, steps: rec.steps } : null) : b.recorded ? { total: b.score, steps: b.steps } : null;
+      const noteAll: SetNote | null = cls?.only ? null : b.recorded ? null : (b.code ?? 'busy');
+      submitView.replaceChildren(histView(b, youAll, noteAll), ...(classPart ? [classPart] : []), renderShare(() => shareFacts(mine, youAll && youAll.total === mine.total ? b : null)));
     });
   };
   submitBtn.addEventListener('click', submit);

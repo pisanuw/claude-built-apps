@@ -8,6 +8,7 @@ import './styles.css';
 import { supabaseAccount, type DataClient } from './lib/account-api';
 import { getSupabase, hasSupabase } from './lib/supabase';
 import { supabaseRules } from './lib/rule-api';
+import { supabaseTeach, type TeachClient } from './lib/teach-api';
 import { startApp } from './ui/start';
 
 startApp(
@@ -17,6 +18,7 @@ startApp(
         client: getSupabase(),
         accountFor: (token) => supabaseAccount(getSupabase() as unknown as DataClient, undefined, token),
         rulesFor: (token) => supabaseRules(getSupabase() as unknown as DataClient, token),
+        teachFor: (token) => supabaseTeach(getSupabase() as unknown as TeachClient, token),
       }
     : {},
 );
