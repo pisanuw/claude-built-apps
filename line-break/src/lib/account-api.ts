@@ -53,7 +53,11 @@ export interface AccountApi {
   adminStats(): Promise<AdminStats | 'not_admin'>;
 }
 
-type Result = PromiseLike<{ data: unknown; error: { message: string } | null }>;
+/** A request on its way: awaited for its answer, and given a header first (the person's own token, R3.1-14). */
+export interface Query extends PromiseLike<{ data: unknown; error: { message: string } | null }> {
+  setHeader(name: string, value: string): Query;
+}
+type Result = Query;
 
 /** The part of the app's Supabase client these calls use. */
 export interface DataClient {
@@ -67,7 +71,7 @@ export interface DataClient {
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
 
-async function run(p: Result, what: string): Promise<unknown> {
+async function send(p: Result, what: string): Promise<unknown> {
   let r: Awaited<Result>;
   try {
     r = await p;
@@ -92,7 +96,16 @@ function okOnly(data: unknown, what: string): Record<string, unknown> {
   return d;
 }
 
-export function supabaseAccount(client: DataClient, now: () => Date = () => new Date()): AccountApi {
+/**
+ * `token` gives the access token of the session the page's person comes from (onAuth's), sent with every request in
+ * place of the stored one. Another tab's sign-in can reach this tab before the stored session changes (knowledge/README.md,
+ * 28 December 2026), so a request made for the new person never leaves with the old person's token (R3.1-14, D-86).
+ */
+export function supabaseAccount(client: DataClient, now: () => Date = () => new Date(), token: () => string | null = () => null): AccountApi {
+  const run = (q: Query, what: string) => {
+    const t = token();
+    return send(t ? q.setHeader('Authorization', `Bearer ${t}`) : q, what);
+  };
   return {
     async touch() {
       okOnly(await run(client.rpc('touch_person'), 'touch_person'), 'touch_person');

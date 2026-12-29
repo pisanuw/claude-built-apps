@@ -25,6 +25,8 @@ export interface StartDeps {
   /** The live client, or none for the preview build. */
   readonly client?: AuthClient;
   readonly account?: AccountApi | null;
+  /** The account, given the access token of the session onAuth last delivered (R3.1-14); used over `account`. */
+  readonly accountFor?: (token: () => string | null) => AccountApi;
   /** More options for the sign-in controls (tests pass fakes). */
   readonly signIn?: Omit<SignInOptions, 'client'>;
   readonly ctx?: Omit<CtxDeps, 'account' | 'accountControl'>;
@@ -57,10 +59,12 @@ export function startApp(doc: Document, deps: StartDeps = {}): Started {
   signin.addEventListener('submit', remember, true);
 
   const client = deps.client;
+  let token: string | null = null;
+  const account = deps.accountFor ? deps.accountFor(() => token) : (deps.account ?? null);
   const ctx = makeCtx(localStore(storage), {
     storage,
     ...deps.ctx,
-    account: client ? (deps.account ?? null) : null,
+    account: client ? account : null,
     accountControl: (onDone) => deleteAccountControl({ ...(client ? { client } : {}), ...deps.signIn?.deleteOptions, onDone }),
   });
   const app = mountApp(main, ctx, win);
@@ -72,7 +76,10 @@ export function startApp(doc: Document, deps: StartDeps = {}): Started {
   let unmount: () => void;
   if (client) {
     unmount = mountSignIn(signin, { ...deps.signIn, client });
-    stopAuth = onAuth((user) => ctx.cloud.setPerson(user ? personOf(user) : null), client);
+    stopAuth = onAuth((user, session) => {
+      token = session?.access_token ?? null;
+      ctx.cloud.setPerson(user ? personOf(user) : null);
+    }, client);
   } else {
     unmount = mountSignIn(signin, { profileClient: false, sendLink: previewSendLink, completeFromUrl: false, storage: null, ...deps.signIn, client: previewAuthClient() });
     ctx.cloud.setPerson(null);

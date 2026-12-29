@@ -873,6 +873,33 @@ describe('R3.1-6: the return note is written only by a sign-in that can leave th
   });
 });
 
+describe('R3.1-14: each account request carries the token of the session the page’s person came from', () => {
+  afterEach(() => localStorage.clear());
+  it('gives the account the access token onAuth delivered, changing with the person', async () => {
+    document.body.innerHTML = HEADER;
+    history.replaceState(null, '', '/#/');
+    const auth = fakeAuth(null);
+    let token: () => string | null = () => 'unset';
+    const server = new FakeServer();
+    started = startApp(document, {
+      client: auth.client,
+      accountFor: (t) => {
+        token = t;
+        return server.as(() => started?.ctx.cloud.person()?.id ?? null);
+      },
+      signIn: { profileClient: false, storage: null },
+    });
+    await flush();
+    expect(token()).toBeNull();
+    auth.emit('SIGNED_IN', sessionOf(A));
+    expect(token()).toBe(`tok-${A.id}`);
+    auth.emit('SIGNED_IN', sessionOf(B));
+    expect(token()).toBe(`tok-${B.id}`);
+    auth.emit('SIGNED_OUT', null);
+    expect(token()).toBeNull();
+  });
+});
+
 describe('R3.1-7: busy buttons keep the keyboard focus', () => {
   it('keeps the focus on "Try again" while the save runs and when it fails again, and on "Download my data"', async () => {
     const { page: p, server } = signedPage('#/me');

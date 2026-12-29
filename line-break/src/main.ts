@@ -9,4 +9,4 @@ import { supabaseAccount, type DataClient } from './lib/account-api';
 import { getSupabase, hasSupabase } from './lib/supabase';
 import { startApp } from './ui/start';
 
-startApp(document, hasSupabase() ? { client: getSupabase(), account: supabaseAccount(getSupabase() as unknown as DataClient) } : {});
+startApp(document, hasSupabase() ? { client: getSupabase(), accountFor: (token) => supabaseAccount(getSupabase() as unknown as DataClient, undefined, token) } : {});

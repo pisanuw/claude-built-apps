@@ -6,7 +6,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { AccountError, supabaseAccount, type AccountApi, type AdminUser, type DataClient } from '../src/lib/account-api';
+import { AccountError, supabaseAccount, type AccountApi, type AdminUser, type DataClient, type Query } from '../src/lib/account-api';
 import { CLIENT_OPTIONS } from '../src/lib/supabase';
 import { levelById, solutionOf } from '../src/levels';
 import { DataApi, tokenFor } from './pglite-data';
@@ -25,7 +25,9 @@ const clientFor = (who: string | null) =>
     auth: { ...CLIENT_OPTIONS.auth, persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch: rest.fetch(), headers: who ? { Authorization: `Bearer ${tokenFor(who)}` } : {} },
   });
-const accountFor = (who: string | null, now?: () => Date): AccountApi => supabaseAccount(clientFor(who) as unknown as DataClient, now);
+const accountFor = (who: string | null, now?: () => Date, token?: () => string | null): AccountApi => supabaseAccount(clientFor(who) as unknown as DataClient, now, token);
+/** A fake request: a promise that takes a header and ignores it. */
+const q = <T,>(p: Promise<T>): Query => Object.assign(p, { setHeader: function (this: Query) { return this; } }) as unknown as Query;
 const row = (level = L1, answer = solutionOf(level).optimum.answer, moves: number | null = 7) => ({ level_id: level.id, level_key: level.key, answer: [...answer], moves });
 
 beforeAll(async () => {
@@ -82,6 +84,17 @@ describe('progress rows (AC-49, AC-50, R1a.T-2)', () => {
   });
 });
 
+describe('the session’s own token (R3.1-14)', () => {
+  it('sends the token onAuth delivered, not the stored one: a request for the new person reads the new person’s rows', async () => {
+    // The client still holds A's token (another tab's sign-in arrived before the stored session changed).
+    expect(await accountFor(A, undefined, () => tokenFor(B)).loadProgress(B)).toHaveLength(1);
+    expect(await accountFor(A).loadProgress(B)).toEqual([]);
+    // And a write for B goes to B, not refused as A's.
+    await accountFor(A, undefined, () => tokenFor(B)).saveRule(B, 'mine');
+    expect((await rest.d.su<{ source: string }>('select source from app_line_break.rules where user_id = $1', [B]))[0].source).toBe('mine');
+  });
+});
+
 describe('export, delete and the admin functions (AC-27, AC-53, AC-54)', () => {
   it('exports the person’s own data in the contract’s format', async () => {
     const data = await accountFor(A).exportData();
@@ -128,18 +141,18 @@ describe('failures are AccountErrors', () => {
       admin_stats: { ok: true, keys: [] },
     };
     const fake: DataClient = {
-      rpc: (fn) => Promise.resolve({ data: answers[fn], error: null }),
+      rpc: (fn) => q(Promise.resolve({ data: answers[fn], error: null })),
       from: () => ({
-        select: () => ({ eq: () => Promise.resolve({ data: { not: 'rows' }, error: null }) }),
-        upsert: () => Promise.reject(new Error('down')),
+        select: () => ({ eq: () => q(Promise.resolve({ data: { not: 'rows' }, error: null })) }),
+        upsert: () => q(Promise.reject(new Error('down'))),
       }),
     };
     const api = supabaseAccount(fake);
     for (const call of [api.touch(), api.exportData(), api.deleteData(), api.adminUsers(), api.adminStats(), api.loadProgress(A), api.saveRule(A, 'x')])
       await expect(call).rejects.toBeInstanceOf(AccountError);
-    const odd = supabaseAccount({ ...fake, rpc: () => Promise.resolve({ data: { ok: true, users: [{}], keys: [{}], other_keys: 0, other_rows: 0, total_rows: 0, class_rows: 0, today_rows: 0, classes: 0, members: 0 }, error: null }) });
+    const odd = supabaseAccount({ ...fake, rpc: () => q(Promise.resolve({ data: { ok: true, users: [{}], keys: [{}], other_keys: 0, other_rows: 0, total_rows: 0, class_rows: 0, today_rows: 0, classes: 0, members: 0 }, error: null })) });
     expect(await odd.adminUsers()).toEqual([{ user_id: '', email: null, display_name: null, first_seen: '', last_seen: '' }]);
     expect((await odd.adminStats()) as unknown).toMatchObject({ keys: [{ level_key: '', rows: 0, players: 0 }] });
-    await expect(supabaseAccount({ ...fake, rpc: () => Promise.resolve({ data: { ok: false, error: 'not_admin' }, error: null }) }).exportData()).rejects.toBeInstanceOf(AccountError);
+    await expect(supabaseAccount({ ...fake, rpc: () => q(Promise.resolve({ data: { ok: false, error: 'not_admin' }, error: null })) }).exportData()).rejects.toBeInstanceOf(AccountError);
   });
 });
