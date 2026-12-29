@@ -566,3 +566,16 @@ test('R6.2-3: a save answered while "Delete my progress" ran is shown when the d
   await hash(page, '#/cases');
   await expect(count(page)).toHaveText('Solved 1 of 24');
 });
+
+test('AC-57, "Yes" pressed with Enter and the send failing at once: the focus that was on "Yes" is on "Try again" when the message comes (observation 1)', async ({ page }) => {
+  const a = await w.add(person('Oli'));
+  w.override = heldRecord(() => DOWN).override;
+  await page.goto('/#/cases');
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ solves: { '01': { lines: 1, tries: 2 }, '07': { lines: 2, tries: 1 } } })), KEY);
+  await signInByCode(page, w, a);
+  await note(page).getByRole('button', { name: 'Yes', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(note(page)).toContainText('2 cases from this browser are not in your account yet.');
+  await expect.poll(async () => (await active(page)).text).toBe('Try again');
+  expect(await active(page)).toMatchObject({ tag: 'BUTTON', testid: 'unsaved-retry', ariaDisabled: null });
+});
