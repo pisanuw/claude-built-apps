@@ -6,7 +6,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { PgRest, SCHEMA } from '../test/pglite-rest';
-import { ANN, BOB, serve, session, SESSION_KEY, signInByCode } from './stubs';
+import { ANN, BOB, personOf, serve, session, SESSION_KEY, signInByCode } from './stubs';
 
 let rest: PgRest;
 test.beforeAll(async () => {
@@ -158,16 +158,20 @@ test("AC-55, K3 and R5.1-5: a load with Bob's session and Ann's patterns on the 
   await expect.poll(() => rows(BOB.id)).toEqual(['AABB']);
 });
 
-test("R5.1-4, L1: Ann is asked; Bob's session lands in this tab's storage unheard; \"Add them\" is refused by the database, and Bob gets nothing", async ({ page }) => {
+test("R5.1-4, L1 (amended by D-81): Ann is asked; Bob's session lands in this tab's storage unheard; \"Add them\" goes with Ann's own token, so Ann gets them and Bob nothing", async ({ page }) => {
   await serve(page, rest);
   await rest.addUser(BOB.id, BOB.email);
   await guestRuns(page, 'AAB', 'ABB');
   await signInByCode(page, ANN.email);
   await expect(question(page)).toHaveText(ask(2));
+  const sent: string[] = [];
+  page.on('request', (req) => {
+    if (new URL(req.url()).pathname === '/rest/v1/patterns' && req.method() === 'POST') sent.push(personOf(req.headers()['authorization'])?.email ?? 'nobody');
+  });
   await page.evaluate(([k, s]) => localStorage.setItem(k, s), [SESSION_KEY, JSON.stringify(session(BOB))] as const);
   await page.getByRole('button', { name: 'Add them', exact: true }).click();
-  await expect(page.locator('.account-note')).toHaveText('The patterns from this browser were not saved. Try again');
+  await expect.poll(() => rows(ANN.id)).toEqual(['AAB', 'ABB']);
   expect(await rows(BOB.id)).toEqual([]);
-  expect(await rows(ANN.id)).toEqual([]);
-  expect(JSON.parse((await deviceList(page)) ?? '[]')).toEqual(['AAB', 'ABB']);
+  expect(sent).toEqual([ANN.email]);
+  await expect(page.locator('.account-note')).toHaveText('');
 });

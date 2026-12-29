@@ -8,7 +8,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { PgRest, SCHEMA } from '../test/pglite-rest';
 import { axeIssues, landmarks, sideways, smallTargets } from './a11y';
-import { ANN, serve, signedIn, signInByCode } from './stubs';
+import { ANN, BOB, personOf, serve, session, SESSION_KEY, signedIn, signInByCode } from './stubs';
 
 let rest: PgRest;
 test.beforeAll(async () => {
@@ -196,5 +196,105 @@ test('R6.1-6: both copies of "Delete my account" keep their disclosure triangle 
     await expect(s).toBeVisible();
     expect(await s.evaluate((e) => getComputedStyle(e).display), sel).toBe('list-item');
     expect((await s.boundingBox())!.height, sel).toBeGreaterThanOrEqual(44);
+  }
+});
+
+/**
+ * RTR-1 and RTR-2 (D-81): two tabs of one browser; a sign-in in the second reaches the first as a change of the stored
+ * session and as the library's broadcast, in either order. Each request of the first tab must carry the token of the
+ * person it was told about, and show that person's patterns, count and dates: the emailed link's "Switch to another
+ * account?" (Ann to Bob), a sign-in from signed out (nobody to Ann), and the same switch with My data open.
+ *
+ * The order is a race between the two, and it shows only in a real window: headless Chromium (as in CI) gave the
+ * right order every time in the recheck, so here this step guards the plain path and every request's person. Run it
+ * headed under Xvfb, with TLG_TABS_N raised, to test the race itself (`xvfb-run -a npx playwright test --headed -g
+ * RTR-1`); the recheck saw 1 in 5 wrong before the fix (review-m4-m6-toprecheck.md).
+ */
+test('RTR-1 and RTR-2: with two tabs, the tab that did not act asks with the token of the person it was told about, and shows that person\'s data (repeated)', async ({ browser }) => {
+  const N = Number(process.env.TLG_TABS_N ?? 15);
+  test.setTimeout(60_000 + N * 12_000);
+  const rows = async () => {
+    await rest.db.exec(`delete from ${SCHEMA}.patterns; delete from ${SCHEMA}.visits;`);
+    await rest.addUser(ANN.id, ANN.email);
+    await rest.addUser(BOB.id, BOB.email);
+    await rest.db.query(`insert into ${SCHEMA}.patterns (user_id, pattern) values ($1, 'AAB'), ($1, 'ABB')`, [ANN.id]);
+    await rest.db.query(`insert into ${SCHEMA}.patterns (user_id, pattern) values ($1, 'B')`, [BOB.id]);
+  };
+  const entries = (page: Page) => page.locator('.tried-list li').evaluateAll((lis) => lis.map((li) => (li as HTMLElement).dataset.form).sort().join(','));
+  /** The person each Data API request of `page` went as, from now on. */
+  const watch = (page: Page) => {
+    const seen: string[] = [];
+    page.on('request', (req) => {
+      const u = new URL(req.url());
+      if (!u.pathname.startsWith('/rest/v1/') || req.method() === 'OPTIONS') return;
+      // The template's own `ensure_profile` takes the stored session (D-81, not this app's to change).
+      if (u.pathname.endsWith('/ensure_profile')) return;
+      seen.push(personOf(req.headers()['authorization'])?.email ?? 'nobody');
+    });
+    return seen;
+  };
+  const showing = (page: Page, who: string) => page.waitForFunction((w) => new RegExp(w).test(document.querySelector('.signin-slot')?.textContent ?? ''), who);
+  const loaded = (page: Page, sel = 'main') => page.waitForFunction((s) => !/Loading/.test(document.querySelector(s)?.textContent ?? ''), sel);
+  const asAnn = async (page: Page, hash = '') => {
+    await serve(page, rest);
+    await page.goto('/');
+    await page.evaluate(([k, v]) => localStorage.setItem(k, v), [SESSION_KEY, JSON.stringify(session(ANN))] as const);
+    await page.reload();
+    if (hash) await page.evaluate((h) => (location.hash = h), hash);
+  };
+  for (let i = 0; i < N; i++) {
+    // Ann to Bob, on the game.
+    await rows();
+    let ctx = await browser.newContext();
+    let one = await ctx.newPage();
+    await asAnn(one);
+    await expect.poll(() => entries(one)).toBe('AAB,ABB');
+    let two = await ctx.newPage();
+    await serve(two, rest);
+    let seen = watch(one);
+    await two.goto(`/?token_hash=hash-${BOB.id}&type=email`);
+    await two.locator('.hw-signin-switch').click();
+    await showing(one, 'bob');
+    await loaded(one);
+    await expect.poll(() => entries(one), `round ${i + 1}, Ann to Bob`).toBe('B');
+    expect(seen, `round ${i + 1}, Ann to Bob`).not.toContain(ANN.email);
+    expect(seen).not.toContain('nobody');
+    await ctx.close();
+
+    // Nobody to Ann, on the game.
+    await rows();
+    ctx = await browser.newContext();
+    one = await ctx.newPage();
+    await serve(one, rest);
+    await one.goto('/');
+    await bar(one).getByRole('button', { name: 'Sign in with Google', exact: true }).waitFor();
+    two = await ctx.newPage();
+    await serve(two, rest);
+    seen = watch(one);
+    await two.goto(`/?token_hash=hash-${ANN.id}&type=email`);
+    await two.getByRole('button', { name: 'Finish signing in' }).click();
+    await showing(one, 'ann');
+    await loaded(one);
+    await expect.poll(() => entries(one), `round ${i + 1}, nobody to Ann`).toBe('AAB,ABB');
+    await expect(one.locator('.account-note')).toHaveText('');
+    expect(seen, `round ${i + 1}, nobody to Ann`).not.toContain('nobody');
+    await ctx.close();
+
+    // Ann to Bob, with My data open: Bob's count, read as Bob.
+    await rows();
+    ctx = await browser.newContext();
+    one = await ctx.newPage();
+    await asAnn(one, '#/data');
+    await expect(one.locator('.data-summary')).toContainText('You have 2 patterns saved.');
+    two = await ctx.newPage();
+    await serve(two, rest);
+    seen = watch(one);
+    await two.goto(`/?token_hash=hash-${BOB.id}&type=email`);
+    await two.locator('.hw-signin-switch').click();
+    await showing(one, 'bob');
+    await loaded(one, '.data-body');
+    await expect(one.locator('.data-summary'), `round ${i + 1}, My data`).toContainText('You have 1 pattern saved.');
+    expect(seen, `round ${i + 1}, My data`).not.toContain(ANN.email);
+    await ctx.close();
   }
 });
