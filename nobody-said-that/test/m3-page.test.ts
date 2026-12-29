@@ -219,6 +219,8 @@ describe('AC-22 progress kept in this browser', () => {
     open();
     expect(label()).toBe('Case 1');
     expect(q('[data-testid="case-note"]').textContent).toBe('You have solved all 24.');
+    // Good news, in the success colour (D-105).
+    expect(q('[data-testid="case-note"]').classList.contains('failed')).toBe(false);
     // The nearest case: one left unsolved opens it, with no note.
     delete all['24'];
     localStorage.setItem(PROGRESS_KEY, JSON.stringify({ solves: all }));

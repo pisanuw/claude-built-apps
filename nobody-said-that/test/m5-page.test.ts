@@ -103,6 +103,8 @@ describe('AC-33 the home page signed in', () => {
     await flush();
     expect(q('.case-label').textContent).toBe('Case 1');
     expect(q('[data-testid="case-note"]').textContent).toBe('Could not load your progress. Try again');
+    // A failure, not drawn in the success colour (Manager's observation 2 at f47d897, D-105).
+    expect(q('[data-testid="case-note"]').classList.contains('failed')).toBe(true);
     link.failReads = false;
     button('Try again').click();
     await flush();

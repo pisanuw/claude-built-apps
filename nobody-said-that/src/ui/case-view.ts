@@ -49,7 +49,10 @@ export interface CaseOptions {
   onSolved?: (solve: Solve) => Promise<boolean> | void;
   /** A line above the case, such as "You have solved all 24." on the home page (AC-22). */
   note?: string;
-  /** A button after the note: "Try again" after "Could not load your progress." (AC-33). */
+  /**
+   * A button after the note: "Try again" after "Could not load your progress." (AC-33). A note with one says that
+   * something failed, and is drawn in the colour of the page's other failures, not in the success colour (D-105).
+   */
   noteAction?: { label: string; run: () => void };
   /** A sentence after "Not saved to your account.", read at each failure: to reload, when that is the way (R5.2-3). */
   notSavedHint?: () => string | null;
@@ -325,7 +328,7 @@ export function renderCase(main: HTMLElement, c: Puzzle, options: CaseOptions = 
   // by 800 for the short cases whatever the fonts (AC-46).
   let note: HTMLElement | null = null;
   if (options.note) {
-    note = el('p', { class: 'case-note', 'data-testid': 'case-note' }, options.note);
+    note = el('p', { class: options.noteAction ? 'case-note failed' : 'case-note', 'data-testid': 'case-note' }, options.note);
     if (options.noteAction) {
       const action = options.noteAction;
       const b = el('button', { type: 'button', class: 'secondary small' }, action.label);

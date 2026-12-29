@@ -277,6 +277,10 @@ test('AC-33: the home page signed in: "Loading your cases..." in the case\'s hei
   release();
   await expect(main(page).getByTestId('case-note')).toHaveText('Could not load your progress. Try again');
   await expect(main(page).locator('.case-label')).toHaveText('Case 1');
+  // Drawn in the colour of the AI's false sentence, the page's colour for what went wrong, not in the success colour
+  // (D-105).
+  const colours = await page.evaluate(() => ['[data-testid="case-note"]', '.sentence'].map((s) => getComputedStyle(document.querySelector(`main#app ${s}`)!).color));
+  expect(colours[0]).toBe(colours[1]);
   fail = false;
   await main(page).getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(main(page).locator('.case-label')).toHaveText('Case 3');
