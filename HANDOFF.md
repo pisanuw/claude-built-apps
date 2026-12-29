@@ -55,11 +55,14 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 
 ## 4. Next step
 
-**Added 12:58Z, after the handoff commit:**
-- **The top tier is refused until 2027-01-04T03:00Z.** Two Losing Games (#153), Share-a-Deck (#125) and Nobody Said That finish their last checks on the strong tier. Releasing them on that needs the owner's yes: inbox 2026-12-29-top-tier-out-release-on-strong (T3, option 1 recommended), asked in the session at 13:58 Barcelona; put it on the next card.
-- **Sorting Network Golf m3:** fix check 3 was CHANGES; PManager ruled option 1 (drop the box rule), and the conductor was told.
-- **Line Break m1b:** its fix check is APPROVE; Manager's AC-4 re-check follows.
-- #163 and #160 were not merged at 12:56Z.
+**Added 16:44Z, after the handoff commit** (the limit held this session from about 13:00Z to 16:40Z; this replaces older lines where they differ):
+- **#163 and #160 are still open:** the owner has both links (card 2026-12-29T1148Z).
+- **The top tier is refused until 2027-01-04T03:00Z.** Asked in the session at 13:58 Barcelona, no answer yet, on no card yet: may Two Losing Games, Share-a-Deck and Nobody Said That release on a strong-tier check of their last fix? (inbox 2026-12-29-top-tier-out-release-on-strong, T3, option 1 recommended). Put it on the evening card with the Finder question.
+- **Ready but for that answer:** Two Losing Games m4 to m6 (#153 at 7b025d14: APPROVE on the strong tier, probes 0 wrong, ACCEPT); Nobody Said That m1 to m6 and polish (#164 at c98ff025, base to be pointed at main; inbox 2026-12-29-nobody-said-that-release and -launch).
+- **Share-a-Deck:** fix 4 APPROVE at e698fae3; fix 5 at 008d291 needs its check. Continued 16:43Z.
+- **Line Break:** m1a and m1b are approved and accepted (#139 at 6f128da, base main; CI to read; release item updated). **m3 round 3 is escalated to PManager (T1): inbox 2026-12-29-line-break-m3-r3-escalation, not ruled yet.** Continued 16:43Z.
+- **Sorting Network Golf m3:** ruled option 1 at 12:57Z; the conductor was continued 16:43Z.
+- **Next check-in:** trig_011neesBMoT6nmvdSD1j4d7X, 21:42Z (move it at the takeover).
 
 **First:** the takeover prompt's steps. Then read the board (#40), check every conductor and continue any that stopped (routines/relay-check.md step 2c).
 
@@ -257,7 +260,7 @@ Ids are in Scheduling. Times are Barcelona time.
   - trig_01Re2GVCt2HPaWWRoWSGhVhz: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
   - trig_01Jf1GrSq8h4zvjQmr8QwmJC: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
   - trig_01HRLpzhaijagtjah7p4MS1q: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
-  - one-shot trig_01F6BNrwPEX1tcSpXvyLizuS: "Continue conductors after the 16:40Z reset", 2026-12-29T16:42Z;
+  - one-shot trig_011neesBMoT6nmvdSD1j4d7X: "Continue conductors after the 21:40Z reset", 2026-12-29T21:42Z (trig_01F6BNrwPEX1tcSpXvyLizuS fired 16:42Z, done);
   - one-shot trig_01UeyemRVRhUnYVegLXVzS67: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
   - one-shot trig_016AW5N4btAVfVByrtRUj71n: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
 - **Fired, nothing to move:** the top-tier rechecks one-shot trig_01AXM6ryQdLCZC3DUuEUa4Bk (2026-12-28T03:07Z; rechecks done); the check-ins trig_01JtTRbXKNcGE59w2P8wBrVn, trig_01WHvVP381xg5QDfVEf9cch5, trig_01Fuh9W64EzYBaoQ9uN8uzhM, trig_01GD1qet36LVKCupeafSfGwu, trig_01WTDL4yBVwCKxfCvrFfqHvt, trig_01KLTjLraa7KSN4Jur2wrnQ6, trig_017rQTc52tjqYUZSUfVeonYf and trig_01FFUUgUf2GYceTYE5obVSNm (10:42Z on 28 Dec), trig_019gTErzGwTYxskFNHUc2ofX, trig_01Xm59NUvoQWh9ZBLZLXV13p, trig_01RCUP7g4fbvMLK5jKyWyGF7 and trig_01EPxUw3ZmYxdwWdKrWHfs87 (11:42Z on 29 Dec).
