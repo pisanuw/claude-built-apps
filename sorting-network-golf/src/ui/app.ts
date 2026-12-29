@@ -156,12 +156,26 @@ export interface App {
 const isAtEnd = (b: HTMLElement) => b.scrollLeft + b.clientWidth >= b.scrollWidth - 1;
 
 /**
- * R3.1-1, R3.2-1: a press of a pointer on the same row's "Remove" this soon
- * (in event time) after a press that removed a comparator is the second half
- * of a double-click or a double tap, and takes nothing: the row under the
- * pointer now holds the next comparator. A press on another row is taken.
+ * R3.1-1, R3.2-1, R3.F1-1, R3.F2-1: a press of a pointer on a "Remove" this
+ * soon (in event time) after a press that removed a comparator, on the same
+ * row or at the same point on the screen, is the second half of a double-click
+ * or a double tap, and takes nothing. A press on another row at another point
+ * is taken.
  */
 export const DOUBLE_PRESS_MS = 500;
+
+/**
+ * R3.F1-1: two pointer presses are at the same point when they are this close
+ * on the screen, in CSS px each way, and the page has not scrolled between them
+ * except by the removal itself. For a mouse the browser must also count the
+ * press as the second click of a double-click (`detail` 2 or more, R3.F2-1).
+ * The trade-off for touch and pen (R3.F2-2, D-40): two "Remove" buttons are
+ * only about 10.6 px apart, so two quick taps on adjacent rows near their
+ * shared edge count as one point, and only the first is taken. A tighter rule
+ * (the first button's box) gave double removals back, because a tap's click
+ * point is moved into the nearest button by touch adjustment (R3.F3-1).
+ */
+export const SAME_POINT_PX = 20;
 
 /** A new epoch for the stored value (D-39): unique enough to tell one Reset from the next. */
 const newEpoch = () => `${Date.now().toString(36)}-${Math.floor(Math.random() * 2 ** 32).toString(36)}`;
@@ -197,8 +211,13 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
    * the next action, as the live region does once (acceptance/m3.md, suggestion 15; D-53).
    */
   let heardReset = false;
-  /** The row and the event time of the last "Remove" pressed by a pointer (R3.1-1, R3.2-1). */
-  let lastPointerRemove = { index: -1, time: -Infinity };
+  /** The row, the screen point, the page's scroll and the event time of the last "Remove" a pointer pressed that was taken (R3.1-1, R3.2-1, R3.F1-1). */
+  let lastPointerRemove = { index: -1, x: NaN, y: NaN, scrollY: NaN, time: -Infinity };
+  /**
+   * The pointer type of the last `pointerdown` on a "Remove" (R3.F3-2): a `click` carries none in Firefox
+   * before 129 and Safari before 18.2, where `pointerdown` does.
+   */
+  let removeDownType = '';
 
   const go = (hash: string) => {
     if (win.location.hash === hash) render();
@@ -212,7 +231,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     game.reset();
     unreadable = false;
     hover = null;
-    lastPointerRemove = { index: -1, time: -Infinity };
+    lastPointerRemove = { index: -1, x: NaN, y: NaN, scrollY: NaN, time: -Infinity };
     if (view) {
       // R3.2-4: a Reset heard from another tab while this tab's question has the focus: the focus goes
       // to the hole's title, as after "Reset" itself, never to the page.
@@ -385,16 +404,32 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
     // A keyboard press has detail 0; a mouse click or a tap, 1 or more.
     const fromPointer = e.detail > 0;
     if (fromPointer) {
-      // Only a second press on the same row is held back: rows are reused by position, so a double
-      // press lands on the row that now holds the next comparator. A press on another row is a choice.
-      if (index === lastPointerRemove.index && e.timeStamp - lastPointerRemove.time < DOUBLE_PRESS_MS) {
+      // A double press lands at one point: on the same row, which rows reused by position fill with the
+      // next comparator, or on whichever row the removal moved under the pointer (the page clamped at its
+      // bottom, moved to the heading, or got shorter above the list), the page not scrolled since (R3.F1-1).
+      // A press on another row at another point, or after a scroll, is a choice, and is taken (R3.2-1).
+      // A mouse says which press is a double-click's second: the operating system counts it in `detail`.
+      // So a quick single click on a row the page moved under the pointer is taken (R3.F2-1). Touch and pen
+      // keep the point alone: a tap's detail is not counted alike everywhere. The type is the click's own,
+      // or else that of the pointerdown before it (R3.F3-2); with neither, the point alone.
+      const pointerType = (e as Partial<PointerEvent>).pointerType || removeDownType;
+      const last = lastPointerRemove;
+      const samePoint =
+        Math.abs(e.clientX - last.x) <= SAME_POINT_PX &&
+        Math.abs(e.clientY - last.y) <= SAME_POINT_PX &&
+        win.scrollY === last.scrollY &&
+        (pointerType !== 'mouse' || e.detail >= 2);
+      if (e.timeStamp - last.time < DOUBLE_PRESS_MS && (index === last.index || samePoint)) {
         // The press focused this "Remove"; the focus goes to the list's heading, as after any "Remove" (AC-23).
         view?.listHeading.focus({ preventScroll: true });
         return;
       }
-      lastPointerRemove = { index, time: e.timeStamp };
+      removeAt(index, true);
+      // Where the page settled after the removal (reading it lays the page out, so a clamp is counted).
+      lastPointerRemove = { index, x: e.clientX, y: e.clientY, scrollY: win.scrollY, time: e.timeStamp };
+      return;
     }
-    removeAt(index, fromPointer);
+    removeAt(index, false);
   };
   const replay = () => {
     drawCurrentBoard();
@@ -775,6 +810,7 @@ export function mountApp({ root, win = window, random = Math.random, storage = (
       const text = h('span', { class: 'row-text' });
       const note = h('span', { class: 'idle-note' });
       const remove = h('button', { type: 'button', class: 'remove' }, 'Remove');
+      remove.addEventListener('pointerdown', (e) => (removeDownType = e.pointerType));
       remove.addEventListener('click', (e) => pressRemove(index, e));
       const li = h('li', { class: 'comparator-row' }, text, note, remove);
       v.rows.push({ li, text, note, remove });
