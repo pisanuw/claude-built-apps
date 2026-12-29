@@ -4,6 +4,7 @@
  * vitest, `vite preview` and the Playwright walkthrough; SupabaseRepository
  * over one table of the app's schema for the live site.
  */
+import { tokenOrRefuse, withToken } from './tokens';
 import { SOURCES, type Source } from '../core/deck';
 import { checkDeck, drawable, listTerms, type CardIn, type Flag, type FlagCategory, type Term } from '../core/kidsafe';
 import { DECK_LIMIT_SENTENCE, LIMITS } from '../core/limits';
@@ -103,10 +104,15 @@ export interface RpcClient {
 
 /** The live site's store: the schema's functions, called with the signed-in person's session. */
 export class SupabasePersonStore implements PersonStore {
-  constructor(private readonly client: RpcClient) {}
+  /** `token`: the person's token for each request (RTT-1, D-169); without it the client's own session goes. */
+  constructor(
+    private readonly client: RpcClient,
+    private readonly token?: () => Promise<string | null>,
+  ) {}
 
   async touchPerson(): Promise<void> {
-    const { error } = await this.client.rpc('touch_person');
+    const t = await tokenOrRefuse(this.token);
+    const { error } = await withToken(this.client.rpc('touch_person'), t);
     if (error) throw new Error(error.message);
   }
 }
@@ -294,10 +300,19 @@ export type DeckClient = Pick<AppClient, 'from' | 'rpc'>;
 
 /** The live site's decks: the table through row level security and `decks_guard`, and the schema's functions. */
 export class SupabaseDeckRepository implements DeckRepository {
-  constructor(private readonly client: DeckClient) {}
+  /**
+   * `token`: the token of the person this repository is for, chosen at each request (RTT-1, D-169): a request for a
+   * person who is not the page's, or with no session of theirs, is not sent and fails. Without it (tests) the client's
+   * own session goes.
+   */
+  constructor(
+    private readonly client: DeckClient,
+    private readonly token?: () => Promise<string | null>,
+  ) {}
 
   private async call(fn: string, args?: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const { data, error } = await this.client.rpc(fn, args);
+    const t = await tokenOrRefuse(this.token);
+    const { data, error } = await withToken(this.client.rpc(fn, args), t);
     if (error) throw refusalOf(error);
     if (!data || typeof data !== 'object') throw new Error(`${fn}: no answer`);
     const o = data as Record<string, unknown>;
@@ -306,7 +321,8 @@ export class SupabaseDeckRepository implements DeckRepository {
   }
 
   async adultConfirmed(): Promise<boolean> {
-    const { data, error } = await this.client.from('people').select('adult_confirmed_at').limit(1);
+    const t = await tokenOrRefuse(this.token);
+    const { data, error } = await withToken(this.client.from('people').select('adult_confirmed_at').limit(1), t);
     if (error) throw refusalOf(error);
     return Array.isArray(data) && data.length > 0 && typeof (data[0] as { adult_confirmed_at?: unknown }).adult_confirmed_at === 'string';
   }
@@ -316,20 +332,23 @@ export class SupabaseDeckRepository implements DeckRepository {
   }
 
   async list(): Promise<SavedDeck[]> {
-    const { data, error } = await this.client.from('decks').select(DECK_COLUMNS).order('updated_at', { ascending: false }).order('id', { ascending: true });
+    const t = await tokenOrRefuse(this.token);
+    const { data, error } = await withToken(this.client.from('decks').select(DECK_COLUMNS).order('updated_at', { ascending: false }).order('id', { ascending: true }), t);
     if (error) throw refusalOf(error);
     return ((data ?? []) as Record<string, unknown>[]).map(deckFromRow);
   }
 
   async get(id: string): Promise<SavedDeck | undefined> {
-    const { data, error } = await this.client.from('decks').select(DECK_COLUMNS).eq('id', id).limit(1);
+    const t = await tokenOrRefuse(this.token);
+    const { data, error } = await withToken(this.client.from('decks').select(DECK_COLUMNS).eq('id', id).limit(1), t);
     if (error) throw refusalOf(error);
     const row = (data ?? [])[0] as Record<string, unknown> | undefined;
     return row ? deckFromRow(row) : undefined;
   }
 
   async create(d: DeckInput): Promise<SavedDeck> {
-    const { data, error } = await this.client.from('decks').insert(rowOf(d)).select(DECK_COLUMNS);
+    const t = await tokenOrRefuse(this.token);
+    const { data, error } = await withToken(this.client.from('decks').insert(rowOf(d)).select(DECK_COLUMNS), t);
     if (error) throw refusalOf(error);
     const row = (data ?? [])[0] as Record<string, unknown> | undefined;
     if (!row) throw new Error('decks: no row came back');
@@ -337,7 +356,8 @@ export class SupabaseDeckRepository implements DeckRepository {
   }
 
   async update(id: string, d: DeckInput): Promise<SavedDeck> {
-    const { data, error } = await this.client.from('decks').update(rowOf(d)).eq('id', id).select(DECK_COLUMNS);
+    const t = await tokenOrRefuse(this.token);
+    const { data, error } = await withToken(this.client.from('decks').update(rowOf(d)).eq('id', id).select(DECK_COLUMNS), t);
     if (error) throw refusalOf(error);
     const row = (data ?? [])[0] as Record<string, unknown> | undefined;
     if (!row) throw new DeckRefusal('no_such_deck');
@@ -345,8 +365,11 @@ export class SupabaseDeckRepository implements DeckRepository {
   }
 
   async remove(id: string): Promise<void> {
-    const { error } = await this.client.from('decks').delete().eq('id', id);
+    const t = await tokenOrRefuse(this.token);
+    // RTT-3: row level security deletes nothing of another person's and answers no error, so the rows that went are read.
+    const { data, error } = await withToken(this.client.from('decks').delete().eq('id', id).select('id'), t);
     if (error) throw refusalOf(error);
+    if (!Array.isArray(data) || data.length === 0) throw new DeckRefusal('no_such_deck');
   }
 
   async share(id: string): Promise<string> {
@@ -360,7 +383,8 @@ export class SupabaseDeckRepository implements DeckRepository {
   }
 
   async shared(code: string): Promise<SharedView> {
-    const { data, error } = await this.client.rpc('shared_deck', { code });
+    const t = await tokenOrRefuse(this.token);
+    const { data, error } = await withToken(this.client.rpc('shared_deck', { code }), t);
     if (error) throw refusalOf(error);
     return sharedFrom(data);
   }
@@ -605,7 +629,8 @@ export class InMemoryDeckRepository implements DeckRepository {
 
   async remove(id: string): Promise<void> {
     this.note('remove');
-    if (this.own(id)) this.world.dropDeck(id);
+    if (!this.own(id)) throw new DeckRefusal('no_such_deck');
+    this.world.dropDeck(id);
   }
 
   async share(id: string): Promise<string> {

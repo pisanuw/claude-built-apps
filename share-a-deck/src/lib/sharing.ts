@@ -8,6 +8,7 @@
 import { CATEGORIES, checkDeck, drawable, plainText, wordsOf, type CardIn, type Category } from '../core/kidsafe';
 import { LIMITS } from '../core/limits';
 import { FIXTURE_DECKS, FIXTURE_HIDDEN, FIXTURE_OWNER, FIXTURE_REPORTERS, FIXTURE_SHARED } from '../core/fixtures';
+import { tokenOrRefuse, withToken } from './tokens';
 import { cardsOf, sharedFrom, type HiddenReason, type MemoryDeck, type MemoryWorld, type RpcClient, type SharedView, sharedOf } from './repository';
 
 // ---- Anyone with a link ------------------------------------------------------------------------------------------
@@ -231,10 +232,15 @@ export function adminDeckOf(o: Record<string, unknown>): AdminDeckView {
 
 /** The live site's admin calls, with the signed-in person's session; the database decides who is an admin. */
 export class SupabaseAdmin implements AdminApi {
-  constructor(private readonly client: RpcClient) {}
+  /** `token`: the person's token for each call (RTT-1, D-169); without it the client's own session goes. */
+  constructor(
+    private readonly client: RpcClient,
+    private readonly token?: () => Promise<string | null>,
+  ) {}
 
   private async call(fn: string, args?: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const { data, error } = await this.client.rpc(fn, args);
+    const t = await tokenOrRefuse(this.token);
+    const { data, error } = await withToken(this.client.rpc(fn, args), t);
     if (error) throw new Error(error.message);
     const o = (data && typeof data === 'object' ? data : null) as Record<string, unknown> | null;
     if (!o) throw new Error(`${fn}: no answer`);

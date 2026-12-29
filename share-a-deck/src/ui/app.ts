@@ -103,6 +103,8 @@ export interface AppDeps {
   publicDecks?: PublicDecks | null;
   /** The signed-in person's admin calls (milestone 5b); the database decides who is an admin. */
   adminFor?: (p: Person) => AdminApi | null;
+  /** The token of this person's requests (RTT-1, D-169), for the gateway's calls; the client's session by default. */
+  tokenFor?: (p: Person) => Promise<string | null>;
   /** Where the device's reporter id is kept (AC-66): localStorage by default. */
   reporterStorage?: () => ReporterStorage | null;
   /** How the mode chunks are fetched (tests of a failed chunk); the dynamic imports by default. */
@@ -211,7 +213,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
     }
     return keys;
   };
-  const maker: MakerCalls = deps.maker ?? llmCalls({ storage: keyStore() });
+  // D-169: the gateway's check and make carry the shown person's token, and none for nobody.
+  const tokenFor = deps.tokenFor;
+  const maker: MakerCalls = deps.maker ?? llmCalls({ storage: keyStore(), getToken: tokenFor ? async () => (person ? tokenFor(person) : null) : undefined });
   const track = deps.track ?? pageTrack(win);
   const saver = makeSaver({ person: () => person?.id ?? null, repo: () => decks, track });
   const focusSignIn = () => root.querySelector<HTMLElement>('#signin button')?.focus();

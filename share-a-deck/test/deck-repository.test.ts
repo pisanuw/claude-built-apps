@@ -131,7 +131,8 @@ describe.each([live, memory])('the deck repository: $name', (side) => {
     expect(await other.list()).toEqual([]);
     expect(await other.get(a.id)).toBeUndefined();
     expect((await refusal(other.update(a.id, deck('Mine now')))).code).toBe('no_such_deck');
-    await other.remove(a.id);
+    // RTT-3: a delete of another person's deck deletes nothing, and says so (it used to answer as if it had worked).
+    expect((await refusal(other.remove(a.id))).code).toBe('no_such_deck');
     expect(await repo.get(a.id)).toBeDefined();
   });
 

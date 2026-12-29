@@ -4,7 +4,7 @@
  * action, so what is drawn is what the database holds.
  */
 import { cardCount, copyTitle, HIDDEN_WORDS, MESSAGES, REFUSAL_WORDS, shownTitle, SOURCE_WORDS } from '../core/messages';
-import type { DeckRepository, SavedDeck } from '../lib/repository';
+import { DeckRefusal, type DeckRepository, type SavedDeck } from '../lib/repository';
 import { ask } from './dialog';
 import { button, el, type Screen } from './dom';
 import { refusalNode, sharePanel, type ClipboardLike, type Outcome, type Saver } from './saving';
@@ -125,8 +125,9 @@ export function libraryScreen(deps: LibraryDeps): Screen {
         if (!yes || !repo) return;
         try {
           await repo.remove(d.id);
-        } catch {
-          if (live) said.replaceChildren(el('p', {}, REFUSAL_WORDS.failed));
+        } catch (e) {
+          // RTT-3: a deck the database did not delete (not this person's) is said in words, as Share and Stop sharing say it.
+          if (live) said.replaceChildren(e instanceof DeckRefusal ? refusalNode(e) : el('p', {}, REFUSAL_WORDS.failed));
           return;
         }
         if (!live) return;

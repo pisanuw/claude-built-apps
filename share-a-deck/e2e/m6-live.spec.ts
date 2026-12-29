@@ -339,3 +339,47 @@ test.describe('AC-76 and AC-77 on the signed-in screens and their dialogs', () =
     });
   }
 });
+
+/**
+ * RTT-1 (D-169), the probe's natural order on the stand-in build: two tabs of one browser, Ann signed in, signed out in
+ * tab 2, and Bob signed in there with the emailed code; tab 1, left on My decks, is told of Bob by the library. Every
+ * Data API request tab 1 makes after that carries Bob's token, and none of Ann's decks is on it. In headless Chromium the
+ * two notices of another tab's sign-in come in the harmless order, so this step passes on c73de73 too (the Reviewer's
+ * probe, build/probes/two-tab/, measures the race in a real window); it guards the result, and test/two-tab.test.ts
+ * holds the token choice in both orders.
+ */
+test('RTT-1: after a sign-in in another tab, this tab reads only the new person’s decks, with their token', async ({ page, context }) => {
+  const ann = await w.add(person('Ann'), true);
+  const bob = await w.add(person('Bob'), true);
+  await w.deck(ann, 'Ann deck 1', words(6, 'Ann'));
+  await w.deck(bob, 'Bob deck 1', words(6, 'Bob'));
+  await page.goto('/#/mine');
+  await signInByStorage(page, ann);
+  await expect(page.locator('.saved-deck h2')).toHaveText(['Ann deck 1']);
+  const tokens: string[] = [];
+  page.on('request', (r) => {
+    if (!r.url().includes('/rest/v1/')) return;
+    const m = /^Bearer [^.]+\.([^.]+)\./i.exec(r.headers()['authorization'] ?? '');
+    const sub = m ? (JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')) as { sub?: string }).sub : 'anon';
+    tokens.push(sub === bob.id ? 'bob' : sub === ann.id ? 'ann' : 'other');
+  });
+  const tab2 = await context.newPage();
+  await tab2.goto('/#/');
+  await expect(tab2.locator('.hw-signin-user')).toHaveText(`Signed in as ${ann.email}`);
+  await tab2.locator('.hw-signin-signout').click();
+  await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
+  tokens.length = 0;
+  w.next = bob;
+  await tab2.getByRole('button', { name: 'Email code' }).click();
+  await tab2.getByRole('textbox', { name: 'Email for a sign-in code' }).fill(bob.email);
+  await tab2.getByRole('button', { name: 'Email me a sign-in code' }).click();
+  await expect(tab2.getByText(`We sent a 6-digit code to ${bob.email}`, { exact: false })).toBeVisible();
+  await tab2.getByRole('textbox', { name: 'Sign-in code' }).fill('123456');
+  await tab2.locator('#signin').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(tab2.locator('.hw-signin-user')).toHaveText(`Signed in as ${bob.email}`);
+  await expect(page.locator('.hw-signin-user')).toHaveText(`Signed in as ${bob.email}`);
+  await expect(page.locator('.saved-deck h2')).toHaveText(['Bob deck 1']);
+  await expect(page.getByText('Ann deck 1')).toHaveCount(0);
+  expect(tokens.length).toBeGreaterThan(0);
+  expect(tokens.filter((t) => t !== 'bob')).toEqual([]);
+});

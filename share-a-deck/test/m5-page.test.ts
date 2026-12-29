@@ -252,6 +252,22 @@ describe('AC-59 save, change, delete; the limit; a shared deck; the database’s
     expect(text()).toContain('Deleted Second.');
   });
 
+  it('RTT-3: a Delete deck the database did not do says so, never "Deleted"', async () => {
+    world.addPerson(A, true);
+    await world.repository(A).create(input({ title: 'Kept', topic: '', cards: words(6), source: 'typed' }));
+    start({ decksFor: (p) => Object.assign(world.repository(p.id), { remove: () => Promise.reject(new DeckRefusal('no_such_deck')) }) });
+    signIn(A);
+    visit('#/mine');
+    await flush();
+    press('Delete deck: Kept');
+    await flush();
+    press('Delete deck');
+    await flush();
+    expect(text()).toContain('This deck is not in your decks');
+    expect(text()).not.toContain('Deleted Kept.');
+    expect([...main().querySelectorAll('.saved-deck h2')].map((h) => h.textContent)).toEqual(['Kept']);
+  });
+
   it("refuses the 51st deck with the database's sentence as it is", async () => {
     world.addPerson(A, true);
     const repo = world.repository(A);

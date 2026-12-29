@@ -1086,3 +1086,30 @@ describe('round 1 fixes on the page (R4.1-2, -5, -6, -7, -8, -10, CR-4)', () => 
     expect(mark.textContent).toBe('Not kid-safe: rude words');
   });
 });
+
+describe('RTT-1 (D-169): the gateway’s calls carry the shown person’s token', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it('the check on #/make goes with the token chosen for the person on the page; signed out, none is asked for', async () => {
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://auth.hintwise.org');
+    const auths: (string | null)[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      auths.push(new Headers(init?.headers).get('authorization'));
+      return new Response(JSON.stringify({ ok: true, remaining: { day: 3, week: 9 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    const asked: string[] = [];
+    start({ tokenFor: async (p: Person) => (asked.push(p.id), `token-of-${p.id}`) });
+    visit('#/make');
+    await flush();
+    signIn('person-b');
+    await flush();
+    await flush();
+    expect(asked).toContain('person-b');
+    expect(asked).not.toContain('person-a');
+    expect(auths.length).toBeGreaterThan(0);
+    for (const a of auths) expect(a).toBe('Bearer token-of-person-b');
+  });
+});
